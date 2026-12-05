@@ -88,7 +88,7 @@ A13b → PhaseA-close; A6..A13b all → PhaseA-close
 B1s → B1w → B2 → PhaseB-close
 B2  → D1a* → D1b               [D1a: Phase C end; §5 Q10]
 C1  → C2, C3, C4; C2 → C3 (merge-only)
-A13c → A13b c5/c6; A13c → C2f–C2i (merged into wi2/c2 first)   [Q3 port, §3.6]
+A13c → A13b c5/c6 (merged into A13b's branch); A13c → C2f–C2i (merged into wi2/c2 first)   [Q3 port, §3.6]
 C2 fault-hook commit (ruling 41) → C2h; C2i goldens → C3 (cut)   [Q3 port, §3.6]
 C2, C3, C4 → C5 → PhaseC-close
 PhaseA-close, PhaseB-close, PhaseC-close, D1b, D2, A0b → D3
@@ -344,7 +344,8 @@ E45-E51, E64, E65)**
   `tests/integration/setup_test.go`** (C4's), and **one entry** of `scripts/srcmut/sets/p44.json`
   (`reveal-net-via-reveal-branch`, only if the port below needs it). Docs move to A13b-docs.
   (Q3 port) When the journey is already on integration as A13b c3 is cut, also the named
-  exceptions `tests/journey/sync_test.go` (c3) and `tests/journey/transfer_test.go` (c6) (§3.6).
+  exceptions `tests/journey/sync_test.go` (c3, c4, c6) and `tests/journey/transfer_test.go` (c6)
+  (§3.6).
 - **Signed network execution stays command-free (review-1 #1).** Today `execNetwork`
   (`netroute.go:79`) sends the signed envelope through `SSH.Run` and wraps its error; `x/crypto/ssh`
   puts the whole command in an exec-request rejection, and `server.go:326` logs the error and returns
@@ -539,7 +540,7 @@ time (review-1 #5). (Q3 port) Same single commit, more text: §3.6.
 | **B1w** | after A12, B1s | signer `main.go` (third writer: `journal_root`, `retention`, `report_horizon`, `doInitFlow` `:808`) | (1) config + store construction + ownership failure before `srv.Listen`; (2) the two-process, symlink/bind-mount, rename-during-reopen, `EBADF`, `--dev` tests | ACC `./pkg/signerkit/lifecycle/... ./src/signer/...`; FROZEN-LOCAL; Phase B end the reviewer after B2 |
 | **B2** | after B1w (has A8) | the shutdown part of `daemon_approvals.go`; `src/signer/backend/telegram_v2*.go` (`/renotify`) | (1) `/renotify` behind E64; (2) restart matrix; (3) SIGTERM cases (spec `:2024-2054`) | ACC `./src/signer/... ./pkg/signerkit/...`; FROZEN-LOCAL |
 | **C1** | after A13a* (B0 merged) | `src/executorwire/**` (first commit), `src/executor/**`, `src/executor/cmd/sshgate-executor/**` | (1) executorwire + goldens; (2) singleton and ownership flocks, socket peer check; (3) job store, quarantine; (4) `exec_submit` window, admission, `ReadCurrent` + `jobplan` draft, commit; (5) reads, uncertain-commit exit (spec `:2055-2074`) | ACC `./src/executorwire/... ./src/executor/...` |
-| **C2** | after C1, A12; C2f-C2i after A13c (merged with integration into `wi2/c2`, §3.6) | `src/executor/**`; `src/executorwire/testdata/**` (new files only; goldens, no wire change) | per spec `:2077-2123` plus E29a: C2a Submit, C2b waiter, C2c command-job `JobNext`, C2d retention, C2e fault hooks, proxy harness, C2f executable scope, C2g admin, C2h transfer (after C2e), C2i production wiring and goldens (§3.6). *Fold note 2026-12-06: C2a-C2d and the proxy harness are merged as "C2 commits a-e"; "C2e" here is the fault-hook commit (ruling 41), not yet built.* | ACC same; independent review |
+| **C2** | after C1, A12; C2f-C2i after A13c (merged with integration into `wi2/c2`, §3.6) | `src/executor/**`; `src/executorwire/testdata/**` (new files only; goldens, no wire change) | per spec C2 (`### C2 — Executor job engine`) plus E29a: C2a Submit, C2b waiter, C2c command-job `JobNext`, C2d retention, C2e fault hooks, proxy harness, C2f executable scope, C2g admin, C2h transfer (after C2e), C2i production wiring and goldens (§3.6). *Fold note 2026-12-06: C2a-C2d and the proxy harness are merged as "C2 commits a-e"; "C2e" here is the fault-hook commit (ruling 41), not yet built.* | ACC same; independent review |
 | **C3** | after C1 and A13b-docs (so after A13b); merges after C2 | spec `:2122-2158` (`src/mcp/execclient/**`, async in `src/mcp/tools/**`, `server.go`, MCP `main.go`, `packaging/mcpb/**`, the 13-tool docs sweep §4.1 **including `docs/TESTING.md:441-456`**: C3 is that file's only writer from its cut to its merge) | (1) execclient; (2) async branch + `executor_unavailable`; (3) **one commit:** the two tools, the guard bump 11→13 and the whole 13-tool docs sweep (spec §4.1 requires them together). (Q3 port, §3.6) (1) also decodes and renders the C2i transfer and revoke `exec_get` goldens and renders stored annotations verbatim; (2) also pins that the four sync tools have no `async`; cut after C2i's goldens freeze | ACC `./src/mcp/...`; FROZEN-MCP (named); `bash scripts/smoke-fresh-install.sh` |
 | **C4** | after C1; gates C5 and the Phase C close (so D3) | `Makefile` (`build`, `install-local`, `verify-versions`, `.PHONY`, `verify-executor-closure` in `preflight`), `packaging/systemd/sshgate-executor.service`, `scripts/{install,uninstall}-executor.sh`, `tests/integration/setup_test.go:41-42,64-65`, `.github/workflows/release.yml`, install docs (spec `:2159-2176`) | (1) Makefile targets; (2) unit + scripts; (3) release workflow + docs | ACC; `make verify-versions verify-executor-closure`; never enable/start a unit |
 | **C5** | orchestrator, after C2, C3, C4 | `tests/integration/async_*_test.go` | spec `:2178-2196` | `flock $LOCK make e2e` |
@@ -561,8 +562,9 @@ time (review-1 #5). (Q3 port) Same single commit, more text: §3.6.
   `tests/integration/**` A13b, except `setup_test.go` (C4 only); `Makefile` C4 only; `p43.json` A7's
   one entry + orchestrator's new entries; `p44.json` A13b's one entry only.
 - **(Q3 port) `src/mcp/jobplan/**`:** C2's ruling-36 hunk → A13b's ruling-19 `draft.go` hunk →
-  A13c (§3.6). **`tests/journey/{sync,transfer}_test.go`:** A13b c3 and c6 under their named
-  exceptions, or the orchestrator in the journey → integration merge (§3.6).
+  A13c (§3.6; the `draft.go` hunk and A13c are file-disjoint and may run in parallel).
+  **`tests/journey/{sync,transfer}_test.go`:** A13b c3, c4 and c6 under their named exceptions,
+  or the orchestrator in the journey → integration merge (§3.6).
 - **`docs/TESTING.md`:** one writer at a time. The orchestrator edits it (WI2 `verify-*` targets,
   status) only outside C3's cut-to-merge window; inside it, C3 is the sole writer (its 13-tool lines).
 - **Orchestrator only:** `docs/BUILD-PLAN.md` status/reorder edits (§5 Q1, Q10),
@@ -611,9 +613,14 @@ E29a. The A13c contract is in §3.3.
   are written so that they are true of both a lost dispatch and an exit 0 without a confirmed
   receipt: "the command may have run; do not re-run; ask a human to check the host". There is no
   second rewording later, so `TestNewDenial_ShapePinned` is pinned once.
-- **c3:** the journey edits for `run` and `run_batch` (journey items 1, 2, 7's `sync_test.go`
-  lines and 8 below), under the `tests/journey/sync_test.go` exception when the journey is already
-  on integration (Q3-O15).
+- **c3:** the journey edits for `run`: item 1, item 2's `run` callers (`:464`, `:480`, `:591`),
+  item 7's `J:sync_test.go:457`, `:477`, `:583` and `assertWindow`, and item 8, under the
+  `tests/journey/sync_test.go` exception when the journey is already on integration (Q3-O15).
+  `signerDecision` and the v1 `approve:` callback parse in `cards()` stay while v1 cards remain:
+  `testJourneyWindow`'s `run_batch` request (`J:sync_test.go:528`) is v1 until c4, and
+  `transferDecision` calls `signerDecision` (`J:transfer_test.go:215`) until c6.
+- **c4:** the journey edits for `run_batch`: item 2's caller `:564` and item 7's `:569`, under the
+  same exception.
 - **c5 `revoke_server`, `update_gate`.** Change:
   - Both tools become in-process coordinators using `jobplan.Runner`: Submit, Wait, Claim,
     `RunStep`, Report. The guard goes through `RunPhased`.
@@ -653,7 +660,7 @@ E29a. The A13c contract is in §3.3.
   - Through `server.go`: `CallToolResult.IsError` and `StructuredContent.execution_status` are both
     present.
   - A2b and U1d: the tool text holds no "refused" and says the change may have been applied.
-  - Parity rows S:1935-1938 are ported.
+  - The spec's A13b Parity rows for `update_gate_test.go` and `revoke_server_test.go` are ported.
 - **c6 `request_grant`, `transfer`.** Change:
   - `transfer` uses `jobplan.VerifyTransferLegs` and `TransferRunner`. `sign/transfer_client.go`
     stays v1, unused by the tool.
@@ -669,7 +676,8 @@ E29a. The A13c contract is in §3.3.
   - The tool's copy of the RECV default text (`transfer.go:236`) is deleted (design §1.6).
   - The journey edits for `transfer` (journey items 3-5 and 7's `transfer_test.go` lines below),
     under the `tests/journey/transfer_test.go` exception when the journey is already on
-    integration (Q3-O15).
+    integration (Q3-O15). With `transferDecision` on `v2Decision`, c6 deletes `signerDecision`
+    (item 2) under the `tests/journey/sync_test.go` exception.
 - **c6 acceptance:**
   - End to end with a fake `ApprovalClient` that returns two real signed legs, against two
     in-process servers.
@@ -679,7 +687,8 @@ E29a. The A13c contract is in §3.3.
     `s.Logger` finds no envelope bytes, no `SSHGATE_SIG:` and no payload base64.
   - `auth_mode` equals the fake Summary's `AuthMode`.
   - Hosted backend: the A12 proxy's transfer refusal gives a typed Denial with zero SSH connections.
-  - Parity rows S:1939-1940 are ported (`transfer_test.go:178-423`).
+  - The spec's A13b Parity rows for `request_grant_test.go` and `transfer_test.go` are ported
+    (`transfer_test.go:178-423`).
   - A13b c5 and c6 tests assert that the tool text for A2b, U1d and T12-other holds no "refused".
 - **c7 `StepOutcome` adoption and drift.** Delete `parseUpdatedMarker` and `parseXferReceivedMarker`
   from `src/mcp/tools` (`update_gate.go:317-342`, `transfer.go:244-266`) in favour of jobplan's
@@ -730,9 +739,11 @@ Edits:
      requires that no such mint row exists.
    - v1's `timeout` is v2's `expired`.
    - The concurrent requests in `testJourneyWindow` must pass.
-2. **`signerDecision` (`J:sync_test.go:616-637`) and its `run`/`run_batch` callers (`:464`, `:480`,
-   `:564`, `:591`)** move to `v2Decision`, and `signerDecision` is deleted. That is A13b c3's debt
-   under either Q3 answer (the JP J5 row's "explicit v2 expectation updates").
+2. **`signerDecision` (`J:sync_test.go:616-637`) and its callers** move to `v2Decision`: the
+   `run` callers (`:464`, `:480`, `:591`) in c3, the `run_batch` caller (`:564`) in c4, and
+   `transferDecision`'s call (`J:transfer_test.go:215`, item 3) in c6, which then deletes
+   `signerDecision`. That is A13b's debt under either Q3 answer (the JP J5 row's "explicit v2
+   expectation updates").
 3. **`J:tests/journey/transfer_test.go:190-215`, `transferDecision`:**
    - Drop the card `Xfer:` parse (only v1 prints it, `telegram.go:1453`; v2 mints the ID at
      freeze, after the tap, `daemon_approvals.go:475`) and the v1 description
@@ -754,7 +765,7 @@ Edits:
    host-hash loop at `:352-358` proves the install.
 7. **Card result texts (§8 R3-2; replaces the design's "not checked here"):** `cardEdit` matches
    `Approved`/`Denied`/`Expired`, so the matches at `J:transfer_test.go:68`, `:129` (c6) and
-   `J:sync_test.go:457`, `:477`, `:569`, `:583` (c3) change to the v2 text
+   `J:sync_test.go:457`, `:477`, `:583` (c3) and `:569` (c4) change to the v2 text
    `Approval: approved|denied|expired`. `assertWindow` (`J:sync_test.go:605-609`, c3) checks the
    card's RFC 3339 `Expires:` line instead of `5m0s`. The SECRET TRANSFER banner and the
    label-based taps of the fake Telegram service still hold.
@@ -763,11 +774,12 @@ Edits:
    `v2Decision` and no-mint checks keyed by request ID (A13b c3).
 
 **Owner (Q3-O15):** the edits land in the integration change that first puts the journey together
-with A13b's v2 tools: c3 for `run`/`run_batch` (items 1, 2, 7's `sync_test.go` lines and 8), c6 for
-`transfer` (items 3-5 and 7's `transfer_test.go` lines).
+with A13b's v2 tools: c3 for `run` (items 1, 2's `run` callers, 7's `run` lines and 8), c4 for
+`run_batch` (item 2's `:564`, item 7's `:569`), c6 for `transfer` (items 3-5, 7's
+`transfer_test.go` lines, and item 2's deletion of `signerDecision`).
 - If the journey is already on integration when A13b c3 is cut, A13b gets named exceptions for
-  `tests/journey/sync_test.go` (c3) and `tests/journey/transfer_test.go` (c6). Each of those commits
-  adds a focused `make test-journey` run.
+  `tests/journey/sync_test.go` (c3, c4, c6) and `tests/journey/transfer_test.go` (c6). Each of
+  those commits adds a focused `make test-journey` run.
 - Otherwise the orchestrator applies all of them in the journey → integration merge commit, as
   ruling 40 already has it reconcile J4/C4 there, and runs the focused journey before calling the
   merge done.

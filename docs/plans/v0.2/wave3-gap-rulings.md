@@ -131,7 +131,7 @@ unshipped v2 wire). Answering either way approves that field.
 > path now". `run`, `run_batch`, `request_grant`, `transfer`, `revoke_server` and `update_gate` all
 > move to the v2 approval path in v0.2. See "Rulings 2026-11-01" (R-Q3) at the end of this file and
 > [q3-tool-port-design.md](q3-tool-port-design.md).
-> ORCH reading (O12): `async` stays on run/run_batch only (K9); the other four tools are sync on the
+> ORCH reading (Q3-O12): `async` stays on run/run_batch only (K9); the other four tools are sync on the
 > v2 path. The executor executes every kind it admits.
 
 **Q4 — Cancel and deny-all scope (blocks D1a, then D2; items 26-32).**
@@ -592,8 +592,8 @@ goldens with a critique pass before its commit 2.
 > *(Q3 port, folded 2026-12-06.)* "(under either Q3 answer)" stays true. Added edges: A13c →
 > A13b c5/c6; A13c → C2f-C2i (merged into `wi2/c2` first); the executor fault-hook commit
 > (ruling 41; the design's C2e) → C2h. jobplan writer order: C2's ruling-36 hunk, A13b's
-> ruling-19 `draft.go` hunk, A13c (its own new files, and in `outcome.go` a hunk disjoint from
-> C2's ruling-36 hunk in the same file).
+> ruling-19 `draft.go` hunk, A13c (its own new files, `capture.go`, `runner.go`, and in
+> `outcome.go` a hunk disjoint from C2's ruling-36 hunk in the same file).
 
 ---
 
@@ -620,7 +620,7 @@ goldens with a critique pass before its commit 2.
   - B1w: waits for A12, B1f and Q1.
   - B2.
   - D1a, D1b and D2: wait for Q4. *(2026-11-01: Q4 answered; D2 is merged.)*
-  - C3: waits for A13b-docs and Q5.
+  - C3: waits for A13b-docs, Q5 and C2i's goldens.
   - C5, A0b.
   - D3: waits for Q5.
 
@@ -748,8 +748,8 @@ lines); "design" is `q3-tool-port-design.md`; code paths are at `756298d`, and `
     carries no exit code) stays unchanged, so a lowered row commits and reloads; `indeterminate`
     means the completion is not trusted, so no exit is reported for it.
 - **Q3-O15 — who makes the journey edits.** They land in the change that first joins A13b and the
-  journey: c3 for the shared helper and `run`, c6 for `transfer` (design §4.3a as corrected by §8;
-  `wave3-lanes.md` §3.6).
+  journey: c3 for the shared helper and `run`, c4 for `run_batch`, c6 for `transfer` and the
+  `signerDecision` deletion (design §4.3a as corrected by §8; `wave3-lanes.md` §3.6).
   - §8 (R3-1, R3-2): `v2Decision` filters the audit rows by the request ID that `cards()` parses
     from the card's `Request:` line (the callback data carries none); card results match the v2
     terminal text `Approval: approved|denied|expired`; `assertWindow` checks the card's RFC 3339
