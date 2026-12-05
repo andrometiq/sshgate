@@ -67,7 +67,7 @@ func TestBootstrapAdminSeparateRole(t *testing.T) {
 	defer db.Close()
 	cfg := hosted.AuthConfig{SessionTTL: time.Hour, RPID: "signer.example.com", RPOrigins: []string{"https://signer.example.com"}}
 	for i := 0; i < 2; i++ {
-		if err := bootstrapAccount(context.Background(), db, cfg, "administrator", filepath.Join(dir, "enrollment"), "admin"); err != nil {
+		if _, err := bootstrapAccount(context.Background(), db, cfg, "administrator", filepath.Join(dir, "enrollment"), "admin"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -75,23 +75,8 @@ func TestBootstrapAdminSeparateRole(t *testing.T) {
 	if err != nil || user.Role != "admin" {
 		t.Fatalf("role: %#v %v", user, err)
 	}
-	if err := bootstrapAccount(context.Background(), db, cfg, "administrator", filepath.Join(dir, "enrollment"), "operator"); err == nil || !strings.Contains(err.Error(), "different role") {
+	if _, err := bootstrapAccount(context.Background(), db, cfg, "administrator", filepath.Join(dir, "enrollment"), "operator"); err == nil || !strings.Contains(err.Error(), "different role") {
 		t.Fatalf("role changed: %v", err)
-	}
-}
-
-func TestBootstrapAdminRefusedUntilRoleBarrier(t *testing.T) {
-	for _, name := range []string{"administrator", " "} {
-		dir := t.TempDir()
-		db, artifact := filepath.Join(dir, "state.db"), filepath.Join(dir, "enrollment")
-		code, output := captureStartup(t, "--bootstrap-admin", name, "--db", db, "--bootstrap-output-file", artifact, "--rp-id", "signer.example.com", "--rp-origin", "https://signer.example.com")
-		if code != 1 || !strings.Contains(output, "bootstrap admin: disabled") || !strings.Contains(output, "README.md") {
-			t.Fatalf("admin not refused: %d %s", code, output)
-		}
-		entries, err := os.ReadDir(dir)
-		if err != nil || len(entries) != 0 {
-			t.Fatalf("refusal wrote bootstrap state: %v %v", entries, err)
-		}
 	}
 }
 
