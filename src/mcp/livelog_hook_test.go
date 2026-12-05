@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -12,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/livelog"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
@@ -27,6 +31,60 @@ type hookFakeSSH struct {
 
 func (f *hookFakeSSH) Run(_ context.Context, _, _ string, _ int, _ string) ([]byte, []byte, int, error) {
 	return f.stdout, f.stderr, f.exit, nil
+}
+
+// RunPhasedTo serves the v2 write path with the same canned output.
+func (f *hookFakeSSH) RunPhasedTo(_ context.Context, _, _ string, _ int, _ string, _ io.Reader, guard func() error, stdout, stderr io.Writer) (int, error) {
+	if guard != nil {
+		if err := guard(); err != nil {
+			return -1, err
+		}
+	}
+	stdout.Write(f.stdout)
+	stderr.Write(f.stderr)
+	return f.exit, nil
+}
+
+// hookApprovals approves every v2 request at Submit with authMode and
+// releases one plan-bound envelope per signed step; Report is acknowledged.
+type hookApprovals struct {
+	tools.ApprovalClient
+	authMode string
+	draft    approvalplan.ApprovalDraft
+	decided  time.Time
+}
+
+func (a *hookApprovals) Submit(_ context.Context, d approvalplan.ApprovalDraft) (approvalplan.Summary, error) {
+	a.draft, a.decided = d, time.Now().UTC().Truncate(time.Second)
+	return approvalplan.Summary{RequestID: d.RequestID, PlanHash: "plan", CreatedAt: a.decided,
+		ApprovalStatus: approvalplan.ApprovalApproved, DecidedAt: &a.decided, AuthMode: cmp.Or(a.authMode, "human")}, nil
+}
+
+func (a *hookApprovals) Claim(context.Context, string, string, [32]byte) (approvalwire.ClaimAnswer, error) {
+	var sigs []string
+	for _, s := range a.draft.CommandJob.Steps {
+		if s.Route.Signed() {
+			wire, err := sigwire.EncodeSigned(make([]byte, 64), sigwire.SigPayload{Cmd: s.ExactCommand, TS: a.decided.Unix(),
+				Exp: a.decided.Unix() + int64(s.SignatureTTLSeconds), Nonce: "00", Host: s.Target.TrustedHostFingerprint, Reveal: s.Route == approvalplan.RouteSignedReveal})
+			if err != nil {
+				return approvalwire.ClaimAnswer{}, err
+			}
+			sigs = append(sigs, wire)
+		}
+	}
+	return approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &a.decided, Signatures: sigs}, nil
+}
+
+func (a *hookApprovals) Report(context.Context, string, string, [32]byte, approvalwire.Report) error {
+	return nil
+}
+
+// withV2 routes the runner's writes and reveals through hookApprovals and
+// its hookFakeSSH.
+func withV2(r *tools.Runner, authMode string) *tools.Runner {
+	r.Approvals = &hookApprovals{authMode: authMode}
+	r.Phased = r.SSH.(*hookFakeSSH)
+	return r
 }
 
 // hookFakeSign returns canned signatures for the write path. authMode lets a
@@ -90,7 +148,7 @@ func hookRegistry(t *testing.T, alias string) *registry.Servers {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Add(alias, registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()}); err != nil {
+	if err := r.Add(alias, registry.Entry{Host: "h", Port: 22, User: "u", Fingerprint: "SHA256:hook", AddedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -157,7 +215,7 @@ func TestRunHandlerRevealExcludesOutputFromLiveLog(t *testing.T) {
 	ll := livelog.New(logPath, 1<<20)
 	r := hookRegistry(t, "web1")
 	const secret = "SECRET=hunter2-RAW-REVEALED-VALUE"
-	runner := &tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte(secret + "\n"), stderr: []byte(secret + "-stderr\n")}}
+	runner := withV2(&tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte(secret + "\n"), stderr: []byte(secret + "-stderr\n")}}, "")
 	srv := &Server{Runner: runner, Logger: log.New(io.Discard, "", 0), LiveLog: ll}
 
 	_, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{
@@ -227,21 +285,21 @@ func TestRunHandlerNormalCommandKeepsOutputAndRevealedFalse(t *testing.T) {
 
 // TestRunHandlerWritesAuthModeToLiveLog proves F4 end-to-end through
 // runHandler: a write the signer authorised under a standing grant emits a
-// live-log entry whose auth_mode is "grant:<id>" (the value the sign response
-// carried), and a read emits an entry with no auth_mode key (omitempty).
+// live-log entry whose auth_mode is "grant:<id>" (the value the approved
+// summary carried), and a read emits an entry with no auth_mode key (omitempty).
 func TestRunHandlerWritesAuthModeToLiveLog(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "audit-live.log")
 	ll := livelog.New(logPath, 1<<20)
 	r := hookRegistry(t, "web1")
-	runner := &tools.Runner{
+	runner := withV2(&tools.Runner{
 		Servers: r,
 		Sign:    &hookFakeSign{authMode: "grant:g_42"},
 		SSH:     &hookFakeSSH{stdout: []byte("done\n")},
-	}
+	}, "grant:g_42")
 	srv := &Server{Runner: runner, Logger: log.New(io.Discard, "", 0), LiveLog: ll}
 
 	// A write (rm classifies as a write) → auth_mode = grant:g_42.
-	if _, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{Alias: "web1", Command: "rm /tmp/x"}); err != nil {
+	if _, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{Alias: "web1", Command: "rm /tmp/x", Reason: "clean up"}); err != nil {
 		t.Fatalf("runHandler write: %v", err)
 	}
 	// A read → no auth_mode.
@@ -270,11 +328,11 @@ func TestRunHandlerRevealKeepsAuthModeBlanksOutput(t *testing.T) {
 	ll := livelog.New(logPath, 1<<20)
 	r := hookRegistry(t, "web1")
 	const secret = "SECRET=hunter2-RAW"
-	runner := &tools.Runner{
+	runner := withV2(&tools.Runner{
 		Servers: r,
 		Sign:    &hookFakeSign{authMode: "human"},
 		SSH:     &hookFakeSSH{stdout: []byte(secret + "\n")},
-	}
+	}, "human")
 	srv := &Server{Runner: runner, Logger: log.New(io.Discard, "", 0), LiveLog: ll}
 
 	if _, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{

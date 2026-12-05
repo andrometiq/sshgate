@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
@@ -164,40 +165,26 @@ func TestRun_ReadCommandGoesDirect(t *testing.T) {
 	}
 }
 
+// A write is submitted as a v2 draft, claimed, and dispatched as the claimed
+// envelope followed by the command (parity: was Sign then SSH.Run).
 func TestRun_WriteCommandSignsThenSSH(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	// Build a realistic signed wire string.
-	payload := sigwire.SigPayload{Cmd: "rm /tmp/x", TS: 1, Exp: 60, Nonce: "abc"}
-	wire, err := sigwire.EncodeSigned([]byte("0123456789012345678901234567890123456789012345678901234567890123"), payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sign := &fakeSign{
-		signed: []signpkg.Signed{{Cmd: "rm /tmp/x", Sig: wire}},
-	}
-	ssh := &fakeSSH{stdout: []byte("removed\n"), exit: 0}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
-
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	fx := newSyncFixture(t)
+	fx.phased.stdout = "removed\n"
+	out, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if !sign.signCalled {
-		t.Fatal("sign was not called for a write command")
+	a := fx.approvals
+	if len(a.drafts) != 1 || len(a.drafts[0].CommandJob.Steps) != 1 || a.drafts[0].CommandJob.Steps[0].ExactCommand != "rm /tmp/x" {
+		t.Fatalf("drafts = %+v", a.drafts)
 	}
-	if len(sign.gotCmds) != 1 || sign.gotCmds[0].Cmd != "rm /tmp/x" {
-		t.Errorf("sign.gotCmds = %+v", sign.gotCmds)
+	if a.drafts[0].RequestID == "" {
+		t.Error("draft request ID is empty")
 	}
-	if sign.gotReqID == "" {
-		t.Error("sign.gotReqID is empty")
-	}
-	// The SSH side must receive the wire-prefixed command.
-	if !strings.HasPrefix(ssh.gotCmd, "SSHGATE_SIG:") {
-		t.Errorf("ssh got cmd %q; expected SSHGATE_SIG: prefix", ssh.gotCmd)
-	}
-	if !strings.HasSuffix(ssh.gotCmd, " rm /tmp/x") {
-		t.Errorf("ssh got cmd %q; expected suffix ' rm /tmp/x'", ssh.gotCmd)
+	// The SSH side must receive the claimed envelope, then the command.
+	if len(fx.phased.execs) != 1 || fx.phased.execs[0].Wire != a.signatures[0]+" rm /tmp/x" || !strings.HasPrefix(a.signatures[0], "SSHGATE_SIG:") {
+		t.Errorf("dispatches = %+v; want the claimed envelope + ' rm /tmp/x'", fx.phased.execs)
 	}
 	if !out.Approved {
 		t.Error("Approved = false on a write")
@@ -208,59 +195,33 @@ func TestRun_WriteCommandSignsThenSSH(t *testing.T) {
 }
 
 // TestRun_WritePassesRegistryFingerprint pins that the write path binds the
-// sign request to the server's host-key fingerprint READ FROM THE REGISTRY,
-// not from any agent-supplied value. This is the confused-deputy guard: the
-// agent invokes run(alias, command) and can never influence which host the
-// approved signature binds to — the MCP sources it from the trusted registry
-// entry. A regression that dropped this would let an "approve on X" signature
-// be minted unbound (and thus replayable anywhere the gate fails open).
+// approval to the server's host-key fingerprint READ FROM THE REGISTRY, not
+// from any agent-supplied value. This is the confused-deputy guard: the agent
+// invokes run(alias, command) and can never influence which host the approved
+// signature binds to — the MCP sources it from the trusted registry entry.
 func TestRun_WritePassesRegistryFingerprint(t *testing.T) {
 	t.Parallel()
-	const wantFP = "SHA256:prodHostKeyFingerprintAAAAAAAAAAAAAAAAAAAAAA"
-	r := newRegistryWith(t, "h1", registry.Entry{
-		Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now(),
-		Fingerprint: wantFP,
-	})
-	payload := sigwire.SigPayload{Cmd: "rm /tmp/x", TS: 1, Exp: 60, Nonce: "abc", Host: wantFP}
-	wire, err := sigwire.EncodeSigned([]byte("0123456789012345678901234567890123456789012345678901234567890123"), payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sign := &fakeSign{signed: []signpkg.Signed{{Cmd: "rm /tmp/x", Sig: wire}}}
-	ssh := &fakeSSH{stdout: []byte("ok\n"), exit: 0}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
-
-	if _, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"}); err != nil {
+	fx := newSyncFixture(t)
+	if _, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(sign.gotCmds) != 1 {
-		t.Fatalf("got %d cmds; want 1", len(sign.gotCmds))
-	}
-	if sign.gotCmds[0].Host != wantFP {
-		t.Errorf("sign CmdReq.Host = %q; want %q (must come from the registry entry, not the agent)", sign.gotCmds[0].Host, wantFP)
+	_, payload, err := sigwire.DecodeSigned(fx.approvals.signatures[0])
+	if got := fx.approvals.drafts[0].CommandJob.Steps[0].Target.TrustedHostFingerprint; got != syncFingerprint || err != nil || payload.Host != syncFingerprint {
+		t.Errorf("draft fingerprint = %q, envelope host %q; want %q (must come from the registry entry, not the agent)", got, payload.Host, syncFingerprint)
 	}
 }
 
-// TestRun_WritePropagatesAuthMode pins F4: the auth_mode the signer returns
-// on the sign response (here "grant:g_1") propagates onto RunOutput.AuthMode,
-// and a READ carries an empty AuthMode (no sign call, nothing to authorise).
+// TestRun_WritePropagatesAuthMode pins F4: the auth_mode of the approved
+// summary (here "grant:g_1") propagates onto RunOutput.AuthMode, and a READ
+// carries an empty AuthMode (no approval, nothing to authorise).
 func TestRun_WritePropagatesAuthMode(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	payload := sigwire.SigPayload{Cmd: "rm /tmp/x", TS: 1, Exp: 60, Nonce: "abc"}
-	wire, err := sigwire.EncodeSigned([]byte("0123456789012345678901234567890123456789012345678901234567890123"), payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sign := &fakeSign{
-		signed:   []signpkg.Signed{{Cmd: "rm /tmp/x", Sig: wire}},
-		authMode: "grant:g_1",
-	}
-	ssh := &fakeSSH{stdout: []byte("ok\n")}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	fx := newSyncFixture(t)
+	fx.approvals.authMode = "grant:g_1"
+	fx.runner.SSH = &fakeSSH{stdout: []byte("ok\n")}
 
 	// Write → auth_mode propagates.
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	out, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err != nil {
 		t.Fatalf("Run write: %v", err)
 	}
@@ -268,8 +229,8 @@ func TestRun_WritePropagatesAuthMode(t *testing.T) {
 		t.Errorf("write RunOutput.AuthMode = %q; want grant:g_1", out.AuthMode)
 	}
 
-	// Read → empty auth_mode (no sign request).
-	readOut, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "df -h"})
+	// Read → empty auth_mode (no approval request).
+	readOut, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "df -h"})
 	if err != nil {
 		t.Fatalf("Run read: %v", err)
 	}
@@ -280,50 +241,44 @@ func TestRun_WritePropagatesAuthMode(t *testing.T) {
 
 func TestRun_WriteDenied(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &fakeSign{err: signpkg.ErrDenied}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	fx := newSyncFixture(t)
+	fx.approvals.decision = approvalplan.ApprovalDenied
 
-	_, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	_, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected error on denial")
 	}
 	if !errors.Is(err, signpkg.ErrDenied) {
 		t.Errorf("err = %v; want wrap of ErrDenied", err)
 	}
-	if len(ssh.callHistory) != 0 {
+	if fx.phased.count() != 0 {
 		t.Error("SSH was called after denial")
 	}
 }
 
 func TestRun_WriteTimeout(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &fakeSign{err: signpkg.ErrTimeout}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	fx := newSyncFixture(t)
+	fx.approvals.decision = approvalplan.ApprovalExpired
 
-	_, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	_, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected error on timeout")
 	}
 	if !errors.Is(err, signpkg.ErrTimeout) {
 		t.Errorf("err = %v; want wrap of ErrTimeout", err)
 	}
-	if len(ssh.callHistory) != 0 {
+	if fx.phased.count() != 0 {
 		t.Error("SSH was called after timeout")
 	}
 }
 
 func TestRun_WriteUnreachable(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &fakeSign{err: signpkg.ErrUnreachable}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	fx := newSyncFixture(t)
+	fx.approvals.fail = func(string, int) error { return fmt.Errorf("dial: %w", signpkg.ErrUnreachable) }
 
-	_, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	_, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected error on unreachable")
 	}
@@ -350,15 +305,13 @@ func TestRun_UnknownAlias(t *testing.T) {
 
 func TestRun_UnknownCommandKindRoutesAsWrite(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()})
+	fx := newSyncFixture(t)
 	// `rm` is not in the read allowlist → write.
-	sign := &fakeSign{err: signpkg.ErrDenied}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	fx.approvals.decision = approvalplan.ApprovalDenied
 
-	_, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
-	if err == nil {
-		t.Fatal("expected denial error")
+	_, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
+	if err == nil || fx.approvals.count("submit") != 1 {
+		t.Fatalf("err = %v; want a denial after one Submit", err)
 	}
 }
 
@@ -389,26 +342,22 @@ func TestRun_SSHErrorSurfaces(t *testing.T) {
 	}
 }
 
-// TestRun_DefaultWriteTTL pins the default write signature window at 60s.
-// A tighter default shrinks the replay window between human approval and gate
-// execution; the gate still independently caps it at MaxSigValidity. When the
-// Runner's WriteTTLSec is unset, the write path must request exactly this TTL.
+// TestRun_DefaultWriteTTL pins the write signature window at 60s. A tight
+// window shrinks the replay window between human approval and gate
+// execution; the gate still independently caps it at MaxSigValidity. The
+// v2 draft fixes it per route (signature_ttl_seconds), and the claimed
+// envelope carries exactly that window.
 func TestRun_DefaultWriteTTL(t *testing.T) {
 	t.Parallel()
 	if tools.DefaultWriteTTLSec != 60 {
 		t.Fatalf("DefaultWriteTTLSec = %d; want 60", tools.DefaultWriteTTLSec)
 	}
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now(), Fingerprint: "SHA256:x"})
-	payload := sigwire.SigPayload{Cmd: "rm /tmp/x", TS: 1, Exp: 60, Nonce: "abc", Host: "SHA256:x"}
-	wire, _ := sigwire.EncodeSigned([]byte("0123456789012345678901234567890123456789012345678901234567890123"), payload)
-	sign := &fakeSign{signed: []signpkg.Signed{{Cmd: "rm /tmp/x", Sig: wire}}}
-	ssh := &fakeSSH{stdout: []byte("ok\n")}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh} // WriteTTLSec unset → default
-
-	if _, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"}); err != nil {
+	fx := newSyncFixture(t)
+	if _, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(sign.gotCmds) != 1 || sign.gotCmds[0].TTLSec != 60 {
-		t.Errorf("requested TTLSec = %v; want 60 (the default)", sign.gotCmds)
+	_, payload, err := sigwire.DecodeSigned(fx.approvals.signatures[0])
+	if ttl := fx.approvals.drafts[0].CommandJob.Steps[0].SignatureTTLSeconds; ttl != 60 || err != nil || payload.Exp-payload.TS != 60 {
+		t.Errorf("requested TTL = %d, envelope window %d; want 60 (the default)", ttl, payload.Exp-payload.TS)
 	}
 }

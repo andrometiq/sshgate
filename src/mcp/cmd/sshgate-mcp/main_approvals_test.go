@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 )
 
 // Production wiring puts the v2 approval client on the same signer socket as
@@ -20,5 +21,18 @@ func TestBuildServer_WiresApprovalClientOnSignerSocket(t *testing.T) {
 	client, ok := srv.Runner.Approvals.(*signpkg.ApprovalClient)
 	if !ok || client.SocketPath != sock {
 		t.Fatalf("Runner.Approvals = %#v; want *sign.ApprovalClient on %s", srv.Runner.Approvals, sock)
+	}
+}
+
+// Every signed dispatch goes through RunPhased on the one SSH client (E28).
+func TestBuildServer_WiresPhasedRunnerOnSSHClient(t *testing.T) {
+	t.Parallel()
+	srv, err := buildServer(t.TempDir(), "/tmp/sshgate-test.sock", log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	phased, ok := srv.Runner.Phased.(*sshpkg.Client)
+	if !ok || phased == nil || any(phased) != any(srv.Runner.SSH) {
+		t.Fatalf("Runner.Phased = %#v; want the *ssh.Client wired as Runner.SSH", srv.Runner.Phased)
 	}
 }

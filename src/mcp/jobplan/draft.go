@@ -21,6 +21,9 @@ type DraftOptions struct {
 	SubmitNotAfter time.Time
 	Coordinator    approvalplan.Coordinator
 	MaxOutputBytes int64
+	// RequestedValiditySeconds is set only by the synchronous coordinator
+	// (OQ1, ruling 19); nil omits the draft member.
+	RequestedValiditySeconds *int
 }
 
 // BuildRun builds a single-command approval. Ordinary reads need no draft and
@@ -144,7 +147,8 @@ func BuildTransfer(options DraftOptions, source approvalplan.RouteSnapshot, sour
 func newDraft(options DraftOptions, kind approvalplan.Kind) approvalplan.ApprovalDraft {
 	return approvalplan.ApprovalDraft{Version: approvalplan.DraftVersion, Kind: kind,
 		RequestID: options.RequestID, Rationale: options.Reason, ExecutorClaimTokenHash: options.ClaimTokenHash,
-		SubmitNotAfter: options.SubmitNotAfter, Coordinator: options.Coordinator}
+		SubmitNotAfter: options.SubmitNotAfter, Coordinator: options.Coordinator,
+		RequestedValiditySeconds: options.RequestedValiditySeconds}
 }
 
 func validateDraft(draft approvalplan.ApprovalDraft) (approvalplan.ApprovalDraft, error) {

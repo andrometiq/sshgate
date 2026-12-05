@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
@@ -16,16 +17,22 @@ import (
 // explicit FAIL-SAFE outcome, never a generic retryable error. On the run
 // path the error must (a) still errors.Is the sentinel for the MCP layer,
 // and (b) carry guidance telling the agent NOT to auto-retry because a human
-// may have DENIED — pointing at sshgate.status and the Telegram thread.
+// may have DENIED — pointing at sshgate.status and the Telegram thread. On
+// v2 a lost Submit answer is reconciled with Get first; only an answer still
+// unsettled when the Submit phase ends is verdict-undelivered.
 
 func TestRun_WriteVerdictUnknown_FailSafeGuidanceAndSentinel(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &fakeSign{err: signpkg.ErrVerdictUnknown}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	fx := newSyncFixture(t)
+	fx.approvals.lose = func(n int) bool { return n == 1 }
+	fx.approvals.fail = func(kind string, n int) error {
+		if kind == "submit" && n == 1 {
+			return nil
+		}
+		return fakeWireError(approvalplan.CodeBusy)
+	}
 
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	out, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected error on verdict-unknown")
 	}
@@ -53,7 +60,7 @@ func TestRun_WriteVerdictUnknown_FailSafeGuidanceAndSentinel(t *testing.T) {
 		}
 	}
 	// Crucially, the write must NOT have been attempted over SSH.
-	if len(ssh.callHistory) != 0 {
+	if fx.phased.count() != 0 || fx.approvals.count("get") == 0 {
 		t.Error("SSH was called despite an indeterminate verdict (must fail safe, not run)")
 	}
 }

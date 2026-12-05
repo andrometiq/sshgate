@@ -20,17 +20,12 @@ import (
 // layer (audit item B).
 func TestRun_WritePermission_ActionableAndSentinel(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &fakeSign{err: signpkg.ErrSignerPermission}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{
-		Servers:        r,
-		Sign:           sign,
-		SSH:            ssh,
-		SignerSockPath: "/run/sshgatesigner/sign.sock",
-	}
+	fx := newSyncFixture(t)
+	fx.approvals.fail = func(string, int) error { return signpkg.ErrSignerPermission }
+	runner := fx.runner
+	runner.SignerSockPath = "/run/sshgatesigner/sign.sock"
 
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected error on signer permission denial")
 	}
@@ -47,7 +42,7 @@ func TestRun_WritePermission_ActionableAndSentinel(t *testing.T) {
 	if !strings.Contains(err.Error(), "sshgatesigner group") || !strings.Contains(err.Error(), "Log out") {
 		t.Errorf("error %q is not the actionable group/relaunch guidance", err.Error())
 	}
-	if len(ssh.callHistory) != 0 {
+	if fx.phased.count() != 0 {
 		t.Error("SSH was called despite signer permission failure")
 	}
 }
@@ -58,7 +53,7 @@ func TestRun_WritePermission_ActionableAndSentinel(t *testing.T) {
 // Tier-1 setup path (audit item D).
 func TestRun_WriteUnreachable_SocketPresent_DaemonDownMessage(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
+	fx := newSyncFixture(t)
 
 	// Create a real file at SignerSockPath so signerSocketPresent() is true.
 	dir := t.TempDir()
@@ -67,11 +62,11 @@ func TestRun_WriteUnreachable_SocketPresent_DaemonDownMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sign := &fakeSign{err: signpkg.ErrUnreachable}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh, SignerSockPath: sock}
+	fx.approvals.fail = func(string, int) error { return signpkg.ErrUnreachable }
+	runner := fx.runner
+	runner.SignerSockPath = sock
 
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected error on unreachable signer")
 	}
@@ -94,17 +89,12 @@ func TestRun_WriteUnreachable_SocketPresent_DaemonDownMessage(t *testing.T) {
 // no-socket case yields the Tier-1 "run /sshgate:setup" guidance.
 func TestRun_WriteUnreachable_SocketAbsent_Tier1Message(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &fakeSign{err: signpkg.ErrUnreachable}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{
-		Servers:        r,
-		Sign:           sign,
-		SSH:            ssh,
-		SignerSockPath: filepath.Join(t.TempDir(), "absent.sock"), // never created
-	}
+	fx := newSyncFixture(t)
+	fx.approvals.fail = func(string, int) error { return signpkg.ErrUnreachable }
+	runner := fx.runner
+	runner.SignerSockPath = filepath.Join(t.TempDir(), "absent.sock") // never created
 
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected error on unreachable signer")
 	}
@@ -162,12 +152,10 @@ func TestRunBatch_WritePermission_Reason(t *testing.T) {
 // surfaced as a silent non-zero exit (audit item E).
 func TestRun_WriteGateDeny77_Annotated(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &fakeSign{signed: []signpkg.Signed{{Cmd: "rm /tmp/x", Sig: "SSHGATE_SIG:a:b"}}}
-	ssh := &fakeSSH{exit: 77} // gate deny: missing sig / read-only
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	fx := newSyncFixture(t)
+	fx.phased.exit = 77 // gate deny: missing sig / read-only
 
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	out, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected an annotated error on gate deny exit 77, got nil")
 	}
@@ -193,26 +181,30 @@ func TestRun_GateReadJailDeny77(t *testing.T) {
 	const gateErr = "gate: read jail unavailable: jail probe failed (EAGAIN); refusing to run the read unconfined\n"
 	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
 
-	sign := &fakeSign{signed: []signpkg.Signed{{Cmd: "cat /etc/app.env", Sig: "SSHGATE_SIG:a:b"}}}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: &fakeSSH{exit: 77, stderr: []byte(gateErr)}}
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "cat /etc/app.env", Reveal: true, Reason: "check the value"})
-	if err == nil || !strings.Contains(err.Error(), "read jail") || strings.Contains(err.Error(), "/sshgate:setup") {
-		t.Errorf("reveal err = %v; want the read-jail refusal, not the missing-signature remediation", err)
+	// A signed reveal that prints the line is failed and counted as executed
+	// (E10): the read-jail Denial, never a claim that nothing ran.
+	fx := newSyncFixture(t)
+	fx.phased.exit, fx.phased.stderr = 77, gateErr
+	out, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "cat /etc/app.env", Reveal: true, Reason: "check the value"})
+	if err == nil || !strings.Contains(err.Error(), "read jail") || strings.Contains(err.Error(), "/sshgate:setup") ||
+		strings.Contains(err.Error(), "nothing ran") || strings.Contains(err.Error(), "did not run") {
+		t.Errorf("reveal err = %v; want the read-jail refusal, not the missing-signature remediation, and no 'nothing ran'", err)
 	}
-	if out.Denial == nil || out.Denial.VerdictClass != tools.VerdictReadJailUnavailable || out.Denial.Retryable {
-		t.Errorf("reveal Denial = %+v; want read_jail_unavailable, not retryable", out.Denial)
+	if out.Denial == nil || out.Denial.VerdictClass != tools.VerdictReadJailUnavailable || out.Denial.Retryable ||
+		out.ExecutionStatus != "failed" || len(out.ExecutedOrdinals) != 1 || out.ExecutedOrdinals[0] != 1 {
+		t.Errorf("reveal = %+v; want read_jail_unavailable, not retryable, step failed and executed", out)
 	}
 
-	runner = &tools.Runner{Servers: r, Sign: &fakeSign{}, SSH: &fakeSSH{exit: 77, stderr: []byte(gateErr)}}
+	runner := &tools.Runner{Servers: r, Sign: &fakeSign{}, SSH: &fakeSSH{exit: 77, stderr: []byte(gateErr)}}
 	out, err = runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "cat /etc/hostname"})
 	if err != nil || out.ExitCode != 77 || out.Denial == nil || out.Denial.VerdictClass != tools.VerdictReadJailUnavailable {
 		t.Errorf("read = %+v, %v; want exit 77 with a read_jail_unavailable Denial", out, err)
 	}
 
 	// A plain 77 without the gate's line is still the missing-signature deny.
-	sign = &fakeSign{signed: []signpkg.Signed{{Cmd: "cat /etc/app.env", Sig: "SSHGATE_SIG:a:b"}}}
-	runner = &tools.Runner{Servers: r, Sign: sign, SSH: &fakeSSH{exit: 77}}
-	out, _ = runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "cat /etc/app.env", Reveal: true, Reason: "check the value"})
+	fx = newSyncFixture(t)
+	fx.phased.exit = 77
+	out, _ = fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "cat /etc/app.env", Reveal: true, Reason: "check the value"})
 	if out.Denial == nil || out.Denial.VerdictClass != tools.VerdictMissingSignature {
 		t.Errorf("plain 77 Denial = %+v; want missing_signature", out.Denial)
 	}
@@ -222,12 +214,10 @@ func TestRun_GateReadJailDeny77(t *testing.T) {
 // annotated with the clock-skew/retry remediation.
 func TestRun_WriteGateDeny65_Annotated(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &fakeSign{signed: []signpkg.Signed{{Cmd: "rm /tmp/x", Sig: "SSHGATE_SIG:a:b"}}}
-	ssh := &fakeSSH{exit: 65} // gate deny: bad/expired signature
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	fx := newSyncFixture(t)
+	fx.phased.exit = 65 // gate deny: bad/expired signature
 
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	out, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected an annotated error on gate deny exit 65, got nil")
 	}

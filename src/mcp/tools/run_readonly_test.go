@@ -22,9 +22,10 @@ func TestRun_WriteToReadOnlyServer_NoSign(t *testing.T) {
 	})
 	sign := &fakeSign{}
 	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	approvals := newFakeApprovals(t)
+	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh, Approvals: approvals}
 
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "ro", Command: "rm /tmp/x"})
+	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "ro", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected error writing to a read-only server, got nil")
 	}
@@ -41,8 +42,8 @@ func TestRun_WriteToReadOnlyServer_NoSign(t *testing.T) {
 	if out.Denial.Retryable {
 		t.Error("Retryable=true; want false for read_only_server")
 	}
-	if sign.signCalled {
-		t.Error("Sign was called for a write to a read-only server; must short-circuit before signing")
+	if sign.signCalled || len(approvals.calls) != 0 {
+		t.Error("the signer was called for a write to a read-only server; must short-circuit before signing")
 	}
 	if len(ssh.callHistory) != 0 {
 		t.Error("SSH was called for a write to a read-only server")
@@ -127,9 +128,10 @@ func TestRun_WriteMissingKey_GivesSetupGuidance(t *testing.T) {
 	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
 	sign := &fakeSign{}
 	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh, KeyPath: keyPath}
+	approvals := newFakeApprovals(t)
+	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh, KeyPath: keyPath, Approvals: approvals}
 
-	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+	out, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {
 		t.Fatal("expected error when SSH key is missing on a write, got nil")
 	}
@@ -140,8 +142,8 @@ func TestRun_WriteMissingKey_GivesSetupGuidance(t *testing.T) {
 	if out.Denial == nil || out.Denial.VerdictClass != tools.VerdictNoSignerConfigured {
 		t.Errorf("out.Denial=%+v; want no_signer_configured", out.Denial)
 	}
-	if sign.signCalled {
-		t.Error("Sign was solicited before the missing-key check fired")
+	if sign.signCalled || len(approvals.calls) != 0 {
+		t.Error("the signer was solicited before the missing-key check fired")
 	}
 }
 

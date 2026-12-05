@@ -158,6 +158,7 @@ func buildServer(cfgRoot, socketPath string, logger *log.Logger) (*mcp.Server, e
 		Sign:                  signer,
 		Approvals:             &signpkg.ApprovalClient{SocketPath: socketPath},
 		SSH:                   sshClient,
+		Phased:                sshClient,
 		SSHStdin:              sshClient,
 		Xfer:                  signer,
 		StagedGatePath:        stagedGatePath(cfgRoot),

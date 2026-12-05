@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
@@ -86,17 +88,28 @@ var _ tools.ApprovalClient = (*fakeApprovals)(nil)
 // signed step, built as the signer's minter builds it (TS = decided_at, Exp =
 // TS + TTL), the same set on every repeat. Report records the report.
 //
-// Every call kind and every Submit body is recorded, resends included. fail,
-// when set, is asked first with the call kind and its 1-based count; a non-nil
-// answer fails that call before the record changes.
+// Every call kind, every Submit body and every Report body is recorded,
+// resends included. fail, when set, is asked first with the call kind and its
+// 1-based count (mu held, so it may also decide the record); a non-nil answer
+// fails that call before the record changes. lose makes a Submit that landed
+// answer ErrResponseLost. claimStatus, when set, is every Claim's answer
+// status. authMode replaces "human" on an approval. With clock set, the
+// record is stamped on it and a Wait on a pending record lets its whole wait
+// pass.
 type fakeApprovals struct {
-	mu       sync.Mutex
-	decision approvalplan.ApprovalStatus
-	fail     func(kind string, n int) error
+	mu          sync.Mutex
+	decision    approvalplan.ApprovalStatus
+	fail        func(kind string, n int) error
+	lose        func(n int) bool
+	claimStatus approvalplan.ClaimStatus
+	authMode    string
+	clock       *elapsedtest.Fake
 
 	calls   []string
 	drafts  []approvalplan.ApprovalDraft
 	reports []approvalwire.Report
+	sent    []approvalwire.Report
+	waits   []time.Duration
 
 	key        ed25519.PrivateKey
 	frozen     approvalplan.ApprovalDraft
@@ -156,7 +169,7 @@ func (f *fakeApprovals) Submit(_ context.Context, draft approvalplan.ApprovalDra
 		}
 		return f.summary, nil
 	}
-	now := time.Now().UTC().Truncate(time.Second)
+	now := f.nowLocked()
 	validity := 24 * time.Hour
 	if s := draft.RequestedValiditySeconds; s != nil {
 		validity = time.Duration(*s) * time.Second
@@ -182,13 +195,28 @@ func (f *fakeApprovals) Submit(_ context.Context, draft approvalplan.ApprovalDra
 		f.summary.SyncClaimDeadline = &deadline
 	}
 	if f.decision != approvalplan.ApprovalPending {
-		f.summary.ApprovalStatus = cmp.Or(f.decision, approvalplan.ApprovalApproved)
-		f.summary.DecidedAt = &now
-		if f.summary.ApprovalStatus == approvalplan.ApprovalApproved {
-			f.summary.AuthMode = "human"
-		}
+		f.decideLocked(cmp.Or(f.decision, approvalplan.ApprovalApproved))
+	}
+	if f.lose != nil && f.lose(f.countLocked("submit")) {
+		return approvalplan.Summary{}, fmt.Errorf("%w: submit: fake", approvalwire.ErrResponseLost)
 	}
 	return f.summary, nil
+}
+
+func (f *fakeApprovals) nowLocked() time.Time {
+	if f.clock != nil {
+		return f.clock.Wall().Truncate(time.Second)
+	}
+	return time.Now().UTC().Truncate(time.Second)
+}
+
+// decideLocked writes the decision at the fake's now; the caller holds mu.
+func (f *fakeApprovals) decideLocked(status approvalplan.ApprovalStatus) {
+	now := f.nowLocked()
+	f.summary.ApprovalStatus, f.summary.DecidedAt = status, &now
+	if status == approvalplan.ApprovalApproved {
+		f.summary.AuthMode = cmp.Or(f.authMode, "human")
+	}
 }
 
 func sameDraft(a, b approvalplan.ApprovalDraft) bool {
@@ -209,14 +237,18 @@ func (f *fakeApprovals) Get(_ context.Context, requestID string) (approvalplan.S
 	return f.summary, nil
 }
 
-func (f *fakeApprovals) Wait(_ context.Context, ids []string, _ time.Duration) ([]approvalplan.Summary, error) {
+func (f *fakeApprovals) Wait(_ context.Context, ids []string, wait time.Duration) ([]approvalplan.Summary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.waits = append(f.waits, wait)
 	if err := f.begin("wait"); err != nil {
 		return nil, err
 	}
 	if f.plan == nil || !slices.Contains(ids, f.plan.RequestID) {
 		return nil, nil
+	}
+	if f.clock != nil && f.summary.ApprovalStatus == approvalplan.ApprovalPending {
+		f.clock.Advance(wait)
 	}
 	return []approvalplan.Summary{f.summary}, nil
 }
@@ -241,6 +273,9 @@ func (f *fakeApprovals) Claim(_ context.Context, requestID, planHash string, tok
 	}
 	if err := f.checkClaimer(requestID, planHash, token); err != nil {
 		return approvalwire.ClaimAnswer{}, err
+	}
+	if f.claimStatus != "" {
+		return approvalwire.ClaimAnswer{Status: f.claimStatus}, nil
 	}
 	switch f.summary.ApprovalStatus {
 	case approvalplan.ApprovalPending:
@@ -299,6 +334,7 @@ func (f *fakeApprovals) mint() error {
 func (f *fakeApprovals) Report(_ context.Context, requestID, planHash string, token [32]byte, rep approvalwire.Report) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.sent = append(f.sent, rep)
 	if err := f.begin("report"); err != nil {
 		return err
 	}

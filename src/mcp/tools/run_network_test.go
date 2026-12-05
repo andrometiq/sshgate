@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/classify"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
@@ -45,6 +47,33 @@ func (s *networkSSH) Run(_ context.Context, host, user string, port int, cmd str
 	}
 	return []byte("output"), []byte(s.stderr), s.exit, s.err
 }
+
+// networkApprovals is the v2 approval boundary an ordinary reveal reaches: it
+// records each Submit and answers denied, so nothing is claimed or run.
+type networkApprovals struct {
+	ApprovalClient
+	drafts []approvalplan.ApprovalDraft
+}
+
+func (a *networkApprovals) Submit(_ context.Context, d approvalplan.ApprovalDraft) (approvalplan.Summary, error) {
+	a.drafts = append(a.drafts, d)
+	return approvalplan.Summary{RequestID: d.RequestID, ApprovalStatus: approvalplan.ApprovalDenied}, nil
+}
+
+// submittedReveal reports whether a v2 Submit carried a signed_reveal step.
+func submittedReveal(r *Runner) bool {
+	for _, d := range r.Approvals.(*networkApprovals).drafts {
+		for _, step := range d.CommandJob.Steps {
+			if step.Route == approvalplan.RouteSignedReveal {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type networkPhased struct{ jobplan.PhasedRunner }
+
 func networkRunner(t *testing.T, readOnly bool, capability *hostCap) (*Runner, *networkSigner, *networkSSH) {
 	t.Helper()
 	servers, err := registry.New(filepath.Join(t.TempDir(), "servers.json"))
@@ -57,7 +86,7 @@ func networkRunner(t *testing.T, readOnly bool, capability *hostCap) (*Runner, *
 	events := []string{}
 	signer := &networkSigner{events: &events}
 	ssh := &networkSSH{capability: capReply, events: &events}
-	return &Runner{Servers: servers, Sign: signer, SSH: ssh, caps: map[string]*hostCap{"test": capability}}, signer, ssh
+	return &Runner{Servers: servers, Sign: signer, SSH: ssh, Approvals: &networkApprovals{}, Phased: networkPhased{}, caps: map[string]*hostCap{"test": capability}}, signer, ssh
 }
 func networkInput() RunInput {
 	return RunInput{Alias: "test", Command: "cat /etc/hostname", Network: true, Reason: "inspect remote service"}
@@ -303,6 +332,15 @@ func TestRunNetworkProtection(t *testing.T) {
 			case "ordinary":
 				in.Network = false
 			}
+			if name == "reveal-branch" {
+				// An ordinary reveal draft needs a valid SHA256 fingerprint.
+				if err := r.Servers.Remove("test"); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.Servers.Add("test", registry.Entry{Host: "example.test", User: "user", Port: 22, Fingerprint: "SHA256:trusted-host"}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if name == "batch" {
 				_, err = r.RunBatch(context.Background(), RunBatchInput{Alias: in.Alias, Commands: []string{in.Command}, Network: true})
 			} else {
@@ -312,6 +350,8 @@ func TestRunNetworkProtection(t *testing.T) {
 			switch name {
 			case "combined-net", "reveal-branch":
 				effect = len(s.calls) == 1 && len(s.calls[0]) == 1 && !s.calls[0][0].Net
+				// After A13b an ordinary reveal reaches the v2 boundary instead.
+				effect = effect || name == "reveal-branch" && submittedReveal(r)
 			case "combined-reveal":
 				effect = len(ssh.calls) == 1 && ssh.calls[0] == sigwire.EnvelopeConfinedNet+in.Command
 			case "envelope-missing":

@@ -133,13 +133,13 @@ func TestRunBatch_SignatureCountMismatch(t *testing.T) {
 }
 
 // TestRun_SignatureCountMismatch asserts the single-command run path errors
-// when the signer returns anything other than exactly one signature, and
-// never reaches SSH.
+// when the signer releases anything other than exactly one envelope for its
+// one signed step, and never reaches SSH.
 func TestRun_SignatureCountMismatch(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name   string
-		signed int // number of bogus signatures the fake returns
+		signed int // number of envelopes the fake releases
 	}{
 		{"zero signatures", 0},
 		{"two signatures", 2},
@@ -148,23 +148,26 @@ func TestRun_SignatureCountMismatch(t *testing.T) {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			r := newRegistryWith(t, "h1", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()})
-			sigs := make([]signpkg.Signed, c.signed)
-			for i := range sigs {
-				sigs[i] = signpkg.Signed{Cmd: "rm /tmp/x", Sig: "SSHGATE_SIG:a:b"}
+			fx := newSyncFixture(t)
+			a := fx.approvals
+			a.fail = func(kind string, _ int) error {
+				if kind == "claim" && a.signatures == nil {
+					if err := a.mint(); err != nil {
+						return err
+					}
+					a.signatures = append(a.signatures, a.signatures...)[:c.signed]
+				}
+				return nil
 			}
-			sign := &fakeSign{signed: sigs}
-			ssh := &fakeSSH{}
-			runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
 
-			_, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"})
+			out, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 			if err == nil {
 				t.Fatalf("Run with %d signatures = nil; want error", c.signed)
 			}
-			if !strings.Contains(err.Error(), "expected 1 signature") {
-				t.Errorf("err = %v; want 'expected 1 signature; got %d'", err, c.signed)
+			if !strings.Contains(err.Error(), "do not match the approved plan") || out.Denial == nil || out.Denial.VerdictClass != tools.VerdictSignerIncompatible {
+				t.Errorf("err = %v, Denial %+v; want the signer_incompatible plan mismatch", err, out.Denial)
 			}
-			if len(ssh.callHistory) != 0 {
+			if fx.phased.count() != 0 {
 				t.Error("SSH was called despite a signature-count mismatch")
 			}
 		})

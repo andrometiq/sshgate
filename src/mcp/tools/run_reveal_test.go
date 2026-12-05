@@ -6,35 +6,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
-	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
-// TestRun_RevealThreadsRevealAndReason pins that RunInput.Reveal=true threads
-// BOTH the reveal flag and the mandatory reason into the sign request — and
-// forces the SIGNING path even for a read-classified command (a reveal of
+// TestRun_RevealThreadsRevealAndReason pins that RunInput.Reveal=true puts
+// BOTH the reveal route and the mandatory reason into the approval plan — and
+// forces the SIGNED path even for a read-classified command (a reveal of
 // `cat secret.env` would otherwise go direct/unsigned and the gate would never
-// see the flag). Reveal is signed-only by construction.
+// see the flag). Reveal is signed-only by construction; the claimed envelope
+// is what runs.
 func TestRun_RevealThreadsRevealAndReason(t *testing.T) {
 	t.Parallel()
-	const wantFP = "SHA256:prodHostKeyFingerprintAAAAAAAAAAAAAAAAAAAAAA"
-	r := newRegistryWith(t, "h1", registry.Entry{
-		Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now(), Fingerprint: wantFP,
-	})
-	// cat classifies as a READ; reveal must still route it through Sign.
+	fx := newSyncFixture(t)
+	fx.phased.stdout = "SECRET=hunter2\n"
+	// cat classifies as a READ; reveal must still route it through approval.
 	const cmd = "cat /etc/secret.env"
-	payload := sigwire.SigPayload{Cmd: cmd, TS: 1, Exp: 60, Nonce: "abc", Host: wantFP, Reveal: true}
-	wire, err := sigwire.EncodeSigned([]byte("0123456789012345678901234567890123456789012345678901234567890123"), payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sign := &fakeSign{signed: []signpkg.Signed{{Cmd: cmd, Sig: wire}}}
-	ssh := &fakeSSH{stdout: []byte("SECRET=hunter2\n"), exit: 0}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
-
-	out, err := runner.Run(context.Background(), tools.RunInput{
+	out, err := fx.runner.Run(context.Background(), tools.RunInput{
 		Alias:   "h1",
 		Command: cmd,
 		Reveal:  true,
@@ -43,24 +33,22 @@ func TestRun_RevealThreadsRevealAndReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if !sign.signCalled {
-		t.Fatal("reveal must go through the signing path (sign was not called)")
+	a := fx.approvals
+	if len(a.drafts) != 1 {
+		t.Fatal("reveal must go through the approval path (no Submit)")
 	}
-	if len(sign.gotCmds) != 1 {
-		t.Fatalf("got %d cmds; want 1 (reveal is single-command only)", len(sign.gotCmds))
+	if steps := a.drafts[0].CommandJob.Steps; len(steps) != 1 || steps[0].Route != approvalplan.RouteSignedReveal {
+		t.Fatalf("draft steps = %+v; want one signed_reveal step (reveal is single-command only)", steps)
 	}
-	if !sign.gotCmds[0].Reveal {
-		t.Errorf("sign CmdReq.Reveal = false; want true")
+	if a.drafts[0].Rationale != "need to confirm the DB password value" {
+		t.Errorf("plan reason = %q; want the supplied reason", a.drafts[0].Rationale)
 	}
-	if sign.gotCmds[0].Reason != "need to confirm the DB password value" {
-		t.Errorf("sign CmdReq.Reason = %q; want the supplied reason", sign.gotCmds[0].Reason)
+	if fp := a.drafts[0].CommandJob.Steps[0].Target.TrustedHostFingerprint; fp != syncFingerprint {
+		t.Errorf("plan fingerprint = %q; want registry fingerprint %q", fp, syncFingerprint)
 	}
-	if sign.gotCmds[0].Host != wantFP {
-		t.Errorf("sign CmdReq.Host = %q; want registry fingerprint %q", sign.gotCmds[0].Host, wantFP)
-	}
-	// The SSH side receives the signed wire prefix even though cmd is a read.
-	if !strings.HasPrefix(ssh.gotCmd, "SSHGATE_SIG:") {
-		t.Errorf("ssh got cmd %q; expected signed prefix for a reveal", ssh.gotCmd)
+	// The SSH side receives the claimed envelope even though cmd is a read.
+	if len(fx.phased.execs) != 1 || fx.phased.execs[0].Wire != a.signatures[0]+" "+cmd {
+		t.Errorf("dispatches = %+v; want the claimed reveal envelope", fx.phased.execs)
 	}
 	if out.Kind != "write" {
 		t.Errorf("Kind = %q; want write (reveal forces the signed path)", out.Kind)
@@ -97,10 +85,9 @@ func TestRun_NormalCommandRevealedFalse(t *testing.T) {
 // must always carry a human justification.
 func TestRun_RevealRequiresReason(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &fakeSign{}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	fx := newSyncFixture(t)
+	sign, runner := &fakeSign{}, fx.runner
+	runner.Sign = sign
 
 	for _, reason := range []string{"", "   ", "\t\n"} {
 		out, err := runner.Run(context.Background(), tools.RunInput{
@@ -120,36 +107,30 @@ func TestRun_RevealRequiresReason(t *testing.T) {
 			out.Denial.RequiredAction != tools.ActionProvideReason {
 			t.Errorf("reveal with reason %q: out.Denial=%+v; want reveal_needs_reason/provide_reason", reason, out.Denial)
 		}
-		if sign.signCalled {
-			t.Errorf("reveal with reason %q: sign must NOT be called when validation fails", reason)
+		if sign.signCalled || len(fx.approvals.calls) != 0 {
+			t.Errorf("reveal with reason %q: no signer call may be made when validation fails", reason)
 		}
 	}
 }
 
-// TestRun_NoRevealLeavesFlagFalse pins that an ordinary write (no reveal) keeps
-// CmdReq.Reveal=false and Reason empty — the common path is unchanged.
+// TestRun_NoRevealLeavesFlagFalse pins that an ordinary write (no reveal) is
+// a signed_write step with a reveal=false envelope, and its plan reason is the
+// input's — the common path is unchanged apart from the now-required reason.
 func TestRun_NoRevealLeavesFlagFalse(t *testing.T) {
 	t.Parallel()
-	const wantFP = "SHA256:prodHostKeyFingerprintAAAAAAAAAAAAAAAAAAAAAA"
-	r := newRegistryWith(t, "h1", registry.Entry{
-		Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now(), Fingerprint: wantFP,
-	})
-	payload := sigwire.SigPayload{Cmd: "rm /tmp/x", TS: 1, Exp: 60, Nonce: "abc", Host: wantFP}
-	wire, _ := sigwire.EncodeSigned([]byte("0123456789012345678901234567890123456789012345678901234567890123"), payload)
-	sign := &fakeSign{signed: []signpkg.Signed{{Cmd: "rm /tmp/x", Sig: wire}}}
-	ssh := &fakeSSH{stdout: []byte("ok\n"), exit: 0}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
-
-	if _, err := runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x"}); err != nil {
+	fx := newSyncFixture(t)
+	if _, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(sign.gotCmds) != 1 {
-		t.Fatalf("got %d cmds; want 1", len(sign.gotCmds))
+	a := fx.approvals
+	if len(a.drafts) != 1 || len(a.signatures) != 1 {
+		t.Fatalf("drafts %d, signatures %d; want 1 each", len(a.drafts), len(a.signatures))
 	}
-	if sign.gotCmds[0].Reveal {
-		t.Errorf("ordinary write CmdReq.Reveal = true; want false")
+	_, payload, err := sigwire.DecodeSigned(a.signatures[0])
+	if a.drafts[0].CommandJob.Steps[0].Route != approvalplan.RouteSignedWrite || err != nil || payload.Reveal {
+		t.Errorf("ordinary write route %q, envelope reveal %v; want signed_write, false", a.drafts[0].CommandJob.Steps[0].Route, payload.Reveal)
 	}
-	if sign.gotCmds[0].Reason != "" {
-		t.Errorf("ordinary write CmdReq.Reason = %q; want empty", sign.gotCmds[0].Reason)
+	if a.drafts[0].Rationale != "clean up" {
+		t.Errorf("ordinary write plan reason = %q; want the input's", a.drafts[0].Rationale)
 	}
 }
