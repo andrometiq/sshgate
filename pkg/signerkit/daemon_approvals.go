@@ -73,6 +73,7 @@ type ApprovalRuntime struct {
 	closeErr        error
 	forwardCalls    sync.WaitGroup
 	wait            func(context.Context, time.Duration) bool
+	snapshots       *lifecycle.Snapshots // outlives generations (gap ruling #29)
 }
 
 // NewApprovalRuntime retains ownership even when initial loading fails. Status
@@ -87,7 +88,7 @@ func NewApprovalRuntime(c ApprovalRuntimeConfig) (*ApprovalRuntime, error) {
 	}
 	c.AllowedUIDs = slices.Clone(c.AllowedUIDs)
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &ApprovalRuntime{config: c, ctx: ctx, cancel: cancel, done: make(chan struct{}), wait: waitApprovalRecovery}
+	r := &ApprovalRuntime{config: c, ctx: ctx, cancel: cancel, done: make(chan struct{}), wait: waitApprovalRecovery, snapshots: lifecycle.NewSnapshots()}
 	if c.Forwarder == nil {
 		if err := r.rebuild(); err != nil {
 			r.cause = approvalRecoveryCause(err)
@@ -143,9 +144,14 @@ func (r *ApprovalRuntime) rebuild() error {
 		return context.Canceled
 	}
 	r.engine, r.cause = engine, nil
+	// A new generation invalidates every deny-all and cancel snapshot.
+	r.snapshots.Invalidate()
 	r.mu.Unlock()
 	return nil
 }
+
+// Snapshots is the deny-all and cancel snapshot owner for D1b's commands.
+func (r *ApprovalRuntime) Snapshots() *lifecycle.Snapshots { return r.snapshots }
 
 // Current resolves a generation for one operation. Never cache it across calls.
 // A previously returned engine permanently refuses work after its stop latch.

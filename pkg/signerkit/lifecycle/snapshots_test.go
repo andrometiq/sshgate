@@ -12,6 +12,7 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 const otherAdmin = "telegram:43"
@@ -421,5 +422,79 @@ func TestSnapshotGenerationStopMidConfirm(t *testing.T) {
 	}
 	if pending, _ := recovered.Pending(); len(pending) != 2 {
 		t.Fatal("an expired confirmation canceled")
+	}
+}
+
+// /pending's v1 rows: delivered, undecided cards only, oldest first. Listing
+// changes nothing, and v1 requests are never deny-all items (R-Q4).
+func TestLegacyPendingListsLiveCardsOnly(t *testing.T) {
+	e, clock, _, _ := engineFixture(t)
+	defer closeLegacyFixture(e)
+	older, _ := legacyRequest(t, e, context.Background(), 7, "older", true)
+	clock.Advance(time.Second)
+	legacyRequest(t, e, context.Background(), 8, "preparing", false)
+	newer, tap := legacyRequest(t, e, context.Background(), 8, "newer", true)
+	_, decide := legacyRequest(t, e, context.Background(), 9, "decided", true)
+	legacyTap(t, e, decide)
+	ctx, disconnect := context.WithCancel(context.Background())
+	legacyRequest(t, e, ctx, 9, "disconnected", true)
+	disconnect()
+	pending, err := e.legacy.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []LegacyPending{
+		{Handle: older.handle, RequestID: "older", Principal: "local-uid:7", Remaining: sigwire.ApprovalWindow - time.Second},
+		{Handle: newer.handle, RequestID: "newer", Principal: "local-uid:8", Remaining: sigwire.ApprovalWindow},
+	}
+	if !reflect.DeepEqual(pending, want) {
+		t.Fatalf("legacy pending:\n got %+v\nwant %+v", pending, want)
+	}
+	if _, err := NewSnapshots().DenyAll(e, st.Admin, 10); !errors.Is(err, ErrNothingPending) {
+		t.Fatalf("deny-all over v1 requests only: %v", err)
+	}
+	clock.Advance(sigwire.ApprovalWindow - time.Second)
+	pending, err = e.legacy.Pending()
+	if err != nil || len(pending) != 1 || pending[0].Handle != newer.handle || pending[0].Remaining != time.Second {
+		t.Fatalf("past its window: %+v %v", pending, err)
+	}
+	if !legacyTap(t, e, tap).Resolved {
+		t.Fatal("a listed request was no longer tappable")
+	}
+	e.legacy.Close()
+	if _, err := e.legacy.Pending(); err == nil {
+		t.Fatal("pending after Close")
+	}
+}
+
+// A v1 row carries its delivered card's frozen detail (hashes, reasons,
+// metadata) as copies, and never the card's challenge.
+func TestLegacyPendingCarriesCardDetailNotChallenge(t *testing.T) {
+	e, n := preparedFixture(t)
+	r := reservePrepared(t, e, 201)
+	n.artifact = preparedArtifact(t, r)
+	if err := e.DeliverLegacy(r, n.artifact); err != nil {
+		t.Fatal(err)
+	}
+	card := n.artifact.Data()
+	pending, err := e.legacy.Pending()
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending: %+v %v", pending, err)
+	}
+	want := LegacyPending{Handle: card.Context.Handle, RequestID: legacyInstanceID(201), Principal: "local-uid:7", Remaining: sigwire.ApprovalWindow, Inputs: card.Inputs, SignDigest: card.SignDigest, Metadata: card.Context.Metadata}
+	if !reflect.DeepEqual(pending[0], want) {
+		t.Fatalf("row:\n got %+v\nwant %+v", pending[0], want)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", pending), card.Context.Challenge) {
+		t.Fatal("a v1 row carries its card's challenge")
+	}
+	pending[0].Inputs[0].Reason = "changed"
+	pending[0].Metadata[0] = 'X'
+	again, err := e.legacy.Pending()
+	if err != nil || !reflect.DeepEqual(again[0], want) {
+		t.Fatalf("a caller's change reached the request: %+v %v", again, err)
+	}
+	if !legacyTap(t, e, reservationVote(r)).Resolved {
+		t.Fatal("a listed request was no longer tappable")
 	}
 }

@@ -1,11 +1,14 @@
 package lifecycle
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -115,6 +118,48 @@ func (e *LegacyService) Close() error {
 	e.assistPool.Close()
 	e.joined.Wait()
 	return nil
+}
+
+// LegacyPending is one undecided v1 request whose card is out, as /pending
+// lists it. A v1 request is never a deny-all or cancel item (R-Q4): it is
+// decided on its own card or expires with its 5 min window. The detail is
+// copied from the delivered card; the card's challenge is never included.
+type LegacyPending struct {
+	Handle    string // its card's handle
+	RequestID string
+	Principal string // local-uid:<uid>
+	Remaining time.Duration
+	// Sign requests: each command's frozen input (its hash and reason) and the
+	// digest binding them. Grant, transfer and register-key requests have none.
+	Inputs     []ap.LegacySignInput
+	SignDigest string
+	Metadata   []byte // adapter-encoded, as on the card
+}
+
+// Pending lists the undecided v1 requests with a delivered card, oldest
+// first. It only reads: a request past its window is left out, not resolved.
+func (e *LegacyService) Pending() ([]LegacyPending, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return nil, unavailable()
+	}
+	now := e.now()
+	out := make([]LegacyPending, 0, len(e.requests))
+	for handle, r := range e.requests {
+		if r.live && r.ctx.Err() == nil && now.Elapsed < r.deadline {
+			row := LegacyPending{Handle: handle, RequestID: r.owner.requestID, Principal: "local-uid:" + strconv.FormatUint(uint64(r.owner.uid), 10), Remaining: r.deadline - now.Elapsed}
+			if r.artifact != nil {
+				data := r.artifact.Data() // a deep copy
+				row.Inputs, row.SignDigest, row.Metadata = data.Inputs, data.SignDigest, data.Context.Metadata
+			}
+			out = append(out, row)
+		}
+	}
+	slices.SortFunc(out, func(a, b LegacyPending) int {
+		return cmp.Or(cmp.Compare(a.Remaining, b.Remaining), strings.Compare(a.Handle, b.Handle))
+	})
+	return out, nil
 }
 
 // HasHandle includes tombstones so a resolved legacy card retains its owner.
