@@ -12,7 +12,10 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/classify"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
@@ -139,6 +142,20 @@ type TransferClient interface {
 	Transfer(ctx context.Context, requestID string, req signpkg.TransferReq) (signpkg.TransferResult, error)
 }
 
+// ApprovalClient is the v2 approval plane the write tools' synchronous
+// coordinators use (spec A13b): the subset of *sign.ApprovalClient they call.
+// Its errors are that client's typed set (approvalwire.ErrBusy,
+// ErrStorageUncertain, ErrSignerIncompatible, ErrResponseLost, a
+// *approvalwire.WireError, sign's dial errors). It never retries; the
+// coordinator owns the retry rule.
+type ApprovalClient interface {
+	Submit(ctx context.Context, draft approvalplan.ApprovalDraft) (approvalplan.Summary, error)
+	Get(ctx context.Context, requestID string) (approvalplan.Summary, error)
+	Wait(ctx context.Context, ids []string, wait time.Duration) ([]approvalplan.Summary, error)
+	Claim(ctx context.Context, requestID, planHash string, claimToken [32]byte) (approvalwire.ClaimAnswer, error)
+	Report(ctx context.Context, requestID, planHash string, claimToken [32]byte, rep approvalwire.Report) error
+}
+
 // Runner is the sshgate.run tool implementation. All fields must be
 // non-nil before calling Run; the MCP entry point sets them at
 // startup.
@@ -150,6 +167,12 @@ type Runner struct {
 	Servers *registry.Servers
 	Sign    SignClient
 	SSH     SSHRunner
+
+	// Approvals is the v2 approval plane (Submit, Get, Wait, Claim, Report)
+	// that the write tools move to from Sign (spec A13b). Sign stays for
+	// revoke_grant, list_grants and run(network:true). Production wires a
+	// *sign.ApprovalClient on the same socket as Sign.
+	Approvals ApprovalClient
 
 	// SSHStdin streams the new gate binary on the SSH session's stdin. It is
 	// used ONLY by update_gate (the one gated command that carries channel

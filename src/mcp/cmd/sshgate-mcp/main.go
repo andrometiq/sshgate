@@ -156,6 +156,7 @@ func buildServer(cfgRoot, socketPath string, logger *log.Logger) (*mcp.Server, e
 	runner := &tools.Runner{
 		Servers:               servers,
 		Sign:                  signer,
+		Approvals:             &signpkg.ApprovalClient{SocketPath: socketPath},
 		SSH:                   sshClient,
 		SSHStdin:              sshClient,
 		Xfer:                  signer,
