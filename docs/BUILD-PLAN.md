@@ -201,11 +201,8 @@ against its full contract, race tests).
   `gitleaks detect -c .gitleaks.toml --log-opts="origin/<branch>..HEAD"`, then run the remaining
   preflight targets. The scan range or a path-scoped allowlist for those fixtures is a follow-up.
 - `TestHumanVoteOrdinaryWorkerLifecycle` can flake (401) under full `make test` load.
-- Two more load flakes seen once on 2026-11-01 under heavy machine load (each passed alone, 10/10
-  and 3/3): `TestRestartAfterFastClockCorrectionKeepsWindow` (`src/signer/cmd/sshgate-signer-telegram`,
-  compares raw record bytes 200 ms after restart, so a late flusher write fails it) and
-  `TestMemStoreConformance/Grants/elapsed` (`pkg/signerkit/lifecycle/lifecycletest`, a bounded
-  wait in `grants.go:29`). Both need event-anchored waits instead of fixed sleeps.
+- `TestCommandJobMaximumCaptureAndReportAfterBodyRemoval` (`src/executor`) has a 30 s wall-clock deadline and took
+  15-29 s under load (timed out once on 2026-12-06); raise it to an effect-wait bound in C2f.
 - The hosted v2 pending query does a full scan; an index waits for the next hosted migration.
 - Callback taps from non-allowed members of a group-linked legacy chat are still answered per tap
   (accepted limitation).

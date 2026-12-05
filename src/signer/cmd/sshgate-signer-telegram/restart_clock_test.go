@@ -151,6 +151,16 @@ func (s *clockSigner) stop() {
 
 func (s *clockSigner) restart() { s.stop(); s.start() }
 
+// reconcile runs the due pass now instead of waiting for Run's ticker. Short
+// of a Claim, only Clock writes a time fact (expiry, window_closed, an Erase),
+// and on the frozen fake clock startup and this pass see any later reading.
+func (s *clockSigner) reconcile() {
+	s.t.Helper()
+	if err := s.engine.Reconcile(); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
 func (s *clockSigner) key(n int) string { return ap.RecordKey(st.PrincipalA, st.ID(n)) }
 
 func (s *clockSigner) raw(n int) []byte {
@@ -204,6 +214,12 @@ func (s *clockSigner) wait(what string, ready func() bool) {
 func (s *clockSigner) settle(n int) lifecycle.Notification {
 	s.t.Helper()
 	s.clock.Advance(5 * time.Second)
+	return s.revised(n)
+}
+
+// revised waits for record n's delivered revision-1 card.
+func (s *clockSigner) revised(n int) lifecycle.Notification {
+	s.t.Helper()
 	partsHandle := ap.CardHandleFor(s.key(n), 0)
 	var card lifecycle.Notification
 	s.wait("the revision-1 card", func() bool {
@@ -219,7 +235,8 @@ func (s *clockSigner) settle(n int) lifecycle.Notification {
 	return card
 }
 
-// vote taps Approve on the card and waits until the decision is audited.
+// vote taps Approve on the card and waits until the decision, its status
+// edit and both audit events are committed, so a stop leaves no work behind.
 func (s *clockSigner) vote(n int, card lifecycle.Notification) {
 	s.t.Helper()
 	msg := *s.load(n).Payload.CardEntries[0].MsgID
@@ -227,7 +244,16 @@ func (s *clockSigner) vote(n int, card lifecycle.Notification) {
 	if err != nil || answer.Noise {
 		s.t.Fatalf("approve %d: %+v %v", n, answer, err)
 	}
-	s.wait("the audited decision", func() bool { return !ap.Unflushed(s.load(n)) })
+	s.wait("the audited decision and status edit", func() bool { return s.idle(n) })
+}
+
+// idle reports that no effect has work left for record n at this reading: no
+// time fact, notify step, shed or delete is due and every event is audited.
+// A pending record mid-send also plans no step; wait for its card first.
+func (s *clockSigner) idle(n int) bool {
+	rec := s.load(n)
+	w := ap.Next(rec, ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}, st.Epoch(99), ap.LocalSettings, false)
+	return !ap.Unflushed(rec) && !w.Clock && w.Notify.Kind == ap.NotifyNone && !w.Shed && !w.Delete
 }
 
 func (s *clockSigner) approve(n int) { s.vote(n, s.settle(n)) }
@@ -256,10 +282,11 @@ func TestRestartClockBehind(t *testing.T) {
 	if answer := s.claim(3, claimed); answer.Claim != ap.ClaimSignatures {
 		t.Fatalf("first claim %+v", answer)
 	}
-	// Let the claim's status edit and audit flush land before the stop.
-	s.wait("the claimed record to settle", func() bool {
-		rec := s.load(3)
-		return !ap.Unflushed(rec) && len(rec.Payload.StatusEdits) == 2
+	// Let the claim's status edit, pending record 1's card edit and their
+	// audit flushes land before the stop.
+	s.revised(1)
+	s.wait("the records to settle", func() bool {
+		return s.idle(1) && s.idle(3) && len(s.load(3).Payload.StatusEdits) == 2
 	})
 	s.stop()
 	before := s.snapshot()
@@ -271,7 +298,7 @@ func TestRestartClockBehind(t *testing.T) {
 	if n := s.engine.FutureDatedAtStartup(); n != 2 {
 		t.Fatalf("future-dated records reported at Startup: %d, want 2", n)
 	}
-	time.Sleep(200 * time.Millisecond)
+	s.reconcile()
 	if after := s.snapshot(); len(after) != len(before) {
 		t.Fatal("startup wrote a record")
 	} else {
@@ -279,6 +306,11 @@ func TestRestartClockBehind(t *testing.T) {
 			if !bytes.Equal(after[name], data) {
 				t.Fatalf("startup rewrote %s:\nbefore %s\nafter  %s", name, data, after[name])
 			}
+		}
+	}
+	for n := 1; n <= 3; n++ {
+		if !s.idle(n) {
+			t.Fatalf("restart left work that would rewrite record %d", n)
 		}
 	}
 	s.submit(4, 60) // accepted at once
@@ -332,7 +364,7 @@ func TestRestartClockAhead(t *testing.T) {
 
 	s.clock.StepWall(-time.Hour - time.Minute)
 	s.start()
-	time.Sleep(200 * time.Millisecond)
+	s.reconcile()
 	// The flusher may advance audited_through; no committed fact may change.
 	for n, before := range []ap.R1{unclaimed, erased, pending} {
 		after := s.load(n + 1)
@@ -357,10 +389,13 @@ func TestRestartAfterFastClockCorrectionKeepsWindow(t *testing.T) {
 	s.stop()
 	approved := s.raw(1)
 	s.start() // 13:10:30
-	time.Sleep(200 * time.Millisecond)
+	s.reconcile()
 	rec := s.load(1)
-	if !bytes.Equal(s.raw(1), approved) || rec.Header.Mint != nil {
-		t.Fatalf("restart wrote window_closed or an erase: %+v", rec.Header.Mint)
+	if after := s.raw(1); !bytes.Equal(after, approved) || rec.Header.Mint != nil {
+		t.Fatalf("restart wrote window_closed or an erase: %+v\nbefore %s\nafter  %s", rec.Header.Mint, approved, after)
+	}
+	if !s.idle(1) {
+		t.Fatal("restart left work that would rewrite the record")
 	}
 	s.clock.Advance(10 * time.Second) // 13:10:40
 	if answer := s.claim(1, sum); answer.Claim != ap.ClaimSignatures {
