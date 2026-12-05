@@ -59,5 +59,38 @@ that defensive path.
 hosted server behind the local daemon socket (test-only imports). One SQLite busy
 answer on each of Submit, Claim and Report is resent byte-identically, and the job
 still runs once and ends `succeeded` with an accepted report.
-Process crash hooks have separate prerequisites. The contention measurement
-remains behind `sshgate_perf` and is not part of the race suite.
+The contention measurement remains behind `sshgate_perf` and is not part of
+the race suite.
+
+## Fault cutpoints
+
+Process crash cuts use `internal/faultpoint` and exist only in builds tagged
+`sshgate_faults`; `SSHGATE_TEST_FAULT=<cut>` selects one. A cut fires at its
+first occurrence in the process, so a test picks the job shape that makes the
+first occurrence the one it wants. Exit cuts end the process with 86. The two
+uncertain cuts poison the job store for real on the marker commit only;
+`Serve` returns the error and the process exits 1.
+
+| Cut | The process dies |
+|---|---|
+| `executor.before-submit` | just before the actor sends Submit |
+| `executor.before-ack` | after Submit answered, before its `SignerAck` commits |
+| `executor.before-claim` | after approval, just before Claim |
+| `executor.after-marker` | after a step marker commits, before `Start` |
+| `executor.during-step` | at a step's first stdout byte, after `Start`; every leg, transfers included, must stay behind the actor's `RunPhasedTo` wrapper that places it |
+| `executor.before-result` | after a step ran, before its result commits |
+| `executor.after-result` | after any result commits: a run, a check failure, an expired Claim |
+| `executor.before-report-result` | after the report was answered, before `report_result` commits |
+| `executor.marker-uncertain-landed` | a marker commit writes, then reports uncertain |
+| `executor.marker-uncertain-unlanded` | a marker commit reports uncertain without writing |
+
+Cut names are string literals, never computed, so a release build keeps no
+trace of them. Later tests use these names and add no cuts.
+`TestExecutorFaultCuts` builds `testdata/faultexec` (the executor's startup
+plus the command workers, with a fake SSH) with the tag, kills it at each cut
+against the hosted-proxy signer, and restarts it on the same files without a
+fault.
+`TestFaultCutsAreLiteral` checks that the production cuts are this table's
+literals. `TestExecutorReleaseBuildCarriesNoCuts` builds the executor binary
+untagged, with no `faultpoint` symbol, cut name or `SSHGATE_TEST_FAULT`, and
+tagged, carrying every one.

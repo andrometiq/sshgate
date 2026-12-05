@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/karthikeyan5/sshgate/internal/faultpoint"
 	"github.com/karthikeyan5/sshgate/internal/securestate"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"golang.org/x/sys/unix"
@@ -168,7 +169,15 @@ func (s *JobStore) Commit(job approvalplan.R2) error {
 	if err != nil {
 		return err
 	}
+	// Uncertain marker-commit cuts (README "Fault cutpoints"): the store is
+	// poisoned for real, before or after the write lands.
+	if fault := faultpoint.Error("executor.marker-uncertain-unlanded", securestate.ErrCommitUncertain); fault != nil && pendingMarker(job) {
+		return s.mutationError(fault)
+	}
 	err = s.update(func(tx *securestate.Transaction) error { return tx.WriteFile(key, body, approvalplan.R2Max) })
+	if fault := faultpoint.Error("executor.marker-uncertain-landed", securestate.ErrCommitUncertain); err == nil && fault != nil && pendingMarker(job) {
+		err = fault
+	}
 	if err != nil {
 		return s.mutationError(err)
 	}
@@ -196,6 +205,16 @@ func (s *JobStore) Remove(requestID string) error {
 	}
 	delete(s.files, key)
 	return nil
+}
+
+// pendingMarker reports a step marked but without its result.
+func pendingMarker(job approvalplan.R2) bool {
+	for _, step := range job.Steps {
+		if step.Marker != nil && step.Result == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *JobStore) mutationError(err error) error {

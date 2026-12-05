@@ -9,6 +9,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/internal/faultpoint"
 	"github.com/karthikeyan5/sshgate/internal/securestate"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
@@ -215,6 +216,7 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 	case ap.JobActSubmit, ap.JobActObserve:
 		var summary ap.Summary
 		if action.Kind == ap.JobActSubmit {
+			faultpoint.Exit("executor.before-submit")
 			summary, err = s.commandSigner.Submit(ctx, job.Draft)
 		} else {
 			summary, err = s.commandSigner.Get(ctx, job.RequestID)
@@ -234,6 +236,7 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 		var token [32]byte
 		copy(token[:], raw)
 		if action.Kind == ap.JobActClaim {
+			faultpoint.Exit("executor.before-claim")
 			claim, err = s.commandSigner.Claim(ctx, job.RequestID, job.SignerAck, token)
 			answer.Claim, answer.Class = claim.Status, claim.Class
 			if err == nil && claim.Status == ap.ClaimSignatures {
@@ -417,11 +420,25 @@ func (a *commandActor) commit(command ap.JobCommand) error {
 	if !answer.Changed {
 		return nil
 	}
+	// Process fault cuts (README "Fault cutpoints"); no-ops in release builds.
+	switch command.(type) {
+	case ap.SignerAck:
+		faultpoint.Exit("executor.before-ack")
+	case ap.RecordResult:
+		faultpoint.Exit("executor.before-result")
+	case ap.SettleReport:
+		faultpoint.Exit("executor.before-report-result")
+	}
 	if err := s.store.Commit(next); err != nil {
 		return err
 	}
-	if _, ok := command.(ap.MarkDelivered); ok {
+	switch command.(type) {
+	case ap.MarkDelivered:
 		delete(s.deliveries, a.id)
+	case ap.MarkStep:
+		faultpoint.Exit("executor.after-marker")
+	case ap.RecordResult:
+		faultpoint.Exit("executor.after-result")
 	}
 	s.jobCommittedLocked(next)
 	return nil
@@ -447,7 +464,21 @@ func (a *commandActor) RunPhasedTo(ctx context.Context, host, user string, port 
 		}
 		return nil
 	}
+	if faultpoint.Error("executor.during-step", errDuringStep) != nil {
+		stdout = duringStepWriter{stdout}
+	}
 	return a.service.commandSSH.RunPhasedTo(ctx, host, user, port, wire, stdin, preStart, stdout, stderr)
+}
+
+var errDuringStep = errors.New("executor: during-step cut")
+
+// duringStepWriter kills the process at the step's first output byte, after
+// Start. Release builds never construct it.
+type duringStepWriter struct{ io.Writer }
+
+func (w duringStepWriter) Write(p []byte) (int, error) {
+	faultpoint.Exit("executor.during-step")
+	return w.Writer.Write(p)
 }
 
 // Delivery is queued only after the response write succeeds; Await itself
