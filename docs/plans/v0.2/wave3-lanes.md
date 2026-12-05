@@ -88,6 +88,8 @@ A13b → PhaseA-close; A6..A13b all → PhaseA-close
 B1s → B1w → B2 → PhaseB-close
 B2  → D1a* → D1b               [D1a: Phase C end; §5 Q10]
 C1  → C2, C3, C4; C2 → C3 (merge-only)
+A13c → A13b c5/c6; A13c → C2f–C2i (merged into wi2/c2 first)   [Q3 port, §3.6]
+C2 fault-hook commit (ruling 41) → C2h; C2i goldens → C3 (cut)   [Q3 port, §3.6]
 C2, C3, C4 → C5 → PhaseC-close
 PhaseA-close, PhaseB-close, PhaseC-close, D1b, D2, A0b → D3
 ```
@@ -335,12 +337,14 @@ E45-E51, E64, E65)**
   `make test-srcmut SRCMUT=P-S-HOSTED-NET`.
 
 **A13b — MCP synchronous migration, code (spec `:1897-1970`; K3, K12, K13; E10-E12, E25-E27)**
-- **Base:** after A12 and A13a (contains M1). **§7:** the A13a/A13b bullet: `run` with
+- **Base:** after A12 and A13a (contains M1), and, for c5-c6, A13c. **§7:** the A13a/A13b bullet: `run` with
   `network:true` keeps P4.4's routing and its single v1 `Sign` call; `StepOutcome` unused for it.
 - **Owns:** `src/mcp/tools/**`, `src/mcp/server.go`, `src/mcp/*_test.go`,
   `src/mcp/cmd/sshgate-mcp/main.go`, `tests/integration/**` **except
   `tests/integration/setup_test.go`** (C4's), and **one entry** of `scripts/srcmut/sets/p44.json`
   (`reveal-net-via-reveal-branch`, only if the port below needs it). Docs move to A13b-docs.
+  (Q3 port) When the journey is already on integration as A13b c3 is cut, also the named
+  exceptions `tests/journey/sync_test.go` (c3) and `tests/journey/transfer_test.go` (c6) (§3.6).
 - **Signed network execution stays command-free (review-1 #1).** Today `execNetwork`
   (`netroute.go:79`) sends the signed envelope through `SSH.Run` and wraps its error; `x/crypto/ssh`
   puts the whole command in an exec-request rejection, and `server.go:326` logs the error and returns
@@ -377,12 +381,156 @@ E45-E51, E64, E65)**
   ported leaf); every `TestRunNetwork*` test unedited except the named `reveal-branch` port; then
   the orchestrator runs `flock $LOCK make test-integration`.
 
+- **Q3 = NO growth (owner 2026-11-01; folded 2026-12-06):** c2, c3, c5, c6 and c7 grow, and c5
+  and c6 start after A13c is merged into this branch. The contract for the growth and the journey
+  edits is in §3.6.
+
+**A13c — jobplan v2 completion (Q3 port; spec E29a; design §1, §3.3, §4.2; rulings Q3-O1 to Q3-O17)**
+- **Base:** integration `756298d`. *(Fold note 2026-12-06: cut from the integration tip after this
+  fold, as `docs/BUILD-PLAN.md` step 2 says. Integration has since merged C2 commits a–e, so C2's
+  ruling-36 hunk is already in `outcome.go`, and the three §1.6 texts sit at its lines 117, 153 and
+  174. The `git diff` checks below are against the lane's actual base.)*
+- **Why a lane (Q3-O10):** A13b and C2 both need the same jobplan code. One writer per file means
+  one lane owns the new jobplan code and both consumers merge it. A13c replaces ruling 17's
+  "jobplan annotation edits need an exception for A13b".
+- **Owns:** `src/mcp/jobplan/**` **except** `remediation_test.go`, `draft.go` and `draft_test.go`;
+  `outcome.go` and `outcome_test.go` only for the named serial edit of design §1.6.
+  - New files: `receipts.go`, `annotations.go`, `postcond.go`, `transfer.go` and their tests.
+  - Edits: `capture.go` (evidence head and overflow) and `runner.go` (the `AdminOutcome` call, the
+    exit-code rule of Q3-O14, `Dispatch.StreamedLen`, `StepExecution.Receipt`, `SetOnRelease`).
+- **Must not touch:** the three excluded jobplan files, any other line of `outcome.go` or
+  `outcome_test.go`, `src/mcp/ssh/**` (`RunPhased` already takes stdin, `phased.go:30,38`),
+  `src/approvalplan/**`, `src/executor/**`, `src/mcp/tools/**` and `src/gate/**`.
+- **Exact texts:** the annotation constants of design §1.2 (rows T1-T16) and §1.3 (rows A1-A5 and
+  U1a-U7, and `AnnRevokeRegistryKept`), the receipt grammars of §1.4, the `VerifyTransferLegs`
+  checks of §3.3 and the three sync `Message` texts of §1.6 are binding as written there.
+- **Mechanism (design §1.1):**
+  - `AdminOutcome(kind StepKind, executorRun bool, phased PhasedResult, ev Evidence, approvedHash
+    string, streamedLen int64, o Outcome) Outcome`. `Evidence` is `{Head []byte; Overflow bool}`
+    from `capture`; `executorRun` is `r.draft.Coordinator == approvalplan.CoordinatorExecutor`.
+    `RunStep` calls it right after `StepOutcome` for `AdminRevoke` and `AdminUpdate`, whenever
+    `phased.Err == nil` and the exit is known. On `failed` it keeps the status and `o.Message` and
+    sets the exit's fixed annotation (A1, A2a, A2b, U1a-U1d). On `succeeded` it runs the receipt
+    check and keeps `succeeded` (A5, U6) or lowers to `indeterminate` (A3, A4, U2-U5). On A5 with
+    `executorRun` it sets `AnnRevokeRegistryKept`, so the annotation is in the result `RunStep`
+    hands to `journal.AfterStep`. It never raises a status and never touches a `PhasedError`
+    outcome.
+  - **Exit code (Q3-O14, scoped by design §8):** `RunStep` sets `result.ExitCode` only after
+    `AdminOutcome` returns, and only when the final status is `failed` or `succeeded`, so a lowered
+    row stores none. The clearing applies only to rows that `AdminOutcome` or `TransferStepOutcome`
+    lowers; `RunStep`'s `unsigned_read` jail-refusal row keeps its exit 77 (`runner.go:205-207`).
+  - `TransferRunner`: a two-leg coordinator that the A13b sync tool and the C2 executor share
+    (`NewRunner` refuses drafts without a `CommandJob`). Each leg goes through
+    `StepOutcome(XferSend|XferRecv, …)`; `TransferStepOutcome(send, recv)` then gives the one step
+    result, a composition, not a lowering (spec E29a). Like `RunStep`, `TransferRunner.Run`
+    dispatches once: a second call, or a call after an abort, returns an error and dispatches
+    nothing.
+  - `StepExecution` gains `Receipt *Receipt` (`{XferID, Bytes}`, `{SHA256, Size, Rev}` or `{Lines,
+    Dir}`), set only on `succeeded` (T16, U6, A5), memory-only, never journaled or reported. The
+    sync tools read `xfer_id`/`bytes` and the update fields from it. `Dispatch` gains `StreamedLen
+    int64`, which both callers set to `len(body)`.
+  - `capture` gains a head-of-stream evidence buffer: the first 4096 bytes of stdout, kept for
+    every admin step and every RECV leg whatever the body cap, memory-only, never journaled, plus
+    `Overflow` when stdout went past it. Receipts are parsed from it, never from the stored body;
+    an overflow is always `malformed` (Q3-O17).
+  - `OnRelease func()`, additive (P3-i): `(*Runner).SetOnRelease(func())` and a `TransferRunner`
+    field; `NewRunner`'s signature and every existing caller stay unchanged. Both runners call it
+    exactly once: at the last `Start`'s guard pass (the RECV leg's, for a transfer), or at any
+    abort (SA-1 rule 3.4, spec E74).
+  - RECV bodies are captured at a transfer draft's `streamOutputCap` (`MaxStreamOutputBytes`, 1 MiB
+    per stream) with `truncated` set as `RunStep` sets it, so the stored step passes `validate` and
+    `PermittedOutputBytes` on both paths.
+- **Commits (V4: each commit's acceptance holds at that commit; c2 adds the evidence but changes no
+  status, and the first status change is c3):**
+  - **(1)** `receipts.go`: `ParseRevokeReceipt`, `ParseUpdateReceipt` and `ParseXferReceipt` take
+    `(head []byte, overflow bool)` and return `{class: missing|malformed|ok, fields}`.
+    `annotations.go`: every constant in design §1.2 and §1.3. Pure functions; nothing calls them
+    yet. Tests:
+    - `TestReceiptsAcceptRealGateOutput` feeds the exact bytes of `gate.FormatRevokeStdout` for
+      {lines 0, 3} × {dir removed, absent} (test import of `src/gate`), plus update and xfer
+      receipts built from sample values, and asserts `ok` with the right fields.
+    - Source pin (P3-2): the test reads `src/gate/cmd/sshgate-gate/update.go` and `xfer.go` and
+      asserts that each holds exactly one copy of the format literal the samples were built from
+      (`"SSHGATE_UPDATED sha256=%s size=%d rev=%s\n"`, `"SSHGATE_XFER_RECEIVED xfer=%s bytes=%d\n"`).
+    - A table asserts the exact class for: prefix mid-line, two receipt lines, uppercase or
+      63-character hex, `size=01`, `size=-1`, `bytes=0`, an invalid xfer ID, an extra token on
+      revoke, a bare `SSHGATE_REVOKED`, `\r\n` endings, an empty head (`missing`), and a valid
+      receipt with `overflow = true` (`malformed`).
+    - `FuzzReceipts`: no panic, and exactly one class per input.
+    - `TestAnnotationsValidate`: every exported constant passes `StepResult.validate` inside a
+      `StepResult` (at most 256 bytes, no `"` `\` `<` `>` `&`, no edge spaces).
+  - **(2)** `capture` evidence: an `Evidence{Head, Overflow}` per admin or RECV dispatch (head = the
+    first 4096 stdout bytes, whatever the body cap), kept in memory and never stored. No status
+    changes. In-package tests on `capture` and on `RunStep` with `CoordinatorExecutor` and
+    `MaxOutputBytes: 1` against the in-process SSH server:
+    - stdout of 4096 bytes → `Head` is all of it and `Overflow` is false; 4097 bytes → `Head` is the
+      first 4096 and `Overflow` is true;
+    - the stored `Stdout` is 1 byte with `Truncated: true`, and `StdoutSHA256` is the stored body's
+      digest;
+    - a byte search finds the head's bytes beyond the first nowhere in the `StepResult` or its JSON;
+    - a non-admin, non-RECV step gets no evidence buffer.
+  - **(3)** `AdminOutcome` wired into `RunStep` (rows A1-A5 and U1a-U6), with the Q3-O14 exit-code
+    rule, `Dispatch.StreamedLen`, `StepExecution.Receipt`, the A5 executor annotation, and the
+    design §1.6 named serial edit to `outcome.go` and `outcome_test.go`. Tests:
+    - In-process SSH server, one subtest per row. Each asserts `Result.Status`, the exact annotation
+      constant, `Outcome.Retryable == false`, `VerdictClass == "execution_indeterminate"` for the
+      `indeterminate` rows, and `JobView` class, `executed_ordinals [1]` and `partial false`.
+    - Exit code (Q3-O14): every `indeterminate` row has `ExitCode == nil`; `failed` rows carry
+      their exit; A5 and U6 carry 0. Each row's `StepResult` passes `ApplyJob` (`RecordResult`),
+      and a JSON round trip of it is byte-equal and passes `StepResult.validate` (the
+      commit-and-reload check at the jobplan level; the executor-store check is C2g's).
+    - `MaxOutputBytes: 1` and a revoke printing a valid receipt with exit 0 → `succeeded`; the same
+      receipt after 4096 bytes of padding → `indeterminate` with A4's constant (overflow).
+    - A2b and U1d: the server exits 1 and 137 → the "may have been" constants, and
+      `Outcome.Message` holds the §1.6 text, with no "refused".
+    - A1: a receipt printed, then exit 137 → `failed` with A1's constant.
+    - A5: with `CoordinatorExecutor` the annotation is `AnnRevokeRegistryKept`; with
+      `CoordinatorInProcessSync` it is empty.
+    - U6: the server records stdin bytes equal to the dispatched buffer, and `Receipt` holds its
+      hash and size. U5: the server prints `size=` + 1 → `indeterminate`.
+    - `outcome_test.go`: rows 115 (`AdminUpdate`, 3) and 117 (`XferRecv`, 3) pin the new texts, row
+      114 (`AdminRevoke`, 77) is unchanged, and a new row pins `AdminRevoke`, 1. Every other row
+      passes unedited.
+  - **(4)** `VerifyTransferLegs`; `TransferRunner` (T1-T16) with the RECV body cap;
+    `TransferStepOutcome`; `SetOnRelease`; `MaxTransferEnvelopeBytes`. Two in-process SSH servers
+    (source and destination) that count connections and exec requests and record stdin, with legs
+    built by `xferwire.EncodeSend/EncodeRecv` and signed with a test key:
+    - T16: destination stdin is byte-equal to source stdout; `succeeded`; `ExitCode` 0; `Receipt`
+      holds the approved ID and byte count; a byte search finds the envelope nowhere in
+      `StepResult`.
+    - T1: each mismatch field in design §3.3 → `VerifyTransferLegs` returns its typed error, no
+      `TransferRunner` is built, zero connections to either server.
+    - T4-T10: destination exec count 0 (T4-T7), and `ExitCode == nil`. T6: exits 65, 70, 77 and 2
+      each give their exact constant.
+    - T7: an envelope over the cap stops being retained at cap + 1 (a buffer-length probe).
+    - T9: an `internal/elapsed` fake moves past the window during the destination handshake → zero
+      destination exec requests, nothing on any stdin, `expired_unexecuted`.
+    - T8: a `ReadCurrent` hook changes the destination between the legs → `stale_target`, zero
+      destination exec requests.
+    - T11-T15: each row's status and annotation, and `ExitCode == nil`; each lowered row passes
+      `ApplyJob` and round-trips. T12 with exits 65 and 137 gives the two texts, and the 137
+      `Message` holds no "refused".
+    - RECV cap: a RECV that writes 1 MiB + 1 bytes of stderr → stored stderr of 1 MiB, `Truncated:
+      true`, and the step passes `validate` under a transfer draft's `streamOutputCap`.
+    - A fake `PhasedRunner` fails the test on a nil guard with an `SSHGATE_SIG:` command.
+    - `OnRelease` is called exactly once on every path: after the RECV guard passes on T11-T16, and
+      never at SEND's `Start`.
+    - `BeforeStep` is called once, before SEND's `Start`; `AfterStep` once. A second `Run` on the
+      same runner returns an error and makes zero connections.
+- **Accept:** `flock $LOCK go test -race -count=1 ./src/mcp/jobplan/... ./src/mcp/ssh/...`, plus
+  STD; `go vet ./...` passes, so every existing `NewRunner` caller compiles unchanged (P3-i);
+  `git diff 756298d -- src/mcp/jobplan/draft.go src/mcp/jobplan/draft_test.go` is empty, and
+  `git diff 756298d -- src/mcp/jobplan/outcome.go` changes only the three texts of design §1.6
+  (fold note: read `756298d` as the lane's base).
+- **Edges:** the orchestrator merges A13c into A13b's branch before A13b c5 is cut, and integration
+  with A13c into `wi2/c2` before C2f (§3.6).
+
 **A13b-docs — the reason sweep (spec §4.1 `:2247-2253`)** — orchestrator-owned or a lane cut after
 #22 P3's docs reach main and are merged in: `AGENTS.md` (incl. `:101-102` rewritten against P2's
 current text), `README.md`, `commands/{run,run_batch,revoke}.md`, the four skills, `docs/design.md`'s
 reason column. One commit. **Hands these files to C3:** C3 is cut only after A13b-docs merges
 (§2), so `AGENTS.md`, `README.md`, `docs/design.md` and the two shared skills have one writer at a
-time (review-1 #5).
+time (review-1 #5). (Q3 port) Same single commit, more text: §3.6.
 
 ### 3.4 Phases B-D
 
@@ -391,8 +539,8 @@ time (review-1 #5).
 | **B1w** | after A12, B1s | signer `main.go` (third writer: `journal_root`, `retention`, `report_horizon`, `doInitFlow` `:808`) | (1) config + store construction + ownership failure before `srv.Listen`; (2) the two-process, symlink/bind-mount, rename-during-reopen, `EBADF`, `--dev` tests | ACC `./pkg/signerkit/lifecycle/... ./src/signer/...`; FROZEN-LOCAL; Phase B end the reviewer after B2 |
 | **B2** | after B1w (has A8) | the shutdown part of `daemon_approvals.go`; `src/signer/backend/telegram_v2*.go` (`/renotify`) | (1) `/renotify` behind E64; (2) restart matrix; (3) SIGTERM cases (spec `:2024-2054`) | ACC `./src/signer/... ./pkg/signerkit/...`; FROZEN-LOCAL |
 | **C1** | after A13a* (B0 merged) | `src/executorwire/**` (first commit), `src/executor/**`, `src/executor/cmd/sshgate-executor/**` | (1) executorwire + goldens; (2) singleton and ownership flocks, socket peer check; (3) job store, quarantine; (4) `exec_submit` window, admission, `ReadCurrent` + `jobplan` draft, commit; (5) reads, uncertain-commit exit (spec `:2055-2074`) | ACC `./src/executorwire/... ./src/executor/...` |
-| **C2** | after C1, A12 | `src/executor/**` | per spec `:2075-2121`: Submit, `JobNext` actor, Claim/step/report, retention, the hosted-proxy harness case | ACC same; independent review |
-| **C3** | after C1 and A13b-docs (so after A13b); merges after C2 | spec `:2122-2158` (`src/mcp/execclient/**`, async in `src/mcp/tools/**`, `server.go`, MCP `main.go`, `packaging/mcpb/**`, the 13-tool docs sweep §4.1 **including `docs/TESTING.md:441-456`**: C3 is that file's only writer from its cut to its merge) | (1) execclient; (2) async branch + `executor_unavailable`; (3) **one commit:** the two tools, the guard bump 11→13 and the whole 13-tool docs sweep (spec §4.1 requires them together) | ACC `./src/mcp/...`; FROZEN-MCP (named); `bash scripts/smoke-fresh-install.sh` |
+| **C2** | after C1, A12; C2f-C2i after A13c (merged with integration into `wi2/c2`, §3.6) | `src/executor/**`; `src/executorwire/testdata/**` (new files only; goldens, no wire change) | per spec `:2077-2123` plus E29a: C2a Submit, C2b waiter, C2c command-job `JobNext`, C2d retention, C2e fault hooks, proxy harness, C2f executable scope, C2g admin, C2h transfer (after C2e), C2i production wiring and goldens (§3.6). *Fold note 2026-12-06: C2a-C2d and the proxy harness are merged as "C2 commits a-e"; "C2e" here is the fault-hook commit (ruling 41), not yet built.* | ACC same; independent review |
+| **C3** | after C1 and A13b-docs (so after A13b); merges after C2 | spec `:2122-2158` (`src/mcp/execclient/**`, async in `src/mcp/tools/**`, `server.go`, MCP `main.go`, `packaging/mcpb/**`, the 13-tool docs sweep §4.1 **including `docs/TESTING.md:441-456`**: C3 is that file's only writer from its cut to its merge) | (1) execclient; (2) async branch + `executor_unavailable`; (3) **one commit:** the two tools, the guard bump 11→13 and the whole 13-tool docs sweep (spec §4.1 requires them together). (Q3 port, §3.6) (1) also decodes and renders the C2i transfer and revoke `exec_get` goldens and renders stored annotations verbatim; (2) also pins that the four sync tools have no `async`; cut after C2i's goldens freeze | ACC `./src/mcp/...`; FROZEN-MCP (named); `bash scripts/smoke-fresh-install.sh` |
 | **C4** | after C1; gates C5 and the Phase C close (so D3) | `Makefile` (`build`, `install-local`, `verify-versions`, `.PHONY`, `verify-executor-closure` in `preflight`), `packaging/systemd/sshgate-executor.service`, `scripts/{install,uninstall}-executor.sh`, `tests/integration/setup_test.go:41-42,64-65`, `.github/workflows/release.yml`, install docs (spec `:2159-2176`) | (1) Makefile targets; (2) unit + scripts; (3) release workflow + docs | ACC; `make verify-versions verify-executor-closure`; never enable/start a unit |
 | **C5** | orchestrator, after C2, C3, C4 | `tests/integration/async_*_test.go` | spec `:2178-2196` | `flock $LOCK make e2e` |
 | **D1a** | after B2* (spec: Phase C end; early start pending §5 Q10) | new `pkg/signerkit/lifecycle/snapshots.go` (+test), E49 display states in the actor | in-memory deny-all/cancel snapshots; display states | ACC `./pkg/signerkit/lifecycle/...` |
@@ -412,10 +560,324 @@ time (review-1 #5).
   `AGENTS.md`, `README.md`, `docs/design.md`, the shared skills: A13b-docs → C3;
   `tests/integration/**` A13b, except `setup_test.go` (C4 only); `Makefile` C4 only; `p43.json` A7's
   one entry + orchestrator's new entries; `p44.json` A13b's one entry only.
+- **(Q3 port) `src/mcp/jobplan/**`:** C2's ruling-36 hunk → A13b's ruling-19 `draft.go` hunk →
+  A13c (§3.6). **`tests/journey/{sync,transfer}_test.go`:** A13b c3 and c6 under their named
+  exceptions, or the orchestrator in the journey → integration merge (§3.6).
 - **`docs/TESTING.md`:** one writer at a time. The orchestrator edits it (WI2 `verify-*` targets,
   status) only outside C3's cut-to-merge window; inside it, C3 is the sole writer (its 13-tool lines).
 - **Orchestrator only:** `docs/BUILD-PLAN.md` status/reorder edits (§5 Q1, Q10),
   `.github/workflows/tests.yml` closure checks, base merges M0/M1, fixture capture for A12.
+
+### 3.6 Q3 port: A13b growth, C2f-C2i, C3, A13b-docs and the journey edits (folded 2026-12-06)
+
+Source: `q3-tool-port-design.md` §4, with its §8 (verify r3 fold) applied where it corrects §4.
+Rulings Q3-O1 to Q3-O17 are in `wave3-gap-rulings.md` ("Rulings 2026-12-06"); the spec side is
+E29a. The A13c contract is in §3.3.
+
+**Writers of `src/mcp/jobplan/**`, in serial order (design §4.1, Q3-O10):**
+1. **C2's ruling-36 hunk** (`56b86af`, inside C2c): `outcome.go` (the three `ReadJail*` constants
+   and `ReadJailRemediation`) and the new `remediation_test.go`. It is complete. C2 makes **no
+   further** jobplan edit; C2f-C2i consume A13c.
+2. **A13b's ruling-19 hunk:** one named edit to `draft.go` (`DraftOptions` gains
+   `requested_validity_seconds`), in an A13b c1-c4 commit.
+3. **A13c:** new files plus `capture.go` and `runner.go`, and one **named serial edit** to
+   `outcome.go` (the revoke case and the two default branches, design §1.6) with `outcome_test.go`
+   rows 114-117. C2's hunk (the read-jail constants and block) and A13c's lines are disjoint hunks
+   of one file (§8); `outcome_test.go` has no C2 edit. A13c's Owns excludes `remediation_test.go`,
+   `draft.go` and `draft_test.go`.
+
+**Edges (design §4.1; also §2):**
+- A13c → A13b c5 and c6. The orchestrator merges A13c into A13b's branch before c5 is cut. A13b's
+  `draft.go` hunk and A13c touch different files.
+- A13c → C2f-C2i. The orchestrator merges integration with A13c into `wi2/c2` before C2f. The merge
+  must show no conflict in `src/mcp/jobplan`. After it, the orchestrator checks that `outcome.go`
+  holds both C2's read-jail constants and A13c's three texts, and runs `go test
+  ./src/mcp/jobplan/...`.
+- C2e → C2h: C2h's crash test uses ruling 41's cutpoints, which C2e adds. *(Fold note: "C2e" is the
+  executor fault-hook commit of ruling 41, not the merged "C2 commit e".)*
+- C2f → C2g → C2h → C2i, in that order (one writer: C2).
+- A1a-auth → A13b and C3 is satisfied (merged at `756298d`).
+- A13b → A13b-docs → C3. C2 → C3 is merge-only (spec C3 Depends). C2i's goldens freeze before C3's
+  cut.
+- C2e (hooks, ruling 41; B1f is merged) can land now, before C2f. *(The hosted-proxy harness commit
+  is merged.)*
+
+**A13b — Q3 growth (design §4.3; scope grows in c2, c3, c5, c6 and c7)**
+- **Base and ownership:** as in §3.3, plus the named `tests/journey/sync_test.go` and
+  `tests/journey/transfer_test.go` exceptions below when their condition holds. c1-c4 can start now
+  (A12, A13a and A1a-auth are merged, and Q3 is answered). c5 and c6 start after A13c is merged into
+  the A13b branch.
+- **c2 (P3-9):** c2 adds the `execution_indeterminate` class (spec E11). Its `Summary` and `HowTo`
+  are written so that they are true of both a lost dispatch and an exit 0 without a confirmed
+  receipt: "the command may have run; do not re-run; ask a human to check the host". There is no
+  second rewording later, so `TestNewDenial_ShapePinned` is pinned once.
+- **c3:** the journey edits for `run` and `run_batch` (journey items 1, 2, 7's `sync_test.go`
+  lines and 8 below), under the `tests/journey/sync_test.go` exception when the journey is already
+  on integration (Q3-O15).
+- **c5 `revoke_server`, `update_gate`.** Change:
+  - Both tools become in-process coordinators using `jobplan.Runner`: Submit, Wait, Claim,
+    `RunStep`, Report. The guard goes through `RunPhased`.
+  - `update_gate` reads the staged binary **once**, before the draft is built, and streams that
+    same buffer after Claim, with `StreamedLen = len(body)`.
+  - Side effects follow E29a: Remove only after `succeeded`; `invalidateCap` (`netcap.go:47`) after
+    any executed status; `probeAlive` only after `succeeded`.
+  - Before `Remove`, the tool calls `Servers.Get(alias)`, which reloads any out-of-band change
+    (`servers.go:270-276`). That narrows P3-11's pre-existing window (Remove persists the cached
+    map, `servers.go:323-341`) to the moment of removal. It does not close it (design §6.3).
+  - Outputs gain `execution_status`, `executed_ordinals`, `partial` and `annotation` (`partial` and
+    `annotation` are omitempty). Revoke also keeps `registry_removed`.
+  - Handlers (`server.go:551-561`, `583-594`) return the structured output with `IsError` instead
+    of dropping it.
+  - Sign errors are mapped by the C-60 rule; `revoke_server` gains `remediateSignErr`-equivalent
+    Denials.
+  - The tools' copies of the post-write texts (`revoke_server.go:119`, `update_gate.go:214`) are
+    deleted; the tools use `Outcome.Message` (design §1.6).
+  - Integration tests (P3-e): `tests/integration/phase4_test.go:220-248`
+    (`TestPhase4RevokeServer_FullCycle`) and `phase5_update_test.go:138-202`
+    (`TestUpdateGate_Integration_HappyPath`) build `tools.Runner` with only the v1 `Sign`; c5 ports
+    them to the v2 `Approvals` client in the same commit.
+- **c5 acceptance:**
+  - Revoke A5: `servers.json`, read back from disk, no longer holds the alias; `registry_removed:
+    true`.
+  - A3 and A4: the alias is still on disk; `IsError`; `execution_status: indeterminate`; no retry
+    text; the fake signer received a report with class `indeterminate` and mask `[1]`.
+  - A2b: the tool text says the server may have been partly revoked.
+  - Remove failure (a read-only registry dir): `succeeded` plus `registry_removed: false`, and the
+    error names the manual removal.
+  - An alias that another process adds to `servers.json` during the approval wait survives the
+    revoke's `Remove`.
+  - Update read-once: the staged file is overwritten while Wait blocks; the in-process server
+    receives the original bytes, which hash to the approved hash.
+  - U4: the cap cache is invalidated (the next `status` re-probes, counted on the fake) and the
+    liveness probe is never sent (fake `SSH.Run` count 0).
+  - Through `server.go`: `CallToolResult.IsError` and `StructuredContent.execution_status` are both
+    present.
+  - A2b and U1d: the tool text holds no "refused" and says the change may have been applied.
+  - Parity rows S:1935-1938 are ported.
+- **c6 `request_grant`, `transfer`.** Change:
+  - `transfer` uses `jobplan.VerifyTransferLegs` and `TransferRunner`. `sign/transfer_client.go`
+    stays v1, unused by the tool.
+  - `TransferOutput` gains `execution_status` and `executed_ordinals`, plus omitempty `partial` and
+    `annotation`. `xfer_id` and `bytes` come from `StepExecution.Receipt`, only on T16.
+  - `TransferOutput.AuthMode` comes from the approved `Summary.AuthMode` (A1a-auth,
+    `viewtypes.go:176`), not from a constant.
+  - The success `Content` text stays byte-identical to v1's (`transferred … auth=%s`).
+  - The handler (`server.go:617-630`) returns structured output on error, and logs metadata only.
+  - T1 (legs disagree with the draft) returns a `signer_incompatible` Denial with zero SSH
+    connections (Q3-O16). Its text says "transfer legs disagree — do not retry; check both
+    servers", not the version-skew "upgrade the signer" advice (§8).
+  - The tool's copy of the RECV default text (`transfer.go:236`) is deleted (design §1.6).
+  - The journey edits for `transfer` (journey items 3-5 and 7's `transfer_test.go` lines below),
+    under the `tests/journey/transfer_test.go` exception when the journey is already on
+    integration (Q3-O15).
+- **c6 acceptance:**
+  - End to end with a fake `ApprovalClient` that returns two real signed legs, against two
+    in-process servers.
+  - One subtest per row T1-T16 asserts the tool error text, `execution_status` and
+    `executed_ordinals`.
+  - For every row, a byte search of the returned error, the output JSON, the live log and
+    `s.Logger` finds no envelope bytes, no `SSHGATE_SIG:` and no payload base64.
+  - `auth_mode` equals the fake Summary's `AuthMode`.
+  - Hosted backend: the A12 proxy's transfer refusal gives a typed Denial with zero SSH connections.
+  - Parity rows S:1939-1940 are ported (`transfer_test.go:178-423`).
+  - A13b c5 and c6 tests assert that the tool text for A2b, U1d and T12-other holds no "refused".
+- **c7 `StepOutcome` adoption and drift.** Delete `parseUpdatedMarker` and `parseXferReceivedMarker`
+  from `src/mcp/tools` (`update_gate.go:317-342`, `transfer.go:244-266`) in favour of jobplan's
+  receipts. The drift test also covers the new constants; it has nothing left to compare for the
+  three texts c5 and c6 deleted. Acceptance: the drift test compares tool texts with jobplan's
+  constants; `go vet` plus a grep test show no second receipt parser under `src/mcp/tools`; the
+  class count is unchanged at 20.
+- **Accept:** unchanged (§3.3). FROZEN-MCP; the tool count stays 11.
+
+**Journey e2e edits (design §4.3a as corrected by §8; owner Q3-O15)**
+
+The journey tests live on the journey branch (`feat/journey-e2e` @ `bdabdcc`; cites `J:`). It merges
+to main, and then to integration, ahead of C5 (ruling 40).
+
+What a v2 approval leaves behind (checked in code):
+- The signer writes **several** controller audit rows per request, one per outbox event:
+  `{request_id, status: "approval-<transition>", commands: [], servers: null, approval: {...}}`
+  (`pkg/signerkit/audit_sink.go:371-378`; `servers` has no omitempty, `audit.go:44`).
+- Transitions include `submitted`, `card`, `vote`, `decision`, `mint`, `card_outcome` and
+  `final_report` (`src/approvalplan/apply.go:14-33`). A transition may carry `{detail}` suffixes
+  (`lifecycle/flush.go:131-140`), and noise rows have `approval.replay: true`.
+- The decision row has `approval.transition` = `decision` (with any suffix), `approval.decision` =
+  the approval status (`approved`, `denied`, `expired`, …; `viewtypes.go:8-15`), and
+  `approval.decided_by` (`apply.go:285`). There is no top-level `auth_mode`. "Human" means
+  `decided_by` is non-empty and has no `grant:` prefix (`view.go:46-55`, `apply.go:43`).
+- Minting signatures writes an `approval-mint{signatures}` row (`claim.go:114`, `record.go:178`).
+- `approval.kind` is `transfer` (`kinds.go:9`) or `command_job`.
+- A v2 card's buttons carry `v:a:<handle>:<challenge>` and `v:d:…`
+  (`src/signer/backend/telegram_v2.go:106-108`), not `approve:<request_id>`, so the journey's
+  callback-based card parse (`J:sync_test.go:114-121`) gives an empty `requestID`. **But the v2
+  decision card's text carries `Request: <request_id> · Card: <handle>`
+  (`src/approvalreview/telegram.go:227`); only the callback data lacks it (§8 R3-1).** The fake
+  service taps by button label (`J:faketg/service.go:295-300`), so its policies still work.
+- A v2 terminal edit replaces the whole card text with `Approval: approved|denied|expired`
+  (`src/signer/backend/telegram_v2.go:240-249`) (§8 R3-2).
+
+Edits:
+1. **`J:tests/journey/sync_test.go`, new helper `v2Decision` (required).** `cards()`
+   (`J:sync_test.go:103-139`) parses the request ID from the card's `Request:` line, and
+   `v2Decision` filters the controller audit rows after index `since` by that request ID (§8 R3-1;
+   this replaces the design's "requires exactly one request ID", which fails in
+   `testJourneyWindow`, `J:sync_test.go:525-591`, where three command-job requests are live at
+   once). It keeps the rows with an `approval` object, `approval.kind == kind` and no `replay`.
+   - For that ID it requires exactly one row whose transition is `decision` (or starts with
+     `decision{`) with `approval.decision == decision`.
+   - For `approved` it also requires `decided_by` to be non-empty without a `grant:` prefix, and
+     exactly one row whose transition starts with `mint{signatures`. For any other decision it
+     requires that no such mint row exists.
+   - v1's `timeout` is v2's `expired`.
+   - The concurrent requests in `testJourneyWindow` must pass.
+2. **`signerDecision` (`J:sync_test.go:616-637`) and its `run`/`run_batch` callers (`:464`, `:480`,
+   `:564`, `:591`)** move to `v2Decision`, and `signerDecision` is deleted. That is A13b c3's debt
+   under either Q3 answer (the JP J5 row's "explicit v2 expectation updates").
+3. **`J:tests/journey/transfer_test.go:190-215`, `transferDecision`:**
+   - Drop the card `Xfer:` parse (only v1 prints it, `telegram.go:1453`; v2 mints the ID at
+     freeze, after the tap, `daemon_approvals.go:475`) and the v1 description
+     `transfer src=%s dest=%s xfer=%s mode=%s` (`daemon.go:1325`).
+   - Call `v2Decision` for kind `transfer` with the request ID from the card, instead.
+   - The transfer ID comes from the tool output, which `:87-118` already checks against both gate
+     audit legs.
+   - The caller at `:120` passes the controller audit length taken just before the approved call
+     starts (a new `auditBefore`), and the caller at `:131` passes `signerBefore`.
+4. **`J:transfer_test.go:132-134`:** `len(r.audit(t, "controller")) != signerBefore+1` assumes one
+   v1 row per denied transfer, but v2 writes several. It is replaced by item 3's `v2Decision(…,
+   "denied")`, which also proves that nothing was minted. The gate-audit counts at `:138-140` stay.
+5. **`J:transfer_test.go:172-188`, `transferMetadataOnly`:**
+   - The expected `StructuredContent` map gains `execution_status: "succeeded"` and
+     `executed_ordinals: [1]`. `partial` and `annotation` are omitted on success.
+   - The `Content` text check stays, because c6 keeps the success text unchanged.
+   - `auth_mode` stays `human`, now from the Summary.
+6. **`J:sync_test.go:345-349` (`update_gate`):** no edit. The call ignores its result, and the
+   host-hash loop at `:352-358` proves the install.
+7. **Card result texts (§8 R3-2; replaces the design's "not checked here"):** `cardEdit` matches
+   `Approved`/`Denied`/`Expired`, so the matches at `J:transfer_test.go:68`, `:129` (c6) and
+   `J:sync_test.go:457`, `:477`, `:569`, `:583` (c3) change to the v2 text
+   `Approval: approved|denied|expired`. `assertWindow` (`J:sync_test.go:605-609`, c3) checks the
+   card's RFC 3339 `Expires:` line instead of `5m0s`. The SECRET TRANSFER banner and the
+   label-based taps of the fake Telegram service still hold.
+8. **Controller audit counts (§8):** the journey's controller `auditCount`
+   (`J:sync_test.go:268-290`) matches `row.commands`, which v2 rows leave empty. Its checks move to
+   `v2Decision` and no-mint checks keyed by request ID (A13b c3).
+
+**Owner (Q3-O15):** the edits land in the integration change that first puts the journey together
+with A13b's v2 tools: c3 for `run`/`run_batch` (items 1, 2, 7's `sync_test.go` lines and 8), c6 for
+`transfer` (items 3-5 and 7's `transfer_test.go` lines).
+- If the journey is already on integration when A13b c3 is cut, A13b gets named exceptions for
+  `tests/journey/sync_test.go` (c3) and `tests/journey/transfer_test.go` (c6). Each of those commits
+  adds a focused `make test-journey` run.
+- Otherwise the orchestrator applies all of them in the journey → integration merge commit, as
+  ruling 40 already has it reconcile J4/C4 there, and runs the focused journey before calling the
+  merge done.
+- §8's two P2s (R3-1, R3-2) are folded here, before A13b c3 or c6, or the journey merge, touches
+  the journey files.
+
+**C2 — new commits on `wi2/c2` (design §4.4)**
+
+The orchestrator first merges integration with A13c into `wi2/c2` (above). C2 owns
+`src/executor/**`, plus a **named exception for new files only** under `src/executorwire/testdata/`
+(goldens; no wire change). C2 makes no `src/mcp/jobplan` edit. Design §3 is the mechanism
+(`executable(job)`, transfer `JobActCheck` and Claim, the large-buffer semaphore, admin and
+transfer dispatch, `OnRelease`, RECV bodies, production wiring).
+- **C2f executable scope.** Change:
+  - `executable(job)` at all four sites.
+  - Transfer `JobActCheck` for both endpoints.
+  - Transfer jobs never reach `ensureRunner`, `dispatch`'s `CommandJob` walk or
+    `Runner.HoldWindows` (`c2:execute_linux.go:191,295-300,352,371`). Until C2h a transfer job, and
+    until C2g an update job, is held without dispatch, so the step check after its window ends it
+    `expired_unexecuted`.
+  - Delete `TestCommandJobsIgnoreAdminAndTransfer` (`c2:execute_linux_test.go:595-612`) and the
+    scope test at `:725-741`.
+  - Rewrite `README.md:3-7` and the `execute_linux.go:27-28` comment.
+- **C2f acceptance:**
+  - `TestEveryAdmittedKindReachesFinal`: each of the five tools is submitted through `Submit` (the
+    `TestSubmitBuilders` fixtures) against the real A6 memory lifecycle, with an auto-approve
+    notifier and fake SSH. For the transfer, the test enrols both endpoints in the signer's
+    `XferRegistry`, and the fake destination gate echoes the minted `XferID` in its receipt. Each
+    job reaches `final` **with its expected class**. At C2f: `run`, `run_batch` and `revoke_server`
+    end `succeeded`. `update_gate` and `transfer` are not dispatched yet, so the test advances the
+    elapsed fake past the window and they end `expired_unexecuted`, with zero exec requests
+    (P3-j). C2g flips `update_gate`, and C2h flips `transfer`, to `succeeded` in the same test. The
+    lifecycle accepts each report, and the next admission at the live cap succeeds, so the slot
+    was released.
+  - A transfer whose destination registry entry changed: `stale_target`, no marker, zero
+    dispatches, no panic.
+- **C2g admin dispatch.** Change: revoke and update dispatch; the U7 re-read and hash check, and the
+  64 MiB admission bound; the large-buffer semaphore (used by update here and by transfer in C2h);
+  revoke never touches `servers.json`, and a `succeeded` revoke carries `AnnRevokeRegistryKept`.
+- **C2g acceptance:**
+  - The staged file is overwritten between admission and dispatch → U7; the in-process server sees
+    zero exec requests; no marker is committed.
+  - Unchanged file: the server's stdin bytes are byte-equal to the file at dispatch; `succeeded`.
+  - A 64 MiB + 1 staged file → `invalid_request` and no job file.
+  - A revoke `succeeded`: `servers.json` is byte-identical before and after; the job view's step
+    annotation equals `jobplan.AnnRevokeRegistryKept`.
+  - `max_output_bytes: 1` revoke → `succeeded` (A13c's evidence path, end to end).
+  - Lowered rows commit and reload (Q3-O14): A3 and U4 → `indeterminate` with no `exit_code`.
+    `AfterStep` commits through the real store (`validateStepResult`, `store_linux.go:309-318`); an
+    executor restart `Load`s the job without quarantine and with the same result; and the report
+    is accepted by the real lifecycle. The store is unchanged.
+  - Three concurrent update jobs: a hook counter shows at most 2 live large buffers.
+- **C2h transfer dispatch (after C2e).** Change: two-envelope Claim acceptance
+  (`VerifyTransferLegs`); `TransferRunner` wiring under a large-buffer slot; `OnRelease` replaces
+  the ordinal shim.
+- **C2h acceptance:**
+  - Against the real A6 lifecycle (which mints both legs, `daemon_approvals.go:309-330`) and two
+    in-process servers: `succeeded`, and a byte scan of the job file, the report body and the
+    executor log finds no envelope bytes and no `SSHGATE_SIG:`.
+  - Fault hook (ruling 41, from C2e) after the marker, during SEND: restart → `indeterminate`,
+    zero further dispatches, the report is sent.
+  - Three concurrent jobs mixing transfer and update: at most 2 live large buffers.
+  - RECV window expiry under the elapsed fake → `expired_unexecuted`, zero destination exec
+    requests.
+  - A tampered leg (a wrong `DestPath` in the signed RECV) → the job ends with the
+    `signer_incompatible` outcome, zero connections, no report (Q3-O16).
+  - T13 (the fake destination gate exits 0 and prints no receipt) → `indeterminate`, no
+    `exit_code`; the commit, a restart `Load` and the report all succeed.
+- **C2i production wiring and goldens.** Change:
+  - `cmd/sshgate-executor` calls `StartCommandJobs` with the real signer client and the `RunPhased`
+    transport, using the MCP's key and known_hosts paths and 0600 checks (design §3.4).
+  - `exec_submit` request goldens for `revoke_server`, `update_gate` and `transfer`.
+  - `exec_get` response goldens for one final transfer job and one final revoke job (new files
+    under `src/executorwire/testdata/`), for C3 (P3-4).
+  - These goldens freeze before C3's cut.
+- **C2i acceptance:**
+  - `main_test`: the built executor binary, started against a test signer socket and an in-process
+    SSH server, runs one `run` job and one `revoke_server` job to `final`, with the reports
+    accepted.
+  - A key file with mode 0644 → the executor refuses to start.
+  - Two processes making first contact with two new hosts at once leave a `known_hosts` that
+    `knownhosts.New` parses, holding both hosts.
+  - The goldens decode strictly and re-encode byte-equal. That test lives in `src/executor` (C2's),
+    not in `executorwire/wire_test.go` (P3-g).
+- **Spec:** C2 Content item 7, the Tests bullet and the Ledger entries (C-52 gains the executor's
+  RECV-leg guard, the C2h RECV-expiry test; C-68, C-69 and C-70 are added) are folded.
+- **Accept:** unchanged (§3.4): ACC `./src/executorwire/... ./src/executor/...`, plus an
+  independent review.
+
+**C3 — Q3 growth (small; design §4.5)**
+- **c1, execclient:** `executorwire.Job` carries no draft (`response.go:9-21`), so decoding is
+  already kind-blind. The work is display:
+  - Test: the C2i `exec_get` response goldens for a transfer job and a revoke job decode, and
+    `exec_get` and `exec_await` render their steps and class.
+  - Test: `await_approvals` renders the stored annotation verbatim, `AnnRevokeRegistryKept`
+    included, with no `ReadJailRemediation` applied (ruling 36 matches read-jail texts exactly).
+- **c2:** a schema test: the input schemas of `transfer`, `revoke_server`, `update_gate` and
+  `request_grant` have no `async` property, and a call that passes `async:true` makes zero
+  `exec_submit` calls (a fake execclient counts them) (Q3-O12).
+- No other change. `list_pending_approvals` already shows sync admin and transfer records through
+  the signer join (ruling 38).
+
+**A13b-docs — Q3 growth (same single commit, more text; design §4.6)**
+- `AGENTS.md`, `README.md` and `commands/revoke.md`:
+  - Admin and transfer results now carry `execution_status`.
+  - `indeterminate` means "may have run: do not re-run; ask a human to check the host (`sshgate
+    status`, and for revoke the registry)".
+  - A refused transfer send means nothing was transferred.
+  - A revoke that failed partway may have left the server unreachable.
+- Ruling 20's v1 guidance now covers only `run(network:true)` and reveal+network.
 
 ---
 
@@ -425,7 +887,9 @@ A linearisation of §2 (§2 wins on any doubt): M0 → {A6E, A9, A13a, A1a-fr} a
 {A7, A10, B1s, C1} → {A8, A11} → A12 → {A13b, D2 (merge-only after A12)} → (Phase A close: STD,
 FROZEN-*, `make preflight`, `make test-integration`, the reviewer on the full A diff) → B1w → B2 → (Phase B
 close) → D1a (Q10) → D1b; C4, C2, then A13b-docs → C3 (after C2) → C5 → (Phase C close) → A0b → D3.
-One merge at a time; STD after each.
+One merge at a time; STD after each. (Q3 port, §3.6) A13c is merged into A13b's branch before A13b
+c5, and integration with A13c into `wi2/c2` before C2f; C2f → C2g → C2h → C2i; C2i's goldens
+freeze before C3 is cut.
 
 ---
 
@@ -651,7 +1115,7 @@ Authorized edits for the A8 lane: the new function plus its test in `src/approva
 
 ### Rulings 2026-10-22 — gap sweep of the remaining lanes (orchestrator)
 A read-only sweep listed 43 underdetermined rules across the remaining lanes. The 28 orchestrator
-rulings, the new lanes A1a-auth and B1f, the C2a–C2d split and the DAG amendments are in
+rulings, the new lanes A1a-auth and B1f, the C2a–C2d split (extended to C2i after Q3 = NO) and the DAG amendments are in
 [wave3-gap-rulings.md](wave3-gap-rulings.md). They passed three independent verification rounds;
 the fourth revision's last five fixes were applied without a further round. Its owner questions
 are open until answered; a lane blocked by one does not start.
@@ -669,3 +1133,15 @@ are open until answered; a lane blocked by one does not start.
 - **Legacy `/start` from strangers.** A well-formed `/start` from anyone other than `allowed_user_id` is silent and coalesced the same way. A malformed one (nil `From` or nil `Chat`) keeps the recovered-panic path that the frozen poison-update tests pin.
 - **Callback taps from strangers: accepted limitation.** A tap from a non-allowed user, which only members of a group-linked legacy chat can make, is still logged and answered per tap. The callback-binding carry-forward tests pin those answers. Revisit if group-linked legacy chats become common.
 - **Legacy notifier release.** A8 may edit the `pkg/signerkit/lifecycle` owner files only to call the legacy notifier's `Release` at a v1 approval's end of life: after the terminal edit, on resolution with no edit, and on cancellation or abandonment. This bounds the signer's memory. The same narrow-exception pattern as ruling #1's readiness hooks covers commit 2's `runLegacyCleanup`.
+
+### Rulings 2026-12-06 — Q3 port fold (orchestrator)
+The owner answered gap-ruling Q3 NO on 2026-11-01: all six MCP tools move to the v2 approval path in
+v0.2. The Q3 port design (`q3-tool-port-design.md`, revision 3, verify r3 GO) is folded. The spec
+carries the new E29a and the amended E10, E28, E29, E38, E74, §1.3 item 40, A13a's `StepOutcome`,
+A13b's Content, C2's item 7, C-52, C-64 and C-68 to C-70. `wave3-gap-rulings.md` carries items 17,
+18, 20 and 34 as ORCH rulings and Q3-O1 to Q3-O17 ("Rulings 2026-12-06"). This file carries the
+A13c contract (§3.3), A13b's Base and Owns (§3.3), the C2 and C3 rows (§3.4), the writer order
+(§3.5) and the lane detail for A13b c2-c7, C2f-C2i, C3, A13b-docs and the journey edits (§3.6).
+Where the design's §8 corrects its earlier sections, the folded text follows §8. The "Q3" that
+A7's block, §5 and the 2026-10-15 coordinator rulings mention (the legacy assist input) is a
+different question.

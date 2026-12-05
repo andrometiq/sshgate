@@ -67,7 +67,7 @@ deny-all moves to v0.3 (owner decision 2026-11-01, R-Q4). Everything else waits 
 - Gap rulings and the owner questions Q1–Q5 (all answered):
   [wave3-gap-rulings.md](plans/v0.2/wave3-gap-rulings.md), with the 2026-11-01 answers at the end.
 - The Q3 tool port: [q3-tool-port-design.md](plans/v0.2/q3-tool-port-design.md) (design GO, not
-  built).
+  built; folded 2026-12-06 into the spec, the gap rulings and the lane plan).
 - The #22 Phase 5 plan (`read-jail-p5-plan.md`, parked on owner questions O1–O5) and the Phases 6–7
   plan (`read-jail-p6-p7-plan.md`) are in `docs/plans/v0.2/` on `main`; they reach this branch
   when `main` is next merged in.
@@ -124,7 +124,7 @@ against its full contract, race tests).
   receipts, annotations, `AdminOutcome`, `TransferRunner`, the evidence buffer), A13b c1–c7 (the MCP
   sync migration of all six tools, scope grown in c2, c5, c6 and c7), C2f–C2i (executor runs every
   admitted kind, admin and transfer dispatch, production wiring and goldens), C3 (small) and
-  A13b-docs. The spec and rulings fold in its §1.5, §5 and §8 is not yet applied.
+  A13b-docs. The spec and rulings fold of its §1.5, §5 and §8 is applied (2026-12-06).
 - **D1a** (in-memory deny-all and cancel snapshots, v2 records only) and **D1b** (Telegram
   `/pending`, `/deny_all`, `/cancel`).
 - **D3**: the `status` surface (queue metrics, including B2's future-dated startup count), the
@@ -134,8 +134,9 @@ against its full contract, race tests).
   reviews for Phases A–D. #22 Phases 5–7 have plans on `main` (see above).
 
 **Lane order for what's next.**
-1. Fold the Q3 port design's spec, rulings and lane-plan texts (§1.5, §5, and §8's corrections)
-   into the spec, `wave3-gap-rulings.md` and `wave3-lanes.md` on the integration branch.
+1. Done 2026-12-06: the Q3 port design's spec, rulings and lane-plan texts (§1.5, §5, and §8's
+   corrections) are folded into the spec (new E29a), `wave3-gap-rulings.md` ("Rulings 2026-12-06",
+   Q3-O1 to Q3-O17) and `wave3-lanes.md` (the A13c contract and §3.6).
 2. A13c, cut from the integration tip. In parallel: A13b c1–c4 (A12, A13a and A1a-auth are merged),
    D1a (after B2), and the executor fault-hook commit (ruling 41).
 3. After A13c: merge it into A13b's branch, then A13b c5–c7. Merge integration with A13c into
