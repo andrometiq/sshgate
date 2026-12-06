@@ -291,9 +291,11 @@ const consumeTOTPStepSQL = `
 
 // totpClockSlack is how far, in seconds, a bucket's seen_at may run ahead of
 // an attempt's now without counting as a clock step back. An attempt reads its
-// now before it waits (up to the 5 s busy timeout) for the write lock, so a
-// later attempt can commit first.
-const totpClockSlack = 10
+// now before up to two busy-timeout waits of 5 s each (the plain read and
+// BEGIN), so a later attempt can commit first; 15 s covers both waits plus
+// scheduling. A wider gap is taken as a step back, and the excess comes back
+// as refill: seconds against an 8,640 s interval.
+const totpClockSlack = 15
 
 // totpBucketView is one (account, class) bucket judged at now, in Unix
 // seconds. A missing row is a full bucket.
@@ -419,6 +421,11 @@ func (s *DB) AttemptTOTP(ctx context.Context, userID string, class store.TOTPCla
 // for a locked account and deliberately not on store.Store, so no request path
 // holds it. An unknown name is an error wrapping store.ErrNotFound.
 func (s *DB) ClearTOTPLockout(ctx context.Context, username string) (int64, error) {
+	// A schema this binary does not know is not written to, as Open refuses
+	// to serve it: a later migration may change what a lock row means.
+	if err := validateMigrationLedger(ctx, s.db); err != nil {
+		return 0, fmt.Errorf("clear totp lock: this binary does not know the database's schema, use the binary that serves it: %w", err)
+	}
 	var migrated int
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT count(*) FROM schema_migrations WHERE version = 9 AND name = 'totp_lockout'`,

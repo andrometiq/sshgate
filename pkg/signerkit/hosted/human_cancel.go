@@ -103,8 +103,8 @@ func (h *HumanAPI) requireAdmin(w http.ResponseWriter, ctx context.Context, user
 }
 
 // cancelStepUp is a cancel's step-up under RequireStepUp. A live grace for
-// this session stands in for the code; otherwise the vote's limiter and a
-// session-class code apply, and a verified code opens the grace. A busy
+// this session stands in for the code; otherwise the vote's signed-in limit
+// and a session-class code apply, and a verified code opens the grace. A busy
 // attempt spent no step: v2 answers 503 "busy — retry", v1 answers 401 as its
 // votes do. It reports whether the cancel may go on.
 func (h *HumanAPI) cancelStepUp(w http.ResponseWriter, r *http.Request, userID, code string, busyIs503 bool) bool {
@@ -112,7 +112,7 @@ func (h *HumanAPI) cancelStepUp(w http.ResponseWriter, r *http.Request, userID, 
 	if h.cancelGrace.live(session.ID) {
 		return true
 	}
-	if !h.allowAuth(w, r, userID, "vote") {
+	if !h.allowSignedIn(w, userID, "vote") {
 		return false
 	}
 	if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, code); err != nil {

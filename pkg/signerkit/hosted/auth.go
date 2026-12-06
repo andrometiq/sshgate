@@ -273,9 +273,12 @@ var ErrAuthRateLimited = errors.New("hosted: authentication rate limited")
 // to 429. Match it with errors.Is; *TOTPLockedError carries the detail.
 var ErrTOTPLocked = errors.New("hosted: too many wrong TOTP codes")
 
-// totpBucket is the wrong-code budget per account and class: ten tries, one
-// back every 2.4 hours, so guessing stays near 1% a year per class.
-var totpBucket = store.TOTPBucket{Size: 10, Refill: 8640 * time.Second}
+// The wrong-code budget per account and class: ten tries, one back every 2.4
+// hours, so guessing stays near 1% a year per class.
+const (
+	totpBucketSize   = 10
+	totpBucketRefill = 8640 * time.Second
+)
 
 // TOTPLockedError refuses a code because the class's bucket is empty. Until is
 // when one try returns; Started marks the wrong code that emptied it.
@@ -285,10 +288,12 @@ type TOTPLockedError struct {
 	Started bool
 }
 
+// Error names the class and when one try returns.
 func (e *TOTPLockedError) Error() string {
 	return fmt.Sprintf("%s (%s) until %s", ErrTOTPLocked, e.Class, e.Until.UTC().Format(time.RFC3339))
 }
 
+// Is matches ErrTOTPLocked.
 func (e *TOTPLockedError) Is(target error) bool { return target == ErrTOTPLocked }
 
 // TOTPWrongCodeError is a wrong code that spent one try; Count is how many of
@@ -298,8 +303,10 @@ type TOTPWrongCodeError struct {
 	Count int
 }
 
+// Error is ErrAuthFailed's text, so a wrong code reads as any failed check.
 func (e *TOTPWrongCodeError) Error() string { return ErrAuthFailed.Error() }
 
+// Is matches ErrAuthFailed.
 func (e *TOTPWrongCodeError) Is(target error) bool { return target == ErrAuthFailed }
 
 // VerifyTOTP checks and atomically consumes a code against the user's stored
@@ -328,31 +335,13 @@ func (m *AuthManager) VerifyTOTP(ctx context.Context, userID, code string, class
 		return ErrAuthFailed
 	}
 	// Find the exact accepted counter so the store can consume it atomically.
-	// Every step is compared, so a right and a wrong code cost the same work.
-	// Explicit Digits/Algorithm are required because ValidateCustom does not
-	// default Digits.
-	const period int64 = 30
 	now := m.now()
-	nowStep := now.UTC().Unix() / period
-	matchedStep := int64(-1)
-	for _, step := range []int64{nowStep, nowStep - 1, nowStep + 1} {
-		if step < 0 {
-			continue
-		}
-		ok, validateErr := totp.ValidateCustom(trimmed, secret, time.Unix(step*period, 0).UTC(), totp.ValidateOpts{
-			Period:    uint(period),
-			Skew:      0,
-			Digits:    otp.DigitsSix,
-			Algorithm: otp.AlgorithmSHA1,
-		})
-		if validateErr != nil {
-			return ErrAuthFailed
-		}
-		if ok && matchedStep < 0 {
-			matchedStep = step
-		}
+	matchedStep, err := matchTOTPStep(trimmed, secret, now, totp.ValidateCustom)
+	if err != nil {
+		return ErrAuthFailed
 	}
-	attempt, err := m.store.AttemptTOTP(ctx, userID, class, secret, matchedStep, now, totpBucket)
+	bucket := store.TOTPBucket{Size: totpBucketSize, Refill: totpBucketRefill}
+	attempt, err := m.store.AttemptTOTP(ctx, userID, class, secret, matchedStep, now, bucket)
 	if err != nil {
 		return fmt.Errorf("hosted: VerifyTOTP: %w", err)
 	}
@@ -360,12 +349,44 @@ func (m *AuthManager) VerifyTOTP(ctx context.Context, userID, code string, class
 	case store.TOTPAccepted:
 		return nil
 	case store.TOTPCounted:
-		return &TOTPWrongCodeError{Class: class, Count: totpBucket.Size - attempt.TriesLeft}
+		return &TOTPWrongCodeError{Class: class, Count: totpBucketSize - attempt.TriesLeft}
 	case store.TOTPLocked:
 		return &TOTPLockedError{Class: class, Until: attempt.Until, Started: attempt.Started}
 	default:
 		return ErrAuthFailed
 	}
+}
+
+// totpValidator has totp.ValidateCustom's shape, so a test can count compares.
+type totpValidator func(passcode, secret string, t time.Time, opts totp.ValidateOpts) (bool, error)
+
+// matchTOTPStep returns the first of the current, previous and next 30-second
+// steps that code matches for secret, or -1 when none does. Every step is
+// compared, even after a match, so a right and a wrong code cost the same work
+// and a locked account's answer time does not tell them apart. Explicit
+// Digits/Algorithm are required because ValidateCustom does not default Digits.
+func matchTOTPStep(code, secret string, now time.Time, validate totpValidator) (int64, error) {
+	const period int64 = 30
+	nowStep := now.UTC().Unix() / period
+	matchedStep := int64(-1)
+	for _, step := range []int64{nowStep, nowStep - 1, nowStep + 1} {
+		if step < 0 {
+			continue
+		}
+		ok, err := validate(code, secret, time.Unix(step*period, 0).UTC(), totp.ValidateOpts{
+			Period:    uint(period),
+			Skew:      0,
+			Digits:    otp.DigitsSix,
+			Algorithm: otp.AlgorithmSHA1,
+		})
+		if err != nil {
+			return -1, err
+		}
+		if ok && matchedStep < 0 {
+			matchedStep = step
+		}
+	}
+	return matchedStep, nil
 }
 
 // ---------------------------------------------------------------------

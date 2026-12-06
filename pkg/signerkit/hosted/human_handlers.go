@@ -84,7 +84,8 @@ type HumanAPI struct {
 	voteMACKey     *[32]byte
 	logger         *log.Logger
 	limitOnce      sync.Once
-	limits         *authRateLimiter
+	limits         *authRateLimiter // public: keys any request can add (addresses, typed names)
+	signedInLimits *authRateLimiter // signed in: one key per account and scope, added only behind a session
 	cancelGrace    cancelGrace
 }
 
@@ -154,15 +155,16 @@ func (h *HumanAPI) withSession(next func(http.ResponseWriter, *http.Request, str
 	})
 }
 
-// withSessionAuthLimit adds bounded per-IP and per-principal throttling to a
-// session-gated authentication action (factor enrollment). UI reads are not
-// throttled; vote step-up applies the same limiter in handleVote.
+// withSessionAuthLimit adds the signed-in per-account limit to a
+// session-gated authentication action (factor enrollment, passkey
+// registration). UI reads are not throttled; vote step-ups apply the same
+// limit under scope "vote".
 func (h *HumanAPI) withSessionAuthLimit(next func(http.ResponseWriter, *http.Request, string)) http.Handler {
 	return h.withSession(func(w http.ResponseWriter, r *http.Request, userID string) {
 		if !h.allowMutation(w, r) {
 			return
 		}
-		if !h.allowAuth(w, r, userID, "session") {
+		if !h.allowSignedIn(w, userID, "session") {
 			return
 		}
 		next(w, r, userID)
@@ -190,7 +192,7 @@ func (h *HumanAPI) withPublicAuthLimit(next http.HandlerFunc) http.HandlerFunc {
 		if !h.allowMutation(w, r) {
 			return
 		}
-		if !h.allowAuth(w, r, "", "public") {
+		if !h.allowAuth(w, r, "public") {
 			return
 		}
 		next(w, r)
@@ -1156,7 +1158,7 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 		return
 	}
 	if h.Cfg.RequireStepUp {
-		if !h.allowAuth(w, r, userID, "vote") {
+		if !h.allowSignedIn(w, userID, "vote") {
 			return
 		}
 		if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {
@@ -1517,18 +1519,43 @@ func (l *authRateLimiter) allow(key string) bool {
 	return true
 }
 
+func (h *HumanAPI) initLimits() {
+	h.limits = newAuthRateLimiter()
+	h.signedInLimits = newAuthRateLimiter()
+}
+
 func (h *HumanAPI) authLimiter() *authRateLimiter {
-	h.limitOnce.Do(func() { h.limits = newAuthRateLimiter() })
+	h.limitOnce.Do(h.initLimits)
 	return h.limits
 }
 
-func (h *HumanAPI) allowAuth(w http.ResponseWriter, r *http.Request, principal, scope string) bool {
-	host := h.authClientIP(r)
-	if !h.authLimiter().allow(scope + ":ip:" + host) {
+func (h *HumanAPI) signedInLimiter() *authRateLimiter {
+	h.limitOnce.Do(h.initLimits)
+	return h.signedInLimits
+}
+
+// allowSignedIn is the per-minute limit on an action behind a session: a
+// step-up (scope "vote") or a factor change (scope "session"). It keys the
+// account alone, in a table no unauthenticated request reaches, so a stranger
+// who fills the public table cannot refuse a signed-in step-up, and one
+// account sending from many addresses adds one key per scope, not one each.
+func (h *HumanAPI) allowSignedIn(w http.ResponseWriter, userID, scope string) bool {
+	// users.id is fixed by the database, but hashing keeps every key one size.
+	sum := sha256.Sum256([]byte(userID))
+	if !h.signedInLimiter().allow(scope + ":account:" + hex.EncodeToString(sum[:])) {
 		writeRateLimited(w)
 		return false
 	}
-	if principal != "" && !h.allowPrincipal(w, principal, scope) {
+	return true
+}
+
+// allowAuth is the public per-address limit, checked before an
+// unauthenticated request is parsed; the handler adds the per-name limit
+// (allowPrincipal) once the body is decoded. Actions behind a session use
+// allowSignedIn instead, so they never meet this table.
+func (h *HumanAPI) allowAuth(w http.ResponseWriter, r *http.Request, scope string) bool {
+	if !h.authLimiter().allow(scope + ":ip:" + h.authClientIP(r)) {
+		writeRateLimited(w)
 		return false
 	}
 	return true
@@ -1581,7 +1608,7 @@ func (h *HumanAPI) totpRefused(w http.ResponseWriter, r *http.Request, account s
 		return false
 	}
 	if locked.Started {
-		h.logWrongCode(r, account, locked.Class, totpBucket.Size, " locked_until="+locked.Until.UTC().Format(time.RFC3339))
+		h.logWrongCode(r, account, locked.Class, totpBucketSize, " locked_until="+locked.Until.UTC().Format(time.RFC3339))
 	}
 	retry := int64(math.Ceil(locked.Until.Sub(h.Auth.now()).Seconds()))
 	w.Header().Set("Retry-After", strconv.FormatInt(max(retry, 1), 10))
@@ -1600,7 +1627,7 @@ func (h *HumanAPI) logWrongCode(r *http.Request, account string, class store.TOT
 		logger = log.Default()
 	}
 	logger.Printf("auth: totp wrong code account=%q class=%s count=%d/%d ip=%s path=%q server_time=%s%s",
-		account, class, count, totpBucket.Size, h.authClientIP(r), r.URL.Path,
+		account, class, count, totpBucketSize, h.authClientIP(r), r.URL.Path,
 		h.Auth.now().UTC().Format(time.RFC3339), suffix)
 }
 

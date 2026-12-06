@@ -412,11 +412,23 @@ item 1; others are outside what a read jail can promise.
   control in the reference UI, so the only way out is `--clear-totp-lock` on the
   server (`src/signer-server/README.md` §"Sign-in lockout").
   Account names are not secret: a locked account answers 429 where an unknown
-  name answers 401, so at most ten requests tell a real name from an unknown
-  one, and the agent machine already learns approvers' names from
-  `approved_by_user`. A per-address bucket would hide this but multiplies the
-  guessing budget, and a decoy bucket for unknown names grows without bound,
-  so neither is used.
+  name answers 401, and the time of the answer usually tells a real name from
+  the first wrong code, because a counted code is a synced write (a malformed
+  code shows a smaller gap without spending a try). The number of 401s before
+  the 429, with its `Retry-After`, also shows how many wrong codes the account
+  had in the past day and roughly when, and that it has a TOTP factor. The
+  agent machine already learns approvers' names from `approved_by_user`. A
+  per-address bucket would hide this but multiplies the guessing budget, and
+  a decoy bucket for unknown names grows without bound, so neither is used.
+- **A flood of sign-in requests (Tier 3).** The per-minute limit on sign-in
+  keeps one table of at most 4,096 live keys, and each request from a new
+  address with a new name adds two, so about 2,048 such requests a minute fill
+  it (one IPv6 /64 holds enough addresses). While it is full, a sign-in from
+  an address or name not already in it is refused, so in practice nobody can
+  sign in. It fails closed: nothing is approved. Signed-in actions (approve,
+  deny, cancel, policy votes, factor changes) are limited per account in a
+  table of their own that only a session can add to, so the flood does not
+  reach people already signed in.
 - **A session thief locking its victim's approvals (Tier 3).** The second
   bucket, for codes a signed-in person enters (approve, deny, cancel, factor
   changes, policy votes), is closed to strangers but not to whoever holds a

@@ -109,7 +109,11 @@ type Session struct {
 type TOTPClass string
 
 const (
-	TOTPClassSignIn  TOTPClass = "signin"
+	// TOTPClassSignIn counts codes sent without a session: /auth/login and
+	// /auth/totp/verify.
+	TOTPClassSignIn TOTPClass = "signin"
+	// TOTPClassSession counts a signed-in person's step-up codes: approve,
+	// deny, cancel, policy votes, factor enrollment and passkey registration.
 	TOTPClassSession TOTPClass = "session"
 )
 
@@ -297,10 +301,10 @@ type Store interface {
 	// factor and the step is newer than the last one (TOTPAccepted for the
 	// single winner, TOTPReplay otherwise), and the bucket stays as it is; a
 	// wrong code spends one try. All classes share the replay watermark, so a
-	// login code cannot be reused for a vote. On an error
-	// returned before COMMIT nothing changed, and only an error from before the
-	// transaction began keeps the driver's busy code; a COMMIT error is
-	// uncertain and carries no driver code.
+	// login code cannot be reused for a vote. An error returned before COMMIT
+	// changed nothing and keeps the driver's code, so a busy one means no try
+	// or step was spent; a COMMIT error is uncertain and carries no driver
+	// code.
 	AttemptTOTP(ctx context.Context, userID string, class TOTPClass, secret string, matchedStep int64, now time.Time, bucket TOTPBucket) (TOTPAttempt, error)
 
 	// --- Sessions ---

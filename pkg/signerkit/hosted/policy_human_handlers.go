@@ -305,7 +305,7 @@ func (handler *policyHumanHandler) vote(writer http.ResponseWriter, request *htt
 	}
 	method := policystore.AuthnSession
 	if row.VoteStepUpRequired {
-		if !handler.human.allowAuth(writer, request, operator, "vote") {
+		if !handler.human.allowSignedIn(writer, operator, "vote") {
 			return
 		}
 		if voteBody.StepUpTOTP == "" {

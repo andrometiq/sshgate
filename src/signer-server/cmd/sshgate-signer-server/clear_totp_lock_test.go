@@ -45,6 +45,36 @@ func lockedStore(t *testing.T) (*sqlitestore.DB, string) {
 	return db, path
 }
 
+// runCapturedAsRoot is runCaptured for a process whose effective uid is 0.
+func runCapturedAsRoot(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	files := [2]*os.File{}
+	for i, name := range []string{"stdout", "stderr"} {
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		files[i] = f
+	}
+	code := func() int {
+		previousOut, previousErr := os.Stdout, os.Stderr
+		os.Stdout, os.Stderr = files[0], files[1]
+		defer func() { os.Stdout, os.Stderr = previousOut, previousErr }()
+		return runAs(args, 0)
+	}()
+	var out [2]string
+	for i, f := range files {
+		data, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[i] = string(data)
+	}
+	return code, out[0], out[1]
+}
+
 // lockOutcome reports what a wrong code meets: 0 for a locked bucket, else the
 // tries it left. Refusals write nothing, so probing a lock does not change it.
 func lockOutcome(t *testing.T, db *sqlitestore.DB, user string, class store.TOTPClass) int {
@@ -128,10 +158,7 @@ func TestClearTOTPLockRefusals(t *testing.T) {
 	}
 
 	t.Run("root", func(t *testing.T) {
-		previous := effectiveUID
-		effectiveUID = func() int { return 0 }
-		defer func() { effectiveUID = previous }()
-		code, stdout, stderr := runCaptured(t, clearArgs(path, "alice")...)
+		code, stdout, stderr := runCapturedAsRoot(t, clearArgs(path, "alice")...)
 		if code != 1 || stdout != "" || lockOutcome(t, db, "id-alice", store.TOTPClassSignIn) != 0 {
 			mutationEffect(t, "clear-allows-root", "%d %q %s", code, stdout, stderr)
 		}
@@ -173,6 +200,28 @@ func TestClearTOTPLockPredatesMigration9(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "this database predates TOTP lockout (schema version 9)") || strings.Contains(stderr, "no such table") {
 		t.Fatalf("v8 database: %s", stderr)
+	}
+}
+
+func TestClearTOTPLockNewerSchema(t *testing.T) {
+	requireNonRoot(t)
+	db, path := lockedStore(t)
+	tx, err := db.BeginV2(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO schema_migrations(version,name,applied_at) VALUES(10,'future',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runCaptured(t, clearArgs(path, "alice")...)
+	if code != 1 || stdout != "" || lockOutcome(t, db, "id-alice", store.TOTPClassSignIn) != 0 {
+		t.Fatalf("newer database: %d %q %s", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "does not know the database's schema") {
+		t.Fatalf("newer database: %s", stderr)
 	}
 }
 

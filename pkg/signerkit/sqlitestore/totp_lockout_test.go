@@ -621,3 +621,46 @@ func TestClearTOTPLockoutOneAccount(t *testing.T) {
 		t.Fatalf("clear on a version-8 database: %v", err)
 	}
 }
+
+// The slack is 15 s, two busy-timeout waits and scheduling: a seen_at up to
+// 15 s ahead is a racing attempt, judged at seen_at; 16 s ahead is a clock
+// step back, and the row moves back to now.
+func TestTOTPBucketSlackBoundary(t *testing.T) {
+	t.Parallel()
+	database := lockoutDB(t, ":memory:", "alice", "bob")
+	for _, tc := range []struct {
+		name   string
+		ahead  time.Duration
+		seen   time.Time
+		marker string
+	}{
+		{"alice", 15 * time.Second, lockoutT0.Add(15 * time.Second), "slack-boundary"},
+		{"bob", 16 * time.Second, lockoutT0, "slack-too-wide"},
+	} {
+		mustAttempt(t, database, tc.name, store.TOTPClassSignIn, -1, lockoutT0.Add(tc.ahead))
+		mustAttempt(t, database, tc.name, store.TOTPClassSignIn, -1, lockoutT0)
+		if _, seenAt, _ := lockoutRow(t, database, tc.name, store.TOTPClassSignIn); seenAt != tc.seen.Unix() {
+			t.Logf("%s ahead: seen_at %d, want %d", tc.ahead, seenAt, tc.seen.Unix())
+			t.Fatal("MUTATION-EFFECT " + tc.marker)
+		}
+	}
+}
+
+// A database from a newer schema is not written to: this binary would refuse
+// to serve it, and a later migration may change what a lock row means.
+func TestClearTOTPLockoutRefusesNewerSchema(t *testing.T) {
+	t.Parallel()
+	database := lockoutDB(t, ":memory:", "alice")
+	emptyBucket(t, database, "alice", store.TOTPClassSignIn, lockoutT0)
+	if _, err := database.db.Exec(`INSERT INTO schema_migrations(version,name,applied_at) VALUES(10,'future',1)`); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := database.ClearTOTPLockout(context.Background(), "alice")
+	if _, _, found := lockoutRow(t, database, "alice", store.TOTPClassSignIn); err == nil || cleared != 0 || !found {
+		t.Logf("clear on a newer schema: %d rows, %v", cleared, err)
+		t.Fatal("MUTATION-EFFECT clear-newer-schema")
+	}
+	if !strings.Contains(err.Error(), "does not know the database's schema") || !strings.Contains(err.Error(), "unsupported version 10") {
+		t.Fatalf("clear on a newer schema: %v", err)
+	}
+}

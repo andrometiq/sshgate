@@ -92,7 +92,7 @@ Factor changes after bootstrap require an authenticated session plus a fresh cur
 
 Each account has two buckets of ten wrong TOTP codes, and each bucket gets one try back every 2.4 hours. `signin` covers code sign-in (`/auth/login`, `/auth/totp/verify`); `session` covers every code a signed-in person enters (approve, deny, cancel, policy votes, factor changes, passkey registration). A wrong code spends a try; a right code spends none. An empty bucket refuses every code for that account and purpose, right or wrong, with 429 and a `Retry-After`, until a try returns. The buckets are in the database, so a restart does not reset them. Each counted wrong code logs one line (`auth: totp wrong code account="<id>" class=<bucket> count=<n>/10 ip=<address> path="<route>" server_time=<time>`), with `locked_until=` on the code that empties the bucket.
 
-The reference UI has no control to register a passkey in this release, so nobody escapes a sign-in lock except through `--clear-totp-lock`. Anyone who knows an account name can keep it from signing in by code with ten requests a day; a person already signed in keeps approving, denying and cancelling until the session ends. To end a lock, run as the service account:
+The reference UI has no control to register a passkey in this release, so nobody escapes a sign-in lock except through `--clear-totp-lock`. Anyone who knows an account name can keep it from signing in by code with ten requests a day; a person already signed in keeps approving, denying and cancelling until the session ends. A flood of about 2,048 sign-in requests a minute, each from its own address, blocks new sign-ins for everyone while it lasts; it does not reach people already signed in, whose step-ups are limited per account. To end a lock, run as the service account:
 
 ```bash
 sudo -u sshgate-signer-server \
@@ -101,7 +101,7 @@ sudo -u sshgate-signer-server \
   --clear-totp-lock alice
 ```
 
-It clears both of that account's buckets and prints how many it removed. It needs no restart and may run while the service runs. It refuses root, a blank or unknown name, and a database from before this release; there is no HTTP route for it. If the server clock was off by more than about 90 seconds, right codes were counted as wrong ones (`server_time` in the log shows the server's view): fix the clock, then clear each affected account.
+It clears both of that account's buckets and prints how many it removed. It needs no restart and may run while the service runs. It refuses root, a blank or unknown name, a database from before this release, and one from a later release that this binary does not know; there is no HTTP route for it. If the server clock was off by more than about 90 seconds, right codes were counted as wrong ones (`server_time` in the log shows the server's view): fix the clock, then clear each affected account.
 
 ## Offline policy maintenance
 

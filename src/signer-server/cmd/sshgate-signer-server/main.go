@@ -97,7 +97,11 @@ func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
-func run(args []string) int {
+func run(args []string) int { return runAs(args, os.Geteuid()) }
+
+// runAs is run for a process whose effective uid is euid, the uid the root
+// refusal judges; tests pass 0 to reach it without being root.
+func runAs(args []string, euid int) int {
 	transport, err := hosted.NewProcessAuditSink(os.Stderr)
 	if err != nil {
 		return 1
@@ -213,7 +217,7 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stdout, "signing key initialized\nprivate_key=%s\npublic_key=%s\n", *signingKeyFile, *signingPublicKeyFile)
 		return 0
 	}
-	if err := assertNonRoot(); err != nil {
+	if err := assertNonRoot(euid); err != nil {
 		logf("%v", err)
 		return 1
 	}
@@ -1051,13 +1055,10 @@ func clearTOTPLock(ctx context.Context, dbPath, account string) (int64, error) {
 	return db.ClearTOTPLockout(ctx, account)
 }
 
-// effectiveUID is the uid assertNonRoot checks; tests replace it.
-var effectiveUID = os.Geteuid
-
 // assertNonRoot mirrors signer's check. A daemon that owns
 // signing capability should never run as UID 0.
-func assertNonRoot() error {
-	if effectiveUID() == 0 {
+func assertNonRoot(euid int) error {
+	if euid == 0 {
 		return errors.New("signer-server refuses to run as root; create a dedicated user (see install/deploy.sh)")
 	}
 	return nil

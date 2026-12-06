@@ -69,6 +69,8 @@ type lockoutHarness struct {
 	pending   map[string][2]string // session -> request id, challenge
 	policy    *policyHumanHandler
 	policyRow *policystore.Request
+	// keepLimits leaves the per-minute limiter tables between requests.
+	keepLimits bool
 }
 
 func newLockoutHarness(t *testing.T, path string, now time.Time) *lockoutHarness {
@@ -125,10 +127,12 @@ func (h *lockoutHarness) session(userID string) string {
 
 func (h *lockoutHarness) request(method, target, session string, body any) *http.Request {
 	h.t.Helper()
-	// The per-minute limiter is a separate control; a fresh one per request
-	// keeps it from answering before the bucket does.
-	h.srv.Human.limitOnce.Do(func() {})
-	h.srv.Human.limits = newAuthRateLimiter()
+	// The per-minute limiter is a separate control; fresh tables per request
+	// keep it from answering before the bucket does.
+	if !h.keepLimits || h.srv.Human.limits == nil {
+		h.srv.Human.limitOnce.Do(func() {})
+		h.srv.Human.initLimits()
+	}
 	var data []byte
 	if body != nil {
 		var err error
@@ -287,7 +291,7 @@ func TestVerifyTOTPLockedRefusesRightCode(t *testing.T) {
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
 	secret := h.user("id-alice", "alice")
 	am, ctx := h.srv.Human.Auth, context.Background()
-	until := h.now.Add(totpBucket.Refill)
+	until := h.now.Add(totpBucketRefill)
 	for i := 1; i <= 10; i++ {
 		err := am.VerifyTOTP(ctx, "id-alice", wrongLockoutCode(t, secret, h.now), store.TOTPClassSignIn)
 		var wrong *TOTPWrongCodeError
@@ -493,11 +497,11 @@ func TestLoginLockedAnswers429(t *testing.T) {
 	if w := h.login("nobody", "123456"); w.Code != 401 || lockoutRows(t, h.db) != 1 {
 		t.Fatalf("unknown name = %d %s, rows %d", w.Code, w.Body, lockoutRows(t, h.db))
 	}
-	h.now = start.Add(totpBucket.Refill - time.Second)
+	h.now = start.Add(totpBucketRefill - time.Second)
 	if w := h.login("alice", lockoutCode(t, secret, h.now)); w.Code != 429 || w.Header().Get("Retry-After") != "1" {
 		t.Fatalf("one second early = %d Retry-After %q", w.Code, w.Header().Get("Retry-After"))
 	}
-	h.now = start.Add(totpBucket.Refill)
+	h.now = start.Add(totpBucketRefill)
 	if w := h.login("alice", lockoutCode(t, secret, h.now)); w.Code != 200 || w.Header().Get("Set-Cookie") == "" {
 		t.Fatalf("after the refill = %d %s", w.Code, w.Body)
 	}
@@ -535,7 +539,7 @@ func TestTOTPWrongCodeLogged(t *testing.T) {
 	for i := 1; i <= 10; i++ {
 		want = append(want, line(forged, i))
 	}
-	want[9] += " locked_until=" + h.now.Add(totpBucket.Refill).UTC().Format(time.RFC3339)
+	want[9] += " locked_until=" + h.now.Add(totpBucketRefill).UTC().Format(time.RFC3339)
 	want = append(want, line(long[:policystore.MaxIdentityBytes], 1))
 
 	got := h.log.authLines()
@@ -636,8 +640,70 @@ func TestTOTPLockSurvivesServerRestart(t *testing.T) {
 	if got := w.Header().Get("Retry-After"); got != "8580" {
 		t.Fatalf("Retry-After after restart = %q", got)
 	}
-	h.now = start.Add(totpBucket.Refill)
+	h.now = start.Add(totpBucketRefill)
 	if w := h.login("alice", lockoutCode(t, secret, h.now)); w.Code != 200 {
 		t.Fatalf("after the refill = %d %s", w.Code, w.Body)
+	}
+}
+
+// Every step is compared, even after a match, so a locked account's answer
+// time does not tell a right code from a wrong one (recheck N4).
+func TestMatchTOTPStepComparesEveryStep(t *testing.T) {
+	const secret = "JBSWY3DPEHPK3PXP"
+	now := time.Unix(1_800_000_015, 0).UTC()
+	step := now.Unix() / 30
+	for _, tc := range []struct {
+		name string
+		code string
+		want int64
+	}{
+		{"current", lockoutCode(t, secret, now), step},
+		{"previous", lockoutCode(t, secret, now.Add(-30*time.Second)), step - 1},
+		{"next", lockoutCode(t, secret, now.Add(30*time.Second)), step + 1},
+		{"wrong", wrongLockoutCode(t, secret, now), -1},
+	} {
+		compares := 0
+		count := func(passcode, secret string, at time.Time, opts totp.ValidateOpts) (bool, error) {
+			compares++
+			return totp.ValidateCustom(passcode, secret, at, opts)
+		}
+		got, err := matchTOTPStep(tc.code, secret, now, count)
+		if compares != 3 {
+			t.Logf("%s code: %d compares", tc.name, compares)
+			t.Fatal("MUTATION-EFFECT match-early-break")
+		}
+		if err != nil || got != tc.want {
+			t.Fatalf("%s code matched %d, %v; want %d", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+// Retry-After rounds up to the lock's end, and is never 0, even when the
+// clock passes that end while the store answers.
+func TestTOTPRetryAfterRoundsUp(t *testing.T) {
+	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
+	secret := h.user("id-alice", "alice")
+	until := h.now.Add(totpBucketRefill)
+	h.emptySignin("alice", secret)
+
+	h.now = until.Add(-1300 * time.Millisecond)
+	if w := h.login("alice", lockoutCode(t, secret, h.now)); w.Code != 429 || w.Header().Get("Retry-After") != "2" {
+		t.Logf("1.3 s before the end = %d Retry-After %q", w.Code, w.Header().Get("Retry-After"))
+		t.Fatal("MUTATION-EFFECT retry-after-rounds-down")
+	}
+
+	h.now = until.Add(-500 * time.Millisecond)
+	passed := func() { h.now = until.Add(500 * time.Millisecond) }
+	h.srv.Human.Auth.store = cancelAttemptHook{Store: h.db, after: &passed}
+	w := h.login("alice", lockoutCode(t, secret, h.now))
+	if passed != nil {
+		t.Fatal("the hook never ran")
+	}
+	if w.Code != 429 || w.Body.String() != lockoutBody {
+		t.Fatalf("locked at the store, past the end at the answer = %d %s", w.Code, w.Body)
+	}
+	if got := w.Header().Get("Retry-After"); got != "1" {
+		t.Logf("Retry-After %q", got)
+		t.Fatal("MUTATION-EFFECT retry-after-zero")
 	}
 }
