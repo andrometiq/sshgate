@@ -58,11 +58,11 @@ func TestApprovalCommandGate(t *testing.T) {
 			a := &commandAudit{}
 			f.backend.CommandAudit = a
 			if tt.reason != "unknown_command" {
-				f.backend.approvalCommands = map[string]func(*tgbotapi.Message){"cancel": func(*tgbotapi.Message) {
+				f.backend.approvalCommands = map[string]func(*tgbotapi.Message){"frobnicate": func(*tgbotapi.Message) {
 					t.Fatal("refused command reached its handler")
 				}}
 			}
-			u := commandUpdate(100, "/cancel secret-argument")
+			u := commandUpdate(100, "/frobnicate secret-argument")
 			tt.change(f.backend, u.Message)
 			before := time.Now()
 			f.backend.dispatch(u)
@@ -104,7 +104,7 @@ func TestApprovalCommandReplyAndLegacy(t *testing.T) {
 			a := &commandAudit{fail: true}
 			f.backend.CommandAudit = a
 			f.backend.chatStore.Save(linked)
-			f.backend.dispatch(commandUpdate(1, "/deny_all"))
+			f.backend.dispatch(commandUpdate(1, "/frobnicate"))
 			if len(a.events) != 1 {
 				t.Fatal("missing failed audit attempt")
 			}
@@ -365,7 +365,7 @@ func TestApprovalCommandAuthenticatedFlood(t *testing.T) {
 			f := newCallbackFixture(t)
 			a := &commandAudit{}
 			f.backend.CommandAudit = a
-			u := commandUpdate(1, "/cancel")
+			u := commandUpdate(1, "/frobnicate")
 			if reason == "forwarded" {
 				u.Message.ForwardDate = 1
 			}

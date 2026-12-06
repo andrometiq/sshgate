@@ -278,10 +278,10 @@ func TestPendingCommandRecovering(t *testing.T) {
 }
 
 // Each queue command sent by a wrong user, in a group chat, forwarded, or
-// redelivered before start does nothing, leaks nothing and is audited (spec
-// D1 tests).
+// redelivered before start does nothing, leaks nothing (no reply but the
+// refusal, no offer) and is audited (spec D1 tests).
 func TestQueueCommandGateMatrix(t *testing.T) {
-	for _, command := range []string{"/pending"} {
+	for _, command := range []string{"/pending", "/deny_all", "/cancel " + handleOf(st.PrincipalA, 1)} {
 		for _, tc := range []struct {
 			name, reason string
 			change       func(*TelegramBackend, *tgbotapi.Message)
@@ -306,7 +306,7 @@ func TestQueueCommandGateMatrix(t *testing.T) {
 				u := commandUpdate(1, command)
 				tc.change(f.backend, u.Message)
 				f.backend.dispatch(u)
-				replies := f.pendingReplies(t)
+				replies := f.sent(t)
 				for _, reply := range replies {
 					text := reply.form.Get("text")
 					if reply.form.Get("chat_id") != "42" || text != "command refused: "+tc.reason {

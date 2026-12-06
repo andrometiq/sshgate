@@ -56,3 +56,32 @@ the message, with a "Not shown" count for the rest. Every agent- or
 client-controlled field is neutralized and cut to a bounded excerpt. While the
 lifecycle is recovering the reply is "signer recovering — try again", audited
 as `pending_refused{recovering}`; a listing is not audited.
+
+## `/deny_all` and `/cancel <handle>`
+
+Both pass the same gate and cancel only new-path records. Older-style (v1)
+requests are never included: they expire within five minutes and are denied on
+their own card. `/deny_all` takes a snapshot of every pending new-path record;
+`/cancel` takes a snapshot of the one record its handle names. A `request_id`
+works only when it matches exactly one record, as for `/renotify`.
+
+The reply lists every item in the snapshot by record handle, with its kind and
+request ID, in one message with one button under it. Requests that arrive later
+are not in the snapshot. If the full list does not fit one message, the command
+is refused ("too many pending requests to list in full") and the snapshot is
+dropped; the list is never cut short. `/deny_all` with nothing pending says so,
+and gives the number of older-style requests still waiting on their own cards. A
+`/cancel` for a record that is already decided answers "already resolved". Each
+refusal is audited as `deny_all_refused{<reason>}` or `cancel_refused{<reason>}`
+(an ambiguous id as `command_refused{ambiguous_id}`), without the argument.
+
+The button works once, only for the allowed user, only in the private chat, and
+for five minutes. A snapshot lives in memory only: after a signer restart, the
+button answers "snapshot expired — send the command again" and cancels nothing.
+Every refused tap gets that same answer, and is audited as
+`confirm_refused{<reason>}` (`unknown`, `expired`, `wrong_admin`,
+`wrong_challenge` or `not_private`). A confirmed tap cancels each item on its
+own, still bound to the plan the list showed. The reply groups the record
+handles by outcome: canceled; not attempted, because the record was already
+resolved, its plan changed, or the signer was recovering; or "outcome unknown —
+check /pending" when the cancel may have landed.

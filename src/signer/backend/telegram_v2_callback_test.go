@@ -28,6 +28,7 @@ type callbackRuntime struct {
 	currentErr error
 	engine     *lc.Engine
 	legacy     *lc.LegacyService
+	snapshots  *lc.Snapshots
 }
 
 func (r *callbackRuntime) Current() (*lc.Engine, error) {
@@ -40,6 +41,7 @@ func (r *callbackRuntime) Current() (*lc.Engine, error) {
 	return r.engine, nil
 }
 func (r *callbackRuntime) Legacy() *lc.LegacyService { return r.legacy }
+func (r *callbackRuntime) Snapshots() *lc.Snapshots  { return r.snapshots }
 func (r *callbackRuntime) ResolveAdmin(id string) (*lc.Engine, string, error) {
 	engine, err := r.Current()
 	if err != nil {
@@ -93,7 +95,7 @@ func newCallbackFixture(t *testing.T) *callbackFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := &callbackRuntime{engine: engine, legacy: legacy}
+	runtime := &callbackRuntime{engine: engine, legacy: legacy, snapshots: lc.NewSnapshots()}
 	if err := backend.AttachApprovalCallbacks(runtime, notifier); err != nil {
 		t.Fatal(err)
 	}
