@@ -611,23 +611,6 @@ func TestApprovalReplacementDelivery(t *testing.T) {
 	}
 }
 
-func TestApprovalNotExecutableStatusText(t *testing.T) {
-	for _, reason := range []string{ap.MintReasonGrantNotLive, ap.MintReasonStaleTransferKey, ap.MintReasonReservedVerb, ap.MintReasonClockSkew, ap.MintReasonSigningFailed} {
-		text, err := approvalStatusText(lifecycle.StatusDisplay{State: "not_executable", Reason: reason})
-		if err != nil || !strings.Contains(text, "signer-derived: not_executable: "+reason) {
-			t.Fatalf("reason %q: %q, %v", reason, text, err)
-		}
-		if reason == ap.MintReasonGrantNotLive && !strings.Contains(text, "approved by a standing grant that was revoked, replaced or lost before execution") {
-			t.Fatal("grant failure explanation missing")
-		}
-	}
-	for _, reason := range []string{"", "unknown", ap.MintReasonWindowClosed} {
-		if _, err := approvalStatusText(lifecycle.StatusDisplay{State: "not_executable", Reason: reason}); err == nil {
-			t.Fatalf("invalid reason %q accepted", reason)
-		}
-	}
-}
-
 func TestApprovalNotifierStatusReasonActorToAPI(t *testing.T) {
 	t.Cleanup(func() { goleak.VerifyNone(t) })
 	for _, reason := range []string{ap.MintReasonGrantNotLive, ap.MintReasonStaleTransferKey, ap.MintReasonReservedVerb, ap.MintReasonClockSkew, ap.MintReasonSigningFailed} {

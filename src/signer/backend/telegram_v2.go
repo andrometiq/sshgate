@@ -147,22 +147,36 @@ func (b *approvalBurst) sendRequest(ctx context.Context, request func(context.Co
 			}
 			return int64(sent.MessageID), nil
 		}
-		var apiError *tgbotapi.Error
-		if !errors.As(err, &apiError) || apiError.Code != 429 || apiError.RetryAfter <= 0 {
+		retry, waitErr := waitRateLimit(budget, err)
+		if waitErr != nil {
+			return 0, waitErr
+		}
+		if !retry {
 			return 0, fmt.Errorf("telegram: send approval: %s", redactToken(err))
 		}
-		// Bound conversion before multiplying Telegram's untrusted integer.
-		delay := 61 * time.Second
-		if apiError.RetryAfter <= 60 {
-			delay = time.Duration(apiError.RetryAfter) * time.Second
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-budget.Done():
-			timer.Stop()
-			return 0, context.Cause(budget)
-		case <-timer.C:
-		}
+	}
+}
+
+// waitRateLimit waits out a 429's retry_after (E50) and reports whether to
+// try again: false for any other error, and the budget's cause when the
+// budget ends the wait.
+func waitRateLimit(budget context.Context, err error) (bool, error) {
+	var apiError *tgbotapi.Error
+	if !errors.As(err, &apiError) || apiError.Code != 429 || apiError.RetryAfter <= 0 {
+		return false, nil
+	}
+	// Bound conversion before multiplying Telegram's untrusted integer.
+	delay := 61 * time.Second
+	if apiError.RetryAfter <= 60 {
+		delay = time.Duration(apiError.RetryAfter) * time.Second
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-budget.Done():
+		return false, context.Cause(budget)
+	case <-timer.C:
+		return true, nil
 	}
 }
 
@@ -214,56 +228,112 @@ func (t *TelegramBackend) EditCard(ctx context.Context, id int64, n lifecycle.No
 	return lifecycle.EditPossible, fmt.Errorf("telegram: edit approval: %s", redactToken(err))
 }
 
-func (t *TelegramBackend) editApprovalText(ctx context.Context, id int64, text string) error {
+// textEdit replaces a message's text and removes its buttons.
+func (t *TelegramBackend) textEdit(id int64, text string) (tgbotapi.EditMessageTextConfig, error) {
 	chat, err := t.approvalChat()
 	if err != nil {
-		return err
+		return tgbotapi.EditMessageTextConfig{}, err
 	}
 	if id <= 0 {
-		return errors.New("telegram: invalid message ID")
+		return tgbotapi.EditMessageTextConfig{}, errors.New("telegram: invalid message ID")
 	}
-	edit := tgbotapi.NewEditMessageTextAndMarkup(chat, int(id), text, tgbotapi.InlineKeyboardMarkup{InlineKeyboard: [][]tgbotapi.InlineKeyboardButton{}})
-	_, err = t.approvalRequest(ctx, edit)
+	return tgbotapi.NewEditMessageTextAndMarkup(chat, int(id), text, tgbotapi.InlineKeyboardMarkup{InlineKeyboard: [][]tgbotapi.InlineKeyboardButton{}}), nil
+}
+
+// requestEdit returns the transport's error unredacted, for the caller to
+// classify; "message is not modified" counts as success.
+func (t *TelegramBackend) requestEdit(ctx context.Context, edit tgbotapi.EditMessageTextConfig) error {
+	_, err := t.approvalRequest(ctx, edit)
 	var apiError *tgbotapi.Error
 	if errors.As(err, &apiError) && apiError.Code == 400 && strings.Contains(apiError.Message, "message is not modified") {
 		return nil
 	}
+	return err
+}
+
+func (t *TelegramBackend) MarkIncomplete(ctx context.Context, id int64) error {
+	edit, err := t.textEdit(id, "INCOMPLETE — NOT APPROVABLE")
 	if err != nil {
+		return err
+	}
+	if err := t.requestEdit(ctx, edit); err != nil {
 		return fmt.Errorf("telegram: edit approval: %s", redactToken(err))
 	}
 	return nil
 }
-func (t *TelegramBackend) MarkIncomplete(ctx context.Context, id int64) error {
-	return t.editApprovalText(ctx, id, "INCOMPLETE — NOT APPROVABLE")
-}
+
+// EditStatus makes a display state's one best-effort edit (E49). It honors a
+// 429's retry_after inside the 60 s send budget, as sends do (E50). The actor
+// records the state whatever the outcome, so a failure is logged here.
 func (t *TelegramBackend) EditStatus(ctx context.Context, id int64, display lifecycle.StatusDisplay) error {
+	err := t.editStatus(ctx, id, display)
+	if err != nil && t.logger != nil {
+		t.logger.Printf("approval status edit failed: %v", err)
+	}
+	return err
+}
+
+func (t *TelegramBackend) editStatus(ctx context.Context, id int64, display lifecycle.StatusDisplay) error {
 	text, err := approvalStatusText(display)
 	if err != nil {
 		return err
 	}
-	return t.editApprovalText(ctx, id, text)
+	edit, err := t.textEdit(id, text)
+	if err != nil {
+		return err
+	}
+	budget, cancel := context.WithTimeoutCause(ctx, 60*time.Second, errApprovalSendBudget)
+	defer cancel()
+	for {
+		err := t.requestEdit(budget, edit)
+		if err == nil {
+			return nil
+		}
+		if budget.Err() != nil {
+			return context.Cause(budget)
+		}
+		retry, waitErr := waitRateLimit(budget, err)
+		if waitErr != nil {
+			return waitErr
+		}
+		if !retry {
+			return fmt.Errorf("telegram: edit approval: %s", redactToken(err))
+		}
+	}
 }
 
+// approvalStatusText renders E49's display states. An execution state shows
+// its source label, an approval terminal none; which label a state gets is the
+// lifecycle's (StatusDisplay.Label), and a pair that breaks that rule is refused.
 func approvalStatusText(display lifecycle.StatusDisplay) (string, error) {
 	state := display.State
-	text := "Approval: " + state
-	switch state {
-	case "approved", "denied", "canceled", "expired", "error":
-	case "expired_unclaimed":
-		text = "signer-derived: approved — not executed: nothing claimed it before its signatures expired"
-	case "unreported":
-		text = "signer-derived: approved and claimed — no execution report arrived; outcome unknown"
-	case "not_executable":
+	var text string
+	switch {
+	case state == "approved" || state == "denied" || state == "canceled" || state == "expired" || state == "error":
+		if display.Label != "" {
+			return "", errors.New("telegram: approval terminal " + strconv.Quote(state) + " carries a source label")
+		}
+		return "Approval: " + state, nil
+	case state == string(ap.ExecutionExecuting) || ap.JobClass(state).Valid():
+		text = state
+	case state == string(ap.ExecutionExpiredUnclaimed):
+		text = "approved — not executed: nothing claimed it before its signatures expired"
+	case state == string(ap.ExecutionUnreported):
+		text = "approved and claimed — no execution report arrived; outcome unknown"
+	case state == string(ap.ExecutionNotExecutable):
 		switch display.Reason {
 		case ap.MintReasonGrantNotLive:
-			text = "signer-derived: not_executable: grant_not_live — approved by a standing grant that was revoked, replaced or lost before execution"
+			text = "not_executable: grant_not_live — approved by a standing grant that was revoked, replaced or lost before execution"
 		case ap.MintReasonStaleTransferKey, ap.MintReasonReservedVerb, ap.MintReasonClockSkew, ap.MintReasonSigningFailed:
-			text = "signer-derived: not_executable: " + display.Reason
+			text = "not_executable: " + display.Reason
 		default:
 			return "", errors.New("telegram: invalid not_executable reason " + strconv.Quote(display.Reason))
 		}
 	default:
 		return "", errors.New("telegram: unsupported approval display state " + strconv.Quote(state))
 	}
-	return text, nil
+	if display.Label != lifecycle.LabelClientReported && display.Label != lifecycle.LabelSignerDerived {
+		return "", errors.New("telegram: execution state " + strconv.Quote(state) + " needs a source label, got " + strconv.Quote(display.Label))
+	}
+	return display.Label + ": " + text, nil
 }
