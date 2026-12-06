@@ -8,6 +8,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -26,7 +27,8 @@ func (e *PhasedError) Error() string {
 
 // RunPhased separates pre-dispatch failures from uncertain execution.
 // Signed commands require a guard, called immediately before the exec request.
-// Known exits win over cancellation. Timeout bounds only dial and handshake.
+// Known exits win over cancellation and stream I/O errors.
+// Timeout bounds only dial and handshake.
 func (c *Client) RunPhased(ctx context.Context, host, user string, port int, cmd string, stdin io.Reader, preStart func() error) ([]byte, []byte, int, error) {
 	var stdout, stderr bytes.Buffer
 	exit, err := c.RunPhasedTo(ctx, host, user, port, cmd, stdin, preStart, &stdout, &stderr)
@@ -103,10 +105,13 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 	}
 	defer sess.Close()
 
-	sess.Stdout = stdout
-	sess.Stderr = stderr
-	if stdin != nil {
-		sess.Stdin = stdin
+	// Owning the stream copies keeps their I/O errors out of Wait, so a
+	// failed write cannot mask an exit status that did arrive.
+	stdinPipe, inErr := sess.StdinPipe()
+	stdoutPipe, outErr := sess.StdoutPipe()
+	stderrPipe, errErr := sess.StderrPipe()
+	if inErr != nil || outErr != nil || errErr != nil {
+		return 0, &PhasedError{"failed_not_started", "new_session", "new session failed"}
 	}
 
 	if preStart != nil {
@@ -121,7 +126,18 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		}
 		return 0, &PhasedError{"indeterminate", "start", "start i/o error"}
 	}
+	// Not joined, like x/crypto's own stdin copy: a blocked reader must not hold Wait.
+	go func() {
+		if stdin != nil {
+			_, _ = io.Copy(stdinPipe, stdin)
+		}
+		_ = stdinPipe.Close()
+	}()
+	var output sync.WaitGroup
+	output.Go(func() { _, _ = io.Copy(stdout, stdoutPipe) })
+	output.Go(func() { _, _ = io.Copy(stderr, stderrPipe) })
 	err = sess.Wait()
+	output.Wait()
 	var exitError *ssh.ExitError
 	if err == nil {
 		return 0, nil

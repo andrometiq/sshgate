@@ -287,6 +287,66 @@ func TestRunPhasedKnownExitWinsCancellation(t *testing.T) {
 	}
 }
 
+// windowFiller is an endless stdin that closes full once it has handed out more
+// than the 2 MiB window x/crypto grants a channel. Against a server that never
+// reads stdin, the client's next stdin write then blocks until the channel
+// closes, and fails.
+type windowFiller struct {
+	served int
+	full   chan struct{}
+}
+
+func (r *windowFiller) Read(p []byte) (int, error) {
+	if r.served <= 2<<20 && r.served+len(p) > 2<<20 {
+		close(r.full)
+	}
+	r.served += len(p)
+	return len(p), nil
+}
+
+func TestRunPhasedKnownExitWinsFailedStdinWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		cancels    bool
+	}{
+		{"exit0", "cancel_exit0", false},
+		{"exit3", "cancel_exit3", false},
+		{"exit0_canceled", "cancel_exit0", true},
+		{"exit3_canceled", "cancel_exit3", true},
+		{"no_exit", "missing", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stdin := &windowFiller{full: make(chan struct{})}
+			// cancel_exit modes run this once the client has consumed the exit status.
+			afterExit := func() {
+				<-stdin.full
+				time.Sleep(20 * time.Millisecond) // lets the stdin write reach the exhausted window
+				if tc.cancels {
+					cancel()
+				}
+			}
+			if tc.mode == "missing" {
+				afterExit = nil
+			}
+			s := newPhasedServer(t, nil, nil, tc.mode, afterExit)
+			_, _, exit, err := s.client.RunPhased(ctx, "127.0.0.1", "tester", s.port, phasedWire, stdin, func() error { return nil })
+			if tc.mode == "missing" {
+				checkPhasedError(t, err, "indeterminate", "wait", "channel closed without exit status")
+				return
+			}
+			want := 0
+			if tc.mode == "cancel_exit3" {
+				want = 3
+			}
+			if err != nil || exit != want || tc.cancels != (ctx.Err() != nil) {
+				t.Fatalf("known exit lost: %d %v (context %v)", exit, err, ctx.Err())
+			}
+		})
+	}
+}
+
 // x/crypto v0.52.0 spun forever in Session.Start when the session channel had
 // already closed, and ctx could not stop it.
 func TestRunPhasedReturnsWhenSessionClosesBeforeStart(t *testing.T) {
