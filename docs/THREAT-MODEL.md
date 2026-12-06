@@ -100,7 +100,9 @@ the classifier and the jail are both discussed honestly below.
   whoever controls the service account (`--bootstrap-operator`,
   `--bootstrap-admin`); there is no HTTP sign-up or first-factor enrollment.
   Admins can cancel pending requests but never approve, deny or count toward
-  N. (`design.md` §"Install tiers", `src/signer-server/README.md`,
+  N; with step-up on, a cancel takes a fresh code as a vote does, and one code
+  covers that session's cancels for five minutes. (`design.md` §"Install
+  tiers", `src/signer-server/README.md`,
   `plans/v0.2/hosted-admin-bootstrap.md`.)
 
 ## The kernel read jail (profile `ro-v1`)
@@ -416,11 +418,19 @@ item 1; others are outside what a read jail can promise.
   guessing budget, and a decoy bucket for unknown names grows without bound,
   so neither is used.
 - **A session thief locking its victim's approvals (Tier 3).** The second
-  bucket, for codes a signed-in person enters (approve, deny, factor changes,
-  policy votes), is closed to strangers but not to whoever holds a stolen
-  session: ten wrong step-ups empty it, and the real person cannot approve or
-  deny until 2.4 hours after the thief stops. The person's own typos do the
-  same.
+  bucket, for codes a signed-in person enters (approve, deny, cancel, factor
+  changes, policy votes), is closed to strangers but not to whoever holds a
+  stolen session: ten wrong step-ups empty it, and the real person cannot
+  approve, deny or cancel until 2.4 hours after the thief stops. The person's
+  own typos do the same.
+- **Hosted cancel depends on the clock (Tier 3, step-up on).** A cancel's code
+  is a clock reading checked against the admin's `session` bucket. With the
+  server clock off by more than 90 seconds, or that bucket empty, no hosted
+  cancel is possible until the clock is fixed, 2.4 hours pass, or someone runs
+  `--clear-totp-lock`; pending requests then end only by expiry. One verified
+  code covers its session's cancels for five minutes, held in memory only, so a
+  stolen session inside that window can cancel without a code. A cancel only
+  ends requests; it never approves one.
 
 ## The trust the operator machine holds
 

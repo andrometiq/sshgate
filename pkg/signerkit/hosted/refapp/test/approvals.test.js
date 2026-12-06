@@ -301,6 +301,51 @@ test('cancel is hidden without the admin hint and on resolved rows, and v1 posts
   assert.deepEqual(v1.posts[0], {url: '/ui/request/r_test/cancel', body: {}});
   assert.match(v1.nodes.get('status').textContent, /request already resolved/);
 });
+test('cancel under step-up shows the code box, stays armed and sends the code', async () => {
+  for (const [search, row, url, base] of [
+    ['?h=HANDLE', detail({plan_hash: 'PLAN', viewer_can_cancel: true}), '/ui/v2/request/HANDLE/cancel', {plan_hash: 'PLAN'}],
+    ['?id=r_test', {status: 'pending', vote_challenge: challenge, viewer_can_cancel: true}, '/ui/request/r_test/cancel', {}],
+  ]) {
+    const p = await page('request.js', row, search);
+    p.context.postResult = {status: 401, data: {error: 'step-up required'}};
+    await p.run('cancelRequest()'); await p.run('cancelRequest()');
+    assert.deepEqual(p.posts[0], {url, body: base});
+    assert.equal(p.context.location.href, '', 'MUTATION-EFFECT ui-cancel-redirects');
+    assert.equal(p.nodes.get('step-up').hidden, false);
+    assert.equal(p.nodes.get('cancel').textContent, 'Confirm cancel', 'MUTATION-EFFECT ui-cancel-disarms');
+    assert.equal(p.nodes.get('status').textContent, 'Step-up required: enter your 6-digit code and press Confirm cancel.');
+    p.context.document.getElementById('step-up-code').value = '123456';
+    p.context.postResult = ok({approval_status: 'canceled'});
+    await p.run('cancelRequest()');
+    assert.equal(p.posts.length, 2, 'MUTATION-EFFECT ui-cancel-disarms');
+    assert.deepEqual(p.posts[1], {url, body: {...base, step_up_totp: '123456'}}, 'MUTATION-EFFECT ui-cancel-no-code');
+    assert.equal(p.nodes.get('step-up-code').value, '');
+    assert.equal(p.nodes.get('status').textContent, 'Canceled.');
+  }
+});
+test('the cancel code box clears after every answer except busy — retry', async () => {
+  const answers = [
+    [{status: 401, data: {error: 'step-up required'}}, ''],
+    [{status: 409, data: {error: 'request already resolved'}}, ''],
+    [{status: 429, data: {error: 'too many wrong codes; try again later'}}, ''],
+    [ok({approval_status: 'canceled'}), ''],
+    [{status: 503, data: {error: 'busy — retry'}}, '123456'],
+  ];
+  for (const [answer, kept] of answers) {
+    for (const [search, row] of [['?h=HANDLE', detail({plan_hash: 'PLAN', viewer_can_cancel: true})], ['?id=r_test', {status: 'pending', vote_challenge: challenge, viewer_can_cancel: true}]]) {
+      const p = await page('request.js', row, search);
+      p.context.document.getElementById('step-up-code').value = '123456';
+      p.context.postResult = answer;
+      await p.run('cancelRequest()'); await p.run('cancelRequest()');
+      assert.equal(p.posts[0].body.step_up_totp, '123456', 'MUTATION-EFFECT ui-cancel-no-code');
+      assert.equal(p.nodes.get('step-up-code').value, kept, 'MUTATION-EFFECT ui-keeps-code');
+      if (answer.status === 429) {
+        assert.equal(p.nodes.get('status').textContent, 'too many wrong codes; try again later');
+        assert.equal(p.context.location.href, '');
+      }
+    }
+  }
+});
 test('execution views carry their client-reported or signer-derived label as text', async () => {
   for (const [execution, want] of [
     [{status: 'final', class: 'succeeded', label: 'client-reported'}, 'Execution: final · succeeded (client-reported)'],

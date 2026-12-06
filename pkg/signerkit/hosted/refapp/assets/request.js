@@ -113,16 +113,30 @@ async function vote(decision) {
 }
 
 // Admin cancel: the first click arms, the second sends. The server enforces
-// the admin role; the hint only shows the control.
+// the admin role; the hint only shows the control. With step-up on, a cancel
+// needs a code unless one was verified in this session in the last five
+// minutes; a 401 shows the code box and keeps the control armed.
 async function cancelRequest() {
   if (resolved || submitting || !canCancel) return;
   if (!cancelArmed) { cancelArmed = true; updateVoteControls(); return; }
   cancelArmed = false;
+  const code = document.getElementById('step-up-code').value.trim();
+  const body = isV2 ? {plan_hash: planHash} : {};
+  if (code) body.step_up_totp = code;
   submitting = true;
   updateVoteControls();
   setStatus('Canceling…', '');
   try {
-    const result = await apiPost(requestPath + '/cancel', isV2 ? {plan_hash: planHash} : {});
+    const result = await apiPost(requestPath + '/cancel', body, {keep401: true});
+    // As for votes, only "busy — retry" leaves the code unspent.
+    if (!(result.status === 503 && result.data && result.data.error === 'busy — retry')) document.getElementById('step-up-code').value = '';
+    if (result.status === 401 && result.data && result.data.error === 'step-up required') {
+      document.getElementById('step-up').hidden = false;
+      cancelArmed = true;
+      setStatus('Step-up required: enter your 6-digit code and press Confirm cancel.', 'error');
+      return;
+    }
+    if (result.status === 401) { gotoLogin(); return; }
     if (result.status === 503 && result.data && typeof result.data.error === 'string' && result.data.error.startsWith('busy')) {
       setStatus('The signer is busy — tap again.', 'error');
       return;

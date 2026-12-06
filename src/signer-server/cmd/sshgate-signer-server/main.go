@@ -149,7 +149,7 @@ func run(args []string) int {
 	rpDisplayName := fs.String("rp-display-name", "SSHGate Signer", "WebAuthn relying-party display name")
 	sessionTTL := fs.Duration("session-ttl", time.Hour, "Human session lifetime")
 	totpIssuer := fs.String("totp-issuer", "", "TOTP issuer label (defaults to RP display name)")
-	requireStepUp := fs.Bool("require-step-up", false, "Require a fresh TOTP code for every approve or deny")
+	requireStepUp := fs.Bool("require-step-up", false, "Require a fresh TOTP code for every approve or deny, and for cancel (one code covers a session's cancels for 5 minutes)")
 	secureCookie := fs.Bool("secure-cookie", true, "Mark the human session cookie Secure (disable only for local plain-HTTP development)")
 	denyVeto := fs.Bool("deny-veto", true, "Let one deny vote veto a request")
 	allowSelfApprove := fs.Bool("allow-self-approve", false, "Allow a requester's own approval vote to count")

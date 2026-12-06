@@ -17,8 +17,13 @@ An admin sees a Cancel control on a pending request's page (the detail response
 carries `viewer_can_cancel`; the server enforces the admin role). The first click
 arms it and the second posts `POST /ui/request/{id}/cancel` with `{}` for a legacy
 row, or `POST /ui/v2/request/{handle}/cancel` with the reviewed `plan_hash` for a
-v2 record. A busy answer keeps the control for an explicit retry. Hosted
-deny-all (cancel everything pending) is not offered; it moves to v0.3.
+v2 record. With step-up on, the cancel also sends the code box's code as
+`step_up_totp`; a 401 "step-up required" shows the box and keeps the control
+armed, so one more click sends. One verified code covers that session's
+cancels for five minutes. As for votes, the box clears after every answer
+except "busy — retry", and a busy answer keeps the control for an explicit
+retry. Hosted deny-all (cancel everything pending) is not offered; it moves
+to v0.3.
 
 Approved v2 records show their execution view on the request page,
 labelled `client-reported` (from the executor's claim or final report) or

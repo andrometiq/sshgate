@@ -85,6 +85,7 @@ type HumanAPI struct {
 	logger         *log.Logger
 	limitOnce      sync.Once
 	limits         *authRateLimiter
+	cancelGrace    cancelGrace
 }
 
 // HumanAPIConfig is the per-deploy POLICY the human plane applies. Every
@@ -99,7 +100,9 @@ type HumanAPIConfig struct {
 
 	// RequireStepUp, when true, demands a FRESH re-auth (a TOTP code, or a
 	// just-completed passkey assertion) on every approve/deny — the
-	// per-action step-up. When false, the session itself is sufficient.
+	// per-action step-up — and a TOTP code for an admin cancel, which then
+	// covers that session's cancels for cancelGraceFor. When false, the
+	// session itself is sufficient.
 	//
 	// This is the ONE product decision the task explicitly flagged (#2:
 	// step-up per-approval vs per-session). It is a CONFIG flag, not a
