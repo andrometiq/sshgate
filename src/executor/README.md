@@ -69,7 +69,9 @@ hosted server behind the local daemon socket (test-only imports). One SQLite bus
 answer on each of Submit, Claim and Report is resent byte-identically, and the job
 still runs once and ends `succeeded` with an accepted report.
 The contention measurement remains behind `sshgate_perf` and is not part of
-the race suite.
+the race suite. Its stores go in `/tmp` unless `EXECUTOR_TEST_CONFIG_PARENT`
+names another directory (the runtime root stays in `/tmp` for the socket path);
+that is how it measures a disk filesystem.
 
 ## Fault cutpoints
 
