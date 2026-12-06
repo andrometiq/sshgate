@@ -265,16 +265,59 @@ var ErrTOTPNotEnrolled = errors.New("hosted: TOTP not enrolled for user")
 var ErrAuthFailed = errors.New("hosted: authentication failed")
 
 // ErrAuthRateLimited is returned when the bounded WebAuthn challenge store
-// refuses another live ceremony. Routes map it to 429 without exposing user
-// existence or challenge details.
+// refuses another live ceremony. Routes map it to 429.
 var ErrAuthRateLimited = errors.New("hosted: authentication rate limited")
 
+// ErrTOTPLocked means the account's wrong-code bucket for the class is empty:
+// every code, right or wrong, is refused until a try returns. Routes map it
+// to 429. Match it with errors.Is; *TOTPLockedError carries the detail.
+var ErrTOTPLocked = errors.New("hosted: too many wrong TOTP codes")
+
+// The wrong-code budget per account and class: ten tries, one back every 2.4
+// hours, so guessing stays near 1% a year per class.
+const (
+	totpBucketSize   = 10
+	totpBucketRefill = 8640 * time.Second
+)
+
+// TOTPLockedError refuses a code because the class's bucket is empty. Until is
+// when one try returns; Started marks the wrong code that emptied it.
+type TOTPLockedError struct {
+	Class   store.TOTPClass
+	Until   time.Time
+	Started bool
+}
+
+// Error names the class and when one try returns.
+func (e *TOTPLockedError) Error() string {
+	return fmt.Sprintf("%s (%s) until %s", ErrTOTPLocked, e.Class, e.Until.UTC().Format(time.RFC3339))
+}
+
+// Is matches ErrTOTPLocked.
+func (e *TOTPLockedError) Is(target error) bool { return target == ErrTOTPLocked }
+
+// TOTPWrongCodeError is a wrong code that spent one try; Count is how many of
+// the bucket's tries are now spent. It matches ErrAuthFailed.
+type TOTPWrongCodeError struct {
+	Class store.TOTPClass
+	Count int
+}
+
+// Error is ErrAuthFailed's text, so a wrong code reads as any failed check.
+func (e *TOTPWrongCodeError) Error() string { return ErrAuthFailed.Error() }
+
+// Is matches ErrAuthFailed.
+func (e *TOTPWrongCodeError) Is(target error) bool { return target == ErrAuthFailed }
+
 // VerifyTOTP checks and atomically consumes a code against the user's stored
-// factor. The standard 30s period with ±1 period of skew is accepted, but a
-// successful timestep is globally one-use per user across login and step-up.
-// Returns nil on the single winning use, ErrAuthFailed on a wrong, expired, or
-// replayed code, and ErrTOTPNotEnrolled if the user has no secret.
-func (m *AuthManager) VerifyTOTP(ctx context.Context, userID, code string) error {
+// factor, against the user's wrong-code bucket for class. The standard 30s
+// period with ±1 period of skew is accepted, but a successful timestep is
+// globally one-use per user across login and step-up. Returns nil on the single
+// winning use; ErrAuthFailed on a malformed or replayed code (not counted) or,
+// as *TOTPWrongCodeError, on a counted wrong code; *TOTPLockedError (matching
+// ErrTOTPLocked) when the bucket is empty or this code emptied it; and
+// ErrTOTPNotEnrolled if the user has no secret. A store error accepts nothing.
+func (m *AuthManager) VerifyTOTP(ctx context.Context, userID, code string, class store.TOTPClass) error {
 	if userID == "" {
 		return errors.New("hosted: VerifyTOTP: empty user_id")
 	}
@@ -285,41 +328,65 @@ func (m *AuthManager) VerifyTOTP(ctx context.Context, userID, code string) error
 		}
 		return fmt.Errorf("hosted: VerifyTOTP: load secret: %w", err)
 	}
+	// A code that is not six ASCII digits can never match, so it is refused
+	// before the bucket and never counted.
+	trimmed := strings.TrimSpace(code)
+	if len(trimmed) != 6 || strings.Trim(trimmed, "0123456789") != "" {
+		return ErrAuthFailed
+	}
 	// Find the exact accepted counter so the store can consume it atomically.
-	// Explicit Digits/Algorithm are required because ValidateCustom does not
-	// default Digits.
+	now := m.now()
+	matchedStep, err := matchTOTPStep(trimmed, secret, now, totp.ValidateCustom)
+	if err != nil {
+		return ErrAuthFailed
+	}
+	bucket := store.TOTPBucket{Size: totpBucketSize, Refill: totpBucketRefill}
+	attempt, err := m.store.AttemptTOTP(ctx, userID, class, secret, matchedStep, now, bucket)
+	if err != nil {
+		return fmt.Errorf("hosted: VerifyTOTP: %w", err)
+	}
+	switch attempt.Outcome {
+	case store.TOTPAccepted:
+		return nil
+	case store.TOTPCounted:
+		return &TOTPWrongCodeError{Class: class, Count: totpBucketSize - attempt.TriesLeft}
+	case store.TOTPLocked:
+		return &TOTPLockedError{Class: class, Until: attempt.Until, Started: attempt.Started}
+	default:
+		return ErrAuthFailed
+	}
+}
+
+// totpValidator has totp.ValidateCustom's shape, so a test can count compares.
+type totpValidator func(passcode, secret string, t time.Time, opts totp.ValidateOpts) (bool, error)
+
+// matchTOTPStep returns the first of the current, previous and next 30-second
+// steps that code matches for secret, or -1 when none does. Every step is
+// compared, even after a match, so a right and a wrong code cost the same work
+// and a locked account's answer time does not tell them apart. Explicit
+// Digits/Algorithm are required because ValidateCustom does not default Digits.
+func matchTOTPStep(code, secret string, now time.Time, validate totpValidator) (int64, error) {
 	const period int64 = 30
-	nowStep := m.now().UTC().Unix() / period
+	nowStep := now.UTC().Unix() / period
 	matchedStep := int64(-1)
 	for _, step := range []int64{nowStep, nowStep - 1, nowStep + 1} {
 		if step < 0 {
 			continue
 		}
-		ok, validateErr := totp.ValidateCustom(code, secret, time.Unix(step*period, 0).UTC(), totp.ValidateOpts{
+		ok, err := validate(code, secret, time.Unix(step*period, 0).UTC(), totp.ValidateOpts{
 			Period:    uint(period),
 			Skew:      0,
 			Digits:    otp.DigitsSix,
 			Algorithm: otp.AlgorithmSHA1,
 		})
-		if validateErr != nil {
-			return ErrAuthFailed
+		if err != nil {
+			return -1, err
 		}
-		if ok {
+		if ok && matchedStep < 0 {
 			matchedStep = step
-			break
 		}
 	}
-	if matchedStep < 0 {
-		return ErrAuthFailed
-	}
-	consumed, err := m.store.ConsumeTOTPStep(ctx, userID, secret, matchedStep)
-	if err != nil {
-		return fmt.Errorf("hosted: VerifyTOTP: consume replay state: %w", err)
-	}
-	if !consumed {
-		return ErrAuthFailed
-	}
-	return nil
+	return matchedStep, nil
 }
 
 // ---------------------------------------------------------------------
@@ -598,7 +665,7 @@ const (
 func (m *AuthManager) StepUp(ctx context.Context, userID string, method StepUpMethod, totpCode string) (StepUpMethod, error) {
 	switch method {
 	case StepUpTOTP:
-		if err := m.VerifyTOTP(ctx, userID, totpCode); err != nil {
+		if err := m.VerifyTOTP(ctx, userID, totpCode, store.TOTPClassSession); err != nil {
 			return "", err
 		}
 		return StepUpTOTP, nil

@@ -46,6 +46,16 @@ together.
   checked (operator name grammar as given, not in the operator roster) before
   the installer needs root; the admin is bootstrapped as the service account
   after the operators.
+- **Hosted signer: `--clear-totp-lock <account>`** ends one account's TOTP
+  lockout offline: it deletes both of that account's wrong-code buckets and
+  prints how many it removed. Run it as the service account; it refuses root,
+  a blank or unknown name, account bootstrap, `--init-signing-key`, policy
+  maintenance, a database from before schema version 9, and one from a newer
+  schema than the binary knows (with `--version` it prints the version and
+  clears nothing). It opens the existing database without migrating it and
+  may run while the service runs. There is no HTTP route for it. The reference
+  UI has no passkey registration control in this release, so this command is
+  the only way out of a sign-in lock.
 
 ### Security
 
@@ -85,9 +95,60 @@ together.
   signed-in session. A code that no longer works, or an unknown passkey, means
   the factor was taken; that needs manual database work, because no command
   removes an account or credential yet.
+- **Hosted signer: wrong TOTP codes are limited per account and stored.**
+  Each account has two buckets of ten wrong codes, each getting one try back
+  every 2.4 hours: `signin` (code sign-in and `/auth/totp/verify`) and
+  `session` (every step-up: approve, deny, cancel, policy votes, factor
+  changes, passkey registration). A wrong code spends a try; a right or
+  replayed code spends none, and a code that is not six digits is refused
+  before it counts.
+  An empty bucket refuses every code, right or wrong, with 429
+  `{"error":"too many wrong codes; try again later"}` and a `Retry-After`.
+  Guessing one known account falls from about 5% a day (the old in-memory limit
+  of 12 a minute, reset by a restart) to about 1% a year per bucket. Each
+  counted wrong code logs one `auth: totp wrong code` line with the account,
+  bucket, count, address, route and `server_time`. The cost: anyone who knows
+  an account name can lock its code sign-in with ten requests a day, and the
+  429 and the answer's timing tell a real name from an unknown one; the
+  threat model states both. Passkey sign-in is not counted.
+- **Hosted signer: admin cancel takes the step-up.** With `--require-step-up`
+  (the installer default) cancelling a pending request needs a fresh TOTP
+  code, counted on the `session` bucket, after the checks that would refuse a
+  cancel that changes nothing. One verified code covers that session's
+  cancels for five minutes, in memory only. The cost: a hosted cancel then
+  depends on the server clock and the admin's bucket, and a stolen session
+  inside the five minutes can cancel without a code.
+- **Hosted signer: a sign-in flood no longer refuses signed-in people
+  (pre-existing).** The per-minute limiter kept sign-in and signed-in
+  step-ups in one table of 4,096 keys that refuses every new key when full,
+  so about 2,048 sign-in requests a minute, each from its own address, made a
+  signed-in person's approve, deny, cancel, policy vote or factor change
+  answer 429. Signed-in step-ups now have a table of their own, one key per
+  account and kind, that only a session can add to; they are limited per
+  account (12 a minute), no longer per address. The flood still blocks new
+  sign-ins for everyone while it lasts; the threat model states it.
 
 ### Changed
 
+- **Hosted signer: schema version 9 (`totp_lockout`)**, applied at the first
+  start. An older binary refuses a version-9 database. To go back, stop the
+  service, run `DROP TABLE totp_lockout; DELETE FROM schema_migrations WHERE
+  version = 9;` against the database, then install the older binary; every
+  lock is lost.
+- **Hosted signer: Go API of `pkg/signerkit`.** `hosted.AuthManager.VerifyTOTP`
+  takes a `store.TOTPClass`. `store.Store` drops `ConsumeTOTPStep` and gains
+  `AttemptTOTP`, now the only way to consume a TOTP step, so a custom store
+  must implement it. New in `hosted`: `ErrTOTPLocked`, `TOTPLockedError` and
+  `TOTPWrongCodeError` (which matches `ErrAuthFailed`).
+- **Hosted signer: answers.** A busy store at a v2 vote's step-up now answers
+  503 "busy — retry", not "…with a fresh code": nothing was spent. The
+  reference UI clears its code box after every answer except "busy — retry",
+  so a stale code is not sent again and counted, and shows the server's text
+  on a 429.
+- **Hosted signer: cancel answers.** Both cancel bodies accept
+  `step_up_totp`; with step-up on a cancel can answer 401 "step-up required",
+  429, or (v2) 503 "busy — retry" at the step-up. The reference UI sends the
+  code box's code and keeps the control armed after a 401.
 - **Network is off by default for unsigned reads.** On a host where the
   kernel jail runs, an unsigned read can no longer open a TCP or UDP socket,
   not even to localhost. Turn it back on per host by pinning the host

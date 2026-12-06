@@ -142,7 +142,7 @@ func TestAwaitBinaryBodiesAndResponseCap(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		job, body := maximumJob(t, i)
 		expected = body
-		if err := store.Commit(job); err != nil {
+		if err := commitWithBodies(store, job); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -193,7 +193,7 @@ func TestAwaitBinaryBodiesAndResponseCap(t *testing.T) {
 			t.Fatal(response, err)
 		}
 		original, _ := maximumJob(t, 1)
-		if err := store.Commit(original); err != nil {
+		if err := commitWithBodies(store, original); err != nil {
 			t.Fatal(err)
 		}
 	}

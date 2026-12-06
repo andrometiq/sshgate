@@ -97,7 +97,11 @@ func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
-func run(args []string) int {
+func run(args []string) int { return runAs(args, os.Geteuid()) }
+
+// runAs is run for a process whose effective uid is euid, the uid the root
+// refusal judges; tests pass 0 to reach it without being root.
+func runAs(args []string, euid int) int {
 	transport, err := hosted.NewProcessAuditSink(os.Stderr)
 	if err != nil {
 		return 1
@@ -118,6 +122,7 @@ func run(args []string) int {
 	initSigningKey := fs.Bool("init-signing-key", false, "Generate a new signing keypair and exit; refuses to overwrite either file")
 	bootstrapAdminName := fs.String("bootstrap-admin", "", "Create a separate admin account with a TOTP factor and exit")
 	bootstrapOperatorName := fs.String("bootstrap-operator", "", "Create the first UI operator with a TOTP factor and exit")
+	clearTOTPLockName := fs.String("clear-totp-lock", "", "Offline: clear one account's TOTP wrong-code lockout, print how many buckets were cleared, and exit")
 	bootstrapOutputFile := fs.String("bootstrap-output-file", "", "0600 artifact for bootstrap TOTP material (required with --bootstrap-operator or --bootstrap-admin); keep it in a directory only the service account can write")
 	machineClientID := fs.String("machine-client-id", "", "Stable operator ID bound to the machine bearer credential")
 	requiredApprovals := fs.Int("required-approvals", 1, "Number of distinct eligible approvals required per request")
@@ -148,7 +153,7 @@ func run(args []string) int {
 	rpDisplayName := fs.String("rp-display-name", "SSHGate Signer", "WebAuthn relying-party display name")
 	sessionTTL := fs.Duration("session-ttl", time.Hour, "Human session lifetime")
 	totpIssuer := fs.String("totp-issuer", "", "TOTP issuer label (defaults to RP display name)")
-	requireStepUp := fs.Bool("require-step-up", false, "Require a fresh TOTP code for every approve or deny")
+	requireStepUp := fs.Bool("require-step-up", false, "Require a fresh TOTP code for every approve or deny, and for cancel (one code covers a session's cancels for 5 minutes)")
 	secureCookie := fs.Bool("secure-cookie", true, "Mark the human session cookie Secure (disable only for local plain-HTTP development)")
 	denyVeto := fs.Bool("deny-veto", true, "Let one deny vote veto a request")
 	allowSelfApprove := fs.Bool("allow-self-approve", false, "Allow a requester's own approval vote to count")
@@ -162,10 +167,10 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stdout, "signer-server %s\n", version)
 		return 0
 	}
-	// A set but blank bootstrap flag must not fall through to serving.
+	// A set but blank account flag must not fall through to serving.
 	blankBootstrapFlag := ""
 	fs.Visit(func(f *flag.Flag) {
-		if (f.Name == "bootstrap-admin" || f.Name == "bootstrap-operator") && strings.TrimSpace(f.Value.String()) == "" && blankBootstrapFlag == "" {
+		if (f.Name == "bootstrap-admin" || f.Name == "bootstrap-operator" || f.Name == "clear-totp-lock") && strings.TrimSpace(f.Value.String()) == "" && blankBootstrapFlag == "" {
 			blankBootstrapFlag = f.Name
 		}
 	})
@@ -195,6 +200,11 @@ func run(args []string) int {
 		logf("policy maintenance and account bootstrap are mutually exclusive")
 		return 1
 	}
+	clearTOTPLockAccount := strings.TrimSpace(*clearTOTPLockName)
+	if clearTOTPLockAccount != "" && (bootstrapName != "" || *initSigningKey || *compactPolicyBefore != "" || *clearPolicyRecoveryLease != "") {
+		logf("--clear-totp-lock is mutually exclusive with account bootstrap, --init-signing-key and policy maintenance")
+		return 1
+	}
 	if *initSigningKey {
 		if strings.TrimSpace(*signingKeyFile) == "" || strings.TrimSpace(*signingPublicKeyFile) == "" {
 			logf("--signing-key-file and --signing-public-key-file are required with --init-signing-key")
@@ -207,9 +217,18 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stdout, "signing key initialized\nprivate_key=%s\npublic_key=%s\n", *signingKeyFile, *signingPublicKeyFile)
 		return 0
 	}
-	if err := assertNonRoot(); err != nil {
+	if err := assertNonRoot(euid); err != nil {
 		logf("%v", err)
 		return 1
+	}
+	if clearTOTPLockAccount != "" {
+		cleared, err := clearTOTPLock(context.Background(), *dbPath, clearTOTPLockAccount)
+		if err != nil {
+			logf("%v", err)
+			return 1
+		}
+		fmt.Fprintf(os.Stdout, "totp lock cleared: account=%q buckets=%d\n", clearTOTPLockAccount, cleared)
+		return 0
 	}
 	if *compactPolicyBefore != "" || *clearPolicyRecoveryLease != "" {
 		if *compactPolicyBefore != "" && *clearPolicyRecoveryLease != "" {
@@ -1023,10 +1042,23 @@ func defaultConfigPath() string {
 	return "/etc/signer-server/config.toml"
 }
 
+// clearTOTPLock deletes one account's TOTP wrong-code buckets. It opens an
+// existing database without creating or migrating it; the single DELETE runs
+// under SQLite's own lock, so the service may keep running. There is no HTTP
+// route for it: an admin session is itself the guessable thing.
+func clearTOTPLock(ctx context.Context, dbPath, account string) (int64, error) {
+	db, err := sqlitestore.OpenExisting(dbPath)
+	if err != nil {
+		return 0, fmt.Errorf("clear totp lock: open store: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	return db.ClearTOTPLockout(ctx, account)
+}
+
 // assertNonRoot mirrors signer's check. A daemon that owns
 // signing capability should never run as UID 0.
-func assertNonRoot() error {
-	if os.Geteuid() == 0 {
+func assertNonRoot(euid int) error {
+	if euid == 0 {
 		return errors.New("signer-server refuses to run as root; create a dedicated user (see install/deploy.sh)")
 	}
 	return nil

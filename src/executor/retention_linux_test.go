@@ -24,15 +24,22 @@ import (
 // Retention only needs the locked directory, not a listening socket.
 func retentionStore(t *testing.T) (*Local, *JobStore) {
 	t.Helper()
-	dir, err := openPrivateDirectory(t.TempDir(), "executor")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := lock(int(dir.Fd()), "executor"); err != nil {
-		t.Fatal(err)
-	}
-	local := &Local{directory: dir}
+	root := t.TempDir()
+	local := &Local{}
 	t.Cleanup(func() { local.Close() })
+	for _, dir := range []struct {
+		name string
+		file **os.File
+	}{{"executor", &local.directory}, {"executor-bodies", &local.bodies}} {
+		opened, err := openPrivateDirectory(root, dir.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*dir.file = opened
+		if err := lock(int(opened.Fd()), dir.name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	store, err := local.OpenJobStore()
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +90,7 @@ func TestRetentionAgeRestartAndDeliveryRace(t *testing.T) {
 	s, _ := waiterService(t, 0)
 	s.store = store
 	job := retentionJob(t, 1, true, true)
-	if err := store.Commit(job); err != nil {
+	if err := commitWithBodies(store, job); err != nil {
 		t.Fatal(err)
 	}
 	clock := s.clock.(*elapsedtest.Fake)
@@ -106,7 +113,7 @@ func TestRetentionAgeRestartAndDeliveryRace(t *testing.T) {
 	}
 	defer reopened.Close()
 	s.store = reopened
-	response, _, err := s.awaitSnapshot([]string{job.RequestID})
+	response, _, err := s.awaitSnapshot([]string{job.RequestID}, true)
 	if err != nil || response.Items[0].Job.ResultStatus != "result_expired" {
 		t.Fatal(response, err)
 	}
@@ -148,7 +155,7 @@ func TestRetentionProtectionAndPressure(t *testing.T) {
 				job.Draft.SubmitNotAfter = clock.Wall()
 				job.DraftHash, _ = ap.DraftHash(job.Draft)
 			}
-			if err := store.Commit(job); err != nil {
+			if err := commitWithBodies(store, job); err != nil {
 				t.Fatal(err)
 			}
 			if mode == "reader" {
@@ -196,12 +203,12 @@ func TestRetentionBudgetOldestAndStop(t *testing.T) {
 	later := st.T0.Add(time.Hour)
 	second.FinalAt = &later
 	for _, job := range []ap.R2{first, second} {
-		if err := store.Commit(job); err != nil {
+		if err := commitWithBodies(store, job); err != nil {
 			t.Fatal(err)
 		}
 	}
-	one, _ := R2FinalCharge(first)
-	two, _ := R2FinalCharge(second)
+	one, _ := R2FinalCharge(first, inlineBodyLengths(first))
+	two, _ := R2FinalCharge(second, inlineBodyLengths(second))
 	s.budgetLimit = one + two
 	s.clock.(*elapsedtest.Fake).Advance(2 * 24 * time.Hour)
 	retentionPass(t, s, 1)
@@ -226,7 +233,7 @@ func TestRetentionKeepsLiveAndOwedAcrossAge(t *testing.T) {
 	live := storeJob(t, 1, false)
 	owed := retentionJob(t, 2, true, false)
 	for _, job := range []ap.R2{live, owed} {
-		if err := store.Commit(job); err != nil {
+		if err := commitWithBodies(store, job); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -261,11 +268,11 @@ func TestRetentionDuePassSkipsUnchangedBodies(t *testing.T) {
 	job := retentionJob(t, 1, true, true)
 	store.jobs[job.RequestID] = job
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.projectRetentionLocked(job)
+	s.mu.Unlock()
 	loads := store.loads
 	for range 3 {
-		if err := s.retainDueLocked(); err != nil {
+		if err := s.retainDue(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -273,7 +280,7 @@ func TestRetentionDuePassSkipsUnchangedBodies(t *testing.T) {
 		t.Fatal("timer decoded bodies before retention was due")
 	}
 	s.clock.(*elapsedtest.Fake).Advance(7 * 24 * time.Hour)
-	if err := s.retainDueLocked(); err != nil {
+	if err := s.retainDue(); err != nil {
 		t.Fatal(err)
 	}
 	if store.jobs[job.RequestID].BodiesRemoved == nil {
@@ -330,7 +337,7 @@ func TestRetentionAdmissionReclaimsOrRefuses(t *testing.T) {
 			s.store = store
 			s.commandSigner = &commandSignerFake{}
 			job := retentionJob(t, 1, body, true)
-			if err := store.Commit(job); err != nil {
+			if err := commitWithBodies(store, job); err != nil {
 				t.Fatal(err)
 			}
 			s.clock.(*elapsedtest.Fake).Advance(2 * 24 * time.Hour)
@@ -352,7 +359,7 @@ func TestRetentionStartupAppliesAge(t *testing.T) {
 	s, _ := waiterService(t, 0)
 	s.store = store
 	job := retentionJob(t, 1, true, true)
-	if err := store.Commit(job); err != nil {
+	if err := commitWithBodies(store, job); err != nil {
 		t.Fatal(err)
 	}
 	s.clock.(*elapsedtest.Fake).Advance(31 * 24 * time.Hour)
@@ -417,7 +424,7 @@ func TestRetentionTimerRemovesDueBodies(t *testing.T) {
 	s, _ := waiterService(t, 0)
 	s.store = store
 	job := retentionJob(t, 1, true, true)
-	if err := store.Commit(job); err != nil {
+	if err := commitWithBodies(store, job); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.StartCommandJobs(&commandSignerFake{}, commandSSHFunc(successfulSSH)); err != nil {
@@ -470,7 +477,7 @@ func TestRetentionRechecksTimeAfterRemovingCommit(t *testing.T) {
 			_, disk := retentionStore(t)
 			s, _ := waiterService(t, 0)
 			job := retentionJob(t, 1, true, true)
-			if err := disk.Commit(job); err != nil {
+			if err := commitWithBodies(disk, job); err != nil {
 				t.Fatal(err)
 			}
 			clock := s.clock.(*elapsedtest.Fake)

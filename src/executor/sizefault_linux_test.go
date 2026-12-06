@@ -14,7 +14,8 @@ import (
 )
 
 // Run with the reservation-size overlay described in README.md. The overlay
-// reduces only the reservation allowance; Commit and EncodeR2 are real.
+// reduces only the reservation allowance; staging, Commit and EncodeR2Stored
+// are real.
 func TestCommandJobRealStoreSizeRefusal(t *testing.T) {
 	s, mem, _, request := commandFixture(t)
 	_, disk := retentionStore(t)
@@ -39,14 +40,21 @@ func TestCommandJobRealStoreSizeRefusal(t *testing.T) {
 	hash := sha256.Sum256(result.Stdout)
 	result.StdoutSHA256 = hex.EncodeToString(hash[:])
 	candidate, _ := ap.ApplyJob(job, ap.RecordResult{Ordinal: 1, Result: result}, ap.Now{Wall: st.T0}, s.epoch)
-	err := disk.Commit(candidate)
+	err := commitWithBodies(disk, candidate)
 	var code *ap.CodeError
 	if !errors.As(err, &code) || code.Code != ap.CodeRequestTooLarge {
-		t.Fatalf("expected real EncodeR2 size refusal (reservation overlay required), got %v", err)
+		t.Fatalf("expected real EncodeR2Stored size refusal (reservation overlay required), got %v", err)
 	}
-	actor := commandActor{service: s, id: job.RequestID}
+	actor := commandActor{service: s, id: job.RequestID, job: &job}
 	if err := actor.AfterStep(1, result); err != nil {
 		t.Fatal(err)
+	}
+	// The staged body is named by no record: it is unlinked, not kept.
+	if counts := disk.BodyCounts(); counts.PendingFiles != 1 || counts.PendingBytes != int64(len(result.Stdout)) {
+		t.Fatalf("refused body not pending: %+v", counts)
+	}
+	if err := disk.DrainBodies(); err != nil || disk.BodyCounts().PendingFiles != 0 {
+		t.Fatal("refused body not unlinked", err)
 	}
 	got, err := disk.Load(job.RequestID)
 	if err != nil {

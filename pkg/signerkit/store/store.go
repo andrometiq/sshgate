@@ -103,6 +103,54 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
+// TOTPClass names one of an account's two wrong-code budgets. Sign-in codes
+// and signed-in step-up codes are counted apart, so someone who can reach only
+// sign-in cannot spend a signed-in person's step-up tries.
+type TOTPClass string
+
+const (
+	// TOTPClassSignIn counts codes sent without a session: /auth/login and
+	// /auth/totp/verify.
+	TOTPClassSignIn TOTPClass = "signin"
+	// TOTPClassSession counts a signed-in person's step-up codes: approve,
+	// deny, cancel, policy votes, factor enrollment and passkey registration.
+	TOTPClassSession TOTPClass = "session"
+)
+
+// TOTPBucket is the wrong-code budget of one (account, class): Size tries,
+// one back every Refill. The caller owns these numbers; the store applies them.
+type TOTPBucket struct {
+	Size   int
+	Refill time.Duration
+}
+
+// TOTPOutcome classifies one settled TOTP attempt.
+type TOTPOutcome int
+
+const (
+	// TOTPAccepted: the matched step was consumed. The bucket is unchanged.
+	TOTPAccepted TOTPOutcome = iota + 1
+	// TOTPReplay: the step matched but was already used, or the factor was
+	// rotated meanwhile. Not counted.
+	TOTPReplay
+	// TOTPCounted: a wrong code spent one try and tries remain.
+	TOTPCounted
+	// TOTPLocked: the bucket is empty, so the attempt was refused unchecked,
+	// or this wrong code spent its last try (Started).
+	TOTPLocked
+)
+
+// TOTPAttempt is AttemptTOTP's answer.
+type TOTPAttempt struct {
+	Outcome TOTPOutcome
+	// TriesLeft is the number of wrong codes still allowed after TOTPCounted.
+	TriesLeft int
+	// Until is when one try returns, for TOTPLocked.
+	Until time.Time
+	// Started marks the wrong code that emptied the bucket.
+	Started bool
+}
+
 // Decision is one operator's vote on a request. The wire form matches
 // the approvals.decision column ('approve' | 'deny').
 type Decision string
@@ -243,13 +291,21 @@ type Store interface {
 	// GetTOTP returns the user's TOTP secret. ErrNotFound if unset.
 	GetTOTP(ctx context.Context, userID string) (string, error)
 
-	// ConsumeTOTPStep atomically records step as the latest successfully used
-	// TOTP timestep for userID, but only if secret still matches the enrolled
-	// factor and step is strictly newer than the previously consumed step.
-	// It returns true for the single winning consumer and false for a replay,
-	// stale step, or factor rotated concurrently. All authentication purposes
-	// share this boundary so a login code cannot be reused for a vote.
-	ConsumeTOTPStep(ctx context.Context, userID, secret string, step int64) (bool, error)
+	// AttemptTOTP settles one TOTP attempt against the (userID, class) bucket
+	// in at most one write transaction; it is the only way to consume a step.
+	// matchedStep is the timestep the code matched against secret, or -1 for
+	// a wrong code. An empty bucket refuses every attempt, right or wrong,
+	// without consuming or counting it (and without the write lock unless a
+	// clock step back must be recorded). Otherwise a matched step is recorded
+	// as the user's latest used step only if secret still matches the enrolled
+	// factor and the step is newer than the last one (TOTPAccepted for the
+	// single winner, TOTPReplay otherwise), and the bucket stays as it is; a
+	// wrong code spends one try. All classes share the replay watermark, so a
+	// login code cannot be reused for a vote. An error returned before COMMIT
+	// changed nothing and keeps the driver's code, so a busy one means no try
+	// or step was spent; a COMMIT error is uncertain and carries no driver
+	// code.
+	AttemptTOTP(ctx context.Context, userID string, class TOTPClass, secret string, matchedStep int64, now time.Time, bucket TOTPBucket) (TOTPAttempt, error)
 
 	// --- Sessions ---
 

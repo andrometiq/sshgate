@@ -277,29 +277,180 @@ func (s *DB) GetTOTP(ctx context.Context, userID string) (string, error) {
 	return secret, nil
 }
 
-// ConsumeTOTPStep implements Store.ConsumeTOTPStep as one SQLite upsert. The
-// SELECT binds consumption to the exact secret VerifyTOTP loaded; a concurrent
-// factor rotation therefore returns consumed=false instead of accepting an old
-// code against the new factor's replay state.
-func (s *DB) ConsumeTOTPStep(ctx context.Context, userID, secret string, step int64) (bool, error) {
-	if userID == "" || secret == "" || step < 0 {
-		return false, errors.New("store: ConsumeTOTPStep: invalid input")
+// consumeTOTPStepSQL records a step as the user's latest used one, only while
+// the secret is still the enrolled factor and the step is newer than the last.
+// Binding to the secret VerifyTOTP loaded means a concurrent factor rotation
+// yields a replay instead of accepting an old code against the new factor.
+const consumeTOTPStepSQL = `
+	INSERT INTO totp_replay (user_id, last_step)
+	SELECT user_id, ? FROM totp_secrets
+	WHERE user_id = ? AND secret = ?
+	ON CONFLICT(user_id) DO UPDATE SET last_step = excluded.last_step
+	WHERE excluded.last_step > totp_replay.last_step
+`
+
+// totpClockSlack is how far, in seconds, a bucket's seen_at may run ahead of
+// an attempt's now without counting as a clock step back. An attempt reads its
+// now before up to two busy-timeout waits of 5 s each (the plain read and
+// BEGIN), so a later attempt can commit first; 15 s covers both waits plus
+// scheduling. A wider gap is taken as a step back, and the excess comes back
+// as refill: seconds against an 8,640 s interval.
+const totpClockSlack = 15
+
+// totpBucketView is one (account, class) bucket judged at now, in Unix
+// seconds. A missing row is a full bucket.
+type totpBucketView struct {
+	fullAt, seenAt, now int64
+	// shifted: a clock step back moved the row, and the move must be stored.
+	shifted bool
+}
+
+func readTOTPBucket(row *sql.Row, now int64) (totpBucketView, error) {
+	view := totpBucketView{fullAt: now, seenAt: now, now: now}
+	if err := row.Scan(&view.fullAt, &view.seenAt); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return totpBucketView{}, err
 	}
-	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO totp_replay (user_id, last_step)
-		SELECT user_id, ? FROM totp_secrets
-		WHERE user_id = ? AND secret = ?
-		ON CONFLICT(user_id) DO UPDATE SET last_step = excluded.last_step
-		WHERE excluded.last_step > totp_replay.last_step
-	`, step, userID, secret)
+	switch gap := view.seenAt - now; {
+	case gap > totpClockSlack:
+		// The clock stepped back: move the row back with it, so the tries left
+		// are those at its last write and a lock never outlasts one refill
+		// interval from here.
+		view.fullAt -= gap
+		view.seenAt = now
+		view.shifted = true
+	case gap > 0:
+		// A racing attempt committed a slightly later now first; judge at it.
+		view.now = view.seenAt
+	}
+	return view, nil
+}
+
+// totpBudget applies a store.TOTPBucket in whole seconds.
+type totpBudget struct{ size, refill int64 }
+
+func (b totpBudget) empty(v totpBucketView) bool {
+	return v.fullAt-v.now > (b.size-1)*b.refill
+}
+
+func (b totpBudget) locked(v totpBucketView, started bool) store.TOTPAttempt {
+	return store.TOTPAttempt{
+		Outcome: store.TOTPLocked,
+		Until:   time.Unix(v.fullAt-(b.size-1)*b.refill, 0).UTC(),
+		Started: started,
+	}
+}
+
+const selectTOTPBucketSQL = `SELECT full_at, seen_at FROM totp_lockout WHERE user_id = ? AND class = ?`
+
+// AttemptTOTP implements Store.AttemptTOTP.
+func (s *DB) AttemptTOTP(ctx context.Context, userID string, class store.TOTPClass, secret string, matchedStep int64, now time.Time, bucket store.TOTPBucket) (store.TOTPAttempt, error) {
+	if userID == "" || secret == "" || matchedStep < -1 ||
+		(class != store.TOTPClassSignIn && class != store.TOTPClassSession) ||
+		bucket.Size < 1 || bucket.Refill < time.Second || bucket.Refill%time.Second != 0 {
+		return store.TOTPAttempt{}, errors.New("store: AttemptTOTP: invalid input")
+	}
+	budget := totpBudget{size: int64(bucket.Size), refill: int64(bucket.Refill / time.Second)}
+	at := now.Unix()
+
+	// A plain read first: a refusal takes no write lock, so hammering an empty
+	// bucket cannot make the store busy for everyone else.
+	view, err := readTOTPBucket(s.db.QueryRowContext(ctx, selectTOTPBucketSQL, userID, string(class)), at)
 	if err != nil {
-		return false, fmt.Errorf("consume totp step: %w", err)
+		return store.TOTPAttempt{}, fmt.Errorf("attempt totp: read bucket: %w", err)
 	}
-	affected, err := res.RowsAffected()
+	if !view.shifted && budget.empty(view) {
+		return budget.locked(view, false), nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("consume totp step: rows affected: %w", err)
+		return store.TOTPAttempt{}, fmt.Errorf("attempt totp: begin: %w", err)
 	}
-	return affected == 1, nil
+	defer func() { _ = tx.Rollback() }()
+	view, err = readTOTPBucket(tx.QueryRowContext(ctx, selectTOTPBucketSQL, userID, string(class)), at)
+	if err != nil {
+		return store.TOTPAttempt{}, fmt.Errorf("attempt totp: read bucket: %w", err)
+	}
+	write := view.shifted
+	var result store.TOTPAttempt
+	switch {
+	case budget.empty(view):
+		result = budget.locked(view, false)
+	case matchedStep >= 0:
+		res, err := tx.ExecContext(ctx, consumeTOTPStepSQL, matchedStep, userID, secret)
+		if err != nil {
+			return store.TOTPAttempt{}, fmt.Errorf("attempt totp: consume step: %w", err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return store.TOTPAttempt{}, fmt.Errorf("attempt totp: consume step: rows affected: %w", err)
+		}
+		result.Outcome = store.TOTPReplay
+		if affected == 1 {
+			result.Outcome = store.TOTPAccepted
+		}
+	default:
+		view.fullAt = max(view.fullAt, view.now) + budget.refill
+		view.seenAt = view.now
+		write = true
+		if budget.empty(view) {
+			result = budget.locked(view, true)
+		} else {
+			spent := (view.fullAt - view.now + budget.refill - 1) / budget.refill
+			result = store.TOTPAttempt{Outcome: store.TOTPCounted, TriesLeft: int(budget.size - spent)}
+		}
+	}
+	if write {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO totp_lockout (user_id, class, full_at, seen_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT(user_id, class) DO UPDATE SET full_at = excluded.full_at, seen_at = excluded.seen_at
+		`, userID, string(class), view.fullAt, view.seenAt); err != nil {
+			return store.TOTPAttempt{}, fmt.Errorf("attempt totp: write bucket: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		// A failed COMMIT may have landed; drop the driver code so no caller
+		// reads it as a definite busy that spent nothing.
+		return store.TOTPAttempt{}, fmt.Errorf("attempt totp: commit: %v", err)
+	}
+	return result, nil
+}
+
+// ClearTOTPLockout deletes both wrong-code buckets of the account named
+// username and returns how many rows it removed. It is the offline recovery
+// for a locked account and deliberately not on store.Store, so no request path
+// holds it. An unknown name is an error wrapping store.ErrNotFound.
+func (s *DB) ClearTOTPLockout(ctx context.Context, username string) (int64, error) {
+	// A schema this binary does not know is not written to, as Open refuses
+	// to serve it: a later migration may change what a lock row means.
+	if err := validateMigrationLedger(ctx, s.db); err != nil {
+		return 0, fmt.Errorf("clear totp lock: this binary does not know the database's schema, use the binary that serves it: %w", err)
+	}
+	var migrated int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM schema_migrations WHERE version = 9 AND name = 'totp_lockout'`,
+	).Scan(&migrated); err != nil {
+		return 0, fmt.Errorf("clear totp lock: read schema version: %w", err)
+	}
+	if migrated == 0 {
+		return 0, errors.New("clear totp lock: this database predates TOTP lockout (schema version 9), so it holds no lock to clear")
+	}
+	user, err := s.GetUserByName(ctx, username)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, fmt.Errorf("clear totp lock: no account named %q: %w", username, err)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("clear totp lock: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM totp_lockout WHERE user_id = ?`, user.ID)
+	if err != nil {
+		return 0, fmt.Errorf("clear totp lock: %w", err)
+	}
+	cleared, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("clear totp lock: rows affected: %w", err)
+	}
+	return cleared, nil
 }
 
 // CreateSession implements Store.CreateSession. Each issue opportunistically

@@ -77,7 +77,7 @@ func (s *Service) projectJobLocked(job ap.R2) {
 	}
 }
 
-// Decode retained output once at startup, never on ticks or commit wakeups.
+// Read each record once at startup, without its bodies, never on ticks or commit wakeups.
 // All later commit paths must call jobCommittedLocked with the committed R2.
 func (s *Service) refreshWaiter() ([]string, error) {
 	s.mu.Lock()
@@ -94,7 +94,7 @@ func (s *Service) refreshWaiter() ([]string, error) {
 			if file.Quarantined {
 				continue
 			}
-			job, err := s.store.Load(file.RequestID)
+			job, err := s.store.LoadFacts(file.RequestID)
 			if err != nil {
 				return nil, err
 			}

@@ -237,6 +237,7 @@ func (s *Server) AttachHuman(h *HumanAPI) {
 	}
 	h.ordinaryEngine = s.currentOrdinaryEngine
 	h.voteMACKey = &s.voteMACKey
+	h.logger = s.Logger
 	s.Human = h
 	h.registerHumanRoutes(s.mux)
 }

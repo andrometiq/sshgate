@@ -5,6 +5,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -39,15 +40,42 @@ func (m *waiterStore) Load(id string) (ap.R2, error) {
 	}
 	return j, nil
 }
+
+// LoadFacts counts as a load: tests here count record reads, not bodies.
+func (m *waiterStore) LoadFacts(id string) (ap.R2, error) {
+	job, err := m.Load(id)
+	return withoutBodies(job), err
+}
+
 func (m *waiterStore) List() ([]JobFile, error) {
 	if m.beforeList != nil {
 		m.beforeList()
 	}
 	var files []JobFile
-	for id := range m.jobs {
-		files = append(files, JobFile{RequestID: id})
+	for id, job := range m.jobs {
+		files = append(files, JobFile{RequestID: id, BodyLengths: inlineBodyLengths(job)})
 	}
 	return files, m.listErr
+}
+
+// The fake keeps bodies inline, so it stages nothing and verifies by hashing.
+func (m *waiterStore) StageBodies(ap.R2, int, ap.StepResult) error { return nil }
+func (m *waiterStore) VerifiedBodies(string) []ap.VerifiedBody     { return nil }
+func (m *waiterStore) DrainBodies() error                          { return nil }
+func (m *waiterStore) UncountedBytes() (int64, error)              { return 0, nil }
+func (m *waiterStore) LossUnrecorded(string) bool                  { return false }
+
+// withoutBodies is job as LoadFacts returns it.
+func withoutBodies(job ap.R2) ap.R2 {
+	job.Steps = slices.Clone(job.Steps)
+	for i, step := range job.Steps {
+		if step.Result != nil {
+			r := *step.Result
+			r.Stdout, r.Stderr = nil, nil
+			job.Steps[i].Result = &r
+		}
+	}
+	return job
 }
 func (m *waiterStore) Commit(j ap.R2) error {
 	if m.beforeCommit != nil {

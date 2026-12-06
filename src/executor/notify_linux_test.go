@@ -469,7 +469,7 @@ func TestSubmitStopDrainsStalledConsumer(t *testing.T) {
 		return peerUID(conn)
 	}
 	job, _ := maximumJob(t, 1)
-	if err := store.Commit(job); err != nil {
+	if err := commitWithBodies(store, job); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

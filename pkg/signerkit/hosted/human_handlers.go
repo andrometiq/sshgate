@@ -15,6 +15,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/policystore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -80,8 +82,11 @@ type HumanAPI struct {
 	legacyRedactor func(string, [32]byte, []redact.Rule) (string, bool)
 	ordinaryEngine func() *ApprovalV2Engine
 	voteMACKey     *[32]byte
+	logger         *log.Logger
 	limitOnce      sync.Once
-	limits         *authRateLimiter
+	limits         *authRateLimiter // public: keys any request can add (addresses, typed names)
+	signedInLimits *authRateLimiter // signed in: one key per account and scope, added only behind a session
+	cancelGrace    cancelGrace
 }
 
 // HumanAPIConfig is the per-deploy POLICY the human plane applies. Every
@@ -96,7 +101,9 @@ type HumanAPIConfig struct {
 
 	// RequireStepUp, when true, demands a FRESH re-auth (a TOTP code, or a
 	// just-completed passkey assertion) on every approve/deny — the
-	// per-action step-up. When false, the session itself is sufficient.
+	// per-action step-up — and a TOTP code for an admin cancel, which then
+	// covers that session's cancels for cancelGraceFor. When false, the
+	// session itself is sufficient.
 	//
 	// This is the ONE product decision the task explicitly flagged (#2:
 	// step-up per-approval vs per-session). It is a CONFIG flag, not a
@@ -148,15 +155,16 @@ func (h *HumanAPI) withSession(next func(http.ResponseWriter, *http.Request, str
 	})
 }
 
-// withSessionAuthLimit adds bounded per-IP and per-principal throttling to a
-// session-gated authentication action (factor enrollment). UI reads are not
-// throttled; vote step-up applies the same limiter in handleVote.
+// withSessionAuthLimit adds the signed-in per-account limit to a
+// session-gated authentication action (factor enrollment, passkey
+// registration). UI reads are not throttled; vote step-ups apply the same
+// limit under scope "vote".
 func (h *HumanAPI) withSessionAuthLimit(next func(http.ResponseWriter, *http.Request, string)) http.Handler {
 	return h.withSession(func(w http.ResponseWriter, r *http.Request, userID string) {
 		if !h.allowMutation(w, r) {
 			return
 		}
-		if !h.allowAuth(w, r, userID, "session") {
+		if !h.allowSignedIn(w, userID, "session") {
 			return
 		}
 		next(w, r, userID)
@@ -184,7 +192,7 @@ func (h *HumanAPI) withPublicAuthLimit(next http.HandlerFunc) http.HandlerFunc {
 		if !h.allowMutation(w, r) {
 			return
 		}
-		if !h.allowAuth(w, r, "", "public") {
+		if !h.allowAuth(w, r, "public") {
 			return
 		}
 		next(w, r)
@@ -250,8 +258,9 @@ type loginRequest struct {
 }
 
 // handleLogin authenticates a username + TOTP code and, on success,
-// issues a session cookie. A failed factor returns 401 with an opaque
-// message (never leaking whether the username or the code was wrong).
+// issues a session cookie. A wrong code or an unknown name returns 401; an
+// account whose sign-in bucket is empty returns 429, so an existing name can
+// be told from an unknown one.
 func (h *HumanAPI) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	if !decodeJSON(w, r, &req) {
@@ -266,11 +275,14 @@ func (h *HumanAPI) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := h.Store.GetUserByName(r.Context(), req.Username)
 	if err != nil {
-		// Unknown user → opaque 401 (no user-enumeration oracle).
+		// Unknown user → 401, and no bucket row is written for the name.
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.TOTPCode); err != nil {
+	if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.TOTPCode, store.TOTPClassSignIn); err != nil {
+		if h.totpRefused(w, r, user.ID, err) {
+			return
+		}
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -300,6 +312,9 @@ func (h *HumanAPI) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {
+		if h.totpRefused(w, r, userID, err) {
+			return
+		}
 		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
 		return
 	}
@@ -347,7 +362,10 @@ func (h *HumanAPI) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.Code); err != nil {
+	if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.Code, store.TOTPClassSignIn); err != nil {
+		if h.totpRefused(w, r, user.ID, err) {
+			return
+		}
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -368,6 +386,9 @@ func (h *HumanAPI) handleWebAuthnRegisterBegin(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {
+		if h.totpRefused(w, r, userID, err) {
+			return
+		}
 		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
 		return
 	}
@@ -1137,12 +1158,16 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 		return
 	}
 	if h.Cfg.RequireStepUp {
-		if !h.allowAuth(w, r, userID, "vote") {
+		if !h.allowSignedIn(w, userID, "vote") {
 			return
 		}
 		if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {
+			if h.totpRefused(w, r, userID, err) {
+				return
+			}
+			// A busy code survives only from before COMMIT, so no step was spent.
 			if isV2 && IsApprovalBusy(err) {
-				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry with a fresh code")
+				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
 			} else {
 				writeJSONError(w, http.StatusUnauthorized, "step-up required")
 			}
@@ -1494,18 +1519,43 @@ func (l *authRateLimiter) allow(key string) bool {
 	return true
 }
 
+func (h *HumanAPI) initLimits() {
+	h.limits = newAuthRateLimiter()
+	h.signedInLimits = newAuthRateLimiter()
+}
+
 func (h *HumanAPI) authLimiter() *authRateLimiter {
-	h.limitOnce.Do(func() { h.limits = newAuthRateLimiter() })
+	h.limitOnce.Do(h.initLimits)
 	return h.limits
 }
 
-func (h *HumanAPI) allowAuth(w http.ResponseWriter, r *http.Request, principal, scope string) bool {
-	host := h.authClientIP(r)
-	if !h.authLimiter().allow(scope + ":ip:" + host) {
+func (h *HumanAPI) signedInLimiter() *authRateLimiter {
+	h.limitOnce.Do(h.initLimits)
+	return h.signedInLimits
+}
+
+// allowSignedIn is the per-minute limit on an action behind a session: a
+// step-up (scope "vote") or a factor change (scope "session"). It keys the
+// account alone, in a table no unauthenticated request reaches, so a stranger
+// who fills the public table cannot refuse a signed-in step-up, and one
+// account sending from many addresses adds one key per scope, not one each.
+func (h *HumanAPI) allowSignedIn(w http.ResponseWriter, userID, scope string) bool {
+	// users.id is fixed by the database, but hashing keeps every key one size.
+	sum := sha256.Sum256([]byte(userID))
+	if !h.signedInLimiter().allow(scope + ":account:" + hex.EncodeToString(sum[:])) {
 		writeRateLimited(w)
 		return false
 	}
-	if principal != "" && !h.allowPrincipal(w, principal, scope) {
+	return true
+}
+
+// allowAuth is the public per-address limit, checked before an
+// unauthenticated request is parsed; the handler adds the per-name limit
+// (allowPrincipal) once the body is decoded. Actions behind a session use
+// allowSignedIn instead, so they never meet this table.
+func (h *HumanAPI) allowAuth(w http.ResponseWriter, r *http.Request, scope string) bool {
+	if !h.authLimiter().allow(scope + ":ip:" + h.authClientIP(r)) {
+		writeRateLimited(w)
 		return false
 	}
 	return true
@@ -1541,6 +1591,44 @@ func (h *HumanAPI) allowPrincipal(w http.ResponseWriter, principal, scope string
 		return false
 	}
 	return true
+}
+
+// totpRefused finishes a failed TOTP check that needs more than the caller's
+// own failure answer. A counted wrong code is logged and left to the caller
+// (false); an empty bucket is answered 429 with Retry-After (true), and the
+// wrong code that emptied it is logged first. account is the users.id.
+func (h *HumanAPI) totpRefused(w http.ResponseWriter, r *http.Request, account string, err error) bool {
+	var wrong *TOTPWrongCodeError
+	if errors.As(err, &wrong) {
+		h.logWrongCode(r, account, wrong.Class, wrong.Count, "")
+		return false
+	}
+	var locked *TOTPLockedError
+	if !errors.As(err, &locked) {
+		return false
+	}
+	if locked.Started {
+		h.logWrongCode(r, account, locked.Class, totpBucketSize, " locked_until="+locked.Until.UTC().Format(time.RFC3339))
+	}
+	retry := int64(math.Ceil(locked.Until.Sub(h.Auth.now()).Seconds()))
+	w.Header().Set("Retry-After", strconv.FormatInt(max(retry, 1), 10))
+	writeJSONError(w, http.StatusTooManyRequests, "too many wrong codes; try again later")
+	return true
+}
+
+// logWrongCode writes one line per counted wrong code. The account is quoted
+// and cut to the identity limit, so a stored ID cannot forge or flood lines.
+func (h *HumanAPI) logWrongCode(r *http.Request, account string, class store.TOTPClass, count int, suffix string) {
+	if len(account) > policystore.MaxIdentityBytes {
+		account = account[:policystore.MaxIdentityBytes]
+	}
+	logger := h.logger
+	if logger == nil {
+		logger = log.Default()
+	}
+	logger.Printf("auth: totp wrong code account=%q class=%s count=%d/%d ip=%s path=%q server_time=%s%s",
+		account, class, count, totpBucketSize, h.authClientIP(r), r.URL.Path,
+		h.Auth.now().UTC().Format(time.RFC3339), suffix)
 }
 
 func writeRateLimited(w http.ResponseWriter) {

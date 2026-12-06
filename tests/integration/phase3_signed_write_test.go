@@ -11,27 +11,29 @@
 // systemctl / file-edit migration steps) actually EXECUTING over real SSH
 // against the live Tier-2 gate, through the full MCP write path:
 //
-//   Runner.Run(write) -> sign.Client -> real signer.Daemon (signs
-//   locally with the master key on approval) -> SSHGATE_SIG envelope over
-//   real SSH -> gate VerifySigned -> /bin/sh -c executes it.
+//	Runner.Run(write, reason) -> the v2 sync coordinator: Submit to the
+//	real signer's approval lifecycle -> Wait -> Claim (the signer mints
+//	the signature locally with the master key) -> RunPhasedTo sends the
+//	SSHGATE_SIG envelope over real SSH -> gate VerifySigned -> /bin/sh -c
+//	executes it -> Report.
 //
-// The ONLY substitution vs. production is the approval backend: a real
-// deployment routes approval through Telegram + a human tap; here the
-// shared auto-approve backend (startSignerAutoApprove, defined in
-// phase4_test.go) stands in for that tap, so the daemon's real
-// local-signing path runs unchanged. This is the most faithful
+// The ONLY substitution vs. production is the human: a real deployment
+// routes the card through Telegram and a human tap; here the shared
+// auto-approve helper (startSignerAutoApprove, defined in phase4_test.go)
+// casts that tap on the card, so the daemon's real lifecycle and
+// local-signing path run unchanged. This is the most faithful
 // signed-write check possible without a live Telegram round-trip.
 package integration_test
 
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
-	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
@@ -88,12 +90,7 @@ func TestPhase3SignedWrite_Executes(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("registry.Add: %v", err)
 	}
-	runner := &tools.Runner{
-		Servers:     servers,
-		Sign:        &signpkg.Client{SocketPath: socket, Timeout: 15 * time.Second},
-		SSH:         sshClient,
-		WriteTTLSec: 60,
-	}
+	runner := syncRunner(servers, socket, sshClient)
 
 	const marker = "signed-write-works"
 	const remoteFile = "/tmp/sshgate_signed_ok"
@@ -104,6 +101,7 @@ func TestPhase3SignedWrite_Executes(t *testing.T) {
 	wOut, err := runner.Run(ctx, tools.RunInput{
 		Alias:   "mig",
 		Command: "echo " + marker + " > " + remoteFile,
+		Reason:  "phase 3 signed write",
 	})
 	if err != nil {
 		t.Fatalf("signed write Run: %v", err)
@@ -116,6 +114,9 @@ func TestPhase3SignedWrite_Executes(t *testing.T) {
 	}
 	if !wOut.Approved {
 		t.Errorf("Approved=false on a signed write; want true")
+	}
+	if wOut.ExecutionStatus != "succeeded" || !slices.Equal(wOut.ExecutedOrdinals, []int{1}) {
+		t.Errorf("execution_status %q executed %v; want succeeded [1]", wOut.ExecutionStatus, wOut.ExecutedOrdinals)
 	}
 
 	// 2) Read it back through the gate — proves the write actually

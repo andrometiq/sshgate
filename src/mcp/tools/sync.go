@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -29,6 +30,10 @@ const (
 	// syncReportBound bounds the best-effort report's resends, one call
 	// deadline (A5); the spec gives that loop no budget of its own.
 	syncReportBound = 30 * time.Second
+	// syncTransferBound is a transfer Run's deadline, which bounds RECV
+	// (A13c D11): the longest window, then as long again for RECV to finish.
+	// The runner ends SEND itself once K16 can no longer pass.
+	syncTransferBound = 2 * approvalplan.MaxTransferTTLSeconds * time.Second
 )
 
 // syncJob is one synchronous v2 approval: its request ID and claim token are
@@ -39,6 +44,7 @@ type syncJob struct {
 	draft   approvalplan.ApprovalDraft
 	token   [32]byte
 	summary approvalplan.Summary
+	stdin   []byte // an admin update's binary, streamed to its one signed step
 }
 
 // syncResult is how a synchronous job ended. run is set once it was claimed
@@ -197,6 +203,9 @@ func (j *syncJob) execute(ctx context.Context) syncResult {
 	if res, ok := j.wait(ctx, waitEnd); !ok {
 		return res
 	}
+	if !j.draft.Kind.ExecutionApplicable() {
+		return syncResult{summary: j.summary} // a grant: live once approved, nothing to claim
+	}
 	claimEnd := budget
 	if budget.Passed(j.now()) {
 		claimEnd = waitEnd // approved after the budget, still inside W
@@ -290,6 +299,18 @@ func (j *syncJob) refused(err error, call string) syncResult {
 	switch {
 	case errors.Is(err, approvalwire.ErrSignerIncompatible):
 		return j.end(VerdictSignerIncompatible, "approval request %s: the signer cannot serve this approval request (%v); nothing ran. A human updates the signer, or its hosted server, to a v2-capable version", id, err)
+	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind == approvalplan.KindTransfer:
+		// A local signer refuses a transfer whose endpoint has no usable
+		// transfer key this way (A13b F1); the hosted proxy refuses every
+		// transfer the same way (E32, A12). The code cannot tell them apart,
+		// so the text names the remedy for the local case and the hosted one.
+		src, dst := j.draft.Transfer.Source.Target.ServerAlias, j.draft.Transfer.Destination.Target.ServerAlias
+		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user checks which with `sshgate xfer-status` and registers it with `sshgate xfer-register <alias>` on their machine, then you retry. A hosted signer serves no transfers", id, we.Code, src, dst)
+	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind != approvalplan.KindCommandJob:
+		// The draft passed the signer's own validation here, so this signer
+		// does not serve the kind: the hosted proxy refuses transfers and
+		// grants (E32, A12).
+		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this %s request (%s); nothing ran. A hosted signer serves no transfers or standing grants, and a local signer serves a transfer only between servers registered with it for transfer", id, j.draft.Kind, we.Code)
 	case errors.As(err, &we):
 		class := ""
 		switch we.Code {
@@ -319,6 +340,7 @@ func (j *syncJob) refused(err error, call string) syncResult {
 // decision is paced by the backoff.
 func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, bool) {
 	id := j.draft.RequestID
+	grant := j.draft.Kind == approvalplan.KindStandingGrant
 	var backoff syncBackoff
 	var last error
 	for j.summary.ApprovalStatus == approvalplan.ApprovalPending {
@@ -333,6 +355,12 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 				id, expires, last), false
 		case lapsed:
 			return j.end(VerdictApprovalPending, "Approval request %s was still pending when its validity ended at %s, and the signer had not confirmed it expired when this call's wait ended. Nothing ran, and this call will not run it. Do not resubmit; ask the user to check the signer.",
+				id, expires), false
+		case restarting(last) && grant:
+			return j.end(VerdictApprovalPending, "Standing-grant request %s may still be pending until %s, but the signer could not be reached before this call's wait ended (%v). No grant is live from it yet; if a human approves it before then, the grant goes live. Do not resubmit. Ask the user to check the signer, then check sshgate.list_grants.",
+				id, expires, last), false
+		case grant:
+			return j.end(VerdictApprovalPending, "Standing-grant request %s is still pending until %s. No grant is live from it yet; if a human approves it before then, the grant goes live. Do not resubmit. Ask the user to approve or deny it, then check sshgate.list_grants.",
 				id, expires), false
 		case restarting(last):
 			return j.end(VerdictApprovalPending, "Approval request %s may still be pending until %s, but the signer could not be reached before this call's wait ended (%v). Nothing ran. This synchronous call has returned, so a later approval will not execute it. Do not resubmit. Ask the user to check the signer, then deny the request or approve a fresh one.",
@@ -366,6 +394,8 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 			}
 		case transient(err) || restarting(err):
 			last = err
+		case grant && !wireCode(err, approvalplan.CodeNotFound) && !wireCode(err, approvalplan.CodeRecordCorrupt):
+			return j.grantMayGoLive(err), false
 		default:
 			return j.refused(err, "wait"), false
 		}
@@ -373,6 +403,9 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 			break
 		}
 		if err := j.sleep(ctx, min(backoff.next(), left)); err != nil {
+			if grant {
+				return j.grantMayGoLive(err), false
+			}
 			return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w", id, err)}, false
 		}
 	}
@@ -389,6 +422,16 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 			err: fmt.Errorf("tools: approval request %s expired before anyone approved it; nothing ran: %w", id, signpkg.ErrTimeout)}, false
 	}
 	return j.end(VerdictSignerUnreachable, "approval request %s ended without a decision (%s %s); nothing ran", id, j.summary.ApprovalStatus, j.summary.TerminalReason), false
+}
+
+// grantMayGoLive ends a grant call that stops early (its context ended, or
+// the signer refused the Wait) after Submit landed, with the request not known
+// decided. A later approval still makes the grant live (D53), so the agent is
+// told that instead of a bare error (A13b F2). A Wait answered not_found or
+// record_corrupt keeps refused's text: that record can no longer be approved.
+func (j *syncJob) grantMayGoLive(cause error) syncResult {
+	return j.end(VerdictApprovalPending, "Standing-grant request %s may still be pending until %s, but this call ended before it was decided (%w). No grant is live from it yet; if a human approves it before then, the grant goes live. Do not resubmit. Check sshgate.list_grants for it, or ask the user to deny it.",
+		j.draft.RequestID, j.summary.RequestExpiresAt.UTC().Format(time.RFC3339), cause)
 }
 
 // claim Claims only after approved, retrying inside end, and never once toW
@@ -458,7 +501,11 @@ func (j *syncJob) notDispatched(ctx context.Context, res syncResult, status appr
 // reportSteps lists every step with the results it has; stopped, when set,
 // is the first step without one.
 func (j *syncJob) reportSteps(run []jobplan.StepExecution, stopped *approvalplan.StepResult) []approvalplan.JobStep {
-	steps := make([]approvalplan.JobStep, len(j.draft.CommandJob.Steps))
+	count := 1 // a transfer is one step with two legs (E28)
+	if j.draft.CommandJob != nil {
+		count = len(j.draft.CommandJob.Steps)
+	}
+	steps := make([]approvalplan.JobStep, count)
 	for i := range steps {
 		steps[i].Ordinal = i + 1
 		switch {
@@ -475,6 +522,9 @@ func (j *syncJob) reportSteps(run []jobplan.StepExecution, stopped *approvalplan
 // through jobplan's runner (registry re-read, K16 pre-start guard) and
 // reports what ran. A refusal before the run sends the negative report.
 func (j *syncJob) dispatch(ctx context.Context, sentAt approvalplan.Now, claim approvalwire.ClaimAnswer) syncResult {
+	if j.draft.Transfer != nil {
+		return j.dispatchTransfer(ctx, sentAt, claim)
+	}
 	id := j.draft.RequestID
 	refused := func(res syncResult, annotation string) syncResult {
 		return j.notDispatched(ctx, res, approvalplan.StepFailedNotStarted, annotation)
@@ -496,6 +546,9 @@ func (j *syncJob) dispatch(ctx context.Context, sentAt approvalplan.Now, claim a
 		if wire != "" {
 			dispatches[i].WireCommand = wire + " " + j.draft.CommandJob.Steps[i].ExactCommand
 		}
+		if wire != "" && j.stdin != nil {
+			dispatches[i].Stdin, dispatches[i].StreamedLen = bytes.NewReader(j.stdin), int64(len(j.stdin))
+		}
 	}
 	res, err := runner.Run(ctx, dispatches, nil)
 	if err != nil {
@@ -506,6 +559,67 @@ func (j *syncJob) dispatch(ctx context.Context, sentAt approvalplan.Now, claim a
 	}
 	j.report(ctx, j.reportSteps(res.Steps, nil))
 	return syncResult{summary: j.summary, run: &res}
+}
+
+// dispatchTransfer runs a transfer's one step as its two legs (design §1.2,
+// §3.3) and reports it. The legs are bound to the Claim this call holds
+// (claimedLegs); legs that disagree are row T1, signer_incompatible before
+// any dial (Q3-O16), with the negative report a refused dispatch sends.
+func (j *syncJob) dispatchTransfer(ctx context.Context, sentAt approvalplan.Now, claim approvalwire.ClaimAnswer) syncResult {
+	id := j.draft.RequestID
+	refused := func(res syncResult, annotation string) syncResult {
+		return j.notDispatched(ctx, res, approvalplan.StepFailedNotStarted, annotation)
+	}
+	legs, err := j.claimedLegs(claim)
+	if err != nil {
+		field := "legs"
+		if lm := (*jobplan.LegMismatch)(nil); errors.As(err, &lm) {
+			field = lm.Field
+		}
+		return refused(j.end(VerdictSignerIncompatible, "approval request %s: transfer legs disagree — do not retry; check both servers (%s); nothing was transferred", id, field),
+			"released signatures do not match the approved plan")
+	}
+	runCtx, cancel, wake := transferTimers(ctx)
+	defer cancel()
+	runner, err := jobplan.NewTransferRunner(j.draft, j.r.Phased, j.r.Servers, j.clock, wake)
+	if err == nil {
+		ttl := time.Duration(j.draft.Transfer.SignatureTTLSeconds) * time.Second
+		err = runner.HoldWindows(sentAt, []time.Time{claim.DecidedAt.Add(ttl)})
+	}
+	var step jobplan.StepExecution
+	if err == nil {
+		step, err = runner.Run(runCtx, legs, nil)
+	}
+	if err != nil {
+		// Every refusal here comes before any dial.
+		return refused(syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w; nothing ran", id, err)}, "not dispatched")
+	}
+	steps := []jobplan.StepExecution{step}
+	j.report(ctx, j.reportSteps(steps, nil))
+	view := approvalplan.JobView(approvalplan.R2{RequestID: id, Draft: j.draft, Steps: []approvalplan.JobStep{{Ordinal: 1, Result: &step.Result}}}, "")
+	return syncResult{summary: j.summary, run: &jobplan.RunResult{Summary: view, Steps: steps}}
+}
+
+// claimedLegs accepts a transfer Claim's legs only for the request this call
+// claimed (A13c N1): the Summary it claimed with is its own request's, and
+// the answer's decided_at is that request's decision. The legs and the
+// runner then both come from this call's draft.
+func (j *syncJob) claimedLegs(claim approvalwire.ClaimAnswer) (jobplan.TransferLegs, error) {
+	switch {
+	case j.summary.RequestID != j.draft.RequestID:
+		return jobplan.TransferLegs{}, &jobplan.LegMismatch{Field: "request_id"}
+	case claim.DecidedAt == nil || j.summary.DecidedAt == nil || !claim.DecidedAt.Equal(*j.summary.DecidedAt):
+		return jobplan.TransferLegs{}, &jobplan.LegMismatch{Field: "decided_at"}
+	}
+	return jobplan.VerifyTransferLegs(j.draft, *claim.DecidedAt, claim.Signatures)
+}
+
+// transferTimers is a transfer's wake-up site (SA-1 rule 3.4, A13c D11):
+// wake lets the runner end SEND when K16 can no longer pass, which it judges
+// on the clock, and the deadline bounds RECV. Neither ends held authority.
+func transferTimers(ctx context.Context) (context.Context, context.CancelFunc, func(time.Duration) <-chan time.Time) {
+	ctx, cancel := context.WithTimeout(ctx, syncTransferBound)
+	return ctx, cancel, time.After
 }
 
 // acceptSignatures matches every envelope to its frozen signed step,

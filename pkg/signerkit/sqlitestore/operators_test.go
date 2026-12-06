@@ -332,17 +332,22 @@ func TestTOTP_SetGetReplace(t *testing.T) {
 		t.Fatalf("GetTOTP after replace = %q; want SECRET2", got2)
 	}
 
-	consumed, err := db.ConsumeTOTPStep(ctx, "u1", "SECRET2", 100)
+	// A matched step is consumed through AttemptTOTP, the only consume path.
+	consume := func(secret string, step int64) (bool, error) {
+		got, err := db.AttemptTOTP(ctx, "u1", store.TOTPClassSignIn, secret, step, time.Unix(3000, 0), store.TOTPBucket{Size: 10, Refill: time.Hour})
+		return got.Outcome == store.TOTPAccepted, err
+	}
+	consumed, err := consume("SECRET2", 100)
 	if err != nil || !consumed {
-		t.Fatalf("ConsumeTOTPStep(first) = %v,%v; want true,nil", consumed, err)
+		t.Fatalf("consume(first) = %v,%v; want true,nil", consumed, err)
 	}
 	for name, step := range map[string]int64{"same": 100, "older": 99} {
-		if consumed, err := db.ConsumeTOTPStep(ctx, "u1", "SECRET2", step); err != nil || consumed {
-			t.Fatalf("ConsumeTOTPStep(%s) = %v,%v; want false,nil", name, consumed, err)
+		if consumed, err := consume("SECRET2", step); err != nil || consumed {
+			t.Fatalf("consume(%s) = %v,%v; want false,nil", name, consumed, err)
 		}
 	}
-	if consumed, err := db.ConsumeTOTPStep(ctx, "u1", "SECRET1", 101); err != nil || consumed {
-		t.Fatalf("ConsumeTOTPStep(rotated secret) = %v,%v; want false,nil", consumed, err)
+	if consumed, err := consume("SECRET1", 101); err != nil || consumed {
+		t.Fatalf("consume(rotated secret) = %v,%v; want false,nil", consumed, err)
 	}
 
 	// Rotation resets only the new factor's watermark. Concurrent consumers of
@@ -357,9 +362,9 @@ func TestTOTP_SetGetReplace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ok, err := db.ConsumeTOTPStep(ctx, "u1", "SECRET3", 100)
+			ok, err := consume("SECRET3", 100)
 			if err != nil {
-				t.Errorf("ConsumeTOTPStep(concurrent): %v", err)
+				t.Errorf("consume(concurrent): %v", err)
 				return
 			}
 			if ok {

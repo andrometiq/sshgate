@@ -48,9 +48,11 @@ type RunInput struct {
 	// non-empty reason. Use it sparingly — the raw secret then reaches the AI
 	// provider and the approval chat. Default false.
 	Reveal bool `json:"reveal,omitempty" jsonschema:"request SECRET-REVEAL: run this one command's output WITHOUT redaction (raw secrets reach the agent). Requires reason. Single command only. Default false."`
-	// Reason is the mandatory human-readable justification shown in the
-	// reveal or network approval. Required for either capability.
-	Reason string `json:"reason,omitempty" jsonschema:"why this reveal or network access is needed (required when reveal=true or network=true; shown to the human approver)"`
+	// Reason is the agent-stated intent for the whole request (spec E12): one
+	// request-level field, required for any approval (a write, a reveal, a
+	// network read) and shown to the approver as unverified. It is not the
+	// output's Reason (the classifier's or denial's reason).
+	Reason string `json:"reason,omitempty" jsonschema:"Agent-stated intent for the whole request (required for any approval; 1–500 bytes, one line). Shown to the approver as unverified."`
 	// MaxOutputBytes optionally overrides the per-command output byte cap for
 	// THIS call. Each of stdout and stderr is independently truncated to this
 	// many bytes (a truncation marker naming the dropped/total byte counts is
@@ -202,17 +204,11 @@ type Runner struct {
 	// the server's logger; nil logs nothing.
 	Logger *log.Logger
 
-	// SSHStdin streams the new gate binary on the SSH session's stdin. It is
-	// used ONLY by update_gate (the one gated command that carries channel
-	// stdin); every other path uses SSH. Production wires the same
-	// *ssh.Client into both fields. A nil SSHStdin disables update_gate.
+	// SSHStdin and Xfer were v1's update_gate and transfer paths. No tool
+	// uses them since A13b c5 and c6 (both run through Approvals and Phased);
+	// production still wires them until the v1 clients go.
 	SSHStdin StdinRunner
-
-	// Xfer requests a box→box SECRET TRANSFER approval (one human tap → two
-	// signed, host-bound legs). Used ONLY by the transfer tool. Production
-	// wires the same *signpkg.Client already assigned to Sign. A nil Xfer
-	// disables transfer.
-	Xfer TransferClient
+	Xfer     TransferClient
 
 	// StagedGatePath is the absolute path to the operator's locally-staged
 	// gate binary (what `make install-local` writes to
@@ -482,17 +478,23 @@ func (r *Runner) runWrite(ctx context.Context, alias string, e registry.Entry, c
 			return out, fmt.Errorf("tools: %s", gateDenyNote(out.ExitCode))
 		}
 		return out, nil
-	case approvalplan.StepIndeterminate:
-		out.Denial = newDenial(VerdictExecutionIndeterminate)
-		return out, fmt.Errorf("tools: approval request %s: %s: the command may have run; do not re-run it, ask a human to check the host", id, step.Result.Annotation)
-	case approvalplan.StepExpiredUnexecuted:
-		out.Denial = newDenial(VerdictExpiredUnexecuted)
-		return out, fmt.Errorf("tools: approval request %s: %s; nothing ran (executed_ordinals []). Do not resubmit automatically: ask the user, then submit a fresh request, which needs a new approval", id, step.Result.Annotation)
-	case approvalplan.StepStaleTarget:
-		out.Denial = newDenial(VerdictStaleTarget)
-		return out, fmt.Errorf("tools: approval request %s: %s; nothing ran. A human checks the server's registry entry (sshgate.list_servers) before a fresh request", id, step.Result.Annotation)
 	}
-	return out, fmt.Errorf("tools: approval request %s: %s; nothing ran", id, step.Result.Annotation)
+	out.Denial, err = stepEnding(id, step.Result)
+	return out, err
+}
+
+// stepEnding is the Denial and error of a step that neither succeeded nor
+// failed: it may have run (indeterminate), or it did not run.
+func stepEnding(id string, result approvalplan.StepResult) (*Denial, error) {
+	switch result.Status {
+	case approvalplan.StepIndeterminate:
+		return newDenial(VerdictExecutionIndeterminate), fmt.Errorf("tools: approval request %s: %s: the command may have run; do not re-run it, ask a human to check the host", id, result.Annotation)
+	case approvalplan.StepExpiredUnexecuted:
+		return newDenial(VerdictExpiredUnexecuted), fmt.Errorf("tools: approval request %s: %s; nothing ran (executed_ordinals []). Do not resubmit automatically: ask the user, then submit a fresh request, which needs a new approval", id, result.Annotation)
+	case approvalplan.StepStaleTarget:
+		return newDenial(VerdictStaleTarget), fmt.Errorf("tools: approval request %s: %s; nothing ran. A human checks the server's registry entry (sshgate.list_servers) before a fresh request", id, result.Annotation)
+	}
+	return nil, fmt.Errorf("tools: approval request %s: %s; nothing ran", id, result.Annotation)
 }
 
 // readOnlyWriteErr is the actionable error for a write aimed at a

@@ -112,10 +112,10 @@ func TestTOTP_EnrollAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateCode: %v", err)
 	}
-	if err := am.VerifyTOTP(ctx, userID, code); err != nil {
+	if err := am.VerifyTOTP(ctx, userID, code, store.TOTPClassSignIn); err != nil {
 		t.Fatalf("VerifyTOTP(valid) = %v; want nil", err)
 	}
-	if err := am.VerifyTOTP(ctx, userID, code); !errors.Is(err, hosted.ErrAuthFailed) {
+	if err := am.VerifyTOTP(ctx, userID, code, store.TOTPClassSignIn); !errors.Is(err, hosted.ErrAuthFailed) {
 		t.Fatalf("VerifyTOTP(replay) = %v; want ErrAuthFailed", err)
 	}
 
@@ -124,7 +124,7 @@ func TestTOTP_EnrollAndVerify(t *testing.T) {
 	if code == wrong { // astronomically unlikely, but be deterministic
 		wrong = "111111"
 	}
-	if err := am.VerifyTOTP(ctx, userID, wrong); !errors.Is(err, hosted.ErrAuthFailed) {
+	if err := am.VerifyTOTP(ctx, userID, wrong, store.TOTPClassSignIn); !errors.Is(err, hosted.ErrAuthFailed) {
 		t.Fatalf("VerifyTOTP(wrong) = %v; want ErrAuthFailed", err)
 	}
 
@@ -133,7 +133,7 @@ func TestTOTP_EnrollAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateCode(+30s): %v", err)
 	}
-	if err := am.VerifyTOTP(ctx, userID, skewCode); err != nil {
+	if err := am.VerifyTOTP(ctx, userID, skewCode, store.TOTPClassSignIn); err != nil {
 		t.Fatalf("VerifyTOTP(+1 period, within skew) = %v; want nil", err)
 	}
 
@@ -145,7 +145,7 @@ func TestTOTP_EnrollAndVerify(t *testing.T) {
 	// Guard: only meaningful if the stale code actually differs from the
 	// current one (it virtually always does).
 	if staleCode != code {
-		if err := am.VerifyTOTP(ctx, userID, staleCode); !errors.Is(err, hosted.ErrAuthFailed) {
+		if err := am.VerifyTOTP(ctx, userID, staleCode, store.TOTPClassSignIn); !errors.Is(err, hosted.ErrAuthFailed) {
 			t.Fatalf("VerifyTOTP(stale +10m) = %v; want ErrAuthFailed", err)
 		}
 	}
@@ -156,7 +156,7 @@ func TestTOTP_EnrollAndVerify(t *testing.T) {
 func TestTOTP_NotEnrolled(t *testing.T) {
 	t.Parallel()
 	am, _, userID := authFixture(t)
-	if err := am.VerifyTOTP(context.Background(), userID, "123456"); !errors.Is(err, hosted.ErrTOTPNotEnrolled) {
+	if err := am.VerifyTOTP(context.Background(), userID, "123456", store.TOTPClassSignIn); !errors.Is(err, hosted.ErrTOTPNotEnrolled) {
 		t.Fatalf("VerifyTOTP(no secret) = %v; want ErrTOTPNotEnrolled", err)
 	}
 }

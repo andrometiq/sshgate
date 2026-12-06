@@ -138,7 +138,8 @@ The gate FAILS CLOSED: a command is treated as a read ONLY when every part of it
 - If a command you intended as a read is refused as a write, simplify it (drop the redirect/compound/uncommon tool) rather than retrying.
 - For genuine writes, batch them into run_batch so all writes in a task share ONE approval tap, and always show the user the planned writes first.
 - Writes to a read-only (Tier-1) server are refused locally before any tap.
-- Every write result now carries a "reason" naming the segment/rule that made it a write. If a command you meant as a read shows a write reason, rephrase per the reason — this now covers sed scripts, uncommon tools, redirects and substitutions, not just the cases listed above.`
+- Every request that needs approval takes an INPUT "reason": your stated intent for the whole request, one line, 1–500 bytes. It is required for a write (run or run_batch), a reveal, a network read, revoke_server, update_gate, request_grant and transfer; one reason covers the whole request. The approver sees it marked as unverified, so state plainly what you are doing and why. A plain read needs none.
+- The OUTPUT "reason" is a different field: on a write result it names the segment/rule that made the command a write, or why it was denied. If a command you meant as a read shows a write reason, rephrase per that reason — this covers sed scripts, uncommon tools, redirects and substitutions, not just the cases listed above.`
 
 // Server is the MCP front-end. It owns a single tool implementation
 // (the Runner) and is configured by main. Logger is the operator-side
@@ -563,13 +564,25 @@ func (s *Server) revokeServerHandler(ctx context.Context, _ *mcpsdk.CallToolRequ
 	out, err := s.Runner.RevokeServer(ctx, in)
 	if err != nil {
 		s.Logger.Printf("revoke_server alias=%s err=%v", in.Alias, err)
-		return nil, out, err
+		res, err := adminError(err, out.AdminExecution)
+		return res, out, err
 	}
 	s.Logger.Printf("revoke_server alias=%s remote_cleaned=%v registry_removed=%v",
 		out.Alias, out.RemoteCleaned, out.RegistryRemoved)
 	return &mcpsdk.CallToolResult{
 		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: formatRevokeServerSummary(out)}},
 	}, out, nil
+}
+
+// adminError is an admin tool's error result that keeps its structured
+// output (A13b c5): IsError with the error text. The output is kept only when
+// it says what the request did or carries a Denial; otherwise the error stays
+// a plain tool error (nil result).
+func adminError(err error, ex tools.AdminExecution) (*mcpsdk.CallToolResult, error) {
+	if ex.Denial == nil && ex.RequestID == "" {
+		return nil, err
+	}
+	return &mcpsdk.CallToolResult{IsError: true, Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: err.Error()}}}, nil
 }
 
 // formatRevokeServerSummary renders a short human summary for the
@@ -595,7 +608,8 @@ func (s *Server) updateGateHandler(ctx context.Context, _ *mcpsdk.CallToolReques
 	out, err := s.Runner.UpdateGate(ctx, in)
 	if err != nil {
 		s.Logger.Printf("update_gate alias=%s err=%v", in.Alias, err)
-		return nil, out, err
+		res, err := adminError(err, out.AdminExecution)
+		return res, out, err
 	}
 	s.Logger.Printf("update_gate alias=%s new_hash=%s size=%d rev=%s verified_alive=%v",
 		out.Alias, out.NewHash, out.Size, out.Revision, out.VerifiedAlive)
@@ -611,11 +625,12 @@ func formatUpdateGateSummary(out tools.UpdateGateOutput) string {
 		out.Alias, out.NewHash, out.Size, out.Revision, out.VerifiedAlive)
 }
 
-// transferHandler is the typed handler for sshgate.transfer. A sign
-// denial/timeout (a human refused, or the signer was unreachable), an
-// unregistered/read-only alias, an SSH failure, and a marker/xferID mismatch
-// all surface as MCP tool errors (IsError=true) so Claude sees exactly why the
-// transfer did not happen; on success the structured TransferOutput carries
+// transferHandler is the typed handler for sshgate.transfer. A denial or
+// timeout, an unregistered/read-only alias, a leg that did not run and a
+// missing or wrong receipt all surface as MCP tool errors (IsError=true) so
+// Claude sees exactly why the transfer did not happen; once the call made a
+// request (or carries a Denial) the error keeps the structured TransferOutput
+// (execution_status, executed_ordinals; A13b c6). On success it carries
 // METADATA ONLY (xfer id, byte count, mode, auth mode).
 //
 // CONFIDENTIALITY. This handler NEVER calls s.LiveLog.Log (exactly like
@@ -631,7 +646,8 @@ func (s *Server) transferHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		// Metadata only — the aliases are non-secret; the error string never
 		// carries the envelope or plaintext (the tool guarantees it).
 		s.Logger.Printf("transfer src=%s dest=%s err=%v", in.SrcAlias, in.DestAlias, err)
-		return nil, out, err
+		res, err := adminError(err, out.AdminExecution)
+		return res, out, err
 	}
 	// METADATA ONLY — never the envelope, never the secret. Mirrors update_gate.
 	s.Logger.Printf("transfer src=%s dest=%s xfer=%s bytes=%d auth=%s", out.SrcAlias, out.DestAlias, out.XferID, out.Bytes, out.AuthMode)
@@ -649,14 +665,16 @@ func formatTransferSummary(out tools.TransferOutput) string {
 
 // requestGrantHandler is the typed handler for sshgate.request_grant. A
 // denial/timeout from the human (or a validation error) surfaces as an
-// MCP tool error so Claude sees exactly why the grant was not minted; on
+// MCP tool error so Claude sees exactly why the grant was not minted, with
+// the structured output once it names a request or a Denial (A13b c6); on
 // approval the structured RequestGrantOutput carries the grant id +
 // expiry.
 func (s *Server) requestGrantHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in tools.RequestGrantInput) (*mcpsdk.CallToolResult, tools.RequestGrantOutput, error) {
 	out, err := s.Runner.RequestGrant(ctx, in)
 	if err != nil {
 		s.Logger.Printf("request_grant alias=%s scope=%s err=%v", in.Alias, in.Scope, err)
-		return nil, tools.RequestGrantOutput{}, err
+		res, err := adminError(err, tools.AdminExecution{RequestID: out.RequestID, Denial: out.Denial})
+		return res, out, err
 	}
 	s.Logger.Printf("request_grant alias=%s scope=%s grant_id=%s expiry=%d",
 		out.Alias, out.Scope, out.GrantID, out.ExpiryUnix)

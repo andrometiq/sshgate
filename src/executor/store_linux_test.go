@@ -336,7 +336,7 @@ func TestJobStoreMaximumBodies(t *testing.T) {
 			t.Fatal(answer)
 		}
 	}
-	if err := s.Commit(job); err != nil {
+	if err := commitWithBodies(s, job); err != nil {
 		t.Fatal(err)
 	}
 	files, err := s.List()
@@ -366,7 +366,7 @@ func TestJobStoreMaximumBodies(t *testing.T) {
 }
 
 func TestJobStoreBodyRemoval(t *testing.T) {
-	_, s, _ := jobStore(t)
+	local, s, _ := jobStore(t)
 	job := storeJob(t, 1, false)
 	body := bytes.Repeat([]byte("output"), 1024)
 	sum := sha256.Sum256(body)
@@ -377,7 +377,7 @@ func TestJobStoreBodyRemoval(t *testing.T) {
 	if !answer.Changed {
 		t.Fatal(answer)
 	}
-	if err := s.Commit(job); err != nil {
+	if err := commitWithBodies(s, job); err != nil {
 		t.Fatal(err)
 	}
 	before, err := s.List()
@@ -403,8 +403,15 @@ func TestJobStoreBodyRemoval(t *testing.T) {
 	if err != nil || len(got.Steps[0].Result.Stdout) != 0 || got.Steps[0].Result.StdoutSHA256 != hex.EncodeToString(sum[:]) {
 		t.Fatal("body removal changed digest or kept body", err)
 	}
-	if after[0].EncodedBytes >= before[0].EncodedBytes {
-		t.Fatal("body removal did not release encoded bytes")
+	// The body leaves with its file: charged until unlinked, then released.
+	if pending, _ := s.UncountedBytes(); len(before[0].BodyLengths) != 1 || len(after[0].BodyLengths) != 0 || pending != int64(len(body)) {
+		t.Fatal("body removal did not move the body's bytes to pending", before[0].BodyLengths, after[0].BodyLengths, pending)
+	}
+	if err := s.DrainBodies(); err != nil {
+		t.Fatal(err)
+	}
+	if pending, _ := s.UncountedBytes(); pending != 0 || len(bodyFiles(t, local)) != 0 {
+		t.Fatal("body file not released", pending)
 	}
 }
 

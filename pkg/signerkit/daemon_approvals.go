@@ -484,20 +484,30 @@ func (f approvalFreezer) Freeze(ctx context.Context, draft ap.ApprovalDraft, pri
 	}
 	return ap.FreezeDraft(draft, inputs)
 }
+
+// notEnrolled is Submit's typed refusal for a transfer endpoint with no usable
+// transfer key on this signer: missing, malformed, or no transfer registry at
+// all. Only a human's `sshgate xfer-register` changes that, so it is a
+// definitive invalid_request, never the transient lifecycle_unavailable a
+// plain error would become (A13b F1).
+func notEnrolled(end string) error {
+	return &ap.CodeError{Code: ap.CodeInvalidRequest, Field: "transfer." + end, Msg: "server not registered for transfer"}
+}
+
 func (f approvalFreezer) freezeTransfer(transfer ap.Transfer) (*ap.TransferFreezeInputs, error) {
 	if f.registry == nil {
-		return nil, errors.New("transfer registry unavailable")
+		return nil, notEnrolled("source")
 	}
 	f.registry.mu.RLock()
 	source, err := f.registry.snapshotLocked(transfer.Source.Target.TrustedHostFingerprint)
 	if err != nil {
 		f.registry.mu.RUnlock()
-		return nil, err
+		return nil, notEnrolled("source")
 	}
 	destination, err := f.registry.snapshotLocked(transfer.Destination.Target.TrustedHostFingerprint)
 	f.registry.mu.RUnlock()
 	if err != nil {
-		return nil, err
+		return nil, notEnrolled("destination")
 	}
 	id, err := newXferID()
 	if err != nil {
@@ -505,11 +515,11 @@ func (f approvalFreezer) freezeTransfer(transfer ap.Transfer) (*ap.TransferFreez
 	}
 	box, err := xfer.ParseBoxPublicText(destination.BoxPub)
 	if err != nil {
-		return nil, err
+		return nil, notEnrolled("destination")
 	}
 	identity, err := xfer.ParseIDPublicText(source.IDPub)
 	if err != nil {
-		return nil, err
+		return nil, notEnrolled("source")
 	}
 	send, err := xferwire.EncodeSend(box, id, transfer.Destination.Target.TrustedHostFingerprint, transfer.Source.Path)
 	if err != nil {

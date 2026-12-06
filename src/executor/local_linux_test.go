@@ -25,6 +25,16 @@ func roots(t *testing.T) (string, string) {
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	runtime, config := filepath.Join(root, "run"), filepath.Join(root, "config")
+	// A measurement may put the config root on another filesystem; the
+	// runtime root stays here for the socket path.
+	if parent := os.Getenv("EXECUTOR_TEST_CONFIG_PARENT"); parent != "" {
+		dir, err := os.MkdirTemp(parent, "executor-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		config = filepath.Join(dir, "config")
+	}
 	for _, p := range []string{runtime, config} {
 		if err := os.Mkdir(p, 0700); err != nil {
 			t.Fatal(err)

@@ -34,11 +34,17 @@ import (
 
 	sshlib "golang.org/x/crypto/ssh"
 
+	"github.com/karthikeyan5/sshgate/internal/elapsed"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
+	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 const (
@@ -419,77 +425,416 @@ func pasteSSHGatePlainLine(t *testing.T, pubKeyPath string) {
 	}
 }
 
-// startSigner spins up a real signerkit.Server in a goroutine,
-// bound to a socket under t.TempDir() and backed by StubBackend
-// (which denies every request). Returns the socket path and a
-// cleanup func that cancels the server context and waits for the
-// goroutine to exit. Use t.Cleanup to invoke cleanup so a t.Fatal
-// in the test body still tears down the server.
-func startSigner(t *testing.T, masterKeyPath string) (socketPath string, cleanup func()) {
-	t.Helper()
+// approvalStack is a real signer built as the signer's main.go builds it for
+// a local backend (attachApprovals): signerkit.New, the v2 approval lifecycle
+// on a file store with its legacy service, the ApprovalRuntime attached to the
+// Service and running, and the Service served on a Unix socket with kernel
+// peer credentials and sigwire's handler timeout. Only the human is replaced:
+// options.notifier receives the cards, and options.backend answers v1 requests.
+type approvalStack struct {
+	socket    string
+	auditPath string
+	runtime   *signerkit.ApprovalRuntime
+	cleanup   func()
+}
 
+// stackOptions selects an approvalStack's parts. backend and notifier are
+// required.
+type stackOptions struct {
+	backend  signerkit.Backend  // the v1 path (sign, grants, transfers)
+	notifier lifecycle.Notifier // the v2 cards
+	// legacy and prepare route v1 through the lifecycle's legacy service, as
+	// main.go does for Telegram; nil keeps v1 on the backend.
+	legacy  lifecycle.LegacyNotifier
+	prepare func(*lifecycle.PreparedLegacyApproval) error
+	clock   elapsed.Clock // nil: elapsed.Real()
+	// pending is the configured pending_validity; zero is main.go's 24 h.
+	// A sync draft asks for 300 s (ruling 19); the shorter one wins.
+	pending time.Duration
+	// attach runs after AttachApprovals and before serving (Telegram's
+	// AttachApprovalCallbacks); detach runs first in cleanup.
+	attach func(*signerkit.ApprovalRuntime) error
+	detach func()
+	// xfer is the signer's transfer registry, as main.go loads it; nil means
+	// no server is registered for transfer.
+	xfer *signerkit.XferRegistry
+}
+
+// assistInput mirrors main.go's approvalAssistInput: redacted with the
+// shipped rules and a fresh salt. No assessor is wired, so the advisory is
+// unavailable at once and the card gains its Approve button.
+type assistInput struct{}
+
+func (assistInput) BuildAssistInput(plan ap.ApprovalPlanV1) (assist.Input, error) {
+	var salt [32]byte
+	if _, err := rand.Read(salt[:]); err != nil {
+		return assist.Input{}, err
+	}
+	return assist.RedactForProvider(plan, salt, redactrules.Combined())
+}
+
+func startApprovalStack(t *testing.T, masterKeyPath string, o stackOptions) *approvalStack {
+	t.Helper()
+	if o.backend == nil || o.notifier == nil {
+		t.Fatal("startApprovalStack: backend and notifier are required")
+	}
 	priv, err := signerkit.LoadKey(masterKeyPath)
 	if err != nil {
 		t.Fatalf("LoadKey: %v", err)
 	}
-
 	auditPath := filepath.Join(t.TempDir(), "approvals.log")
 	audit, err := signerkit.OpenAuditLog(auditPath)
 	if err != nil {
 		t.Fatalf("OpenAuditLog: %v", err)
 	}
-
-	daemon := &signerkit.Daemon{
-		Key:     priv,
-		Backend: signerkit.StubBackend{},
-		Audit:   audit,
+	var salt [32]byte
+	if _, err := rand.Read(salt[:]); err != nil {
+		t.Fatal(err)
 	}
-	socketPath = filepath.Join(t.TempDir(), "signer.sock")
-	srv := &signerkit.Server{
-		Path:           socketPath,
-		Handler:        daemon,
-		HandlerTimeout: 10 * time.Second,
+	rules := redactrules.Combined()
+	svc, err := signerkit.New(signerkit.Config{Signer: priv, Backend: o.backend, Audit: audit, RedactSalt: salt, RedactRules: rules, XferRegistry: o.xfer})
+	if err != nil {
+		t.Fatalf("signerkit.New: %v", err)
 	}
-
+	store, err := lifecycle.AcquireFileStore(filepath.Join(t.TempDir(), "approvals"), uint32(os.Geteuid()))
+	if err != nil {
+		t.Fatalf("AcquireFileStore: %v", err)
+	}
+	clock := o.clock
+	if clock == nil {
+		clock = elapsed.Real()
+	}
+	pending := o.pending
+	if pending == 0 {
+		pending = 24 * time.Hour
+	}
+	const assistTimeout = 5 * time.Second
+	legacy, err := lifecycle.NewLegacyService(lifecycle.LegacyConfig{Clock: clock, LegacyNotifier: o.legacy,
+		AuditWriter: svc.ApprovalAuditWriter(), AssistTimeout: assistTimeout})
+	if err != nil {
+		t.Fatalf("NewLegacyService: %v", err)
+	}
+	base := lifecycle.Config{Clock: clock, Freezer: svc.ApprovalFreezer(pending), SnapshotBuilder: svc.ApprovalSnapshotBuilder(),
+		Minter: svc.ApprovalMinter(), XferDigests: svc.ApprovalXferDigests(), AuditWriter: svc.ApprovalAuditWriter(),
+		Notifier: o.notifier, LegacyService: legacy, Settings: ap.LocalSettings, AssistTimeout: assistTimeout,
+		AssistInputBuilder: assistInput{}}
+	runtime, err := signerkit.NewApprovalRuntime(signerkit.ApprovalRuntimeConfig{Store: store, Legacy: legacy,
+		PrepareLegacy: o.prepare, NewEngine: func(store lifecycle.Store) (*lifecycle.Engine, error) {
+			config := base
+			config.Store = store
+			config.AssistPool = assist.NewPool(1, assist.Timers{Now: clock.Wall})
+			engine, err := lifecycle.New(config)
+			if err != nil {
+				config.AssistPool.Close()
+			}
+			return engine, err
+		}})
+	if err != nil {
+		t.Fatalf("NewApprovalRuntime: %v", err)
+	}
+	if err := runtime.Status(); err != nil {
+		t.Fatalf("approval lifecycle unavailable at start: %v", err)
+	}
+	if err := svc.AttachApprovals(runtime); err != nil {
+		t.Fatalf("AttachApprovals: %v", err)
+	}
+	if o.attach != nil {
+		if err := o.attach(runtime); err != nil {
+			t.Fatalf("attach: %v", err)
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
+	runtimeDone := make(chan struct{})
+	go func() {
+		defer close(runtimeDone)
+		if err := runtime.Run(ctx); err != nil && ctx.Err() == nil {
+			t.Logf("approval runtime: %v", err)
+		}
+	}()
+	socketPath := filepath.Join(t.TempDir(), "signer.sock")
+	srv := &signerkit.Server{Path: socketPath, Handler: svc, HandlerTimeout: sigwire.SignerHandlerTimeout}
+	serveDone := make(chan struct{})
 	var serveErr error
 	go func() {
-		defer close(done)
+		defer close(serveDone)
 		serveErr = srv.Listen(ctx)
 	}()
-
-	// Wait briefly for the socket file to appear so callers can
-	// dial without races.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(socketPath); err == nil {
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if info, err := os.Stat(socketPath); err == nil && info.Mode()&os.ModeSocket != 0 {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
-
 	var once sync.Once
-	cleanup = func() {
+	cleanup := func() {
 		once.Do(func() {
 			cancel()
-			<-done
+			<-serveDone
+			if o.detach != nil {
+				o.detach()
+			}
+			if err := runtime.Close(); err != nil {
+				t.Logf("approval runtime close: %v", err)
+			}
+			<-runtimeDone
+			_ = svc.Close()
 			_ = audit.Close()
 			if serveErr != nil {
 				t.Logf("signer Listen returned: %v", serveErr)
 			}
 		})
 	}
-	return socketPath, cleanup
+	return &approvalStack{socket: socketPath, auditPath: auditPath, runtime: runtime, cleanup: cleanup}
+}
+
+// scriptedNotifier stands in for the human on the v2 path. It records every
+// card and status, and once a card offers Approve (assist revision 1) it casts
+// decide's vote on it through the engine, as a Telegram tap does: it waits for
+// the card's delivery to commit (CallbackReadiness), then calls Vote with the
+// card's handle, challenge and message ID. decide returns ap.VoteApprove,
+// ap.VoteDeny, or "" to leave the request pending.
+type scriptedNotifier struct {
+	decide func(lifecycle.Notification) string
+
+	mu       sync.Mutex
+	runtime  *signerkit.ApprovalRuntime
+	nextID   int64
+	cards    []lifecycle.Notification
+	statuses []string
+	voted    map[string]bool
+	errs     []error
+	votes    sync.WaitGroup
+	stop     chan struct{}
+	stopped  bool
+}
+
+func newScriptedNotifier(decide func(lifecycle.Notification) string) *scriptedNotifier {
+	return &scriptedNotifier{decide: decide, nextID: 100, voted: map[string]bool{}, stop: make(chan struct{})}
+}
+
+// bind gives the notifier its runtime before the stack serves.
+func (n *scriptedNotifier) bind(r *signerkit.ApprovalRuntime) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.runtime = r
+	return nil
+}
+
+// close stops pending votes and joins them; it runs before the runtime closes.
+func (n *scriptedNotifier) close() {
+	n.mu.Lock()
+	if !n.stopped {
+		n.stopped = true
+		close(n.stop)
+	}
+	n.mu.Unlock()
+	n.votes.Wait()
+}
+
+func (n *scriptedNotifier) Burst(ctx context.Context, fn func(lifecycle.BurstSession) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn(n)
+}
+
+func (n *scriptedNotifier) id() int64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.nextID++
+	return n.nextID
+}
+
+func (n *scriptedNotifier) SendParts(_ context.Context, _ lifecycle.Notification) ([]int64, error) {
+	return []int64{n.id()}, nil
+}
+
+func (n *scriptedNotifier) SendCard(_ context.Context, card lifecycle.Notification) (int64, error) {
+	id := n.id()
+	n.consider(card, id)
+	return id, nil
+}
+
+func (n *scriptedNotifier) EditCard(_ context.Context, id int64, card lifecycle.Notification) (lifecycle.EditOutcome, error) {
+	n.consider(card, id)
+	return lifecycle.EditConfirmed, nil
+}
+
+func (n *scriptedNotifier) EditStatus(_ context.Context, _ int64, display lifecycle.StatusDisplay) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.statuses = append(n.statuses, display.State)
+	return nil
+}
+
+func (n *scriptedNotifier) MarkIncomplete(context.Context, int64) error { return nil }
+
+func (n *scriptedNotifier) consider(card lifecycle.Notification, msgID int64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.cards = append(n.cards, card)
+	if card.Revision != 1 || n.voted[card.Handle] || n.stopped || n.decide == nil {
+		return
+	}
+	decision := n.decide(card)
+	if decision == "" {
+		return
+	}
+	n.voted[card.Handle] = true
+	n.votes.Add(1)
+	go n.vote(card.Handle, card.Challenge, msgID, decision)
+}
+
+func (n *scriptedNotifier) vote(handle, challenge string, msgID int64, decision string) {
+	defer n.votes.Done()
+	fail := func(err error) {
+		n.mu.Lock()
+		n.errs = append(n.errs, err)
+		n.mu.Unlock()
+	}
+	n.mu.Lock()
+	runtime := n.runtime
+	n.mu.Unlock()
+	if runtime == nil {
+		fail(errors.New("scripted notifier: no runtime bound"))
+		return
+	}
+	engine, err := runtime.Current()
+	if err != nil {
+		fail(fmt.Errorf("scripted notifier: %w", err))
+		return
+	}
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	for {
+		ready, err := engine.CallbackReadiness(handle, challenge)
+		if err != nil {
+			fail(fmt.Errorf("scripted notifier: card %s readiness: %w", handle, err))
+			return
+		}
+		if !ready.Pending {
+			break
+		}
+		select {
+		case <-ready.Changed:
+		case <-n.stop:
+			return
+		case <-timeout.C:
+			fail(fmt.Errorf("scripted notifier: card %s never confirmed", handle))
+			return
+		}
+	}
+	answer, err := engine.Vote(ap.CastVote{Operator: "telegram:42", Decision: decision, Authn: "telegram", Flags: ap.LocalVoteFlags,
+		Card: &ap.CardTap{Handle: handle, Challenge: challenge, MsgID: msgID}})
+	if err != nil || answer.Noise || answer.Reason != "" {
+		fail(fmt.Errorf("scripted notifier: %s vote on card %s: answer %+v, err %v", decision, handle, answer, err))
+	}
+}
+
+// seen returns how many cards (sends and edits) and which statuses it saw,
+// and every vote error.
+func (n *scriptedNotifier) seen() (cards int, statuses []string, errs []error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.cards), append([]string(nil), n.statuses...), append([]error(nil), n.errs...)
+}
+
+// startScriptedSigner boots an approvalStack whose v2 cards go to a scripted
+// notifier deciding every card with decision, and whose v1 requests go to
+// backend. The cleanup joins the notifier's votes and reports any vote error.
+func startScriptedSigner(t *testing.T, masterKeyPath string, backend signerkit.Backend, decision string) (*approvalStack, *scriptedNotifier) {
+	t.Helper()
+	n := newScriptedNotifier(func(lifecycle.Notification) string { return decision })
+	stack := startApprovalStack(t, masterKeyPath, stackOptions{backend: backend, notifier: n, attach: n.bind, detach: n.close})
+	inner := stack.cleanup
+	var once sync.Once
+	stack.cleanup = func() {
+		once.Do(func() {
+			inner()
+			if _, _, errs := n.seen(); len(errs) != 0 {
+				t.Errorf("scripted notifier: %v", errors.Join(errs...))
+			}
+		})
+	}
+	return stack, n
+}
+
+// startSigner boots the signer stack with a lifecycle whose scripted notifier
+// denies every card (v1 requests reach StubBackend, which denies as well).
+// Returns the socket path, the notifier and a cleanup func; use t.Cleanup so
+// a t.Fatal in the test body still tears the signer down.
+func startSigner(t *testing.T, masterKeyPath string) (socketPath string, n *scriptedNotifier, cleanup func()) {
+	t.Helper()
+	stack, n := startScriptedSigner(t, masterKeyPath, signerkit.StubBackend{}, ap.VoteDeny)
+	return stack.socket, n, stack.cleanup
+}
+
+// jumpClock is the real elapsed clock plus offsets the test moves forward.
+// Jump leaps wall and elapsed time together (time passing); JumpElapsed
+// leaps elapsed time only (a long wait whose wall clock is still true).
+type jumpClock struct {
+	mu          sync.Mutex
+	wall, since time.Duration
+}
+
+func (c *jumpClock) offsets() (wall, since time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wall, c.since
+}
+func (c *jumpClock) Wall() time.Time {
+	wall, _ := c.offsets()
+	return elapsed.Real().Wall().Add(wall)
+}
+func (c *jumpClock) Elapsed() time.Duration {
+	_, since := c.offsets()
+	return elapsed.Real().Elapsed() + since
+}
+func (c *jumpClock) Jump(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wall += d
+	c.since += d
+}
+func (c *jumpClock) JumpElapsed(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.since += d
+}
+
+// syncRunner is a tools.Runner wired as main.go wires it for the v2 sync
+// path: Sign and Approvals on the one socket, Phased on the SSH client.
+func syncRunner(servers *registry.Servers, socketPath string, sshClient *sshpkg.Client) *tools.Runner {
+	return &tools.Runner{
+		Servers:        servers,
+		Sign:           &signpkg.Client{SocketPath: socketPath, Timeout: 15 * time.Second},
+		Approvals:      &signpkg.ApprovalClient{SocketPath: socketPath},
+		SSH:            sshClient,
+		Phased:         sshClient,
+		WriteTTLSec:    60,
+		SignerSockPath: socketPath,
+	}
 }
 
 // runMCPRunTool builds a real registry + sign.Client + ssh.Client
 // + tools.Runner around the live socket and SSH key, registers the
 // test server under alias, and calls Runner.Run. We exercise the
 // in-process Runner rather than the MCP JSON-RPC layer because the
-// orchestration is what matters here.
-func runMCPRunTool(t *testing.T, socketPath, sshKeyPath string, alias, host string, port int, user, cmd string) (tools.RunOutput, error) {
+// orchestration is what matters here. reason is the input reason a
+// write needs (E12); a read takes "". The entry carries the container's
+// TOFU-pinned host fingerprint, as provisioning records it: a v2 draft
+// binds every step to it.
+func runMCPRunTool(t *testing.T, socketPath, sshKeyPath string, alias, host string, port int, user, cmd, reason string) (tools.RunOutput, error) {
 	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	khPath := filepath.Join(t.TempDir(), "known_hosts")
+	sshClient := &sshpkg.Client{
+		KeyPath:        sshKeyPath,
+		KnownHostsPath: khPath,
+		Timeout:        15 * time.Second,
+	}
+	fp := pinContainerHostFP(ctx, t, sshClient, khPath)
 
 	regPath := filepath.Join(t.TempDir(), "servers.json")
 	servers, err := registry.New(regPath)
@@ -497,33 +842,16 @@ func runMCPRunTool(t *testing.T, socketPath, sshKeyPath string, alias, host stri
 		t.Fatalf("registry.New: %v", err)
 	}
 	if err := servers.Add(alias, registry.Entry{
-		Host:    host,
-		Port:    port,
-		User:    user,
-		AddedAt: time.Now(),
+		Host:        host,
+		Port:        port,
+		User:        user,
+		AddedAt:     time.Now(),
+		Fingerprint: fp,
 	}); err != nil {
 		t.Fatalf("registry.Add: %v", err)
 	}
-
-	signClient := &signpkg.Client{
-		SocketPath: socketPath,
-		Timeout:    15 * time.Second,
-	}
-	sshClient := &sshpkg.Client{
-		KeyPath:        sshKeyPath,
-		KnownHostsPath: filepath.Join(t.TempDir(), "known_hosts"),
-		Timeout:        15 * time.Second,
-	}
-	runner := &tools.Runner{
-		Servers:     servers,
-		Sign:        signClient,
-		SSH:         sshClient,
-		WriteTTLSec: 60,
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return runner.Run(ctx, tools.RunInput{Alias: alias, Command: cmd})
+	runner := syncRunner(servers, socketPath, sshClient)
+	return runner.Run(ctx, tools.RunInput{Alias: alias, Command: cmd, Reason: reason})
 }
 
 // directUnsignedSSH dials the container with the SSHGate key and

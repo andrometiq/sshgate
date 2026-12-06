@@ -24,6 +24,9 @@ async function submitPolicyVote(action) {
     const body = code ? {step_up_totp: code} : {};
     setStatus('Submitting audited policy vote…', '');
     const result = await policyPost(reviewID, action, body);
+    // Only "busy — retry" spent nothing; after any other answer a kept code
+    // would be resent stale and count as a wrong one.
+    if (!(result.status === 503 && result.data && result.data.error === 'busy — retry')) document.getElementById('policy-step-up-code').value = '';
     if (result.status === 401 && result.data && result.data.error === 'step-up required') {
       document.getElementById('policy-step-up').hidden = false;
       setStatus('Fresh TOTP step-up required.', 'error');

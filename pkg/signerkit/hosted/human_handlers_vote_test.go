@@ -212,20 +212,22 @@ type voteTOTPStore struct {
 	consumed func()
 }
 
-func (s *voteTOTPStore) ConsumeTOTPStep(ctx context.Context, user, secret string, step int64) (bool, error) {
+// AttemptTOTP fails busy as a busy BEGIN does (code kept, nothing written),
+// or runs the real attempt and reports an accepted step.
+func (s *voteTOTPStore) AttemptTOTP(ctx context.Context, user string, class store.TOTPClass, secret string, step int64, now time.Time, bucket store.TOTPBucket) (store.TOTPAttempt, error) {
 	s.calls++
 	if s.busy {
-		return false, approvalBusy(5)
+		return store.TOTPAttempt{}, fmt.Errorf("attempt totp: begin: %w", approvalBusy(5))
 	}
-	ok, err := s.Store.ConsumeTOTPStep(ctx, user, secret, step)
-	if ok && err == nil && s.consumed != nil {
+	got, err := s.Store.AttemptTOTP(ctx, user, class, secret, step, now, bucket)
+	if got.Outcome == store.TOTPAccepted && err == nil && s.consumed != nil {
 		s.consumed()
 	}
-	return ok, err
+	return got, err
 }
 
 func TestHumanVoteStepUpContention(t *testing.T) {
-	for _, stage := range []string{"begin", "refusal", "consume", "after-consume"} {
+	for _, stage := range []string{"begin", "refusal", "attempt", "after-consume"} {
 		t.Run(stage, func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
 			s, ctx, _, _ := voteChallengeFixture(t, false)
@@ -270,7 +272,7 @@ func TestHumanVoteStepUpContention(t *testing.T) {
 				e.config.Store = approvalFaultStore{ApprovalV2Store: db, beginErr: approvalBusy(5)}
 			case "refusal":
 				e.config.Store = &voteBeginFault{ApprovalV2Store: db, failAt: 2}
-			case "consume":
+			case "attempt":
 				st.busy = true
 			case "after-consume":
 				st.consumed = func() { e.config.Store = approvalFaultStore{ApprovalV2Store: db, beginErr: approvalBusy(5)} }
@@ -281,15 +283,26 @@ func TestHumanVoteStepUpContention(t *testing.T) {
 			}
 			w := post(challenge, code)
 			message := "busy — retry"
-			if stage == "consume" || stage == "after-consume" {
+			if stage == "after-consume" {
 				message += " with a fresh code"
 			}
-			if w.Code != 503 || !bytes.Contains(w.Body.Bytes(), []byte(message)) {
+			if w.Code != 503 {
 				t.Fatalf("busy: %d %s", w.Code, w.Body)
+			}
+			if got, want := w.Body.String(), `{"error":"`+message+`"}`+"\n"; got != want {
+				if stage == "attempt" {
+					t.Fatal("MUTATION-EFFECT stepup-busy-fresh")
+				}
+				t.Fatalf("busy body = %q, want %q", got, want)
 			}
 			if stage == "begin" || stage == "refusal" {
 				if st.calls != 0 {
 					t.Fatal("preflight spent code")
+				}
+			}
+			if stage == "attempt" {
+				if st.calls != 1 || lockoutRows(t, db) != 0 {
+					t.Fatalf("busy attempt: calls=%d rows=%d", st.calls, lockoutRows(t, db))
 				}
 			}
 			if len(readApproval(t, db, 1).Record.Header.Votes) != 0 {

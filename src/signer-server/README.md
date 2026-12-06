@@ -67,7 +67,7 @@ sudo -u sshgate-signer-server \
 
 ## Add an admin
 
-Choose your own name for the admin, not one from this guide: sign-in has no lockout yet, so a known account name is easier to attack. The name must not be in the operator roster.
+Choose your own name for the admin, not one from this guide: anyone who knows an account name can lock its code sign-in (see [Sign-in lockout](#sign-in-lockout)). The name must not be in the operator roster.
 
 With the installer, add `SIGNER_SERVER_BOOTSTRAP_ADMIN=<name>` to the `sudo env` settings of the install command above; the admin is bootstrapped as the service account after the operators.
 
@@ -86,7 +86,22 @@ sudo -u sshgate-signer-server \
 
 The command prints only its outcome (`created`, `resumed` or `unchanged`), never the secret. Read the artifact as root (`sudo cat <path>`), load it into the admin's authenticator, then delete it. A name that already belongs to an operator is refused; an account's role never changes. There is no command to remove an account or reset its factor yet.
 
-Factor changes after bootstrap require an authenticated session plus a fresh current TOTP proof. Successful TOTP timesteps are one-use across login, factor changes, and approval step-up; after signing in, wait for the authenticator code to rotate before re-authenticating. HTTP self-bootstrap is intentionally absent.
+Factor changes after bootstrap require an authenticated session plus a fresh current TOTP proof. Successful TOTP timesteps are one-use across login, factor changes, and approval and cancel step-up; after signing in, wait for the authenticator code to rotate before re-authenticating. HTTP self-bootstrap is intentionally absent.
+
+## Sign-in lockout
+
+Each account has two buckets of ten wrong TOTP codes, and each bucket gets one try back every 2.4 hours. `signin` covers code sign-in (`/auth/login`, `/auth/totp/verify`); `session` covers every code a signed-in person enters (approve, deny, cancel, policy votes, factor changes, passkey registration). A wrong code spends a try; a right code spends none. An empty bucket refuses every code for that account and purpose, right or wrong, with 429 and a `Retry-After`, until a try returns. The buckets are in the database, so a restart does not reset them. Each counted wrong code logs one line (`auth: totp wrong code account="<id>" class=<bucket> count=<n>/10 ip=<address> path="<route>" server_time=<time>`), with `locked_until=` on the code that empties the bucket.
+
+The reference UI has no control to register a passkey in this release, so nobody escapes a sign-in lock except through `--clear-totp-lock`. Anyone who knows an account name can keep it from signing in by code with ten requests a day; a person already signed in keeps approving, denying and cancelling until the session ends. A flood of about 2,048 sign-in requests a minute, each from its own address, blocks new sign-ins for everyone while it lasts; it does not reach people already signed in, whose step-ups are limited per account. To end a lock, run as the service account:
+
+```bash
+sudo -u sshgate-signer-server \
+  /usr/local/bin/sshgate-signer-server \
+  --db /var/lib/sshgate-signer-server/state.db \
+  --clear-totp-lock alice
+```
+
+It clears both of that account's buckets and prints how many it removed. It needs no restart and may run while the service runs. It refuses root, a blank or unknown name, a database from before this release, and one from a later release that this binary does not know; there is no HTTP route for it. If the server clock was off by more than about 90 seconds, right codes were counted as wrong ones (`server_time` in the log shows the server's view): fix the clock, then clear each affected account.
 
 ## Offline policy maintenance
 
@@ -261,7 +276,14 @@ binary against the migrated database. Upgrade the signer before its clients.
 
 Operators approve and deny, and count toward N. Admins can sign in, read the
 approval views and cancel a pending request, one at a time; they never approve,
-deny or count toward N. On request pages the UI disables their vote buttons;
+deny or count toward N. With `--require-step-up` (the installer's default) a
+cancel needs a fresh TOTP code, as a vote does, and one code covers that
+session's cancels for the next five minutes; a restart ends that window. A
+cancel then depends on the server clock and on the admin's code bucket: with
+the clock off by more than about 90 seconds, or the bucket empty, no cancel
+from the UI is possible until the clock is fixed, 2.4 hours pass or
+`--clear-totp-lock` runs, and pending requests end only by expiry. On request
+pages the UI disables their vote buttons;
 the policy review page still shows them, and the server refuses an admin's
 policy vote. Accounts are created only offline (`--bootstrap-operator`,
 `--bootstrap-admin`). Each start with the UI logs one `account roster:` line
