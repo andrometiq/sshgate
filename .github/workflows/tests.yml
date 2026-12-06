@@ -6,6 +6,10 @@ name: tests
 #
 #   - make vet   (go vet ./...)          — canonical Makefile target; also
 #                confirms the whole module still compiles.
+#   - make verify-darwin-build           — cross-compiles the binaries a Mac
+#                builds in `make install-local` (and release.yml publishes for
+#                darwin) for darwin/amd64 and darwin/arm64, so a Linux-only
+#                symbol cannot silently break every macOS install again.
 #   - make test  (go test -race ./...)   — canonical Makefile target; this is
 #                what pins the classifier regression corpus
 #                (tests/testdata/classifier-corpus.txt).
@@ -18,8 +22,9 @@ name: tests
 #   - make e2e / make smoke  — need Docker / a privileged fresh-user rig
 #                              (scripts/smoke-fresh-install.sh); not runnable on
 #                              a plain hosted runner.
-#   - make preflight in full — beyond vet + test, it additionally runs
-#                              test-refapp-js, gitleaks, build, verify-dist,
+#   - make preflight in full — beyond vet + test (+ verify-darwin-build), it
+#                              additionally runs test-refapp-js, gitleaks,
+#                              build, verify-dist,
 #                              verify-versions, verify-repro,
 #                              verify-no-sqlite-local, and
 #                              verify-no-humanauth-local. The reproducible-build /
@@ -63,6 +68,9 @@ jobs:
 
       - name: go vet
         run: make vet
+
+      - name: macOS cross-build (darwin/amd64 + darwin/arm64)
+        run: make verify-darwin-build
 
       - name: go test (race)
         run: make test
