@@ -15,10 +15,11 @@
 #   3. Creates /var/lib/sshgate-signer-server (owned by the user) for the
 #      SQLite DB.
 #   4. Creates /etc/sshgate-signer-server with a 0700 keys/ subdir, generates
-#      the bearer token and Ed25519 signing keypair without overwriting either,
-#      and bootstraps the first TOTP operator into SQLite.
+#      the bearer token and Ed25519 signing keypair without overwriting either.
 #   5. Builds the binary with `go build` and installs it at
-#      /usr/local/bin/sshgate-signer-server.
+#      /usr/local/bin/sshgate-signer-server, stops a running service, then
+#      bootstraps the TOTP operators and the optional admin
+#      (SIGNER_SERVER_BOOTSTRAP_ADMIN) into SQLite as the service account.
 #   6. Renders the systemd unit (with placeholder substitution from the
 #      template) at /etc/systemd/system/sshgate-signer-server.service.
 #   7. Enables + starts the service.
@@ -31,9 +32,15 @@
 #
 # Re-running this script is safe: existing user/dir/file/unit are
 # detected and left alone (or upgraded in place for the binary + unit).
+# Configuration is checked before root and before any external command. A
+# running service is stopped before any bootstrap; if the run then fails, the
+# exit trap starts it again on the new binary. Fix the cause and rerun.
 
 set -euo pipefail
 umask 077
+# The name checks' [A-Za-z0-9] ranges follow the locale's collation; under a
+# UTF-8 locale they match letters such as é that the binary refuses.
+export LC_ALL=C
 
 # ----- Configurable knobs (override via env) -----
 SERVICE_USER="${SIGNER_SERVER_USER:-sshgate-signer-server}"
@@ -67,19 +74,17 @@ fail() { log "ERROR: $*"; exit 1; }
 need_sudo() { [[ $EUID -eq 0 ]] || fail "run as root (or via sudo)"; }
 refuse_symlink() { [[ ! -L "$1" ]] || fail "refusing symbolic-link path: $1"; }
 
-[[ -z "${BOOTSTRAP_ADMIN}" ]] || fail "SIGNER_SERVER_BOOTSTRAP_ADMIN is disabled until A11 enforces legacy vote roles; see src/signer-server/README.md"
+# Set when this run stops a serving unit. Any exit before step 6's restart
+# starts it again; the binary is already the one step 4 installed.
+service_stopped_by_us=false
+start_service_again() {
+  [[ "${service_stopped_by_us}" == true ]] || return 0
+  log "install did not finish; starting sshgate-signer-server again"
+  systemctl start sshgate-signer-server.service || log "could not start it; check 'journalctl -u sshgate-signer-server -n 50'"
+}
+trap start_service_again EXIT
 
-# Discover the repo root: this script lives at <repo>/src/signer-server/install/.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PKG_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-REPO_ROOT="$(cd "${PKG_DIR}/../.." && pwd)"
-
-# ----- Pre-flight -----
-need_sudo
-command -v go >/dev/null 2>&1 || fail "go toolchain not found; install Go 1.22+ first"
-command -v systemctl >/dev/null 2>&1 || fail "systemctl not found; this script targets systemd hosts"
-command -v openssl >/dev/null 2>&1 || fail "openssl not found; needed for API key generation"
-command -v runuser >/dev/null 2>&1 || fail "runuser not found; needed to initialize secrets as the service account"
+# ----- Configuration (bash builtins only: checked before root) -----
 [[ -n "${RP_ID}" ]] || fail "set SIGNER_SERVER_RP_ID to the public WebAuthn domain (for example signer.example.com)"
 [[ -n "${RP_ORIGIN}" ]] || fail "set SIGNER_SERVER_RP_ORIGIN to the exact public HTTPS origin (for example https://signer.example.com)"
 [[ -n "${MACHINE_CLIENT_ID}" ]] || fail "set SIGNER_SERVER_MACHINE_CLIENT_ID to the bootstrapped operator represented by this bearer credential"
@@ -108,6 +113,22 @@ if [[ "${ALLOW_SELF_APPROVE}" == false ]]; then
   eligible_count=$((eligible_count - 1))
 fi
 (( REQUIRED_APPROVALS <= eligible_count )) || fail "required approvals ${REQUIRED_APPROVALS} exceed eligible bootstrapped operators ${eligible_count}"
+if [[ -n "${BOOTSTRAP_ADMIN}" ]]; then
+  [[ "${BOOTSTRAP_ADMIN}" =~ ^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$ ]] || fail "invalid bootstrap admin name"
+  [[ -z "${bootstrap_seen[${BOOTSTRAP_ADMIN}]+x}" ]] || fail "bootstrap admin must be a separate account from the operator roster"
+fi
+need_sudo
+
+# Discover the repo root: this script lives at <repo>/src/signer-server/install/.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PKG_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${PKG_DIR}/../.." && pwd)"
+
+# ----- Pre-flight -----
+command -v go >/dev/null 2>&1 || fail "go toolchain not found; install Go 1.22+ first"
+command -v systemctl >/dev/null 2>&1 || fail "systemctl not found; this script targets systemd hosts"
+command -v openssl >/dev/null 2>&1 || fail "openssl not found; needed for API key generation"
+command -v runuser >/dev/null 2>&1 || fail "runuser not found; needed to initialize secrets as the service account"
 
 # ----- 1. user -----
 if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
@@ -156,7 +177,18 @@ log "building sshgate-signer-server from ${REPO_ROOT}"
 chmod 0755 "${INSTALL_DIR}/sshgate-signer-server"
 log "installed binary at ${INSTALL_DIR}/sshgate-signer-server"
 
-# ----- 5. signing key + first operator -----
+# ----- 5. stop the service, signing key, bootstrap accounts -----
+# An older binary has no vote role check, so it must not serve while accounts
+# are bootstrapped; this also keeps it off a database migrated under it. Step 6
+# starts the new binary, or the exit trap does if the run fails first.
+if [[ -e "${UNIT_PATH}" ]]; then
+	if systemctl is-active --quiet sshgate-signer-server.service; then
+		service_stopped_by_us=true
+	fi
+	log "stopping sshgate-signer-server until step 6"
+	systemctl stop sshgate-signer-server.service
+fi
+
 refuse_symlink "${SIGNING_KEY_FILE}"
 refuse_symlink "${SIGNING_PUBLIC_KEY_FILE}"
 if [[ -e "${SIGNING_KEY_FILE}" || -e "${SIGNING_PUBLIC_KEY_FILE}" ]]; then
@@ -211,6 +243,20 @@ for raw_name in "${configured_bootstrap_names[@]}"; do
 		--session-ttl "${SESSION_TTL}"
 done
 
+if [[ -n "${BOOTSTRAP_ADMIN}" ]]; then
+	artifact="${STATE_DIR}/bootstrap-${BOOTSTRAP_ADMIN}.txt"
+	refuse_symlink "${artifact}"
+	log "ensuring bootstrap admin '${BOOTSTRAP_ADMIN}' (one-time secret artifact: ${artifact})"
+	runuser -u "${SERVICE_USER}" -- "${INSTALL_DIR}/sshgate-signer-server" \
+		--bootstrap-admin "${BOOTSTRAP_ADMIN}" \
+		--bootstrap-output-file "${artifact}" \
+		--db "${DB_PATH}" \
+		--rp-id "${RP_ID}" \
+		--rp-origin "${RP_ORIGIN}" \
+		--rp-display-name "${RP_DISPLAY_NAME}" \
+		--session-ttl "${SESSION_TTL}"
+fi
+
 # ----- 6. systemd unit -----
 log "rendering systemd unit at ${UNIT_PATH}"
 TEMPLATE="${SCRIPT_DIR}/sshgate-signer-server.service"
@@ -242,6 +288,7 @@ sed \
 systemctl daemon-reload
 systemctl enable sshgate-signer-server.service >/dev/null
 systemctl restart sshgate-signer-server.service
+service_stopped_by_us=false
 log "service enabled + (re)started"
 
 # ----- 7. smoke test -----
@@ -267,6 +314,9 @@ for raw_name in "${configured_bootstrap_names[@]}"; do
   name="${raw_name//[[:space:]]/}"
   [[ ! -f "${STATE_DIR}/bootstrap-${name}.txt" ]] || log "  ${STATE_DIR}/bootstrap-${name}.txt"
 done
+if [[ -n "${BOOTSTRAP_ADMIN}" && -f "${STATE_DIR}/bootstrap-${BOOTSTRAP_ADMIN}.txt" ]]; then
+  log "  ${STATE_DIR}/bootstrap-${BOOTSTRAP_ADMIN}.txt (admin)"
+fi
 log ""
 log "Next: stand up a reverse proxy (Caddy/nginx) terminating TLS on 443"
 log "      and forwarding to ${LISTEN_ADDR}. The server speaks plain HTTP;"

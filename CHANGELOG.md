@@ -30,6 +30,22 @@ together.
   `classifier-only (jail available; pin to claim)` on an unpinned host with the
   jail, `kernel-jailed (read-only label not enabled in this build)` on a pinned
   one, `kernel-jailed, network open — not read-only` with `net=allow`, and so on.
+- **Hosted signer: `--bootstrap-admin <name>`** creates an admin account
+  offline, the way `--bootstrap-operator` creates an operator: a TOTP secret
+  generated in the process, written once to a 0600 artifact. Admins read the
+  approval views and cancel pending requests one at a time; they never vote or
+  count toward N. A blank bootstrap flag, or a bootstrap combined with
+  `--init-signing-key` or a policy maintenance flag, is now refused. Each
+  bootstrap run prints one outcome line (`created`, `resumed` or `unchanged`).
+- **Hosted signer: startup roster line.** Each `--ui` start logs one
+  `account roster:` line with the operator and admin counts and up to 32 IDs
+  per role, each quoted; an ID longer than 128 bytes (only possible by writing
+  the database directly) is cut and its length shown, so the line is never
+  split or dropped. A failed roster read fails the start.
+- **Installer: `SIGNER_SERVER_BOOTSTRAP_ADMIN`.** One optional admin name,
+  checked (operator name grammar as given, not in the operator roster) before
+  the installer needs root; the admin is bootstrapped as the service account
+  after the operators.
 
 ### Security
 
@@ -40,6 +56,23 @@ together.
   itself stays reachable by such processes (its environment, and its output
   pipes); the threat model lists this. A gate binary its owner cannot read
   refuses every jailed read; doctor says so.
+- **Hosted signer: bootstrap artifacts are now owner-checked (pre-existing
+  since v0.1.5).** The signer-server reader for the bootstrap artifact and the
+  API key file checked mode bits but not the owner, and read the mode after
+  opening, so a manual `--bootstrap-operator` run whose
+  `--bootstrap-output-file` sat in a directory other local users can write
+  (such as `/tmp`) could be handed a planted file, and the account's only
+  factor became the planter's. The reader now opens with
+  `O_NOFOLLOW|O_NONBLOCK` and refuses a file the effective uid does not own,
+  judged on the opened descriptor; bootstrap also refuses any file that exists
+  before its account. The installer path (artifacts in the 0750 state
+  directory) was never exposed. If you bootstrapped by hand into a shared
+  directory: check that your authenticator's code still signs in, and look for
+  passkeys you did not register in the database's `webauthn_credentials` rows
+  for that account (no route lists them); then rotate the TOTP factor from a
+  signed-in session. A code that no longer works, or an unknown passkey, means
+  the factor was taken; that needs manual database work, because no command
+  removes an account or credential yet.
 
 ### Changed
 
@@ -78,6 +111,36 @@ together.
   shows it, the rehearsal, the pin and advice. A host whose gate directory the
   jail cannot show (FUSE, ZFS, `overlay`, a block device behind LVM, LUKS, md,
   a loop device or device-mapper) cannot be pinned in this build.
+- **Hosted signer: Approve and Deny are offered only to operators** on the
+  request pages. The approval detail views give any other signed-in viewer (an
+  admin, or a session whose account row is gone) a vote challenge with no
+  allowed actions, so the reference UI disables both buttons. The vote routes
+  already refused non-operators.
+- **Hosted signer: the API key file must be owned by the user the server runs
+  as.** The installer has always created it as the service account's 0600
+  file and re-asserts that on every run, and the unit runs as that account, so
+  installed deployments are unaffected. A server started by hand under another
+  uid that could read the file only through a capability (such as
+  `CAP_DAC_READ_SEARCH`) now refuses to start; give the file to that user.
+- **Hosted signer: bootstrap artifacts name the account by role**
+  (`operator=<name>` or `admin=<name>`), and an artifact naming the other role
+  is refused. The refusals say what to do: an artifact that no longer matches
+  the stored factor ("remove the artifact if the factor was rotated, then
+  rerun"), a readable file ("chmod 600 it"), and an entry found before the
+  account exists ("if it is a leftover bootstrap artifact for this database,
+  remove it and rerun").
+- **Installer: all configuration checks run before root** and before any
+  external command.
+- **Installer: a running service is stopped before any bootstrap** and started
+  again at the end, so an older binary never serves while accounts are created
+  or the database is migrated. If a run fails or is interrupted after the
+  stop, an exit trap starts the service again on the already-installed new
+  binary; fix the cause and rerun.
+- **Installer: names are checked in the C locale.** Under a UTF-8 locale (kept
+  by `sudo`), bash's `[A-Za-z0-9]` matched letters such as `é`, which the
+  binary refuses, so such a name passed the installer's own check and failed
+  later, mid-install. The script now sets `LC_ALL=C`, for operator and admin
+  names alike.
 
 ## [0.1.5]
 

@@ -226,6 +226,37 @@ func TestUsers_CRUD(t *testing.T) {
 	}
 }
 
+func TestListUserIDsByRoleOrdersLimitsAndCounts(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	for _, u := range []store.User{{ID: "op-c", Role: "operator"}, {ID: "op-a", Role: "operator"}, {ID: "op-b", Role: "operator"}, {ID: "adm", Role: "admin"}} {
+		u.Username = u.ID
+		if err := db.CreateUser(ctx, &u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		role  string
+		limit int
+		ids   []string
+		total int
+	}{
+		{"operator", 2, []string{"op-a", "op-b"}, 3},
+		{"operator", 32, []string{"op-a", "op-b", "op-c"}, 3},
+		{"admin", 32, []string{"adm"}, 1},
+		{"auditor", 32, nil, 0},
+	} {
+		ids, total, err := db.ListUserIDsByRole(ctx, tc.role, tc.limit)
+		if err != nil || total != tc.total || fmt.Sprint(ids) != fmt.Sprint(tc.ids) {
+			t.Fatalf("%s/%d = %v %d %v; want %v %d", tc.role, tc.limit, ids, total, err, tc.ids, tc.total)
+		}
+	}
+	if _, _, err := db.ListUserIDsByRole(ctx, "operator", 0); err == nil {
+		t.Fatal("zero limit accepted")
+	}
+}
+
 // --- webauthn credentials ---
 
 func TestCredentials_CRUD(t *testing.T) {

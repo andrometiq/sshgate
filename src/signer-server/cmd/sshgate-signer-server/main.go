@@ -116,9 +116,9 @@ func run(args []string) int {
 	signingKeyFile := fs.String("signing-key-file", "", "Path to a 0600 file containing the 64-byte raw Ed25519 master signing key")
 	signingPublicKeyFile := fs.String("signing-public-key-file", "", "Path for the 32-byte public key written by --init-signing-key")
 	initSigningKey := fs.Bool("init-signing-key", false, "Generate a new signing keypair and exit; refuses to overwrite either file")
-	bootstrapAdminName := fs.String("bootstrap-admin", "", "Temporarily disabled until legacy vote role enforcement; see src/signer-server/README.md")
+	bootstrapAdminName := fs.String("bootstrap-admin", "", "Create a separate admin account with a TOTP factor and exit")
 	bootstrapOperatorName := fs.String("bootstrap-operator", "", "Create the first UI operator with a TOTP factor and exit")
-	bootstrapOutputFile := fs.String("bootstrap-output-file", "", "0600 artifact for bootstrap TOTP material (required with --bootstrap-operator or --bootstrap-admin)")
+	bootstrapOutputFile := fs.String("bootstrap-output-file", "", "0600 artifact for bootstrap TOTP material (required with --bootstrap-operator or --bootstrap-admin); keep it in a directory only the service account can write")
 	machineClientID := fs.String("machine-client-id", "", "Stable operator ID bound to the machine bearer credential")
 	requiredApprovals := fs.Int("required-approvals", 1, "Number of distinct eligible approvals required per request")
 	approvalValidity := fs.Duration("approval-validity", 24*time.Hour, "Pending approval validity (5m..168h)")
@@ -162,16 +162,23 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stdout, "signer-server %s\n", version)
 		return 0
 	}
+	// A set but blank bootstrap flag must not fall through to serving.
+	blankBootstrapFlag := ""
+	fs.Visit(func(f *flag.Flag) {
+		if (f.Name == "bootstrap-admin" || f.Name == "bootstrap-operator") && strings.TrimSpace(f.Value.String()) == "" && blankBootstrapFlag == "" {
+			blankBootstrapFlag = f.Name
+		}
+	})
+	if blankBootstrapFlag != "" {
+		logf("--%s is set but blank; name the account", blankBootstrapFlag)
+		return 1
+	}
 
 	if *requiredApprovals > approvalplan.MaxRequiredApprovals {
 		logf("--required-approvals must not exceed %d", approvalplan.MaxRequiredApprovals)
 		return 1
 	}
 
-	if *bootstrapAdminName != "" {
-		logf("bootstrap admin: disabled until A11 enforces legacy vote roles; see src/signer-server/README.md")
-		return 1
-	}
 	if strings.TrimSpace(*bootstrapAdminName) != "" && strings.TrimSpace(*bootstrapOperatorName) != "" {
 		logf("--bootstrap-admin and --bootstrap-operator are mutually exclusive")
 		return 1
@@ -182,6 +189,10 @@ func run(args []string) int {
 	}
 	if *initSigningKey && bootstrapName != "" {
 		logf("--init-signing-key and account bootstrap are mutually exclusive")
+		return 1
+	}
+	if bootstrapName != "" && (*compactPolicyBefore != "" || *clearPolicyRecoveryLease != "") {
+		logf("policy maintenance and account bootstrap are mutually exclusive")
 		return 1
 	}
 	if *initSigningKey {
@@ -222,7 +233,7 @@ func run(args []string) int {
 			return 1
 		}
 		defer func() { _ = db.Close() }()
-		err = bootstrapAccount(context.Background(), db, hosted.AuthConfig{
+		outcome, err := bootstrapAccount(context.Background(), db, hosted.AuthConfig{
 			RPID:          strings.TrimSpace(*rpID),
 			RPDisplayName: strings.TrimSpace(*rpDisplayName),
 			RPOrigins:     slices.Clone(rpOrigins),
@@ -233,6 +244,7 @@ func run(args []string) int {
 			logf("bootstrap %s: %v", bootstrapRole, err)
 			return 1
 		}
+		logf("bootstrap %s %s: %s", bootstrapRole, name, outcome)
 		return 0
 	}
 	ordinary := hosted.OrdinaryConfig{
@@ -320,6 +332,11 @@ func run(args []string) int {
 			if err := validateApprovalRoster(policyLifetime, database, strings.TrimSpace(*machineClientID), *requiredApprovals, *allowSelfApprove, *requireStepUp); err != nil {
 				return nil, fmt.Errorf("approval policy: %w", err)
 			}
+			roster, err := accountRoster(policyLifetime, database)
+			if err != nil {
+				return nil, fmt.Errorf("account roster: %w", err)
+			}
+			logf("%s", roster)
 		}
 		config := hosted.Config{
 			Core: core, Store: database, APIKey: apiKey,
@@ -696,64 +713,78 @@ func validateUIConfig(enabled bool, rpID string, rpOrigins []string, sessionTTL 
 var operatorNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$`)
 
 func bootstrapOperator(ctx context.Context, db *sqlitestore.DB, authCfg hosted.AuthConfig, username, outputPath string) error {
-	return bootstrapAccount(ctx, db, authCfg, username, outputPath, "operator")
+	_, err := bootstrapAccount(ctx, db, authCfg, username, outputPath, "operator")
+	return err
 }
 
-func bootstrapAccount(ctx context.Context, db *sqlitestore.DB, authCfg hosted.AuthConfig, username, outputPath string, role store.Role) error {
+// bootstrapAccount creates or confirms one account with a TOTP factor. It
+// returns the outcome: "created" (a new secret was written and stored),
+// "resumed" (the artifact's secret was stored) or "unchanged".
+func bootstrapAccount(ctx context.Context, db *sqlitestore.DB, authCfg hosted.AuthConfig, username, outputPath string, role store.Role) (string, error) {
 	username = strings.TrimSpace(username)
 	if !operatorNamePattern.MatchString(username) {
-		return errors.New("operator must be 1-128 characters: letters, digits, dot, underscore, @, or hyphen")
+		return "", fmt.Errorf("%s name must be 1-128 characters: letters, digits, dot, underscore, @, or hyphen", role)
 	}
 	outputPath = strings.TrimSpace(outputPath)
 	if outputPath == "" {
-		return errors.New("--bootstrap-output-file is required with --bootstrap-operator")
+		return "", fmt.Errorf("--bootstrap-output-file is required with --bootstrap-%s", role)
 	}
 	// Validate RP/TOTP configuration through the same constructor used by the
 	// live human plane, without enrolling or persisting anything yet.
 	_, err := hosted.NewAuthManager(db, authCfg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	user, err := db.GetUserByName(ctx, username)
 	if errors.Is(err, store.ErrNotFound) {
+		// A fresh account never has a legitimate artifact: an entry at the path
+		// is a plant or a leftover from an older database. Any answer but
+		// "not found" refuses before the row is written.
+		_, statErr := os.Lstat(outputPath)
+		if !errors.Is(statErr, os.ErrNotExist) {
+			if statErr != nil {
+				return "", fmt.Errorf("inspect bootstrap artifact %s: %w", outputPath, statErr)
+			}
+			return "", fmt.Errorf("account %q does not exist, but an entry already exists at %s; if it is a leftover bootstrap artifact for this database, remove it and rerun", username, outputPath)
+		}
 		user = &store.User{ID: username, Username: username, Role: role}
 		if err := db.CreateUser(ctx, user); err != nil {
-			return fmt.Errorf("create operator: %w", err)
+			return "", fmt.Errorf("create %s: %w", role, err)
 		}
 	} else if err != nil {
-		return fmt.Errorf("look up operator: %w", err)
+		return "", fmt.Errorf("look up %s: %w", role, err)
 	}
 
 	if user.Role != role {
-		return errors.New("bootstrap account already exists with a different role")
+		return "", errors.New("bootstrap account already exists with a different role")
 	}
 
 	existingSecret, factorErr := db.GetTOTP(ctx, user.ID)
 	if factorErr != nil && !errors.Is(factorErr, store.ErrNotFound) {
-		return fmt.Errorf("check existing factor: %w", factorErr)
+		return "", fmt.Errorf("check existing factor: %w", factorErr)
 	}
 	artifact, artifactErr := readBootstrapArtifact(outputPath)
 	if artifactErr == nil {
-		if artifact.Operator != username {
-			return fmt.Errorf("bootstrap artifact %s belongs to operator %q", outputPath, artifact.Operator)
+		if artifact.Role != role || artifact.Account != username {
+			return "", fmt.Errorf("bootstrap artifact %s belongs to %s %q", outputPath, artifact.Role, artifact.Account)
 		}
 		if factorErr == nil {
 			if artifact.Secret != existingSecret {
-				return fmt.Errorf("bootstrap artifact %s does not match the stored factor", outputPath)
+				return "", fmt.Errorf("bootstrap artifact %s does not match the stored factor; remove the artifact if the factor was rotated, then rerun", outputPath)
 			}
-			return nil
+			return "unchanged", nil
 		}
 		if err := db.SetTOTP(ctx, user.ID, artifact.Secret); err != nil {
-			return fmt.Errorf("resume stored bootstrap factor: %w", err)
+			return "", fmt.Errorf("resume stored bootstrap factor: %w", err)
 		}
-		return nil
+		return "resumed", nil
 	}
 	if !errors.Is(artifactErr, os.ErrNotExist) {
-		return artifactErr
+		return "", artifactErr
 	}
 	if factorErr == nil {
 		// Idempotent deploy after the one-time artifact was deliberately removed.
-		return nil
+		return "unchanged", nil
 	}
 	issuer := strings.TrimSpace(authCfg.TOTPIssuer)
 	if issuer == "" {
@@ -764,25 +795,28 @@ func bootstrapAccount(ctx context.Context, db *sqlitestore.DB, authCfg hosted.Au
 	}
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: issuer, AccountName: user.Username})
 	if err != nil {
-		return fmt.Errorf("generate TOTP enrollment: %w", err)
+		return "", fmt.Errorf("generate TOTP enrollment: %w", err)
 	}
-	artifact = bootstrapArtifact{Operator: user.Username, Secret: key.Secret(), URI: key.URL()}
+	artifact = bootstrapArtifact{Role: role, Account: user.Username, Secret: key.Secret(), URI: key.URL()}
 	if err := writeBootstrapArtifact(outputPath, artifact); err != nil {
-		return err
+		return "", err
 	}
 	// Artifact-before-store ordering is intentional: a DB failure leaves a
 	// recoverable 0600 secret that the next invocation resumes, never an
 	// enrolled factor whose only copy vanished into stdout or a failed pipe.
 	if err := db.SetTOTP(ctx, user.ID, artifact.Secret); err != nil {
-		return fmt.Errorf("store bootstrap factor (artifact retained at %s): %w", outputPath, err)
+		return "", fmt.Errorf("store bootstrap factor (artifact retained at %s): %w", outputPath, err)
 	}
-	return nil
+	return "created", nil
 }
 
+// bootstrapArtifact is the one-time enrollment file. Its first line names the
+// account by role: operator=<name> or admin=<name>.
 type bootstrapArtifact struct {
-	Operator string
-	Secret   string
-	URI      string
+	Role    store.Role
+	Account string
+	Secret  string
+	URI     string
 }
 
 func readBootstrapArtifact(path string) (bootstrapArtifact, error) {
@@ -797,21 +831,27 @@ func readBootstrapArtifact(path string) (bootstrapArtifact, error) {
 			continue
 		}
 		switch key {
-		case "operator":
-			out.Operator = value
+		case "operator", "admin":
+			if out.Role != "" {
+				return bootstrapArtifact{}, fmt.Errorf("bootstrap artifact %s names more than one account", path)
+			}
+			out.Role, out.Account = store.Role(key), value
 		case "totp_secret":
 			out.Secret = value
 		case "totp_uri":
 			out.URI = value
 		}
 	}
-	if out.Operator == "" || out.Secret == "" || out.URI == "" {
+	if out.Account == "" || out.Secret == "" || out.URI == "" {
 		return bootstrapArtifact{}, fmt.Errorf("bootstrap artifact %s is incomplete", path)
 	}
 	return out, nil
 }
 
 func writeBootstrapArtifact(path string, artifact bootstrapArtifact) error {
+	if artifact.Role != "operator" && artifact.Role != "admin" {
+		return fmt.Errorf("bootstrap artifact %s: unknown role %q", path, artifact.Role)
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("create bootstrap artifact %s: %w", path, err)
@@ -822,7 +862,7 @@ func writeBootstrapArtifact(path string, artifact bootstrapArtifact) error {
 			_ = os.Remove(path)
 		}
 	}()
-	content := []byte(fmt.Sprintf("operator=%s\ntotp_secret=%s\ntotp_uri=%s\n", artifact.Operator, artifact.Secret, artifact.URI))
+	content := []byte(fmt.Sprintf("%s=%s\ntotp_secret=%s\ntotp_uri=%s\n", artifact.Role, artifact.Account, artifact.Secret, artifact.URI))
 	if n, err := f.Write(content); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("write bootstrap artifact %s: %w", path, err)
@@ -865,6 +905,10 @@ func loadAPIKey(path string) (string, error) {
 	return key, nil
 }
 
+// expectedOwnerUID is the uid an owner-only file must belong to. Tests
+// substitute it to present a foreign-owned file without root.
+var expectedOwnerUID = os.Geteuid
+
 func readOwnerFile(path, kind string) ([]byte, error) {
 	before, err := os.Lstat(path)
 	if err != nil {
@@ -873,7 +917,9 @@ func readOwnerFile(path, kind string) ([]byte, error) {
 	if before.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("%s %s is a symbolic link", kind, path)
 	}
-	f, err := os.Open(path)
+	// O_NOFOLLOW refuses a symlink swapped in after the Lstat; O_NONBLOCK keeps
+	// a planted FIFO from blocking the open (it is then refused as irregular).
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s %s: %w", kind, path, err)
 	}
@@ -893,7 +939,16 @@ func readOwnerFile(path, kind string) ([]byte, error) {
 		return nil, fmt.Errorf("%s %s is not a regular file", kind, path)
 	}
 	if mode := info.Mode().Perm(); mode&0o077 != 0 {
-		return nil, fmt.Errorf("%s %s has insecure mode %#o (group/world bits must be off)", kind, path, mode)
+		return nil, fmt.Errorf("%s %s has insecure mode %#o (group/world bits must be off; chmod 600 it)", kind, path, mode)
+	}
+	// The owner comes from the opened descriptor, so the owner and mode checks
+	// judge the file that is read; only its owner could flip that mode.
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil, fmt.Errorf("%s %s owner is unavailable", kind, path)
+	}
+	if stat.Uid != uint32(expectedOwnerUID()) {
+		return nil, fmt.Errorf("%s %s is owned by uid %d, not the effective uid %d", kind, path, stat.Uid, expectedOwnerUID())
 	}
 	raw, err := io.ReadAll(f)
 	if err != nil {
@@ -924,6 +979,37 @@ func validateApprovalRoster(ctx context.Context, db *sqlitestore.DB, requesterID
 		return fmt.Errorf("required approvals %d exceed %d eligible policy voters (allow-self-approve=%v require-step-up=%v)", required, eligible, allowSelf, stepUp)
 	}
 	return nil
+}
+
+// rosterIDsShown caps the IDs named per role on the startup roster line.
+const rosterIDsShown = 32
+
+// accountRoster renders the startup journal line naming operators and admins.
+// IDs written straight into the database never passed the name grammar, so each
+// is quoted and cut to the identity limit. The worst case (64 IDs of 128
+// escaped bytes) stays under journald's 48 KiB line limit and the transport's
+// 64 KiB drop limit, so the line is never split or silently dropped.
+func accountRoster(ctx context.Context, db *sqlitestore.DB) (string, error) {
+	var b strings.Builder
+	b.WriteString("account roster:")
+	for _, role := range []string{"operator", "admin"} {
+		ids, total, err := db.ListUserIDsByRole(ctx, role, rosterIDsShown)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, " %ss=%d", role, total)
+		for _, id := range ids {
+			if len(id) > policystore.MaxIdentityBytes {
+				fmt.Fprintf(&b, " %q...(%d bytes)", id[:policystore.MaxIdentityBytes], len(id))
+				continue
+			}
+			fmt.Fprintf(&b, " %q", id)
+		}
+		if total > len(ids) {
+			fmt.Fprintf(&b, " +%d more", total-len(ids))
+		}
+	}
+	return b.String(), nil
 }
 
 // defaultConfigPath returns the env-overridden default config path.

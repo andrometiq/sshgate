@@ -1,0 +1,507 @@
+[
+  {
+    "id": "P-ADM-ENABLE",
+    "name": "admin-refusal-restored",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if name := bootstrapName; name != \"\" {",
+    "new": "if name := bootstrapName; name != \"\" {\n\t\tif *bootstrapAdminName != \"\" {\n\t\t\treturn 1\n\t\t}",
+    "red": [
+      {
+        "test": "TestBootstrapAdminCreatesAccount",
+        "markers": [
+          "admin-enable"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapAdminSeparateRole"
+    ]
+  },
+  {
+    "id": "P-ADM-BLANK",
+    "name": "blank-flag-falls-through",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if blankBootstrapFlag != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestBootstrapBlankNameRefused",
+        "markers": [
+          "bootstrap-blank"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapAdminCreatesAccount"
+    ]
+  },
+  {
+    "id": "P-ADM-EXCLUSIVE",
+    "name": "both-bootstrap-flags",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if strings.TrimSpace(*bootstrapAdminName) != \"\" && strings.TrimSpace(*bootstrapOperatorName) != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestBootstrapAdminFlagExclusions/other-bootstrap",
+        "markers": [
+          "bootstrap-exclusive"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapAdminFlagExclusions/init-signing-key"
+    ]
+  },
+  {
+    "id": "P-ADM-EXCLUSIVE",
+    "name": "bootstrap-with-signing-key",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if *initSigningKey && bootstrapName != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestBootstrapAdminFlagExclusions/init-signing-key",
+        "markers": [
+          "bootstrap-signing-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapAdminFlagExclusions/other-bootstrap"
+    ]
+  },
+  {
+    "id": "P-ADM-EXCLUSIVE",
+    "name": "bootstrap-with-maintenance",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if bootstrapName != \"\" && (*compactPolicyBefore != \"\" || *clearPolicyRecoveryLease != \"\") {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestBootstrapAdminFlagExclusions/compact-policy-before",
+        "markers": [
+          "bootstrap-maintenance"
+        ]
+      },
+      {
+        "test": "TestBootstrapAdminFlagExclusions/clear-policy-recovery-lease",
+        "markers": [
+          "bootstrap-maintenance"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapAdminFlagExclusions/other-bootstrap"
+    ]
+  },
+  {
+    "id": "P-ADM-ROLE-FIXED",
+    "name": "role-change-accepted",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if user.Role != role {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestBootstrapRoleNeverChanges",
+        "markers": [
+          "role-change"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/row-only"
+    ]
+  },
+  {
+    "id": "P-ADM-SECRET-GEN",
+    "name": "secret-from-name",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "totp.GenerateOpts{Issuer: issuer, AccountName: user.Username}",
+    "new": "totp.GenerateOpts{Issuer: issuer, AccountName: user.Username, Secret: []byte(user.Username)}",
+    "red": [
+      {
+        "test": "TestBootstrapSecretIsFresh",
+        "markers": [
+          "secret-derived"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/row-only"
+    ]
+  },
+  {
+    "id": "P-ADM-SECRET-OUT",
+    "name": "uri-in-outcome",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "return \"created\", nil",
+    "new": "return \"created \" + artifact.URI, nil",
+    "red": [
+      {
+        "test": "TestBootstrapSecretNeverPrinted",
+        "markers": [
+          "secret-printed"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/artifact-no-factor"
+    ]
+  },
+  {
+    "id": "P-ADM-ARTIFACT",
+    "name": "artifact-read-unchecked",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "raw, err := readOwnerFile(path, \"bootstrap artifact\")",
+    "new": "raw, err := os.ReadFile(path)",
+    "red": [
+      {
+        "test": "TestBootstrapPlantedArtifactRefused",
+        "markers": [
+          "planted-artifact"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/artifact-no-factor"
+    ]
+  },
+  {
+    "id": "P-ADM-ARTIFACT",
+    "name": "artifact-before-account",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if !errors.Is(statErr, os.ErrNotExist) {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestBootstrapArtifactBeforeAccountRefused/existing-file",
+        "markers": [
+          "fresh-artifact"
+        ]
+      },
+      {
+        "test": "TestBootstrapArtifactBeforeAccountRefused/uninspectable-path",
+        "markers": [
+          "fresh-artifact"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/row-only"
+    ]
+  },
+  {
+    "id": "P-ADM-ARTIFACT",
+    "name": "artifact-open-blocks",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK",
+    "new": "os.O_RDONLY|syscall.O_NOFOLLOW",
+    "red": [
+      {
+        "test": "TestBootstrapArtifactFIFORefusedWithoutBlocking",
+        "markers": [
+          "fifo-blocks"
+        ]
+      }
+    ],
+    "green": [
+      "TestReadOwnerFileRefusesForeignOwner"
+    ]
+  },
+  {
+    "id": "P-ADM-ARTIFACT-OWNER",
+    "name": "owner-unchecked",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if stat.Uid != uint32(expectedOwnerUID()) {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestReadOwnerFileRefusesForeignOwner",
+        "markers": [
+          "artifact-owner"
+        ]
+      },
+      {
+        "test": "TestBootstrapResumeRefusesForeignOwnedArtifact",
+        "markers": [
+          "foreign-resume"
+        ]
+      }
+    ],
+    "green": [
+      "TestLoadAPIKeyRefusesSymlink"
+    ]
+  },
+  {
+    "id": "P-ADM-CRASH",
+    "name": "resume-not-stored",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "\t\tif err := db.SetTOTP(ctx, user.ID, artifact.Secret); err != nil {\n\t\t\treturn \"\", fmt.Errorf(\"resume stored bootstrap factor: %w\", err)\n\t\t}\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestBootstrapCrashStates/artifact-no-factor",
+        "markers": [
+          "crash-resume"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/row-only"
+    ]
+  },
+  {
+    "id": "P-ADM-CRASH",
+    "name": "enrolled-rotated",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if factorErr == nil {\n\t\t// Idempotent deploy",
+    "new": "if false {\n\t\t// Idempotent deploy",
+    "red": [
+      {
+        "test": "TestBootstrapCrashStates/enrolled-artifact-removed",
+        "markers": [
+          "crash-rotate"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/row-only"
+    ]
+  },
+  {
+    "id": "P-ADM-CRASH",
+    "name": "factorless-left",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if factorErr == nil {\n\t\t// Idempotent deploy",
+    "new": "if true {\n\t\t// Idempotent deploy",
+    "red": [
+      {
+        "test": "TestBootstrapCrashStates/row-only",
+        "markers": [
+          "crash-regenerate"
+        ]
+      },
+      {
+        "test": "TestBootstrapCrashStates/partial-artifact",
+        "markers": [
+          "crash-regenerate"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/artifact-no-factor"
+    ]
+  },
+  {
+    "id": "P-ADM-CRASH",
+    "name": "store-before-artifact",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if err := writeBootstrapArtifact(outputPath, artifact); err != nil {",
+    "new": "if err := db.SetTOTP(ctx, user.ID, artifact.Secret); err != nil {",
+    "red": [
+      {
+        "test": "TestBootstrapStoreFailureKeepsArtifact",
+        "markers": [
+          "store-first"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/artifact-no-factor"
+    ]
+  },
+  {
+    "id": "P-ADM-LOG",
+    "name": "outcome-not-logged",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "logf(\"bootstrap %s %s: %s\", bootstrapRole, name, outcome)",
+    "new": "_ = outcome",
+    "red": [
+      {
+        "test": "TestBootstrapAdminCreatesAccount",
+        "markers": [
+          "outcome-line"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapBlankNameRefused"
+    ]
+  },
+  {
+    "id": "P-ADM-VOTE-NEVER",
+    "name": "admin-vote-barrier-dropped",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "if user == nil || user.Role != \"operator\" {",
+    "new": "if user == nil {",
+    "red": [
+      {
+        "test": "TestBootstrappedAdminCancelsButNeverVotes",
+        "markers": [
+          "admin-vote-v1"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapAdminCreatesAccount"
+    ]
+  },
+  {
+    "id": "P-ADM-VIEW",
+    "name": "non-operator-actions-kept",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "return user != nil && user.Role == \"operator\", user != nil && user.Role == \"admin\"",
+    "new": "return true, user != nil && user.Role == \"admin\"",
+    "red": [
+      {
+        "test": "TestUIViewerCanCancelHint",
+        "markers": [
+          "admin-view-actions"
+        ]
+      }
+    ],
+    "green": [
+      "TestUIV2DetailByHandle"
+    ]
+  },
+  {
+    "id": "P-ADM-VIEW",
+    "name": "non-operator-actions-kept-e2e",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "return user != nil && user.Role == \"operator\", user != nil && user.Role == \"admin\"",
+    "new": "return true, user != nil && user.Role == \"admin\"",
+    "red": [
+      {
+        "test": "TestBootstrappedAdminCancelsButNeverVotes",
+        "markers": [
+          "admin-view-actions"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapAdminCreatesAccount"
+    ]
+  },
+  {
+    "id": "P-ADM-ROSTER-LOG",
+    "name": "roster-not-logged",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "logf(\"%s\", roster)",
+    "new": "_ = roster",
+    "red": [
+      {
+        "test": "TestStartupLogsAccountRoster",
+        "markers": [
+          "account-roster"
+        ]
+      }
+    ],
+    "green": [
+      "TestAccountRosterLineStaysBounded"
+    ]
+  },
+  {
+    "id": "P-ADM-ROSTER-LOG",
+    "name": "roster-unquoted",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "fmt.Fprintf(&b, \" %q\", id)",
+    "new": "fmt.Fprintf(&b, \" %s\", id)",
+    "red": [
+      {
+        "test": "TestStartupLogsAccountRoster",
+        "markers": [
+          "roster-quote"
+        ]
+      }
+    ],
+    "green": [
+      "TestAccountRosterLineStaysBounded"
+    ]
+  },
+  {
+    "id": "P-ADM-ROSTER-LOG",
+    "name": "roster-id-uncut",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if len(id) > policystore.MaxIdentityBytes {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestStartupLogsAccountRoster",
+        "markers": [
+          "roster-bounded"
+        ]
+      },
+      {
+        "test": "TestAccountRosterLineStaysBounded",
+        "markers": [
+          "roster-bounded"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapAdminCreatesAccount"
+    ]
+  },
+  {
+    "id": "P-ADM-ENABLE",
+    "name": "artifact-names-operator",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "content := []byte(fmt.Sprintf(\"%s=%s\\ntotp_secret=%s\\ntotp_uri=%s\\n\", artifact.Role, artifact.Account, artifact.Secret, artifact.URI))",
+    "new": "content := []byte(fmt.Sprintf(\"operator=%s\\ntotp_secret=%s\\ntotp_uri=%s\\n\", artifact.Account, artifact.Secret, artifact.URI))",
+    "red": [
+      {
+        "test": "TestBootstrapAdminCreatesAccount",
+        "markers": [
+          "admin-enable"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/row-only"
+    ]
+  },
+  {
+    "id": "P-ADM-ROLE-FIXED",
+    "name": "artifact-role-ignored",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if artifact.Role != role || artifact.Account != username {",
+    "new": "if artifact.Account != username {",
+    "red": [
+      {
+        "test": "TestBootstrapCrashStates/other-role-artifact",
+        "markers": [
+          "artifact-role"
+        ]
+      }
+    ],
+    "green": [
+      "TestBootstrapCrashStates/row-only"
+    ]
+  }
+]

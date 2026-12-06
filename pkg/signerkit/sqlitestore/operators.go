@@ -106,6 +106,35 @@ func (s *DB) CountEligiblePolicyVoters(ctx context.Context, role, requesterID st
 	return count, nil
 }
 
+// ListUserIDsByRole returns at most limit IDs of users holding role, ordered by
+// ID, and how many such users exist. Like CountEligiblePolicyVoters it is
+// deployment introspection outside the portable Store interface.
+func (s *DB) ListUserIDsByRole(ctx context.Context, role string, limit int) ([]string, int, error) {
+	if limit < 1 {
+		return nil, 0, errors.New("store: ListUserIDsByRole: limit must be positive")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, COUNT(*) OVER () FROM users WHERE role = ? ORDER BY id LIMIT ?
+	`, role, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list users by role: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	total := 0
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id, &total); err != nil {
+			return nil, 0, fmt.Errorf("list users by role: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("list users by role: %w", err)
+	}
+	return ids, total, nil
+}
+
 func scanUser(row rowScanner, key string) (*store.User, error) {
 	var (
 		u           store.User

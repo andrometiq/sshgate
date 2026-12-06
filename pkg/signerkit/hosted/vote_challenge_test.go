@@ -413,6 +413,11 @@ type uiHandleRowStore struct {
 	row *sqlitestore.V2Row
 }
 
+// GetUser serves the detail view's role lookup, which now precedes the challenge.
+func (uiHandleRowStore) GetUser(context.Context, string) (*store.User, error) {
+	return nil, store.ErrNotFound
+}
+
 func (s uiHandleRowStore) ByHandleV2(context.Context, string) (*sqlitestore.V2Row, error) {
 	return s.row, nil
 }

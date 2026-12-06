@@ -78,7 +78,7 @@ against its full contract, race tests).
   A6R and A6P), A7, A9, A13a, B1s, C1, C4, #22 P4.0 and the signer and MCP sides of the per-read
   network permission (P4 lanes S and M).
 - A10, all commits, including the approvals rate limiter (600/min in its own bucket) and the
-  signer-server's refusal of admin bootstrap.
+  signer-server's refusal of admin bootstrap (lifted by ADM, below).
 - A8, all six commits, the command-gate security fix and the lane close: the local Telegram signer
   always builds the lifecycle, with the new `[approvals]` config section.
 - A11, all six commits and the redacted-display follow-up: the hosted signer's human plane.
@@ -103,6 +103,11 @@ against its full contract, race tests).
   open window and `decided_at` more than 5 s ahead; the 5-minute band is withdrawn), and the
   ambiguous-ID refusal is audited as `command_refused{ambiguous_id}` (gap ruling 4).
 - `make test`'s race timeout raised from 30m to 60m (see "Known risks").
+- ADM ([hosted-admin-bootstrap.md](plans/v0.2/hosted-admin-bootstrap.md)), C1–C3 and the review
+  fixes: offline `--bootstrap-admin` and `SIGNER_SERVER_BOOTSTRAP_ADMIN` again (owner decision
+  2026-12-05), owner-checked bootstrap artifacts (a v0.1.5 flaw), the startup roster line, no vote
+  buttons for non-operators, an account-writer source scan, and an installer that checks its
+  configuration before root and stops the service before any bootstrap. srcmut set `adm.json`.
 
 **Built but not merged.**
 - `feat/22-p3`: #22 Phase 3 (P3.0–P3.2) with its phase-end review fixes. Needs the phase-end runs
@@ -154,18 +159,16 @@ against its full contract, race tests).
 - `make test-jail` on Debian 12 with an empty `GOMODCACHE`, and `sudo make test-jail-root`.
 - The journey job green on CI.
 - The C2 contention gate passes, or the owner accepts a relaxed gate (below).
-- A cold install by an outside tester.
+- A cold install by an outside tester. It also sets `SIGNER_SERVER_BOOTSTRAP_ADMIN`, signs in as
+  the admin, cancels one request, and finds the `account roster:` line in
+  `journalctl -u sshgate-signer-server`.
+- Hosted login lockout and step-up on cancel (ADM design §9, R5) merged and reviewed. Until then
+  an admin session, guessable from a known account name, can cancel pending requests without
+  step-up. This is its own lane.
 - A final independent review of the full diff.
 - Tag only on the owner's word.
 
 **Open owner questions.** Lanes blocked by one of these don't start until it is answered.
-- **Hosted admin bootstrap.** The shipped signer-server refuses `--bootstrap-admin`
-  (`src/signer-server/cmd/sshgate-signer-server/main.go:171-173`) and the installer refuses
-  `SIGNER_SERVER_BOOTSTRAP_ADMIN` (`src/signer-server/install/deploy.sh:70`;
-  `src/signer-server/README.md:230-237`). So no admin account can be created, and D2's hosted
-  cancel is unusable in practice outside embedders. The A11 role check that the refusal waited for
-  is now merged (`pkg/signerkit/hosted/human_handlers.go:1059`). Re-enabling admin provisioning is
-  a trust-boundary call for the owner.
 - **C2 contention gate and the durable job format.** With 100 concurrent submitters only 23 jobs
   were admitted, with step-marker commit p99 of 9.5 s against a 1 s gate, because each step marker
   rewrites the whole job file. The spec names a body-file variant
@@ -211,6 +214,11 @@ against its full contract, race tests).
   legacy fixture labels, and a `t.Fatal` off the test goroutine in `replayAnswer`; B1w's test child
   processes have no parent-death signal; socket paths can exceed the length limit under a long
   `TMPDIR`; the A11 mutation-script selector.
+- ADM follow-ups (design §9): the stubbed installer run as a committed test (the lane recorded
+  one run); insert-if-absent for the bootstrap factor (R4); a hash of the secret for the resume
+  path (N5, closes the stale-artifact case once the row exists); an injectable `lstat` to prove
+  `O_NOFOLLOW` and the descriptor-owner check (N3), if wanted. Lockout and step-up on cancel are
+  in the release gate above.
 - B2 review P3s: `/renotify` on a full burst set replies `notification_limit` rather than the spec's
   "notification limit reached; cancel and resubmit"; the limit path edits the live card twice; the
   ambiguous-ID refusal is not rate-limited like other authenticated refusals (A8 ruling).
@@ -941,7 +949,8 @@ and deny all pending requests on Telegram. The local Telegram signer and the hos
 - Upgrade order: signer and hosted signer first, then the MCP. A new MCP in front of an older
   signer fails writes with `signer_incompatible`.
 - Hosted admins can cancel requests one at a time (v1 and v2) but cannot approve or vote.
-  Hosted deny-all moves to v0.3 (owner decision 2026-11-01, gap ruling R-Q4).
+  Hosted deny-all moves to v0.3 (owner decision 2026-11-01, gap ruling R-Q4). Admins are created
+  offline with `--bootstrap-admin` (or `SIGNER_SERVER_BOOTSTRAP_ADMIN`).
 - One signer per approvals directory and one executor per job directory, each on a local
   filesystem.
 

@@ -8,8 +8,9 @@ advisory binding retained after details are pruned.
 Request links use `?id=` for legacy requests and `?h=` for v2 record handles.
 V2 pages render the stored `approvalreview` model as text, preserving its already
 neutralized display. The detail response supplies the challenge and allowed
-voting actions. Both planes send that challenge with each vote, and send a TOTP
-code when step-up is required. A changed view reloads the challenge; a busy
+voting actions; a viewer who is not an operator gets none, so Approve and Deny
+stay disabled for admins. Both planes send that challenge with each vote, and
+send a TOTP code when step-up is required. A changed view reloads the challenge; a busy
 response keeps it for an explicit retry and clears a spent step-up code.
 
 An admin sees a Cancel control on a pending request's page (the detail response
