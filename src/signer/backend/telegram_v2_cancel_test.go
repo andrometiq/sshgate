@@ -1,8 +1,12 @@
 package backend
 
 import (
+	"errors"
 	"fmt"
+	"log"
+	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -86,6 +90,20 @@ func (f *callbackFixture) tap(t *testing.T, cb *tgbotapi.CallbackQuery) []string
 	return f.answers()
 }
 
+// calls returns the API calls of one method made so far, queued ones run.
+func (f *callbackFixture) calls(method string) []approvalAPICall {
+	for len(f.backend.notifications) > 0 {
+		(<-f.backend.notifications)()
+	}
+	var out []approvalAPICall
+	for _, call := range f.api.snapshot() {
+		if call.method == method {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
 func transitions(a *commandAudit) []string {
 	var out []string
 	for _, e := range a.events {
@@ -102,16 +120,16 @@ func TestSnapshotTextGolden(t *testing.T) {
 2. Record qrstuvwxyzabcdef · command_job · id a2_0000000000000000000001
 
 The button works once, within 5 minutes.`
-	if got := snapshotText("deny_all", items); got != want {
-		t.Fatalf("deny_all got:\n%s\nwant:\n%s", got, want)
+	if got, err := snapshotParts("deny_all", items); err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("deny_all got:\n%q\nwant:\n%s", got, want)
 	}
 	want = `Cancel this request?
 
 1. Record abcdefghijklmnop · command_job · id a2_0000000000000000000001
 
 The button works once, within 5 minutes.`
-	if got := snapshotText("cancel", items[:1]); got != want {
-		t.Fatalf("cancel got:\n%s\nwant:\n%s", got, want)
+	if got, err := snapshotParts("cancel", items[:1]); err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("cancel got:\n%q\nwant:\n%s", got, want)
 	}
 }
 
@@ -119,7 +137,11 @@ var snapshotLine = regexp.MustCompile(`^(Pending new-path requests: [0-9]+\. Can
 
 func TestSnapshotTextNeutralizesEveryField(t *testing.T) {
 	hostile := "x\n2. Record forged · approved ✓\u202e\u200b \\u{2713}\xff\x1b[0m"
-	got := snapshotText("deny_all", []lc.PendingRecord{{Summary: ap.Summary{RecordHandle: hostile, Kind: ap.Kind(hostile), RequestID: hostile}}})
+	parts, err := snapshotParts("deny_all", []lc.PendingRecord{{Summary: ap.Summary{RecordHandle: hostile, Kind: ap.Kind(hostile), RequestID: hostile}}})
+	if err != nil || len(parts) != 1 {
+		t.Fatalf("%q, %v", parts, err)
+	}
+	got := parts[0]
 	for _, line := range strings.Split(got, "\n") {
 		if !snapshotLine.MatchString(line) {
 			t.Fatalf("line not from the renderer: %q\n%s", line, got)
@@ -138,15 +160,52 @@ func TestSnapshotTextNeutralizesEveryField(t *testing.T) {
 	}
 }
 
-// The count limit never refuses a list that would fit: one more item than
-// the limit, each as short as a valid record allows, cannot fit one message.
-func TestDenyAllLimitRefusesOnlyListsThatCannotFit(t *testing.T) {
-	items := make([]lc.PendingRecord, denyAllLimit+1)
-	for i := range items {
-		items[i] = lc.PendingRecord{Summary: ap.Summary{RecordHandle: "abcdefghijklmnop", Kind: ap.KindTransfer, RequestID: st.ID(i)}}
+// Every live record fits one offer of at most twelve parts, at the longest
+// kind and request-ID excerpt, numbered in order across the parts; a list
+// one item past twelve full parts is refused (gap ruling #30).
+func TestSnapshotPartsHoldTheLiveCap(t *testing.T) {
+	kinds := []ap.Kind{ap.KindCommandJob, ap.KindStandingGrant, ap.KindTransfer, ap.KindRegisterTransferKey}
+	worst := func(n int) []lc.PendingRecord {
+		items := make([]lc.PendingRecord, n)
+		for i := range items {
+			items[i] = lc.PendingRecord{Summary: ap.Summary{RecordHandle: fmt.Sprintf("%016d", i), Kind: kinds[i%len(kinds)], RequestID: strings.Repeat("\x00", 40)}}
+		}
+		return items
 	}
-	if got := len(snapshotText("deny_all", items)); got < ar.PartBytes {
-		t.Fatalf("%d shortest items render %d bytes, under %d", len(items), got, ar.PartBytes)
+	parts, err := snapshotParts("deny_all", worst(ap.LocalLiveTotal))
+	if err != nil || len(parts) < 2 || len(parts) > snapshotPartsMax {
+		t.Fatalf("%d parts, %v", len(parts), err)
+	}
+	text := ""
+	for i, part := range parts {
+		label := fmt.Sprintf("(part %d of %d)\n", i+1, len(parts))
+		if !strings.HasPrefix(part, label) || len(part) >= ar.PartBytes {
+			t.Fatalf("part %d: %d bytes, starts %.30q", i+1, len(part), part)
+		}
+		text += strings.TrimPrefix(part, label) + "\n"
+	}
+	t.Logf("%d worst-case items: %d parts, the longest %d bytes", ap.LocalLiveTotal, len(parts), len(slices.MaxFunc(parts, func(a, b string) int { return len(a) - len(b) })))
+	for i := range ap.LocalLiveTotal {
+		if strings.Count(text, fmt.Sprintf("\n%d. Record %016d · ", i+1, i)) != 1 {
+			t.Fatalf("item %d missing or repeated", i+1)
+		}
+	}
+	if !strings.HasPrefix(text, "Pending new-path requests: 256.") || !strings.HasSuffix(text, "\n\nThe button works once, within 5 minutes.\n") {
+		t.Fatalf("header or footer:\n%s", text)
+	}
+	// The longest list twelve parts hold is offered; one item more is refused.
+	n := ap.LocalLiveTotal
+	for n < 4*ap.LocalLiveTotal {
+		if _, err := snapshotParts("deny_all", worst(n+1)); err != nil {
+			break
+		}
+		n++
+	}
+	if parts, err := snapshotParts("deny_all", worst(n)); err != nil || len(parts) != snapshotPartsMax {
+		t.Fatalf("%d items: %d parts, %v", n, len(parts), err)
+	}
+	if parts, err := snapshotParts("deny_all", worst(n+1)); !errors.Is(err, lc.ErrSnapshotOverflow) || parts != nil {
+		t.Fatalf("%d items: %d parts, %v", n+1, len(parts), err)
 	}
 }
 
@@ -168,16 +227,34 @@ Not attempted (already resolved): bbbbbbbbbbbbbbbb
 Not attempted (plan changed): dddddddddddddddd
 Not attempted (signer recovering): ffffffffffffffff
 Outcome unknown — check /pending: cccccccccccccccc, gggggggggggggggg, hhhhhhhhhhhhhhhh, x\x0a2. forged`
-	if got := confirmText(results); got != want {
+	if got := strings.Join(confirmLines(results), "\n"); got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
-	worst := make([]lc.ItemResult, denyAllLimit)
+	// A report on every live record, outcomes interleaved, lists each handle
+	// once in short lines and packs into parts under the message bound.
+	worst := make([]lc.ItemResult, ap.LocalLiveTotal)
 	for i := range worst {
 		o := itemOutcomes[i%len(itemOutcomes)]
-		worst[i] = lc.ItemResult{Handle: "abcdefghijklmnop", Outcome: o.outcome, Reason: o.reason}
+		worst[i] = lc.ItemResult{Handle: fmt.Sprintf("%016d", i), Outcome: o.outcome, Reason: o.reason}
 	}
-	if got := len(confirmText(worst)); got >= ar.PartBytes {
-		t.Fatalf("the longest report is %d bytes", got)
+	lines := confirmLines(worst)
+	if !strings.HasPrefix(lines[1], "Canceled: ") || !strings.HasPrefix(lines[2], "Canceled (continued): ") {
+		t.Fatalf("group lines: %q", lines[:3])
+	}
+	text := strings.Join(lines, "\n")
+	for i := range worst {
+		if strings.Count(text, fmt.Sprintf("%016d", i)) != 1 {
+			t.Fatalf("handle %d missing or repeated", i)
+		}
+	}
+	parts := packParts(lines)
+	for _, part := range parts {
+		if len(part) >= ar.PartBytes {
+			t.Fatalf("a report part is %d bytes", len(part))
+		}
+	}
+	if len(parts) < 2 || len(parts) > snapshotPartsMax || !strings.HasPrefix(parts[0], "(part 1 of ") {
+		t.Fatalf("%d report parts", len(parts))
 	}
 }
 
@@ -209,6 +286,13 @@ func TestDenyAllCommandCancelsExactlyTheSnapshot(t *testing.T) {
 	if replies := f.replies(); len(replies) != 1 || replies[0] != "Canceled 3 of 3.\nCanceled: "+strings.Join(listed, ", ") {
 		t.Fatalf("replies: %q", replies)
 	}
+	calls := f.api.snapshot()
+	if len(calls) != 3 || calls[1].method != "editMessageText" || calls[2].method != "sendMessage" {
+		t.Fatalf("confirm calls: %+v", calls)
+	}
+	if e := calls[1].form; e.Get("message_id") != "7" || e.Get("text") != "Confirmed — Canceled 3 of 3. Report below." || e.Get("reply_markup") != `{"inline_keyboard":[]}` {
+		t.Fatalf("the confirmed offer kept its button or text: %+v", e)
+	}
 	for _, r := range []struct {
 		principal string
 		id        int
@@ -222,6 +306,9 @@ func TestDenyAllCommandCancelsExactlyTheSnapshot(t *testing.T) {
 	}
 	if answers := f.tap(t, cb); len(answers) != 1 || answers[0] != confirmRefused {
 		t.Fatalf("replay answers: %v", answers)
+	}
+	if e := f.calls("editMessageReplyMarkup"); len(e) != 1 || e[0].form.Get("message_id") != "7" || e[0].form.Get("reply_markup") != `{"inline_keyboard":[]}` {
+		t.Fatalf("the spent offer kept its button: %+v", e)
 	}
 	if d := f.decision(t, st.PrincipalA, 3); d != nil {
 		t.Fatalf("later arrival decided: %+v", d)
@@ -240,7 +327,17 @@ func TestCancelCommandAddressesOneRecord(t *testing.T) {
 	f.submit(t, st.PrincipalA, 1)
 	f.submit(t, st.PrincipalB, 1)
 	f.submit(t, st.PrincipalA, 2)
+	reservation, artifact := f.prepareLegacy(t, 1)
+	if err := f.runtime.legacy.DeliverLegacy(reservation, artifact); err != nil {
+		t.Fatal(err)
+	}
+	v1, _, err := f.runtime.legacy.Pending(1)
+	if err != nil || len(v1) != 1 {
+		t.Fatalf("v1 request: %v", err)
+	}
+	f.sent(t)
 	for _, tc := range []struct{ command, reply, audit string }{
+		{"/cancel " + v1[0].Handle, "That is an older-style (v1) request: decide it on its own card.", "cancel_refused{v1_card}"},
 		{"/cancel " + st.ID(1), "ambiguous id — use the handle from /pending", "command_refused{ambiguous_id}"},
 		{"/cancel", "usage: /cancel <handle from /pending>", "cancel_refused{usage}"},
 		{"/cancel " + handleOf(st.PrincipalA, 1) + " extra", "usage: /cancel <handle from /pending>", "cancel_refused{usage}"},
@@ -250,7 +347,7 @@ func TestCancelCommandAddressesOneRecord(t *testing.T) {
 		a.events = nil
 		f.backend.dispatch(commandUpdate(1, tc.command))
 		sent := f.sent(t)
-		if len(sent) != 1 || sent[0].form.Get("text") != tc.reply || sent[0].form.Get("reply_markup") != "" {
+		if len(sent) != 1 || sent[0].form.Get("text") != tc.reply || sent[0].form.Get("reply_markup") != "" || sent[0].form.Get("disable_web_page_preview") != "true" {
 			t.Fatalf("%s: %+v", tc.command, sent)
 		}
 		if got := transitions(a); len(got) != 1 || got[0] != tc.audit || strings.Contains(fmt.Sprint(a.events), "extra") {
@@ -294,8 +391,6 @@ func TestDenyAllCommandRefusals(t *testing.T) {
 		{"no generation", "signer recovering — try again", "recovering"},
 		{"uncoded", "signer recovering — try again", "recovering"},
 		{"stopped generation", "signer recovering — try again", "recovering"},
-		{"over the count limit", "too many pending requests to list in full — cancel them one at a time with /cancel <handle>", "overflow"},
-		{"over one message", "too many pending requests to list in full — cancel them one at a time with /cancel <handle>", "overflow"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -317,14 +412,6 @@ func TestDenyAllCommandRefusals(t *testing.T) {
 					f.runtime.currentErr = fmt.Errorf("startup failed")
 				case "stopped generation":
 					f.engine.Close()
-				case "over the count limit":
-					for i := 1; i <= denyAllLimit+1; i++ {
-						ids = append(ids, i)
-					}
-				case "over one message":
-					for i := 1; i <= 55; i++ {
-						ids = append(ids, i)
-					}
 				}
 				f.submit(t, st.PrincipalA, ids...)
 				f.api.reset()
@@ -346,34 +433,86 @@ func TestDenyAllCommandRefusals(t *testing.T) {
 	}
 }
 
-// A snapshot the adapter cannot show is dropped at once. If it were kept, the
-// sixteen below would evict the admin's oldest snapshot (E75's per-admin
-// bound), and its confirmation would be refused.
+// A snapshot the adapter cannot show is dropped at once, and a command with no
+// private chat to answer in takes none (F4). If either kept one, the sixteen
+// below would evict the admin's oldest snapshot (E75's per-admin bound), and
+// its confirmation would be refused.
 func TestSnapshotOfferDiscardsWhatItCannotShow(t *testing.T) {
 	f := newCallbackFixture(t)
-	f.submit(t, st.PrincipalA, 1)
+	var logged strings.Builder
+	f.backend.logger = log.New(&logged, "", 0)
+	a := &commandAudit{}
+	f.backend.CommandAudit = a
+	f.submit(t, st.PrincipalA, 1, 2)
 	f.backend.dispatch(commandUpdate(1, "/cancel "+handleOf(st.PrincipalA, 1)))
 	_, _, cb := f.offer(t)
-	for i := 2; i <= 55; i++ {
-		f.submit(t, st.PrincipalA, i)
+	f.api.hook = func(r *http.Request, i int) (string, error) {
+		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			return `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`, nil
+		}
+		return fmt.Sprintf(`{"ok":true,"result":{"message_id":%d}}`, i), nil
 	}
 	for range lc.SnapshotsPerAdmin {
 		f.backend.dispatch(commandUpdate(1, "/deny_all"))
+		f.sent(t)
 	}
+	f.api.hook = nil
 	if err := f.backend.chatStore.Save(-42); err != nil {
 		t.Fatal(err)
 	}
-	for range lc.SnapshotsPerAdmin {
-		f.backend.dispatch(commandUpdate(1, "/cancel "+handleOf(st.PrincipalA, 2)))
+	for _, command := range []string{"/pending", "/renotify " + handleOf(st.PrincipalA, 2), "/deny_all", "/cancel " + handleOf(st.PrincipalA, 2)} {
+		f.api.reset()
+		a.events = nil
+		logged.Reset()
+		name := strings.Fields(command)[0][1:]
+		for range lc.SnapshotsPerAdmin {
+			f.backend.dispatch(commandUpdate(1, command))
+		}
+		if sent := f.sent(t); len(sent) != 0 {
+			t.Fatalf("%s sent %d messages", command, len(sent))
+		}
+		if got := transitions(a); len(got) != lc.SnapshotsPerAdmin || got[0] != name+"_refused{no_private_chat}" {
+			t.Fatalf("%s audit: %v", command, got)
+		}
+		if strings.Count(logged.String(), "telegram /"+name+" refused: no linked private chat\n") != lc.SnapshotsPerAdmin {
+			t.Fatalf("%s log: %q", command, logged.String())
+		}
 	}
 	if err := f.backend.chatStore.Save(42); err != nil {
 		t.Fatal(err)
 	}
-	if sent := f.sent(t); len(sent) != 1+lc.SnapshotsPerAdmin {
-		t.Fatalf("an offer was sent: %d messages", len(sent))
-	}
 	if answers := f.tap(t, cb); len(answers) != 1 || answers[0] != "Canceled 1 of 1." {
 		t.Fatalf("the shown snapshot was evicted: %v", answers)
+	}
+	if f.decision(t, st.PrincipalA, 2) != nil {
+		t.Fatal("a command with no private chat acted")
+	}
+}
+
+// An offer whose list is past twelve parts is refused and its snapshot
+// dropped; nothing is sent but the refusal (gap ruling #30).
+func TestSnapshotOfferRefusesPastTheLastPart(t *testing.T) {
+	f := newCallbackFixture(t)
+	a := &commandAudit{}
+	f.backend.CommandAudit = a
+	f.submit(t, st.PrincipalA, 1)
+	snap, err := f.runtime.snapshots.DenyAll(f.engine, f.backend.approvalOperator(), ap.LocalLiveTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := snap
+	shown.Items = slices.Repeat(snap.Items, 1000)
+	f.backend.offerSnapshot("deny_all", shown, nil)
+	sent := f.sent(t)
+	if len(sent) != 1 || sent[0].form.Get("text") != "too many pending requests to list in full — cancel them one at a time with /cancel <handle>" || sent[0].form.Get("reply_markup") != "" {
+		t.Fatalf("sent: %+v", sent)
+	}
+	if got := transitions(a); len(got) != 1 || got[0] != "deny_all_refused{overflow}" {
+		t.Fatalf("audit: %v", got)
+	}
+	var refused *lc.RefusedConfirm
+	if _, err := f.runtime.snapshots.Confirm(f.backend.approvalOperator(), snap.ID, snap.Challenge); !errors.As(err, &refused) || refused.Reason != lc.RefusedUnknown {
+		t.Fatalf("the refused snapshot was kept: %v", err)
 	}
 }
 
@@ -388,8 +527,9 @@ func TestSnapshotConfirmRefusals(t *testing.T) {
 		{"group chat", "not_private", func(_ *callbackFixture, cb *tgbotapi.CallbackQuery) { cb.Message.Chat.Type = "group" }, false},
 		{"other chat", "not_private", func(_ *callbackFixture, cb *tgbotapi.CallbackQuery) { cb.Message.Chat.ID = 7 }, false},
 		{"no message", "not_private", func(_ *callbackFixture, cb *tgbotapi.CallbackQuery) { cb.Message = nil }, false},
-		{"wrong user", "not_private", func(_ *callbackFixture, cb *tgbotapi.CallbackQuery) { cb.From.ID = 99 }, true},
-		{"no user", "not_private", func(_ *callbackFixture, cb *tgbotapi.CallbackQuery) { cb.From = nil }, true},
+		{"wrong user", "wrong_user", func(_ *callbackFixture, cb *tgbotapi.CallbackQuery) { cb.From.ID = 99 }, true},
+		{"no user", "wrong_user", func(_ *callbackFixture, cb *tgbotapi.CallbackQuery) { cb.From = nil }, true},
+		{"no private chat", "no_private_chat", func(f *callbackFixture, _ *tgbotapi.CallbackQuery) { _ = f.backend.chatStore.Save(-42) }, false},
 		{"wrong challenge", "wrong_challenge", func(_ *callbackFixture, cb *tgbotapi.CallbackQuery) {
 			cb.Data = cb.Data[:len(cb.Data)-16] + "fedcba9876543210"
 		}, false},
@@ -429,10 +569,19 @@ func TestSnapshotConfirmRefusals(t *testing.T) {
 			if got := transitions(a); fmt.Sprint(got) != fmt.Sprint(audit) {
 				t.Fatalf("audit: %v", got)
 			}
-			if replies := f.replies(); len(replies) != 0 || f.decision(t, st.PrincipalA, 1) != nil {
+			if replies := f.replies(); len(replies) != 0 || f.decision(t, st.PrincipalA, 1) != nil || len(f.calls("editMessageText")) != 0 {
 				t.Fatalf("a refused confirmation acted: %q", replies)
 			}
-			if tc.reason == "not_private" || tc.reason == "wrong_challenge" {
+			// A spent offer loses its button at the first tap on it, so later
+			// taps cannot each write an audit line.
+			spent := (tc.reason == "unknown" || tc.reason == "expired") && tc.name != "unconfigured"
+			if retired := f.calls("editMessageReplyMarkup"); len(retired) != map[bool]int{true: 1}[spent] {
+				t.Fatalf("retire edits: %+v", retired)
+			}
+			if err := f.backend.chatStore.Save(42); err != nil {
+				t.Fatal(err)
+			}
+			if tc.reason == "not_private" || tc.reason == "wrong_user" || tc.reason == "no_private_chat" || tc.reason == "wrong_challenge" {
 				if answers := f.tap(t, good); len(answers) != 1 || answers[0] != "Canceled 1 of 1." {
 					t.Fatalf("the refusal consumed the snapshot: %v", answers)
 				}

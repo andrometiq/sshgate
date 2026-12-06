@@ -7,6 +7,10 @@ must not be forwarded, and it must not be a redelivery: commands queued before
 the signer started are dropped while the poller drains its first batches. A
 command that fails the gate changes nothing and is audited; any answer goes
 only to the linked private chat, never to the chat the command came from.
+While the linked chat is not the allowed user's private chat, every command is
+refused before it does anything, with one log line and an audit entry
+`<command>_refused{no_private_chat}`; send `/start` there again. Replies show no
+link preview, since they can quote agent text.
 
 ## Gate refusals
 
@@ -77,22 +81,36 @@ their own card. `/deny_all` takes a snapshot of every pending new-path record;
 works only when it matches exactly one record, as for `/renotify`.
 
 The reply lists every item in the snapshot by record handle, with its kind and
-request ID, in one message with one button under it. Requests that arrive later
-are not in the snapshot. If the full list does not fit one message, the command
-is refused ("too many pending requests to list in full") and the snapshot is
-dropped; the list is never cut short. `/deny_all` with nothing pending says so,
-and gives the number of older-style requests still waiting on their own cards. A
-`/cancel` for a record that is already decided answers "already resolved". Each
-refusal is audited as `deny_all_refused{<reason>}` or `cancel_refused{<reason>}`
-(an ambiguous id as `command_refused{ambiguous_id}`), without the argument.
+request ID, numbered, with one button under the last item. A long list comes in
+parts, "(part 1 of 3)" and so on, sent in order as one burst that waits out
+Telegram's rate limits within its 60-second budget. All 256 live records fit
+in at most seven parts, even with the longest kind and request ID. A list past
+twelve parts is refused ("too many pending requests to list in full") and its
+snapshot dropped; the list is never cut short. If the parts fail to send, the
+snapshot is dropped too. Requests that arrive later are not in the snapshot.
+`/deny_all` with nothing pending says so, and gives the number of older-style
+requests still waiting on their own cards. A `/cancel` for a record that is
+already decided answers "already resolved", and for an older-style card handle,
+"decide it on its own card". Each refusal is audited as
+`deny_all_refused{<reason>}` or `cancel_refused{<reason>}` (an ambiguous id as
+`command_refused{ambiguous_id}`), without the argument.
 
 The button works once, only for the allowed user, only in the private chat, and
 for five minutes. A snapshot lives in memory only: after a signer restart, the
 button answers "snapshot expired — send the command again" and cancels nothing.
-Every refused tap gets that same answer, and is audited as
+A tap from anyone else gets "not authorized" and a log entry, as on a card; a
+tap with malformed data gets "invalid request". Every other refused tap gets
+"snapshot expired — send the command again", cancels nothing and is audited as
 `confirm_refused{<reason>}` (`unknown`, `expired`, `wrong_admin`,
-`wrong_challenge` or `not_private`). A confirmed tap cancels each item on its
-own, still bound to the plan the list showed. The reply groups the record
-handles by outcome: canceled; not attempted, because the record was already
-resolved, its plan changed, or the signer was recovering; or "outcome unknown —
-check /pending" when the cancel may have landed.
+`wrong_challenge`, `not_private`, `wrong_user` or `no_private_chat`). When the
+snapshot is gone (`unknown` or `expired`), the tap also removes the button, so
+a spent button is audited for the taps made before it disappears, not forever.
+
+A confirmed tap cancels each item on its own, still bound to the plan the list
+showed. The message that carried the button changes to "Confirmed — Canceled N
+of M. Report below." with the button removed, and the report follows, in parts
+if long. It groups the record handles by outcome: canceled; not attempted,
+because the record was already resolved, its plan changed, or the signer was
+recovering; or "outcome unknown — check /pending" when the cancel may have
+landed. Each canceled record's card is then edited, best effort, to "Approval:
+canceled" with its buttons removed.

@@ -228,7 +228,7 @@ func TestApprovalNotifierPartialAndCardFailure(t *testing.T) {
 }
 func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	for _, mode := range []string{"retry", "cancel", "budget"} {
+	for _, mode := range []string{"retry", "cancel", "budget", "huge"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				legacy, api, _ := legacyNotifierFixture(t)
@@ -238,9 +238,9 @@ func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 				}
 				n := notificationFixture(t, 1)
 				waiting := make(chan struct{})
-				retryAfter := 30
-				if mode == "budget" {
-					retryAfter = 61
+				retryAfter := map[string]int{"budget": 61, "huge": 1 << 40}[mode]
+				if retryAfter == 0 {
+					retryAfter = 30
 				}
 				api.hook = func(_ *http.Request, i int) (string, error) {
 					if i == 2 {
@@ -259,14 +259,11 @@ func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 				}()
 				<-waiting
 				synctest.Wait()
-				if mode == "cancel" {
+				switch mode {
+				case "cancel":
 					cancel()
-				} else {
-					wait := 29 * time.Second
-					if mode == "budget" {
-						wait = 59 * time.Second
-					}
-					time.Sleep(wait)
+				case "retry":
+					time.Sleep(29 * time.Second)
 					synctest.Wait()
 					if len(api.snapshot()) != 2 {
 						t.Fatal("retried before retry_after")
@@ -286,9 +283,10 @@ func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 						if !errors.Is(err, context.Canceled) || !time.Now().Equal(started) {
 							t.Fatalf("cancellation: %v, elapsed %s", err, time.Since(started))
 						}
-					case "budget":
-						if !errors.Is(err, errApprovalSendBudget) || errors.Is(err, context.DeadlineExceeded) {
-							t.Fatal(err)
+					case "budget", "huge":
+						// A wait that cannot fit the budget fails at once.
+						if !errors.Is(err, errApprovalSendBudget) || errors.Is(err, context.DeadlineExceeded) || !time.Now().Equal(started) || len(api.snapshot()) != 2 {
+							t.Fatalf("%s: %v, elapsed %s", mode, err, time.Since(started))
 						}
 					case "retry":
 						if err != nil || time.Since(started) != 30*time.Second || len(api.snapshot()) <= 2 {

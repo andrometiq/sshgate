@@ -67,6 +67,9 @@ func TestApprovalStatusTextRefusesBrokenPairs(t *testing.T) {
 		{State: "not_executable", Reason: "unknown", Label: lifecycle.LabelSignerDerived},
 		{State: "not_executable", Reason: ap.MintReasonWindowClosed, Label: lifecycle.LabelSignerDerived},
 		{State: "succeeded", Label: "client-reported "}, {State: "unreported", Label: "Signer-derived"},
+		{State: "succeeded", Label: lifecycle.LabelSignerDerived}, {State: "executing", Label: lifecycle.LabelSignerDerived},
+		{State: "unreported", Label: lifecycle.LabelClientReported}, {State: "expired_unclaimed", Label: lifecycle.LabelClientReported},
+		{State: "not_executable", Reason: ap.MintReasonClockSkew, Label: lifecycle.LabelClientReported},
 	} {
 		if text, err := approvalStatusText(display); err == nil {
 			t.Errorf("%+v rendered %q", display, text)
@@ -113,11 +116,12 @@ func TestApprovalEditStatusGoldensReachTheAPI(t *testing.T) {
 	}
 }
 
-// A status edit honors 429 inside the 60 s budget (E50), stops at once on
-// cancellation (the owner's stop), retries nothing else, and logs a failure
-// without the bot token.
+// A status edit honors 429 inside the 60 s budget (E50), fails at once when
+// retry_after cannot fit it (any size, never converted unbounded), stops at
+// once on cancellation (the owner's stop), retries nothing else, and logs a
+// failure without the bot token.
 func TestApprovalEditStatusRateLimitAndFailures(t *testing.T) {
-	for _, mode := range []string{"retry", "cancel", "budget", "server", "transport", "unchanged"} {
+	for _, mode := range []string{"retry", "cancel", "budget", "huge", "server", "transport", "unchanged"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				legacy, api, _ := legacyNotifierFixture(t)
@@ -127,9 +131,9 @@ func TestApprovalEditStatusRateLimitAndFailures(t *testing.T) {
 				if err := backend.chatStore.Save(42); err != nil {
 					t.Fatal(err)
 				}
-				retryAfter, settle := 30, 30*time.Second
-				if mode == "budget" {
-					retryAfter, settle = 61, 60*time.Second
+				retryAfter := map[string]int{"budget": 61, "huge": 1 << 40}[mode]
+				if retryAfter == 0 {
+					retryAfter = 30
 				}
 				api.hook = func(r *http.Request, i int) (string, error) {
 					switch {
@@ -156,13 +160,14 @@ func TestApprovalEditStatusRateLimitAndFailures(t *testing.T) {
 				switch mode {
 				case "cancel":
 					cancel()
-				case "retry", "budget":
-					time.Sleep(settle - time.Second)
+				case "retry":
+					time.Sleep(29 * time.Second)
 					synctest.Wait()
 					if len(api.snapshot()) != 1 || len(done) != 0 {
-						t.Fatal("retried or settled before retry_after or the budget")
+						t.Fatal("retried or settled before retry_after")
 					}
-					time.Sleep(time.Second)
+					// The spread wait ends before the budget does.
+					time.Sleep(31*time.Second - time.Nanosecond)
 				}
 				synctest.Wait()
 				var err error
@@ -174,7 +179,7 @@ func TestApprovalEditStatusRateLimitAndFailures(t *testing.T) {
 				calls := len(api.snapshot())
 				switch mode {
 				case "retry":
-					if err != nil || calls != 2 || time.Since(started) != 30*time.Second {
+					if err != nil || calls != 2 {
 						t.Fatalf("retry: %v, %d calls, %s", err, calls, time.Since(started))
 					}
 				case "unchanged":
@@ -185,9 +190,9 @@ func TestApprovalEditStatusRateLimitAndFailures(t *testing.T) {
 					if !errors.Is(err, context.Canceled) || calls != 1 || time.Since(started) != 0 {
 						t.Fatalf("cancel: %v, %d calls, %s", err, calls, time.Since(started))
 					}
-				case "budget":
-					if !errors.Is(err, errApprovalSendBudget) || calls != 1 || time.Since(started) != 60*time.Second {
-						t.Fatalf("budget: %v, %d calls, %s", err, calls, time.Since(started))
+				case "budget", "huge":
+					if !errors.Is(err, errApprovalSendBudget) || calls != 1 || time.Since(started) != 0 {
+						t.Fatalf("%s: %v, %d calls, %s", mode, err, calls, time.Since(started))
 					}
 				default:
 					if err == nil || calls != 1 {
