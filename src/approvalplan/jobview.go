@@ -224,6 +224,17 @@ type JobAnswer struct {
 // makes the job final also sets final_at = now, and no other commit touches
 // it (SA-3 R2). A command whose guard fails changes nothing.
 func ApplyJob(job R2, cmd JobCommand, now Now, epoch string) (R2, JobAnswer) {
+	return applyJob(job, cmd, now, epoch, bodyCheck{})
+}
+
+// ApplyJobVerified is ApplyJob, except that a retained body equal in digest
+// and bytes to one of bodies is not hashed again. Every other body, and every
+// other rule, is checked as ApplyJob checks it.
+func ApplyJobVerified(job R2, cmd JobCommand, now Now, epoch string, bodies []VerifiedBody) (R2, JobAnswer) {
+	return applyJob(job, cmd, now, epoch, bodyCheck{verified: newVerifiedSet(bodies)})
+}
+
+func applyJob(job R2, cmd JobCommand, now Now, epoch string, check bodyCheck) (R2, JobAnswer) {
 	now = now.norm()
 	wasFinal := jobFinal(job)
 	next := job
@@ -305,7 +316,7 @@ func ApplyJob(job R2, cmd JobCommand, now Now, epoch string) (R2, JobAnswer) {
 	if !wasFinal && jobFinal(next) {
 		next.FinalAt = &at
 	}
-	if err := next.validate(); err != nil {
+	if err := next.validateWith(check); err != nil {
 		return refuse(err.Error())
 	}
 	return next, JobAnswer{Changed: true}

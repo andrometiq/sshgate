@@ -67,6 +67,8 @@ type Store struct {
 	afterRename func() error
 	// afterUnlink injects uncertainty after deletion, before directory fsync.
 	afterUnlink func() error
+	// beforeNamesSync is a test-only observer of RemoveNames's one directory fsync.
+	beforeNamesSync func()
 	// beforeTransactionSync is a test-only seam for the durability confirmation
 	// every transaction performs after taking the inode-stable flock.
 	beforeTransactionSync func() error
@@ -423,6 +425,54 @@ func (tx *Transaction) Remove(name string) error {
 		if err := tx.store.afterUnlink(); err != nil {
 			return fmt.Errorf("%w: injected after unlink: %v", ErrCommitUncertain, err)
 		}
+	}
+	if err := unix.Fsync(tx.store.dirFD); err != nil {
+		return fmt.Errorf("%w: fsync directory: %v", ErrCommitUncertain, err)
+	}
+	return nil
+}
+
+// RemoveNames durably unlinks every named data file with one directory fsync.
+// It validates every name and file before the first unlink; a failure after
+// an unlink is ErrCommitUncertain.
+func (tx *Transaction) RemoveNames(names []string) error {
+	if err := tx.check(true); err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if err := validateDataName(name); err != nil {
+			return err
+		}
+		if seen[name] {
+			return fmt.Errorf("securestate: %s named twice", name)
+		}
+		seen[name] = true
+		if _, err := tx.store.statPath(name); err != nil {
+			return err
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	for i, name := range names {
+		if err := unix.Unlinkat(tx.store.dirFD, name, 0); err != nil {
+			switch {
+			case i > 0:
+				return fmt.Errorf("%w: unlink %s: %v", ErrCommitUncertain, name, err)
+			case errors.Is(err, unix.ENOENT):
+				return fmt.Errorf("%w: %s", ErrNotFound, name)
+			}
+			return fmt.Errorf("securestate: unlink %s: %w", name, err)
+		}
+		if tx.store.afterUnlink != nil {
+			if err := tx.store.afterUnlink(); err != nil {
+				return fmt.Errorf("%w: injected after unlink: %v", ErrCommitUncertain, err)
+			}
+		}
+	}
+	if tx.store.beforeNamesSync != nil {
+		tx.store.beforeNamesSync()
 	}
 	if err := unix.Fsync(tx.store.dirFD); err != nil {
 		return fmt.Errorf("%w: fsync directory: %v", ErrCommitUncertain, err)
