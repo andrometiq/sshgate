@@ -313,6 +313,9 @@ func (handler *policyHumanHandler) vote(writer http.ResponseWriter, request *htt
 			return
 		}
 		if _, err := handler.human.Auth.StepUp(request.Context(), operator, StepUpTOTP, voteBody.StepUpTOTP); err != nil {
+			if handler.human.totpRefused(writer, request, operator, err) {
+				return
+			}
 			switch {
 			case errors.Is(err, ErrTOTPNotEnrolled):
 				writeJSONError(writer, http.StatusForbidden, "not eligible")

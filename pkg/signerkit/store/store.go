@@ -287,21 +287,17 @@ type Store interface {
 	// GetTOTP returns the user's TOTP secret. ErrNotFound if unset.
 	GetTOTP(ctx context.Context, userID string) (string, error)
 
-	// ConsumeTOTPStep atomically records step as the latest successfully used
-	// TOTP timestep for userID, but only if secret still matches the enrolled
-	// factor and step is strictly newer than the previously consumed step.
-	// It returns true for the single winning consumer and false for a replay,
-	// stale step, or factor rotated concurrently. All authentication purposes
-	// share this boundary so a login code cannot be reused for a vote.
-	ConsumeTOTPStep(ctx context.Context, userID, secret string, step int64) (bool, error)
-
 	// AttemptTOTP settles one TOTP attempt against the (userID, class) bucket
-	// in at most one write transaction. matchedStep is the timestep the code
-	// matched against secret, or -1 for a wrong code. An empty bucket refuses
-	// every attempt, right or wrong, without consuming or counting it (and
-	// without the write lock unless a clock step back must be recorded).
-	// Otherwise a matched step is consumed as ConsumeTOTPStep does and the
-	// bucket stays as it is, while a wrong code spends one try. On an error
+	// in at most one write transaction; it is the only way to consume a step.
+	// matchedStep is the timestep the code matched against secret, or -1 for
+	// a wrong code. An empty bucket refuses every attempt, right or wrong,
+	// without consuming or counting it (and without the write lock unless a
+	// clock step back must be recorded). Otherwise a matched step is recorded
+	// as the user's latest used step only if secret still matches the enrolled
+	// factor and the step is newer than the last one (TOTPAccepted for the
+	// single winner, TOTPReplay otherwise), and the bucket stays as it is; a
+	// wrong code spends one try. All classes share the replay watermark, so a
+	// login code cannot be reused for a vote. On an error
 	// returned before COMMIT nothing changed, and only an error from before the
 	// transaction began keeps the driver's busy code; a COMMIT error is
 	// uncertain and carries no driver code.

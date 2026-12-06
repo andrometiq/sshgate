@@ -78,6 +78,9 @@ async function vote(decision) {
   setStatus('Submitting…', '');
   try {
     const result = await apiPost(requestPath + '/' + decision, body, {keep401: true});
+    // Only "busy — retry" spent nothing; after any other answer a kept code
+    // would be resent stale and count as a wrong one.
+    if (!(result.status === 503 && result.data && result.data.error === 'busy — retry')) document.getElementById('step-up-code').value = '';
     if (result.status === 401 && result.data && result.data.error === 'step-up required') {
       document.getElementById('step-up').hidden = false;
       setStatus('Step-up required: enter your 6-digit code and submit again.', 'error');
@@ -91,10 +94,7 @@ async function vote(decision) {
     }
     if (result.status === 503 && result.data && typeof result.data.error === 'string' && result.data.error.startsWith('busy')) {
       const fresh = result.data.error === 'busy — retry with a fresh code';
-      if (fresh) {
-        document.getElementById('step-up-code').value = '';
-        document.getElementById('step-up').hidden = false;
-      }
+      if (fresh) document.getElementById('step-up').hidden = false;
       setStatus('The signer is busy — tap again.' + (fresh ? ' Wait for the next authenticator code.' : ''), 'error');
       return;
     }

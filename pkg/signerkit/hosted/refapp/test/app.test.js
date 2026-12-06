@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const assets = process.env.REFAPP_ASSETS || path.join(__dirname, '..', 'assets');
 
 function loadApp(overrides) {
   const context = {
@@ -20,7 +21,7 @@ function loadApp(overrides) {
   };
   context.window = context;
   vm.createContext(context);
-  const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.join(assets, 'app.js'), 'utf8');
   vm.runInContext(source + '\n;globalThis.__test = {b64urlToBuf, bufToB64url, neutralize, webauthnLogin};', context);
   return context;
 }
@@ -99,4 +100,40 @@ test('WebAuthn login maps browser buffers and nullable userHandle correctly', as
   assert.equal(finish.response.response.clientDataJSON, 'Bw');
   assert.equal(finish.response.response.userHandle, null);
   assert.deepEqual(finish.response.clientExtensionResults, {appid: false});
+});
+
+async function loginPage(answer) {
+  const nodes = new Map();
+  const posts = [];
+  const node = (id) => {
+    if (!nodes.has(id)) nodes.set(id, {value: '', textContent: '', className: '', listeners: {}, addEventListener(kind, fn) { this.listeners[kind] = fn; }});
+    return nodes.get(id);
+  };
+  const context = loadApp({
+    document: {getElementById: node},
+    fetch: async (url, options) => {
+      posts.push({url, body: JSON.parse(options.body)});
+      return {ok: answer.status === 200, status: answer.status, text: async () => JSON.stringify(answer.data)};
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(assets, 'login.js'), 'utf8'), context);
+  node('username').value = 'alice';
+  node('totp').value = '123456';
+  await node('code').listeners.click();
+  return {context, node, posts};
+}
+
+test('code sign-in shows the 429 text and clears its box after any refusal', async () => {
+  for (const [answer, text] of [
+    [{status: 429, data: {error: 'too many wrong codes; try again later'}}, 'too many wrong codes; try again later'],
+    [{status: 401, data: {error: 'unauthorized'}}, 'Invalid credentials.'],
+  ]) {
+    const p = await loginPage(answer);
+    assert.deepEqual(p.posts, [{url: '/auth/login', body: {username: 'alice', totp_code: '123456'}}]);
+    assert.equal(p.node('totp').value, '', 'MUTATION-EFFECT ui-keeps-code');
+    assert.equal(p.node('status').textContent, text);
+    assert.equal(p.context.location.href, '');
+  }
+  const signedIn = await loginPage({status: 200, data: {}});
+  assert.equal(signedIn.context.location.href, 'pending.html');
 });

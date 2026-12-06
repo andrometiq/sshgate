@@ -15,6 +15,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/policystore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -80,6 +82,7 @@ type HumanAPI struct {
 	legacyRedactor func(string, [32]byte, []redact.Rule) (string, bool)
 	ordinaryEngine func() *ApprovalV2Engine
 	voteMACKey     *[32]byte
+	logger         *log.Logger
 	limitOnce      sync.Once
 	limits         *authRateLimiter
 }
@@ -250,8 +253,9 @@ type loginRequest struct {
 }
 
 // handleLogin authenticates a username + TOTP code and, on success,
-// issues a session cookie. A failed factor returns 401 with an opaque
-// message (never leaking whether the username or the code was wrong).
+// issues a session cookie. A wrong code or an unknown name returns 401; an
+// account whose sign-in bucket is empty returns 429, so an existing name can
+// be told from an unknown one.
 func (h *HumanAPI) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	if !decodeJSON(w, r, &req) {
@@ -266,11 +270,14 @@ func (h *HumanAPI) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := h.Store.GetUserByName(r.Context(), req.Username)
 	if err != nil {
-		// Unknown user → opaque 401 (no user-enumeration oracle).
+		// Unknown user → 401, and no bucket row is written for the name.
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.TOTPCode); err != nil {
+	if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.TOTPCode, store.TOTPClassSignIn); err != nil {
+		if h.totpRefused(w, r, user.ID, err) {
+			return
+		}
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -300,6 +307,9 @@ func (h *HumanAPI) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {
+		if h.totpRefused(w, r, userID, err) {
+			return
+		}
 		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
 		return
 	}
@@ -347,7 +357,10 @@ func (h *HumanAPI) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.Code); err != nil {
+	if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.Code, store.TOTPClassSignIn); err != nil {
+		if h.totpRefused(w, r, user.ID, err) {
+			return
+		}
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -368,6 +381,9 @@ func (h *HumanAPI) handleWebAuthnRegisterBegin(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {
+		if h.totpRefused(w, r, userID, err) {
+			return
+		}
 		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
 		return
 	}
@@ -1141,8 +1157,12 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 			return
 		}
 		if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {
+			if h.totpRefused(w, r, userID, err) {
+				return
+			}
+			// A busy code survives only from before COMMIT, so no step was spent.
 			if isV2 && IsApprovalBusy(err) {
-				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry with a fresh code")
+				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
 			} else {
 				writeJSONError(w, http.StatusUnauthorized, "step-up required")
 			}
@@ -1541,6 +1561,44 @@ func (h *HumanAPI) allowPrincipal(w http.ResponseWriter, principal, scope string
 		return false
 	}
 	return true
+}
+
+// totpRefused finishes a failed TOTP check that needs more than the caller's
+// own failure answer. A counted wrong code is logged and left to the caller
+// (false); an empty bucket is answered 429 with Retry-After (true), and the
+// wrong code that emptied it is logged first. account is the users.id.
+func (h *HumanAPI) totpRefused(w http.ResponseWriter, r *http.Request, account string, err error) bool {
+	var wrong *TOTPWrongCodeError
+	if errors.As(err, &wrong) {
+		h.logWrongCode(r, account, wrong.Class, wrong.Count, "")
+		return false
+	}
+	var locked *TOTPLockedError
+	if !errors.As(err, &locked) {
+		return false
+	}
+	if locked.Started {
+		h.logWrongCode(r, account, locked.Class, totpBucket.Size, " locked_until="+locked.Until.UTC().Format(time.RFC3339))
+	}
+	retry := int64(math.Ceil(locked.Until.Sub(h.Auth.now()).Seconds()))
+	w.Header().Set("Retry-After", strconv.FormatInt(max(retry, 1), 10))
+	writeJSONError(w, http.StatusTooManyRequests, "too many wrong codes; try again later")
+	return true
+}
+
+// logWrongCode writes one line per counted wrong code. The account is quoted
+// and cut to the identity limit, so a stored ID cannot forge or flood lines.
+func (h *HumanAPI) logWrongCode(r *http.Request, account string, class store.TOTPClass, count int, suffix string) {
+	if len(account) > policystore.MaxIdentityBytes {
+		account = account[:policystore.MaxIdentityBytes]
+	}
+	logger := h.logger
+	if logger == nil {
+		logger = log.Default()
+	}
+	logger.Printf("auth: totp wrong code account=%q class=%s count=%d/%d ip=%s path=%q server_time=%s%s",
+		account, class, count, totpBucket.Size, h.authClientIP(r), r.URL.Path,
+		h.Auth.now().UTC().Format(time.RFC3339), suffix)
 }
 
 func writeRateLimited(w http.ResponseWriter) {

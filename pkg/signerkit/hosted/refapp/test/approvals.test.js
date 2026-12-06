@@ -95,6 +95,30 @@ test('busy messages retain challenge and require a fresh code only when spent', 
     assert.equal(p.nodes.get('approve').disabled, false);
   }
 });
+test('the code box clears after every answer except busy — retry', async () => {
+  const answers = [
+    [{status: 401, data: {error: 'step-up required'}}, ''],
+    [{status: 409, data: {error: 'view changed'}}, ''],
+    [{status: 429, data: {error: 'too many wrong codes; try again later'}}, ''],
+    [{status: 503, data: {error: 'busy — retry with a fresh code'}}, ''],
+    [ok({decision: 'pending'}), ''],
+    [{status: 503, data: {error: 'busy — retry'}}, '123456'],
+  ];
+  for (const [answer, kept] of answers) {
+    for (const [search, row] of [['?h=HANDLE', detail()], ['?id=r_test', {status: 'pending', command_details: [{cmd: 'echo ok'}], vote_challenge: challenge}]]) {
+      const p = await page('request.js', row, search);
+      p.context.document.getElementById('step-up-code').value = '123456';
+      p.context.postResult = answer;
+      await p.run("vote('approve')");
+      assert.equal(p.posts[0].body.step_up_totp, '123456');
+      assert.equal(p.nodes.get('step-up-code').value, kept, 'MUTATION-EFFECT ui-keeps-code');
+      if (answer.status === 429) {
+        assert.equal(p.nodes.get('status').textContent, 'too many wrong codes; try again later');
+        assert.equal(p.context.location.href, '');
+      }
+    }
+  }
+});
 test('stale challenge reloads and a failed reload disables stale actions', async () => {
   const p = await page('request.js', detail());
   p.context.postResult = {status: 409, data: {error: 'view changed'}};

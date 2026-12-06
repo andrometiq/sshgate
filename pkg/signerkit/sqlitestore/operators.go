@@ -277,27 +277,10 @@ func (s *DB) GetTOTP(ctx context.Context, userID string) (string, error) {
 	return secret, nil
 }
 
-// ConsumeTOTPStep implements Store.ConsumeTOTPStep as one SQLite upsert. The
-// SELECT binds consumption to the exact secret VerifyTOTP loaded; a concurrent
-// factor rotation therefore returns consumed=false instead of accepting an old
-// code against the new factor's replay state.
-func (s *DB) ConsumeTOTPStep(ctx context.Context, userID, secret string, step int64) (bool, error) {
-	if userID == "" || secret == "" || step < 0 {
-		return false, errors.New("store: ConsumeTOTPStep: invalid input")
-	}
-	res, err := s.db.ExecContext(ctx, consumeTOTPStepSQL, step, userID, secret)
-	if err != nil {
-		return false, fmt.Errorf("consume totp step: %w", err)
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("consume totp step: rows affected: %w", err)
-	}
-	return affected == 1, nil
-}
-
 // consumeTOTPStepSQL records a step as the user's latest used one, only while
 // the secret is still the enrolled factor and the step is newer than the last.
+// Binding to the secret VerifyTOTP loaded means a concurrent factor rotation
+// yields a replay instead of accepting an old code against the new factor.
 const consumeTOTPStepSQL = `
 	INSERT INTO totp_replay (user_id, last_step)
 	SELECT user_id, ? FROM totp_secrets
