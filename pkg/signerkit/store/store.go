@@ -103,6 +103,50 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
+// TOTPClass names one of an account's two wrong-code budgets. Sign-in codes
+// and signed-in step-up codes are counted apart, so someone who can reach only
+// sign-in cannot spend a signed-in person's step-up tries.
+type TOTPClass string
+
+const (
+	TOTPClassSignIn  TOTPClass = "signin"
+	TOTPClassSession TOTPClass = "session"
+)
+
+// TOTPBucket is the wrong-code budget of one (account, class): Size tries,
+// one back every Refill. The caller owns these numbers; the store applies them.
+type TOTPBucket struct {
+	Size   int
+	Refill time.Duration
+}
+
+// TOTPOutcome classifies one settled TOTP attempt.
+type TOTPOutcome int
+
+const (
+	// TOTPAccepted: the matched step was consumed. The bucket is unchanged.
+	TOTPAccepted TOTPOutcome = iota + 1
+	// TOTPReplay: the step matched but was already used, or the factor was
+	// rotated meanwhile. Not counted.
+	TOTPReplay
+	// TOTPCounted: a wrong code spent one try and tries remain.
+	TOTPCounted
+	// TOTPLocked: the bucket is empty, so the attempt was refused unchecked,
+	// or this wrong code spent its last try (Started).
+	TOTPLocked
+)
+
+// TOTPAttempt is AttemptTOTP's answer.
+type TOTPAttempt struct {
+	Outcome TOTPOutcome
+	// TriesLeft is the number of wrong codes still allowed after TOTPCounted.
+	TriesLeft int
+	// Until is when one try returns, for TOTPLocked.
+	Until time.Time
+	// Started marks the wrong code that emptied the bucket.
+	Started bool
+}
+
 // Decision is one operator's vote on a request. The wire form matches
 // the approvals.decision column ('approve' | 'deny').
 type Decision string
@@ -250,6 +294,18 @@ type Store interface {
 	// stale step, or factor rotated concurrently. All authentication purposes
 	// share this boundary so a login code cannot be reused for a vote.
 	ConsumeTOTPStep(ctx context.Context, userID, secret string, step int64) (bool, error)
+
+	// AttemptTOTP settles one TOTP attempt against the (userID, class) bucket
+	// in at most one write transaction. matchedStep is the timestep the code
+	// matched against secret, or -1 for a wrong code. An empty bucket refuses
+	// every attempt, right or wrong, without consuming or counting it (and
+	// without the write lock unless a clock step back must be recorded).
+	// Otherwise a matched step is consumed as ConsumeTOTPStep does and the
+	// bucket stays as it is, while a wrong code spends one try. On an error
+	// returned before COMMIT nothing changed, and only an error from before the
+	// transaction began keeps the driver's busy code; a COMMIT error is
+	// uncertain and carries no driver code.
+	AttemptTOTP(ctx context.Context, userID string, class TOTPClass, secret string, matchedStep int64, now time.Time, bucket TOTPBucket) (TOTPAttempt, error)
 
 	// --- Sessions ---
 
