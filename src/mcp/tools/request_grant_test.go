@@ -183,14 +183,22 @@ func TestRequestGrant_Endings(t *testing.T) {
 				return nil
 			}
 		}, sentinel: context.Canceled, verdict: tools.VerdictApprovalPending,
-			text:    []string{"Standing-grant request", "may still be pending until", "the grant goes live", "sshgate.list_grants", "Do not resubmit"},
-			notText: []string{"will not execute", "nothing ran"}},
+			text:    []string{"Standing-grant request", "may still be pending until", "or may already be decided", "the grant goes live", "sshgate.list_grants", "Do not resubmit"},
+			notText: []string{"will not execute", "nothing ran", "No grant is live", "ended before it was decided"}},
 		{name: "context ends during the pacing sleep", setup: func(f *grantFixture) {
 			f.approvals.decision, f.approvals.validity, f.approvals.instantWait = approvalplan.ApprovalPending, 24*time.Hour, true
 			f.runner.SyncSleep = func(context.Context, time.Duration) error { return context.Canceled }
 		}, sentinel: context.Canceled, verdict: tools.VerdictApprovalPending,
-			text:    []string{"Standing-grant request", "may still be pending until", "the grant goes live", "sshgate.list_grants"},
-			notText: []string{"will not execute", "nothing ran"}},
+			text:    []string{"Standing-grant request", "may still be pending until", "or may already be decided", "the grant goes live", "sshgate.list_grants"},
+			notText: []string{"will not execute", "nothing ran", "No grant is live"}},
+		// N3: a call that ends after the validity passed does not call the
+		// request pending until a past time.
+		{name: "context ends after the validity passed", setup: func(f *grantFixture) {
+			f.approvals.decision, f.approvals.validity, f.approvals.instantWait = approvalplan.ApprovalPending, 24*time.Hour, true
+			f.runner.SyncSleep = func(context.Context, time.Duration) error { f.clock.Advance(25 * time.Hour); return context.Canceled }
+		}, sentinel: context.Canceled, verdict: tools.VerdictApprovalPending,
+			text:    []string{"Standing-grant request", "was still pending when this call last saw it", "its validity ended at", "may already be decided", "If it was approved in time, the grant is live", "sshgate.list_grants", "Do not resubmit"},
+			notText: []string{"may still be pending until", "No grant is live", "the grant goes live"}},
 		{name: "signer refuses the Wait", setup: func(f *grantFixture) {
 			f.approvals.decision, f.approvals.validity = approvalplan.ApprovalPending, 24*time.Hour
 			f.approvals.fail = func(kind string, n int) error {
