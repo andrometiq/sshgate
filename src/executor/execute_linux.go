@@ -9,6 +9,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/internal/faultpoint"
 	"github.com/karthikeyan5/sshgate/internal/securestate"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
@@ -44,7 +45,7 @@ func (s *Service) StartCommandJobs(signer CommandSigner, ssh jobplan.PhasedRunne
 		if file.Quarantined {
 			continue
 		}
-		job, err := s.store.Load(file.RequestID)
+		job, err := s.store.LoadFacts(file.RequestID)
 		if err != nil {
 			return err
 		}
@@ -215,6 +216,7 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 	case ap.JobActSubmit, ap.JobActObserve:
 		var summary ap.Summary
 		if action.Kind == ap.JobActSubmit {
+			faultpoint.Exit("executor.before-submit")
 			summary, err = s.commandSigner.Submit(ctx, job.Draft)
 		} else {
 			summary, err = s.commandSigner.Get(ctx, job.RequestID)
@@ -234,6 +236,7 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 		var token [32]byte
 		copy(token[:], raw)
 		if action.Kind == ap.JobActClaim {
+			faultpoint.Exit("executor.before-claim")
 			claim, err = s.commandSigner.Claim(ctx, job.RequestID, job.SignerAck, token)
 			answer.Claim, answer.Class = claim.Status, claim.Class
 			if err == nil && claim.Status == ap.ClaimSignatures {
@@ -387,10 +390,31 @@ func (a *commandActor) BeforeStep(ordinal int) error {
 	a.journalErr = a.commit(ap.MarkStep{Ordinal: ordinal})
 	return a.journalErr
 }
+
+// AfterStep makes the result's bodies durable outside every executor lock,
+// then commits the result that names them. Only a definite refusal (a size
+// refusal, or ENOSPC or EDQUOT before a body's rename) retries the result
+// without bodies; any other error is fatal and the step reads indeterminate.
 func (a *commandActor) AfterStep(ordinal int, result ap.StepResult) error {
-	err := a.commit(ap.RecordResult{Ordinal: ordinal, Result: result})
+	s := a.service
+	s.mu.Lock()
+	stopping, job := s.stopping, a.job
+	s.mu.Unlock()
+	var err error
+	switch {
+	case stopping:
+		err = refusal("executor_unavailable")
+	case job == nil:
+		err = errors.New("executor: no committed record to stage against")
+	default:
+		err = s.store.StageBodies(*job, ordinal, result)
+	}
+	refused := isDiskRefusal(err)
+	if err == nil {
+		err = a.commit(ap.RecordResult{Ordinal: ordinal, Result: result})
+	}
 	var code *ap.CodeError
-	if errors.Is(err, securestate.ErrTooLarge) || errors.As(err, &code) && code.Code == ap.CodeRequestTooLarge {
+	if refused || errors.Is(err, securestate.ErrTooLarge) || errors.As(err, &code) && code.Code == ap.CodeRequestTooLarge {
 		result.Stdout, result.Stderr = nil, nil
 		result.BodiesUnstorable = true
 		err = a.commit(ap.RecordResult{Ordinal: ordinal, Result: result})
@@ -410,18 +434,32 @@ func (a *commandActor) commit(command ap.JobCommand) error {
 	if err != nil {
 		return err
 	}
-	next, answer := ap.ApplyJob(job, command, ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}, s.epoch)
+	next, answer := ap.ApplyJobVerified(job, command, ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}, s.epoch, s.store.VerifiedBodies(a.id))
 	if answer.Refused != "" || answer.AlreadyMarked {
 		return errors.New("executor: job transition refused")
 	}
 	if !answer.Changed {
 		return nil
 	}
+	// Process fault cuts (README "Fault cutpoints"); no-ops in release builds.
+	switch command.(type) {
+	case ap.SignerAck:
+		faultpoint.Exit("executor.before-ack")
+	case ap.RecordResult:
+		faultpoint.Exit("executor.before-result")
+	case ap.SettleReport:
+		faultpoint.Exit("executor.before-report-result")
+	}
 	if err := s.store.Commit(next); err != nil {
 		return err
 	}
-	if _, ok := command.(ap.MarkDelivered); ok {
+	switch command.(type) {
+	case ap.MarkDelivered:
 		delete(s.deliveries, a.id)
+	case ap.MarkStep:
+		faultpoint.Exit("executor.after-marker")
+	case ap.RecordResult:
+		faultpoint.Exit("executor.after-result")
 	}
 	s.jobCommittedLocked(next)
 	return nil
@@ -447,7 +485,21 @@ func (a *commandActor) RunPhasedTo(ctx context.Context, host, user string, port 
 		}
 		return nil
 	}
+	if faultpoint.Error("executor.during-step", errDuringStep) != nil {
+		stdout = duringStepWriter{stdout}
+	}
 	return a.service.commandSSH.RunPhasedTo(ctx, host, user, port, wire, stdin, preStart, stdout, stderr)
+}
+
+var errDuringStep = errors.New("executor: during-step cut")
+
+// duringStepWriter kills the process at the step's first output byte, after
+// Start. Release builds never construct it.
+type duringStepWriter struct{ io.Writer }
+
+func (w duringStepWriter) Write(p []byte) (int, error) {
+	faultpoint.Exit("executor.during-step")
+	return w.Writer.Write(p)
 }
 
 // Delivery is queued only after the response write succeeds; Await itself
@@ -459,7 +511,7 @@ func (s *Service) delivered(ids []string) {
 		return
 	}
 	for _, id := range ids {
-		job, err := s.store.Load(id)
+		job, err := s.store.LoadFacts(id)
 		if errors.Is(err, securestate.ErrNotFound) {
 			continue
 		}

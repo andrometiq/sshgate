@@ -67,6 +67,8 @@ type Store struct {
 	afterRename func() error
 	// afterUnlink injects uncertainty after deletion, before directory fsync.
 	afterUnlink func() error
+	// beforeNamesSync is a test-only observer of RemoveNames's one directory fsync.
+	beforeNamesSync func()
 	// beforeTransactionSync is a test-only seam for the durability confirmation
 	// every transaction performs after taking the inode-stable flock.
 	beforeTransactionSync func() error
@@ -423,6 +425,80 @@ func (tx *Transaction) Remove(name string) error {
 		if err := tx.store.afterUnlink(); err != nil {
 			return fmt.Errorf("%w: injected after unlink: %v", ErrCommitUncertain, err)
 		}
+	}
+	if err := unix.Fsync(tx.store.dirFD); err != nil {
+		return fmt.Errorf("%w: fsync directory: %v", ErrCommitUncertain, err)
+	}
+	return nil
+}
+
+// PartialRemoveError reports a RemoveNames batch stopped by a definite unlink
+// failure after its first name: the first Removed names are unlinked and
+// durable, the next failed with Err, and the rest were not touched.
+type PartialRemoveError struct {
+	Removed int
+	Err     error
+}
+
+func (e *PartialRemoveError) Error() string {
+	return fmt.Sprintf("securestate: removed %d names, then %v", e.Removed, e.Err)
+}
+
+func (e *PartialRemoveError) Unwrap() error { return e.Err }
+
+// RemoveNames durably unlinks every named data file with one directory fsync.
+// It validates every name and file before the first unlink. A definite unlink
+// failure on the first name removes nothing; on a later name the earlier
+// unlinks are made durable and a *PartialRemoveError says how far it got. A
+// failed directory fsync is ErrCommitUncertain.
+func (tx *Transaction) RemoveNames(names []string) error {
+	if err := tx.check(true); err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if err := validateDataName(name); err != nil {
+			return err
+		}
+		if seen[name] {
+			return fmt.Errorf("securestate: %s named twice", name)
+		}
+		seen[name] = true
+		if _, err := tx.store.statPath(name); err != nil {
+			return err
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	for i, name := range names {
+		if err := unix.Unlinkat(tx.store.dirFD, name, 0); err != nil {
+			if errors.Is(err, unix.ENOENT) {
+				err = fmt.Errorf("%w: %s", ErrNotFound, name)
+			} else {
+				err = fmt.Errorf("securestate: unlink %s: %w", name, err)
+			}
+			if i == 0 {
+				return err
+			}
+			if err := tx.syncNames(); err != nil {
+				return err
+			}
+			return &PartialRemoveError{Removed: i, Err: err}
+		}
+		if tx.store.afterUnlink != nil {
+			if err := tx.store.afterUnlink(); err != nil {
+				return fmt.Errorf("%w: injected after unlink: %v", ErrCommitUncertain, err)
+			}
+		}
+	}
+	return tx.syncNames()
+}
+
+// syncNames makes RemoveNames's unlinks durable with one directory fsync.
+func (tx *Transaction) syncNames() error {
+	if tx.store.beforeNamesSync != nil {
+		tx.store.beforeNamesSync()
 	}
 	if err := unix.Fsync(tx.store.dirFD); err != nil {
 		return fmt.Errorf("%w: fsync directory: %v", ErrCommitUncertain, err)

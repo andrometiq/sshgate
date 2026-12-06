@@ -203,6 +203,114 @@ func TestRemoveDurabilityAndTransactionScope(t *testing.T) {
 	}
 }
 
+func TestRemoveNamesValidatesFirstAndSyncsOnce(t *testing.T) {
+	store, path, parentFD := openTestStore(t)
+	write := func(names ...string) {
+		t.Helper()
+		if err := store.Update(func(tx *Transaction) error {
+			for _, name := range names {
+				if err := tx.WriteFile(name, []byte(name), 8); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	present := func(name string) bool {
+		_, err := os.Lstat(filepath.Join(path, name))
+		return err == nil
+	}
+	syncs := 0
+	store.beforeNamesSync = func() { syncs++ }
+	remove := func(names ...string) error {
+		return store.Update(func(tx *Transaction) error { return tx.RemoveNames(names) })
+	}
+	write("a", "b", "c")
+	if err := os.Symlink("target", filepath.Join(path, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Every refusal comes before the first unlink.
+	for name, c := range map[string]struct {
+		names []string
+		want  error
+	}{
+		"unsafe entry": {[]string{"a", "b", "link"}, ErrUnsafe},
+		"missing":      {[]string{"a", "missing"}, ErrNotFound},
+		"named twice":  {[]string{"a", "b", "a"}, nil},
+		"lock":         {[]string{"a", lockName}, nil},
+		"temp":         {[]string{"a", orphanName}, nil},
+		"path":         {[]string{"a", "x/y"}, nil},
+		"empty name":   {[]string{"a", ""}, nil},
+	} {
+		err := remove(c.names...)
+		if err == nil || errors.Is(err, ErrCommitUncertain) || c.want != nil && !errors.Is(err, c.want) {
+			t.Errorf("%s: RemoveNames = %v, want a definite refusal %v", name, err, c.want)
+		}
+		if !present("a") || !present("b") || syncs != 0 {
+			t.Fatalf("%s: unlinked before validating every name", name)
+		}
+	}
+	if err := os.Remove(filepath.Join(path, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	// One batch, one directory fsync, durable for a peer.
+	if err := remove("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if syncs != 1 || present("a") || present("b") || !present("c") {
+		t.Fatalf("syncs = %d; a, b, c present: %v %v %v", syncs, present("a"), present("b"), present("c"))
+	}
+	peer, err := OpenAt(parentFD, "state", uint32(os.Getuid()), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if err := peer.View(func(tx *Transaction) error { _, err := tx.ReadFile("a", 8); return err }); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("removed read = %v", err)
+	}
+	if err := remove(); err != nil || syncs != 1 {
+		t.Fatalf("an empty batch: %v, syncs %d", err, syncs)
+	}
+
+	// An injected failure after an unlink is uncertain.
+	write("d", "e", "f")
+	store.afterUnlink = func() error { return errors.New("lost fsync acknowledgement") }
+	if err := remove("c", "d"); !errors.Is(err, ErrCommitUncertain) || present("c") || !present("d") {
+		t.Fatalf("injected: %v; c present %v, d present %v", err, present("c"), present("d"))
+	}
+	// A definite failure on a later name: the earlier unlinks are made
+	// durable, and the rest are not touched.
+	store.afterUnlink = func() error { store.afterUnlink = nil; return os.Remove(filepath.Join(path, "e")) }
+	syncs = 0
+	var partial *PartialRemoveError
+	err = remove("d", "e", "f")
+	if !errors.As(err, &partial) || partial.Removed != 1 || !errors.Is(err, ErrNotFound) || errors.Is(err, ErrCommitUncertain) {
+		t.Fatalf("second unlink failed: %v", err)
+	}
+	if present("d") || !present("f") || syncs != 1 {
+		t.Fatalf("d present %v, f present %v, syncs %d", present("d"), present("f"), syncs)
+	}
+	if err := remove("f"); err != nil {
+		t.Fatal(err)
+	}
+	store.afterUnlink = nil
+
+	if err := store.View(func(tx *Transaction) error { return tx.RemoveNames(nil) }); err == nil {
+		t.Fatal("a read transaction removed names")
+	}
+	var retained *Transaction
+	if err := store.Update(func(tx *Transaction) error { retained = tx; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := retained.RemoveNames(nil); !errors.Is(err, ErrInactiveTransaction) {
+		t.Fatal(err)
+	}
+}
+
 func TestOrphanTempsPrevalidateAllEntries(t *testing.T) {
 	cases := map[string]func(string) error{
 		"short":     func(p string) error { return os.WriteFile(p+"/.tmp-bad", nil, 0o600) },

@@ -905,7 +905,10 @@ func (b Burst) validate() error {
 	return nil
 }
 
-func (job R2) validate() error {
+func (job R2) validate() error { return job.validateWith(bodyCheck{}) }
+
+// validateWith is validate with check deciding how a retained body is proved.
+func (job R2) validateWith(check bodyCheck) error {
 	if job.Version != R2Version {
 		return invalid("version", "must be %d", R2Version)
 	}
@@ -936,7 +939,7 @@ func (job R2) validate() error {
 	if err := job.validateSlots(); err != nil {
 		return err
 	}
-	return job.validateSteps()
+	return job.validateSteps(check)
 }
 
 func (job R2) validateSlots() error {
@@ -976,12 +979,12 @@ func (job R2) validateSlots() error {
 	return nil
 }
 
-func (job R2) validateSteps() error {
+func (job R2) validateSteps(check bodyCheck) error {
 	if len(job.Steps) != jobStepCount(job.Draft) {
 		return invalid("steps", "%d steps; the draft has %d", len(job.Steps), jobStepCount(job.Draft))
 	}
 	var total int64
-	streamCap := streamOutputCap(job.Draft)
+	streamCap := StreamOutputCap(job.Draft)
 	for i, s := range job.Steps {
 		if s.Ordinal != i+1 {
 			return invalid(fmt.Sprintf("steps[%d].ordinal", i), "must be %d", i+1)
@@ -992,10 +995,10 @@ func (job R2) validateSteps() error {
 		if s.Result == nil {
 			continue
 		}
-		if err := s.Result.validate(streamCap, job.BodiesRemoved != nil); err != nil {
+		if err := s.Result.validate(streamCap, job.BodiesRemoved != nil, check); err != nil {
 			return within(fmt.Sprintf("steps[%d].result", i), err)
 		}
-		total += int64(len(s.Result.Stdout) + len(s.Result.Stderr))
+		total += check.bodyBytes(*s.Result, job.BodiesRemoved != nil)
 	}
 	if permitted := PermittedOutputBytes(job.Draft); total > permitted {
 		return invalid("steps", "%d body bytes; the job may hold %d", total, permitted)
@@ -1003,10 +1006,10 @@ func (job R2) validateSteps() error {
 	return nil
 }
 
-// streamOutputCap is the most raw bytes one stored body may hold: the
+// StreamOutputCap is the most raw bytes one stored body may hold: the
 // draft's max_output_bytes for a command_job, MaxStreamOutputBytes for a
 // transfer.
-func streamOutputCap(d ApprovalDraft) int64 {
+func StreamOutputCap(d ApprovalDraft) int64 {
 	if d.CommandJob != nil && d.CommandJob.MaxOutputBytes > 0 {
 		return min(d.CommandJob.MaxOutputBytes, MaxStreamOutputBytes)
 	}
@@ -1019,7 +1022,7 @@ func streamOutputCap(d ApprovalDraft) int64 {
 // R2Reservation(d, PermittedOutputBytes(d)), and a job record must carry at
 // least that reservation.
 func PermittedOutputBytes(d ApprovalDraft) int64 {
-	return min(2*int64(jobStepCount(d))*streamOutputCap(d), MaxJobOutputBytes)
+	return min(2*int64(jobStepCount(d))*StreamOutputCap(d), MaxJobOutputBytes)
 }
 
 // validate checks one step result. streamCap bounds each body, and
@@ -1027,7 +1030,7 @@ func PermittedOutputBytes(d ApprovalDraft) int64 {
 // with its metadata: its digest is the body's, and an untruncated body holds
 // exactly the bytes counted. A removed or unstorable body keeps the digest
 // and count of the output it replaced.
-func (r StepResult) validate(streamCap int64, bodiesRemoved bool) error {
+func (r StepResult) validate(streamCap int64, bodiesRemoved bool, check bodyCheck) error {
 	if !r.Status.Valid() {
 		return invalid("status", "unknown status %q", r.Status)
 	}
@@ -1044,10 +1047,10 @@ func (r StepResult) validate(streamCap int64, bodiesRemoved bool) error {
 		return invalid("stdout", "bodies marked removed or unstorable must be empty")
 	}
 	if !bodiesRemoved && !r.BodiesUnstorable {
-		if err := retainedBody("stdout", r.Stdout, r.StdoutBytes, r.StdoutSHA256, r.Truncated, streamCap); err != nil {
+		if err := retainedBody("stdout", r.Stdout, r.StdoutBytes, r.StdoutSHA256, r.Truncated, streamCap, check); err != nil {
 			return err
 		}
-		if err := retainedBody("stderr", r.Stderr, r.StderrBytes, r.StderrSHA256, r.Truncated, streamCap); err != nil {
+		if err := retainedBody("stderr", r.Stderr, r.StderrBytes, r.StderrSHA256, r.Truncated, streamCap, check); err != nil {
 			return err
 		}
 	}
@@ -1080,11 +1083,19 @@ func definitive(c Code) bool { return c.Valid() && !c.Retryable() }
 
 // retainedBody checks a stored body against its count and digest. Truncated
 // applies to the step: a truncated stream produced at least what it kept.
-func retainedBody(field string, body []byte, count int64, digest string, truncated bool, streamCap int64) error {
+// check may prove the digest without hashing (bodyCheck).
+func retainedBody(field string, body []byte, count int64, digest string, truncated bool, streamCap int64, check bodyCheck) error {
+	if check.stored {
+		return storedFacts(field, body, count, digest, truncated, streamCap)
+	}
 	if int64(len(body)) > streamCap {
 		return invalid(field, "is %d bytes; the stream cap is %d", len(body), streamCap)
 	}
-	if digest != sha256Hex(string(body)) {
+	switch {
+	case check.verified.holds(digest, body):
+	case check.required && len(body) > 0:
+		return invalid(field, "is not a verified body")
+	case digest != sha256Hex(string(body)):
 		return invalid(field+"_sha256", "is not the digest of the stored body")
 	}
 	if truncated && count < int64(len(body)) || !truncated && count != int64(len(body)) {

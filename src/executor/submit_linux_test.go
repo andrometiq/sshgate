@@ -411,14 +411,14 @@ func TestSubmitAccountingFinalAndRemovedBodies(t *testing.T) {
 	if !answer.Changed {
 		t.Fatal(answer)
 	}
-	if err := store.Commit(job); err != nil {
+	if err := commitWithBodies(store, job); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err := ap.EncodeR2(job)
 	if err != nil {
 		t.Fatal(err)
 	}
-	charge, err := R2FinalCharge(job)
+	charge, err := R2FinalCharge(job, inlineBodyLengths(job))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,12 +441,17 @@ func TestSubmitAccountingFinalAndRemovedBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	removed, _ := ap.EncodeR2(job)
-	removedCharge, err := R2FinalCharge(job)
+	removedCharge, err := R2FinalCharge(job, inlineBodyLengths(job))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(removed) >= len(encoded) {
 		t.Fatal("body not removed")
+	}
+	// The body file is charged until it is unlinked.
+	requireCode(t, s.admit(ap.ExecutorBudget-removedCharge), "executor_full")
+	if err = store.DrainBodies(); err != nil {
+		t.Fatal(err)
 	}
 	if err = s.admit(ap.ExecutorBudget - removedCharge); err != nil {
 		t.Fatal("body share not released", err)
@@ -545,7 +550,7 @@ func TestSubmitFileCap(t *testing.T) {
 			t.Fatal(err)
 		}
 		key := ap.JobKey(job.RequestID)
-		store.files[key] = storedJob{JobFile: JobFile{Key: key, RequestID: job.RequestID, EncodedBytes: int64(len(body))}, body: body}
+		store.files[key] = storedJob{JobFile: JobFile{Key: key, RequestID: job.RequestID, EncodedBytes: int64(len(body))}, record: body}
 	}
 	_, err := s.Submit(submitRequest(t, ap.ExecutorJobFiles+1))
 	requireCode(t, err, "executor_full")
@@ -669,10 +674,10 @@ func TestFinalChargeBudgetBoundary(t *testing.T) {
 			if !answer.Changed {
 				t.Fatal(answer)
 			}
-			if err := store.Commit(job); err != nil {
+			if err := commitWithBodies(store, job); err != nil {
 				t.Fatal(err)
 			}
-			charge, err := R2FinalCharge(job)
+			charge, err := R2FinalCharge(job, inlineBodyLengths(job))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -697,7 +702,7 @@ func TestFinalChargeBudgetBoundary(t *testing.T) {
 				if err := store.Commit(job); err != nil {
 					t.Fatal(err)
 				}
-				next, err := R2FinalCharge(job)
+				next, err := R2FinalCharge(job, inlineBodyLengths(job))
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -18,12 +18,21 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 )
 
-// Store is the committed job state. All mutations must share Service's lock.
+// Store is the committed job state. All mutations must share Service's lock,
+// except staging and draining bodies, which take no executor lock.
+// LoadFacts serves every reader that needs no body; Load adds the bodies, for
+// transitions, retention's body predicates and a final job's await.
 type Store interface {
 	Load(string) (ap.R2, error)
+	LoadFacts(string) (ap.R2, error)
 	List() ([]JobFile, error)
+	StageBodies(ap.R2, int, ap.StepResult) error
+	VerifiedBodies(string) []ap.VerifiedBody
 	Commit(ap.R2) error
 	Remove(string) error
+	DrainBodies() error
+	UncountedBytes() (int64, error)
+	LossUnrecorded(string) bool
 }
 
 type Config struct {
@@ -110,7 +119,7 @@ func (s *Service) submit(request executorwire.SubmitRequest, admitted func(strin
 		return executorwire.Job{}, refusal("executor_unavailable")
 	}
 	in := request.Input
-	job, err := s.store.Load(in.RequestID)
+	job, err := s.store.LoadFacts(in.RequestID)
 	if err == nil {
 		if job.InputHash != request.InputHash {
 			return executorwire.Job{}, refusal("conflict")
@@ -195,14 +204,17 @@ func (s *Service) admit(reservation int64) error {
 	if len(files) >= s.jobFileLimit {
 		return refusal("executor_full")
 	}
-	var used int64
+	used, err := s.store.UncountedBytes()
+	if err != nil {
+		return err
+	}
 	live := 0
 	for _, file := range files {
 		charge := file.EncodedBytes
 		if file.Quarantined {
 			live++
 		} else {
-			job, err := s.store.Load(file.RequestID)
+			job, err := s.store.LoadFacts(file.RequestID)
 			if err != nil {
 				return err
 			}
@@ -210,7 +222,7 @@ func (s *Service) admit(reservation int64) error {
 				live++
 				charge = job.Reservation
 			} else {
-				charge, err = R2FinalCharge(job)
+				charge, err = R2FinalCharge(job, file.BodyLengths)
 				if err != nil {
 					return err
 				}
