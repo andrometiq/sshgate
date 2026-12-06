@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -39,6 +40,7 @@ type syncJob struct {
 	draft   approvalplan.ApprovalDraft
 	token   [32]byte
 	summary approvalplan.Summary
+	stdin   []byte // an admin update's binary, streamed to its one signed step
 }
 
 // syncResult is how a synchronous job ended. run is set once it was claimed
@@ -495,6 +497,9 @@ func (j *syncJob) dispatch(ctx context.Context, sentAt approvalplan.Now, claim a
 	for i, wire := range wires {
 		if wire != "" {
 			dispatches[i].WireCommand = wire + " " + j.draft.CommandJob.Steps[i].ExactCommand
+		}
+		if wire != "" && j.stdin != nil {
+			dispatches[i].Stdin, dispatches[i].StreamedLen = bytes.NewReader(j.stdin), int64(len(j.stdin))
 		}
 	}
 	res, err := runner.Run(ctx, dispatches, nil)

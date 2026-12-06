@@ -39,9 +39,10 @@ type fakePhased struct {
 	exit        int
 	err         error
 	beforeGuard func()
+	stdins      [][]byte // what each exec request was sent on stdin
 }
 
-func (f *fakePhased) RunPhasedTo(_ context.Context, host, user string, port int, wire string, _ io.Reader, guard func() error, stdout, stderr io.Writer) (int, error) {
+func (f *fakePhased) RunPhasedTo(_ context.Context, host, user string, port int, wire string, stdin io.Reader, guard func() error, stdout, stderr io.Writer) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if guard == nil && strings.HasPrefix(wire, "SSHGATE_SIG:") {
@@ -55,6 +56,10 @@ func (f *fakePhased) RunPhasedTo(_ context.Context, host, user string, port int,
 		return -1, &gatessh.PhasedError{Class: "guard_refused", Phase: "pre_start", Detail: "pre-start guard refused"}
 	}
 	f.execs = append(f.execs, phasedCall{Host: host, User: user, Wire: wire, Port: port})
+	if stdin != nil {
+		body, _ := io.ReadAll(stdin)
+		f.stdins = append(f.stdins, body)
+	}
 	io.WriteString(stdout, f.stdout)
 	io.WriteString(stderr, f.stderr)
 	return f.exit, f.err

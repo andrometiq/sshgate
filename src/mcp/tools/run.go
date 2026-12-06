@@ -482,17 +482,23 @@ func (r *Runner) runWrite(ctx context.Context, alias string, e registry.Entry, c
 			return out, fmt.Errorf("tools: %s", gateDenyNote(out.ExitCode))
 		}
 		return out, nil
-	case approvalplan.StepIndeterminate:
-		out.Denial = newDenial(VerdictExecutionIndeterminate)
-		return out, fmt.Errorf("tools: approval request %s: %s: the command may have run; do not re-run it, ask a human to check the host", id, step.Result.Annotation)
-	case approvalplan.StepExpiredUnexecuted:
-		out.Denial = newDenial(VerdictExpiredUnexecuted)
-		return out, fmt.Errorf("tools: approval request %s: %s; nothing ran (executed_ordinals []). Do not resubmit automatically: ask the user, then submit a fresh request, which needs a new approval", id, step.Result.Annotation)
-	case approvalplan.StepStaleTarget:
-		out.Denial = newDenial(VerdictStaleTarget)
-		return out, fmt.Errorf("tools: approval request %s: %s; nothing ran. A human checks the server's registry entry (sshgate.list_servers) before a fresh request", id, step.Result.Annotation)
 	}
-	return out, fmt.Errorf("tools: approval request %s: %s; nothing ran", id, step.Result.Annotation)
+	out.Denial, err = stepEnding(id, step.Result)
+	return out, err
+}
+
+// stepEnding is the Denial and error of a step that neither succeeded nor
+// failed: it may have run (indeterminate), or it did not run.
+func stepEnding(id string, result approvalplan.StepResult) (*Denial, error) {
+	switch result.Status {
+	case approvalplan.StepIndeterminate:
+		return newDenial(VerdictExecutionIndeterminate), fmt.Errorf("tools: approval request %s: %s: the command may have run; do not re-run it, ask a human to check the host", id, result.Annotation)
+	case approvalplan.StepExpiredUnexecuted:
+		return newDenial(VerdictExpiredUnexecuted), fmt.Errorf("tools: approval request %s: %s; nothing ran (executed_ordinals []). Do not resubmit automatically: ask the user, then submit a fresh request, which needs a new approval", id, result.Annotation)
+	case approvalplan.StepStaleTarget:
+		return newDenial(VerdictStaleTarget), fmt.Errorf("tools: approval request %s: %s; nothing ran. A human checks the server's registry entry (sshgate.list_servers) before a fresh request", id, result.Annotation)
+	}
+	return nil, fmt.Errorf("tools: approval request %s: %s; nothing ran", id, result.Annotation)
 }
 
 // readOnlyWriteErr is the actionable error for a write aimed at a

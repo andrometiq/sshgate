@@ -8,11 +8,12 @@
 // re-hashing what it receives, and an atomic in-place replace of its own
 // binary inode.
 //
-//   Runner.UpdateGate(alias)
+//   Runner.UpdateGate(alias, reason)
 //     -> reads the operator's locally-staged gate binary ONCE (hash+bytes)
-//     -> sign.Client -> real signer.Daemon (auto-approve backend stands in
-//        for the Telegram tap) mints a signature committing to that SHA-256
-//     -> RunWithStdin streams the exact approved bytes over real SSH
+//     -> the v2 approval client submits a signed_admin step committing to
+//        that SHA-256; the real signer (auto-approve stands in for the
+//        Telegram tap) releases its signature at Claim
+//     -> RunPhasedTo streams the exact approved bytes over real SSH
 //     -> gate handleUpdate re-hashes, ELF/arch/size-checks, backs up to
 //        gate.bak, atomically replaces ~/.sshgate-gate/gate, prints the
 //        SSHGATE_UPDATED marker.
@@ -197,16 +198,20 @@ func TestUpdateGate_Integration_HappyPath(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("registry.Add: %v", err)
 	}
+	// update_gate is its own v2 coordinator (A13b c5), wired as production
+	// wires it; the helper's lifecycle is A13b c9's.
 	runner := &tools.Runner{
 		Servers:        servers,
 		Sign:           &signpkg.Client{SocketPath: socket, Timeout: 15 * time.Second},
+		Approvals:      &signpkg.ApprovalClient{SocketPath: socket},
 		SSH:            sshClient,
+		Phased:         sshClient,
 		SSHStdin:       sshClient, // same *ssh.Client as SSH (production wires both)
 		StagedGatePath: newBin,
 		WriteTTLSec:    60,
 	}
 
-	out, err := runner.UpdateGate(ctx, tools.UpdateGateInput{Alias: "upd"})
+	out, err := runner.UpdateGate(ctx, tools.UpdateGateInput{Alias: "upd", Reason: "phase 5 gate update"})
 	if err != nil {
 		t.Fatalf("UpdateGate: %v", err)
 	}
@@ -239,7 +244,7 @@ func TestUpdateGate_Integration_HappyPath(t *testing.T) {
 	// replaced binary is a functional Tier-2 gate.
 	const marker = "new-gate-works"
 	const remoteFile = "/tmp/new_gate_ok"
-	wOut, err := runner.Run(ctx, tools.RunInput{Alias: "upd", Command: "echo " + marker + " > " + remoteFile})
+	wOut, err := runner.Run(ctx, tools.RunInput{Alias: "upd", Command: "echo " + marker + " > " + remoteFile, Reason: "prove the new gate runs a signed write"})
 	if err != nil {
 		t.Fatalf("post-update signed write Run: %v", err)
 	}

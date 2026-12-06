@@ -243,10 +243,14 @@ func TestPhase4RevokeServer_FullCycle(t *testing.T) {
 	}
 	signClient := &signpkg.Client{SocketPath: socketPath, Timeout: 15 * time.Second}
 
+	// revoke_server is its own v2 coordinator (A13b c5), wired as
+	// production wires it; the helper's lifecycle is A13b c9's.
 	runner := &tools.Runner{
 		Servers:        servers,
 		Sign:           signClient,
+		Approvals:      &signpkg.ApprovalClient{SocketPath: socketPath},
 		SSH:            sshClient,
+		Phased:         sshClient,
 		WriteTTLSec:    60,
 		SignerSockPath: socketPath,
 	}
@@ -293,9 +297,12 @@ func TestPhase4RevokeServer_FullCycle(t *testing.T) {
 	}
 
 	// --- revoke ---
-	revokeOut, err := runner.RevokeServer(ctx, tools.RevokeServerInput{Alias: "phase4"})
+	revokeOut, err := runner.RevokeServer(ctx, tools.RevokeServerInput{Alias: "phase4", Reason: "phase 4 revoke cycle"})
 	if err != nil {
 		t.Fatalf("RevokeServer: %v", err)
+	}
+	if revokeOut.ExecutionStatus != "succeeded" {
+		t.Errorf("ExecutionStatus = %q; want succeeded", revokeOut.ExecutionStatus)
 	}
 	if !revokeOut.RemoteCleaned {
 		t.Errorf("RemoteCleaned = false; want true")

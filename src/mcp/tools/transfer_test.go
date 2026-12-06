@@ -8,6 +8,7 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -428,4 +429,36 @@ func TestTransfer_NilXferErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Xfer is nil") {
 		t.Fatalf("err = %v; want a nil-Xfer error", err)
 	}
+}
+
+// fakeStdinSSH is a Runner.SSHStdin (StdinRunner) stub that records the
+// streamed stdin bytes and returns a canned result.
+// (read-once), and returns a canned success/deny result.
+type fakeStdinSSH struct {
+	mu       sync.Mutex
+	called   bool
+	gotCmd   string
+	gotHost  string
+	gotUser  string
+	gotPort  int
+	gotStdin []byte
+	stdout   []byte
+	stderr   []byte
+	exit     int
+	err      error
+}
+
+func (f *fakeStdinSSH) RunWithStdin(_ context.Context, host, user string, port int, cmd string, stdin io.Reader) ([]byte, []byte, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.called = true
+	f.gotCmd = cmd
+	f.gotHost = host
+	f.gotUser = user
+	f.gotPort = port
+	if stdin != nil {
+		b, _ := io.ReadAll(stdin)
+		f.gotStdin = b
+	}
+	return f.stdout, f.stderr, f.exit, f.err
 }

@@ -563,13 +563,25 @@ func (s *Server) revokeServerHandler(ctx context.Context, _ *mcpsdk.CallToolRequ
 	out, err := s.Runner.RevokeServer(ctx, in)
 	if err != nil {
 		s.Logger.Printf("revoke_server alias=%s err=%v", in.Alias, err)
-		return nil, out, err
+		res, err := adminError(err, out.AdminExecution)
+		return res, out, err
 	}
 	s.Logger.Printf("revoke_server alias=%s remote_cleaned=%v registry_removed=%v",
 		out.Alias, out.RemoteCleaned, out.RegistryRemoved)
 	return &mcpsdk.CallToolResult{
 		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: formatRevokeServerSummary(out)}},
 	}, out, nil
+}
+
+// adminError is an admin tool's error result that keeps its structured
+// output (A13b c5): IsError with the error text. The output is kept only when
+// it says what the request did or carries a Denial; otherwise the error stays
+// a plain tool error (nil result).
+func adminError(err error, ex tools.AdminExecution) (*mcpsdk.CallToolResult, error) {
+	if ex.Denial == nil && ex.RequestID == "" {
+		return nil, err
+	}
+	return &mcpsdk.CallToolResult{IsError: true, Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: err.Error()}}}, nil
 }
 
 // formatRevokeServerSummary renders a short human summary for the
@@ -595,7 +607,8 @@ func (s *Server) updateGateHandler(ctx context.Context, _ *mcpsdk.CallToolReques
 	out, err := s.Runner.UpdateGate(ctx, in)
 	if err != nil {
 		s.Logger.Printf("update_gate alias=%s err=%v", in.Alias, err)
-		return nil, out, err
+		res, err := adminError(err, out.AdminExecution)
+		return res, out, err
 	}
 	s.Logger.Printf("update_gate alias=%s new_hash=%s size=%d rev=%s verified_alive=%v",
 		out.Alias, out.NewHash, out.Size, out.Revision, out.VerifiedAlive)

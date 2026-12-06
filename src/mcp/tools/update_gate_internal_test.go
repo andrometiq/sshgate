@@ -5,68 +5,6 @@ import (
 	"testing"
 )
 
-// TestUpdateReason pins the operator-facing Build line update_gate threads into
-// CmdReq.Reason. Shape (spec §5.2/§11.8 task 4):
-// "<staged-basename> · version <staged> · running version <running>" — no
-// "(time)" (vcs stamping is off under the release recipe), always non-empty, and
-// an unknown staged/running version renders "version unknown". This string
-// renders verbatim on the signer banner's "Build:" line
-// (backend/telegram_update_test.go).
-func TestUpdateReason(t *testing.T) {
-	t.Parallel()
-	const basename = "sshgate-gate-linux-amd64"
-	cases := []struct {
-		name       string
-		basename   string
-		stagedVer  string
-		runningVer string
-		want       string
-	}{
-		{
-			name:       "full — matches the telegram Build-line fixture",
-			basename:   basename,
-			stagedVer:  "v1.3.0",
-			runningVer: "v1.2.9",
-			want:       "sshgate-gate-linux-amd64 · version v1.3.0 · running version v1.2.9",
-		},
-		{
-			name:       "unknown staged version still shows the running version (downgrade cue survives a stripped marker)",
-			basename:   basename,
-			stagedVer:  "unknown",
-			runningVer: "v1.2.9",
-			want:       "sshgate-gate-linux-amd64 · version unknown · running version v1.2.9",
-		},
-		{
-			name:       "empty staged version renders version unknown",
-			basename:   basename,
-			stagedVer:  "",
-			runningVer: "v1.2.9",
-			want:       "sshgate-gate-linux-amd64 · version unknown · running version v1.2.9",
-		},
-		{
-			name:       "running version unknown still threads through",
-			basename:   basename,
-			stagedVer:  "v1.3.0",
-			runningVer: "unknown",
-			want:       "sshgate-gate-linux-amd64 · version v1.3.0 · running version unknown",
-		},
-		{
-			name:       "empty running version renders version unknown",
-			basename:   basename,
-			stagedVer:  "v1.3.0",
-			runningVer: "",
-			want:       "sshgate-gate-linux-amd64 · version v1.3.0 · running version unknown",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := updateReason(tc.basename, tc.stagedVer, tc.runningVer); got != tc.want {
-				t.Errorf("updateReason(%q,%q,%q) = %q; want %q", tc.basename, tc.stagedVer, tc.runningVer, got, tc.want)
-			}
-		})
-	}
-}
-
 // TestParseUpdatedMarker pins parsing of the gate's success marker
 // "SSHGATE_UPDATED sha256=<hex> size=<n> rev=<vcs-or-unknown>".
 func TestParseUpdatedMarker(t *testing.T) {
