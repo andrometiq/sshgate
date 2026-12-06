@@ -29,10 +29,13 @@ sudo env \
   SIGNER_SERVER_BOOTSTRAP_OPERATORS=alice,bob \
   SIGNER_SERVER_MACHINE_CLIENT_ID=alice \
   SIGNER_SERVER_REQUIRED_APPROVALS=1 \
+  SIGNER_SERVER_BOOTSTRAP_ADMIN=carol \
   ./install/deploy.sh
 ```
 
-The installer creates an unprivileged service account, a private SQLite database, a 0600 bearer token, a 0600 Ed25519 signing key, the initial TOTP operators, and a hardened systemd unit with the approval UI enabled. With self-approval disabled (the default), the requester and at least one other operator are required for a one-approval policy. Each new operator's TOTP URI and secret are written once to a 0600 `bootstrap-<operator>.txt` artifact under the state directory. Read it directly into the operator's authenticator, then securely remove it; never copy it to shell history, chat, or source control.
+`SIGNER_SERVER_BOOTSTRAP_ADMIN` is optional. It names one admin account (see Roles below), which must not be in the operator roster.
+
+The installer creates an unprivileged service account, a private SQLite database, a 0600 bearer token, a 0600 Ed25519 signing key, the initial TOTP operators and the optional admin, and a hardened systemd unit with the approval UI enabled. With self-approval disabled (the default), the requester and at least one other operator are required for a one-approval policy. Each new operator's TOTP URI and secret are written once to a 0600 `bootstrap-<operator>.txt` artifact under the state directory. Read it directly into the operator's authenticator, then securely remove it; never copy it to shell history, chat, or source control.
 
 The installer deliberately does not configure TLS. Route the exact `SIGNER_SERVER_RP_ORIGIN` to `127.0.0.1:8443`, then open that origin in a browser and sign in with the bootstrapped TOTP code.
 
@@ -42,9 +45,11 @@ Important generated files:
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519` — master private key; never copy to a laptop.
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519.pub` — copy to `~/.config/sshgate/pubkey-distrib/gate.pub` on each laptop (where `sshgate add` looks for the gate signing public key) before provisioning hosts.
 - `/var/lib/sshgate-signer-server/state.db` — approval, operator, factor, session, and audit-index state.
-- `/var/lib/sshgate-signer-server/bootstrap-<operator>.txt` — one-time 0600 TOTP enrollment artifact; remove after enrollment.
+- `/var/lib/sshgate-signer-server/bootstrap-<operator>.txt`, and `bootstrap-<admin>.txt` for the admin — one-time 0600 TOTP enrollment artifact; remove after enrollment.
+  - A partial artifact left by a crash is refused until you remove it; the next run then writes a new one.
+  - An artifact left over from an older database is refused too: remove it before bootstrapping that name again.
 
-Re-running the installer preserves all keys and the database. An incomplete signing-key pair is a hard failure rather than an implicit rotation.
+Re-running the installer preserves all keys and the database. An incomplete signing-key pair is a hard failure rather than an implicit rotation. The installer checks its settings before it needs root, then stops a running service before any bootstrap and starts the new binary at the end. A failed install leaves the service stopped; fix the cause and rerun.
 
 ## Add an operator
 
@@ -59,6 +64,22 @@ sudo -u sshgate-signer-server \
   --rp-id signer.example.com \
   --rp-origin https://signer.example.com
 ```
+
+## Add an admin
+
+Upgrade the server and restart it first: an older binary lets an admin vote on legacy requests. Then run the bootstrap as the service account, with the output file in the state directory:
+
+```bash
+sudo -u sshgate-signer-server \
+  /usr/local/bin/sshgate-signer-server \
+  --bootstrap-admin carol \
+  --bootstrap-output-file /var/lib/sshgate-signer-server/bootstrap-carol.txt \
+  --db /var/lib/sshgate-signer-server/state.db \
+  --rp-id signer.example.com \
+  --rp-origin https://signer.example.com
+```
+
+The command prints only its outcome (`created`, `resumed` or `unchanged`), never the secret. Read the artifact as root (`sudo cat <path>`), load it into the admin's authenticator, then delete it. A name that already belongs to an operator is refused; an account's role never changes. There is no command to remove an account or reset its factor yet.
 
 Factor changes after bootstrap require an authenticated session plus a fresh current TOTP proof. Successful TOTP timesteps are one-use across login, factor changes, and approval step-up; after signing in, wait for the authenticator code to rotate before re-authenticating. HTTP self-bootstrap is intentionally absent.
 
@@ -227,15 +248,15 @@ is at least once: deduplicate by `event_key`. The installer uses journald;
 configure collection and retention on the host. The separate permanent-policy
 audit file remains required for the policy plane.
 
-Admin bootstrap is temporarily disabled until A11 enforces the legacy human
-vote handler's operator-role check. The installer refuses any nonempty
-`SIGNER_SERVER_BOOTSTRAP_ADMIN`, and signer-server refuses `--bootstrap-admin`,
-before creating an account or enrollment artifact. Both errors point here.
-The v2 engine already excludes admins from votes and quorum; the v1 handler
-does not yet enforce that boundary. Do not provision admin accounts through
-another path on this intermediate build. Ordinary operator bootstrap remains
-available.
-
 Starting this version migrates SQLite forward, including approval records and
 the legacy-expiry outbox. Back up the database before upgrade; do not run an older
 binary against the migrated database. Upgrade the signer before its clients.
+
+## Roles
+
+Operators approve and deny, and count toward N. Admins can sign in, read the
+approval views and cancel a pending request, one at a time; they never approve,
+deny or count toward N, and the UI disables their vote buttons. Accounts are
+created only offline (`--bootstrap-operator`, `--bootstrap-admin`). Each start
+with the UI logs one `account roster:` line naming the operators and admins;
+read it with `journalctl -u sshgate-signer-server`.
