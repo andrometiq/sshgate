@@ -177,10 +177,18 @@ phase-end reviews for Phases A–D; and #22 Phases 5–7 (plans on `main`). Thei
    race suite and `make test-integration` passed on the integration tip after the last merges. The
    suite caught one test outside the lanes' own packages (`TestXferE2E_GrepTheLogs`), ported in
    `a870bfd`: run the whole suite after every merge batch, not only the lane's packages.
-2. Merge `main` (v0.1.6) into the integration branch. Expect conflicts in `VERSION`,
-   `CHANGELOG.md` and the version sites (`01d6d8d` on `main` shows every site; `make verify-dist`
-   checks the manifests). Never hand-merge
-   `dist/gate/`: it is only ever regenerated with `make release-gate`, at the v0.2 cut.
+2. Merge `main` (v0.1.6) into the integration branch. A trial merge on 2026-12-06 conflicts in
+   nine files: `CHANGELOG.md` (keep `main`'s `[0.1.6]` entry and this branch's `[Unreleased]`;
+   both sides carry the same macOS-build Fixed line, so keep one), `Makefile` and `README.md`
+   (keep this branch's side: it has the same macOS fix plus the executor and closure targets),
+   `owner_file_test.go` in `src/signer-server/cmd/sshgate-signer-server` (keep this branch's
+   side: its `bootstrapArtifact` has `Role` and `Account`), `docs/BUILD-PLAN.md` (keep this
+   branch's v0.2 status; take `main`'s v0.1.6 facts), and four files in `docs/plans/v0.2/`
+   (`README.md`, `approval-lifecycle-spec.md`, `wave3-gap-rulings.md`, `wave3-lanes.md`: keep this
+   branch's side; `main` holds an older snapshot). The version sites follow `01d6d8d` on `main`
+   (`make verify-dist` checks the manifests). Never hand-merge `dist/gate/`: it is only ever
+   regenerated with `make release-gate`, at the v0.2 cut. Afterwards run `make vet`,
+   `make verify-darwin-build` and the whole race suite.
 3. C2: build the fallback. `Load`, `ApplyJobVerified` and `EncodeR2Stored` come off `Service.mu`,
    so only the record write is serialized. Then re-run `TestExecutorContention` (build tag
    `sshgate_perf`) three times on ext4 with plenty of free disk, and record the numbers in the
@@ -442,8 +450,8 @@ Before the first tag (v0.2's, or v0.1.6's if that is tagged first):
   OIDC from the repository, so the registry may refuse a name outside the `andrometiq` namespace
   (not yet checked against the registry). Settle the name and the URLs first.
 - A darwin build check: `release.yml` builds `sshgate-mcp`, `sshgate-signer-telegram`,
-  `sshgate-signer-server` and `sshgate` for macOS (amd64 and arm64), so cross-build those four
-  with `GOOS=darwin` and `CGO_ENABLED=0`.
+  `sshgate-signer-server` and `sshgate` for macOS (amd64 and arm64); `make verify-darwin-build`
+  cross-builds those four with `GOOS=darwin` and `CGO_ENABLED=0`, and must pass.
 
 **How to resume.**
 1. `git checkout feat/76-65-approval-lifecycle` (or a worktree of it). Read this section, then
