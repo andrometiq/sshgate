@@ -4,8 +4,8 @@
 - **Date:** 2026-10-03.
 - **Repo:** this repository.
 - **Grounded at:** `fb515f9` (r2–r4.1) and `53c2ed6` (r5). `53c2ed6` is `fb515f9` plus WORKLOG-only commits, so the code is identical. (r5.2) r5.2's cites were re-read at `4314626`; `git diff 53c2ed6 4314626 -- internal pkg src/signer src/mcp` is empty, so they hold at `53c2ed6` too. (r5.3) r5.3's new cites were read at `4314626`. `git diff 4314626 366ba07` (#22 phase 1, now on the branch) touches nothing in `internal`, `pkg`, `src/signer` or `src/gate/verify.go`, but it moves `src/gate/cmd/sshgate-gate/main.go` (the `gate.VerifySigned` call is at `:216` and its exit-65 return at `:225`; `:213` and `:222` at `4314626`) and edits `src/mcp/server.go` and `src/mcp/tools/{denial,denial_shape_test,run}.go`, which A0 re-grounds (A13b's Denial count is corrected below). (r5.4) r5.4's cites were read at `366ba07`. (r5.5) So were r5.5's. (r5.6) So were r5.6's. (r5.7) So were r5.7's. (r5.8) So were r5.8's.
-- **Design:** `local-workspace/release-2026-07-04/SPEC-76-65-approval-lifecycle-2026-07-19.md` (v5). The owner ratified it on 2026-10-02 with K1–K20 unchanged.
-- **State model:** `local-workspace/release-2026-10-02/STATE-MODEL-76-65.md` (how r4.1's state actually worked, and why three reviews kept finding defects in it).
+- **Design:** the base spec v5, committed as `docs/plans/v0.2/approval-lifecycle-base-spec-v5.md` on the integration branch `feat/76-65-approval-lifecycle`. The owner ratified it on 2026-10-02 with K1–K20 unchanged.
+- **State model:** `docs/plans/v0.2/approval-lifecycle-state-model.md` on the integration branch (how r4.1's state actually worked, and why three reviews kept finding defects in it).
 - **Constraint source:** the Unit-3 design v21 (`…/UNIT3-HOSTED-POLICY-DESIGN-2026-08-16-v21.md`).
 - **Out of scope:** #22 and design Phase E. This plan neither analyses nor plans them.
 

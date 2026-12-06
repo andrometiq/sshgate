@@ -1,5 +1,10 @@
 # v0.2 detailed plans
 
+> **Older snapshot.** The current v0.2 plans and status are on the integration branch
+> `feat/76-65-approval-lifecycle`, which also holds the base design these files cite as local
+> files (`approval-lifecycle-base-spec-v5.md`, `approval-lifecycle-state-model.md`,
+> `approval-lifecycle-time-redesign.md`). Read them there.
+
 These files are the binding detail behind `docs/BUILD-PLAN.md` for the v0.2 release. Status
 and the resume procedure are in [BUILD-PLAN.md § Release v0.2](../../BUILD-PLAN.md#release-v02-paused-2026-10-23).
 
