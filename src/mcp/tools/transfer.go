@@ -1,31 +1,36 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
-	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
+	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 )
 
 // TransferInput is the JSON input to sshgate.transfer. The agent supplies ONLY
-// display aliases + paths (+ optional mode). It NEVER supplies pubkeys, host
-// fingerprints, or an xferID: the MCP sources the fingerprints from its TRUSTED
-// registry and the signer sources the pubkeys + mints the xferID from ITS
-// registry — the whole anti-MITM guarantee.
+// display aliases + paths (+ optional mode) and its reason. It NEVER supplies
+// pubkeys, host fingerprints, or an xferID: the MCP sources the fingerprints
+// from its TRUSTED registry and the signer sources the pubkeys + mints the
+// xferID from ITS registry — the whole anti-MITM guarantee.
 type TransferInput struct {
 	SrcAlias  string `json:"src_alias" jsonschema:"registered alias of the SOURCE server (holds the secret file)"`
 	SrcPath   string `json:"src_path" jsonschema:"absolute path of the secret file on the source server to read"`
 	DestAlias string `json:"dest_alias" jsonschema:"registered alias of the DESTINATION server (receives the secret file)"`
 	DestPath  string `json:"dest_path" jsonschema:"absolute path on the destination server to write the secret file"`
 	Mode      string `json:"mode,omitempty" jsonschema:"octal file mode for the written file (default 0600; only 0600 is accepted today)"`
+	// Reason is the request-level intent the approval needs (E12).
+	Reason string `json:"reason,omitempty" jsonschema:"Agent-stated intent for the whole request (required for any approval; 1–500 bytes, one line). Shown to the approver as unverified."`
 }
 
 // TransferOutput is METADATA ONLY. It carries NO stdout, NO envelope, NO
 // plaintext — the transferred secret value never appears in the tool result.
+// XferID and Bytes are set only when the destination confirmed the approved
+// transfer (row T16).
 type TransferOutput struct {
 	SrcAlias  string `json:"src_alias"`
 	SrcPath   string `json:"src_path"`
@@ -33,57 +38,27 @@ type TransferOutput struct {
 	DestPath  string `json:"dest_path"`
 	Mode      string `json:"mode"`
 	XferID    string `json:"xfer_id"`
-	Bytes     int64  `json:"bytes"`     // length only (from the RECV marker); never the value
-	AuthMode  string `json:"auth_mode"` // always "human" on a transfer approval
+	Bytes     int64  `json:"bytes"`     // length only (from the RECV receipt); never the value
+	AuthMode  string `json:"auth_mode"` // the approved request's auth_mode (A1a-auth)
+	AdminExecution
 }
 
-// TransferTTLSec is the sig-validity window for both legs — set to the
-// sigwire.MaxSigValidity cap (300s) for ample margin across two SSH round-trips
-// after one human tap. A longer window is harmless: re-presenting a SEND leg
-// re-seals identical ciphertext, a RECV leg re-writes identical plaintext (both
-// idempotent), exactly like update_gate's replay reasoning.
-const TransferTTLSec = 300
-
 // xferReceivedMarkerPrefix is the token the destination gate prints on a
-// successful RECV. The MCP requires it (and a matching xferID) before trusting
-// that the write took.
+// successful RECV.
 const xferReceivedMarkerPrefix = "SSHGATE_XFER_RECEIVED"
 
 // Transfer moves a secret file from one registered server to another,
-// end-to-end encrypted through the gate. The agent supplies only display
-// aliases + paths; the MCP sources the two host fingerprints from its TRUSTED
-// registry and the signer sources the recipient box key + sender identity key
-// from ITS registry (and mints the xferID), so a rogue agent can neither
-// substitute a recipient key nor correlate a stale leg. The value is sealed on
-// the source gate, RELAYED by the MCP as opaque ciphertext (SEND stdout → RECV
-// stdin), and opened on the destination gate — it NEVER reaches the agent, the
-// tool result, or any log.
-//
-// Flow (P3 spec §2.2):
-//
-//  1. Nil-checks + empty-field checks.
-//  2. Resolve BOTH aliases via r.Servers.Get; unknown ⇒ friendly error.
-//  3. Read-only short-circuit BEFORE any tap: a signed leg to a Tier-1 box is
-//     denied 77 locally, so short-circuit whichever side is read-only.
-//  4. r.checkKeyReady() (MCP SSH key present).
-//  5. Default mode to 0600.
-//  6. One human approval → two signed host-bound legs (fps from the registry).
-//  7. Run SEND on the source gate, CAPTURING stdout (the envelope).
-//  8. Relay: run RECV on the dest gate feeding the envelope on stdin.
-//  9. Parse + verify the RECV marker (present AND xfer == the approved id).
-//  10. Return METADATA ONLY — no stdout, no envelope, no plaintext.
+// end-to-end encrypted through the gate, as one v2 transfer job step with two
+// signed legs (spec A13b c6; design §1.2). The agent supplies only aliases,
+// paths and its reason; the target routes and host fingerprints come from the
+// TRUSTED registry, and the signer freezes the legs (keys, xferID) from ITS
+// registry. The synchronous coordinator submits, waits, claims, checks both
+// legs against the draft, runs SEND then RECV (SEND stdout, the sealed
+// envelope, relayed on RECV stdin) and reports. The value NEVER reaches the
+// agent, the tool result, or any log.
 func (r *Runner) Transfer(ctx context.Context, in TransferInput) (TransferOutput, error) {
 	if r.Servers == nil {
 		return TransferOutput{}, errors.New("tools: Servers is nil")
-	}
-	if r.Xfer == nil {
-		return TransferOutput{}, errors.New("tools: Xfer is nil")
-	}
-	if r.SSH == nil {
-		return TransferOutput{}, errors.New("tools: SSH is nil")
-	}
-	if r.SSHStdin == nil {
-		return TransferOutput{}, errors.New("tools: SSHStdin is nil")
 	}
 	if in.SrcAlias == "" {
 		return TransferOutput{}, errors.New("tools: src_alias is empty")
@@ -106,135 +81,47 @@ func (r *Runner) Transfer(ctx context.Context, in TransferInput) (TransferOutput
 	if !ok {
 		return TransferOutput{}, fmt.Errorf("tools: unknown destination server alias %q (check sshgate.list_servers)", in.DestAlias)
 	}
-
-	// A read-only (Tier-1) box has no signer pubkey, so it denies every signed
-	// command locally (exit 77). Short-circuit BEFORE any Telegram tap so a
-	// guaranteed no-op never wastes a human approval — mirrors runWrite /
-	// update_gate. SEND lands on the source; RECV lands on the destination.
-	if srcEntry.ReadOnly {
-		return TransferOutput{}, readOnlyWriteErr(in.SrcAlias, "")
-	}
-	if destEntry.ReadOnly {
-		return TransferOutput{}, readOnlyWriteErr(in.DestAlias, "")
-	}
-
-	// A transfer before /sshgate:setup cannot succeed (no key, no signer):
-	// surface the same actionable guidance the read/write paths use.
-	if err := r.checkKeyReady(); err != nil {
-		return TransferOutput{}, err
-	}
-
 	mode := in.Mode
 	if mode == "" {
-		mode = "0600"
+		mode = approvalplan.TransferMode
+	}
+	out := TransferOutput{SrcAlias: in.SrcAlias, SrcPath: in.SrcPath, DestAlias: in.DestAlias, DestPath: in.DestPath, Mode: mode,
+		AdminExecution: noneExecuted()}
+
+	// A read-only (Tier-1) box has no signer pubkey, so it denies every signed
+	// leg (exit 77): refuse before any approval. SEND lands on the source,
+	// RECV on the destination.
+	for _, side := range []struct {
+		alias    string
+		readOnly bool
+	}{{in.SrcAlias, srcEntry.ReadOnly}, {in.DestAlias, destEntry.ReadOnly}} {
+		if side.readOnly {
+			out.Denial = newDenial(VerdictReadOnlyServer)
+			return out, readOnlyWriteErr(side.alias, "")
+		}
+	}
+	if denial, err := reasonDenial(in.Reason); err != nil {
+		out.Denial = denial
+		return out, err
+	}
+	// A transfer before /sshgate:setup cannot succeed (no key, no signer).
+	if err := r.checkKeyReady(); err != nil {
+		return out, err
 	}
 
-	reqID, err := newRequestID()
-	if err != nil {
-		return TransferOutput{}, fmt.Errorf("tools: request id: %w", err)
-	}
-
-	// One human approval → two host-bound signed legs. The fingerprints come
-	// from the TRUSTED registry entries (never an agent parameter); the signer
-	// sources the pubkeys + mints the xferID from ITS own registry.
-	res, err := r.Xfer.Transfer(ctx, reqID, signpkg.TransferReq{
-		SrcAlias:  in.SrcAlias,
-		SrcFP:     srcEntry.Fingerprint,
-		SrcPath:   in.SrcPath,
-		DestAlias: in.DestAlias,
-		DestFP:    destEntry.Fingerprint,
-		DestPath:  in.DestPath,
-		Mode:      mode,
-		TTLSec:    TransferTTLSec,
+	ex, step, err := r.adminJob(ctx, in.Reason, nil, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
+		return jobplan.BuildTransfer(o, registry.Snapshot(in.SrcAlias, srcEntry), in.SrcPath, registry.Snapshot(in.DestAlias, destEntry), in.DestPath, mode)
 	})
+	out.AdminExecution = ex
 	if err != nil {
-		// Preserve the shared sentinels (denied/timeout/permission/unreachable/
-		// verdict-unknown) so the MCP layer maps the outcome correctly.
-		return TransferOutput{}, r.remediateSignErr(err)
+		if step != nil && step.Outcome.Message != "" {
+			// A gate exit's text: SEND (T6) or RECV (T12) (design §1.6).
+			err = fmt.Errorf("tools: approval request %s: %s", ex.RequestID, step.Outcome.Message)
+		}
+		return out, err
 	}
-
-	wireSend := res.Send.Sig + " " + res.Send.Cmd
-	wireRecv := res.Recv.Sig + " " + res.Recv.Cmd
-
-	// Run the SEND leg on the SOURCE gate, capturing stdout (the envelope). The
-	// envelope lives ONLY in this local variable — it is relayed to the RECV
-	// leg's stdin, never logged, never returned. On any error we surface
-	// metadata only (exit code) — NEVER sendOut/sendErr, which could carry the
-	// envelope.
-	sendOut, _, sendExit, err := r.SSH.Run(ctx, srcEntry.Host, srcEntry.User, srcEntry.Port, wireSend)
-	if err != nil {
-		return TransferOutput{}, fmt.Errorf("tools: ssh transfer send: %w (exit=%d)", err, sendExit)
-	}
-	if sendExit != 0 {
-		return TransferOutput{}, fmt.Errorf("tools: %s", xferSendExitNote(sendExit))
-	}
-
-	// Relay: run the RECV leg on the DEST gate, feeding the envelope on stdin.
-	recvOut, recvErr, recvExit, err := r.SSHStdin.RunWithStdin(ctx, destEntry.Host, destEntry.User, destEntry.Port, wireRecv, bytes.NewReader(sendOut))
-	if err != nil {
-		return TransferOutput{}, fmt.Errorf("tools: ssh transfer recv: %w (exit=%d)", err, recvExit)
-	}
-	if recvExit != 0 {
-		// recvErr is a generic gate stderr line (never plaintext/envelope), so
-		// it is safe to include for diagnosis; the envelope/stdin are never
-		// echoed. Trim to a single clean line.
-		return TransferOutput{}, fmt.Errorf("tools: %s (gate: %q)", xferRecvExitNote(recvExit), strings.TrimSpace(string(recvErr)))
-	}
-
-	// The dest gate confirms with a metadata-only marker; require it present
-	// AND that the confirmed xferID equals the approved one.
-	gotXferID, nbytes, ok := parseXferReceivedMarker(string(recvOut))
-	if !ok {
-		return TransferOutput{}, fmt.Errorf(
-			"tools: destination gate did not confirm the transfer (missing %s marker; exit=%d)", xferReceivedMarkerPrefix, recvExit)
-	}
-	if gotXferID != res.XferID {
-		return TransferOutput{}, fmt.Errorf(
-			"tools: destination confirmed a DIFFERENT transfer id than approved (approved=%s confirmed=%s) — refusing to report success", res.XferID, gotXferID)
-	}
-
-	return TransferOutput{
-		SrcAlias:  in.SrcAlias,
-		SrcPath:   in.SrcPath,
-		DestAlias: in.DestAlias,
-		DestPath:  in.DestPath,
-		Mode:      mode,
-		XferID:    res.XferID,
-		Bytes:     nbytes,
-		AuthMode:  res.AuthMode,
-	}, nil
-}
-
-// xferSendExitNote maps a non-zero SEND-leg gate exit to remediation. It NEVER
-// echoes the gate's stdout (the envelope) or stderr. Codes per P3 spec §1.7:
-// 65 = data/crypto refusal, 70 = fs/key error, 77 = read-only/unsigned.
-func xferSendExitNote(exit int) string {
-	switch exit {
-	case 65:
-		return "the source gate refused the transfer send (exit 65): the signed leg failed to parse, or the source file was empty or over the size cap; nothing was sealed."
-	case 70:
-		return "the source gate could not read the source file or its transfer keys (exit 70): check src_path and that the source gate holds its xfer keys."
-	case 77:
-		return "the source gate denied the signed send (exit 77): read-only / no signer pubkey / missing signature — check sshgate.status."
-	default:
-		return fmt.Sprintf("the source gate refused the transfer send (exit %d).", exit)
-	}
-}
-
-// xferRecvExitNote maps a non-zero RECV-leg gate exit to remediation. Codes per
-// P3 spec §1.7: 65 = data/crypto refusal (parse / binding / attestation / cap),
-// 70 = fs/key error, 77 = read-only/unsigned.
-func xferRecvExitNote(exit int) string {
-	switch exit {
-	case 65:
-		return "the destination gate refused the transfer receive (exit 65): the signed leg failed to parse, the envelope was empty/oversize/malformed, or the crypto binding/attestation failed; nothing was written."
-	case 70:
-		return "the destination gate could not load its transfer keys or write the destination file (exit 70): check dest_path is writable and that the destination gate holds its xfer keys."
-	case 77:
-		return "the destination gate denied the signed receive (exit 77): read-only / no signer pubkey / missing signature — check sshgate.status."
-	default:
-		return fmt.Sprintf("the destination gate refused the transfer receive (exit %d).", exit)
-	}
+	out.XferID, out.Bytes, out.AuthMode = step.Receipt.XferID, step.Receipt.Bytes, ex.authMode
+	return out, nil
 }
 
 // parseXferReceivedMarker extracts the xferID + byte length from the dest

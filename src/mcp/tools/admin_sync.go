@@ -20,6 +20,8 @@ type AdminExecution struct {
 	Partial          bool    `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`
 	Annotation       string  `json:"annotation,omitempty" jsonschema:"what the gate's answer showed about the step"`
 	Denial           *Denial `json:"denial,omitempty"`
+
+	authMode string // the approved Summary's auth_mode (A1a-auth); transfer reports it
 }
 
 // noneExecuted is the output before any request: executed_ordinals is [].
@@ -48,7 +50,7 @@ func (r *Runner) adminJob(ctx context.Context, reason string, body []byte, build
 	job.stdin = body
 	res := job.execute(ctx)
 	id := job.draft.RequestID
-	ex.RequestID, ex.ApprovalStatus = id, string(res.summary.ApprovalStatus)
+	ex.RequestID, ex.ApprovalStatus, ex.authMode = id, string(res.summary.ApprovalStatus), res.summary.AuthMode
 	if res.run == nil {
 		ex.ExecutionStatus, ex.Denial = string(res.class), res.denial
 		return ex, nil, res.err

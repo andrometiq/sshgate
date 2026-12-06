@@ -624,11 +624,12 @@ func formatUpdateGateSummary(out tools.UpdateGateOutput) string {
 		out.Alias, out.NewHash, out.Size, out.Revision, out.VerifiedAlive)
 }
 
-// transferHandler is the typed handler for sshgate.transfer. A sign
-// denial/timeout (a human refused, or the signer was unreachable), an
-// unregistered/read-only alias, an SSH failure, and a marker/xferID mismatch
-// all surface as MCP tool errors (IsError=true) so Claude sees exactly why the
-// transfer did not happen; on success the structured TransferOutput carries
+// transferHandler is the typed handler for sshgate.transfer. A denial or
+// timeout, an unregistered/read-only alias, a leg that did not run and a
+// missing or wrong receipt all surface as MCP tool errors (IsError=true) so
+// Claude sees exactly why the transfer did not happen; once the call made a
+// request (or carries a Denial) the error keeps the structured TransferOutput
+// (execution_status, executed_ordinals; A13b c6). On success it carries
 // METADATA ONLY (xfer id, byte count, mode, auth mode).
 //
 // CONFIDENTIALITY. This handler NEVER calls s.LiveLog.Log (exactly like
@@ -644,7 +645,8 @@ func (s *Server) transferHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		// Metadata only — the aliases are non-secret; the error string never
 		// carries the envelope or plaintext (the tool guarantees it).
 		s.Logger.Printf("transfer src=%s dest=%s err=%v", in.SrcAlias, in.DestAlias, err)
-		return nil, out, err
+		res, err := adminError(err, out.AdminExecution)
+		return res, out, err
 	}
 	// METADATA ONLY — never the envelope, never the secret. Mirrors update_gate.
 	s.Logger.Printf("transfer src=%s dest=%s xfer=%s bytes=%d auth=%s", out.SrcAlias, out.DestAlias, out.XferID, out.Bytes, out.AuthMode)
@@ -662,14 +664,16 @@ func formatTransferSummary(out tools.TransferOutput) string {
 
 // requestGrantHandler is the typed handler for sshgate.request_grant. A
 // denial/timeout from the human (or a validation error) surfaces as an
-// MCP tool error so Claude sees exactly why the grant was not minted; on
+// MCP tool error so Claude sees exactly why the grant was not minted, with
+// the structured output once it names a request or a Denial (A13b c6); on
 // approval the structured RequestGrantOutput carries the grant id +
 // expiry.
 func (s *Server) requestGrantHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in tools.RequestGrantInput) (*mcpsdk.CallToolResult, tools.RequestGrantOutput, error) {
 	out, err := s.Runner.RequestGrant(ctx, in)
 	if err != nil {
 		s.Logger.Printf("request_grant alias=%s scope=%s err=%v", in.Alias, in.Scope, err)
-		return nil, tools.RequestGrantOutput{}, err
+		res, err := adminError(err, tools.AdminExecution{RequestID: out.RequestID, Denial: out.Denial})
+		return res, out, err
 	}
 	s.Logger.Printf("request_grant alias=%s scope=%s grant_id=%s expiry=%d",
 		out.Alias, out.Scope, out.GrantID, out.ExpiryUnix)

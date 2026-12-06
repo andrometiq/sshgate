@@ -202,17 +202,11 @@ type Runner struct {
 	// the server's logger; nil logs nothing.
 	Logger *log.Logger
 
-	// SSHStdin streams the new gate binary on the SSH session's stdin. It is
-	// used ONLY by update_gate (the one gated command that carries channel
-	// stdin); every other path uses SSH. Production wires the same
-	// *ssh.Client into both fields. A nil SSHStdin disables update_gate.
+	// SSHStdin and Xfer were v1's update_gate and transfer paths. No tool
+	// uses them since A13b c5 and c6 (both run through Approvals and Phased);
+	// production still wires them until the v1 clients go.
 	SSHStdin StdinRunner
-
-	// Xfer requests a box→box SECRET TRANSFER approval (one human tap → two
-	// signed, host-bound legs). Used ONLY by the transfer tool. Production
-	// wires the same *signpkg.Client already assigned to Sign. A nil Xfer
-	// disables transfer.
-	Xfer TransferClient
+	Xfer     TransferClient
 
 	// StagedGatePath is the absolute path to the operator's locally-staged
 	// gate binary (what `make install-local` writes to

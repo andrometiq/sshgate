@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,8 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
+	"github.com/karthikeyan5/sshgate/src/xfer"
+	"github.com/karthikeyan5/sshgate/src/xferwire"
 )
 
 // Parity table for the v2 port (spec A13b, approval-lifecycle-spec.md
@@ -92,6 +95,15 @@ var _ tools.ApprovalClient = (*fakeApprovals)(nil)
 // mask only after a Claim released signatures, an exact duplicate acked,
 // anything else invalid_report) and records each accepted body once.
 //
+// A transfer (c6) is frozen as the signer freezes it: xferBox and xferIdent
+// are the destination's box key and the source's identity key, the transfer
+// ID is minted, and the two legs are built with xferwire; Claim then signs
+// SEND and RECV (TS = decided_at, Exp = TS + 300). edit, when set, changes a
+// leg's payload before it is signed (a tampered leg). claimShift moves the
+// Claim's decided_at and its envelopes (another decision's signatures), and
+// answerID renames the request a Submit answer names. An approved grant gets
+// grant_id = request_id and grant_expires_at = decided_at + duration.
+//
 // Every call kind, every Submit body and every Report body is recorded,
 // resends included. fail, when set, is asked first with the call kind and its
 // 1-based count (mu held, so it may also decide the record); a non-nil answer
@@ -118,6 +130,11 @@ type fakeApprovals struct {
 	expire      bool
 	expireLag   time.Duration
 	instantWait bool
+	xferBox     *xfer.BoxKey
+	xferIdent   *xfer.IDKey
+	edit        func(leg int, p *sigwire.SigPayload)
+	claimShift  time.Duration
+	answerID    string
 
 	calls   []string
 	drafts  []approvalplan.ApprovalDraft
@@ -219,7 +236,15 @@ func (f *fakeApprovals) Submit(_ context.Context, draft approvalplan.ApprovalDra
 	if f.validity != 0 {
 		validity = f.validity
 	}
-	plan, err := approvalplan.FreezeDraft(draft, approvalplan.FreezeInputs{RequesterPrincipal: "uid:1000", Now: now, Validity: validity})
+	inputs := approvalplan.FreezeInputs{RequesterPrincipal: "uid:1000", Now: now, Validity: validity}
+	if draft.Transfer != nil {
+		transfer, err := f.freezeTransfer(*draft.Transfer)
+		if err != nil {
+			return approvalplan.Summary{}, err
+		}
+		inputs.Transfer = transfer
+	}
+	plan, err := approvalplan.FreezeDraft(draft, inputs)
 	if err != nil {
 		code := approvalplan.CodeInvalidRequest
 		if ce := (*approvalplan.CodeError)(nil); errors.As(err, &ce) {
@@ -248,7 +273,36 @@ func (f *fakeApprovals) Submit(_ context.Context, draft approvalplan.ApprovalDra
 	if f.lose != nil && f.lose(f.countLocked("submit")) {
 		return approvalplan.Summary{}, fmt.Errorf("%w: submit: fake", approvalwire.ErrResponseLost)
 	}
-	return f.summary, nil
+	answer := f.summary
+	answer.RequestID = cmp.Or(f.answerID, answer.RequestID)
+	return answer, nil
+}
+
+// freezeTransfer builds the signer's transfer inputs: snapshots of the two
+// keys, a minted transfer ID and the exact legs; the caller holds mu.
+func (f *fakeApprovals) freezeTransfer(x approvalplan.Transfer) (*approvalplan.TransferFreezeInputs, error) {
+	if f.xferBox == nil || f.xferIdent == nil {
+		return nil, fakeWireError(approvalplan.CodeInvalidRequest)
+	}
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return nil, err
+	}
+	id := base64.RawURLEncoding.EncodeToString(raw[:])
+	src, dst := x.Source.Target.TrustedHostFingerprint, x.Destination.Target.TrustedHostFingerprint
+	send, err := xferwire.EncodeSend(f.xferBox.Public(), id, dst, x.Source.Path)
+	if err != nil {
+		return nil, err
+	}
+	recv, err := xferwire.EncodeRecv(f.xferIdent.Public(), id, src, dst, x.Mode, x.Destination.Path)
+	if err != nil {
+		return nil, err
+	}
+	digest := strings.Repeat("ab", 32)
+	return &approvalplan.TransferFreezeInputs{
+		Source:      approvalplan.TransferKeySnapshot{HostFingerprint: src, Label: "source", PublicKey: f.xferIdent.PublicText(), EntryDigest: digest},
+		Destination: approvalplan.TransferKeySnapshot{HostFingerprint: dst, Label: "destination", PublicKey: f.xferBox.PublicText(), EntryDigest: digest},
+		TransferID:  id, SendCommand: send, RecvCommand: recv}, nil
 }
 
 func (f *fakeApprovals) nowLocked() time.Time {
@@ -264,6 +318,11 @@ func (f *fakeApprovals) decideLocked(status approvalplan.ApprovalStatus) {
 	f.summary.ApprovalStatus, f.summary.DecidedAt = status, &now
 	if status == approvalplan.ApprovalApproved {
 		f.summary.AuthMode = cmp.Or(f.authMode, "human")
+		if f.plan != nil && f.plan.StandingGrant != nil {
+			g := f.plan.StandingGrant
+			ends := now.Add(time.Duration(g.DurationSeconds) * time.Second)
+			f.summary.GrantID, f.summary.GrantExpiresAt = f.plan.RequestID, &ends
+		}
 	}
 }
 
@@ -348,28 +407,42 @@ func (f *fakeApprovals) Claim(_ context.Context, requestID, planHash string, tok
 		}
 	}
 	f.claims++
-	decided := *f.summary.DecidedAt
+	decided := f.summary.DecidedAt.Add(f.claimShift)
 	return approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &decided, Signatures: slices.Clone(f.signatures)}, f.done("claim")
 }
 
-// mint signs each signed step of the command job, in order, as the signer's
-// approval minter does; the caller holds mu.
+// mint signs each signed step of the command job, in order, or a transfer's
+// SEND and RECV legs, as the signer's approval minter does; the caller holds
+// mu.
 func (f *fakeApprovals) mint() error {
-	if f.plan.CommandJob == nil {
+	at := f.summary.DecidedAt.Add(f.claimShift).Unix()
+	var payloads []sigwire.SigPayload
+	switch {
+	case f.plan.CommandJob != nil:
+		for _, step := range f.plan.CommandJob.Steps {
+			if step.Route.Signed() {
+				payloads = append(payloads, sigwire.SigPayload{Cmd: step.ExactCommand, TS: at, Exp: at + int64(step.SignatureTTLSeconds),
+					Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == approvalplan.RouteSignedReveal})
+			}
+		}
+	case f.plan.Transfer != nil:
+		x := f.plan.Transfer
+		exp := at + int64(x.SignatureTTLSeconds)
+		payloads = []sigwire.SigPayload{{Cmd: x.SendCommand, TS: at, Exp: exp, Host: x.Source.Target.TrustedHostFingerprint},
+			{Cmd: x.RecvCommand, TS: at, Exp: exp, Host: x.Destination.Target.TrustedHostFingerprint}}
+	default:
 		return fakeWireError(approvalplan.CodeInvalidRequest)
 	}
-	at := f.summary.DecidedAt.Unix()
 	signatures := []string{}
-	for _, step := range f.plan.CommandJob.Steps {
-		if !step.Route.Signed() {
-			continue
-		}
+	for i, payload := range payloads {
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return err
 		}
-		payload := sigwire.SigPayload{Cmd: step.ExactCommand, TS: at, Exp: at + int64(step.SignatureTTLSeconds),
-			Nonce: hex.EncodeToString(nonce[:]), Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == approvalplan.RouteSignedReveal}
+		payload.Nonce = hex.EncodeToString(nonce[:])
+		if f.edit != nil {
+			f.edit(i, &payload)
+		}
 		body, err := json.Marshal(payload)
 		if err != nil {
 			return err
@@ -401,13 +474,21 @@ func (f *fakeApprovals) Report(_ context.Context, requestID, planHash string, to
 		return fakeWireError(approvalplan.CodeInvalidReport)
 	case f.final != nil && f.final.BodyDigest == body.BodyDigest:
 		return f.done("report")
-	case f.final != nil || rep.ReportSequence != 1 || !wellFormedReport(body, len(f.plan.CommandJob.Steps)) ||
+	case f.final != nil || rep.ReportSequence != 1 || !wellFormedReport(body, fakeStepCount(f.plan)) ||
 		len(body.ExecutedOrdinals) > 0 && f.claims == 0:
 		return fakeWireError(approvalplan.CodeInvalidReport)
 	}
 	f.final = &body
 	f.reports = append(f.reports, rep)
 	return f.done("report")
+}
+
+// fakeStepCount is the record's step count: a transfer is one step.
+func fakeStepCount(plan *approvalplan.ApprovalPlanV1) int {
+	if plan.CommandJob != nil {
+		return len(plan.CommandJob.Steps)
+	}
+	return 1
 }
 
 // wellFormedReport is the lifecycle's FinalReport check (approvalplan
