@@ -10,26 +10,8 @@ published; entries are ordered newest-first by version.
 
 ## [Unreleased]
 
-Phase 2 of the kernel read jail (work item #22): P2.1 and P2.2, released
-together.
-
 ### Added
 
-- **`gate doctor --pin --net=allow|deny [--accept-fs=network[,autofs]]`** pins
-  a host after a rehearsal: doctor builds test fixtures (a file, a named pipe,
-  Unix and TCP listeners, a running process, a `/tmp` file), runs a fixed probe
-  menu inside the exact read jail the pin would give, checks every effect from
-  outside, and writes the `jail` pin (0600, atomically) only if every check
-  passed; otherwise it exits 77 and writes nothing. A matching pin is left
-  unchanged. `--pin` also repairs a damaged pin or a leftover `jail-floor`.
-- **`SSHGATE_JAIL`**, an unsigned, unaudited verb that read-only hosts answer
-  too: one jail attempt of `:` and one JSON line saying how reads are enforced,
-  whether the host is pinned, whether reads have network, the Landlock ABI, the
-  read label and any denial reason. No byte the agent sends runs.
-- **The read label.** Doctor and the verb report what a read here is:
-  `classifier-only (jail available; pin to claim)` on an unpinned host with the
-  jail, `kernel-jailed (read-only label not enabled in this build)` on a pinned
-  one, `kernel-jailed, network open — not read-only` with `net=allow`, and so on.
 - **Hosted signer: `--bootstrap-admin <name>`** creates an admin account
   offline, the way `--bootstrap-operator` creates an operator: a TOTP secret
   generated in the process, written once to a 0600 artifact. Admins read the
@@ -59,42 +41,6 @@ together.
 
 ### Security
 
-- **A host that drops the connection right after the SSH session opens no
-  longer hangs the agent-side runner.** `golang.org/x/crypto` v0.52.0 spun
-  forever at full CPU in that case (`ssh/channel.go` drained a closed channel
-  in a loop), and cancelling the call could not stop it. Bumped to v0.55.0,
-  the newest that keeps `go 1.25.0` (`golang.org/x/sys` v0.45.0 -> v0.47.0); a
-  regression test drops the connection after session open and checks the call
-  returns.
-- **A host can no longer crash the MCP server or the executor with a short
-  `exit-status`.** x/crypto v0.52.0 decoded the status without checking its
-  length (`ssh/session.go:426`), so a malformed one panicked and killed the
-  process. The same bump to v0.55.0 rejects it, and the step is reported as
-  indeterminate.
-- **The gate process seals itself while a jailed read runs.** It becomes
-  non-dumpable right after the read's jail starts, so another process of the
-  same user outside the jail can no longer reach the gate's own session file
-  descriptors, environment or redaction key through `/proc`. The jailed command
-  itself stays reachable by such processes (its environment, and its output
-  pipes); the threat model lists this. A gate binary its owner cannot read
-  refuses every jailed read; doctor says so.
-- **Hosted signer: bootstrap artifacts are now owner-checked (pre-existing
-  since v0.1.5).** The signer-server reader for the bootstrap artifact and the
-  API key file checked mode bits but not the owner, and read the mode after
-  opening, so a manual `--bootstrap-operator` run whose
-  `--bootstrap-output-file` sat in a directory other local users can write
-  (such as `/tmp`) could be handed a planted file, and the account's only
-  factor became the planter's. The reader now opens with
-  `O_NOFOLLOW|O_NONBLOCK` and refuses a file the effective uid does not own,
-  judged on the opened descriptor; bootstrap also refuses any file that exists
-  before its account. The installer path (artifacts in the 0750 state
-  directory) was never exposed. If you bootstrapped by hand into a shared
-  directory: check that your authenticator's code still signs in, and look for
-  passkeys you did not register in the database's `webauthn_credentials` rows
-  for that account (no route lists them); then rotate the TOTP factor from a
-  signed-in session. A code that no longer works, or an unknown passkey, means
-  the factor was taken; that needs manual database work, because no command
-  removes an account or credential yet.
 - **Hosted signer: wrong TOTP codes are limited per account and stored.**
   Each account has two buckets of ten wrong codes, each getting one try back
   every 2.4 hours: `signin` (code sign-in and `/auth/totp/verify`) and
@@ -149,52 +95,11 @@ together.
   `step_up_totp`; with step-up on a cancel can answer 401 "step-up required",
   429, or (v2) 503 "busy — retry" at the step-up. The reference UI sends the
   code box's code and keeps the control armed after a 401.
-- **Network is off by default for unsigned reads.** On a host where the
-  kernel jail runs, an unsigned read can no longer open a TCP or UDP socket,
-  not even to localhost. Turn it back on per host by pinning the host
-  `net=allow` (`gate doctor --pin --net=allow`); a per-read signed network grant
-  is planned. A jailed network tool that fails for this reason gets one note on
-  stderr. Hosts without a usable jail run reads classifier-only, as before, and
-  keep network.
-- **Every read attempts the jail; there is no separate probe.** A setup
-  failure caused by the host lacking the jail (user namespaces off, Ubuntu's
-  AppArmor userns restriction, an LSM-refused mount, a missing kernel feature)
-  is *Absent*: an unpinned host runs the read classifier-only. Any other
-  failure is *Failed* and refuses the read (exit 77), as does any failure on a
-  pinned host. A command the jail may have started is never run again.
-- **The `jail` pin replaces `jail-floor`.** A `jail` file in the gate
-  directory (`profile=ro-v1`, `net=allow|deny`, optional `accept_fs=`), written
-  by `gate doctor --pin`, pins the host: reads never run outside the jail, runs are strict (a mount the jail
-  cannot hide refuses the read), and the pin sets network. A damaged pin
-  refuses every read. **Upgrading:** a leftover `jail-floor` with no `jail` pin
-  refuses every read until the host is re-pinned or the file is removed.
-- **On a host pinned `net=allow`, the `systemctl`/`docker` read verbs are
-  refused** (exit 77): they run outside the jail, and such a host requires
-  confinement. They move into the jail in a later phase.
-- **On Ubuntu with the AppArmor userns restriction** each read makes one jail
-  attempt, which logs one AppArmor `userns_create` denial. Install an AppArmor
-  profile for the gate, accept classifier-only reads, or pin the host to refuse
-  them.
-- **Audit.** Executed reads record `enforcement`, `profile`, `pinned`,
-  `landlock_abi`, `net`, `accept_fs`, `requires_confinement`, `cwd_reset`,
-  `jail_absent` and `label_clause_unmet`; jail denials record `deny_reason`.
-  The `rung` field is gone.
-- **`gate doctor`** is rewritten: it reports the read label, the host's jail
-  features with the errnos of its attempts, every mount and whether the jail
-  shows it, the rehearsal, the pin and advice. A host whose gate directory the
-  jail cannot show (FUSE, ZFS, `overlay`, a block device behind LVM, LUKS, md,
-  a loop device or device-mapper) cannot be pinned in this build.
 - **Hosted signer: Approve and Deny are offered only to operators** on the
   request pages. The approval detail views give any other signed-in viewer (an
   admin, or a session whose account row is gone) a vote challenge with no
   allowed actions, so the reference UI disables both buttons. The vote routes
   already refused non-operators.
-- **Hosted signer: the API key file must be owned by the user the server runs
-  as.** The installer has always created it as the service account's 0600
-  file and re-asserts that on every run, and the unit runs as that account, so
-  installed deployments are unaffected. A server started by hand under another
-  uid that could read the file only through a capability (such as
-  `CAP_DAC_READ_SEARCH`) now refuses to start; give the file to that user.
 - **Hosted signer: bootstrap artifacts name the account by role**
   (`operator=<name>` or `admin=<name>`), and an artifact naming the other role
   is refused. The refusals say what to do: an artifact that no longer matches
@@ -235,6 +140,102 @@ together.
   as the end of stdin, replaced the exit status with an error. A received exit
   status now always stands, and output that had already arrived is read to
   the end.
+
+## [0.1.6]
+
+Phase 2 of the kernel read jail (work item #22): P2.1 and P2.2, released
+together, plus two security fixes carried over from the v0.2 work: an SSH
+library update and an owner check in the hosted signer. This is a code line,
+not a tagged release, and not the v0.2 milestone (see `docs/ROADMAP.md`).
+
+### Added
+
+- **`gate doctor --pin --net=allow|deny [--accept-fs=network[,autofs]]`** pins
+  a host after a rehearsal: doctor builds test fixtures (a file, a named pipe,
+  Unix and TCP listeners, a running process, a `/tmp` file), runs a fixed probe
+  menu inside the exact read jail the pin would give, checks every effect from
+  outside, and writes the `jail` pin (0600, atomically) only if every check
+  passed; otherwise it exits 77 and writes nothing. A matching pin is left
+  unchanged. `--pin` also repairs a damaged pin or a leftover `jail-floor`.
+- **`SSHGATE_JAIL`**, an unsigned, unaudited verb that read-only hosts answer
+  too: one jail attempt of `:` and one JSON line saying how reads are enforced,
+  whether the host is pinned, whether reads have network, the Landlock ABI, the
+  read label and any denial reason. No byte the agent sends runs.
+- **The read label.** Doctor and the verb report what a read here is:
+  `classifier-only (jail available; pin to claim)` on an unpinned host with the
+  jail, `kernel-jailed (read-only label not enabled in this build)` on a pinned
+  one, `kernel-jailed, network open — not read-only` with `net=allow`, and so on.
+
+### Security
+
+- **A server can no longer hang or crash `sshgate-mcp`.** With
+  `golang.org/x/crypto` v0.52.0, a server that dropped the connection just
+  after the SSH session opened could leave the tool call running forever, with
+  `sshgate-mcp` at full CPU, and cancelling the call did not stop it. A server
+  that sent a malformed exit status (shorter than four bytes) crashed
+  `sshgate-mcp`. Both now end the call with an error. The `sshgate add`
+  bootstrap had the same exposure. Fixed by moving to `golang.org/x/crypto`
+  v0.55.0 (and `golang.org/x/sys` v0.45.0 -> v0.47.0), the newest that keeps
+  `go 1.25.0`. Nothing to do beyond updating: pull `main`, run
+  `make install-local` and restart Claude Code. The gate does not run SSH
+  sessions; it is rebuilt for the new version, and updating it on your
+  servers is optional.
+- **The hosted signer reads its API key file and bootstrap files only if it
+  owns them.** `sshgate-signer-server` refused a file that group or others
+  could read, but did not check who owned it. If a manual bootstrap wrote into
+  a directory other local users can write, one of them could plant the
+  bootstrap file first, and the TOTP secret in it became the operator's second
+  factor. The file must now belong to the account the server runs as, and a
+  named pipe is refused at once instead of hanging the start. `deploy.sh`
+  already creates both files as that account, so nothing to do beyond
+  updating. A hand-made setup that now stops with `is owned by uid N, not the
+  effective uid M` needs `chown` of that file to the account the server runs
+  as.
+- **The gate process seals itself while a jailed read runs.** It becomes
+  non-dumpable right after the read's jail starts, so another process of the
+  same user outside the jail can no longer reach the gate's own session file
+  descriptors, environment or redaction key through `/proc`. The jailed command
+  itself stays reachable by such processes (its environment, and its output
+  pipes); the threat model lists this. A gate binary its owner cannot read
+  refuses every jailed read; doctor says so.
+
+### Changed
+
+- **Network is off by default for unsigned reads.** On a host where the
+  kernel jail runs, an unsigned read can no longer open a TCP or UDP socket,
+  not even to localhost. Turn it back on per host by pinning the host
+  `net=allow` (`gate doctor --pin --net=allow`); a per-read signed network grant
+  is planned. A jailed network tool that fails for this reason gets one note on
+  stderr. Hosts without a usable jail run reads classifier-only, as before, and
+  keep network.
+- **Every read attempts the jail; there is no separate probe.** A setup
+  failure caused by the host lacking the jail (user namespaces off, Ubuntu's
+  AppArmor userns restriction, an LSM-refused mount, a missing kernel feature)
+  is *Absent*: an unpinned host runs the read classifier-only. Any other
+  failure is *Failed* and refuses the read (exit 77), as does any failure on a
+  pinned host. A command the jail may have started is never run again.
+- **The `jail` pin replaces `jail-floor`.** A `jail` file in the gate
+  directory (`profile=ro-v1`, `net=allow|deny`, optional `accept_fs=`), written
+  by `gate doctor --pin`, pins the host: reads never run outside the jail, runs are strict (a mount the jail
+  cannot hide refuses the read), and the pin sets network. A damaged pin
+  refuses every read. **Upgrading:** a leftover `jail-floor` with no `jail` pin
+  refuses every read until the host is re-pinned or the file is removed.
+- **On a host pinned `net=allow`, the `systemctl`/`docker` read verbs are
+  refused** (exit 77): they run outside the jail, and such a host requires
+  confinement. They move into the jail in a later phase.
+- **On Ubuntu with the AppArmor userns restriction** each read makes one jail
+  attempt, which logs one AppArmor `userns_create` denial. Install an AppArmor
+  profile for the gate, accept classifier-only reads, or pin the host to refuse
+  them.
+- **Audit.** Executed reads record `enforcement`, `profile`, `pinned`,
+  `landlock_abi`, `net`, `accept_fs`, `requires_confinement`, `cwd_reset`,
+  `jail_absent` and `label_clause_unmet`; jail denials record `deny_reason`.
+  The `rung` field is gone.
+- **`gate doctor`** is rewritten: it reports the read label, the host's jail
+  features with the errnos of its attempts, every mount and whether the jail
+  shows it, the rehearsal, the pin and advice. A host whose gate directory the
+  jail cannot show (FUSE, ZFS, `overlay`, a block device behind LVM, LUKS, md,
+  a loop device or device-mapper) cannot be pinned in this build.
 
 ## [0.1.5]
 
