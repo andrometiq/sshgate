@@ -305,7 +305,7 @@ func (j *syncJob) refused(err error, call string) syncResult {
 		// transfer the same way (E32, A12). The code cannot tell them apart,
 		// so the text names the remedy for the local case and the hosted one.
 		src, dst := j.draft.Transfer.Source.Target.ServerAlias, j.draft.Transfer.Destination.Target.ServerAlias
-		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user checks which with `sshgate xfer-status` and registers it with `sshgate xfer-register <alias>` on their machine, then you retry. A hosted signer serves no transfers", id, we.Code, src, dst)
+		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user re-runs `sshgate xfer-register <alias>` on their machine for each of them (`sshgate xfer-status` shows whether a server holds transfer keys), then you retry. A hosted signer serves no transfers", id, we.Code, src, dst)
 	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind != approvalplan.KindCommandJob:
 		// The draft passed the signer's own validation here, so this signer
 		// does not serve the kind: the hosted proxy refuses transfers and
@@ -427,11 +427,19 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 // grantMayGoLive ends a grant call that stops early (its context ended, or
 // the signer refused the Wait) after Submit landed, with the request not known
 // decided. A later approval still makes the grant live (D53), so the agent is
-// told that instead of a bare error (A13b F2). A Wait answered not_found or
-// record_corrupt keeps refused's text: that record can no longer be approved.
+// told that instead of a bare error (A13b F2). The call knows only the last
+// status it saw, so the text never states the request's state as fact, and it
+// says so when the validity has already passed (fix round N3). A Wait answered
+// not_found or record_corrupt keeps refused's text: that record can no longer
+// be approved.
 func (j *syncJob) grantMayGoLive(cause error) syncResult {
-	return j.end(VerdictApprovalPending, "Standing-grant request %s may still be pending until %s, but this call ended before it was decided (%w). No grant is live from it yet; if a human approves it before then, the grant goes live. Do not resubmit. Check sshgate.list_grants for it, or ask the user to deny it.",
-		j.draft.RequestID, j.summary.RequestExpiresAt.UTC().Format(time.RFC3339), cause)
+	id, expires := j.draft.RequestID, j.summary.RequestExpiresAt.UTC().Format(time.RFC3339)
+	if !j.now().Wall.Before(j.summary.RequestExpiresAt) {
+		return j.end(VerdictApprovalPending, "Standing-grant request %s was still pending when this call last saw it, and its validity ended at %s; this call ended before it saw a decision (%w), so the request may already be decided. If it was approved in time, the grant is live. Do not resubmit. Check sshgate.list_grants for it.",
+			id, expires, cause)
+	}
+	return j.end(VerdictApprovalPending, "Standing-grant request %s may still be pending until %s, or may already be decided: this call ended before it saw a decision (%w). If a human approves it before then, the grant goes live. Do not resubmit. Check sshgate.list_grants for it, or ask the user to deny it.",
+		id, expires, cause)
 }
 
 // claim Claims only after approved, retrying inside end, and never once toW

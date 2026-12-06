@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,22 +21,27 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/mcp"
 	"github.com/karthikeyan5/sshgate/src/mcp/livelog"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
-	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
+	"github.com/karthikeyan5/sshgate/src/xfer"
 	"github.com/karthikeyan5/sshgate/src/xferwire"
 )
 
 // TestXferE2E_GrepTheLogs is the PHASE ACCEPTANCE GATE (P3 spec §5.3). It wires
 // two local "gate hosts" (temp dirs) with NO real SSH/daemon, an in-test signer
-// (signs both host-bound legs with the shared signer key), and a real
-// mcp.Server + tools.Runner whose SSH/SSHStdin invoke the REAL gate run() for
-// each host. Driving the real `transfer` MCP tool runs the full chain:
+// on the v2 approval plane (freezes the transfer, approves it, and signs both
+// host-bound legs with the shared signer key at Claim), and a real mcp.Server +
+// tools.Runner whose Phased runner invokes the REAL gate run() for each host.
+// Driving the real `transfer` MCP tool runs the full chain (A13b c6):
 //
-//	tool → signer legs → gate A SEND (real seal, real audit) → envelope →
-//	gate B RECV (real open, real atomic write, real audit) → marker → tool result
+//	tool → Submit → Claim (signer legs) → gate A SEND (real seal, real audit) →
+//	envelope → gate B RECV (real open, real atomic write, real audit) → marker →
+//	Report → tool result
 //
 // then it greps a UNIQUE sentinel plaintext against EVERY surface and requires
 // it ABSENT, and confirms the envelope (ciphertext) is absent from every surface
@@ -74,7 +84,7 @@ func TestXferE2E_GrepTheLogs(t *testing.T) {
 	signerAudit := filepath.Join(t.TempDir(), "signer-audit.log")
 	signer := &e2eSigner{
 		t: t, priv: signerPriv,
-		destBoxPub: boxB.Public(), srcIDPub: idA.Public(),
+		destBox: boxB, srcID: idA,
 		auditPath: signerAudit,
 	}
 
@@ -93,7 +103,9 @@ func TestXferE2E_GrepTheLogs(t *testing.T) {
 	var loggerBuf bytes.Buffer
 	logger := log.New(&loggerBuf, "", 0)
 
-	runner := &tools.Runner{Servers: r, Xfer: signer, SSH: gateSSH, SSHStdin: gateSSH}
+	// Production wires the server's logger into the Runner too, so the
+	// coordinator's operator lines are part of the logger surface below.
+	runner := &tools.Runner{Servers: r, Approvals: signer, Phased: gateSSH, Logger: logger}
 	srv := &mcp.Server{Runner: runner, Logger: logger, LiveLog: liveLog}
 
 	// Drive the REAL Serve over a pipe pair and call the transfer tool.
@@ -115,6 +127,7 @@ func TestXferE2E_GrepTheLogs(t *testing.T) {
 		Arguments: map[string]any{
 			"src_alias": "src", "src_path": srcPath,
 			"dest_alias": "dst", "dest_path": destPath,
+			"reason": "move the e2e secret",
 		},
 	})
 	if err != nil {
@@ -139,8 +152,20 @@ func TestXferE2E_GrepTheLogs(t *testing.T) {
 		t.Fatalf("marshal result: %v", err)
 	}
 
+	// The one final report the signer accepted: v2 sends it off the MCP host,
+	// so it is a surface too.
+	reports := signer.reportsSnapshot()
+	if len(reports) != 1 || reports[0].Class != approvalplan.ClassSucceeded {
+		t.Errorf("signer reports %+v; want one succeeded report", reports)
+	}
+	reportsJSON, err := json.Marshal(reports)
+	if err != nil {
+		t.Fatalf("marshal reports: %v", err)
+	}
+
 	// --- The grep-the-logs acceptance gate ---
 	surfaces := map[string]string{
+		"signer final report":    string(reportsJSON),
 		"MCP tool result (JSON)": string(resJSON),
 		"MCP live-log file":      readFileOrEmpty(liveLogPath),
 		"gate A audit log":       readFileOrEmpty(filepath.Join(dirA, "audit.log")),
@@ -162,18 +187,29 @@ func TestXferE2E_GrepTheLogs(t *testing.T) {
 		t.Fatal("no envelope was captured — the SEND leg did not run")
 	}
 	envStr := string(envelope)
+	// The envelope is a JSON object, so inside a JSON string (the tool result,
+	// the final report) its quotes are escaped and the raw bytes no longer
+	// match; its sealed ciphertext is base64 and survives any JSON escaping.
+	parsed, err := xfer.Unmarshal(envelope)
+	if err != nil {
+		t.Fatalf("captured envelope does not parse: %v", err)
+	}
+	sealed := base64.StdEncoding.EncodeToString(parsed.Sealed)
 	for _, name := range []string{
 		"MCP tool result (JSON)", "MCP live-log file", "signer audit file",
-		"captured gate stderr", "MCP s.Logger buffer",
+		"captured gate stderr", "MCP s.Logger buffer", "signer final report",
 	} {
 		if strings.Contains(surfaces[name], envStr) {
 			t.Errorf("CONFIDENTIALITY: envelope (ciphertext) leaked into %s", name)
 		}
+		if strings.Contains(surfaces[name], sealed) {
+			t.Errorf("CONFIDENTIALITY: the envelope's sealed ciphertext leaked into %s", name)
+		}
 	}
 
 	// Sanity: the marker's xferID rode into the metadata result.
-	if !strings.Contains(string(resJSON), signer.lastXferID) {
-		t.Errorf("tool result did not carry the xferID metadata %q", signer.lastXferID)
+	if xferID := signer.xferID(); xferID == "" || !strings.Contains(string(resJSON), xferID) {
+		t.Errorf("tool result did not carry the xferID metadata %q", xferID)
 	}
 
 	// Clean shutdown.
@@ -194,46 +230,157 @@ func TestXferE2E_GrepTheLogs(t *testing.T) {
 // e2e doubles
 // ---------------------------------------------------------------------------
 
-// e2eSigner is the in-test signer: it signs both host-bound legs with the shared
-// signer key (whose pub is gate.pub on both hosts) and sources the recipient box
-// pub + sender id pub from its own fields (standing in for the P2 registry).
+// e2eSigner is the in-test signer on the v2 approval plane. Submit freezes the
+// transfer draft with the recipient box pub and sender id pub from its own
+// fields (standing in for the signer's transfer registry) and approves it as
+// the human would; Claim signs both host-bound legs with the shared signer key
+// (whose pub is gate.pub on both hosts) and writes a metadata-only "signer
+// audit" line; Report keeps the final report.
 type e2eSigner struct {
-	t          *testing.T
-	priv       ed25519.PrivateKey
-	destBoxPub *[32]byte
-	srcIDPub   ed25519.PublicKey
-	auditPath  string
+	t         *testing.T
+	priv      ed25519.PrivateKey
+	destBox   *xfer.BoxKey
+	srcID     *xfer.IDKey
+	auditPath string
+
+	mu         sync.Mutex
+	plan       *approvalplan.ApprovalPlanV1
+	summary    approvalplan.Summary
 	lastXferID string
+	reports    []approvalwire.Report
 }
 
-func (s *e2eSigner) Transfer(_ context.Context, _ string, req signpkg.TransferReq) (signpkg.TransferResult, error) {
+func e2eWireError(code approvalplan.Code, msg string) error {
+	return &approvalwire.WireError{Code: code, Message: msg}
+}
+
+func (s *e2eSigner) Submit(_ context.Context, draft approvalplan.ApprovalDraft) (approvalplan.Summary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.plan != nil {
+		if s.plan.RequestID != draft.RequestID {
+			return approvalplan.Summary{}, e2eWireError(approvalplan.CodeConflict, "one request per e2e signer")
+		}
+		return s.summary, nil
+	}
+	if draft.Transfer == nil {
+		return approvalplan.Summary{}, e2eWireError(approvalplan.CodeInvalidRequest, "the e2e signer serves transfers only")
+	}
+	x := *draft.Transfer
 	xferID := "E2Exferid1234567890AB"
-	s.lastXferID = xferID
-	sendCmd, err := xferwire.EncodeSend(s.destBoxPub, xferID, req.DestFP, req.SrcPath)
+	srcFP, destFP := x.Source.Target.TrustedHostFingerprint, x.Destination.Target.TrustedHostFingerprint
+	sendCmd, err := xferwire.EncodeSend(s.destBox.Public(), xferID, destFP, x.Source.Path)
 	if err != nil {
-		return signpkg.TransferResult{}, err
+		return approvalplan.Summary{}, err
 	}
-	recvCmd, err := xferwire.EncodeRecv(s.srcIDPub, xferID, req.SrcFP, req.DestFP, req.Mode, req.DestPath)
+	recvCmd, err := xferwire.EncodeRecv(s.srcID.Public(), xferID, srcFP, destFP, x.Mode, x.Destination.Path)
 	if err != nil {
-		return signpkg.TransferResult{}, err
+		return approvalplan.Summary{}, err
 	}
-	// Each leg is signed with its OWN host binding: SEND=srcFP, RECV=destFP.
-	sendSig := signedLine(s.t, s.priv, payloadHost(sendCmd, req.SrcFP))
-	recvSig := signedLine(s.t, s.priv, payloadHost(recvCmd, req.DestFP))
+	digest := strings.Repeat("ab", 32)
+	now := time.Now().UTC().Round(0)
+	plan, err := approvalplan.FreezeDraft(draft, approvalplan.FreezeInputs{RequesterPrincipal: "uid:1000", Now: now, Validity: time.Hour,
+		Transfer: &approvalplan.TransferFreezeInputs{
+			Source:      approvalplan.TransferKeySnapshot{HostFingerprint: srcFP, Label: "hostA", PublicKey: s.srcID.PublicText(), EntryDigest: digest},
+			Destination: approvalplan.TransferKeySnapshot{HostFingerprint: destFP, Label: "hostB", PublicKey: s.destBox.PublicText(), EntryDigest: digest},
+			TransferID:  xferID, SendCommand: sendCmd, RecvCommand: recvCmd}})
+	if err != nil {
+		return approvalplan.Summary{}, e2eWireError(approvalplan.CodeInvalidRequest, err.Error())
+	}
+	hash, err := approvalplan.PlanHash(plan)
+	if err != nil {
+		return approvalplan.Summary{}, err
+	}
+	s.plan = &plan
+	s.summary = approvalplan.Summary{RequestID: plan.RequestID, Kind: plan.Kind, PlanHash: hash, Coordinator: plan.Coordinator,
+		CreatedAt: now, RequestExpiresAt: plan.RequestExpiresAt, ApprovalStatus: approvalplan.ApprovalApproved, DecidedAt: &now,
+		AuthMode: "human", ExecutionStatus: approvalplan.ExecutionNone, NotificationStatus: approvalplan.NotificationSent,
+		Class: approvalplan.ClassLive}
+	if plan.Coordinator == approvalplan.CoordinatorInProcessSync {
+		deadline := now.Add(approvalplan.SyncClaimWindow)
+		s.summary.SyncClaimDeadline = &deadline
+	}
+	return s.summary, nil
+}
+
+func (s *e2eSigner) Get(_ context.Context, id string) (approvalplan.Summary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.plan == nil || s.plan.RequestID != id {
+		return approvalplan.Summary{}, e2eWireError(approvalplan.CodeNotFound, "no such request")
+	}
+	return s.summary, nil
+}
+
+func (s *e2eSigner) Wait(ctx context.Context, ids []string, _ time.Duration) ([]approvalplan.Summary, error) {
+	var out []approvalplan.Summary
+	for _, id := range ids {
+		sum, err := s.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sum)
+	}
+	return out, nil
+}
+
+// Claim signs each leg with its OWN host binding: SEND=srcFP, RECV=destFP.
+func (s *e2eSigner) Claim(_ context.Context, id, planHash string, _ [32]byte) (approvalwire.ClaimAnswer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.plan == nil || s.plan.RequestID != id || s.summary.PlanHash != planHash {
+		return approvalwire.ClaimAnswer{}, e2eWireError(approvalplan.CodeInvalidClaim, "token_or_plan")
+	}
+	x := s.plan.Transfer
+	at := s.summary.DecidedAt.Unix()
+	exp := at + int64(x.SignatureTTLSeconds)
+	var sigs []string
+	for _, p := range []sigwire.SigPayload{
+		{Cmd: x.SendCommand, TS: at, Exp: exp, Host: x.Source.Target.TrustedHostFingerprint},
+		{Cmd: x.RecvCommand, TS: at, Exp: exp, Host: x.Destination.Target.TrustedHostFingerprint},
+	} {
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return approvalwire.ClaimAnswer{}, err
+		}
+		p.Nonce = hex.EncodeToString(nonce[:])
+		sigs = append(sigs, signedLine(s.t, s.priv, p))
+	}
+	s.lastXferID = x.TransferID
 	// Metadata-only signer audit (never the plaintext).
-	appendFile(s.t, s.auditPath, "transfer src="+req.SrcFP+" dest="+req.DestFP+" xfer="+xferID+" mode="+req.Mode+"\n")
-	return signpkg.TransferResult{
-		XferID:   xferID,
-		Send:     signpkg.Signed{Cmd: sendCmd, Sig: sendSig},
-		Recv:     signpkg.Signed{Cmd: recvCmd, Sig: recvSig},
-		AuthMode: "human",
-	}, nil
+	appendFile(s.t, s.auditPath, "transfer src="+x.Source.Target.TrustedHostFingerprint+" dest="+x.Destination.Target.TrustedHostFingerprint+
+		" xfer="+x.TransferID+" mode="+x.Mode+"\n")
+	decided := *s.summary.DecidedAt
+	return approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &decided, Signatures: sigs}, nil
+}
+
+func (s *e2eSigner) Report(_ context.Context, id, planHash string, _ [32]byte, rep approvalwire.Report) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.plan == nil || s.plan.RequestID != id || s.summary.PlanHash != planHash {
+		return e2eWireError(approvalplan.CodeInvalidClaim, "token_or_plan")
+	}
+	s.reports = append(s.reports, rep)
+	return nil
+}
+
+func (s *e2eSigner) xferID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastXferID
+}
+
+func (s *e2eSigner) reportsSnapshot() []approvalwire.Report {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.reports)
 }
 
 type e2eHost struct{ dir, fp string }
 
-// e2eGateSSH is both SSHRunner and StdinRunner. Each call invokes the REAL gate
-// run() for the targeted host, capturing its stdout/stderr/exit.
+// e2eGateSSH is the Phased runner. Each call invokes the REAL gate run() for
+// the targeted host, capturing its stdout/stderr/exit. SEND has no stdin; its
+// stdout is the envelope, which the coordinator relays on RECV's stdin.
 type e2eGateSSH struct {
 	t            *testing.T
 	hosts        map[string]e2eHost
@@ -248,28 +395,40 @@ func (g *e2eGateSSH) record(stderr string) {
 	g.stderrBuf.WriteString(stderr)
 }
 
-func (g *e2eGateSSH) Run(_ context.Context, host, _ string, _ int, cmd string) ([]byte, []byte, int, error) {
+func (g *e2eGateSSH) RunPhasedTo(_ context.Context, host, _ string, _ int, cmd string, stdin io.Reader, preStart func() error, stdout, stderr io.Writer) (int, error) {
 	h, ok := g.hosts[host]
 	if !ok {
-		g.t.Fatalf("unknown host %q", host)
+		g.t.Errorf("unknown host %q", host)
+		return 0, fmt.Errorf("e2e: unknown host %q", host)
 	}
-	out, errOut, code := driveGate(g.t, h.dir, h.fp, cmd, nil)
-	g.record(errOut)
-	g.mu.Lock()
-	g.lastEnvelope = []byte(out)
-	g.mu.Unlock()
-	return []byte(out), []byte(errOut), code, nil
-}
-
-func (g *e2eGateSSH) RunWithStdin(_ context.Context, host, _ string, _ int, cmd string, stdin io.Reader) ([]byte, []byte, int, error) {
-	h, ok := g.hosts[host]
-	if !ok {
-		g.t.Fatalf("unknown host %q", host)
+	if preStart == nil {
+		g.t.Errorf("signed leg on %s without a pre-start guard", host)
+		return 0, fmt.Errorf("e2e: missing pre-start guard")
 	}
-	body, _ := io.ReadAll(stdin)
+	if err := preStart(); err != nil {
+		return 0, fmt.Errorf("e2e: pre-start guard refused: %w", err)
+	}
+	var body []byte
+	if stdin != nil {
+		b, err := io.ReadAll(stdin)
+		if err != nil {
+			return 0, err
+		}
+		body = b
+	}
+	if len(body) == 0 {
+		body = nil
+	}
 	out, errOut, code := driveGate(g.t, h.dir, h.fp, cmd, body)
 	g.record(errOut)
-	return []byte(out), []byte(errOut), code, nil
+	if body == nil {
+		g.mu.Lock()
+		g.lastEnvelope = []byte(out)
+		g.mu.Unlock()
+	}
+	_, _ = io.WriteString(stdout, out)
+	_, _ = io.WriteString(stderr, errOut)
+	return code, nil
 }
 
 // driveGate runs the REAL gate run() for one host, pointing the gateDirFn /

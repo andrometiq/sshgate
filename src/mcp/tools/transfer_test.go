@@ -844,12 +844,13 @@ func TestTransfer_EndingsBeforeDispatch(t *testing.T) {
 			t.Fatalf("err = %v, out %+v", err, out.AdminExecution)
 		}
 		for _, want := range []string{"the signer refused this transfer request (invalid_request)", "src or dst is not registered with it for transfer",
-			"`sshgate xfer-register <alias>`", "`sshgate xfer-status`", "A hosted signer serves no transfers"} {
+			"re-runs `sshgate xfer-register <alias>` on their machine for each of them", "`sshgate xfer-status` shows whether a server holds transfer keys",
+			"A hosted signer serves no transfers"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("err %q; want %q", err, want)
 			}
 		}
-		if strings.Contains(err.Error(), "retry once it is serving") {
+		if strings.Contains(err.Error(), "retry once it is serving") || strings.Contains(err.Error(), "checks which") {
 			t.Errorf("err %q tells the agent to wait the signer out", err)
 		}
 		if n := w.src.conns.Load() + w.dst.conns.Load(); n != 0 || w.approvals.count("wait") != 0 {

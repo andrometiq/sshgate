@@ -605,6 +605,11 @@ func (c *contendedApprovals) Claim(ctx context.Context, id, plan string, token [
 	c.claimed = true
 	c.mu.Unlock()
 	if first {
+		// The decision's audit event must have left the record's outbox
+		// before the writer is held: until then Claim answers not_ready
+		// without minting, and the held writer keeps the outbox worker from
+		// ever flushing it, so the busy Claim would mint nothing (fix round N1).
+		c.awaitDecisionAudited(id)
 		c.hold()
 	}
 	answer, err := c.ApprovalClient.Claim(ctx, id, plan, token)
@@ -618,6 +623,27 @@ func (c *contendedApprovals) Claim(ctx context.Context, id, plan string, token [
 		c.mu.Unlock()
 	}
 	return answer, err
+}
+
+// awaitDecisionAudited waits until id's decision is set and its audit event
+// has left the outbox (approvalplan's decisionAudited), the state in which
+// the hosted Claim reaches the minter.
+func (c *contendedApprovals) awaitDecisionAudited(id string) {
+	c.h.t.Helper()
+	key := sqlitestore.V2Key{ClientID: "client", SubPrincipal: fmt.Sprintf("local-uid:%d", os.Geteuid()), RequestID: id}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		row, err := c.h.db.ReadV2(context.Background(), key)
+		if err == nil && row.Record.Header.Decision != nil &&
+			!slices.ContainsFunc(row.Record.Header.Outbox, func(e ap.OutboxEvent) bool { return e.Kind == ap.EventDecision }) {
+			return
+		}
+		if time.Now().After(deadline) {
+			c.h.t.Errorf("request %s: the decision's audit event never left the outbox (%v)", id, err)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (c *contendedApprovals) Report(ctx context.Context, id, plan string, token [32]byte, rep aw.Report) error {
@@ -722,7 +748,8 @@ func TestHostedProxyContentionThroughRun(t *testing.T) {
 		t.Errorf("released %d signatures, stored %d (%v), dispatched %d; want one set, stored and dispatched",
 			len(released), len(stored), storeErr, len(wires))
 	}
-	// The hosted authority mints once per Claim it serves: the busy Claim's
+	// With the decision audited before the first Claim (awaitDecisionAudited),
+	// the hosted authority mints once per Claim it serves: the busy Claim's
 	// set (minted before the store refused it, never stored or released) and
 	// the resend's. Two Claims reached it, so two mints and no more; one set
 	// was released (above).

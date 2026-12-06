@@ -173,7 +173,7 @@ func TestLocalSignerV2_TransferAndGrant(t *testing.T) {
 			len(out.ExecutedOrdinals) != 0 {
 			t.Fatalf("Transfer = %+v, %v; want the typed refusal", out.AdminExecution, err)
 		}
-		for _, want := range []string{"refused this transfer request (invalid_request)", "h1 or h3 is not registered with it for transfer", "`sshgate xfer-register <alias>`"} {
+		for _, want := range []string{"refused this transfer request (invalid_request)", "h1 or h3 is not registered with it for transfer", "re-runs `sshgate xfer-register <alias>` on their machine for each of them"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("err %q; want %q", err, want)
 			}
