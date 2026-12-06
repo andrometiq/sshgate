@@ -933,7 +933,10 @@ test-construction choices that the tests themselves show.
   - Basis: the c5-c9 review's three P2s; its P3s are open items in `docs/BUILD-PLAN.md`.
   - Built: `mcp, signer: typed refusal for a transfer endpoint not registered; pending
     request_grant says the grant may still go live; real-signer integration for transfer and
-    request_grant (A13b fix round)`, merged (`0bbdf01`). Its re-check is pending.
+    request_grant (A13b fix round)`, merged (`0bbdf01`). Its re-check is GO; fix round 2
+    (`a870bfd`) made the contention pin flake-free, corrected D73 (a Claim that arrives before
+    the decision's audit flush answers not_ready and mints nothing), reworded the two texts and
+    ported the gate's transfer end-to-end test to v2.
 - **Open v0.2 item: the real-lifecycle sync cases** (S:2038-2040: `not_ready` with the flusher
   delayed, the window-close cases, the jail report accepted). They need the MCP coordinator against
   `signerkit.Server` and the file store, sharing one fake elapsed clock with the engine. Not built.
@@ -1176,7 +1179,7 @@ the lock-hold fallback the owner chose is not built yet.
   - Basis: a kept file no longer stays forever while a report is unsettled, and a start with the
     body directory missing or half restored changes nothing on disk for 7 days, so a restore heals.
   - Built: `executor: hold a lost body view's record for a 7-day repair window; partial
-    RemoveNames; spec r5.9 (C2 fix round 2)`, merged (`8e2350b`). Its re-check is pending.
+    RemoveNames; spec r5.9 (C2 fix round 2)`, merged (`8e2350b`). Its re-check is GO.
 - **R27 — the R26 gate is one check, in `retainJobLocked`.** A second skip in `retainLocked`
   would only save a full `Load`, and no test could tell it from its absence.
   - Built: C2 fix round 2.

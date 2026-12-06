@@ -10,7 +10,7 @@
   transition commits on it; review fixes (C2-bodyfile fix round 1)`; the diagnosis tool
   `executor: split the perf contention test's lock hold into its parts (stop-3 diagnosis)`; review
   fix round 2 `executor: hold a lost body view's record for a 7-day repair window; partial
-  RemoveNames; spec r5.9 (C2 fix round 2)` (R26–R28, §12). The re-check of fix round 2 is pending.
+  RemoveNames; spec r5.9 (C2 fix round 2)` (R26–R28, §12). The re-check of fix round 2 is GO; its doc points are fixed and its one open P3 (a pressured admission loads held bodies before R26's gate) is in BUILD-PLAN.
 - **Stopped at the written latency stop** (§2.4): one of three ext4 runs of the built code missed
   the 1 s gate. Owner decision (2026-12-06): find the cause first, change no code. The diagnosis
   (§13) found queueing on the service lock.

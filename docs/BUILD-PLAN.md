@@ -107,8 +107,9 @@ against its full contract, race tests).
   stream fixes (`b2e47f5`); D1a with D1b (`b66ce7e`).
 - Later on 2026-12-06: ADM-L with its review fix round 1 (`007ccda`); A13b c5–c9 with the fix
   round for their review (`0bbdf01`); the C2 fault cutpoints and body files with both review fix
-  rounds and the contention diagnosis (`8e2350b`). The re-checks of the A13b fix round and C2's fix
-  round 2 are pending.
+  rounds and the contention diagnosis (`8e2350b`). Both fix rounds were re-checked (GO); A13b's
+  second fix round (`a870bfd`: a flake-free contention pin, wording, and the gate's transfer
+  end-to-end test ported to the v2 path) is merged after them.
 - The wind-up docs (`wi2/docs-windup`, this section) merge last.
 
 **Half built.**
@@ -166,9 +167,10 @@ contracts are in [wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
   release. Each is in the rulings file.
 
 **Next steps, in order.**
-1. Finish the review loop on what merged last, then run one full race suite on the integration
-   tip: the re-checks of A13b's fix round (`e942820`) and of C2's fix round 2 (`6292970`); fix
-   what they find in the usual way.
+1. (Done at the wind-up.) Every lane merged on 2026-12-06 finished its review loop, and the full
+   race suite and `make test-integration` passed on the integration tip after the last merges. The
+   suite caught one test outside the lanes' own packages (`TestXferE2E_GrepTheLogs`), ported in
+   `a870bfd`: run the whole suite after every merge batch, not only the lane's packages.
 2. Merge `main` (v0.1.6) into the integration branch. Expect conflicts in `VERSION`,
    `CHANGELOG.md` and the version sites (`make verify-versions` names them). Never hand-merge
    `dist/gate/`: it is only ever regenerated with `make release-gate`, at the v0.2 cut.
@@ -188,9 +190,14 @@ contracts are in [wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
 named, or to whoever next edits that code.
 
 *A13b (MCP tools).*
-- The re-check of the fix round for the c5–c9 review (`e942820`: F1 a typed refusal for a transfer
-  endpoint not registered, F2 the pending `request_grant` text, F3 a real-signer integration test;
-  rulings D71–D73).
+- A Claim on an approved transfer whose registry entry is gone (only after a signer restart, as
+  there is no runtime removal) still answers `lifecycle_unavailable`
+  (`pkg/signerkit/daemon_approvals.go`, reached from `lifecycle/mutations.go`); answer the typed
+  stale-key error instead (P3).
+- `AGENTS.md` and `skills/debugging-remote-servers/SKILL.md` quote the v1 refusal text "src/dest
+  server not registered for transfer"; update them to the v2 text (A13b-docs, P3).
+- `src/gate/cmd/sshgate-gate/genkeys_e2e_test.go` mints through the v1 daemon transfer handler; port
+  it when that handler is removed.
 - The real-lifecycle sync cases (S:2038–2040: `not_ready` with the flusher delayed 1 s and 6 s,
   the window-close cases, the jail report accepted). They need the MCP coordinator against
   `signerkit.Server` and the file store, sharing one fake elapsed clock with the engine. One idea:
