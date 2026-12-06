@@ -135,7 +135,7 @@ func TestGateDenyNoteFor(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			note := gateDenyNoteFor(tc.r)
+			note := gateDenyNoteFor(tc.r, false)
 			if tc.wantNote {
 				if note == "" {
 					t.Fatalf("got empty note; want non-empty")
@@ -147,6 +147,40 @@ func TestGateDenyNoteFor(t *testing.T) {
 				t.Errorf("got note %q; want empty", note)
 			}
 		})
+	}
+}
+
+// E10 with the ORCH ruling on F2: in the text summary of an approved batch,
+// exit 65 gets retry advice only when no other step of the batch ran (a
+// resubmit would run them again), whatever stop_on_error says, and a 77
+// carrying the gate's read-jail line names the jail, not a missing signature.
+func TestFormatRunBatchSummary_GateNotesFollowE10(t *testing.T) {
+	t.Parallel()
+	out := tools.RunBatchOutput{Server: "h1", Approved: true, ExecutedOrdinals: []int{1, 2}, Results: []tools.CommandResult{
+		{Command: "systemctl restart app", Kind: "write", Status: "succeeded"},
+		{Command: "systemctl restart web", Kind: "write", Status: "failed", ExitCode: 65},
+	}}
+	got := formatRunBatchSummary(out)
+	if !strings.Contains(got, "gate refused (signature) (exit 65)") || strings.Contains(got, "retry") {
+		t.Errorf("later-step 65 summary = %q; want the refusal with no retry advice", got)
+	}
+	first := tools.RunBatchOutput{Server: "h1", Approved: true, ExecutedOrdinals: []int{1}, Results: []tools.CommandResult{
+		{Command: "systemctl restart web", Kind: "write", Status: "failed", ExitCode: 65},
+	}}
+	if got := formatRunBatchSummary(first); !strings.Contains(got, "exit 65") || !strings.Contains(got, "retry") {
+		t.Errorf("first-step 65 summary = %q; want the retry advice", got)
+	}
+	runOn := tools.RunBatchOutput{Server: "h1", Approved: true, ExecutedOrdinals: []int{1, 2}, Results: []tools.CommandResult{
+		{Command: "systemctl restart app", Kind: "write", Status: "failed", ExitCode: 65},
+		{Command: "systemctl restart web", Kind: "write", Status: "succeeded"},
+	}}
+	if got := formatRunBatchSummary(runOn); !strings.Contains(got, "gate refused (signature) (exit 65); other steps of this batch ran") || strings.Contains(got, "after other steps") || strings.Contains(got, "retry") {
+		t.Errorf("first-step 65 with a later step run, summary = %q; want no retry advice", got)
+	}
+	jail := tools.CommandResult{Kind: "write", Status: "failed", ExitCode: 77,
+		Stderr: "gate: read jail unavailable: jail probe failed (EAGAIN); refusing to run the read unconfined\n"}
+	if note := gateDenyNoteFor(jail, false); !strings.Contains(note, "read jail") || !strings.Contains(note, "may have run") || strings.Contains(note, "signer pubkey") {
+		t.Errorf("jail-line 77 note = %q; want the read-jail remediation", note)
 	}
 }
 

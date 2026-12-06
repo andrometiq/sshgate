@@ -31,14 +31,18 @@ type StepJournal interface {
 
 // Dispatch is ephemeral: signed wire bytes and stdin never enter a journal.
 // WireCommand is ignored for unsigned steps, which use the frozen command.
+// StreamedLen is the length of the body on Stdin (an admin update's binary);
+// the gate's receipt must confirm it.
 type Dispatch struct {
 	WireCommand string
 	Stdin       io.Reader
+	StreamedLen int64
 }
 
 type StepExecution struct {
 	Result  approvalplan.StepResult
 	Outcome Outcome
+	Receipt *Receipt // a succeeded admin or transfer step's confirmed receipt; memory-only, never journaled or reported
 }
 
 type RunResult struct {
@@ -60,6 +64,7 @@ type Runner struct {
 	attempted  map[int]bool
 	lastSigned int
 	budget     *captureBudget
+	onRelease  func()
 }
 
 // NewRunner takes the raw body bytes already retained by a recovered job (zero
@@ -112,9 +117,21 @@ func (r *Runner) HoldWindows(sentAt approvalplan.Now, windows []time.Time) error
 	return nil
 }
 
+// SetOnRelease sets f to run once, when the runner first drops its held
+// authority (Close): the actor clears its signatures there.
+func (r *Runner) SetOnRelease(f func()) { r.onRelease = f }
+
 // Close drops all held authority. It is also called at the last signed Start,
-// a K16 refusal, and the end of Run. A closed set cannot be reacquired.
-func (r *Runner) Close() { clear(r.held); r.released = true }
+// a K16 refusal, an abort and the end of Run. A closed set cannot be
+// reacquired.
+func (r *Runner) Close() {
+	first := !r.released
+	clear(r.held)
+	r.released = true
+	if first && r.onRelease != nil {
+		r.onRelease()
+	}
+}
 
 func (r *Runner) guard(ordinal int) error {
 	h, ok := r.held[ordinal]
@@ -150,12 +167,8 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 	refuse := func(status approvalplan.StepStatus, annotation string) (StepExecution, error) {
 		return finish(StepExecution{Result: approvalplan.NoOutputResult(status, annotation), Outcome: Outcome{Status: status, Annotation: annotation, VerdictClass: string(status)}})
 	}
-	current, digest, err := r.registry.ReadCurrent(step.Target.ServerAlias)
-	if err != nil || approvalplan.ValidateRouteSnapshot(current) != nil || digest != step.RegistryEntryDigest || current.Digest() != step.RegistryEntryDigest {
-		detail := "target changed before dispatch"
-		if err != nil && err.Error() == "registry unreadable" {
-			detail = "registry unreadable"
-		}
+	current, detail := currentRoute(r.registry, step.Target.ServerAlias, step.RegistryEntryDigest)
+	if detail != "" {
 		r.Close()
 		return refuse(approvalplan.StepStaleTarget, detail)
 	}
@@ -185,27 +198,61 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 		r.aborted = true
 		return StepExecution{}, errors.New("jobplan: before-step journal failed")
 	}
-	limit := int64(0)
-	if r.budget != nil {
+	kind := stepKind(step)
+	admin := kind == AdminRevoke || kind == AdminUpdate
+	limit, budget := int64(0), r.budget
+	switch {
+	case budget != nil:
 		limit = min(r.draft.CommandJob.MaxOutputBytes, approvalplan.MaxStreamOutputBytes)
+	case admin:
+		// The sync coordinator caps admin bodies as a RECV leg's are capped,
+		// at the draft's per-stream cap.
+		limit, budget = approvalplan.MaxStreamOutputBytes, &captureBudget{remaining: approvalplan.PermittedOutputBytes(r.draft)}
+		if m := r.draft.CommandJob.MaxOutputBytes; m > 0 {
+			limit = min(m, limit)
+		}
 	}
-	stdout, stderr := newCapture(limit, r.budget), newCapture(limit, r.budget)
+	stdout, stderr := newCapture(limit, budget), newCapture(limit, budget)
+	if admin {
+		stdout.keepEvidence()
+	}
 	exit, runErr := r.ssh.RunPhasedTo(ctx, current.ResolvedHost, current.ResolvedUser, current.ResolvedPort, wire, dispatch.Stdin, guard, stdout, stderr)
+	exit = knownExit(exit)
 	outBytes, outTruncated := stdout.finish()
 	errBytes, errTruncated := stderr.finish()
-	kind := stepKind(step)
-	outcomeStderr := errBytes
+	outcomeStdout, outcomeStderr := outBytes, errBytes
 	if kind == UnsignedRead || kind == SignedWrite || kind == SignedReveal {
 		outcomeStderr = stderr.outcomeBytes(errBytes)
 	}
-	outcome := StepOutcome(kind, earlierExecuted, PhasedResult{Stdout: outBytes, Stderr: outcomeStderr, ExitCode: exit, Err: runErr})
+	if admin {
+		outcomeStdout = stdout.evidence().Head // Outcome.Message quotes at most the head
+	}
+	phased := PhasedResult{Stdout: outcomeStdout, Stderr: outcomeStderr, ExitCode: exit, Err: runErr}
+	outcome := StepOutcome(kind, earlierExecuted, phased)
+	var receipt *Receipt
+	if admin {
+		// The approved hash is bound in the frozen command (BuildUpdate).
+		approvedHash := strings.TrimPrefix(step.ExactCommand, "SSHGATE_UPDATE ")
+		outcome, receipt = adminOutcome(kind, r.draft.Coordinator == approvalplan.CoordinatorExecutor, phased, *stdout.evidence(), approvedHash, dispatch.StreamedLen, outcome)
+	}
 	result := approvalplan.StepResult{Status: outcome.Status, Annotation: outcome.Annotation,
 		Stdout: outBytes, Stderr: errBytes, StdoutBytes: stdout.count, StderrBytes: stderr.count,
 		StdoutSHA256: outputDigest(outBytes), StderrSHA256: outputDigest(errBytes), Truncated: outTruncated || errTruncated}
-	if runErr == nil && exit >= 0 {
+	// Q3-O14: a row AdminOutcome lowered to indeterminate stores no exit code;
+	// no other row with a known exit is indeterminate.
+	if runErr == nil && exit >= 0 && outcome.Status != approvalplan.StepIndeterminate {
 		result.ExitCode = &exit
 	}
-	return finish(StepExecution{Result: result, Outcome: outcome})
+	return finish(StepExecution{Result: result, Outcome: outcome, Receipt: receipt})
+}
+
+// knownExit is exit when it is a process exit status (0..255). Any other
+// value, such as a hostile gate's exit-status past int32, is no known exit.
+func knownExit(exit int) int {
+	if exit < 0 || exit > 255 {
+		return -1
+	}
+	return exit
 }
 
 // Run executes an already-claimed batch. Stateful coordinators use RunStep
@@ -232,6 +279,19 @@ func (r *Runner) Run(ctx context.Context, dispatches []Dispatch, journal StepJou
 	}
 	out.Summary = approvalplan.JobView(job, "")
 	return out, nil
+}
+
+// currentRoute reads alias's route and checks it against the approved
+// registry entry digest. detail is the stale_target annotation, or empty.
+func currentRoute(registry CurrentRegistry, alias, approved string) (route approvalplan.RouteSnapshot, detail string) {
+	route, digest, err := registry.ReadCurrent(alias)
+	switch {
+	case err != nil && err.Error() == "registry unreadable":
+		return route, "registry unreadable"
+	case err != nil || approvalplan.ValidateRouteSnapshot(route) != nil || digest != approved || route.Digest() != approved:
+		return route, "target changed before dispatch"
+	}
+	return route, ""
 }
 
 func stepKind(step approvalplan.Step) StepKind {

@@ -38,6 +38,17 @@ const (
 	VerdictMissingSignature    = "missing_signature"
 	VerdictRevealNeedsReason   = "reveal_needs_reason"
 	VerdictReadJailUnavailable = "read_jail_unavailable"
+
+	// The v2 approval path's classes (spec E11, A13b).
+	VerdictReasonRequired         = "reason_required"
+	VerdictRequestTooLarge        = "request_too_large"
+	VerdictRequestUnrenderable    = "request_unrenderable"
+	VerdictExpiredUnexecuted      = "expired_unexecuted"
+	VerdictApprovalCanceled       = "approval_canceled"
+	VerdictStaleTarget            = "stale_target"
+	VerdictExecutionIndeterminate = "execution_indeterminate"
+	VerdictSignerIncompatible     = "signer_incompatible"
+	VerdictApprovalPending        = "approval_pending"
 )
 
 // required_action values (closed enum). A Denial carries exactly one.
@@ -115,14 +126,15 @@ func newDenial(class string) *Denial {
 			},
 		}
 	case VerdictSignerUnreachable:
+		// Covers a local daemon that is down, a hosted signer, a corrupt record
+		// and a v2 Submit phase that ended with nothing submitted (E26).
 		return &Denial{
 			VerdictClass:   VerdictSignerUnreachable,
-			Summary:        "The signer socket is present but not accepting connections — the signer daemon may be down.",
+			Summary:        "The signer could not be reached or could not serve this request; nothing ran.",
 			RequiredAction: ActionEscalateToHuman,
 			Retryable:      false,
 			HowTo: []string{
-				"A human checks `systemctl status sshgate-signer-telegram` and `journalctl -u sshgate-signer-telegram -n 50`.",
-				"Retry once the signer is back up (confirm with sshgate.status).",
+				"A human checks the signer (`sshgate.status`, then its service or hosted server logs); retry once it is serving.",
 			},
 		}
 	case VerdictSignerPermission:
@@ -139,12 +151,12 @@ func newDenial(class string) *Denial {
 	case VerdictUnknown:
 		return &Denial{
 			VerdictClass:   VerdictUnknown,
-			Summary:        "The signer reached a decision but its response did not arrive — a human may have DENIED this write.",
+			Summary:        "The signer's answer did not arrive: the request may be pending, approved or denied; nothing ran from this call.",
 			RequiredAction: ActionStopDoNotRetry,
 			Retryable:      false,
 			HowTo: []string{
-				"Do NOT auto-retry.",
-				"Check sshgate.status and the Telegram approval thread to confirm the verdict before resubmitting.",
+				"Do NOT auto-retry: a resubmitted request can put a second card in front of the human, who may have denied the first.",
+				"Check sshgate.status and the Telegram approval thread for this request before resubmitting.",
 			},
 		}
 	case VerdictBadSignature:
@@ -180,14 +192,118 @@ func newDenial(class string) *Denial {
 			},
 		}
 	case VerdictReadJailUnavailable:
+		// True on every route: on a signed step the gate's line is not evidence
+		// that nothing ran (E10, C-64).
 		return &Denial{
 			VerdictClass:   VerdictReadJailUnavailable,
-			Summary:        "The gate refused the read: it could not confirm or set up the host's kernel read jail. Normally the command did not run; if the gate's line says the read may have started, it may have run and its result is not trusted.",
+			Summary:        "The gate reported that it could not confirm or set up the host's kernel read jail. An unsigned read refused this way normally did not run; if the gate's line says the read may have started, it may have run and its result is not trusted. On an approved (signed) command the line cannot prove the command did not run, so it is counted as possibly run (see executed_ordinals).",
 			RequiredAction: ActionEscalateToHuman,
 			Retryable:      false,
 			HowTo: []string{
 				"Ask a human to run `~/.sshgate-gate/gate doctor` on the host; it reports the jail state and the pin, and why reads are refused.",
 				"Do NOT auto-retry: the gate refuses every read the same way until the host is fixed.",
+			},
+		}
+
+	// The v2 approval path (E11). Each Summary and HowTo is class-level and
+	// true of every case the class covers; the per-instance sentence (request
+	// ID, ordinals) is the tool's error text (E26).
+	case VerdictReasonRequired:
+		return &Denial{
+			VerdictClass:   VerdictReasonRequired,
+			Summary:        "This request needs a non-empty reason: every write, reveal, grant, server revoke, gate update and transfer shows the human approver why it is needed.",
+			RequiredAction: ActionProvideReason,
+			Retryable:      false,
+			HowTo:          []string{"Resubmit the same call with a reason that explains why it is needed."},
+		}
+	case VerdictRequestTooLarge:
+		return &Denial{
+			VerdictClass:   VerdictRequestTooLarge,
+			Summary:        "The request is larger than one approval may carry (too many commands, or a command or the whole request over its byte limit); nothing was submitted and nothing ran.",
+			RequiredAction: ActionStopDoNotRetry,
+			Retryable:      false,
+			HowTo:          []string{"Split the work into smaller requests and submit them one at a time."},
+		}
+	case VerdictRequestUnrenderable:
+		return &Denial{
+			VerdictClass:   VerdictRequestUnrenderable,
+			Summary:        "The command cannot be displayed safely for approval, so the signer refused it before any prompt; nothing ran.",
+			RequiredAction: ActionStopDoNotRetry,
+			Retryable:      false,
+			HowTo:          []string{"Restructure the command, for example move key material into a transfer, then submit the new request."},
+		}
+	case VerdictExpiredUnexecuted:
+		// Covers a K16 refusal after earlier steps ran and an approved Claim
+		// that answered expired with nothing run (E10, E26).
+		return &Denial{
+			VerdictClass:   VerdictExpiredUnexecuted,
+			Summary:        "A signature window closed before a signed step could run, so that step and every later step did not run; executed_ordinals lists the steps that did run.",
+			RequiredAction: ActionStopDoNotRetry,
+			Retryable:      false,
+			HowTo: []string{
+				"Do NOT resubmit automatically: check with the user what ran (executed_ordinals) and why the window closed (the signer, the host clock).",
+				"A fresh request needs a new approval.",
+			},
+		}
+	case VerdictApprovalCanceled:
+		return &Denial{
+			VerdictClass:   VerdictApprovalCanceled,
+			Summary:        "An operator canceled this approval request before it ran; nothing ran.",
+			RequiredAction: ActionStopDoNotRetry,
+			Retryable:      false,
+			HowTo: []string{
+				"Do NOT resubmit this request.",
+				"Ask the user why it was canceled and propose an alternative.",
+			},
+		}
+	case VerdictStaleTarget:
+		return &Denial{
+			VerdictClass:   VerdictStaleTarget,
+			Summary:        "The server's registry entry changed, or could not be read, after the request was built, so the step it reached did not run and neither did any later step; executed_ordinals lists any earlier steps that did run.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo: []string{
+				"Check sshgate.list_servers: if the server was changed on purpose, submit a fresh request (it needs a new approval).",
+				"If the change was not expected, or the registry cannot be read, ask a human to check servers.json before anything else runs.",
+			},
+		}
+	case VerdictExecutionIndeterminate:
+		// Covers a dispatch lost after it started and an exit 0 without a
+		// confirmed receipt (E29, E29a, Q3-O2).
+		return &Denial{
+			VerdictClass:   VerdictExecutionIndeterminate,
+			Summary:        "The command may have run, but its outcome could not be confirmed (the connection was lost after it started, or it ended without the expected confirmation).",
+			RequiredAction: ActionStopDoNotRetry,
+			Retryable:      false,
+			HowTo: []string{
+				"Do NOT re-run it.",
+				"Ask a human to check the host to see whether the change was applied.",
+			},
+		}
+	case VerdictSignerIncompatible:
+		// Covers version skew (E69), the proxy's signer_incompatible frame and
+		// signed legs that disagree with the request (Q3-O16).
+		return &Denial{
+			VerdictClass:   VerdictSignerIncompatible,
+			Summary:        "The signer did not answer in a form this MCP can use (an older signer or signer-server without v2 approvals, or signed legs that disagree with the request); the request stopped before anything ran.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo: []string{
+				"Do NOT retry: the same request gets the same answer.",
+				"Ask a human to check the signer and the servers involved (sshgate.status); a signer or signer-server older than this MCP must be upgraded first.",
+			},
+		}
+	case VerdictApprovalPending:
+		// Covers a request still pending when the wait ended and an approved
+		// one the signer did not release in time (E26).
+		return &Denial{
+			VerdictClass:   VerdictApprovalPending,
+			Summary:        "The approval was not ready to run before this call's wait ended (still pending, or approved but not yet released by the signer); nothing ran, and this call will not run it later.",
+			RequiredAction: ActionStopDoNotRetry,
+			Retryable:      false,
+			HowTo: []string{
+				"Do NOT resubmit automatically: a resubmitted request puts a second card in front of the human.",
+				"Ask the user what to do: deny the pending request, check the signer if it was already approved, or approve a fresh request while you wait.",
 			},
 		}
 	default:

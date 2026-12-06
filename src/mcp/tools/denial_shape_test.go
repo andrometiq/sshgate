@@ -25,9 +25,19 @@ func TestNewDenial_ShapePinned(t *testing.T) {
 		{VerdictMissingSignature, ActionEscalateToHuman, false}, // M1: exit 77 is NOT retryable
 		{VerdictRevealNeedsReason, ActionProvideReason, false},
 		{VerdictReadJailUnavailable, ActionEscalateToHuman, false},
+		// A13b's nine v2 classes (E11; named bump 11 -> 20).
+		{VerdictReasonRequired, ActionProvideReason, false},
+		{VerdictRequestTooLarge, ActionStopDoNotRetry, false},
+		{VerdictRequestUnrenderable, ActionStopDoNotRetry, false},
+		{VerdictExpiredUnexecuted, ActionStopDoNotRetry, false},
+		{VerdictApprovalCanceled, ActionStopDoNotRetry, false},
+		{VerdictStaleTarget, ActionEscalateToHuman, false},
+		{VerdictExecutionIndeterminate, ActionStopDoNotRetry, false},
+		{VerdictSignerIncompatible, ActionEscalateToHuman, false},
+		{VerdictApprovalPending, ActionStopDoNotRetry, false},
 	}
-	if len(cases) != 11 {
-		t.Fatalf("expected 11 verdict classes pinned; got %d", len(cases))
+	if len(cases) != 20 {
+		t.Fatalf("expected 20 verdict classes pinned; got %d", len(cases))
 	}
 	for _, tc := range cases {
 		tc := tc

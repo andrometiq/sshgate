@@ -9,11 +9,17 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/karthikeyan5/sshgate/internal/elapsed"
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/classify"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
@@ -92,6 +98,14 @@ type RunOutput struct {
 	// It is SET on every recognised refusal return; the MCP handler preserves
 	// it even on the Go-error path (server.go runHandler) so it is not lost.
 	Denial *Denial `json:"denial,omitempty"`
+
+	// The v2 approval request a write or reveal went through (spec A13b, E20):
+	// its ID, decision, and the job's E29 class, executed steps and partial flag.
+	RequestID        string `json:"request_id,omitempty" jsonschema:"the approval request this write or reveal went through"`
+	ApprovalStatus   string `json:"approval_status,omitempty" jsonschema:"the approval decision: pending, approved, denied, canceled, expired or error"`
+	ExecutionStatus  string `json:"execution_status,omitempty" jsonschema:"what ran: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target or failed_not_started"`
+	ExecutedOrdinals []int  `json:"executed_ordinals,omitempty" jsonschema:"the steps that ran or may have run"`
+	Partial          bool   `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`
 }
 
 // SignClient is the subset of sign.Client that Runner needs. It
@@ -139,6 +153,20 @@ type TransferClient interface {
 	Transfer(ctx context.Context, requestID string, req signpkg.TransferReq) (signpkg.TransferResult, error)
 }
 
+// ApprovalClient is the v2 approval plane the write tools' synchronous
+// coordinators use (spec A13b): the subset of *sign.ApprovalClient they call.
+// Its errors are that client's typed set (approvalwire.ErrBusy,
+// ErrStorageUncertain, ErrSignerIncompatible, ErrResponseLost, a
+// *approvalwire.WireError, sign's dial errors). It never retries; the
+// coordinator owns the retry rule.
+type ApprovalClient interface {
+	Submit(ctx context.Context, draft approvalplan.ApprovalDraft) (approvalplan.Summary, error)
+	Get(ctx context.Context, requestID string) (approvalplan.Summary, error)
+	Wait(ctx context.Context, ids []string, wait time.Duration) ([]approvalplan.Summary, error)
+	Claim(ctx context.Context, requestID, planHash string, claimToken [32]byte) (approvalwire.ClaimAnswer, error)
+	Report(ctx context.Context, requestID, planHash string, claimToken [32]byte, rep approvalwire.Report) error
+}
+
 // Runner is the sshgate.run tool implementation. All fields must be
 // non-nil before calling Run; the MCP entry point sets them at
 // startup.
@@ -150,6 +178,29 @@ type Runner struct {
 	Servers *registry.Servers
 	Sign    SignClient
 	SSH     SSHRunner
+
+	// Approvals is the v2 approval plane (Submit, Get, Wait, Claim, Report)
+	// that the write tools move to from Sign (spec A13b). Sign stays for
+	// revoke_grant, list_grants and run(network:true). Production wires a
+	// *sign.ApprovalClient on the same socket as Sign.
+	Approvals ApprovalClient
+
+	// Phased runs every signed dispatch with its pre-start guard (E28).
+	// Production wires the same *ssh.Client as SSH.
+	Phased jobplan.PhasedRunner
+
+	// Clock is the synchronous coordinator's two-clock source (SA-1 rule
+	// 3.4); nil is elapsed.Real(). SyncWaitBudget is its wait budget (E26);
+	// zero is DefaultSyncWaitBudget. SyncSleep replaces its backoff wait in
+	// tests; nil waits on a timer.
+	Clock          elapsed.Clock
+	SyncWaitBudget time.Duration
+	SyncSleep      func(context.Context, time.Duration) error
+
+	// Logger takes the coordinators' operator-side lines: request ID, class
+	// and cause, never a command's output or a report body. Production wires
+	// the server's logger; nil logs nothing.
+	Logger *log.Logger
 
 	// SSHStdin streams the new gate binary on the SSH session's stdin. It is
 	// used ONLY by update_gate (the one gated command that carries channel
@@ -208,13 +259,23 @@ type Runner struct {
 	DefaultMaxOutputBytes int
 }
 
+func (r *Runner) logf(format string, args ...any) {
+	if r.Logger != nil {
+		r.Logger.Printf(format, args...)
+	}
+}
+
 // DefaultWriteTTLSec is the default sig-validity window for writes —
 // long enough to cover dial+exec, well under sigwire.MaxSigValidity. Kept
 // tight (60s) to shrink the window in which an approved signature could be
 // replayed between the human's approval and gate execution; the gate still
-// independently caps every window at sigwire.MaxSigValidity. Matches
-// BatchWriteTTLSec so single and bulk writes share the same default window.
+// independently caps every window at sigwire.MaxSigValidity. The v2 draft
+// fixes the same 60 s per signed_write step, single or bulk.
 const DefaultWriteTTLSec = 60
+
+// DefaultSyncWaitBudget is how long a synchronous write waits for its
+// approval from Submit's return (E26): sigwire.ApprovalWindow.
+const DefaultSyncWaitBudget = sigwire.ApprovalWindow
 
 // Run resolves the alias from the registry, classifies the command,
 // and dispatches:
@@ -287,7 +348,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 	case classify.KindRead:
 		return r.runRead(ctx, entry, in.Command, cap)
 	case classify.KindWrite:
-		return r.runWrite(ctx, in.Alias, entry, in.Command, false, "", rs, cap)
+		return r.runWrite(ctx, in.Alias, entry, in.Command, false, in.Reason, rs, cap)
 	default:
 		return RunOutput{}, fmt.Errorf("tools: unexpected classification %v", kind)
 	}
@@ -346,91 +407,92 @@ func (r *Runner) checkKeyReady() error {
 	return nil
 }
 
-// runWrite runs a write through the sign path. classifyReason is the
-// friendlier-denial string from classify.Explain (#26): it is threaded onto
-// every RunOutput this returns and into the Tier-1 read-only refusal. Empty on
-// the reveal route (a reveal is intentional, not a misclassification).
+// errReasonRequired is the local reason_required refusal (E11, E12): it
+// comes before any signer call.
+var errReasonRequired = errors.New("tools: a write needs a reason: the agent's intent for this request, 1-500 bytes on one line, shown to the human approver")
+
+// runWrite runs a write or a reveal through the v2 synchronous coordinator
+// (spec A13b). classifyReason is the friendlier-denial string from
+// classify.Explain (#26), threaded onto every RunOutput; empty on the reveal
+// route (a reveal is intentional, not a misclassification). Every local
+// refusal comes before any signer call.
 func (r *Runner) runWrite(ctx context.Context, alias string, e registry.Entry, cmd string, reveal bool, reason, classifyReason string, cap int) (RunOutput, error) {
+	out := RunOutput{Kind: "write", Reason: classifyReason}
 	// Read-only servers have no signer pubkey on the host, so the gate
 	// rejects every write (exit 77). Soliciting an approval first would
 	// waste a real Telegram tap on a guaranteed no-op — short-circuit
 	// with an actionable upgrade path instead.
 	if e.ReadOnly {
-		return RunOutput{Kind: "write", Reason: classifyReason, Denial: newDenial(VerdictReadOnlyServer)},
-			readOnlyWriteErr(alias, classifyReason)
+		out.Denial = newDenial(VerdictReadOnlyServer)
+		return out, readOnlyWriteErr(alias, classifyReason)
 	}
 	// A write before /sshgate:setup cannot succeed (no key, no signer):
 	// surface the same actionable "run /sshgate:setup" guidance the read
 	// path uses rather than a deeper, opaque failure.
 	if err := r.checkKeyReady(); err != nil {
-		return RunOutput{Kind: "write", Reason: classifyReason, Denial: newDenial(VerdictNoSignerConfigured)}, err
+		out.Denial = newDenial(VerdictNoSignerConfigured)
+		return out, err
 	}
-	ttl := r.WriteTTLSec
-	if ttl <= 0 {
-		ttl = DefaultWriteTTLSec
+	if strings.TrimSpace(reason) == "" {
+		out.Denial = newDenial(VerdictReasonRequired)
+		return out, errReasonRequired
 	}
-	reqID, err := newRequestID()
+	// The target, including the host-key fingerprint the signatures bind to,
+	// comes from the trusted registry in code, never from the agent.
+	job, denial, err := r.newSyncJob(reason, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
+		return jobplan.BuildRun(o, registry.Snapshot(alias, e), cmd, reveal)
+	})
 	if err != nil {
-		return RunOutput{Kind: "write", Reason: classifyReason}, fmt.Errorf("tools: request id: %w", err)
+		out.Denial = denial
+		return out, err
 	}
-	// Spec defines CmdReq.Server as the registered alias (recorded in
-	// the signer audit log), not the underlying hostname. Passing
-	// the alias keeps audit-log archaeology stable across hostname
-	// changes and matches the format the audit-log examples use.
-	//
-	// Host binds the signature to THIS server's TOFU-pinned host key. It is
-	// read from the trusted registry entry IN CODE — the agent supplies only
-	// (alias, command) and can never influence which host the approval binds
-	// to. The gate self-derives its own host fingerprint and rejects a
-	// signature whose binding names a different server (confused-deputy guard).
-	// Reveal/Reason ride along ONLY on this single-command sign request — a
-	// reveal is single-command by construction (run_batch carries no reveal).
-	// The signer copies Reveal into the SIGNED payload; the gate enforces it.
-	res, err := r.Sign.Sign(ctx, reqID, []signpkg.CmdReq{{Server: alias, Cmd: cmd, TTLSec: ttl, Host: e.Fingerprint, Reveal: reveal, Reason: reason}})
-	if err != nil {
-		// Preserve the sentinel for the MCP layer, but enrich the
-		// message with actionable remediation (permission vs Tier-1 vs
-		// dead daemon). r.remediateSignErr keeps errors.Is intact.
-		return RunOutput{Kind: "write", Reason: classifyReason, Denial: r.denialForSignErr(err)}, r.remediateSignErr(err)
+	res := job.execute(ctx)
+	out.RequestID = job.draft.RequestID
+	out.ApprovalStatus = string(res.summary.ApprovalStatus)
+	out.Approved = res.summary.ApprovalStatus == approvalplan.ApprovalApproved
+	out.AuthMode = res.summary.AuthMode
+	if res.run == nil {
+		out.ExecutionStatus = string(res.class)
+		out.Denial = res.denial
+		return out, res.err
 	}
-	if len(res.Signed) != 1 {
-		return RunOutput{Kind: "write", Reason: classifyReason}, fmt.Errorf("tools: expected 1 signature; got %d", len(res.Signed))
+	step := res.run.Steps[0]
+	out.ExecutionStatus = string(res.run.Summary.Class)
+	out.ExecutedOrdinals = res.run.Summary.ExecutedOrdinals
+	out.Partial = res.run.Summary.Partial
+	out.Revealed = reveal
+	out.Stdout, _ = capOutput(string(step.Result.Stdout), cap)
+	out.Stderr, _ = capOutput(string(step.Result.Stderr), cap)
+	out.ExitCode = -1
+	if step.Result.ExitCode != nil {
+		out.ExitCode = *step.Result.ExitCode
 	}
-	wireCmd := res.Signed[0].Sig + " " + cmd
-	// authMode (F4) reports HOW the signer authorised this write — "human"
-	// (real-time tap) or "grant:<id>" (standing-grant auto-sign); "" for an
-	// old signer. It rides up into the live log's human-vs-grant field.
-	authMode := res.AuthMode
-
-	stdout, stderr, exit, err := r.SSH.Run(ctx, e.Host, e.User, e.Port, wireCmd)
-	outStr, _ := capOutput(string(stdout), cap)
-	errStr, _ := capOutput(string(stderr), cap)
-	if err != nil {
-		return RunOutput{Stdout: outStr, Stderr: errStr, ExitCode: exit, Kind: "write", Approved: true, Revealed: reveal, AuthMode: authMode, Reason: classifyReason},
-			fmt.Errorf("ssh exec: %w", err)
+	id := job.draft.RequestID
+	switch step.Result.Status {
+	case approvalplan.StepSucceeded:
+		return out, nil
+	case approvalplan.StepFailed:
+		// A signed step's stderr is never evidence that it did not run (E10).
+		switch step.Outcome.VerdictClass {
+		case VerdictReadJailUnavailable:
+			out.Denial = newDenial(VerdictReadJailUnavailable)
+			return out, fmt.Errorf("tools: the gate reported its read jail unavailable (exit 77) for approved request %s; the command may have run (executed_ordinals %v), so do not retry it; a human runs `~/.sshgate-gate/gate doctor` on the host", id, out.ExecutedOrdinals)
+		case VerdictBadSignature, VerdictMissingSignature:
+			out.Denial = denialForGateExit(out.ExitCode)
+			return out, fmt.Errorf("tools: %s", gateDenyNote(out.ExitCode))
+		}
+		return out, nil
+	case approvalplan.StepIndeterminate:
+		out.Denial = newDenial(VerdictExecutionIndeterminate)
+		return out, fmt.Errorf("tools: approval request %s: %s: the command may have run; do not re-run it, ask a human to check the host", id, step.Result.Annotation)
+	case approvalplan.StepExpiredUnexecuted:
+		out.Denial = newDenial(VerdictExpiredUnexecuted)
+		return out, fmt.Errorf("tools: approval request %s: %s; nothing ran (executed_ordinals []). Do not resubmit automatically: ask the user, then submit a fresh request, which needs a new approval", id, step.Result.Annotation)
+	case approvalplan.StepStaleTarget:
+		out.Denial = newDenial(VerdictStaleTarget)
+		return out, fmt.Errorf("tools: approval request %s: %s; nothing ran. A human checks the server's registry entry (sshgate.list_servers) before a fresh request", id, step.Result.Annotation)
 	}
-	// A gate deny comes back as err=nil with a raw non-zero exit. Annotate
-	// the well-known gate codes so the model gets remediation rather than
-	// a bare "exit 77/65". A signed read (a reveal) can also be refused with
-	// 77 because the host's read jail is unavailable — not a signature issue.
-	if readJailDenied(exit, stderr) {
-		return RunOutput{Stdout: outStr, Stderr: errStr, ExitCode: exit, Kind: "write", Approved: true, Revealed: reveal, AuthMode: authMode, Reason: classifyReason, Denial: newDenial(VerdictReadJailUnavailable)},
-			errors.New("tools: gate refused the read (exit 77): the host's read jail could not run it (normally nothing ran; if the gate's line says the read may have started, do not trust or repeat its result); a human runs `~/.sshgate-gate/gate doctor` on the host")
-	}
-	if note := gateDenyNote(exit); note != "" {
-		return RunOutput{Stdout: outStr, Stderr: errStr, ExitCode: exit, Kind: "write", Approved: true, Revealed: reveal, AuthMode: authMode, Reason: classifyReason, Denial: denialForGateExit(exit)},
-			fmt.Errorf("tools: %s", note)
-	}
-	return RunOutput{
-		Stdout:   outStr,
-		Stderr:   errStr,
-		ExitCode: exit,
-		Kind:     "write",
-		Approved: true,
-		Revealed: reveal,
-		AuthMode: authMode,
-		Reason:   classifyReason,
-	}, nil
+	return out, fmt.Errorf("tools: approval request %s: %s; nothing ran", id, step.Result.Annotation)
 }
 
 // readOnlyWriteErr is the actionable error for a write aimed at a

@@ -27,7 +27,7 @@ func TestRunHandlerRedactsCommandInLiveLog(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "audit-live.log")
 	ll := livelog.New(logPath, 1<<20)
 	r := hookRegistry(t, "web1")
-	runner := &tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}
+	runner := withV2(&tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}, "")
 	srv := &Server{
 		Runner:      runner,
 		Logger:      log.New(io.Discard, "", 0),
@@ -41,7 +41,7 @@ func TestRunHandlerRedactsCommandInLiveLog(t *testing.T) {
 	// independent of read/write — drive it directly so the test pins the
 	// command field, not the approval path.
 	cmd := `sh -c "printf 'PASSWORD=` + secret + `'"`
-	if _, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{Alias: "web1", Command: cmd}); err != nil {
+	if _, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{Alias: "web1", Command: cmd, Reason: "redaction check"}); err != nil {
 		t.Fatalf("runHandler: %v", err)
 	}
 
@@ -72,7 +72,7 @@ func TestRunHandlerRedactsTelegramTokenInLiveLog(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "audit-live.log")
 	ll := livelog.New(logPath, 1<<20)
 	r := hookRegistry(t, "web1")
-	runner := &tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}
+	runner := withV2(&tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}, "")
 	srv := &Server{
 		Runner:      runner,
 		Logger:      log.New(io.Discard, "", 0),
@@ -85,7 +85,7 @@ func TestRunHandlerRedactsTelegramTokenInLiveLog(t *testing.T) {
 	// <10-digit id>:AA<33 base64url> = the exact real shape.
 	token := "1234567890:AA" + strings.Repeat("Zk9", 11)
 	cmd := `sh -c "curl https://api.telegram.org/bot` + token + `/sendMessage"`
-	if _, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{Alias: "web1", Command: cmd}); err != nil {
+	if _, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{Alias: "web1", Command: cmd, Reason: "redaction check"}); err != nil {
 		t.Fatalf("runHandler: %v", err)
 	}
 
@@ -112,7 +112,7 @@ func TestRunBatchHandlerRedactsCommandInLiveLog(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "audit-live.log")
 	ll := livelog.New(logPath, 1<<20)
 	r := hookRegistry(t, "web1")
-	runner := &tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}
+	runner := withV2(&tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}, "")
 	srv := &Server{
 		Runner:      runner,
 		Logger:      log.New(io.Discard, "", 0),
@@ -126,6 +126,7 @@ func TestRunBatchHandlerRedactsCommandInLiveLog(t *testing.T) {
 	if _, _, err := srv.runBatchHandler(context.Background(), nil, tools.RunBatchInput{
 		Alias:    "web1",
 		Commands: []string{"ls", secretCmd},
+		Reason:   "redaction check",
 	}); err != nil {
 		t.Fatalf("runBatchHandler: %v", err)
 	}
@@ -162,7 +163,7 @@ func TestRunHandlerBenignCommandUnchangedInLiveLog(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "audit-live.log")
 	ll := livelog.New(logPath, 1<<20)
 	r := hookRegistry(t, "web1")
-	runner := &tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}
+	runner := withV2(&tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}, "")
 	srv := &Server{
 		Runner:      runner,
 		Logger:      log.New(io.Discard, "", 0),
@@ -195,12 +196,12 @@ func TestRunHandlerNoRedactRulesPassThrough(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "audit-live.log")
 	ll := livelog.New(logPath, 1<<20)
 	r := hookRegistry(t, "web1")
-	runner := &tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}
+	runner := withV2(&tools.Runner{Servers: r, Sign: &hookFakeSign{}, SSH: &hookFakeSSH{stdout: []byte("ok\n")}}, "")
 	// No RedactSalt / RedactRules wired.
 	srv := &Server{Runner: runner, Logger: log.New(io.Discard, "", 0), LiveLog: ll}
 
 	cmd := `export GITHUB_TOKEN=ghp_unredactedwhenrulesnil`
-	if _, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{Alias: "web1", Command: cmd}); err != nil {
+	if _, _, err := srv.runHandler(context.Background(), nil, tools.RunInput{Alias: "web1", Command: cmd, Reason: "redaction check"}); err != nil {
 		t.Fatalf("runHandler: %v", err)
 	}
 	recs := liveRecords(t, logPath)

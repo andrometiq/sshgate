@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"strings"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -395,8 +396,10 @@ func (s *Server) runBatchHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		s.Logger.Printf("run_batch alias=%s err=%v", in.Alias, err)
 		// #26-core: mirror runHandler — a recognised refusal (read-only host,
 		// missing signer) carries a structured Denial on the Go-error path.
-		// Preserve it while keeping IsError + prose text (see runHandler).
-		if out.Denial != nil {
+		// Preserve it while keeping IsError + prose text (see runHandler). A
+		// v2 batch (RequestID set) keeps its output too, so the results of
+		// the steps that ran are never dropped (F10).
+		if out.Denial != nil || out.RequestID != "" {
 			res := &mcpsdk.CallToolResult{
 				IsError: true,
 				Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: err.Error()}},
@@ -503,7 +506,7 @@ func formatRunBatchSummary(out tools.RunBatchOutput) string {
 		// A gate deny (exit 77/65) on a write annotates the result's
 		// Stderr with remediation; echo it into the fallback summary so
 		// the model sees it even without structured-content support.
-		if note := gateDenyNoteFor(r); note != "" {
+		if note := gateDenyNoteFor(r, slices.ContainsFunc(out.ExecutedOrdinals, func(k int) bool { return k != i+1 })); note != "" {
 			fmt.Fprintf(&b, "\n     %s", note)
 		}
 	}
@@ -528,10 +531,18 @@ func truncate(s string, max int) string {
 // when the host's read jail is unavailable, and the gate's own stderr says so,
 // so the annotation is write-only. The run_batch layer already folds the full
 // note into the result's Stderr; this keeps the fallback TextContent summary
-// actionable too.
-func gateDenyNoteFor(r tools.CommandResult) string {
+// actionable too. On a signed step the read-jail line selects only the
+// remediation, and retry advice is given only when no other step of the
+// batch ran (E10; ORCH ruling on F2).
+func gateDenyNoteFor(r tools.CommandResult, othersExecuted bool) string {
 	if r.Kind != "write" {
 		return ""
+	}
+	if r.ExitCode == 77 && strings.Contains(r.Stderr, "gate: read jail unavailable") {
+		return "gate reported its read jail unavailable (exit 77): the command may have run; do not retry it. Ask a human to run `~/.sshgate-gate/gate doctor` on the host."
+	}
+	if r.ExitCode == 65 && othersExecuted {
+		return "gate refused (signature) (exit 65); other steps of this batch ran: check sshgate.status and the host's signature configuration. Do not resubmit the batch: that would run those steps again."
 	}
 	switch r.ExitCode {
 	case 77:

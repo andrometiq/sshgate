@@ -156,13 +156,16 @@ func buildServer(cfgRoot, socketPath string, logger *log.Logger) (*mcp.Server, e
 	runner := &tools.Runner{
 		Servers:               servers,
 		Sign:                  signer,
+		Approvals:             &signpkg.ApprovalClient{SocketPath: socketPath},
 		SSH:                   sshClient,
+		Phased:                sshClient,
 		SSHStdin:              sshClient,
 		Xfer:                  signer,
 		StagedGatePath:        stagedGatePath(cfgRoot),
 		KeyPath:               keyPath,
 		SignerSockPath:        socketPath,
 		DefaultMaxOutputBytes: tools.DefaultOutputCapBytes,
+		Logger:                logger,
 	}
 
 	// Tier 6b — MCP-side rolling live log (convenience surface). On by

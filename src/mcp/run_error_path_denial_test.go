@@ -5,10 +5,13 @@ import (
 	"io"
 	"log"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
+	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
@@ -92,5 +95,38 @@ func TestRunBatchHandler_DenialSurvivesErrorPath(t *testing.T) {
 	}
 	if out.Denial == nil || out.Denial.VerdictClass != tools.VerdictReadOnlyServer {
 		t.Fatalf("out.Denial=%+v; want read_only_server (regression if nil)", out.Denial)
+	}
+}
+
+// phasedStepFail serves an approved batch: a wire naming fail never starts
+// (an SSH dial failure); every other step prints ok.
+type phasedStepFail struct {
+	hookFakeSSH
+	fail string
+}
+
+func (f *phasedStepFail) RunPhasedTo(ctx context.Context, host, user string, port int, wire string, stdin io.Reader, guard func() error, stdout, stderr io.Writer) (int, error) {
+	if strings.Contains(wire, f.fail) {
+		return -1, &gatessh.PhasedError{Class: "failed_not_started", Phase: "dial", Detail: "connection refused"}
+	}
+	return f.hookFakeSSH.RunPhasedTo(ctx, host, user, port, wire, stdin, guard, stdout, stderr)
+}
+
+// F10: a v2 batch that a later step ends with an error and no Denial keeps
+// its structured output (the results of the steps that ran, executed_ordinals
+// and the request ID) beside the error text.
+func TestRunBatchHandler_V2ErrorKeepsStepResults(t *testing.T) {
+	ssh := &phasedStepFail{hookFakeSSH: hookFakeSSH{stdout: []byte("ok\n")}, fail: "restart web"}
+	runner := &tools.Runner{Servers: hookRegistry(t, "web1"), Sign: &hookFakeSign{}, SSH: ssh, Phased: ssh, Approvals: &hookApprovals{}}
+	srv := &Server{Runner: runner, Logger: log.New(io.Discard, "", 0)}
+
+	res, out, err := srv.runBatchHandler(context.Background(), nil, tools.RunBatchInput{
+		Alias: "web1", Commands: []string{"systemctl restart app", "systemctl restart web"}, Reason: "restart both",
+	})
+	if err != nil || res == nil || !res.IsError || len(res.Content) == 0 {
+		t.Fatalf("handler = %+v, %v; want an IsError result carrying the output", res, err)
+	}
+	if out.RequestID == "" || out.Denial != nil || len(out.Results) != 2 || out.Results[0].Stdout != "ok\n" || !slices.Equal(out.ExecutedOrdinals, []int{1}) {
+		t.Fatalf("out = %+v; the results of the step that ran were dropped", out)
 	}
 }
