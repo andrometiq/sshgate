@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/classify"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
+	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
@@ -37,6 +40,8 @@ type RunBatchInput struct {
 	// counts is appended and is NOT counted against the budget). Absent (nil)
 	// uses the server default (256 KiB); 0 disables the cap (unlimited).
 	MaxOutputBytes *int `json:"max_output_bytes,omitempty" jsonschema:"optional per-command output byte cap; each command's stdout/stderr is truncated independently with a marker. Absent uses the server default (262144); 0 = unlimited."`
+	// Reason is the request-level intent a batch with any write needs (E12).
+	Reason string `json:"reason,omitempty" jsonschema:"Agent-stated intent for the whole request (required for any approval; 1–500 bytes, one line). Shown to the approver as unverified."`
 }
 
 // CommandResult is the per-command outcome inside a RunBatchOutput.
@@ -60,18 +65,22 @@ type CommandResult struct {
 	// empty on reads. Advisory MCP-side surfacing (the gate re-classifies with
 	// classify.Classify).
 	Reason string `json:"reason,omitempty"`
+	// Status is the step's E29 status in an approved batch (E20); empty on
+	// the all-read path.
+	Status string `json:"status,omitempty" jsonschema:"the step's status in an approved batch: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target, failed_not_started, skipped or not_run"`
 }
 
 // RunBatchOutput is the structured result returned to the MCP client.
 type RunBatchOutput struct {
 	Server  string          `json:"server"`
 	Results []CommandResult `json:"results"`
-	// Approved is true iff a sign request was made and approved (i.e.
-	// the batch contained at least one write that ran).
+	// Approved is true iff the batch contained a write and its approval
+	// request was approved.
 	Approved bool `json:"approved"`
-	// Denied is true when approval was denied / timed out / the daemon
-	// was unreachable. In that case Results is empty and Reason carries
-	// a short machine-readable string.
+	// Denied is true when the approved plan was never dispatched (denied,
+	// timed out, still pending, signatures expired, signer unreachable or
+	// incompatible). In that case Results is empty and Reason carries a
+	// short machine-readable string or the request's own sentence (E26).
 	Denied bool   `json:"denied,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	// Denial (#26-core) is the structured verdict CLASS + remedy mirroring
@@ -88,21 +97,25 @@ type RunBatchOutput struct {
 	// writes, so a single batch-level value applies to every write result;
 	// reads carry no auth mode.
 	AuthMode string `json:"auth_mode,omitempty"`
-}
 
-// BatchWriteTTLSec is the per-command TTL used when building a bulk
-// sign request. The spec uses 60s for bulk; the signer caps this
-// against sigwire.MaxSigValidity server-side anyway.
-const BatchWriteTTLSec = 60
+	// The v2 approval request a batch with any write went through (spec
+	// A13b, E20), as on RunOutput.
+	RequestID        string `json:"request_id,omitempty" jsonschema:"the approval request this batch went through"`
+	ApprovalStatus   string `json:"approval_status,omitempty" jsonschema:"the approval decision: pending, approved, denied, canceled, expired or error"`
+	ExecutionStatus  string `json:"execution_status,omitempty" jsonschema:"what ran: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target or failed_not_started"`
+	ExecutedOrdinals []int  `json:"executed_ordinals,omitempty" jsonschema:"the 1-based steps that ran or may have run"`
+	Partial          bool   `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`
+}
 
 // RunBatch executes a sequence of commands against the alias's host.
 //
-// Semantics (locked by Task 2.3):
+// Semantics:
 //   - Classify each command locally.
-//   - All reads → execute directly, no sign call.
-//   - Any writes → ONE sign request covering all writes (reads stay
-//     unsigned). Reads execute in place; writes execute with their
-//     signed wire prefix in the original positional order.
+//   - All reads → execute directly, no approval (today's path).
+//   - Any write → the whole batch, reads included, is ONE v2 approval plan
+//     run by the synchronous coordinator (spec A13b): one reason, one tap,
+//     steps in order under the draft's stop policy (E30). Read-only servers,
+//     a missing key and a missing reason are refused before any signer call.
 //   - StopOnError=true aborts at the first non-zero exit and marks the
 //     remainder Skipped=true. When the caller omits it, the default is
 //     chosen by batch class: true for a batch containing any write
@@ -115,11 +128,8 @@ const BatchWriteTTLSec = 60
 //     remaining, already-approved writes. An EXPLICIT stop_on_error=true
 //     aborts on ANY command's non-zero exit (explicit wins).
 //   - StopOnError=false runs every command regardless of prior exits.
-//   - Denial / timeout / unreachable: no writes run; the output has
-//     Denied=true and Reason∈{"denied","timeout","unreachable"}.
-//     Results is empty in that case (the spec's "in that case Results
-//     is empty" — we don't surface partial reads to keep the contract
-//     simple and predictable).
+//   - Nothing dispatched (denied, timed out, pending, unreachable, ...): the
+//     output has Denied=true, an empty Results and a Reason.
 //   - Empty Commands → empty Results, no calls.
 func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput, error) {
 	if in.Network {
@@ -153,6 +163,7 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 	// per command (same Kind as Classify; the gate re-classifies with Classify).
 	kinds := make([]classify.Kind, len(in.Commands))
 	reasons := make([]classify.Reason, len(in.Commands))
+	firstWrite := -1
 	for i, c := range in.Commands {
 		if strings.TrimSpace(c) == "" {
 			return RunBatchOutput{}, fmt.Errorf("tools: commands[%d] is empty", i)
@@ -161,36 +172,12 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 			return RunBatchOutput{}, fmt.Errorf("tools: commands[%d] uses reserved command prefix SSHGATE_READ", i)
 		}
 		kinds[i], reasons[i] = classify.Explain(c)
-	}
-
-	// Build the (compact) list of writes plus their positions in the
-	// original sequence. Reads stay in place; writes get a signature.
-	var writeCmds []signpkg.CmdReq
-	var writeIdx []int
-	for i, cmd := range in.Commands {
-		if kinds[i] == classify.KindWrite {
-			// Spec defines CmdReq.Server as the registered alias
-			// (recorded in the signer audit log), not the
-			// underlying hostname. Passing the alias keeps audit-log
-			// archaeology stable across hostname changes.
-			//
-			// Host binds each signature to this server's TOFU-pinned host
-			// key, read from the trusted registry entry IN CODE (never an
-			// agent parameter), so the gate can enforce the per-server
-			// binding and a bulk approval cannot be replayed on another host.
-			writeCmds = append(writeCmds, signpkg.CmdReq{
-				Server: in.Alias,
-				Cmd:    cmd,
-				TTLSec: BatchWriteTTLSec,
-				Host:   entry.Fingerprint,
-			})
-			writeIdx = append(writeIdx, i)
+		if kinds[i] == classify.KindWrite && firstWrite < 0 {
+			firstWrite = i
 		}
 	}
 
-	// Slot per-position signatures so step 2 can look up by index.
-	signedByIdx := make(map[int]string)
-	if len(writeCmds) > 0 {
+	if firstWrite >= 0 {
 		// Read-only servers have no signer pubkey on the host, so every
 		// write gate-rejects (exit 77). Refuse BEFORE soliciting an
 		// approval so we never waste a Telegram tap on a guaranteed
@@ -199,7 +186,7 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 			// Name why the FIRST write classified as a write (#26) so a
 			// misclassified read in the batch gets the rephrase nudge too.
 			return RunBatchOutput{Server: in.Alias, Denial: newDenial(VerdictReadOnlyServer)},
-				readOnlyWriteErr(in.Alias, reasons[writeIdx[0]].String())
+				readOnlyWriteErr(in.Alias, reasons[firstWrite].String())
 		}
 		// A write before /sshgate:setup cannot succeed (no key, no
 		// signer): surface the same actionable "run /sshgate:setup"
@@ -207,46 +194,17 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 		if err := r.checkKeyReady(); err != nil {
 			return RunBatchOutput{Server: in.Alias, Denial: newDenial(VerdictNoSignerConfigured)}, err
 		}
-		reqID, err := newRequestID()
-		if err != nil {
-			return RunBatchOutput{}, fmt.Errorf("tools: request id: %w", err)
+		if strings.TrimSpace(in.Reason) == "" {
+			return RunBatchOutput{Server: in.Alias, Denial: newDenial(VerdictReasonRequired)}, errReasonRequired
 		}
-		res, err := r.Sign.Sign(ctx, reqID, writeCmds)
-		if err != nil {
-			// Map the sentinel to a short Reason; the tool layer
-			// returns the structured Denied result rather than a Go
-			// error so the model can read the reason cleanly. The
-			// human-facing remediation rides in out.Reason too.
-			out.Reason = r.classifySignErrReason(err)
-			out.Denied = true
-			out.Denial = r.denialForSignErr(err)
-			return out, nil
-		}
-		if len(res.Signed) != len(writeCmds) {
-			return RunBatchOutput{}, fmt.Errorf("tools: expected %d signatures; got %d", len(writeCmds), len(res.Signed))
-		}
-		for i, s := range res.Signed {
-			signedByIdx[writeIdx[i]] = s.Sig + " " + writeCmds[i].Cmd
-		}
-		// AuthMode (F4) reports HOW the batch's writes were authorised — "human"
-		// (one tap) or "grant:<id>" (auto-signed). It rides up into each write
-		// result's live-log entry. Reads have no auth mode.
-		out.AuthMode = res.AuthMode
-		out.Approved = true
+		return r.runBatchSync(ctx, in, entry, kinds, reasons)
 	}
 
-	// Default StopOnError is chosen by batch class: a batch with ANY write
-	// stops on error (write ordering matters); an ALL-READ batch continues
-	// on error (reads are independent diagnostics that legitimately exit
-	// non-zero — an absent file, an empty crontab — so one failure should
-	// not skip the rest). writeCmds is already computed above, so
-	// len(writeCmds)==0 is exactly "all reads". An explicit caller value
-	// always wins, in both directions.
-	stopOnError := len(writeCmds) > 0
-	explicitStop := in.StopOnError != nil
-	if explicitStop {
-		stopOnError = *in.StopOnError
-	}
+	// An all-read batch continues on error by default (reads are
+	// independent diagnostics that legitimately exit non-zero — an absent
+	// file, an empty crontab — so one failure should not skip the rest). An
+	// explicit caller value always wins.
+	stopOnError := in.StopOnError != nil && *in.StopOnError
 
 	// Resolve the output cap once for the whole batch (explicit override,
 	// else the Runner default). Applied per-command to the structured
@@ -258,18 +216,11 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 	for i, cmd := range in.Commands {
 		out.Results[i].Command = cmd
 		out.Results[i].Kind = kindLabel(kinds[i])
-		if kinds[i] == classify.KindWrite {
-			out.Results[i].Reason = reasons[i].String()
-		}
 		if aborted {
 			out.Results[i].Skipped = true
 			continue
 		}
-		wireCmd := cmd
-		if w, ok := signedByIdx[i]; ok {
-			wireCmd = w
-		}
-		stdout, stderr, exit, err := r.SSH.Run(ctx, entry.Host, entry.User, entry.Port, wireCmd)
+		stdout, stderr, exit, err := r.SSH.Run(ctx, entry.Host, entry.User, entry.Port, cmd)
 		outStr, _ := capOutput(string(stdout), cap)
 		errStr, _ := capOutput(string(stderr), cap)
 		out.Results[i].Stdout = outStr
@@ -281,43 +232,129 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 			// sees the partial state plus the wrapped error.
 			return out, fmt.Errorf("ssh exec [%d]: %w", i, err)
 		}
-		// A gate deny (exit 77/65) comes back as err=nil with a raw
-		// non-zero exit. Annotate the well-known codes into the result's
-		// Stderr (write-only) so the model sees remediation, not a bare
-		// non-zero exit.
-		if kinds[i] == classify.KindWrite {
-			if note := gateDenyNote(exit); note != "" {
-				out.Results[i].Stderr = appendNote(out.Results[i].Stderr, note)
-			}
-		}
 		if exit != 0 && stopOnError {
-			// When stop_on_error is at its class-default (not caller-set),
-			// only a WRITE's non-zero exit aborts the sequence. A READ inside
-			// a mixed batch legitimately exits non-zero (an absent file, an
-			// empty grep, a `test -f` on a missing path) and must NOT skip the
-			// remaining, already-approved writes — consistent with the all-read
-			// continue-on-error rationale (see the RunBatchInput doc). An
-			// explicit caller-set stop_on_error still applies to ANY non-zero
-			// exit (explicit wins, in both directions).
-			if explicitStop || kinds[i] == classify.KindWrite {
-				aborted = true
-			}
-		}
-	}
-	// A per-command gate deny (exit 77/65) on a write also surfaces a
-	// batch-level structured Denial so a structured-content client gets the
-	// verdict class, not only the per-result Stderr note. Denied stays FALSE
-	// and Results is populated here (Denial != Denied): the batch DID run and
-	// carries partial output. Use the first gate-denied write.
-	for i := range out.Results {
-		if out.Results[i].Kind == "write" {
-			if d := denialForGateExit(out.Results[i].ExitCode); d != nil {
-				out.Denial = d
-				break
-			}
+			aborted = true
 		}
 	}
 	return out, nil
+}
+
+// runBatchSync runs a batch with any write as one approved plan (spec
+// A13b): every command is a step, reads as unsigned_read, and jobplan's
+// runner applies the stop policy, the registry re-read and the K16 guard.
+func (r *Runner) runBatchSync(ctx context.Context, in RunBatchInput, entry registry.Entry, kinds []classify.Kind, reasons []classify.Reason) (RunBatchOutput, error) {
+	out := RunBatchOutput{Server: in.Alias}
+	// The target, including the host-key fingerprint the signatures bind to,
+	// comes from the trusted registry in code, never from the agent.
+	job, denial, err := r.newSyncJob(in.Reason, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
+		return jobplan.BuildBatch(o, registry.Snapshot(in.Alias, entry), in.Commands, in.StopOnError)
+	})
+	if err != nil {
+		out.Denial = denial
+		return out, err
+	}
+	res := job.execute(ctx)
+	id := job.draft.RequestID
+	out.RequestID = id
+	out.ApprovalStatus = string(res.summary.ApprovalStatus)
+	out.Approved = res.summary.ApprovalStatus == approvalplan.ApprovalApproved
+	out.AuthMode = res.summary.AuthMode
+	if res.run == nil {
+		out.ExecutionStatus = string(res.class)
+		out.Denied, out.Denial, out.Reason = true, res.denial, r.batchRefusalReason(res)
+		return out, nil
+	}
+	sum := res.run.Summary
+	out.ExecutionStatus = string(sum.Class)
+	out.ExecutedOrdinals = sum.ExecutedOrdinals
+	out.Partial = sum.Partial
+	cap := r.effectiveOutputCap(in.MaxOutputBytes)
+	out.Results = make([]CommandResult, len(in.Commands))
+	var runErr error
+	for i, cmd := range in.Commands {
+		cr := &out.Results[i]
+		cr.Command, cr.Kind = cmd, kindLabel(kinds[i])
+		if kinds[i] == classify.KindWrite {
+			cr.Reason = reasons[i].String()
+		}
+		if i < len(sum.Steps) {
+			cr.Status = string(sum.Steps[i])
+		}
+		step := res.run.Steps[i]
+		if step.Result.Status == "" {
+			cr.Skipped = true // skipped by the stop policy, or not_run after an abort
+			continue
+		}
+		cr.Stdout, _ = capOutput(string(step.Result.Stdout), cap)
+		cr.Stderr, _ = capOutput(string(step.Result.Stderr), cap)
+		cr.ExitCode = -1
+		if step.Result.ExitCode != nil {
+			cr.ExitCode = *step.Result.ExitCode
+		}
+		d, note, err := batchStepEnd(step, cr.ExitCode, i+1, id, sum.ExecutedOrdinals)
+		if note != "" {
+			cr.Stderr = appendNote(cr.Stderr, note)
+		}
+		// The step that ended the batch abnormally names its Denial;
+		// otherwise the first per-step refusal does.
+		if err != nil {
+			out.Denial, runErr = d, err
+		} else if out.Denial == nil {
+			out.Denial = d
+		}
+	}
+	return out, runErr
+}
+
+// batchStepEnd maps one dispatched step's StepOutcome to its Denial, the
+// note appended to its stderr, and the error of a batch it ended abnormally
+// (E10, E26). Retry advice is given only for the batch's first executed step.
+func batchStepEnd(step jobplan.StepExecution, exit, k int, id string, executed []int) (*Denial, string, error) {
+	outcome := step.Outcome
+	switch {
+	case outcome.VerdictClass == VerdictReadJailUnavailable && step.Result.Status == approvalplan.StepFailedNotStarted:
+		// An unsigned read the gate refused before it ran (E10).
+		return newDenial(VerdictReadJailUnavailable), outcome.Message, nil
+	case outcome.VerdictClass == VerdictReadJailUnavailable:
+		// A signed step's stderr is never evidence that it did not run (E10).
+		return newDenial(VerdictReadJailUnavailable), outcome.Message, fmt.Errorf("tools: the gate reported its read jail unavailable (exit 77) on step %d of approved request %s; the command may have run (executed_ordinals %v), so do not retry it; a human runs `~/.sshgate-gate/gate doctor` on the host", k, id, executed)
+	case outcome.VerdictClass == VerdictMissingSignature:
+		return newDenial(VerdictMissingSignature), gateDenyNote(exit), nil
+	case outcome.VerdictClass == VerdictBadSignature && outcome.Retryable:
+		return newDenial(VerdictBadSignature), gateDenyNote(exit), nil
+	case outcome.VerdictClass == VerdictBadSignature:
+		// Resubmitting would run the earlier steps again (E10).
+		return nil, fmt.Sprintf("gate refused (signature) (exit %d) after earlier steps ran: %s", exit, outcome.Message), nil
+	}
+	switch step.Result.Status {
+	case approvalplan.StepIndeterminate:
+		return newDenial(VerdictExecutionIndeterminate), "", fmt.Errorf("tools: approval request %s: step %d: %s: the command may have run (executed_ordinals %v); do not re-run the batch, ask a human to check the host", id, k, step.Result.Annotation, executed)
+	case approvalplan.StepExpiredUnexecuted:
+		return newDenial(VerdictExpiredUnexecuted), "", fmt.Errorf("tools: approval request %s: step %d: %s; it and every later step did not run (executed_ordinals %v). Do not resubmit automatically: ask the user, then submit a fresh request, which needs a new approval", id, k, step.Result.Annotation, executed)
+	case approvalplan.StepStaleTarget:
+		return newDenial(VerdictStaleTarget), "", fmt.Errorf("tools: approval request %s: step %d: %s; it and every later step did not run (executed_ordinals %v). A human checks the server's registry entry (sshgate.list_servers) before a fresh request", id, k, step.Result.Annotation, executed)
+	case approvalplan.StepFailedNotStarted:
+		return nil, "", fmt.Errorf("tools: approval request %s: step %d: %s; it and every later step did not run (executed_ordinals %v)", id, k, step.Result.Annotation, executed)
+	}
+	return nil, "", nil
+}
+
+// batchRefusalReason is the Reason of a batch that never dispatched: the v1
+// tokens and remediations where a sentinel applies, otherwise the
+// per-instance text of its Denial (E26).
+func (r *Runner) batchRefusalReason(res syncResult) string {
+	if res.err == nil {
+		return "error"
+	}
+	reason := r.classifySignErrReason(res.err)
+	text := strings.TrimPrefix(res.err.Error(), "tools: ")
+	switch {
+	case errors.Is(res.err, signpkg.ErrVerdictUnknown):
+		return "verdict_unknown: " + text
+	case reason == "error" && res.denial != nil:
+		return text
+	}
+	return reason
 }
 
 // classifySignErr maps a sign-layer error to one of {"denied",

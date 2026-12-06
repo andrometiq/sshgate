@@ -126,6 +126,7 @@ func TestRunBatchHandlerRedactsCommandInLiveLog(t *testing.T) {
 	if _, _, err := srv.runBatchHandler(context.Background(), nil, tools.RunBatchInput{
 		Alias:    "web1",
 		Commands: []string{"ls", secretCmd},
+		Reason:   "redaction check",
 	}); err != nil {
 		t.Fatalf("runBatchHandler: %v", err)
 	}

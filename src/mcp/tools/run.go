@@ -257,8 +257,8 @@ type Runner struct {
 // long enough to cover dial+exec, well under sigwire.MaxSigValidity. Kept
 // tight (60s) to shrink the window in which an approved signature could be
 // replayed between the human's approval and gate execution; the gate still
-// independently caps every window at sigwire.MaxSigValidity. Matches
-// BatchWriteTTLSec so single and bulk writes share the same default window.
+// independently caps every window at sigwire.MaxSigValidity. The v2 draft
+// fixes the same 60 s per signed_write step, single or bulk.
 const DefaultWriteTTLSec = 60
 
 // DefaultSyncWaitBudget is how long a synchronous write waits for its
@@ -395,6 +395,10 @@ func (r *Runner) checkKeyReady() error {
 	return nil
 }
 
+// errReasonRequired is the local reason_required refusal (E11, E12): it
+// comes before any signer call.
+var errReasonRequired = errors.New("tools: a write needs a reason: the agent's intent for this request, 1-500 bytes on one line, shown to the human approver")
+
 // runWrite runs a write or a reveal through the v2 synchronous coordinator
 // (spec A13b). classifyReason is the friendlier-denial string from
 // classify.Explain (#26), threaded onto every RunOutput; empty on the reveal
@@ -419,7 +423,7 @@ func (r *Runner) runWrite(ctx context.Context, alias string, e registry.Entry, c
 	}
 	if strings.TrimSpace(reason) == "" {
 		out.Denial = newDenial(VerdictReasonRequired)
-		return out, errors.New("tools: a write needs a reason: the agent's intent for this request, 1-500 bytes on one line, shown to the human approver")
+		return out, errReasonRequired
 	}
 	// The target, including the host-key fingerprint the signatures bind to,
 	// comes from the trusted registry in code, never from the agent.

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
-	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
@@ -70,14 +70,25 @@ func TestRun_WriteVerdictUnknown_FailSafeGuidanceAndSentinel(t *testing.T) {
 // Denied=true with no writes executed.
 func TestRunBatch_WriteVerdictUnknown_ReasonToken(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &batchSign{err: signpkg.ErrVerdictUnknown}
 	ssh := &batchSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	runner := &tools.Runner{Servers: newRegistryForBatch(t), Sign: &batchSign{}, SSH: ssh}
+	a := withApprovals(t, runner)
+	clock := elapsedtest.NewFake(time.Now())
+	a.clock, runner.Clock = clock, clock
+	runner.SyncSleep = func(_ context.Context, d time.Duration) error { clock.Advance(d); return nil }
+	// The first Submit lands but its answer is lost; Get then stays busy.
+	a.lose = func(n int) bool { return n == 1 }
+	a.fail = func(kind string, n int) error {
+		if kind == "submit" && n == 1 {
+			return nil
+		}
+		return fakeWireError(approvalplan.CodeBusy)
+	}
 
 	out, err := runner.RunBatch(context.Background(), tools.RunBatchInput{
 		Alias:    "h1",
 		Commands: []string{"rm /tmp/x"},
+		Reason:   "clean up",
 	})
 	if err != nil {
 		t.Fatalf("RunBatch: %v", err)
@@ -112,11 +123,9 @@ func TestRunBatch_VerdictUnknown_BareTokenViaClassify(t *testing.T) {
 	t.Parallel()
 	// Re-run through the public RunBatch with a non-verdict error to confirm
 	// the generic bucket is unchanged (regression guard for the new case).
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &batchSign{err: errors.New("some transport blip")}
-	ssh := &batchSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
-	out, err := runner.RunBatch(context.Background(), tools.RunBatchInput{Alias: "h1", Commands: []string{"rm /tmp/x"}})
+	runner := &tools.Runner{Servers: newRegistryForBatch(t), Sign: &batchSign{}, SSH: &batchSSH{}}
+	withApprovals(t, runner).fail = func(string, int) error { return errors.New("some transport blip") }
+	out, err := runner.RunBatch(context.Background(), tools.RunBatchInput{Alias: "h1", Commands: []string{"rm /tmp/x"}, Reason: "clean up"})
 	if err != nil {
 		t.Fatalf("RunBatch: %v", err)
 	}

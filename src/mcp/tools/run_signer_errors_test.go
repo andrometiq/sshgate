@@ -115,19 +115,20 @@ func TestRun_WriteUnreachable_SocketAbsent_Tier1Message(t *testing.T) {
 // group/relaunch guidance (audit item B).
 func TestRunBatch_WritePermission_Reason(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
-	sign := &batchSign{err: signpkg.ErrSignerPermission}
+	r := newRegistryForBatch(t)
 	ssh := &batchSSH{}
 	runner := &tools.Runner{
 		Servers:        r,
-		Sign:           sign,
+		Sign:           &batchSign{},
 		SSH:            ssh,
 		SignerSockPath: "/run/sshgatesigner/sign.sock",
 	}
+	withApprovals(t, runner).fail = func(string, int) error { return signpkg.ErrSignerPermission }
 
 	out, err := runner.RunBatch(context.Background(), tools.RunBatchInput{
 		Alias:    "h1",
 		Commands: []string{"rm /tmp/x"},
+		Reason:   "clean up",
 	})
 	if err != nil {
 		t.Fatalf("RunBatch: %v", err)
@@ -237,15 +238,16 @@ func TestRun_WriteGateDeny65_Annotated(t *testing.T) {
 // folds the exit-77 remediation into the write result's Stderr.
 func TestRunBatch_WriteGateDeny77_AnnotatesStderr(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "1.2.3.4", Port: 22, User: "u", AddedAt: time.Now()})
+	r := newRegistryForBatch(t)
 	writes := []string{"rm /tmp/x"}
-	sign := &batchSign{signed: makeSignedFor(t, writes)}
 	ssh := &batchSSH{byContains: []sshResponse{{match: "rm /tmp/x", exit: 77}}}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	runner := &tools.Runner{Servers: r, Sign: &batchSign{}, SSH: ssh}
+	withApprovals(t, runner)
 
 	out, err := runner.RunBatch(context.Background(), tools.RunBatchInput{
 		Alias:    "h1",
 		Commands: writes,
+		Reason:   "clean up",
 	})
 	if err != nil {
 		t.Fatalf("RunBatch: %v", err)

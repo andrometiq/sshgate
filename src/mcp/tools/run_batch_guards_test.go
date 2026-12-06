@@ -103,29 +103,39 @@ func TestRunBatch_MidBatchSSHError(t *testing.T) {
 	}
 }
 
-// TestRunBatch_SignatureCountMismatch asserts that when the signer returns
-// a different number of signatures than the number of writes requested,
-// RunBatch errors (rather than mis-pairing signatures to commands) and
-// never reaches the SSH layer.
+// TestRunBatch_SignatureCountMismatch asserts that when the signer releases
+// a different number of envelopes than the plan has signed steps, RunBatch
+// refuses (rather than mis-pairing signatures to commands) and never reaches
+// the SSH layer.
 func TestRunBatch_SignatureCountMismatch(t *testing.T) {
 	t.Parallel()
 	r := newRegistryForBatch(t)
 	writes := []string{"apt update", "apt install -y nginx"}
-	// Two writes requested, but the signer returns only one signature.
-	short := makeSignedFor(t, writes[:1])
-	sign := &batchSign{signed: short}
 	ssh := &batchSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	runner := &tools.Runner{Servers: r, Sign: &batchSign{}, SSH: ssh}
+	a := withApprovals(t, runner)
+	// Two signed steps, but the signer releases only one envelope.
+	a.fail = func(kind string, _ int) error {
+		if kind == "claim" && a.signatures == nil {
+			if err := a.mint(); err != nil {
+				return err
+			}
+			a.signatures = a.signatures[:1]
+		}
+		return nil
+	}
 
-	_, err := runner.RunBatch(context.Background(), tools.RunBatchInput{
+	out, err := runner.RunBatch(context.Background(), tools.RunBatchInput{
 		Alias:    "h1",
 		Commands: writes,
+		Reason:   "install nginx",
 	})
-	if err == nil {
-		t.Fatal("RunBatch with a signature-count mismatch = nil; want error")
+	if err != nil {
+		t.Fatalf("RunBatch: %v", err)
 	}
-	if !strings.Contains(err.Error(), "expected 2 signatures") || !strings.Contains(err.Error(), "got 1") {
-		t.Errorf("err = %v; want 'expected 2 signatures; got 1'", err)
+	if !out.Denied || out.Denial == nil || out.Denial.VerdictClass != tools.VerdictSignerIncompatible ||
+		!strings.Contains(out.Reason, "do not match the approved plan") || len(out.Results) != 0 {
+		t.Errorf("out = %+v; want a signer_incompatible refusal naming the plan mismatch", out)
 	}
 	if len(ssh.calls) != 0 {
 		t.Error("SSH was called despite a signature-count mismatch")

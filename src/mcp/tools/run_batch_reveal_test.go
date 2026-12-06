@@ -2,44 +2,43 @@ package tools_test
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
 // TestRunBatch_NeverReveals pins the NO-BULK-REVEAL invariant: run_batch has
-// no reveal input field, and every CmdReq it sends to the signer is
-// reveal=false (with an empty reason). Bulk reveal is forbidden by design — a
-// single scary Telegram tap must never authorise un-redacted output for many
-// commands at once. If a reveal field is ever added to the batch input or the
-// batch sign path, this test must fail.
+// no reveal input field, and no step of the plan it submits is
+// signed_reveal; its reads stay unsigned_read at their ordinals. Bulk reveal
+// is forbidden by design — a single scary Telegram tap must never authorise
+// un-redacted output for many commands at once. If a reveal field is ever
+// added to the batch input or the batch plan, this test must fail.
 func TestRunBatch_NeverReveals(t *testing.T) {
 	t.Parallel()
+	for i, f := range reflect.VisibleFields(reflect.TypeOf(tools.RunBatchInput{})) {
+		if strings.Contains(strings.ToLower(f.Name+f.Tag.Get("json")), "reveal") {
+			t.Fatalf("RunBatchInput field %d %q is a reveal input; bulk reveal must be impossible", i, f.Name)
+		}
+	}
 	r := newRegistryForBatch(t)
-	writes := []string{"systemctl restart nginx", "rm /tmp/a"}
-	sign := &batchSign{signed: makeSignedFor(t, writes)}
-	ssh := &batchSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
+	cmds := []string{"systemctl restart nginx", "cat /etc/app.env", "rm /tmp/a"}
+	runner := &tools.Runner{Servers: r, Sign: &batchSign{}, SSH: &batchSSH{}}
+	a := withApprovals(t, runner)
 
 	_, err := runner.RunBatch(context.Background(), tools.RunBatchInput{
 		Alias:    "h1",
-		Commands: writes,
+		Commands: cmds,
+		Reason:   "restart and clean up",
 	})
 	if err != nil {
 		t.Fatalf("RunBatch: %v", err)
 	}
-	if sign.calls != 1 {
-		t.Fatalf("sign.calls = %d; want 1", sign.calls)
-	}
-	if len(sign.gotCmds) != 2 {
-		t.Fatalf("got %d sign cmds; want 2", len(sign.gotCmds))
-	}
-	for i, c := range sign.gotCmds {
-		if c.Reveal {
-			t.Errorf("batch CmdReq[%d].Reveal = true; bulk reveal must be impossible", i)
-		}
-		if c.Reason != "" {
-			t.Errorf("batch CmdReq[%d].Reason = %q; want empty (batch carries no reveal reason)", i, c.Reason)
-		}
+	got, routes := draftCommands(a)
+	want := []approvalplan.Route{approvalplan.RouteSignedWrite, approvalplan.RouteUnsignedRead, approvalplan.RouteSignedWrite}
+	if a.count("submit") != 1 || strings.Join(got, "|") != strings.Join(cmds, "|") || !reflect.DeepEqual(routes, want) {
+		t.Fatalf("plan = %q %v; want %v (no signed_reveal; the read unsigned in place)", got, routes, want)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"strings"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -503,7 +504,7 @@ func formatRunBatchSummary(out tools.RunBatchOutput) string {
 		// A gate deny (exit 77/65) on a write annotates the result's
 		// Stderr with remediation; echo it into the fallback summary so
 		// the model sees it even without structured-content support.
-		if note := gateDenyNoteFor(r); note != "" {
+		if note := gateDenyNoteFor(r, slices.ContainsFunc(out.ExecutedOrdinals, func(k int) bool { return k <= i })); note != "" {
 			fmt.Fprintf(&b, "\n     %s", note)
 		}
 	}
@@ -528,10 +529,17 @@ func truncate(s string, max int) string {
 // when the host's read jail is unavailable, and the gate's own stderr says so,
 // so the annotation is write-only. The run_batch layer already folds the full
 // note into the result's Stderr; this keeps the fallback TextContent summary
-// actionable too.
-func gateDenyNoteFor(r tools.CommandResult) string {
+// actionable too. On a signed step the read-jail line selects only the
+// remediation, and retry advice is for the batch's first executed step (E10).
+func gateDenyNoteFor(r tools.CommandResult, earlierExecuted bool) string {
 	if r.Kind != "write" {
 		return ""
+	}
+	if r.ExitCode == 77 && strings.Contains(r.Stderr, "gate: read jail unavailable") {
+		return "gate reported its read jail unavailable (exit 77): the command may have run; do not retry it. Ask a human to run `~/.sshgate-gate/gate doctor` on the host."
+	}
+	if r.ExitCode == 65 && earlierExecuted {
+		return "gate refused (signature) (exit 65) after earlier steps ran: check sshgate.status and the host's signature configuration."
 	}
 	switch r.ExitCode {
 	case 77:
