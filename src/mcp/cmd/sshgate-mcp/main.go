@@ -165,6 +165,7 @@ func buildServer(cfgRoot, socketPath string, logger *log.Logger) (*mcp.Server, e
 		KeyPath:               keyPath,
 		SignerSockPath:        socketPath,
 		DefaultMaxOutputBytes: tools.DefaultOutputCapBytes,
+		Logger:                logger,
 	}
 
 	// Tier 6b — MCP-side rolling live log (convenience surface). On by

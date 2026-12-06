@@ -322,6 +322,8 @@ func TestRunSync_SubmitPhaseBound(t *testing.T) {
 // step back does not extend it, a wall step forward past
 // sync_claim_deadline - 5 s ends it. A still-pending request returns
 // approval_pending with nothing run and no Claim; every Wait is at most 55 s.
+// The record here outlives W, so the budget is what ends the wait (an OQ1
+// record that expires first is TestRunSync_OQ1ExpiryIsSeenBeforeW's).
 func TestRunSync_WaitBudgetOnTwoClocks(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -339,7 +341,7 @@ func TestRunSync_WaitBudgetOnTwoClocks(t *testing.T) {
 			fx := newSyncFixture(t)
 			fx.runner.SyncWaitBudget = tc.budget
 			a := fx.approvals
-			a.decision = approvalplan.ApprovalPending
+			a.decision, a.validity = approvalplan.ApprovalPending, 24*time.Hour
 			a.fail = func(kind string, n int) error {
 				if kind == "wait" && n == 1 {
 					fx.clock.StepWall(tc.step)
@@ -504,8 +506,12 @@ func TestRunSync_SignerIncompatible(t *testing.T) {
 				return nil
 			}
 			out, err := fx.runner.Run(context.Background(), syncWrite())
-			if err == nil || verdict(out) != tools.VerdictSignerIncompatible || fx.phased.count() != 0 || len(a.reports) != 0 {
-				t.Fatalf("Run = %+v, %v", out, err)
+			// The released signatures are never run, and the one negative
+			// report says so (fix round 1, F9).
+			rep := a.reports
+			if err == nil || verdict(out) != tools.VerdictSignerIncompatible || fx.phased.count() != 0 || out.ExecutionStatus != "failed_not_started" ||
+				len(rep) != 1 || rep[0].Class != approvalplan.ClassFailedNotStarted || len(rep[0].ExecutedOrdinals) != 0 {
+				t.Fatalf("Run = %+v, %v; reports %+v", out, err, rep)
 			}
 		})
 	}

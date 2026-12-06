@@ -150,10 +150,10 @@ func TestGateDenyNoteFor(t *testing.T) {
 	}
 }
 
-// E10: in the text summary of an approved batch, exit 65 gets retry advice
-// only on the batch's first executed step (a resubmit would run the earlier
-// steps again), and a 77 carrying the gate's read-jail line names the jail,
-// not a missing signature.
+// E10 with the ORCH ruling on F2: in the text summary of an approved batch,
+// exit 65 gets retry advice only when no other step of the batch ran (a
+// resubmit would run them again), whatever stop_on_error says, and a 77
+// carrying the gate's read-jail line names the jail, not a missing signature.
 func TestFormatRunBatchSummary_GateNotesFollowE10(t *testing.T) {
 	t.Parallel()
 	out := tools.RunBatchOutput{Server: "h1", Approved: true, ExecutedOrdinals: []int{1, 2}, Results: []tools.CommandResult{
@@ -169,6 +169,13 @@ func TestFormatRunBatchSummary_GateNotesFollowE10(t *testing.T) {
 	}}
 	if got := formatRunBatchSummary(first); !strings.Contains(got, "exit 65") || !strings.Contains(got, "retry") {
 		t.Errorf("first-step 65 summary = %q; want the retry advice", got)
+	}
+	runOn := tools.RunBatchOutput{Server: "h1", Approved: true, ExecutedOrdinals: []int{1, 2}, Results: []tools.CommandResult{
+		{Command: "systemctl restart app", Kind: "write", Status: "failed", ExitCode: 65},
+		{Command: "systemctl restart web", Kind: "write", Status: "succeeded"},
+	}}
+	if got := formatRunBatchSummary(runOn); !strings.Contains(got, "gate refused (signature) (exit 65) after other steps of this batch ran") || strings.Contains(got, "retry") {
+		t.Errorf("first-step 65 with a later step run, summary = %q; want no retry advice", got)
 	}
 	jail := tools.CommandResult{Kind: "write", Status: "failed", ExitCode: 77,
 		Stderr: "gate: read jail unavailable: jail probe failed (EAGAIN); refusing to run the read unconfined\n"}

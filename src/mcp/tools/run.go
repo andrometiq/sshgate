@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -196,6 +197,11 @@ type Runner struct {
 	SyncWaitBudget time.Duration
 	SyncSleep      func(context.Context, time.Duration) error
 
+	// Logger takes the coordinators' operator-side lines: request ID, class
+	// and cause, never a command's output or a report body. Production wires
+	// the server's logger; nil logs nothing.
+	Logger *log.Logger
+
 	// SSHStdin streams the new gate binary on the SSH session's stdin. It is
 	// used ONLY by update_gate (the one gated command that carries channel
 	// stdin); every other path uses SSH. Production wires the same
@@ -251,6 +257,12 @@ type Runner struct {
 	// the tools layer ONLY: it never reaches ssh.Client, so the update_gate
 	// readback and the box→box transfer envelope are never touched.
 	DefaultMaxOutputBytes int
+}
+
+func (r *Runner) logf(format string, args ...any) {
+	if r.Logger != nil {
+		r.Logger.Printf(format, args...)
+	}
 }
 
 // DefaultWriteTTLSec is the default sig-validity window for writes —

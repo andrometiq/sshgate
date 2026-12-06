@@ -86,16 +86,24 @@ var _ tools.ApprovalClient = (*fakeApprovals)(nil)
 // Wait return the record's summary. Claim checks the plan hash and claim token,
 // then answers by the decision; an approved record gets one real envelope per
 // signed step, built as the signer's minter builds it (TS = decided_at, Exp =
-// TS + TTL), the same set on every repeat. Report records the report.
+// TS + TTL), the same set on every repeat. Report applies the lifecycle's
+// acceptance rules (SA-4, E25: token and plan hash, approved, E29's shape with
+// class, executed_ordinals and partial derived from the steps, an executed
+// mask only after a Claim released signatures, an exact duplicate acked,
+// anything else invalid_report) and records each accepted body once.
 //
 // Every call kind, every Submit body and every Report body is recorded,
 // resends included. fail, when set, is asked first with the call kind and its
 // 1-based count (mu held, so it may also decide the record); a non-nil answer
 // fails that call before the record changes. lose makes a Submit that landed
-// answer ErrResponseLost. claimStatus, when set, is every Claim's answer
-// status. authMode replaces "human" on an approval. With clock set, the
-// record is stamped on it and a Wait on a pending record lets its whole wait
-// pass.
+// answer ErrResponseLost; garble, for any call kind, answers its error after
+// the call applied (a lost or undecodable answer). claimStatus, when set, is every Claim's answer status. authMode
+// replaces "human" on an approval. validity, when set, replaces the requested
+// validity. With clock set, the record is stamped on it (sub-second kept, as
+// the lifecycle stamps it), cost(kind) passes on it after each call applies,
+// and a Wait on a pending record lets its whole wait pass, unless instantWait.
+// With expire set, a pending record expires once the clock reaches
+// request_expires_at + expireLag (the signer's reconcile), inside a Wait too.
 type fakeApprovals struct {
 	mu          sync.Mutex
 	decision    approvalplan.ApprovalStatus
@@ -104,6 +112,12 @@ type fakeApprovals struct {
 	claimStatus approvalplan.ClaimStatus
 	authMode    string
 	clock       *elapsedtest.Fake
+	garble      func(kind string, n int) error
+	cost        func(kind string) time.Duration
+	validity    time.Duration
+	expire      bool
+	expireLag   time.Duration
+	instantWait bool
 
 	calls   []string
 	drafts  []approvalplan.ApprovalDraft
@@ -116,6 +130,8 @@ type fakeApprovals struct {
 	plan       *approvalplan.ApprovalPlanV1
 	summary    approvalplan.Summary
 	signatures []string
+	claims     int
+	final      *approvalplan.FinalReport
 }
 
 func newFakeApprovals(t testing.TB) *fakeApprovals {
@@ -127,13 +143,39 @@ func newFakeApprovals(t testing.TB) *fakeApprovals {
 	return &fakeApprovals{key: key}
 }
 
-// begin records one call; the caller holds mu.
+// begin records one call and commits a due expiry; the caller holds mu.
 func (f *fakeApprovals) begin(kind string) error {
 	f.calls = append(f.calls, kind)
+	f.expireLocked()
 	if f.fail == nil {
 		return nil
 	}
 	return f.fail(kind, f.countLocked(kind))
+}
+
+// done ends a call that applied: its cost passes on the clock, and garble
+// may replace its answer; the caller holds mu.
+func (f *fakeApprovals) done(kind string) error {
+	if f.clock != nil && f.cost != nil {
+		f.clock.Advance(f.cost(kind))
+	}
+	if f.garble != nil {
+		return f.garble(kind, f.countLocked(kind))
+	}
+	return nil
+}
+
+// expiresAt is when the signer commits the pending record's expiry.
+func (f *fakeApprovals) expiresAt() time.Time {
+	return f.summary.RequestExpiresAt.Add(f.expireLag)
+}
+
+// expireLocked expires a pending record whose time has come; the caller
+// holds mu.
+func (f *fakeApprovals) expireLocked() {
+	if f.expire && f.clock != nil && f.plan != nil && f.summary.ApprovalStatus == approvalplan.ApprovalPending && !f.clock.Wall().Before(f.expiresAt()) {
+		f.decideLocked(approvalplan.ApprovalExpired)
+	}
 }
 
 func (f *fakeApprovals) count(kind string) int {
@@ -167,12 +209,15 @@ func (f *fakeApprovals) Submit(_ context.Context, draft approvalplan.ApprovalDra
 		if f.plan.RequestID != draft.RequestID || !sameDraft(f.frozen, draft) {
 			return approvalplan.Summary{}, fakeWireError(approvalplan.CodeConflict)
 		}
-		return f.summary, nil
+		return f.summary, f.done("submit")
 	}
 	now := f.nowLocked()
 	validity := 24 * time.Hour
 	if s := draft.RequestedValiditySeconds; s != nil {
 		validity = time.Duration(*s) * time.Second
+	}
+	if f.validity != 0 {
+		validity = f.validity
 	}
 	plan, err := approvalplan.FreezeDraft(draft, approvalplan.FreezeInputs{RequesterPrincipal: "uid:1000", Now: now, Validity: validity})
 	if err != nil {
@@ -197,6 +242,9 @@ func (f *fakeApprovals) Submit(_ context.Context, draft approvalplan.ApprovalDra
 	if f.decision != approvalplan.ApprovalPending {
 		f.decideLocked(cmp.Or(f.decision, approvalplan.ApprovalApproved))
 	}
+	if err := f.done("submit"); err != nil {
+		return approvalplan.Summary{}, err
+	}
 	if f.lose != nil && f.lose(f.countLocked("submit")) {
 		return approvalplan.Summary{}, fmt.Errorf("%w: submit: fake", approvalwire.ErrResponseLost)
 	}
@@ -205,9 +253,9 @@ func (f *fakeApprovals) Submit(_ context.Context, draft approvalplan.ApprovalDra
 
 func (f *fakeApprovals) nowLocked() time.Time {
 	if f.clock != nil {
-		return f.clock.Wall().Truncate(time.Second)
+		return f.clock.Wall().UTC().Round(0)
 	}
-	return time.Now().UTC().Truncate(time.Second)
+	return time.Now().UTC().Round(0)
 }
 
 // decideLocked writes the decision at the fake's now; the caller holds mu.
@@ -234,7 +282,7 @@ func (f *fakeApprovals) Get(_ context.Context, requestID string) (approvalplan.S
 	if f.plan == nil || f.plan.RequestID != requestID {
 		return approvalplan.Summary{}, fakeWireError(approvalplan.CodeNotFound)
 	}
-	return f.summary, nil
+	return f.summary, f.done("get")
 }
 
 func (f *fakeApprovals) Wait(_ context.Context, ids []string, wait time.Duration) ([]approvalplan.Summary, error) {
@@ -245,12 +293,16 @@ func (f *fakeApprovals) Wait(_ context.Context, ids []string, wait time.Duration
 		return nil, err
 	}
 	if f.plan == nil || !slices.Contains(ids, f.plan.RequestID) {
-		return nil, nil
+		return nil, f.done("wait")
 	}
-	if f.clock != nil && f.summary.ApprovalStatus == approvalplan.ApprovalPending {
+	if f.clock != nil && f.summary.ApprovalStatus == approvalplan.ApprovalPending && !f.instantWait {
+		if f.expire {
+			wait = min(wait, max(0, f.expiresAt().Sub(f.clock.Wall())))
+		}
 		f.clock.Advance(wait)
+		f.expireLocked()
 	}
-	return []approvalplan.Summary{f.summary}, nil
+	return []approvalplan.Summary{f.summary}, f.done("wait")
 }
 
 // checkClaimer fails a Claim or Report that does not name this record, its
@@ -275,28 +327,29 @@ func (f *fakeApprovals) Claim(_ context.Context, requestID, planHash string, tok
 		return approvalwire.ClaimAnswer{}, err
 	}
 	if f.claimStatus != "" {
-		return approvalwire.ClaimAnswer{Status: f.claimStatus}, nil
+		return approvalwire.ClaimAnswer{Status: f.claimStatus}, f.done("claim")
 	}
 	switch f.summary.ApprovalStatus {
 	case approvalplan.ApprovalPending:
-		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimNotReady}, nil
+		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimNotReady}, f.done("claim")
 	case approvalplan.ApprovalDenied:
-		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimDenied}, nil
+		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimDenied}, f.done("claim")
 	case approvalplan.ApprovalCanceled:
-		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimCanceled}, nil
+		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimCanceled}, f.done("claim")
 	case approvalplan.ApprovalExpired:
-		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimExpired}, nil
+		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimExpired}, f.done("claim")
 	case approvalplan.ApprovalApproved:
 	default:
-		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimError}, nil
+		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimError}, f.done("claim")
 	}
 	if f.signatures == nil {
 		if err := f.mint(); err != nil {
 			return approvalwire.ClaimAnswer{}, err
 		}
 	}
+	f.claims++
 	decided := *f.summary.DecidedAt
-	return approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &decided, Signatures: slices.Clone(f.signatures)}, nil
+	return approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &decided, Signatures: slices.Clone(f.signatures)}, f.done("claim")
 }
 
 // mint signs each signed step of the command job, in order, as the signer's
@@ -341,8 +394,40 @@ func (f *fakeApprovals) Report(_ context.Context, requestID, planHash string, to
 	if err := f.checkClaimer(requestID, planHash, token); err != nil {
 		return err
 	}
+	body := approvalplan.FinalReport{Class: rep.Class, Steps: rep.Steps, ExecutedOrdinals: rep.ExecutedOrdinals, Partial: rep.Partial, ResultDigest: rep.ResultDigest}
+	body.BodyDigest = approvalplan.ReportDigest(body)
+	switch {
+	case f.summary.ApprovalStatus != approvalplan.ApprovalApproved:
+		return fakeWireError(approvalplan.CodeInvalidReport)
+	case f.final != nil && f.final.BodyDigest == body.BodyDigest:
+		return f.done("report")
+	case f.final != nil || rep.ReportSequence != 1 || !wellFormedReport(body, len(f.plan.CommandJob.Steps)) ||
+		len(body.ExecutedOrdinals) > 0 && f.claims == 0:
+		return fakeWireError(approvalplan.CodeInvalidReport)
+	}
+	f.final = &body
 	f.reports = append(f.reports, rep)
-	return nil
+	return f.done("report")
+}
+
+// wellFormedReport is the lifecycle's FinalReport check (approvalplan
+// record.go validate), from its exported parts.
+func wellFormedReport(body approvalplan.FinalReport, stepCount int) bool {
+	if !body.Class.Valid() || len(body.Steps) != stepCount {
+		return false
+	}
+	statuses := make([]approvalplan.StepStatus, len(body.Steps))
+	for i, s := range body.Steps {
+		ran := s.Status != approvalplan.StepNotRun && s.Status != approvalplan.StepSkipped
+		if s.Ordinal != i+1 || !s.Status.Valid() || !ran && (s.ExitCode != nil || s.StdoutBytes != nil || s.StderrBytes != nil || s.Truncated != nil) {
+			return false
+		}
+		statuses[i] = s.Status
+	}
+	executed := approvalplan.ExecutedOrdinals(statuses)
+	return approvalplan.WellFormedSteps(statuses) && body.Class == approvalplan.AggregateJobClass(statuses) && body.Partial == approvalplan.Partial(statuses) &&
+		(slices.Equal(body.ExecutedOrdinals, executed) || len(body.ExecutedOrdinals) == 0 && len(executed) == 0) &&
+		approvalplan.ValidSHA256Hex(body.ResultDigest) && approvalplan.ValidSHA256Hex(body.BodyDigest)
 }
 
 // fakeApprovalsDraft is a sync run_batch draft [read, write] for the fake's
@@ -446,4 +531,79 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// The fake applies the lifecycle's report acceptance rules (SA-4, E25), so a
+// report the signer would refuse fails a ported test: a negative report needs
+// no Claim, an executed mask does, an exact duplicate is acked, and a second
+// body or a malformed one is invalid_report.
+func TestFakeApprovals_ReportAcceptanceRules(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	report := func(draft approvalplan.ApprovalDraft, results ...approvalplan.StepResult) approvalwire.Report {
+		steps := make([]approvalplan.JobStep, len(draft.CommandJob.Steps))
+		for i := range steps {
+			steps[i].Ordinal = i + 1
+			if i < len(results) {
+				steps[i].Result = &results[i]
+			}
+		}
+		final := approvalplan.JobReport(approvalplan.R2{RequestID: draft.RequestID, Draft: draft, Steps: steps})
+		return approvalwire.Report{ReportSequence: approvalwire.ReportSequence, Steps: final.Steps, Class: final.Class,
+			ExecutedOrdinals: final.ExecutedOrdinals, Partial: final.Partial, ResultDigest: final.ResultDigest}
+	}
+	exit := 0
+	ran := approvalplan.StepResult{Status: approvalplan.StepSucceeded, ExitCode: &exit,
+		StdoutSHA256: strings.Repeat("0", 64), StderrSHA256: strings.Repeat("0", 64)}
+	notStarted := approvalplan.NoOutputResult(approvalplan.StepFailedNotStarted, "not dispatched")
+	invalid := func(err error) bool { return wireCode(err, approvalplan.CodeInvalidReport) }
+
+	f := newFakeApprovals(t)
+	draft, token := fakeApprovalsDraft(t)
+	sum, err := f.Submit(ctx, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Report(ctx, draft.RequestID, sum.PlanHash, token, report(draft, ran, ran)); !invalid(err) {
+		t.Fatalf("executed report before any Claim = %v; want invalid_report", err)
+	}
+	negative := report(draft, notStarted)
+	if err := f.Report(ctx, draft.RequestID, sum.PlanHash, token, negative); err != nil {
+		t.Fatalf("negative report = %v; want accepted with no Claim", err)
+	}
+	if err := f.Report(ctx, draft.RequestID, sum.PlanHash, token, negative); err != nil || len(f.reports) != 1 {
+		t.Fatalf("duplicate = %v, %d accepted; want acked once", err, len(f.reports))
+	}
+	if err := f.Report(ctx, draft.RequestID, sum.PlanHash, token, report(draft, ran, notStarted)); !invalid(err) {
+		t.Fatalf("second body = %v; want invalid_report", err)
+	}
+
+	f = newFakeApprovals(t)
+	if sum, err = f.Submit(ctx, draft); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Claim(ctx, draft.RequestID, sum.PlanHash, token); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*approvalwire.Report){
+		"class":    func(r *approvalwire.Report) { r.Class = approvalplan.ClassFailed },
+		"executed": func(r *approvalwire.Report) { r.ExecutedOrdinals = []int{1} },
+		"partial":  func(r *approvalwire.Report) { r.Partial = !r.Partial },
+		"sequence": func(r *approvalwire.Report) { r.ReportSequence = 2 },
+		"steps":    func(r *approvalwire.Report) { r.Steps = r.Steps[:1] },
+	} {
+		bad := report(draft, ran, ran)
+		mutate(&bad)
+		if err := f.Report(ctx, draft.RequestID, sum.PlanHash, token, bad); !invalid(err) {
+			t.Errorf("malformed (%s) = %v; want invalid_report", name, err)
+		}
+	}
+	if err := f.Report(ctx, draft.RequestID, sum.PlanHash, token, report(draft, ran, ran)); err != nil {
+		t.Fatalf("executed report after a Claim = %v; want accepted", err)
+	}
+}
+
+func wireCode(err error, code approvalplan.Code) bool {
+	var we *approvalwire.WireError
+	return errors.As(err, &we) && we.Code == code
 }

@@ -7,7 +7,7 @@ import (
 )
 
 // The class-level texts A13b adds or rewords (E11, E26, S:1984-1985, §5 Q4,
-// P3-9) are pinned once: each must stay true of every case its class covers,
+// P3-9; verdict_unknown in fix round 1, F6) are pinned once: each must stay true of every case its class covers,
 // so any later rewording is a visible, named change.
 func TestNewDenial_A13bTextsPinned(t *testing.T) {
 	t.Parallel()
@@ -56,6 +56,12 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 			[]string{
 				"Do NOT retry: the same request gets the same answer.",
 				"Ask a human to check the signer and the servers involved (sshgate.status); a signer or signer-server older than this MCP must be upgraded first.",
+			}},
+		VerdictUnknown: {
+			"The signer's answer did not arrive: the request may be pending, approved or denied; nothing ran from this call.",
+			[]string{
+				"Do NOT auto-retry: a resubmitted request can put a second card in front of the human, who may have denied the first.",
+				"Check sshgate.status and the Telegram approval thread for this request before resubmitting.",
 			}},
 		VerdictApprovalPending: {
 			"The approval was not ready to run before this call's wait ended (still pending, or approved but not yet released by the signer); nothing ran, and this call will not run it later.",

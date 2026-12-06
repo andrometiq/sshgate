@@ -227,23 +227,47 @@ func TestRunBatchSync_ReadJailLine(t *testing.T) {
 	})
 }
 
-// E10: a post-dispatch 65 on a signed step gets retry advice and the
-// bad_signature Denial only when it is the batch's first executed step; a
-// later one is failed, annotated "gate refused (signature)", with no retry
-// advice, because a resubmit would run the earlier steps again.
-func TestRunBatchSync_SignatureRefusalRetryOnlyOnFirstExecutedStep(t *testing.T) {
+// E10, with the ORCH ruling on F2: a post-dispatch 65 on a signed step gets
+// retry advice and the bad_signature Denial only when no other step of the
+// batch ran, whatever stop_on_error says. Otherwise it is failed, annotated
+// "gate refused (signature)", with no retry advice and no retryable Denial,
+// because a resubmit would run the other steps again.
+func TestRunBatchSync_SignatureRefusalRetryOnlyWhenNoOtherStepRan(t *testing.T) {
 	t.Parallel()
-	fx := newBatchFixture(t, sshResponse{match: "restart app", exit: 65})
-	out, err := fx.runner.RunBatch(context.Background(), batchInput("systemctl restart app", "systemctl restart web"))
-	if err != nil || batchVerdict(out) != tools.VerdictBadSignature || !strings.Contains(out.Results[0].Stderr, "retry") ||
-		!slices.Equal(statuses(out), []string{"failed", "skipped"}) {
-		t.Fatalf("first step 65: RunBatch = %+v, %v", out, err)
-	}
-	fx = newBatchFixture(t, sshResponse{match: "restart web", exit: 65})
-	out, err = fx.runner.RunBatch(context.Background(), batchInput("systemctl restart app", "systemctl restart web"))
-	if err != nil || out.Denial != nil || !strings.Contains(out.Results[1].Stderr, "gate refused (signature) (exit 65)") ||
-		strings.Contains(strings.ToLower(out.Results[1].Stderr), "retry") || !slices.Equal(statuses(out), []string{"succeeded", "failed"}) {
-		t.Fatalf("later step 65: RunBatch = %+v, %v", out, err)
+	never := false
+	for _, tc := range []struct {
+		name     string
+		refused  string
+		stop     *bool
+		statuses []string
+		executed []int
+		retry    bool
+	}{
+		{"first step, class default stops", "restart app", nil, []string{"failed", "skipped"}, []int{1}, true},
+		{"later step", "restart web", nil, []string{"succeeded", "failed"}, []int{1, 2}, false},
+		{"first step, stop_on_error false runs the next", "restart app", &never, []string{"failed", "succeeded"}, []int{1, 2}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newBatchFixture(t, sshResponse{match: tc.refused, exit: 65})
+			in := batchInput("systemctl restart app", "systemctl restart web")
+			in.StopOnError = tc.stop
+			out, err := fx.runner.RunBatch(context.Background(), in)
+			k := slices.IndexFunc(out.Results, func(r tools.CommandResult) bool { return strings.Contains(r.Command, tc.refused) })
+			if err != nil || k < 0 || !slices.Equal(statuses(out), tc.statuses) || !slices.Equal(out.ExecutedOrdinals, tc.executed) {
+				t.Fatalf("RunBatch = %+v, %v", out, err)
+			}
+			stderr := strings.ToLower(out.Results[k].Stderr)
+			if tc.retry {
+				if batchVerdict(out) != tools.VerdictBadSignature || !strings.Contains(stderr, "retry") {
+					t.Fatalf("no other step ran: Denial %+v, stderr %q; want bad_signature with retry advice", out.Denial, stderr)
+				}
+				return
+			}
+			if (out.Denial != nil && out.Denial.Retryable) || strings.Contains(stderr, "retry") ||
+				!strings.Contains(stderr, "gate refused (signature) (exit 65) after other steps of this batch ran") {
+				t.Fatalf("another step ran: Denial %+v, stderr %q; want no retry advice", out.Denial, stderr)
+			}
+		})
 	}
 }
 
@@ -319,5 +343,24 @@ func TestRunBatchSync_EndingsBeforeDispatch(t *testing.T) {
 				t.Fatalf("RunBatch = %+v, %v; calls %v; ssh %v", out, err, fx.approvals.calls, fx.ssh.calls)
 			}
 		})
+	}
+}
+
+// F10 (Opus P3-5): a later step that ends the batch with no Denial of its own
+// (an SSH dial failure: failed_not_started) keeps the earlier step's Denial,
+// and the output keeps every result, the request ID and executed_ordinals
+// beside the error.
+func TestRunBatchSync_AbortingStepKeepsEarlierDenialAndResults(t *testing.T) {
+	t.Parallel()
+	never := false
+	fx := newBatchFixture(t, sshResponse{match: "restart app", stderr: "denied\n", exit: 77},
+		sshResponse{match: "restart web", exit: -1, err: &gatessh.PhasedError{Class: "failed_not_started", Phase: "dial", Detail: "connection refused"}})
+	in := batchInput("systemctl restart app", "systemctl restart web")
+	in.StopOnError = &never
+	out, err := fx.runner.RunBatch(context.Background(), in)
+	if err == nil || !strings.Contains(err.Error(), "step 2") || batchVerdict(out) != tools.VerdictMissingSignature || out.RequestID == "" ||
+		!slices.Equal(statuses(out), []string{"failed", "failed_not_started"}) || !slices.Equal(out.ExecutedOrdinals, []int{1}) ||
+		out.Results[0].ExitCode != 77 || !strings.HasPrefix(out.Results[0].Stderr, "denied\n") {
+		t.Fatalf("RunBatch = %+v, %v", out, err)
 	}
 }

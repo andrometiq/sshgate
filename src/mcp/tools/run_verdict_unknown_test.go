@@ -123,13 +123,17 @@ func TestRunBatch_VerdictUnknown_BareTokenViaClassify(t *testing.T) {
 	t.Parallel()
 	// Re-run through the public RunBatch with a non-verdict error to confirm
 	// the generic bucket is unchanged (regression guard for the new case).
+	// v2: a definitive refusal the signer answered is the non-verdict case
+	// (an unanswered or undecodable write may have landed, so it is
+	// verdict_unknown), and its Reason is the call's own text, never a bare
+	// "error" that hides the cause (fix round 1, F10).
 	runner := &tools.Runner{Servers: newRegistryForBatch(t), Sign: &batchSign{}, SSH: &batchSSH{}}
-	withApprovals(t, runner).fail = func(string, int) error { return errors.New("some transport blip") }
+	withApprovals(t, runner).fail = func(string, int) error { return fakeWireError(approvalplan.CodeInvalidRequest) }
 	out, err := runner.RunBatch(context.Background(), tools.RunBatchInput{Alias: "h1", Commands: []string{"rm /tmp/x"}, Reason: "clean up"})
 	if err != nil {
 		t.Fatalf("RunBatch: %v", err)
 	}
-	if out.Reason != "error" {
-		t.Errorf("Reason = %q; want the generic \"error\" for a non-sentinel transport error", out.Reason)
+	if strings.HasPrefix(out.Reason, "verdict_unknown") || !strings.Contains(out.Reason, "refused the submit (invalid_request); nothing ran") || !out.Denied {
+		t.Errorf("Reason = %q, Denied = %v; want the refusal's own text, not verdict_unknown", out.Reason, out.Denied)
 	}
 }

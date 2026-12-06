@@ -151,12 +151,12 @@ func newDenial(class string) *Denial {
 	case VerdictUnknown:
 		return &Denial{
 			VerdictClass:   VerdictUnknown,
-			Summary:        "The signer reached a decision but its response did not arrive — a human may have DENIED this write.",
+			Summary:        "The signer's answer did not arrive: the request may be pending, approved or denied; nothing ran from this call.",
 			RequiredAction: ActionStopDoNotRetry,
 			Retryable:      false,
 			HowTo: []string{
-				"Do NOT auto-retry.",
-				"Check sshgate.status and the Telegram approval thread to confirm the verdict before resubmitting.",
+				"Do NOT auto-retry: a resubmitted request can put a second card in front of the human, who may have denied the first.",
+				"Check sshgate.status and the Telegram approval thread for this request before resubmitting.",
 			},
 		}
 	case VerdictBadSignature:

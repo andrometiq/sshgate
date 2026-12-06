@@ -36,3 +36,17 @@ func TestBuildServer_WiresPhasedRunnerOnSSHClient(t *testing.T) {
 		t.Fatalf("Runner.Phased = %#v; want the *ssh.Client wired as Runner.SSH", srv.Runner.Phased)
 	}
 }
+
+// The coordinators log through the server's logger, so an operator can see
+// why a report was not accepted (A13b fix round 1, F4).
+func TestBuildServer_WiresRunnerLoggerToServerLogger(t *testing.T) {
+	t.Parallel()
+	logger := log.New(io.Discard, "", 0)
+	srv, err := buildServer(t.TempDir(), "/tmp/sshgate-test.sock", logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.Runner.Logger != logger || srv.Logger != logger {
+		t.Fatalf("Runner.Logger = %p, server Logger = %p; want both %p", srv.Runner.Logger, srv.Logger, logger)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -295,11 +296,12 @@ func (r *Runner) runBatchSync(ctx context.Context, in RunBatchInput, entry regis
 		if note != "" {
 			cr.Stderr = appendNote(cr.Stderr, note)
 		}
-		// The step that ended the batch abnormally names its Denial;
-		// otherwise the first per-step refusal does.
+		// The step that ended the batch abnormally names its Denial, if it
+		// has one; otherwise the first per-step refusal does.
 		if err != nil {
-			out.Denial, runErr = d, err
-		} else if out.Denial == nil {
+			runErr = err
+		}
+		if d != nil && (err != nil || out.Denial == nil) {
 			out.Denial = d
 		}
 	}
@@ -308,9 +310,11 @@ func (r *Runner) runBatchSync(ctx context.Context, in RunBatchInput, entry regis
 
 // batchStepEnd maps one dispatched step's StepOutcome to its Denial, the
 // note appended to its stderr, and the error of a batch it ended abnormally
-// (E10, E26). Retry advice is given only for the batch's first executed step.
+// (E10, E26). Retry advice is given only when no other step of the batch ran,
+// whatever the stop policy (ORCH ruling on F2, extending D19 and E10).
 func batchStepEnd(step jobplan.StepExecution, exit, k int, id string, executed []int) (*Denial, string, error) {
 	outcome := step.Outcome
+	others := slices.ContainsFunc(executed, func(o int) bool { return o != k })
 	switch {
 	case outcome.VerdictClass == VerdictReadJailUnavailable && step.Result.Status == approvalplan.StepFailedNotStarted:
 		// An unsigned read the gate refused before it ran (E10).
@@ -320,11 +324,10 @@ func batchStepEnd(step jobplan.StepExecution, exit, k int, id string, executed [
 		return newDenial(VerdictReadJailUnavailable), outcome.Message, fmt.Errorf("tools: the gate reported its read jail unavailable (exit 77) on step %d of approved request %s; the command may have run (executed_ordinals %v), so do not retry it; a human runs `~/.sshgate-gate/gate doctor` on the host", k, id, executed)
 	case outcome.VerdictClass == VerdictMissingSignature:
 		return newDenial(VerdictMissingSignature), gateDenyNote(exit), nil
-	case outcome.VerdictClass == VerdictBadSignature && outcome.Retryable:
+	case outcome.VerdictClass == VerdictBadSignature && !others:
 		return newDenial(VerdictBadSignature), gateDenyNote(exit), nil
 	case outcome.VerdictClass == VerdictBadSignature:
-		// Resubmitting would run the earlier steps again (E10).
-		return nil, fmt.Sprintf("gate refused (signature) (exit %d) after earlier steps ran: %s", exit, outcome.Message), nil
+		return nil, otherStepsRanNote(exit), nil
 	}
 	switch step.Result.Status {
 	case approvalplan.StepIndeterminate:
@@ -340,8 +343,8 @@ func batchStepEnd(step jobplan.StepExecution, exit, k int, id string, executed [
 }
 
 // batchRefusalReason is the Reason of a batch that never dispatched: the v1
-// tokens and remediations where a sentinel applies, otherwise the
-// per-instance text of its Denial (E26).
+// tokens and remediations where a sentinel applies, otherwise the call's own
+// error text (E26; F10: the cause is never hidden behind "error").
 func (r *Runner) batchRefusalReason(res syncResult) string {
 	if res.err == nil {
 		return "error"
@@ -351,10 +354,16 @@ func (r *Runner) batchRefusalReason(res syncResult) string {
 	switch {
 	case errors.Is(res.err, signpkg.ErrVerdictUnknown):
 		return "verdict_unknown: " + text
-	case reason == "error" && res.denial != nil:
+	case reason == "error":
 		return text
 	}
 	return reason
+}
+
+// otherStepsRanNote is a signature refusal's note once other steps of the
+// batch ran: no retry advice, since a resubmit would run them again.
+func otherStepsRanNote(exit int) string {
+	return fmt.Sprintf("gate refused (signature) (exit %d) after other steps of this batch ran: check sshgate.status and the host's signature configuration. Do not resubmit the batch: that would run those steps again.", exit)
 }
 
 // classifySignErr maps a sign-layer error to one of {"denied",

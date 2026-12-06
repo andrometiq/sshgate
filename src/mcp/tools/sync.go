@@ -142,6 +142,28 @@ func transient(err error) bool {
 	return errors.Is(err, approvalwire.ErrBusy) || errors.Is(err, approvalwire.ErrStorageUncertain) || errors.Is(err, approvalwire.ErrResponseLost)
 }
 
+// restarting is a signer that is restarting or recovering: its socket refuses
+// or is gone, or its lifecycle is unavailable. Wait, Claim and Report are
+// idempotent, so they are resent inside their bound (ORCH ruling on F5, F4).
+func restarting(err error) bool {
+	return errors.Is(err, signpkg.ErrUnreachable) || wireCode(err, approvalplan.CodeLifecycleUnavailable)
+}
+
+// maybeApplied reports whether a failed call may have taken effect: written
+// with no answer that decoded, or storage_uncertain. A dial failure or any
+// other signer answer was not applied.
+func maybeApplied(err error) bool {
+	var we *approvalwire.WireError
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, approvalwire.ErrStorageUncertain):
+		return true
+	}
+	return !errors.As(err, &we) && !errors.Is(err, approvalwire.ErrSignerIncompatible) &&
+		!errors.Is(err, signpkg.ErrUnreachable) && !errors.Is(err, signpkg.ErrSignerPermission)
+}
+
 func wireCode(err error, code approvalplan.Code) bool {
 	var we *approvalwire.WireError
 	return errors.As(err, &we) && we.Code == code
@@ -161,11 +183,24 @@ func (j *syncJob) execute(ctx context.Context) syncResult {
 	if j.summary.SyncClaimDeadline != nil {
 		deadline = *j.summary.SyncClaimDeadline
 	}
-	budget := approvalplan.Acquire(j.now(), deadline.Add(-syncClaimSlack), j.r.syncWaitBudget())
-	if res, ok := j.wait(ctx, budget); !ok {
+	w := deadline.Add(-syncClaimSlack)
+	acquired := j.now()
+	budget := approvalplan.Acquire(acquired, w, j.r.syncWaitBudget())
+	waitEnd := budget
+	if !j.summary.RequestExpiresAt.After(w) {
+		// ORCH ruling (F3, OQ1 over E26's 300 s end): the request expires
+		// before W, so the wait runs on to W and sees the expiry; the budget
+		// alone ends about a second before the signer commits it.
+		waitEnd = approvalplan.Acquire(acquired, w, approvalplan.SyncClaimWindow-syncClaimSlack)
+	}
+	if res, ok := j.wait(ctx, waitEnd); !ok {
 		return res
 	}
-	sentAt, claim, res, ok := j.claim(ctx, budget)
+	claimEnd := budget
+	if budget.Passed(j.now()) {
+		claimEnd = waitEnd // approved after the budget, still inside W
+	}
+	sentAt, claim, res, ok := j.claim(ctx, claimEnd)
 	if !ok {
 		return res
 	}
@@ -173,18 +208,23 @@ func (j *syncJob) execute(ctx context.Context) syncResult {
 }
 
 // submit resends the same draft while the Submit-phase bound lasts (E21) and
-// ends by E26's Submit-phase row.
+// ends by E26's Submit-phase row. Once an attempt may have landed, every
+// ending is verdict-undelivered until an answer settles it: a Summary, or
+// submit_window_closed, which the signer gives only for an ID it does not
+// hold (SA-4 Submit). Get's not_found does not settle it: Get reads the
+// published view, which can trail the commit.
 func (j *syncJob) submit(ctx context.Context) (syncResult, bool) {
 	id := j.draft.RequestID
 	start := j.now()
 	var backoff syncBackoff
 	unknown := false
+	var last error
 	for {
 		s, err := j.r.Approvals.Submit(ctx, j.draft)
-		if errors.Is(err, approvalwire.ErrResponseLost) {
+		if maybeApplied(err) && !errors.Is(err, approvalwire.ErrStorageUncertain) {
 			unknown = true
 			if s, err = j.r.Approvals.Get(ctx, id); wireCode(err, approvalplan.CodeNotFound) {
-				unknown, err = false, approvalwire.ErrBusy
+				err = approvalwire.ErrBusy // not visible yet: resend the same draft
 			}
 		}
 		switch {
@@ -196,21 +236,43 @@ func (j *syncJob) submit(ctx context.Context) (syncResult, bool) {
 			unknown = true
 		case wireCode(err, approvalplan.CodeSubmitWindowClosed):
 			return j.tooBusy(), false
+		case unknown:
+			return j.undelivered(err), false
 		default:
 			return j.refused(err, "submit"), false
 		}
+		last = err
 		if err := j.sleep(ctx, backoff.next()); err != nil {
+			if unknown {
+				return j.undelivered(err), false
+			}
 			return syncResult{err: fmt.Errorf("tools: approval request %s: %w", id, err)}, false
 		}
 		if now := j.now(); now.Wall.After(j.draft.SubmitNotAfter) || now.Elapsed-start.Elapsed >= syncSubmitBound {
 			if unknown {
-				return syncResult{denial: newDenial(VerdictUnknown), err: fmt.Errorf(
-					"tools: approval request %s may have reached the signer, but no answer that settles it arrived before its submit window closed; nothing ran from this call. Do NOT auto-retry: it may be pending, approved or denied. Check sshgate.status and the Telegram approval thread for %s before resubmitting: %w",
-					id, id, signpkg.ErrVerdictUnknown)}, false
+				return j.undelivered(fmt.Errorf("its submit window closed; last answer: %w", last)), false
 			}
 			return j.tooBusy(), false
 		}
 	}
+}
+
+// undeliveredError matches signpkg.ErrVerdictUnknown and its cause without
+// the v1 sentinel's text, which says the signer decided.
+type undeliveredError struct {
+	msg   string
+	cause error
+}
+
+func (e *undeliveredError) Error() string   { return e.msg }
+func (e *undeliveredError) Unwrap() []error { return []error{signpkg.ErrVerdictUnknown, e.cause} }
+
+// undelivered is E26's verdict-undelivered ending: the request may exist.
+func (j *syncJob) undelivered(cause error) syncResult {
+	id := j.draft.RequestID
+	return syncResult{denial: newDenial(VerdictUnknown), err: &undeliveredError{cause: cause, msg: fmt.Sprintf(
+		"tools: approval request %s may have reached the signer, but no answer that settles it arrived (%v); nothing ran from this call. Do NOT auto-retry: it may be pending, approved or denied. Check sshgate.status and the Telegram approval thread for %s before resubmitting",
+		id, cause, id)}}
 }
 
 func (j *syncJob) tooBusy() syncResult {
@@ -247,32 +309,59 @@ func (j *syncJob) refused(err error, call string) syncResult {
 	return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %s failed; nothing ran: %w", id, call, err)}
 }
 
-// wait loops Wait (at most 55 s a call) until a decision or the budget's end.
-func (j *syncJob) wait(ctx context.Context, budget approvalplan.Held) (syncResult, bool) {
+// wait loops Wait (at most 55 s a call, whole seconds) until a decision or
+// end, then Gets through the last second (ORCH ruling on F3). A restarting
+// signer is waited out (ORCH ruling on F5), and an early answer with no
+// decision is paced by the backoff.
+func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, bool) {
 	id := j.draft.RequestID
 	var backoff syncBackoff
+	var last error
 	for j.summary.ApprovalStatus == approvalplan.ApprovalPending {
 		now := j.now()
-		left := min(budget.WallEnd.Sub(now.Wall), budget.ElapsedEnd-now.Elapsed).Truncate(time.Second)
-		if left < time.Second {
+		left := min(end.WallEnd.Sub(now.Wall), end.ElapsedEnd-now.Elapsed)
+		expires := j.summary.RequestExpiresAt.UTC().Format(time.RFC3339)
+		if left <= 0 && restarting(last) {
+			return j.end(VerdictApprovalPending, "Approval request %s may still be pending until %s, but the signer could not be reached before this call's wait ended (%v). Nothing ran. This synchronous call has returned, so a later approval will not execute it. Do not resubmit. Ask the user to check the signer, then deny the request or approve a fresh one.",
+				id, expires, last), false
+		}
+		if left <= 0 {
 			return j.end(VerdictApprovalPending, "Approval request %s is still pending until %s. Nothing ran. This synchronous call has returned, so a later approval will not execute it. Do not resubmit. Ask the user to deny it, or to approve a fresh request while you wait.",
-				id, j.summary.RequestExpiresAt.UTC().Format(time.RFC3339)), false
+				id, expires), false
 		}
-		summaries, err := j.r.Approvals.Wait(ctx, []string{id}, min(syncMaxWait, left))
-		if transient(err) {
-			if err := j.sleep(ctx, backoff.next()); err != nil {
-				return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w", id, err)}, false
+		var summaries []approvalplan.Summary
+		var err error
+		wait := min(syncMaxWait, left.Truncate(time.Second))
+		if wait > 0 {
+			summaries, err = j.r.Approvals.Wait(ctx, []string{id}, wait)
+		} else {
+			var s approvalplan.Summary
+			if s, err = j.r.Approvals.Get(ctx, id); err == nil {
+				summaries = []approvalplan.Summary{s}
 			}
-			continue
 		}
-		if err != nil {
+		switch {
+		case err == nil:
+			last = nil
+			for _, s := range summaries {
+				if s.RequestID == id {
+					j.summary = s
+				}
+			}
+			if wait > 0 && j.now().Elapsed-now.Elapsed >= wait {
+				backoff = 0
+				continue
+			}
+		case transient(err) || restarting(err):
+			last = err
+		default:
 			return j.refused(err, "wait"), false
 		}
-		backoff = 0
-		for _, s := range summaries {
-			if s.RequestID == id {
-				j.summary = s
-			}
+		if j.summary.ApprovalStatus != approvalplan.ApprovalPending {
+			break
+		}
+		if err := j.sleep(ctx, min(backoff.next(), left)); err != nil {
+			return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w", id, err)}, false
 		}
 	}
 	switch j.summary.ApprovalStatus {
@@ -290,75 +379,101 @@ func (j *syncJob) wait(ctx context.Context, budget approvalplan.Held) (syncResul
 	return j.end(VerdictSignerUnreachable, "approval request %s ended without a decision (%s %s); nothing ran", id, j.summary.ApprovalStatus, j.summary.TerminalReason), false
 }
 
-// claim Claims only after approved, retrying inside the budget (E25, E26).
-// sentAt is both clocks sampled before the Claim that returned signatures.
-func (j *syncJob) claim(ctx context.Context, budget approvalplan.Held) (approvalplan.Now, approvalwire.ClaimAnswer, syncResult, bool) {
+// claim Claims only after approved, retrying inside end (E25, E26). sentAt is
+// both clocks sampled before the Claim that returned signatures. A call that
+// ends after a Claim may have released them sends the negative report.
+func (j *syncJob) claim(ctx context.Context, end approvalplan.Held) (approvalplan.Now, approvalwire.ClaimAnswer, syncResult, bool) {
 	id := j.draft.RequestID
 	var backoff syncBackoff
 	var last error
+	released := false
+	stop := func(res syncResult) syncResult {
+		if released {
+			return j.notDispatched(ctx, res, approvalplan.StepFailedNotStarted, "the call ended before dispatch")
+		}
+		return res
+	}
 	for first := true; ; first = false {
 		sentAt := j.now()
-		if !first && budget.Passed(sentAt) {
+		if !first && end.Passed(sentAt) {
 			cause := "could not release signatures before this call's wait ended"
 			switch {
 			case last == nil:
 				cause += " (its audit record is not written yet)"
 			case errors.Is(last, approvalwire.ErrBusy):
 				cause = "was too busy to release signatures before this call's wait ended"
+			case restarting(last):
+				cause = "could not be reached to release signatures before this call's wait ended"
 			}
-			return sentAt, approvalwire.ClaimAnswer{}, j.end(VerdictApprovalPending, "Approval request %s was approved, but the signer %s. Nothing ran. Do not resubmit; ask the user to check the signer.", id, cause), false
+			return sentAt, approvalwire.ClaimAnswer{}, stop(j.end(VerdictApprovalPending, "Approval request %s was approved, but the signer %s. Nothing ran. Do not resubmit; ask the user to check the signer.", id, cause)), false
 		}
 		answer, err := j.r.Approvals.Claim(ctx, id, j.summary.PlanHash, j.token)
+		released = released || maybeApplied(err)
 		switch {
-		case transient(err):
+		case transient(err) || restarting(err):
 			last = err
 		case err != nil:
-			return sentAt, answer, j.refused(err, "claim"), false
+			return sentAt, answer, stop(j.refused(err, "claim")), false
 		case answer.Status == approvalplan.ClaimSignatures:
 			return sentAt, answer, syncResult{}, true
 		case answer.Status == approvalplan.ClaimNotReady:
 			last = nil
 		case answer.Status == approvalplan.ClaimExpired:
-			return sentAt, answer, j.expiredUnexecuted(ctx), false
+			res := j.end(VerdictExpiredUnexecuted, "Approval request %s was approved, but its signatures expired before the signer released them (its audit record was not written in time). Nothing ran. Do not resubmit automatically: ask the user to check the signer, then submit a fresh request, which needs a new approval.", id)
+			return sentAt, answer, j.notDispatched(ctx, res, approvalplan.StepExpiredUnexecuted, "signatures expired before the signer released them"), false
 		default:
-			return sentAt, answer, j.end(VerdictSignerUnreachable, "approval request %s was approved, but the signer did not release its signatures (claim answered %s %s%s); nothing ran", id, answer.Status, answer.Reason, answer.Class), false
+			return sentAt, answer, stop(j.end(VerdictSignerUnreachable, "approval request %s was approved, but the signer did not release its signatures (claim answered %s %s%s); nothing ran", id, answer.Status, answer.Reason, answer.Class)), false
 		}
 		if err := j.sleep(ctx, backoff.next()); err != nil {
-			return sentAt, answer, syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w", id, err)}, false
+			return sentAt, answer, stop(syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w", id, err)}), false
 		}
 	}
 }
 
-// expiredUnexecuted ends an approved job whose Claim answered expired: the
-// first step expired_unexecuted, the rest not_run, one negative report (E26).
-func (j *syncJob) expiredUnexecuted(ctx context.Context) syncResult {
+// notDispatched ends an approved job this call runs nothing of: step 1 gets
+// status, every later step not_run, and the one negative report goes out
+// (E25, E26, S:1982).
+func (j *syncJob) notDispatched(ctx context.Context, res syncResult, status approvalplan.StepStatus, annotation string) syncResult {
+	first := approvalplan.NoOutputResult(status, annotation)
+	res.class = j.report(ctx, j.reportSteps(nil, &first))
+	return res
+}
+
+// reportSteps lists every step with the results it has; stopped, when set,
+// is the first step without one.
+func (j *syncJob) reportSteps(run []jobplan.StepExecution, stopped *approvalplan.StepResult) []approvalplan.JobStep {
 	steps := make([]approvalplan.JobStep, len(j.draft.CommandJob.Steps))
 	for i := range steps {
 		steps[i].Ordinal = i + 1
+		switch {
+		case i < len(run) && run[i].Result.Status != "":
+			steps[i].Result = &run[i].Result
+		case stopped != nil:
+			steps[i].Result, stopped = stopped, nil
+		}
 	}
-	expired := approvalplan.NoOutputResult(approvalplan.StepExpiredUnexecuted, "signatures expired before the signer released them")
-	steps[0].Result = &expired
-	j.report(ctx, steps)
-	res := j.end(VerdictExpiredUnexecuted, "Approval request %s was approved, but its signatures expired before the signer released them (its audit record was not written in time). Nothing ran. Do not resubmit automatically: ask the user to check the signer, then submit a fresh request, which needs a new approval.", j.draft.RequestID)
-	res.class = approvalplan.ClassExpiredUnexecuted
-	return res
+	return steps
 }
 
 // dispatch checks every envelope against its frozen step, runs the job
 // through jobplan's runner (registry re-read, K16 pre-start guard) and
-// reports what ran.
+// reports what ran. A refusal before the run sends the negative report.
 func (j *syncJob) dispatch(ctx context.Context, sentAt approvalplan.Now, claim approvalwire.ClaimAnswer) syncResult {
 	id := j.draft.RequestID
+	refused := func(res syncResult, annotation string) syncResult {
+		return j.notDispatched(ctx, res, approvalplan.StepFailedNotStarted, annotation)
+	}
 	windows, wires, ok := j.acceptSignatures(claim)
 	if !ok {
-		return j.end(VerdictSignerIncompatible, "approval request %s: the signatures the signer released do not match the approved plan; nothing ran. A human checks the signer's version", id)
+		return refused(j.end(VerdictSignerIncompatible, "approval request %s: the signatures the signer released do not match the approved plan; nothing ran. A human checks the signer's version", id),
+			"released signatures do not match the approved plan")
 	}
 	runner, err := jobplan.NewRunner(j.draft, j.r.Phased, j.r.Servers, j.clock, 0)
 	if err == nil {
 		err = runner.HoldWindows(sentAt, windows)
 	}
 	if err != nil {
-		return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w; nothing ran", id, err)}
+		return refused(syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w; nothing ran", id, err)}, "not dispatched")
 	}
 	dispatches := make([]jobplan.Dispatch, len(wires))
 	for i, wire := range wires {
@@ -368,16 +483,12 @@ func (j *syncJob) dispatch(ctx context.Context, sentAt approvalplan.Now, claim a
 	}
 	res, err := runner.Run(ctx, dispatches, nil)
 	if err != nil {
+		// Run refuses a dispatch before it starts the step.
+		stopped := approvalplan.NoOutputResult(approvalplan.StepFailedNotStarted, "not dispatched")
+		j.report(ctx, j.reportSteps(res.Steps, &stopped))
 		return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w", id, err)}
 	}
-	steps := make([]approvalplan.JobStep, len(res.Steps))
-	for i := range res.Steps {
-		steps[i].Ordinal = i + 1
-		if res.Steps[i].Result.Status != "" {
-			steps[i].Result = &res.Steps[i].Result
-		}
-	}
-	j.report(ctx, steps)
+	j.report(ctx, j.reportSteps(res.Steps, nil))
 	return syncResult{summary: j.summary, run: &res}
 }
 
@@ -413,18 +524,26 @@ func (j *syncJob) acceptSignatures(claim approvalwire.ClaimAnswer) ([]time.Time,
 }
 
 // report sends the one final report (report_sequence 1), a canonical function
-// of the step results (SA-4), resending transient answers; best effort.
-func (j *syncJob) report(ctx context.Context, steps []approvalplan.JobStep) {
+// of the step results (SA-4), and returns its class. Transient answers and a
+// restarting signer are resent with the same body inside syncReportBound; a
+// report that is not accepted is logged, since nothing else says why the
+// record stays executing (F4).
+func (j *syncJob) report(ctx context.Context, steps []approvalplan.JobStep) approvalplan.JobClass {
 	ctx = context.WithoutCancel(ctx)
-	final := approvalplan.JobReport(approvalplan.R2{RequestID: j.draft.RequestID, Draft: j.draft, Steps: steps})
+	id := j.draft.RequestID
+	final := approvalplan.JobReport(approvalplan.R2{RequestID: id, Draft: j.draft, Steps: steps})
 	rep := approvalwire.Report{ReportSequence: approvalwire.ReportSequence, Steps: final.Steps, Class: final.Class,
 		ExecutedOrdinals: final.ExecutedOrdinals, Partial: final.Partial, ResultDigest: final.ResultDigest}
 	start := j.now()
 	var backoff syncBackoff
 	for {
-		err := j.r.Approvals.Report(ctx, j.draft.RequestID, j.summary.PlanHash, j.token, rep)
-		if !transient(err) || j.now().Elapsed-start.Elapsed >= syncReportBound || j.sleep(ctx, backoff.next()) != nil {
-			return
+		err := j.r.Approvals.Report(ctx, id, j.summary.PlanHash, j.token, rep)
+		if err == nil {
+			return final.Class
+		}
+		if !transient(err) && !restarting(err) || j.now().Elapsed-start.Elapsed >= syncReportBound || j.sleep(ctx, backoff.next()) != nil {
+			j.r.logf("approval request %s: the final report (class %s) was not accepted: %v", id, final.Class, err)
+			return final.Class
 		}
 	}
 }
