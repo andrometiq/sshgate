@@ -55,7 +55,7 @@ func TestReceiptsAcceptRealGateOutput(t *testing.T) {
 			assertReceipt(t, ParseUpdateReceipt, out, ReceiptOK, Receipt{SHA256: sampleHash, Size: size, Rev: rev})
 		}
 	}
-	for _, n := range []int64{1, 2*8<<20 + 64<<10} {
+	for _, n := range []int64{1, 8 << 20} { // the gate's plaintext cap
 		out := fmt.Sprintf(gateXferFormat, sampleXferID, n)
 		assertReceipt(t, ParseXferReceipt, out, ReceiptOK, Receipt{XferID: sampleXferID, Bytes: n})
 	}
@@ -125,6 +125,9 @@ func receiptCases() []receiptCase {
 		{"update/missing size", ParseUpdateReceipt, strings.Replace(update, " size=42", "", 1), false, ReceiptMalformed, Receipt{}},
 		{"update/missing rev", ParseUpdateReceipt, strings.Replace(update, " rev=v0.1.4", "", 1), false, ReceiptMalformed, Receipt{}},
 		{"update/empty rev", ParseUpdateReceipt, strings.Replace(update, "rev=v0.1.4", "rev=", 1), false, ReceiptMalformed, Receipt{}},
+		{"update/64-character rev", ParseUpdateReceipt, strings.Replace(update, "v0.1.4", strings.Repeat("v", 64), 1), false, ReceiptOK, Receipt{SHA256: sampleHash, Size: 42, Rev: strings.Repeat("v", 64)}},
+		{"update/65-character rev", ParseUpdateReceipt, strings.Replace(update, "v0.1.4", strings.Repeat("v", 65), 1), false, ReceiptMalformed, Receipt{}},
+		{"update/rev outside the version charset", ParseUpdateReceipt, strings.Replace(update, "v0.1.4", "v0.1/4", 1), false, ReceiptMalformed, Receipt{}},
 		{"update/fields reordered", ParseUpdateReceipt, "SSHGATE_UPDATED size=42 sha256=" + sampleHash + " rev=v0.1.4", false, ReceiptMalformed, Receipt{}},
 		{"update/tab separator", ParseUpdateReceipt, strings.Replace(update, " size", "\tsize", 1), false, ReceiptMalformed, Receipt{}},
 		{"update/prefix mid-line", ParseUpdateReceipt, "x" + update, false, ReceiptMalformed, Receipt{}},
@@ -136,6 +139,8 @@ func receiptCases() []receiptCase {
 		{"xfer/crlf", ParseXferReceipt, xfer + "\r\n", false, ReceiptOK, Receipt{XferID: sampleXferID, Bytes: 42}},
 		{"xfer/bytes=0", ParseXferReceipt, strings.Replace(xfer, "bytes=42", "bytes=0", 1), false, ReceiptMalformed, Receipt{}},
 		{"xfer/bytes=042", ParseXferReceipt, strings.Replace(xfer, "bytes=42", "bytes=042", 1), false, ReceiptMalformed, Receipt{}},
+		{"xfer/bytes at the plaintext cap", ParseXferReceipt, strings.Replace(xfer, "bytes=42", "bytes=8388608", 1), false, ReceiptOK, Receipt{XferID: sampleXferID, Bytes: 8 << 20}},
+		{"xfer/bytes past the plaintext cap", ParseXferReceipt, strings.Replace(xfer, "bytes=42", "bytes=8388609", 1), false, ReceiptMalformed, Receipt{}},
 		{"xfer/bytes past int64", ParseXferReceipt, strings.Replace(xfer, "bytes=42", "bytes=9999999999999999999", 1), false, ReceiptMalformed, Receipt{}},
 		{"xfer/invalid xfer ID", ParseXferReceipt, strings.Replace(xfer, sampleXferID, "bad.id", 1), false, ReceiptMalformed, Receipt{}},
 		{"xfer/65-character xfer ID", ParseXferReceipt, strings.Replace(xfer, sampleXferID, strings.Repeat("a", 65), 1), false, ReceiptMalformed, Receipt{}},
@@ -214,7 +219,10 @@ func soleReceiptLine(t *testing.T, head []byte, prefix string) string {
 	return found[0]
 }
 
-var trailingTokens = regexp.MustCompile(`^( [a-z_]+=[!-~]+)*$`)
+var (
+	trailingTokens = regexp.MustCompile(`^( [a-z_]+=[!-~]+)*$`)
+	versionToken   = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`) // gatever's
+)
 
 // renderReceipt prints receipt as the gate would; for update it keeps the
 // tolerated trailing tokens of line.
@@ -227,12 +235,12 @@ func renderReceipt(verb string, r Receipt, line string) string {
 		return gate.FormatRevokeStdout(gate.RevokeResult{LinesRemoved: int(r.Lines), GateDirRemoved: r.Dir == "removed"})
 	case "update":
 		base := strings.TrimSuffix(fmt.Sprintf(gateUpdateFormat, r.SHA256, r.Size, r.Rev), "\n")
-		if r.Size < 1 || !approvalplan.ValidSHA256Hex(r.SHA256) || !strings.HasPrefix(line, base) || !trailingTokens.MatchString(line[len(base):]) {
+		if r.Size < 1 || !approvalplan.ValidSHA256Hex(r.SHA256) || !versionToken.MatchString(r.Rev) || !strings.HasPrefix(line, base) || !trailingTokens.MatchString(line[len(base):]) {
 			return ""
 		}
 		return line
 	default:
-		if r.Bytes < 1 || !xferwire.ValidXferID(r.XferID) {
+		if r.Bytes < 1 || r.Bytes > 8<<20 || !xferwire.ValidXferID(r.XferID) {
 			return ""
 		}
 		return strings.TrimSuffix(fmt.Sprintf(gateXferFormat, r.XferID, r.Bytes), "\n")

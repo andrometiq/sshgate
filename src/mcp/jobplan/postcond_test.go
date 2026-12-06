@@ -37,6 +37,12 @@ func TestAdminOutcomeRows(t *testing.T) {
 	hash := fmt.Sprintf("%x", sum)
 	n := len(updateBody)
 	succeeded, failed, indeterminate := approvalplan.StepSucceeded, approvalplan.StepFailed, approvalplan.StepIndeterminate
+	// The unexpected-exit text of updateExitNote for a refusal exit, quoting
+	// the stdout head.
+	mayHave := func(exit int, head string) string {
+		o := StepOutcome(AdminUpdate, false, PhasedResult{Stdout: []byte(head), Stderr: []byte("boom\n"), ExitCode: 1})
+		return strings.Replace(o.Message, "(exit=1 ", fmt.Sprintf("(exit=%d ", exit), 1)
+	}
 	rows := []struct {
 		row, kind, stdout string
 		exit              uint32
@@ -48,6 +54,8 @@ func TestAdminOutcomeRows(t *testing.T) {
 		{"A1/refusal-exit", "revoke", "x SSHGATE_REVOKED\n", 77, failed, AnnRevokeReceiptNonZeroExit, ""},
 		{"A2a/65", "revoke", "", 65, failed, AnnRevokeRefused, `tools: gate did not confirm revoke (stdout="" stderr="boom" exit=65)`},
 		{"A2a/77", "revoke", "", 77, failed, AnnRevokeRefused, `tools: gate did not confirm revoke (stdout="" stderr="boom" exit=77)`},
+		{"A2b/overflow-65", "revoke", strings.Repeat("p", evidenceHeadBytes+1), 65, failed, AnnRevokeFailedPartway, ""},
+		{"A2b/overflow-77", "revoke", strings.Repeat("p", evidenceHeadBytes+1), 77, failed, AnnRevokeFailedPartway, ""},
 		{"A2b/1", "revoke", "", 1, failed, AnnRevokeFailedPartway, fmt.Sprintf(revokePartwayText, 1)},
 		{"A2b/137", "revoke", "", 137, failed, AnnRevokeFailedPartway, fmt.Sprintf(revokePartwayText, 137)},
 		{"A3", "revoke", "revoked\n", 0, indeterminate, AnnRevokeReceiptMissing, ""},
@@ -61,6 +69,11 @@ func TestAdminOutcomeRows(t *testing.T) {
 		{"U1d/1", "update", "", 1, failed, AnnUpdateUnexpectedExit, fmt.Sprintf(updateUnexpected, 1)},
 		{"U1d/137", "update", "", 137, failed, AnnUpdateUnexpectedExit, fmt.Sprintf(updateUnexpected, 137)},
 		{"U1d/receipt", "update", updateOK(hash, n), 3, failed, AnnUpdateUnexpectedExit, ""},
+		// A refusal exit with the receipt prefix in stdout, or more stdout than
+		// the head, may have followed the write.
+		{"U1d/receipt-65", "update", updateOK(hash, n), 65, failed, AnnUpdateUnexpectedExit, mayHave(65, updateOK(hash, n))},
+		{"U1d/prefix-70", "update", "x SSHGATE_UPDATED\n", 70, failed, AnnUpdateUnexpectedExit, mayHave(70, "x SSHGATE_UPDATED")},
+		{"U1d/overflow-77", "update", strings.Repeat("p", evidenceHeadBytes+1), 77, failed, AnnUpdateUnexpectedExit, mayHave(77, strings.Repeat("p", evidenceHeadBytes))},
 		{"U2", "update", "updated\n", 0, indeterminate, AnnUpdateReceiptMissing, ""},
 		{"U3", "update", "SSHGATE_UPDATED sha256=" + hash + " rev=v1\n", 0, indeterminate, AnnUpdateReceiptMalformed, ""},
 		{"U3/overflow", "update", strings.Repeat("p", evidenceHeadBytes) + updateOK(hash, n), 0, indeterminate, AnnUpdateReceiptMalformed, ""},
@@ -170,8 +183,9 @@ func assertStepCommits(t *testing.T, d approvalplan.ApprovalDraft, result approv
 	}
 }
 
-// AdminOutcome lowers only an admin step's succeeded status, re-annotates only
-// its failed one, and leaves every other input as StepOutcome made it.
+// AdminOutcome lowers only an admin step's succeeded status, re-annotates its
+// failed one, fails a succeeded status a non-zero exit contradicts, and
+// leaves every other input as StepOutcome made it.
 func TestAdminOutcomeNeverRaises(t *testing.T) {
 	sum := sha256.Sum256(updateBody)
 	hash := fmt.Sprintf("%x", sum)
@@ -189,6 +203,10 @@ func TestAdminOutcomeNeverRaises(t *testing.T) {
 				case admin && status == approvalplan.StepFailed:
 					if out.Status != status || out.Message != "kept" || out.Annotation == "kept" {
 						t.Fatalf("%v %s %+v: %+v", kind, status, phased, out)
+					}
+				case admin && status == approvalplan.StepSucceeded && phased.ExitCode != 0:
+					if out.Status != approvalplan.StepFailed || out.Annotation == "kept" {
+						t.Fatalf("%v: a non-zero exit left %+v", kind, out)
 					}
 				case admin && status == approvalplan.StepSucceeded:
 					if out.Status != status {
@@ -217,5 +235,38 @@ func TestRunStepJailRefusalKeepsExit(t *testing.T) {
 	result := runOnGate(t, s, "read", approvalplan.CoordinatorExecutor).exec.Result
 	if result.Status != approvalplan.StepFailedNotStarted || result.Annotation != ReadJailRefused || result.ExitCode == nil || *result.ExitCode != 77 {
 		t.Fatalf("status %s, annotation %q, exit %v", result.Status, result.Annotation, result.ExitCode)
+	}
+}
+
+// A known exit outside 0..255 is no known exit: the step is indeterminate
+// with no exit code, and its result commits.
+func TestRunStepExitOutOfRange(t *testing.T) {
+	for _, kind := range []string{"revoke", "update", "write"} {
+		for _, exit := range []uint32{256, 0xFFFFFFFF} {
+			t.Run(fmt.Sprintf("%s/%d", kind, exit), func(t *testing.T) {
+				s := newGateServer(t, func(string, []byte) gateReply { return gateReply{exit: exit} })
+				run := runOnGate(t, s, kind, approvalplan.CoordinatorExecutor)
+				if result := run.exec.Result; result.Status != approvalplan.StepIndeterminate || result.ExitCode != nil || run.exec.Receipt != nil {
+					t.Fatalf("status %s, exit %v", result.Status, result.ExitCode)
+				}
+				assertStepCommits(t, run.draft, run.exec.Result, false, true)
+			})
+		}
+	}
+}
+
+// The sync coordinator caps admin bodies at the draft's per-stream cap, and
+// Outcome.Message quotes at most the stdout evidence head.
+func TestRunStepCapsSyncAdminOutput(t *testing.T) {
+	out, errOut := evidencePattern(300<<10), bytes.Repeat([]byte("e"), 300<<10)
+	s := newGateServer(t, func(string, []byte) gateReply { return gateReply{stdout: out, stderr: errOut, exit: 1} })
+	run := runOnGate(t, s, "revoke", approvalplan.CoordinatorInProcessSync)
+	result, limit := run.exec.Result, int(run.draft.CommandJob.MaxOutputBytes)
+	if len(result.Stdout) != limit || len(result.Stderr) != limit || !result.Truncated || result.StdoutBytes != int64(len(out)) || result.StderrBytes != int64(len(errOut)) {
+		t.Fatalf("stored %d and %d bytes of %d and %d", len(result.Stdout), len(result.Stderr), result.StdoutBytes, result.StderrBytes)
+	}
+	want := StepOutcome(AdminRevoke, false, PhasedResult{Stdout: out[:evidenceHeadBytes], Stderr: result.Stderr, ExitCode: 1}).Message
+	if run.exec.Outcome.Message != want {
+		t.Fatalf("message of %d bytes", len(run.exec.Outcome.Message))
 	}
 }

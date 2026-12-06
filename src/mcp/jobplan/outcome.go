@@ -163,7 +163,7 @@ func updateExitNote(exit int, outStr, errStr string) string {
 	switch exit {
 	case 65:
 		return fmt.Sprintf(
-			"tools: gate refused the update — the streamed binary failed a gate check (hash mismatch / not an ELF / wrong architecture / size violation); the old gate is unchanged. Do NOT re-run without first fixing the staged binary (re-run `make install-local`). (exit=%d stdout=%q stderr=%q)",
+			"tools: gate refused the update — either the signature failed the gate's verification (bad signature, another host, or outside its time window, which clock skew can cause) or the streamed binary failed a gate check (hash mismatch / not an ELF / wrong architecture / size violation); the old gate is unchanged. The gate's stderr says which; fix that cause before any re-run. (exit=%d stdout=%q stderr=%q)",
 			exit, outStr, errStr)
 	case 70:
 		return fmt.Sprintf(

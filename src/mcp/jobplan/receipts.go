@@ -36,10 +36,11 @@ const (
 	xferPrefix   = "SSHGATE_XFER_RECEIVED"
 )
 
-// The anchored grammars of q3-tool-port-design.md §1.4.
+// The anchored grammars of q3-tool-port-design.md §1.4. rev= is bounded to
+// the gate's version token (gatever: 1-64 of [A-Za-z0-9._+-]).
 var (
 	revokeGrammar = regexp.MustCompile(`^SSHGATE_REVOKED( lines=([1-9][0-9]{0,9}))? dir=(removed|absent)$`)
-	updateGrammar = regexp.MustCompile(`^SSHGATE_UPDATED sha256=([0-9a-f]{64}) size=([1-9][0-9]{0,19}) rev=([!-~]+)( [a-z_]+=[!-~]+)*$`)
+	updateGrammar = regexp.MustCompile(`^SSHGATE_UPDATED sha256=([0-9a-f]{64}) size=([1-9][0-9]{0,19}) rev=([A-Za-z0-9._+-]{1,64})( [a-z_]+=[!-~]+)*$`)
 	xferGrammar   = regexp.MustCompile(`^SSHGATE_XFER_RECEIVED xfer=(\S+) bytes=([1-9][0-9]{0,18})$`)
 )
 
@@ -72,7 +73,7 @@ func ParseXferReceipt(head []byte, overflow bool) (ReceiptClass, Receipt) {
 		return class, Receipt{}
 	}
 	r := Receipt{XferID: m[1], Bytes: count(m[2])}
-	if r.Bytes == 0 || !xferwire.ValidXferID(r.XferID) {
+	if r.Bytes == 0 || r.Bytes > maxTransferPlaintextBytes || !xferwire.ValidXferID(r.XferID) {
 		return ReceiptMalformed, Receipt{}
 	}
 	return ReceiptOK, r

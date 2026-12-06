@@ -16,15 +16,21 @@ import (
 	"github.com/karthikeyan5/sshgate/src/xferwire"
 )
 
-// MaxTransferEnvelopeBytes is the gate's RECV envelope bound (2 × 8 MiB +
-// 64 KiB, maxXferEnvelopeBytes in the gate's xfer.go). A longer SEND stdout
-// is no usable envelope (T7).
-const MaxTransferEnvelopeBytes = 2*(8<<20) + 64<<10
+// The gate's transfer bounds (maxXferPlaintextBytes and maxXferEnvelopeBytes
+// in its xfer.go): a received secret is at most 8 MiB, and a SEND stdout
+// longer than the envelope bound is no usable envelope (T7).
+const (
+	maxTransferPlaintextBytes = 8 << 20
+	MaxTransferEnvelopeBytes  = 2*maxTransferPlaintextBytes + 64<<10
+)
 
-// TransferLegs are a transfer's two signed legs, checked against the draft by
-// VerifyTransferLegs. XferID is the RECV leg's: the approved transfer ID.
+// TransferLegs are a transfer's two signed legs in canonical wire form, as
+// VerifyTransferLegs accepted them for one draft. Only VerifyTransferLegs
+// makes a usable value, and Run checks it again against its own draft.
 type TransferLegs struct {
-	SendWire, RecvWire, XferID string
+	sendWire, recvWire, xferID string
+	requestID                  string
+	decidedAt                  time.Time
 }
 
 // LegMismatch is VerifyTransferLegs' error. Field names the check that failed.
@@ -48,8 +54,12 @@ func VerifyTransferLegs(draft approvalplan.ApprovalDraft, decidedAt time.Time, s
 		return mismatch("signatures")
 	}
 	var payloads [2]sigwire.SigPayload
+	var wires [2]string // re-encoded: no unchecked byte reaches a host
 	for i, leg := range []string{"send", "recv"} {
 		sig, p, err := sigwire.DecodeSigned(sigs[i])
+		if err == nil {
+			wires[i], err = sigwire.EncodeSigned(sig, p)
+		}
 		switch {
 		case err != nil:
 			return mismatch(leg + ".envelope")
@@ -95,7 +105,7 @@ func VerifyTransferLegs(draft approvalplan.ApprovalDraft, decidedAt time.Time, s
 	case payloads[1].Host != destination:
 		return mismatch("recv.host")
 	}
-	return TransferLegs{SendWire: sigs[0], RecvWire: sigs[1], XferID: recv.XferID}, nil
+	return TransferLegs{sendWire: wires[0], recvWire: wires[1], xferID: recv.XferID, requestID: draft.RequestID, decidedAt: decidedAt}, nil
 }
 
 // TransferStepOutcome composes a transfer's two legs into its one step
@@ -117,9 +127,12 @@ func TransferStepOutcome(send PhasedResult, envelope bool, recv PhasedResult, ev
 	case approvalplan.StepFailedNotStarted:
 		o.Annotation = AnnXferRecvNotStarted // T10
 	case approvalplan.StepIndeterminate:
-		o.Annotation = AnnXferRecvLost // T11
+		o.Annotation, o.VerdictClass = AnnXferRecvLost, "execution_indeterminate" // T11
 	case approvalplan.StepFailed:
 		o.Annotation = map[int]string{65: AnnXferRecvRefused65, 70: AnnXferRecvRefused70, 77: AnnXferRecvRefused77}[recv.ExitCode]
+		if o.Annotation != "" && mayHaveWritten(ev, xferPrefix) {
+			o.Annotation, o.Message = "", fmt.Sprintf(recvMayHaveWritten, recv.ExitCode)
+		}
 		if o.Annotation == "" {
 			o.Annotation = AnnXferRecvUnexpectedExit
 		}
@@ -188,19 +201,25 @@ type TransferRunner struct {
 	ssh       PhasedRunner
 	registry  CurrentRegistry
 	clock     elapsed.Clock
+	wake      func(time.Duration) <-chan time.Time
 	held      *approvalplan.Held
 	released  bool
 	ran       bool
 }
 
-func NewTransferRunner(draft approvalplan.ApprovalDraft, ssh PhasedRunner, registry CurrentRegistry, clock elapsed.Clock) (*TransferRunner, error) {
+// NewTransferRunner keeps its own copy of the draft. wake is the
+// coordinator's timer (time.After, or its named wake-up site): jobplan reads
+// time only through clock, and SEND ends when wake fires (Run).
+func NewTransferRunner(draft approvalplan.ApprovalDraft, ssh PhasedRunner, registry CurrentRegistry, clock elapsed.Clock, wake func(time.Duration) <-chan time.Time) (*TransferRunner, error) {
 	if err := draft.Validate(); err != nil {
 		return nil, err
 	}
-	if draft.Kind != approvalplan.KindTransfer || draft.Transfer == nil || ssh == nil || registry == nil || clock == nil {
+	if draft.Kind != approvalplan.KindTransfer || draft.Transfer == nil || ssh == nil || registry == nil || clock == nil || wake == nil {
 		return nil, errors.New("jobplan: invalid transfer runner configuration")
 	}
-	return &TransferRunner{draft: draft, ssh: ssh, registry: registry, clock: clock}, nil
+	transfer := *draft.Transfer
+	draft.Transfer = &transfer
+	return &TransferRunner{draft: draft, ssh: ssh, registry: registry, clock: clock, wake: wake}, nil
 }
 
 // HoldWindows holds the Claim's one window, which both legs share, with both
@@ -229,6 +248,13 @@ func (t *TransferRunner) Close() {
 	}
 }
 
+// windowLeft is how long K16 can still pass on the held window, on both
+// clocks.
+func (t *TransferRunner) windowLeft() time.Duration {
+	wall, elapsed := t.clock.Wall(), t.clock.Elapsed()
+	return min(t.held.WallEnd.Sub(wall), t.held.ElapsedEnd-elapsed) - approvalplan.K16Margin
+}
+
 // guard is K16 on the held window; a refusal drops it.
 func (t *TransferRunner) guard() error {
 	if t.held == nil || !t.held.PassesK16(approvalplan.Now{Wall: t.clock.Wall(), Elapsed: t.clock.Elapsed()}) {
@@ -241,14 +267,23 @@ func (t *TransferRunner) guard() error {
 // Run executes the transfer step (design table 1.2). The journal's
 // BeforeStep(1), the step marker, comes before SEND's Start; AfterStep(1)
 // commits the one result. Journal failures are returned as fixed errors.
+// Before any dial it refuses legs VerifyTransferLegs does not accept for this
+// runner's draft, and a ctx without a deadline: ctx bounds RECV, and the held
+// window bounds SEND.
 func (t *TransferRunner) Run(ctx context.Context, legs TransferLegs, journal StepJournal) (StepExecution, error) {
 	if t.ran || t.released {
 		return StepExecution{}, errors.New("jobplan: invalid transfer dispatch")
 	}
 	t.ran = true
 	defer t.Close()
-	if !sigwire.IsSigned(legs.SendWire) || !sigwire.IsSigned(legs.RecvWire) || !xferwire.ValidXferID(legs.XferID) {
-		return StepExecution{}, errors.New("jobplan: invalid transfer dispatch")
+	if _, ok := ctx.Deadline(); !ok {
+		return StepExecution{}, errors.New("jobplan: a transfer needs a deadline")
+	}
+	if legs.requestID != t.draft.RequestID {
+		return StepExecution{}, &LegMismatch{Field: "request_id"}
+	}
+	if _, err := VerifyTransferLegs(t.draft, legs.decidedAt, []string{legs.sendWire, legs.recvWire}); err != nil {
+		return StepExecution{}, err
 	}
 	finish := func(out StepExecution) (StepExecution, error) {
 		if out.Result.Status.Abort() {
@@ -279,9 +314,23 @@ func (t *TransferRunner) Run(ctx context.Context, legs TransferLegs, journal Ste
 	if journal != nil && journal.BeforeStep(1) != nil {
 		return StepExecution{}, errors.New("jobplan: before-step journal failed")
 	}
+	// SEND is of no use once K16 can no longer pass: RECV could never start.
+	sendCtx, stopSend := context.WithCancel(ctx)
+	defer stopSend()
+	go func(wake <-chan time.Time) {
+		select {
+		case <-wake:
+			stopSend()
+		case <-sendCtx.Done():
+		}
+	}(t.wake(t.windowLeft()))
 	env := &envelope{}
-	exit, err := t.ssh.RunPhasedTo(ctx, source.ResolvedHost, source.ResolvedUser, source.ResolvedPort, legs.SendWire, nil, t.guard, env, io.Discard)
-	send := PhasedResult{ExitCode: exit, Err: err}
+	exit, err := t.ssh.RunPhasedTo(sendCtx, source.ResolvedHost, source.ResolvedUser, source.ResolvedPort, legs.sendWire, nil, t.guard, env, io.Discard)
+	if err != nil && sendCtx.Err() != nil && ctx.Err() == nil {
+		return refuse(approvalplan.StepExpiredUnexecuted, AnnXferRecvWindowClosed) // T9: the window ended SEND
+	}
+	stopSend()
+	send := PhasedResult{ExitCode: knownExit(exit), Err: err}
 	if o, end := sendOutcome(send, env.usable()); end {
 		return ended(o) // T3-T7
 	}
@@ -304,17 +353,17 @@ func (t *TransferRunner) Run(ctx context.Context, legs TransferLegs, journal Ste
 		t.Close() // RECV is the last Start
 		return nil
 	}
-	exit, err = t.ssh.RunPhasedTo(ctx, destination.ResolvedHost, destination.ResolvedUser, destination.ResolvedPort, legs.RecvWire, bytes.NewReader(env.buf), guard, stdout, stderr)
+	exit, err = t.ssh.RunPhasedTo(ctx, destination.ResolvedHost, destination.ResolvedUser, destination.ResolvedPort, legs.recvWire, bytes.NewReader(env.buf), guard, stdout, stderr)
 	outBytes, outTruncated := stdout.finish()
 	errBytes, errTruncated := stderr.finish()
-	recv := PhasedResult{Stdout: outBytes, Stderr: errBytes, ExitCode: exit, Err: err}
-	outcome, receipt := TransferStepOutcome(send, true, recv, *stdout.evidence(), legs.XferID)
+	recv := PhasedResult{Stdout: outBytes, Stderr: errBytes, ExitCode: knownExit(exit), Err: err}
+	outcome, receipt := TransferStepOutcome(send, true, recv, *stdout.evidence(), legs.xferID)
 	result := approvalplan.StepResult{Status: outcome.Status, Annotation: outcome.Annotation,
 		Stdout: outBytes, Stderr: errBytes, StdoutBytes: stdout.count, StderrBytes: stderr.count,
 		StdoutSHA256: outputDigest(outBytes), StderrSHA256: outputDigest(errBytes), Truncated: outTruncated || errTruncated}
 	// E38: the RECV exit is stored only on failed (T12) and succeeded (T16).
 	if outcome.Status == approvalplan.StepFailed || outcome.Status == approvalplan.StepSucceeded {
-		result.ExitCode = &exit
+		result.ExitCode = &recv.ExitCode
 	}
 	return finish(StepExecution{Result: result, Outcome: outcome, Receipt: receipt})
 }

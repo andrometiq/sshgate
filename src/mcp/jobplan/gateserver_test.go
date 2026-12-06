@@ -50,6 +50,7 @@ type gateReply struct {
 	stdout, stderr []byte
 	exit           uint32
 	noExit         bool // close the channel without an exit status
+	hang           bool // answer nothing until the client goes away
 }
 
 // gateServer plays a gate over real SSH: each exec drains stdin, records it,
@@ -129,6 +130,10 @@ func (s *gateServer) serve(tcp net.Conn, host sshlib.Signer, script func(string,
 			s.stdins = append(s.stdins, stdin)
 			s.mu.Unlock()
 			reply := script(exec.Command, stdin)
+			if reply.hang {
+				_ = conn.Wait()
+				return
+			}
 			_, _ = channel.Write(reply.stdout)
 			_, _ = channel.Stderr().Write(reply.stderr)
 			if !reply.noExit {

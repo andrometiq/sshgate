@@ -198,24 +198,36 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 		r.aborted = true
 		return StepExecution{}, errors.New("jobplan: before-step journal failed")
 	}
-	limit := int64(0)
-	if r.budget != nil {
-		limit = min(r.draft.CommandJob.MaxOutputBytes, approvalplan.MaxStreamOutputBytes)
-	}
 	kind := stepKind(step)
 	admin := kind == AdminRevoke || kind == AdminUpdate
-	stdout, stderr := newCapture(limit, r.budget), newCapture(limit, r.budget)
+	limit, budget := int64(0), r.budget
+	switch {
+	case budget != nil:
+		limit = min(r.draft.CommandJob.MaxOutputBytes, approvalplan.MaxStreamOutputBytes)
+	case admin:
+		// The sync coordinator caps admin bodies as a RECV leg's are capped,
+		// at the draft's per-stream cap.
+		limit, budget = approvalplan.MaxStreamOutputBytes, &captureBudget{remaining: approvalplan.PermittedOutputBytes(r.draft)}
+		if m := r.draft.CommandJob.MaxOutputBytes; m > 0 {
+			limit = min(m, limit)
+		}
+	}
+	stdout, stderr := newCapture(limit, budget), newCapture(limit, budget)
 	if admin {
 		stdout.keepEvidence()
 	}
 	exit, runErr := r.ssh.RunPhasedTo(ctx, current.ResolvedHost, current.ResolvedUser, current.ResolvedPort, wire, dispatch.Stdin, guard, stdout, stderr)
+	exit = knownExit(exit)
 	outBytes, outTruncated := stdout.finish()
 	errBytes, errTruncated := stderr.finish()
-	outcomeStderr := errBytes
+	outcomeStdout, outcomeStderr := outBytes, errBytes
 	if kind == UnsignedRead || kind == SignedWrite || kind == SignedReveal {
 		outcomeStderr = stderr.outcomeBytes(errBytes)
 	}
-	phased := PhasedResult{Stdout: outBytes, Stderr: outcomeStderr, ExitCode: exit, Err: runErr}
+	if admin {
+		outcomeStdout = stdout.evidence().Head // Outcome.Message quotes at most the head
+	}
+	phased := PhasedResult{Stdout: outcomeStdout, Stderr: outcomeStderr, ExitCode: exit, Err: runErr}
 	outcome := StepOutcome(kind, earlierExecuted, phased)
 	var receipt *Receipt
 	if admin {
@@ -232,6 +244,15 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 		result.ExitCode = &exit
 	}
 	return finish(StepExecution{Result: result, Outcome: outcome, Receipt: receipt})
+}
+
+// knownExit is exit when it is a process exit status (0..255). Any other
+// value, such as a hostile gate's exit-status past int32, is no known exit.
+func knownExit(exit int) int {
+	if exit < 0 || exit > 255 {
+		return -1
+	}
+	return exit
 }
 
 // Run executes an already-claimed batch. Stateful coordinators use RunStep
