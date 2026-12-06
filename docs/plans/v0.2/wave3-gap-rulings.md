@@ -1,4 +1,13 @@
-# WI2 gap rulings: all 43 sweep items (2026-10-22, revision 4; owner answers 2026-11-01; Q3 port folded 2026-12-06)
+# WI2 gap rulings: all 43 sweep items (2026-10-22, revision 4; owner answers 2026-11-01; Q3 port folded 2026-12-06; wind-up fold 2026-12-06)
+
+## Revision 7 changelog (2026-12-06: the wind-up fold)
+- The lane rulings and owner decisions of the 2026-12-06 build, after the Q3 fold, are recorded in
+  "Rulings 2026-12-06 — wind-up fold" at the end of this file, grouped by lane: A13b, A13c, D1a,
+  D1b, ADM, ADM-L, the C2 fault cutpoints, C2 body files, x/crypto, flaky tests and the Q3 fold.
+- Nothing above is rewritten. Ruling 29 carries its own amendment line of the same date.
+- Three designs became plans: [c2-body-files.md](c2-body-files.md),
+  [hosted-totp-lockout.md](hosted-totp-lockout.md) and
+  [executor-fault-hooks.md](executor-fault-hooks.md).
 
 ## Revision 6 changelog (2026-12-06: the Q3 port design folded)
 - The Q3 port design's §5 edits are applied in place: items 17, 18 and 34 are replaced by their
@@ -780,3 +789,459 @@ lines); "design" is `q3-tool-port-design.md`; code paths are at `756298d`, and `
 - **Lanes these rulings bind:** A13c (new, first), A13b c1-c7, C2f-C2i, C3 and A13b-docs, and the
   journey edits. Their contracts are in `wave3-lanes.md`: the A13c block, A13b's Q3 bullet,
   A13b-docs, §3.4's C2 and C3 rows, and §3.6.
+
+---
+
+## Rulings 2026-12-06 — wind-up fold (lane rulings and owner decisions)
+
+Every orchestrator ruling and owner decision of the 2026-12-06 build that came after the Q3 port
+fold above, grouped by lane. Each entry gives the ruling, its basis and where it is built. A lane's
+own IDs (A13b's `D19`, `R-F6`; ADM-L's `ORCH-L-9`, `R-L5b`; C2's `R17`) are kept because code
+comments cite them. "Built" names a commit subject; a commit on a lane branch that is not merged
+into the integration branch names that branch too. In this section, S:n cites the spec as it
+stands at the end of the wind-up (revision r5.9). Ruling 29's amendment of the same date is
+recorded under ruling 29 and is not repeated. The longer designs are plans of their own:
+[hosted-admin-bootstrap.md](hosted-admin-bootstrap.md),
+[hosted-totp-lockout.md](hosted-totp-lockout.md), [c2-body-files.md](c2-body-files.md) and
+[executor-fault-hooks.md](executor-fault-hooks.md).
+
+### Cross-lane
+
+- **W-1 — no new scope cuts in v0.2 (orchestrator).** The v0.2 build takes no cuts beyond the
+  ones already ruled. Hosted deny-all stays in v0.3.
+  - Basis: R-Q4 moved hosted deny-all to v0.3 on the owner's own decision; nothing since reopened
+    it.
+- **W-2 — Owner decision (2026-12-06): wind up the v0.2 build.** Each lane stops at its nearest
+  checkpoint, every plan goes into the repo, and what is left for v0.2 is written down. A small
+  point release from `main` is allowed while v0.2 is not releasable.
+  - Orchestrator ruling under it: the point release is **v0.1.6**, which is `main` plus two
+    security fixes already built and reviewed for v0.2: the bootstrap-file owner check (ADM) and
+    the `golang.org/x/crypto` bump (below). Nothing of the admin bootstrap goes with it. This
+    replaces the same day's earlier owner decision to ship both fixes only with v0.2.
+  - Built: v0.1.6 is `main` (release commit `01d6d8d`), untagged.
+
+### A13b (MCP tools on the v2 sync path)
+
+c1-c4 and both review fix rounds were merged into the integration branch first (`f6e4f32`); c5-c9
+and the fix round for the c5-c9 review followed (`0bbdf01`). Commit messages on
+`wi2/a13b` cite "Departures Dnn in the lane notes"; those notes are not in the repo. The
+departures that change a contract or a reading of the spec are recorded here; the rest are
+test-construction choices that the tests themselves show.
+
+- **D4-D7 — Denial class texts.** `read_jail_unavailable`'s summary starts from P2's wording plus
+  the signed-step clause, not the spec's "did not run" sentence; `approval_canceled`'s action is
+  `stop_do_not_retry`; `signer_unreachable`'s how-to is E26's one sentence; the lane writes the
+  class-level summary and how-to of `reason_required`, `request_too_large`,
+  `request_unrenderable`, `expired_unexecuted`, `approval_canceled`, `stale_target`,
+  `signer_incompatible` and `approval_pending`, and A13b-docs reviews them.
+  `signer_incompatible` is used only before anything is sent.
+  - Basis: the spec's sentence is untrue of P2's after-start line; E11 names no action for
+    `approval_canceled`, so it follows `approval_denied` (a human decision; nothing ran); the spec
+    quotes only per-instance texts.
+  - Built: `mcp: the nine v2 Denial classes and three reworded texts (A13b c2)`.
+- **D19 and R-F2 — retry advice only when nothing ran.** A batch Denial that carries retry advice
+  (`bad_signature`'s "resubmit once", or any retryable class) is given only when no step ran other
+  than the refused step itself (D28), whatever `stop_on_error` says. Otherwise the step result
+  says what happened, with no retry advice: "gate refused (signature) (exit 65); other steps of
+  this batch ran: …".
+  - Basis: E10 forbids retry advice once an earlier step ran; a resubmit would run it again.
+  - Built: `mcp: run_batch writes go through the v2 approval sync (A13b c4)` and both fix rounds.
+- **D20 — when `run_batch` returns a Go error.** Only when the batch ended abnormally after
+  dispatch: `indeterminate`, `expired_unexecuted`, `stale_target`, `failed_not_started` other than
+  a jail-refused read, or a signed step's jail line. A signature refusal keeps `err == nil` with
+  the stderr note and the Denial.
+  - Basis: keeps v1's contract for signature refusals; an error only where something may have run.
+  - Built: A13b c4.
+- **R-F1 — an unknown Submit stays unknown.** Once a Submit's outcome is unknown
+  (`storage_uncertain`, or a full write with no decodable answer that `Get` did not settle; D26),
+  every later end of the call (dial failure, definitive code, budget end, cancel) gets E26's
+  verdict-undelivered class and text, never "nothing ran, retry". A restarting signer met while
+  reconciling is retried with the same draft up to the Submit bound (D41).
+  - Basis: E26; telling the agent to retry after a lost Submit makes a duplicate card. Submit is
+    idempotent by ID and body, so a resend after a restart settles it.
+  - Built: `mcp: A13b review fix round 1 (sticky unknown, wait to W, transient restarts, report
+    delivery)`; D41 in `mcp: A13b review fix round 2 (wall-clock wait rows, past-expiry text, claim
+    bound, restart after a lost submit)`.
+- **R-F3 and D29 — OQ1 over E26's budget end.** When the 300 s wait budget ends with the request
+  pending and `request_expires_at` is not after W (`sync_claim_deadline` − 5 s), the call keeps
+  waiting to W: expired gives `approval_timeout`, approved is claimed inside W, still pending at W
+  gives `approval_pending`. W is held on both clocks (elapsed capped at 305 s). Every Claim is
+  bounded by W; an approval seen only after W is not claimed.
+  - Basis: the owner-adopted OQ1 outcome wins over E26's "the wait ends at the budget". With
+    ruling 19's 300 s validity every sync wait now runs to W, so a shorter `SyncWaitBudget` no
+    longer shortens it; the integration case for S:2026 moves the elapsed clock past W instead
+    (D61).
+  - Built: fix rounds 1 and 2; D61 in `tests: the integration suite on the v2 approval path;
+    hosted-proxy fixtures and contention (A13b c9)` on `wi2/a13b`.
+- **R-F4 — report delivery.** Inside the report bound, the report is resent on a dial failure or
+  `lifecycle_unavailable` (it is idempotent by body digest). A report finally not accepted, the
+  negative report included, logs one line: request ID, class and cause.
+  - Built: fix round 1.
+- **R-F5 — restarts inside the budget are transient.** Against S:1661's sentence: inside the
+  budget, a dial failure and `lifecycle_unavailable` on Wait and Claim are retried with backoff. A
+  budget that ends that way returns `approval_pending` with a sentence saying the request may still
+  be pending and cannot run from this call.
+  - Basis: Wait and Claim are idempotent, and a signer restart is the usual cause.
+  - Built: fix round 1.
+- **R-F6 — a negative report after every Claim that ran nothing.** When dispatch refuses after a
+  successful Claim, or an approved and claimed job ends with nothing run, the MCP sends the
+  negative report: `failed_not_started` for step 1 and `not_run` after it; a Claim expiry keeps
+  `expired_unexecuted` (D32).
+  - Built: fix round 1.
+- **R-F7 — `verdict_unknown`'s text is true for v1 and v2.** Class, action and `Retryable` are
+  unchanged. Overrides the lane's departure D16.
+  - Built: fix round 1.
+- **D48 — on the sync `transfer` tool, T1 sends the negative report.** Legs that disagree with the
+  draft after a Claim send the one negative report (R-F6). The executor job path keeps "no
+  report", as Q3-O16 says. This narrows Q3-O16 for the sync path only.
+  - Basis: R-F6 is later and more specific; the sync command-job signature mismatch already
+    reports.
+  - Built: `mcp: transfer and request_grant on the v2 sync path (A13b c6)`; the line under T1 in
+    `q3-tool-port-design.md` in `mcp: one receipt parser, drift tests against jobplan (A13b c7)`;
+    both on `wi2/a13b`.
+- **D49-D53 — transfer and grant binding.** The claimed summary's `request_id` must be this
+  draft's, and the Claim's `decided_at` must equal the summary's; a mismatch is T1. The RECV leg's
+  deadline is 600 s from dispatch. `invalid_request` at Submit for a transfer or a grant becomes
+  `signer_incompatible` with its own text (the hosted proxy, or a local signer without the transfer
+  registration). A grant waits to W like the other sync calls.
+  - Basis: A13c's binding checks the draft only (its open P3 below); E32 asks for a typed Denial.
+  - Built: A13b c6, on `wi2/a13b`.
+- **D68-D69 — command-free SSH errors on signed network routes.** On a signed network dispatch
+  (`run` with `network:true`, and reveal plus network), a raw SSH error is replaced by E28's
+  command-free shape before it reaches the error, the Denial or any log. An error shape the client
+  does not name maps to `indeterminate`. The confined, unsigned network read keeps the raw text.
+  - Basis: the raw error carries the signed envelope and the command; the lane contract scopes the
+    rule to signed routes.
+  - Built: `mcp: signed network dispatches return command-free SSH errors (A13b c8)`, merged
+    (`0bbdf01`).
+- **D71-D73 — the c5-c9 review's fix round.** The review found three P2s, fixed before the merge:
+  - F1: a transfer endpoint with no usable transfer key (not registered, no transfer registry, a
+    malformed key) is refused at Submit with a typed `invalid_request` naming `transfer.source` or
+    `transfer.destination`. Before, a plain error became `lifecycle_unavailable`, which the tool
+    read as `signer_unreachable` ("retry once it is serving"). D71: the tool keeps the Denial class
+    `signer_incompatible` (escalate to a human, not retryable), because the 20 classes are pinned
+    and `invalid_request` cannot tell this case from the hosted proxy's refusal; its text names
+    both causes (register the endpoint with `sshgate xfer-register <alias>`, or a hosted signer
+    serves no transfers).
+  - F2: `request_grant` ended while still pending now ends `approval_pending` and says that a human
+    can still approve it before its deadline, which makes the grant live, and not to resubmit. D72:
+    this covers every early ending after Submit landed except a Wait answered `not_found` or
+    `record_corrupt`, whose record can no longer be approved.
+  - F3: `TestLocalSignerV2_TransferAndGrant` drives `transfer` and `request_grant` through a real
+    local signer. D73: the hosted contention test asserts two mints for two Claims served (the busy
+    Claim's discarded set and the released one).
+  - Basis: the c5-c9 review's three P2s; its P3s are open items in `docs/BUILD-PLAN.md`.
+  - Built: `mcp, signer: typed refusal for a transfer endpoint not registered; pending
+    request_grant says the grant may still go live; real-signer integration for transfer and
+    request_grant (A13b fix round)`, merged (`0bbdf01`). Its re-check is GO; fix round 2
+    (`a870bfd`) made the contention pin flake-free, corrected D73 (a Claim that arrives before
+    the decision's audit flush answers not_ready and mints nothing), reworded the two texts and
+    ported the gate's transfer end-to-end test to v2.
+- **Open v0.2 item: the real-lifecycle sync cases** (S:2038-2040: `not_ready` with the flusher
+  delayed, the window-close cases, the jail report accepted). They need the MCP coordinator against
+  `signerkit.Server` and the file store, sharing one fake elapsed clock with the engine. Not built.
+- **Routed to A13b-docs** (spec or design text the code now overrides): S:2043's "the draft has no
+  validity field" (ruling 19 gives 300 s; D17); S:1993's read-jail sentence (D4); the
+  `verdict_unknown` class summary (D16); `run_batch`'s "batch denied" header for batches that were
+  never dispatched; and A13c's table changes listed below.
+
+### A13c (jobplan)
+
+c1-c4 and the review fix round are merged with A13b (`2b70f98` into `wi2/a13b`, then `f6e4f32`).
+
+- **D1 and D2 — reading receipts.** A grammar-matching `size=` or `bytes=` past int64 is
+  `malformed`. A receipt line is a line that begins with the prefix: other lines are tolerated, and
+  a prefix that appears only mid-line is `malformed` on its own.
+  - Basis: fail-closed; no gate can print such a value; a shell rc may print before the forced
+    command.
+  - Built: `jobplan: receipt grammars and annotation constants (A13c c1)`.
+- **D3 and D4 — the cautious admin readings.** Q3-O14's carve-out holds in code: the jail-refused
+  read keeps exit 77. A stray or mid-line revoke prefix at exit 65 or 77 is A1, never "refused".
+  - Built: `jobplan: admin postconditions for revoke and update (A13c c3)`.
+- **Bind the legs.** `TransferLegs` is opaque. `Run` refuses, before any dial, legs whose request
+  ID is not its draft's, and re-runs `VerifyTransferLegs` against its own draft, so a validly signed
+  pair for other paths dispatches nothing.
+  - Basis: `Run` checked only the prefix and ID before.
+  - Built: `jobplan: A13c review fix round (leg binding, exit range, receipt-aware refusals,
+    deadlines)`.
+- **The runner owns both transfer bounds.** `TransferRunner.Run` refuses a context with no
+  deadline (no dispatch, `OnRelease` once). SEND ends when K16 can no longer pass on the held
+  window (T9); the caller's deadline bounds RECV. jobplan builds no timer: the caller passes a
+  `wake` function (D11). C2h and the sync `transfer` tool must pass both.
+  - Basis: K16; jobplan's no-direct-time-reads test globs the whole package.
+  - Built: the A13c fix round.
+- **Receipts beside refusal exits.** At exit 65, 70 or 77, an update or RECV whose stdout head
+  holds the verb's prefix, or whose stdout overflowed, is the unexpected-exit row (U1d,
+  T12-other) with the "may have been" text. An overflowed revoke at 65 or 77 is A2b (not
+  confirmed), not A2a (refused).
+  - Built: the A13c fix round.
+- **Other fix-round rules, for A13b-docs to copy into the design tables:** a known exit outside
+  0..255 is no known exit (SEND gives T5, RECV T11, admin and command steps `indeterminate` with
+  no `exit_code`); T11 carries `execution_indeterminate`; `rev=` is 1-64 of `[A-Za-z0-9._+-]` and
+  `bytes=` at most 8 MiB.
+  - Built: the A13c fix round.
+- **`StreamedLen` (after c3).** Every caller that dispatches an update sets
+  `Dispatch.StreamedLen` to the length of the exact buffer it streamed, or U5 lowers every update
+  to `indeterminate`.
+  - Built: the sync `update_gate` in `mcp: revoke_server and update_gate on the v2 sync path (A13b
+    c5)`; the executor's update dispatch (C2) is not built yet.
+- **Open (P3):** jobplan does not check the legs against the Claim it holds (the sync tool does,
+  D49-D53; C2h must too); `AdminOutcome`'s forced-failed path keeps the caller's message.
+
+### D1a (deny-all and cancel snapshots)
+
+Merged with D1b into the integration branch (`b66ce7e`).
+
+- **D-a — the enumeration bound is the live cap.** `Pending` and `DenyAll` read every pending
+  record, sort oldest first and refuse past the limit. The refusal is the same as "stop at the
+  limit plus one".
+  - Basis: oldest-first needs the whole set, and E54's live cap (256) bounds it.
+  - Built: `lifecycle: in-memory deny-all and cancel snapshots (D1a c1)`.
+- **D-b — no `busy` outcome locally.** Local commits never return busy (E21).
+  - Built: D1a c1.
+- **D-c — the admin is checked once per snapshot.** Locally the admin identity is fixed by
+  config, so the confirm checks that the confirming admin owns the snapshot, and each AdminCancel
+  carries that operator ID.
+  - Built: D1a c1.
+- **R3 — snapshot overflow.** At an admin's 16 snapshots, expired ones are pruned first, then
+  that admin's oldest is discarded (its button answers "snapshot expired"). A total of 64 evicts
+  the oldest of all. `Discard` drops only the owner's snapshot.
+  - Basis: SA-3 requires an overflow rule for every set and E75 gave none; discarding keeps the
+    emergency path open.
+  - Built: D1a c1; the total cap in the review fixes.
+- **A snapshot's 5 minutes run on the elapsed clock only.** A wall step neither ends nor
+  stretches it. Replaces the lane's two-clock deadline.
+  - Basis: SA-1 rule 3.1: no clock reading refuses deny-all or cancel.
+  - Built: `lifecycle: D1a review fixes (redacted v1 rows, neutral refusals, bounds)`.
+- **`/pending` lists live v1 requests too.** No cut: D1a adds a read-only `LegacyService.Pending()`,
+  and `/pending` shows those rows marked, with no cancel button. v1 stays out of deny-all and
+  cancel (R-Q4). A v1 row carries only the card's redacted display, never the challenge or the raw
+  command.
+  - Basis: the spec's `/pending` line names "pending v2 records and legacy requests"; R-Q4 named
+    only deny-all and cancel.
+  - Built: `signerkit: snapshots outlive generations; read-only v1 pending list (D1a c2)`; the
+    redaction in the review fixes.
+- **Refusals.** A record already decided answers "already resolved"; a refused confirm is audited
+  with its reason (unknown, expired, wrong admin, wrong challenge).
+  - Built: the D1a review fixes.
+- **F-c3 had to close in D1b.** The Telegram adapter refused every execution display state, so
+  those card edits failed while the record counted them as sent. D1b renders all 15 E49 states
+  with their source label.
+  - Built: `telegram: render every E49 execution state with its source label (D1b c1)`.
+
+### D1b (Telegram `/pending`, `/deny_all`, `/cancel`)
+
+Merged with D1a into the integration branch (`b66ce7e`).
+
+- **`/deny_all` works at the live cap.** The list comes in up to 12 numbered parts ("(part i of
+  N)"), sent through the 429-aware burst, with the one button under the last part. Only a list past
+  12 parts is refused, and its snapshot discarded. 256 worst-case items fit in 7 parts. This
+  replaces the lane's one-message list, which refused anything past about 49 items.
+  - Basis: ruling 30 puts the overflow refusal at 12 messages; R-Q4's single button under the
+    full list still holds.
+  - Built: `telegram: /deny_all lists in up to 12 parts; 429-aware offer and report; review fixes
+    (D1b c5)`.
+- **Rate limits.** A status edit honors a 429 inside its 60 s budget, and every failure is logged.
+  A permanent render refusal is recorded as sent (a retry would refuse the same way). The approval
+  chat's not-before time from any 429 is remembered (Telegram's `retry_after` capped at 10
+  minutes); a burst waits it out before it takes the policy lock and only then starts its 60 s
+  budget. Only a spread wait (a status or offer edit) fails at once. When a list or report cannot
+  be sent, the operator is told that nothing was canceled, or to send `/pending`.
+  - Basis: E50 honors 429 for sends; a `/deny_all` of 20 items makes 20 status edits to one chat.
+  - Built: D1b c1, c5 and `telegram: wait out the chat's rate limit before a burst; tell the
+    operator when a list fails (D1b c6)`.
+- **`/pending`.** One message of at most 20 items: v2 records first, then v1 rows in the space
+  left, each oldest first. The header counts both, and a "Not shown" line counts the rest. Every
+  rendered field is neutralized. With nothing pending, the reply names how many v1 cards are still
+  waiting.
+  - Built: `telegram: /pending lists new-path and older-style requests (D1b c2)`; the wording in
+    `telegram: /deny_all, /cancel and the confirm button (D1b c3)`.
+- **The confirm.** Only the allowed user, only from their private chat. Every refusal answers the
+  snapshot-expired text and is audited `confirm_refused{<reason>}`. If the linked chat is not that
+  private chat, nothing is sent and the snapshot is discarded.
+  - Built: D1b c3.
+- **Ownership.** D1b's files include `src/signer/backend/telegram_v2_callback.go` (the command map,
+  `Snapshots()` on the callback runtime, `v:x:` routing), three approved `callback.go` hunks and the
+  nil-`Snapshots` guard.
+- **Ruled, not built (polish):** an offer that starts after its snapshot's 5 minutes sends the
+  refusal line instead of a button that is already dead. The 5 minutes keep running from the
+  command, as R-Q4 says. The chat-limit field moves into `TelegramBackend` later.
+- **Open spec question:** retrying a status edit after a 5xx or transport error needs an actor
+  change and a spec amendment ("one best-effort edit"). Edits are idempotent, so it would be safe.
+
+### ADM (hosted admin bootstrap)
+
+C1-C3, the review fixes and step O are merged into the integration branch (`79ac7f4`).
+
+- **Owner decision (2026-12-05): re-enable hosted admin setup in v0.2.** The design and its
+  orchestrator rulings ORCH-1 to ORCH-11 are in
+  [hosted-admin-bootstrap.md](hosted-admin-bootstrap.md) §8, and the build record, including the
+  `expectedOwnerUID` seam and the `O_NONBLOCK` open that refuses a planted FIFO, is in its §12.
+  They are not repeated here.
+  - Built: `signer-server: re-enable --bootstrap-admin; owner-check bootstrap files (ADM C1)`,
+    `hosted: admin roster log, operator-only vote display, account-writer closure (ADM C2)`,
+    `install: bootstrap the hosted admin as the service account (ADM C3)`, `signer-server: ADM
+    review fixes (installer recovery, locale, role-tagged artifacts)`.
+- **Login lockout and step-up on cancel are a binding v0.2 release-gate item.** They become their
+  own lane, ADM-L. Until it lands, the README's main install example creates no admin.
+  - Basis: with admin accounts live, residual R5 (an admin's TOTP guessable at about 5% a day;
+    cancel needs no fresh code) is no longer theoretical.
+  - Built: `docs: hosted admin bootstrap lands (ADM step O)` (the release-gate line in
+    `docs/BUILD-PLAN.md`, the design's §9).
+- **The bootstrap-file owner check also ships on `main`** as part of v0.1.6 (W-2).
+
+### ADM-L (hosted TOTP lockout and step-up on cancel)
+
+Built on `wi2/adml` and merged (`007ccda`). The design is
+[hosted-totp-lockout.md](hosted-totp-lockout.md).
+
+- **Owner decision (2026-12-06): D1 = B.** No passkey-registration control in v0.2. Nobody escapes
+  a sign-in lock except through `--clear-totp-lock`, and the README says so. L3 is not built.
+  - Cost: residual R-L1 (anyone who knows an account name can block its sign-in by code with ten
+    requests a day) stands at full strength.
+  - Built: the README text in `signer-server: --clear-totp-lock and the lockout docs (ADM-L L1c)`.
+- **Owner decision (2026-12-06): D2 = A.** One verified cancel code opens a 5-minute cancel grace
+  for that session: cancels only, in memory, on the monotonic clock, dropped by a restart. SA-1
+  rule 3.1 names the hosted cancel under step-up as its one exception to challenge-free cancels,
+  with the cost.
+  - Built: `hosted: a cancel's code opens a 5-minute cancel grace for that session (ADM-L L2, owner
+    D2 = A)`.
+- **ORCH-L-1 to ORCH-L-11 (design review).** Two buckets per account (`signin`, `session`); 10
+  tries and one back every 2.4 h; one transaction per attempt with no refund; the clock shift
+  persisted; an offline clear command; every counted wrong code logged; `ON DELETE CASCADE`;
+  migration 9 reserved for ADM-L; the closure table covers every non-GET route (ORCH-L-9); the
+  outer limiter's weakness is a named residual. Each, with its basis, is in the design's §7.
+  - Basis: as first designed, a stranger who knew an operator's name could lock that person's
+    sign-in, approve, deny and cancel for 24 h with 10 requests.
+  - Built: `signerkit: per-account TOTP attempt buckets in migration 9 (ADM-L L1a)`, `hosted: TOTP
+    checks go through the per-account buckets (ADM-L L1b)`, ADM-L L1c.
+- **Migration 9 belongs to ADM-L.** Another lane that needs a schema change takes 10.
+- **R-L5b — signed-in step-ups get their own per-minute table.** Votes, cancels, policy votes,
+  enroll and passkey register-begin count in a table keyed by the account alone, which only a
+  session can add to.
+  - Basis: the public table (4,096 live keys) was shared with signed-in step-ups; 2,048 stranger
+    sign-in requests from distinct addresses made a signed-in Deny with a right code answer 429.
+  - Built: `hosted: signed-in step-ups get their own limiter table; lockout review fixes (ADM-L
+    fix round 1)`, merged (`007ccda`).
+- **Sequencing.** L1 was built before the owner answered, since it depends on neither decision;
+  L2 after D2; L3 only if D1 had been A.
+
+### C2 fault cutpoints (gap ruling 41)
+
+- **O1-O6 ruled as designed:** a testdata child binary until C2i; the A12 hosted-proxy harness as
+  the signer; constant cut names that fire at first occurrence; the uncertain cuts on the marker
+  commit only; the release proof as a Go test; cut 5 must survive C2h. Each is in
+  [executor-fault-hooks.md](executor-fault-hooks.md) §7.
+  - Basis: every cut is test-only, compiled out of release builds, proven absent and reversible.
+  - Built: `executor: process fault cutpoints and release proof (gap ruling 41)` on `wi2/fh`,
+    merged (`8e2350b`).
+
+### C2 body files
+
+The design is [c2-body-files.md](c2-body-files.md). Built on `wi2/fh` and merged (`8e2350b`);
+the lock-hold fallback the owner chose is not built yet.
+
+- **The durable format waited for the owner.** C2's contention test failed its gate (marker p99
+  4.92 s against 1 s), so gap ruling 33 applied: C2 stopped and a separate format design went to
+  the owner, with nothing built until the answer. C2f-C2i did not wait: they change nothing outside
+  R2's existing rules.
+- **Owner decision (2026-12-06): yes to the body-file design, revision 2, as written.** Its spec
+  and doc amendments are licensed, and both open questions take the recommended answer (the stored
+  form and the verified-body skip live in approvalplan; bodies go in a separate `executor-bodies/`
+  store). Ownership exceptions: `src/approvalplan` (`jobview.go`, `record.go`, the new `stored.go`
+  and their tests) and one batched-remove method in `internal/securestate`.
+  - Built: `approvalplan, securestate: verified bodies, R2 stored form, batched removes
+    (C2-bodyfile stop 1)`, `executor: body files beside the job store, facts-only reads
+    (C2-bodyfile stop 2)`, `executor: contention re-measure harness on the built code (C2-bodyfile
+    stop 3)`.
+- **The written stop.** Set before the build: if any of three ext4 runs of the built code has a
+  marker p99 over 1 s, C2 stops again and the numbers go to the owner. One run measured 1.685 s,
+  so C2 stopped.
+- **Owner decision (2026-12-06): find the cause first; change no code.** The diagnosis is in
+  [c2-body-files.md](c2-body-files.md) §13: the marker latency is queueing on `Service.mu`
+  (waiting is 92-96% of it), and each hold is about 7 ms of CPU plus a 6-8 ms record write on
+  ext4.
+  - Built: `executor: split the perf contention test's lock hold into its parts (stop-3
+    diagnosis)`, a test file under the `sshgate_perf` tag; the production binary is unchanged.
+- **Owner decision (2026-12-06): build the named fallback in v0.2.** `Load`, `ApplyJobVerified`
+  and `EncodeR2Stored` move off `Service.mu`, so only the record write is serialized. It is the
+  next C2 step; the 1 s step-marker gate stays a v0.2 release item. Not built.
+- **R16 and R22 — the spec text waits.** The spec amendments the owner licensed are applied
+  together once the latency decision is made, because the C2 rows record the measured margin.
+  Applied in spec revision r5.9 (C2 fix round 2), with §1.3 item 41.
+- **R17 — a lost view becomes durable once a transition commits on it.**
+  - Basis: without it, a record could grow past its reservation after a loss, and a restored file
+    could quarantine a job whose token was already dropped.
+  - Built: `executor: the lost view is durable once a transition commits on it; review fixes
+    (C2-bodyfile fix round 1)`.
+- **R26 — retention never commits a lost view before `final_at` + 7 days.** Operators back up and
+  restore `executor/` and `executor-bodies/` together.
+  - Basis: a kept file no longer stays forever while a report is unsettled, and a start with the
+    body directory missing or half restored changes nothing on disk for 7 days, so a restore heals.
+  - Built: `executor: hold a lost body view's record for a 7-day repair window; partial
+    RemoveNames; spec r5.9 (C2 fix round 2)`, merged (`8e2350b`). Its re-check is GO.
+- **R27 — the R26 gate is one check, in `retainJobLocked`.** A second skip in `retainLocked`
+  would only save a full `Load`, and no test could tell it from its absence.
+  - Built: C2 fix round 2.
+- **R28 — `RemoveNames` makes a partial batch durable.** A definite unlink failure after the first
+  name fsyncs the directory and returns `PartialRemoveError`, instead of `ErrCommitUncertain`; the
+  executor's drain keeps the removed prefix and goes on with the rest.
+  - Basis: a review nit. A known partial batch read as uncertain, which poisons the body store
+    ([c2-body-files.md](c2-body-files.md) §7 row 10); the method's only caller is the executor's
+    drain.
+  - Built: C2 fix round 2.
+- The lane's own rulings R1-R28 are in the design's §12.
+
+### x/crypto
+
+- **Bump `golang.org/x/crypto` v0.52.0 → v0.55.0 and `golang.org/x/sys` v0.45.0 → v0.47.0, on a
+  branch of its own.** v0.52.0's SSH channel drain loop spins forever on a closed channel: a host
+  that drops the connection after the session opens hangs the runner at full CPU, and the context
+  cannot stop it. v0.55.0 is the newest release that keeps `go 1.25.0`.
+  - Basis: pre-existing on `main`; found in the A13c review and confirmed in the module source; a
+    regression test hangs on the old `go.mod` and passes on the new one.
+  - Built: `deps: bump golang.org/x/crypto to v0.55.0 (SSH runner spin on a dropped session)`,
+    merged (`b2e47f5`). It also ships on `main` as part of v0.1.6 (W-2).
+- **A received exit status wins over late stream I/O errors.** This fixed a flake (about 1 in 300
+  under `-race`) in which a late write error beat a known exit 0 after a cancel.
+  - Built: `mcp/ssh: a received exit status wins over stream I/O errors`.
+- **Keep draining output after a window-adjust error**, plus the review's small fixes.
+  - Built: `mcp/ssh: keep draining output after a window-adjust error; review fixes`.
+- **Open (design call, pre-existing):** a received exit status does not mean stdout is complete.
+  A cancel or a dropped connection in that gap returns the known exit with short stdout and no
+  error. It matters for read and reveal steps.
+
+### Flaky tests
+
+- **A load flake is fixed by waiting for the effect, not by a longer sleep.** A wall-clock cap
+  stays only as a hang bound. `TestRestartAfterFastClockCorrectionKeepsWindow` now waits until the
+  record has no work left, and its post-restart sleeps became a direct `Engine.Reconcile()`; the
+  lifecycle conformance suite's effect waits are bounded at 30 s instead of 5 s. Neither test is
+  frozen.
+  - Basis: the CI failure reproduced every time with a delayed status edit, and 15 times in about
+    240 runs under load; afterwards 180 runs under load passed.
+  - Built: `test: anchor two load-sensitive waits on the effect, not the clock`, merged
+    (`9e5e0e6`).
+- **`TestCommandJobMaximumCaptureAndReportAfterBodyRemoval`** (`src/executor`): its 30 s
+  wall-clock deadline becomes an effect-wait bound in the next C2 commit (C2f). Not built.
+- **Open (not ruled):** under `-race` on a loaded machine, `pkg/signerkit/lifecycle` took up to 52
+  minutes against the 60-minute per-binary timeout; `TestAdmissionMatchesFullScanReference` alone
+  took about 15 minutes. One idea: run its heavy iteration count only without `-race`. It needs a
+  look before the release gate.
+
+### Q3 fold
+
+- **Fixes made while folding.** E10 and A13a name the transfer coordinator as A13c's shared
+  `TransferRunner` (Q3-O10). C-68 and C-69 join A13b's ledger; C-70 joins C3's.
+  - Basis: the design's §5 did not list these lines, but they contradicted Q3-O10 and the new
+    ledger entries.
+  - Built: `docs: fold the Q3 tool port into the spec, rulings and lanes` (`3d08d80`).
+- **Readings recorded as fold notes.** "C2e" in the Q3 design is the fault-cutpoint commit (gap
+  ruling 41), not the merged "C2 commit e" (the hosted-proxy busy case). A13c's `outcome.go` diff
+  check reads from `756298d`, the design's base.
+  - Built: the same commit, in this file and `wave3-lanes.md`.
+- **The fold's review fixes** (journey edits follow the tool that moves; see Q3-O15).
+  - Built: `docs: Q3 fold verify fixes (journey edits move to c4/c6, cites)`.
+- **D48 narrows Q3-O16** for the sync `transfer` tool (see A13b).
+- **Still owed:** the journey edits on `feat/journey-e2e`, at the journey merge. Its
+  `replayRefused` helper matches only v1 callback data and fails on v2 cards.

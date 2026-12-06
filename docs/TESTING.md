@@ -763,6 +763,124 @@ Notes on specific legs:
 
 ---
 
+## 13. Working in parallel worktrees
+
+v0.2 was built by several lanes at once, each in its own git worktree on its own
+branch, with one person reviewing, committing and merging. These habits kept
+that safe. They apply to anyone who runs tests from more than one worktree.
+
+### 13.1 One test run at a time: the shared lock
+
+Some tests are not safe to run side by side on one machine: integration and e2e
+own host port 2222, several tests are timing-sensitive under load, and a full
+`-race` run uses every CPU. So every `go test`, `make test*`, `make preflight`
+and `make test-integration` runs under `flock` on one lock file that every
+worktree sees. The approval spec (§0.3) calls it `$LOCK`. All worktrees of a
+clone share the git common directory, so that is a good place for it:
+
+```sh
+LOCK="$(git rev-parse --path-format=absolute --git-common-dir)/sshgate-test.lock"
+flock "$LOCK" go test -race -count=1 -timeout 30m ./src/mcp/...
+```
+
+- **Hold it briefly.** At most about 15 minutes per run. Split a slow package
+  with `-run` (for example by the first letter of the test name) and give each
+  run `-timeout 30m`. Some packages take far longer under `-race` on a loaded
+  machine; `make test`'s per-binary timeout is 60 minutes.
+- **Never time out the wait.** Don't put a timeout on getting the lock and don't
+  cancel a queued run: a long wait is normal on a busy machine, and a run that
+  skips the lock spoils everyone else's results.
+- **Build outside the lock.** `go vet`, `go build` and `go test -c` need no lock.
+  Point every worktree at one `GOCACHE` so each does not rebuild everything.
+- **No artificial load** (busy loops to reproduce a flake) while others are
+  testing.
+
+### 13.2 Frozen selectors
+
+Some tests pin bytes that other programs depend on: socket and envelope
+goldens, the audit event JSON, the hosted wire, the migration ledger and the MCP
+tool list. They may change only where the spec names the change, and the commit
+then names the test and the ruling behind it. Run them by name after every
+change that could reach them, so a reviewer sees the proof:
+
+```sh
+# FROZEN-LOCAL
+flock "$LOCK" go test -count=1 -run 'TestSocketGolden_|TestEnvelopeGolden_|TestSignerSeam_|TestOrdinaryAuditEventJSONRemainsByteFrozen|TestBaseManifest' ./pkg/signerkit/ \
+  && flock "$LOCK" go test -count=1 -run 'TestDaemon_' ./src/signer/ \
+  && flock "$LOCK" go test -count=1 ./src/sigwire/...
+# FROZEN-HOSTED
+flock "$LOCK" go test -count=1 -run 'TestWireFrozen_|TestUnit3WireRatchet|TestDirtyPolicyPaths|TestOrdinaryDirtyPath|TestPolicyMachine|TestMigrationLedger' \
+  ./pkg/signerkit/hosted/ ./pkg/signerkit/sqlitestore/
+# FROZEN-MCP
+flock "$LOCK" go test -count=1 -run 'TestServe_RegistersExactlyAgentTools|TestNewDenial_ShapePinned|TestSignTimeoutOutlastsSignerHandler' ./src/mcp/...
+```
+
+The list is owned by
+[approval-lifecycle-spec.md](plans/v0.2/approval-lifecycle-spec.md) §0.8,
+together with the STD set run on every change and the PHASE-END set (STD, the
+three selectors, then `make preflight`). If they ever differ, the spec wins.
+
+### 13.3 Mutation proofs: overlays only
+
+A test that guards a rule is proven by breaking the rule and watching that test
+fail. Never edit a source file in place to do it: a forgotten edit gets
+committed, and other worktrees' runs can pick up the mutant. Write the mutated
+file somewhere else and hand Go an overlay that maps the real path to it:
+
+```sh
+# $M is a scratch directory outside the repo
+cp src/x/file.go "$M/file.go"            # then break one rule in $M/file.go
+printf '{"Replace":{"%s":"%s"}}\n' "$PWD/src/x/file.go" "$M/file.go" > "$M/overlay.json"
+go vet -overlay "$M/overlay.json" ./src/x/                      # the mutant must build
+flock "$LOCK" go test -count=1 -overlay "$M/overlay.json" -run 'TestTheGuard' ./src/x/
+```
+
+- A mutant counts as caught only when the named test fails on the assertion it
+  exists for. A build error or an unrelated failure is not a catch.
+- An overlay changes what Go compiles, `//go:embed` files included, but not a
+  file a test reads at run time. A test that scans source at run time must take
+  the overlay too (`SSHGATE_TEST_SOURCE_OVERLAY` in
+  `src/signer-server/cmd/sshgate-signer-server/diagnostic_closure_test.go`).
+- **Re-runnable sets.** `scripts/srcmut` re-runs declared mutants
+  (`make test-srcmut SRCMUT=<IDs>`; sets in `scripts/srcmut/sets/`;
+  `make selftest-srcmut` checks the harness). It refuses a patch target that
+  differs from HEAD, so it cannot run on uncommitted work: commit first, or run
+  it in a scratch clone with the work committed there. It patches only `.go`
+  files that are in the test binary, so anything else stays a recorded overlay
+  run. A lane proves its rules with recorded overlay runs; the durable srcmut
+  set is added when the lane merges.
+- The kernel jail has its own mutation harness (§12.3).
+
+### 13.4 The lane rhythm: one commit, then stop
+
+- A lane's plan is cut into small commits, each green on its own.
+- After each commit's worth of change the lane runs its gates: build, vet, the
+  `-race` tests of the packages it touched, the frozen selectors that apply, and
+  its mutants. Then it **stops** and reports: the files changed, what each step
+  became, the exact commands with pass or fail, and every departure from the
+  spec or the lane contract with its reason.
+- The reviewer reads the diff, re-runs the gates, and only then commits. A
+  departure is accepted or overruled at that stop. One that changes a contract
+  is recorded in [wave3-gap-rulings.md](plans/v0.2/wave3-gap-rulings.md); one
+  that does not goes in the commit message.
+- The next commit starts only after that. A lane never commits, merges or
+  rebases on its own.
+
+### 13.5 Chunk reviews before merge
+
+- After a chunk of a lane's commits (for example c1-c4), a fresh review reads
+  the whole chunk against the spec before it merges. A chunk on a trust boundary
+  (approvals, sign-in, signatures) gets two independent reviews.
+- Findings come back as one fix round, its own commit, and the fix round is
+  checked again.
+- Lanes merge into the integration branch one batch at a time. After each batch,
+  the full `-race` suite runs once over every package (one package per lock
+  hold), with the frozen selectors.
+- Review reports stay out of the repo, which is public. What they decided goes
+  in: rulings in `wave3-gap-rulings.md`, design changes in the plan they change.
+
+---
+
 ## Section index
 
 0. Quickstart — everyday commands and every make target
@@ -784,3 +902,5 @@ Notes on specific legs:
 11. The integration / e2e boundary
 12. The kernel read jail test system — requirements, targets, the mutation proof,
     lanes and the phase-end gate
+13. Working in parallel worktrees — the shared test lock, frozen selectors,
+    overlay-only mutants, the one-commit-then-stop rhythm, chunk reviews

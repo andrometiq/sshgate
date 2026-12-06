@@ -354,7 +354,9 @@ idempotent, so rerunning `deploy.sh` converges too. The partial-artifact case ge
   later factor wins (3.2). Only root or the service account can do this, and it fails visibly. §9
   has the follow-up.
 - **R5 Online guessing of an admin's TOTP, and cancel without step-up** (3.10). This is
-  pre-existing. §9 has the follow-up.
+  pre-existing. §9 has the follow-up. *Closed by ADM-L (2026-12-06,
+  [hosted-totp-lockout.md](hosted-totp-lockout.md)): per-account TOTP buckets, and step-up on
+  cancel with a 5-minute grace.*
 
 ## 4. Design
 
@@ -844,7 +846,9 @@ The owner should still know three facts:
     an active power that needs no step-up.
   - *Evidence:* 3.10.
   - *Status:* a binding v0.2 release-gate line in `docs/BUILD-PLAN.md`; its own lane. Until it is
-    in, the README's main install example creates no admin.
+    in, the README's main install example creates no admin. *Done:* built by lane ADM-L
+    ([hosted-totp-lockout.md](hosted-totp-lockout.md)) and merged into the integration branch on
+    2026-12-06 (`007ccda`).
 - **A stubbed run of the installer** (review P2-5).
   - *What:* run `deploy.sh` with `need_sudo` neutralised and stub commands on `PATH`. Record the
     `runuser` and `systemctl` argv, and assert the user, the flag, the artifact path and the order.
