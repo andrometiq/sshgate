@@ -1,4 +1,17 @@
-# WI2 gap rulings: all 43 sweep items (2026-10-22, revision 4; owner answers 2026-11-01)
+# WI2 gap rulings: all 43 sweep items (2026-10-22, revision 4; owner answers 2026-11-01; Q3 port folded 2026-12-06)
+
+## Revision 6 changelog (2026-12-06: the Q3 port design folded)
+- The Q3 port design's §5 edits are applied in place: items 17, 18 and 34 are replaced by their
+  ORCH rulings, item 20's last sentence narrows to network, the DAG fold gains the A13c edges and
+  the jobplan writer order, and "Startable now" names A13c and C2f-C2i.
+- Its orchestrator rulings O1-O17 (design §6.1) are recorded as Q3-O1 to Q3-O17 in "Rulings
+  2026-12-06" at the end of this file. The prefix keeps them apart from the #22 Phase 5 owner
+  questions O1-O5.
+- The design's §8 (verify r3 fold) is binding and is applied wherever it touches the folded text:
+  O14's scope, O16's remedy text, the jobplan writer order (disjoint hunks of one file) and the
+  journey edits.
+- The spec texts (E10, E28, E29, the new E29a, E38, E74, §1.3 item 40, A13a's `StepOutcome`,
+  C-52, C-64, C-68 to C-70) are in the spec; the lane cut is in `wave3-lanes.md`.
 
 ## Revision 5 changelog (2026-11-01: the owner answered Q3 and Q4)
 - **Q3 answered NO:** all six tools move to the v2 path in v0.2. Items 17, 18 and 34 are in scope
@@ -118,6 +131,8 @@ unshipped v2 wire). Answering either way approves that field.
 > path now". `run`, `run_batch`, `request_grant`, `transfer`, `revoke_server` and `update_gate` all
 > move to the v2 approval path in v0.2. See "Rulings 2026-11-01" (R-Q3) at the end of this file and
 > [q3-tool-port-design.md](q3-tool-port-design.md).
+> ORCH reading (Q3-O12): `async` stays on run/run_batch only (K9); the other four tools are sync on the
+> v2 path. The executor executes every kind it admits.
 
 **Q4 — Cancel and deny-all scope (blocks D1a, then D2; items 26-32).**
 Background: an old-style v1 request on the **local** Telegram signer lives at most 5 minutes.
@@ -336,16 +351,19 @@ proxy).
 `authMode`. A deny has an operator in `DecidedBy` (`apply.go:521`) and gets no `auth_mode`.
 Named view and `approvalwire` golden updates, and a critique pass.
 
-**17. Transfer two-leg report: OWNER → Q3 (recommended cut).** *(Answered 2026-11-01: Q3 = NO, so
-this is in scope; ruled by the Q3 port design §1.2, table T1-T16. See R-Q3.)* If transfer stays on v1, no
-reduction is needed. If the owner ports it, the table must also cover missing, malformed or
-wrong-transfer-ID receipts (`transfer.go:184`) and amend E28/E29, since `failed` means a known
-non-zero exit (S:554-561). The jobplan annotation edits would need an exception for A13b.
+**17. Transfer two-leg report: ORCH (Q3 = NO).** One job step, two legs. Table T1-T16 (design
+§1.2; spec E29a): every case where the RECV exec request was never sent is not executed (S:555's
+rule), with no stored `exit_code`. Exit-0 RECV with a missing, malformed or wrong-ID receipt
+(`transfer.go:184-194`) is `indeterminate`, never `failed` (`failed` = a known non-zero exit of
+the write, S:562). E10, E28, S:1880 and C-64 gain the transfer carve-out. The code lives in the
+new lane A13c (`src/mcp/jobplan`), which replaces the A13b exception.
 
-**18. Exit-zero postconditions: OWNER → Q3 (recommended cut).** *(Answered 2026-11-01: Q3 = NO, so
-this is in scope; ruled by the Q3 port design §1.3, rows A1-A5 and U1a-U7. See R-Q3.)* If revoke and update stay on v1,
-`StepOutcome` never sees them. Otherwise an E29 amendment must cover a missing marker, a
-malformed marker and a confirmed hash that differs from the approved one (`update_gate.go:219`).
+**18. Admin postconditions: ORCH (Q3 = NO).** `AdminOutcome` (A13c), rows A1-A5 and U1a-U7
+(design §1.3). A missing receipt, a malformed receipt, a confirmed hash different from the
+approved one (`update_gate.go:219-231`), or a size different from the buffer streamed is
+`indeterminate`, with no retry advice. Revoke with a receipt but a non-zero exit is `failed`,
+"may have been revoked" (named change). Every non-zero admin exit has a fixed annotation; texts
+after a possible write say so. Receipts are read from an uncapped 4 KiB evidence buffer.
 
 **19. OQ1 fold: ORCH (verify: fine).**
 > **Ruling 2026-10-22 — OQ1 in A13b (orchestrator).** Synchronous drafts carry
@@ -358,9 +376,7 @@ malformed marker and a confirmed hash that differs from the approved one (`updat
 **20. Network keeps v1 guidance: ORCH (verify: fine).**
 > **Ruling 2026-10-22 — reason sweep scope (orchestrator).** "Reconcile by Get" applies to v2
 > records only. The v1 "verdict undelivered — do not auto-retry" guidance stays for
-> `run(network:true)` and reveal+network, and for every tool Q3 keeps on v1.
-> *(2026-11-01: Q3 = NO keeps no other tool on v1, so the v1 guidance covers `run(network:true)`
-> and reveal+network only.)*
+> `run(network:true)` and reveal+network only; Q3 = NO keeps no other tool on v1.
 
 **21. WI1 writers: ORCH (verify: fine).**
 > **Ruling 2026-10-22 — cross-work-item writers (orchestrator).** P5.2 and P7.1 land on main. The
@@ -477,23 +493,15 @@ schema plus a named `sqlitestore` operation for the cross-plane read (the connec
 > C2. If the latency gate fails, C2 stops and a separate durable-format design goes to the owner.
 > No implicit schema change.
 
-**34. Executor intake scope: OWNER → Q3.** *(Answered 2026-11-01: Q3 = NO. The refusal branch
-below is dead: admission refuses no tool, and the executor runs every kind it admits, in C2f-C2i
-per the Q3 port design §3 and §4.4. See R-Q3.)* If yes: the executor's admission
-(`src/executor/draft_linux.go:34-45`) refuses tools other than `run`/`run_batch` with
-`invalid_request` before durable admission or any signer call, and a test pins it. **r4, C2
-split:**
-- **Independent of Q3 (startable now):**
-  - C2a: Submit after the job commit, and the E63 bounded return (#35).
-  - C2b: the `WaitMany` waiter and nudges.
-  - C2c: `JobNext` execution, Claim, step and report for **command jobs**, built and tested in
-    isolation (unit tests on command-job drafts).
-  - C2d: retention and E75 storage.
-  - The contention test (#33).
-  - Production admission (`draft_linux.go`) is not changed, and its existing tests stay
-    untouched (`submit_linux_test.go:245`).
-- **Gated on Q3:** wiring execution into production admission, and any refusal or support for
-  `revoke_server`, `update_gate` and `transfer` jobs.
+**34. Executor intake scope: ORCH (Q3 = NO).** Admission (`src/executor/draft_linux.go:17-53`)
+refuses no tool. It adds one bound: a staged update binary over 64 MiB is `invalid_request`.
+Already done (C2a-C2d) as before. New: C2f (`executable` covers `signed_admin` and transfer),
+C2g (admin dispatch, the update re-read check, no registry writes, the two-slot large-buffer
+bound), C2h (transfer via A13c's `TransferRunner`; after C2e), C2i (production wiring,
+`exec_submit` and `exec_get` goldens for the admin and transfer tools). `submit_linux_test.go:245`
+stays; `TestCommandJobsIgnoreAdminAndTransfer` is deleted.
+*(Fold note 2026-12-06: "C2e" here is the executor fault-hook commit of ruling 41, which is not
+built yet. The merged "C2 commit e" on integration is the hosted-proxy busy case.)*
 
 **35. Submit wait bound: ORCH (fixed in r2: follows the spec).**
 Check: S:2082 (at the bound, answer `sending` explicitly) and S:2116 (test: `sending` after 65 s
@@ -580,6 +588,12 @@ goldens with a critique pass before its commit 2.
 > consumer is cut: C2's `exec_submit` golden before C3's cut; C3's tool schema before C3 c2.
 > Already-adopted prerequisites are written into §2: A1a-oq1 → A7 and A10, the recovery
 > ownership ruling, and PhaseB-close → D1a (merge-only).
+>
+> *(Q3 port, folded 2026-12-06.)* "(under either Q3 answer)" stays true. Added edges: A13c →
+> A13b c5/c6; A13c → C2f-C2i (merged into `wi2/c2` first); the executor fault-hook commit
+> (ruling 41; the design's C2e) → C2h. jobplan writer order: C2's ruling-36 hunk, A13b's
+> ruling-19 `draft.go` hunk, A13c (its own new files, `capture.go`, `runner.go`, and in
+> `outcome.go` a hunk disjoint from C2's ruling-36 hunk in the same file).
 
 ---
 
@@ -589,21 +603,24 @@ goldens with a critique pass before its commit 2.
 - **A10 c7 and c8:** go now; c8 is cut after A8's `EditStatus` interface commit (#3) merges.
   **c6** goes now except the limiter-refusal hunk, which waits for **Q2(a)**.
 - **B1f** (items 22-24): go now.
-- **C2a-C2d and the contention test** (#34's r4 split): go now, as command-job paths built and
-  tested in isolation. Production admission wiring waits for **Q3**. The hook commit needs B1f merged into C2's branch first; the
-  proxy-harness commit needs A12.
+- **C2e** (hooks; B1f merged) and the proxy-harness commit (A12 merged): go now. **C2f-C2i**: after
+  A13c merges into `wi2/c2`; C2h also after C2e. *(Fold note 2026-12-06: C2a-C2d and the
+  proxy-harness commit are merged as "C2 commits a-e"; the hook commit, the design's C2e, is
+  the one still to build.)*
+- **A13c**: go now (cut from `756298d`). *(Fold note 2026-12-06: cut from the integration tip
+  after this fold, BUILD-PLAN step 2; see the A13c contract in `wave3-lanes.md`.)*
 - **Orchestrator:** fold the ORCH rulings and the acceptance corrections (13, 14, 19, 20, 40,
   42), and merge the reviewed journey branch to main ahead of C5.
-- **After any Q3 answer:** A1a-auth (the wire field is in both options). *(Merged, `756298d`.)*
+- A1a-auth: merged (`756298d`).
 - **Not yet:**
   - A11: waits for all of A10 and Q2.
   - A12.
-  - A13b: waits for A12 and Q3. *(2026-11-01: c1-c4 can start; c5-c6 wait for A13c.)*
+  - A13b: c1-c4 go now; c5-c6 after A13c.
   - A13b-docs: waits for P3's docs on main.
   - B1w: waits for A12, B1f and Q1.
   - B2.
   - D1a, D1b and D2: wait for Q4. *(2026-11-01: Q4 answered; D2 is merged.)*
-  - C3: waits for A13b-docs and Q5.
+  - C3: waits for A13b-docs, Q5 and C2i's goldens.
   - C5, A0b.
   - D3: waits for Q5.
 
@@ -626,7 +643,7 @@ nothing is deferred to v0.3.
 - **Fold step:** the spec texts in the design's §1.5 (E10, E28, E29, the new E29a, E38, E74,
   §1.3 item 40, S:1880, C-64, and ledger entries C-68 to C-70) and the rulings and lane-plan edits
   in its §5 are folded into the spec, this file and `wave3-lanes.md` on the integration branch
-  before A13c is cut.
+  before A13c is cut. *(Done 2026-12-06: see "Rulings 2026-12-06" below.)*
 
 **R-O14 — exit code of a lowered row (orchestrator, 2026-11-01; Q3 port).** When `AdminOutcome` or
 `TransferStepOutcome` lowers a step's status to `indeterminate`, the step stores **no**
@@ -650,3 +667,113 @@ nothing is deferred to v0.3.
 - The `/deny_all` confirmation is one button under the full list. It works only for the owner, only
   in a private chat, for 5 minutes, and once. If the list cannot be shown in full, deny-all refuses
   rather than truncating (item 30). Built in D1a and D1b.
+
+---
+
+## Rulings 2026-12-06 — Q3 port fold (orchestrator)
+
+The Q3 port design ([q3-tool-port-design.md](q3-tool-port-design.md), revision 3, verify r3 GO) is
+folded: its §1.5 spec texts into the spec (new E29a), its §5 edits into this file and
+`wave3-lanes.md`, and its §4 lane cut into `wave3-lanes.md`. Its orchestrator rulings O1-O17
+(§6.1) are recorded here as **Q3-O1 to Q3-O17**; the prefix keeps them apart from the #22 Phase 5
+owner questions O1-O5. Its §8 (verify r3 fold) is binding and overrides its earlier sections; its
+corrections are applied below. No item needs the owner (design §6.2): every ruling stays inside the
+existing status vocabulary, adds no wire field, changes no K-ruling, and can be reversed before
+release. Cites: S is the spec and R this file, both at `756298d` (before the fold moved their
+lines); "design" is `q3-tool-port-design.md`; code paths are at `756298d`, and `c2:` paths are on
+`wi2/c2` @ `b73d629`.
+
+- **Q3-O1 — a transfer step whose RECV was never sent is not executed.** Every transfer outcome in
+  which the RECV exec request was never sent is not executed (T4-T10, including a known SEND
+  refusal → `failed_not_started`), and E10, E28, S:1880 and C-64 say so.
+  - Basis: S:555 already counts SEND-ran/RECV-refused as nothing transferred; SEND only reads
+    (`xfer.go:100`); otherwise the agent would hear "may have run" about a provably absent write.
+    Reversible before release.
+- **Q3-O2 — exit 0 without a confirmed receipt.** It is `indeterminate` with
+  `execution_indeterminate`; no new verdict class.
+  - Basis: E29: `failed` = a known non-zero exit (S:562); `indeterminate` is in the executed set
+    (S:570), so it is never reported as not run; this reuses an E11 class (S:343).
+- **Q3-O3 — strict receipt grammars.** Strict anchored receipt grammars (design §1.4), plus the
+  update size check against the streamed buffer.
+  - Basis: v1's any-field scans (`update_gate.go:317-342`, `transfer.go:244-266`) let a stray token
+    decide success. The grammars accept every gate format since `7084696` (A13c c1 test).
+- **Q3-O4 — two large buffers at most.** At most two large in-memory buffers (transfer envelope or
+  update body) in the executor at once; the slot is taken before the step's checks.
+  - Basis: envelope bound `2×8 MiB+64 KiB` (`xfer.go:45,52`), update cap 64 MiB (`update.go:35`),
+    100 live jobs (E75); K16 still guards a slot wait.
+- **Q3-O5 — the executor never writes `servers.json`.** A succeeded executor revoke carries
+  `AnnRevokeRegistryKept`.
+  - Basis: `Servers.Remove` persists the process's cached map (`servers.go:323-341`), which can
+    lose concurrent adds; `executorwire.Job` has no `registry_removed` field and none is added; the
+    MCP never submits async revoke (Q3-O12).
+- **Q3-O6 — no SSH probe at admission.** Executor update cards show `running_version: unknown`.
+  - Basis: display-only and labelled unverified (E33); keeps SSH out of admission.
+- **Q3-O7 — re-read the staged binary at dispatch.** The executor re-reads and re-hashes the staged
+  binary at dispatch; a mismatch is `failed_not_started` (U7).
+  - Basis: keeps v1's read-once rule (`update_gate.go:117-122`) by construction; the gate would
+    refuse a mismatch with 65 anyway (`update.go:130-135`).
+- **Q3-O8 — one transfer marker.** One marker before SEND's `Start`; not-executed results after it
+  sit beside it (E74 amended); a crash in either leg recovers as `indeterminate`.
+  - Basis: SA-5's marker-before-`Start` rule and E74; `ApplyJob` already accepts it
+    (`jobview.go:256-261`); conservative, no new durable shape.
+- **Q3-O9 — `VerifyTransferLegs`.** The coordinator refuses signed legs that disagree with the draft
+  before any dial.
+  - Basis: fail-closed defence in depth; the legs are signer-frozen (E34) and returned only inside
+    the signatures.
+- **Q3-O10 — lane A13c.** A new lane, A13c, owns the new jobplan code instead of an A13b exception.
+  Writer order for `src/mcp/jobplan/**`: C2's ruling-36 hunk, then A13b's ruling-19 `draft.go`
+  hunk, then A13c. A13c's files are its own, except one named serial edit to `outcome.go` (design
+  §1.6), a hunk disjoint from C2's ruling-36 hunk in the same file (§8).
+  - Basis: one writer per file, with two consumers (A13b and C2) and two existing named hunks.
+- **Q3-O11 — revoke receipt with a non-zero exit.** It is `failed`, annotated "may have been
+  revoked; not confirmed" (named change, spec §1.3 item 40).
+  - Basis: a gate killed after printing (`main.go:700`) gives this case, so the revoke may have
+    happened; never report an unconfirmed revoke as success, and never claim it was refused.
+- **Q3-O12 — K9 unchanged.** `async` only on `run`/`run_batch`; the other four tools are sync on v2.
+  - Basis: the owner chose "port all six tools to the new path now" (R:101), which never mentions
+    async; Q3 gives async to run/run_batch only (R:92); K9 (S:907, S:2138); S:12. Reversible.
+    The owner is told in one line.
+- **Q3-O13 — a not-executed transfer step stores no `exit_code`.** SEND's exit appears only in its
+  fixed annotation.
+  - Basis: E38 readers read `exit_code` as the step's exit, and the step is the RECV write; this
+    avoids "exit 65 + not started"; the executor store already requires it (`store_linux.go:313`).
+- **Q3-O14 — a lowered row stores no `exit_code`** (verify-r2 V1; the same ruling as R-O14 above).
+  When `AdminOutcome` or `TransferStepOutcome` lowers a status to `indeterminate`, the step stores
+  no `exit_code`; the fixed annotation says the gate exited 0 without a valid receipt.
+  - Scope (§8): only rows that `AdminOutcome` or `TransferStepOutcome` lowers (admin and transfer
+    steps). It never applies to `RunStep`'s `unsigned_read` jail-refusal row, which keeps its exit
+    77 (`runner.go:205-207`). The design's invariant 8 and its §1.1 exit-code bullet read with this
+    carve-out.
+  - Basis: the executor store's rule (`src/executor/store_linux.go:309-318`: `indeterminate`
+    carries no exit code) stays unchanged, so a lowered row commits and reloads; `indeterminate`
+    means the completion is not trusted, so no exit is reported for it.
+- **Q3-O15 — who makes the journey edits.** They land in the change that first joins A13b and the
+  journey: c3 for the shared helper and `run`, c4 for `run_batch`, c6 for `transfer` and the
+  `signerDecision` deletion (design §4.3a as corrected by §8; `wave3-lanes.md` §3.6).
+  - §8 (R3-1, R3-2): `v2Decision` filters the audit rows by the request ID that `cards()` parses
+    from the card's `Request:` line (the callback data carries none); card results match the v2
+    terminal text `Approval: approved|denied|expired`; `assertWindow` checks the card's RFC 3339
+    `Expires:` line; the controller `auditCount` checks move to `v2Decision` and no-mint checks
+    keyed by request ID.
+  - Basis: one writer per file; JP §4's same-integration-change rule (JP:80); ruling 40's
+    reconcile-at-merge precedent.
+- **Q3-O16 — transfer legs that disagree with the draft (T1).** They end the job with the
+  `signer_incompatible` outcome, with no step result and no report, on both paths.
+  - Remedy text (§8): the `signer_incompatible` Denial for a transfer leg mismatch says "transfer
+    legs disagree — do not retry; check both servers", not the version-skew "upgrade the signer"
+    advice.
+  - Basis: the command-job precedent for a signature mismatch at Claim
+    (`c2:execute_linux.go:239-241`); nothing was dispatched, so fail-closed either way; one rule for
+    both kinds.
+- **Q3-O17 — overflow is malformed.** A stdout longer than the 4096-byte evidence head is a
+  `malformed` receipt.
+  - Basis: a gate prints one receipt line and nothing else; `capture` reports the overflow, so
+    `AdminOutcome` and `TransferStepOutcome` can see it.
+- **Known pre-existing gap (flag only; design §6.3, P3-11).** `Servers.Remove` persists the
+  process's cached map without reloading (`servers.go:323-341`), so a sync `revoke_server` can drop
+  an alias that another process added; v1 has the same window. A13b c5 narrows it by calling `Get`
+  (which reloads) immediately before `Remove`. The full fix (reload and compare under a file lock
+  inside `Remove`) belongs to the `src/mcp/registry` owner; the orchestrator names that lane.
+- **Lanes these rulings bind:** A13c (new, first), A13b c1-c7, C2f-C2i, C3 and A13b-docs, and the
+  journey edits. Their contracts are in `wave3-lanes.md`: the A13c block, A13b's Q3 bullet,
+  A13b-docs, §3.4's C2 and C3 rows, and §3.6.

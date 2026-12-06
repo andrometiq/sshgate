@@ -1,5 +1,9 @@
 # Q3 tool port: all six MCP tools on the v2 approval path (design)
 
+Folded 2026-12-06 into the spec, rulings and lanes; those are now binding. The constants and
+grammars of §1.2-§1.4 and §1.6 and the mechanism of §1.1 and §3 stay binding where the lane
+contracts cite them; §8 overrides.
+
 - **Status (2026-11-01):** design **GO** after its third independent verify (revision 3, verify r3:
   no P0 or P1; two P2s and four P3s, folded in §8). **Not built.** No lane in §4 has started.
 - **Decision basis:** owner decision (2026-11-01) on gap-ruling Q3: **NO** to the recommended cut,
