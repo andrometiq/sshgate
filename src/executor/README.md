@@ -52,7 +52,8 @@ removal and report slots.
 
 Back up and restore `executor/` and `executor-bodies/` together. A start with
 the job records but missing or damaged body files reads those outputs as
-unavailable; putting the files back heals them until the loss is recorded (at
+unavailable; putting the files back and restarting the executor heals them
+(the lost set is computed only at start) until the loss is recorded (at
 `final_at` + 7 days, or sooner when the job commits for another reason, such
 as its report or first delivery). After that a restored file is removed.
 

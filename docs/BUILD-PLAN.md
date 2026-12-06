@@ -259,8 +259,10 @@ named, or to whoever next edits that code.
 
 *C2 (executor).*
 - The fallback and the re-measure (next steps, step 3).
-- The re-check of fix round 2 (`6292970`: R26's 7-day repair window, R27, R28's partial
-  `RemoveNames`, a pending name after `Close`, spec r5.9).
+- Under budget pressure, each admission loads a held job's bodies in full before R26's gate
+  sends it back: about 84 ms a pass under `Service.mu` for 23 worst-case held jobs, against 30 ms
+  (R27's cost; the fix round 2 re-check's N5). Skip such a job in `retainLocked` before the Load,
+  and pin it with a load counter.
 - C2f: `TestCommandJobMaximumCaptureAndReportAfterBodyRemoval` has a 30 s wall-clock deadline
   that timed out once under load; make it an effect-wait bound.
 - C2g: set `Dispatch.StreamedLen` to the exact streamed length on update dispatch, or every
