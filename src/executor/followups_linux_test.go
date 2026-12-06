@@ -340,16 +340,18 @@ func commandArtifacts(t *testing.T, transport commandSSHFunc) {
 			}
 		}
 	}
-	entries, err := os.ReadDir(local.directory.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		body, err := os.ReadFile(filepath.Join(local.directory.Name(), entry.Name()))
+	for _, dir := range []string{local.directory.Name(), local.bodies.Name()} {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		artifacts = append(artifacts, body)
+		for _, entry := range entries {
+			body, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			artifacts = append(artifacts, body)
+		}
 	}
 	needles := []string{"SSHGATE_SIG:"}
 	for _, wire := range claim.Signatures {

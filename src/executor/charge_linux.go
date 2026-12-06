@@ -10,7 +10,10 @@ import (
 )
 
 // R2FinalCharge reserves every still-empty post-final slot at its encoded bound.
-func R2FinalCharge(job ap.R2) (int64, error) {
+// bodyLengths are the lengths of the bodies the record serves (JobFile's, or
+// inlineBodyLengths of a full record); the charge is the encoded size the
+// record would have with them inline, computed without them.
+func R2FinalCharge(job ap.R2, bodyLengths []int) (int64, error) {
 	if ap.JobView(job, "").State != ap.JobFinal {
 		return 0, ErrReportAuthLost
 	}
@@ -25,6 +28,16 @@ func R2FinalCharge(job ap.R2) (int64, error) {
 		job.BodiesRemoved = &ap.BodiesRemoved{Cause: strings.Repeat("x", ap.MaxReasonTokenBytes)}
 	}
 	// These are sizing placeholders, not a record to commit.
-	body, err := ap.Canonical(job)
-	return int64(len(body)), err
+	return ap.R2EncodedSize(job, bodyLengths)
+}
+
+// inlineBodyLengths is the lengths of a full record's inline bodies.
+func inlineBodyLengths(job ap.R2) []int {
+	var lengths []int
+	for _, step := range job.Steps {
+		if r := step.Result; r != nil {
+			lengths = append(lengths, len(r.Stdout), len(r.Stderr))
+		}
+	}
+	return lengths
 }

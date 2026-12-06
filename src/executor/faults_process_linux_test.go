@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +63,7 @@ type faultRig struct {
 	claim        string
 	report       string
 	stderr       string
+	cutBodies    []string // body files at the cut, listed before load() sweeps them
 	submitCloser func()
 }
 
@@ -228,6 +230,52 @@ func (r *faultRig) load() ap.R2 {
 	return job
 }
 
+// bodyFiles lists the body directory's b- files.
+func (r *faultRig) bodyFiles() []string {
+	r.t.Helper()
+	entries, err := os.ReadDir(filepath.Join(r.root, "executor-bodies"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "b-") {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+// stdoutPrefix names step 1's stdout file without its digest.
+func (r *faultRig) stdoutPrefix() string {
+	return "b-" + strings.TrimPrefix(ap.JobKey(r.id), "j-") + "-01-o-"
+}
+
+// await answers an await of the job as a restarted owner would, between processes.
+func (r *faultRig) await() executorwire.Item {
+	r.t.Helper()
+	local, err := OpenLocal(r.runtime, r.root)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer local.Close()
+	store, err := local.OpenJobStore()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer store.Close()
+	service, err := NewService(Config{Store: store, Servers: r.servers})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer service.Close()
+	response, _, err := service.awaitSnapshot([]string{r.id})
+	if err != nil || len(response.Items) != 1 || response.Items[0].Job == nil {
+		r.t.Fatalf("await: %+v %v", response, err)
+	}
+	return response.Items[0]
+}
+
 func (r *faultRig) dispatches() []faultDispatch {
 	r.t.Helper()
 	body, err := os.ReadFile(r.log)
@@ -382,6 +430,9 @@ func TestExecutorFaultCuts(t *testing.T) {
 			atCut: func(t *testing.T, r *faultRig, job ap.R2) {
 				requireOpenMarker(t, job)
 				r.requireDispatches(one)
+				if len(r.cutBodies) != 0 {
+					t.Fatalf("body files %q before any output was staged", r.cutBodies)
+				}
 			},
 			recovered: func(t *testing.T, r *faultRig, _, job ap.R2) {
 				requireStatuses(t, job, ap.StepIndeterminate, ap.StepNotRun)
@@ -391,10 +442,16 @@ func TestExecutorFaultCuts(t *testing.T) {
 			atCut: func(t *testing.T, r *faultRig, job ap.R2) {
 				requireOpenMarker(t, job)
 				r.requireDispatches(one)
+				if len(r.cutBodies) != 1 || !strings.HasPrefix(r.cutBodies[0], r.stdoutPrefix()) {
+					t.Fatalf("body files %q at the cut; want step 1's stdout, durable", r.cutBodies)
+				}
 			},
 			recovered: func(t *testing.T, r *faultRig, _, job ap.R2) {
 				requireStatuses(t, job, ap.StepIndeterminate, ap.StepNotRun)
 				r.requireDispatches(one)
+				if files := r.bodyFiles(); len(files) != 0 {
+					t.Fatalf("unreferenced body files %q survived the restart", files)
+				}
 			}},
 		{name: "after-result/inside-window", cut: "executor.after-result", batch: true, approveIn: 1, exit: cutExit,
 			atCut: requireFirstOfTwo,
@@ -430,6 +487,9 @@ func TestExecutorFaultCuts(t *testing.T) {
 				}
 				requireStatuses(t, job, ap.StepSucceeded)
 				r.requireDispatches("touch /tmp/job")
+				if item := r.await(); len(item.Job.Results) != 1 || string(item.Job.Results[0].Stdout) != "ok\n" {
+					t.Fatalf("await after restart: %+v", item.Job)
+				}
 			}},
 		{name: "after-result/stale-target", cut: "executor.after-result", approveIn: 1, exit: cutExit,
 			beforeVote: func(r *faultRig) {
@@ -469,6 +529,32 @@ func TestExecutorFaultCuts(t *testing.T) {
 				requireStatuses(t, job, ap.StepSucceeded)
 				r.requireDispatches("touch /tmp/job")
 			}},
+		// Row 5: a body file lost while the executor is down. The record
+		// decides; the restart resends the same report and await shows the
+		// step as bodies_unstorable, digests kept.
+		{name: "before-report-result/lost-body", cut: "executor.before-report-result", approveIn: 1, exit: cutExit,
+			between: func(r *faultRig) {
+				files := r.bodyFiles()
+				if len(files) != 1 || !strings.HasPrefix(files[0], r.stdoutPrefix()) {
+					r.t.Fatalf("body files %q; want step 1's stdout", files)
+				}
+				if err := os.Remove(filepath.Join(r.root, "executor-bodies", files[0])); err != nil {
+					r.t.Fatal(err)
+				}
+			},
+			atCut: func(t *testing.T, r *faultRig, job ap.R2) {
+				if job.ReportResult != nil || len(r.bodies(r.report)) != 1 || string(job.Steps[0].Result.Stdout) != "ok\n" {
+					t.Fatal("want a reported result with its body, report_result not yet committed")
+				}
+			},
+			recovered: func(t *testing.T, r *faultRig, cut, job ap.R2) {
+				requireSameBodies(t, r.report, r.bodies(r.report), 2)
+				requireStatuses(t, job, ap.StepSucceeded)
+				result := r.await().Job.Results[0]
+				if !result.BodiesUnstorable || len(result.Stdout) != 0 || result.StdoutSHA256 != cut.Steps[0].Result.StdoutSHA256 || result.StdoutBytes != 3 {
+					t.Fatalf("await of a lost body: %+v", result)
+				}
+			}},
 		{name: "marker-uncertain-landed", cut: "executor.marker-uncertain-landed", approveIn: 1, exit: uncertainExit,
 			atCut: func(t *testing.T, r *faultRig, job ap.R2) {
 				requireUncertain(t, r)
@@ -506,6 +592,7 @@ func TestExecutorFaultCuts(t *testing.T) {
 				r.approve(p, tc.beforeVote)
 			}
 			r.wait(p, tc.exit)
+			r.cutBodies = r.bodyFiles()
 			cut := r.load()
 			tc.atCut(t, r, cut)
 			if tc.between != nil {

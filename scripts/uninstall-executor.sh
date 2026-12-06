@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Job records are retained so removal never destroys stored results.
+# Job records and their body files are retained so removal never destroys
+# stored results. Keep executor/ and executor-bodies/ together: remove both or neither.
 set -euo pipefail
 
 fail() { echo "uninstall-executor: $*" >&2; exit 1; }
@@ -15,7 +16,7 @@ config_home=${XDG_CONFIG_HOME:-$HOME/.config}
 [[ $config_home == /* ]] || fail 'XDG_CONFIG_HOME must be absolute'
 if $dry_run; then
     printf 'Would stop and disable sshgate-executor.service, remove its unit from the user manager configuration directory, and daemon-reload.\n'
-    printf 'Binary and job records under %s/sshgate/executor are retained.\n' "$config_home"
+    printf 'Binary, job records and body files under %s/sshgate/executor and executor-bodies are retained; remove both directories together or neither.\n' "$config_home"
     exit 0
 fi
 command -v systemctl >/dev/null || fail 'systemctl is required'

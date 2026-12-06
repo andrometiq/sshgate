@@ -19,7 +19,13 @@ in memory and are released at the last signed Start, a window refusal, or finali
 An unsigned tail does not require another Claim.
 
 Results and their completion time commit before the canonical final report.
-Only a definite size refusal permits retrying a result without bodies. Lost
+A result's stdout and stderr are written first, each to its own file in
+`executor-bodies/`, outside the service lock; the job record names them by
+digest and keeps every fact. Only a definite refusal (a size refusal, or ENOSPC
+or EDQUOT before a body's rename) retries the result without bodies; any other
+staging error is fatal and the step reads indeterminate. At startup a missing
+or damaged body file makes its step read `bodies_unstorable`, sizes and
+digests kept, and unreferenced files are removed. Lost
 report acknowledgements resend the same report from retained digests. Successful
 await writes queue a delivery fact for the actor; await reads do not write it.
 Close latches out commits, cancels effects, and joins the workers. Interrupted
@@ -35,8 +41,10 @@ bodies allow token removal. File deletion additionally waits until
 `submit_not_after + 24h` and either 30 days after finality or count pressure.
 Pressure reclaims oldest final jobs first. Active actors and submission handlers
 pin files; Get, admission, commits and deletion share the service lock. An await
-response delivered after file deletion is ignored. Every removal is durable;
-restart uses the persisted finality, delivery, removal and report slots.
+response delivered after file deletion is ignored. Every record change is
+durable; a body file is removed after its record says so, outside the service
+lock except under admission pressure, and a failed removal is retried and
+counted. Restart uses the persisted finality, delivery, removal and report slots.
 
 Wait answers remain wakeups: each actor's Get supplies the authoritative answer,
 including `not_found` after acknowledgement. A batch containing a missing signer
@@ -45,12 +53,13 @@ A signer without Wait remains accepted for isolated command-worker adapters;
 production's wire client implements Wait. Actors cache their committed record,
 refresh it on commits, and let nudges shorten retry waits.
 
-The `sshgate_sizefault` test uses the real JobStore and EncodeR2. Its test-only
-Go overlay changes `approvalplan.R2Reservation`'s return expression from
-`len(b) + 4*int((maxOutputBytes+2)/3) + R2BodyOverhead` to
-`len(b) + R2BodyOverhead`. This simulates an underestimated body reservation
+The `sshgate_sizefault` test uses the real JobStore, body staging and
+EncodeR2Stored. Its test-only Go overlay changes `approvalplan.R2Reservation`'s
+return expression from `len(b) + 4*int((maxOutputBytes+2)/3) + R2BodyOverhead`
+to `len(b) + R2BodyOverhead`. This simulates an underestimated body reservation
 without replacing the store or encoder, and proves `request_too_large` retries
-without bodies while retaining result metadata. Run it with
+without bodies while retaining result metadata, and that the staged body file
+is then unlinked. Run it with
 `flock "$LOCK" go test -timeout 30m -tags sshgate_sizefault -overlay <overlay.json> -run TestCommandJobRealStoreSizeRefusal ./src/executor`.
 The normal reservation is deliberately too large for a valid record to trigger
 that defensive path.
@@ -78,7 +87,7 @@ uncertain cuts poison the job store for real on the marker commit only;
 | `executor.before-claim` | after approval, just before Claim |
 | `executor.after-marker` | after a step marker commits, before `Start` |
 | `executor.during-step` | at a step's first stdout byte, after `Start`; every leg, transfers included, must stay behind the actor's `RunPhasedTo` wrapper that places it |
-| `executor.before-result` | after a step ran, before its result commits |
+| `executor.before-result` | after a step ran and its body files are durable, before its result commits |
 | `executor.after-result` | after any result commits: a run, a check failure, an expired Claim |
 | `executor.before-report-result` | after the report was answered, before `report_result` commits |
 | `executor.marker-uncertain-landed` | a marker commit writes, then reports uncertain |

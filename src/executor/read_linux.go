@@ -20,7 +20,7 @@ func (s *Service) Get(request executorwire.GetRequest) (executorwire.Job, error)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	job, err := s.store.Load(request.RequestID)
+	job, err := s.store.LoadFacts(request.RequestID)
 	if errors.Is(err, securestate.ErrNotFound) {
 		err = refusal("not_found")
 	}
@@ -55,7 +55,7 @@ func (s *Service) List(request executorwire.ListRequest) (executorwire.Response,
 			response.NextCursor = last
 			break
 		}
-		job, err := s.store.Load(file.RequestID)
+		job, err := s.store.LoadFacts(file.RequestID)
 		if err != nil {
 			return response, err
 		}
@@ -99,7 +99,7 @@ func (s *Service) awaitSnapshot(ids []string) (executorwire.Response, bool, erro
 	complete := true
 	for i, id := range ids {
 		item := executorwire.Item{RequestID: id}
-		job, err := s.store.Load(id)
+		job, err := s.store.LoadFacts(id)
 		switch {
 		case errors.Is(err, securestate.ErrNotFound):
 			item.Error = &executorwire.WireError{Code: "not_found", Message: "not_found"}
@@ -124,6 +124,10 @@ func (s *Service) awaitSnapshot(ids []string) (executorwire.Response, bool, erro
 					return response, false, ErrReportAuthLost
 				}
 				break
+			}
+			// Only a final job's results carry bodies onto the wire.
+			if job, err = s.store.Load(id); err != nil {
+				return response, false, err
 			}
 			for _, step := range job.Steps {
 				if step.Result == nil {

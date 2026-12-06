@@ -91,7 +91,7 @@ func settled(store *executor.JobStore) bool {
 		return false
 	}
 	for _, file := range files {
-		job, err := store.Load(file.RequestID)
+		job, err := store.LoadFacts(file.RequestID)
 		if err != nil || job.ReportResult == nil && job.Outcome == nil {
 			return false
 		}

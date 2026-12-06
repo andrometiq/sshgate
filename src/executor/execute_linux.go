@@ -45,7 +45,7 @@ func (s *Service) StartCommandJobs(signer CommandSigner, ssh jobplan.PhasedRunne
 		if file.Quarantined {
 			continue
 		}
-		job, err := s.store.Load(file.RequestID)
+		job, err := s.store.LoadFacts(file.RequestID)
 		if err != nil {
 			return err
 		}
@@ -390,10 +390,31 @@ func (a *commandActor) BeforeStep(ordinal int) error {
 	a.journalErr = a.commit(ap.MarkStep{Ordinal: ordinal})
 	return a.journalErr
 }
+
+// AfterStep makes the result's bodies durable outside every executor lock,
+// then commits the result that names them. Only a definite refusal (a size
+// refusal, or ENOSPC or EDQUOT before a body's rename) retries the result
+// without bodies; any other error is fatal and the step reads indeterminate.
 func (a *commandActor) AfterStep(ordinal int, result ap.StepResult) error {
-	err := a.commit(ap.RecordResult{Ordinal: ordinal, Result: result})
+	s := a.service
+	s.mu.Lock()
+	stopping, job := s.stopping, a.job
+	s.mu.Unlock()
+	var err error
+	switch {
+	case stopping:
+		err = refusal("executor_unavailable")
+	case job == nil:
+		err = errors.New("executor: no committed record to stage against")
+	default:
+		err = s.store.StageBodies(*job, ordinal, result)
+	}
+	refused := isDiskRefusal(err)
+	if err == nil {
+		err = a.commit(ap.RecordResult{Ordinal: ordinal, Result: result})
+	}
 	var code *ap.CodeError
-	if errors.Is(err, securestate.ErrTooLarge) || errors.As(err, &code) && code.Code == ap.CodeRequestTooLarge {
+	if refused || errors.Is(err, securestate.ErrTooLarge) || errors.As(err, &code) && code.Code == ap.CodeRequestTooLarge {
 		result.Stdout, result.Stderr = nil, nil
 		result.BodiesUnstorable = true
 		err = a.commit(ap.RecordResult{Ordinal: ordinal, Result: result})
@@ -413,7 +434,7 @@ func (a *commandActor) commit(command ap.JobCommand) error {
 	if err != nil {
 		return err
 	}
-	next, answer := ap.ApplyJob(job, command, ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}, s.epoch)
+	next, answer := ap.ApplyJobVerified(job, command, ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}, s.epoch, s.store.VerifiedBodies(a.id))
 	if answer.Refused != "" || answer.AlreadyMarked {
 		return errors.New("executor: job transition refused")
 	}
@@ -490,7 +511,7 @@ func (s *Service) delivered(ids []string) {
 		return
 	}
 	for _, id := range ids {
-		job, err := s.store.Load(id)
+		job, err := s.store.LoadFacts(id)
 		if errors.Is(err, securestate.ErrNotFound) {
 			continue
 		}

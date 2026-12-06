@@ -11,6 +11,9 @@ import (
 
 // retainLocked shares admission's lock with Get and every transition. An actor
 // or submission pins its file until its in-flight effects have returned.
+// Charges come from facts-only loads; each final job's retention decision
+// loads its bodies, because JobRetention and JobDeletable read them. Under
+// pressure the freed body files are unlinked here, before admission recounts.
 func (s *Service) retainLocked(reservation int64) error {
 	if s.stopping {
 		return refusal("executor_unavailable")
@@ -19,53 +22,68 @@ func (s *Service) retainLocked(reservation int64) error {
 	if err != nil {
 		return err
 	}
-	jobs := make([]ap.R2, 0, len(files))
-	var used int64
+	used, err := s.store.UncountedBytes()
+	if err != nil {
+		return err
+	}
+	type finalJob struct {
+		id     string
+		at     time.Time
+		charge int64
+	}
+	var finals []finalJob
 	for _, file := range files {
 		if file.Quarantined {
 			used += file.EncodedBytes
 			continue
 		}
-		job, err := s.store.Load(file.RequestID)
+		job, err := s.store.LoadFacts(file.RequestID)
 		if err != nil {
 			return err
 		}
 		charge := job.Reservation
 		if job.FinalAt != nil {
-			charge, err = R2FinalCharge(job)
+			charge, err = R2FinalCharge(job, file.BodyLengths)
 			if err != nil {
 				return err
 			}
-			jobs = append(jobs, job)
+			finals = append(finals, finalJob{job.RequestID, *job.FinalAt, charge})
 		}
 		used += charge
 	}
-	sort.Slice(jobs, func(i, j int) bool {
-		if jobs[i].FinalAt.Equal(*jobs[j].FinalAt) {
-			return jobs[i].RequestID < jobs[j].RequestID
+	sort.Slice(finals, func(i, j int) bool {
+		if finals[i].at.Equal(finals[j].at) {
+			return finals[i].id < finals[j].id
 		}
-		return jobs[i].FinalAt.Before(*jobs[j].FinalAt)
+		return finals[i].at.Before(finals[j].at)
 	})
 	count := len(files)
-	for _, job := range jobs {
-		before, err := R2FinalCharge(job)
+	pressured := false
+	for _, final := range finals {
+		bodyPressure := reservation > 0 && used+reservation > s.budgetLimit
+		countPressure := reservation > 0 && count >= s.jobFileLimit
+		pressured = pressured || bodyPressure || countPressure
+		job, err := s.store.Load(final.id)
 		if err != nil {
 			return err
 		}
-		job, removed, err := s.retainJobLocked(job, reservation > 0 && used+reservation > s.budgetLimit, reservation > 0 && count >= s.jobFileLimit)
+		job, removed, err := s.retainJobLocked(job, bodyPressure, countPressure)
 		if err != nil {
 			return err
 		}
 		if removed {
 			count--
-			used -= before
+			used -= final.charge
 			continue
 		}
-		after, err := R2FinalCharge(job)
+		after, err := R2FinalCharge(job, inlineBodyLengths(job))
 		if err != nil {
 			return err
 		}
-		used += after - before
+		used += after - final.charge
+	}
+	if pressured || reservation > 0 && (used+reservation > s.budgetLimit || count >= s.jobFileLimit) {
+		return s.store.DrainBodies()
 	}
 	return nil
 }
@@ -79,21 +97,7 @@ func (s *Service) retentionLoop() {
 		case <-s.effects.Done():
 			return
 		case <-ticker.C:
-			s.mu.Lock()
-			if s.stopping {
-				s.mu.Unlock()
-				return
-			}
-			var err error
-			now := s.clock.Wall()
-			for _, due := range s.retentionDue {
-				if !now.Before(due) {
-					err = s.retainDueLocked()
-					break
-				}
-			}
-			s.mu.Unlock()
-			if err != nil {
+			if err := s.retainDue(); err != nil {
 				s.reportFatal(err)
 				return
 			}
@@ -102,22 +106,22 @@ func (s *Service) retentionLoop() {
 }
 
 // This projection schedules age work; the pure predicates are checked again
-// against the committed record before any mutation.
+// against the committed record before any mutation. Body presence is read
+// from the record's references, so a facts-only record projects as its full
+// record does.
 func (s *Service) projectRetentionLocked(job ap.R2) {
 	delete(s.retentionDue, job.RequestID)
 	if job.FinalAt == nil {
+		return
+	}
+	if len(ap.StoredBodies(job)) > 0 {
+		s.retentionDue[job.RequestID] = job.FinalAt.Add(ap.BodyRetention)
 		return
 	}
 	now := ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}
 	if ap.JobRetention(job, now, false) != nil {
 		s.retentionDue[job.RequestID] = now.Wall
 		return
-	}
-	for _, step := range job.Steps {
-		if step.Result != nil && len(step.Result.Stdout)+len(step.Result.Stderr) > 0 {
-			s.retentionDue[job.RequestID] = job.FinalAt.Add(ap.BodyRetention)
-			return
-		}
 	}
 	if job.ReportResult == nil && job.Outcome == nil {
 		return
@@ -129,21 +133,49 @@ func (s *Service) projectRetentionLocked(job ap.R2) {
 	s.retentionDue[job.RequestID] = due
 }
 
-func (s *Service) retainDueLocked() error {
-	now := s.clock.Wall()
-	for id, due := range s.retentionDue {
-		if now.Before(due) {
-			continue
+// retainDue takes the service lock once per due job, then unlinks the freed
+// body files (and retries earlier failures) without it (C2-bodyfile §7).
+func (s *Service) retainDue() error {
+	s.mu.Lock()
+	var ids []string
+	if !s.stopping {
+		now := s.clock.Wall()
+		for id, due := range s.retentionDue {
+			if !now.Before(due) {
+				ids = append(ids, id)
+			}
 		}
-		job, err := s.store.Load(id)
+	}
+	s.mu.Unlock()
+	sort.Strings(ids)
+	for _, id := range ids {
+		s.mu.Lock()
+		err := s.retainDueJobLocked(id)
+		s.mu.Unlock()
 		if err != nil {
 			return err
 		}
-		if _, _, err = s.retainJobLocked(job, false, false); err != nil {
-			return err
-		}
 	}
-	return nil
+	s.mu.Lock()
+	stopping := s.stopping
+	s.mu.Unlock()
+	if stopping {
+		return nil
+	}
+	return s.store.DrainBodies()
+}
+
+func (s *Service) retainDueJobLocked(id string) error {
+	due, ok := s.retentionDue[id]
+	if s.stopping || !ok || s.clock.Wall().Before(due) {
+		return nil
+	}
+	job, err := s.store.Load(id)
+	if err != nil {
+		return err
+	}
+	_, _, err = s.retainJobLocked(job, false, false)
+	return err
 }
 
 func (s *Service) retainJobLocked(job ap.R2, bodyPressure, countPressure bool) (ap.R2, bool, error) {

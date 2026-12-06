@@ -5,8 +5,11 @@ package executor
 import (
 	"encoding/base32"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,76 +29,118 @@ type JobFile struct {
 	RequestID    string // Empty for quarantined files.
 	EncodedBytes int64
 	Quarantined  bool
+	// BodyLengths are the lengths of the bodies the record serves, for its
+	// charge. The slice is shared with the store; do not modify it.
+	BodyLengths []int
 }
 
+// storedJob is one job file in memory: its stored form (approvalplan's R2
+// without bodies) and the verified bodies its body files hold.
 type storedJob struct {
 	JobFile
-	body []byte
+	record []byte
+	bodies []approvalplan.VerifiedBody // the bodies the record serves, with their file names
+	names  []string
+	lost   []int            // results read as bodies_unstorable: a body file was lost or damaged
+	kept   map[string]int64 // files kept but not served: a lost result's other file, or a quarantined job's
 }
 
-// JobStore owns the write-through snapshot of the locked job directory.
-// Callers serialize read/transition/commit operations at the executor level.
-// Close it before Local. An uncertain mutation poisons it until process exit.
+// JobStore owns the write-through snapshot of the locked job directory and
+// its body directory. Callers serialize read/transition/commit operations at
+// the executor level; staging and unlinking bodies take only bodyMu. Close it
+// before Local. An uncertain mutation on either side poisons it until exit.
 type JobStore struct {
-	mu       sync.RWMutex
-	disk     *securestate.Store
-	files    map[string]storedJob
-	poisoned bool
-	closed   bool
+	mu        sync.RWMutex
+	disk      *securestate.Store
+	files     map[string]storedJob
+	keptBytes int64
+	poisoned  bool
+	closed    bool
 	// update is a failure-injection seam; production uses disk.Update.
 	update func(func(*securestate.Transaction) error) error
+
+	bodyMu       sync.Mutex // taken after mu; guards the fields below
+	bodyDisk     *securestate.Store
+	staged       map[string][]stagedBody // by job key: durable, not yet named by a record
+	pending      map[string]int64        // body files to unlink, after their record stopped naming them
+	pendingBytes int64
+	counts       BodyCounts
+	bodyPoisoned bool
+	bodyClosed   bool
+	// bodyUpdate is the body side's seam, as update is the job side's.
+	bodyUpdate func(func(*securestate.Transaction) error) error
+	logf       func(string, ...any)
 }
 
-// OpenJobStore removes orphan temps, then validates all files in one View.
-// Only content failures are quarantined; unsafe objects refuse startup.
+// OpenJobStore opens both directories, then loads, verifies and sweeps them
+// before any actor exists (C2-bodyfile §5). Only content failures are
+// quarantined or read as lost; unsafe objects and read errors refuse startup.
 func (l *Local) OpenJobStore() (*JobStore, error) {
 	disk, err := l.OpenStore()
 	if err != nil {
 		return nil, err
 	}
-	s := &JobStore{disk: disk, files: make(map[string]storedJob), update: disk.Update}
-	err = disk.Update(func(tx *securestate.Transaction) error {
-		_, err := tx.RemoveOrphanTemps()
-		return err
-	})
-	if err == nil {
-		err = disk.View(func(tx *securestate.Transaction) error {
-			names, err := tx.ListNames(approvalplan.ExecutorJobFiles)
-			if err != nil {
-				return err
-			}
-			for _, name := range names {
-				if !validJobKey(name) {
-					return fmt.Errorf("executor: unexpected job entry %q", name)
-				}
-				var stat unix.Stat_t
-				if err := unix.Fstatat(int(l.directory.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-					return err
-				}
-				body, err := tx.ReadFile(name, approvalplan.R2Max)
-				if err != nil && !errors.Is(err, securestate.ErrTooLarge) {
-					return err
-				}
-				entry := storedJob{JobFile: JobFile{Key: name, EncodedBytes: stat.Size}}
-				if err == nil {
-					job, decodeErr := approvalplan.DecodeR2(body)
-					if decodeErr == nil && validateStoredJob(job) == nil && approvalplan.JobKey(job.RequestID) == name {
-						entry.body = body
-						entry.RequestID = job.RequestID
-						entry.EncodedBytes = int64(len(body))
-					}
-				}
-				entry.Quarantined = entry.body == nil
-				s.files[name] = entry
-			}
-			return nil
-		})
-	}
+	bodyDisk, err := l.OpenBodyStore()
 	if err != nil {
 		disk.Close()
 		return nil, err
 	}
+	s := &JobStore{disk: disk, files: make(map[string]storedJob), update: disk.Update,
+		bodyDisk: bodyDisk, staged: make(map[string][]stagedBody), pending: make(map[string]int64), bodyUpdate: bodyDisk.Update, logf: log.Printf}
+	facts, err := s.loadRecords(l)
+	if err == nil {
+		err = s.loadBodies(l, facts)
+	}
+	if err != nil {
+		disk.Close()
+		bodyDisk.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+// loadRecords removes orphan temps in both stores, then decodes every job
+// file in one View. A record that fails is quarantined.
+func (s *JobStore) loadRecords(l *Local) (map[string]approvalplan.R2, error) {
+	for _, update := range []func(func(*securestate.Transaction) error) error{s.disk.Update, s.bodyDisk.Update} {
+		if err := update(func(tx *securestate.Transaction) error {
+			_, err := tx.RemoveOrphanTemps()
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
+	facts := make(map[string]approvalplan.R2)
+	err := s.disk.View(func(tx *securestate.Transaction) error {
+		names, err := tx.ListNames(approvalplan.ExecutorJobFiles)
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if !validJobKey(name) {
+				return fmt.Errorf("executor: unexpected job entry %q", name)
+			}
+			var stat unix.Stat_t
+			if err := unix.Fstatat(int(l.directory.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				return err
+			}
+			record, err := tx.ReadFile(name, approvalplan.R2Max)
+			if err != nil && !errors.Is(err, securestate.ErrTooLarge) {
+				return err
+			}
+			entry := storedJob{JobFile: JobFile{Key: name, EncodedBytes: stat.Size, Quarantined: true}}
+			if err == nil {
+				job, decodeErr := approvalplan.DecodeR2Stored(record)
+				if decodeErr == nil && approvalplan.JobKey(job.RequestID) == name {
+					entry.record, entry.RequestID, entry.EncodedBytes, entry.Quarantined = record, job.RequestID, int64(len(record)), false
+					facts[name] = job
+				}
+			}
+			s.files[name] = entry
+		}
+		return nil
+	})
+	return facts, err
 }
 
 func validJobKey(key string) bool {
@@ -114,25 +159,76 @@ func (s *JobStore) available() error {
 	if s.closed {
 		return securestate.ErrClosed
 	}
-	return nil
+	s.bodyMu.Lock()
+	defer s.bodyMu.Unlock()
+	return s.bodyAvailableLocked()
 }
 
-// Load returns an independent record. Missing and quarantined keys remain
-// distinct, so callers cannot submit over a damaged job.
-func (s *JobStore) Load(requestID string) (approvalplan.R2, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+func (s *JobStore) entry(requestID string) (storedJob, error) {
 	if err := s.available(); err != nil {
-		return approvalplan.R2{}, err
+		return storedJob{}, err
 	}
 	entry, ok := s.files[approvalplan.JobKey(requestID)]
 	if !ok {
-		return approvalplan.R2{}, securestate.ErrNotFound
+		return storedJob{}, securestate.ErrNotFound
 	}
 	if entry.Quarantined {
-		return approvalplan.R2{}, ErrReportAuthLost
+		return storedJob{}, ErrReportAuthLost
 	}
-	return approvalplan.DecodeR2(entry.body)
+	return entry, nil
+}
+
+// facts decodes an independent copy of the record, as it reads with its lost
+// results. The bytes were validated when committed or loaded.
+func (e storedJob) facts() (approvalplan.R2, error) {
+	var job approvalplan.R2
+	if err := json.Unmarshal(e.record, &job); err != nil {
+		return approvalplan.R2{}, err
+	}
+	return approvalplan.LostView(job, e.lost), nil
+}
+
+// LoadFacts returns an independent record without its output bodies. Missing
+// and quarantined keys remain distinct, so callers cannot submit over a
+// damaged job. Only transitions and readers of the bodies need Load.
+func (s *JobStore) LoadFacts(requestID string) (approvalplan.R2, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	entry, err := s.entry(requestID)
+	if err != nil {
+		return approvalplan.R2{}, err
+	}
+	return entry.facts()
+}
+
+// Load returns an independent record with private copies of its bodies.
+func (s *JobStore) Load(requestID string) (approvalplan.R2, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	entry, err := s.entry(requestID)
+	if err != nil {
+		return approvalplan.R2{}, err
+	}
+	job, err := entry.facts()
+	if err != nil {
+		return approvalplan.R2{}, err
+	}
+	return approvalplan.AttachBodies(job, entry.bodies)
+}
+
+// VerifiedBodies returns the job's committed and staged bodies, for
+// ApplyJobVerified: a transition then compares them rather than hashing.
+func (s *JobStore) VerifiedBodies(requestID string) []approvalplan.VerifiedBody {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	key := approvalplan.JobKey(requestID)
+	bodies := slices.Clone(s.files[key].bodies)
+	s.bodyMu.Lock()
+	defer s.bodyMu.Unlock()
+	for _, staged := range s.staged[key] {
+		bodies = append(bodies, staged.body)
+	}
+	return bodies
 }
 
 // List returns metadata sorted by storage key, without disk reads or writes.
@@ -152,6 +248,8 @@ func (s *JobStore) List() ([]JobFile, error) {
 
 // Commit validates schema, authority, lifecycle and result consistency before replacing
 // one R2. The caller owns admission and applies approvalplan transitions first.
+// Every retained body must be committed already or staged (StageBodies): the
+// record names it by digest and only the job file is written here.
 func (s *JobStore) Commit(job approvalplan.R2) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -159,13 +257,25 @@ func (s *JobStore) Commit(job approvalplan.R2) error {
 		return err
 	}
 	key := approvalplan.JobKey(job.RequestID)
-	if s.files[key].Quarantined {
+	old := s.files[key]
+	if old.Quarantined {
 		return ErrReportAuthLost
 	}
 	if err := validateStoredJob(job); err != nil {
 		return err
 	}
-	body, err := approvalplan.EncodeR2(job)
+	s.bodyMu.Lock()
+	staged := slices.Clone(s.staged[key])
+	s.bodyMu.Unlock()
+	verified := slices.Clone(old.bodies)
+	for _, b := range staged {
+		verified = append(verified, b.body)
+	}
+	record, err := approvalplan.EncodeR2Stored(job, verified, old.lost)
+	if err != nil {
+		return err
+	}
+	next, err := servedEntry(key, job, record, verified)
 	if err != nil {
 		return err
 	}
@@ -174,18 +284,72 @@ func (s *JobStore) Commit(job approvalplan.R2) error {
 	if fault := faultpoint.Error("executor.marker-uncertain-unlanded", securestate.ErrCommitUncertain); fault != nil && pendingMarker(job) {
 		return s.mutationError(fault)
 	}
-	err = s.update(func(tx *securestate.Transaction) error { return tx.WriteFile(key, body, approvalplan.R2Max) })
+	err = s.update(func(tx *securestate.Transaction) error { return tx.WriteFile(key, record, approvalplan.R2Max) })
 	if fault := faultpoint.Error("executor.marker-uncertain-landed", securestate.ErrCommitUncertain); err == nil && fault != nil && pendingMarker(job) {
 		err = fault
 	}
 	if err != nil {
 		return s.mutationError(err)
 	}
-	s.files[key] = storedJob{JobFile: JobFile{Key: key, RequestID: job.RequestID, EncodedBytes: int64(len(body))}, body: body}
+	next.lost = old.lost
+	if job.BodiesRemoved == nil {
+		next.kept = old.kept
+	}
+	// The files this record no longer names are unlinked later (§7): the old
+	// record's, and those staged for a step that now has a result.
+	unlink := make(map[string]int64)
+	for i, name := range old.names {
+		unlink[name] = int64(old.bodies[i].Len())
+	}
+	if next.kept == nil {
+		for name, size := range old.kept {
+			unlink[name] = size
+		}
+		s.keptBytes -= keptSize(old.kept)
+	}
+	s.bodyMu.Lock()
+	var waiting []stagedBody
+	for _, b := range s.staged[key] {
+		if job.Steps[b.ordinal-1].Result == nil {
+			waiting = append(waiting, b)
+		} else {
+			unlink[b.name] = int64(b.body.Len())
+		}
+	}
+	s.setStagedLocked(key, waiting)
+	for _, name := range next.names {
+		delete(unlink, name)
+	}
+	for name, size := range unlink {
+		s.addPendingLocked(name, size)
+	}
+	s.bodyMu.Unlock()
+	s.files[key] = next
 	return nil
 }
 
+// servedEntry is the entry for record: the bodies job serves, each the
+// verified body of its digest, and their file names.
+func servedEntry(key string, job approvalplan.R2, record []byte, verified []approvalplan.VerifiedBody) (storedJob, error) {
+	byDigest := make(map[string]approvalplan.VerifiedBody, len(verified))
+	for _, v := range verified {
+		byDigest[v.Digest()] = v
+	}
+	entry := storedJob{JobFile: JobFile{Key: key, RequestID: job.RequestID, EncodedBytes: int64(len(record))}, record: record}
+	for _, ref := range approvalplan.StoredBodies(job) {
+		body, ok := byDigest[ref.Digest]
+		if !ok {
+			return storedJob{}, fmt.Errorf("executor: step %d has no verified body", ref.Ordinal)
+		}
+		entry.bodies = append(entry.bodies, body)
+		entry.names = append(entry.names, bodyName(key, ref))
+		entry.BodyLengths = append(entry.BodyLengths, body.Len())
+	}
+	return entry, nil
+}
+
 // Remove deletes a job only after the caller has checked retention eligibility.
+// Any body file the job still has is unlinked later.
 func (s *JobStore) Remove(requestID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -204,7 +368,41 @@ func (s *JobStore) Remove(requestID string) error {
 		return s.mutationError(err)
 	}
 	delete(s.files, key)
+	s.keptBytes -= keptSize(entry.kept)
+	s.bodyMu.Lock()
+	defer s.bodyMu.Unlock()
+	for i, name := range entry.names {
+		s.addPendingLocked(name, int64(entry.bodies[i].Len()))
+	}
+	for name, size := range entry.kept {
+		s.addPendingLocked(name, size)
+	}
+	for _, b := range s.staged[key] {
+		s.addPendingLocked(b.name, int64(b.body.Len()))
+	}
+	s.setStagedLocked(key, nil)
 	return nil
+}
+
+// UncountedBytes is the body files on disk that no job's charge covers:
+// pending unlinks, a lost result's other file and a quarantined job's files.
+func (s *JobStore) UncountedBytes() (int64, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.available(); err != nil {
+		return 0, err
+	}
+	s.bodyMu.Lock()
+	defer s.bodyMu.Unlock()
+	return s.keptBytes + s.pendingBytes, nil
+}
+
+func keptSize(kept map[string]int64) int64 {
+	var n int64
+	for _, size := range kept {
+		n += size
+	}
+	return n
 }
 
 // pendingMarker reports a step marked but without its result.
@@ -230,7 +428,11 @@ func (s *JobStore) Close() error {
 	defer s.mu.Unlock()
 	s.closed = true
 	s.files = nil
-	return s.disk.Close()
+	s.bodyMu.Lock()
+	s.bodyClosed = true
+	s.staged, s.pending = nil, nil
+	s.bodyMu.Unlock()
+	return errors.Join(s.disk.Close(), s.bodyDisk.Close())
 }
 
 func validateStoredJob(job approvalplan.R2) error {

@@ -216,7 +216,7 @@ func TestStoredResultProducerDrift(t *testing.T) {
 					job.FinalAt = &at
 				}
 				_, store, _ := jobStore(t)
-				if err := store.Commit(job); err != nil {
+				if err := commitWithBodies(store, job); err != nil {
 					t.Fatalf("producer result rejected: %+v: %v", produced.Result, err)
 				}
 			})

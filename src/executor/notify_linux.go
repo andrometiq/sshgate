@@ -113,7 +113,7 @@ func (s *Service) SubmitAndNotify(ctx context.Context, request executorwire.Subm
 			response.NotificationStatus = ap.NotificationSending
 		}
 	}
-	committed, err := s.store.Load(job.RequestID)
+	committed, err := s.store.LoadFacts(job.RequestID)
 	if err != nil {
 		return executorwire.Response{}, err
 	}
@@ -144,7 +144,7 @@ func (s *Service) Close() {
 
 func (s *Service) submitNotification(ctx context.Context, id string, attempt *submitAttempt) {
 	s.mu.Lock()
-	job, loadErr := s.store.Load(id)
+	job, loadErr := s.store.LoadFacts(id)
 	commands := s.commandSigner != nil && loadErr == nil && commandExecutable(job)
 	s.mu.Unlock()
 	if commands {
@@ -162,7 +162,7 @@ func (s *Service) submitNotification(ctx context.Context, id string, attempt *su
 			s.mu.Unlock()
 			return
 		}
-		job, err := s.store.Load(id)
+		job, err := s.store.LoadFacts(id)
 		if err != nil {
 			attempt.err = err
 			s.mu.Unlock()
@@ -207,6 +207,7 @@ func (s *Service) submitNotification(ctx context.Context, id string, attempt *su
 				s.mu.Unlock()
 				return
 			}
+			// A transition follows: it carries the bodies.
 			current, loadErr := s.store.Load(id)
 			if loadErr != nil {
 				attempt.err = loadErr
@@ -302,7 +303,7 @@ func (s *Service) observeNotification(ctx context.Context, id string, attempt *s
 		if err == nil && summary.RequestID == id && summary.NotificationStatus.Valid() {
 			attempt.observe(summary.NotificationStatus)
 		}
-		job, loadErr := s.store.Load(id)
+		job, loadErr := s.store.LoadFacts(id)
 		if loadErr != nil {
 			attempt.err = loadErr
 			s.mu.Unlock()

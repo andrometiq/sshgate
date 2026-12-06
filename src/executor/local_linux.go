@@ -23,6 +23,7 @@ type Local struct {
 	listener  *net.UnixListener
 	singleton *os.File
 	directory *os.File
+	bodies    *os.File // executor-bodies/: output bodies, beside the job directory
 	peerUID   func(*net.UnixConn) (uint32, error)
 	once      sync.Once
 	closeErr  error
@@ -65,6 +66,13 @@ func OpenLocal(runtimeRoot, configRoot string) (_ *Local, err error) {
 		return nil, err
 	}
 	if err = lock(int(local.directory.Fd()), filepath.Join(configRoot, "executor")); err != nil {
+		return nil, err
+	}
+	local.bodies, err = openPrivateDirectory(configRoot, "executor-bodies")
+	if err != nil {
+		return nil, err
+	}
+	if err = lock(int(local.bodies.Fd()), filepath.Join(configRoot, "executor-bodies")); err != nil {
 		return nil, err
 	}
 	socketPath := filepath.Join(runtimeRoot, "sshgate", "executor.sock")
@@ -135,6 +143,11 @@ func (l *Local) OpenStore() (*securestate.Store, error) {
 	return securestate.OpenDirectory(int(l.directory.Fd()), uint32(os.Getuid()), true)
 }
 
+// OpenBodyStore opens the locked body directory, as OpenStore does the job directory.
+func (l *Local) OpenBodyStore() (*securestate.Store, error) {
+	return securestate.OpenDirectory(int(l.bodies.Fd()), uint32(os.Getuid()), true)
+}
+
 // AcceptUnix returns only authenticated connections. A rejected peer is closed
 // without reading a request; the serving loop may continue accepting afterward.
 func (l *Local) AcceptUnix() (*net.UnixConn, error) {
@@ -180,6 +193,9 @@ func (l *Local) Close() error {
 		}
 		if l.directory != nil {
 			errs = append(errs, l.directory.Close())
+		}
+		if l.bodies != nil {
+			errs = append(errs, l.bodies.Close())
 		}
 		if l.singleton != nil {
 			errs = append(errs, l.singleton.Close())
