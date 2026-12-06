@@ -229,6 +229,15 @@ func (s *JobStore) Load(requestID string) (approvalplan.R2, error) {
 	return approvalplan.AttachBodies(job, entry.bodies)
 }
 
+// LossUnrecorded reports whether the job's view shows a result as
+// bodies_unstorable that its record does not: a body file was found lost at
+// startup, and no commit has recorded it yet.
+func (s *JobStore) LossUnrecorded(requestID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.files[approvalplan.JobKey(requestID)].lost) > 0
+}
+
 // VerifiedBodies returns the job's committed and staged bodies, for
 // ApplyJobVerified: a transition then compares them rather than hashing.
 func (s *JobStore) VerifiedBodies(requestID string) []approvalplan.VerifiedBody {

@@ -276,15 +276,26 @@ func TestRemoveNamesValidatesFirstAndSyncsOnce(t *testing.T) {
 		t.Fatalf("an empty batch: %v, syncs %d", err, syncs)
 	}
 
-	// A failure after an unlink is uncertain, whether injected or real.
-	write("d", "e")
+	// An injected failure after an unlink is uncertain.
+	write("d", "e", "f")
 	store.afterUnlink = func() error { return errors.New("lost fsync acknowledgement") }
 	if err := remove("c", "d"); !errors.Is(err, ErrCommitUncertain) || present("c") || !present("d") {
 		t.Fatalf("injected: %v; c present %v, d present %v", err, present("c"), present("d"))
 	}
-	store.afterUnlink = func() error { return os.Remove(filepath.Join(path, "e")) }
-	if err := remove("d", "e"); !errors.Is(err, ErrCommitUncertain) || present("d") {
+	// A definite failure on a later name: the earlier unlinks are made
+	// durable, and the rest are not touched.
+	store.afterUnlink = func() error { store.afterUnlink = nil; return os.Remove(filepath.Join(path, "e")) }
+	syncs = 0
+	var partial *PartialRemoveError
+	err = remove("d", "e", "f")
+	if !errors.As(err, &partial) || partial.Removed != 1 || !errors.Is(err, ErrNotFound) || errors.Is(err, ErrCommitUncertain) {
 		t.Fatalf("second unlink failed: %v", err)
+	}
+	if present("d") || !present("f") || syncs != 1 {
+		t.Fatalf("d present %v, f present %v, syncs %d", present("d"), present("f"), syncs)
+	}
+	if err := remove("f"); err != nil {
+		t.Fatal(err)
 	}
 	store.afterUnlink = nil
 

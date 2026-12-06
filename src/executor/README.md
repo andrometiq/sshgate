@@ -26,8 +26,9 @@ or EDQUOT before a body's rename) retries the result without bodies; any other
 staging error is fatal and the step reads indeterminate. At startup a missing
 or damaged body file makes its step read `bodies_unstorable`, sizes and
 digests kept, without rewriting the record; the job's next commit records the
-loss, and the result's other file is then removed. Unreferenced files are
-removed at startup. Lost
+loss, and the result's other file is then removed. Retention leaves such a
+final job untouched until `final_at` + 7 days, even under pressure, then
+commits it to record the loss. Unreferenced files are removed at startup. Lost
 report acknowledgements resend the same report from retained digests. Successful
 await writes queue a delivery fact for the actor; await reads do not write it.
 Close latches out commits, cancels effects, and joins the workers. Interrupted
@@ -48,6 +49,12 @@ durable; a body file is removed after its record says so, outside the service
 lock except under admission pressure, and a failed removal is counted, logged
 once, and retried with backoff. Restart uses the persisted finality, delivery,
 removal and report slots.
+
+Back up and restore `executor/` and `executor-bodies/` together. A start with
+the job records but missing or damaged body files reads those outputs as
+unavailable; putting the files back heals them until the loss is recorded (at
+`final_at` + 7 days, or sooner when the job commits for another reason, such
+as its report or first delivery). After that a restored file is removed.
 
 The stored form is new and unreleased: on a machine that ran command jobs
 with an older build, clear `executor/` and `executor-bodies/` together, and

@@ -32,6 +32,7 @@ type Store interface {
 	Remove(string) error
 	DrainBodies() error
 	UncountedBytes() (int64, error)
+	LossUnrecorded(string) bool
 }
 
 type Config struct {

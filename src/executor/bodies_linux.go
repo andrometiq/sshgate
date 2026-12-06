@@ -175,7 +175,9 @@ func (s *JobStore) StageBodies(job ap.R2, ordinal int, result ap.StepResult) err
 			if isDiskRefusal(err) {
 				s.counts.DiskRefusals++
 			}
-			if wasPending {
+			// A closed store has no pending list; a poisoned one sweeps at
+			// the next start.
+			if wasPending && s.bodyAvailableLocked() == nil {
 				s.addPendingLocked(name, size)
 			}
 			s.bodyMu.Unlock()
@@ -273,17 +275,32 @@ func (s *JobStore) DrainBodies() error {
 	return nil
 }
 
+// nameRemover is the body transaction's RemoveNames.
+type nameRemover interface{ RemoveNames([]string) error }
+
 // removeNames unlinks names with RemoveNames, which refuses a whole batch
-// before its first unlink. After a definite refusal it splits the batch; a
-// single name that is already gone counts as removed.
-func removeNames(tx *securestate.Transaction, names []string, failed map[string]error) ([]string, error) {
+// before its first unlink. After a definite refusal it splits the batch;
+// after a partial removal it goes on past the name that failed. A name that is
+// already gone counts as removed.
+func removeNames(tx nameRemover, names []string, failed map[string]error) ([]string, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 	err := tx.RemoveNames(names)
+	var partial *securestate.PartialRemoveError
 	switch {
 	case err == nil:
 		return names, nil
+	case errors.As(err, &partial):
+		k := partial.Removed
+		removed := slices.Clone(names[:k])
+		if errors.Is(partial.Err, securestate.ErrNotFound) {
+			removed = append(removed, names[k])
+		} else {
+			failed[names[k]] = partial.Err
+		}
+		rest, err := removeNames(tx, names[k+1:], failed)
+		return append(removed, rest...), err
 	case errors.Is(err, securestate.ErrCommitUncertain):
 		return nil, err
 	case len(names) == 1:

@@ -120,7 +120,7 @@ func (s *Service) projectRetentionLocked(job ap.R2) {
 	if job.FinalAt == nil {
 		return
 	}
-	if len(ap.StoredBodies(job)) > 0 {
+	if len(ap.StoredBodies(job)) > 0 || s.store.LossUnrecorded(job.RequestID) {
 		s.retentionDue[job.RequestID] = job.FinalAt.Add(ap.BodyRetention)
 		return
 	}
@@ -184,7 +184,16 @@ func (s *Service) retainDueJobLocked(id string) error {
 	return err
 }
 
+// retainJobLocked never commits a final job on a view that shows a body file
+// lost at startup before final_at + 7 d, even under pressure, so putting
+// executor-bodies/ back heals it. From then on a commit on the view records
+// the loss and frees the result's other file.
 func (s *Service) retainJobLocked(job ap.R2, bodyPressure, countPressure bool) (ap.R2, bool, error) {
+	lost := job.FinalAt != nil && s.store.LossUnrecorded(job.RequestID)
+	if lost && s.clock.Wall().Before(job.FinalAt.Add(ap.BodyRetention)) {
+		s.projectRetentionLocked(job)
+		return job, false, nil
+	}
 	for {
 		now := ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}
 		command := ap.JobRetention(job, now, bodyPressure)
@@ -199,6 +208,12 @@ func (s *Service) retainJobLocked(job ap.R2, bodyPressure, countPressure bool) (
 			return job, false, err
 		}
 		job = next
+		s.jobCommittedLocked(job)
+	}
+	if lost && s.store.LossUnrecorded(job.RequestID) {
+		if err := s.store.Commit(job); err != nil {
+			return job, false, err
+		}
 		s.jobCommittedLocked(job)
 	}
 	s.projectRetentionLocked(job)

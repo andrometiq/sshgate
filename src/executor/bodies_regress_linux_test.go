@@ -127,64 +127,117 @@ func TestLostBodyThenOutputToTheCapRestarts(t *testing.T) {
 	}
 }
 
-// A start with a job's only body missing drops its token under the lost
-// view. That commit records the loss with it, so restoring the file later
-// changes nothing: the file is unreferenced and swept.
+// A start with a job's only body missing changes nothing on disk before
+// final_at + 7 d: putting the file back heals the job. Left missing, the
+// loss is recorded at final_at + 7 d, and a file restored after that is swept.
 func TestLostBodyAtStartThenRestored(t *testing.T) {
-	local, store := retentionStore(t)
-	s, _ := waiterService(t, 0)
-	s.store = store
-	job := retentionJob(t, 1, true, true)
-	if err := commitWithBodies(store, job); err != nil {
-		t.Fatal(err)
+	for _, restore := range []bool{true, false} {
+		t.Run(fmt.Sprintf("restored=%v", restore), func(t *testing.T) {
+			local, store := retentionStore(t)
+			s, _ := waiterService(t, 0)
+			s.store = store
+			job := retentionJob(t, 1, true, true)
+			if err := commitWithBodies(store, job); err != nil {
+				t.Fatal(err)
+			}
+			body := []byte("retained")
+			path := filepath.Join(local.bodies.Name(), streamName(job, 1, false, body))
+			aside := filepath.Join(filepath.Dir(local.bodies.Name()), "aside")
+			recordPath := filepath.Join(local.directory.Name(), ap.JobKey(job.RequestID))
+			store.Close()
+			if err := os.Rename(path, aside); err != nil {
+				t.Fatal(err)
+			}
+			before := mustRead(t, recordPath)
+			store, err := local.OpenJobStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.store = store
+			startRetention(t, s)
+			retentionPass(t, s, s.budgetLimit) // admission under pressure
+			if !bytes.Equal(mustRead(t, recordPath), before) {
+				t.Fatal("a retention pass rewrote the record of a job with a lost body")
+			}
+			s.mu.Lock()
+			due := s.retentionDue[job.RequestID]
+			s.mu.Unlock()
+			if !due.Equal(job.FinalAt.Add(ap.BodyRetention)) {
+				t.Fatalf("retention due %v; want final_at + 7 d", due.Sub(*job.FinalAt))
+			}
+			if restore {
+				if err := os.Rename(aside, path); err != nil {
+					t.Fatal(err)
+				}
+				store = reopen(t, local, store)
+				got, err := store.Load(job.RequestID)
+				if err != nil || quarantined(t, store, job.RequestID) || !bytes.Equal(got.Steps[0].Result.Stdout, body) || store.BodyCounts().Lost != 0 {
+					t.Fatal("restoring the body file did not heal the job", err)
+				}
+				return
+			}
+			s.clock.(*elapsedtest.Fake).Advance(ap.BodyRetention)
+			if err := s.retainDue(); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := ap.DecodeR2Stored(mustRead(t, recordPath))
+			if err != nil || stored.ClaimToken != "" || !stored.Steps[0].Result.BodiesUnstorable || stored.Steps[0].Result.StdoutBytes != 8 {
+				t.Fatalf("at final_at + 7 d the loss was not recorded: %v", err)
+			}
+			if err := os.Rename(aside, path); err != nil {
+				t.Fatal(err)
+			}
+			store = reopen(t, local, store)
+			if got, err := store.Load(job.RequestID); err != nil || quarantined(t, store, job.RequestID) || !got.Steps[0].Result.BodiesUnstorable {
+				t.Fatal("a file restored after the recorded loss", err)
+			}
+			requireBodyFiles(t, local, nil)
+		})
 	}
-	name := streamName(job, 1, false, []byte("retained"))
-	path := filepath.Join(local.bodies.Name(), name)
-	aside := filepath.Join(filepath.Dir(local.bodies.Name()), "aside")
-	store.Close()
-	if err := os.Rename(path, aside); err != nil {
-		t.Fatal(err)
-	}
-	store, err := local.OpenJobStore()
+}
+
+// startRetention runs what StartCommandJobs runs before any worker: a
+// retention pass, then the projection of every job.
+func startRetention(t *testing.T, s *Service) {
+	t.Helper()
+	retentionPass(t, s, 0)
+	files, err := s.store.List()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.store = store
-	retentionPass(t, s, 0) // StartCommandJobs runs retainLocked(0) first
-	stored, err := ap.DecodeR2Stored(mustRead(t, filepath.Join(local.directory.Name(), ap.JobKey(job.RequestID))))
-	if err != nil || stored.ClaimToken != "" || !stored.Steps[0].Result.BodiesUnstorable || stored.Steps[0].Result.StdoutBytes != 8 {
-		t.Fatalf("the token drop did not record the loss: %v", err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, file := range files {
+		job, err := s.store.LoadFacts(file.RequestID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.projectRetentionLocked(job)
 	}
-	if err := os.Rename(aside, path); err != nil {
-		t.Fatal(err)
-	}
-	store = reopen(t, local, store)
-	if quarantined(t, store, job.RequestID) {
-		t.Fatal("restoring the body file quarantined the job")
-	}
-	got, err := store.Load(job.RequestID)
-	if err != nil || !got.Steps[0].Result.BodiesUnstorable || len(got.Steps[0].Result.Stdout) != 0 {
-		t.Fatal("restored job", err)
-	}
-	requireBodyFiles(t, local, nil)
 }
 
-// A lost result's other file leaves within the 7 d body window,
-// at the commit that records the loss.
+// A lost result's other file stays, charged, through the 7 d repair window,
+// then leaves at the commit that records the loss: with or without another
+// body, and with the report still owed (nothing else is due then).
 func TestLostResultOtherFileLeaves(t *testing.T) {
-	for _, other := range []bool{false, true} {
-		t.Run(fmt.Sprintf("other_body=%v", other), func(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		other, settled bool
+	}{{"settled", false, true}, {"settled_other_body", true, true}, {"unsettled", false, false}} {
+		t.Run(tc.name, func(t *testing.T) {
 			local, store := retentionStore(t)
 			s, _ := waiterService(t, 0)
 			s.store = store
 			stdout, stderr := []byte("revealed\n"), []byte("warn\n")
 			job := recordStep(t, twoStepJob(t, 1), 1, outputResult(stdout, stderr))
-			if other {
+			if tc.other {
 				job = recordStep(t, job, 2, outputResult([]byte("two\n"), nil))
 			} else {
 				job = recordStep(t, job, 2, outputResult(nil, nil))
 			}
-			job = applyFixture(t, job, ap.SettleReport{Result: ap.ReportResult{State: ap.ReportAcked}}, st.T0)
+			if tc.settled {
+				job = applyFixture(t, job, ap.SettleReport{Result: ap.ReportResult{State: ap.ReportAcked}}, st.T0)
+			}
 			if err := commitWithBodies(store, job); err != nil {
 				t.Fatal(err)
 			}
@@ -199,25 +252,57 @@ func TestLostResultOtherFileLeaves(t *testing.T) {
 			defer store.Close()
 			s.store = store
 			survivor := streamName(job, 1, false, stdout)
-			pass := func() map[string][]byte {
-				retentionPass(t, s, 0)
-				if err := store.DrainBodies(); err != nil {
-					t.Fatal(err)
-				}
-				return bodyFiles(t, local)
+			startRetention(t, s)
+			if err := store.DrainBodies(); err != nil {
+				t.Fatal(err)
 			}
-			files := pass()
-			if _, kept := files[survivor]; kept != other {
-				t.Fatalf("at the restart the survivor is kept=%v; want %v", kept, other)
+			if _, kept := bodyFiles(t, local)[survivor]; !kept {
+				t.Fatal("the survivor left inside the repair window")
 			}
+			// The timer path alone: no admission comes.
 			s.clock.(*elapsedtest.Fake).Advance(ap.BodyRetention + time.Hour)
-			if files := pass(); len(files) != 0 {
+			if err := s.retainDue(); err != nil {
+				t.Fatal(err)
+			}
+			if files := bodyFiles(t, local); len(files) != 0 {
 				t.Fatalf("after the body window: %d files remain", len(files))
 			}
 			if uncounted, _ := store.UncountedBytes(); uncounted != 0 {
 				t.Fatal("still charged", uncounted)
 			}
+			if facts, err := store.LoadFacts(job.RequestID); err != nil || !facts.Steps[0].Result.BodiesUnstorable || store.LossUnrecorded(job.RequestID) {
+				t.Fatal("the loss was not recorded", err)
+			}
 		})
+	}
+}
+
+// Staging takes a pending name back, then the store closes during its write:
+// the refused write must not put the name back into the cleared list.
+func TestStagePutBackAfterClose(t *testing.T) {
+	_, s, _ := jobStore(t)
+	ok := []byte("ok\n")
+	job := recordStep(t, twoStepJob(t, 1), 1, outputResult(ok, nil))
+	if err := commitWithBodies(s, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(job.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	s.bodyUpdate = func(func(*securestate.Transaction) error) error {
+		s.Close()
+		return securestate.ErrClosed
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			// The panic left bodyMu held; free it so the cleanup's Close returns.
+			s.bodyMu.TryLock()
+			s.bodyMu.Unlock()
+			t.Fatal("StageBodies panicked after Close:", r)
+		}
+	}()
+	if err := s.StageBodies(job, 1, *job.Steps[0].Result); !errors.Is(err, securestate.ErrClosed) {
+		t.Fatal(err)
 	}
 }
 
@@ -392,6 +477,51 @@ func TestStartupSweepFailure(t *testing.T) {
 			}
 			requireBodyFiles(t, local, nil)
 		})
+	}
+}
+
+// stopAt stops a batch at one name after unlinking those before it, as
+// RemoveNames does on a definite unlink failure past its first name.
+type stopAt struct {
+	name  string
+	err   error
+	calls int
+}
+
+func (r *stopAt) RemoveNames(names []string) error {
+	r.calls++
+	for i, name := range names {
+		if name != r.name {
+			continue
+		}
+		if i == 0 {
+			return r.err
+		}
+		return &securestate.PartialRemoveError{Removed: i, Err: r.err}
+	}
+	return nil
+}
+
+// A batch stopped after its first unlink keeps what it removed, fails only the
+// name it stopped at (or counts it removed when already gone), and goes on.
+func TestRemoveNamesPartialBatch(t *testing.T) {
+	names := []string{"a", "b", "c", "d", "e"}
+	for _, tc := range []struct {
+		err     error
+		removed []string
+	}{
+		{unix.EIO, []string{"a", "b", "d", "e"}},
+		{securestate.ErrNotFound, names},
+	} {
+		r := &stopAt{name: "c", err: tc.err}
+		failed := map[string]error{}
+		removed, err := removeNames(r, names, failed)
+		if err != nil || fmt.Sprint(removed) != fmt.Sprint(tc.removed) || r.calls != 2 {
+			t.Fatalf("%v: removed %v, %v, %d calls", tc.err, removed, err, r.calls)
+		}
+		if _, stuck := failed["c"]; stuck != (tc.err == unix.EIO) || len(failed) > 1 {
+			t.Fatalf("%v: failed %v", tc.err, failed)
+		}
 	}
 }
 

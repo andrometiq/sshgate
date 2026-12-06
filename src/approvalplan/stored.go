@@ -281,7 +281,8 @@ func AttachBodies(facts R2, bodies []VerifiedBody) (R2, error) {
 // LostView is job as it reads while the body files of the results at the lost
 // ordinals are missing or damaged: each such result shows bodies_unstorable
 // with no bodies, its sizes and digests kept, so the job runs and reports as
-// before. The record is never rewritten for it (EncodeR2Stored).
+// before. Reading it changes nothing; a commit on it records each such
+// result as bodies_unstorable (EncodeR2Stored).
 func LostView(job R2, lost []int) R2 {
 	if len(lost) == 0 {
 		return job

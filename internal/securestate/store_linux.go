@@ -432,9 +432,25 @@ func (tx *Transaction) Remove(name string) error {
 	return nil
 }
 
+// PartialRemoveError reports a RemoveNames batch stopped by a definite unlink
+// failure after its first name: the first Removed names are unlinked and
+// durable, the next failed with Err, and the rest were not touched.
+type PartialRemoveError struct {
+	Removed int
+	Err     error
+}
+
+func (e *PartialRemoveError) Error() string {
+	return fmt.Sprintf("securestate: removed %d names, then %v", e.Removed, e.Err)
+}
+
+func (e *PartialRemoveError) Unwrap() error { return e.Err }
+
 // RemoveNames durably unlinks every named data file with one directory fsync.
-// It validates every name and file before the first unlink; a failure after
-// an unlink is ErrCommitUncertain.
+// It validates every name and file before the first unlink. A definite unlink
+// failure on the first name removes nothing; on a later name the earlier
+// unlinks are made durable and a *PartialRemoveError says how far it got. A
+// failed directory fsync is ErrCommitUncertain.
 func (tx *Transaction) RemoveNames(names []string) error {
 	if err := tx.check(true); err != nil {
 		return err
@@ -457,13 +473,18 @@ func (tx *Transaction) RemoveNames(names []string) error {
 	}
 	for i, name := range names {
 		if err := unix.Unlinkat(tx.store.dirFD, name, 0); err != nil {
-			switch {
-			case i > 0:
-				return fmt.Errorf("%w: unlink %s: %v", ErrCommitUncertain, name, err)
-			case errors.Is(err, unix.ENOENT):
-				return fmt.Errorf("%w: %s", ErrNotFound, name)
+			if errors.Is(err, unix.ENOENT) {
+				err = fmt.Errorf("%w: %s", ErrNotFound, name)
+			} else {
+				err = fmt.Errorf("securestate: unlink %s: %w", name, err)
 			}
-			return fmt.Errorf("securestate: unlink %s: %w", name, err)
+			if i == 0 {
+				return err
+			}
+			if err := tx.syncNames(); err != nil {
+				return err
+			}
+			return &PartialRemoveError{Removed: i, Err: err}
 		}
 		if tx.store.afterUnlink != nil {
 			if err := tx.store.afterUnlink(); err != nil {
@@ -471,6 +492,11 @@ func (tx *Transaction) RemoveNames(names []string) error {
 			}
 		}
 	}
+	return tx.syncNames()
+}
+
+// syncNames makes RemoveNames's unlinks durable with one directory fsync.
+func (tx *Transaction) syncNames() error {
 	if tx.store.beforeNamesSync != nil {
 		tx.store.beforeNamesSync()
 	}

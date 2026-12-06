@@ -63,6 +63,7 @@ func (m *waiterStore) StageBodies(ap.R2, int, ap.StepResult) error { return nil 
 func (m *waiterStore) VerifiedBodies(string) []ap.VerifiedBody     { return nil }
 func (m *waiterStore) DrainBodies() error                          { return nil }
 func (m *waiterStore) UncountedBytes() (int64, error)              { return 0, nil }
+func (m *waiterStore) LossUnrecorded(string) bool                  { return false }
 
 // withoutBodies is job as LoadFacts returns it.
 func withoutBodies(job ap.R2) ap.R2 {
