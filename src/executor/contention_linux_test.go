@@ -8,6 +8,9 @@
 //
 // EXECUTOR_TEST_CONFIG_PARENT puts the job and body stores on another
 // filesystem (roots); the default is /tmp.
+//
+// Each marker's lock hold is split into segments, timed from this file
+// only (the store's update seam), so production code is unchanged.
 
 package executor
 
@@ -19,12 +22,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/internal/securestate"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	"github.com/karthikeyan5/sshgate/src/executorwire"
@@ -41,7 +48,7 @@ func TestExecutorContention(t *testing.T) {
 	if err := unix.Fstatfs(int(store.local.bodies.Fd()), &fs); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("load=%s config=%s fs_magic=%#x", strings.TrimSpace(string(load)), store.local.directory.Name(), fs.Type)
+	t.Logf("load=%s config=%s fs_magic=%#x %s", strings.TrimSpace(string(load)), store.local.directory.Name(), fs.Type, dfLine(fs))
 	requests := make([]executorwire.SubmitRequest, 100)
 	for i := range requests {
 		in := submitRequest(t, i+1).Input
@@ -115,17 +122,51 @@ func TestExecutorContention(t *testing.T) {
 		return ap.StepResult{Status: ap.StepSucceeded, ExitCode: &exit, Stdout: stdout, Stderr: stderr,
 			StdoutBytes: int64(len(stdout)), StderrBytes: int64(len(stderr)), StdoutSHA256: stdoutSHA, StderrSHA256: stderrSHA}
 	}
-	// transition is commandActor.commit's critical section.
-	transition := func(id string, command ap.JobCommand) (ap.R2, error) {
+	// The job store's update seam marks where Commit's write begins and ends.
+	// Only the goroutine holding service.mu commits, so clock needs no lock.
+	var clock *commitClock
+	var staging atomic.Int32 // StageBodies calls in flight
+	updates := store.update
+	store.update = func(fn func(*securestate.Transaction) error) error {
+		c := clock
+		if c == nil {
+			return updates(fn)
+		}
+		c.updates++
+		c.updateIn = time.Now()
+		err := updates(func(tx *securestate.Transaction) error {
+			c.txIn, c.stagers = time.Now(), int(staging.Load())
+			err := fn(tx)
+			c.txOut = time.Now()
+			return err
+		})
+		return err
+	}
+	// transition is commandActor.commit's critical section, timed by segment.
+	// The caller took service.mu after began.
+	transition := func(id string, command ap.JobCommand, began time.Time) (ap.R2, holdTiming, error) {
+		locked := time.Now()
 		job, err := store.Load(id)
 		if err != nil {
-			return ap.R2{}, err
+			return ap.R2{}, holdTiming{}, err
 		}
+		loaded := time.Now()
 		job, answer := ap.ApplyJobVerified(job, command, ap.Now{Wall: st.T0}, service.epoch, store.VerifiedBodies(id))
 		if !answer.Changed {
-			return ap.R2{}, fmt.Errorf("%T: %+v", command, answer)
+			return ap.R2{}, holdTiming{}, fmt.Errorf("%T: %+v", command, answer)
 		}
-		return job, store.Commit(job)
+		applied := time.Now()
+		var c commitClock
+		clock = &c
+		err = store.Commit(job)
+		clock = nil
+		done := time.Now()
+		return job, holdTiming{
+			segments: [segmentCount]time.Duration{locked.Sub(began), loaded.Sub(locked), applied.Sub(loaded),
+				c.updateIn.Sub(applied), c.txIn.Sub(c.updateIn), c.txOut.Sub(c.txIn), done.Sub(c.txOut),
+				done.Sub(locked), done.Sub(began)},
+			stagers: c.stagers, updates: c.updates,
+		}, err
 	}
 	var written int64
 	for _, id := range ids {
@@ -134,7 +175,7 @@ func TestExecutorContention(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := transition(id, ap.SignerAck{PlanHash: job.DraftHash}); err != nil {
+		if _, _, err := transition(id, ap.SignerAck{PlanHash: job.DraftHash}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		written += store.files[ap.JobKey(id)].EncodedBytes
@@ -161,6 +202,8 @@ func TestExecutorContention(t *testing.T) {
 	var bodyBytes int64
 	latencies := make(chan time.Duration, len(ids)*ap.MaxSteps)
 	resultLatencies := make(chan time.Duration, len(ids)*ap.MaxSteps)
+	var markerHolds, resultHolds []holdTiming // appended under service.mu
+	stopJournal := sampleJournal(t, store.local.directory.Name())
 	start = make(chan struct{})
 	for _, id := range ids {
 		group.Add(1)
@@ -170,31 +213,35 @@ func TestExecutorContention(t *testing.T) {
 			for ordinal := 1; ordinal <= ap.MaxSteps; ordinal++ {
 				began := time.Now()
 				service.mu.Lock()
-				job, err := transition(id, ap.MarkStep{Ordinal: ordinal})
-				latency := time.Since(began)
+				job, hold, err := transition(id, ap.MarkStep{Ordinal: ordinal}, began)
 				encoded := store.files[ap.JobKey(id)].EncodedBytes
+				markerHolds = append(markerHolds, hold)
 				service.mu.Unlock()
 				if err != nil {
 					t.Error(err)
 					return
 				}
-				latencies <- latency
+				latencies <- hold.segments[segTotal]
 				// AfterStep: bodies are durable before the result commits, outside every executor lock.
 				result := makeResult(id, ordinal)
-				if err := store.StageBodies(job, ordinal, result); err != nil {
+				staging.Add(1)
+				err = store.StageBodies(job, ordinal, result)
+				staging.Add(-1)
+				if err != nil {
 					t.Error(err)
 					return
 				}
 				began = time.Now()
 				service.mu.Lock()
-				_, err = transition(id, ap.RecordResult{Ordinal: ordinal, Result: result})
+				_, hold, err = transition(id, ap.RecordResult{Ordinal: ordinal, Result: result}, began)
 				encoded += store.files[ap.JobKey(id)].EncodedBytes
+				resultHolds = append(resultHolds, hold)
 				service.mu.Unlock()
 				if err != nil {
 					t.Error(err)
 					return
 				}
-				resultLatencies <- time.Since(began)
+				resultLatencies <- hold.segments[segTotal]
 				writtenMu.Lock()
 				written += encoded
 				bodyBytes += int64(len(result.Stdout) + len(result.Stderr))
@@ -206,6 +253,11 @@ func TestExecutorContention(t *testing.T) {
 	group.Wait()
 	cancel()
 	awaiters.Wait()
+	stopJournal()
+	if err := unix.Fstatfs(int(store.local.bodies.Fd()), &fs); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("after the steps, before cleanup: %s", dfLine(fs))
 	close(latencies)
 	close(resultLatencies)
 	percentiles := func(c chan time.Duration) []time.Duration {
@@ -253,7 +305,200 @@ func TestExecutorContention(t *testing.T) {
 	t.Logf("record_bytes_written=%d body_bytes=%d body_files=%d awaiters=%d", written, onDisk, files, len(ids))
 	t.Logf("marker_commits=%d marker_p50=%s marker_p99=%s marker_max=%s result_p99=%s result_max=%s", len(samples),
 		samples[len(samples)/2], p99, samples[len(samples)-1], results[(99*len(results)-1)/100], results[len(results)-1])
+	logHolds(t, "marker", markerHolds)
+	logHolds(t, "result", resultHolds)
+	calibrateCommit(t, store.JobStore, ids)
 	if p99 > time.Second {
 		t.Fatalf("marker p99 %s exceeds 1s; durable-format design required", p99)
+	}
+}
+
+// The segments of one transition, in order: waiting for service.mu, Load,
+// ApplyJobVerified, Commit before its write (JobStore.mu, validateStoredJob,
+// EncodeR2Stored, servedEntry), securestate.Update before the callback (store
+// mutex, flock, directory fsync), WriteFile (write, fsync, rename, directory
+// fsync), and the rest of Commit; then the lock hold and the total.
+const (
+	segWait = iota
+	segLoad
+	segApply
+	segEncode
+	segTxOpen
+	segWrite
+	segAfter
+	segHold
+	segTotal
+	segmentCount
+)
+
+var segmentNames = [segmentCount]string{"wait_mu", "load", "apply", "pre_write", "tx_open", "write", "after", "hold", "total"}
+
+type holdTiming struct {
+	segments [segmentCount]time.Duration
+	stagers  int // StageBodies in flight when the record write began
+	updates  int // job-store transactions in the Commit
+}
+
+type commitClock struct {
+	updateIn, txIn, txOut time.Time
+	stagers, updates      int
+}
+
+// logHolds logs p50, p99 and max of every segment, then the mean segments of
+// the slowest 1% by total, and the staging writes in flight.
+func logHolds(t *testing.T, kind string, holds []holdTiming) {
+	t.Helper()
+	if len(holds) == 0 {
+		return
+	}
+	var line strings.Builder
+	for seg := range segmentCount {
+		values := make([]time.Duration, len(holds))
+		for i, h := range holds {
+			values[i] = h.segments[seg]
+		}
+		sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+		fmt.Fprintf(&line, " %s=%s/%s/%s", segmentNames[seg], ms(values[len(values)/2]), ms(values[(99*len(values)-1)/100]), ms(values[len(values)-1]))
+	}
+	t.Logf("%s segments p50/p99/max (ms):%s", kind, line.String())
+	sorted := append([]holdTiming(nil), holds...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].segments[segTotal] > sorted[j].segments[segTotal] })
+	tail := sorted[:max(1, len(sorted)/100)]
+	line.Reset()
+	stagers, updates := 0, 0
+	for seg := range segmentCount {
+		var sum time.Duration
+		for _, h := range tail {
+			sum += h.segments[seg]
+		}
+		fmt.Fprintf(&line, " %s=%s", segmentNames[seg], ms(sum/time.Duration(len(tail))))
+	}
+	allStagers := 0
+	for _, h := range holds {
+		allStagers += h.stagers
+		updates += h.updates
+	}
+	for _, h := range tail {
+		stagers += h.stagers
+	}
+	t.Logf("%s slowest %d by total, mean (ms):%s", kind, len(tail), line.String())
+	t.Logf("%s staging writes in flight at the record write: mean %.2f, slowest 1%% %.2f; job-store transactions per commit %.2f (3 fsyncs each)",
+		kind, float64(allStagers)/float64(len(holds)), float64(stagers)/float64(len(tail)), float64(updates)/float64(len(holds)))
+}
+
+func ms(d time.Duration) string {
+	return strconv.FormatFloat(float64(d)/float64(time.Millisecond), 'f', 1, 64)
+}
+
+func dfLine(fs unix.Statfs_t) string {
+	used := fs.Blocks - fs.Bfree
+	return fmt.Sprintf("free=%dMiB use=%d%%", fs.Bavail*uint64(fs.Bsize)>>20, (100*used+used+fs.Bavail-1)/(used+fs.Bavail))
+}
+
+// calibrateCommit times Commit's pre-write work alone, uncontended, on each
+// job's final record: it apportions the pre_write segment.
+func calibrateCommit(t *testing.T, store *JobStore, ids []string) {
+	t.Helper()
+	var validate, encode, served time.Duration
+	var recordBytes int64
+	for _, id := range ids {
+		job, err := store.Load(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := ap.JobKey(id)
+		verified := store.VerifiedBodies(id)
+		available := map[string]bool{}
+		for _, name := range store.files[key].names {
+			available[name] = true
+		}
+		began := time.Now()
+		if err := validateStoredJob(job); err != nil {
+			t.Fatal(err)
+		}
+		validated := time.Now()
+		record, err := ap.EncodeR2Stored(job, verified, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded := time.Now()
+		if _, err := servedEntry(key, job, record, verified, available); err != nil {
+			t.Fatal(err)
+		}
+		validate, encode, served = validate+validated.Sub(began), encode+encoded.Sub(validated), served+time.Since(encoded)
+		recordBytes += int64(len(record))
+	}
+	n := time.Duration(len(ids))
+	t.Logf("pre_write calibration, uncontended, final records (mean ms): validateStoredJob=%s EncodeR2Stored=%s servedEntry=%s record_bytes=%d",
+		ms(validate/n), ms(encode/n), ms(served/n), recordBytes/int64(len(ids)))
+}
+
+// sampleJournal reads the jbd2 statistics of dir's filesystem every 100 ms
+// until stopped, then logs the journal commits made during the run and the
+// kernel's running average commit time. tmpfs has none.
+func sampleJournal(t *testing.T, dir string) (stop func()) {
+	t.Helper()
+	var st unix.Stat_t
+	if err := unix.Stat(dir, &st); err != nil {
+		t.Fatal(err)
+	}
+	uevent, _ := os.ReadFile(fmt.Sprintf("/sys/dev/block/%d:%d/uevent", unix.Major(st.Dev), unix.Minor(st.Dev)))
+	var device string
+	for _, line := range strings.Split(string(uevent), "\n") {
+		if name, ok := strings.CutPrefix(line, "DEVNAME="); ok {
+			device = name
+		}
+	}
+	info := filepath.Join("/proc/fs/jbd2", device+"-8", "info")
+	read := func() (transactions, requested, commitMicros int64, ok bool) {
+		b, err := os.ReadFile(info)
+		if device == "" || err != nil {
+			return 0, 0, 0, false
+		}
+		text := string(b)
+		if _, err := fmt.Sscanf(text, "%d transactions (%d requested)", &transactions, &requested); err != nil {
+			return 0, 0, 0, false
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if f := strings.Fields(line); len(f) > 0 && strings.HasSuffix(line, "average transaction commit time") {
+				commitMicros, _ = strconv.ParseInt(strings.TrimSuffix(f[0], "us"), 10, 64)
+			}
+		}
+		return transactions, requested, commitMicros, true
+	}
+	t0, r0, _, ok := read()
+	if !ok {
+		t.Logf("journal: none for %s (device %q)", dir, device)
+		return func() {}
+	}
+	done := make(chan struct{})
+	finished := make(chan []int64)
+	go func() {
+		var samples []int64
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				finished <- samples
+				return
+			case <-ticker.C:
+				if _, _, c, ok := read(); ok {
+					samples = append(samples, c)
+				}
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		samples := <-finished
+		t1, r1, _, _ := read()
+		sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+		var p50, top int64
+		if len(samples) > 0 {
+			p50, top = samples[len(samples)/2], samples[len(samples)-1]
+		}
+		t.Logf("journal %s: commits during the steps=%d (%d requested); average commit time sampled every 100 ms: p50=%dus max=%dus (%d samples)",
+			device, t1-t0, r1-r0, p50, top, len(samples))
 	}
 }
