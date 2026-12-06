@@ -8,15 +8,15 @@
 // re-hashing what it receives, and an atomic in-place replace of its own
 // binary inode.
 //
-//   Runner.UpdateGate(alias, reason)
-//     -> reads the operator's locally-staged gate binary ONCE (hash+bytes)
-//     -> the v2 approval client submits a signed_admin step committing to
-//        that SHA-256; the real signer (auto-approve stands in for the
-//        Telegram tap) releases its signature at Claim
-//     -> RunPhasedTo streams the exact approved bytes over real SSH
-//     -> gate handleUpdate re-hashes, ELF/arch/size-checks, backs up to
-//        gate.bak, atomically replaces ~/.sshgate-gate/gate, prints the
-//        SSHGATE_UPDATED marker.
+//	Runner.UpdateGate(alias, reason)
+//	  -> reads the operator's locally-staged gate binary ONCE (hash+bytes)
+//	  -> the v2 approval client submits a signed_admin step committing to
+//	     that SHA-256; the real signer (auto-approve stands in for the
+//	     Telegram tap) releases its signature at Claim
+//	  -> RunPhasedTo streams the exact approved bytes over real SSH
+//	  -> gate handleUpdate re-hashes, ELF/arch/size-checks, backs up to
+//	     gate.bak, atomically replaces ~/.sshgate-gate/gate, prints the
+//	     SSHGATE_UPDATED marker.
 //
 // The ONLY substitution vs. production is the approval backend (auto-approve
 // instead of a live Telegram round-trip) — the daemon's real local-signing
@@ -199,17 +199,10 @@ func TestUpdateGate_Integration_HappyPath(t *testing.T) {
 		t.Fatalf("registry.Add: %v", err)
 	}
 	// update_gate is its own v2 coordinator (A13b c5), wired as production
-	// wires it; the helper's lifecycle is A13b c9's.
-	runner := &tools.Runner{
-		Servers:        servers,
-		Sign:           &signpkg.Client{SocketPath: socket, Timeout: 15 * time.Second},
-		Approvals:      &signpkg.ApprovalClient{SocketPath: socket},
-		SSH:            sshClient,
-		Phased:         sshClient,
-		SSHStdin:       sshClient, // same *ssh.Client as SSH (production wires both)
-		StagedGatePath: newBin,
-		WriteTTLSec:    60,
-	}
+	// wires it.
+	runner := syncRunner(servers, socket, sshClient)
+	runner.SSHStdin = sshClient // same *ssh.Client as SSH (production wires both)
+	runner.StagedGatePath = newBin
 
 	out, err := runner.UpdateGate(ctx, tools.UpdateGateInput{Alias: "upd", Reason: "phase 5 gate update"})
 	if err != nil {
@@ -223,6 +216,9 @@ func TestUpdateGate_Integration_HappyPath(t *testing.T) {
 	}
 	if out.Size != int64(len(newBytes)) {
 		t.Errorf("out.Size=%d; want %d (len of the streamed binary)", out.Size, len(newBytes))
+	}
+	if out.ExecutionStatus != "succeeded" || out.ApprovalStatus != "approved" {
+		t.Errorf("execution_status %q approval_status %q; want succeeded, approved", out.ExecutionStatus, out.ApprovalStatus)
 	}
 
 	// The whole point: the container's gate binary is now the streamed bytes.

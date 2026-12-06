@@ -1,29 +1,35 @@
 //go:build integration
 
-// Phase-2 end-to-end test for SSHGate (task 2.5).
+// Phase-2 end-to-end test for SSHGate (task 2.5; A13b c9 moved it to the
+// v2 approval path).
 //
 // Lock criterion for Phase 2. Wires the REAL stack end-to-end with the
 // only fake being the Telegram API itself (an in-process httptest
 // server we drive from the test):
 //
-//	Runner (real MCP) → sign.Client → signerkit.Daemon (real)
-//	                                    → TelegramBackend (real)
-//	                                    → httptest fake Telegram
-//	                                    → callback injected from test
-//	                                    → daemon signs
-//	Runner → ssh.Client → Docker openssh-server → real gate binary
+//	Runner (real MCP, v2 sync coordinator) → sign.ApprovalClient
+//	  → signerkit.Service (real) + v2 approval lifecycle (file store)
+//	  → TelegramBackend as the lifecycle's notifier (real)
+//	  → httptest fake Telegram: review parts + decision card
+//	  → v:a / v:d tap injected from the test (card handle + challenge)
+//	  → lifecycle decides; Claim mints the signature
+//	Runner → ssh.Client (RunPhasedTo) → Docker openssh-server → real gate
 //	                                              → /tmp/<file> on remote
 //
-// Six scenarios:
-//  1. Approve single write — message rendered, callback resolves,
-//     command runs on remote, audit logged.
-//  2. Deny single write — wrapped ErrDenied, no SSH, audit logged.
-//  3. Bulk approval — RunBatch with 3 commands triggers ONE
-//     sendMessage; one Approve callback resolves; all three run.
-//  4. Wrong-user callback — from.id mismatch is ignored; later real
-//     callback succeeds.
-//  5. Timeout — no callback within 500ms → wrapped ErrTimeout.
-//  6. Goroutine leak — goleak.VerifyNone at the end.
+// Scenarios:
+//  1. Approve single write — parts and card rendered, the approve tap
+//     resolves, the command runs on the remote, card status and audit.
+//  2. Deny single write — wrapped ErrDenied, no SSH, card status, audit.
+//  3. Bulk approval — RunBatch with 3 commands puts ONE decision card in
+//     front of the human; one Approve tap resolves; all three run.
+//  4. Wrong-user callback — a tap from another user is refused and the
+//     request stays pending; the allowed user's tap then succeeds.
+//  5. Pending at the wait's end — default 24 h validity, a short sync
+//     budget and the coordinator's clock past W: approval_pending, the
+//     card still pending, and a later approve tap executes nothing.
+//  6. Timeout — pending_validity = 5m on a clock the test moves past it:
+//     approval_timeout (wrapped ErrTimeout), nothing ran.
+//  7. Goroutine leak — goleak.VerifyNone at the end.
 //
 // If Docker isn't available the test skips cleanly (same pattern as
 // Phase 1).
@@ -40,6 +46,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,7 +56,9 @@ import (
 
 	"go.uber.org/goleak"
 
+	"github.com/karthikeyan5/sshgate/internal/elapsed"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
@@ -65,8 +74,9 @@ import (
 const phase2AllowedUserID = int64(99999)
 
 // phase2ChatID is the DM chat that the test pre-populates into the
-// ChatStore (simulating a prior /start).
-const phase2ChatID = int64(12345)
+// ChatStore (simulating a prior /start). v2 approval cards go only to the
+// allowed user's private chat, whose chat ID is the user's ID.
+const phase2ChatID = phase2AllowedUserID
 
 // fakeTG is an in-process httptest server that speaks just enough of
 // the Telegram Bot API to satisfy TelegramBackend. Inbound updates
@@ -102,9 +112,10 @@ type fakeTGSent struct {
 }
 
 type fakeTGEdit struct {
-	ChatID    int64
-	MessageID int
-	Text      string
+	ChatID      int64
+	MessageID   int
+	Text        string
+	ReplyMarkup string
 }
 
 type fakeTGAnswer struct {
@@ -217,9 +228,10 @@ func (f *fakeTG) replyEditMessage(w http.ResponseWriter, r *http.Request) {
 	chatID, _ := strconv.ParseInt(r.FormValue("chat_id"), 10, 64)
 	mid, _ := strconv.Atoi(r.FormValue("message_id"))
 	text := r.FormValue("text")
+	rm := r.FormValue("reply_markup")
 	f.mu.Lock()
 	f.editedMessages = append(f.editedMessages, fakeTGEdit{
-		ChatID: chatID, MessageID: mid, Text: text,
+		ChatID: chatID, MessageID: mid, Text: text, ReplyMarkup: rm,
 	})
 	f.mu.Unlock()
 	body := fmt.Sprintf(`{"message_id":%d,"chat":{"id":%d,"type":"private"},"date":%d,"text":%q}`,
@@ -247,7 +259,7 @@ func writeTGResult(w http.ResponseWriter, result json.RawMessage) {
 }
 
 // pushCallback injects a callback_query update simulating a button tap.
-// data is the callback payload, e.g. "approve:r_abc123".
+// data is the callback payload, e.g. "v:a:<card handle>:<challenge>".
 func (f *fakeTG) pushCallback(fromID int64, username, data string, messageID int, chatID int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -289,107 +301,70 @@ func (f *fakeTG) answersSnapshot() []fakeTGAnswer {
 
 // --- signer + telegram wiring helpers --------------------------------
 
-// startSignerTelegram boots a real signerkit.Server in a goroutine,
-// wired to a real TelegramBackend pointed at the supplied fakeTG. The
-// ChatStore is pre-populated with phase2ChatID (simulating a prior
-// /start). Returns the socket path, audit log path, the backend (for
-// callers that need to read PanicsTotal etc.), and a cleanup func.
-func startSignerTelegram(t *testing.T, masterKeyPath string, fake *fakeTG, reqTimeout time.Duration) (socketPath, auditPath string, tb *backend.TelegramBackend, cleanup func()) {
+// telegramStackOptions selects the lifecycle's clock and pending validity.
+type telegramStackOptions struct {
+	clock   elapsed.Clock // nil: elapsed.Real()
+	pending time.Duration // zero: main.go's 24 h
+}
+
+// startSignerTelegram boots the real signer stack (helpers_test.go's
+// approvalStack) wired as main.go's attachApprovals wires a Telegram backend:
+// the TelegramBackend is the lifecycle's notifier, its linked legacy notifier
+// carries v1, and its v2 callbacks are attached to the runtime before polling
+// starts. The ChatStore holds the allowed user's private chat (v2 approvals
+// require it), simulating a prior /start. Returns the stack, the backend and
+// a cleanup func that stops polling before the stack closes.
+func startSignerTelegram(t *testing.T, masterKeyPath string, fake *fakeTG, o telegramStackOptions) (*approvalStack, *backend.TelegramBackend, func()) {
 	t.Helper()
-
-	priv, err := signerkit.LoadKey(masterKeyPath)
-	if err != nil {
-		t.Fatalf("LoadKey: %v", err)
-	}
-
-	auditPath = filepath.Join(t.TempDir(), "approvals.log")
-	audit, err := signerkit.OpenAuditLog(auditPath)
-	if err != nil {
-		t.Fatalf("OpenAuditLog: %v", err)
-	}
 
 	store := &backend.MemChatStore{}
 	if err := store.Save(phase2ChatID); err != nil {
 		t.Fatalf("ChatStore seed: %v", err)
 	}
-	tb, err = backend.NewTelegramBackend(backend.TelegramOptions{
+	tb, err := backend.NewTelegramBackend(backend.TelegramOptions{
 		BotToken:       "phase2-test-token",
 		AllowedUserID:  phase2AllowedUserID,
 		ChatStore:      store,
 		APIEndpoint:    fake.URLPattern(),
 		Logger:         log.New(io.Discard, "", 0),
-		RequestTimeout: reqTimeout,
+		RequestTimeout: 15 * time.Second,
 		PollTimeoutSec: 0, // immediate getUpdates returns
 	})
 	if err != nil {
 		t.Fatalf("NewTelegramBackend: %v", err)
 	}
-
-	daemon := &signerkit.Daemon{
-		Key:     priv,
-		Backend: tb,
-		Audit:   audit,
+	legacy, err := backend.NewLinkedTelegramLegacyNotifier(tb)
+	if err != nil {
+		t.Fatalf("NewLinkedTelegramLegacyNotifier: %v", err)
 	}
-	socketPath = filepath.Join(t.TempDir(), "signer.sock")
-	srv := &signerkit.Server{
-		Path:           socketPath,
-		Handler:        daemon,
-		HandlerTimeout: 30 * time.Second,
-	}
-
-	// Two contexts:
-	//   - backendCtx drives the TelegramBackend's polling loop.
-	//   - serverCtx drives the Unix-socket accept loop.
-	// Both share the same cancel so cleanup tears down everything.
+	stack := startApprovalStack(t, masterKeyPath, stackOptions{
+		backend: tb, notifier: tb, legacy: legacy, prepare: legacy.Prepare,
+		clock: o.clock, pending: o.pending,
+		attach: func(r *signerkit.ApprovalRuntime) error { return tb.AttachApprovalCallbacks(r, legacy) },
+	})
 	backendCtx, backendCancel := context.WithCancel(context.Background())
 	if err := tb.Run(backendCtx); err != nil {
 		backendCancel()
-		_ = audit.Close()
+		stack.cleanup()
 		t.Fatalf("TelegramBackend.Run: %v", err)
 	}
-
-	serverCtx, serverCancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	var serveErr error
-	go func() {
-		defer close(done)
-		serveErr = srv.Listen(serverCtx)
-	}()
-
-	// Wait briefly for the socket file so callers can dial without races.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(socketPath); err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-
 	var once sync.Once
-	cleanup = func() {
+	cleanup := func() {
 		once.Do(func() {
-			serverCancel()
-			<-done
+			// Polling stops first (its exit closes the v2 callbacks), then
+			// the stack: socket, runtime (its cards' last edits), service.
 			backendCancel()
-			// Give the backend's polling goroutine a moment to exit
-			// after ctx-cancel. It exits when its current getUpdates
-			// returns (≤ 1s in the fake) or when stopCh closes — the
-			// latter is immediate.
-			waitWithDeadline(t, 3*time.Second, func() bool {
-				return tb.PanicsTotal() >= 0 // sentinel: just give the loop time
-			})
-			_ = audit.Close()
-			if serveErr != nil {
-				t.Logf("signer Listen returned: %v", serveErr)
-			}
+			tb.Wait()
+			stack.cleanup()
 		})
 	}
-	return socketPath, auditPath, tb, cleanup
+	return stack, tb, cleanup
 }
 
 // buildRunner constructs a real tools.Runner around the live signer
-// socket and SSH key, with a registry containing `alias → host:port@user`.
-// Returns the Runner; the caller invokes Run / RunBatch directly.
+// socket and SSH key, wired for the v2 sync path (syncRunner), with a
+// registry containing `alias → host:port@user`. Returns the Runner; the
+// caller invokes Run / RunBatch directly.
 func buildRunner(t *testing.T, socketPath, sshKeyPath string, alias, host string, port int, user string) *tools.Runner {
 	t.Helper()
 
@@ -399,10 +374,6 @@ func buildRunner(t *testing.T, socketPath, sshKeyPath string, alias, host string
 		t.Fatalf("registry.New: %v", err)
 	}
 
-	signClient := &signpkg.Client{
-		SocketPath: socketPath,
-		Timeout:    30 * time.Second,
-	}
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 	sshClient := &sshpkg.Client{
 		KeyPath:        sshKeyPath,
@@ -411,11 +382,11 @@ func buildRunner(t *testing.T, socketPath, sshKeyPath string, alias, host string
 	}
 
 	// The gate fails CLOSED on an empty/mismatched host binding (verify.go —
-	// ErrHostMismatch), so a signed write MUST carry the target's real
-	// host-key fingerprint. Production sources this from the TOFU pin recorded
-	// at provision time; here we pin it the same way (a SSHGATE_VERSION read
-	// populates known_hosts) and store it in Entry.Fingerprint, which
-	// Runner.Run / RunBatch copy into the signed payload's Host.
+	// ErrHostMismatch), and a v2 draft binds every step to the registry's
+	// trusted host fingerprint. Production sources it from the TOFU pin
+	// recorded at provision time; here we pin it the same way (a
+	// SSHGATE_VERSION read populates known_hosts) and store it in
+	// Entry.Fingerprint.
 	pinCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	fp := pinContainerHostFP(pinCtx, t, sshClient, khPath)
@@ -429,27 +400,7 @@ func buildRunner(t *testing.T, socketPath, sshKeyPath string, alias, host string
 	}); err != nil {
 		t.Fatalf("registry.Add: %v", err)
 	}
-
-	return &tools.Runner{
-		Servers:     servers,
-		Sign:        signClient,
-		SSH:         sshClient,
-		WriteTTLSec: 60,
-	}
-}
-
-// waitWithDeadline polls cond every 10ms until it returns true or
-// timeout elapses. It does NOT fail the test on timeout — it's used in
-// cleanup paths where best-effort waiting is appropriate.
-func waitWithDeadline(t *testing.T, timeout time.Duration, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	return syncRunner(servers, socketPath, sshClient)
 }
 
 // requireEventually polls cond until it returns true or timeout
@@ -467,21 +418,137 @@ func requireEventually(t *testing.T, timeout time.Duration, cond func() bool, ms
 	t.Fatalf("requireEventually: "+msg, args...)
 }
 
-// extractRequestID parses the "Request ID: <id>" line from a fake
-// Telegram message body. The backend renders it via formatApprovalMessage.
-// Returns the id or "" if not found.
-func extractRequestID(text string) string {
-	const tag = "Request ID: "
+// callbackData returns every button's callback_data in a reply_markup.
+func callbackData(markup string) []string {
+	var m struct {
+		InlineKeyboard [][]struct {
+			CallbackData string `json:"callback_data"`
+		} `json:"inline_keyboard"`
+	}
+	if json.Unmarshal([]byte(markup), &m) != nil {
+		return nil
+	}
+	var out []string
+	for _, row := range m.InlineKeyboard {
+		for _, b := range row {
+			out = append(out, b.CallbackData)
+		}
+	}
+	return out
+}
+
+// v2Button returns the card's v2 callback with the given prefix ("v:a:"
+// Approve, "v:d:" Deny), or "".
+func v2Button(markup, prefix string) string {
+	for _, d := range callbackData(markup) {
+		if strings.HasPrefix(d, prefix) {
+			return d
+		}
+	}
+	return ""
+}
+
+// cardRequestID parses the "Request: <id> · Card: <handle>" line of a v2
+// decision card or review part (approvalreview.DecisionCard, PackParts).
+func cardRequestID(text string) string {
+	const tag = "Request: "
 	i := strings.Index(text, tag)
 	if i < 0 {
 		return ""
 	}
 	rest := text[i+len(tag):]
-	// Trim at the next newline.
-	if j := strings.IndexByte(rest, '\n'); j >= 0 {
+	if j := strings.IndexAny(rest, " \n"); j >= 0 {
 		rest = rest[:j]
 	}
-	return strings.TrimSpace(rest)
+	return rest
+}
+
+// v2Card is one decision card as the human sees it, with the review parts
+// sent before it.
+type v2Card struct {
+	sent      fakeTGSent
+	requestID string
+	parts     []fakeTGSent
+}
+
+// awaitCard waits for the first v2 decision card (a sendMessage whose
+// keyboard carries a v:d: callback) after the first base sends, and returns
+// it with the review parts that precede it.
+func (f *fakeTG) awaitCard(t *testing.T, base int) v2Card {
+	t.Helper()
+	var card v2Card
+	requireEventually(t, 10*time.Second, func() bool {
+		sent := f.sentSnapshot()
+		for i := base; i < len(sent); i++ {
+			if v2Button(sent[i].ReplyMarkup, "v:d:") == "" {
+				continue
+			}
+			card = v2Card{sent: sent[i], requestID: cardRequestID(sent[i].Text)}
+			for _, p := range sent[base:i] {
+				if cardRequestID(p.Text) == card.requestID {
+					card.parts = append(card.parts, p)
+				}
+			}
+			return true
+		}
+		return false
+	}, "no v2 decision card after send %d", base)
+	if card.sent.ChatID != phase2ChatID {
+		t.Errorf("card ChatID=%d; want the allowed user's private chat %d", card.sent.ChatID, phase2ChatID)
+	}
+	if card.requestID == "" {
+		t.Fatalf("card has no Request: line: %q", card.sent.Text)
+	}
+	return card
+}
+
+// awaitApprove waits until the card offers Approve (the advisory is done:
+// assist revision 1, sent with the card or edited in) and returns its
+// callback data.
+func (f *fakeTG) awaitApprove(t *testing.T, card v2Card) string {
+	t.Helper()
+	data := v2Button(card.sent.ReplyMarkup, "v:a:")
+	if data != "" {
+		return data
+	}
+	requireEventually(t, 10*time.Second, func() bool {
+		for _, e := range f.editsSnapshot() {
+			if e.MessageID == card.sent.MessageID {
+				if d := v2Button(e.ReplyMarkup, "v:a:"); d != "" {
+					data = d
+					return true
+				}
+			}
+		}
+		return false
+	}, "card %d never offered Approve", card.sent.MessageID)
+	return data
+}
+
+// statusEdits returns the texts of every edit of message id that starts
+// with "Approval: " (lifecycle EditStatus) or "signer-derived: ".
+func (f *fakeTG) statusEdits(id int) []string {
+	var out []string
+	for _, e := range f.editsSnapshot() {
+		if e.MessageID == id && (strings.HasPrefix(e.Text, "Approval: ") || strings.HasPrefix(e.Text, "signer-derived: ")) {
+			out = append(out, e.Text)
+		}
+	}
+	return out
+}
+
+// awaitStatus waits for the card's status edit text.
+func (f *fakeTG) awaitStatus(t *testing.T, card v2Card, want string) {
+	t.Helper()
+	requireEventually(t, 10*time.Second, func() bool {
+		return slices.Contains(f.statusEdits(card.sent.MessageID), want)
+	}, "card %d never showed %q (status edits %v)", card.sent.MessageID, want, f.statusEdits(card.sent.MessageID))
+}
+
+// tap pushes a tap of a v2 button on the card from the allowed user, in
+// the allowed user's private chat.
+func (f *fakeTG) tap(card v2Card, data string) {
+	f.pushCallback(phase2AllowedUserID, "operator", data, card.sent.MessageID, phase2ChatID)
 }
 
 // readAuditLines parses the audit log into a slice of records.
@@ -505,15 +572,26 @@ func readAuditLines(t *testing.T, path string) []signerkit.AuditEvent {
 	return out
 }
 
-// findAuditByRequestID returns the first audit event with matching
-// RequestID, or nil.
-func findAuditByRequestID(events []signerkit.AuditEvent, reqID string) *signerkit.AuditEvent {
-	for i := range events {
-		if events[i].RequestID == reqID {
-			return &events[i]
+// awaitAuditDecision waits until the audit log holds the request's v2
+// decision row (transition "decision...", approval.decision == want); the
+// lifecycle's outbox reaches the log asynchronously.
+func awaitAuditDecision(t *testing.T, path, requestID, want string) {
+	t.Helper()
+	var decisions []string
+	requireEventually(t, 10*time.Second, func() bool {
+		decisions = nil
+		for _, ev := range readAuditLines(t, path) {
+			a := ev.Approval
+			if a == nil || a.RequestID != requestID || !strings.HasPrefix(a.Transition, ap.EventDecision) {
+				continue
+			}
+			decisions = append(decisions, a.Decision)
+			if a.Decision == want {
+				return true
+			}
 		}
-	}
-	return nil
+		return false
+	}, "audit log has no %s decision row for request %s (decisions %v)", want, requestID, decisions)
 }
 
 // --- the test -----------------------------------------------------------
@@ -531,67 +609,55 @@ func TestPhase2EndToEnd(t *testing.T) {
 
 	deployGateBinary(t, gatePub)
 
-	// One fake Telegram + one signer stack for scenarios 1–4 with a
-	// generous 15s request timeout. Scenario 5 (Timeout) spins up its
-	// own short-timeout stack so the others aren't held hostage by a
-	// fast-expiring backend.
+	// One fake Telegram + one signer stack (24 h pending validity) for the
+	// tap scenarios. Timeout spins up its own stack on a clock it can move.
 	fakeMain := newFakeTG(t)
-	socketMain, auditMain, _, cleanupMain := startSignerTelegram(t, masterKey, fakeMain, 15*time.Second)
+	stackMain, _, cleanupMain := startSignerTelegram(t, masterKey, fakeMain, telegramStackOptions{})
 	t.Cleanup(cleanupMain)
-	runnerMain := buildRunner(t, socketMain, sshKeyPriv, "test", "127.0.0.1", sshContainerPort, remoteUser)
+	runnerMain := buildRunner(t, stackMain.socket, sshKeyPriv, "test", "127.0.0.1", sshContainerPort, remoteUser)
+
+	type runResult struct {
+		out tools.RunOutput
+		err error
+	}
+	startRun := func(runner *tools.Runner, alias, command, reason string, timeout time.Duration) <-chan runResult {
+		done := make(chan runResult, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			out, err := runner.Run(ctx, tools.RunInput{Alias: alias, Command: command, Reason: reason})
+			done <- runResult{out: out, err: err}
+		}()
+		return done
+	}
+	await := func(t *testing.T, done <-chan runResult, within time.Duration, what string) runResult {
+		t.Helper()
+		select {
+		case res := <-done:
+			return res
+		case <-time.After(within):
+			t.Fatalf("Runner.Run did not return within %s %s", within, what)
+		}
+		return runResult{}
+	}
 
 	t.Run("ApproveSingleWrite", func(t *testing.T) {
 		// Snapshot baselines so we can spot what THIS scenario added.
 		baseSent := len(fakeMain.sentSnapshot())
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		// The runner blocks in its sync wait until the approve tap below.
+		done := startRun(runnerMain, "test", "rm -f /tmp/test-write-1", "phase 2 approved write", 60*time.Second)
 
-		// Launch the runner in a goroutine; it will block in Sign until
-		// we inject the approve callback below.
-		type runResult struct {
-			out tools.RunOutput
-			err error
+		card := fakeMain.awaitCard(t, baseSent)
+		if len(card.parts) == 0 || !strings.Contains(card.parts[0].Text, "rm -f /tmp/test-write-1") {
+			t.Errorf("review parts %+v do not show the command", card.parts)
 		}
-		done := make(chan runResult, 1)
-		go func() {
-			out, err := runnerMain.Run(ctx, tools.RunInput{
-				Alias:   "test",
-				Command: "rm -f /tmp/test-write-1",
-			})
-			done <- runResult{out: out, err: err}
-		}()
+		approve := fakeMain.awaitApprove(t, card)
 
-		// Wait for the approval message to fly out, then extract the
-		// request_id from its body.
-		requireEventually(t, 5*time.Second, func() bool {
-			return len(fakeMain.sentSnapshot()) > baseSent
-		}, "no sendMessage observed within 5s")
-		sent := fakeMain.sentSnapshot()[baseSent]
-		if sent.ChatID != phase2ChatID {
-			t.Errorf("sendMessage ChatID=%d; want %d", sent.ChatID, phase2ChatID)
-		}
-		if !strings.Contains(sent.Text, "rm -f /tmp/test-write-1") {
-			t.Errorf("sendMessage text missing command: %q", sent.Text)
-		}
-		if !strings.Contains(sent.ReplyMarkup, "approve:") || !strings.Contains(sent.ReplyMarkup, "deny:") {
-			t.Errorf("sendMessage reply_markup missing Approve/Deny: %q", sent.ReplyMarkup)
-		}
-		reqID := extractRequestID(sent.Text)
-		if reqID == "" {
-			t.Fatalf("could not parse Request ID from message text: %q", sent.Text)
-		}
+		// Inject the approve tap from the allowed user.
+		fakeMain.tap(card, approve)
 
-		// Inject the approve callback from the allowed user.
-		fakeMain.pushCallback(phase2AllowedUserID, "operator", "approve:"+reqID, sent.MessageID, phase2ChatID)
-
-		// Runner should return success.
-		var res runResult
-		select {
-		case res = <-done:
-		case <-time.After(15 * time.Second):
-			t.Fatalf("Runner.Run did not return within 15s after approve")
-		}
+		res := await(t, done, 30*time.Second, "after approve")
 		if res.err != nil {
 			t.Fatalf("Runner.Run err=%v stdout=%q stderr=%q exit=%d",
 				res.err, res.out.Stdout, res.out.Stderr, res.out.ExitCode)
@@ -605,110 +671,54 @@ func TestPhase2EndToEnd(t *testing.T) {
 		if !res.out.Approved {
 			t.Errorf("Approved=false; want true")
 		}
+		if res.out.RequestID != card.requestID || res.out.ApprovalStatus != "approved" || res.out.ExecutionStatus != "succeeded" {
+			t.Errorf("request %q approval %q execution %q; want the card's request %q approved and succeeded",
+				res.out.RequestID, res.out.ApprovalStatus, res.out.ExecutionStatus, card.requestID)
+		}
 
-		// At least one editMessage was issued (the Approved-by footer).
-		// Subtests share fakeMain so we look for an edit referencing
-		// THIS message_id.
-		requireEventually(t, 3*time.Second, func() bool {
-			for _, e := range fakeMain.editsSnapshot() {
-				if e.MessageID == sent.MessageID && strings.Contains(e.Text, "Approved") {
-					return true
-				}
-			}
-			return false
-		}, "no editMessage with 'Approved' footer for message_id=%d", sent.MessageID)
-
-		// Audit log: one entry for this request_id with status=approved.
-		ev := findAuditByRequestID(readAuditLines(t, auditMain), reqID)
-		if ev == nil {
-			t.Fatalf("audit log has no entry for request_id=%s", reqID)
-		}
-		if ev.Status != "approved" {
-			t.Errorf("audit status=%q; want approved", ev.Status)
-		}
-		if len(ev.Commands) != 1 || ev.Commands[0] != "rm -f /tmp/test-write-1" {
-			t.Errorf("audit commands=%v; want [rm -f /tmp/test-write-1]", ev.Commands)
-		}
+		// The card's status is edited to approved, and the audit log
+		// holds the request's approved decision.
+		fakeMain.awaitStatus(t, card, "Approval: approved")
+		awaitAuditDecision(t, stackMain.auditPath, card.requestID, "approved")
 	})
 
 	t.Run("DenySingleWrite", func(t *testing.T) {
 		baseSent := len(fakeMain.sentSnapshot())
+		done := startRun(runnerMain, "test", "rm -f /tmp/test-write-2", "phase 2 denied write", 60*time.Second)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		type runResult struct {
-			out tools.RunOutput
-			err error
-		}
-		done := make(chan runResult, 1)
-		go func() {
-			out, err := runnerMain.Run(ctx, tools.RunInput{
-				Alias:   "test",
-				Command: "rm -f /tmp/test-write-2",
-			})
-			done <- runResult{out: out, err: err}
-		}()
+		card := fakeMain.awaitCard(t, baseSent)
+		// Inject the DENY tap (Deny is on the card from the start).
+		fakeMain.tap(card, v2Button(card.sent.ReplyMarkup, "v:d:"))
 
-		requireEventually(t, 5*time.Second, func() bool {
-			return len(fakeMain.sentSnapshot()) > baseSent
-		}, "no sendMessage observed within 5s")
-		sent := fakeMain.sentSnapshot()[baseSent]
-		reqID := extractRequestID(sent.Text)
-		if reqID == "" {
-			t.Fatalf("missing Request ID in: %q", sent.Text)
-		}
-
-		// Inject DENY callback.
-		fakeMain.pushCallback(phase2AllowedUserID, "operator", "deny:"+reqID, sent.MessageID, phase2ChatID)
-
-		var res runResult
-		select {
-		case res = <-done:
-		case <-time.After(15 * time.Second):
-			t.Fatalf("Runner.Run did not return within 15s after deny")
-		}
+		res := await(t, done, 30*time.Second, "after deny")
 		if res.err == nil {
 			t.Fatalf("Runner.Run returned nil err on deny; want wrapped ErrDenied. out=%+v", res.out)
 		}
 		if !errors.Is(res.err, signpkg.ErrDenied) {
 			t.Errorf("err does not wrap ErrDenied: %v", res.err)
 		}
+		if res.out.Denial == nil || res.out.Denial.VerdictClass != tools.VerdictApprovalDenied {
+			t.Errorf("Denial = %+v; want %s", res.out.Denial, tools.VerdictApprovalDenied)
+		}
 		// No SSH happens on deny.
-		if len(res.out.Stdout) != 0 {
-			t.Errorf("stdout=%q on deny; should be empty (cmd should never reach remote)", res.out.Stdout)
+		if len(res.out.Stdout) != 0 || len(res.out.ExecutedOrdinals) != 0 {
+			t.Errorf("stdout=%q executed %v on deny; the cmd should never reach the remote", res.out.Stdout, res.out.ExecutedOrdinals)
 		}
-
-		// Audit: one denied entry for this request_id.
-		ev := findAuditByRequestID(readAuditLines(t, auditMain), reqID)
-		if ev == nil {
-			t.Fatalf("audit log has no entry for request_id=%s", reqID)
-		}
-		if ev.Status != "denied" {
-			t.Errorf("audit status=%q; want denied", ev.Status)
-		}
-
-		// editMessageText with denied footer.
-		requireEventually(t, 3*time.Second, func() bool {
-			for _, e := range fakeMain.editsSnapshot() {
-				if e.MessageID == sent.MessageID && strings.Contains(e.Text, "Denied") {
-					return true
-				}
-			}
-			return false
-		}, "no editMessage with 'Denied' footer for message_id=%d", sent.MessageID)
+		fakeMain.awaitStatus(t, card, "Approval: denied")
+		awaitAuditDecision(t, stackMain.auditPath, card.requestID, "denied")
 	})
 
 	t.Run("BulkApproval", func(t *testing.T) {
 		baseSent := len(fakeMain.sentSnapshot())
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
 		type batchResult struct {
 			out tools.RunBatchOutput
 			err error
 		}
 		done := make(chan batchResult, 1)
 		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
 			out, err := runnerMain.RunBatch(ctx, tools.RunBatchInput{
 				Alias: "test",
 				Commands: []string{
@@ -716,44 +726,42 @@ func TestPhase2EndToEnd(t *testing.T) {
 					"touch /tmp/bulk-b",
 					"touch /tmp/bulk-c",
 				},
+				Reason: "phase 2 bulk approval",
 			})
 			done <- batchResult{out: out, err: err}
 		}()
 
-		// Exactly ONE sendMessage with all three commands listed.
-		requireEventually(t, 5*time.Second, func() bool {
-			return len(fakeMain.sentSnapshot()) > baseSent
-		}, "no sendMessage observed within 5s")
-		// Give the backend a beat to ensure no extra sendMessage trails
-		// in (the contract is ONE approval prompt for the whole batch).
-		time.Sleep(100 * time.Millisecond)
-		afterSent := fakeMain.sentSnapshot()
-		newSends := afterSent[baseSent:]
-		if len(newSends) != 1 {
-			t.Fatalf("got %d sendMessages for batch; want exactly 1: %+v", len(newSends), newSends)
-		}
-		sent := newSends[0]
-		for _, c := range []string{"touch /tmp/bulk-a", "touch /tmp/bulk-b", "touch /tmp/bulk-c"} {
-			if !strings.Contains(sent.Text, c) {
-				t.Errorf("batch message missing command %q: %q", c, sent.Text)
+		// Exactly ONE decision card for the whole batch; its review parts
+		// list all three commands.
+		card := fakeMain.awaitCard(t, baseSent)
+		approve := fakeMain.awaitApprove(t, card)
+		cards := 0
+		for _, s := range fakeMain.sentSnapshot()[baseSent:] {
+			if v2Button(s.ReplyMarkup, "v:d:") != "" {
+				cards++
 			}
 		}
-		if !strings.Contains(sent.Text, "3 commands queued") {
-			t.Errorf("batch message missing '3 commands queued': %q", sent.Text)
+		if cards != 1 {
+			t.Fatalf("got %d decision cards for the batch; want exactly 1", cards)
 		}
-		reqID := extractRequestID(sent.Text)
-		if reqID == "" {
-			t.Fatalf("missing Request ID in batch message: %q", sent.Text)
+		var review strings.Builder
+		for _, p := range card.parts {
+			review.WriteString(p.Text)
+		}
+		for _, c := range []string{"touch /tmp/bulk-a", "touch /tmp/bulk-b", "touch /tmp/bulk-c"} {
+			if !strings.Contains(review.String(), c) {
+				t.Errorf("batch review parts missing command %q: %q", c, review.String())
+			}
 		}
 
-		// ONE approve callback resolves the whole batch.
-		fakeMain.pushCallback(phase2AllowedUserID, "operator", "approve:"+reqID, sent.MessageID, phase2ChatID)
+		// ONE approve tap resolves the whole batch.
+		fakeMain.tap(card, approve)
 
 		var res batchResult
 		select {
 		case res = <-done:
-		case <-time.After(20 * time.Second):
-			t.Fatalf("RunBatch did not return within 20s after approve")
+		case <-time.After(30 * time.Second):
+			t.Fatalf("RunBatch did not return within 30s after approve")
 		}
 		if res.err != nil {
 			t.Fatalf("RunBatch err=%v out=%+v", res.err, res.out)
@@ -775,6 +783,9 @@ func TestPhase2EndToEnd(t *testing.T) {
 				t.Errorf("Results[%d] Skipped=true; want false", i)
 			}
 		}
+		if res.out.RequestID != card.requestID || !slices.Equal(res.out.ExecutedOrdinals, []int{1, 2, 3}) {
+			t.Errorf("request %q executed %v; want the card's request %q with [1 2 3]", res.out.RequestID, res.out.ExecutedOrdinals, card.requestID)
+		}
 
 		// All three files exist on the remote.
 		stdout, _, exit, err := directUnsignedSSH(t, sshKeyPriv,
@@ -790,80 +801,47 @@ func TestPhase2EndToEnd(t *testing.T) {
 			!strings.Contains(string(stdout), "/tmp/bulk-c") {
 			t.Errorf("ls bulk output missing one or more files: %q", stdout)
 		}
-
-		// Audit: one entry with all 3 commands.
-		ev := findAuditByRequestID(readAuditLines(t, auditMain), reqID)
-		if ev == nil {
-			t.Fatalf("audit log has no entry for batch request_id=%s", reqID)
-		}
-		if ev.Status != "approved" {
-			t.Errorf("audit status=%q; want approved", ev.Status)
-		}
-		if len(ev.Commands) != 3 {
-			t.Errorf("audit commands=%v; want 3-cmd batch", ev.Commands)
-		}
+		awaitAuditDecision(t, stackMain.auditPath, card.requestID, "approved")
 	})
 
 	t.Run("WrongUserCallbackIgnored", func(t *testing.T) {
 		baseSent := len(fakeMain.sentSnapshot())
 		baseAnswers := len(fakeMain.answersSnapshot())
+		done := startRun(runnerMain, "test", "rm -f /tmp/test-write-4", "phase 2 wrong user", 60*time.Second)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		type runResult struct {
-			out tools.RunOutput
-			err error
-		}
-		done := make(chan runResult, 1)
-		go func() {
-			out, err := runnerMain.Run(ctx, tools.RunInput{
-				Alias:   "test",
-				Command: "rm -f /tmp/test-write-4",
-			})
-			done <- runResult{out: out, err: err}
-		}()
-
-		requireEventually(t, 5*time.Second, func() bool {
-			return len(fakeMain.sentSnapshot()) > baseSent
-		}, "no sendMessage observed within 5s")
-		sent := fakeMain.sentSnapshot()[baseSent]
-		reqID := extractRequestID(sent.Text)
-		if reqID == "" {
-			t.Fatalf("missing Request ID")
-		}
+		card := fakeMain.awaitCard(t, baseSent)
+		approve := fakeMain.awaitApprove(t, card)
 
 		// Wrong user attempts to approve.
 		const wrongUserID = int64(99998)
-		fakeMain.pushCallback(wrongUserID, "stranger", "approve:"+reqID, sent.MessageID, phase2ChatID)
+		fakeMain.pushCallback(wrongUserID, "stranger", approve, card.sent.MessageID, phase2ChatID)
 
-		// The backend should answer with "not authorized" and the
-		// pending request must remain unresolved. Wait briefly to
-		// confirm the run-call did NOT return.
-		requireEventually(t, 3*time.Second, func() bool {
+		// The backend answers "not authorized" before any v2 lookup and the
+		// request stays pending: wait for the answer, then confirm the
+		// run-call did NOT return.
+		requireEventually(t, 5*time.Second, func() bool {
 			for _, a := range fakeMain.answersSnapshot()[baseAnswers:] {
 				if strings.Contains(strings.ToLower(a.Text), "not authorized") {
 					return true
 				}
 			}
 			return false
-		}, "no 'not authorized' callback answer observed")
+		}, "no 'not authorized' answer to the wrong user's tap")
 		select {
 		case res := <-done:
 			t.Fatalf("Runner.Run returned %+v / err=%v after wrong-user callback; should still be pending",
 				res.out, res.err)
-		case <-time.After(300 * time.Millisecond):
+		case <-time.After(500 * time.Millisecond):
 			// good — still pending.
 		}
-
-		// Now inject the REAL approve callback.
-		fakeMain.pushCallback(phase2AllowedUserID, "operator", "approve:"+reqID, sent.MessageID, phase2ChatID)
-
-		var res runResult
-		select {
-		case res = <-done:
-		case <-time.After(15 * time.Second):
-			t.Fatalf("Runner.Run did not return within 15s after authorised approve")
+		if edits := fakeMain.statusEdits(card.sent.MessageID); len(edits) != 0 {
+			t.Fatalf("the wrong user's tap decided the card: %v", edits)
 		}
+
+		// Now inject the REAL approve tap.
+		fakeMain.tap(card, approve)
+
+		res := await(t, done, 30*time.Second, "after the authorised approve")
 		if res.err != nil {
 			t.Fatalf("Runner.Run err=%v after authorised approve", res.err)
 		}
@@ -873,40 +851,84 @@ func TestPhase2EndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("Timeout", func(t *testing.T) {
-		// Fresh signer + telegram pair with a 500ms request timeout.
-		// Reusing the main stack would force every other scenario to
-		// race the same short timeout — cleaner to spin a dedicated one.
-		fakeTO := newFakeTG(t)
-		socketTO, _, _, cleanupTO := startSignerTelegram(t, masterKey, fakeTO, 500*time.Millisecond)
-		t.Cleanup(cleanupTO)
-		runnerTO := buildRunner(t, socketTO, sshKeyPriv, "test-to", "127.0.0.1", sshContainerPort, remoteUser)
+	t.Run("PendingAtWaitEnd", func(t *testing.T) {
+		// Sibling of Timeout: the signer keeps its default 24 h validity,
+		// and the call's wait ends while the request is still pending.
+		// Ruling 19 caps a sync request at 300 s, and the coordinator keeps
+		// waiting to W (sync_claim_deadline - 5 s, held on both clocks) for
+		// any record that expires before W, so a shortened SyncWaitBudget
+		// alone no longer ends the call early (A13b D29). The coordinator's
+		// clock is therefore moved: its elapsed time leaps 306 s, past W's
+		// 305 s cap, while its wall clock and the signer's stay true.
+		baseSent := len(fakeMain.sentSnapshot())
+		runner := buildRunner(t, stackMain.socket, sshKeyPriv, "test-pending", "127.0.0.1", sshContainerPort, remoteUser)
+		clock := &jumpClock{}
+		runner.Clock = clock
+		runner.SyncWaitBudget = 2 * time.Second
+		const marker = "/tmp/test-pending-never-runs"
+		done := startRun(runner, "test-pending", "touch "+marker, "phase 2 pending at the wait's end", 60*time.Second)
 
+		card := fakeMain.awaitCard(t, baseSent)
+		approve := fakeMain.awaitApprove(t, card)
+		clock.JumpElapsed(306 * time.Second)
+
+		res := await(t, done, 15*time.Second, "after its wait ended")
+		if res.err == nil {
+			t.Fatalf("Runner.Run returned nil err with the request pending; out=%+v", res.out)
+		}
+		if res.out.Denial == nil || res.out.Denial.VerdictClass != tools.VerdictApprovalPending {
+			t.Errorf("Denial = %+v; want %s (err %v)", res.out.Denial, tools.VerdictApprovalPending, res.err)
+		}
+		if res.out.RequestID != card.requestID || res.out.ApprovalStatus != "pending" || len(res.out.ExecutedOrdinals) != 0 {
+			t.Errorf("request %q approval %q executed %v; want the card's request %q, pending, nothing executed",
+				res.out.RequestID, res.out.ApprovalStatus, res.out.ExecutedOrdinals, card.requestID)
+		}
+		// The card is still pending: no status edit.
+		if edits := fakeMain.statusEdits(card.sent.MessageID); len(edits) != 0 {
+			t.Fatalf("card decided before the late tap: %v", edits)
+		}
+
+		// A later approve tap decides the record, and the returned call
+		// executes nothing: the signer shows it approved and never claimed,
+		// and the marker never appears on the remote.
+		fakeMain.tap(card, approve)
+		fakeMain.awaitStatus(t, card, "Approval: approved")
+		client := &signpkg.ApprovalClient{SocketPath: stackMain.socket}
+		time.Sleep(2 * time.Second)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		type runResult struct {
-			out tools.RunOutput
-			err error
+		summary, err := client.Get(ctx, card.requestID)
+		if err != nil {
+			t.Fatalf("Get %s: %v", card.requestID, err)
 		}
-		done := make(chan runResult, 1)
-		start := time.Now()
-		go func() {
-			out, err := runnerTO.Run(ctx, tools.RunInput{
-				Alias:   "test-to",
-				Command: "rm -f /tmp/test-timeout",
-			})
-			done <- runResult{out: out, err: err}
-		}()
+		if summary.ApprovalStatus != ap.ApprovalApproved || summary.ExecutionStatus != ap.ExecutionNone {
+			t.Errorf("record approval %q execution %q; want approved and never claimed (%q)",
+				summary.ApprovalStatus, summary.ExecutionStatus, ap.ExecutionNone)
+		}
+		_, stderr, exit, err := directUnsignedSSH(t, sshKeyPriv, "127.0.0.1", sshContainerPort, remoteUser, "ls "+marker)
+		if err != nil || exit == 0 {
+			t.Errorf("ls %s: exit=%d err=%v stderr=%q; the late-approved command must not have run", marker, exit, err, stderr)
+		}
+	})
 
-		var res runResult
-		select {
-		case res = <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("Runner.Run did not return within 5s on a 500ms-timeout backend")
-		}
-		elapsed := time.Since(start)
-		if elapsed > 3*time.Second {
-			t.Errorf("timeout took %s; want under ~1s", elapsed)
+	t.Run("Timeout", func(t *testing.T) {
+		// Fresh signer + Telegram pair with pending_validity = 5m on a
+		// clock this test moves: the request expires by the lifecycle's own
+		// clock (OQ1), and the sync call returns approval_timeout (E26).
+		fakeTO := newFakeTG(t)
+		clock := &jumpClock{}
+		stackTO, _, cleanupTO := startSignerTelegram(t, masterKey, fakeTO, telegramStackOptions{clock: clock, pending: 5 * time.Minute})
+		t.Cleanup(cleanupTO)
+		runnerTO := buildRunner(t, stackTO.socket, sshKeyPriv, "test-to", "127.0.0.1", sshContainerPort, remoteUser)
+
+		done := startRun(runnerTO, "test-to", "rm -f /tmp/test-timeout", "phase 2 timeout", 60*time.Second)
+		card := fakeTO.awaitCard(t, 0)
+
+		start := time.Now()
+		clock.Jump(5*time.Minute + time.Second)
+		res := await(t, done, 15*time.Second, "after the signer's clock passed the request's validity")
+		if elapsed := time.Since(start); elapsed > 10*time.Second {
+			t.Errorf("timeout took %s after the expiry; want a few seconds", elapsed)
 		}
 		if res.err == nil {
 			t.Fatalf("Runner.Run returned nil err on timeout; want wrapped ErrTimeout. out=%+v", res.out)
@@ -914,6 +936,14 @@ func TestPhase2EndToEnd(t *testing.T) {
 		if !errors.Is(res.err, signpkg.ErrTimeout) {
 			t.Errorf("err does not wrap ErrTimeout: %v", res.err)
 		}
+		if res.out.Denial == nil || res.out.Denial.VerdictClass != tools.VerdictApprovalTimeout {
+			t.Errorf("Denial = %+v; want %s", res.out.Denial, tools.VerdictApprovalTimeout)
+		}
+		if res.out.RequestID != card.requestID || res.out.ApprovalStatus != "expired" || len(res.out.ExecutedOrdinals) != 0 {
+			t.Errorf("request %q approval %q executed %v; want the card's request %q expired with nothing executed",
+				res.out.RequestID, res.out.ApprovalStatus, res.out.ExecutedOrdinals, card.requestID)
+		}
+		fakeTO.awaitStatus(t, card, "Approval: expired")
 	})
 
 	t.Run("NoGoroutineLeaks", func(t *testing.T) {

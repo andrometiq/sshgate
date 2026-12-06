@@ -5,14 +5,16 @@
 // This is the lock criterion for Phase 1: it proves the entire
 // cryptographic loop works against real components — real Docker
 // SSH target, real gate binary on the remote, real signer
-// daemon (StubBackend that always denies), real MCP run tool.
+// daemon (v2 approval lifecycle whose scripted notifier denies every
+// card), real MCP run tool.
 //
 // Four scenarios:
 //
 //  1. Read path — Runner.Run("df -h") → exit 0, non-empty stdout,
-//     Kind=read, Approved=false. (No sign call happens at all.)
-//  2. Write denied — Runner.Run("rm /tmp/foo") → wraps ErrDenied.
-//     StubBackend denies; the cmd never reaches the remote.
+//     Kind=read, Approved=false. (No signer call happens at all.)
+//  2. Write denied — Runner.Run("rm /tmp/foo") → wraps ErrDenied
+//     through the v2 denial mapping. The scripted notifier denies the
+//     card; the cmd never reaches the remote.
 //  3. Direct unsigned SSH bypass — dial the container with the
 //     SSHGate key and run "rm /tmp/x" without a SSHGATE_SIG prefix.
 //     gate exits 77 ("write commands require a SSHGATE_SIG
@@ -27,12 +29,15 @@ package integration_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/goleak"
 
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
 func TestPhase1EndToEnd(t *testing.T) {
@@ -53,12 +58,12 @@ func TestPhase1EndToEnd(t *testing.T) {
 
 	deployGateBinary(t, gatePub)
 
-	socketPath, signerCleanup := startSigner(t, masterKey)
+	socketPath, notifier, signerCleanup := startSigner(t, masterKey)
 	t.Cleanup(signerCleanup)
 
 	t.Run("ReadPathSucceeds", func(t *testing.T) {
 		out, err := runMCPRunTool(t, socketPath, sshKeyPriv,
-			"test", "127.0.0.1", sshContainerPort, remoteUser, "df -h")
+			"test", "127.0.0.1", sshContainerPort, remoteUser, "df -h", "")
 		if err != nil {
 			t.Fatalf("Runner.Run(df -h) err=%v stdout=%q stderr=%q exit=%d",
 				err, out.Stdout, out.Stderr, out.ExitCode)
@@ -75,11 +80,14 @@ func TestPhase1EndToEnd(t *testing.T) {
 		if out.Approved {
 			t.Errorf("Approved=true on a read; want false (no sign should be solicited)")
 		}
+		if cards, _, _ := notifier.seen(); cards != 0 {
+			t.Errorf("a read put %d approval cards in front of the human; want none", cards)
+		}
 	})
 
-	t.Run("WriteDeniedByStubBackend", func(t *testing.T) {
+	t.Run("WriteDeniedByScriptedNotifier", func(t *testing.T) {
 		out, err := runMCPRunTool(t, socketPath, sshKeyPriv,
-			"test", "127.0.0.1", sshContainerPort, remoteUser, "rm /tmp/foo")
+			"test", "127.0.0.1", sshContainerPort, remoteUser, "rm /tmp/foo", "phase 1 denied write")
 		if err == nil {
 			t.Fatalf("Runner.Run(rm /tmp/foo) returned nil; want ErrDenied. stdout=%q exit=%d",
 				out.Stdout, out.ExitCode)
@@ -90,15 +98,28 @@ func TestPhase1EndToEnd(t *testing.T) {
 		if out.Kind != "write" {
 			t.Errorf("Kind=%q; want write", out.Kind)
 		}
-		// Approved should be false — sign never returned approval.
+		// Approved should be false — the human denied the card.
 		if out.Approved {
 			t.Errorf("Approved=true on a denied write; want false")
+		}
+		if out.Denial == nil || out.Denial.VerdictClass != tools.VerdictApprovalDenied {
+			t.Errorf("Denial = %+v; want %s", out.Denial, tools.VerdictApprovalDenied)
+		}
+		if out.RequestID == "" || out.ApprovalStatus != "denied" || len(out.ExecutedOrdinals) != 0 {
+			t.Errorf("request %q approval_status %q executed %v; want a denied request with nothing executed",
+				out.RequestID, out.ApprovalStatus, out.ExecutedOrdinals)
 		}
 		// stdout must be empty — the command must never have reached
 		// the remote. (If it did, this is a security bug.)
 		if len(out.Stdout) != 0 {
 			t.Errorf("stdout=%q on denied write; should be empty (cmd should never reach remote)", out.Stdout)
 		}
+		// The denial came from the card: the notifier saw it and the
+		// lifecycle edited its status to denied.
+		requireEventually(t, 5*time.Second, func() bool {
+			_, statuses, _ := notifier.seen()
+			return slices.Contains(statuses, "denied")
+		}, "the denied card never got its denied status")
 	})
 
 	t.Run("DirectUnsignedSSHBypassRefused", func(t *testing.T) {

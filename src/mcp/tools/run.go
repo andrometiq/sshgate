@@ -48,9 +48,11 @@ type RunInput struct {
 	// non-empty reason. Use it sparingly — the raw secret then reaches the AI
 	// provider and the approval chat. Default false.
 	Reveal bool `json:"reveal,omitempty" jsonschema:"request SECRET-REVEAL: run this one command's output WITHOUT redaction (raw secrets reach the agent). Requires reason. Single command only. Default false."`
-	// Reason is the mandatory human-readable justification shown in the
-	// reveal or network approval. Required for either capability.
-	Reason string `json:"reason,omitempty" jsonschema:"why this reveal or network access is needed (required when reveal=true or network=true; shown to the human approver)"`
+	// Reason is the agent-stated intent for the whole request (spec E12): one
+	// request-level field, required for any approval (a write, a reveal, a
+	// network read) and shown to the approver as unverified. It is not the
+	// output's Reason (the classifier's or denial's reason).
+	Reason string `json:"reason,omitempty" jsonschema:"Agent-stated intent for the whole request (required for any approval; 1–500 bytes, one line). Shown to the approver as unverified."`
 	// MaxOutputBytes optionally overrides the per-command output byte cap for
 	// THIS call. Each of stdout and stderr is independently truncated to this
 	// many bytes (a truncation marker naming the dropped/total byte counts is

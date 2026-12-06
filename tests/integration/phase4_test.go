@@ -11,23 +11,23 @@
 //     line into the command="..." forced-command line, locking it down.
 //  2. run (read): proves gate is in the loop and routes a read
 //     directly.
-//  3. revoke_server: signs SSHGATE_REVOKE via an auto-approve signer
-//     backend, ships it; gate strips its own authorized_keys line
-//     and removes ~/.sshgate-gate/.
+//  3. revoke_server: its v2 sync coordinator submits the SSHGATE_REVOKE
+//     step, the auto-approve notifier approves the card, Claim releases the
+//     signature, RunPhasedTo ships it; gate strips its own authorized_keys
+//     line and removes ~/.sshgate-gate/.
 //  4. Confirm cleanup: the BOOTSTRAP key still works (proving
 //     authorized_keys was not destroyed); ~/.sshgate-gate/ is gone; the MCP
 //     registry no longer holds the alias.
 //
-// The test runs end-to-end with the REAL signerkit.Server (auto-approve
-// backend), REAL sign.Client, REAL ssh.Client, REAL gate binary.
-// Only the human-tap stage is replaced by an in-process auto-approver,
-// which keeps the focus on the revoke flow rather than re-testing
-// Telegram (Phase-2 covers that).
+// The test runs end-to-end with the REAL signer (v2 approval lifecycle),
+// REAL approval client, REAL ssh.Client, REAL gate binary. Only the
+// human-tap stage is replaced by an in-process auto-approver, which keeps
+// the focus on the revoke flow rather than re-testing Telegram (Phase-2
+// covers that).
 package integration_test
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -35,17 +35,18 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
-	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
-// autoApproveBackend is a Backend that approves every request as soon
-// as Request is called. It exists for Phase-4: the revoke flow needs a
-// signed SSHGATE_REVOKE but doesn't need to re-test the Telegram tap
-// (Phase-2 covers that). Goroutine bookkeeping ensures all approvers
-// finish before the test exits so goleak is clean.
+// autoApproveBackend is a v1 Backend that approves every request as soon
+// as Request is called. Since A13b the write tools use the v2 lifecycle;
+// only phase-5's TamperedStreamRefused still signs through v1 (it calls
+// sign.Client.Sign directly to hand-build a tampered stream). Goroutine
+// bookkeeping ensures all approvers finish before the test exits so goleak
+// is clean.
 type autoApproveBackend struct {
 	mu      sync.Mutex
 	wg      sync.WaitGroup
@@ -177,43 +178,19 @@ func (a *autoApproveBackend) Close() {
 	a.wg.Wait()
 }
 
-// startSignerAutoApprove boots a real signerkit.Server backed by the
-// auto-approve backend. Returns the socket path and a cleanup func.
+// startSignerAutoApprove boots the real signer stack (helpers_test.go's
+// approvalStack: the v2 approval lifecycle on a file store, as main.go wires
+// it) whose scripted notifier approves every card once it offers Approve, the
+// tap a human would make. v1 requests (TamperedStreamRefused's direct Sign)
+// still reach the auto-approve backend. Returns the socket path and a cleanup
+// func.
 func startSignerAutoApprove(t *testing.T, masterKeyPath string) (string, func()) {
 	t.Helper()
-	priv, err := signerkit.LoadKey(masterKeyPath)
-	if err != nil {
-		t.Fatalf("LoadKey: %v", err)
-	}
-	auditPath := filepath.Join(t.TempDir(), "approvals.log")
-	audit, err := signerkit.OpenAuditLog(auditPath)
-	if err != nil {
-		t.Fatalf("OpenAuditLog: %v", err)
-	}
 	be := newAutoApproveBackend()
-	daemon := &signerkit.Daemon{Key: priv, Backend: be, Audit: audit}
-	socketPath := filepath.Join(t.TempDir(), "signer.sock")
-	srv := &signerkit.Server{Path: socketPath, Handler: daemon, HandlerTimeout: 15 * time.Second}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = srv.Listen(ctx)
-	}()
-	// Wait briefly for the socket file to appear.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(socketPath); err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return socketPath, func() {
-		cancel()
-		<-done
+	stack, _ := startScriptedSigner(t, masterKeyPath, be, ap.VoteApprove)
+	return stack.socket, func() {
+		stack.cleanup()
 		be.Close()
-		_ = audit.Close()
 	}
 }
 
@@ -241,19 +218,10 @@ func TestPhase4RevokeServer_FullCycle(t *testing.T) {
 		KnownHostsPath: khPath,
 		Timeout:        15 * time.Second,
 	}
-	signClient := &signpkg.Client{SocketPath: socketPath, Timeout: 15 * time.Second}
 
 	// revoke_server is its own v2 coordinator (A13b c5), wired as
-	// production wires it; the helper's lifecycle is A13b c9's.
-	runner := &tools.Runner{
-		Servers:        servers,
-		Sign:           signClient,
-		Approvals:      &signpkg.ApprovalClient{SocketPath: socketPath},
-		SSH:            sshClient,
-		Phased:         sshClient,
-		WriteTTLSec:    60,
-		SignerSockPath: socketPath,
-	}
+	// production wires it.
+	runner := syncRunner(servers, socketPath, sshClient)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()

@@ -138,7 +138,8 @@ The gate FAILS CLOSED: a command is treated as a read ONLY when every part of it
 - If a command you intended as a read is refused as a write, simplify it (drop the redirect/compound/uncommon tool) rather than retrying.
 - For genuine writes, batch them into run_batch so all writes in a task share ONE approval tap, and always show the user the planned writes first.
 - Writes to a read-only (Tier-1) server are refused locally before any tap.
-- Every write result now carries a "reason" naming the segment/rule that made it a write. If a command you meant as a read shows a write reason, rephrase per the reason — this now covers sed scripts, uncommon tools, redirects and substitutions, not just the cases listed above.`
+- Every request that needs approval takes an INPUT "reason": your stated intent for the whole request, one line, 1–500 bytes. It is required for a write (run or run_batch), a reveal, a network read, revoke_server, update_gate, request_grant and transfer; one reason covers the whole request. The approver sees it marked as unverified, so state plainly what you are doing and why. A plain read needs none.
+- The OUTPUT "reason" is a different field: on a write result it names the segment/rule that made the command a write, or why it was denied. If a command you meant as a read shows a write reason, rephrase per that reason — this covers sed scripts, uncommon tools, redirects and substitutions, not just the cases listed above.`
 
 // Server is the MCP front-end. It owns a single tool implementation
 // (the Runner) and is configured by main. Logger is the operator-side
