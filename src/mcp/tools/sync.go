@@ -186,12 +186,13 @@ func (j *syncJob) execute(ctx context.Context) syncResult {
 	w := deadline.Add(-syncClaimSlack)
 	acquired := j.now()
 	budget := approvalplan.Acquire(acquired, w, j.r.syncWaitBudget())
+	toW := approvalplan.Acquire(acquired, w, approvalplan.SyncClaimWindow-syncClaimSlack)
 	waitEnd := budget
 	if !j.summary.RequestExpiresAt.After(w) {
 		// ORCH ruling (F3, OQ1 over E26's 300 s end): the request expires
 		// before W, so the wait runs on to W and sees the expiry; the budget
 		// alone ends about a second before the signer commits it.
-		waitEnd = approvalplan.Acquire(acquired, w, approvalplan.SyncClaimWindow-syncClaimSlack)
+		waitEnd = toW
 	}
 	if res, ok := j.wait(ctx, waitEnd); !ok {
 		return res
@@ -200,7 +201,7 @@ func (j *syncJob) execute(ctx context.Context) syncResult {
 	if budget.Passed(j.now()) {
 		claimEnd = waitEnd // approved after the budget, still inside W
 	}
-	sentAt, claim, res, ok := j.claim(ctx, claimEnd)
+	sentAt, claim, res, ok := j.claim(ctx, claimEnd, toW)
 	if !ok {
 		return res
 	}
@@ -236,6 +237,9 @@ func (j *syncJob) submit(ctx context.Context) (syncResult, bool) {
 			unknown = true
 		case wireCode(err, approvalplan.CodeSubmitWindowClosed):
 			return j.tooBusy(), false
+		case unknown && restarting(err):
+			// A restart is the usual cause of a lost answer: resend the same
+			// draft until it settles or the bound ends (ORCH ruling on F5).
 		case unknown:
 			return j.undelivered(err), false
 		default:
@@ -321,11 +325,19 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 		now := j.now()
 		left := min(end.WallEnd.Sub(now.Wall), end.ElapsedEnd-now.Elapsed)
 		expires := j.summary.RequestExpiresAt.UTC().Format(time.RFC3339)
-		if left <= 0 && restarting(last) {
+		lapsed := !now.Wall.Before(j.summary.RequestExpiresAt) // at W after an OQ1 extension
+		switch {
+		case left > 0:
+		case lapsed && restarting(last):
+			return j.end(VerdictApprovalPending, "Approval request %s was pending when last seen and its validity ended at %s, but the signer could not be reached to confirm it expired before this call's wait ended (%v). Nothing ran, and this call will not run it. Do not resubmit; ask the user to check the signer.",
+				id, expires, last), false
+		case lapsed:
+			return j.end(VerdictApprovalPending, "Approval request %s was still pending when its validity ended at %s, and the signer had not confirmed it expired when this call's wait ended. Nothing ran, and this call will not run it. Do not resubmit; ask the user to check the signer.",
+				id, expires), false
+		case restarting(last):
 			return j.end(VerdictApprovalPending, "Approval request %s may still be pending until %s, but the signer could not be reached before this call's wait ended (%v). Nothing ran. This synchronous call has returned, so a later approval will not execute it. Do not resubmit. Ask the user to check the signer, then deny the request or approve a fresh one.",
 				id, expires, last), false
-		}
-		if left <= 0 {
+		default:
 			return j.end(VerdictApprovalPending, "Approval request %s is still pending until %s. Nothing ran. This synchronous call has returned, so a later approval will not execute it. Do not resubmit. Ask the user to deny it, or to approve a fresh request while you wait.",
 				id, expires), false
 		}
@@ -379,10 +391,11 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 	return j.end(VerdictSignerUnreachable, "approval request %s ended without a decision (%s %s); nothing ran", id, j.summary.ApprovalStatus, j.summary.TerminalReason), false
 }
 
-// claim Claims only after approved, retrying inside end (E25, E26). sentAt is
-// both clocks sampled before the Claim that returned signatures. A call that
-// ends after a Claim may have released them sends the negative report.
-func (j *syncJob) claim(ctx context.Context, end approvalplan.Held) (approvalplan.Now, approvalwire.ClaimAnswer, syncResult, bool) {
+// claim Claims only after approved, retrying inside end, and never once toW
+// has passed (E25, E26). sentAt is both clocks sampled before the Claim that
+// returned signatures. A call that ends after a Claim may have released them
+// sends the negative report.
+func (j *syncJob) claim(ctx context.Context, end, toW approvalplan.Held) (approvalplan.Now, approvalwire.ClaimAnswer, syncResult, bool) {
 	id := j.draft.RequestID
 	var backoff syncBackoff
 	var last error
@@ -395,7 +408,10 @@ func (j *syncJob) claim(ctx context.Context, end approvalplan.Held) (approvalpla
 	}
 	for first := true; ; first = false {
 		sentAt := j.now()
-		if !first && end.Passed(sentAt) {
+		if first && toW.Passed(sentAt) {
+			return sentAt, approvalwire.ClaimAnswer{}, j.end(VerdictApprovalPending, "Approval request %s was approved, but the approval reached this call only after its wait ended, so it did not claim the signatures. Nothing ran, and this call will not run it. Do not resubmit; ask the user to check the signer.", id), false
+		}
+		if !first && (end.Passed(sentAt) || toW.Passed(sentAt)) {
 			cause := "could not release signatures before this call's wait ended"
 			switch {
 			case last == nil:

@@ -542,7 +542,7 @@ func gateDenyNoteFor(r tools.CommandResult, othersExecuted bool) string {
 		return "gate reported its read jail unavailable (exit 77): the command may have run; do not retry it. Ask a human to run `~/.sshgate-gate/gate doctor` on the host."
 	}
 	if r.ExitCode == 65 && othersExecuted {
-		return "gate refused (signature) (exit 65) after other steps of this batch ran: check sshgate.status and the host's signature configuration. Do not resubmit the batch: that would run those steps again."
+		return "gate refused (signature) (exit 65); other steps of this batch ran: check sshgate.status and the host's signature configuration. Do not resubmit the batch: that would run those steps again."
 	}
 	switch r.ExitCode {
 	case 77:

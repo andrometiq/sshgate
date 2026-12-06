@@ -174,7 +174,7 @@ func TestFormatRunBatchSummary_GateNotesFollowE10(t *testing.T) {
 		{Command: "systemctl restart app", Kind: "write", Status: "failed", ExitCode: 65},
 		{Command: "systemctl restart web", Kind: "write", Status: "succeeded"},
 	}}
-	if got := formatRunBatchSummary(runOn); !strings.Contains(got, "gate refused (signature) (exit 65) after other steps of this batch ran") || strings.Contains(got, "retry") {
+	if got := formatRunBatchSummary(runOn); !strings.Contains(got, "gate refused (signature) (exit 65); other steps of this batch ran") || strings.Contains(got, "after other steps") || strings.Contains(got, "retry") {
 		t.Errorf("first-step 65 with a later step run, summary = %q; want no retry advice", got)
 	}
 	jail := tools.CommandResult{Kind: "write", Status: "failed", ExitCode: 77,

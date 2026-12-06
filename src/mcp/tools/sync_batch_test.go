@@ -263,8 +263,9 @@ func TestRunBatchSync_SignatureRefusalRetryOnlyWhenNoOtherStepRan(t *testing.T) 
 				}
 				return
 			}
-			if (out.Denial != nil && out.Denial.Retryable) || strings.Contains(stderr, "retry") ||
-				!strings.Contains(stderr, "gate refused (signature) (exit 65) after other steps of this batch ran") {
+			// N4: "after" would say the others ran first; for step 1 they ran later.
+			if (out.Denial != nil && out.Denial.Retryable) || strings.Contains(stderr, "retry") || strings.Contains(stderr, "after other steps") ||
+				!strings.Contains(stderr, "gate refused (signature) (exit 65); other steps of this batch ran") {
 				t.Fatalf("another step ran: Denial %+v, stderr %q; want no retry advice", out.Denial, stderr)
 			}
 		})
@@ -327,9 +328,9 @@ func TestRunBatchSync_EndingsBeforeDispatch(t *testing.T) {
 		{"signer incompatible", func(a *fakeApprovals) {
 			a.fail = func(string, int) error { return fmt.Errorf("%w: unsupported kind", approvalwire.ErrSignerIncompatible) }
 		}, tools.VerdictSignerIncompatible, "cannot serve this approval request", []string{"submit"}},
-		{"still pending at the budget's end", func(a *fakeApprovals) {
+		{"still pending at W, its validity ended (N2)", func(a *fakeApprovals) {
 			a.decision = approvalplan.ApprovalPending
-		}, tools.VerdictApprovalPending, "is still pending until", nil},
+		}, tools.VerdictApprovalPending, "was still pending when its validity ended at", nil},
 		{"approved, then expired before release", func(a *fakeApprovals) {
 			a.claimStatus = approvalplan.ClaimExpired
 		}, tools.VerdictExpiredUnexecuted, "signatures expired before the signer released them", []string{"submit", "claim", "report"}},

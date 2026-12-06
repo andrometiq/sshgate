@@ -322,26 +322,39 @@ func TestRunSync_SubmitPhaseBound(t *testing.T) {
 // step back does not extend it, a wall step forward past
 // sync_claim_deadline - 5 s ends it. A still-pending request returns
 // approval_pending with nothing run and no Claim; every Wait is at most 55 s.
-// The record here outlives W, so the budget is what ends the wait (an OQ1
-// record that expires first is TestRunSync_OQ1ExpiryIsSeenBeforeW's).
+// A 24 h record outlives W, so the budget ends the wait. An OQ1 record
+// (300 s) extends the wait to W, which is held on both clocks too (N1): a
+// wall step back ends it at 305 s of E, before the signer's stepped wall
+// expires the record, and a wall step forward past W ends it at once, with a
+// sentence that does not call a lapsed validity pending (N2).
 func TestRunSync_WaitBudgetOnTwoClocks(t *testing.T) {
 	t.Parallel()
+	const pendingUntil, lapsed = "is still pending until", "was still pending when its validity ended at"
 	for _, tc := range []struct {
 		name       string
 		step       time.Duration
 		budget     time.Duration
 		minE, maxE time.Duration
+		oq1        bool
+		sentence   string
 	}{
-		{"no step", 0, 0, 299 * time.Second, 300 * time.Second},
-		{"wall back 7 min", -7 * time.Minute, 0, 299 * time.Second, 300 * time.Second},
-		{"wall forward past W", 6 * time.Minute, 0, 0, 56 * time.Second},
-		{"short budget", 0, 30 * time.Second, 29 * time.Second, 30 * time.Second},
+		{"no step", 0, 0, 299 * time.Second, 300 * time.Second, false, pendingUntil},
+		{"wall back 7 min", -7 * time.Minute, 0, 299 * time.Second, 300 * time.Second, false, pendingUntil},
+		{"wall forward past W", 6 * time.Minute, 0, 0, 56 * time.Second, false, pendingUntil},
+		{"short budget", 0, 30 * time.Second, 29 * time.Second, 30 * time.Second, false, pendingUntil},
+		{"OQ1 record, wall back 7 min", -7 * time.Minute, 0, 304 * time.Second, 305 * time.Second, true, pendingUntil},
+		{"OQ1 record, wall forward past W", 6 * time.Minute, 0, 0, 56 * time.Second, true, lapsed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newSyncFixture(t)
 			fx.runner.SyncWaitBudget = tc.budget
 			a := fx.approvals
 			a.decision, a.validity = approvalplan.ApprovalPending, 24*time.Hour
+			if tc.oq1 {
+				// The draft's 300 s; the fake expires it on its own (stepped)
+				// wall only on the step back, so the forward row reaches W.
+				a.validity, a.expire = 0, tc.step < 0
+			}
 			a.fail = func(kind string, n int) error {
 				if kind == "wait" && n == 1 {
 					fx.clock.StepWall(tc.step)
@@ -351,7 +364,7 @@ func TestRunSync_WaitBudgetOnTwoClocks(t *testing.T) {
 			out, err := fx.runner.Run(context.Background(), syncWrite())
 			spent := fx.clock.Elapsed()
 			if err == nil || verdict(out) != tools.VerdictApprovalPending || out.ApprovalStatus != "pending" || out.RequestID == "" ||
-				!strings.Contains(err.Error(), "is still pending until") || a.count("claim") != 0 || fx.phased.count() != 0 || spent < tc.minE || spent > tc.maxE {
+				!strings.Contains(err.Error(), tc.sentence) || (tc.sentence == lapsed && strings.Contains(err.Error(), "pending until")) || a.count("claim") != 0 || fx.phased.count() != 0 || spent < tc.minE || spent > tc.maxE {
 				t.Fatalf("Run = %+v, %v; E spent %v; calls %v", out, err, spent, a.calls)
 			}
 			for _, w := range a.waits {

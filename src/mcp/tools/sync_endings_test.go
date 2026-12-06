@@ -33,38 +33,42 @@ func undecodable(kind string) error {
 // ending is the verdict-undelivered text until an answer settles it, never
 // "nothing ran, retry once it is serving". Get's not_found does not settle it,
 // because Get reads the published view; a Summary or submit_window_closed does.
+// A restarting signer (dial failure, lifecycle_unavailable) is waited out to
+// the Submit bound (N5), so the ending then names the closed window.
 func TestRunSync_UnknownSubmitStaysUnknown(t *testing.T) {
 	t.Parallel()
+	const bound = "its submit window closed; last answer: "
 	for _, tc := range []struct {
 		name  string
 		setup func(fx *syncFixture)
 		calls []string
+		cause string
 	}{
-		{"storage_uncertain, then a dial failure", func(fx *syncFixture) {
+		{"storage_uncertain, then a dial failure to the bound", func(fx *syncFixture) {
 			fx.approvals.fail = func(kind string, n int) error {
 				if n == 1 {
 					return fakeWireError(approvalplan.CodeStorageUncertain)
 				}
 				return errDial
 			}
-		}, []string{"submit", "submit"}},
-		{"storage_uncertain, then lifecycle_unavailable", func(fx *syncFixture) {
+		}, nil, bound + errDial.Error()},
+		{"storage_uncertain, then lifecycle_unavailable to the bound", func(fx *syncFixture) {
 			fx.approvals.fail = func(kind string, n int) error {
 				if n == 1 {
 					return fakeWireError(approvalplan.CodeStorageUncertain)
 				}
 				return fakeWireError(approvalplan.CodeLifecycleUnavailable)
 			}
-		}, []string{"submit", "submit"}},
-		{"lost, then Get cannot dial", func(fx *syncFixture) {
+		}, nil, bound},
+		{"lost, then unreachable to the bound", func(fx *syncFixture) {
 			fx.approvals.lose = func(n int) bool { return n == 1 }
-			fx.approvals.fail = func(kind string, _ int) error {
-				if kind == "get" {
+			fx.approvals.fail = func(kind string, n int) error {
+				if kind == "get" || n > 1 {
 					return errDial
 				}
 				return nil
 			}
-		}, []string{"submit", "get"}},
+		}, nil, bound + errDial.Error()},
 		{"lost, then Get answers record_corrupt", func(fx *syncFixture) {
 			fx.approvals.lose = func(n int) bool { return n == 1 }
 			fx.approvals.fail = func(kind string, _ int) error {
@@ -73,10 +77,10 @@ func TestRunSync_UnknownSubmitStaysUnknown(t *testing.T) {
 				}
 				return nil
 			}
-		}, []string{"submit", "get"}},
+		}, []string{"submit", "get"}, ""},
 		{"undecodable answer, Get undecodable too", func(fx *syncFixture) {
 			fx.approvals.garble = func(kind string, _ int) error { return undecodable(kind) }
-		}, []string{"submit", "get"}},
+		}, []string{"submit", "get"}, ""},
 		{"lost, Get not_found, then busy until the bound", func(fx *syncFixture) {
 			fx.approvals.fail = func(kind string, n int) error {
 				switch {
@@ -87,11 +91,11 @@ func TestRunSync_UnknownSubmitStaysUnknown(t *testing.T) {
 				}
 				return nil
 			}
-		}, nil},
+		}, nil, ""},
 		{"storage_uncertain, then the call is canceled", func(fx *syncFixture) {
 			fx.approvals.fail = func(string, int) error { return fakeWireError(approvalplan.CodeStorageUncertain) }
 			fx.runner.SyncSleep = func(context.Context, time.Duration) error { return context.Canceled }
-		}, []string{"submit"}},
+		}, []string{"submit"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newSyncFixture(t)
@@ -106,6 +110,32 @@ func TestRunSync_UnknownSubmitStaysUnknown(t *testing.T) {
 			}
 			if tc.calls != nil && !slices.Equal(a.calls, tc.calls) {
 				t.Fatalf("calls %v; want %v", a.calls, tc.calls)
+			}
+			if tc.cause != "" && (!strings.Contains(err.Error(), tc.cause) || len(a.drafts) < 10) {
+				t.Fatalf("err = %v after %d Submits; want the bound's ending, %q", err, len(a.drafts), tc.cause)
+			}
+		})
+	}
+	for _, restart := range []error{errDial, fakeWireError(approvalplan.CodeLifecycleUnavailable)} {
+		t.Run(fmt.Sprintf("lost, then a restart (%v) that ends inside the bound: the job runs once", restart), func(t *testing.T) {
+			fx := newSyncFixture(t)
+			a := fx.approvals
+			a.lose = func(n int) bool { return n == 1 }
+			a.fail = func(kind string, n int) error {
+				if kind == "get" || (kind == "submit" && n > 1 && n <= 3) {
+					return restart
+				}
+				return nil
+			}
+			out, err := fx.runner.Run(context.Background(), syncWrite())
+			want := []string{"submit", "get", "submit", "submit", "submit", "claim", "report"}
+			if err != nil || out.Denial != nil || fx.phased.count() != 1 || len(a.reports) != 1 || !slices.Equal(a.calls, want) {
+				t.Fatalf("Run = %+v, %v; calls %v; want %v", out, err, a.calls, want)
+			}
+			for _, d := range a.drafts {
+				if !sameDraft(d, a.drafts[0]) {
+					t.Fatal("a resend changed the draft")
+				}
 			}
 		})
 	}
@@ -174,6 +204,35 @@ func TestRunSync_OQ1ExpiryIsSeenBeforeW(t *testing.T) {
 		if verdict(out) != tools.VerdictApprovalPending || err == nil || a.count("claim") != 0 || a.count("get") == 0 ||
 			fx.clock.Wall().Before(w) || fx.clock.Wall().After(w.Add(time.Second)) {
 			t.Fatalf("Run = %+v, %v; ended %v after W; calls %v", out, err, fx.clock.Wall().Sub(w), a.calls)
+		}
+		// N2: at W the validity has ended, so the text names it as ended.
+		expires := a.summary.RequestExpiresAt.UTC().Format(time.RFC3339)
+		if !strings.Contains(err.Error(), "was still pending when its validity ended at "+expires) || strings.Contains(err.Error(), "pending until") {
+			t.Fatalf("err = %v; want the lapsed-validity sentence", err)
+		}
+	})
+	t.Run("an approval seen only after W is not claimed", func(t *testing.T) {
+		fx := newSyncFixture(t)
+		a := fx.approvals
+		a.decision = approvalplan.ApprovalPending
+		late := false
+		a.cost = func(kind string) time.Duration {
+			if late {
+				return 8 * time.Second // the tail Get answers 8 s late
+			}
+			return time.Millisecond // so the wait ends on its tail Get
+		}
+		a.fail = func(kind string, _ int) error {
+			if kind == "get" {
+				a.decideLocked(approvalplan.ApprovalApproved)
+				late = true
+			}
+			return nil
+		}
+		out, err := fx.runner.Run(context.Background(), syncWrite())
+		if verdict(out) != tools.VerdictApprovalPending || err == nil || !strings.Contains(err.Error(), "reached this call only after its wait ended") ||
+			!late || a.count("claim") != 0 || fx.phased.count() != 0 || len(a.sent) != 0 {
+			t.Fatalf("Run = %+v, %v; calls %v", out, err, a.calls)
 		}
 	})
 	t.Run("approved after a short budget, inside W: Claim retries to W and runs once", func(t *testing.T) {
@@ -349,19 +408,22 @@ func TestRunSync_SignerRestartInsideTheBudget(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
-		kind, sentence string
+		name, kind, sentence string
+		validity             time.Duration
 	}{
-		{"wait", "may still be pending until"},
-		{"claim", "was approved, but the signer could not be reached to release signatures before this call's wait ended"},
+		{"wait: an OQ1 record", "wait", "was pending when last seen and its validity ended at", 0},
+		{"wait: a record that outlives W", "wait", "may still be pending until", 24 * time.Hour},
+		{"claim", "claim", "was approved, but the signer could not be reached to release signatures before this call's wait ended", 0},
 	} {
-		t.Run(tc.kind+": refused until the budget ends", func(t *testing.T) {
+		t.Run(tc.name+": refused until the budget ends", func(t *testing.T) {
 			fx := newSyncFixture(t)
 			a := fx.approvals
+			a.validity = tc.validity
 			if tc.kind == "wait" {
 				a.decision = approvalplan.ApprovalPending
 			}
 			a.fail = func(kind string, _ int) error {
-				if kind == tc.kind {
+				if kind == tc.kind || (tc.kind == "wait" && kind == "get") {
 					return errDial
 				}
 				return nil
