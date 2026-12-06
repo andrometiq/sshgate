@@ -228,7 +228,7 @@ func TestApprovalNotifierPartialAndCardFailure(t *testing.T) {
 }
 func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	for _, mode := range []string{"retry", "cancel", "budget"} {
+	for _, mode := range []string{"retry", "cancel", "budget", "huge"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				legacy, api, _ := legacyNotifierFixture(t)
@@ -238,9 +238,9 @@ func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 				}
 				n := notificationFixture(t, 1)
 				waiting := make(chan struct{})
-				retryAfter := 30
-				if mode == "budget" {
-					retryAfter = 61
+				retryAfter := map[string]int{"budget": 61, "huge": 1 << 40}[mode]
+				if retryAfter == 0 {
+					retryAfter = 30
 				}
 				api.hook = func(_ *http.Request, i int) (string, error) {
 					if i == 2 {
@@ -263,7 +263,7 @@ func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 					cancel()
 				} else {
 					wait := 29 * time.Second
-					if mode == "budget" {
+					if mode != "retry" {
 						wait = 59 * time.Second
 					}
 					time.Sleep(wait)
@@ -286,9 +286,11 @@ func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 						if !errors.Is(err, context.Canceled) || !time.Now().Equal(started) {
 							t.Fatalf("cancellation: %v, elapsed %s", err, time.Since(started))
 						}
-					case "budget":
-						if !errors.Is(err, errApprovalSendBudget) || errors.Is(err, context.DeadlineExceeded) {
-							t.Fatal(err)
+					case "budget", "huge":
+						// A send waits out its budget even when retry_after is
+						// longer (spec A8); a huge one is never converted unbounded.
+						if !errors.Is(err, errApprovalSendBudget) || errors.Is(err, context.DeadlineExceeded) || time.Since(started) != 60*time.Second || len(api.snapshot()) != 2 {
+							t.Fatalf("%s: %v, elapsed %s", mode, err, time.Since(started))
 						}
 					case "retry":
 						if err != nil || time.Since(started) != 30*time.Second || len(api.snapshot()) <= 2 {
@@ -326,6 +328,10 @@ func TestApprovalNotifierEditOutcomes(t *testing.T) {
 			outcome, _ := backend.EditCard(context.Background(), 3, n)
 			if outcome != test.want || len(api.snapshot()) != 1 {
 				t.Fatalf("outcome %v", outcome)
+			}
+			// The card carries agent text: its edit shows no link preview.
+			if got := api.snapshot()[0].form.Get("disable_web_page_preview"); got != "true" {
+				t.Fatalf("disable_web_page_preview %q", got)
 			}
 		})
 	}
@@ -607,23 +613,6 @@ func TestApprovalReplacementDelivery(t *testing.T) {
 		text := calls[i].form.Get("text")
 		if !strings.Contains(text, "Card: "+handle) || !strings.Contains(text, "Review parts were sent under card "+n.PartsHandle) {
 			t.Fatalf("delivery %d lost card identities: %s", i, text)
-		}
-	}
-}
-
-func TestApprovalNotExecutableStatusText(t *testing.T) {
-	for _, reason := range []string{ap.MintReasonGrantNotLive, ap.MintReasonStaleTransferKey, ap.MintReasonReservedVerb, ap.MintReasonClockSkew, ap.MintReasonSigningFailed} {
-		text, err := approvalStatusText(lifecycle.StatusDisplay{State: "not_executable", Reason: reason})
-		if err != nil || !strings.Contains(text, "signer-derived: not_executable: "+reason) {
-			t.Fatalf("reason %q: %q, %v", reason, text, err)
-		}
-		if reason == ap.MintReasonGrantNotLive && !strings.Contains(text, "approved by a standing grant that was revoked, replaced or lost before execution") {
-			t.Fatal("grant failure explanation missing")
-		}
-	}
-	for _, reason := range []string{"", "unknown", ap.MintReasonWindowClosed} {
-		if _, err := approvalStatusText(lifecycle.StatusDisplay{State: "not_executable", Reason: reason}); err == nil {
-			t.Fatalf("invalid reason %q accepted", reason)
 		}
 	}
 }

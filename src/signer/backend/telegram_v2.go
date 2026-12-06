@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -27,12 +29,76 @@ type approvalBurst struct {
 
 // Burst holds the policy lock across transport calls and the actor's commits.
 func (t *TelegramBackend) Burst(ctx context.Context, fn func(lifecycle.BurstSession) error) error {
+	return t.burst(ctx, func(b *approvalBurst) error { return fn(b) })
+}
+
+// burst runs fn as one contiguous burst: no card, review part or other burst
+// interleaves, and every call shares one 60 s send budget (E50). The budget
+// starts once the chat's last 429 wait is over, so a burst queued behind a
+// limited one is not failed by that wait. A burst also waits before taking
+// the lock, where ctx can end the wait; a goroutine parked on Lock cannot be
+// cancelled.
+func (t *TelegramBackend) burst(ctx context.Context, fn func(*approvalBurst) error) error {
+	limit := &t.commandRefusals.chatLimit
+	if err := limit.wait(ctx); err != nil {
+		return err
+	}
 	t.policyNotifyMu.Lock()
 	defer t.policyNotifyMu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := limit.wait(ctx); err != nil {
 		return err
 	}
 	return fn(&approvalBurst{backend: t, deadline: time.Now().Add(60 * time.Second)})
+}
+
+// maxChatWait bounds how long Telegram's untrusted retry_after can hold back
+// later bursts; a longer wait costs one more failed burst per period.
+const maxChatWait = 10 * time.Minute
+
+// chatLimit remembers when Telegram next allows a call to the approval chat:
+// every 429 on the approval path moves it, never earlier.
+type chatLimit struct {
+	mu        sync.Mutex
+	notBefore time.Time
+}
+
+// note moves the not-before time to the end of a 429's retry_after.
+func (l *chatLimit) note(err error) {
+	var apiError *tgbotapi.Error
+	if !errors.As(err, &apiError) || apiError.Code != 429 || apiError.RetryAfter <= 0 {
+		return
+	}
+	// Bound before converting Telegram's untrusted integer.
+	wait := maxChatWait
+	if int64(apiError.RetryAfter) < int64(maxChatWait/time.Second) {
+		wait = time.Duration(apiError.RetryAfter) * time.Second
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if until := time.Now().Add(wait); until.After(l.notBefore) {
+		l.notBefore = until
+	}
+}
+
+// wait returns once the not-before time has passed, or with ctx's error.
+func (l *chatLimit) wait(ctx context.Context) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		l.mu.Lock()
+		left := time.Until(l.notBefore)
+		l.mu.Unlock()
+		if left <= 0 {
+			return nil
+		}
+		timer := time.NewTimer(left)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
 }
 
 func (t *TelegramBackend) approvalChat() (int64, error) {
@@ -123,7 +189,10 @@ func (b *approvalBurst) SendCard(ctx context.Context, n lifecycle.Notification) 
 	return b.send(ctx, msg)
 }
 
+// send sends one message without a link preview: a review or list carries
+// agent text, and a URL in it must not render as a preview box.
 func (b *approvalBurst) send(ctx context.Context, msg tgbotapi.MessageConfig) (int64, error) {
+	msg.DisableWebPagePreview = true
 	return b.sendRequest(ctx, func(ctx context.Context) (*tgbotapi.APIResponse, error) {
 		return b.backend.approvalRequest(ctx, msg)
 	})
@@ -147,22 +216,49 @@ func (b *approvalBurst) sendRequest(ctx context.Context, request func(context.Co
 			}
 			return int64(sent.MessageID), nil
 		}
-		var apiError *tgbotapi.Error
-		if !errors.As(err, &apiError) || apiError.Code != 429 || apiError.RetryAfter <= 0 {
+		retry, waitErr := waitRateLimit(budget, err, false)
+		if waitErr != nil {
+			return 0, waitErr
+		}
+		if !retry {
 			return 0, fmt.Errorf("telegram: send approval: %s", redactToken(err))
 		}
-		// Bound conversion before multiplying Telegram's untrusted integer.
-		delay := 61 * time.Second
-		if apiError.RetryAfter <= 60 {
-			delay = time.Duration(apiError.RetryAfter) * time.Second
+	}
+}
+
+// waitRateLimit waits out a 429's retry_after (E50) and reports whether to
+// try again: false for any other error, and the budget's cause when the
+// budget ends the wait. A burst's send whose retry_after outlasts the budget
+// waits the budget out (spec A8); a spread wait, which no other call queues
+// behind (a status or offer edit), fails at once instead. A spread wait also
+// grows by a random amount up to retry_after again, so concurrent edits do
+// not retry together.
+func waitRateLimit(budget context.Context, err error, spread bool) (bool, error) {
+	var apiError *tgbotapi.Error
+	deadline, bounded := budget.Deadline()
+	if !errors.As(err, &apiError) || apiError.Code != 429 || apiError.RetryAfter <= 0 || !bounded {
+		return false, nil
+	}
+	remaining := time.Until(deadline)
+	// Compare in seconds before converting Telegram's untrusted integer.
+	if int64(apiError.RetryAfter) > int64(remaining/time.Second) {
+		if spread {
+			return false, errApprovalSendBudget
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-budget.Done():
-			timer.Stop()
-			return 0, context.Cause(budget)
-		case <-timer.C:
-		}
+		<-budget.Done()
+		return false, context.Cause(budget)
+	}
+	delay := time.Duration(apiError.RetryAfter) * time.Second
+	if room := min(delay, remaining-delay); spread && room > 0 {
+		delay += rand.N(room)
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-budget.Done():
+		return false, context.Cause(budget)
+	case <-timer.C:
+		return true, nil
 	}
 }
 
@@ -182,7 +278,9 @@ func (t *TelegramBackend) approvalRequest(ctx context.Context, config tgbotapi.C
 	bot := *t.bot
 	bot.Debug = false
 	bot.Client = approvalHTTPClient{context: ctx, client: t.bot.Client}
-	return bot.Request(config)
+	response, err := bot.Request(config)
+	t.commandRefusals.chatLimit.note(err)
+	return response, err
 }
 
 func (t *TelegramBackend) EditCard(ctx context.Context, id int64, n lifecycle.Notification) (lifecycle.EditOutcome, error) {
@@ -198,6 +296,7 @@ func (t *TelegramBackend) EditCard(ctx context.Context, id int64, n lifecycle.No
 		return lifecycle.EditFailed, errors.New("telegram: invalid card message ID")
 	}
 	edit := tgbotapi.NewEditMessageTextAndMarkup(chat, int(id), text, keyboard)
+	edit.DisableWebPagePreview = true
 	_, err = t.approvalRequest(ctx, edit)
 	if err == nil {
 		return lifecycle.EditConfirmed, nil
@@ -214,56 +313,133 @@ func (t *TelegramBackend) EditCard(ctx context.Context, id int64, n lifecycle.No
 	return lifecycle.EditPossible, fmt.Errorf("telegram: edit approval: %s", redactToken(err))
 }
 
-func (t *TelegramBackend) editApprovalText(ctx context.Context, id int64, text string) error {
+// textEdit replaces a message's text and removes its buttons.
+func (t *TelegramBackend) textEdit(id int64, text string) (tgbotapi.EditMessageTextConfig, error) {
 	chat, err := t.approvalChat()
 	if err != nil {
-		return err
+		return tgbotapi.EditMessageTextConfig{}, err
 	}
 	if id <= 0 {
-		return errors.New("telegram: invalid message ID")
+		return tgbotapi.EditMessageTextConfig{}, errors.New("telegram: invalid message ID")
 	}
-	edit := tgbotapi.NewEditMessageTextAndMarkup(chat, int(id), text, tgbotapi.InlineKeyboardMarkup{InlineKeyboard: [][]tgbotapi.InlineKeyboardButton{}})
-	_, err = t.approvalRequest(ctx, edit)
+	return tgbotapi.NewEditMessageTextAndMarkup(chat, int(id), text, noButtons()), nil
+}
+
+// noButtons is an empty keyboard: an edit carrying it removes every button.
+func noButtons() tgbotapi.InlineKeyboardMarkup {
+	return tgbotapi.InlineKeyboardMarkup{InlineKeyboard: [][]tgbotapi.InlineKeyboardButton{}}
+}
+
+// requestEdit returns the transport's error unredacted, for the caller to
+// classify; "message is not modified" counts as success.
+func (t *TelegramBackend) requestEdit(ctx context.Context, edit tgbotapi.Chattable) error {
+	_, err := t.approvalRequest(ctx, edit)
 	var apiError *tgbotapi.Error
 	if errors.As(err, &apiError) && apiError.Code == 400 && strings.Contains(apiError.Message, "message is not modified") {
 		return nil
 	}
+	return err
+}
+
+// MarkIncomplete makes one attempt to replace a card that failed mid-burst
+// with a fixed not-approvable text and to remove its buttons.
+func (t *TelegramBackend) MarkIncomplete(ctx context.Context, id int64) error {
+	edit, err := t.textEdit(id, "INCOMPLETE — NOT APPROVABLE")
 	if err != nil {
+		return err
+	}
+	if err := t.requestEdit(ctx, edit); err != nil {
 		return fmt.Errorf("telegram: edit approval: %s", redactToken(err))
 	}
 	return nil
 }
-func (t *TelegramBackend) MarkIncomplete(ctx context.Context, id int64) error {
-	return t.editApprovalText(ctx, id, "INCOMPLETE — NOT APPROVABLE")
-}
+
+// EditStatus makes a display state's one best-effort edit (E49). It honors a
+// 429's retry_after inside the 60 s send budget, as sends do (E50), spread so
+// that the edits a large confirm starts do not retry together. The actor
+// records the state and drops this error, so the notifier is its one owner and
+// logs it here.
 func (t *TelegramBackend) EditStatus(ctx context.Context, id int64, display lifecycle.StatusDisplay) error {
+	err := t.editStatus(ctx, id, display)
+	if err != nil && t.logger != nil {
+		t.logger.Printf("approval status edit failed: %v", err)
+	}
+	return err
+}
+
+func (t *TelegramBackend) editStatus(ctx context.Context, id int64, display lifecycle.StatusDisplay) error {
 	text, err := approvalStatusText(display)
 	if err != nil {
 		return err
 	}
-	return t.editApprovalText(ctx, id, text)
+	edit, err := t.textEdit(id, text)
+	if err != nil {
+		return err
+	}
+	return t.spreadEdit(ctx, edit)
 }
 
+// spreadEdit makes an edit that nothing queues behind, outside the policy
+// lock and in its own 60 s budget: its retries spread out, and a 429 wait
+// that cannot fit fails at once.
+func (t *TelegramBackend) spreadEdit(ctx context.Context, edit tgbotapi.Chattable) error {
+	budget, cancel := context.WithTimeoutCause(ctx, 60*time.Second, errApprovalSendBudget)
+	defer cancel()
+	return t.retryEdit(budget, edit, true)
+}
+
+// retryEdit makes an edit, honoring 429 until budget ends (E50).
+func (t *TelegramBackend) retryEdit(budget context.Context, edit tgbotapi.Chattable, spread bool) error {
+	for {
+		err := t.requestEdit(budget, edit)
+		if err == nil {
+			return nil
+		}
+		if budget.Err() != nil {
+			return context.Cause(budget)
+		}
+		retry, waitErr := waitRateLimit(budget, err, spread)
+		if waitErr != nil {
+			return waitErr
+		}
+		if !retry {
+			return fmt.Errorf("telegram: edit approval: %s", redactToken(err))
+		}
+	}
+}
+
+// approvalStatusText renders E49's display states. An execution state shows
+// its source label, an approval terminal none. The lifecycle picks the label
+// (StatusDisplay.Label); a state with no label or the other source's is refused.
 func approvalStatusText(display lifecycle.StatusDisplay) (string, error) {
 	state := display.State
-	text := "Approval: " + state
-	switch state {
-	case "approved", "denied", "canceled", "expired", "error":
-	case "expired_unclaimed":
-		text = "signer-derived: approved — not executed: nothing claimed it before its signatures expired"
-	case "unreported":
-		text = "signer-derived: approved and claimed — no execution report arrived; outcome unknown"
-	case "not_executable":
+	text, label := "", lifecycle.LabelSignerDerived
+	switch {
+	case state == "approved" || state == "denied" || state == "canceled" || state == "expired" || state == "error":
+		if display.Label != "" {
+			return "", errors.New("telegram: approval terminal " + strconv.Quote(state) + " carries a source label")
+		}
+		return "Approval: " + state, nil
+	case state == string(ap.ExecutionExecuting) || ap.JobClass(state).Valid():
+		text, label = state, lifecycle.LabelClientReported
+	case state == string(ap.ExecutionExpiredUnclaimed):
+		text = "approved — not executed: nothing claimed it before its signatures expired"
+	case state == string(ap.ExecutionUnreported):
+		text = "approved and claimed — no execution report arrived; outcome unknown"
+	case state == string(ap.ExecutionNotExecutable):
 		switch display.Reason {
 		case ap.MintReasonGrantNotLive:
-			text = "signer-derived: not_executable: grant_not_live — approved by a standing grant that was revoked, replaced or lost before execution"
+			text = "not_executable: grant_not_live — approved by a standing grant that was revoked, replaced or lost before execution"
 		case ap.MintReasonStaleTransferKey, ap.MintReasonReservedVerb, ap.MintReasonClockSkew, ap.MintReasonSigningFailed:
-			text = "signer-derived: not_executable: " + display.Reason
+			text = "not_executable: " + display.Reason
 		default:
 			return "", errors.New("telegram: invalid not_executable reason " + strconv.Quote(display.Reason))
 		}
 	default:
 		return "", errors.New("telegram: unsupported approval display state " + strconv.Quote(state))
 	}
-	return text, nil
+	if display.Label != label {
+		return "", errors.New("telegram: execution state " + strconv.Quote(state) + " needs label " + strconv.Quote(label) + ", got " + strconv.Quote(display.Label))
+	}
+	return display.Label + ": " + text, nil
 }

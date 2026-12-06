@@ -451,13 +451,16 @@ Check: a commit can land and still return uncertain (`filestore_linux.go:249-255
 > **Ruling 2026-10-22 — snapshot ownership and per-item outcomes (orchestrator).** The snapshot
 > manager (new `lifecycle/snapshots.go`) is held by the stable `ApprovalRuntime`. Publishing a
 > new v2 generation invalidates every snapshot; confirming one then answers "snapshot expired —
-> send /deny_all again". A confirm applies each item as its own AdminCancel and reports one of
+> send the command again". A confirm applies each item as its own AdminCancel and reports one of
 > three outcomes per item: `canceled` (commit confirmed); `not attempted` (with a reason:
 > resolved, plan changed, signer recovering, busy); or **`outcome unknown — check /pending`**
 > when the AdminCancel returned `storage_uncertain`. An attempted item is never reported "not
 > canceled". **Tests:** landed and unlanded uncertain cuts on one item; replacement in the middle
 > of a confirm. **Lane:** D1a. **OWNS exception:** a runtime field and the invalidate-on-publish
 > hunk in `daemon_approvals.go`.
+>
+> Amended 2026-12-06 (orchestrator): neutral text, per §1.3 item 24; the old text sent a /cancel
+> user to /deny_all.
 
 **30. Selection and confirmation: OWNER → Q4 (the confirmation contract).** *(Answered 2026-11-01:
 the contract in Q4 is approved; no v1 items, so no "—" hash column. See R-Q4.)* Fixed in r2: legacy

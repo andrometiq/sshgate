@@ -1,11 +1,15 @@
 package lifecycle
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +17,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalreview"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -115,6 +120,75 @@ func (e *LegacyService) Close() error {
 	e.assistPool.Close()
 	e.joined.Wait()
 	return nil
+}
+
+// LegacyPending is one undecided v1 request whose card is out, as /pending
+// lists it. A v1 request is never a deny-all or cancel item (R-Q4): it is
+// decided on its own card or expires with its 5 min window. Its detail comes
+// only from what the card stores for display: the redacted review snapshot,
+// the sign digest and the adapter metadata. It never carries a signing input's
+// raw command or reason, or the card's challenge.
+type LegacyPending struct {
+	Handle    string // its card's handle
+	RequestID string
+	Principal string // local-uid:<uid>
+	Remaining time.Duration
+	Kind      ap.Kind
+	// Steps is a sign request's commands, in order; other kinds have none.
+	Steps      []LegacyPendingStep
+	SignDigest string
+	Metadata   []byte // adapter-encoded, as on the card
+}
+
+// LegacyPendingStep is one command of a v1 sign request, from its card's
+// stored review snapshot.
+type LegacyPendingStep struct {
+	CommandSHA256 string                  // of the exact command bytes
+	Reason        *approvalreview.Display // redacted, when the card shows one (E8c)
+}
+
+// Pending lists the undecided v1 requests with a delivered card, oldest first,
+// at most limit of them, and how many there are in all. It only reads: a
+// request past its window is left out, not resolved. Only the rows' delivered
+// artifacts are taken under the lock; they are immutable, so the detail is
+// decoded after it. A snapshot that does not decode yields a row without
+// steps.
+func (e *LegacyService) Pending(limit int) ([]LegacyPending, int, error) {
+	type live struct {
+		row      LegacyPending
+		artifact *PreparedLegacyApproval
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil, 0, unavailable()
+	}
+	now := e.now()
+	all := make([]live, 0, len(e.requests))
+	for handle, r := range e.requests {
+		if r.live && r.ctx.Err() == nil && now.Elapsed < r.deadline {
+			all = append(all, live{LegacyPending{Handle: handle, RequestID: r.owner.requestID, Principal: "local-uid:" + strconv.FormatUint(uint64(r.owner.uid), 10), Remaining: r.deadline - now.Elapsed}, r.artifact})
+		}
+	}
+	e.mu.Unlock()
+	slices.SortFunc(all, func(a, b live) int {
+		return cmp.Or(cmp.Compare(a.row.Remaining, b.row.Remaining), strings.Compare(a.row.Handle, b.row.Handle))
+	})
+	shown := all[:min(max(limit, 0), len(all))]
+	out := make([]LegacyPending, 0, len(shown))
+	for _, l := range shown {
+		if a := l.artifact; a != nil {
+			l.row.SignDigest, l.row.Metadata = a.data.SignDigest, bytes.Clone(a.data.Context.Metadata)
+			if snap, err := approvalreview.DecodeSnapshot(a.data.Snapshot); err == nil {
+				l.row.Kind = snap.Kind
+				for _, step := range snap.Steps {
+					l.row.Steps = append(l.row.Steps, LegacyPendingStep{CommandSHA256: step.Command.SHA256, Reason: step.LegacyReason})
+				}
+			}
+		}
+		out = append(out, l.row)
+	}
+	return out, len(all), nil
 }
 
 // HasHandle includes tombstones so a resolved legacy card retains its owner.

@@ -69,10 +69,20 @@ type BurstSession interface {
 }
 
 // StatusDisplay carries transient rendering details; only State is recorded in R1.
+// Label is E49's source label: LabelClientReported for a state derived from the
+// executor's claim or report, LabelSignerDerived for the signer's own inference,
+// and empty for an approval terminal.
 type StatusDisplay struct {
 	State  string
 	Reason string
+	Label  string
 }
+
+// E49's two source labels, as the hosted execution view also uses them.
+const (
+	LabelClientReported = "client-reported"
+	LabelSignerDerived  = "signer-derived"
+)
 
 // Notifier holds its transport's burst lock until fn returns, including the
 // engine's intervening commits. Other methods perform only the requested I/O.

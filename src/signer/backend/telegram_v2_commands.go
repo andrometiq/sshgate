@@ -1,16 +1,22 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	ar "github.com/karthikeyan5/sshgate/src/approvalreview"
 )
 
 const approvalUpdateLimit = 100
@@ -22,6 +28,9 @@ type commandRefusalState struct {
 	wrongUser, notPrivate uint64
 	replyAfter            time.Duration
 	replyLimited          bool
+	// chatLimit is no command refusal: it rides on the lane's one per-backend
+	// struct until it gets its own TelegramBackend field (telegram.go).
+	chatLimit chatLimit
 }
 
 // The poller flushes on its next iteration after the interval, including idle polls.
@@ -74,8 +83,10 @@ func (t *TelegramBackend) writeCommandRefusal(transition string, replay bool) er
 	return nil
 }
 
-// AttachApprovalCallbacks registers /renotify; D1b adds the other commands.
-// /start retains its legacy handler.
+// handleApprovalCommand runs a registered queue command only for the allowed
+// user, in a private chat whose ID is theirs, not forwarded and not
+// redelivered (E64); /start keeps its legacy handler. A command is refused
+// while the linked chat is not that private chat, since no reply could reach it.
 func (t *TelegramBackend) handleApprovalCommand(m *tgbotapi.Message, forwarded bool) {
 	reason := "unknown_command"
 	switch {
@@ -89,6 +100,11 @@ func (t *TelegramBackend) handleApprovalCommand(m *tgbotapi.Message, forwarded b
 		reason = "redelivered"
 	default:
 		if handler := t.approvalCommands[m.Command()]; handler != nil {
+			if _, err := t.approvalChat(); err != nil {
+				t.logger.Printf("telegram /%s refused: no linked private chat", m.Command())
+				t.auditCommandRefusal(m.Command(), "no_private_chat")
+				return
+			}
 			handler(m)
 			return
 		}
@@ -108,15 +124,116 @@ func (t *TelegramBackend) handleApprovalCommand(m *tgbotapi.Message, forwarded b
 	if err := t.writeCommandRefusal("command_refused{"+reason+"}", reason == "redelivered"); err != nil {
 		t.logger.Print("telegram command refusal audit failed")
 	}
+	t.replyToLinkedDM("command refused: "+reason, "send command refusal")
+}
+
+// replyToLinkedDM queues a command's reply to the linked private chat only,
+// never to the chat the command came from (E64). A reply can quote agent text
+// (E65), so it shows no link preview.
+func (t *TelegramBackend) replyToLinkedDM(text, logPrefix string) {
 	chat, err := t.approvalChat()
 	if err != nil {
+		t.logger.Printf("%s: no linked private chat", logPrefix)
 		return
 	}
+	message := tgbotapi.NewMessage(chat, text)
+	message.DisableWebPagePreview = true
 	t.enqueueNotification(func() {
-		if _, err := t.bot.Send(tgbotapi.NewMessage(chat, "command refused: "+reason)); err != nil {
-			t.logger.Printf("send command refusal: %s", redactToken(err))
+		if _, err := t.bot.Send(message); err != nil {
+			t.logger.Printf("%s: %s", logPrefix, redactToken(err))
 		}
 	})
+}
+
+// queueBurst runs fn on a notification worker as one burst to the linked
+// private chat: in order, never interleaved with a card's messages, and
+// honoring 429 inside the 60 s send budget (E50). When fn fails, the failure
+// is logged, failed runs if set, and notice goes out in a burst of its own,
+// so the operator is not left with a list cut short and no word.
+func (t *TelegramBackend) queueBurst(logPrefix, notice string, fn func(context.Context, *approvalBurst, int64) error, failed func()) {
+	ctx := t.approvalCallbacks.ctx
+	t.enqueueNotification(func() {
+		err := t.chatBurst(ctx, fn)
+		if err == nil {
+			return
+		}
+		t.logger.Printf("%s: %v", logPrefix, err)
+		if failed != nil {
+			failed()
+		}
+		err = t.chatBurst(ctx, func(ctx context.Context, b *approvalBurst, chat int64) error {
+			_, err := b.send(ctx, tgbotapi.NewMessage(chat, notice))
+			return err
+		})
+		if err != nil {
+			t.logger.Printf("%s notice: %v", logPrefix, err)
+		}
+	})
+}
+
+func (t *TelegramBackend) chatBurst(ctx context.Context, fn func(context.Context, *approvalBurst, int64) error) error {
+	return t.burst(ctx, func(b *approvalBurst) error {
+		chat, err := t.approvalChat()
+		if err != nil {
+			return err
+		}
+		return fn(ctx, b, chat)
+	})
+}
+
+// queueOfferEdit edits an offer on a notification worker as a status edit
+// is (spreadEdit): it takes no policy lock and waits behind no burst.
+func (t *TelegramBackend) queueOfferEdit(logPrefix string, edit func(chat int64) tgbotapi.Chattable) {
+	ctx := t.approvalCallbacks.ctx
+	t.enqueueNotification(func() {
+		chat, err := t.approvalChat()
+		if err == nil {
+			err = t.spreadEdit(ctx, edit(chat))
+		}
+		if err != nil {
+			t.logger.Printf("%s: %v", logPrefix, err)
+		}
+	})
+}
+
+// auditCommandRefusal audits a refusal after the gate, without the argument.
+// An ambiguous id is an E64 gate reason (gap ruling 4).
+func (t *TelegramBackend) auditCommandRefusal(command, reason string) {
+	family := command + "_refused"
+	if reason == "ambiguous_id" {
+		family = "command_refused"
+	}
+	if err := t.writeCommandRefusal(family+"{"+reason+"}", false); err != nil {
+		t.logger.Printf("telegram %s refusal audit failed", command)
+	}
+}
+
+func (t *TelegramBackend) refuseCommand(command, reply, reason string) {
+	t.auditCommandRefusal(command, reason)
+	t.replyToLinkedDM(reply, "send "+command+" reply")
+}
+
+// approvalOperator is the allowed user's operator ID; on local Telegram the
+// one allowed user is both approver and admin (§1.3 item 4).
+func (t *TelegramBackend) approvalOperator() string {
+	return "telegram:" + strconv.FormatInt(t.allowedUserID, 10)
+}
+
+// resolveRefusal maps an admin-addressing error (E64) to the operator reply
+// and the audit reason; ok is false for any other error.
+func resolveRefusal(err error, usage string) (reply, reason string, ok bool) {
+	var coded *ap.CodeError
+	switch {
+	case callbackUnavailable(err):
+		return "signer recovering — try again", "recovering", true
+	case errors.As(err, &coded) && coded.Code == ap.CodeNotFound:
+		return "no record matches that id", "not_found", true
+	case errors.As(err, &coded) && coded.Code == ap.CodeInvalidRequest && strings.HasPrefix(coded.Msg, "ambiguous"):
+		return coded.Msg, "ambiguous_id", true
+	case errors.As(err, &coded) && coded.Code == ap.CodeInvalidRequest:
+		return usage, "usage", true
+	}
+	return "", "", false
 }
 
 // handleRenotify runs only after the E64 gate. It applies Renotify to the one
@@ -124,45 +241,26 @@ func (t *TelegramBackend) handleApprovalCommand(m *tgbotapi.Message, forwarded b
 func (t *TelegramBackend) handleRenotify(m *tgbotapi.Message) {
 	reply, refusal := t.renotify(strings.TrimSpace(m.CommandArguments()))
 	if refusal != "" {
-		family := "renotify_refused"
-		if refusal == "ambiguous_id" { // an E64 gate reason (gap ruling 4)
-			family = "command_refused"
-		}
-		if err := t.writeCommandRefusal(family+"{"+refusal+"}", false); err != nil {
-			t.logger.Print("telegram renotify refusal audit failed")
-		}
+		t.auditCommandRefusal("renotify", refusal)
 	}
-	chat, err := t.approvalChat()
-	if err != nil {
-		return
-	}
-	t.enqueueNotification(func() {
-		if _, err := t.bot.Send(tgbotapi.NewMessage(chat, reply)); err != nil {
-			t.logger.Printf("send renotify reply: %s", redactToken(err))
-		}
-	})
+	t.replyToLinkedDM(reply, "send renotify reply")
 }
 
 // renotify returns the operator reply and, for a refusal, its audit reason.
 func (t *TelegramBackend) renotify(id string) (string, string) {
+	const usage = "usage: /renotify <handle from /pending>"
 	if id == "" || strings.ContainsAny(id, " \t\n") {
-		return "usage: /renotify <handle from /pending>", "usage"
+		return usage, "usage"
 	}
 	engine, handle, err := t.approvalCallbacks.runtime.ResolveAdmin(id)
 	var answer ap.Answer
 	if err == nil {
 		answer, err = engine.Renotify(handle)
 	}
-	var coded *ap.CodeError
+	if reply, reason, ok := resolveRefusal(err, usage); ok {
+		return reply, reason
+	}
 	switch {
-	case callbackUnavailable(err):
-		return "signer recovering — try again", "recovering"
-	case errors.As(err, &coded) && coded.Code == ap.CodeNotFound:
-		return "no record matches that id", "not_found"
-	case errors.As(err, &coded) && coded.Code == ap.CodeInvalidRequest && strings.HasPrefix(coded.Msg, "ambiguous"):
-		return coded.Msg, "ambiguous_id"
-	case errors.As(err, &coded) && coded.Code == ap.CodeInvalidRequest:
-		return "usage: /renotify <handle from /pending>", "usage"
 	case err != nil && answer.Reason == "":
 		return "renotify failed — try again", "error"
 	case answer.Reason == "already_pending":
@@ -173,6 +271,429 @@ func (t *TelegramBackend) renotify(id string) (string, string) {
 		return "renotify refused: " + answer.Reason, answer.Reason
 	}
 	return "re-notify accepted: a new review and card follow", ""
+}
+
+// /pending shows at most this many items, under one message.
+const pendingLimit = 20
+
+// handlePending runs only after the E64 gate. It only reads: v2 records and
+// older-style v1 requests that wait for a decision.
+func (t *TelegramBackend) handlePending(*tgbotapi.Message) {
+	reply, refusal := t.pendingReply()
+	if refusal != "" {
+		t.auditCommandRefusal("pending", refusal)
+	}
+	t.replyToLinkedDM(reply, "send pending reply")
+}
+
+// pendingReply returns the operator reply and, for a refusal, its audit reason.
+func (t *TelegramBackend) pendingReply() (string, string) {
+	runtime := t.approvalCallbacks.runtime
+	engine, err := runtime.Current()
+	if err != nil {
+		return "signer recovering — try again", "recovering"
+	}
+	records, err := engine.Pending()
+	var legacy []lifecycle.LegacyPending
+	legacyTotal := 0
+	if err == nil {
+		legacy, legacyTotal, err = runtime.Legacy().Pending(pendingLimit)
+	}
+	switch {
+	case callbackUnavailable(err):
+		return "signer recovering — try again", "recovering"
+	case err != nil:
+		return "pending failed — try again", "error"
+	}
+	return pendingText(records, legacy, legacyTotal), ""
+}
+
+// pendingText lists v2 records, then older-style v1 requests in the space
+// left, each oldest first: at most pendingLimit items, in one message under
+// ar.PartBytes, with counts for what is left out. Every agent- or client-controlled field is
+// neutralized and cut (E65).
+func pendingText(records []lifecycle.PendingRecord, legacy []lifecycle.LegacyPending, legacyTotal int) string {
+	if len(records) == 0 && legacyTotal == 0 {
+		return "Nothing pending."
+	}
+	text := fmt.Sprintf("Pending: %d new-path, %d older-style. Oldest first.", len(records), legacyTotal)
+	trailer := "\n\nNot shown: %d new-path, %d older-style."
+	reserve := len(fmt.Sprintf(trailer, len(records), legacyTotal))
+	shown, shownLegacy := 0, 0
+	add := func(heading, item string) bool {
+		item = heading + fmt.Sprintf("\n\n%d. %s", shown+shownLegacy+1, item)
+		if shown+shownLegacy >= pendingLimit || len(text)+len(item)+reserve >= ar.PartBytes {
+			return false
+		}
+		text += item
+		return true
+	}
+	for _, record := range records {
+		s := record.Summary
+		item := fmt.Sprintf("Record %s · %s · plan %s\n   id %s · reason: %s", ar.NeutralizeText(s.RecordHandle), ar.NeutralizeText(string(s.Kind)), ar.NeutralizeText(s.PlanHash[:min(16, len(s.PlanHash))]), excerptText(s.RequestID, 40), excerptText(record.Reason, 80))
+		if !add("", item) {
+			break
+		}
+		shown++
+	}
+	for _, row := range legacy {
+		heading := ""
+		if shownLegacy == 0 {
+			heading = "\n\nOlder-style (v1) requests: Approve or Deny on their own card."
+		}
+		if !add(heading, legacyPendingItem(row)) {
+			break
+		}
+		shownLegacy++
+	}
+	if shown < len(records) || shownLegacy < legacyTotal {
+		text += fmt.Sprintf(trailer, len(records)-shown, legacyTotal-shownLegacy)
+	}
+	return text
+}
+
+func legacyPendingItem(row lifecycle.LegacyPending) string {
+	kind := ar.NeutralizeText(string(row.Kind))
+	if kind == "" {
+		kind = "unreadable request"
+	}
+	item := fmt.Sprintf("Card %s · %s · %s left\n   id %s · from %s", ar.NeutralizeText(row.Handle), kind, row.Remaining.Round(time.Second), excerptText(row.RequestID, 40), ar.NeutralizeText(row.Principal))
+	if len(row.Steps) == 0 {
+		return item
+	}
+	step := row.Steps[0]
+	var reason excerpt
+	reason.max = 80
+	if step.Reason == nil {
+		reason.add("none")
+	} else {
+		for _, segment := range step.Reason.Segments {
+			if segment.Hidden > 0 {
+				ids := make([]string, len(segment.RuleIDs))
+				for i, id := range segment.RuleIDs {
+					ids[i] = ar.NeutralizeText(id)
+				}
+				reason.add(ap.HiddenMarker(segment.Hidden, ids))
+			} else {
+				reason.text(segment.Text)
+			}
+		}
+	}
+	return item + fmt.Sprintf("\n   command 1 of %d · sha256 %s · reason: %s", len(row.Steps), ar.NeutralizeText(step.CommandSHA256[:min(16, len(step.CommandSHA256))]), reason.String())
+}
+
+// excerpt builds a bounded display from indivisible pieces: a neutralized
+// rune's escape or a hidden-span marker is never split. A cut ends in "…",
+// which neutralized text cannot contain.
+type excerpt struct {
+	b   strings.Builder
+	max int
+	cut bool
+}
+
+func (e *excerpt) add(piece string) bool {
+	if e.cut || e.b.Len()+len(piece) > e.max {
+		e.cut = true
+		return false
+	}
+	e.b.WriteString(piece)
+	return true
+}
+
+// text adds s neutralized (E65), one rune or invalid byte at a time.
+func (e *excerpt) text(s string) {
+	for i := 0; i < len(s); {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		if !e.add(ar.NeutralizeText(s[i : i+size])) {
+			return
+		}
+		i += size
+	}
+}
+
+func (e *excerpt) String() string {
+	if e.cut {
+		return e.b.String() + "…"
+	}
+	return e.b.String()
+}
+
+func excerptText(s string, limit int) string {
+	e := excerpt{max: limit}
+	e.text(s)
+	return e.String()
+}
+
+// handleDenyAll runs only after the E64 gate. It snapshots every pending v2
+// record, up to the live cap; v1 requests are decided on their own cards
+// (R-Q4). What refuses a list is snapshotPartsMax, never an item count.
+func (t *TelegramBackend) handleDenyAll(*tgbotapi.Message) {
+	runtime := t.approvalCallbacks.runtime
+	engine, err := runtime.Current()
+	var snap lifecycle.Snapshot
+	if err == nil {
+		snap, err = runtime.Snapshots().DenyAll(engine, t.approvalOperator(), ap.LocalLiveTotal)
+	} else {
+		err = &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
+	}
+	t.offerSnapshot("deny_all", snap, err)
+}
+
+// handleCancel runs only after the E64 gate: a single-item snapshot of the
+// record a handle, or a request_id that matches exactly one record, names. A
+// v1 card handle, which /pending also lists, is pointed at its card.
+func (t *TelegramBackend) handleCancel(m *tgbotapi.Message) {
+	runtime := t.approvalCallbacks.runtime
+	id := strings.TrimSpace(m.CommandArguments())
+	engine, handle, err := runtime.ResolveAdmin(id)
+	if reply, reason, ok := resolveRefusal(err, "usage: /cancel <handle from /pending>"); ok {
+		if (reason == "not_found" || reason == "usage") && id != "" && runtime.Legacy().HasHandle(id) {
+			reply, reason = "That is an older-style (v1) request: decide it on its own card.", "v1_card"
+		}
+		t.refuseCommand("cancel", reply, reason)
+		return
+	}
+	var snap lifecycle.Snapshot
+	if err == nil {
+		snap, err = runtime.Snapshots().Cancel(engine, t.approvalOperator(), handle)
+	}
+	t.offerSnapshot("cancel", snap, err)
+}
+
+// snapshotPartsMax is gap ruling #30's overflow bound. Every live record
+// (ap.LocalLiveTotal) fits in seven parts at the longest fields, so only a
+// list past the live cap could reach it.
+const snapshotPartsMax = 12
+
+// offerSnapshot shows the snapshot's full list, in numbered parts sent as one
+// burst, with the one v:x confirmation button under the last part (E47,
+// R-Q4); or it refuses and audits why. A list past snapshotPartsMax parts is
+// refused, never truncated, and a snapshot whose offer fails to send is
+// dropped.
+func (t *TelegramBackend) offerSnapshot(command string, snap lifecycle.Snapshot, err error) {
+	snapshots := t.approvalCallbacks.runtime.Snapshots()
+	admin := t.approvalOperator()
+	var parts []string
+	if err == nil {
+		if parts, err = snapshotParts(command, snap.Items); err != nil {
+			snapshots.Discard(admin, snap.ID)
+		}
+	}
+	if err != nil {
+		reply, reason := t.snapshotRefusal(command, err)
+		t.refuseCommand(command, reply, reason)
+		return
+	}
+	label := fmt.Sprintf("Cancel all %d", len(snap.Items))
+	if command == "cancel" {
+		label = "Cancel this request"
+	}
+	button := tgbotapi.NewInlineKeyboardButtonData(label, "v:x:"+snap.ID+":"+snap.Challenge)
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(button))
+	notice := fmt.Sprintf("Could not send the full /%s list, so nothing was canceled — send the command again.", command)
+	t.queueBurst("send "+command+" offer", notice, func(ctx context.Context, b *approvalBurst, chat int64) error {
+		for i, part := range parts {
+			message := tgbotapi.NewMessage(chat, part)
+			if i == len(parts)-1 {
+				message.ReplyMarkup = keyboard
+			}
+			if _, err := b.send(ctx, message); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, func() { snapshots.Discard(admin, snap.ID) })
+}
+
+func (t *TelegramBackend) snapshotRefusal(command string, err error) (string, string) {
+	switch {
+	case callbackUnavailable(err):
+		return "signer recovering — try again", "recovering"
+	case errors.Is(err, lifecycle.ErrNothingPending):
+		return t.nothingPendingText(), "nothing_pending"
+	case errors.Is(err, lifecycle.ErrSnapshotOverflow):
+		return "too many pending requests to list in full — cancel them one at a time with /cancel <handle>", "overflow"
+	case errors.Is(err, lifecycle.ErrAlreadyResolved):
+		return "already resolved", "already_resolved"
+	}
+	return command + " failed — try again", "error"
+}
+
+// nothingPendingText must not read as an empty queue while older-style
+// requests wait on their own cards.
+func (t *TelegramBackend) nothingPendingText() string {
+	_, legacy, err := t.approvalCallbacks.runtime.Legacy().Pending(0)
+	switch {
+	case err != nil:
+		return "No new-path requests are pending."
+	case legacy == 0:
+		return "Nothing pending."
+	}
+	return fmt.Sprintf("No new-path requests are pending. Older-style (v1) requests waiting on their own cards: %d.", legacy)
+}
+
+// snapshotParts lists every item by record handle (D1), numbered across the
+// parts; nothing is cut, so a list past snapshotPartsMax parts is refused.
+func snapshotParts(command string, items []lifecycle.PendingRecord) ([]string, error) {
+	header := "Cancel this request?"
+	if command != "cancel" {
+		header = fmt.Sprintf("Pending new-path requests: %d. Cancel all of them? Requests that arrive later are not included; older-style (v1) requests are decided on their own cards.", len(items))
+	}
+	lines := []string{header, ""}
+	for i, item := range items {
+		s := item.Summary
+		lines = append(lines, fmt.Sprintf("%d. Record %s · %s · id %s", i+1, ar.NeutralizeText(s.RecordHandle), ar.NeutralizeText(string(s.Kind)), excerptText(s.RequestID, 40)))
+	}
+	lines = append(lines, "", fmt.Sprintf("The button works once, within %d minutes.", lifecycle.SnapshotTTL/time.Minute))
+	parts := packParts(lines)
+	if len(parts) > snapshotPartsMax {
+		return nil, lifecycle.ErrSnapshotOverflow
+	}
+	return parts, nil
+}
+
+// partLabel numbers the messages of a list that needs more than one.
+const partLabel = "(part %d of %d)"
+
+// packParts joins short lines into messages under ar.PartBytes, never
+// splitting a line, and numbers the messages when there is more than one. A
+// message drops the blank lines at its edges.
+func packParts(lines []string) []string {
+	budget := ar.PartBytes - len(fmt.Sprintf(partLabel, 99, 99)) - 1
+	var parts []string
+	part, filled := "", false
+	for _, line := range lines {
+		if filled && len(part)+1+len(line) >= budget {
+			parts = append(parts, strings.Trim(part, "\n"))
+			part, filled = "", false
+		}
+		part += "\n" + line
+		filled = filled || line != ""
+	}
+	parts = append(parts, strings.Trim(part, "\n"))
+	if len(parts) > 1 {
+		for i := range parts {
+			parts[i] = fmt.Sprintf(partLabel, i+1, len(parts)) + "\n" + parts[i]
+		}
+	}
+	return parts
+}
+
+// handleSnapshotConfirm applies a v:x confirmation (E47, R-Q4): the owner's
+// tap in the private chat, once, within the snapshot's lifetime. A refusal
+// cancels nothing, answers one text and is audited with its reason. A
+// confirmed offer shows its result in place of its button, and the report
+// follows; a spent or expired offer loses its button at the first tap on it.
+func (t *TelegramBackend) handleSnapshotConfirm(cb *tgbotapi.CallbackQuery) {
+	fields := strings.Split(cb.Data, ":")
+	if len(fields) != 4 || !ap.ValidCardHandle(fields[2]) || !ap.ValidChallenge(fields[3]) {
+		t.answerApprovalCallback(cb, "invalid request")
+		return
+	}
+	var results []lifecycle.ItemResult
+	reason, spent := "", false
+	_, chatErr := t.approvalChat()
+	switch {
+	case t.approvalCallbacks == nil:
+		reason = lifecycle.RefusedUnknown
+	case cb.From == nil || cb.From.ID != t.allowedUserID:
+		reason = "wrong_user"
+	case cb.Message == nil || cb.Message.Chat == nil || cb.Message.Chat.ID != t.allowedUserID || !cb.Message.Chat.IsPrivate():
+		reason = "not_private"
+	case chatErr != nil:
+		t.logger.Print("telegram confirm refused: no linked private chat")
+		reason = "no_private_chat"
+	default:
+		var err error
+		results, err = t.approvalCallbacks.runtime.Snapshots().Confirm(t.approvalOperator(), fields[2], fields[3])
+		reason = confirmRefusal(err)
+		spent = reason == lifecycle.RefusedUnknown || reason == lifecycle.RefusedExpired
+	}
+	if reason != "" {
+		t.auditCommandRefusal("confirm", reason)
+		t.answerApprovalCallback(cb, lifecycle.ErrSnapshotExpired.Error())
+		if spent {
+			t.retireOffer(cb.Message.MessageID)
+		}
+		return
+	}
+	lines := confirmLines(results)
+	t.answerApprovalCallback(cb, lines[0])
+	t.queueOfferEdit("edit confirmed offer", func(chat int64) tgbotapi.Chattable {
+		return tgbotapi.NewEditMessageTextAndMarkup(chat, cb.Message.MessageID, "Confirmed — "+lines[0]+" Report below.", noButtons())
+	})
+	notice := lines[0] + " The full report could not be sent — send /pending to see what is still pending."
+	t.queueBurst("send confirm report", notice, func(ctx context.Context, b *approvalBurst, chat int64) error {
+		for _, part := range packParts(lines) {
+			if _, err := b.send(ctx, tgbotapi.NewMessage(chat, part)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, nil)
+}
+
+// confirmRefusal is a confirmation's audit reason, "" when it was applied.
+// Confirm refuses only with *RefusedConfirm; any other error still refuses,
+// as "error", so it can never read as an applied confirmation.
+func confirmRefusal(err error) string {
+	var refused *lifecycle.RefusedConfirm
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &refused):
+		return refused.Reason
+	}
+	return "error"
+}
+
+// retireOffer removes the button from an offer whose snapshot is gone, so the
+// tap that found it gone is the last one audited for that message.
+func (t *TelegramBackend) retireOffer(message int) {
+	t.queueOfferEdit("retire spent offer", func(chat int64) tgbotapi.Chattable {
+		return tgbotapi.NewEditMessageReplyMarkup(chat, message, noButtons())
+	})
+}
+
+type outcomeGroup struct {
+	outcome       lifecycle.ItemOutcome
+	reason, label string
+}
+
+// itemOutcomes are gap ruling #29's per-item outcomes, in report order.
+var itemOutcomes = []outcomeGroup{
+	{lifecycle.ItemCanceled, "", "Canceled"},
+	{lifecycle.ItemNotAttempted, lifecycle.ItemResolved, "Not attempted (already resolved)"},
+	{lifecycle.ItemNotAttempted, lifecycle.ItemPlanChanged, "Not attempted (plan changed)"},
+	{lifecycle.ItemNotAttempted, lifecycle.ItemRecovering, "Not attempted (signer recovering)"},
+	{lifecycle.ItemUnknown, "", "Outcome unknown — check /pending"},
+}
+
+// handlesPerLine keeps report lines short, so a long group packs into parts.
+const handlesPerLine = 10
+
+// confirmLines reports every item's handle under its outcome, grouped; the
+// first line is the summary. An outcome not in itemOutcomes reads as unknown,
+// never as canceled or not attempted.
+func confirmLines(results []lifecycle.ItemResult) []string {
+	groups := make([][]string, len(itemOutcomes))
+	for _, r := range results {
+		i := slices.IndexFunc(itemOutcomes, func(o outcomeGroup) bool { return o.outcome == r.Outcome && o.reason == r.Reason })
+		if i < 0 {
+			i = len(itemOutcomes) - 1
+		}
+		groups[i] = append(groups[i], ar.NeutralizeText(r.Handle))
+	}
+	lines := []string{fmt.Sprintf("Canceled %d of %d.", len(groups[0]), len(results))}
+	for i, handles := range groups {
+		label := itemOutcomes[i].label
+		for len(handles) > 0 {
+			n := min(handlesPerLine, len(handles))
+			lines = append(lines, label+": "+strings.Join(handles[:n], ", "))
+			handles, label = handles[n:], itemOutcomes[i].label+" (continued)"
+		}
+	}
+	return lines
 }
 
 // The pinned Bot API client predates forward_origin. Preserve it at intake.

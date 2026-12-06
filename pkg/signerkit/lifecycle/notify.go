@@ -212,7 +212,7 @@ func (a *notifyActor) run(ctx context.Context) error {
 			if err := a.engine.checkAvailable(); err != nil {
 				return err
 			}
-			display := StatusDisplay{State: step.State}
+			display := StatusDisplay{State: step.State, Label: statusLabel(step.State)}
 			if step.State == string(ap.ExecutionNotExecutable) {
 				display.Reason = rec.Header.Mint.Reason
 			}
@@ -459,4 +459,17 @@ func (e *Engine) CallbackReadiness(handle, challenge string) (CallbackReadiness,
 		return state, nil
 	}
 	return state, nil
+}
+
+// statusLabel is E49's label for a display state (ap.DisplayState): executing
+// and the six final classes come from the executor, expired_unclaimed,
+// not_executable and unreported from the signer, and approval terminals have none.
+func statusLabel(state string) string {
+	switch {
+	case state == string(ap.ExecutionExecuting) || ap.JobClass(state).Valid():
+		return LabelClientReported
+	case state == string(ap.ExecutionExpiredUnclaimed) || state == string(ap.ExecutionNotExecutable) || state == string(ap.ExecutionUnreported):
+		return LabelSignerDerived
+	}
+	return ""
 }

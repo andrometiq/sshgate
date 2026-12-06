@@ -564,7 +564,7 @@ func TestNotifierNotExecutableReason(t *testing.T) {
 			}
 			displays := make(chan StatusDisplay, 2)
 			runNotifier(t, recovered, &testNotifier{statusDisplay: func(display StatusDisplay) { displays <- display }})
-			if got := receiveNotify(t, displays); got != (StatusDisplay{State: "not_executable", Reason: reason}) {
+			if got := receiveNotify(t, displays); got != (StatusDisplay{State: "not_executable", Reason: reason, Label: LabelSignerDerived}) {
 				t.Fatalf("status display: %+v", got)
 			}
 			after := waitNotifyRecord(t, store, func(r ap.R1) bool { return len(r.Payload.StatusEdits) == 1 })

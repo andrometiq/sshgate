@@ -21,6 +21,8 @@ type ApprovalCallbackRuntime interface {
 	// ResolveAdmin maps a record handle or unique request_id to its record's
 	// handle and generation; unavailable while no generation serves.
 	ResolveAdmin(string) (*lifecycle.Engine, string, error)
+	// Snapshots holds /deny_all and /cancel snapshots across generations.
+	Snapshots() *lifecycle.Snapshots
 }
 
 type telegramApprovalCallbacks struct {
@@ -36,12 +38,12 @@ type telegramApprovalCallbacks struct {
 }
 
 func (t *TelegramBackend) AttachApprovalCallbacks(runtime ApprovalCallbackRuntime, legacy *TelegramLegacyNotifier) error {
-	if runtime == nil || runtime.Legacy() == nil || legacy == nil || legacy.backend != t || t.approvalCallbacks != nil {
+	if runtime == nil || runtime.Legacy() == nil || runtime.Snapshots() == nil || legacy == nil || legacy.backend != t || t.approvalCallbacks != nil {
 		return errors.New("telegram: invalid callback runtime")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.approvalCallbacks = &telegramApprovalCallbacks{runtime: runtime, legacy: legacy, queues: make(map[string][]*tgbotapi.CallbackQuery), ctx: ctx, cancel: cancel}
-	t.approvalCommands = map[string]func(*tgbotapi.Message){"renotify": t.handleRenotify}
+	t.approvalCommands = map[string]func(*tgbotapi.Message){"renotify": t.handleRenotify, "pending": t.handlePending, "deny_all": t.handleDenyAll, "cancel": t.handleCancel}
 	return nil
 }
 
@@ -83,6 +85,10 @@ func (t *TelegramBackend) answerApprovalCallback(cb *tgbotapi.CallbackQuery, tex
 }
 
 func (t *TelegramBackend) handleApprovalCallback(cb *tgbotapi.CallbackQuery) {
+	if strings.HasPrefix(cb.Data, "v:x:") {
+		t.handleSnapshotConfirm(cb)
+		return
+	}
 	_, handle, challenge, ok := parseApprovalCallback(cb.Data)
 	if !ok {
 		t.answerApprovalCallback(cb, "invalid request")

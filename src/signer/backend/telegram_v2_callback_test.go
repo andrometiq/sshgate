@@ -28,6 +28,7 @@ type callbackRuntime struct {
 	currentErr error
 	engine     *lc.Engine
 	legacy     *lc.LegacyService
+	snapshots  *lc.Snapshots
 }
 
 func (r *callbackRuntime) Current() (*lc.Engine, error) {
@@ -40,6 +41,7 @@ func (r *callbackRuntime) Current() (*lc.Engine, error) {
 	return r.engine, nil
 }
 func (r *callbackRuntime) Legacy() *lc.LegacyService { return r.legacy }
+func (r *callbackRuntime) Snapshots() *lc.Snapshots  { return r.snapshots }
 func (r *callbackRuntime) ResolveAdmin(id string) (*lc.Engine, string, error) {
 	engine, err := r.Current()
 	if err != nil {
@@ -93,7 +95,7 @@ func newCallbackFixture(t *testing.T) *callbackFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := &callbackRuntime{engine: engine, legacy: legacy}
+	runtime := &callbackRuntime{engine: engine, legacy: legacy, snapshots: lc.NewSnapshots()}
 	if err := backend.AttachApprovalCallbacks(runtime, notifier); err != nil {
 		t.Fatal(err)
 	}
@@ -1026,7 +1028,7 @@ func TestApprovalCallbackAmbiguousHandle(t *testing.T) {
 }
 
 func TestApprovalCallbackAttachment(t *testing.T) {
-	for _, mode := range []string{"nil_runtime", "nil_legacy", "nil_notifier", "foreign_notifier", "duplicate"} {
+	for _, mode := range []string{"nil_runtime", "nil_legacy", "nil_snapshots", "nil_notifier", "foreign_notifier", "duplicate"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCallbackFixture(t)
 			backend := &TelegramBackend{}
@@ -1036,7 +1038,9 @@ func TestApprovalCallbackAttachment(t *testing.T) {
 			case "nil_runtime":
 				runtime = nil
 			case "nil_legacy":
-				runtime = &callbackRuntime{engine: f.engine}
+				runtime = &callbackRuntime{engine: f.engine, snapshots: lc.NewSnapshots()}
+			case "nil_snapshots":
+				runtime = &callbackRuntime{engine: f.engine, legacy: f.runtime.legacy}
 			case "nil_notifier":
 				notifier = nil
 			case "foreign_notifier":
