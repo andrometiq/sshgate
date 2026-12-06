@@ -400,6 +400,27 @@ item 1; others are outside what a read jail can promise.
   (bare-hex and short unnamed secrets). The read jail does not hide readable
   secrets either: it stops changes, not reads. (`FUTURE.md` §"Operator-facing
   limitations (known and documented)".)
+- **A stranger locking a hosted account out of code sign-in (Tier 3).** Each
+  account gets ten wrong TOTP codes per bucket, one back every 2.4 hours, which
+  holds guessing one account to about 1% a year per bucket. The price: anyone
+  who knows an account name can keep that person from signing in by code with
+  ten requests a day, and so from approving, denying or cancelling unless they
+  are already signed in. It is selective: an attacker can lock the careful
+  approvers and leave the quick one. This release has no passkey registration
+  control in the reference UI, so the only way out is `--clear-totp-lock` on the
+  server (`src/signer-server/README.md` §"Sign-in lockout").
+  Account names are not secret: a locked account answers 429 where an unknown
+  name answers 401, so at most ten requests tell a real name from an unknown
+  one, and the agent machine already learns approvers' names from
+  `approved_by_user`. A per-address bucket would hide this but multiplies the
+  guessing budget, and a decoy bucket for unknown names grows without bound,
+  so neither is used.
+- **A session thief locking its victim's approvals (Tier 3).** The second
+  bucket, for codes a signed-in person enters (approve, deny, factor changes,
+  policy votes), is closed to strangers but not to whoever holds a stolen
+  session: ten wrong step-ups empty it, and the real person cannot approve or
+  deny until 2.4 hours after the thief stops. The person's own typos do the
+  same.
 
 ## The trust the operator machine holds
 
