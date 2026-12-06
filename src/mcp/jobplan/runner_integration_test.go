@@ -2,15 +2,9 @@ package jobplan
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,28 +24,8 @@ type runnerServer struct {
 // A real SSH peer; hooks move the fake clock at protocol boundaries.
 func newRunnerServer(t *testing.T, handshake, session, exec func(), mode string) *runnerServer {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := sshlib.NewSignerFromKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	keyPath := filepath.Join(dir, "key")
-	if err = os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &runnerServer{client: &gatessh.Client{KeyPath: keyPath, KnownHostsPath: filepath.Join(dir, "known_hosts"), Timeout: 5 * time.Second}, port: listener.Addr().(*net.TCPAddr).Port}
+	signer, client, listener := sshEndpoint(t)
+	s := &runnerServer{client: client, port: listener.Addr().(*net.TCPAddr).Port}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
