@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -32,14 +33,72 @@ func (t *TelegramBackend) Burst(ctx context.Context, fn func(lifecycle.BurstSess
 }
 
 // burst runs fn as one contiguous burst: no card, review part or other burst
-// interleaves, and every call shares one 60 s send budget (E50).
+// interleaves, and every call shares one 60 s send budget (E50). The budget
+// starts once the chat's last 429 wait is over, so a burst queued behind a
+// limited one is not failed by that wait. A burst also waits before taking
+// the lock, where ctx can end the wait; a goroutine parked on Lock cannot be
+// cancelled.
 func (t *TelegramBackend) burst(ctx context.Context, fn func(*approvalBurst) error) error {
+	limit := &t.commandRefusals.chatLimit
+	if err := limit.wait(ctx); err != nil {
+		return err
+	}
 	t.policyNotifyMu.Lock()
 	defer t.policyNotifyMu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := limit.wait(ctx); err != nil {
 		return err
 	}
 	return fn(&approvalBurst{backend: t, deadline: time.Now().Add(60 * time.Second)})
+}
+
+// maxChatWait bounds how long Telegram's untrusted retry_after can hold back
+// later bursts; a longer wait costs one more failed burst per period.
+const maxChatWait = 10 * time.Minute
+
+// chatLimit remembers when Telegram next allows a call to the approval chat:
+// every 429 on the approval path moves it, never earlier.
+type chatLimit struct {
+	mu        sync.Mutex
+	notBefore time.Time
+}
+
+// note moves the not-before time to the end of a 429's retry_after.
+func (l *chatLimit) note(err error) {
+	var apiError *tgbotapi.Error
+	if !errors.As(err, &apiError) || apiError.Code != 429 || apiError.RetryAfter <= 0 {
+		return
+	}
+	// Bound before converting Telegram's untrusted integer.
+	wait := maxChatWait
+	if int64(apiError.RetryAfter) < int64(maxChatWait/time.Second) {
+		wait = time.Duration(apiError.RetryAfter) * time.Second
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if until := time.Now().Add(wait); until.After(l.notBefore) {
+		l.notBefore = until
+	}
+}
+
+// wait returns once the not-before time has passed, or with ctx's error.
+func (l *chatLimit) wait(ctx context.Context) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		l.mu.Lock()
+		left := time.Until(l.notBefore)
+		l.mu.Unlock()
+		if left <= 0 {
+			return nil
+		}
+		timer := time.NewTimer(left)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
 }
 
 func (t *TelegramBackend) approvalChat() (int64, error) {
@@ -167,18 +226,13 @@ func (b *approvalBurst) sendRequest(ctx context.Context, request func(context.Co
 	}
 }
 
-// edit makes one edit inside the burst's budget.
-func (b *approvalBurst) edit(ctx context.Context, edit tgbotapi.Chattable) error {
-	budget, cancel := context.WithDeadlineCause(ctx, b.deadline, errApprovalSendBudget)
-	defer cancel()
-	return b.backend.retryEdit(budget, edit, false)
-}
-
 // waitRateLimit waits out a 429's retry_after (E50) and reports whether to
-// try again: false for any other error. A wait that cannot end inside the
-// budget fails at once with errApprovalSendBudget; one the budget ends
-// returns its cause. With spread, the wait grows by a random amount up to
-// retry_after again, so concurrent waiters do not retry together.
+// try again: false for any other error, and the budget's cause when the
+// budget ends the wait. A burst's send whose retry_after outlasts the budget
+// waits the budget out (spec A8); a spread wait, which no other call queues
+// behind (a status or offer edit), fails at once instead. A spread wait also
+// grows by a random amount up to retry_after again, so concurrent edits do
+// not retry together.
 func waitRateLimit(budget context.Context, err error, spread bool) (bool, error) {
 	var apiError *tgbotapi.Error
 	deadline, bounded := budget.Deadline()
@@ -188,7 +242,11 @@ func waitRateLimit(budget context.Context, err error, spread bool) (bool, error)
 	remaining := time.Until(deadline)
 	// Compare in seconds before converting Telegram's untrusted integer.
 	if int64(apiError.RetryAfter) > int64(remaining/time.Second) {
-		return false, errApprovalSendBudget
+		if spread {
+			return false, errApprovalSendBudget
+		}
+		<-budget.Done()
+		return false, context.Cause(budget)
 	}
 	delay := time.Duration(apiError.RetryAfter) * time.Second
 	if room := min(delay, remaining-delay); spread && room > 0 {
@@ -220,7 +278,9 @@ func (t *TelegramBackend) approvalRequest(ctx context.Context, config tgbotapi.C
 	bot := *t.bot
 	bot.Debug = false
 	bot.Client = approvalHTTPClient{context: ctx, client: t.bot.Client}
-	return bot.Request(config)
+	response, err := bot.Request(config)
+	t.commandRefusals.chatLimit.note(err)
+	return response, err
 }
 
 func (t *TelegramBackend) EditCard(ctx context.Context, id int64, n lifecycle.Notification) (lifecycle.EditOutcome, error) {
@@ -236,6 +296,7 @@ func (t *TelegramBackend) EditCard(ctx context.Context, id int64, n lifecycle.No
 		return lifecycle.EditFailed, errors.New("telegram: invalid card message ID")
 	}
 	edit := tgbotapi.NewEditMessageTextAndMarkup(chat, int(id), text, keyboard)
+	edit.DisableWebPagePreview = true
 	_, err = t.approvalRequest(ctx, edit)
 	if err == nil {
 		return lifecycle.EditConfirmed, nil
@@ -315,6 +376,13 @@ func (t *TelegramBackend) editStatus(ctx context.Context, id int64, display life
 	if err != nil {
 		return err
 	}
+	return t.spreadEdit(ctx, edit)
+}
+
+// spreadEdit makes an edit that nothing queues behind, outside the policy
+// lock and in its own 60 s budget: its retries spread out, and a 429 wait
+// that cannot fit fails at once.
+func (t *TelegramBackend) spreadEdit(ctx context.Context, edit tgbotapi.Chattable) error {
 	budget, cancel := context.WithTimeoutCause(ctx, 60*time.Second, errApprovalSendBudget)
 	defer cancel()
 	return t.retryEdit(budget, edit, true)

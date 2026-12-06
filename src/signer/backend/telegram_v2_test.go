@@ -259,11 +259,14 @@ func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 				}()
 				<-waiting
 				synctest.Wait()
-				switch mode {
-				case "cancel":
+				if mode == "cancel" {
 					cancel()
-				case "retry":
-					time.Sleep(29 * time.Second)
+				} else {
+					wait := 29 * time.Second
+					if mode != "retry" {
+						wait = 59 * time.Second
+					}
+					time.Sleep(wait)
 					synctest.Wait()
 					if len(api.snapshot()) != 2 {
 						t.Fatal("retried before retry_after")
@@ -284,8 +287,9 @@ func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 							t.Fatalf("cancellation: %v, elapsed %s", err, time.Since(started))
 						}
 					case "budget", "huge":
-						// A wait that cannot fit the budget fails at once.
-						if !errors.Is(err, errApprovalSendBudget) || errors.Is(err, context.DeadlineExceeded) || !time.Now().Equal(started) || len(api.snapshot()) != 2 {
+						// A send waits out its budget even when retry_after is
+						// longer (spec A8); a huge one is never converted unbounded.
+						if !errors.Is(err, errApprovalSendBudget) || errors.Is(err, context.DeadlineExceeded) || time.Since(started) != 60*time.Second || len(api.snapshot()) != 2 {
 							t.Fatalf("%s: %v, elapsed %s", mode, err, time.Since(started))
 						}
 					case "retry":
@@ -324,6 +328,10 @@ func TestApprovalNotifierEditOutcomes(t *testing.T) {
 			outcome, _ := backend.EditCard(context.Background(), 3, n)
 			if outcome != test.want || len(api.snapshot()) != 1 {
 				t.Fatalf("outcome %v", outcome)
+			}
+			// The card carries agent text: its edit shows no link preview.
+			if got := api.snapshot()[0].form.Get("disable_web_page_preview"); got != "true" {
+				t.Fatalf("disable_web_page_preview %q", got)
 			}
 		})
 	}

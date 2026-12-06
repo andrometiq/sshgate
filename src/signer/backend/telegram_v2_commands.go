@@ -28,6 +28,9 @@ type commandRefusalState struct {
 	wrongUser, notPrivate uint64
 	replyAfter            time.Duration
 	replyLimited          bool
+	// chatLimit is no command refusal: it rides on the lane's one per-backend
+	// struct until it gets its own TelegramBackend field (telegram.go).
+	chatLimit chatLimit
 }
 
 // The poller flushes on its next iteration after the interval, including idle polls.
@@ -144,23 +147,51 @@ func (t *TelegramBackend) replyToLinkedDM(text, logPrefix string) {
 
 // queueBurst runs fn on a notification worker as one burst to the linked
 // private chat: in order, never interleaved with a card's messages, and
-// honoring 429 inside the 60 s send budget (E50). failed, if set, runs when fn
-// fails; every failure is logged.
-func (t *TelegramBackend) queueBurst(logPrefix string, fn func(context.Context, *approvalBurst, int64) error, failed func()) {
+// honoring 429 inside the 60 s send budget (E50). When fn fails, the failure
+// is logged, failed runs if set, and notice goes out in a burst of its own,
+// so the operator is not left with a list cut short and no word.
+func (t *TelegramBackend) queueBurst(logPrefix, notice string, fn func(context.Context, *approvalBurst, int64) error, failed func()) {
 	ctx := t.approvalCallbacks.ctx
 	t.enqueueNotification(func() {
-		err := t.burst(ctx, func(b *approvalBurst) error {
-			chat, err := t.approvalChat()
-			if err != nil {
-				return err
-			}
-			return fn(ctx, b, chat)
+		err := t.chatBurst(ctx, fn)
+		if err == nil {
+			return
+		}
+		t.logger.Printf("%s: %v", logPrefix, err)
+		if failed != nil {
+			failed()
+		}
+		err = t.chatBurst(ctx, func(ctx context.Context, b *approvalBurst, chat int64) error {
+			_, err := b.send(ctx, tgbotapi.NewMessage(chat, notice))
+			return err
 		})
 		if err != nil {
+			t.logger.Printf("%s notice: %v", logPrefix, err)
+		}
+	})
+}
+
+func (t *TelegramBackend) chatBurst(ctx context.Context, fn func(context.Context, *approvalBurst, int64) error) error {
+	return t.burst(ctx, func(b *approvalBurst) error {
+		chat, err := t.approvalChat()
+		if err != nil {
+			return err
+		}
+		return fn(ctx, b, chat)
+	})
+}
+
+// queueOfferEdit edits an offer on a notification worker as a status edit
+// is (spreadEdit): it takes no policy lock and waits behind no burst.
+func (t *TelegramBackend) queueOfferEdit(logPrefix string, edit func(chat int64) tgbotapi.Chattable) {
+	ctx := t.approvalCallbacks.ctx
+	t.enqueueNotification(func() {
+		chat, err := t.approvalChat()
+		if err == nil {
+			err = t.spreadEdit(ctx, edit(chat))
+		}
+		if err != nil {
 			t.logger.Printf("%s: %v", logPrefix, err)
-			if failed != nil {
-				failed()
-			}
 		}
 	})
 }
@@ -459,7 +490,8 @@ func (t *TelegramBackend) offerSnapshot(command string, snap lifecycle.Snapshot,
 	}
 	button := tgbotapi.NewInlineKeyboardButtonData(label, "v:x:"+snap.ID+":"+snap.Challenge)
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(button))
-	t.queueBurst("send "+command+" offer", func(ctx context.Context, b *approvalBurst, chat int64) error {
+	notice := fmt.Sprintf("Could not send the full /%s list, so nothing was canceled — send the command again.", command)
+	t.queueBurst("send "+command+" offer", notice, func(ctx context.Context, b *approvalBurst, chat int64) error {
 		for i, part := range parts {
 			message := tgbotapi.NewMessage(chat, part)
 			if i == len(parts)-1 {
@@ -587,11 +619,11 @@ func (t *TelegramBackend) handleSnapshotConfirm(cb *tgbotapi.CallbackQuery) {
 	}
 	lines := confirmLines(results)
 	t.answerApprovalCallback(cb, lines[0])
-	t.queueBurst("send confirm report", func(ctx context.Context, b *approvalBurst, chat int64) error {
-		result := tgbotapi.NewEditMessageTextAndMarkup(chat, cb.Message.MessageID, "Confirmed — "+lines[0]+" Report below.", noButtons())
-		if err := b.edit(ctx, result); err != nil {
-			t.logger.Printf("edit confirmed offer: %v", err)
-		}
+	t.queueOfferEdit("edit confirmed offer", func(chat int64) tgbotapi.Chattable {
+		return tgbotapi.NewEditMessageTextAndMarkup(chat, cb.Message.MessageID, "Confirmed — "+lines[0]+" Report below.", noButtons())
+	})
+	notice := lines[0] + " The full report could not be sent — send /pending to see what is still pending."
+	t.queueBurst("send confirm report", notice, func(ctx context.Context, b *approvalBurst, chat int64) error {
 		for _, part := range packParts(lines) {
 			if _, err := b.send(ctx, tgbotapi.NewMessage(chat, part)); err != nil {
 				return err
@@ -618,9 +650,9 @@ func confirmRefusal(err error) string {
 // retireOffer removes the button from an offer whose snapshot is gone, so the
 // tap that found it gone is the last one audited for that message.
 func (t *TelegramBackend) retireOffer(message int) {
-	t.queueBurst("retire spent offer", func(ctx context.Context, b *approvalBurst, chat int64) error {
-		return b.edit(ctx, tgbotapi.NewEditMessageReplyMarkup(chat, message, noButtons()))
-	}, nil)
+	t.queueOfferEdit("retire spent offer", func(chat int64) tgbotapi.Chattable {
+		return tgbotapi.NewEditMessageReplyMarkup(chat, message, noButtons())
+	})
 }
 
 type outcomeGroup struct {

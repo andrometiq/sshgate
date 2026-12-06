@@ -83,11 +83,15 @@ works only when it matches exactly one record, as for `/renotify`.
 The reply lists every item in the snapshot by record handle, with its kind and
 request ID, numbered, with one button under the last item. A long list comes in
 parts, "(part 1 of 3)" and so on, sent in order as one burst that waits out
-Telegram's rate limits within its 60-second budget. All 256 live records fit
-in at most seven parts, even with the longest kind and request ID. A list past
-twelve parts is refused ("too many pending requests to list in full") and its
-snapshot dropped; the list is never cut short. If the parts fail to send, the
-snapshot is dropped too. Requests that arrive later are not in the snapshot.
+Telegram's rate limits within its 60-second budget. When Telegram has asked the
+chat to wait, every burst (cards included) starts after that wait, held to at
+most ten minutes, so a long wait fails the burst that met it, not the ones
+queued behind it. All 256 live records fit in at most seven parts, even with the
+longest kind and request ID. A list past twelve parts is refused ("too many
+pending requests to list in full") and its snapshot dropped; the list is never
+cut short. If the parts fail to send, the snapshot is dropped too, and one line
+says so: "Could not send the full /deny_all list, so nothing was canceled — send
+the command again." Requests that arrive later are not in the snapshot.
 `/deny_all` with nothing pending says so, and gives the number of older-style
 requests still waiting on their own cards. A `/cancel` for a record that is
 already decided answers "already resolved", and for an older-style card handle,
@@ -96,20 +100,22 @@ already decided answers "already resolved", and for an older-style card handle,
 `command_refused{ambiguous_id}`), without the argument.
 
 The button works once, only for the allowed user, only in the private chat, and
-for five minutes. A snapshot lives in memory only: after a signer restart, the
-button answers "snapshot expired — send the command again" and cancels nothing.
-A tap from anyone else gets "not authorized" and a log entry, as on a card; a
-tap with malformed data gets "invalid request". Every other refused tap gets
-"snapshot expired — send the command again", cancels nothing and is audited as
-`confirm_refused{<reason>}` (`unknown`, `expired`, `wrong_admin`,
-`wrong_challenge`, `not_private`, `wrong_user` or `no_private_chat`). When the
-snapshot is gone (`unknown` or `expired`), the tap also removes the button, so
-a spent button is audited for the taps made before it disappears, not forever.
+for five minutes from the command. A snapshot lives in memory only: after a
+signer restart, the button answers "snapshot expired — send the command again"
+and cancels nothing. A tap from anyone else gets "not authorized" and a log
+entry, as on a card; a tap with malformed data gets "invalid request". Every
+other refused tap gets "snapshot expired — send the command again", cancels
+nothing and is audited as `confirm_refused{<reason>}` (`unknown`, `expired`,
+`wrong_admin`, `wrong_challenge`, `not_private`, `wrong_user` or
+`no_private_chat`). When the snapshot is gone (`unknown` or `expired`), the tap
+also removes the button, so a spent button is audited for the taps made before
+it disappears, not forever.
 
 A confirmed tap cancels each item on its own, still bound to the plan the list
 showed. The message that carried the button changes to "Confirmed — Canceled N
 of M. Report below." with the button removed, and the report follows, in parts
-if long. It groups the record handles by outcome: canceled; not attempted,
+if long; if it cannot be sent, one line gives the count and says to send
+/pending. It groups the record handles by outcome: canceled; not attempted,
 because the record was already resolved, its plan changed, or the signer was
 recovering; or "outcome unknown — check /pending" when the cancel may have
 landed. Each canceled record's card is then edited, best effort, to "Approval:
