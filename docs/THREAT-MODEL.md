@@ -96,8 +96,12 @@ the classifier and the jail are both discussed honestly below.
   foundation, and systemd deployment, but its policy-authority work and release
   gates are still open ([ROADMAP.md](ROADMAP.md)), so treat it as a foundation,
   not a finished boundary. TLS/DNS, backups, and secret distribution remain
-  operator responsibilities. (`design.md` §"Install tiers",
-  `src/signer-server/README.md`.)
+  operator responsibilities. Hosted accounts are created only offline, by
+  whoever controls the service account (`--bootstrap-operator`,
+  `--bootstrap-admin`); there is no HTTP sign-up or first-factor enrollment.
+  Admins can cancel pending requests but never approve, deny or count toward
+  N. (`design.md` §"Install tiers", `src/signer-server/README.md`,
+  `plans/v0.2/hosted-admin-bootstrap.md`.)
 
 ## The kernel read jail (profile `ro-v1`)
 

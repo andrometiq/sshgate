@@ -1,8 +1,10 @@
 # Hosted admin bootstrap: re-enable design (2026-12-06)
 
-Design only, not built. Base: the integration tip 313da4f. The owner decided on 2026-12-05 to
-re-enable hosted admin setup in v0.2. This page says how, and what each protection is. An
-independent review (NO-GO: 2 P1, 6 P2, 6 P3) is folded in; §11 maps each finding to its change.
+Built on `wi2/adm`: C1 ba573f8, C2 4100cf8, C3 cf9b11e and the review fixes a20b9c4. Base: the
+integration tip 313da4f. The owner decided on 2026-12-05 to re-enable hosted admin setup in v0.2.
+This page says how, and what each protection is. An independent review (NO-GO: 2 P1, 6 P2, 6 P3)
+is folded in; §11 maps each finding to its change. The text below has been corrected to match
+what was built; §12 lists each departure and correction.
 
 **In five lines.**
 1. Re-enable the offline `--bootstrap-admin` that A10 built and then refused. It reuses
@@ -90,8 +92,9 @@ call.
   state directory (`src/signer-server/README.md:57`). C1 still adds one clause to the flag's help
   text (`main.go:121`): keep the file in a directory only the service account can write.
 - **Fix.** P-ADM-ARTIFACT-OWNER and the fresh-account rule in P-ADM-ARTIFACT, both in C1 (§4.2).
-  The orchestrator's CHANGELOG line tells anyone who bootstrapped by hand into a shared directory
-  to rotate that factor from a signed-in session.
+  The CHANGELOG's Security line tells anyone who bootstrapped by hand into a shared directory how
+  to check the factor (its code still signs in; no passkey row they did not register), then to
+  rotate it from a signed-in session. A factor already taken needs manual database work (R2).
 
 ## 2. Current code
 
@@ -202,10 +205,13 @@ root-owned files never land in the state directory. No network path can create a
     descriptor.
   - P-ADM-ARTIFACT: an artifact that exists before its account is refused.
 
-  After both, the resume path only takes a file that this account's own earlier run wrote. The
-  file must also be a regular file with no group or world bits, and name the same account.
-- **A stale artifact after the database is recreated** (formerly residual R1) is refused by the
-  same rule. The run stops before it writes anything and names the file to remove.
+  After both, an entry at the path is refused while the account does not exist; the run stops
+  before it writes anything and names the path. Once the row exists (a crash after `CreateUser`),
+  the resume path takes a regular file with no group or world bits, owned by the running uid,
+  that names the account and its role.
+- **A stale artifact after the database is recreated** (formerly residual R1) is refused only
+  while its account does not exist. Once the row exists, the resume path cannot tell such a file
+  from one this account's own run left. The secret-hash follow-up (§9) closes the rest.
 - **TOTP codes:** each step is one-use (`auth.go:277-323`). Bootstrap never clears an enrolled
   account's replay watermark in a sequential run, because its `SetTOTP` calls run only when no
   factor exists.
@@ -265,7 +271,13 @@ idempotent, so rerunning `deploy.sh` converges too. The partial-artifact case ge
   the script failed between an admin bootstrap and the restart, an admin could vote on v1 rows
   through the old process. So when the unit exists, the installer stops it at the start of step 5,
   before any bootstrap. Step 6 starts it again. This also ends the old binary seeing a database
-  migrated under it. A failed install now leaves the service stopped until a rerun (ORCH-11).
+  migrated under it. If the run fails or is interrupted after the stop, an exit trap starts the
+  service again, on the new binary step 4 installed, so no old binary serves while accounts are
+  made; the service is down only for the length of the run (ORCH-11). A unit that was not active
+  before the run stays stopped.
+- **Names are checked in the C locale.** The script sets `LC_ALL=C` first, because bash's
+  bracket ranges follow the locale's collation: under a UTF-8 locale (which `sudo` keeps),
+  `[A-Za-z0-9]` matched letters such as `é`, which the binary refuses after the stop.
 - **It then runs bootstrap** as the service account, after the operator loop (`:198-212`). The
   artifact goes to `${STATE_DIR}/bootstrap-<name>.txt` after `refuse_symlink`. The grammar has no
   `/`, so the path cannot leave the state directory. Only the path is printed.
@@ -283,10 +295,15 @@ idempotent, so rerunning `deploy.sh` converges too. The partial-artifact case ge
   - *After C1:*
     - a file the attacker owns is refused by owner, whatever its mode does;
     - a file that exists before its account is refused outright;
-    - neither refusal writes anything.
+    - neither refusal writes anything, except that a file planted between the fresh-account
+      `Lstat` and the `O_EXCL` create fails the run after `CreateUser` has written the row. That
+      row has no factor and cannot sign in, and the next run refuses the file by owner.
 
   In the installer's state directory, nobody but root and the service account can create a file
   at all.
+- **The owner check trusts what the filesystem reports.** Where `user_allow_other` is set in
+  `/etc/fuse.conf` (not the default), a FUSE mount can report any owner. The help-text rule (keep
+  the file in a directory only the service account can write) is what covers that case.
 - **Members of the service account's group** can list the state directory but not read its 0600
   files. Keep people out of that group.
 
@@ -325,7 +342,9 @@ idempotent, so rerunning `deploy.sh` converges too. The partial-artifact case ge
   release gate, and a fact the owner should know (§8).
 
 ### 3.11 Residuals (accepted)
-- **R1 Stale artifact.** Closed by P-ADM-ARTIFACT (3.4). Kept as an ID for older references.
+- **R1 Stale artifact.** Narrowed by P-ADM-ARTIFACT (3.4): refused while the account does not
+  exist. Once the row exists with no factor, a stale artifact that names the account and role is
+  resumed; §9 has the secret-hash follow-up.
 - **R2 No removal or reset.** The store has no path to delete a user or reset a factor
   (`store/store.go:207-265`). Recover a lost admin factor by bootstrapping a new name. A stolen
   factor needs manual database work. Operators work the same way.
@@ -384,22 +403,31 @@ Each rule is testable. Each ID matches the srcmut ID grammar `^P-[A-Z0-9-]+$`
   *Existing, now pinned.*
 - **P-ADM-ARTIFACT.** The artifact is created with `O_EXCL`, mode 0600, and synced with its
   directory before the factor is stored. The resume path accepts only a regular non-symlink artifact
-  with no group or world bits, naming the same account.
+  with no group or world bits, naming the same account and role (first line `operator=<name>` or
+  `admin=<name>`); an artifact naming the other role is refused.
   - *New:* if the account does not exist yet, any entry at the artifact path is refused. The check
     is an `Lstat` inside the not-found branch at `:718-719`, before `CreateUser`. The error names
     the file to remove, and nothing is written. A fresh account never has a legitimate artifact,
     so such a file is either a plant or a stale file from a recreated database.
+  - Any `Lstat` result other than not-found refuses before `CreateUser`; a permission error names
+    the path.
   - *Existing:* `:735-739`, `:788-850`, `:868-903`.
 - **P-ADM-ARTIFACT-OWNER** (pre-existing flaw, 1.5; serves both roles and the API key file). The
   owner check is fixed in four parts:
-  - `readOwnerFile` opens with `O_RDONLY|O_NOFOLLOW`.
+  - `readOwnerFile` opens with `O_RDONLY|O_NOFOLLOW|O_NONBLOCK`, so a planted FIFO cannot block
+    the open; the descriptor check then refuses it as not regular.
   - It refuses a file whose owner, read by `fstat` of that same descriptor, is not the effective
     uid. So the owner and mode checks see the file that is read.
-  - *New:* `readOwnerFileForUID(path, kind, euid)`, which `readOwnerFile` calls with
-    `os.Geteuid()`. This follows the policy-key reader in
-    `src/signer/cmd/sshgate-signer-telegram/main.go:672-712`.
+  - *As built:* one function. `readOwnerFile` compares the owner with `expectedOwnerUID()`, a
+    package variable that defaults to `os.Geteuid` and that tests replace. There is no separate
+    `ForUID` variant whose use by the production readers would itself need proof.
   - The API key file is unaffected in practice. The process is never root (`main.go:199`), so a
-    0600 file it can open is already its own.
+    0600 file it can open is already its own, unless a capability such as
+    `CAP_DAC_READ_SEARCH` lets it read another user's.
+
+  `O_NOFOLLOW` and taking the owner from the descriptor are review-only. A static symlink is
+  already refused by the first `Lstat`, and a swap is caught by the second `Lstat` and `SameFile`,
+  so no test can isolate them without an injectable `lstat` (§9).
 - **P-ADM-CRASH.** From every state in 3.5, a sequential rerun either converges to exactly one
   stored factor equal to the artifact's secret, or refuses and writes nothing.
   - A factorless account cannot sign in.
@@ -412,12 +440,19 @@ Each rule is testable. Each ID matches the srcmut ID grammar `^P-[A-Z0-9-]+$`
   binary (the existing walker, `diagnostic_closure_test.go:18-76`, with a wider scope than
   `hostedDiagnosticPackage` at `:82-85`).
   - *Calls:* `CreateUser`, `SetTOTP`, `AddCredential` and `UpdateCredential` are called only from
-    the sites in 2.1.
+    the sites in 2.1. Callers are named by package, receiver and function. `FinishLogin`'s
+    sign-count update is in `updateCredential` (`auth.go:489`), called only from `FinishLogin`, so
+    the allowlist names that. The two enrollment flows are pinned to one handler each:
+    `EnrollTOTP` from `HumanAPI.handleTOTPEnroll`, `FinishRegistration` from
+    `HumanAPI.handleWebAuthnRegisterFinish`.
   - *SQL:* no string literal writes `users`, `totp_secrets` or `webauthn_credentials` outside the
     four store functions in 2.1. The match is case-insensitive and covers `INSERT [OR …] INTO`,
-    `REPLACE INTO`, `UPDATE` and `DELETE FROM`. Migration DDL is allowed if the pattern meets it.
+    `REPLACE INTO`, `UPDATE [OR …]`, `DELETE FROM` and schema-qualified tables. Migration DDL is
+    allowed if the pattern meets it.
 
-  A future store method that writes `users`, called from a handler, turns the test red.
+  A future store method that writes `users`, called from a handler, turns the test red. The test
+  also fails if any allowlisted call or SQL site is not reached, so it cannot pass by scanning
+  nothing.
 - **P-ADM-VOTE-NEVER.** An admin made by the real bootstrap path can sign in, list, and cancel a
   pending v1 request. Its approve gets 403 with the body "operator role required". *New
   end-to-end test.* It guards A11's barrier at `human_handlers.go:1059`.
@@ -432,8 +467,10 @@ Each rule is testable. Each ID matches the srcmut ID grammar `^P-[A-Z0-9-]+$`
   - A role lookup error other than not-found keeps today's actions, so contention never hides an
     operator's buttons.
   - `viewer_can_cancel` stays "role is admin".
-  - *New, display only:* one role lookup per request replaces `viewerIsAdmin` at `:790` and
-    `:899`. It empties `AllowedActions` the way decided rows already are (`:889-891`).
+  - *New, display only:* one role lookup per request, `viewerRole` (may vote, is admin), replaces
+    `viewerIsAdmin` at `:790` and `:899`. It empties `AllowedActions` the way decided rows already
+    are (`:889-891`). It runs before the challenge is issued, because `allowed_actions` is inside
+    the challenge MAC; on the v2 view it runs only for an undecided record.
   - Enforcement stays at `:1059`.
 - **P-ADM-LOG.** Each bootstrap run writes exactly one line through the process transport:
   `bootstrap <role> <name>: created|resumed|unchanged`. *New:* `bootstrapAccount` returns the
@@ -441,24 +478,31 @@ Each rule is testable. Each ID matches the srcmut ID grammar `^P-[A-Z0-9-]+$`
 - **P-ADM-ROSTER-LOG.** Each `--ui` start writes one line after roster validation (`main.go:320`).
   - The line gives operator and admin counts, with at most 32 sorted IDs per role, each printed
     `%q`, and "+K more" past that.
+  - Each ID longer than `policystore.MaxIdentityBytes` (128) is printed as its first 128 bytes,
+    quoted, then `...(<n> bytes)`. The worst line (64 cut IDs, every byte escaped) stays under
+    journald's 48 KiB line limit and the transport's 64 KiB drop limit
+    (`approvals_v2_audit.go:126-146`).
   - A failed roster read fails the start, like `validateApprovalRoster` does (`:320-322`).
   - *New:* the sqlitestore method `ListUserIDsByRole`, a sibling of `CountEligiblePolicyVoters`.
     Like that method, it is deployment introspection outside the portable Store interface.
 - **P-ADM-INSTALL-NAME.** `deploy.sh` checks `SIGNER_SERVER_BOOTSTRAP_ADMIN` before `need_sudo` and
   before any external command. The name must match the operator grammar unstripped and must not be
-  in the operator roster.
+  in the operator roster. The script sets `LC_ALL=C` before the checks, because bash's bracket
+  ranges follow the locale's collation.
   - *New:* move the pure configuration checks (`deploy.sh:83-110`, builtins only) to where the
     refusal is (`:70`), add the two admin checks, then call `need_sudo` at once.
   - The path-discovery lines (`:73-75`) come after that. Under `bash -s`, `BASH_SOURCE[0]` is unset;
     `set -u` (`:35`) stops bash 5.3 there, while bash 5.2 lets `cd ""` pass. With this order the
     test's positive case is the same on both.
-- **P-ADM-INSTALL-RUN.** The installer side has three parts:
+- **P-ADM-INSTALL-RUN.** The installer side has four parts:
   - When the unit file exists, `deploy.sh` stops the service at the start of step 5 (`:159`).
   - When the variable is set, it runs `--bootstrap-admin` as the service account. This happens
     after the operator loop and before the unit is written, with `refuse_symlink` on the artifact.
   - Only the artifact path is printed.
+  - If the run exits after stopping a unit that was active, an `EXIT` trap starts it again; the
+    flag is cleared after step 6's restart.
 
-  *Restored from aa0918c, plus the stop.*
+  *Restored from aa0918c, plus the stop and the trap.*
 
 **Existing guards this design relies on, unchanged:**
 - the A11 role barrier, proved by `TestHumanVoteV2BusyAndRole`, `TestHumanVoteV1RefusalAndRaces/admin`,
@@ -477,16 +521,21 @@ Each rule is testable. Each ID matches the srcmut ID grammar `^P-[A-Z0-9-]+$`
   - widen the exclusion checks (`:175-186`) to the maintenance flags;
   - make the error at `:709` name the flag in use;
   - add the fresh-account artifact refusal before `CreateUser` (`:718-720`);
-  - as its own hunk, add `readOwnerFileForUID` with `O_NOFOLLOW` and the owner check (`:868-903`);
+  - as its own hunk, add `O_NOFOLLOW|O_NONBLOCK` and the owner check against `expectedOwnerUID`
+    to `readOwnerFile` (`:868-903`);
   - `bootstrapAccount` returns its outcome, and `run` logs it (`:225-236`);
   - in `buildServer`, after `:320`, log the account roster when `--ui` is on (C2).
 - `pkg/signerkit/sqlitestore/operators.go`: add
-  `ListUserIDsByRole(ctx, role) ([]string, error)`, ordered by `id`.
-- `pkg/signerkit/hosted/human_handlers.go`: one role lookup in `handleUIRequest` (`:758-791`) and
-  in `handleUIV2Request` (`:878-901`). An empty action list goes to non-operators.
+  `ListUserIDsByRole(ctx, role, limit) ([]string, int, error)`: up to `limit` IDs ordered by
+  `id`, and the total.
+- `pkg/signerkit/hosted/human_handlers.go`: one role lookup (`viewerRole`) in `handleUIRequest`
+  (`:758-791`) and in `handleUIV2Request` (`:878-901`). An empty action list goes to
+  non-operators. `viewerIsAdmin` is deleted from `human_cancel.go`.
 - `src/signer-server/install/deploy.sh`:
-  - move the checks, add the admin checks, and call `need_sudo` straight after them;
-  - stop an existing unit at the start of step 5;
+  - set `LC_ALL=C`; move the checks, add the admin checks, and call `need_sudo` straight after
+    them;
+  - stop an existing unit at the start of step 5, with an `EXIT` trap that starts it again if it
+    was active;
   - add the admin block after `:212`;
   - add the artifact to the summary (`:265-269`);
   - update the header (`:13-19`).
@@ -533,7 +582,10 @@ Each rule is testable. Each ID matches the srcmut ID grammar `^P-[A-Z0-9-]+$`
   and `TestDeployRefusesAdminBeforePreflight` (`deploy_test.go:14-25`). They pinned the refusal.
 
 **New test files.**
-- C1 adds `admin_bootstrap_test.go`.
+- C1 adds `admin_bootstrap_test.go`, and `owner_file_test.go` for the three reader tests. That
+  file uses only functions that exist on `main`, so the reader hunk and it can be cherry-picked
+  for a patch release (the artifact struct's field changed in the review fixes, so the pick needs
+  a one-line edit).
 - C2 adds `admin_e2e_test.go`.
 - Both live in `src/signer-server/cmd/sshgate-signer-server/`.
 
@@ -550,10 +602,10 @@ last column says whether srcmut can run it or it stays an overlay run.
 | SECRET-OUT | `TestBootstrapSecretNeverPrinted`: captures stdout and stderr over create, rerun and the store-failure case; neither the secret nor `otpauth://` appears | add the URI to the outcome line | `secret-printed` | yes |
 | ARTIFACT | `TestBootstrapPlantedArtifactRefused`: a factorless admin row, then (a) a 0644 artifact and (b) a symlink to a 0600 artifact, each holding a known secret; error, no factor stored | `raw, err := readOwnerFile(path, "bootstrap artifact")` → `raw, err := os.ReadFile(path)` | `planted-artifact` | yes |
 | ARTIFACT | `TestBootstrapArtifactBeforeAccountRefused`: a fresh database and a valid 0600 artifact owned by the test user, with a known secret. Error names the file; no `users` row, no factor; a rerun gives the same error; after removing the file, a run creates a secret different from the known one | the new fresh-account check → `if false {` | `fresh-artifact` | yes |
-| ARTIFACT-OWNER | `TestReadOwnerFileRefusesForeignOwner`: `readOwnerFileForUID` on a 0600 regular file with `euid` set to the test uid + 1 is refused, naming the owner; the same call with the real uid reads the file | the new owner comparison → `if false {` | `artifact-owner` | yes |
+| ARTIFACT-OWNER | `TestReadOwnerFileRefusesForeignOwner`: `readOwnerFile` on a 0600 regular file with `expectedOwnerUID` set to the test uid + 1 is refused, naming the owner; with the real uid it reads the file. `TestBootstrapResumeRefusesForeignOwnedArtifact` reaches the same check through bootstrap's resume path | the new owner comparison → `if false {` | `artifact-owner` | yes |
 | CRASH | `TestBootstrapCrashStates`: the rows of 3.5, plus a mismatched artifact; a factorless admin fails `VerifyTOTP` and `BeginLogin` | (a) remove the resume `SetTOTP` block (`:746-748`, anchored on "resume stored bootstrap factor"); (b) `if factorErr == nil {\n\t\t// Idempotent deploy` → `if false {…`; (c) same anchor → `if true {…` | `crash-resume`, `crash-rotate`, `crash-regenerate` | yes |
 | CRASH | `TestBootstrapStoreFailureKeepsArtifact`: a test-only trigger makes `totp_secrets` inserts fail; the error names the kept artifact, there is no factor, and after dropping the trigger a rerun stores exactly that secret | `if err := writeBootstrapArtifact(outputPath, artifact); err != nil {` → `if err := db.SetTOTP(ctx, user.ID, artifact.Secret); err != nil {` | `store-first` | yes |
-| LOG | inside `TestBootstrapAdminCreatesAccount`: "created", then "unchanged", then "resumed" from the artifact-only state | drop the outcome log call | `outcome-line` | yes |
+| LOG | inside `TestBootstrapAdminCreatesAccount`: "created", then "unchanged", then "resumed" from the row-and-artifact state (no factor) | drop the outcome log call | `outcome-line` | yes |
 | NO-HTTP | `TestHostedAccountWriterClosure` in `diagnostic_closure_test.go`, plus a parsed-fixture self-test like `TestDiagnosticClosureRejectsRawWriters` | overlays: (a) a `CreateUser` call inside `handleLogin`; (b) a new `sqlitestore` method with `UPDATE users SET role` | `writer-call`, `writer-sql` | no (overlay) |
 | VOTE-NEVER | `TestBootstrappedAdminCancelsButNeverVotes` (C2), detailed below | `human_handlers.go`: `if user == nil \|\| user.Role != "operator" {` → `if user == nil {` | `admin-vote-v1` | yes |
 | VIEW | the same test asserts the admin's detail challenge has no actions and `viewer_can_cancel` is true. `TestUIViewerCanCancelHint` (`human_execution_view_test.go:69`) gains an operator control with both actions and a missing-row viewer with none | drop the non-operator override | `admin-view-actions` | yes |
@@ -590,22 +642,25 @@ Details for the longer tests:
 INSTALL-RUN is a textual proof, like `main_test.go:438-480`. It catches the mutations listed, not
 every wrong edit. A stubbed run of the script is a §9 follow-up.
 
+The build added mutations to some rows; §12 lists them. The `adm.json` set has 25 entries.
+
 ## 6. Docs to change
 
 **In the lane (C3):**
 - **`src/signer-server/README.md`:**
   - replace `:230-237` with a short "Roles" note: operators vote; admins cancel one request at a
-    time and never vote or count toward N;
+    time and never vote or count toward N (built as `## Roles` at the end of the README, §12);
   - add an "Add an admin" section after "Add an operator" (`:49-63`), covering:
     - upgrade and restart the service first;
     - the command, with the output file in the state directory;
     - artifact handling: read it as root, enroll, delete;
     - that there is no removal yet;
-  - add the optional `SIGNER_SERVER_BOOTSTRAP_ADMIN` line to the install example (`:23-33`) with
-    one sentence;
+  - show `SIGNER_SERVER_BOOTSTRAP_ADMIN` in "Add an admin", with a name of the reader's own and a
+    prompt for it in the manual command; the main install example does not set it;
   - add the admin artifact to the file list (`:45`), with two lines:
     - a partial artifact from a crash is refused until removed;
-    - an artifact left over from an older database must be removed before bootstrapping again.
+    - an artifact left over from an older database is refused while its account does not exist;
+      remove it before bootstrapping again.
 - **`pkg/signerkit/hosted/refapp/README.md`** (`:15-16`), in C2: Approve and Deny stay disabled
   for non-operators.
 
@@ -667,7 +722,8 @@ actions for non-operators`**
   - the race run on the same packages;
   - FROZEN-HOSTED;
   - `flock $LOCK make test-refapp-js`;
-  - overlay proofs for all 6 C2 mutations, NO-HTTP with `SSHGATE_TEST_SOURCE_OVERLAY`;
+  - overlay proofs for all 7 C2 mutations (5 srcmut-able, VIEW's counted once, plus 2
+    overlay-only), NO-HTTP with `SSHGATE_TEST_SOURCE_OVERLAY`;
   - `git diff --check`.
 - **Size:** production +50/−4; tests +285. About +335/−4.
 
@@ -689,9 +745,10 @@ actions for non-operators`**
 
 **O. Orchestrator, at merge** (not a lane commit).
 - **Files:**
-  - `scripts/srcmut/sets/adm.json` (20 entries for the 13 srcmut rules);
+  - `scripts/srcmut/sets/adm.json` (25 entries for the 13 srcmut rules, as built);
   - `docs/THREAT-MODEL.md`, `docs/BUILD-PLAN.md`, `docs/plans/v0.2/README.md`;
-  - `CHANGELOG.md`.
+  - `CHANGELOG.md`;
+  - this page's corrections (§12).
 - **Accept:**
   - `make test-srcmut` over the 13 srcmut rules: ENABLE, BLANK, EXCLUSIVE, ROLE-FIXED,
     SECRET-GEN, SECRET-OUT, ARTIFACT, ARTIFACT-OWNER, CRASH, LOG, VOTE-NEVER, VIEW and ROSTER-LOG
@@ -761,8 +818,9 @@ and docs.
 - **ORCH-11. The installer stops an existing unit before step 5.**
   - *Basis:* this closes the old-binary window that 2289747 refused admin bootstrap for (3.7). It
     also ends bootstrap migrating a database under a running old binary.
-  - *Cost:* a failed install now leaves the service stopped until a rerun, instead of running the
-    old binary. For a signer that fails closed.
+  - *Cost:* a failed or interrupted install after the stop starts the service again from an exit
+    trap, on the new binary step 4 installed, so ORCH-11's goal (no old binary serving while
+    accounts are made) still holds; the service is down only for the length of the run.
   - *Reversible:* one block.
 
 **OWNER: none.** The trust-boundary call was the owner's 2026-12-05 decision: hosted admins exist,
@@ -785,16 +843,30 @@ The owner should still know three facts:
     and the weakness predates admins. Admins make it count, because they are the only class with
     an active power that needs no step-up.
   - *Evidence:* 3.10.
+  - *Status:* a binding v0.2 release-gate line in `docs/BUILD-PLAN.md`; its own lane. Until it is
+    in, the README's main install example creates no admin.
 - **A stubbed run of the installer** (review P2-5).
   - *What:* run `deploy.sh` with `need_sudo` neutralised and stub commands on `PATH`. Record the
     `runuser` and `systemctl` argv, and assert the user, the flag, the artifact path and the order.
   - *Why not here:* the script calls more than a dozen external tools. Stubbing them is its own
     piece of work. C3's textual proof catches the listed mutations.
+  - *Status:* the review-fix round ran it once by hand (stub tools in a user and mount namespace
+    with a subordinate uid): a failure after the stop leaves the service running, a unit stopped
+    beforehand stays stopped, SIGTERM leaves it running, and a non-ASCII name under a UTF-8
+    locale is refused before any `systemctl` call. It is not a committed test.
 - **Insert-if-absent for the bootstrap factor** (review P3-4, residual R4).
   - *What:* a store call that stores a secret only if none exists, so that concurrent bootstraps
     cannot replace a factor.
   - *Why not here:* only root or the service account can race, the failure is visible at login,
     and it fails closed.
+- **A hash of the secret for the resume path** (recheck N5, residual R1).
+  - *What:* store a hash of the secret with the account before writing the artifact, and resume
+    only on a match. That closes the stale-artifact case once the row exists, and a filesystem
+    that misreports the owner.
+  - *Why not here:* it needs a schema change.
+- **An injectable `lstat`** (recheck N3), if wanted, to prove `O_NOFOLLOW` and the
+  descriptor-owner check by test. The precedent is the policy-key reader in
+  `src/signer/cmd/sshgate-signer-telegram`. It is a second production seam for two P3 properties.
 
 ## 10. Out of scope (v0.3)
 - An account removal and factor-reset command that works offline, like bootstrap (R2).
@@ -818,3 +890,61 @@ The owner should still know three facts:
 | P3-4 concurrent runs | Claim corrected (3.2), R4, §9 |
 | P3-5 roster line scope | Logs operators and admins; limits stated in 3.6 |
 | P3-6 VOTE-NEVER red by status | Red signal is the exact 403 body; "non-operator" defined in P-ADM-VIEW |
+
+## 12. Build record (2026-12-06)
+
+The text above is corrected in place. This section says what departed from the design, and why.
+
+**C1 (ba573f8).**
+- **One reader, no `readOwnerFileForUID`** (4.2 ARTIFACT-OWNER). With a separate `ForUID`
+  function, nothing could prove that the production readers delegate to it. With one function and
+  a replaceable `expectedOwnerUID`, there is no delegation to skip. The mutation `owner-unchecked`
+  is killed by the direct test and by `TestBootstrapResumeRefusesForeignOwnedArtifact`, where only
+  the owner check stops the file.
+- **`owner_file_test.go`** holds the three reader tests (§5), so the reader hunk can be
+  cherry-picked for a patch release.
+- **`O_NONBLOCK`.** A planted FIFO at the artifact path blocked the open; it is now refused as
+  not regular. Pinned by `TestBootstrapArtifactFIFORefusedWithoutBlocking` (`fifo-blocks`), one
+  more P-ADM-ARTIFACT entry.
+- **Role-aware errors.** The name-grammar, create and look-up errors name the role, as well as the
+  missing-artifact error.
+
+**C2 (4100cf8).**
+- **`viewerRole`** returns "may vote" and "is admin" in one lookup. It runs before the challenge
+  is issued, because `allowed_actions` is inside the challenge MAC (`vote_challenge.go:34-55`); the
+  old `viewerIsAdmin` ran after issuance and is deleted. P-ADM-VIEW's mutation makes `viewerRole`
+  answer "may vote" for any found user, one site that covers both views.
+- **`vote_challenge_test.go`.** Its stub store now answers `GetUser` with not-found: the earlier
+  lookup reached the stub's nil embedded store and panicked. No assertion changed.
+- **NO-HTTP** names `hosted.updateCredential` for the sign-count update, and fails when an
+  allowlisted site is not reached. It shares the `go list` walk with the diagnostic check.
+- **ROSTER-LOG** cuts IDs over 128 bytes (4.2), pinned by `TestAccountRosterLineStaysBounded` and
+  a 70,000-byte case in `TestStartupLogsAccountRoster` (`roster-bounded`).
+- **refapp README.** The sentence sits with the allowed-actions paragraph (`:10-13`), next to the
+  challenge it explains.
+
+**C3 (cf9b11e).**
+- **README `## Roles`** went to the end of the README. In place it would have taken the
+  following migration paragraph from "Durable ordinary approvals". It also says how to read the
+  startup roster line.
+- **`TestDeployValidatesBeforePreflight`** also checks that, with no settings, the script stops at
+  `SIGNER_SERVER_RP_ID` rather than at the root check. A plain assertion, not a mutation proof.
+- **The summary** lists the admin artifact in the existing "Bootstrap artifacts" list, marked
+  `(admin)`. The invalid-admin message does not echo the name, which may hold control characters.
+
+**Review fixes (a20b9c4)**, after both implementation reviews returned GO.
+- The exit trap and `LC_ALL=C` (3.7, INSTALL-NAME, INSTALL-RUN, ORCH-11).
+- Artifacts name their role, and the refusals say what to do: "remove the artifact if the factor
+  was rotated, then rerun"; "chmod 600 it"; for an entry found before the account exists, "if it
+  is a leftover bootstrap artifact for this database, remove it and rerun".
+- NO-HTTP matches callers by package, receiver and function, pins the two enrollment flows, and
+  covers `UPDATE OR` and schema-qualified tables.
+- The README's main example creates no admin until login lockout and step-up on cancel are in (§9).
+- The stale-artifact claim narrowed (3.4, R1).
+
+**Mutations added in the build.** srcmut entries: `artifact-open-blocks` (`fifo-blocks`),
+`roster-id-uncut` (`roster-bounded`), `artifact-names-operator` (`admin-enable`) and
+`artifact-role-ignored` (`artifact-role`). Overlay-only: one mutation for `install-name-locale`,
+three for `install-restart-on-failure` (no trap; the stop not remembered; the flag kept after the
+restart), and three more for NO-HTTP (an enrollment call from login, `UPDATE OR REPLACE users`, a
+schema-qualified table).

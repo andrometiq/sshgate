@@ -14,6 +14,7 @@ and the resume procedure are in [BUILD-PLAN.md § Release v0.2](../../BUILD-PLAN
 | [a10-audit-model.md](a10-audit-model.md) | Hosted audit delivery: one process-lifetime blocking stderr writer, framing and acknowledgement rules, the migration-8 legacy-expiry outbox, and what commit 7 must still wire. |
 | [c4-install-model.md](c4-install-model.md) | How the executor's `systemd --user` install and uninstall scripts find the unit directory, and what they refuse. |
 | [journey-e2e-plan.md](journey-e2e-plan.md) | The real-use journey test: a fake Telegram Bot API taps approve and deny, and the job runs in CI. |
+| [hosted-admin-bootstrap.md](hosted-admin-bootstrap.md) | Re-enables `--bootstrap-admin`; owner-checked bootstrap artifacts (fixes a v0.1.5 flaw); the startup roster line; the installer variable. Built (lane ADM); §12 lists the departures. |
 
 Some references point to working notes and review records under `local-notes/` or
 `local-workspace/`. Those are not in the repository. Each ruling they support is restated in
