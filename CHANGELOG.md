@@ -49,12 +49,18 @@ together.
 
 ### Security
 
-- **A host that drops the connection right after the SSH session opens no longer hangs the
-  agent-side runner.** `golang.org/x/crypto` v0.52.0 spun forever at full CPU in that case
-  (`ssh/channel.go` drained a closed channel in a loop), and cancelling the call could not stop it.
-  Bumped to v0.55.0 (`golang.org/x/sys` v0.45.0 -> v0.47.0, the newest that keeps `go 1.25.0`);
-  a regression test drops the connection after session open and checks the call returns.
-
+- **A host that drops the connection right after the SSH session opens no
+  longer hangs the agent-side runner.** `golang.org/x/crypto` v0.52.0 spun
+  forever at full CPU in that case (`ssh/channel.go` drained a closed channel
+  in a loop), and cancelling the call could not stop it. Bumped to v0.55.0,
+  the newest that keeps `go 1.25.0` (`golang.org/x/sys` v0.45.0 -> v0.47.0); a
+  regression test drops the connection after session open and checks the call
+  returns.
+- **A host can no longer crash the MCP server or the executor with a short
+  `exit-status`.** x/crypto v0.52.0 decoded the status without checking its
+  length (`ssh/session.go:426`), so a malformed one panicked and killed the
+  process. The same bump to v0.55.0 rejects it, and the step is reported as
+  indeterminate.
 - **The gate process seals itself while a jailed read runs.** It becomes
   non-dumpable right after the read's jail starts, so another process of the
   same user outside the jail can no longer reach the gate's own session file
@@ -147,6 +153,15 @@ together.
   binary refuses, so such a name passed the installer's own check and failed
   later, mid-install. The script now sets `LC_ALL=C`, for operator and admin
   names alike.
+
+### Fixed
+
+- **A command that exited 0 is no longer reported as indeterminate because of
+  a late connection error.** If the connection closed just after the exit
+  status arrived (a cancel or a network drop), a write that then failed, such
+  as the end of stdin, replaced the exit status with an error. A received exit
+  status now always stands, and output that had already arrived is read to
+  the end.
 
 ## [0.1.5]
 
