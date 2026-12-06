@@ -10,6 +10,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/classify"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -77,6 +78,12 @@ func networkRefusal(class string) (RunOutput, error) {
 
 func (r *Runner) execNetwork(ctx context.Context, entry registry.Entry, command string, outputCap int, out RunOutput) (RunOutput, error) {
 	stdout, stderr, exit, err := r.SSH.Run(ctx, entry.Host, entry.User, entry.Port, command)
+	if err != nil && out.Approved {
+		// The signed envelope must not reach the error, the Denial or any log
+		// (review-1 #1): x/crypto puts the whole command in an exec-request
+		// rejection, so only a command-free class goes on.
+		err = commandFreeSSHError(err, command)
+	}
 	out.Stdout, _ = capOutput(string(stdout), outputCap)
 	out.Stderr, _ = capOutput(string(stderr), outputCap)
 	out.ExitCode = exit
@@ -102,6 +109,33 @@ func (r *Runner) execNetwork(ctx context.Context, entry registry.Entry, command 
 		}
 	}
 	return out, nil
+}
+
+// commandFreeSSHError reduces a raw SSH.Run error to E28's command-free shape
+// (the PhasedError RunPhased returns): a class, the phase and a fixed detail.
+// wire is what was sent; nothing of err's own text survives. An error it does
+// not recognise is indeterminate: the command may have run.
+func commandFreeSSHError(err error, wire string) error {
+	msg := err.Error()
+	phased := func(class, phase, detail string) error {
+		return &sshpkg.PhasedError{Class: class, Phase: phase, Detail: detail}
+	}
+	switch {
+	case strings.HasPrefix(msg, "ssh: dial "):
+		return phased("failed_not_started", "dial", "dial failed")
+	case strings.HasPrefix(msg, "ssh: handshake: "):
+		return phased("failed_not_started", "handshake", "handshake failed")
+	case strings.HasPrefix(msg, "ssh: new session: "):
+		return phased("failed_not_started", "new_session", "new session failed")
+	case strings.HasPrefix(msg, "ssh: load key: "), strings.HasSuffix(msg, " is empty"):
+		return phased("failed_not_started", "pre_dial", "invalid configuration")
+	case strings.Contains(msg, "ssh: command "+wire+" failed"):
+		// x/crypto exposes exec rejection only as this exact string.
+		return phased("failed_not_started", "start", "exec request rejected")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return phased("indeterminate", "wait", "context canceled")
+	}
+	return phased("indeterminate", "wait", "transport error after start")
 }
 
 // gateLines preserves recognized refusal text even after unterminated command stderr.
