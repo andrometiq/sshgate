@@ -332,6 +332,11 @@ func run(args []string) int {
 			if err := validateApprovalRoster(policyLifetime, database, strings.TrimSpace(*machineClientID), *requiredApprovals, *allowSelfApprove, *requireStepUp); err != nil {
 				return nil, fmt.Errorf("approval policy: %w", err)
 			}
+			roster, err := accountRoster(policyLifetime, database)
+			if err != nil {
+				return nil, fmt.Errorf("account roster: %w", err)
+			}
+			logf("%s", roster)
 		}
 		config := hosted.Config{
 			Core: core, Store: database, APIKey: apiKey,
@@ -965,6 +970,37 @@ func validateApprovalRoster(ctx context.Context, db *sqlitestore.DB, requesterID
 		return fmt.Errorf("required approvals %d exceed %d eligible policy voters (allow-self-approve=%v require-step-up=%v)", required, eligible, allowSelf, stepUp)
 	}
 	return nil
+}
+
+// rosterIDsShown caps the IDs named per role on the startup roster line.
+const rosterIDsShown = 32
+
+// accountRoster renders the startup journal line naming operators and admins.
+// IDs written straight into the database never passed the name grammar, so each
+// is quoted and cut to the identity limit. The worst case (64 IDs of 128
+// escaped bytes) stays under journald's 48 KiB line limit and the transport's
+// 64 KiB drop limit, so the line is never split or silently dropped.
+func accountRoster(ctx context.Context, db *sqlitestore.DB) (string, error) {
+	var b strings.Builder
+	b.WriteString("account roster:")
+	for _, role := range []string{"operator", "admin"} {
+		ids, total, err := db.ListUserIDsByRole(ctx, role, rosterIDsShown)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, " %ss=%d", role, total)
+		for _, id := range ids {
+			if len(id) > policystore.MaxIdentityBytes {
+				fmt.Fprintf(&b, " %q...(%d bytes)", id[:policystore.MaxIdentityBytes], len(id))
+				continue
+			}
+			fmt.Fprintf(&b, " %q", id)
+		}
+		if total > len(ids) {
+			fmt.Fprintf(&b, " +%d more", total-len(ids))
+		}
+	}
+	return b.String(), nil
 }
 
 // defaultConfigPath returns the env-overridden default config path.

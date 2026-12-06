@@ -10,12 +10,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-func checkHostedDiagnosticClosure(t *testing.T) {
+// closureFile is one non-test source file of an in-module package in this
+// binary's dependency closure. Path honours SSHGATE_TEST_SOURCE_OVERLAY.
+type closureFile struct{ ImportPath, Name, Path string }
+
+func closureFiles(t *testing.T) []closureFile {
 	t.Helper()
 	args := []string{"list", "-deps", "-json"}
 	overlay := struct{ Replace map[string]string }{}
@@ -36,7 +42,7 @@ func checkHostedDiagnosticClosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(output))
-	transports := 0
+	var files []closureFile
 	for {
 		var pkg struct {
 			ImportPath, Dir   string
@@ -49,7 +55,7 @@ func checkHostedDiagnosticClosure(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !hostedDiagnosticPackage(pkg.ImportPath) {
+		if !strings.HasPrefix(pkg.ImportPath, moduleRoot) {
 			continue
 		}
 		for _, name := range append(pkg.GoFiles, pkg.CgoFiles...) {
@@ -57,17 +63,31 @@ func checkHostedDiagnosticClosure(t *testing.T) {
 			if replacement, ok := overlay.Replace[path]; ok {
 				path = replacement
 			}
-			fs := token.NewFileSet()
-			file, err := parser.ParseFile(fs, path, nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			allowed := pkg.ImportPath == "github.com/karthikeyan5/sshgate/src/signer-server/cmd/sshgate-signer-server" && name == "main.go"
-			count, violations := diagnosticViolations(file, allowed)
-			transports += count
-			for _, pos := range violations {
-				t.Errorf("raw stderr access on signer-server dependency path: %s", fs.Position(pos))
-			}
+			files = append(files, closureFile{pkg.ImportPath, name, path})
+		}
+	}
+	return files
+}
+
+const moduleRoot = "github.com/karthikeyan5/sshgate/"
+
+func checkHostedDiagnosticClosure(t *testing.T) {
+	t.Helper()
+	transports := 0
+	for _, f := range closureFiles(t) {
+		if !hostedDiagnosticPackage(f.ImportPath) {
+			continue
+		}
+		fs := token.NewFileSet()
+		file, err := parser.ParseFile(fs, f.Path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		allowed := f.ImportPath == moduleRoot+"src/signer-server/cmd/sshgate-signer-server" && f.Name == "main.go"
+		count, violations := diagnosticViolations(file, allowed)
+		transports += count
+		for _, pos := range violations {
+			t.Errorf("raw stderr access on signer-server dependency path: %s", fs.Position(pos))
 		}
 	}
 	if transports != 1 {
@@ -80,7 +100,7 @@ func checkHostedDiagnosticClosure(t *testing.T) {
 // ruling 6. A dependency source scan cannot distinguish their unreachable paths
 // from shared signing code, so inspect only the hosted front-end packages.
 func hostedDiagnosticPackage(path string) bool {
-	const root = "github.com/karthikeyan5/sshgate/"
+	const root = moduleRoot
 	return path == root+"src/signer-server" || path == root+"pkg/signerkit/hosted" || strings.HasPrefix(path, root+"pkg/signerkit/hosted/") || strings.HasPrefix(path, root+"src/signer-server/")
 }
 
@@ -180,6 +200,125 @@ func TestHostedDiagnosticPackageScope(t *testing.T) {
 	} {
 		if got := hostedDiagnosticPackage(root + path); got != want {
 			t.Errorf("scope %s = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// Account-table writers and the only functions that may call them (design
+// §2.1): offline bootstrap and the session-gated auth flows. No HTTP route may
+// create an account, set a role or enroll a first factor.
+var accountWriterCallers = map[string][]string{
+	"CreateUser":       {moduleRoot + "src/signer-server/cmd/sshgate-signer-server.bootstrapAccount"},
+	"SetTOTP":          {moduleRoot + "src/signer-server/cmd/sshgate-signer-server.bootstrapAccount", moduleRoot + "pkg/signerkit/hosted.EnrollTOTP"},
+	"AddCredential":    {moduleRoot + "pkg/signerkit/hosted.FinishRegistration"},
+	"UpdateCredential": {moduleRoot + "pkg/signerkit/hosted.updateCredential"}, // FinishLogin's sign-count update
+}
+
+// SQL that writes the account tables may appear only in the four store writers.
+var accountWriteSQL = regexp.MustCompile("(?i)\\b(insert\\s+(or\\s+\\w+\\s+)?into|replace\\s+into|update|delete\\s+from)\\s+[\"`\\[]?(users|totp_secrets|webauthn_credentials)\\b")
+
+var accountWriteSQLFuncs = []string{
+	moduleRoot + "pkg/signerkit/sqlitestore.CreateUser", moduleRoot + "pkg/signerkit/sqlitestore.AddCredential",
+	moduleRoot + "pkg/signerkit/sqlitestore.UpdateCredential", moduleRoot + "pkg/signerkit/sqlitestore.SetTOTP",
+}
+
+// accountWriterViolations returns writer references and account-table SQL
+// outside the allowlists, and the allowlisted functions it saw doing either.
+func accountWriterViolations(importPath string, file *ast.File) (calls, sql []token.Pos, seen []string) {
+	for _, decl := range file.Decls {
+		owner := ""
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			owner = importPath + "." + fn.Name.Name
+		}
+		ast.Inspect(decl, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.SelectorExpr:
+				if allowed, ok := accountWriterCallers[node.Sel.Name]; ok {
+					if !slices.Contains(allowed, owner) {
+						calls = append(calls, node.Pos())
+					} else {
+						seen = append(seen, node.Sel.Name+"@"+owner)
+					}
+				}
+			case *ast.BasicLit:
+				if value, err := strconv.Unquote(node.Value); node.Kind == token.STRING && err == nil && accountWriteSQL.MatchString(value) {
+					if !slices.Contains(accountWriteSQLFuncs, owner) {
+						sql = append(sql, node.Pos())
+					} else {
+						seen = append(seen, "SQL@"+owner)
+					}
+				}
+			}
+			return true
+		})
+	}
+	return calls, sql, seen
+}
+
+func TestHostedAccountWriterClosure(t *testing.T) {
+	var calls, sql int
+	seen := map[string]bool{}
+	for _, f := range closureFiles(t) {
+		fs := token.NewFileSet()
+		file, err := parser.ParseFile(fs, f.Path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, s, ok := accountWriterViolations(f.ImportPath, file)
+		for _, pos := range c {
+			t.Logf("account writer referenced outside its allowlist: %s", fs.Position(pos))
+		}
+		for _, pos := range s {
+			t.Logf("account-table write SQL outside the store writers: %s", fs.Position(pos))
+		}
+		calls, sql = calls+len(c), sql+len(s)
+		for _, site := range ok {
+			seen[site] = true
+		}
+	}
+	// Every allowlisted site must be reached, or the scan proved nothing.
+	for name, owners := range accountWriterCallers {
+		for _, owner := range owners {
+			if !seen[name+"@"+owner] {
+				t.Errorf("scan never reached %s in %s", name, owner)
+			}
+		}
+	}
+	for _, owner := range accountWriteSQLFuncs {
+		if !seen["SQL@"+owner] {
+			t.Errorf("scan never reached the SQL in %s", owner)
+		}
+	}
+	if calls != 0 {
+		t.Errorf("MUTATION-EFFECT writer-call")
+	}
+	if sql != 0 {
+		t.Errorf("MUTATION-EFFECT writer-sql")
+	}
+}
+
+func TestAccountWriterCheckFlagsFixtures(t *testing.T) {
+	const hostedPath, storePath = moduleRoot + "pkg/signerkit/hosted", moduleRoot + "pkg/signerkit/sqlitestore"
+	for _, tc := range []struct {
+		pkg, body  string
+		calls, sql int
+	}{
+		{hostedPath, "func (h *H) handleLogin() { h.store.CreateUser(nil, nil) }", 1, 0},
+		{hostedPath, "var enroll = s.SetTOTP", 1, 0},
+		{hostedPath, "func (m *AuthManager) EnrollTOTP() { m.store.SetTOTP(nil, \"\", \"\") }", 0, 0},
+		{storePath, "func (s *DB) Promote() { s.db.Exec(`update USERS set role = 'admin'`) }", 0, 1},
+		{storePath, "func (s *DB) Purge() { s.db.Exec(\"DELETE FROM webauthn_credentials\") }", 0, 1},
+		{storePath, "func (s *DB) Seed() { s.db.Exec(\"INSERT OR REPLACE INTO totp_secrets VALUES (1)\") }", 0, 1},
+		{storePath, "func (s *DB) Swap() { s.db.Exec(\"REPLACE INTO \\\"users\\\" VALUES (1)\") }", 0, 1},
+		{storePath, "func (s *DB) SetTOTP() { s.db.Exec(\"INSERT INTO totp_secrets VALUES (1)\") }", 0, 0},
+		{storePath, "func (s *DB) Archive() { s.db.Exec(\"UPDATE users_archive SET x = 1\") }", 0, 0},
+	} {
+		file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", "package fixture\n"+tc.body, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls, sql, _ := accountWriterViolations(tc.pkg, file); len(calls) != tc.calls || len(sql) != tc.sql {
+			t.Errorf("%s: calls=%d sql=%d, want %d %d", tc.body, len(calls), len(sql), tc.calls, tc.sql)
 		}
 	}
 }

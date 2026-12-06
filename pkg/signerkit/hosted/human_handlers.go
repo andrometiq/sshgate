@@ -781,13 +781,18 @@ func (h *HumanAPI) handleUIRequest(w http.ResponseWriter, r *http.Request, userI
 			}
 		}
 	}
-	challenge, err := h.issueVoteChallenge(r.Context(), legacyVoteBinding(row, userID), legacyVoteExpiry(row))
+	canVote, isAdmin := h.viewerRole(r.Context(), userID)
+	binding := legacyVoteBinding(row, userID)
+	if !canVote {
+		binding.AllowedActions = []string{}
+	}
+	challenge, err := h.issueVoteChallenge(r.Context(), binding, legacyVoteExpiry(row))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "issue challenge")
 		return
 	}
 	sum.VoteChallenge = &challenge
-	sum.ViewerCanCancel = row.Status == store.StatusPending && h.viewerIsAdmin(r.Context(), userID)
+	sum.ViewerCanCancel = row.Status == store.StatusPending && isAdmin
 	writeJSON(w, http.StatusOK, sum)
 }
 
@@ -885,8 +890,13 @@ func (h *HumanAPI) handleUIV2Request(w http.ResponseWriter, r *http.Request, use
 		writeJSONError(w, http.StatusInternalServerError, "get review")
 		return
 	}
+	// A decided record offers no actions and no cancel, whoever views it.
+	canVote, isAdmin := false, false
+	if row.Record.Header.Decision == nil {
+		canVote, isAdmin = h.viewerRole(r.Context(), userID)
+	}
 	binding := v2VoteBinding(row, userID)
-	if row.Record.Header.Decision != nil {
+	if !canVote {
 		binding.AllowedActions = []string{}
 	}
 	challenge, err := h.issueVoteChallenge(r.Context(), binding, row.Record.Header.RequestExpiresAt)
@@ -896,8 +906,20 @@ func (h *HumanAPI) handleUIV2Request(w http.ResponseWriter, r *http.Request, use
 	}
 	out.VoteChallenge = &challenge
 	out.Execution = h.executionV2(row)
-	out.ViewerCanCancel = row.Record.Header.Decision == nil && h.viewerIsAdmin(r.Context(), userID)
+	out.ViewerCanCancel = isAdmin
 	writeJSON(w, http.StatusOK, out)
+}
+
+// viewerRole is display only: vote actions go to operators, the cancel hint to
+// admins. The vote and cancel routes enforce roles themselves. A lookup error
+// other than not-found keeps the actions, so contention never hides an
+// operator's buttons.
+func (h *HumanAPI) viewerRole(ctx context.Context, userID string) (canVote, isAdmin bool) {
+	user, err := h.Store.GetUser(ctx, userID)
+	if err != nil {
+		return !errors.Is(err, store.ErrNotFound), false
+	}
+	return user != nil && user.Role == "operator", user != nil && user.Role == "admin"
 }
 
 func renderUIV2(row *sqlitestore.V2Row) (uiV2Request, error) {

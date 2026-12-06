@@ -38,13 +38,6 @@ func (h *HumanAPI) requireAdmin(w http.ResponseWriter, ctx context.Context, user
 	return true
 }
 
-// viewerIsAdmin is the display hint for the cancel control; the cancel routes
-// enforce the role themselves.
-func (h *HumanAPI) viewerIsAdmin(ctx context.Context, userID string) bool {
-	user, err := h.Store.GetUser(ctx, userID)
-	return err == nil && user != nil && user.Role == "admin"
-}
-
 // handleUICancel is POST /ui/request/{id}/cancel: a v1 row becomes denied with
 // terminal_reason=canceled through CancelLegacy, whose transaction also
 // writes the admin-attributed audit evidence (ruling 31). It does not wait

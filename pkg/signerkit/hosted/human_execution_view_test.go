@@ -65,7 +65,8 @@ func TestUIV2ExecutionViewsAreLabelled(t *testing.T) {
 	})
 }
 
-// The detail view hints the cancel control only to an admin, only while pending.
+// The detail view hints the cancel control only to an admin, only while
+// pending, and offers vote actions only to an operator ("ghost" has no row).
 func TestUIViewerCanCancelHint(t *testing.T) {
 	f := newCancelV1Fixture(t, 2)
 	submitApproval(t, f.e, 1)
@@ -73,12 +74,24 @@ func TestUIViewerCanCancelHint(t *testing.T) {
 	v2 := readApproval(t, f.db, 1)
 	session := &f.s.Human.Auth.store.(*voteSessionStore).session
 	paths := []string{"/ui/request/r-cancel", "/ui/v2/request/" + v2.RecordHandle}
-	for _, user := range []string{"operator", "root"} {
+	for _, user := range []string{"operator", "root", "ghost"} {
 		session.UserID = user
 		for _, path := range paths {
-			_, hinted := listJSON(t, f.s, path)["viewer_can_cancel"]
+			view := listJSON(t, f.s, path)
+			_, hinted := view["viewer_can_cancel"]
 			if hinted != (user == "root") {
 				t.Fatalf("%s %s: hinted=%v", user, path, hinted)
+			}
+			var challenge voteChallenge
+			if err := json.Unmarshal(view["vote_challenge"], &challenge); err != nil {
+				t.Fatal(err)
+			}
+			if user == "operator" && len(challenge.AllowedActions) == 0 {
+				t.Fatalf("operator %s: no vote actions", path)
+			}
+			if user != "operator" && len(challenge.AllowedActions) != 0 {
+				t.Logf("%s %s: actions %v", user, path, challenge.AllowedActions)
+				t.Fatalf("MUTATION-EFFECT admin-view-actions")
 			}
 		}
 	}
