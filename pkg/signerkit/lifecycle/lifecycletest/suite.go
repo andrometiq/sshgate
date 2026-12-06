@@ -189,12 +189,17 @@ func (fn mintFunc) Mint(ctx context.Context, p ap.ApprovalPlanV1, at time.Time) 
 	return fn(ctx, p, at)
 }
 
+// effectWait bounds every wait for an engine effect. Effects have no real-time
+// deadline; it only turns a hang into a failure, so it allows for a loaded
+// machine running the race detector (5 s did not).
+const effectWait = 30 * time.Second
+
 func receive[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
 	select {
 	case value := <-ch:
 		return value
-	case <-time.After(5 * time.Second):
+	case <-time.After(effectWait):
 		t.Fatal("effect did not finish")
 	}
 	var zero T
@@ -202,11 +207,7 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 }
 func eventually(t *testing.T, check func() bool) {
 	t.Helper()
-	eventuallyWithin(t, 5*time.Second, check)
-}
-func eventuallyWithin(t *testing.T, limit time.Duration, check func() bool) {
-	t.Helper()
-	timer := time.NewTimer(limit)
+	timer := time.NewTimer(effectWait)
 	defer timer.Stop()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
