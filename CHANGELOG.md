@@ -49,6 +49,12 @@ together.
 
 ### Security
 
+- **A host that drops the connection right after the SSH session opens no longer hangs the
+  agent-side runner.** `golang.org/x/crypto` v0.52.0 spun forever at full CPU in that case
+  (`ssh/channel.go` drained a closed channel in a loop), and cancelling the call could not stop it.
+  Bumped to v0.55.0 (`golang.org/x/sys` v0.45.0 -> v0.47.0, the newest that keeps `go 1.25.0`);
+  a regression test drops the connection after session open and checks the call returns.
+
 - **The gate process seals itself while a jailed read runs.** It becomes
   non-dumpable right after the read's jail starts, so another process of the
   same user outside the jail can no longer reach the gate's own session file
