@@ -2,16 +2,23 @@ package lifecycle
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
+	"github.com/karthikeyan5/sshgate/src/approvalreview"
+	"github.com/karthikeyan5/sshgate/src/redact/rules"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -54,6 +61,16 @@ func wantResults(t *testing.T, got []ItemResult, want ...ItemResult) {
 }
 
 func canceled(h string) ItemResult { return ItemResult{Handle: h, Outcome: ItemCanceled} }
+
+// refused checks a refusal: the user's text is the one expired answer, and the
+// wrapped reason names why, for the audit line.
+func refused(t *testing.T, err error, reason string) {
+	t.Helper()
+	var refusal *RefusedConfirm
+	if !errors.Is(err, ErrSnapshotExpired) || !errors.As(err, &refusal) || refusal.Reason != reason || err.Error() != ErrSnapshotExpired.Error() {
+		t.Fatalf("refusal %v (%#v), want %s", err, refusal, reason)
+	}
+}
 func skipped(h, reason string) ItemResult {
 	return ItemResult{Handle: h, Outcome: ItemNotAttempted, Reason: reason}
 }
@@ -102,14 +119,13 @@ func TestSnapshotConfirmIsOwnerOnlyAndSingleUse(t *testing.T) {
 		wrong = "1111111111111111"
 	}
 	commits := store.commits
-	for name, try := range map[string][3]string{
-		"other admin":     {otherAdmin, snap.ID, snap.Challenge},
-		"wrong challenge": {st.Admin, snap.ID, wrong},
-		"unknown id":      {st.Admin, "aaaaaaaaaaaa", snap.Challenge},
+	for reason, try := range map[string][3]string{
+		RefusedWrongAdmin:     {otherAdmin, snap.ID, snap.Challenge},
+		RefusedWrongChallenge: {st.Admin, snap.ID, wrong},
+		RefusedUnknown:        {st.Admin, "aaaaaaaaaaaa", snap.Challenge},
 	} {
-		if _, err := s.Confirm(try[0], try[1], try[2]); !errors.Is(err, ErrSnapshotExpired) {
-			t.Fatalf("%s: %v", name, err)
-		}
+		_, err := s.Confirm(try[0], try[1], try[2])
+		refused(t, err, reason)
 	}
 	if store.commits != commits {
 		t.Fatal("refused confirmation wrote")
@@ -120,54 +136,49 @@ func TestSnapshotConfirmIsOwnerOnlyAndSingleUse(t *testing.T) {
 	}
 	wantResults(t, results, canceled(sum.RecordHandle))
 	commits = store.commits
-	if _, err := s.Confirm(st.Admin, snap.ID, snap.Challenge); !errors.Is(err, ErrSnapshotExpired) {
-		t.Fatalf("replay: %v", err)
-	}
+	_, err = s.Confirm(st.Admin, snap.ID, snap.Challenge)
+	refused(t, err, RefusedUnknown)
 	if store.commits != commits {
 		t.Fatal("replay wrote")
 	}
 }
 
-func TestSnapshotExpiresAfterFiveMinutesOnEitherClock(t *testing.T) {
-	// A wall step back cannot stretch the elapsed half, and a wall step
-	// forward ends it without elapsed time.
-	for name, move := range map[string]func(advance, step func(time.Duration)){
-		"both clocks":          func(advance, _ func(time.Duration)) { advance(SnapshotTTL) },
-		"wall stepped back":    func(advance, step func(time.Duration)) { step(-time.Hour); advance(SnapshotTTL) },
-		"wall stepped forward": func(_, step func(time.Duration)) { step(SnapshotTTL) },
+// The lifetime is 5 min of elapsed time: no wall reading refuses a deny-all
+// or cancel (spec :1005, :1079), so a wall step neither ends nor stretches it.
+func TestSnapshotExpiresAfterFiveMinutesElapsed(t *testing.T) {
+	for _, row := range []struct {
+		name    string
+		move    func(advance, step func(time.Duration))
+		expired bool
+	}{
+		{"elapsed", func(advance, _ func(time.Duration)) { advance(SnapshotTTL) }, true},
+		{"wall stepped back", func(advance, step func(time.Duration)) { step(-time.Hour); advance(SnapshotTTL) }, true},
+		{"wall stepped forward", func(_, step func(time.Duration)) { step(SnapshotTTL + time.Minute) }, false},
+		{"just inside", func(advance, _ func(time.Duration)) { advance(SnapshotTTL - time.Nanosecond) }, false},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(row.name, func(t *testing.T) {
 			e, clock, store, _ := engineFixture(t)
-			submitJobAs(t, e, st.PrincipalA, 1)
+			sum := submitJobAs(t, e, st.PrincipalA, 1)
 			s := NewSnapshots()
 			snap, err := s.DenyAll(e, st.Admin, 10)
 			if err != nil {
 				t.Fatal(err)
 			}
-			move(clock.Advance, clock.StepWall)
-			if _, err := s.Confirm(st.Admin, snap.ID, snap.Challenge); !errors.Is(err, ErrSnapshotExpired) {
-				t.Fatalf("stale snapshot confirmed: %v", err)
+			row.move(clock.Advance, clock.StepWall)
+			results, err := s.Confirm(st.Admin, snap.ID, snap.Challenge)
+			if !row.expired {
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantResults(t, results, canceled(sum.RecordHandle))
+				return
 			}
+			refused(t, err, RefusedExpired)
 			if d := decisionOf(t, store, st.PrincipalA, 1); d != nil {
 				t.Fatalf("stale snapshot canceled: %+v", d)
 			}
 		})
 	}
-	t.Run("just inside", func(t *testing.T) {
-		e, clock, _, _ := engineFixture(t)
-		sum := submitJobAs(t, e, st.PrincipalA, 1)
-		s := NewSnapshots()
-		snap, err := s.DenyAll(e, st.Admin, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		clock.Advance(SnapshotTTL - time.Nanosecond)
-		results, err := s.Confirm(st.Admin, snap.ID, snap.Challenge)
-		if err != nil {
-			t.Fatal(err)
-		}
-		wantResults(t, results, canceled(sum.RecordHandle))
-	})
 }
 
 // A record resolved between snapshot and confirmation is skipped and reported,
@@ -185,6 +196,9 @@ func TestSnapshotSkipsAndReportsResolvedOrChangedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	voteApprove(t, e, 1)
+	// Stand-in for a plan change: a different plan_hash at the same record key
+	// needs a delete and a resubmit inside the 5 min, so the snapshot's copy is
+	// edited instead; Apply judges the same AdminCancel.PlanHash either way.
 	s.open[snap.ID].items[2].Summary.PlanHash = strings.Repeat("0", 64)
 	clock.Advance(3 * time.Minute) // record 2 expires; nothing has ticked
 	if pending, err := e.Pending(); err != nil || !reflect.DeepEqual(handles(pending), []string{changed.RecordHandle, open.RecordHandle}) {
@@ -279,8 +293,11 @@ func TestSnapshotCancelNamesOnePendingRecord(t *testing.T) {
 	if _, err := e.AdminCancel(sum.RecordHandle, ap.AdminCancel{Admin: st.Admin, PlanHash: sum.PlanHash}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Cancel(e, st.Admin, sum.RecordHandle); !errors.Is(err, ErrNothingPending) {
+	if _, err := s.Cancel(e, st.Admin, sum.RecordHandle); !errors.Is(err, ErrAlreadyResolved) || errors.Is(err, ErrNothingPending) {
 		t.Fatalf("cancel of a resolved record: %v", err)
+	}
+	if len(s.open) != 0 {
+		t.Fatal("a refused cancel kept a snapshot")
 	}
 }
 
@@ -313,6 +330,111 @@ func TestSnapshotsPerAdminBoundDiscardsOldest(t *testing.T) {
 	}
 	if _, err := s.Confirm(otherAdmin, other.ID, other.Challenge); err != nil {
 		t.Fatal("another admin's snapshot was discarded:", err)
+	}
+}
+
+// Any number of admin IDs holds at most SnapshotsTotal; the oldest of all goes.
+func TestSnapshotsTotalBoundDiscardsGloballyOldest(t *testing.T) {
+	e, _, _, _ := engineFixture(t)
+	submitJobAs(t, e, st.PrincipalA, 1)
+	s := NewSnapshots()
+	taken := make([]Snapshot, 0, SnapshotsTotal+1)
+	for i := range SnapshotsTotal + 1 {
+		snap, err := s.DenyAll(e, fmt.Sprintf("telegram:%d", 100+i), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken = append(taken, snap)
+	}
+	if len(s.open) != SnapshotsTotal {
+		t.Fatalf("open snapshots = %d", len(s.open))
+	}
+	_, err := s.Confirm("telegram:100", taken[0].ID, taken[0].Challenge)
+	refused(t, err, RefusedUnknown)
+	if _, err := s.Confirm("telegram:101", taken[1].ID, taken[1].Challenge); err != nil {
+		t.Fatal("a snapshot inside the bound was discarded:", err)
+	}
+}
+
+// Discard drops only the owner's snapshot.
+func TestSnapshotDiscardIsOwnerOnly(t *testing.T) {
+	e, _, store, _ := engineFixture(t)
+	submitJobAs(t, e, st.PrincipalA, 1)
+	s := NewSnapshots()
+	snap, err := s.DenyAll(e, st.Admin, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Discard(otherAdmin, snap.ID)
+	if _, ok := s.open[snap.ID]; !ok {
+		t.Fatal("another admin discarded the snapshot")
+	}
+	s.Discard(st.Admin, snap.ID)
+	commits := store.commits
+	_, err = s.Confirm(st.Admin, snap.ID, snap.Challenge)
+	refused(t, err, RefusedUnknown)
+	if store.commits != commits || len(s.open) != 0 {
+		t.Fatal("a discarded snapshot was kept or ran")
+	}
+}
+
+// Gap ruling #29's order: Pending has returned, then the generation stops and
+// the runtime publishes its successor and invalidates. The late add must not
+// store a snapshot bound to the stopped generation.
+func TestSnapshotAddAfterInvalidateIsRefused(t *testing.T) {
+	e, _, _, _ := engineFixture(t)
+	submitJobAs(t, e, st.PrincipalA, 1)
+	s := NewSnapshots()
+	items, err := e.Pending()
+	if err != nil || len(items) != 1 {
+		t.Fatalf("pending: %v %v", items, err)
+	}
+	e.stop()
+	s.Invalidate()
+	if _, err := s.add(e, st.Admin, items); err == nil {
+		t.Fatal("a snapshot of a stopped generation was stored after Invalidate")
+	}
+	if len(s.open) != 0 {
+		t.Fatalf("open snapshots = %d", len(s.open))
+	}
+}
+
+// Concurrent confirmations of one snapshot: exactly one runs it, once.
+func TestSnapshotConcurrentConfirmRunsOnce(t *testing.T) {
+	e, _, store, _ := engineFixture(t)
+	s := NewSnapshots()
+	const racers = 8
+	for round := range 50 {
+		submitJobAs(t, e, st.PrincipalA, round+1)
+		snap, err := s.DenyAll(e, st.Admin, 10)
+		if err != nil || len(snap.Items) != 1 {
+			t.Fatalf("round %d: %v %v", round, snap.Items, err)
+		}
+		commits := store.commits
+		start := make(chan struct{})
+		var wins, refusals atomic.Int32
+		var wg sync.WaitGroup
+		for range racers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				results, err := s.Confirm(st.Admin, snap.ID, snap.Challenge)
+				switch {
+				case err == nil && len(results) == 1 && results[0].Outcome == ItemCanceled:
+					wins.Add(1)
+				case errors.Is(err, ErrSnapshotExpired):
+					refusals.Add(1)
+				default:
+					t.Errorf("round %d: %+v %v", round, results, err)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if wins.Load() != 1 || refusals.Load() != racers-1 || store.commits != commits+1 {
+			t.Fatalf("round %d: %d ran, %d refused, %d commits", round, wins.Load(), refusals.Load(), store.commits-commits)
+		}
 	}
 }
 
@@ -439,7 +561,7 @@ func TestLegacyPendingListsLiveCardsOnly(t *testing.T) {
 	ctx, disconnect := context.WithCancel(context.Background())
 	legacyRequest(t, e, ctx, 9, "disconnected", true)
 	disconnect()
-	pending, err := e.legacy.Pending()
+	pending, total, err := e.legacy.Pending(20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,54 +569,97 @@ func TestLegacyPendingListsLiveCardsOnly(t *testing.T) {
 		{Handle: older.handle, RequestID: "older", Principal: "local-uid:7", Remaining: sigwire.ApprovalWindow - time.Second},
 		{Handle: newer.handle, RequestID: "newer", Principal: "local-uid:8", Remaining: sigwire.ApprovalWindow},
 	}
-	if !reflect.DeepEqual(pending, want) {
-		t.Fatalf("legacy pending:\n got %+v\nwant %+v", pending, want)
+	if !reflect.DeepEqual(pending, want) || total != 2 {
+		t.Fatalf("legacy pending (%d):\n got %+v\nwant %+v", total, pending, want)
+	}
+	for limit, rows := range map[int][]LegacyPending{1: want[:1], 0: {}} {
+		if pending, total, err := e.legacy.Pending(limit); err != nil || total != 2 || !reflect.DeepEqual(pending, rows) {
+			t.Fatalf("limit %d: %+v of %d, %v", limit, pending, total, err)
+		}
 	}
 	if _, err := NewSnapshots().DenyAll(e, st.Admin, 10); !errors.Is(err, ErrNothingPending) {
 		t.Fatalf("deny-all over v1 requests only: %v", err)
 	}
 	clock.Advance(sigwire.ApprovalWindow - time.Second)
-	pending, err = e.legacy.Pending()
-	if err != nil || len(pending) != 1 || pending[0].Handle != newer.handle || pending[0].Remaining != time.Second {
-		t.Fatalf("past its window: %+v %v", pending, err)
+	pending, total, err = e.legacy.Pending(20)
+	if err != nil || total != 1 || len(pending) != 1 || pending[0].Handle != newer.handle || pending[0].Remaining != time.Second {
+		t.Fatalf("past its window: %+v %d %v", pending, total, err)
 	}
 	if !legacyTap(t, e, tap).Resolved {
 		t.Fatal("a listed request was no longer tappable")
 	}
 	e.legacy.Close()
-	if _, err := e.legacy.Pending(); err == nil {
+	if _, _, err := e.legacy.Pending(20); err == nil {
 		t.Fatal("pending after Close")
 	}
 }
 
-// A v1 row carries its delivered card's frozen detail (hashes, reasons,
-// metadata) as copies, and never the card's challenge.
-func TestLegacyPendingCarriesCardDetailNotChallenge(t *testing.T) {
+// A v1 row carries only what the card stores for display (E8c, :626-628,
+// S:2207): a rule-matching secret in a command and in its reason is reachable
+// from neither the row's JSON encoding nor its metadata, and neither is the
+// card's challenge. The row is a copy.
+func TestLegacyPendingRowCarriesOnlyTheCardsRedactedDisplay(t *testing.T) {
 	e, n := preparedFixture(t)
-	r := reservePrepared(t, e, 201)
-	n.artifact = preparedArtifact(t, r)
-	if err := e.DeliverLegacy(r, n.artifact); err != nil {
+	commandSecret := "ghp_" + strings.Repeat("A1b2C3d4E5", 3) + "f6G7h8"
+	reasonSecret := "ghp_" + strings.Repeat("Z9y8X7w6V5", 3) + "u4T3s2"
+	command := "export GITHUB_TOKEN=" + commandSecret + " && ./deploy"
+	sum := sha256.Sum256([]byte(command))
+	inputs := []ap.LegacySignInput{{Server: "web-1", HostFingerprint: "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU", Command: command, CommandSHA256: hex.EncodeToString(sum[:]), TTLSeconds: 60, Reveal: true, Reason: "read it with token " + reasonSecret}}
+	instance := legacyInstanceID(301)
+	salt := [32]byte{7}
+	review, err := approvalreview.BuildPreparedSignSnapshot(instance, inputs, approvalreview.LegacyMeta{RequestID: "deploy-1", Requester: "local-uid:7", SubmittedAt: st.T0, ExpiresAt: st.T0.Add(sigwire.ApprovalWindow)}, &salt, rules.Combined())
+	if err != nil {
 		t.Fatal(err)
 	}
-	card := n.artifact.Data()
-	pending, err := e.legacy.Pending()
-	if err != nil || len(pending) != 1 {
-		t.Fatalf("pending: %+v %v", pending, err)
+	snapshot, err := review.Encode()
+	if err != nil {
+		t.Fatal(err)
 	}
-	want := LegacyPending{Handle: card.Context.Handle, RequestID: legacyInstanceID(201), Principal: "local-uid:7", Remaining: sigwire.ApprovalWindow, Inputs: card.Inputs, SignDigest: card.SignDigest, Metadata: card.Context.Metadata}
-	if !reflect.DeepEqual(pending[0], want) {
-		t.Fatalf("row:\n got %+v\nwant %+v", pending[0], want)
+	reservation, err := e.ReserveLegacy(context.Background(), LegacyInstance{ID: instance, UID: 7, RequestID: "deploy-1"}, snapshot, legacyInput(t))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(fmt.Sprintf("%+v", pending), card.Context.Challenge) {
-		t.Fatal("a v1 row carries its card's challenge")
+	digest, _ := ap.LegacySignDigest(instance, inputs)
+	card := reservation.RenderContext()
+	card.Metadata = []byte(`{"request_id":"deploy-1","requester":"local-uid:7"}`)
+	n.artifact, err = NewPreparedLegacyApproval(LegacyPreparedData{Instance: instance, Inputs: inputs, SignDigest: digest, Snapshot: snapshot, Context: card, Payload: []LegacyMessage{{Bytes: []byte("review"), ApproveLabel: "approve", DenyLabel: "deny"}}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	pending[0].Inputs[0].Reason = "changed"
-	pending[0].Metadata[0] = 'X'
-	again, err := e.legacy.Pending()
+	if err := e.DeliverLegacy(reservation, n.artifact); err != nil {
+		t.Fatal(err)
+	}
+	rows, total, err := e.legacy.Pending(20)
+	if err != nil || total != 1 || len(rows) != 1 {
+		t.Fatalf("pending: %+v %d %v", rows, total, err)
+	}
+	shown := review.Steps[0].LegacyReason
+	if shown == nil || shown.HiddenBytes == 0 {
+		t.Fatalf("the card's reason is not redacted, so this test proves nothing: %+v", shown)
+	}
+	want := LegacyPending{Handle: card.Handle, RequestID: "deploy-1", Principal: "local-uid:7", Remaining: sigwire.ApprovalWindow, Kind: ap.KindCommandJob,
+		Steps: []LegacyPendingStep{{CommandSHA256: hex.EncodeToString(sum[:]), Reason: shown}}, SignDigest: digest, Metadata: card.Metadata}
+	if !reflect.DeepEqual(rows[0], want) {
+		t.Fatalf("row:\n got %+v\nwant %+v", rows[0], want)
+	}
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{commandSecret, reasonSecret, commandSecret[4:14], reasonSecret[4:14], card.Challenge} {
+		for _, text := range []string{string(encoded), string(rows[0].Metadata)} {
+			if strings.Contains(text, secret) {
+				t.Fatalf("%q is reachable from the row: %s", secret, text)
+			}
+		}
+	}
+	rows[0].Metadata[0] = 'X'
+	rows[0].Steps[0].Reason.Bytes = -1
+	again, _, err := e.legacy.Pending(20)
 	if err != nil || !reflect.DeepEqual(again[0], want) {
 		t.Fatalf("a caller's change reached the request: %+v %v", again, err)
 	}
-	if !legacyTap(t, e, reservationVote(r)).Resolved {
+	if !legacyTap(t, e, reservationVote(reservation)).Resolved {
 		t.Fatal("a listed request was no longer tappable")
 	}
 }

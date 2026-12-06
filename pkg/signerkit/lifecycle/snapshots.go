@@ -14,23 +14,45 @@ import (
 )
 
 // Deny-all and cancel snapshot bounds (E75): memory only, discarded at
-// confirm, expiry or a new generation.
+// confirm, expiry, Discard or a new generation. The lifetime is on the elapsed
+// clock only: no wall reading refuses a deny-all or cancel (spec :1005, :1079).
 const (
 	SnapshotTTL       = 5 * time.Minute
 	SnapshotsPerAdmin = 16
+	SnapshotsTotal    = 64
 )
 
 var (
 	// ErrSnapshotExpired is the one answer for a confirmation that cannot run:
-	// unknown, expired, already confirmed, discarded by a new generation,
-	// another admin's, or a wrong challenge. Nothing is canceled.
-	ErrSnapshotExpired = errors.New("snapshot expired — send /deny_all again")
+	// unknown, expired, already confirmed, discarded, another admin's, or a
+	// wrong challenge (§1.3 item 24). Nothing is canceled. Confirm returns it
+	// wrapped in a *RefusedConfirm that names the reason for the audit line.
+	ErrSnapshotExpired = errors.New("snapshot expired — send the command again")
 	// ErrSnapshotOverflow refuses a deny-all whose list cannot be shown in
 	// full (R-Q4); no snapshot is kept.
 	ErrSnapshotOverflow = errors.New("too many pending requests to list in full")
-	// ErrNothingPending: no matching v2 record is pending; no snapshot is kept.
+	// ErrNothingPending: no v2 record is pending; no snapshot is kept.
 	ErrNothingPending = errors.New("nothing pending")
+	// ErrAlreadyResolved: /cancel named a record that is no longer pending
+	// (spec :1011, :1187); no snapshot is kept.
+	ErrAlreadyResolved = errors.New("already resolved")
 )
+
+// Why a confirmation was refused. The user is answered ErrSnapshotExpired in
+// every case; the reason is for the adapter's audit line only.
+const (
+	RefusedUnknown        = "unknown" // never taken, consumed, discarded, evicted or invalidated
+	RefusedExpired        = "expired"
+	RefusedWrongAdmin     = "wrong_admin"
+	RefusedWrongChallenge = "wrong_challenge"
+)
+
+// RefusedConfirm is a refused confirmation. Its text is ErrSnapshotExpired's,
+// and errors.Is(err, ErrSnapshotExpired) holds.
+type RefusedConfirm struct{ Reason string }
+
+func (r *RefusedConfirm) Error() string { return ErrSnapshotExpired.Error() }
+func (r *RefusedConfirm) Unwrap() error { return ErrSnapshotExpired }
 
 // PendingRecord is one v2 record pending after Clock, as an operator surface
 // lists it: its View (record handle, plan hash, kind, times) and its redacted
@@ -87,11 +109,13 @@ type Snapshots struct {
 
 type snapshot struct {
 	admin, chalHash string
-	engine          *Engine // items run only on the generation they came from
-	held            ap.Held
+	engine          *Engine       // items run only on the generation they came from
+	deadline        time.Duration // on the engine's elapsed clock
 	seq             uint64
 	items           []PendingRecord
 }
+
+func (snap *snapshot) expired() bool { return snap.engine.now().Elapsed >= snap.deadline }
 
 // Snapshot is what the adapter renders: every item with its record handle,
 // under one v:x:<ID>:<Challenge> confirmation (E47).
@@ -118,7 +142,8 @@ func (s *Snapshots) DenyAll(e *Engine, admin string, limit int) (Snapshot, error
 	return s.add(e, admin, items)
 }
 
-// Cancel is /cancel's single-item snapshot of the record a handle names.
+// Cancel is /cancel's single-item snapshot of the record a handle names. A
+// record that exists but is no longer pending answers ErrAlreadyResolved.
 func (s *Snapshots) Cancel(e *Engine, admin, handle string) (Snapshot, error) {
 	e.mu.Lock()
 	err := e.availabilityLocked()
@@ -136,7 +161,7 @@ func (s *Snapshots) Cancel(e *Engine, admin, handle string) (Snapshot, error) {
 	}
 	i := slices.IndexFunc(items, func(r PendingRecord) bool { return r.key == key })
 	if i < 0 {
-		return Snapshot{}, ErrNothingPending
+		return Snapshot{}, ErrAlreadyResolved
 	}
 	return s.add(e, admin, items[i:i+1])
 }
@@ -153,33 +178,55 @@ func (s *Snapshots) add(e *Engine, admin string, items []PendingRecord) (Snapsho
 	if err != nil {
 		return Snapshot{}, err
 	}
-	now := e.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A generation is stopped before its successor is published and Invalidate
+	// runs, so checking here, under s.mu, keeps a snapshot taken from a stopped
+	// generation from being stored after the Invalidate.
+	if err := e.Availability(); err != nil {
+		return Snapshot{}, err
+	}
 	if s.open[id] != nil {
 		return Snapshot{}, errors.New("lifecycle: snapshot ID collision")
 	}
-	// Expired snapshots go first; a full set then loses the admin's oldest.
-	var oldest *snapshot
-	oldestID, held := "", 0
+	// Expired snapshots go first; a full set then loses the admin's oldest,
+	// and a full map the oldest of all.
+	var oldest, adminOldest string
+	held := 0
 	for other, snap := range s.open {
-		switch {
-		case snap.held.Passed(snap.engine.now()):
+		if snap.expired() {
 			delete(s.open, other)
-		case snap.admin == admin:
+			continue
+		}
+		if oldest == "" || snap.seq < s.open[oldest].seq {
+			oldest = other
+		}
+		if snap.admin == admin {
 			held++
-			if oldest == nil || snap.seq < oldest.seq {
-				oldest, oldestID = snap, other
+			if adminOldest == "" || snap.seq < s.open[adminOldest].seq {
+				adminOldest = other
 			}
 		}
 	}
-	if held >= SnapshotsPerAdmin {
-		delete(s.open, oldestID)
+	switch {
+	case held >= SnapshotsPerAdmin:
+		delete(s.open, adminOldest)
+	case len(s.open) >= SnapshotsTotal:
+		delete(s.open, oldest)
 	}
 	s.seq++
 	items = slices.Clone(items)
-	s.open[id] = &snapshot{admin, ap.ChallengeHash(challenge), e, ap.Acquire(now, now.Wall.Add(SnapshotTTL), SnapshotTTL), s.seq, items}
+	s.open[id] = &snapshot{admin, ap.ChallengeHash(challenge), e, e.now().Elapsed + SnapshotTTL, s.seq, items}
 	return Snapshot{ID: id, Challenge: challenge, Items: slices.Clone(items)}, nil
+}
+
+// Discard drops the admin's snapshot, for one the adapter does not show.
+func (s *Snapshots) Discard(admin, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if snap := s.open[id]; snap != nil && snap.admin == admin {
+		delete(s.open, id)
+	}
 }
 
 // Invalidate discards every snapshot: a new generation was published.
@@ -225,14 +272,17 @@ func (s *Snapshots) Confirm(admin, id, challenge string) ([]ItemResult, error) {
 	switch {
 	case snap == nil:
 		s.mu.Unlock()
-		return nil, ErrSnapshotExpired
-	case snap.held.Passed(snap.engine.now()):
+		return nil, &RefusedConfirm{RefusedUnknown}
+	case snap.expired():
 		delete(s.open, id)
 		s.mu.Unlock()
-		return nil, ErrSnapshotExpired
-	case snap.admin != admin || subtle.ConstantTimeCompare([]byte(ap.ChallengeHash(challenge)), []byte(snap.chalHash)) != 1:
+		return nil, &RefusedConfirm{RefusedExpired}
+	case snap.admin != admin:
 		s.mu.Unlock()
-		return nil, ErrSnapshotExpired
+		return nil, &RefusedConfirm{RefusedWrongAdmin}
+	case subtle.ConstantTimeCompare([]byte(ap.ChallengeHash(challenge)), []byte(snap.chalHash)) != 1:
+		s.mu.Unlock()
+		return nil, &RefusedConfirm{RefusedWrongChallenge}
 	}
 	delete(s.open, id)
 	s.mu.Unlock()
