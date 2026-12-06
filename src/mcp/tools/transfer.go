@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -42,10 +41,6 @@ type TransferOutput struct {
 	AuthMode  string `json:"auth_mode"` // the approved request's auth_mode (A1a-auth)
 	AdminExecution
 }
-
-// xferReceivedMarkerPrefix is the token the destination gate prints on a
-// successful RECV.
-const xferReceivedMarkerPrefix = "SSHGATE_XFER_RECEIVED"
 
 // Transfer moves a secret file from one registered server to another,
 // end-to-end encrypted through the gate, as one v2 transfer job step with two
@@ -122,32 +117,4 @@ func (r *Runner) Transfer(ctx context.Context, in TransferInput) (TransferOutput
 	}
 	out.XferID, out.Bytes, out.AuthMode = step.Receipt.XferID, step.Receipt.Bytes, ex.authMode
 	return out, nil
-}
-
-// parseXferReceivedMarker extracts the xferID + byte length from the dest
-// gate's success marker "SSHGATE_XFER_RECEIVED xfer=<id> bytes=<n>". It mirrors
-// parseUpdatedMarker. ok is false when the marker is absent or the xfer/bytes
-// tokens cannot be parsed. bytes is a LENGTH, never the secret value.
-func parseXferReceivedMarker(stdout string) (xferID string, nbytes int64, ok bool) {
-	if !strings.Contains(stdout, xferReceivedMarkerPrefix) {
-		return "", 0, false
-	}
-	haveXfer, haveBytes := false, false
-	for _, f := range strings.Fields(stdout) {
-		switch {
-		case strings.HasPrefix(f, "xfer="):
-			xferID = strings.TrimPrefix(f, "xfer=")
-			haveXfer = true
-		case strings.HasPrefix(f, "bytes="):
-			n, err := strconv.ParseInt(strings.TrimPrefix(f, "bytes="), 10, 64)
-			if err == nil {
-				nbytes = n
-				haveBytes = true
-			}
-		}
-	}
-	if !haveXfer || !haveBytes {
-		return "", 0, false
-	}
-	return xferID, nbytes, true
 }

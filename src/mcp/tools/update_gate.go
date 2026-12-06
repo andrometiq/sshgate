@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -42,9 +41,6 @@ type UpdateGateOutput struct {
 	VerifiedAlive bool   `json:"verified_alive"`
 	AdminExecution
 }
-
-// updatedMarkerPrefix is the token the gate prints on a successful update.
-const updatedMarkerPrefix = "SSHGATE_UPDATED"
 
 // UpdateGate requests a SIGNED, in-place update of the gate binary on an
 // already-registered server, as a one-step signed_admin job through the v2
@@ -173,43 +169,11 @@ func probeRunningRev(ctx context.Context, sshRunner SSHRunner, host, user string
 // probeAlive best-effort re-probes the server with an empty command (the gate
 // prints SSHGATE_OK) to confirm the NEW gate answers after an update. Any
 // error or a missing marker reports false — the update already succeeded and
-// was confirmed by the SSHGATE_UPDATED marker, so this is informational only.
+// was confirmed by its receipt (jobplan), so this is informational only.
 func probeAlive(ctx context.Context, sshRunner SSHRunner, host, user string, port int) bool {
 	stdout, _, _, err := sshRunner.Run(ctx, host, user, port, "")
 	if err != nil {
 		return false
 	}
 	return strings.Contains(string(stdout), "SSHGATE_OK")
-}
-
-// parseUpdatedMarker extracts the sha256, size, and rev from the gate's success
-// marker "SSHGATE_UPDATED sha256=<hex> size=<n> rev=<version-or-unknown>". The
-// rev= KEY is frozen (spec §11.2 HIGH-2); only its value changed from a git sha
-// to the injected version. ok is false when the marker is absent or the required
-// sha256/size tokens cannot be parsed. rev defaults to "unknown" when absent.
-func parseUpdatedMarker(stdout string) (hash string, size int64, rev string, ok bool) {
-	if !strings.Contains(stdout, updatedMarkerPrefix) {
-		return "", 0, "", false
-	}
-	rev = "unknown"
-	haveHash, haveSize := false, false
-	for _, f := range strings.Fields(stdout) {
-		switch {
-		case strings.HasPrefix(f, "sha256="):
-			hash = strings.TrimPrefix(f, "sha256=")
-			haveHash = true
-		case strings.HasPrefix(f, "size="):
-			n, err := strconv.ParseInt(strings.TrimPrefix(f, "size="), 10, 64)
-			if err == nil {
-				size = n
-				haveSize = true
-			}
-		case strings.HasPrefix(f, "rev="):
-			rev = strings.TrimPrefix(f, "rev=")
-		}
-	}
-	if !haveHash || !haveSize {
-		return "", 0, "", false
-	}
-	return hash, size, rev, true
 }

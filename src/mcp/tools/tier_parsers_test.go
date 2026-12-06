@@ -42,19 +42,3 @@ func TestProbeRunningRev_TolerantOfTierToken(t *testing.T) {
 		t.Errorf("without tier=: runningRev = %q; want v1.4.0", got)
 	}
 }
-
-// TestParseUpdatedMarker_TolerantOfTrailingToken proves the FROZEN SSHGATE_UPDATED
-// rev= consumer still parses correctly with an unknown trailing token present.
-// Production only appends tier= to SSHGATE_VERSION (never to the UPDATED marker),
-// but the parser must be additive-safe like the other two frozen consumers.
-func TestParseUpdatedMarker_TolerantOfTrailingToken(t *testing.T) {
-	t.Parallel()
-	h, n, rev, ok := parseUpdatedMarker("SSHGATE_UPDATED sha256=deadbeef size=4096 rev=abc1234 tier=rw\n")
-	if !ok || h != "deadbeef" || n != 4096 || rev != "abc1234" {
-		t.Errorf("with trailing token = (%q,%d,%q,%v); want (deadbeef,4096,abc1234,true)", h, n, rev, ok)
-	}
-	h, n, rev, ok = parseUpdatedMarker("SSHGATE_UPDATED sha256=deadbeef size=4096 rev=abc1234\n")
-	if !ok || h != "deadbeef" || n != 4096 || rev != "abc1234" {
-		t.Errorf("without trailing token = (%q,%d,%q,%v); want (deadbeef,4096,abc1234,true)", h, n, rev, ok)
-	}
-}

@@ -5,40 +5,6 @@ import (
 	"testing"
 )
 
-// TestParseUpdatedMarker pins parsing of the gate's success marker
-// "SSHGATE_UPDATED sha256=<hex> size=<n> rev=<vcs-or-unknown>".
-func TestParseUpdatedMarker(t *testing.T) {
-	t.Parallel()
-	t.Run("well-formed marker", func(t *testing.T) {
-		h, n, rev, ok := parseUpdatedMarker("SSHGATE_UPDATED sha256=deadbeef size=4096 rev=abc1234\n")
-		if !ok {
-			t.Fatal("ok = false; want true for a well-formed marker")
-		}
-		if h != "deadbeef" || n != 4096 || rev != "abc1234" {
-			t.Errorf("parsed hash=%q size=%d rev=%q", h, n, rev)
-		}
-	})
-	t.Run("rev absent defaults to unknown", func(t *testing.T) {
-		_, _, rev, ok := parseUpdatedMarker("SSHGATE_UPDATED sha256=deadbeef size=1\n")
-		if !ok {
-			t.Fatal("ok = false; want true")
-		}
-		if rev != "unknown" {
-			t.Errorf("rev = %q; want unknown", rev)
-		}
-	})
-	t.Run("missing marker prefix", func(t *testing.T) {
-		if _, _, _, ok := parseUpdatedMarker("nothing here"); ok {
-			t.Error("ok = true; want false when the marker is absent")
-		}
-	})
-	t.Run("missing required tokens", func(t *testing.T) {
-		if _, _, _, ok := parseUpdatedMarker("SSHGATE_UPDATED rev=abc1234"); ok {
-			t.Error("ok = true; want false when sha256/size are absent")
-		}
-	})
-}
-
 // TestProbeRunningRev pins the best-effort SSHGATE_VERSION parse.
 func TestProbeRunningRev(t *testing.T) {
 	t.Parallel()
