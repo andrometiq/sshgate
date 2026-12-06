@@ -204,22 +204,51 @@ func TestHostedDiagnosticPackageScope(t *testing.T) {
 	}
 }
 
-// Account-table writers and the only functions that may call them (design
-// §2.1): offline bootstrap and the session-gated auth flows. No HTTP route may
-// create an account, set a role or enroll a first factor.
+const (
+	signerServerCmd = moduleRoot + "src/signer-server/cmd/sshgate-signer-server."
+	hostedPkg       = moduleRoot + "pkg/signerkit/hosted."
+	storePkg        = moduleRoot + "pkg/signerkit/sqlitestore."
+)
+
+// Account-table writers, the auth flows that wrap them, and the only functions
+// that may call each (design §2.1): offline bootstrap, and the two handlers
+// that enroll a factor after a current-TOTP proof. No HTTP route may create an
+// account, set a role or enroll a first factor. Callers are named by package,
+// receiver and function; a callee is any selector with the writer's name.
 var accountWriterCallers = map[string][]string{
-	"CreateUser":       {moduleRoot + "src/signer-server/cmd/sshgate-signer-server.bootstrapAccount"},
-	"SetTOTP":          {moduleRoot + "src/signer-server/cmd/sshgate-signer-server.bootstrapAccount", moduleRoot + "pkg/signerkit/hosted.EnrollTOTP"},
-	"AddCredential":    {moduleRoot + "pkg/signerkit/hosted.FinishRegistration"},
-	"UpdateCredential": {moduleRoot + "pkg/signerkit/hosted.updateCredential"}, // FinishLogin's sign-count update
+	"CreateUser":         {signerServerCmd + "bootstrapAccount"},
+	"SetTOTP":            {signerServerCmd + "bootstrapAccount", hostedPkg + "AuthManager.EnrollTOTP"},
+	"AddCredential":      {hostedPkg + "AuthManager.FinishRegistration"},
+	"UpdateCredential":   {hostedPkg + "AuthManager.updateCredential"}, // FinishLogin's sign-count update
+	"EnrollTOTP":         {hostedPkg + "HumanAPI.handleTOTPEnroll"},
+	"FinishRegistration": {hostedPkg + "HumanAPI.handleWebAuthnRegisterFinish"},
 }
 
-// SQL that writes the account tables may appear only in the four store writers.
-var accountWriteSQL = regexp.MustCompile("(?i)\\b(insert\\s+(or\\s+\\w+\\s+)?into|replace\\s+into|update|delete\\s+from)\\s+[\"`\\[]?(users|totp_secrets|webauthn_credentials)\\b")
+// SQL that writes the account tables may appear only in the four store
+// writers. The table may be quoted or schema-qualified.
+var accountWriteSQL = regexp.MustCompile("(?i)\\b(insert\\s+(or\\s+\\w+\\s+)?into|replace\\s+into|update(\\s+or\\s+\\w+)?|delete\\s+from)\\s+" +
+	"([\"`\\[]?\\w+[\"`\\]]?\\s*\\.\\s*)?[\"`\\[]?(users|totp_secrets|webauthn_credentials)\\b")
 
 var accountWriteSQLFuncs = []string{
-	moduleRoot + "pkg/signerkit/sqlitestore.CreateUser", moduleRoot + "pkg/signerkit/sqlitestore.AddCredential",
-	moduleRoot + "pkg/signerkit/sqlitestore.UpdateCredential", moduleRoot + "pkg/signerkit/sqlitestore.SetTOTP",
+	storePkg + "DB.CreateUser", storePkg + "DB.AddCredential", storePkg + "DB.UpdateCredential", storePkg + "DB.SetTOTP",
+}
+
+// funcOwner names a declaration as <import path>.[<receiver type>.]<name>.
+func funcOwner(importPath string, fn *ast.FuncDecl) string {
+	owner := importPath + "."
+	if fn.Recv != nil && len(fn.Recv.List) == 1 {
+		recv := fn.Recv.List[0].Type
+		if star, ok := recv.(*ast.StarExpr); ok {
+			recv = star.X
+		}
+		if index, ok := recv.(*ast.IndexExpr); ok {
+			recv = index.X
+		}
+		if ident, ok := recv.(*ast.Ident); ok {
+			owner += ident.Name + "."
+		}
+	}
+	return owner + fn.Name.Name
 }
 
 // accountWriterViolations returns writer references and account-table SQL
@@ -228,7 +257,7 @@ func accountWriterViolations(importPath string, file *ast.File) (calls, sql []to
 	for _, decl := range file.Decls {
 		owner := ""
 		if fn, ok := decl.(*ast.FuncDecl); ok {
-			owner = importPath + "." + fn.Name.Name
+			owner = funcOwner(importPath, fn)
 		}
 		ast.Inspect(decl, func(n ast.Node) bool {
 			switch node := n.(type) {
@@ -306,12 +335,22 @@ func TestAccountWriterCheckFlagsFixtures(t *testing.T) {
 		{hostedPath, "func (h *H) handleLogin() { h.store.CreateUser(nil, nil) }", 1, 0},
 		{hostedPath, "var enroll = s.SetTOTP", 1, 0},
 		{hostedPath, "func (m *AuthManager) EnrollTOTP() { m.store.SetTOTP(nil, \"\", \"\") }", 0, 0},
+		{hostedPath, "func (m *Shadow) EnrollTOTP() { m.store.SetTOTP(nil, \"\", \"\") }", 1, 0},
+		{hostedPath, "func EnrollTOTP() { store.SetTOTP(nil, \"\", \"\") }", 1, 0},
+		{hostedPath, "func (h *HumanAPI) handleTOTPEnroll() { h.Auth.EnrollTOTP(nil, \"\", \"\") }", 0, 0},
+		{hostedPath, "func (h *HumanAPI) handleSignup() { h.Auth.EnrollTOTP(nil, \"\", \"\") }", 1, 0},
+		{hostedPath, "func (h *HumanAPI) handleSignup() { h.Auth.FinishRegistration(nil, \"\", \"\", nil) }", 1, 0},
 		{storePath, "func (s *DB) Promote() { s.db.Exec(`update USERS set role = 'admin'`) }", 0, 1},
 		{storePath, "func (s *DB) Purge() { s.db.Exec(\"DELETE FROM webauthn_credentials\") }", 0, 1},
 		{storePath, "func (s *DB) Seed() { s.db.Exec(\"INSERT OR REPLACE INTO totp_secrets VALUES (1)\") }", 0, 1},
 		{storePath, "func (s *DB) Swap() { s.db.Exec(\"REPLACE INTO \\\"users\\\" VALUES (1)\") }", 0, 1},
 		{storePath, "func (s *DB) SetTOTP() { s.db.Exec(\"INSERT INTO totp_secrets VALUES (1)\") }", 0, 0},
 		{storePath, "func (s *DB) Archive() { s.db.Exec(\"UPDATE users_archive SET x = 1\") }", 0, 0},
+		{storePath, "func (s *DB) Promote() { s.db.Exec(\"UPDATE OR REPLACE users SET role = 'admin'\") }", 0, 1},
+		{storePath, "func (s *DB) Seed() { s.db.Exec(\"INSERT INTO main.users VALUES (1)\") }", 0, 1},
+		{storePath, "func (s *DB) Purge() { s.db.Exec(`DELETE FROM \"main\" . \"totp_secrets\"`) }", 0, 1},
+		{storePath, "func (s *DB) Read() { s.db.Query(\"SELECT id FROM main.users\") }", 0, 0},
+		{storePath, "func (o *Other) SetTOTP() { o.db.Exec(\"INSERT INTO totp_secrets VALUES (1)\") }", 0, 1},
 	} {
 		file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", "package fixture\n"+tc.body, 0)
 		if err != nil {

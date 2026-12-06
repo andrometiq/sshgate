@@ -71,7 +71,7 @@ func TestBootstrapResumeRefusesForeignOwnedArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "bootstrap-alice.txt")
-	planted := bootstrapArtifact{Operator: "alice", Secret: "JBSWY3DPEHPK3PXP", URI: "otpauth://totp/SSHGate:alice?secret=JBSWY3DPEHPK3PXP"}
+	planted := bootstrapArtifact{Role: "operator", Account: "alice", Secret: "JBSWY3DPEHPK3PXP", URI: "otpauth://totp/SSHGate:alice?secret=JBSWY3DPEHPK3PXP"}
 	if err := writeBootstrapArtifact(path, planted); err != nil {
 		t.Fatal(err)
 	}

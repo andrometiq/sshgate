@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -52,6 +53,57 @@ func TestDeployValidatesBeforePreflight(t *testing.T) {
 	}
 }
 
+// bash's [A-Za-z0-9] follows the locale's collation, so under a UTF-8 locale
+// it matches letters such as é that the binary refuses. sudo keeps LANG and
+// LC_*, so the script pins the C locale before checking names.
+func TestDeployNameCheckIgnoresLocale(t *testing.T) {
+	locale := ""
+	for _, candidate := range []string{"en_US.UTF-8", "en_GB.UTF-8", "de_DE.UTF-8"} {
+		probe := exec.Command("bash", "-c", "[[ é =~ ^[A-Za-z0-9]$ ]]")
+		probe.Env = []string{"LC_ALL=" + candidate}
+		if probe.Run() == nil {
+			locale = candidate
+			break
+		}
+	}
+	if locale == "" {
+		t.Skip("no installed UTF-8 locale where [A-Za-z] matches é")
+	}
+	valid := []string{"LC_ALL=" + locale, "LANG=" + locale, "SIGNER_SERVER_RP_ID=signer.example.com",
+		"SIGNER_SERVER_RP_ORIGIN=https://signer.example.com", "SIGNER_SERVER_MACHINE_CLIENT_ID=alice"}
+	for _, tc := range []struct{ operators, admin, want string }{
+		{"alice,bob", "écarol", "invalid bootstrap admin name"},
+		{"alice,josé", "", "invalid bootstrap operator name"},
+	} {
+		output, err := runDeploy(t, append(valid, "SIGNER_SERVER_BOOTSTRAP_OPERATORS="+tc.operators, "SIGNER_SERVER_BOOTSTRAP_ADMIN="+tc.admin)...)
+		if err == nil || !strings.Contains(output, tc.want) {
+			t.Logf("%s, admin %q under %s: %v %s", tc.operators, tc.admin, locale, err, output)
+			t.Fatalf("MUTATION-EFFECT install-name-locale")
+		}
+	}
+}
+
+// If the run fails after stopping a serving unit, the exit trap starts it
+// again (on the binary step 4 installed); a completed restart clears that.
+func TestDeployStartsStoppedServiceOnFailure(t *testing.T) {
+	lines := strings.Split(deployScript, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	find := func(want string) int { return slices.Index(lines, want) }
+	trap := find("trap start_service_again EXIT")
+	guard := find(`[[ "${service_stopped_by_us}" == true ]] || return 0`)
+	start := find(`systemctl start sshgate-signer-server.service || log "could not start it; check 'journalctl -u sshgate-signer-server -n 50'"`)
+	active := find("if systemctl is-active --quiet sshgate-signer-server.service; then")
+	stop := find("systemctl stop sshgate-signer-server.service")
+	restart := find("systemctl restart sshgate-signer-server.service")
+	if trap < 0 || guard < 0 || start != guard+2 || trap > stop || active < 0 || lines[active+1] != "service_stopped_by_us=true" ||
+		active > stop || restart < 0 || lines[restart+1] != "service_stopped_by_us=false" {
+		t.Logf("trap %d guard %d start %d active %d stop %d restart %d", trap, guard, start, active, stop, restart)
+		t.Fatalf("MUTATION-EFFECT install-restart-on-failure")
+	}
+}
+
 // A textual proof, like TestDeployScriptSyntaxAndRequiredUnitWiring: the
 // running unit is stopped before any bootstrap, and the admin is bootstrapped
 // as the service account after the operators, before the unit is rendered.
@@ -72,15 +124,22 @@ func TestDeployBootstrapsAdminAsServiceAccount(t *testing.T) {
 		}
 		return at
 	}
-	// enclosingIf returns the nearest "if" opening above line at, or "" if a
-	// block closes in between.
+	// enclosingIf returns the "if" whose block holds line at, skipping blocks
+	// that open and close in between, or "" if a loop holds it first.
 	enclosingIf := func(at int) (string, int) {
+		depth := 0
 		for i := at - 1; i >= 0; i-- {
-			if lines[i] == "fi" || lines[i] == "done" {
-				return "", -1
-			}
-			if strings.HasPrefix(lines[i], "if ") {
-				return lines[i], i
+			switch {
+			case lines[i] == "fi" || lines[i] == "done":
+				depth++
+			case strings.HasPrefix(lines[i], "if ") || strings.HasPrefix(lines[i], "for ") || strings.HasPrefix(lines[i], "while "):
+				if depth > 0 {
+					depth--
+				} else if strings.HasPrefix(lines[i], "if ") {
+					return lines[i], i
+				} else {
+					return "", -1
+				}
 			}
 		}
 		return "", -1

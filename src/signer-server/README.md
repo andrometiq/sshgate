@@ -29,11 +29,10 @@ sudo env \
   SIGNER_SERVER_BOOTSTRAP_OPERATORS=alice,bob \
   SIGNER_SERVER_MACHINE_CLIENT_ID=alice \
   SIGNER_SERVER_REQUIRED_APPROVALS=1 \
-  SIGNER_SERVER_BOOTSTRAP_ADMIN=carol \
   ./install/deploy.sh
 ```
 
-`SIGNER_SERVER_BOOTSTRAP_ADMIN` is optional. It names one admin account (see Roles below), which must not be in the operator roster.
+To create an admin account at install time as well, see [Add an admin](#add-an-admin).
 
 The installer creates an unprivileged service account, a private SQLite database, a 0600 bearer token, a 0600 Ed25519 signing key, the initial TOTP operators and the optional admin, and a hardened systemd unit with the approval UI enabled. With self-approval disabled (the default), the requester and at least one other operator are required for a one-approval policy. Each new operator's TOTP URI and secret are written once to a 0600 `bootstrap-<operator>.txt` artifact under the state directory. Read it directly into the operator's authenticator, then securely remove it; never copy it to shell history, chat, or source control.
 
@@ -45,11 +44,12 @@ Important generated files:
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519` — master private key; never copy to a laptop.
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519.pub` — copy to `~/.config/sshgate/pubkey-distrib/gate.pub` on each laptop (where `sshgate add` looks for the gate signing public key) before provisioning hosts.
 - `/var/lib/sshgate-signer-server/state.db` — approval, operator, factor, session, and audit-index state.
-- `/var/lib/sshgate-signer-server/bootstrap-<operator>.txt`, and `bootstrap-<admin>.txt` for the admin — one-time 0600 TOTP enrollment artifact; remove after enrollment.
+- `/var/lib/sshgate-signer-server/bootstrap-<operator>.txt`, and `bootstrap-<admin>.txt` for the admin — one-time 0600 TOTP enrollment artifact; remove after enrollment. Its first line names the account by role (`operator=<name>` or `admin=<name>`).
   - A partial artifact left by a crash is refused until you remove it; the next run then writes a new one.
-  - An artifact left over from an older database is refused too: remove it before bootstrapping that name again.
+  - While an account does not exist yet, any entry at its artifact path is refused, such as an artifact left over from an older database: remove it before bootstrapping that name again. Once the account row exists, a matching artifact is taken as that account's own (the crash-recovery case).
+  - An artifact that no longer matches the stored factor (rotated after sign-in) is refused; remove it and rerun.
 
-Re-running the installer preserves all keys and the database. An incomplete signing-key pair is a hard failure rather than an implicit rotation. The installer checks its settings before it needs root, then stops a running service before any bootstrap and starts the new binary at the end. A failed install leaves the service stopped; fix the cause and rerun.
+Re-running the installer preserves all keys and the database. An incomplete signing-key pair is a hard failure rather than an implicit rotation. The installer checks its settings before it needs root, then stops a running service before any bootstrap and starts the new binary at the end. If a run fails after the stop, it starts the service again on the new binary; fix the cause and rerun.
 
 ## Add an operator
 
@@ -67,13 +67,18 @@ sudo -u sshgate-signer-server \
 
 ## Add an admin
 
-Upgrade the server and restart it first: an older binary lets an admin vote on legacy requests. Then run the bootstrap as the service account, with the output file in the state directory:
+Choose your own name for the admin, not one from this guide: sign-in has no lockout yet, so a known account name is easier to attack. The name must not be in the operator roster.
+
+With the installer, add `SIGNER_SERVER_BOOTSTRAP_ADMIN=<name>` to the `sudo env` settings of the install command above; the admin is bootstrapped as the service account after the operators.
+
+By hand, upgrade the server and restart it first: an older binary lets an admin vote on legacy requests. Then run the bootstrap as the service account, with the output file in the state directory:
 
 ```bash
+read -r -p 'admin name: ' admin
 sudo -u sshgate-signer-server \
   /usr/local/bin/sshgate-signer-server \
-  --bootstrap-admin carol \
-  --bootstrap-output-file /var/lib/sshgate-signer-server/bootstrap-carol.txt \
+  --bootstrap-admin "$admin" \
+  --bootstrap-output-file "/var/lib/sshgate-signer-server/bootstrap-$admin.txt" \
   --db /var/lib/sshgate-signer-server/state.db \
   --rp-id signer.example.com \
   --rp-origin https://signer.example.com
@@ -256,7 +261,9 @@ binary against the migrated database. Upgrade the signer before its clients.
 
 Operators approve and deny, and count toward N. Admins can sign in, read the
 approval views and cancel a pending request, one at a time; they never approve,
-deny or count toward N, and the UI disables their vote buttons. Accounts are
-created only offline (`--bootstrap-operator`, `--bootstrap-admin`). Each start
-with the UI logs one `account roster:` line naming the operators and admins;
-read it with `journalctl -u sshgate-signer-server`.
+deny or count toward N. On request pages the UI disables their vote buttons;
+the policy review page still shows them, and the server refuses an admin's
+policy vote. Accounts are created only offline (`--bootstrap-operator`,
+`--bootstrap-admin`). Each start with the UI logs one `account roster:` line
+naming the operators and admins; read it with
+`journalctl -u sshgate-signer-server`.

@@ -33,10 +33,14 @@
 # Re-running this script is safe: existing user/dir/file/unit are
 # detected and left alone (or upgraded in place for the binary + unit).
 # Configuration is checked before root and before any external command. A
-# failed run after the stop leaves the service stopped; fix the cause and rerun.
+# running service is stopped before any bootstrap; if the run then fails, the
+# exit trap starts it again on the new binary. Fix the cause and rerun.
 
 set -euo pipefail
 umask 077
+# The name checks' [A-Za-z0-9] ranges follow the locale's collation; under a
+# UTF-8 locale they match letters such as é that the binary refuses.
+export LC_ALL=C
 
 # ----- Configurable knobs (override via env) -----
 SERVICE_USER="${SIGNER_SERVER_USER:-sshgate-signer-server}"
@@ -69,6 +73,16 @@ log() { printf '[deploy] %s\n' "$*" >&2; }
 fail() { log "ERROR: $*"; exit 1; }
 need_sudo() { [[ $EUID -eq 0 ]] || fail "run as root (or via sudo)"; }
 refuse_symlink() { [[ ! -L "$1" ]] || fail "refusing symbolic-link path: $1"; }
+
+# Set when this run stops a serving unit. Any exit before step 6's restart
+# starts it again; the binary is already the one step 4 installed.
+service_stopped_by_us=false
+start_service_again() {
+  [[ "${service_stopped_by_us}" == true ]] || return 0
+  log "install did not finish; starting sshgate-signer-server again"
+  systemctl start sshgate-signer-server.service || log "could not start it; check 'journalctl -u sshgate-signer-server -n 50'"
+}
+trap start_service_again EXIT
 
 # ----- Configuration (bash builtins only: checked before root) -----
 [[ -n "${RP_ID}" ]] || fail "set SIGNER_SERVER_RP_ID to the public WebAuthn domain (for example signer.example.com)"
@@ -166,9 +180,12 @@ log "installed binary at ${INSTALL_DIR}/sshgate-signer-server"
 # ----- 5. stop the service, signing key, bootstrap accounts -----
 # An older binary has no vote role check, so it must not serve while accounts
 # are bootstrapped; this also keeps it off a database migrated under it. Step 6
-# starts the new binary.
+# starts the new binary, or the exit trap does if the run fails first.
 if [[ -e "${UNIT_PATH}" ]]; then
-	log "stopping sshgate-signer-server until step 6 (a failed install leaves it stopped)"
+	if systemctl is-active --quiet sshgate-signer-server.service; then
+		service_stopped_by_us=true
+	fi
+	log "stopping sshgate-signer-server until step 6"
 	systemctl stop sshgate-signer-server.service
 fi
 
@@ -271,6 +288,7 @@ sed \
 systemctl daemon-reload
 systemctl enable sshgate-signer-server.service >/dev/null
 systemctl restart sshgate-signer-server.service
+service_stopped_by_us=false
 log "service enabled + (re)started"
 
 # ----- 7. smoke test -----

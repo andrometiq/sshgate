@@ -745,7 +745,7 @@ func bootstrapAccount(ctx context.Context, db *sqlitestore.DB, authCfg hosted.Au
 			if statErr != nil {
 				return "", fmt.Errorf("inspect bootstrap artifact %s: %w", outputPath, statErr)
 			}
-			return "", fmt.Errorf("bootstrap artifact %s exists but account %q does not; remove the file and rerun", outputPath, username)
+			return "", fmt.Errorf("account %q does not exist, but an entry already exists at %s; if it is a leftover bootstrap artifact for this database, remove it and rerun", username, outputPath)
 		}
 		user = &store.User{ID: username, Username: username, Role: role}
 		if err := db.CreateUser(ctx, user); err != nil {
@@ -765,12 +765,12 @@ func bootstrapAccount(ctx context.Context, db *sqlitestore.DB, authCfg hosted.Au
 	}
 	artifact, artifactErr := readBootstrapArtifact(outputPath)
 	if artifactErr == nil {
-		if artifact.Operator != username {
-			return "", fmt.Errorf("bootstrap artifact %s belongs to operator %q", outputPath, artifact.Operator)
+		if artifact.Role != role || artifact.Account != username {
+			return "", fmt.Errorf("bootstrap artifact %s belongs to %s %q", outputPath, artifact.Role, artifact.Account)
 		}
 		if factorErr == nil {
 			if artifact.Secret != existingSecret {
-				return "", fmt.Errorf("bootstrap artifact %s does not match the stored factor", outputPath)
+				return "", fmt.Errorf("bootstrap artifact %s does not match the stored factor; remove the artifact if the factor was rotated, then rerun", outputPath)
 			}
 			return "unchanged", nil
 		}
@@ -797,7 +797,7 @@ func bootstrapAccount(ctx context.Context, db *sqlitestore.DB, authCfg hosted.Au
 	if err != nil {
 		return "", fmt.Errorf("generate TOTP enrollment: %w", err)
 	}
-	artifact = bootstrapArtifact{Operator: user.Username, Secret: key.Secret(), URI: key.URL()}
+	artifact = bootstrapArtifact{Role: role, Account: user.Username, Secret: key.Secret(), URI: key.URL()}
 	if err := writeBootstrapArtifact(outputPath, artifact); err != nil {
 		return "", err
 	}
@@ -810,10 +810,13 @@ func bootstrapAccount(ctx context.Context, db *sqlitestore.DB, authCfg hosted.Au
 	return "created", nil
 }
 
+// bootstrapArtifact is the one-time enrollment file. Its first line names the
+// account by role: operator=<name> or admin=<name>.
 type bootstrapArtifact struct {
-	Operator string
-	Secret   string
-	URI      string
+	Role    store.Role
+	Account string
+	Secret  string
+	URI     string
 }
 
 func readBootstrapArtifact(path string) (bootstrapArtifact, error) {
@@ -828,21 +831,27 @@ func readBootstrapArtifact(path string) (bootstrapArtifact, error) {
 			continue
 		}
 		switch key {
-		case "operator":
-			out.Operator = value
+		case "operator", "admin":
+			if out.Role != "" {
+				return bootstrapArtifact{}, fmt.Errorf("bootstrap artifact %s names more than one account", path)
+			}
+			out.Role, out.Account = store.Role(key), value
 		case "totp_secret":
 			out.Secret = value
 		case "totp_uri":
 			out.URI = value
 		}
 	}
-	if out.Operator == "" || out.Secret == "" || out.URI == "" {
+	if out.Account == "" || out.Secret == "" || out.URI == "" {
 		return bootstrapArtifact{}, fmt.Errorf("bootstrap artifact %s is incomplete", path)
 	}
 	return out, nil
 }
 
 func writeBootstrapArtifact(path string, artifact bootstrapArtifact) error {
+	if artifact.Role != "operator" && artifact.Role != "admin" {
+		return fmt.Errorf("bootstrap artifact %s: unknown role %q", path, artifact.Role)
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("create bootstrap artifact %s: %w", path, err)
@@ -853,7 +862,7 @@ func writeBootstrapArtifact(path string, artifact bootstrapArtifact) error {
 			_ = os.Remove(path)
 		}
 	}()
-	content := []byte(fmt.Sprintf("operator=%s\ntotp_secret=%s\ntotp_uri=%s\n", artifact.Operator, artifact.Secret, artifact.URI))
+	content := []byte(fmt.Sprintf("%s=%s\ntotp_secret=%s\ntotp_uri=%s\n", artifact.Role, artifact.Account, artifact.Secret, artifact.URI))
 	if n, err := f.Write(content); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("write bootstrap artifact %s: %w", path, err)
@@ -930,7 +939,7 @@ func readOwnerFile(path, kind string) ([]byte, error) {
 		return nil, fmt.Errorf("%s %s is not a regular file", kind, path)
 	}
 	if mode := info.Mode().Perm(); mode&0o077 != 0 {
-		return nil, fmt.Errorf("%s %s has insecure mode %#o (group/world bits must be off)", kind, path, mode)
+		return nil, fmt.Errorf("%s %s has insecure mode %#o (group/world bits must be off; chmod 600 it)", kind, path, mode)
 	}
 	// The owner comes from the opened descriptor, so the owner and mode checks
 	// judge the file that is read; only its owner could flip that mode.

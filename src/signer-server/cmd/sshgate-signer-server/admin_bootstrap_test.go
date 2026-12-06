@@ -126,7 +126,7 @@ func TestBootstrapAdminCreatesAccount(t *testing.T) {
 	raw, readErr := os.ReadFile(artifactPath)
 	info, statErr := os.Stat(artifactPath)
 	if err != nil || readErr != nil || statErr != nil || info.Mode().Perm() != 0o600 ||
-		!strings.Contains(string(raw), "operator=root-admin\n") || !strings.Contains(string(raw), "totp_secret="+secret+"\n") {
+		!strings.HasPrefix(string(raw), "admin=root-admin\n") || !strings.Contains(string(raw), "totp_secret="+secret+"\n") {
 		mutationEffect(t, "admin-enable", "factor or artifact: %v %v %v", err, readErr, statErr)
 	}
 	if got := outcomeLines(stderr, "admin", "root-admin"); !slices.Equal(got, []string{"created"}) {
@@ -142,7 +142,7 @@ func TestBootstrapAdminCreatesAccount(t *testing.T) {
 	if err := db.CreateUser(ctx, &store.User{ID: "second-admin", Username: "second-admin", Role: "admin"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeBootstrapArtifact(filepath.Join(dir, "bootstrap-second-admin.txt"), bootstrapArtifact{Operator: "second-admin", Secret: knownSecret, URI: "otpauth://totp/x?secret=" + knownSecret}); err != nil {
+	if err := writeBootstrapArtifact(filepath.Join(dir, "bootstrap-second-admin.txt"), bootstrapArtifact{Role: "admin", Account: "second-admin", Secret: knownSecret, URI: "otpauth://totp/x?secret=" + knownSecret}); err != nil {
 		t.Fatal(err)
 	}
 	code, _, stderr = runCaptured(t, bootstrapArgs(dir, "bootstrap-admin", "second-admin")...)
@@ -322,7 +322,7 @@ func TestBootstrapPlantedArtifactRefused(t *testing.T) {
 	if err := db.CreateUser(ctx, &store.User{ID: "root-admin", Username: "root-admin", Role: "admin"}); err != nil {
 		t.Fatal(err)
 	}
-	content := []byte("operator=root-admin\ntotp_secret=" + knownSecret + "\ntotp_uri=otpauth://totp/x?secret=" + knownSecret + "\n")
+	content := []byte("admin=root-admin\ntotp_secret=" + knownSecret + "\ntotp_uri=otpauth://totp/x?secret=" + knownSecret + "\n")
 	open := filepath.Join(dir, "open.txt")
 	if err := os.WriteFile(open, content, 0o644); err != nil {
 		t.Fatal(err)
@@ -346,6 +346,9 @@ func TestBootstrapPlantedArtifactRefused(t *testing.T) {
 			mutationEffect(t, "planted-artifact", "factor stored from %s: %v", filepath.Base(path), err)
 		}
 	}
+	if _, err := bootstrapAccount(ctx, db, bootstrapTestConfig(), "root-admin", open, "admin"); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+		t.Fatalf("insecure-mode refusal gives no remedy: %v", err)
+	}
 }
 
 func TestBootstrapArtifactBeforeAccountRefused(t *testing.T) {
@@ -354,12 +357,12 @@ func TestBootstrapArtifactBeforeAccountRefused(t *testing.T) {
 		dir := t.TempDir()
 		db := openBootstrapStore(t, filepath.Join(dir, "state.db"))
 		path := filepath.Join(dir, "bootstrap-root-admin.txt")
-		if err := writeBootstrapArtifact(path, bootstrapArtifact{Operator: "root-admin", Secret: knownSecret, URI: "otpauth://totp/x?secret=" + knownSecret}); err != nil {
+		if err := writeBootstrapArtifact(path, bootstrapArtifact{Role: "admin", Account: "root-admin", Secret: knownSecret, URI: "otpauth://totp/x?secret=" + knownSecret}); err != nil {
 			t.Fatal(err)
 		}
 		for attempt := 0; attempt < 2; attempt++ {
 			_, err := bootstrapAccount(ctx, db, bootstrapTestConfig(), "root-admin", path, "admin")
-			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "remove the file") {
+			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "remove it and rerun") {
 				mutationEffect(t, "fresh-artifact", "attempt %d: %v", attempt, err)
 			}
 			if _, err := db.GetUserByName(ctx, "root-admin"); !errors.Is(err, store.ErrNotFound) {
@@ -450,7 +453,7 @@ func TestBootstrapCrashStates(t *testing.T) {
 	})
 	t.Run("partial-artifact", func(t *testing.T) {
 		db, path := setup(t)
-		if err := os.WriteFile(path, []byte("operator=root-admin\ntotp_sec"), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte("admin=root-admin\ntotp_sec"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := bootstrap(t, db, path); err == nil || !strings.Contains(err.Error(), "incomplete") || !strings.Contains(err.Error(), path) {
@@ -473,13 +476,25 @@ func TestBootstrapCrashStates(t *testing.T) {
 	})
 	t.Run("artifact-no-factor", func(t *testing.T) {
 		db, path := setup(t)
-		if err := writeBootstrapArtifact(path, bootstrapArtifact{Operator: "root-admin", Secret: knownSecret, URI: "otpauth://totp/x?secret=" + knownSecret}); err != nil {
+		if err := writeBootstrapArtifact(path, bootstrapArtifact{Role: "admin", Account: "root-admin", Secret: knownSecret, URI: "otpauth://totp/x?secret=" + knownSecret}); err != nil {
 			t.Fatal(err)
 		}
 		outcome, err := bootstrap(t, db, path)
 		secret, factorErr := db.GetTOTP(ctx, "root-admin")
 		if err != nil || outcome != "resumed" || factorErr != nil || secret != knownSecret {
 			mutationEffect(t, "crash-resume", "resume: %q %v %v", outcome, err, factorErr)
+		}
+	})
+	t.Run("other-role-artifact", func(t *testing.T) {
+		db, path := setup(t)
+		if err := writeBootstrapArtifact(path, bootstrapArtifact{Role: "operator", Account: "root-admin", Secret: knownSecret, URI: "otpauth://totp/x?secret=" + knownSecret}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bootstrap(t, db, path); err == nil || !strings.Contains(err.Error(), `belongs to operator "root-admin"`) {
+			mutationEffect(t, "artifact-role", "operator artifact on the admin path: %v", err)
+		}
+		if _, err := db.GetTOTP(ctx, "root-admin"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("operator artifact stored a factor: %v", err)
 		}
 	})
 	t.Run("enrolled-with-artifact", func(t *testing.T) {
@@ -507,10 +522,11 @@ func TestBootstrapCrashStates(t *testing.T) {
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeBootstrapArtifact(path, bootstrapArtifact{Operator: "root-admin", Secret: knownSecret, URI: "otpauth://totp/x?secret=" + knownSecret}); err != nil {
+		if err := writeBootstrapArtifact(path, bootstrapArtifact{Role: "admin", Account: "root-admin", Secret: knownSecret, URI: "otpauth://totp/x?secret=" + knownSecret}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := bootstrap(t, db, path); err == nil || !strings.Contains(err.Error(), "does not match") || !strings.Contains(err.Error(), path) {
+		if _, err := bootstrap(t, db, path); err == nil || !strings.Contains(err.Error(), "does not match") || !strings.Contains(err.Error(), path) ||
+			!strings.Contains(err.Error(), "remove the artifact if the factor was rotated") {
 			t.Fatalf("mismatched artifact: %v", err)
 		}
 		if got, err := db.GetTOTP(ctx, "root-admin"); err != nil || got != secret {
