@@ -19,6 +19,9 @@ const (
 	updateUnexpected  = `tools: gate update ended with an unexpected exit; the new binary may be installed; not confirmed; check the server before any re-run (exit=%d stdout="" stderr="boom")`
 )
 
+// testEpoch is a store epoch: 128 bits of lowercase hex.
+const testEpoch = "0123456789abcdef0123456789abcdef"
+
 // updateBody is runOnGate's streamed update binary and its approved hash.
 var updateBody = []byte("new gate binary")
 
@@ -110,17 +113,18 @@ func TestAdminOutcomeRows(t *testing.T) {
 					}
 				}
 				if coordinator == approvalplan.CoordinatorExecutor {
-					assertAdminJob(t, run.draft, result)
+					assertStepCommits(t, run.draft, result, false, true)
 				}
 			})
 		}
 	}
 }
 
-// assertAdminJob commits result as the job's only step, reloads it from JSON
-// and commits it again: both commits pass validation, the JSON is stable, and
-// the job reads as one executed, non-partial step of result's class.
-func assertAdminJob(t *testing.T, d approvalplan.ApprovalDraft, result approvalplan.StepResult) {
+// assertStepCommits commits result as the job's only step (beside its marker
+// when marked), reloads it from JSON and commits it again: both commits pass
+// validation, the JSON is stable, and the job reads as one non-partial step
+// of result's class, in executed_ordinals when executed.
+func assertStepCommits(t *testing.T, d approvalplan.ApprovalDraft, result approvalplan.StepResult, marked, executed bool) {
 	t.Helper()
 	hash, err := approvalplan.DraftHash(d)
 	if err != nil {
@@ -129,6 +133,13 @@ func assertAdminJob(t *testing.T, d approvalplan.ApprovalDraft, result approvalp
 	job := approvalplan.R2{Version: approvalplan.R2Version, RequestID: d.RequestID, Draft: d, DraftHash: hash, InputHash: hash,
 		CreatedAt: d.SubmitNotAfter, Reservation: int64(approvalplan.R2Reservation(d, approvalplan.PermittedOutputBytes(d))),
 		Steps: []approvalplan.JobStep{{Ordinal: 1}}}
+	now := approvalplan.Now{Wall: d.SubmitNotAfter}
+	if marked {
+		var answer approvalplan.JobAnswer
+		if job, answer = approvalplan.ApplyJob(job, approvalplan.MarkStep{Ordinal: 1}, now, testEpoch); !answer.Changed {
+			t.Fatalf("MarkStep refused: %s", answer.Refused)
+		}
+	}
 	blob, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)
@@ -141,13 +152,19 @@ func assertAdminJob(t *testing.T, d approvalplan.ApprovalDraft, result approvalp
 		t.Fatalf("JSON round trip changed the result:\n%s\n%s", blob, again)
 	}
 	class := map[approvalplan.StepStatus]approvalplan.JobClass{approvalplan.StepSucceeded: approvalplan.ClassSucceeded,
-		approvalplan.StepFailed: approvalplan.ClassFailed, approvalplan.StepIndeterminate: approvalplan.ClassIndeterminate}[result.Status]
+		approvalplan.StepFailed: approvalplan.ClassFailed, approvalplan.StepIndeterminate: approvalplan.ClassIndeterminate,
+		approvalplan.StepFailedNotStarted: approvalplan.ClassFailedNotStarted, approvalplan.StepExpiredUnexecuted: approvalplan.ClassExpiredUnexecuted,
+		approvalplan.StepStaleTarget: approvalplan.ClassStaleTarget}[result.Status]
+	ordinals := []int{}
+	if executed {
+		ordinals = []int{1}
+	}
 	for _, r := range []approvalplan.StepResult{result, reloaded} {
-		next, answer := approvalplan.ApplyJob(job, approvalplan.RecordResult{Ordinal: 1, Result: r}, approvalplan.Now{Wall: d.SubmitNotAfter}, "e1")
+		next, answer := approvalplan.ApplyJob(job, approvalplan.RecordResult{Ordinal: 1, Result: r}, now, testEpoch)
 		if !answer.Changed || answer.Refused != "" {
 			t.Fatalf("RecordResult refused: %s", answer.Refused)
 		}
-		if view := approvalplan.JobView(next, "e1"); view.Class != class || !slices.Equal(view.ExecutedOrdinals, []int{1}) || view.Partial {
+		if view := approvalplan.JobView(next, testEpoch); view.Class != class || !slices.Equal(view.ExecutedOrdinals, ordinals) || view.Partial {
 			t.Fatalf("job view %+v", view)
 		}
 	}

@@ -1,0 +1,320 @@
+package jobplan
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/karthikeyan5/sshgate/internal/elapsed"
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
+	"github.com/karthikeyan5/sshgate/src/xferwire"
+)
+
+// MaxTransferEnvelopeBytes is the gate's RECV envelope bound (2 × 8 MiB +
+// 64 KiB, maxXferEnvelopeBytes in the gate's xfer.go). A longer SEND stdout
+// is no usable envelope (T7).
+const MaxTransferEnvelopeBytes = 2*(8<<20) + 64<<10
+
+// TransferLegs are a transfer's two signed legs, checked against the draft by
+// VerifyTransferLegs. XferID is the RECV leg's: the approved transfer ID.
+type TransferLegs struct {
+	SendWire, RecvWire, XferID string
+}
+
+// LegMismatch is VerifyTransferLegs' error. Field names the check that failed.
+type LegMismatch struct{ Field string }
+
+func (e *LegMismatch) Error() string {
+	return "jobplan: transfer legs disagree with the draft: " + e.Field
+}
+
+// VerifyTransferLegs checks a transfer Claim's envelopes against the draft,
+// in design §3.3's order. Any failure is row T1: the job ends with the
+// signer_incompatible outcome before any dial. The gate still verifies the
+// signatures; this only refuses legs that disagree with the draft (O9).
+func VerifyTransferLegs(draft approvalplan.ApprovalDraft, decidedAt time.Time, sigs []string) (TransferLegs, error) {
+	mismatch := func(field string) (TransferLegs, error) { return TransferLegs{}, &LegMismatch{Field: field} }
+	x := draft.Transfer
+	if draft.Kind != approvalplan.KindTransfer || x == nil {
+		return mismatch("draft")
+	}
+	if len(sigs) != 2 {
+		return mismatch("signatures")
+	}
+	var payloads [2]sigwire.SigPayload
+	for i, leg := range []string{"send", "recv"} {
+		sig, p, err := sigwire.DecodeSigned(sigs[i])
+		switch {
+		case err != nil:
+			return mismatch(leg + ".envelope")
+		case len(sig) != ed25519.SignatureSize:
+			return mismatch(leg + ".signature")
+		case p.Net:
+			return mismatch(leg + ".net")
+		case p.Reveal:
+			return mismatch(leg + ".reveal")
+		case p.TS != decidedAt.Unix():
+			return mismatch(leg + ".ts")
+		case p.Exp != decidedAt.Unix()+int64(x.SignatureTTLSeconds):
+			return mismatch(leg + ".exp")
+		}
+		payloads[i] = p
+	}
+	send, err := xferwire.ParseSend(payloads[0].Cmd)
+	if err != nil {
+		return mismatch("send.cmd")
+	}
+	recv, err := xferwire.ParseRecv(payloads[1].Cmd)
+	if err != nil {
+		return mismatch("recv.cmd")
+	}
+	source, destination := x.Source.Target.TrustedHostFingerprint, x.Destination.Target.TrustedHostFingerprint
+	switch {
+	case send.SrcPath != x.Source.Path:
+		return mismatch("send.src_path")
+	case send.DestID != destination:
+		return mismatch("send.dest_id")
+	case recv.SrcID != source:
+		return mismatch("recv.src_id")
+	case recv.DestID != destination:
+		return mismatch("recv.dest_id")
+	case recv.DestPath != x.Destination.Path:
+		return mismatch("recv.dest_path")
+	case recv.Mode != x.Mode:
+		return mismatch("recv.mode")
+	case send.XferID != recv.XferID:
+		return mismatch("xfer_id")
+	case payloads[0].Host != source:
+		return mismatch("send.host")
+	case payloads[1].Host != destination:
+		return mismatch("recv.host")
+	}
+	return TransferLegs{SendWire: sigs[0], RecvWire: sigs[1], XferID: recv.XferID}, nil
+}
+
+// TransferStepOutcome composes a transfer's two legs into its one step
+// outcome (spec E29a; design table 1.2). Each leg first goes through
+// StepOutcome. send is SEND's result (its stdout, the envelope, is never
+// passed); envelope says SEND printed a usable one. recv, ev and approvedID
+// are RECV's result, its stdout head and its transfer ID; they are read only
+// when SEND did not end the step. A step SEND ended is never executed: the
+// RECV exec request, the only write, was never sent. It returns the receipt
+// of a succeeded step.
+func TransferStepOutcome(send PhasedResult, envelope bool, recv PhasedResult, ev Evidence, approvedID string) (Outcome, *Receipt) {
+	if o, ended := sendOutcome(send, envelope); ended {
+		return o, nil
+	}
+	o := StepOutcome(XferRecv, false, recv)
+	switch o.Status {
+	case approvalplan.StepExpiredUnexecuted:
+		o.Annotation = AnnXferRecvWindowClosed // T9
+	case approvalplan.StepFailedNotStarted:
+		o.Annotation = AnnXferRecvNotStarted // T10
+	case approvalplan.StepIndeterminate:
+		o.Annotation = AnnXferRecvLost // T11
+	case approvalplan.StepFailed:
+		o.Annotation = map[int]string{65: AnnXferRecvRefused65, 70: AnnXferRecvRefused70, 77: AnnXferRecvRefused77}[recv.ExitCode]
+		if o.Annotation == "" {
+			o.Annotation = AnnXferRecvUnexpectedExit
+		}
+		o.Message += fmt.Sprintf(" (gate: %q)", strings.TrimSpace(string(recv.Stderr))) // T12, as v1
+	case approvalplan.StepSucceeded:
+		class, receipt := ParseXferReceipt(ev.Head, ev.Overflow)
+		switch {
+		case class == ReceiptMissing:
+			return lower(o, AnnXferReceiptMissing), nil // T13
+		case class == ReceiptMalformed:
+			return lower(o, AnnXferReceiptMalformed), nil // T14
+		case receipt.XferID != approvedID:
+			return lower(o, AnnXferReceiptWrongID), nil // T15
+		}
+		return o, &receipt // T16
+	}
+	return o, nil
+}
+
+// sendOutcome maps a SEND leg that ends the step (T3-T7); ended is false when
+// RECV may be dispatched.
+func sendOutcome(send PhasedResult, envelope bool) (o Outcome, ended bool) {
+	o = StepOutcome(XferSend, false, send)
+	notStarted := func(annotation string) (Outcome, bool) {
+		return Outcome{Status: approvalplan.StepFailedNotStarted, Annotation: annotation, Message: o.Message}, true
+	}
+	switch o.Status {
+	case approvalplan.StepExpiredUnexecuted:
+		return o, true // T3: SEND's pre-start guard
+	case approvalplan.StepFailedNotStarted:
+		return notStarted(AnnXferSendNotStarted) // T4
+	case approvalplan.StepIndeterminate:
+		return notStarted(AnnXferSendLost) // T5
+	case approvalplan.StepFailed:
+		annotation := map[int]string{65: AnnXferSendRefused65, 70: AnnXferSendRefused70, 77: AnnXferSendRefused77}[send.ExitCode]
+		if annotation == "" {
+			annotation = AnnXferSendUnexpectedExit
+		}
+		return notStarted(annotation) // T6
+	}
+	if !envelope {
+		return notStarted(AnnXferNoEnvelope) // T7
+	}
+	return o, false
+}
+
+// envelope keeps SEND stdout up to MaxTransferEnvelopeBytes + 1 bytes: enough
+// to see an oversized envelope without holding it.
+type envelope struct{ buf []byte }
+
+func (e *envelope) Write(p []byte) (int, error) {
+	e.buf = append(e.buf, p[:min(len(p), MaxTransferEnvelopeBytes+1-len(e.buf))]...)
+	return len(p), nil
+}
+
+func (e *envelope) usable() bool { return len(e.buf) > 0 && len(e.buf) <= MaxTransferEnvelopeBytes }
+
+// TransferRunner runs a transfer's one job step as two legs: SEND on the
+// source, then RECV on the destination with SEND's stdout, the sealed
+// envelope, on its stdin. It is single-flight and dispatches once. OnRelease,
+// if set, runs exactly once: when RECV's guard passes, or when the run ends
+// without reaching it.
+type TransferRunner struct {
+	OnRelease func()
+	draft     approvalplan.ApprovalDraft
+	ssh       PhasedRunner
+	registry  CurrentRegistry
+	clock     elapsed.Clock
+	held      *approvalplan.Held
+	released  bool
+	ran       bool
+}
+
+func NewTransferRunner(draft approvalplan.ApprovalDraft, ssh PhasedRunner, registry CurrentRegistry, clock elapsed.Clock) (*TransferRunner, error) {
+	if err := draft.Validate(); err != nil {
+		return nil, err
+	}
+	if draft.Kind != approvalplan.KindTransfer || draft.Transfer == nil || ssh == nil || registry == nil || clock == nil {
+		return nil, errors.New("jobplan: invalid transfer runner configuration")
+	}
+	return &TransferRunner{draft: draft, ssh: ssh, registry: registry, clock: clock}, nil
+}
+
+// HoldWindows holds the Claim's one window, which both legs share, with both
+// clocks sampled before sending that Claim. A repeat never renews it.
+func (t *TransferRunner) HoldWindows(sentAt approvalplan.Now, windows []time.Time) error {
+	if t.released {
+		return errors.New("jobplan: signature set released")
+	}
+	if len(windows) != 1 || windows[0].IsZero() {
+		return errors.New("jobplan: invalid signature windows")
+	}
+	if t.held == nil {
+		h := approvalplan.Acquire(sentAt, windows[0], time.Duration(t.draft.Transfer.SignatureTTLSeconds)*time.Second)
+		t.held = &h
+	}
+	return nil
+}
+
+// Close drops the held authority; it cannot be reacquired.
+func (t *TransferRunner) Close() {
+	if !t.released {
+		t.released, t.held = true, nil
+		if t.OnRelease != nil {
+			t.OnRelease()
+		}
+	}
+}
+
+// guard is K16 on the held window; a refusal drops it.
+func (t *TransferRunner) guard() error {
+	if t.held == nil || !t.held.PassesK16(approvalplan.Now{Wall: t.clock.Wall(), Elapsed: t.clock.Elapsed()}) {
+		t.Close()
+		return errors.New("jobplan: signature window closed")
+	}
+	return nil
+}
+
+// Run executes the transfer step (design table 1.2). The journal's
+// BeforeStep(1), the step marker, comes before SEND's Start; AfterStep(1)
+// commits the one result. Journal failures are returned as fixed errors.
+func (t *TransferRunner) Run(ctx context.Context, legs TransferLegs, journal StepJournal) (StepExecution, error) {
+	if t.ran || t.released {
+		return StepExecution{}, errors.New("jobplan: invalid transfer dispatch")
+	}
+	t.ran = true
+	defer t.Close()
+	if !sigwire.IsSigned(legs.SendWire) || !sigwire.IsSigned(legs.RecvWire) || !xferwire.ValidXferID(legs.XferID) {
+		return StepExecution{}, errors.New("jobplan: invalid transfer dispatch")
+	}
+	finish := func(out StepExecution) (StepExecution, error) {
+		if out.Result.Status.Abort() {
+			t.Close()
+		}
+		if journal != nil && journal.AfterStep(1, out.Result) != nil {
+			return out, errors.New("jobplan: after-step journal failed")
+		}
+		return out, nil
+	}
+	ended := func(o Outcome) (StepExecution, error) {
+		return finish(StepExecution{Result: approvalplan.NoOutputResult(o.Status, o.Annotation), Outcome: o})
+	}
+	refuse := func(status approvalplan.StepStatus, annotation string) (StepExecution, error) {
+		return ended(Outcome{Status: status, Annotation: annotation, VerdictClass: string(status)})
+	}
+	x := t.draft.Transfer
+	source, detail := currentRoute(t.registry, x.Source.Target.ServerAlias, x.Source.RegistryEntryDigest)
+	if detail == "" {
+		_, detail = currentRoute(t.registry, x.Destination.Target.ServerAlias, x.Destination.RegistryEntryDigest)
+	}
+	if detail != "" {
+		return refuse(approvalplan.StepStaleTarget, detail) // T2
+	}
+	if t.guard() != nil {
+		return refuse(approvalplan.StepExpiredUnexecuted, "signature window closed before dispatch") // T3
+	}
+	if journal != nil && journal.BeforeStep(1) != nil {
+		return StepExecution{}, errors.New("jobplan: before-step journal failed")
+	}
+	env := &envelope{}
+	exit, err := t.ssh.RunPhasedTo(ctx, source.ResolvedHost, source.ResolvedUser, source.ResolvedPort, legs.SendWire, nil, t.guard, env, io.Discard)
+	send := PhasedResult{ExitCode: exit, Err: err}
+	if o, end := sendOutcome(send, env.usable()); end {
+		return ended(o) // T3-T7
+	}
+	destination, detail := currentRoute(t.registry, x.Destination.Target.ServerAlias, x.Destination.RegistryEntryDigest)
+	if detail != "" {
+		return refuse(approvalplan.StepStaleTarget, AnnXferDestChanged) // T8
+	}
+	if t.guard() != nil {
+		return refuse(approvalplan.StepExpiredUnexecuted, AnnXferRecvWindowClosed) // T9
+	}
+	// RECV bodies are capped at a transfer draft's per-stream cap on both
+	// paths; the evidence head is kept separately.
+	budget := &captureBudget{remaining: approvalplan.PermittedOutputBytes(t.draft)}
+	stdout, stderr := newCapture(approvalplan.MaxStreamOutputBytes, budget), newCapture(approvalplan.MaxStreamOutputBytes, budget)
+	stdout.keepEvidence()
+	guard := func() error {
+		if err := t.guard(); err != nil {
+			return err
+		}
+		t.Close() // RECV is the last Start
+		return nil
+	}
+	exit, err = t.ssh.RunPhasedTo(ctx, destination.ResolvedHost, destination.ResolvedUser, destination.ResolvedPort, legs.RecvWire, bytes.NewReader(env.buf), guard, stdout, stderr)
+	outBytes, outTruncated := stdout.finish()
+	errBytes, errTruncated := stderr.finish()
+	recv := PhasedResult{Stdout: outBytes, Stderr: errBytes, ExitCode: exit, Err: err}
+	outcome, receipt := TransferStepOutcome(send, true, recv, *stdout.evidence(), legs.XferID)
+	result := approvalplan.StepResult{Status: outcome.Status, Annotation: outcome.Annotation,
+		Stdout: outBytes, Stderr: errBytes, StdoutBytes: stdout.count, StderrBytes: stderr.count,
+		StdoutSHA256: outputDigest(outBytes), StderrSHA256: outputDigest(errBytes), Truncated: outTruncated || errTruncated}
+	// E38: the RECV exit is stored only on failed (T12) and succeeded (T16).
+	if outcome.Status == approvalplan.StepFailed || outcome.Status == approvalplan.StepSucceeded {
+		result.ExitCode = &exit
+	}
+	return finish(StepExecution{Result: result, Outcome: outcome, Receipt: receipt})
+}

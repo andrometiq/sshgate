@@ -42,7 +42,7 @@ type Dispatch struct {
 type StepExecution struct {
 	Result  approvalplan.StepResult
 	Outcome Outcome
-	Receipt *Receipt // a succeeded admin step's confirmed receipt; memory-only, never journaled or reported
+	Receipt *Receipt // a succeeded admin or transfer step's confirmed receipt; memory-only, never journaled or reported
 }
 
 type RunResult struct {
@@ -64,6 +64,7 @@ type Runner struct {
 	attempted  map[int]bool
 	lastSigned int
 	budget     *captureBudget
+	onRelease  func()
 }
 
 // NewRunner takes the raw body bytes already retained by a recovered job (zero
@@ -116,9 +117,21 @@ func (r *Runner) HoldWindows(sentAt approvalplan.Now, windows []time.Time) error
 	return nil
 }
 
+// SetOnRelease sets f to run once, when the runner first drops its held
+// authority (Close): the actor clears its signatures there.
+func (r *Runner) SetOnRelease(f func()) { r.onRelease = f }
+
 // Close drops all held authority. It is also called at the last signed Start,
-// a K16 refusal, and the end of Run. A closed set cannot be reacquired.
-func (r *Runner) Close() { clear(r.held); r.released = true }
+// a K16 refusal, an abort and the end of Run. A closed set cannot be
+// reacquired.
+func (r *Runner) Close() {
+	first := !r.released
+	clear(r.held)
+	r.released = true
+	if first && r.onRelease != nil {
+		r.onRelease()
+	}
+}
 
 func (r *Runner) guard(ordinal int) error {
 	h, ok := r.held[ordinal]
@@ -154,12 +167,8 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 	refuse := func(status approvalplan.StepStatus, annotation string) (StepExecution, error) {
 		return finish(StepExecution{Result: approvalplan.NoOutputResult(status, annotation), Outcome: Outcome{Status: status, Annotation: annotation, VerdictClass: string(status)}})
 	}
-	current, digest, err := r.registry.ReadCurrent(step.Target.ServerAlias)
-	if err != nil || approvalplan.ValidateRouteSnapshot(current) != nil || digest != step.RegistryEntryDigest || current.Digest() != step.RegistryEntryDigest {
-		detail := "target changed before dispatch"
-		if err != nil && err.Error() == "registry unreadable" {
-			detail = "registry unreadable"
-		}
+	current, detail := currentRoute(r.registry, step.Target.ServerAlias, step.RegistryEntryDigest)
+	if detail != "" {
 		r.Close()
 		return refuse(approvalplan.StepStaleTarget, detail)
 	}
@@ -249,6 +258,19 @@ func (r *Runner) Run(ctx context.Context, dispatches []Dispatch, journal StepJou
 	}
 	out.Summary = approvalplan.JobView(job, "")
 	return out, nil
+}
+
+// currentRoute reads alias's route and checks it against the approved
+// registry entry digest. detail is the stale_target annotation, or empty.
+func currentRoute(registry CurrentRegistry, alias, approved string) (route approvalplan.RouteSnapshot, detail string) {
+	route, digest, err := registry.ReadCurrent(alias)
+	switch {
+	case err != nil && err.Error() == "registry unreadable":
+		return route, "registry unreadable"
+	case err != nil || approvalplan.ValidateRouteSnapshot(route) != nil || digest != approved || route.Digest() != approved:
+		return route, "target changed before dispatch"
+	}
+	return route, ""
 }
 
 func stepKind(step approvalplan.Step) StepKind {

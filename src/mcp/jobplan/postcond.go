@@ -35,25 +35,26 @@ func adminOutcome(kind StepKind, executorRun bool, phased PhasedResult, ev Evide
 		parse, missing, malformed = ParseUpdateReceipt, AnnUpdateReceiptMissing, AnnUpdateReceiptMalformed
 	}
 	class, receipt := parse(ev.Head, ev.Overflow)
-	lowered := ""
 	switch {
 	case class == ReceiptMissing:
-		lowered = missing // A3, U2
+		return lower(o, missing), nil // A3, U2
 	case class == ReceiptMalformed:
-		lowered = malformed // A4, U3
+		return lower(o, malformed), nil // A4, U3
 	case kind == AdminUpdate && receipt.SHA256 != approvedHash:
-		lowered = AnnUpdateHashMismatch // U4
+		return lower(o, AnnUpdateHashMismatch), nil // U4
 	case kind == AdminUpdate && receipt.Size != streamedLen:
-		lowered = AnnUpdateSizeMismatch // U5
-	}
-	if lowered != "" {
-		o.Status, o.Annotation, o.VerdictClass, o.Retryable = approvalplan.StepIndeterminate, lowered, "execution_indeterminate", false
-		return o, nil
+		return lower(o, AnnUpdateSizeMismatch), nil // U5
 	}
 	if kind == AdminRevoke && executorRun {
 		o.Annotation = AnnRevokeRegistryKept // A5; the sync tool removes the alias itself
 	}
 	return o, &receipt // A5, U6
+}
+
+// lower makes an exit-0 step without a confirmed receipt indeterminate (O2).
+func lower(o Outcome, annotation string) Outcome {
+	o.Status, o.Annotation, o.VerdictClass, o.Retryable = approvalplan.StepIndeterminate, annotation, "execution_indeterminate", false
+	return o
 }
 
 // adminExitAnnotation is the fixed annotation of a failed admin step. Only an

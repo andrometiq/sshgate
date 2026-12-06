@@ -49,16 +49,24 @@ func sshEndpoint(t *testing.T) (sshlib.Signer, *gatessh.Client, net.Listener) {
 type gateReply struct {
 	stdout, stderr []byte
 	exit           uint32
+	noExit         bool // close the channel without an exit status
 }
 
 // gateServer plays a gate over real SSH: each exec drains stdin, records it,
-// and answers with script's reply.
+// and answers with script's reply. It counts connections and exec requests.
 type gateServer struct {
-	client *gatessh.Client
-	port   int
-	execs  atomic.Int32
-	mu     sync.Mutex
-	stdins [][]byte
+	client       *gatessh.Client
+	port         int
+	conns, execs atomic.Int32
+	mu           sync.Mutex
+	stdins       [][]byte
+	onAccept     func() // runs before each SSH handshake
+}
+
+func (s *gateServer) setOnAccept(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onAccept = f
 }
 
 func (s *gateServer) received() [][]byte {
@@ -78,6 +86,13 @@ func newGateServer(t *testing.T, script func(command string, stdin []byte) gateR
 			tcp, err := listener.Accept()
 			if err != nil {
 				return
+			}
+			s.conns.Add(1)
+			s.mu.Lock()
+			hook := s.onAccept
+			s.mu.Unlock()
+			if hook != nil {
+				hook()
 			}
 			s.serve(tcp, host, script)
 		}
@@ -116,7 +131,9 @@ func (s *gateServer) serve(tcp net.Conn, host sshlib.Signer, script func(string,
 			reply := script(exec.Command, stdin)
 			_, _ = channel.Write(reply.stdout)
 			_, _ = channel.Stderr().Write(reply.stderr)
-			_, _ = channel.SendRequest("exit-status", false, sshlib.Marshal(struct{ Status uint32 }{reply.exit}))
+			if !reply.noExit {
+				_, _ = channel.SendRequest("exit-status", false, sshlib.Marshal(struct{ Status uint32 }{reply.exit}))
+			}
 			_ = channel.Close()
 			break
 		}
