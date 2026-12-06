@@ -142,31 +142,51 @@ func TestExecutorContention(t *testing.T) {
 		})
 		return err
 	}
-	// transition is commandActor.commit's critical section, timed by segment.
-	// The caller took service.mu after began.
-	transition := func(id string, command ap.JobCommand, began time.Time) (ap.R2, holdTiming, error) {
-		locked := time.Now()
-		job, err := store.Load(id)
-		if err != nil {
-			return ap.R2{}, holdTiming{}, err
+	// transition mirrors commandActor.commit: Load, ApplyJobVerified and
+	// EncodeR2Stored run off service.mu; only commitPrepared holds service.mu.
+	transition := func(id string, command ap.JobCommand, began time.Time) (ap.R2, int64, holdTiming, error) {
+		for {
+			snap, err := store.snapshotForTransition(id)
+			if err != nil {
+				return ap.R2{}, 0, holdTiming{}, err
+			}
+			job, verified, err := snap.load()
+			if err != nil {
+				return ap.R2{}, 0, holdTiming{}, err
+			}
+			loaded := time.Now()
+			next, answer := ap.ApplyJobVerified(job, command, ap.Now{Wall: st.T0}, service.epoch, verified)
+			if !answer.Changed {
+				return ap.R2{}, 0, holdTiming{}, fmt.Errorf("%T: %+v", command, answer)
+			}
+			applied := time.Now()
+			prepared, err := prepareCommitFromSnapshot(snap, next, verified)
+			if err != nil {
+				return ap.R2{}, 0, holdTiming{}, err
+			}
+			encoded := time.Now()
+			service.mu.Lock()
+			locked := time.Now()
+			var c commitClock
+			clock = &c
+			committed, err := store.commitPrepared(prepared)
+			clock = nil
+			done := time.Now()
+			encodedBytes := store.files[ap.JobKey(id)].EncodedBytes
+			service.mu.Unlock()
+			if err != nil {
+				return ap.R2{}, 0, holdTiming{}, err
+			}
+			if !committed {
+				continue
+			}
+			return next, encodedBytes, holdTiming{
+				segments: [segmentCount]time.Duration{locked.Sub(encoded), loaded.Sub(began), applied.Sub(loaded),
+					encoded.Sub(applied), c.txIn.Sub(c.updateIn), c.txOut.Sub(c.txIn), done.Sub(c.txOut),
+					done.Sub(locked), done.Sub(began)},
+				stagers: c.stagers, updates: c.updates,
+			}, nil
 		}
-		loaded := time.Now()
-		job, answer := ap.ApplyJobVerified(job, command, ap.Now{Wall: st.T0}, service.epoch, store.VerifiedBodies(id))
-		if !answer.Changed {
-			return ap.R2{}, holdTiming{}, fmt.Errorf("%T: %+v", command, answer)
-		}
-		applied := time.Now()
-		var c commitClock
-		clock = &c
-		err = store.Commit(job)
-		clock = nil
-		done := time.Now()
-		return job, holdTiming{
-			segments: [segmentCount]time.Duration{locked.Sub(began), loaded.Sub(locked), applied.Sub(loaded),
-				c.updateIn.Sub(applied), c.txIn.Sub(c.updateIn), c.txOut.Sub(c.txIn), done.Sub(c.txOut),
-				done.Sub(locked), done.Sub(began)},
-			stagers: c.stagers, updates: c.updates,
-		}, err
 	}
 	var written int64
 	for _, id := range ids {
@@ -175,10 +195,11 @@ func TestExecutorContention(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := transition(id, ap.SignerAck{PlanHash: job.DraftHash}, time.Now()); err != nil {
+		_, ackBytes, _, err := transition(id, ap.SignerAck{PlanHash: job.DraftHash}, time.Now())
+		if err != nil {
 			t.Fatal(err)
 		}
-		written += store.files[ap.JobKey(id)].EncodedBytes
+		written += ackBytes
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -202,7 +223,7 @@ func TestExecutorContention(t *testing.T) {
 	var bodyBytes int64
 	latencies := make(chan time.Duration, len(ids)*ap.MaxSteps)
 	resultLatencies := make(chan time.Duration, len(ids)*ap.MaxSteps)
-	var markerHolds, resultHolds []holdTiming // appended under service.mu
+	var markerHolds, resultHolds []holdTiming
 	stopJournal := sampleJournal(t, store.local.directory.Name())
 	start = make(chan struct{})
 	for _, id := range ids {
@@ -212,11 +233,7 @@ func TestExecutorContention(t *testing.T) {
 			<-start
 			for ordinal := 1; ordinal <= ap.MaxSteps; ordinal++ {
 				began := time.Now()
-				service.mu.Lock()
-				job, hold, err := transition(id, ap.MarkStep{Ordinal: ordinal}, began)
-				encoded := store.files[ap.JobKey(id)].EncodedBytes
-				markerHolds = append(markerHolds, hold)
-				service.mu.Unlock()
+				job, encoded, hold, err := transition(id, ap.MarkStep{Ordinal: ordinal}, began)
 				if err != nil {
 					t.Error(err)
 					return
@@ -232,18 +249,16 @@ func TestExecutorContention(t *testing.T) {
 					return
 				}
 				began = time.Now()
-				service.mu.Lock()
-				_, hold, err = transition(id, ap.RecordResult{Ordinal: ordinal, Result: result}, began)
-				encoded += store.files[ap.JobKey(id)].EncodedBytes
-				resultHolds = append(resultHolds, hold)
-				service.mu.Unlock()
+				_, resEncoded, resHold, err := transition(id, ap.RecordResult{Ordinal: ordinal, Result: result}, began)
 				if err != nil {
 					t.Error(err)
 					return
 				}
-				resultLatencies <- hold.segments[segTotal]
+				resultLatencies <- resHold.segments[segTotal]
 				writtenMu.Lock()
-				written += encoded
+				markerHolds = append(markerHolds, hold)
+				resultHolds = append(resultHolds, resHold)
+				written += encoded + resEncoded
 				bodyBytes += int64(len(result.Stdout) + len(result.Stderr))
 				writtenMu.Unlock()
 			}

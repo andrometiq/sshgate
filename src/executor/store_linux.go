@@ -38,6 +38,7 @@ type JobFile struct {
 // without bodies) and the verified bodies its body files hold.
 type storedJob struct {
 	JobFile
+	gen    uint64
 	record []byte
 	bodies []approvalplan.VerifiedBody // the bodies the record serves, with their file names
 	names  []string
@@ -47,14 +48,42 @@ type storedJob struct {
 	kept map[string]int64 // files kept but not served: a lost result's other file, or a quarantined job's
 }
 
+// jobSnapshot is an immutable snapshot of one committed job and its staged
+// bodies, taken under JobStore's read locks so transition preparation (Load,
+// ApplyJobVerified, EncodeR2Stored) can run outside Service.mu and JobStore.mu.
+type jobSnapshot struct {
+	entry  storedJob
+	staged []stagedBody
+}
+
+// preparedCommit is an encoded, validated record ready to write under
+// Service.mu if the job's generation has not changed since snapshot time.
+type preparedCommit struct {
+	key     string
+	baseGen uint64
+	job     approvalplan.R2
+	record  []byte
+	next    storedJob
+}
+
+// optimisticStore lets commandActor prepare transitions off Service.mu and
+// serialize only the disk write under Service.mu (C2-bodyfile §13 fallback).
+type optimisticStore interface {
+	snapshotForTransition(requestID string) (jobSnapshot, error)
+	currentGen(requestID string) (uint64, bool)
+	commitPrepared(p preparedCommit) (bool, error)
+}
+
 // JobStore owns the write-through snapshot of the locked job directory and
-// its body directory. Callers serialize read/transition/commit operations at
-// the executor level; staging and unlinking bodies take only bodyMu. Close it
-// before Local. An uncertain mutation on either side poisons it until exit.
+// its body directory. Callers serialize record commits and admission at the
+// executor level; transition preparation, Load/LoadFacts decoding, and staging
+// or unlinking bodies run outside Service.mu. Close it before Local. An
+// uncertain mutation on either side poisons it until exit.
 type JobStore struct {
 	mu        sync.RWMutex
 	disk      *securestate.Store
 	files     map[string]storedJob
+	nextGen   uint64
 	keptBytes int64
 	poisoned  bool
 	closed    bool
@@ -141,7 +170,8 @@ func (s *JobStore) loadRecords(l *Local) (map[string]approvalplan.R2, error) {
 			if err != nil && !errors.Is(err, securestate.ErrTooLarge) {
 				return err
 			}
-			entry := storedJob{JobFile: JobFile{Key: name, EncodedBytes: stat.Size, Quarantined: true}}
+			s.nextGen++
+			entry := storedJob{JobFile: JobFile{Key: name, EncodedBytes: stat.Size, Quarantined: true}, gen: s.nextGen}
 			if err == nil {
 				job, decodeErr := approvalplan.DecodeR2Stored(record)
 				if decodeErr == nil && approvalplan.JobKey(job.RequestID) == name {
@@ -204,10 +234,12 @@ func (e storedJob) facts() (approvalplan.R2, error) {
 // LoadFacts returns an independent record without its output bodies. Missing
 // and quarantined keys remain distinct, so callers cannot submit over a
 // damaged job. Only transitions and readers of the bodies need Load.
+// Decoding runs after releasing the store lock because storedJob fields are
+// immutable once installed in s.files.
 func (s *JobStore) LoadFacts(requestID string) (approvalplan.R2, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	entry, err := s.entry(requestID)
+	s.mu.RUnlock()
 	if err != nil {
 		return approvalplan.R2{}, err
 	}
@@ -215,10 +247,12 @@ func (s *JobStore) LoadFacts(requestID string) (approvalplan.R2, error) {
 }
 
 // Load returns an independent record with private copies of its bodies.
+// Decoding and body attachment run after releasing the store lock because
+// storedJob fields are immutable once installed in s.files.
 func (s *JobStore) Load(requestID string) (approvalplan.R2, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	entry, err := s.entry(requestID)
+	s.mu.RUnlock()
 	if err != nil {
 		return approvalplan.R2{}, err
 	}
@@ -227,6 +261,74 @@ func (s *JobStore) Load(requestID string) (approvalplan.R2, error) {
 		return approvalplan.R2{}, err
 	}
 	return approvalplan.AttachBodies(job, entry.bodies)
+}
+
+func (s *JobStore) snapshotForTransition(requestID string) (jobSnapshot, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	entry, err := s.entry(requestID)
+	if err != nil {
+		return jobSnapshot{}, err
+	}
+	s.bodyMu.Lock()
+	staged := slices.Clone(s.staged[entry.Key])
+	s.bodyMu.Unlock()
+	return jobSnapshot{entry: entry, staged: staged}, nil
+}
+
+func (s *JobStore) currentGen(requestID string) (uint64, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.available() != nil {
+		return 0, false
+	}
+	entry, ok := s.files[approvalplan.JobKey(requestID)]
+	return entry.gen, ok && !entry.Quarantined
+}
+
+func (snap jobSnapshot) load() (approvalplan.R2, []approvalplan.VerifiedBody, error) {
+	job, err := snap.entry.facts()
+	if err != nil {
+		return approvalplan.R2{}, nil, err
+	}
+	job, err = approvalplan.AttachBodies(job, snap.entry.bodies)
+	if err != nil {
+		return approvalplan.R2{}, nil, err
+	}
+	verified := make([]approvalplan.VerifiedBody, 0, len(snap.entry.bodies)+len(snap.staged))
+	verified = append(verified, snap.entry.bodies...)
+	for _, b := range snap.staged {
+		verified = append(verified, b.body)
+	}
+	return job, verified, nil
+}
+
+func prepareCommitFromSnapshot(snap jobSnapshot, job approvalplan.R2, verified []approvalplan.VerifiedBody) (preparedCommit, error) {
+	if err := validateStoredJob(job); err != nil {
+		return preparedCommit{}, err
+	}
+	record, err := approvalplan.EncodeR2Stored(job, verified, snap.entry.lost)
+	if err != nil {
+		return preparedCommit{}, err
+	}
+	available := make(map[string]bool, len(snap.entry.names)+len(snap.staged))
+	for _, name := range snap.entry.names {
+		available[name] = true
+	}
+	for _, b := range snap.staged {
+		available[b.name] = true
+	}
+	next, err := servedEntry(snap.entry.Key, job, record, verified, available)
+	if err != nil {
+		return preparedCommit{}, err
+	}
+	return preparedCommit{
+		key:     snap.entry.Key,
+		baseGen: snap.entry.gen,
+		job:     job,
+		record:  record,
+		next:    next,
+	}, nil
 }
 
 // LossUnrecorded reports whether the job's view shows a result as
@@ -308,12 +410,42 @@ func (s *JobStore) Commit(job approvalplan.R2) error {
 	if err != nil {
 		return err
 	}
+	return s.writeCommittedLocked(key, old, job, record, next)
+}
+
+// commitPrepared writes an off-lock prepared record only if the job's
+// generation still matches p.baseGen. Returns (false, nil) when a concurrent
+// commit (such as retention on a final job) advanced the generation so the
+// caller retries against the fresh record.
+func (s *JobStore) commitPrepared(p preparedCommit) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.available(); err != nil {
+		return false, err
+	}
+	old, ok := s.files[p.key]
+	if !ok {
+		return false, securestate.ErrNotFound
+	}
+	if old.Quarantined {
+		return false, ErrReportAuthLost
+	}
+	if old.gen != p.baseGen {
+		return false, nil
+	}
+	if err := s.writeCommittedLocked(p.key, old, p.job, p.record, p.next); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *JobStore) writeCommittedLocked(key string, old storedJob, job approvalplan.R2, record []byte, next storedJob) error {
 	// Uncertain marker-commit cuts (README "Fault cutpoints"): the store is
 	// poisoned for real, before or after the write lands.
 	if fault := faultpoint.Error("executor.marker-uncertain-unlanded", securestate.ErrCommitUncertain); fault != nil && pendingMarker(job) {
 		return s.mutationError(fault)
 	}
-	err = s.update(func(tx *securestate.Transaction) error { return tx.WriteFile(key, record, approvalplan.R2Max) })
+	err := s.update(func(tx *securestate.Transaction) error { return tx.WriteFile(key, record, approvalplan.R2Max) })
 	if fault := faultpoint.Error("executor.marker-uncertain-landed", securestate.ErrCommitUncertain); err == nil && fault != nil && pendingMarker(job) {
 		err = fault
 	}
@@ -349,6 +481,8 @@ func (s *JobStore) Commit(job approvalplan.R2) error {
 		s.addPendingLocked(name, size)
 	}
 	s.bodyMu.Unlock()
+	s.nextGen++
+	next.gen = s.nextGen
 	s.files[key] = next
 	return nil
 }

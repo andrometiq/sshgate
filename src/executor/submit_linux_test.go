@@ -32,6 +32,13 @@ type countingStore struct {
 }
 
 func (s *countingStore) Commit(job ap.R2) error { s.commits++; return s.JobStore.Commit(job) }
+func (s *countingStore) commitPrepared(p preparedCommit) (bool, error) {
+	ok, err := s.JobStore.commitPrepared(p)
+	if ok && err == nil {
+		s.commits++
+	}
+	return ok, err
+}
 
 func submitService(t *testing.T) (*Service, *countingStore, *elapsedtest.Fake, string) {
 	t.Helper()

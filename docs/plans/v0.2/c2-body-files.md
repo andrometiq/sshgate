@@ -495,3 +495,23 @@ All four runs pass the 1 s gate.
 serialized. On the numbers above that leaves about half of today's hold on ext4 (an estimate, to
 be measured). Then re-run `TestExecutorContention` (tag `sshgate_perf`) three times on ext4 with plenty of free disk.
 The 1 s step-marker gate stays a v0.2 release item.
+
+**Fallback built and measured (2026-12-06).** `commandActor.commit` now snapshots the job and its
+staged bodies under `JobStore`'s read locks, releases all locks, and runs `Load`, `ApplyJobVerified`,
+`validateStoredJob`, `EncodeR2Stored` and `servedEntry` completely off `Service.mu`. Under
+`Service.mu` it verifies the job's generation matches the snapshot (retrying transparently if a
+concurrent commit such as retention advanced it) and serializes only the disk write
+(`commitPrepared`). `JobStore.Load` and `LoadFacts` also release `JobStore.mu` before JSON decoding
+and body attachment because `storedJob` fields are immutable once installed. Measured with
+`TestExecutorContention` (`-tags sshgate_perf`, 100 submitters, 23 worst-case jobs admitted, 4 CPUs):
+
+| Run | Disk | Load avg | Marker p50 / p99 / max (s) | Hold p50 / p99 (ms) | Write p50 / p99 (ms) | Wait for lock p50 / p99 (ms) |
+|---|---|---|---|---|---|---|
+| tmpfs | tmpfs (71% full) | 1.25 | 0.094 / 0.208 / 0.356 | 0.7 / 19.1 | 0.3 / 3.9 | 76.4 / 136.6 |
+| ext4-1 | ext4, 98% full (4.1 GiB free) | 1.83 | 0.153 / 0.311 / 0.402 | 5.7 / 13.6 | 5.5 / 13.5 | 135.5 / 291.2 |
+| ext4-2 | ext4, 98% full (4.1 GiB free) | 2.02 | 0.149 / 0.389 / 0.496 | 4.5 / 26.2 | 4.4 / 22.9 | 132.3 / 329.5 |
+| ext4-3 | ext4, 98% full (4.1 GiB free) | 2.16 | 0.154 / 0.324 / 0.342 | 5.5 / 24.5 | 5.4 / 19.4 | 136.6 / 279.2 |
+
+Median lock hold on ext4 dropped from 13.5–16.7 ms to 4.5–5.7 ms (almost purely the disk write),
+and all three ext4 runs cleared the 1 s marker-commit p99 gate at 0.311–0.389 s (max 0.342–0.496 s)
+even at 98% disk utilization.

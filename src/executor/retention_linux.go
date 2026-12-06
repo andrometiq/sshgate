@@ -69,6 +69,10 @@ func (s *Service) retainLocked(reservation int64) error {
 		if len(ap.StoredBodies(final.facts)) > 0 && ap.JobRetention(bodyPlanView(final.facts), now, bodyPressure) == nil {
 			continue // its bodies stay, and a job with bodies is not deletable
 		}
+		if s.store.LossUnrecorded(final.facts.RequestID) && now.Wall.Before(final.facts.FinalAt.Add(ap.BodyRetention)) {
+			s.projectRetentionLocked(final.facts)
+			continue // R26 holds the lost view until final_at + 7 d; skip the full Load
+		}
 		job, err := s.store.Load(final.facts.RequestID)
 		if err != nil {
 			return err

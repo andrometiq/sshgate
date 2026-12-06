@@ -425,44 +425,131 @@ func (a *commandActor) AfterStep(ordinal int, result ap.StepResult) error {
 
 func (a *commandActor) commit(command ap.JobCommand) error {
 	s := a.service
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stopping {
-		return refusal("executor_unavailable")
-	}
-	job, err := s.store.Load(a.id)
-	if err != nil {
-		return err
-	}
-	next, answer := ap.ApplyJobVerified(job, command, ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}, s.epoch, s.store.VerifiedBodies(a.id))
-	if answer.Refused != "" || answer.AlreadyMarked {
-		return errors.New("executor: job transition refused")
-	}
-	if !answer.Changed {
+	opt, ok := s.store.(optimisticStore)
+	if !ok {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.stopping {
+			return refusal("executor_unavailable")
+		}
+		job, err := s.store.Load(a.id)
+		if err != nil {
+			return err
+		}
+		next, answer := ap.ApplyJobVerified(job, command, ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}, s.epoch, s.store.VerifiedBodies(a.id))
+		if answer.Refused != "" || answer.AlreadyMarked {
+			return errors.New("executor: job transition refused")
+		}
+		if !answer.Changed {
+			return nil
+		}
+		switch command.(type) {
+		case ap.SignerAck:
+			faultpoint.Exit("executor.before-ack")
+		case ap.RecordResult:
+			faultpoint.Exit("executor.before-result")
+		case ap.SettleReport:
+			faultpoint.Exit("executor.before-report-result")
+		}
+		if err := s.store.Commit(next); err != nil {
+			return err
+		}
+		switch command.(type) {
+		case ap.MarkDelivered:
+			delete(s.deliveries, a.id)
+		case ap.MarkStep:
+			faultpoint.Exit("executor.after-marker")
+		case ap.RecordResult:
+			faultpoint.Exit("executor.after-result")
+		}
+		s.jobCommittedLocked(next)
 		return nil
 	}
-	// Process fault cuts (README "Fault cutpoints"); no-ops in release builds.
-	switch command.(type) {
-	case ap.SignerAck:
-		faultpoint.Exit("executor.before-ack")
-	case ap.RecordResult:
-		faultpoint.Exit("executor.before-result")
-	case ap.SettleReport:
-		faultpoint.Exit("executor.before-report-result")
+	return a.commitOptimistic(opt, command)
+}
+
+func (a *commandActor) commitOptimistic(opt optimisticStore, command ap.JobCommand) error {
+	s := a.service
+	for {
+		s.mu.Lock()
+		stopping := s.stopping
+		s.mu.Unlock()
+		if stopping {
+			return refusal("executor_unavailable")
+		}
+		snap, err := opt.snapshotForTransition(a.id)
+		if err != nil {
+			return err
+		}
+		job, verified, err := snap.load()
+		if err != nil {
+			return err
+		}
+		now := ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}
+		next, answer := ap.ApplyJobVerified(job, command, now, s.epoch, verified)
+		if answer.Refused != "" || answer.AlreadyMarked {
+			if gen, ok := opt.currentGen(a.id); ok && gen != snap.entry.gen {
+				continue
+			}
+			return errors.New("executor: job transition refused")
+		}
+		if !answer.Changed {
+			if gen, ok := opt.currentGen(a.id); ok && gen != snap.entry.gen {
+				continue
+			}
+			return nil
+		}
+		prepared, err := prepareCommitFromSnapshot(snap, next, verified)
+		if err != nil {
+			if gen, ok := opt.currentGen(a.id); ok && gen != snap.entry.gen {
+				continue
+			}
+			return err
+		}
+		s.mu.Lock()
+		if s.stopping {
+			s.mu.Unlock()
+			return refusal("executor_unavailable")
+		}
+		if gen, ok := opt.currentGen(a.id); !ok || gen != snap.entry.gen {
+			s.mu.Unlock()
+			if !ok {
+				if _, snapErr := opt.snapshotForTransition(a.id); snapErr != nil {
+					return snapErr
+				}
+			}
+			continue
+		}
+		// Process fault cuts (README "Fault cutpoints"); no-ops in release builds.
+		switch command.(type) {
+		case ap.SignerAck:
+			faultpoint.Exit("executor.before-ack")
+		case ap.RecordResult:
+			faultpoint.Exit("executor.before-result")
+		case ap.SettleReport:
+			faultpoint.Exit("executor.before-report-result")
+		}
+		committed, err := opt.commitPrepared(prepared)
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		if !committed {
+			s.mu.Unlock()
+			continue
+		}
+		switch command.(type) {
+		case ap.MarkDelivered:
+			delete(s.deliveries, a.id)
+		case ap.MarkStep:
+			faultpoint.Exit("executor.after-marker")
+		case ap.RecordResult:
+			faultpoint.Exit("executor.after-result")
+		}
+		s.jobCommittedLocked(next)
+		s.mu.Unlock()
+		return nil
 	}
-	if err := s.store.Commit(next); err != nil {
-		return err
-	}
-	switch command.(type) {
-	case ap.MarkDelivered:
-		delete(s.deliveries, a.id)
-	case ap.MarkStep:
-		faultpoint.Exit("executor.after-marker")
-	case ap.RecordResult:
-		faultpoint.Exit("executor.after-result")
-	}
-	s.jobCommittedLocked(next)
-	return nil
 }
 
 // RunPhasedTo releases the envelope set at the same pre-Start point as the

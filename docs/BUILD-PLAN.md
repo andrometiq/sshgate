@@ -189,10 +189,12 @@ phase-end reviews for Phases A–D; and #22 Phases 5–7 (plans on `main`). Thei
    (`make verify-dist` checks the manifests). Never hand-merge `dist/gate/`: it is only ever
    regenerated with `make release-gate`, at the v0.2 cut. Afterwards run `make vet`,
    `make verify-darwin-build` and the whole race suite.
-3. C2: build the fallback. `Load`, `ApplyJobVerified` and `EncodeR2Stored` come off `Service.mu`,
-   so only the record write is serialized. Then re-run `TestExecutorContention` (build tag
-   `sshgate_perf`) three times on ext4 with plenty of free disk, and record the numbers in the
-   spec's C2 contention item and in [c2-body-files.md](plans/v0.2/c2-body-files.md) §13.
+3. (Built and measured on `feat/v02-overnight`.) C2: build the fallback. `Load`, `ApplyJobVerified`
+   and `EncodeR2Stored` come off `Service.mu`, so only the record write is serialized. Re-ran
+   `TestExecutorContention` (build tag `sshgate_perf`) three times on ext4 (p99 0.311 s, 0.389 s,
+   0.324 s; max 0.342–0.496 s; tmpfs p99 0.208 s) and recorded the numbers in the spec's C2
+   contention item and in [c2-body-files.md](plans/v0.2/c2-body-files.md) §13. Also skipped the
+   full `Load` in `retainLocked` for R26-held lost-body jobs (N5), pinned by a load-counter test.
 4. C2f → C2g → C2h → C2i ([wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.6), cut from the
    integration tip.
 5. A13b-docs after A13b; C3 after A13b-docs and C2i's goldens; then C5.
@@ -284,11 +286,8 @@ named, or to whoever next edits that code.
 - `AdminOutcome`'s forced-failed path keeps the caller's message; set a failed-path message.
 
 *C2 (executor).*
-- The fallback and the re-measure (next steps, step 3).
-- Under budget pressure, each admission loads a held job's bodies in full before R26's gate
-  sends it back: about 84 ms a pass under `Service.mu` for 23 worst-case held jobs, against 30 ms
-  (R27's cost; the fix round 2 re-check's N5). Skip such a job in `retainLocked` before the Load,
-  and pin it with a load counter.
+- (Done on `feat/v02-overnight`.) The fallback and the re-measure (next steps, step 3) plus the
+  `retainLocked` R26 skip before `Load` (fix round 2 re-check's N5, pinned with a load counter).
 - C2f: `TestCommandJobMaximumCaptureAndReportAfterBodyRemoval` has a 30 s wall-clock deadline
   that timed out once under load; make it an effect-wait bound.
 - C2g: set `Dispatch.StreamedLen` to the exact streamed length on update dispatch, or every
