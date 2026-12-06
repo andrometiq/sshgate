@@ -69,7 +69,8 @@ the end of the wind-up.
     (ADM-L);
   - executor command jobs end to end in tests (C2 commits a–e), the executor's process fault
     cutpoints, and output bodies stored as files beside a facts-only job record (C2 body files);
-  - #22 P4.0 and the signer and MCP sides of the per-read network permission.
+  - #22 P4.0, and the signer and MCP sides of the per-read network permission: P4.3 (lane S) and
+    P4.4 (lane M).
 
 **Scope.** v0.2 is the rest of work item 1 (the read jail, #22 Phases 3–7), all of work item 2
 (the approval lifecycle, #76 and #65) with **all six approval-using MCP tools on the v2 path**
@@ -99,7 +100,7 @@ deny-all is v0.3 (R-Q4), and v0.2 takes no new cuts (W-1). Everything else waits
 against its full contract, race tests).
 - Earlier waves: B0, A1a (with A1a-net, A1a-fr, A1a-oq1 and A1a-auth), A1b, A2, A3, A4, A5, A6
   (with A6E, A6R and A6P), A7, A8, A9, A10, A11, A12, A13a, B1s, B1f, B1w, basefix, B2, C1, C4, D2,
-  #22 P4.0 and P4 lanes S and M.
+  #22 P4.0 and P4 lanes S (P4.3) and M (P4.4), merged in `db3c213`.
 - C2 commits a–e: executor Submit, the `WaitMany` waiter, command-job `JobNext`/Claim/step/report,
   retention, and a command job through the hosted proxy under busy.
 - 2026-12-06: the Q3 port fold (`6ca16d8`); two flaky-test fixes (`9e5e0e6`); ADM (`79ac7f4`);
@@ -121,15 +122,19 @@ against its full contract, race tests).
   not.
 - **#22 Phase 3** (`feat/22-p3`): code complete; phase-end VM runs, the CI union and the merge to
   `main` are left.
-- **#22 Phase 4 lane G** (`feat/22-p4-g-early`): the root and FUSE legs are left.
-- **The journey test** (`feat/journey-e2e`): its first hosted CI run is pending, and it needs the
-  v2 journey edits.
+- **#22 Phase 4.** Its three build lanes map to the steps below: lane G is P4.2 (the gate), lane S
+  is P4.3 (the signer) and lane M is P4.4 (the MCP side). P4.3 and P4.4 are built and merged; they
+  are marked `done` when lane G lands and Phase 4 closes, since P4.4's end-to-end acceptance needs
+  the P4.2 gate. Lane G (`feat/22-p4-g-early`, parked) has its root and FUSE legs left.
+- **The journey test** (`feat/journey-e2e`): the CI `journey` job ran green at the branch tip
+  `bdabdcc` (the `tests` workflow, run 39911715671, 2026-10-23; `jail` and `verify-gate` passed
+  there too). It still needs the v2 journey edits before it merges.
 
 **Not started.** C2f–C2i; A13b-docs; C3 (the MCP's async client); C5 (the async integration
 tests); A0b (the absolute gate check); D3 (the `status` surface with queue metrics, including B2's
 future-dated startup count, the hosted log names, THREAT-MODEL additions and the docs); the
-phase-end reviews for Phases A–D; #22 P4.3 and P4.4; and #22 Phases 5–7 (plans on `main`). Their
-contracts are in [wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
+phase-end reviews for Phases A–D; and #22 Phases 5–7 (plans on `main`). Their contracts are in
+[wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
 
 **Where the branches are.**
 - `main`: v0.1.6. The integration branch must merge it before the v0.2 release (next steps).
@@ -138,13 +143,14 @@ contracts are in [wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
   delete after v0.2.
 - `feat/22-p3`: #22 Phase 3 (P3.0–P3.2) with its phase-end review fixes. Needs the phase-end runs
   on fresh Debian 12, Ubuntu 24.04 and Arch VMs, the CI union, and the merge to `main`.
-- `feat/22-p4-g-early`: lane G (G-1b, G-2, G-3, docs) on top of `feat/22-p3`. All non-root mutation
-  cases are killed. It waits for a root jail test run, `sudo make test-jail-root`, for the root and
-  FUSE legs. `feat/22-p4-g` is the older G-1a base; keep it.
+- `feat/22-p4-g-early`: lane G, that is P4.2 (G-1b, G-2, G-3, docs), on top of `feat/22-p3`. All
+  non-root mutation cases are killed. It waits for a root jail test run,
+  `sudo make test-jail-root`, for the root and FUSE legs. `feat/22-p4-g` is the older G-1a base;
+  keep it.
 - `feat/journey-e2e`: the real-use journey test (`make test-journey` on that branch), the CI
-  `journey` job and a signer fix for an early tap. Its first hosted CI run is pending. It merges to
-  `main` and then to integration ahead of C5; when it meets A13b's v2 tools it needs the journey
-  edits in the Q3 port design §4.3a as amended by §8.
+  `journey` job and a signer fix for an early tap. Its CI `journey` job ran green at `bdabdcc`
+  (run 39911715671). It merges to `main` and then to integration ahead of C5; when it meets
+  A13b's v2 tools it needs the journey edits in the Q3 port design §4.3a as amended by §8.
 - `wip/a10-5`, `wip/a8-1` (remote copies): older interrupted work. The finished versions are
   merged; don't use these.
 - `feat/v1.2-redactor`: a reference for a later port, not a merge. It lives only in the
@@ -152,11 +158,11 @@ contracts are in [wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
 
 **Open owner decisions.** Work that needs one of these waits for it.
 - **#22 Phase 5 questions O1–O5**, listed at the top of the Phase 5 plan on `main`.
-- **Release scope and process.** An internal velocity review recommends, not yet decided: gate
-  commits only on serious review findings; merge Phase 3 sooner; move jail Phases 6–7 to a later
-  release. On hold.
-- **Tags.** v0.1.6 is untagged; a tag waits for the darwin build fix (below) and the owner's word,
-  as does v0.2's.
+- **Release scope and process** (proposed, on hold): gate commits only on serious review findings;
+  merge Phase 3 sooner; move jail Phases 6–7 to a later release. These three points are the whole
+  proposal. Until the owner decides, work follows this plan as written.
+- **Tags.** v0.1.6 is untagged; a tag waits for the owner's word, as does v0.2's. (The darwin build
+  fix it waited on landed at the wind-up.)
 - **Two spec questions, only if the answer is yes:** retry a Telegram status edit after a 5xx or a
   transport error (D1b; needs an actor change and a spec amendment); make a received SSH exit
   status wait for the end of stdout (x/crypto follow-up).
@@ -172,7 +178,8 @@ contracts are in [wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
    suite caught one test outside the lanes' own packages (`TestXferE2E_GrepTheLogs`), ported in
    `a870bfd`: run the whole suite after every merge batch, not only the lane's packages.
 2. Merge `main` (v0.1.6) into the integration branch. Expect conflicts in `VERSION`,
-   `CHANGELOG.md` and the version sites (`make verify-versions` names them). Never hand-merge
+   `CHANGELOG.md` and the version sites (`01d6d8d` on `main` shows every site; `make verify-dist`
+   checks the manifests). Never hand-merge
    `dist/gate/`: it is only ever regenerated with `make release-gate`, at the v0.2 cut.
 3. C2: build the fallback. `Load`, `ApplyJobVerified` and `EncodeR2Stored` come off `Service.mu`,
    so only the record write is serialized. Then re-run `TestExecutorContention` (build tag
@@ -181,8 +188,9 @@ contracts are in [wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
 4. C2f → C2g → C2h → C2i ([wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.6), cut from the
    integration tip.
 5. A13b-docs after A13b; C3 after A13b-docs and C2i's goldens; then C5.
-6. #22: Phase 3's phase-end runs and its merge to `main`; lane G's root legs, then P4.3 and P4.4;
-   answer Phase 5's O1–O5 and revise its plan; then Phases 5–7.
+6. #22: Phase 3's phase-end runs and its merge to `main`; lane G's (P4.2's) root and FUSE legs,
+   then P4.4's end-to-end acceptance against the P4.2 gate, which closes Phase 4 (P4.2–P4.4
+   marked `done`); answer Phase 5's O1–O5 and revise its plan; then Phases 5–7.
 7. Merge `feat/journey-e2e` with the v2 journey edits; then A0b, D3, the phase-end reviews and the
    release gate.
 
@@ -240,6 +248,9 @@ named, or to whoever next edits that code.
   through `SSH.Run`: two read paths until C3 decides.
 - The journey edits (Q3-O15) and `replayRefused`, which matches only v1 callback data, are owed
   at the journey merge.
+- Two test comments cite a review finding by the reviewing AI model's name instead of a plain
+  review label: the F10 comment in `src/mcp/tools/sync_batch_test.go` and the F9 comment in
+  `src/mcp/tools/sync_endings_test.go`. Relabel them in the "review F10" style.
 
 *A13b-docs (spec and design text the code now overrides).*
 - D61: spec S:2026, S:2042 and S:2043 are stale against ruling 19 and OQ1 (sync drafts carry
@@ -330,16 +341,19 @@ named, or to whoever next edits that code.
   reaches it.
 
 *`main` and releases (from v0.1.6).*
-- The darwin signer-server build has failed since `ff9e700`: `signerkit.NewDurableFileAuditSink`
-  is Linux-only, and the release workflow builds macOS. Fix it before the first tag.
+- (Fixed at the wind-up, on `main` and here.) The darwin build of the signer-server, broken since
+  `ff9e700`, now compiles with a non-Linux durable-sink stub that refuses at run time; `make build`
+  skips the Linux-only gate off Linux; `make verify-darwin-build` (in `preflight` and CI) guards it.
+  When `main` is merged in, both branches carry a near-identical `[Unreleased]` Fixed line in
+  `CHANGELOG.md`: keep one.
 - On a non-zero exit, output cut off by a dropped connection after the exit status comes back
   truncated with no error.
 - ROADMAP's v0.2 bullet still lists "the host pin, labels".
 - The Makefile comment's Go version is wrong.
 - `gofmt` from newer Go flags existing files in `src/mcp/ssh`, `src/mcp/tools/status.go` and two
   `src/signer/backend` tests; CI has no `gofmt` step yet.
-- Before a first tag: the "no tagged releases yet" lines, and a real release asset whose sha
-  `server.json` names.
+- Before a first tag: the "no tagged releases yet" lines, the release asset `server.json` names,
+  and the registry namespace (see "How to cut v0.2", below the release gate).
 
 *Cross-cutting (known risks).*
 - `pkg/signerkit/lifecycle` is slow under `-race`: up to 52 minutes on a loaded machine against
@@ -354,9 +368,13 @@ named, or to whoever next edits that code.
 - `Servers.Remove` persists the process's cached registry without reloading, so a concurrent add
   can be lost (Q3 port design §6.3).
 - CI `verify-gate` fails on this branch by design until `make release-gate` at the v0.2 cut.
-- `make preflight`'s `gitleaks` step scans `origin/main..HEAD`, which includes pushed test
-  fixtures. Before a push, scan the push delta:
-  `gitleaks detect -c .gitleaks.toml --log-opts="origin/<branch>..HEAD"`.
+- `make preflight`'s `gitleaks` step scans `origin/main..HEAD`, which on this branch includes
+  about 3,600 findings in already-pushed test fixtures (mostly `pkg/signerkit/lifecycle`), so it
+  fails here. Until those fixtures get a path-scoped allowlist (the way
+  `src/executor/testdata/stored-form/` has one), the gitleaks check for a push or for the release
+  gate is the push-delta scan, and it must be clean:
+  `gitleaks detect -c .gitleaks.toml --log-opts="origin/<branch>..HEAD"`. Run the other preflight
+  targets as usual. Adding that allowlist (and then the plain `make preflight`) is a v0.2 task.
 - `TestHumanVoteOrdinaryWorkerLifecycle` can flake (401) under full `make test` load.
 - The hosted v2 pending query does a full scan; an index waits for the next hosted migration (10).
 - Callback taps from non-allowed members of a group-linked legacy chat are answered per tap
@@ -377,7 +395,7 @@ named, or to whoever next edits that code.
   code, with the fallback.
 - Hosted login lockout and step-up on cancel (ADM-L, the admin design's §9 item): done, merged and
   reviewed on 2026-12-06. Its open items are listed above.
-- The darwin signer-server build fixed, since the release workflow builds macOS.
+- `make verify-darwin-build` passes (the darwin build is fixed; keep it green).
 - A PII audit of the repository and `make preflight`.
 - `make vet && make test` on a stock Ubuntu 24.04 host.
 - `make test-jail` on Debian 12 with an empty `GOMODCACHE`, and `sudo make test-jail-root`.
@@ -387,9 +405,45 @@ named, or to whoever next edits that code.
   the admin, cancels one request, and finds the `account roster:` line in
   `journalctl -u sshgate-signer-server`.
 - A final independent review of the full diff.
-- The "no tagged releases yet" lines updated, and a real release asset with its sha in
-  `server.json`.
+- The "before the first tag" items in "How to cut v0.2" below.
 - Tag only on the owner's word.
+
+**How to cut v0.2.** In this order. Steps 1–5 run on the integration branch.
+1. Merge `main` into the integration branch first (next steps, step 2), so v0.2 carries v0.1.6 and
+   every later `main` fix.
+2. Set `VERSION` to `v0.2.0` and move every version site with it: `.claude-plugin/plugin.json`,
+   `server.json` (its two `version` fields and the release download URL),
+   `gemini-extension.json`, `packaging/mcpb/manifest.json`, and the current-version lines in
+   `README.md`, `SECURITY.md`, `docs/ROADMAP.md`, `docs/redaction-architecture.md` and the install
+   docs. The v0.1.6 release commit `01d6d8d` on `main` shows every site. `make verify-versions`
+   checks that each built binary reports `VERSION`; `make verify-dist` checks the manifest sites.
+3. Write the `CHANGELOG.md` entry: `[Unreleased]` becomes `[0.2.0]`.
+4. Regenerate `dist/gate/` with `make release-gate` on the pinned toolchain. Never by hand.
+5. Run the release gate above on the commit you will merge, including `make preflight`, `make e2e`
+   and `make test-jail`. (`make preflight`'s `gitleaks` step also reports the already-pushed
+   fixtures; see the gitleaks item under Cross-cutting.)
+6. Merge the integration branch into `main`.
+7. Tag on `main` only, and only on the owner's word. Any `v*` tag starts `release.yml` and
+   `publish-mcp.yml` on the commit it names, so a tag on the integration branch would release and
+   publish from it. Never tag the integration branch.
+
+Before the first tag (v0.2's, or v0.1.6's if that is tagged first):
+- Update the "no tagged releases yet" lines (`README.md`, `SECURITY.md`, the install docs,
+  `CHANGELOG.md`).
+- The release asset: `server.json`'s download URL must name the tag's `sshgate-mcp.mcpb`, and its
+  `fileSha256` stays the all-zero placeholder. `publish-mcp.yml` builds the bundle, proves the
+  asset `release.yml` attached is byte-identical, and writes the real sha256 in at publish time;
+  it refuses to publish if the placeholder is missing. No tag has run this path yet, so watch the
+  first run of both workflows.
+- The registry namespace: `server.json` is named `io.github.karthikeyan5/sshgate`, and it and
+  `.claude-plugin/plugin.json`, `packaging/mcpb/manifest.json` and the `verify-dist` target in the
+  `Makefile` (its expected identifier) still point at `github.com/karthikeyan5/SSHGate`, while the
+  repository is `andrometiq/sshgate`. `publish-mcp.yml` logs in to the MCP registry with GitHub
+  OIDC from the repository, so the registry may refuse a name outside the `andrometiq` namespace
+  (not yet checked against the registry). Settle the name and the URLs first.
+- A darwin build check: `release.yml` builds `sshgate-mcp`, `sshgate-signer-telegram`,
+  `sshgate-signer-server` and `sshgate` for macOS (amd64 and arm64), so cross-build those four
+  with `GOOS=darwin` and `CGO_ENABLED=0`.
 
 **How to resume.**
 1. `git checkout feat/76-65-approval-lifecycle` (or a worktree of it). Read this section, then
@@ -402,7 +456,7 @@ named, or to whoever next edits that code.
    then a review, a chunk review before each merge.
 4. A lane's task lists every ruling that names the lane, from both rulings files and its design.
    Step back after a third fix round on the same subsystem.
-5. Start at "Next steps, in order", step 1.
+5. Start at "Next steps, in order", step 2 (step 1 is done).
 
 ### Shipped baseline
 

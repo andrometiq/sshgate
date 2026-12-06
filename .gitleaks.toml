@@ -26,6 +26,14 @@ paths = [
   # still caught.
   '''tools/gen-redact-goldens/.*\.go$''',
   '''tests/integration/phase5_redact_test\.go$''',
+  # The executor's stored-form golden (TestBodyStoreGolden) pins one fixed
+  # test job's record and body files byte for byte. The record holds that
+  # job's claim token and claim-token hash: fixed values derived from the
+  # test's fake request ID, never real credentials, but hex strings under
+  # "token" keys trip the generic-api-key rule. Committed 2026-12-06. Scoped
+  # to the files directly in that one testdata directory, so a real secret
+  # anywhere else in the executor is still caught.
+  '''^src/executor/testdata/stored-form/[^/]+$''',
 ]
 # The gate red-team rig (internal/redteam) references the SSH key FIXTURE
 # PATH "sshgate_ed25519.pub" — a filename, not a credential — which trips the
