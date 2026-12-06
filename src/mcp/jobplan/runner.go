@@ -189,11 +189,14 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 	if r.budget != nil {
 		limit = min(r.draft.CommandJob.MaxOutputBytes, approvalplan.MaxStreamOutputBytes)
 	}
+	kind := stepKind(step)
 	stdout, stderr := newCapture(limit, r.budget), newCapture(limit, r.budget)
+	if kind == AdminRevoke || kind == AdminUpdate {
+		stdout.keepEvidence()
+	}
 	exit, runErr := r.ssh.RunPhasedTo(ctx, current.ResolvedHost, current.ResolvedUser, current.ResolvedPort, wire, dispatch.Stdin, guard, stdout, stderr)
 	outBytes, outTruncated := stdout.finish()
 	errBytes, errTruncated := stderr.finish()
-	kind := stepKind(step)
 	outcomeStderr := errBytes
 	if kind == UnsignedRead || kind == SignedWrite || kind == SignedReveal {
 		outcomeStderr = stderr.outcomeBytes(errBytes)

@@ -13,6 +13,17 @@ type captureBudget struct {
 	remaining int64
 }
 
+// evidenceHeadBytes of stdout are kept as receipt evidence whatever the body
+// cap (spec E29a); a gate prints one receipt line and nothing else.
+const evidenceHeadBytes = 4096
+
+// Evidence is the head of an admin step's or a RECV leg's stdout. It lives in
+// memory only: receipts are parsed from it, never from the stored body.
+type Evidence struct {
+	Head     []byte
+	Overflow bool // stdout went past the head
+}
+
 type capture struct {
 	body             []byte
 	count            int64
@@ -20,14 +31,27 @@ type capture struct {
 	budget           *captureBudget
 	tail             string
 	jail, afterStart bool
+	head             []byte // receipt evidence; nil unless keepEvidence was called
 }
 
 func newCapture(limit int64, budget *captureBudget) *capture {
 	return &capture{limit: limit, budget: budget}
 }
 
+func (c *capture) keepEvidence() { c.head = make([]byte, 0, evidenceHeadBytes) }
+
+func (c *capture) evidence() *Evidence {
+	if c.head == nil {
+		return nil
+	}
+	return &Evidence{Head: c.head, Overflow: c.count > evidenceHeadBytes}
+}
+
 func (c *capture) Write(p []byte) (int, error) {
 	c.count += int64(len(p))
+	if c.head != nil {
+		c.head = append(c.head, p[:min(len(p), evidenceHeadBytes-len(c.head))]...)
+	}
 	// Preserve execution evidence even when the retained output cap is tiny.
 	const jailLine = "gate: read jail unavailable"
 	const afterLine = "the jail failed after the read may have started"
