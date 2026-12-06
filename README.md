@@ -167,9 +167,12 @@ tier. It is safe to re-run.
 
 **Requirements**
 
-- Laptop: Go 1.25 or newer (the build may download the pinned Go toolchain on first run). Linux
-  for the Tier 2 signer, which also needs systemd, sudo and `jq`. macOS can build the agent side;
-  a native signer install is not available yet
+- Laptop: Go 1.25 or newer (the build may download the pinned Go toolchain on first run), on
+  Linux or macOS. On both, `make install-local` builds `sshgate-mcp`, `sshgate` and
+  `sshgate-signer-telegram` and stages the committed gate, which is all Tier 1 needs; on macOS it
+  skips only the native build of the Linux-only gate. CI checks that these compile for macOS
+  (`make verify-darwin-build`) but does not run them there. The Tier 2 signer needs Linux with
+  systemd, sudo and `jq`; a native macOS signer install is not available yet
   ([details](docs/install-step-by-step.md#macos-users)).
 - Phone: a Telegram account (Tier 2 only).
 - Servers: Linux on x86-64, reachable over SSH, OpenSSH 7.2 or newer. For the kernel read jail,

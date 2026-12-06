@@ -45,8 +45,10 @@ is tagged only when its release gates pass:
   public-hygiene review, followed by one coordinated version, changelog and
   distribution cut.
 
-No interim release is cut before that. On 2026-10-14 the maintainers narrowed
-v0.2 to the items above so it ships sooner. The rest of the earlier v0.2 queue
+The one interim step is the v0.1.6 point release (a code line on `main`, not a
+tag), which shipped read-jail phase 2 and two security fixes; no other interim
+release is planned before v0.2. On 2026-10-14 the maintainers narrowed v0.2 to
+the items above so it ships sooner. The rest of the earlier v0.2 queue
 moves to **v0.3**: the hosted signer's policy authority (Tier 3), product shape
 and packaging (#74, including the hosted signer as an embeddable library and a
 simple reference web app), bundled DevOps skills (#75), friendlier gate

@@ -10,11 +10,26 @@ published; entries are ordered newest-first by version.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`make install-local` builds on macOS again.** In v0.1.5 and v0.1.6 it
+  stopped with a compile error on every Mac, before installing anything: the
+  hosted `sshgate-signer-server` called a durable policy audit sink that exists
+  only on Linux, and `make build` also compiled the Linux-only gate natively.
+  The sink now has a non-Linux stub that returns a "requires Linux" error, so
+  off Linux the signer-server compiles and only its policy plane refuses to
+  start. `make build` skips the native gate off Linux; the gate for your
+  servers is still the committed `dist/gate/` build. The darwin
+  `sshgate-signer-server` builds in `release.yml` compile again too. A new `make verify-darwin-build`, run in CI
+  and in `make preflight`, cross-compiles the macOS binaries so this cannot
+  break silently again. Linux builds and `dist/gate` are unchanged.
+
 ## [0.1.6]
 
 Phase 2 of the kernel read jail (work item #22): P2.1 and P2.2, released
 together, plus two security fixes carried over from the v0.2 work: an SSH
-library update and an owner check in the hosted signer.
+library update and an owner check in the hosted signer. This is a code line,
+not a tagged release, and not the v0.2 milestone (see `docs/ROADMAP.md`).
 
 ### Added
 
