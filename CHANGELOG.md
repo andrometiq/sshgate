@@ -217,6 +217,18 @@ together.
 
 ### Fixed
 
+- **`make install-local` builds on macOS again.** Since v0.1.5 it stopped with
+  a compile error on every Mac, before installing anything: the hosted
+  `sshgate-signer-server` called a durable policy audit sink that exists only
+  on Linux, and `make build` also compiled the Linux-only gate natively. The
+  sink now has a non-Linux stub that returns a "requires Linux" error, so off
+  Linux the signer-server compiles and only its policy plane refuses to start.
+  `make build` skips the native gate off Linux, as it already skipped the
+  executor; the gate for your servers is still the committed `dist/gate/`
+  build. The darwin `sshgate-signer-server` builds in `release.yml` compile
+  again too. A new `make verify-darwin-build`, run in CI and in
+  `make preflight`, cross-compiles the macOS binaries so this cannot break
+  silently again. Linux builds and `dist/gate` are unchanged.
 - **A command that exited 0 is no longer reported as indeterminate because of
   a late connection error.** If the connection closed just after the exit
   status arrived (a cancel or a network drop), a write that then failed, such

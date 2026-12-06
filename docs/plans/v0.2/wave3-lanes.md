@@ -6,9 +6,9 @@
   **feat/22-p4** @ `2e7951c` (P4.0a-c, lanes S and M; lane G waits for #22 P3).
 - **Sources, binding in this order:** `docs/BUILD-PLAN.md` "Work item 2" (`wt-wi2:689-823`);
   `approval-lifecycle-spec.md` r5.8 + r5.9 rulings (`:846`, `:1179-1180`, `:1195`)
-  = "the spec"; `WI2-PHASE-A-PLAN.md` §1 (GATE-PROOF), §4 (contract format, common forbidden list),
+  = "the spec"; [phase-a-plan.md](phase-a-plan.md) §1 (GATE-PROOF), §4 (contract format, common forbidden list),
   §5 Q2 (`LOCK=$LOCK`), §7 (P4 obligations), §8 (review-bounds
-  ruling); `P4-PLAN-v7.md` §7.4 (prepared legacy approval, steps 0.1-0.9).
+  ruling); the P4 plan's §7.4 (prepared legacy approval, steps 0.1-0.9; v7's text equals v6's, restated in [phase-a-plan.md](phase-a-plan.md) §7).
 - **Scope:** v0.2 = all of work item 2; the public plan closes it at D3.
 - **What this file adds:** base strategy, the wave-3 DAG with early starts, lane contracts in the §4
   format with reviewable commit sequences, and the ambiguities found against the merged code.
@@ -1030,7 +1030,7 @@ collection → live two-server transfer (the owner taps). PLUS one outside teste
 - The owner: automate the real-use gate. Simulate the phone taps with a service in the
   middle (fake Telegram Bot API that taps approve/deny/late), so the whole journey has no human
   dependency and runs every time, as part of CI. The manual outside-tester cold install stays.
-  Plan: `JOURNEY-E2E-PLAN.md` (this folder).
+  Plan: [journey-e2e-plan.md](journey-e2e-plan.md).
 
 ## Carry-forward 2026-10-18 — Telegram early-callback race (for A8)
 The journey E2E review found a production race in `src/signer/backend/telegram.go`: a tap that arrives
@@ -1039,7 +1039,7 @@ journey line (lane TGR). A8, which ports the Telegram backend onto the lifecycle
 its regression test (callback before registration, Approve and Deny).
 
 ## Coordinator ruling 2026-10-18 — v2 store recovery ownership (amends §3 A6/B1s/A7/B1w/A8)
-Basis: `STORE-RECOVERY-MODEL.md` (independent review, this folder). Behaviour is the spec's (S:1274, S:1998-2005,
+Basis: [store-recovery-model.md](store-recovery-model.md) (independent review). Behaviour is the spec's (S:1274, S:1998-2005,
 S:1280-1288); component ownership was underdetermined (P:285-291 gave B1s the whole reopen loop while
 restricting it to file-store files). Allocation, adopted as recommended:
 - **A6R (new lane, owns lifecycle engine files):** latched stop cause + one `availabilityLocked()` guard;
@@ -1079,7 +1079,7 @@ manager load path. Ruling (from the reviewer's C4-3 proposal): the scripts own e
 - Docs drop the cross-root promise and state the refusal.
 
 ### Ruling 2026-10-19 — B1s engine read path (orchestrator)
-the reviewer B1S-2 found Engine.mu held across Store.Commit while Get/List/WaitMany take the same mutex, so readers serialize with fsync. That contradicts BUILD-PLAN-76-65.md :2002. the reviewer READPATH judged it an availability issue, not corruption or unauthorized signing, and recommended fixing it before B1 closes. Ruling: fix in B1s (lane b1s-readpath) to the published-state design in review note READPATH (not in the repository). No acceptance amendment. B1s merges only after this lands and gets an the reviewer GO.
+the reviewer B1S-2 found Engine.mu held across Store.Commit while Get/List/WaitMany take the same mutex, so readers serialize with fsync. That contradicts `approval-lifecycle-spec.md` :2002 (r5.8). the reviewer READPATH judged it an availability issue, not corruption or unauthorized signing, and recommended fixing it before B1 closes. Ruling: fix in B1s (lane b1s-readpath) to the published-state design in review note READPATH (not in the repository). No acceptance amendment. B1s merges only after this lands and gets an the reviewer GO.
 
 ### Ruling 2026-10-19 — A7 adds lifecycletest/runtime.go; Darwin vet (orchestrator)
 A7 commit 3 adds a new file, `pkg/signerkit/lifecycle/lifecycletest/runtime.go`: test-adapter re-exports and fault support for the ApprovalRuntime conformance tests. Ratified as A7-owned. It is a new path that B1s and D1a don't write. Later writers must coordinate edits to it through the orchestrator.

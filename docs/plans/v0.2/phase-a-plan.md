@@ -4,7 +4,7 @@
 - **Sources (binding, in this order):** `docs/BUILD-PLAN.md` "Work item 2" (`:539-670`, public);
   the detailed plan `docs/plans/v0.2/approval-lifecycle-spec.md` r5.8 (§0, §1.5 SA-1..SA-12,
   §2 package map `:1360-1389`, §3 sub-phases `:1407-1581` and B0 `:1970-1986`, §5 parallelism
-  `:2301-2365`); the spec `local-workspace/release-2026-07-04/SPEC-76-65-approval-lifecycle-2026-07-19.md`
+  `:2301-2365`); the spec [approval-lifecycle-base-spec-v5.md](approval-lifecycle-base-spec-v5.md)
   (v5, K1-K20 ratified 2026-10-02).
 - **Owner rulings this plan relies on:** an owner message (WORKLOG 2026-10-04): "#76/#65 builds on r5.8 with
   per-phase reviews" — this supersedes the detailed plan's §11 gate "A1a starts only after an the reviewer
@@ -70,7 +70,7 @@ Only A2 edits a package inside the closure. For every other lane GATE-PROOF is a
 
 ### 2.1 A1a — `src/approvalplan` contract + `internal/elapsed` + closure targets
 
-r5.8 §3 A1a (`BUILD-PLAN-76-65.md:1407-1440`) is the content spec; the record field lists are §1.5
+r5.8 §3 A1a (`approval-lifecycle-spec.md:1407-1440` at r5.8) is the content spec; the record field lists are §1.5
 SA-2 (`:1119`), SA-3 (`:1138`), SA-9 (`:1292`). This section fixes what r5.8 leaves to the builder.
 
 **Package rule.** `src/approvalplan` imports the standard library only (no x/sys, no repo packages);

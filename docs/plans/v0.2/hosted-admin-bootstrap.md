@@ -150,7 +150,7 @@ call.
 | `main.go:905-925`; `sqlitestore/operators.go:86-108` | Startup refuses an admin machine client (`:916`) and counts only operators toward N (`:919`) |
 | `deploy.sh:91-110` | The installer counts only the operator roster toward N |
 
-The hosted policy design (not in the repository) says the same in rulings D7, D11 and R51:
+The hosted policy design (Unit 3, built on `main` in `ff9e700` to `e164047`; the design document is not in the repository) says the same in rulings D7, D11 and R51, which the code cited above implements:
 - policy voters are exactly role `operator`, frozen per request;
 - identities are at most 128 bytes;
 - roster changes made by other processes are picked up at startup and in the 30-second sweep.
