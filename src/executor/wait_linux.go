@@ -62,7 +62,7 @@ func (s *Service) projectJobLocked(job ap.R2) {
 	id := job.RequestID
 	s.projectRetentionLocked(job)
 	delete(s.waitJobs, id)
-	if !commandExecutable(job) {
+	if !executable(job) {
 		delete(s.jobNudges, id)
 		return
 	}

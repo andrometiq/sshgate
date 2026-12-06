@@ -593,25 +593,6 @@ func TestCommandJobRejectsMalformedSignatureSet(t *testing.T) {
 	}
 }
 
-func TestCommandJobsIgnoreAdminAndTransfer(t *testing.T) {
-	s, store, signer, request := commandFixture(t)
-	j := store.jobs[request.Input.RequestID]
-	j.Draft.CommandJob.Steps[0].Route = ap.RouteSignedAdmin
-	store.jobs[j.RequestID] = j
-	if commandExecutable(j) {
-		t.Fatal("admin draft admitted to command worker")
-	}
-	var calls atomic.Int32
-	signer.submit = func(context.Context, ap.ApprovalDraft) (ap.Summary, error) { calls.Add(1); return ap.Summary{}, nil }
-	if e := s.StartCommandJobs(signer, commandSSHFunc(successfulSSH)); e != nil {
-		t.Fatal(e)
-	}
-	s.Close()
-	if calls.Load() != 0 || commandExecutable(ap.R2{Draft: ap.ApprovalDraft{Transfer: &ap.Transfer{}}}) {
-		t.Fatal("non-command job executed")
-	}
-}
-
 func TestCommandJobAlreadyMarkedNeverStarts(t *testing.T) {
 	s, store, _, request := commandFixture(t)
 	job := store.jobs[request.Input.RequestID]
@@ -718,25 +699,6 @@ func TestCommandJobSubmitNotificationEvidence(t *testing.T) {
 	}
 	if time.Since(started) >= time.Second {
 		t.Fatal("fresh sent evidence waited for stalled Get")
-	}
-}
-
-func TestCommandJobNonCommandAdmissionWithoutLegacySigner(t *testing.T) {
-	s, store, signer, request := commandFixture(t)
-	delete(store.jobs, request.Input.RequestID)
-	s.signer = nil
-	if err := s.StartCommandJobs(signer, commandSSHFunc(successfulSSH)); err != nil {
-		t.Fatal(err)
-	}
-	input := request.Input
-	input.Tool = "revoke_server"
-	input.Command = ""
-	response, err := s.SubmitAndNotify(context.Background(), requestWith(t, input))
-	if err != nil || response.Job == nil || response.Job.ExecutionStatus != ap.JobSubmitted {
-		t.Fatalf("non-command admission changed: %+v %v", response, err)
-	}
-	if commandJob(t, s, input.RequestID).SignerAck != "" {
-		t.Fatal("non-command worker ran")
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/internal/faultpoint"
@@ -25,8 +26,8 @@ type CommandSigner interface {
 	Report(context.Context, string, string, [32]byte, approvalwire.Report) error
 }
 
-// StartCommandJobs enables recovery and execution of run/run_batch drafts.
-// Production wiring remains gated on the executor intake scope decision.
+// StartCommandJobs enables recovery and execution of all admitted job kinds
+// (command, admin, and transfer drafts). Production main wiring is separate.
 func (s *Service) StartCommandJobs(signer CommandSigner, ssh jobplan.PhasedRunner) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -60,18 +61,33 @@ func (s *Service) StartCommandJobs(signer CommandSigner, ssh jobplan.PhasedRunne
 	return nil
 }
 
-func commandExecutable(job ap.R2) bool {
-	if job.Draft.CommandJob == nil {
+func executable(job ap.R2) bool {
+	if job.Draft.Transfer != nil {
+		return true
+	}
+	if job.Draft.CommandJob == nil || len(job.Draft.CommandJob.Steps) == 0 {
 		return false
 	}
 	for _, step := range job.Draft.CommandJob.Steps {
-		switch step.Route {
-		case ap.RouteUnsignedRead, ap.RouteSignedWrite, ap.RouteSignedReveal:
-		default:
+		if !step.Route.Valid() {
 			return false
 		}
 	}
 	return true
+}
+
+// holdWithoutDispatch holds kinds whose dispatch wiring lands in later commits
+// (update_gate in C2g, transfer in C2h) without starting SSH execution; the
+// actor re-evaluates JobNext on wakes until K16 ends them expired_unexecuted.
+func holdWithoutDispatch(job ap.R2, step int) bool {
+	if job.Draft.Transfer != nil {
+		return true
+	}
+	if job.Draft.CommandJob == nil || step < 1 || step > len(job.Draft.CommandJob.Steps) {
+		return true
+	}
+	s := job.Draft.CommandJob.Steps[step-1]
+	return s.Route == ap.RouteSignedAdmin && strings.HasPrefix(s.ExactCommand, "SSHGATE_UPDATE ")
 }
 
 type commandActor struct {
@@ -169,7 +185,7 @@ func (a *commandActor) next() (bool, bool, error) {
 	if err != nil {
 		return false, false, err
 	}
-	if !commandExecutable(job) {
+	if !executable(job) {
 		return false, true, nil
 	}
 	if ap.JobView(job, s.epoch).State == ap.JobFinal {
@@ -189,19 +205,37 @@ func (a *commandActor) next() (bool, bool, error) {
 	case ap.JobActCommit:
 		err = a.commit(action.Commit)
 	case ap.JobActCheck:
-		step := job.Draft.CommandJob.Steps[action.Step-1]
-		target, digest, readErr := s.servers.ReadCurrent(step.Target.ServerAlias)
 		var cmd ap.JobCommand
-		cmd, a.memory = ap.JobOnCheck(a.memory, action.Step, readErr == nil && ap.ValidateRouteSnapshot(target) == nil && digest == step.RegistryEntryDigest && target.Digest() == digest)
+		cmd, a.memory = ap.JobOnCheck(a.memory, action.Step, a.checkTargets(job, action.Step))
 		if cmd != nil {
 			err = a.commit(cmd)
 		}
 	case ap.JobActDispatch:
+		if holdWithoutDispatch(job, action.Step) {
+			return false, false, nil
+		}
 		err = a.dispatch(job, action)
 	default:
 		return a.call(job, action)
 	}
 	return true, false, err
+}
+
+func (a *commandActor) checkTargets(job ap.R2, step int) bool {
+	if t := job.Draft.Transfer; t != nil {
+		return a.checkEndpoint(t.Source.Target.ServerAlias, t.Source.RegistryEntryDigest) &&
+			a.checkEndpoint(t.Destination.Target.ServerAlias, t.Destination.RegistryEntryDigest)
+	}
+	if job.Draft.CommandJob == nil || step < 1 || step > len(job.Draft.CommandJob.Steps) {
+		return false
+	}
+	s := job.Draft.CommandJob.Steps[step-1]
+	return a.checkEndpoint(s.Target.ServerAlias, s.RegistryEntryDigest)
+}
+
+func (a *commandActor) checkEndpoint(alias, wantDigest string) bool {
+	target, digest, err := a.service.servers.ReadCurrent(alias)
+	return err == nil && ap.ValidateRouteSnapshot(target) == nil && digest == wantDigest && target.Digest() == digest
 }
 
 func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) {
@@ -295,6 +329,9 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 	}
 	a.publishNotification(notification)
 	if action.Kind == ap.JobActClaim && answer.Code == "" && !answer.Lost && answer.Claim == ap.ClaimSignatures {
+		if job.Draft.Transfer != nil {
+			return true, false, nil
+		}
 		if err := a.ensureRunner(job); err != nil {
 			return false, false, err
 		}
@@ -314,6 +351,20 @@ func (a *commandActor) acceptSignatures(job ap.R2, claim approvalwire.ClaimAnswe
 	}
 	answer.DecidedAt = *claim.DecidedAt
 	answer.Windows = make([]time.Time, len(job.Steps))
+	if job.Draft.Transfer != nil {
+		if len(job.Steps) != 1 {
+			return false
+		}
+		if _, err := jobplan.VerifyTransferLegs(job.Draft, *claim.DecidedAt, claim.Signatures); err != nil {
+			return false
+		}
+		answer.Windows[0] = time.Unix(claim.DecidedAt.Unix()+int64(job.Draft.Transfer.SignatureTTLSeconds), 0).UTC()
+		clear(a.signatures)
+		return true
+	}
+	if job.Draft.CommandJob == nil {
+		return false
+	}
 	signatures := make(map[int]string)
 	i := 0
 	for _, step := range job.Draft.CommandJob.Steps {
@@ -344,6 +395,9 @@ func (a *commandActor) acceptSignatures(job ap.R2, claim approvalwire.ClaimAnswe
 func (a *commandActor) ensureRunner(job ap.R2) error {
 	if a.runner != nil {
 		return nil
+	}
+	if job.Draft.CommandJob == nil {
+		return errors.New("executor: command runner requires command job")
 	}
 	var retained int64
 	for _, step := range job.Steps {
@@ -606,7 +660,7 @@ func (s *Service) delivered(ids []string) {
 			s.reportFatal(err)
 			continue
 		}
-		if !commandExecutable(job) || job.FirstDeliveredAt != nil {
+		if !executable(job) || job.FirstDeliveredAt != nil {
 			continue
 		}
 		s.deliveries[id] = true

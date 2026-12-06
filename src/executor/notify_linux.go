@@ -145,7 +145,7 @@ func (s *Service) Close() {
 func (s *Service) submitNotification(ctx context.Context, id string, attempt *submitAttempt) {
 	s.mu.Lock()
 	job, loadErr := s.store.LoadFacts(id)
-	commands := s.commandSigner != nil && loadErr == nil && commandExecutable(job)
+	commands := s.commandSigner != nil && loadErr == nil && executable(job)
 	s.mu.Unlock()
 	if commands {
 		s.observeNotification(ctx, id, attempt)

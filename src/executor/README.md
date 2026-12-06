@@ -1,10 +1,12 @@
 # Command job workers
 
-`StartCommandJobs` explicitly enables command execution and recovery on a service.
-The production entry point does not call it yet: production execution wiring is
-pending the intake scope decision. Admission is unchanged. Admin and transfer
-jobs retain their existing submission path but get no command worker, Claim,
-SSH dispatch, or execution report.
+`StartCommandJobs` explicitly enables job execution and recovery on a service
+for every admitted kind (`run`, `run_batch`, `revoke_server`, `update_gate`, and
+`transfer`). The production entry point does not call it yet (production wiring
+is separate). Until admin-update and transfer dispatch are wired, `update_gate`
+and `transfer` jobs are admitted, submitted, observed, claimed, checked (both
+endpoints for transfers), and held without dispatch until their signature window
+expires (`expired_unexecuted`), releasing their live slots and reporting cleanly.
 
 Each command job has one actor driven by `approvalplan.JobNext`. An unacknowledged
 job keeps submitting after the notification response bound and after restart. A

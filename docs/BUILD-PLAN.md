@@ -195,8 +195,8 @@ phase-end reviews for Phases A–D; and #22 Phases 5–7 (plans on `main`). Thei
    0.324 s; max 0.342–0.496 s; tmpfs p99 0.208 s) and recorded the numbers in the spec's C2
    contention item and in [c2-body-files.md](plans/v0.2/c2-body-files.md) §13. Also skipped the
    full `Load` in `retainLocked` for R26-held lost-body jobs (N5), pinned by a load-counter test.
-4. C2f → C2g → C2h → C2i ([wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.6), cut from the
-   integration tip.
+4. (C2f built on `feat/v02-overnight`.) C2f → C2g → C2h → C2i ([wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.6), cut from the
+   integration tip. Next: C2g → C2h → C2i.
 5. A13b-docs after A13b; C3 after A13b-docs and C2i's goldens; then C5.
 6. #22: Phase 3's phase-end runs and its merge to `main`; lane G's (P4.2's) root and FUSE legs,
    then P4.4's end-to-end acceptance against the P4.2 gate, which closes Phase 4 (P4.2–P4.4
@@ -277,10 +277,9 @@ named, or to whoever next edits that code.
 - `wave3-lanes.md` §3.4 rows cite spec lines from older bases.
 
 *A13c (jobplan).*
-- A transfer Submit to an endpoint not registered for transfer now answers `invalid_request`, not
-  `lifecycle_unavailable` (D71). Before, the executor's path saw `lifecycle_unavailable` and
-  treated it as transient; check that a transfer job now ends on `invalid_request` with a
-  non-retryable refusal.
+- (Verified in C2f on `feat/v02-overnight`.) A transfer Submit to an endpoint not registered for
+  transfer now answers `invalid_request`, not `lifecycle_unavailable` (D71); pinned by
+  `TestTransferUnenrolledEndpointEndsInvalidRequest`.
 - `jobplan` does not check transfer legs against the Claim it holds; C2h binds them, as A13b c6
   does.
 - `AdminOutcome`'s forced-failed path keeps the caller's message; set a failed-path message.
@@ -288,8 +287,9 @@ named, or to whoever next edits that code.
 *C2 (executor).*
 - (Done on `feat/v02-overnight`.) The fallback and the re-measure (next steps, step 3) plus the
   `retainLocked` R26 skip before `Load` (fix round 2 re-check's N5, pinned with a load counter).
-- C2f: `TestCommandJobMaximumCaptureAndReportAfterBodyRemoval` has a 30 s wall-clock deadline
-  that timed out once under load; make it an effect-wait bound.
+- (Done in C2f on `feat/v02-overnight`.) C2f: `TestCommandJobMaximumCaptureAndReportAfterBodyRemoval`
+  now uses a progress-resetting stall bound (effect-wait bound) instead of a flat 30 s wall-clock
+  deadline.
 - C2g: set `Dispatch.StreamedLen` to the exact streamed length on update dispatch, or every
   update reads `indeterminate`.
 - C2h: at a transfer Claim call `VerifyTransferLegs` (a mismatch is `signer_incompatible`, T1),

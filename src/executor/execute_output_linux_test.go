@@ -43,7 +43,15 @@ func TestCommandJobMaximumCaptureAndReportAfterBodyRemoval(t *testing.T) {
 	}
 	store.jobs[job.RequestID] = job
 	// Validate every record's actual encoded size, including all retained bodies.
-	store.beforeCommit = func(j ap.R2) error { _, err := ap.EncodeR2(j); return err }
+	progress := make(chan struct{}, 1)
+	store.beforeCommit = func(j ap.R2) error {
+		select {
+		case progress <- struct{}{}:
+		default:
+		}
+		_, err := ap.EncodeR2(j)
+		return err
+	}
 	signer.claim = func(context.Context, string, string, [32]byte) (approvalwire.ClaimAnswer, error) {
 		return commandClaim(t, job), nil
 	}
@@ -66,13 +74,29 @@ func TestCommandJobMaximumCaptureAndReportAfterBodyRemoval(t *testing.T) {
 	if err := s.StartCommandJobs(signer, ssh); err != nil {
 		t.Fatal(err)
 	}
+	// Bound waiting on progress effects rather than a flat wall-clock deadline so
+	// heavy CPU load under -race does not trip the test while a genuine stall still fails.
+	stall := time.NewTimer(30 * time.Second)
+	defer stall.Stop()
 	var report []byte
-	select {
-	case report = <-firstReport:
-	case err := <-s.fatal:
-		t.Fatal(err)
-	case <-time.After(30 * time.Second):
-		t.Fatal("maximum capture did not complete")
+	for report == nil {
+		select {
+		case report = <-firstReport:
+		case <-progress:
+			if !stall.Stop() {
+				select {
+				case <-stall.C:
+				default:
+				}
+			}
+			stall.Reset(30 * time.Second)
+		case err := <-s.fatal:
+			t.Fatal(err)
+		case <-t.Context().Done():
+			t.Fatalf("maximum capture did not complete: %v", t.Context().Err())
+		case <-stall.C:
+			t.Fatal("maximum capture stalled without progress")
+		}
 	}
 	s.Close()
 	final := store.jobs[job.RequestID]
