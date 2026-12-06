@@ -3,6 +3,12 @@
 The committed build order for SSHGate: what is built next, in what order, and when each step
 counts as done. Anyone picking up the repository, a developer or a coding agent, starts here.
 
+> **Current release and v0.2 (2026-12-06).** `main` is v0.1.6, the current code line (untagged,
+> like v0.1.5). v0.2 is built on the integration branch `feat/76-65-approval-lifecycle`: its
+> `docs/BUILD-PLAN.md`, section "Release v0.2: status 2026-12-06", holds the v0.2 status, the open
+> decisions, the next steps and the release gate. The "Release v0.2" section below is an older
+> snapshot.
+
 ## How to use this file
 
 - **Work proceeds top to bottom.** Work item 1 comes before work item 2, and so on. Inside a work
