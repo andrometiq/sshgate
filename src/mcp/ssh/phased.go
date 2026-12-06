@@ -8,6 +8,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -26,7 +27,8 @@ func (e *PhasedError) Error() string {
 
 // RunPhased separates pre-dispatch failures from uncertain execution.
 // Signed commands require a guard, called immediately before the exec request.
-// Known exits win over cancellation. Timeout bounds only dial and handshake.
+// Known exits win over cancellation and stream I/O errors.
+// Timeout bounds only dial and handshake.
 func (c *Client) RunPhased(ctx context.Context, host, user string, port int, cmd string, stdin io.Reader, preStart func() error) ([]byte, []byte, int, error) {
 	var stdout, stderr bytes.Buffer
 	exit, err := c.RunPhasedTo(ctx, host, user, port, cmd, stdin, preStart, &stdout, &stderr)
@@ -35,6 +37,8 @@ func (c *Client) RunPhased(ctx context.Context, host, user string, port int, cmd
 
 // RunPhasedTo streams output to caller-owned writers, allowing bounded capture.
 // Writers must drain excess output and must not block indefinitely.
+// Stdin must be a reader that cannot fail, such as one in memory: a read error
+// would end the remote's input as if it were complete.
 func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, cmd string, stdin io.Reader, preStart func() error, stdout, stderr io.Writer) (int, error) {
 	if strings.HasPrefix(cmd, "SSHGATE_SIG:") && preStart == nil {
 		return 0, &PhasedError{"failed_not_started", "pre_dial", "missing pre-start guard"}
@@ -103,10 +107,13 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 	}
 	defer sess.Close()
 
-	sess.Stdout = stdout
-	sess.Stderr = stderr
-	if stdin != nil {
-		sess.Stdin = stdin
+	// Owning the stream copies keeps their I/O errors out of Wait, so a
+	// failed write cannot mask an exit status that did arrive.
+	stdinPipe, inErr := sess.StdinPipe()
+	stdoutPipe, outErr := sess.StdoutPipe()
+	stderrPipe, errErr := sess.StderrPipe()
+	if inErr != nil || outErr != nil || errErr != nil {
+		return 0, &PhasedError{"failed_not_started", "new_session", "new session failed"}
 	}
 
 	if preStart != nil {
@@ -121,7 +128,18 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		}
 		return 0, &PhasedError{"indeterminate", "start", "start i/o error"}
 	}
+	// Not joined, like x/crypto's own stdin copy: a blocked reader must not hold Wait.
+	go func() {
+		if stdin != nil {
+			_, _ = io.Copy(stdinPipe, stdin)
+		}
+		_ = stdinPipe.Close()
+	}()
+	var output sync.WaitGroup
+	output.Go(func() { _, _ = io.Copy(stdout, drainingReader{stdoutPipe}) })
+	output.Go(func() { _, _ = io.Copy(stderr, drainingReader{stderrPipe}) })
 	err = sess.Wait()
+	output.Wait()
 	var exitError *ssh.ExitError
 	if err == nil {
 		return 0, nil
@@ -137,4 +155,17 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		detail = "channel closed without exit status"
 	}
 	return -1, &PhasedError{"indeterminate", "wait", detail}
+}
+
+// drainingReader drops an error that comes with data. x/crypto returns a failed
+// window-adjust send alongside bytes it had already buffered; the rest of the
+// buffer still reads to the EOF that channel close sets.
+type drainingReader struct{ io.Reader }
+
+func (r drainingReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		err = nil
+	}
+	return n, err
 }

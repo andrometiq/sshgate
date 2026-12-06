@@ -25,6 +25,7 @@ type phasedServer struct {
 	port        int
 	connections atomic.Int32
 	execs       atomic.Int32
+	done        chan struct{} // closed once the server has seen its connection end
 }
 
 // Hooks run at the actual handshake and channel-open boundaries.
@@ -40,10 +41,9 @@ func newPhasedServer(t *testing.T, handshake, session func(), mode string, onExe
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &phasedServer{client: &sshpkg.Client{KeyPath: key, KnownHostsPath: filepath.Join(t.TempDir(), "known_hosts"), Timeout: time.Second}, port: listener.Addr().(*net.TCPAddr).Port}
-	done := make(chan struct{})
+	s := &phasedServer{client: &sshpkg.Client{KeyPath: key, KnownHostsPath: filepath.Join(t.TempDir(), "known_hosts"), Timeout: time.Second}, port: listener.Addr().(*net.TCPAddr).Port, done: make(chan struct{})}
 	go func() {
-		defer close(done)
+		defer close(s.done)
 		tcp, err := listener.Accept()
 		if err != nil {
 			return
@@ -71,6 +71,10 @@ func newPhasedServer(t *testing.T, handshake, session func(), mode string, onExe
 			}
 			channel, requests, err := ch.Accept()
 			if err != nil {
+				return
+			}
+			if mode == "drop_after_open" {
+				_ = tcp.Close()
 				return
 			}
 			for req := range requests {
@@ -105,6 +109,15 @@ func newPhasedServer(t *testing.T, handshake, session func(), mode string, onExe
 					_ = channel.Close()
 					break
 				}
+				if mode == "cancel_exit_bulk" {
+					_, _ = channel.Write([]byte(bulkOutput))
+					_, _ = channel.SendRequest("exit-status", false, sshlib.Marshal(struct{ Status uint32 }{0}))
+					_, _ = channel.SendRequest("completion-barrier", true, nil)
+					onExec()
+					for range requests { // open until the client drops the transport
+					}
+					return
+				}
 				if mode == "stdin" {
 					_, _ = io.Copy(channel, channel)
 				} else {
@@ -126,7 +139,7 @@ func newPhasedServer(t *testing.T, handshake, session func(), mode string, onExe
 			}
 		}
 	}()
-	t.Cleanup(func() { _ = listener.Close(); <-done })
+	t.Cleanup(func() { _ = listener.Close(); <-s.done })
 	return s
 }
 
@@ -278,6 +291,145 @@ func TestRunPhasedKnownExitWinsCancellation(t *testing.T) {
 			}
 			if ctx.Err() == nil || err != nil || exit != want {
 				t.Fatalf("known exit lost: %d %v (context %v)", exit, err, ctx.Err())
+			}
+		})
+	}
+}
+
+// windowFiller is an endless stdin that closes full once it has handed out more
+// than the 2 MiB window x/crypto grants a channel. Against a server that never
+// reads stdin, the client's next stdin write then blocks until the channel
+// closes, and fails.
+type windowFiller struct {
+	served int
+	full   chan struct{}
+}
+
+func (r *windowFiller) Read(p []byte) (int, error) {
+	if r.served <= 2<<20 && r.served+len(p) > 2<<20 {
+		close(r.full)
+	}
+	r.served += len(p)
+	return len(p), nil
+}
+
+func TestRunPhasedKnownExitWinsFailedStdinWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		cancels    bool
+	}{
+		{"exit0", "cancel_exit0", false},
+		{"exit3", "cancel_exit3", false},
+		{"exit0_canceled", "cancel_exit0", true},
+		{"exit3_canceled", "cancel_exit3", true},
+		{"no_exit", "missing", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stdin := &windowFiller{full: make(chan struct{})}
+			// cancel_exit modes run this once the client has consumed the exit status.
+			afterExit := func() {
+				<-stdin.full
+				time.Sleep(20 * time.Millisecond) // lets the stdin write reach the exhausted window
+				if tc.cancels {
+					cancel()
+				}
+			}
+			if tc.mode == "missing" {
+				afterExit = nil
+			}
+			s := newPhasedServer(t, nil, nil, tc.mode, afterExit)
+			out, errOut, exit, err := s.client.RunPhased(ctx, "127.0.0.1", "tester", s.port, phasedWire, stdin, func() error { return nil })
+			if tc.mode == "missing" {
+				checkPhasedError(t, err, "indeterminate", "wait", "channel closed without exit status")
+				return
+			}
+			want := 0
+			if tc.mode == "cancel_exit3" {
+				want = 3
+			}
+			if err != nil || exit != want || tc.cancels != (ctx.Err() != nil) {
+				t.Fatalf("known exit lost: %d %v (context %v)", exit, err, ctx.Err())
+			}
+			if string(out) != "stdout" || string(errOut) != "stderr" {
+				t.Fatalf("output lost: stdout %q, stderr %q", out, errOut)
+			}
+		})
+	}
+}
+
+// 1.5 MiB, so all of it fits in the channel window and is buffered unread.
+var bulkOutput = strings.Repeat("0123456789abcdef", 96<<10)
+
+// cancelOnFirstWrite holds the first output chunk until the client has
+// consumed the exit status, then cancels, so the transport drops while the
+// rest of the output is still buffered.
+type cancelOnFirstWrite struct {
+	strings.Builder
+	exitConsumed <-chan struct{}
+	cancel       func()
+}
+
+func (w *cancelOnFirstWrite) Write(p []byte) (int, error) {
+	if w.Len() == 0 {
+		<-w.exitConsumed
+		w.cancel()
+	}
+	return w.Builder.Write(p)
+}
+
+func TestRunPhasedBufferedOutputSurvivesTransportDrop(t *testing.T) {
+	for round := range 20 {
+		ctx, cancel := context.WithCancel(context.Background())
+		exitConsumed := make(chan struct{})
+		s := newPhasedServer(t, nil, nil, "cancel_exit_bulk", func() { close(exitConsumed) })
+		stdout := &cancelOnFirstWrite{exitConsumed: exitConsumed, cancel: cancel}
+		exit, err := s.client.RunPhasedTo(ctx, "127.0.0.1", "tester", s.port, phasedWire, nil, func() error { return nil }, stdout, io.Discard)
+		cancel()
+		var p *sshpkg.PhasedError
+		if err != nil && (!errors.As(err, &p) || p.Class != "indeterminate") {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		if err == nil && (exit != 0 || stdout.String() != bulkOutput) {
+			t.Fatalf("round %d: exit %d with %d of %d output bytes and no error", round, exit, stdout.Len(), len(bulkOutput))
+		}
+	}
+}
+
+// x/crypto v0.52.0 spun forever in Session.Start when the session channel had
+// already closed, and ctx could not stop it.
+func TestRunPhasedReturnsWhenSessionClosesBeforeStart(t *testing.T) {
+	for _, mode := range []string{"drop_after_open", "cancel_in_guard"} {
+		t.Run(mode, func(t *testing.T) {
+			for round := range 20 {
+				ctx, cancel := context.WithCancel(context.Background())
+				serverMode := mode
+				if mode == "cancel_in_guard" {
+					serverMode = "ok"
+				}
+				s := newPhasedServer(t, nil, nil, serverMode, nil)
+				guard := func() error {
+					if mode == "cancel_in_guard" {
+						cancel()
+					}
+					<-s.done
+					// Give the client transport time to close the channel, so Start meets it closed.
+					time.Sleep(50 * time.Millisecond)
+					return nil
+				}
+				result := make(chan error, 1)
+				go func() {
+					_, err := s.client.RunPhasedTo(ctx, "127.0.0.1", "tester", s.port, phasedWire, nil, guard, io.Discard, io.Discard)
+					result <- err
+				}()
+				select {
+				case err := <-result:
+					checkPhasedError(t, err, "indeterminate", "start", "start i/o error")
+				case <-time.After(10 * time.Second):
+					t.Fatalf("round %d: RunPhasedTo did not return", round)
+				}
+				cancel()
 			}
 		})
 	}
