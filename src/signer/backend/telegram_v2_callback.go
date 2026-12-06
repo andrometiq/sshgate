@@ -41,7 +41,7 @@ func (t *TelegramBackend) AttachApprovalCallbacks(runtime ApprovalCallbackRuntim
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.approvalCallbacks = &telegramApprovalCallbacks{runtime: runtime, legacy: legacy, queues: make(map[string][]*tgbotapi.CallbackQuery), ctx: ctx, cancel: cancel}
-	t.approvalCommands = map[string]func(*tgbotapi.Message){"renotify": t.handleRenotify}
+	t.approvalCommands = map[string]func(*tgbotapi.Message){"renotify": t.handleRenotify, "pending": t.handlePending}
 	return nil
 }
 

@@ -39,3 +39,20 @@ send is in progress, once the request is decided, and after the record's eight
 bursts. Each refusal after the gate is audited as `renotify_refused{<reason>}`
 (an ambiguous id as `command_refused{ambiguous_id}`, the gate's family)
 without the command's argument, and the reply goes only to the linked DM.
+
+## `/pending`
+
+`/pending` lists what waits for a decision, oldest first, and changes
+nothing. It passes the same gate. New-path records come first, each with its
+record handle, kind, the first 16 hex digits of its plan hash, its request ID
+and a reason excerpt. Older-style (v1) requests follow, each with its card
+handle, kind, the time left in its window, its request ID, the requesting
+local user and, for a command request, the first command's SHA-256 prefix and
+reason excerpt; they are decided on their own card. Two principals' records
+with one request ID are two items with different handles.
+
+The reply is one message: at most 20 items, and fewer when long reasons fill
+the message, with a "Not shown" count for the rest. Every agent- or
+client-controlled field is neutralized and cut to a bounded excerpt. While the
+lifecycle is recovering the reply is "signer recovering — try again", audited
+as `pending_refused{recovering}`; a listing is not audited.
