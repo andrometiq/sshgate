@@ -31,14 +31,18 @@ type StepJournal interface {
 
 // Dispatch is ephemeral: signed wire bytes and stdin never enter a journal.
 // WireCommand is ignored for unsigned steps, which use the frozen command.
+// StreamedLen is the length of the body on Stdin (an admin update's binary);
+// the gate's receipt must confirm it.
 type Dispatch struct {
 	WireCommand string
 	Stdin       io.Reader
+	StreamedLen int64
 }
 
 type StepExecution struct {
 	Result  approvalplan.StepResult
 	Outcome Outcome
+	Receipt *Receipt // a succeeded admin step's confirmed receipt; memory-only, never journaled or reported
 }
 
 type RunResult struct {
@@ -190,8 +194,9 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 		limit = min(r.draft.CommandJob.MaxOutputBytes, approvalplan.MaxStreamOutputBytes)
 	}
 	kind := stepKind(step)
+	admin := kind == AdminRevoke || kind == AdminUpdate
 	stdout, stderr := newCapture(limit, r.budget), newCapture(limit, r.budget)
-	if kind == AdminRevoke || kind == AdminUpdate {
+	if admin {
 		stdout.keepEvidence()
 	}
 	exit, runErr := r.ssh.RunPhasedTo(ctx, current.ResolvedHost, current.ResolvedUser, current.ResolvedPort, wire, dispatch.Stdin, guard, stdout, stderr)
@@ -201,14 +206,23 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 	if kind == UnsignedRead || kind == SignedWrite || kind == SignedReveal {
 		outcomeStderr = stderr.outcomeBytes(errBytes)
 	}
-	outcome := StepOutcome(kind, earlierExecuted, PhasedResult{Stdout: outBytes, Stderr: outcomeStderr, ExitCode: exit, Err: runErr})
+	phased := PhasedResult{Stdout: outBytes, Stderr: outcomeStderr, ExitCode: exit, Err: runErr}
+	outcome := StepOutcome(kind, earlierExecuted, phased)
+	var receipt *Receipt
+	if admin {
+		// The approved hash is bound in the frozen command (BuildUpdate).
+		approvedHash := strings.TrimPrefix(step.ExactCommand, "SSHGATE_UPDATE ")
+		outcome, receipt = adminOutcome(kind, r.draft.Coordinator == approvalplan.CoordinatorExecutor, phased, *stdout.evidence(), approvedHash, dispatch.StreamedLen, outcome)
+	}
 	result := approvalplan.StepResult{Status: outcome.Status, Annotation: outcome.Annotation,
 		Stdout: outBytes, Stderr: errBytes, StdoutBytes: stdout.count, StderrBytes: stderr.count,
 		StdoutSHA256: outputDigest(outBytes), StderrSHA256: outputDigest(errBytes), Truncated: outTruncated || errTruncated}
-	if runErr == nil && exit >= 0 {
+	// Q3-O14: a row AdminOutcome lowered to indeterminate stores no exit code;
+	// no other row with a known exit is indeterminate.
+	if runErr == nil && exit >= 0 && outcome.Status != approvalplan.StepIndeterminate {
 		result.ExitCode = &exit
 	}
-	return finish(StepExecution{Result: result, Outcome: outcome})
+	return finish(StepExecution{Result: result, Outcome: outcome, Receipt: receipt})
 }
 
 // Run executes an already-claimed batch. Stateful coordinators use RunStep

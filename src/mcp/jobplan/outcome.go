@@ -114,7 +114,11 @@ func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outco
 			}
 		}
 	case AdminRevoke:
-		outcome.Message = fmt.Sprintf("tools: gate did not confirm revoke (stdout=%q stderr=%q exit=%d)", strings.TrimSpace(string(phased.Stdout)), strings.TrimSpace(stderr), exit)
+		format := "tools: gate did not confirm revoke (stdout=%q stderr=%q exit=%d)"
+		if exit != 65 && exit != 77 {
+			format = "tools: gate did not confirm revoke; the server may have been partly revoked and may be unreachable; check it before any retry (stdout=%q stderr=%q exit=%d)"
+		}
+		outcome.Message = fmt.Sprintf(format, strings.TrimSpace(string(phased.Stdout)), strings.TrimSpace(stderr), exit)
 	case AdminUpdate:
 		outcome.Message = updateExitNote(exit, strings.TrimSpace(string(phased.Stdout)), strings.TrimSpace(stderr))
 	case XferSend:
@@ -150,7 +154,7 @@ func xferRecvExitNote(exit int) string {
 	case 77:
 		return "the destination gate denied the signed receive (exit 77): read-only / no signer pubkey / missing signature — check sshgate.status."
 	default:
-		return fmt.Sprintf("the destination gate refused the transfer receive (exit %d).", exit)
+		return fmt.Sprintf("the destination gate ended the transfer receive with an unexpected exit (exit %d): the destination file may have been written; check it before any retry.", exit)
 	}
 }
 
@@ -171,7 +175,7 @@ func updateExitNote(exit int, outStr, errStr string) string {
 			exit, outStr, errStr)
 	default:
 		return fmt.Sprintf(
-			"tools: gate refused the update (exit=%d stdout=%q stderr=%q)",
+			"tools: gate update ended with an unexpected exit; the new binary may be installed; not confirmed; check the server before any re-run (exit=%d stdout=%q stderr=%q)",
 			exit, outStr, errStr)
 	}
 }

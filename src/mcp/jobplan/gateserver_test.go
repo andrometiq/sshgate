@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,12 +51,20 @@ type gateReply struct {
 	exit           uint32
 }
 
-// gateServer plays a gate over real SSH: each exec drains stdin and answers
-// with script's reply.
+// gateServer plays a gate over real SSH: each exec drains stdin, records it,
+// and answers with script's reply.
 type gateServer struct {
 	client *gatessh.Client
 	port   int
 	execs  atomic.Int32
+	mu     sync.Mutex
+	stdins [][]byte
+}
+
+func (s *gateServer) received() [][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stdins
 }
 
 func newGateServer(t *testing.T, script func(command string, stdin []byte) gateReply) *gateServer {
@@ -101,6 +110,9 @@ func (s *gateServer) serve(tcp net.Conn, host sshlib.Signer, script func(string,
 			s.execs.Add(1)
 			_ = request.Reply(true, nil)
 			stdin, _ := io.ReadAll(channel)
+			s.mu.Lock()
+			s.stdins = append(s.stdins, stdin)
+			s.mu.Unlock()
 			reply := script(exec.Command, stdin)
 			_, _ = channel.Write(reply.stdout)
 			_, _ = channel.Stderr().Write(reply.stderr)

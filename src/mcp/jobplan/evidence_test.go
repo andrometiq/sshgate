@@ -68,7 +68,7 @@ func TestRunStepKeepsAdminEvidenceHead(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d", kind, n), func(t *testing.T) {
 				out := evidencePattern(n)
 				s := newGateServer(t, func(string, []byte) gateReply { return gateReply{stdout: out} })
-				run := runOnGate(t, s, kind)
+				run := runOnGate(t, s, kind, approvalplan.CoordinatorExecutor)
 				ev := run.stdout.evidence()
 				if ev == nil || !bytes.Equal(ev.Head, out[:min(n, evidenceHeadBytes)]) || ev.Overflow != (n > evidenceHeadBytes) {
 					t.Fatal("evidence head or overflow is wrong")
@@ -80,9 +80,13 @@ func TestRunStepKeepsAdminEvidenceHead(t *testing.T) {
 				if len(result.Stdout) != 1 || !result.Truncated || result.StdoutBytes != int64(n) || result.StdoutSHA256 != outputDigest(result.Stdout) {
 					t.Fatalf("stored stdout %q, %d bytes, truncated %v", result.Stdout, result.StdoutBytes, result.Truncated)
 				}
-				// The evidence changes no status yet (A13c c3 adds the receipt check).
-				if result.Status != approvalplan.StepSucceeded || result.ExitCode == nil || *result.ExitCode != 0 {
-					t.Fatalf("status %s", result.Status)
+				// A13c c3: no receipt prefix in the head is A3/U2; an overflow is A4/U3.
+				want := map[string]string{"revoke": AnnRevokeReceiptMissing, "update": AnnUpdateReceiptMissing}[kind]
+				if n > evidenceHeadBytes {
+					want = map[string]string{"revoke": AnnRevokeReceiptMalformed, "update": AnnUpdateReceiptMalformed}[kind]
+				}
+				if result.Status != approvalplan.StepIndeterminate || result.Annotation != want || result.ExitCode != nil {
+					t.Fatalf("status %s, annotation %q", result.Status, result.Annotation)
 				}
 				assertNoEvidenceLeak(t, result, ev.Head[1:])
 			})
@@ -94,7 +98,7 @@ func TestRunStepEvidenceOnlyForAdmin(t *testing.T) {
 	for _, kind := range []string{"read", "write", "reveal"} {
 		t.Run(kind, func(t *testing.T) {
 			s := newGateServer(t, func(string, []byte) gateReply { return gateReply{stdout: evidencePattern(100)} })
-			run := runOnGate(t, s, kind)
+			run := runOnGate(t, s, kind, approvalplan.CoordinatorExecutor)
 			if run.exec.Result.Status != approvalplan.StepSucceeded || run.stdout.evidence() != nil || run.stderr.evidence() != nil {
 				t.Fatalf("%s: status %s, stdout evidence %v", kind, run.exec.Result.Status, run.stdout.evidence() != nil)
 			}
@@ -103,28 +107,32 @@ func TestRunStepEvidenceOnlyForAdmin(t *testing.T) {
 }
 
 type gateRun struct {
+	draft          approvalplan.ApprovalDraft
+	body           []byte // an update's streamed binary
 	exec           StepExecution
 	stdout, stderr *capture
 }
 
-// runOnGate runs one executor step of kind on s with max_output_bytes 1 and
-// keeps the stdout and stderr captures the runner dispatched with.
-func runOnGate(t *testing.T, s *gateServer, kind string) gateRun {
+// runOnGate runs step 1 of a job of kind on s (an executor job has
+// max_output_bytes 1) and keeps the stdout and stderr captures the runner
+// dispatched with.
+func runOnGate(t *testing.T, s *gateServer, kind string, coordinator approvalplan.Coordinator) gateRun {
 	t.Helper()
 	options, target := draftFixture()
-	options.Coordinator, options.MaxOutputBytes = approvalplan.CoordinatorExecutor, 1
+	if options.Coordinator = coordinator; coordinator == approvalplan.CoordinatorExecutor {
+		options.MaxOutputBytes = 1
+	}
 	target.ResolvedHost, target.ResolvedPort = "127.0.0.1", s.port
 	var d approvalplan.ApprovalDraft
 	var err error
-	var stdin io.Reader
+	var run gateRun
 	switch kind {
 	case "revoke":
 		d, err = BuildRevoke(options, target)
 	case "update":
-		body := []byte("new gate binary")
-		sum := sha256.Sum256(body)
-		d, err = BuildUpdate(options, target, fmt.Sprintf("%x", sum), approvalplan.TrustedDisplay{StagedBasename: "gate", StagedVersion: "v1", RunningVersion: "v0", Size: int64(len(body))})
-		stdin = bytes.NewReader(body)
+		run.body = []byte("new gate binary")
+		sum := sha256.Sum256(run.body)
+		d, err = BuildUpdate(options, target, fmt.Sprintf("%x", sum), approvalplan.TrustedDisplay{StagedBasename: "gate", StagedVersion: "v1", RunningVersion: "v0", Size: int64(len(run.body))})
 	case "read": // an executor job needs a signed step; step 1 is the read
 		d, err = BuildBatch(options, target, []string{"cat /x", "touch /x"}, nil)
 	case "write":
@@ -135,7 +143,7 @@ func runOnGate(t *testing.T, s *gateServer, kind string) gateRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var run gateRun
+	run.draft = d
 	transport := phasedFunc(func(c context.Context, h, u string, p int, w string, in io.Reader, g func() error, out, errw io.Writer) (int, error) {
 		run.stdout, run.stderr = out.(*capture), errw.(*capture)
 		return s.client.RunPhasedTo(c, h, u, p, w, in, g, out, errw)
@@ -145,7 +153,10 @@ func runOnGate(t *testing.T, s *gateServer, kind string) gateRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatch := Dispatch{Stdin: stdin}
+	dispatch := Dispatch{StreamedLen: int64(len(run.body))}
+	if run.body != nil {
+		dispatch.Stdin = bytes.NewReader(run.body)
+	}
 	windows := make([]time.Time, len(d.CommandJob.Steps))
 	for i, step := range d.CommandJob.Steps {
 		if step.Route.Signed() {

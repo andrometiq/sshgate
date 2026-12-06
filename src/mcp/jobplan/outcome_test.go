@@ -112,9 +112,10 @@ func TestToolExitTexts(t *testing.T) {
 		{AdminUpdate, 70, fmt.Sprintf("tools: gate could not replace its binary (filesystem error) — the old gate is still in place; check ~/.sshgate-gate on the server (disk space / permissions). (exit=%d stdout=%q stderr=%q)", 70, "out", "err")},
 		{AdminUpdate, 77, fmt.Sprintf("tools: the server denied the signed update (read-only / no signer pubkey / missing signature) — check sshgate.status. (exit=%d stdout=%q stderr=%q)", 77, "out", "err")},
 		{AdminRevoke, 77, `tools: gate did not confirm revoke (stdout="out" stderr="err" exit=77)`},
-		{AdminUpdate, 3, `tools: gate refused the update (exit=3 stdout="out" stderr="err")`},
+		{AdminUpdate, 3, `tools: gate update ended with an unexpected exit; the new binary may be installed; not confirmed; check the server before any re-run (exit=3 stdout="out" stderr="err")`},
 		{XferSend, 3, "the source gate refused the transfer send (exit 3)."},
-		{XferRecv, 3, "the destination gate refused the transfer receive (exit 3)."},
+		{XferRecv, 3, "the destination gate ended the transfer receive with an unexpected exit (exit 3): the destination file may have been written; check it before any retry."},
+		{AdminRevoke, 1, `tools: gate did not confirm revoke; the server may have been partly revoked and may be unreachable; check it before any retry (stdout="out" stderr="err" exit=1)`},
 	}
 	for _, row := range rows {
 		for _, earlier := range []bool{false, true} {

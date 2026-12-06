@@ -29,6 +29,13 @@ type Receipt struct {
 	Bytes  int64  // transfer
 }
 
+// Receipt prefixes; a receipt line begins with one.
+const (
+	revokePrefix = "SSHGATE_REVOKED"
+	updatePrefix = "SSHGATE_UPDATED"
+	xferPrefix   = "SSHGATE_XFER_RECEIVED"
+)
+
 // The anchored grammars of q3-tool-port-design.md §1.4.
 var (
 	revokeGrammar = regexp.MustCompile(`^SSHGATE_REVOKED( lines=([1-9][0-9]{0,9}))? dir=(removed|absent)$`)
@@ -38,7 +45,7 @@ var (
 
 // ParseRevokeReceipt checks the evidence head of an admin revoke's stdout.
 func ParseRevokeReceipt(head []byte, overflow bool) (ReceiptClass, Receipt) {
-	class, m := receiptLine(head, overflow, "SSHGATE_REVOKED", revokeGrammar)
+	class, m := receiptLine(head, overflow, revokePrefix, revokeGrammar)
 	if class != ReceiptOK {
 		return class, Receipt{}
 	}
@@ -47,7 +54,7 @@ func ParseRevokeReceipt(head []byte, overflow bool) (ReceiptClass, Receipt) {
 
 // ParseUpdateReceipt checks the evidence head of an admin update's stdout.
 func ParseUpdateReceipt(head []byte, overflow bool) (ReceiptClass, Receipt) {
-	class, m := receiptLine(head, overflow, "SSHGATE_UPDATED", updateGrammar)
+	class, m := receiptLine(head, overflow, updatePrefix, updateGrammar)
 	if class != ReceiptOK {
 		return class, Receipt{}
 	}
@@ -60,7 +67,7 @@ func ParseUpdateReceipt(head []byte, overflow bool) (ReceiptClass, Receipt) {
 
 // ParseXferReceipt checks the evidence head of a RECV leg's stdout.
 func ParseXferReceipt(head []byte, overflow bool) (ReceiptClass, Receipt) {
-	class, m := receiptLine(head, overflow, "SSHGATE_XFER_RECEIVED", xferGrammar)
+	class, m := receiptLine(head, overflow, xferPrefix, xferGrammar)
 	if class != ReceiptOK {
 		return class, Receipt{}
 	}
