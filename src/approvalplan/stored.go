@@ -149,9 +149,9 @@ func R2EncodedSize(facts R2, bodyLengths []int) (int64, error) {
 // EncodeR2Stored validates job as EncodeR2 does and returns its stored form.
 // Every retained non-empty body must equal one of bodies, so none is hashed
 // again. lost names the results that LostView shows as bodies_unstorable
-// because their body files were lost; each was committed with its bodies
-// retained, and the stored form keeps it so. It refuses request_too_large
-// exactly where EncodeR2 does.
+// because their body files were lost; job must show them so, and the stored
+// form records them so: the record says what every decision on the view
+// assumed. It refuses request_too_large exactly where EncodeR2 does.
 func EncodeR2Stored(job R2, bodies []VerifiedBody, lost []int) ([]byte, error) {
 	if err := job.validateWith(bodyCheck{verified: newVerifiedSet(bodies), required: true}); err != nil {
 		return nil, err
@@ -175,13 +175,7 @@ func EncodeR2Stored(job R2, bodies []VerifiedBody, lost []int) ([]byte, error) {
 	if n := encodedSize(len(b), lengths); n > job.Reservation {
 		return nil, codeErr(CodeRequestTooLarge, "r2", "is %d bytes encoded; its reservation is %d", n, job.Reservation)
 	}
-	if len(lost) == 0 {
-		return b, nil
-	}
-	for _, k := range lost {
-		stored.Steps[k-1].Result.BodiesUnstorable = false
-	}
-	return Canonical(stored)
+	return b, nil
 }
 
 // DecodeR2Stored decodes and validates one stored R2 record: its canonical

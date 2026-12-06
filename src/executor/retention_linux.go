@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -11,8 +12,9 @@ import (
 
 // retainLocked shares admission's lock with Get and every transition. An actor
 // or submission pins its file until its in-flight effects have returned.
-// Charges come from facts-only loads; each final job's retention decision
-// loads its bodies, because JobRetention and JobDeletable read them. Under
+// Charges come from facts-only loads. A final job's retention decision needs
+// its bodies (JobRetention and JobDeletable read them), so a job holding body
+// files is loaded only when JobRetention plans a removal for it. Under
 // pressure the freed body files are unlinked here, before admission recounts.
 func (s *Service) retainLocked(reservation int64) error {
 	if s.stopping {
@@ -27,8 +29,7 @@ func (s *Service) retainLocked(reservation int64) error {
 		return err
 	}
 	type finalJob struct {
-		id     string
-		at     time.Time
+		facts  ap.R2
 		charge int64
 	}
 	var finals []finalJob
@@ -47,15 +48,16 @@ func (s *Service) retainLocked(reservation int64) error {
 			if err != nil {
 				return err
 			}
-			finals = append(finals, finalJob{job.RequestID, *job.FinalAt, charge})
+			finals = append(finals, finalJob{job, charge})
 		}
 		used += charge
 	}
 	sort.Slice(finals, func(i, j int) bool {
-		if finals[i].at.Equal(finals[j].at) {
-			return finals[i].id < finals[j].id
+		a, b := finals[i].facts, finals[j].facts
+		if a.FinalAt.Equal(*b.FinalAt) {
+			return a.RequestID < b.RequestID
 		}
-		return finals[i].at.Before(finals[j].at)
+		return a.FinalAt.Before(*b.FinalAt)
 	})
 	count := len(files)
 	pressured := false
@@ -63,7 +65,11 @@ func (s *Service) retainLocked(reservation int64) error {
 		bodyPressure := reservation > 0 && used+reservation > s.budgetLimit
 		countPressure := reservation > 0 && count >= s.jobFileLimit
 		pressured = pressured || bodyPressure || countPressure
-		job, err := s.store.Load(final.id)
+		now := ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}
+		if len(ap.StoredBodies(final.facts)) > 0 && ap.JobRetention(bodyPlanView(final.facts), now, bodyPressure) == nil {
+			continue // its bodies stay, and a job with bodies is not deletable
+		}
+		job, err := s.store.Load(final.facts.RequestID)
 		if err != nil {
 			return err
 		}
@@ -185,7 +191,7 @@ func (s *Service) retainJobLocked(job ap.R2, bodyPressure, countPressure bool) (
 		if command == nil {
 			break
 		}
-		next, answer := ap.ApplyJob(job, command, now, s.epoch)
+		next, answer := ap.ApplyJobVerified(job, command, now, s.epoch, s.store.VerifiedBodies(job.RequestID))
 		if answer.Refused != "" || !answer.Changed {
 			return job, false, ErrReportAuthLost
 		}
@@ -211,4 +217,20 @@ func (s *Service) retainJobLocked(job ap.R2, bodyPressure, countPressure bool) (
 	delete(s.jobNudges, job.RequestID)
 	delete(s.waitJobs, job.RequestID)
 	return job, true, nil
+}
+
+// bodyPlanView stands a one-byte body in for each body file of facts, so
+// JobRetention plans on it as on the full record. It is never committed.
+func bodyPlanView(facts ap.R2) ap.R2 {
+	facts.Steps = slices.Clone(facts.Steps)
+	for _, ref := range ap.StoredBodies(facts) {
+		r := *facts.Steps[ref.Ordinal-1].Result
+		if ref.Stderr {
+			r.Stderr = []byte{0}
+		} else {
+			r.Stdout = []byte{0}
+		}
+		facts.Steps[ref.Ordinal-1].Result = &r
+	}
+	return facts
 }

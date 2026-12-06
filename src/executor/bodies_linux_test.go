@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -187,7 +188,10 @@ func TestBodyStoreStoredForm(t *testing.T) {
 	}
 }
 
-// The stored form of a fixed job, its record and both body files, is pinned.
+var updateGolden = flag.Bool("update", false, "rewrite testdata/stored-form")
+
+// The stored form of a fixed job, its record and its body files, is pinned.
+// A deliberate change: go test -run TestBodyStoreGolden -update ./src/executor/
 func TestBodyStoreGolden(t *testing.T) {
 	local, s, dir := jobStore(t)
 	job := twoStepJob(t, 1)
@@ -197,16 +201,29 @@ func TestBodyStoreGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden := filepath.Join("testdata", "stored-form")
-	entries, err := os.ReadDir(golden)
-	if err != nil {
-		t.Fatal(err)
-	}
 	got := bodyFiles(t, local)
 	record, err := os.ReadFile(filepath.Join(dir, ap.JobKey(job.RequestID)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	got[ap.JobKey(job.RequestID)] = record
+	if *updateGolden {
+		if err := os.RemoveAll(golden); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(golden, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range got {
+			if err := os.WriteFile(filepath.Join(golden, name), body, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	entries, err := os.ReadDir(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(entries) != len(got) || len(got) != 4 {
 		t.Fatalf("%d golden files; stored %d", len(entries), len(got))
 	}
@@ -475,14 +492,63 @@ func TestBodyStoreStartupLostAndSweep(t *testing.T) {
 			if uncounted, err := s.UncountedBytes(); err != nil || uncounted != keptBytes {
 				t.Fatal("uncounted", uncounted, keptBytes, err)
 			}
-			// The job reports and settles on; the record keeps the flag it was committed with.
+			// Startup never rewrites a record.
+			jobRecord := filepath.Join(dir, ap.JobKey(job.RequestID))
+			if stored, err := ap.DecodeR2Stored(mustRead(t, jobRecord)); err != nil || stored.Steps[0].Result.BodiesUnstorable {
+				t.Fatal("startup rewrote the record", err)
+			}
+			// The job's next commit records the loss, sizes and digests
+			// kept, and the lost result's files become unreferenced.
 			settled := applyFixture(t, got, ap.SettleReport{Result: ap.ReportResult{State: ap.ReportAcked}}, st.T0)
 			if err := s.Commit(settled); err != nil {
 				t.Fatal(err)
 			}
-			stored, err := ap.DecodeR2Stored(mustRead(t, filepath.Join(dir, ap.JobKey(job.RequestID))))
-			if err != nil || stored.Steps[0].Result.BodiesUnstorable {
-				t.Fatal("record rewritten for a lost body", err)
+			stored, err := ap.DecodeR2Stored(mustRead(t, jobRecord))
+			if r := stored.Steps[0].Result; err != nil || !r.BodiesUnstorable || r.StdoutSHA256 != sha256Hex(out1) || r.StderrBytes != 4 {
+				t.Fatal("the loss was not recorded", err)
+			}
+			if uncounted, _ := s.UncountedBytes(); uncounted != keptBytes {
+				t.Fatal("the lost result's files are no longer charged", uncounted, keptBytes)
+			}
+			if err := s.DrainBodies(); err != nil {
+				t.Fatal(err)
+			}
+			q := streamName(quarantined, 1, false, []byte("q"))
+			if files := bodyFiles(t, local); len(files) != 2 || files[q] == nil || files[streamName(job, 2, false, out2)] == nil {
+				t.Fatal("the lost result's files stayed", files)
+			}
+			if uncounted, _ := s.UncountedBytes(); uncounted != 1 {
+				t.Fatal("uncounted after the drain", uncounted)
+			}
+			// Its charge is the inline formula's for the durably lost result.
+			facts, err := s.LoadFacts(job.RequestID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			full, err := s.Load(job.RequestID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := s.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range list {
+				if f.RequestID == job.RequestID {
+					if charge, err := R2FinalCharge(facts, f.BodyLengths); err != nil || charge != oldFinalCharge(t, full) {
+						t.Fatal("charge", charge, oldFinalCharge(t, full), err)
+					}
+				}
+			}
+			// A restart reads the recorded loss without a lost set.
+			s.Close()
+			s, err = local.OpenJobStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			again, err := s.Load(job.RequestID)
+			if err != nil || !again.Steps[0].Result.BodiesUnstorable || !bytes.Equal(again.Steps[1].Result.Stdout, out2) || s.BodyCounts().Lost != 0 {
+				t.Fatal("restart after the recorded loss", err, s.BodyCounts())
 			}
 			// Row 12: a deleted job's leftover files are unlinked later.
 			if err := s.Remove(job.RequestID); err != nil {
@@ -491,7 +557,7 @@ func TestBodyStoreStartupLostAndSweep(t *testing.T) {
 			if err := s.DrainBodies(); err != nil {
 				t.Fatal(err)
 			}
-			if files := bodyFiles(t, local); len(files) != 1 || files[streamName(quarantined, 1, false, []byte("q"))] == nil {
+			if files := bodyFiles(t, local); len(files) != 1 || files[q] == nil {
 				t.Fatal("leftovers", files)
 			}
 		})
@@ -574,6 +640,15 @@ func TestBodyDeletion(t *testing.T) {
 			requireBodyFiles(t, local, map[string][]byte{streamName(job, 1, false, body): body})
 			unlinks, held := 0, false
 			var fail error
+			var logged []string
+			store.logf = func(format string, args ...any) {
+				if !store.bodyMu.TryLock() {
+					t.Error("logged under bodyMu")
+				} else {
+					store.bodyMu.Unlock()
+				}
+				logged = append(logged, fmt.Sprintf(format, args...))
+			}
 			store.bodyUpdate = func(fn func(*securestate.Transaction) error) error {
 				unlinks++
 				if held = !s.mu.TryLock(); !held {
@@ -628,18 +703,29 @@ func TestBodyDeletion(t *testing.T) {
 				}
 			case "definite":
 				counts := store.BodyCounts()
-				if err != nil || counts.PendingFiles != 1 || counts.UnlinkFailures != 1 {
-					t.Fatalf("definite failure: %v %+v", err, counts)
+				if err != nil || counts.PendingFiles != 1 || counts.UnlinkFailures != 1 || len(logged) != 1 {
+					t.Fatalf("definite failure: %v %+v %q", err, counts, logged)
 				}
 				if uncounted, _ := store.UncountedBytes(); uncounted != int64(len(body)) {
 					t.Fatal("pending bytes not charged", uncounted)
 				}
-				if err := s.retainDue(); err != nil || store.BodyCounts().UnlinkFailures != 2 {
-					t.Fatal("not retried", err)
+				// Backoff: retried after 1, 2 and 4 skipped drains; logged once.
+				for range 10 {
+					if err := s.retainDue(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if counts := store.BodyCounts(); counts.UnlinkFailures != 4 || counts.PendingFiles != 1 || len(logged) != 1 {
+					t.Fatalf("backoff: %+v, %d log lines", counts, len(logged))
 				}
 				fail = nil
-				if err := s.retainDue(); err != nil || store.BodyCounts().PendingFiles != 0 {
-					t.Fatal("retry", err)
+				for range 9 {
+					if err := s.retainDue(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if store.BodyCounts().PendingFiles != 0 {
+					t.Fatal("not retried after the backoff")
 				}
 				requireBodyFiles(t, local, nil)
 				if uncounted, _ := store.UncountedBytes(); uncounted != 0 {
@@ -658,7 +744,7 @@ func TestBodyDeletion(t *testing.T) {
 				defer reopened.Close()
 				requireBodyFiles(t, local, nil)
 				s.store = reopened
-				response, _, err := s.awaitSnapshot([]string{job.RequestID})
+				response, _, err := s.awaitSnapshot([]string{job.RequestID}, true)
 				if err != nil || response.Items[0].Job.ResultStatus != "result_expired" {
 					t.Fatal("await after restart", response, err)
 				}
@@ -791,7 +877,7 @@ func TestReadersLoadFactsOnly(t *testing.T) {
 		if _, err := s.List(executorwire.ListRequest{ProtoVersion: executorwire.Proto, Kind: executorwire.KindList, Limit: 10}); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.awaitSnapshot([]string{id}); err != nil {
+		if _, _, err := s.awaitSnapshot([]string{id}, true); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.refreshWaiter(); err != nil {
@@ -823,7 +909,7 @@ func TestReadersLoadFactsOnly(t *testing.T) {
 		if _, err := s.Get(get); err != nil {
 			t.Fatal(err)
 		}
-		response, _, err := s.awaitSnapshot([]string{id})
+		response, _, err := s.awaitSnapshot([]string{id}, true)
 		if err != nil || string(response.Items[0].Job.Results[0].Stdout) != "output" {
 			t.Fatal("final await", err)
 		}

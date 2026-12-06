@@ -113,7 +113,7 @@ func TestRetentionAgeRestartAndDeliveryRace(t *testing.T) {
 	}
 	defer reopened.Close()
 	s.store = reopened
-	response, _, err := s.awaitSnapshot([]string{job.RequestID})
+	response, _, err := s.awaitSnapshot([]string{job.RequestID}, true)
 	if err != nil || response.Items[0].Job.ResultStatus != "result_expired" {
 		t.Fatal(response, err)
 	}

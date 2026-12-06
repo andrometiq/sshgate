@@ -145,7 +145,7 @@ func TestCommandJobTinyCaptureRetainsJailRemediationAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(next.Close)
-	response, _, err := next.awaitSnapshot([]string{job.RequestID})
+	response, _, err := next.awaitSnapshot([]string{job.RequestID}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

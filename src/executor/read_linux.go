@@ -79,8 +79,13 @@ func (s *Service) Await(ctx context.Context, request executorwire.AwaitRequest) 
 		if err := ctx.Err(); err != nil {
 			return executorwire.Response{}, err
 		}
-		response, complete, err := s.awaitSnapshot(request.RequestIDs)
-		if err != nil || complete || s.clock.Elapsed() >= deadline {
+		response, complete, err := s.awaitSnapshot(request.RequestIDs, false)
+		if err == nil && !complete && s.clock.Elapsed() >= deadline {
+			// The wait expired: this answer is returned, so it carries bodies.
+			response, _, err = s.awaitSnapshot(request.RequestIDs, true)
+			return response, err
+		}
+		if err != nil || complete {
 			return response, err
 		}
 		select {
@@ -91,11 +96,15 @@ func (s *Service) Await(ctx context.Context, request executorwire.AwaitRequest) 
 	}
 }
 
-func (s *Service) awaitSnapshot(ids []string) (executorwire.Response, bool, error) {
+// awaitSnapshot reads every item without its bodies, then attaches the final
+// jobs' results only if this snapshot is returned: when it is complete or
+// last. A poll that is thrown away copies no body under the lock.
+func (s *Service) awaitSnapshot(ids []string, last bool) (executorwire.Response, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	response := executorwire.Response{ProtoVersion: executorwire.Proto, Kind: executorwire.KindAwait, OK: true}
 	results := make([][]ap.StepResult, len(ids))
+	var attach []int
 	complete := true
 	for i, id := range ids {
 		item := executorwire.Item{RequestID: id}
@@ -125,21 +134,29 @@ func (s *Service) awaitSnapshot(ids []string) (executorwire.Response, bool, erro
 				}
 				break
 			}
-			// Only a final job's results carry bodies onto the wire.
-			if job, err = s.store.Load(id); err != nil {
-				return response, false, err
-			}
-			for _, step := range job.Steps {
-				if step.Result == nil {
-					break
-				}
-				results[i] = append(results[i], *step.Result)
-			}
-			if len(results[i]) != 0 {
-				view.ResultStatus, view.Hint = "result_withheld", "await this id alone"
-			}
+			attach = append(attach, i)
 		}
 		response.Items = append(response.Items, item)
+	}
+	if !complete && !last {
+		return response, false, nil
+	}
+	// Only a final job's results carry bodies onto the wire.
+	for _, i := range attach {
+		job, err := s.store.Load(ids[i])
+		if err != nil {
+			return response, false, err
+		}
+		for _, step := range job.Steps {
+			if step.Result == nil {
+				break
+			}
+			results[i] = append(results[i], *step.Result)
+		}
+		if len(results[i]) != 0 {
+			view := response.Items[i].Job
+			view.ResultStatus, view.Hint = "result_withheld", "await this id alone"
+		}
 	}
 	// Reserve every item's summary first, then admit bodies in request order.
 	body, err := executorwire.MarshalResponse(response)

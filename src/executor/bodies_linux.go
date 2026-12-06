@@ -27,6 +27,22 @@ type BodyCounts struct {
 	PendingBytes   int64 // their bytes, still charged
 }
 
+// bodyUpdate runs one body-store transaction (securestate.Store.Update).
+type bodyUpdate = func(func(*securestate.Transaction) error) error
+
+// pendingFile is a file to unlink. After a failed attempt it waits
+// retryDrains(failures) drains before the next one.
+type pendingFile struct {
+	size     int64
+	failures int
+	wait     int
+}
+
+// maxRetryDrains caps the backoff: about an hour of one-second ticks.
+const maxRetryDrains = 3600
+
+func retryDrains(failures int) int { return min(1<<min(failures-1, 12), maxRetryDrains) }
+
 type stagedBody struct {
 	name    string
 	ordinal int
@@ -77,9 +93,20 @@ func (s *JobStore) setStagedLocked(key string, staged []stagedBody) {
 
 func (s *JobStore) addPendingLocked(name string, size int64) {
 	if _, ok := s.pending[name]; !ok {
-		s.pending[name] = size
+		s.pending[name] = pendingFile{size: size}
 		s.pendingBytes += size
 	}
+}
+
+// takePendingLocked takes name off the pending list; it reports whether it
+// was there, with its size.
+func (s *JobStore) takePendingLocked(name string) (int64, bool) {
+	p, ok := s.pending[name]
+	if ok {
+		delete(s.pending, name)
+		s.pendingBytes -= p.size
+	}
+	return p.size, ok
 }
 
 // isDiskRefusal reports ENOSPC or EDQUOT before a body's rename: nothing was
@@ -120,34 +147,50 @@ func (s *JobStore) StageBodies(job ap.R2, ordinal int, result ap.StepResult) err
 			return fmt.Errorf("executor: step %d body does not match its digest", ordinal)
 		}
 		name := bodyName(key, stream.ref)
+		// A pending file of this name holds these very bytes (the name
+		// carries the digest): it is this body's file now, and no drain
+		// that has not yet reached it may unlink it (DrainBodies re-checks).
 		s.bodyMu.Lock()
 		err := s.bodyAvailableLocked()
+		size, wasPending := int64(0), false
+		if err == nil {
+			size, wasPending = s.takePendingLocked(name)
+		}
 		s.bodyMu.Unlock()
 		if err != nil {
 			return err
 		}
 		err = s.bodyUpdate(func(tx *securestate.Transaction) error { return tx.WriteFile(name, verified.Bytes(), int(limit)) })
-		if err = s.indexStaged(key, stagedBody{name: name, ordinal: ordinal, body: verified}, err); err != nil {
+		switch {
+		case errors.Is(err, securestate.ErrCommitUncertain):
+			s.bodyMu.Lock()
+			s.bodyPoisoned = true
+			s.bodyMu.Unlock()
+			return err
+		case err != nil:
+			if isDiskRefusal(err) {
+				s.logf("executor: %s step %d: body not stored (%v); the result commits without its bodies", name, ordinal, err)
+			}
+			s.bodyMu.Lock()
+			if isDiskRefusal(err) {
+				s.counts.DiskRefusals++
+			}
+			if wasPending {
+				s.addPendingLocked(name, size)
+			}
+			s.bodyMu.Unlock()
+			return err
+		}
+		if err := s.indexStaged(key, stagedBody{name: name, ordinal: ordinal, body: verified}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *JobStore) indexStaged(key string, staged stagedBody, err error) error {
+func (s *JobStore) indexStaged(key string, staged stagedBody) error {
 	s.bodyMu.Lock()
 	defer s.bodyMu.Unlock()
-	switch {
-	case errors.Is(err, securestate.ErrCommitUncertain):
-		s.bodyPoisoned = true
-		return err
-	case isDiskRefusal(err):
-		s.counts.DiskRefusals++
-		s.logf("executor: %s step %d: body not stored (%v); the result commits without its bodies", staged.name, staged.ordinal, err)
-		return err
-	case err != nil:
-		return err
-	}
 	// An owner stop or a poisoned store refuses the result commit; the file
 	// is unreferenced and the next startup sweeps it.
 	if err := s.bodyAvailableLocked(); err != nil {
@@ -158,15 +201,22 @@ func (s *JobStore) indexStaged(key string, staged stagedBody, err error) error {
 	return nil
 }
 
-// DrainBodies unlinks the pending files in one batch with one directory
-// fsync, holding only the body store's locks. A definite failure leaves its
-// file pending, counted and logged, to be retried; an uncertain one poisons
-// the store and is returned.
+// DrainBodies unlinks the pending files that are due, in one batch with one
+// directory fsync, holding only the body store's locks. A definite refusal
+// splits the batch, so one bad file costs a few batches, not an fsync per
+// file. A file that still fails stays pending and charged, is counted, logged
+// on its first failure, and retried after a backoff; an uncertain unlink
+// poisons the store and is returned.
 func (s *JobStore) DrainBodies() error {
 	s.bodyMu.Lock()
 	err := s.bodyAvailableLocked()
-	names := make([]string, 0, len(s.pending))
-	for name := range s.pending {
+	var names []string
+	for name, p := range s.pending {
+		if p.wait > 0 {
+			p.wait--
+			s.pending[name] = p
+			continue
+		}
 		names = append(names, name)
 	}
 	s.bodyMu.Unlock()
@@ -174,51 +224,82 @@ func (s *JobStore) DrainBodies() error {
 		return err
 	}
 	slices.Sort(names)
-	removed := names
-	err = s.bodyUpdate(func(tx *securestate.Transaction) error { return tx.RemoveNames(names) })
+	var removed []string
 	failed := map[string]error{}
-	if err != nil && !errors.Is(err, securestate.ErrCommitUncertain) {
-		// Nothing was unlinked. One at a time, so a bad file holds back no other.
-		removed = nil
-		err = s.bodyUpdate(func(tx *securestate.Transaction) error {
-			for _, name := range names {
-				switch err := tx.Remove(name); {
-				case err == nil, errors.Is(err, securestate.ErrNotFound):
-					removed = append(removed, name)
-				case errors.Is(err, securestate.ErrCommitUncertain):
-					return err
-				default:
-					failed[name] = err
-				}
-			}
-			return nil
-		})
-		if err != nil && !errors.Is(err, securestate.ErrCommitUncertain) {
-			for _, name := range names {
-				if !slices.Contains(removed, name) {
-					failed[name] = err
-				}
-			}
-			err = nil
-		}
-	}
+	err = s.bodyUpdate(func(tx *securestate.Transaction) error {
+		// Staging may have taken a name back since the snapshot; staging's
+		// own write waits for this transaction.
+		s.bodyMu.Lock()
+		names = slices.DeleteFunc(names, func(name string) bool { _, ok := s.pending[name]; return !ok })
+		s.bodyMu.Unlock()
+		var err error
+		removed, err = removeNames(tx, names, failed)
+		return err
+	})
+	var logs []string
 	s.bodyMu.Lock()
-	defer s.bodyMu.Unlock()
 	if errors.Is(err, securestate.ErrCommitUncertain) {
 		s.bodyPoisoned = true
+		s.bodyMu.Unlock()
 		return err
 	}
-	for _, name := range removed {
-		if size, ok := s.pending[name]; ok {
-			s.pendingBytes -= size
-			delete(s.pending, name)
+	if err != nil {
+		// The transaction itself failed: nothing in it was unlinked.
+		removed = nil
+		for _, name := range names {
+			failed[name] = err
 		}
 	}
+	for _, name := range removed {
+		s.takePendingLocked(name)
+	}
 	for name, cause := range failed {
+		p, ok := s.pending[name]
+		if !ok {
+			continue
+		}
 		s.counts.UnlinkFailures++
-		s.logf("executor: %s: unlink failed (%v); it stays pending", name, cause)
+		p.failures++
+		p.wait = retryDrains(p.failures)
+		s.pending[name] = p
+		if p.failures == 1 {
+			logs = append(logs, fmt.Sprintf("executor: %s: unlink failed (%v); it stays pending and is retried with backoff", name, cause))
+		}
+	}
+	s.bodyMu.Unlock()
+	for _, line := range logs {
+		s.logf("%s", line)
 	}
 	return nil
+}
+
+// removeNames unlinks names with RemoveNames, which refuses a whole batch
+// before its first unlink. After a definite refusal it splits the batch; a
+// single name that is already gone counts as removed.
+func removeNames(tx *securestate.Transaction, names []string, failed map[string]error) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	err := tx.RemoveNames(names)
+	switch {
+	case err == nil:
+		return names, nil
+	case errors.Is(err, securestate.ErrCommitUncertain):
+		return nil, err
+	case len(names) == 1:
+		if errors.Is(err, securestate.ErrNotFound) {
+			return names, nil
+		}
+		failed[names[0]] = err
+		return nil, nil
+	}
+	half := len(names) / 2
+	first, err := removeNames(tx, names[:half], failed)
+	if err != nil {
+		return first, err
+	}
+	second, err := removeNames(tx, names[half:], failed)
+	return append(first, second...), err
 }
 
 // BodyCounts returns the counters.
@@ -230,11 +311,12 @@ func (s *JobStore) BodyCounts() BodyCounts {
 	return counts
 }
 
-// loadBodies verifies every body the records name, in one View, then removes
-// every file no record names in one batch (§5). A missing, oversize or
-// mismatched body makes its result read as bodies_unstorable; any other read
-// error refuses startup. A quarantined job's files and a lost result's files
-// are kept, and charged, until the job's files are deleted.
+// loadBodies verifies every body the records name, in one View, then puts
+// every file no record names on the pending list, for one batch (§5). A
+// missing, oversize or mismatched body makes its result read as
+// bodies_unstorable; any other read error refuses startup. A lost result's
+// other file is kept, and charged, until the job's next commit records the
+// loss; a quarantined job's files are kept until they are deleted by hand.
 func (s *JobStore) loadBodies(l *Local, facts map[string]ap.R2) error {
 	var names []string
 	err := s.bodyDisk.View(func(tx *securestate.Transaction) error {
@@ -257,30 +339,30 @@ func (s *JobStore) loadBodies(l *Local, facts map[string]ap.R2) error {
 	if err != nil {
 		return err
 	}
-	var sweep []string
 	for _, name := range names {
-		key, _ := bodyKey(name)
+		key, _ := bodyKey(name) // every name parsed in the View above
 		entry, ok := s.files[key]
-		switch {
-		case !ok || !entry.Quarantined && !referenced(key, facts[key], name):
-			sweep = append(sweep, name)
-		case entry.Quarantined || !slices.Contains(entry.names, name):
-			var stat unix.Stat_t
-			if err := unix.Fstatat(int(l.bodies.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-				return err
-			}
-			if entry.kept == nil {
-				entry.kept = make(map[string]int64)
-				s.files[key] = entry
-			}
-			entry.kept[name] = stat.Size
-			s.keptBytes += stat.Size
+		served := ok && !entry.Quarantined && slices.Contains(entry.names, name)
+		if served {
+			continue
 		}
+		var stat unix.Stat_t
+		if err := unix.Fstatat(int(l.bodies.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if !ok || !entry.Quarantined && !referenced(key, facts[key], name) {
+			// Swept by OpenJobStore's first drain.
+			s.addPendingLocked(name, stat.Size)
+			continue
+		}
+		if entry.kept == nil {
+			entry.kept = make(map[string]int64)
+			s.files[key] = entry
+		}
+		entry.kept[name] = stat.Size
+		s.keptBytes += stat.Size
 	}
-	if len(sweep) == 0 {
-		return nil
-	}
-	return s.bodyDisk.Update(func(tx *securestate.Transaction) error { return tx.RemoveNames(sweep) })
+	return nil
 }
 
 func referenced(key string, job ap.R2, name string) bool {

@@ -168,7 +168,7 @@ func TestCommandJobSingleFlightAndDelivery(t *testing.T) {
 	if dispatches.Load() != 1 || claims.Load() != 1 || j.FinalAt == nil || string(j.Steps[0].Result.Stdout) != "retained" {
 		t.Fatalf("dispatches=%d claims=%d job=%+v", dispatches.Load(), claims.Load(), j)
 	}
-	response, _, err := s.awaitSnapshot([]string{j.RequestID})
+	response, _, err := s.awaitSnapshot([]string{j.RequestID}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

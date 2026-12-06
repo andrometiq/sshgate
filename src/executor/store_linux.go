@@ -41,8 +41,10 @@ type storedJob struct {
 	record []byte
 	bodies []approvalplan.VerifiedBody // the bodies the record serves, with their file names
 	names  []string
-	lost   []int            // results read as bodies_unstorable: a body file was lost or damaged
-	kept   map[string]int64 // files kept but not served: a lost result's other file, or a quarantined job's
+	// lost are results whose body file was found lost or damaged at startup:
+	// they read as bodies_unstorable, and the job's next commit records them so.
+	lost []int
+	kept map[string]int64 // files kept but not served: a lost result's other file, or a quarantined job's
 }
 
 // JobStore owns the write-through snapshot of the locked job directory and
@@ -62,20 +64,24 @@ type JobStore struct {
 	bodyMu       sync.Mutex // taken after mu; guards the fields below
 	bodyDisk     *securestate.Store
 	staged       map[string][]stagedBody // by job key: durable, not yet named by a record
-	pending      map[string]int64        // body files to unlink, after their record stopped naming them
+	pending      map[string]pendingFile  // body files to unlink, after their record stopped naming them
 	pendingBytes int64
 	counts       BodyCounts
 	bodyPoisoned bool
 	bodyClosed   bool
 	// bodyUpdate is the body side's seam, as update is the job side's.
-	bodyUpdate func(func(*securestate.Transaction) error) error
+	bodyUpdate bodyUpdate
 	logf       func(string, ...any)
 }
 
 // OpenJobStore opens both directories, then loads, verifies and sweeps them
 // before any actor exists (C2-bodyfile §5). Only content failures are
 // quarantined or read as lost; unsafe objects and read errors refuse startup.
-func (l *Local) OpenJobStore() (*JobStore, error) {
+func (l *Local) OpenJobStore() (*JobStore, error) { return l.openJobStore(nil) }
+
+// openJobStore takes a test seam over the body side's updates, so a startup
+// failure can be injected.
+func (l *Local) openJobStore(wrap func(bodyUpdate) bodyUpdate) (*JobStore, error) {
 	disk, err := l.OpenStore()
 	if err != nil {
 		return nil, err
@@ -86,10 +92,17 @@ func (l *Local) OpenJobStore() (*JobStore, error) {
 		return nil, err
 	}
 	s := &JobStore{disk: disk, files: make(map[string]storedJob), update: disk.Update,
-		bodyDisk: bodyDisk, staged: make(map[string][]stagedBody), pending: make(map[string]int64), bodyUpdate: bodyDisk.Update, logf: log.Printf}
+		bodyDisk: bodyDisk, staged: make(map[string][]stagedBody), pending: make(map[string]pendingFile), bodyUpdate: bodyDisk.Update, logf: log.Printf}
+	if wrap != nil {
+		s.bodyUpdate = wrap(s.bodyUpdate)
+	}
 	facts, err := s.loadRecords(l)
 	if err == nil {
 		err = s.loadBodies(l, facts)
+	}
+	if err == nil {
+		// The sweep's batch: a definite failure stays pending (§6 row 11).
+		err = s.DrainBodies()
 	}
 	if err != nil {
 		disk.Close()
@@ -275,7 +288,14 @@ func (s *JobStore) Commit(job approvalplan.R2) error {
 	if err != nil {
 		return err
 	}
-	next, err := servedEntry(key, job, record, verified)
+	available := make(map[string]bool, len(old.names)+len(staged))
+	for _, name := range old.names {
+		available[name] = true
+	}
+	for _, b := range staged {
+		available[b.name] = true
+	}
+	next, err := servedEntry(key, job, record, verified, available)
 	if err != nil {
 		return err
 	}
@@ -291,22 +311,18 @@ func (s *JobStore) Commit(job approvalplan.R2) error {
 	if err != nil {
 		return s.mutationError(err)
 	}
-	next.lost = old.lost
-	if job.BodiesRemoved == nil {
-		next.kept = old.kept
-	}
-	// The files this record no longer names are unlinked later (§7): the old
-	// record's, and those staged for a step that now has a result.
+	// The record now says what the lost view said: no lost set remains,
+	// and a lost result's other file is named by nothing. The files this
+	// record no longer names are unlinked later (§7): the old record's, the
+	// kept ones, and those staged for a step that now has a result.
 	unlink := make(map[string]int64)
 	for i, name := range old.names {
 		unlink[name] = int64(old.bodies[i].Len())
 	}
-	if next.kept == nil {
-		for name, size := range old.kept {
-			unlink[name] = size
-		}
-		s.keptBytes -= keptSize(old.kept)
+	for name, size := range old.kept {
+		unlink[name] = size
 	}
+	s.keptBytes -= keptSize(old.kept)
 	s.bodyMu.Lock()
 	var waiting []stagedBody
 	for _, b := range s.staged[key] {
@@ -329,8 +345,10 @@ func (s *JobStore) Commit(job approvalplan.R2) error {
 }
 
 // servedEntry is the entry for record: the bodies job serves, each the
-// verified body of its digest, and their file names.
-func servedEntry(key string, job approvalplan.R2, record []byte, verified []approvalplan.VerifiedBody) (storedJob, error) {
+// verified body of its digest, and their file names, each of which must be
+// committed already or staged (available): a body equal to another step's
+// is not its file.
+func servedEntry(key string, job approvalplan.R2, record []byte, verified []approvalplan.VerifiedBody, available map[string]bool) (storedJob, error) {
 	byDigest := make(map[string]approvalplan.VerifiedBody, len(verified))
 	for _, v := range verified {
 		byDigest[v.Digest()] = v
@@ -338,11 +356,12 @@ func servedEntry(key string, job approvalplan.R2, record []byte, verified []appr
 	entry := storedJob{JobFile: JobFile{Key: key, RequestID: job.RequestID, EncodedBytes: int64(len(record))}, record: record}
 	for _, ref := range approvalplan.StoredBodies(job) {
 		body, ok := byDigest[ref.Digest]
-		if !ok {
-			return storedJob{}, fmt.Errorf("executor: step %d has no verified body", ref.Ordinal)
+		name := bodyName(key, ref)
+		if !ok || !available[name] {
+			return storedJob{}, fmt.Errorf("executor: step %d's body %s was not staged", ref.Ordinal, name)
 		}
 		entry.bodies = append(entry.bodies, body)
-		entry.names = append(entry.names, bodyName(key, ref))
+		entry.names = append(entry.names, name)
 		entry.BodyLengths = append(entry.BodyLengths, body.Len())
 	}
 	return entry, nil

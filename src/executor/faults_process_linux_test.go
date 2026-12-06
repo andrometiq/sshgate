@@ -269,7 +269,7 @@ func (r *faultRig) await() executorwire.Item {
 		r.t.Fatal(err)
 	}
 	defer service.Close()
-	response, _, err := service.awaitSnapshot([]string{r.id})
+	response, _, err := service.awaitSnapshot([]string{r.id}, true)
 	if err != nil || len(response.Items) != 1 || response.Items[0].Job == nil {
 		r.t.Fatalf("await: %+v %v", response, err)
 	}

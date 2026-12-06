@@ -103,7 +103,7 @@ func TestCommandJobClaimCorruptBeforeSecondStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer next.Close()
-	response, _, err := next.awaitSnapshot([]string{got.RequestID})
+	response, _, err := next.awaitSnapshot([]string{got.RequestID}, true)
 	if err != nil || !response.Items[0].Job.Partial {
 		t.Fatal(response, err)
 	}
@@ -317,7 +317,7 @@ func commandArtifacts(t *testing.T, transport commandSSHFunc) {
 	}
 	waitCommand(t, s, job.RequestID, commandFinal)
 	s.Close()
-	response, _, err := s.awaitSnapshot([]string{job.RequestID})
+	response, _, err := s.awaitSnapshot([]string{job.RequestID}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

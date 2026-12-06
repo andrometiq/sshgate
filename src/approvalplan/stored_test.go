@@ -345,20 +345,28 @@ func TestLostView(t *testing.T) {
 	if kept.BodiesUnstorable || kept.Stdout == nil {
 		t.Fatal("LostView changed the job it was given")
 	}
-	// The view encodes to the record as committed, with only the bodies
-	// still on disk.
+	// A commit on the view records the loss: the lost result is stored as
+	// bodies_unstorable, sizes and digests kept, and names no file.
 	rest := []VerifiedBody{VerifyBody(second)}
-	if got, err := EncodeR2Stored(view, rest, []int{1}); err != nil || !bytes.Equal(got, committed) {
-		t.Fatalf("the lost view does not encode as committed: %v", err)
-	}
-	// So does a later transition on it.
 	next, ans := ApplyJobVerified(view, MarkStep{Ordinal: 3}, Now{Wall: t0}, epochA, rest)
 	if !ans.Changed {
 		t.Fatal(ans)
 	}
-	_, facts := storeAndDecode(t, next, rest, []int{1})
-	if facts.Steps[0].Result.BodiesUnstorable || len(StoredBodies(facts)) != 3 {
-		t.Fatal("a transition on the lost view rewrote the lost result")
+	stored, facts := storeAndDecode(t, next, rest, []int{1})
+	got := facts.Steps[0].Result
+	if !got.BodiesUnstorable || got.StdoutSHA256 != kept.StdoutSHA256 || got.StderrBytes != kept.StderrBytes || len(StoredBodies(facts)) != 1 {
+		t.Fatalf("a commit on the lost view stored %+v, %d bodies", got, len(StoredBodies(facts)))
+	}
+	if bytes.Equal(stored, committed) {
+		t.Fatal("the lost view encoded as committed")
+	}
+	// The recorded loss needs no lost set from then on.
+	loadedNext, err := AttachBodies(facts, rest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := EncodeR2Stored(loadedNext, rest, nil); err != nil || !bytes.Equal(again, stored) {
+		t.Fatalf("the recorded loss does not round-trip: %v", err)
 	}
 	// A lost result names no body file, so the view loads with only the
 	// bodies still on disk.
@@ -384,5 +392,39 @@ func TestLostView(t *testing.T) {
 		if _, err := EncodeR2Stored(c.job, all, c.lost); err == nil {
 			t.Errorf("%s: EncodeR2Stored accepted lost %v", name, c.lost)
 		}
+	}
+}
+
+// A lost result's counts leave the output total once the loss is
+// recorded, so later output up to the job's cap still decodes at startup.
+func TestLostBodyThenOutputToTheCap(t *testing.T) {
+	job := worstJob(t)
+	mib := 1 << 20
+	if PermittedOutputBytes(job.Draft) != int64(8*mib) || StreamOutputCap(job.Draft) != int64(mib) {
+		t.Fatal("worstJob no longer holds 8 MiB in 1 MiB streams")
+	}
+	var verified []VerifiedBody
+	for i := range job.Steps {
+		var out []byte
+		if i < 9 { // step 1, then lost; steps 2-9 fill the 8 MiB the view leaves
+			out = bytes.Repeat([]byte{byte('a' + i)}, mib)
+		}
+		r := retained(out, nil)
+		r.Status, r.ExitCode = job.Steps[i].Result.Status, job.Steps[i].Result.ExitCode
+		job.Steps[i].Result = r
+		if i >= 1 && len(out) > 0 {
+			verified = append(verified, VerifyBody(out))
+		}
+	}
+	stored, err := EncodeR2Stored(LostView(job, []int{1}), verified, []int{1})
+	if err != nil {
+		t.Fatalf("EncodeR2Stored refused the view: %v", err)
+	}
+	facts, err := DecodeR2Stored(stored)
+	if err != nil {
+		t.Fatalf("EncodeR2Stored wrote a record DecodeR2Stored refuses: %v", err)
+	}
+	if !facts.Steps[0].Result.BodiesUnstorable || facts.Steps[0].Result.StdoutBytes != int64(mib) {
+		t.Fatal("the loss was not recorded with its counts")
 	}
 }

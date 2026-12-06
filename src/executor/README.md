@@ -25,7 +25,9 @@ digest and keeps every fact. Only a definite refusal (a size refusal, or ENOSPC
 or EDQUOT before a body's rename) retries the result without bodies; any other
 staging error is fatal and the step reads indeterminate. At startup a missing
 or damaged body file makes its step read `bodies_unstorable`, sizes and
-digests kept, and unreferenced files are removed. Lost
+digests kept, without rewriting the record; the job's next commit records the
+loss, and the result's other file is then removed. Unreferenced files are
+removed at startup. Lost
 report acknowledgements resend the same report from retained digests. Successful
 await writes queue a delivery fact for the actor; await reads do not write it.
 Close latches out commits, cancels effects, and joins the workers. Interrupted
@@ -43,8 +45,13 @@ Pressure reclaims oldest final jobs first. Active actors and submission handlers
 pin files; Get, admission, commits and deletion share the service lock. An await
 response delivered after file deletion is ignored. Every record change is
 durable; a body file is removed after its record says so, outside the service
-lock except under admission pressure, and a failed removal is retried and
-counted. Restart uses the persisted finality, delivery, removal and report slots.
+lock except under admission pressure, and a failed removal is counted, logged
+once, and retried with backoff. Restart uses the persisted finality, delivery,
+removal and report slots.
+
+The stored form is new and unreleased: on a machine that ran command jobs
+with an older build, clear `executor/` and `executor-bodies/` together, and
+never run an older binary over a newer store (its records quarantine).
 
 Wait answers remain wakeups: each actor's Get supplies the authoritative answer,
 including `not_found` after acknowledgement. A batch containing a missing signer
