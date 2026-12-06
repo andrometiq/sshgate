@@ -791,6 +791,10 @@ func loadAPIKey(path string) (string, error) {
 	return key, nil
 }
 
+// expectedOwnerUID is the uid an owner-only file must belong to. Tests
+// substitute it to present a foreign-owned file without root.
+var expectedOwnerUID = os.Geteuid
+
 func readOwnerFile(path, kind string) ([]byte, error) {
 	before, err := os.Lstat(path)
 	if err != nil {
@@ -799,7 +803,9 @@ func readOwnerFile(path, kind string) ([]byte, error) {
 	if before.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("%s %s is a symbolic link", kind, path)
 	}
-	f, err := os.Open(path)
+	// O_NOFOLLOW refuses a symlink swapped in after the Lstat; O_NONBLOCK keeps
+	// a planted FIFO from blocking the open (it is then refused as irregular).
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s %s: %w", kind, path, err)
 	}
@@ -819,7 +825,16 @@ func readOwnerFile(path, kind string) ([]byte, error) {
 		return nil, fmt.Errorf("%s %s is not a regular file", kind, path)
 	}
 	if mode := info.Mode().Perm(); mode&0o077 != 0 {
-		return nil, fmt.Errorf("%s %s has insecure mode %#o (group/world bits must be off)", kind, path, mode)
+		return nil, fmt.Errorf("%s %s has insecure mode %#o (group/world bits must be off; chmod 600 it)", kind, path, mode)
+	}
+	// The owner comes from the opened descriptor, so the owner and mode checks
+	// judge the file that is read; only its owner could flip that mode.
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil, fmt.Errorf("%s %s owner is unavailable", kind, path)
+	}
+	if stat.Uid != uint32(expectedOwnerUID()) {
+		return nil, fmt.Errorf("%s %s is owned by uid %d, not the effective uid %d", kind, path, stat.Uid, expectedOwnerUID())
 	}
 	raw, err := io.ReadAll(f)
 	if err != nil {

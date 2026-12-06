@@ -45,7 +45,8 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 > `feat/76-65-approval-lifecycle`. Its own `docs/BUILD-PLAN.md`, section "Release v0.2", is the
 > current status: what is merged, what is built but unmerged, what is designed but not built,
 > the open owner questions and how to resume. The rest of this section is the 2026-10-23
-> snapshot as seen from `main`; `main` itself is unchanged (v0.1.5).
+> snapshot as seen from `main`; `main`'s code has since changed only for v0.1.6 (two security
+> fixes carried from the integration branch, see `CHANGELOG.md`).
 
 Development is paused. This section says what works, what is half built, where it lives and
 what to do next. The step statuses further down describe `main`; work done on feature branches
@@ -58,7 +59,7 @@ The remote `wip/a10-5` and `wip/a8-1` still hold the older interrupted work in p
 finished versions are merged into the integration branch, so don't use the remote copies.
 
 **At a glance.**
-- **Fully working (on `main`):** the shipped baseline and #22 Phases 1–2 (v0.1.5).
+- **Fully working (on `main`):** the shipped baseline and #22 Phases 1–2 (v0.1.6).
 - **Built, reviewed and green on the integration branch:** most of the work item 2 approval
   lifecycle. The new approval code runs in the local Telegram signer and in the hosted
   signer's human plane. #22 P4.0 and the signer and MCP sides of the per-read network
@@ -76,7 +77,7 @@ waits for v0.3 ([ROADMAP.md](ROADMAP.md)). Detailed plans: [plans/v0.2/](plans/v
 
 | Branch | Holds | State |
 |---|---|---|
-| `main` | The shipped baseline and #22 Phases 1–2 (v0.1.5) | Working and tested. Unchanged since the last pause. |
+| `main` | The shipped baseline and #22 Phases 1–2 (v0.1.6) | Working and tested. Since the last pause, only the v0.1.6 security fixes. |
 | `feat/76-65-approval-lifecycle` | Work item 2 integration, plus #22 P4.0 and P4 lanes S and M (tip `bdd1427`) | `make test` green at the tip. Lane list below. |
 | `wi2/a12` | A12, cut from `bdd1427` | Commit 1 (`8f416ee`, the hosted v2 client) is committed, reviewed and race-tested. Commits 2–4 remain. |
 | `wi2/c2` | C2 commits a–d: the executor's Submit, JobNext, Claim, step, report and retention | Not merged. Waits for A12's proxy harness and an owner decision (below). |

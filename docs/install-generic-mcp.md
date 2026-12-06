@@ -15,7 +15,7 @@ Cursor, Gemini CLI, or a hand-written `mcpServers` config.
 ## 1. Build / install `sshgate-mcp`
 
 The MCP server is a Go binary. There are no tagged releases and no prebuilt
-binaries yet (the code line is v0.1.5), so build from a clone:
+binaries yet (the code line is v0.1.6), so build from a clone:
 
 ```sh
 git clone https://github.com/andrometiq/sshgate SSHGate
@@ -29,7 +29,7 @@ make sure that is on your `PATH`. It also copies the committed gate binary
 where `sshgate add` takes the gate it installs on each server. Confirm:
 
 ```sh
-sshgate-mcp --version   # e.g. sshgate-mcp v0.1.5
+sshgate-mcp --version   # e.g. sshgate-mcp v0.1.6
 ```
 
 You can also `go install` the MCP server straight from the default branch.

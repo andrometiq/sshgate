@@ -37,7 +37,7 @@ SLA-backed:
 
 ## Supported versions
 
-SSHGate is pre-1.0 and moves fast. The current code line is v0.1.5, and there
+SSHGate is pre-1.0 and moves fast. The current code line is v0.1.6, and there
 are no tagged releases yet. Security fixes land on the default branch (`main`);
 there are no maintenance branches. Run a recent `main`.
 

@@ -10,8 +10,11 @@ published; entries are ordered newest-first by version.
 
 ## [Unreleased]
 
+## [0.1.6]
+
 Phase 2 of the kernel read jail (work item #22): P2.1 and P2.2, released
-together.
+together, plus two security fixes carried over from the v0.2 work: an SSH
+library update and an owner check in the hosted signer.
 
 ### Added
 
@@ -33,6 +36,29 @@ together.
 
 ### Security
 
+- **A server can no longer hang or crash `sshgate-mcp`.** With
+  `golang.org/x/crypto` v0.52.0, a server that dropped the connection just
+  after the SSH session opened could leave the tool call running forever, with
+  `sshgate-mcp` at full CPU, and cancelling the call did not stop it. A server
+  that sent a malformed exit status (shorter than four bytes) crashed
+  `sshgate-mcp`. Both now end the call with an error. The `sshgate add`
+  bootstrap had the same exposure. Fixed by moving to `golang.org/x/crypto`
+  v0.55.0 (and `golang.org/x/sys` v0.45.0 -> v0.47.0), the newest that keeps
+  `go 1.25.0`. Nothing to do beyond updating: pull `main`, run
+  `make install-local` and restart Claude Code. The gate does not run SSH
+  sessions; it is rebuilt for the new version, and updating it on your
+  servers is optional.
+- **The hosted signer reads its API key file and bootstrap files only if it
+  owns them.** `sshgate-signer-server` refused a file that group or others
+  could read, but did not check who owned it. If a manual bootstrap wrote into
+  a directory other local users can write, one of them could plant the
+  bootstrap file first, and the TOTP secret in it became the operator's second
+  factor. The file must now belong to the account the server runs as, and a
+  named pipe is refused at once instead of hanging the start. `deploy.sh`
+  already creates both files as that account, so nothing to do beyond
+  updating. A hand-made setup that now stops with `is owned by uid N, not the
+  effective uid M` needs `chown` of that file to the account the server runs
+  as.
 - **The gate process seals itself while a jailed read runs.** It becomes
   non-dumpable right after the read's jail starts, so another process of the
   same user outside the jail can no longer reach the gate's own session file

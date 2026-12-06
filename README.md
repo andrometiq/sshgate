@@ -251,8 +251,8 @@ fails the rest stop.
 
 ## The kernel read jail
 
-New in 0.1.5. On a host that supports it, the gate runs every command the classifier calls a read
-inside a kernel jail (profile `ro-v1`):
+New in 0.1.5; host pinning and network-off reads (phase 2) are new in 0.1.6. On a host that
+supports it, the gate runs every command the classifier calls a read inside a kernel jail (profile `ro-v1`):
 
 - the command gets its own user, mount and IPC namespaces (it shares the host's PID namespace);
 - the host filesystem is mounted read-only; host `/tmp` and `/var/tmp` stay visible, read-only;
@@ -370,7 +370,7 @@ The full guide, including which tests need root or a disposable host, is
 
 ## Project status
 
-The code line is **v0.1.5**. There are no tagged releases yet; install from a clone of `main`.
+The code line is **v0.1.6**. There are no tagged releases yet; install from a clone of `main`.
 
 - **Working today:** Tier 1 (read-only) and Tier 2 (local Telegram signer), the eleven agent tools,
   human-only provisioning, standing grants, secret redaction and reveal, verified gate updates,

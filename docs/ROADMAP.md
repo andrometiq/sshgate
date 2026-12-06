@@ -25,10 +25,10 @@ and rely on continuously — the bar is "as unremarkable to run in production as
 the OS itself," not "it works for us." Until then every version is `v0.x`, and
 the version number must never imply the product is finished.
 
-**The current code line is v0.1.5** (the `VERSION` file). There are no git tags
+**The current code line is v0.1.6** (the `VERSION` file). There are no git tags
 or GitHub releases yet; install from a clone (see [INSTALL.md](../INSTALL.md)).
-v0.1.5 contains the shipped baseline listed under *Already shipped* below, and
-**phase 1 of the kernel read jail (#22)** — see
+v0.1.6 contains the shipped baseline listed under *Already shipped* below,
+**phases 1 and 2 of the kernel read jail (#22)** and two security fixes — see
 [CHANGELOG.md](../CHANGELOG.md).
 
 **The next milestone is v0.2, the "daily-usable" release. It is not cut.** v0.2
@@ -61,8 +61,8 @@ described under *Next (unscheduled)*.
 
 - **Read jail (#22).** The kernel jail is the read-only wall for reads, and it
   replaced the earlier plan to execute reads from a parsed `argv` without a
-  shell. Phase 1 is built and in v0.1.5; phases 2–7 are work item 1 of
-  [BUILD-PLAN.md](BUILD-PLAN.md).
+  shell. Phase 1 is built and in v0.1.5, phase 2 in v0.1.6; phases 3–7 are
+  work item 1 of [BUILD-PLAN.md](BUILD-PLAN.md).
 - **Asynchronous approval lifecycle (#65) and LLM approval-assist (#76)** —
   work item 2: a reason on every write, durable approval records,
   sign-at-approval, an advisory AI assessment of each request, async dispatch
