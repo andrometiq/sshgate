@@ -1,17 +1,23 @@
 # C2 body files: the executor job record without its output bodies
 
-**Status: partly built** on `wi2/fh` (on top of the fault-cutpoint commit, see
-[executor-fault-hooks.md](executor-fault-hooks.md)); not merged into the integration branch.
+**Status: built and merged into the integration branch, except the fallback (§13).** Built on
+`wi2/fh` on top of the fault-cutpoint commit (see
+[executor-fault-hooks.md](executor-fault-hooks.md)); merged as `8e2350b`.
 - Committed: stop 1 `approvalplan, securestate: verified bodies, R2 stored form, batched removes
   (C2-bodyfile stop 1)`; stop 2 `executor: body files beside the job store, facts-only reads
   (C2-bodyfile stop 2)`; the stop-3 harness `executor: contention re-measure harness on the built
   code (C2-bodyfile stop 3)`; review fix round 1 `executor: the lost view is durable once a
-  transition commits on it; review fixes (C2-bodyfile fix round 1)`.
+  transition commits on it; review fixes (C2-bodyfile fix round 1)`; the diagnosis tool
+  `executor: split the perf contention test's lock hold into its parts (stop-3 diagnosis)`; review
+  fix round 2 `executor: hold a lost body view's record for a 7-day repair window; partial
+  RemoveNames; spec r5.9 (C2 fix round 2)` (R26–R28, §12). The re-check of fix round 2 is pending.
 - **Stopped at the written latency stop** (§2.4): one of three ext4 runs of the built code missed
-  the 1 s gate. Owner decision (2026-12-06): find the cause first, change no code. §13 holds the
-  diagnosis.
-- In progress, not committed at this writing: review fix round 2 (ruling R26, §12). Not done: the
-  spec and doc text of §9, which waits for the latency decision.
+  the 1 s gate. Owner decision (2026-12-06): find the cause first, change no code. The diagnosis
+  (§13) found queueing on the service lock.
+- Owner decision (2026-12-06): build the named fallback in v0.2. `Load`, `ApplyJobVerified` and
+  `EncodeR2Stored` come off `Service.mu`, so only the record write is serialized. It is the next C2
+  step; the 1 s step-marker gate stays a v0.2 release item.
+- The spec and doc text of §9 is applied (spec revision r5.9).
 
 S is `approval-lifecycle-spec.md`. R2 is the executor job record (SA-3).
 
@@ -137,6 +143,8 @@ stored encode off the service lock, so that only the record write is serialized.
 does not speed up a serialized write, so the recommendation was to find the cause first.
 
 ext4-3 hit the stop. Nothing was changed to make it pass and no run was repeated to replace it.
+The owner chose to find the cause first, then to build the fallback in v0.2; §13 has the diagnosis
+and the decision.
 
 ## 3. On-disk layout
 
@@ -248,9 +256,12 @@ records), within the 256 MiB budget. A runtime read never opens a body file.
   `final_at` + 7 days, the normal body-removal time; at that point it commits the view (recording
   the loss and freeing the kept files). So a start with `executor-bodies/` missing or half restored
   changes nothing on disk for 7 days, and restoring the directory in that window heals the job.
-  Operators back up and restore `executor/` and `executor-bodies/` together. *(R26 is ruled; it is
-  built in fix round 2, which is not committed at this writing. Until it is, a job on a lost view
-  can commit it earlier.)*
+  Operators back up and restore `executor/` and `executor-bodies/` together. At `final_at` + 7
+  days retention commits the view even when it plans nothing else (an unsettled report), so every
+  loss is recorded and every kept file freed by then. The cost: within the window, pressure cannot
+  reclaim such a job's bodies, so admission refuses with `executor_full` instead (fail closed). The
+  gate is one check in `retainJobLocked` (`JobStore.LossUnrecorded`, R27); `jobnext.go` is
+  unchanged.
 
 ## 6. Startup: load, verify, sweep
 
@@ -286,7 +297,7 @@ records), within the 256 MiB budget. A runtime read never opens a body file.
 | 8 | Uncertain marker commit | markers carry no bodies | unchanged | the marker-uncertain cuts |
 | 9 | `bodies_removed` committed, files not yet unlinked | the record says removed | pending delete, or swept at restart; await answers as committed | unit |
 | 10 | Uncertain body unlink | store poisoned, exit 1 | unreferenced, swept at restart | unit, body-store seam |
-| 11 | Definite unlink failure (EIO, `ErrUnsafe`) | file remains | stays pending and charged; retried with backoff; counted; logged once | unit |
+| 11 | Definite unlink failure (EIO, `ErrUnsafe`), anywhere in its batch | file remains; earlier unlinks in the batch are made durable | stays pending and charged; retried with backoff; counted; logged once; the rest of the batch goes on (R28) | unit |
 | 12 | Job file deleted, body files left | no record | pending, or swept | unit |
 
 No new fault cut is needed; the before-result row of the executor README reads "after a step ran
@@ -296,9 +307,11 @@ and its body files are durable, before its result commits".
 
 **Deletion runs off the service lock, with batched fsyncs.**
 - `Transaction.RemoveNames(names)` (securestate) validates every name, checks for duplicates and
-  stats each file before the first unlink, unlinks them all, then fsyncs the directory once. It
-  returns only an error: a definite error means nothing was removed; any error after an unlink is
-  `ErrCommitUncertain`. An empty batch is a no-op.
+  stats each file before the first unlink, unlinks them all, then fsyncs the directory once. A
+  definite unlink failure on the first name removes nothing. On a later name it fsyncs the
+  directory for the names already unlinked and returns `*securestate.PartialRemoveError{Removed,
+  Err}` (R28). Only an injected failure or a failed directory fsync is `ErrCommitUncertain`. An
+  empty batch is a no-op.
 - **Commit first, unlink later.** `RemoveBodies` commits the record under the service lock; the
   job's names then move to a memory-only pending list, and the retention goroutine unlinks them
   after releasing the service lock, holding only the body store's lock.
@@ -306,7 +319,9 @@ and its body files are durable, before its result commits".
   the drain runs with no executor lock. **Pressure path:** admission's reclaim drains its own batch
   while still holding the lock, because it needs the space now (one fsync, a rare path).
 - **A definite refusal** of a batch splits it in the same transaction (one bad name costs about
-  log2(n) calls, not an fsync per file); a single name already gone counts as removed. A name that
+  log2(n) calls, not an fsync per file); a single name already gone counts as removed. A partial
+  batch keeps its removed prefix: only the name that stopped it fails, and the rest go on in the
+  same transaction (R28). A name that
   still fails stays pending with a backoff of 1, 2, 4 … drains, capped at 3,600 (an hour of 1 s
   ticks). Its first failure is logged; every failure is counted. So output, `signed_reveal`
   included, never quietly stays on disk.
@@ -337,9 +352,10 @@ quarantined count. How `status` shows them is C3's executor probe; this design a
 
 ## 9. Spec and doc text this amends
 
-Licensed by the owner's yes; **not yet applied to the spec**, because the C2 rows record the
-adopted design and its measured margin, which the written stop sent back to the owner. Apply them
-together once the latency decision is made:
+Licensed by the owner's yes, held back while the written stop was with the owner (the C2 rows
+record the adopted design and its measured margin), and **applied in spec revision r5.9**
+(2026-12-06, fix round 2, after the owner's latency decision). Each place carries an
+"(r5.9, … C2-bodyfile)" tag:
 - SA-1 rule 1 ("with its output bodies inline");
 - SA-3 R2: the path gains the body store; the per-step bullet; the definite-refusal rule gains the
   exact staging set (ENOSPC or EDQUOT before the rename, and size refusals; everything else fatal);
@@ -354,15 +370,18 @@ together once the latency decision is made:
   unreferenced body file and a pending delete (with R20's backoff);
 - SA-9: charges from the stored form plus body lengths; pending bytes counted; removal not atomic
   with the record;
-- §1.3 owner-visible consequences: a new item stating what §0 says the owner gives up;
-- the C2 section: the contention test (distinct bodies, one awaiter per job, ext4 and tmpfs), the
-  Risk paragraph, the §10.3 row for R1.6, and the §12 row 16 status.
+- §1.3 owner-visible consequences: item 41, stating what §0 says the owner gives up (item 40 is
+  the Q3 port's);
+- the C2 section: the contention test (distinct bodies, one awaiter per job, ext4 and tmpfs, with
+  the measured numbers and the owner's fallback decision), the Risk paragraph, the §10.3 row for
+  R1.6, and the §12 row 16 status.
 
 Already applied in stop 2 and fix round 1: the executor README (fault-table row, sizefault
 paragraph, "every record change is durable; a body file is removed after its record says so, and a
 failed removal is retried and counted", the manual step of §10, the recorded loss and the unlink
 backoff) and `scripts/uninstall-executor.sh` (both directories kept, and removed together). The
-README line "back up and restore both directories together" comes with R26 in fix round 2.
+README line "back up and restore both directories together", with the 7-day window, came with
+R26 in fix round 2.
 
 ## 10. Migration and version
 
@@ -401,6 +420,7 @@ from the reviews. Rules already folded into the text above are listed for refere
   re-derives no R2 rule.
 - **R6** `R2EncodedSize` does not validate (§8).
 - **R7** `RemoveNames` returns only an error; every refusal comes before the first unlink (§8).
+  Superseded in part by R28.
 - **R8** `request_too_large` cannot happen for a valid record at the real reservation floor; the
   test probes the reservation at encoded −1, encoded and encoded +1 and requires both encoders to
   agree.
@@ -412,7 +432,7 @@ from the reviews. Rules already folded into the text above are listed for refere
 - **R14** Age path per job and off the lock; pressure path in place (§8).
 - **R15** The retention projection reads body presence from `StoredBodies`, so facts-only and full
   records project the same due time.
-- **R16, R22** The spec text waits for the latency decision (§9).
+- **R16, R22** The spec text waits for the latency decision (§9). Applied in r5.9.
 - **R17 (orchestrator)** A lost view becomes durable once a transition commits on it (§5). It
   fixed a record that could grow past its reservation after a loss, and a restored file that
   quarantined a job whose token was already dropped.
@@ -427,12 +447,51 @@ from the reviews. Rules already folded into the text above are listed for refere
 - **R26 (orchestrator)** Retention never commits a lost view before `final_at` + 7 days (§5). It
   also fixes the case where a kept file stays forever while the report is unsettled. Built in fix
   round 2, with a fix for a nil-map write after `Close` and the remaining small review items.
+- **R27** The R26 gate is one check, in `retainJobLocked`. A second skip in `retainLocked` would
+  only save a full `Load`, and no test could tell it from its absence.
+- **R28** `RemoveNames` makes a partial batch durable and reports it as `PartialRemoveError`,
+  instead of turning a definite failure after the first unlink into `ErrCommitUncertain`. Its only
+  caller is the executor's drain, which keeps the removed prefix and goes on with the rest (§8).
+- **Pending names after `Close`.** `StageBodies` puts a taken pending name back only while the body
+  store is available: closed, the list is gone; poisoned, the next start sweeps the file (fix
+  round 2).
 
 ## 13. Contention diagnosis (2026-12-06)
 
-> **Placeholder, to be filled by part 2 of the 2026-12-06 wind-up.** The owner asked for the cause
-> of the ext4-3 miss before any code change. The diagnosis splits each marker commit's lock hold
-> (lock wait, `Load`, `ApplyJobVerified`, `EncodeR2Stored`, write + fsync + rename) through a
-> hook built only under the `sshgate_perf` tag, and repeats the runs at two disk-fill levels
-> (about 98% and about 93% full). Its numbers, the cause and the recommendation to the owner go
-> here.
+The owner asked why the step-marker p99 came close to the 1 s gate on ext4 before any code
+change. This was diagnosis only: no production change, and the 1 s gate stays.
+
+**Tool.** `src/executor/contention_linux_test.go`, built only under `//go:build linux &&
+sshgate_perf`. It is a test file, so the `sshgate-executor` binary is byte-identical with and
+without it. Through the job store's `update` seam it splits each marker commit's hold of
+`Service.mu` into: waiting for the lock, `Load`, `ApplyJobVerified`, `Commit`'s pre-write
+(`EncodeR2Stored`), the transaction open (directory fsync), and the write (temp write, fsync,
+rename, directory fsync). It also records free disk, the filesystem, the load average and the ext4
+journal commits per run. Each commit is one job-store transaction and three fsyncs. Setup: 4 CPUs,
+23 worst-case jobs admitted.
+
+| Run | Disk | Load avg | Marker p50 / p99 / max (s) | Hold p50 / p99 (ms) | Write p50 / p99 (ms) | Wait for lock p50 / p99 (ms) |
+|---|---|---|---|---|---|---|
+| tmpfs | tmpfs (root disk 98% full) | 2.03 | 0.187 / 0.228 / 0.237 | 6.8 / 11.4 | 0.1 / 0.2 | 179 / 217 |
+| ext4-1 | ext4, 96% full | 3.13 | 0.370 / 0.563 / 0.584 | 14.5 / 31.1 | 7.6 / 19.9 | 355 / 541 |
+| ext4-2 | ext4, 96% full | 3.13 | 0.416 / 0.934 / 0.948 | 16.7 / 48.9 | 7.4 / 21.9 | 400 / 896 |
+| ext4-3 | ext4, 96% full | 4.10 | 0.322 / 0.479 / 0.579 | 13.5 / 27.7 | 5.8 / 16.1 | 309 / 461 |
+
+All four runs pass the 1 s gate.
+
+**Cause.**
+- Marker latency is queueing on `Service.mu`. Waiting is 92–96% of it, and wait / hold is 23–26 in
+  every run: the length of the closed-loop queue (23 jobs). So latency is about 24 × the mean lock
+  hold.
+- The hold is about 7 ms of CPU (`Load` ~1.9, `ApplyJobVerified` ~2.2 and `EncodeR2Stored` ~2.4 ms
+  for a 175 KB record) plus the record write: 6–8 ms on ext4 (three fsyncs), 0.1 ms on tmpfs.
+- The tail has two sources: body-file fsyncs on the same ext4 journal double the write (ext4-1,
+  ext4-3), or CPU starvation inflates the CPU parts about 4× (ext4-2, load 3–4.5 on 4 CPUs).
+- Stop 3's 1.685 s p99 did not repeat. It implies a mean hold of about 70 ms in its slow window
+  (inferred, not measured then). The planned second set at about 93% disk use was not run.
+
+**Decision.** Owner decision (2026-12-06): build the named fallback in v0.2. `Load`,
+`ApplyJobVerified` and `EncodeR2Stored` move off `Service.mu`, so only the record write is
+serialized. On the numbers above that leaves about half of today's hold on ext4 (an estimate, to
+be measured). Then re-run `TestExecutorContention` (tag `sshgate_perf`) three times on ext4 with plenty of free disk.
+The 1 s step-marker gate stays a v0.2 release item.

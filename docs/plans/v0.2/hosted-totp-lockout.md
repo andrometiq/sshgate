@@ -1,15 +1,17 @@
 # Hosted TOTP lockout and step-up on cancel (lane ADM-L)
 
-**Status: partly built** on `wi2/adml` (cut from the integration branch after ADM merged, 79ac7f4);
-not merged into the integration branch.
+**Status: built and merged into the integration branch** (`007ccda`), from `wi2/adml` (cut from
+the integration branch after ADM merged, 79ac7f4).
 - Committed: L1a `signerkit: per-account TOTP attempt buckets in migration 9 (ADM-L L1a)`; L1b
   `hosted: TOTP checks go through the per-account buckets (ADM-L L1b)`; L1c `signer-server:
   --clear-totp-lock and the lockout docs (ADM-L L1c)`; L2 `hosted: a cancel's code opens a
-  5-minute cancel grace for that session (ADM-L L2, owner D2 = A)`.
-- In progress: review fix round 1 for L1 (the separate signed-in limiter, ruling R-L5b, and the
-  review's small items).
-- Not built: L3 (a passkey-registration control), by owner decision D1 = B. Still open: the L2
-  review, and the orchestrator's step O (§6).
+  5-minute cancel grace for that session (ADM-L L2, owner D2 = A)`; review fix round 1 `hosted:
+  signed-in step-ups get their own limiter table; lockout review fixes (ADM-L fix round 1)` (the
+  separate signed-in limiter, ruling R-L5b, and the reviews' small items).
+- Reviewed: two independent reviews of L1, then a re-check of L2 and fix round 1: GO, with two
+  new P3s (§10).
+- Not built: L3 (a passkey-registration control), by owner decision D1 = B.
+- Step O (§6): done except the source-mutant set `scripts/srcmut/sets/adml.json`.
 
 It closes the hosted-admin design's follow-up "login lockout and step-up on cancel" (residual R5 in
 [hosted-admin-bootstrap.md](hosted-admin-bootstrap.md) §3.10 and §9) and the v0.2 release-gate line
@@ -267,10 +269,15 @@ real mux and `VerifyTOTP`, codes generated at the fake clock. Each rule is prove
 | L2 | step-up on both cancels, the grace, the spec amendment, the reference UI cancel, the help line |
 | Fix round 1 | the signed-in limiter (R-L5b), the 15 s slack, the full step compare, the newer-schema refusal, `Retry-After` rounding, constants instead of package variables, CHANGELOG |
 
-**Orchestrator step O (open):** `scripts/srcmut/sets/adml.json` from the lane's recorded mutants;
-the migration ledger entry; the hosted-admin design's §9 item and residual R5 closed, and the
-`BUILD-PLAN.md` release-gate line; the spec's busy texts for E21 (a busy attempt spends nothing)
-and the mentions of `ConsumeTOTPStep`; the CHANGELOG way back.
+**Orchestrator step O.**
+- Done: migration 9 in the store's migration ledger (L1a), reserved for this lane in the rulings
+  file; the hosted-admin design's §9 item and residual R5 closed; the `BUILD-PLAN.md`
+  release-gate line; the spec's busy texts for E7, E21 and A11 (a busy attempt spends nothing)
+  and its mentions of `ConsumeTOTPStep`; the spec's cancel exception (L2); THREAT-MODEL and the
+  signer-server README (L1c, L2); the CHANGELOG way back (`DROP TABLE totp_lockout; DELETE FROM
+  schema_migrations WHERE version = 9;`, L1c).
+- Open: `scripts/srcmut/sets/adml.json`, the source-mutant set for this lane's tests: the mutants
+  named in §5's table, in the format of `scripts/srcmut/sets/adm.json`.
 
 ## 7. Rulings
 
@@ -359,4 +366,11 @@ variable.
 - A half-closed connection can answer 500 after a right code was consumed (pre-existing).
 - The bootstrap's `expectedOwnerUID` package variable follows the pattern this lane replaced with
   an argument; left as it is.
-- Step O (§6), and the L2 review.
+- The re-check's P3-1: no test pins the per-account per-minute limit at the vote, cancel and
+  policy-vote step-ups (deleting any one `allowSignedIn` call survives the suite). Fix: one table
+  test, 13 code-less requests per route, the 13th answers 429 "too many authentication attempts".
+- The re-check's P3-2: the 5-minute cancel grace runs on the monotonic clock, which stops while
+  the host is suspended, so a suspended host resumes with the remainder. The session's wall-clock
+  expiry still bounds it. Fix: one clause in THREAT-MODEL, or end the grace when either clock says
+  five minutes have passed.
+- Step O's source-mutant set (§6).

@@ -798,7 +798,8 @@ Every orchestrator ruling and owner decision of the 2026-12-06 build that came a
 fold above, grouped by lane. Each entry gives the ruling, its basis and where it is built. A lane's
 own IDs (A13b's `D19`, `R-F6`; ADM-L's `ORCH-L-9`, `R-L5b`; C2's `R17`) are kept because code
 comments cite them. "Built" names a commit subject; a commit on a lane branch that is not merged
-into the integration branch names that branch too. Ruling 29's amendment of the same date is
+into the integration branch names that branch too. In this section, S:n cites the spec as it
+stands at the end of the wind-up (revision r5.9). Ruling 29's amendment of the same date is
 recorded under ruling 29 and is not repeated. The longer designs are plans of their own:
 [hosted-admin-bootstrap.md](hosted-admin-bootstrap.md),
 [hosted-totp-lockout.md](hosted-totp-lockout.md), [c2-body-files.md](c2-body-files.md) and
@@ -817,12 +818,12 @@ recorded under ruling 29 and is not repeated. The longer designs are plans of th
     security fixes already built and reviewed for v0.2: the bootstrap-file owner check (ADM) and
     the `golang.org/x/crypto` bump (below). Nothing of the admin bootstrap goes with it. This
     replaces the same day's earlier owner decision to ship both fixes only with v0.2.
-  - Built: being prepared on `release/v0.1.6` at this writing.
+  - Built: v0.1.6 is `main` (release commit `01d6d8d`), untagged.
 
 ### A13b (MCP tools on the v2 sync path)
 
-c1-c4 and both review fix rounds are merged into the integration branch (`f6e4f32`). c5-c7 and c9
-are on `wi2/a13b`, not merged; c8 is not yet committed at this writing. Commit messages on
+c1-c4 and both review fix rounds were merged into the integration branch first (`f6e4f32`); c5-c9
+and the fix round for the c5-c9 review followed (`0bbdf01`). Commit messages on
 `wi2/a13b` cite "Departures Dnn in the lane notes"; those notes are not in the repo. The
 departures that change a contract or a reading of the spec are recorded here; the rest are
 test-construction choices that the tests themselves show.
@@ -868,7 +869,7 @@ test-construction choices that the tests themselves show.
   bounded by W; an approval seen only after W is not claimed.
   - Basis: the owner-adopted OQ1 outcome wins over E26's "the wait ends at the budget". With
     ruling 19's 300 s validity every sync wait now runs to W, so a shorter `SyncWaitBudget` no
-    longer shortens it; the integration case for S:2017 moves the elapsed clock past W instead
+    longer shortens it; the integration case for S:2026 moves the elapsed clock past W instead
     (D61).
   - Built: fix rounds 1 and 2; D61 in `tests: the integration suite on the v2 approval path;
     hosted-proxy fixtures and contention (A13b c9)` on `wi2/a13b`.
@@ -876,7 +877,7 @@ test-construction choices that the tests themselves show.
   `lifecycle_unavailable` (it is idempotent by body digest). A report finally not accepted, the
   negative report included, logs one line: request ID, class and cause.
   - Built: fix round 1.
-- **R-F5 — restarts inside the budget are transient.** Against S:1652's sentence: inside the
+- **R-F5 — restarts inside the budget are transient.** Against S:1661's sentence: inside the
   budget, a dial failure and `lifecycle_unavailable` on Wait and Claim are retried with backoff. A
   budget that ends that way returns `approval_pending` with a sentence saying the request may still
   be pending and cannot run from this call.
@@ -911,20 +912,33 @@ test-construction choices that the tests themselves show.
   does not name maps to `indeterminate`. The confined, unsigned network read keeps the raw text.
   - Basis: the raw error carries the signed envelope and the command; the lane contract scopes the
     rule to signed routes.
-  - Built: A13b c8, on `wi2/a13b`, not yet committed at this writing.
-- **One more fix round before `wi2/a13b` merges.** The c5-c9 review found three P2s:
-  - a transfer endpoint that is not enrolled reads as `signer_unreachable` (the root is in
-    `pkg/signerkit/daemon_approvals.go`, whose hunk is approved for this fix);
-  - `request_grant` ended while pending returns only "context canceled", though a later tap makes
-    the grant live;
-  - c9 never drives `transfer` or `request_grant` through a real local signer.
-
-  Its P3s become open items. Not built at this writing.
-- **Open v0.2 item: the real-lifecycle sync cases** (S:2029-2031: `not_ready` with the flusher
+  - Built: `mcp: signed network dispatches return command-free SSH errors (A13b c8)`, merged
+    (`0bbdf01`).
+- **D71-D73 — the c5-c9 review's fix round.** The review found three P2s, fixed before the merge:
+  - F1: a transfer endpoint with no usable transfer key (not registered, no transfer registry, a
+    malformed key) is refused at Submit with a typed `invalid_request` naming `transfer.source` or
+    `transfer.destination`. Before, a plain error became `lifecycle_unavailable`, which the tool
+    read as `signer_unreachable` ("retry once it is serving"). D71: the tool keeps the Denial class
+    `signer_incompatible` (escalate to a human, not retryable), because the 20 classes are pinned
+    and `invalid_request` cannot tell this case from the hosted proxy's refusal; its text names
+    both causes (register the endpoint with `sshgate xfer-register <alias>`, or a hosted signer
+    serves no transfers).
+  - F2: `request_grant` ended while still pending now ends `approval_pending` and says that a human
+    can still approve it before its deadline, which makes the grant live, and not to resubmit. D72:
+    this covers every early ending after Submit landed except a Wait answered `not_found` or
+    `record_corrupt`, whose record can no longer be approved.
+  - F3: `TestLocalSignerV2_TransferAndGrant` drives `transfer` and `request_grant` through a real
+    local signer. D73: the hosted contention test asserts two mints for two Claims served (the busy
+    Claim's discarded set and the released one).
+  - Basis: the c5-c9 review's three P2s; its P3s are open items in `docs/BUILD-PLAN.md`.
+  - Built: `mcp, signer: typed refusal for a transfer endpoint not registered; pending
+    request_grant says the grant may still go live; real-signer integration for transfer and
+    request_grant (A13b fix round)`, merged (`0bbdf01`). Its re-check is pending.
+- **Open v0.2 item: the real-lifecycle sync cases** (S:2038-2040: `not_ready` with the flusher
   delayed, the window-close cases, the jail report accepted). They need the MCP coordinator against
   `signerkit.Server` and the file store, sharing one fake elapsed clock with the engine. Not built.
-- **Routed to A13b-docs** (spec or design text the code now overrides): S:2034's "the draft has no
-  validity field" (ruling 19 gives 300 s; D17); S:1984's read-jail sentence (D4); the
+- **Routed to A13b-docs** (spec or design text the code now overrides): S:2043's "the draft has no
+  validity field" (ruling 19 gives 300 s; D17); S:1993's read-jail sentence (D4); the
   `verdict_unknown` class summary (D16); `run_batch`'s "batch denied" header for batches that were
   never dispatched; and A13c's table changes listed below.
 
@@ -1075,7 +1089,7 @@ C1-C3, the review fixes and step O are merged into the integration branch (`79ac
 
 ### ADM-L (hosted TOTP lockout and step-up on cancel)
 
-Partly built on `wi2/adml`, not merged. The design is
+Built on `wi2/adml` and merged (`007ccda`). The design is
 [hosted-totp-lockout.md](hosted-totp-lockout.md).
 
 - **Owner decision (2026-12-06): D1 = B.** No passkey-registration control in v0.2. Nobody escapes
@@ -1104,7 +1118,8 @@ Partly built on `wi2/adml`, not merged. The design is
   session can add to.
   - Basis: the public table (4,096 live keys) was shared with signed-in step-ups; 2,048 stranger
     sign-in requests from distinct addresses made a signed-in Deny with a right code answer 429.
-  - Built: ADM-L fix round 1 on `wi2/adml`, not yet committed at this writing.
+  - Built: `hosted: signed-in step-ups get their own limiter table; lockout review fixes (ADM-L
+    fix round 1)`, merged (`007ccda`).
 - **Sequencing.** L1 was built before the owner answered, since it depends on neither decision;
   L2 after D2; L3 only if D1 had been A.
 
@@ -1115,11 +1130,13 @@ Partly built on `wi2/adml`, not merged. The design is
   commit only; the release proof as a Go test; cut 5 must survive C2h. Each is in
   [executor-fault-hooks.md](executor-fault-hooks.md) §7.
   - Basis: every cut is test-only, compiled out of release builds, proven absent and reversible.
-  - Built: `executor: process fault cutpoints and release proof (gap ruling 41)` on `wi2/fh`.
+  - Built: `executor: process fault cutpoints and release proof (gap ruling 41)` on `wi2/fh`,
+    merged (`8e2350b`).
 
 ### C2 body files
 
-The design is [c2-body-files.md](c2-body-files.md). Built in part on `wi2/fh`, not merged.
+The design is [c2-body-files.md](c2-body-files.md). Built on `wi2/fh` and merged (`8e2350b`);
+the lock-hold fallback the owner chose is not built yet.
 
 - **The durable format waited for the owner.** C2's contention test failed its gate (marker p99
   4.92 s against 1 s), so gap ruling 33 applied: C2 stopped and a separate format design went to
@@ -1138,10 +1155,17 @@ The design is [c2-body-files.md](c2-body-files.md). Built in part on `wi2/fh`, n
   marker p99 over 1 s, C2 stops again and the numbers go to the owner. One run measured 1.685 s,
   so C2 stopped.
 - **Owner decision (2026-12-06): find the cause first; change no code.** The diagnosis is in
-  [c2-body-files.md](c2-body-files.md) §13. The owner's call on the named fallback (move
-  `ApplyJob` and the stored encode off the service lock) is open at this writing.
+  [c2-body-files.md](c2-body-files.md) §13: the marker latency is queueing on `Service.mu`
+  (waiting is 92-96% of it), and each hold is about 7 ms of CPU plus a 6-8 ms record write on
+  ext4.
+  - Built: `executor: split the perf contention test's lock hold into its parts (stop-3
+    diagnosis)`, a test file under the `sshgate_perf` tag; the production binary is unchanged.
+- **Owner decision (2026-12-06): build the named fallback in v0.2.** `Load`, `ApplyJobVerified`
+  and `EncodeR2Stored` move off `Service.mu`, so only the record write is serialized. It is the
+  next C2 step; the 1 s step-marker gate stays a v0.2 release item. Not built.
 - **R16 and R22 — the spec text waits.** The spec amendments the owner licensed are applied
   together once the latency decision is made, because the C2 rows record the measured margin.
+  Applied in spec revision r5.9 (C2 fix round 2), with §1.3 item 41.
 - **R17 — a lost view becomes durable once a transition commits on it.**
   - Basis: without it, a record could grow past its reservation after a loss, and a restored file
     could quarantine a job whose token was already dropped.
@@ -1151,8 +1175,19 @@ The design is [c2-body-files.md](c2-body-files.md). Built in part on `wi2/fh`, n
   restore `executor/` and `executor-bodies/` together.
   - Basis: a kept file no longer stays forever while a report is unsettled, and a start with the
     body directory missing or half restored changes nothing on disk for 7 days, so a restore heals.
-  - Built: C2 fix round 2 on `wi2/fh`, not yet committed at this writing.
-- The lane's own rulings R1-R25 are in the design's §12.
+  - Built: `executor: hold a lost body view's record for a 7-day repair window; partial
+    RemoveNames; spec r5.9 (C2 fix round 2)`, merged (`8e2350b`). Its re-check is pending.
+- **R27 — the R26 gate is one check, in `retainJobLocked`.** A second skip in `retainLocked`
+  would only save a full `Load`, and no test could tell it from its absence.
+  - Built: C2 fix round 2.
+- **R28 — `RemoveNames` makes a partial batch durable.** A definite unlink failure after the first
+  name fsyncs the directory and returns `PartialRemoveError`, instead of `ErrCommitUncertain`; the
+  executor's drain keeps the removed prefix and goes on with the rest.
+  - Basis: a review nit. A known partial batch read as uncertain, which poisons the body store
+    ([c2-body-files.md](c2-body-files.md) §7 row 10); the method's only caller is the executor's
+    drain.
+  - Built: C2 fix round 2.
+- The lane's own rulings R1-R28 are in the design's §12.
 
 ### x/crypto
 

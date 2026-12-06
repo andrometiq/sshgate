@@ -1,9 +1,9 @@
 # Executor process fault cutpoints (gap ruling 41)
 
 **Status: built** on `wi2/fh` as `executor: process fault cutpoints and release proof (gap ruling
-41)` (7bf9339), on top of `wi2/c2` @ 79388a2. Reviewed (GO). Not yet merged into the integration
-branch; the C2 body-file commits ([c2-body-files.md](c2-body-files.md)) sit on top of it on the
-same branch. The Q3 port design calls this commit "C2e"; it is not the merged "C2 commit e" (the
+41)` (7bf9339), on top of `wi2/c2` @ 79388a2. Reviewed (GO). Merged into the integration branch
+on 2026-12-06 (`8e2350b`) together with the C2 body-file commits
+([c2-body-files.md](c2-body-files.md)) that sit on top of it on the same branch. The Q3 port design calls this commit "C2e"; it is not the merged "C2 commit e" (the
 hosted-proxy busy case, 23992cd).
 
 This is the plan as built. §8 lists where the build departed from the design, and why.

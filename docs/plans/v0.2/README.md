@@ -1,7 +1,7 @@
 # v0.2 detailed plans
 
 These files are the binding detail behind `docs/BUILD-PLAN.md` for the v0.2 release. Status
-and the resume procedure are in [BUILD-PLAN.md § Release v0.2](../../BUILD-PLAN.md#release-v02-status-2026-11-01).
+and the resume procedure are in [BUILD-PLAN.md § Release v0.2](../../BUILD-PLAN.md#release-v02-status-2026-12-06).
 
 | File | What it is |
 |---|---|
@@ -15,9 +15,9 @@ and the resume procedure are in [BUILD-PLAN.md § Release v0.2](../../BUILD-PLAN
 | [c4-install-model.md](c4-install-model.md) | How the executor's `systemd --user` install and uninstall scripts find the unit directory, and what they refuse. |
 | [journey-e2e-plan.md](journey-e2e-plan.md) | The real-use journey test: a fake Telegram Bot API taps approve and deny, and the job runs in CI. |
 | [hosted-admin-bootstrap.md](hosted-admin-bootstrap.md) | Re-enables `--bootstrap-admin`; owner-checked bootstrap artifacts (fixes a v0.1.5 flaw); the startup roster line; the installer variable. Built (lane ADM); §12 lists the departures. |
-| [hosted-totp-lockout.md](hosted-totp-lockout.md) | Hosted TOTP lockout (two buckets per account in migration 9, `--clear-totp-lock`) and step-up on cancel with a 5-minute grace (owner decisions D1 = B, D2 = A). Partly built (lane ADM-L, `wi2/adml`). |
-| [executor-fault-hooks.md](executor-fault-hooks.md) | The executor's process fault cutpoints (gap ruling 41): ten cuts, the kill-and-restart harness, and the release proof that no cut ships. Built on `wi2/fh`. |
-| [c2-body-files.md](c2-body-files.md) | Executor output bodies stored as files beside a facts-only job record, after C2's contention gate failed; the measured numbers and the written stop. Partly built on `wi2/fh`; stopped at the latency stop. |
+| [hosted-totp-lockout.md](hosted-totp-lockout.md) | Hosted TOTP lockout (two buckets per account in migration 9, `--clear-totp-lock`) and step-up on cancel with a 5-minute grace (owner decisions D1 = B, D2 = A). Built (lane ADM-L) and merged; step O's source-mutant set is open. |
+| [executor-fault-hooks.md](executor-fault-hooks.md) | The executor's process fault cutpoints (gap ruling 41): ten cuts, the kill-and-restart harness, and the release proof that no cut ships. Built (`wi2/fh`) and merged. |
+| [c2-body-files.md](c2-body-files.md) | Executor output bodies stored as files beside a facts-only job record, after C2's contention gate failed; the measured numbers, the written stop and the contention diagnosis (§13). Built (`wi2/fh`) and merged; the owner's lock-hold fallback is the next C2 step. |
 
 How lanes share one machine (the test lock, frozen selectors, overlay-only mutants, the review
 rhythm) is in [TESTING.md §13](../../TESTING.md#13-working-in-parallel-worktrees).

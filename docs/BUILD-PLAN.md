@@ -39,77 +39,102 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 
 ## Current state
 
-### Release v0.2: status 2026-11-01
+### Release v0.2: status 2026-12-06
 
-This section is the current status of v0.2: what is merged, what is built but not merged, what is
-designed but not built, what comes next, and how to resume. The step statuses further down
-describe `main`; work on feature branches is listed here and is marked `done` there only when it
-reaches `main`. "Merged" below means merged into the integration branch
-`feat/76-65-approval-lifecycle`, not into `main`.
+This section is the current status of v0.2. It was written when the build was wound up on
+2026-12-06, so that anyone can finish v0.2 from the repository alone. The step statuses further
+down describe `main`; work on other branches is listed here and is marked `done` there only when
+it reaches `main`. "Merged" below means merged into the integration branch
+`feat/76-65-approval-lifecycle`, not into `main`. S:n cites a line of the spec as it stands at
+the end of the wind-up.
 
-**What works today for a user.**
-- `main` is the v0.1.x line (latest release v0.1.5): the shipped tool surface plus #22 Phases 1–2.
-  The released gate binary is in `dist/gate/`. Install and use from `main`.
-- The integration branch is green under `make test`, but **v0.2 is not release-complete**: the MCP
-  client still uses the v1 approval paths (A13b and the Q3 port are not built), the executor is not
-  wired into production, and the release gate below has not been run. Don't install from it.
+**What works today.**
+- `main` is v0.1.6 (`01d6d8d`, untagged, like v0.1.5): the shipped baseline and #22 Phases 1–2,
+  plus two security fixes carried over from the integration branch. The hosted signer-server
+  reads its API key and bootstrap files only if it owns them, and `golang.org/x/crypto` v0.55.0
+  fixes an SSH client hang (a host that drops the connection after the session opens) and a crash
+  (a malformed exit status). `dist/gate/` was rebuilt for it. Install from `main`.
+- The integration branch holds almost all of work item 2, but **v0.2 is not release-complete**.
+  The executor is not wired into production and does not yet run admin or transfer jobs
+  (C2f–C2i), its contention gate is not met, and the release gate below has not been run. Don't
+  install from it.
+- Working and tested on the integration branch:
+  - the v2 approval lifecycle in the local Telegram signer (durable store at `journal_root`) and in
+    the hosted signer's human plane, with the hosted proxy (A12);
+  - all six approval-using MCP tools on the v2 sync path (A13b, on A13c's shared `jobplan`);
+  - Telegram `/pending`, `/deny_all` (up to 12 parts, one confirm button) and `/cancel` (D1a, D1b);
+  - hosted admin setup again: `--bootstrap-admin` and the installer's
+    `SIGNER_SERVER_BOOTSTRAP_ADMIN`, with owner-checked bootstrap files (ADM);
+  - the hosted TOTP lockout, `--clear-totp-lock` and step-up on cancel with a 5-minute grace
+    (ADM-L);
+  - executor command jobs end to end in tests (C2 commits a–e), the executor's process fault
+    cutpoints, and output bodies stored as files beside a facts-only job record (C2 body files);
+  - #22 P4.0 and the signer and MCP sides of the per-read network permission.
 
 **Scope.** v0.2 is the rest of work item 1 (the read jail, #22 Phases 3–7), all of work item 2
-(the approval lifecycle, #76 and #65), with **all six approval-using MCP tools on the v2 path**
+(the approval lifecycle, #76 and #65) with **all six approval-using MCP tools on the v2 path**
 (owner decision 2026-11-01, gap ruling R-Q3), and green CI including the journey job. Hosted
-deny-all moves to v0.3 (owner decision 2026-11-01, R-Q4). Everything else waits for v0.3
+deny-all is v0.3 (R-Q4), and v0.2 takes no new cuts (W-1). Everything else waits for v0.3
 ([ROADMAP.md](ROADMAP.md)). Detailed plans: [plans/v0.2/](plans/v0.2/README.md).
 
 **Where the plans are.**
 - Spec: [approval-lifecycle-spec.md](plans/v0.2/approval-lifecycle-spec.md).
 - Lane contracts and dated lane rulings: [wave3-lanes.md](plans/v0.2/wave3-lanes.md) (§2 graph,
-  §3 contracts, rulings at the end).
-- Gap rulings and the owner questions Q1–Q5 (all answered):
-  [wave3-gap-rulings.md](plans/v0.2/wave3-gap-rulings.md), with the 2026-11-01 answers at the end.
-- The Q3 tool port: [q3-tool-port-design.md](plans/v0.2/q3-tool-port-design.md) (design GO, not
-  built; folded 2026-12-06 into the spec, the gap rulings and the lane plan).
+  §3 contracts, §3.6 the Q3 port lanes, rulings at the end).
+- Every ruling and owner decision:
+  [wave3-gap-rulings.md](plans/v0.2/wave3-gap-rulings.md). The latest are in its last section,
+  "Rulings 2026-12-06 — wind-up fold", grouped by lane.
+- Designs: [q3-tool-port-design.md](plans/v0.2/q3-tool-port-design.md) (folded),
+  [hosted-admin-bootstrap.md](plans/v0.2/hosted-admin-bootstrap.md) (built),
+  [hosted-totp-lockout.md](plans/v0.2/hosted-totp-lockout.md),
+  [c2-body-files.md](plans/v0.2/c2-body-files.md) and
+  [executor-fault-hooks.md](plans/v0.2/executor-fault-hooks.md).
+- How lanes share one machine (the test lock, frozen selectors, overlay-only mutants, the review
+  rhythm): [TESTING.md §13](TESTING.md#13-working-in-parallel-worktrees).
 - The #22 Phase 5 plan (`read-jail-p5-plan.md`, parked on owner questions O1–O5) and the Phases 6–7
   plan (`read-jail-p6-p7-plan.md`) are in `docs/plans/v0.2/` on `main`; they reach this branch
   when `main` is next merged in.
 
 **Merged into the integration branch** (each lane: independent review, an end-of-lane check
 against its full contract, race tests).
-- Earlier waves: B0, A1a (with A1a-net, A1a-fr and A1a-oq1), A1b, A2, A3, A4, A5, A6 (with A6E,
-  A6R and A6P), A7, A9, A13a, B1s, C1, C4, #22 P4.0 and the signer and MCP sides of the per-read
-  network permission (P4 lanes S and M).
-- A10, all commits, including the approvals rate limiter (600/min in its own bucket) and the
-  signer-server's refusal of admin bootstrap (lifted by ADM, below).
-- A8, all six commits, the command-gate security fix and the lane close: the local Telegram signer
-  always builds the lifecycle, with the new `[approvals]` config section.
-- A11, all six commits and the redacted-display follow-up: the hosted signer's human plane.
-- B1f (file-store fault seams and measurements) and basefix (requested validity frozen at
-  submit; `Wait` answers decided records at once).
-- A12, all four commits: the hosted v2 client, the forwarder runtime, the `main.go` wiring and
-  `tests/hostedproxy` (end to end, older-server fixtures, contention harness).
-- B1w: the signer opens the durable approval store at `journal_root` right after the socket lock;
-  hosted mode never opens a store.
-- A1a-auth: `Summary.auth_mode` on approved v2 summaries (gap ruling 16).
-- D2: hosted per-request admin cancel for v1 and v2 rows, durable v1 cancel evidence (gap ruling
-  31), client-reported execution views and the refapp cancel control. No hosted deny-all (R-Q4).
-- C2 commits a–e: executor Submit with the bounded return, the `WaitMany` waiter, command-job
-  `JobNext`/Claim/step/report, retention, and a command job through the hosted proxy under busy;
-  plus a waiter test fix for `Wait`'s at-once answer on decided records. Production admission is
-  unchanged, and `src/executor/cmd/sshgate-executor` does not yet start the job engine (C2i).
-- Cleanup: 3,041 stray `pkg/signerkit/lifecycle/filestore-stress-*` test-output files removed and
-  ignored in `.gitignore` (test data only).
-- B2: `ResolveAdmin`/`Renotify` (`pkg/signerkit/lifecycle/admin.go`), Telegram `/renotify` with the
-  E64 gate, restart cutpoints, the restart matrix and SIGTERM owner-stop tests. Merged with its
-  two review fixes: the startup future-dated count follows SA-1 rule 3 (approved records with an
-  open window and `decided_at` more than 5 s ahead; the 5-minute band is withdrawn), and the
-  ambiguous-ID refusal is audited as `command_refused{ambiguous_id}` (gap ruling 4).
-- `make test`'s race timeout raised from 30m to 60m (see "Known risks").
-- ADM ([hosted-admin-bootstrap.md](plans/v0.2/hosted-admin-bootstrap.md)), C1–C3 and the review
-  fixes: offline `--bootstrap-admin` and `SIGNER_SERVER_BOOTSTRAP_ADMIN` again (owner decision
-  2026-12-05), owner-checked bootstrap artifacts (a v0.1.5 flaw), the startup roster line, no vote
-  buttons for non-operators, an account-writer source scan, and an installer that checks its
-  configuration before root and stops the service before any bootstrap. srcmut set `adm.json`.
+- Earlier waves: B0, A1a (with A1a-net, A1a-fr, A1a-oq1 and A1a-auth), A1b, A2, A3, A4, A5, A6
+  (with A6E, A6R and A6P), A7, A8, A9, A10, A11, A12, A13a, B1s, B1f, B1w, basefix, B2, C1, C4, D2,
+  #22 P4.0 and P4 lanes S and M.
+- C2 commits a–e: executor Submit, the `WaitMany` waiter, command-job `JobNext`/Claim/step/report,
+  retention, and a command job through the hosted proxy under busy.
+- 2026-12-06: the Q3 port fold (`6ca16d8`); two flaky-test fixes (`9e5e0e6`); ADM (`79ac7f4`);
+  A13b c1–c4 with A13c and both review fix rounds (`f6e4f32`); the x/crypto bump and two SSH
+  stream fixes (`b2e47f5`); D1a with D1b (`b66ce7e`).
+- Later on 2026-12-06: ADM-L with its review fix round 1 (`007ccda`); A13b c5–c9 with the fix
+  round for their review (`0bbdf01`); the C2 fault cutpoints and body files with both review fix
+  rounds and the contention diagnosis (`8e2350b`). The re-checks of the A13b fix round and C2's fix
+  round 2 are pending.
+- The wind-up docs (`wi2/docs-windup`, this section) merge last.
 
-**Built but not merged.**
+**Half built.**
+- **Executor (C2).** Commits a–e, the fault cutpoints and the body-file format are built. The 1 s
+  step-marker gate is not met yet: the next step is the fallback the owner chose (below). C2f–C2i
+  are not started: every admitted kind, admin and transfer dispatch, the production wiring in
+  `sshgate-executor`, and the goldens.
+- **A13b.** c1–c9 and their fix rounds are built. The real-lifecycle sync cases (S:2038–2040) are
+  not.
+- **#22 Phase 3** (`feat/22-p3`): code complete; phase-end VM runs, the CI union and the merge to
+  `main` are left.
+- **#22 Phase 4 lane G** (`feat/22-p4-g-early`): the root and FUSE legs are left.
+- **The journey test** (`feat/journey-e2e`): its first hosted CI run is pending, and it needs the
+  v2 journey edits.
+
+**Not started.** C2f–C2i; A13b-docs; C3 (the MCP's async client); C5 (the async integration
+tests); A0b (the absolute gate check); D3 (the `status` surface with queue metrics, including B2's
+future-dated startup count, the hosted log names, THREAT-MODEL additions and the docs); the
+phase-end reviews for Phases A–D; #22 P4.3 and P4.4; and #22 Phases 5–7 (plans on `main`). Their
+contracts are in [wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
+
+**Where the branches are.**
+- `main`: v0.1.6. The integration branch must merge it before the v0.2 release (next steps).
+- `feat/76-65-approval-lifecycle`: the integration branch; every v0.2 lane is merged here.
+- `wi2/*`: lane branches; their work is in the integration branch. Kept for history; safe to
+  delete after v0.2.
 - `feat/22-p3`: #22 Phase 3 (P3.0–P3.2) with its phase-end review fixes. Needs the phase-end runs
   on fresh Debian 12, Ubuntu 24.04 and Arch VMs, the CI union, and the merge to `main`.
 - `feat/22-p4-g-early`: lane G (G-1b, G-2, G-3, docs) on top of `feat/22-p3`. All non-root mutation
@@ -124,118 +149,251 @@ against its full contract, race tests).
 - `feat/v1.2-redactor`: a reference for a later port, not a merge. It lives only in the
   maintainer's clone (not on GitHub); keep it.
 
-**Designed but not built.**
-- **The Q3 port lanes** ([q3-tool-port-design.md](plans/v0.2/q3-tool-port-design.md) §4): A13c (new:
-  receipts, annotations, `AdminOutcome`, `TransferRunner`, the evidence buffer), A13b c1–c7 (the MCP
-  sync migration of all six tools, scope grown in c2, c5, c6 and c7), C2f–C2i (executor runs every
-  admitted kind, admin and transfer dispatch, production wiring and goldens), C3 (small) and
-  A13b-docs. The spec and rulings fold of its §1.5, §5 and §8 is applied (2026-12-06).
-- **D1a** (in-memory deny-all and cancel snapshots, v2 records only) and **D1b** (Telegram
-  `/pending`, `/deny_all`, `/cancel`).
-- **D3**: the `status` surface (queue metrics, including B2's future-dated startup count), the
-  hosted log names, THREAT-MODEL additions and the design, testing and roadmap docs.
-- Not designed further yet: the executor fault-hook commit (gap ruling 41; the Q3 design calls it
-  C2e, but the merged "C2 commit e" is the hosted-proxy busy case), C5, A0b, and the phase-end
-  reviews for Phases A–D. #22 Phases 5–7 have plans on `main` (see above).
+**Open owner decisions.** Work that needs one of these waits for it.
+- **#22 Phase 5 questions O1–O5**, listed at the top of the Phase 5 plan on `main`.
+- **Release scope and process.** An internal velocity review recommends, not yet decided: gate
+  commits only on serious review findings; merge Phase 3 sooner; move jail Phases 6–7 to a later
+  release. On hold.
+- **Tags.** v0.1.6 is untagged; a tag waits for the darwin build fix (below) and the owner's word,
+  as does v0.2's.
+- **Two spec questions, only if the answer is yes:** retry a Telegram status edit after a 5xx or a
+  transport error (D1b; needs an actor change and a spec amendment); make a received SSH exit
+  status wait for the end of stdout (x/crypto follow-up).
+- **Hands on machines.** The Phase 3 phase-end runs need fresh VMs, and lane G needs
+  `sudo make test-jail-root` on a disposable machine.
+- Decided on 2026-12-06, for reference: C2 body files (yes), then find the cause first, then
+  build the named fallback in v0.2; ADM-L D1 = B and D2 = A; the wind-up, with v0.1.6 as the point
+  release. Each is in the rulings file.
 
-**Lane order for what's next.**
-1. Done 2026-12-06: the Q3 port design's spec, rulings and lane-plan texts (§1.5, §5, and §8's
-   corrections) are folded into the spec (new E29a), `wave3-gap-rulings.md` ("Rulings 2026-12-06",
-   Q3-O1 to Q3-O17) and `wave3-lanes.md` (the A13c contract and §3.6).
-2. A13c, cut from the integration tip. In parallel: A13b c1–c4 (A12, A13a and A1a-auth are merged),
-   D1a (after B2), and the executor fault-hook commit (ruling 41).
-3. After A13c: merge it into A13b's branch, then A13b c5–c7. Merge integration with A13c into
-   `wi2/c2`, then C2f → C2g → C2h (after the fault hooks) → C2i.
-4. D1b after D1a. A13b-docs after A13b; C3 after A13b-docs and C2i's goldens.
-5. #22: Phase 3 phase-end on the VMs and merge to `main`; lane G's root legs, then P4.3 and P4.4;
+**Next steps, in order.**
+1. Finish the review loop on what merged last, then run one full race suite on the integration
+   tip: the re-checks of A13b's fix round (`e942820`) and of C2's fix round 2 (`6292970`); fix
+   what they find in the usual way.
+2. Merge `main` (v0.1.6) into the integration branch. Expect conflicts in `VERSION`,
+   `CHANGELOG.md` and the version sites (`make verify-versions` names them). Never hand-merge
+   `dist/gate/`: it is only ever regenerated with `make release-gate`, at the v0.2 cut.
+3. C2: build the fallback. `Load`, `ApplyJobVerified` and `EncodeR2Stored` come off `Service.mu`,
+   so only the record write is serialized. Then re-run `TestExecutorContention` (build tag
+   `sshgate_perf`) three times on ext4 with plenty of free disk, and record the numbers in the
+   spec's C2 contention item and in [c2-body-files.md](plans/v0.2/c2-body-files.md) §13.
+4. C2f → C2g → C2h → C2i ([wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.6), cut from the
+   integration tip.
+5. A13b-docs after A13b; C3 after A13b-docs and C2i's goldens; then C5.
+6. #22: Phase 3's phase-end runs and its merge to `main`; lane G's root legs, then P4.3 and P4.4;
    answer Phase 5's O1–O5 and revise its plan; then Phases 5–7.
-6. Merge `feat/journey-e2e` (with the §4.3a/§8 edits), then C5, A0b, D3, the phase-end reviews and
-   the release gate.
+7. Merge `feat/journey-e2e` with the v2 journey edits; then A0b, D3, the phase-end reviews and the
+   release gate.
+
+**Open items by lane.** One line each; P2 and P3 are review severities. Each belongs to the lane
+named, or to whoever next edits that code.
+
+*A13b (MCP tools).*
+- The re-check of the fix round for the c5–c9 review (`e942820`: F1 a typed refusal for a transfer
+  endpoint not registered, F2 the pending `request_grant` text, F3 a real-signer integration test;
+  rulings D71–D73).
+- The real-lifecycle sync cases (S:2038–2040: `not_ready` with the flusher delayed 1 s and 6 s,
+  the window-close cases, the jail report accepted). They need the MCP coordinator against
+  `signerkit.Server` and the file store, sharing one fake elapsed clock with the engine. One idea:
+  pause the flusher by failing a wrapped `Config.AuditWriter`, and add one test hook for Claim's
+  2 s flush wait.
+- Command jobs do not tie the Claim's `decided_at` and `request_id` to the approved summary, as
+  `transfer` does (D51); add the same two checks at the top of `acceptSignatures`.
+- Two tool texts restate `jobplan` with no drift test: the read-jail doctor command
+  (`tools/run.go`) and `gateDenyNote`'s 65 and 77 notes.
+- The receipt-parser tripwire misses split string literals and does not scan `src/mcp`; the
+  class sweep does not cover `TransferStepOutcome`.
+- C-61 is driven through `run` only; the spec also names `run_batch`.
+- `invalid_request` at Submit becomes `signer_incompatible` for every non-command kind; the
+  transfer text names both causes (D71), the `request_grant` text only the hosted one. A reveal
+  through the hosted proxy gets no typed Denial.
+- `transfer`'s no-key refusal carries no Denial; the other tools give `no_signer_configured`.
+- `request_grant` reports success from `grant_id` and `grant_expires_at` alone, without the live
+  class.
+- T12 quotes the destination gate's whole stderr into the tool text and the server log; quote a
+  bounded head.
+- `transfer` dereferences `step.Receipt` without the nil check `update_gate` has.
+- A Claim that answers an unexpected status reads as `signer_unreachable` with a stray-space
+  message.
+- `update_gate` reads the staged binary with no size cap and sends one unsigned version probe
+  before Submit.
+- `Runner.SyncWaitBudget`, `SSHStdin` and `Xfer` are unused in production (D55); remove them.
+- `runHandler` drops the structured output when a v2 `run` ends with an error and no Denial.
+- A definitive code on Wait (`record_corrupt`, `not_found`) maps to `signer_unreachable` while
+  the request may still be pending.
+- Claim's last backoff sleep is not capped, so a call can return up to 2 s after W (no Claim is
+  sent after W).
+- `revoke_server`: if another process removed the alias during the run, the tool reports a manual
+  removal though nothing is left to remove (D47).
+- `request_grant` needs `Runner.Phased` set, though a grant dials nothing.
+- T1's annotation reaches neither the tool output nor the stored report (`StepReport` has no
+  annotation field) (D54).
+- A single `run` of a write whose command itself exits 65 gives `bad_signature` with retry
+  advice while one step ran (E10 as written; a spec question).
+- `run_batch` runs reads inside an approved batch through `RunPhasedTo` and all-read batches
+  through `SSH.Run`: two read paths until C3 decides.
+- The journey edits (Q3-O15) and `replayRefused`, which matches only v1 callback data, are owed
+  at the journey merge.
+
+*A13b-docs (spec and design text the code now overrides).*
+- D61: spec S:2026, S:2042 and S:2043 are stale against ruling 19 and OQ1 (sync drafts carry
+  300 s and the wait runs to W, so the default-validity case no longer exists).
+- D4: S:1993's read-jail sentence; D16: the `verdict_unknown` class summary.
+- D48: the Q3 design's T1 rows (`:203`, `:932`) and Q3-O16 still say "no report" for the sync
+  tools.
+- A13c's table changes: receipt bounds (`rev=`, `bytes=`), revoke overflow at 65 and 77 is A2b,
+  T11's class, exits outside 0..255, a SEND ended by the window is T9.
+- §1.4: say `size=` and `bytes=` stop at int64, and state the mid-line prefix rule.
+- `run_batch`'s "batch denied" header for batches never dispatched; whether a later-step 65
+  needs a batch Denial class (D19).
+- The spec's parity-table cite of `run_reveal_test.go` is stale.
+- `wave3-lanes.md` §3.4 rows cite spec lines from older bases.
+
+*A13c (jobplan).*
+- A transfer Submit to an endpoint not registered for transfer now answers `invalid_request`, not
+  `lifecycle_unavailable` (D71). Before, the executor's path saw `lifecycle_unavailable` and
+  treated it as transient; check that a transfer job now ends on `invalid_request` with a
+  non-retryable refusal.
+- `jobplan` does not check transfer legs against the Claim it holds; C2h binds them, as A13b c6
+  does.
+- `AdminOutcome`'s forced-failed path keeps the caller's message; set a failed-path message.
+
+*C2 (executor).*
+- The fallback and the re-measure (next steps, step 3).
+- The re-check of fix round 2 (`6292970`: R26's 7-day repair window, R27, R28's partial
+  `RemoveNames`, a pending name after `Close`, spec r5.9).
+- C2f: `TestCommandJobMaximumCaptureAndReportAfterBodyRemoval` has a 30 s wall-clock deadline
+  that timed out once under load; make it an effect-wait bound.
+- C2g: set `Dispatch.StreamedLen` to the exact streamed length on update dispatch, or every
+  update reads `indeterminate`.
+- C2h: at a transfer Claim call `VerifyTransferLegs` (a mismatch is `signer_incompatible`, T1),
+  build the `TransferRunner` with a deadline and a `wake` timer, hold the large-buffer slot, and
+  replace the ordinal shim with `OnRelease`; keep fault cut 5 reachable for transfer legs.
+- C2i: wire `StartCommandJobs` into `sshgate-executor`; the fault harness may then build the real
+  binary, if the fake SSH can still be injected.
+- Fault-cutpoint review P3s: set `Pdeathsig` on fault children; the 60 s budget is a fixed clock;
+  before-result and during-step cannot be told apart from the store alone; `errDuringStep`'s text
+  may stay in release binaries.
+- `internal/faultpoint` could gain `Selected(point)`, if another gated exit cut appears.
+- R25: a hand-made record whose truncated results name more than the job may hold passes startup,
+  then fails each transition (needs write access to both stores).
+
+*ADM-L (hosted TOTP lockout).*
+- Step O's last item: `scripts/srcmut/sets/adml.json`, the source-mutant set for the lane's tests
+  ([hosted-totp-lockout.md](plans/v0.2/hosted-totp-lockout.md) §5, §6).
+- Re-check P3: no test pins the per-account per-minute limit at the vote, cancel and policy-vote
+  step-ups; add one table test (13 code-less requests per route, the 13th answers 429).
+- Re-check P3: the 5-minute cancel grace runs on the monotonic clock, which stops while the host
+  is suspended (the session's wall-clock expiry still bounds it). Say so in THREAT-MODEL, or end
+  the grace when either clock reaches five minutes.
+- Key IPv6 by /64 in the public per-minute table (residual R-L5's own fix).
+- Decide whether `--version` with `--clear-totp-lock` should be refused instead of printing the
+  version.
+- A half-closed connection can answer 500 after a right code was consumed (pre-existing).
+
+*ADM (hosted admin bootstrap).*
+- The stubbed installer run as a committed test (one recorded run exists).
+- Insert-if-absent for the bootstrap factor (R4); a hash of the secret for the resume path (N5).
+- An injectable `lstat` to prove `O_NOFOLLOW` and the descriptor-owner check (N3), if wanted.
+- Optional: refuse a non-operator in the policy vote handler before step-up, so no TOTP step is
+  spent.
+- No command removes an account or changes its role (design §9).
+
+*D1b (Telegram queue commands).*
+- Ruled, not built: an offer that starts after its snapshot's 5 minutes sends the refusal line
+  instead of a dead button.
+- Offers, reports and failure lines share the four notification workers and the policy lock; a
+  dedicated queue for linked-chat bursts would stop a long 429 wait from stalling other replies.
+- A confirm of 256 items holds the poller about 3 s on a fast disk; run it off the poller (needs
+  a tap-ordering ruling) or batch the cancels' writes.
+- `enqueueNotification` drops silently when its queue is full, so an unsent offer keeps its
+  snapshot until it expires.
+- `MarkIncomplete` makes one attempt with no 429 handling.
+- `resolveRefusal` matches ambiguity on the error text; a typed error needs a lifecycle change.
+- v1 cards and policy-review parts still send with link previews on.
+- `/pending` shows hidden-span markers in a v2 reason as escapes (cosmetic).
+- A status edit lost after its 60 s budget is logged but not counted.
+- Move `chatLimit` into `TelegramBackend` (one line in `telegram.go`).
+
+*x/crypto and the SSH client.*
+- A received exit status does not mean stdout is complete; a cancel or a dropped connection in
+  that gap returns the known exit with short stdout and no error.
+- `bootstrapAuthMethod`'s agent branch never closes its agent socket; nothing in production
+  reaches it.
+
+*`main` and releases (from v0.1.6).*
+- The darwin signer-server build has failed since `ff9e700`: `signerkit.NewDurableFileAuditSink`
+  is Linux-only, and the release workflow builds macOS. Fix it before the first tag.
+- On a non-zero exit, output cut off by a dropped connection after the exit status comes back
+  truncated with no error.
+- ROADMAP's v0.2 bullet still lists "the host pin, labels".
+- The Makefile comment's Go version is wrong.
+- `gofmt` from newer Go flags existing files in `src/mcp/ssh`, `src/mcp/tools/status.go` and two
+  `src/signer/backend` tests; CI has no `gofmt` step yet.
+- Before a first tag: the "no tagged releases yet" lines, and a real release asset whose sha
+  `server.json` names.
+
+*Cross-cutting (known risks).*
+- `pkg/signerkit/lifecycle` is slow under `-race`: up to 52 minutes on a loaded machine against
+  the 60-minute per-binary timeout; `TestAdmissionMatchesFullScanReference` alone took about 15
+  minutes. Run its heavy iteration count only without `-race`, or split the package, before CI
+  depends on it.
+- Stray test directories: `filestore_acceptance_linux_test.go` calls `os.MkdirTemp(".", …)`, and
+  the signer process tests can leave `signer-process-test-*` directories under the temp dir.
+- Hosted `claimOnce` mints before its transaction, so a busy Claim discards one signature set. It
+  is never returned.
+- `pkg/signerkit/audit_sink.go` names only the legacy-expired outbox event (D3).
+- `Servers.Remove` persists the process's cached registry without reloading, so a concurrent add
+  can be lost (Q3 port design §6.3).
+- CI `verify-gate` fails on this branch by design until `make release-gate` at the v0.2 cut.
+- `make preflight`'s `gitleaks` step scans `origin/main..HEAD`, which includes pushed test
+  fixtures. Before a push, scan the push delta:
+  `gitleaks detect -c .gitleaks.toml --log-opts="origin/<branch>..HEAD"`.
+- `TestHumanVoteOrdinaryWorkerLifecycle` can flake (401) under full `make test` load.
+- The hosted v2 pending query does a full scan; an index waits for the next hosted migration (10).
+- Callback taps from non-allowed members of a group-linked legacy chat are answered per tap
+  (accepted limitation).
+- Test-quality P3s: in `tests/hostedproxy`, an Add-after-Wait race is caught only under `-race`,
+  legacy fixture labels, and a `t.Fatal` off the test goroutine in `replayAnswer`; B1w's test
+  child processes have no parent-death signal; socket paths can exceed the length limit under a
+  long `TMPDIR`; the A11 mutation-script selector.
+- B2 review P3s: `/renotify` on a full burst set replies `notification_limit` rather than the
+  spec's text; the limit path edits the live card twice; the ambiguous-ID refusal is not
+  rate-limited like other authenticated refusals.
 
 **Release gate for v0.2.**
-- All the lanes above merged, and `make vet && make test` green on the integration branch.
+- Every lane above merged, and `make vet && make test` green on the integration branch.
+- `main` (v0.1.6) merged in; `dist/gate/` regenerated with `make release-gate`;
+  `make verify-dist` and `make verify-repro` pass.
+- The C2 contention gate: step-marker commit p99 of 1 s or less on three ext4 runs of the built
+  code, with the fallback.
+- Hosted login lockout and step-up on cancel (ADM-L, the admin design's §9 item): done, merged and
+  reviewed on 2026-12-06. Its open items are listed above.
+- The darwin signer-server build fixed, since the release workflow builds macOS.
 - A PII audit of the repository and `make preflight`.
 - `make vet && make test` on a stock Ubuntu 24.04 host.
 - `make test-jail` on Debian 12 with an empty `GOMODCACHE`, and `sudo make test-jail-root`.
 - The journey job green on CI.
-- The C2 contention gate passes, or the owner accepts a relaxed gate (below).
+- The phase-end reviews for Phases A–D.
 - A cold install by an outside tester. It also sets `SIGNER_SERVER_BOOTSTRAP_ADMIN`, signs in as
   the admin, cancels one request, and finds the `account roster:` line in
   `journalctl -u sshgate-signer-server`.
-- Hosted login lockout and step-up on cancel (ADM design §9, R5) merged and reviewed. Until then
-  an admin session, guessable from a known account name, can cancel pending requests without
-  step-up. This is its own lane.
 - A final independent review of the full diff.
+- The "no tagged releases yet" lines updated, and a real release asset with its sha in
+  `server.json`.
 - Tag only on the owner's word.
-
-**Open owner questions.** Lanes blocked by one of these don't start until it is answered.
-- **C2 contention gate and the durable job format.** With 100 concurrent submitters only 23 jobs
-  were admitted, with step-marker commit p99 of 9.5 s against a 1 s gate, because each step marker
-  rewrites the whole job file. The spec names a body-file variant
-  (`plans/v0.2/approval-lifecycle-spec.md:2118`), and gap ruling 33 sends that durable-format
-  design to the owner. The alternative is to accept or relax the gate for worst-case jobs.
-  Re-run `TestExecutorContention` (build tag `sshgate_perf`) on the current C2 code first.
-- **Test machines.** Fresh Debian 12, Ubuntu 24.04 and Arch VMs for the Phase 3 phase-end runs,
-  and a root run of `sudo make test-jail-root` for lane G. Both need the owner's hands.
-- **#22 Phase 5 questions O1–O5**, listed at the top of the Phase 5 plan on `main`.
-- **Release scope and process.** An internal velocity review recommends, not yet decided: gate
-  commits only on serious review findings; merge Phase 3 sooner; move jail Phases 6–7 to a later
-  release. The owner has this on hold.
-
-**Known risks and follow-ups.**
-- `pkg/signerkit/lifecycle` takes 14–28 minutes under `-race`, against `make test`'s former 30m
-  timeout. Under parallel load it timed out three times; run alone it passed (1102–1305 s). The
-  timeout is now 60m. A per-package timeout or splitting the slow file-store tests (lane B1f's
-  files) is still owed before CI depends on it.
-- Stray test directories: `filestore_acceptance_linux_test.go:240` calls `os.MkdirTemp(".", …)`,
-  which left `filestore-stress-*` directories in the package. They are now ignored in `.gitignore`;
-  the test's base directory still needs fixing (B1f). The signer process tests can leave
-  `signer-process-test-*` directories under the temp dir.
-- Hosted `claimOnce` mints before its transaction
-  (`pkg/signerkit/hosted/approvals_v2_engine.go:545` vs `:559`), so a busy Claim discards one
-  signature set. It is never returned; the A10 owner checks it.
-- `pkg/signerkit/audit_sink.go:66` names only the legacy-expired outbox event (D3).
-- `Servers.Remove` persists the process's cached registry without reloading, so a concurrent add
-  can be lost (pre-existing; Q3 port design §6.3).
-- CI `verify-gate` fails on this branch, as expected: `dist/gate/` holds the v0.1.5 binary and the
-  gate source has changed since. `make release-gate` at the v0.2 cut fixes it; don't hand-edit it.
-- `make preflight`'s `gitleaks` step scans `origin/main..HEAD`. On this branch that includes
-  already-pushed test fixtures (claim-token hashes, `EXAMPLEKEY` strings, the stray
-  `filestore-stress-*` records), so it reports findings. Before a push, scan the push delta instead:
-  `gitleaks detect -c .gitleaks.toml --log-opts="origin/<branch>..HEAD"`, then run the remaining
-  preflight targets. The scan range or a path-scoped allowlist for those fixtures is a follow-up.
-- `TestHumanVoteOrdinaryWorkerLifecycle` can flake (401) under full `make test` load.
-- `TestCommandJobMaximumCaptureAndReportAfterBodyRemoval` (`src/executor`) has a 30 s wall-clock deadline and took
-  15-29 s under load (timed out once on 2026-12-06); raise it to an effect-wait bound in C2f.
-- The hosted v2 pending query does a full scan; an index waits for the next hosted migration.
-- Callback taps from non-allowed members of a group-linked legacy chat are still answered per tap
-  (accepted limitation).
-- Test-quality P3s: in `tests/hostedproxy`, an Add-after-Wait race is caught only under `-race`,
-  legacy fixture labels, and a `t.Fatal` off the test goroutine in `replayAnswer`; B1w's test child
-  processes have no parent-death signal; socket paths can exceed the length limit under a long
-  `TMPDIR`; the A11 mutation-script selector.
-- ADM follow-ups (design §9): the stubbed installer run as a committed test (the lane recorded
-  one run); insert-if-absent for the bootstrap factor (R4); a hash of the secret for the resume
-  path (N5, closes the stale-artifact case once the row exists); an injectable `lstat` to prove
-  `O_NOFOLLOW` and the descriptor-owner check (N3), if wanted. Lockout and step-up on cancel are
-  in the release gate above.
-- B2 review P3s: `/renotify` on a full burst set replies `notification_limit` rather than the spec's
-  "notification limit reached; cancel and resubmit"; the limit path edits the live card twice; the
-  ambiguous-ID refusal is not rate-limited like other authenticated refusals (A8 ruling).
 
 **How to resume.**
 1. `git checkout feat/76-65-approval-lifecycle` (or a worktree of it). Read this section, then
-   `wave3-lanes.md` §2–§3 and its closing rulings, `wave3-gap-rulings.md` (including "Rulings
-   2026-11-01") and `q3-tool-port-design.md`.
+   `wave3-lanes.md` §2–§3 and its closing rulings, `wave3-gap-rulings.md` (above all its last
+   section) and the design of the lane you take.
 2. `make vet && make test` to confirm the tip is green. Run nothing else heavy at the same time
-   (see the lifecycle timeout above).
-3. Test runs share one lock file (spec §0.3). At every merge, run the frozen selectors from the
-   spec's "Frozen selectors" block: FROZEN-LOCAL, FROZEN-HOSTED and FROZEN-MCP.
-4. Mutation checks use `go test -overlay` and never edit files in place.
-5. A lane's task lists every ruling that names the lane, from both rulings files and the Q3 port
-   design. Each lane gets an independent review and an end-of-lane check against its full
-   contract. Step back after a third fix round on the same subsystem.
-6. Start at "Lane order for what's next", step 1.
+   (see the lifecycle risk above).
+3. Follow [TESTING.md §13](TESTING.md#13-working-in-parallel-worktrees): one shared test lock,
+   the frozen selectors after every change, mutants only through `go test -overlay`, one commit
+   then a review, a chunk review before each merge.
+4. A lane's task lists every ruling that names the lane, from both rulings files and its design.
+   Step back after a third fix round on the same subsystem.
+5. Start at "Next steps, in order", step 1.
 
 ### Shipped baseline
 
