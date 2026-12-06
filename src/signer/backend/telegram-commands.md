@@ -1,4 +1,14 @@
-# Approval command refusals
+# Telegram approval commands
+
+The local signer's bot takes four queue commands: `/pending`, `/deny_all`,
+`/cancel <handle>` and `/renotify <handle>`. Each one passes one gate first. The
+sender must be the allowed user, in their private chat with the bot. The message
+must not be forwarded, and it must not be a redelivery: commands queued before
+the signer started are dropped while the poller drains its first batches. A
+command that fails the gate changes nothing and is audited; any answer goes
+only to the linked private chat, never to the chat the command came from.
+
+## Gate refusals
 
 The approval command gate silently counts `wrong_user` and `not_private` refusals.
 It sends no response and writes no per-message audit entry. After one elapsed
@@ -16,8 +26,9 @@ commands that pass the gate do not consume this refusal budget.
 The legacy `/start` handler silently counts well-formed wrong-user messages in
 the same summary. Its allowed-user linking behavior is unchanged.
 
-Callback taps retain their existing handling: unauthorized taps receive a
-`not authorized` answer and a per-tap log entry. This remains an accepted
+Callback taps retain their existing handling: unauthorized taps, on a card or
+on a `/deny_all` or `/cancel` button, receive a `not authorized` answer and a
+per-tap log entry. This remains an accepted
 limitation for operator-linked legacy group chats; the callback-binding
 carry-forward tests pin these answers.
 

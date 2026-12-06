@@ -38,7 +38,7 @@ type telegramApprovalCallbacks struct {
 }
 
 func (t *TelegramBackend) AttachApprovalCallbacks(runtime ApprovalCallbackRuntime, legacy *TelegramLegacyNotifier) error {
-	if runtime == nil || runtime.Legacy() == nil || legacy == nil || legacy.backend != t || t.approvalCallbacks != nil {
+	if runtime == nil || runtime.Legacy() == nil || runtime.Snapshots() == nil || legacy == nil || legacy.backend != t || t.approvalCallbacks != nil {
 		return errors.New("telegram: invalid callback runtime")
 	}
 	ctx, cancel := context.WithCancel(context.Background())

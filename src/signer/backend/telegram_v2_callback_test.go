@@ -1028,7 +1028,7 @@ func TestApprovalCallbackAmbiguousHandle(t *testing.T) {
 }
 
 func TestApprovalCallbackAttachment(t *testing.T) {
-	for _, mode := range []string{"nil_runtime", "nil_legacy", "nil_notifier", "foreign_notifier", "duplicate"} {
+	for _, mode := range []string{"nil_runtime", "nil_legacy", "nil_snapshots", "nil_notifier", "foreign_notifier", "duplicate"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCallbackFixture(t)
 			backend := &TelegramBackend{}
@@ -1038,7 +1038,9 @@ func TestApprovalCallbackAttachment(t *testing.T) {
 			case "nil_runtime":
 				runtime = nil
 			case "nil_legacy":
-				runtime = &callbackRuntime{engine: f.engine}
+				runtime = &callbackRuntime{engine: f.engine, snapshots: lc.NewSnapshots()}
+			case "nil_snapshots":
+				runtime = &callbackRuntime{engine: f.engine, legacy: f.runtime.legacy}
 			case "nil_notifier":
 				notifier = nil
 			case "foreign_notifier":
