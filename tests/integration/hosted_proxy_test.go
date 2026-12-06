@@ -722,7 +722,13 @@ func TestHostedProxyContentionThroughRun(t *testing.T) {
 		t.Errorf("released %d signatures, stored %d (%v), dispatched %d; want one set, stored and dispatched",
 			len(released), len(stored), storeErr, len(wires))
 	}
-	t.Logf("hosted mints: %d (busy Claims may mint before the store refuses)", h.minter.count.Load())
+	// The hosted authority mints once per Claim it serves: the busy Claim's
+	// set (minted before the store refused it, never stored or released) and
+	// the resend's. Two Claims reached it, so two mints and no more; one set
+	// was released (above).
+	if mints, claims := h.minter.count.Load(), len(h.rec.recorded("POST "+aw.HostedRoot+"/"+id+"/claim")); mints != 2 || claims != 2 {
+		t.Errorf("hosted mints %d for %d Claims; want 2 for 2 (the busy Claim's discarded set and the released one)", mints, claims)
+	}
 	row := h.row(id)
 	if final := row.Record.Header.FinalReport; final == nil || !slices.Equal(final.ExecutedOrdinals, []int{1}) {
 		t.Errorf("accepted report %+v; want one with executed [1]", final)

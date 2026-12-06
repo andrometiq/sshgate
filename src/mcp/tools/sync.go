@@ -299,6 +299,13 @@ func (j *syncJob) refused(err error, call string) syncResult {
 	switch {
 	case errors.Is(err, approvalwire.ErrSignerIncompatible):
 		return j.end(VerdictSignerIncompatible, "approval request %s: the signer cannot serve this approval request (%v); nothing ran. A human updates the signer, or its hosted server, to a v2-capable version", id, err)
+	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind == approvalplan.KindTransfer:
+		// A local signer refuses a transfer whose endpoint has no usable
+		// transfer key this way (A13b F1); the hosted proxy refuses every
+		// transfer the same way (E32, A12). The code cannot tell them apart,
+		// so the text names the remedy for the local case and the hosted one.
+		src, dst := j.draft.Transfer.Source.Target.ServerAlias, j.draft.Transfer.Destination.Target.ServerAlias
+		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user checks which with `sshgate xfer-status` and registers it with `sshgate xfer-register <alias>` on their machine, then you retry. A hosted signer serves no transfers", id, we.Code, src, dst)
 	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind != approvalplan.KindCommandJob:
 		// The draft passed the signer's own validation here, so this signer
 		// does not serve the kind: the hosted proxy refuses transfers and
@@ -387,6 +394,8 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 			}
 		case transient(err) || restarting(err):
 			last = err
+		case grant && !wireCode(err, approvalplan.CodeNotFound) && !wireCode(err, approvalplan.CodeRecordCorrupt):
+			return j.grantMayGoLive(err), false
 		default:
 			return j.refused(err, "wait"), false
 		}
@@ -394,6 +403,9 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 			break
 		}
 		if err := j.sleep(ctx, min(backoff.next(), left)); err != nil {
+			if grant {
+				return j.grantMayGoLive(err), false
+			}
 			return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w", id, err)}, false
 		}
 	}
@@ -410,6 +422,16 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 			err: fmt.Errorf("tools: approval request %s expired before anyone approved it; nothing ran: %w", id, signpkg.ErrTimeout)}, false
 	}
 	return j.end(VerdictSignerUnreachable, "approval request %s ended without a decision (%s %s); nothing ran", id, j.summary.ApprovalStatus, j.summary.TerminalReason), false
+}
+
+// grantMayGoLive ends a grant call that stops early (its context ended, or
+// the signer refused the Wait) after Submit landed, with the request not known
+// decided. A later approval still makes the grant live (D53), so the agent is
+// told that instead of a bare error (A13b F2). A Wait answered not_found or
+// record_corrupt keeps refused's text: that record can no longer be approved.
+func (j *syncJob) grantMayGoLive(cause error) syncResult {
+	return j.end(VerdictApprovalPending, "Standing-grant request %s may still be pending until %s, but this call ended before it was decided (%w). No grant is live from it yet; if a human approves it before then, the grant goes live. Do not resubmit. Check sshgate.list_grants for it, or ask the user to deny it.",
+		j.draft.RequestID, j.summary.RequestExpiresAt.UTC().Format(time.RFC3339), cause)
 }
 
 // claim Claims only after approved, retrying inside end, and never once toW

@@ -172,6 +172,43 @@ func TestRequestGrant_Endings(t *testing.T) {
 			}
 		}, verdict: tools.VerdictApprovalPending,
 			text: []string{"Standing-grant request", "could not be reached", "the grant goes live"}, notText: []string{"will not execute"}},
+		// A13b F2: a call that ends early after Submit landed, with the request
+		// not known decided, still says a later tap makes the grant live.
+		{name: "context ends during Wait", setup: func(f *grantFixture) {
+			f.approvals.decision, f.approvals.validity = approvalplan.ApprovalPending, 24*time.Hour
+			f.approvals.fail = func(kind string, n int) error {
+				if kind == "wait" {
+					return context.Canceled
+				}
+				return nil
+			}
+		}, sentinel: context.Canceled, verdict: tools.VerdictApprovalPending,
+			text:    []string{"Standing-grant request", "may still be pending until", "the grant goes live", "sshgate.list_grants", "Do not resubmit"},
+			notText: []string{"will not execute", "nothing ran"}},
+		{name: "context ends during the pacing sleep", setup: func(f *grantFixture) {
+			f.approvals.decision, f.approvals.validity, f.approvals.instantWait = approvalplan.ApprovalPending, 24*time.Hour, true
+			f.runner.SyncSleep = func(context.Context, time.Duration) error { return context.Canceled }
+		}, sentinel: context.Canceled, verdict: tools.VerdictApprovalPending,
+			text:    []string{"Standing-grant request", "may still be pending until", "the grant goes live", "sshgate.list_grants"},
+			notText: []string{"will not execute", "nothing ran"}},
+		{name: "signer refuses the Wait", setup: func(f *grantFixture) {
+			f.approvals.decision, f.approvals.validity = approvalplan.ApprovalPending, 24*time.Hour
+			f.approvals.fail = func(kind string, n int) error {
+				if kind == "wait" {
+					return fakeWireError(approvalplan.CodeInvalidRequest)
+				}
+				return nil
+			}
+		}, verdict: tools.VerdictApprovalPending, text: []string{"Standing-grant request", "may still be pending until", "the grant goes live"}},
+		{name: "the record is gone at Wait", setup: func(f *grantFixture) {
+			f.approvals.decision, f.approvals.validity = approvalplan.ApprovalPending, 24*time.Hour
+			f.approvals.fail = func(kind string, n int) error {
+				if kind == "wait" {
+					return fakeWireError(approvalplan.CodeNotFound)
+				}
+				return nil
+			}
+		}, verdict: tools.VerdictSignerUnreachable, text: []string{"refused the wait (not_found)"}, notText: []string{"the grant goes live"}},
 		{name: "signer refuses the kind", setup: func(f *grantFixture) {
 			f.approvals.fail = func(kind string, n int) error {
 				if kind == "submit" {

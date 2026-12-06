@@ -100,10 +100,44 @@ func TestApprovalAdaptersFreezeAndDigests(t *testing.T) {
 			if _, err := service.ApprovalXferDigests().Current(ctx, *transfer); err == nil {
 				t.Fatal("missing enrollment accepted")
 			}
-			if _, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0); err == nil {
-				t.Fatal("missing enrollment frozen")
-			}
+			_, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0)
+			assertNotEnrolled(t, err, "missing enrollment")
 		})
+	}
+	// A malformed enrollment, and a signer with no transfer registry, are the
+	// same typed refusal: only `sshgate xfer-register` fixes either (A13b F1).
+	for _, tc := range []struct{ alias, field string }{{"web-1", "idPub"}, {"db-1", "boxPub"}} {
+		t.Run("malformed-"+tc.alias, func(t *testing.T) {
+			registry := service.daemon.XferRegistry
+			registry.mu.Lock()
+			saved := registry.servers[st.Fingerprint(tc.alias)]
+			broken := saved
+			if tc.field == "idPub" {
+				broken.idPub = "sshgate-xfer-id-ed25519 not-a-key"
+			} else {
+				broken.boxPub = "sshgate-xfer-box-x25519 not-a-key"
+			}
+			registry.servers[st.Fingerprint(tc.alias)] = broken
+			registry.mu.Unlock()
+			defer func() { registry.mu.Lock(); registry.servers[st.Fingerprint(tc.alias)] = saved; registry.mu.Unlock() }()
+			_, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0)
+			assertNotEnrolled(t, err, "malformed enrollment")
+		})
+	}
+	t.Run("no-registry", func(t *testing.T) {
+		_, err := (&Service{daemon: &Daemon{Signer: service.daemon.Signer}}).ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalB, "", st.T0)
+		assertNotEnrolled(t, err, "no transfer registry")
+	})
+}
+
+// assertNotEnrolled: a transfer endpoint with no usable transfer key is
+// refused with invalid_request, which the daemon answers as is; a plain error
+// would become the transient lifecycle_unavailable (A13b F1).
+func assertNotEnrolled(t *testing.T, err error, what string) {
+	t.Helper()
+	var coded *ap.CodeError
+	if !errors.As(err, &coded) || coded.Code != ap.CodeInvalidRequest || !strings.HasPrefix(coded.Field, "transfer.") {
+		t.Fatalf("%s: Freeze = %v; want the typed invalid_request refusal", what, err)
 	}
 }
 

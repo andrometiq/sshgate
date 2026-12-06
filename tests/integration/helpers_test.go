@@ -455,6 +455,9 @@ type stackOptions struct {
 	// AttachApprovalCallbacks); detach runs first in cleanup.
 	attach func(*signerkit.ApprovalRuntime) error
 	detach func()
+	// xfer is the signer's transfer registry, as main.go loads it; nil means
+	// no server is registered for transfer.
+	xfer *signerkit.XferRegistry
 }
 
 // assistInput mirrors main.go's approvalAssistInput: redacted with the
@@ -489,7 +492,7 @@ func startApprovalStack(t *testing.T, masterKeyPath string, o stackOptions) *app
 		t.Fatal(err)
 	}
 	rules := redactrules.Combined()
-	svc, err := signerkit.New(signerkit.Config{Signer: priv, Backend: o.backend, Audit: audit, RedactSalt: salt, RedactRules: rules})
+	svc, err := signerkit.New(signerkit.Config{Signer: priv, Backend: o.backend, Audit: audit, RedactSalt: salt, RedactRules: rules, XferRegistry: o.xfer})
 	if err != nil {
 		t.Fatalf("signerkit.New: %v", err)
 	}

@@ -827,6 +827,35 @@ func TestTransfer_EndingsBeforeDispatch(t *testing.T) {
 			}
 		})
 	}
+	// A13b F1: a local signer refuses a transfer whose endpoint is not
+	// registered with it for transfer with invalid_request; the agent gets a
+	// typed, non-retryable refusal that names both servers and the fix.
+	t.Run("endpoint not registered for transfer", func(t *testing.T) {
+		t.Parallel()
+		w := newXferWorld(t)
+		w.approvals.fail = func(kind string, n int) error {
+			if kind == "submit" {
+				return fakeWireError(approvalplan.CodeInvalidRequest)
+			}
+			return nil
+		}
+		out, err := w.runner.Transfer(context.Background(), xferRequest())
+		if err == nil || verdictOf(out.Denial) != tools.VerdictSignerIncompatible || out.Denial.Retryable || out.RequestID == "" || len(out.ExecutedOrdinals) != 0 {
+			t.Fatalf("err = %v, out %+v", err, out.AdminExecution)
+		}
+		for _, want := range []string{"the signer refused this transfer request (invalid_request)", "src or dst is not registered with it for transfer",
+			"`sshgate xfer-register <alias>`", "`sshgate xfer-status`", "A hosted signer serves no transfers"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("err %q; want %q", err, want)
+			}
+		}
+		if strings.Contains(err.Error(), "retry once it is serving") {
+			t.Errorf("err %q tells the agent to wait the signer out", err)
+		}
+		if n := w.src.conns.Load() + w.dst.conns.Load(); n != 0 || w.approvals.count("wait") != 0 {
+			t.Errorf("%d connections, %d Waits; want none", n, w.approvals.count("wait"))
+		}
+	})
 	t.Run("nil approvals", func(t *testing.T) {
 		t.Parallel()
 		w := newXferWorld(t)
