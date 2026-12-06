@@ -39,9 +39,10 @@ type fakePhased struct {
 	exit        int
 	err         error
 	beforeGuard func()
+	stdins      [][]byte // what each exec request was sent on stdin
 }
 
-func (f *fakePhased) RunPhasedTo(_ context.Context, host, user string, port int, wire string, _ io.Reader, guard func() error, stdout, stderr io.Writer) (int, error) {
+func (f *fakePhased) RunPhasedTo(_ context.Context, host, user string, port int, wire string, stdin io.Reader, guard func() error, stdout, stderr io.Writer) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if guard == nil && strings.HasPrefix(wire, "SSHGATE_SIG:") {
@@ -55,6 +56,10 @@ func (f *fakePhased) RunPhasedTo(_ context.Context, host, user string, port int,
 		return -1, &gatessh.PhasedError{Class: "guard_refused", Phase: "pre_start", Detail: "pre-start guard refused"}
 	}
 	f.execs = append(f.execs, phasedCall{Host: host, User: user, Wire: wire, Port: port})
+	if stdin != nil {
+		body, _ := io.ReadAll(stdin)
+		f.stdins = append(f.stdins, body)
+	}
 	io.WriteString(stdout, f.stdout)
 	io.WriteString(stderr, f.stderr)
 	return f.exit, f.err
@@ -611,8 +616,10 @@ func TestRunSync_DispatchOutcomes(t *testing.T) {
 }
 
 // The coordinator holds deadlines, so it reads time only through
-// elapsed.Clock; its one timer is the backoff wake-up (SA-1 rule 3.4).
+// elapsed.Clock; its timers are the backoff and transfer wake-ups (SA-1
+// rule 3.4).
 func TestRunSync_NoDirectTimeReads(t *testing.T) {
 	t.Parallel()
-	elapsedtest.AssertNoDirectTimeReads(t, []string{"sync.go", "run.go"}, "sync.go:sleepCtx")
+	elapsedtest.AssertNoDirectTimeReads(t, []string{"sync.go", "run.go", "admin_sync.go", "transfer.go", "request_grant.go"},
+		"sync.go:sleepCtx", "sync.go:transferTimers")
 }

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
@@ -128,5 +131,18 @@ func TestRunBatchHandler_V2ErrorKeepsStepResults(t *testing.T) {
 	}
 	if out.RequestID == "" || out.Denial != nil || len(out.Results) != 2 || out.Results[0].Stdout != "ok\n" || !slices.Equal(out.ExecutedOrdinals, []int{1}) {
 		t.Fatalf("out = %+v; the results of the step that ran were dropped", out)
+	}
+}
+
+// adminError keeps the output of a request that has an id, even with no
+// Denial (a failed step), as an IsError result carrying the error text; with
+// neither, the error stays the SDK's plain tool error.
+func TestAdminError_KeepsARequestWithAnID(t *testing.T) {
+	res, err := adminError(errors.New("gate refused"), tools.AdminExecution{RequestID: "req-1", ExecutionStatus: "failed", ExecutedOrdinals: []int{1}})
+	if err != nil || res == nil || !res.IsError || len(res.Content) != 1 || res.Content[0].(*mcpsdk.TextContent).Text != "gate refused" {
+		t.Fatalf("adminError = %+v, %v", res, err)
+	}
+	if res, err := adminError(errors.New("unknown alias"), tools.AdminExecution{}); res != nil || err == nil {
+		t.Fatalf("adminError with nothing to keep = %+v, %v", res, err)
 	}
 }

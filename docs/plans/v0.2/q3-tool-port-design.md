@@ -219,6 +219,8 @@ constants; the others already exist. Every text below is the exact constant.
 | T15 | RECV exit 0 | a valid receipt whose `xfer=` differs from the approved ID, which is the RECV leg's `XferID` (§3.3) | `indeterminate` | yes | — | *(new)* `destination gate exited 0 but confirmed a different transfer id than approved; the file may have been written; not confirmed` |
 | T16 | RECV exit 0 | a valid receipt with the approved ID | `succeeded` | yes | 0 | none; `StepExecution.Receipt` carries `xfer_id` and `bytes` |
 
+T1: Sync tools: after a successful Claim, T1 sends the one negative report (R-F6); the executor job path sends none.
+
 **Why T13-T15 are `indeterminate` and not `failed`:**
 - The gate writes the file (`xfer.go:265`), then audits it (`:272`), and only then prints the receipt
   (`:275`). An exit 0 without a good receipt therefore cannot prove that nothing was written, and

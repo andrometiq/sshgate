@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
+	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 )
 
 // RequestGrantInput is the JSON input to sshgate.request_grant. It asks
@@ -25,82 +29,92 @@ type RequestGrantInput struct {
 	Commands []string `json:"commands,omitempty" jsonschema:"for scope=commands: the EXACT command strings that may auto-sign (exact-string match, no patterns). Required for scope=commands; omit for scope=all."`
 	// DurationHours is the grant window in hours, 1..24 (24h hard ceiling).
 	DurationHours int `json:"duration_hours" jsonschema:"grant lifetime in hours, 1 to 24 (24h hard ceiling). The grant dies on signer restart regardless."`
-	// Reason is the human-readable justification shown in the approval.
-	Reason string `json:"reason,omitempty" jsonschema:"why this standing grant is needed (shown to the human approver)"`
+	// Reason is the request-level intent the approval needs (E12).
+	Reason string `json:"reason,omitempty" jsonschema:"Agent-stated intent for the whole request (required for any approval; 1–500 bytes, one line). Shown to the approver as unverified."`
 }
 
 // RequestGrantOutput is the structured result. On approval GrantID +
-// ExpiryUnix are set. A denial/timeout surfaces as an MCP tool error
-// (this output is only returned on success).
+// ExpiryUnix are set. A refusal, denial or timeout is a tool error that
+// still carries the request it made and its Denial.
 type RequestGrantOutput struct {
-	Alias      string   `json:"alias"`
-	Scope      string   `json:"scope"`
-	Commands   []string `json:"commands,omitempty"`
-	GrantID    string   `json:"grant_id"`
-	ExpiryUnix int64    `json:"expiry_unix"`
+	Alias          string   `json:"alias"`
+	Scope          string   `json:"scope"`
+	Commands       []string `json:"commands,omitempty"`
+	GrantID        string   `json:"grant_id"`
+	ExpiryUnix     int64    `json:"expiry_unix"`
+	RequestID      string   `json:"request_id,omitempty" jsonschema:"the approval request this grant went through"`
+	ApprovalStatus string   `json:"approval_status,omitempty" jsonschema:"the approval decision: pending, approved, denied, canceled, expired or error"`
+	Denial         *Denial  `json:"denial,omitempty"`
 }
 
-// RequestGrant validates the request locally, then asks the signer to
-// mint a standing grant — which requires a human Telegram approval of a
-// distinct "STANDING GRANT" message. The agent cannot self-grant: this
-// path only carries a REQUEST; the grant exists only after the human
-// approves, and lives solely in the signer's memory (never on the MCP
-// side). Validation (scope, command set, 1..24h duration) runs BEFORE any
-// tap so a malformed request never wastes an approval.
+// RequestGrant validates the request locally, then submits a v2
+// standing_grant (spec A13b c6, E24) bound to the alias's trusted host
+// fingerprint and registry entry, and waits for a human's decision inside
+// the synchronous budget. The agent cannot self-grant: the grant exists only
+// once a human approves it, and the signer holds it. A grant has no claim:
+// it is live from its approval. Validation (reason, scope, command set,
+// 1..24h duration) runs BEFORE any signer call.
 func (r *Runner) RequestGrant(ctx context.Context, in RequestGrantInput) (RequestGrantOutput, error) {
 	if r.Servers == nil {
 		return RequestGrantOutput{}, errors.New("tools: Servers is nil")
 	}
-	if r.Sign == nil {
-		return RequestGrantOutput{}, errors.New("tools: Sign is nil")
-	}
 	if in.Alias == "" {
 		return RequestGrantOutput{}, errors.New("tools: alias is empty")
 	}
-	if _, ok := r.Servers.Get(in.Alias); !ok {
+	entry, ok := r.Servers.Get(in.Alias)
+	if !ok {
 		return RequestGrantOutput{}, fmt.Errorf("tools: unknown server alias %q (check sshgate.list_servers)", in.Alias)
 	}
+	out := RequestGrantOutput{Alias: in.Alias, Scope: in.Scope, Commands: in.Commands}
 
 	switch in.Scope {
 	case "all":
 		if len(in.Commands) != 0 {
-			return RequestGrantOutput{}, errors.New("tools: scope \"all\" must not carry a commands list (it auto-signs every write); use scope \"commands\" to restrict")
+			return out, errors.New("tools: scope \"all\" must not carry a commands list (it auto-signs every write); use scope \"commands\" to restrict")
 		}
 	case "commands":
 		if len(in.Commands) == 0 {
-			return RequestGrantOutput{}, errors.New("tools: scope \"commands\" requires a non-empty commands list (the exact strings allowed to auto-sign)")
+			return out, errors.New("tools: scope \"commands\" requires a non-empty commands list (the exact strings allowed to auto-sign)")
 		}
 		for i, c := range in.Commands {
 			if c == "" {
-				return RequestGrantOutput{}, fmt.Errorf("tools: commands[%d] is empty", i)
+				return out, fmt.Errorf("tools: commands[%d] is empty", i)
 			}
 		}
 	default:
-		return RequestGrantOutput{}, fmt.Errorf("tools: invalid scope %q (must be \"all\" or \"commands\")", in.Scope)
+		return out, fmt.Errorf("tools: invalid scope %q (must be \"all\" or \"commands\")", in.Scope)
 	}
-
 	if in.DurationHours < 1 || in.DurationHours > 24 {
-		return RequestGrantOutput{}, fmt.Errorf("tools: duration_hours %d out of range (must be 1..24; the signer caps grants at 24h)", in.DurationHours)
+		return out, fmt.Errorf("tools: duration_hours %d out of range (must be 1..24; the signer caps grants at 24h)", in.DurationHours)
+	}
+	if entry.ReadOnly {
+		out.Denial = newDenial(VerdictReadOnlyServer)
+		return out, readOnlyWriteErr(in.Alias, "")
+	}
+	if denial, err := reasonDenial(in.Reason); err != nil {
+		out.Denial = denial
+		return out, err
 	}
 
-	reqID, err := newRequestID()
+	// A grant has no executor, so it carries no claim token or coordinator.
+	job, denial, err := r.newSyncJob(in.Reason, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
+		o.ClaimTokenHash, o.Coordinator = "", ""
+		return jobplan.BuildGrant(o, registry.Snapshot(in.Alias, entry), approvalplan.GrantScope(in.Scope), in.Commands, in.DurationHours*3600)
+	})
 	if err != nil {
-		return RequestGrantOutput{}, fmt.Errorf("tools: request id: %w", err)
+		out.Denial = denial
+		return out, err
 	}
-
-	gid, expiry, err := r.Sign.RequestGrant(ctx, reqID, in.Alias, in.Scope, in.Commands, int64(in.DurationHours)*3600)
-	if err != nil {
-		// Preserve the sentinel (ErrDenied/ErrTimeout/...) for the MCP
-		// layer while making the message actionable. The agent must NOT
-		// re-submit a denied grant — that is the human's call.
-		return RequestGrantOutput{}, fmt.Errorf("tools: request_grant: %w", err)
+	res := job.execute(ctx)
+	out.RequestID, out.ApprovalStatus, out.Denial = job.draft.RequestID, string(res.summary.ApprovalStatus), res.denial
+	if res.err != nil {
+		return out, res.err
 	}
-
-	return RequestGrantOutput{
-		Alias:      in.Alias,
-		Scope:      in.Scope,
-		Commands:   in.Commands,
-		GrantID:    gid,
-		ExpiryUnix: expiry,
-	}, nil
+	s := res.summary
+	if s.GrantID == "" || s.GrantExpiresAt == nil {
+		out.Denial = newDenial(VerdictSignerIncompatible)
+		return out, fmt.Errorf("tools: approval request %s was approved, but the signer named no grant id or expiry; check sshgate.list_grants before requesting again", out.RequestID)
+	}
+	out.GrantID, out.ExpiryUnix = s.GrantID, s.GrantExpiresAt.Unix()
+	return out, nil
 }

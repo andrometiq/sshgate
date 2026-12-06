@@ -3,15 +3,20 @@ package mcp_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/mcp"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
@@ -256,13 +261,47 @@ func TestServer_RevokeServer_SDKBoundaryUnknownAlias(t *testing.T) {
 	}
 }
 
+// grantApprovals answers every standing-grant Submit approved, as the signer
+// does once a human taps: the grant id is the request id, and it expires at
+// 1700000000. It serves nothing else.
+type grantApprovals struct{}
+
+func (grantApprovals) Submit(_ context.Context, d approvalplan.ApprovalDraft) (approvalplan.Summary, error) {
+	if d.StandingGrant == nil {
+		return approvalplan.Summary{}, &approvalwire.WireError{Code: approvalplan.CodeInvalidRequest}
+	}
+	expires := time.Unix(1700000000, 0).UTC()
+	decided := expires.Add(-time.Duration(d.StandingGrant.DurationSeconds) * time.Second)
+	return approvalplan.Summary{RequestID: d.RequestID, Kind: d.Kind, CreatedAt: decided, RequestExpiresAt: decided.Add(5 * time.Minute),
+		ApprovalStatus: approvalplan.ApprovalApproved, DecidedAt: &decided, AuthMode: "human", GrantID: d.RequestID, GrantExpiresAt: &expires}, nil
+}
+
+func (grantApprovals) Get(context.Context, string) (approvalplan.Summary, error) {
+	return approvalplan.Summary{}, errors.New("grantApprovals: no Get")
+}
+
+func (grantApprovals) Wait(context.Context, []string, time.Duration) ([]approvalplan.Summary, error) {
+	return nil, errors.New("grantApprovals: no Wait")
+}
+
+func (grantApprovals) Claim(context.Context, string, string, [32]byte) (approvalwire.ClaimAnswer, error) {
+	return approvalwire.ClaimAnswer{}, errors.New("grantApprovals: a grant is never claimed")
+}
+
+func (grantApprovals) Report(context.Context, string, string, [32]byte, approvalwire.Report) error {
+	return errors.New("grantApprovals: a grant is never reported")
+}
+
 func TestServer_RequestGrant_SDKBoundary(t *testing.T) {
 	t.Parallel()
-	r := newRegistryWith(t, "throwaway", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()})
+	r := newRegistryWith(t, "throwaway", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now(),
+		Fingerprint: "SHA256:" + strings.Repeat("A", 43)})
 	runner := &tools.Runner{
-		Servers: r,
-		Sign:    &fakeSign{grantID: "g_sdk", grantExpiryUnix: 1700000000},
-		SSH:     &fakeSSH{},
+		Servers:   r,
+		Sign:      &fakeSign{},
+		SSH:       &fakeSSH{},
+		Approvals: grantApprovals{},
+		Phased:    &gatessh.Client{}, // a grant runs nothing
 	}
 	srv := buildServer(t, runner)
 	cs, stop := connectAllTools(t, srv)
@@ -270,7 +309,7 @@ func TestServer_RequestGrant_SDKBoundary(t *testing.T) {
 
 	res, err := cs.CallTool(context.Background(), &mcpsdk.CallToolParams{
 		Name:      mcp.ToolNameRequestGrant,
-		Arguments: map[string]any{"alias": "throwaway", "scope": "all", "duration_hours": 8},
+		Arguments: map[string]any{"alias": "throwaway", "scope": "all", "duration_hours": 8, "reason": "overnight build target"},
 	})
 	if err != nil {
 		t.Fatalf("CallTool: %v", err)
@@ -280,8 +319,8 @@ func TestServer_RequestGrant_SDKBoundary(t *testing.T) {
 	}
 	var out tools.RequestGrantOutput
 	decodeStructured(t, res, &out)
-	if out.GrantID != "g_sdk" || out.ExpiryUnix != 1700000000 {
-		t.Errorf("out = %+v; want grant_id g_sdk expiry 1700000000", out)
+	if !strings.HasPrefix(out.GrantID, "a2_") || out.GrantID != out.RequestID || out.ExpiryUnix != 1700000000 {
+		t.Errorf("out = %+v; want grant_id = request_id, expiry 1700000000", out)
 	}
 }
 
@@ -295,13 +334,13 @@ func TestServer_RequestGrant_SDKBoundaryBadDuration(t *testing.T) {
 
 	res, err := cs.CallTool(context.Background(), &mcpsdk.CallToolParams{
 		Name:      mcp.ToolNameRequestGrant,
-		Arguments: map[string]any{"alias": "h1", "scope": "all", "duration_hours": 99},
+		Arguments: map[string]any{"alias": "h1", "scope": "all", "duration_hours": 99, "reason": "r"},
 	})
 	if err != nil {
 		t.Fatalf("CallTool returned protocol err: %v", err)
 	}
-	if !res.IsError {
-		t.Error("IsError = false; want true for out-of-range duration")
+	if !res.IsError || len(res.Content) == 0 || !strings.Contains(res.Content[0].(*mcpsdk.TextContent).Text, "out of range") {
+		t.Errorf("result %+v; want IsError for out-of-range duration", res)
 	}
 }
 

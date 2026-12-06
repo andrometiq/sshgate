@@ -3,14 +3,11 @@ package tools_test
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
-	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
@@ -213,87 +210,5 @@ func TestRun_NilSSHGuard(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "SSH is nil") {
 		t.Errorf("err = %v; want 'SSH is nil'", err)
-	}
-}
-
-// TestRevokeServer_SignatureCountMismatch asserts that a revoke whose
-// sign request returns anything other than one signature errors before
-// SSH and leaves the registry untouched.
-func TestRevokeServer_SignatureCountMismatch(t *testing.T) {
-	t.Parallel()
-	r := newRegistryWith(t, "a", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()})
-	// Two signatures returned for a single SSHGATE_REVOKE request.
-	sign := &fakeSign{signed: []signpkg.Signed{
-		{Cmd: "SSHGATE_REVOKE", Sig: "SSHGATE_SIG:a:b"},
-		{Cmd: "SSHGATE_REVOKE", Sig: "SSHGATE_SIG:c:d"},
-	}}
-	ssh := &fakeSSH{}
-	runner := &tools.Runner{Servers: r, Sign: sign, SSH: ssh}
-
-	_, err := runner.RevokeServer(context.Background(), tools.RevokeServerInput{Alias: "a"})
-	if err == nil {
-		t.Fatal("RevokeServer with 2 signatures = nil; want error")
-	}
-	if !strings.Contains(err.Error(), "expected 1 signature") {
-		t.Errorf("err = %v; want 'expected 1 signature; got 2'", err)
-	}
-	if len(ssh.callHistory) != 0 {
-		t.Error("SSH was called despite a signature-count mismatch")
-	}
-	if _, ok := r.Get("a"); !ok {
-		t.Error("registry alias removed despite a signature-count mismatch")
-	}
-}
-
-// TestRevokeServer_RegistryRemoveFails_RemoteAlreadyCleaned asserts the
-// partial-failure contract: the remote confirmed the revoke (marker
-// present) but the local registry write fails. The output must report
-// RemoteCleaned=true / RegistryRemoved=false and return an error — and the
-// alias must REMAIN in the registry (Remove rolls its in-memory state back
-// on a persist failure) so the operator can re-run / hand-clean.
-func TestRevokeServer_RegistryRemoveFails_RemoteAlreadyCleaned(t *testing.T) {
-	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("running as root: directory mode 0500 does not block writes, so the persist-failure cannot be simulated")
-	}
-	// Build the registry in a dedicated dir, then make that dir
-	// non-writable so the atomic persist (CreateTemp in the dir) inside
-	// Remove fails — no sudo required, just an unwritable parent.
-	dir := t.TempDir()
-	regPath := filepath.Join(dir, "servers.json")
-	reg, err := registry.New(regPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.Add("a", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	// Drop write permission on the directory so a later persist fails.
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // let t.TempDir clean up
-
-	sign := &fakeSign{signed: []signpkg.Signed{{Cmd: "SSHGATE_REVOKE", Sig: "SSHGATE_SIG:a:b"}}}
-	ssh := &fakeSSH{stdout: []byte("SSHGATE_REVOKED lines=1 dir=removed\n"), exit: 0}
-	runner := &tools.Runner{Servers: reg, Sign: sign, SSH: ssh}
-
-	out, err := runner.RevokeServer(context.Background(), tools.RevokeServerInput{Alias: "a"})
-	if err == nil {
-		t.Fatal("RevokeServer (registry write fails) = nil err; want the partial-failure error")
-	}
-	if !strings.Contains(err.Error(), "remote cleaned but registry remove failed") {
-		t.Errorf("err = %v; want the 'remote cleaned but registry remove failed' message", err)
-	}
-	if !out.RemoteCleaned {
-		t.Error("RemoteCleaned=false; want true (the gate confirmed the revoke)")
-	}
-	if out.RegistryRemoved {
-		t.Error("RegistryRemoved=true; want false (the registry write failed)")
-	}
-	// The alias must still be present (Remove rolled back its in-memory
-	// delete when persist failed).
-	if _, ok := reg.Get("a"); !ok {
-		t.Error("registry alias gone despite the persist failure rollback")
 	}
 }

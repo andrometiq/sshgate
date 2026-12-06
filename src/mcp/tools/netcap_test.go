@@ -2,19 +2,13 @@ package tools
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
-	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 )
 
 const capReply = `{"v":1,"enforcement":"kernel","pinned":true,"net":true,"net_grants":true,"label":"ready","reason":""}`
@@ -106,76 +100,6 @@ func TestCapParse(t *testing.T) {
 	}
 }
 
-type capSigner struct{ SignClient }
-
-func (capSigner) Sign(context.Context, string, []signpkg.CmdReq) (signpkg.SignResult, error) {
-	return signpkg.SignResult{Signed: []signpkg.Signed{{Sig: "signature"}}}, nil
-}
-
-type capUpdate struct {
-	out  string
-	exit int
-	err  error
-}
-
-func (s capUpdate) RunWithStdin(context.Context, string, string, int, string, io.Reader) ([]byte, []byte, int, error) {
-	return []byte(s.out), nil, s.exit, s.err
-}
-
-func TestCapCacheInvalidation(t *testing.T) {
-	body := []byte("fixture")
-	sum := sha256.Sum256(body)
-	marker := fmt.Sprintf("SSHGATE_UPDATED sha256=%x size=7 rev=test", sum)
-	for _, tc := range []struct {
-		name    string
-		update  capUpdate
-		success bool
-	}{
-		{"success", capUpdate{out: marker}, true},
-		{"denied", capUpdate{exit: 77}, false},
-		{"transport", capUpdate{err: errors.New("transport")}, false},
-		{"missing-marker", capUpdate{}, false},
-		{"wrong-hash", capUpdate{out: "SSHGATE_UPDATED sha256=wrong size=7 rev=test"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			servers, err := registry.New(filepath.Join(dir, "servers.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := servers.Add("a", capEntry); err != nil {
-				t.Fatal(err)
-			}
-			staged := filepath.Join(dir, "gate")
-			if err := os.WriteFile(staged, body, 0600); err != nil {
-				t.Fatal(err)
-			}
-			ssh := &capSSH{out: capReply}
-			r := &Runner{SSH: ssh, SSHStdin: tc.update, Sign: capSigner{}, Servers: servers, StagedGatePath: staged}
-			r.fetchCap(context.Background(), "a", capEntry)
-			r.fetchCap(context.Background(), "b", capEntry)
-			_, err = r.UpdateGate(context.Background(), UpdateGateInput{Alias: "a"})
-			if (err == nil) != tc.success {
-				t.Fatalf("update error=%v", err)
-			}
-			ssh.out = strings.Replace(capReply, `"net":true`, `"net":false`, 1)
-			got := r.fetchCap(context.Background(), "a", capEntry)
-			if got == nil || got.Net == tc.success {
-				t.Fatalf("stale capability: %+v", got)
-			}
-			if !r.fetchCap(context.Background(), "b", capEntry).Net {
-				t.Fatal("other alias invalidated")
-			}
-			want := 2
-			if tc.success {
-				want = 3
-			}
-			if ssh.calls != want {
-				t.Fatalf("probes=%d want %d", ssh.calls, want)
-			}
-		})
-	}
-}
 func TestCapCacheConcurrent(t *testing.T) {
 	ssh := &capSSH{out: capReply}
 	r := &Runner{SSH: ssh}
@@ -220,37 +144,24 @@ func (s *blockedCapSSH) Run(_ context.Context, _, _ string, _ int, command strin
 }
 
 func TestCapProbeCrossesInvalidation(t *testing.T) {
-	for _, cause := range []string{"update", "network-refusal"} {
+	// The update cause is TestUpdateGate_CapProbeCrossesInvalidation (v2 path).
+	for _, cause := range []string{"network-refusal"} {
 		t.Run(cause, func(t *testing.T) {
 			r, _, _ := networkRunner(t, false, nil)
 			delete(r.caps, "test")
 			ssh := &blockedCapSSH{started: make(chan struct{}), release: make(chan struct{})}
 			r.SSH = ssh
-			r.Sign = capSigner{}
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
 				r.fetchCap(context.Background(), "test", capEntry)
 			}()
 			<-ssh.started
-			if cause == "update" {
-				body := []byte("fixture")
-				staged := filepath.Join(t.TempDir(), "gate")
-				if err := os.WriteFile(staged, body, 0600); err != nil {
-					t.Fatal(err)
-				}
-				r.StagedGatePath = staged
-				r.SSHStdin = capUpdate{out: fmt.Sprintf("SSHGATE_UPDATED sha256=%x size=7 rev=test", sha256.Sum256(body))}
-				if _, err := r.UpdateGate(context.Background(), UpdateGateInput{Alias: "test"}); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				in := networkInput()
-				in.Reason = ""
-				out, err := r.Run(context.Background(), in)
-				if err == nil || networkVerdict(out) != VerdictNetworkNeedsReason {
-					t.Fatalf("refusal: %+v %v", out, err)
-				}
+			in := networkInput()
+			in.Reason = ""
+			out, err := r.Run(context.Background(), in)
+			if err == nil || networkVerdict(out) != VerdictNetworkNeedsReason {
+				t.Fatalf("refusal: %+v %v", out, err)
 			}
 			close(ssh.release)
 			<-done

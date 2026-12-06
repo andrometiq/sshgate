@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -363,5 +364,29 @@ func TestRunBatchSync_AbortingStepKeepsEarlierDenialAndResults(t *testing.T) {
 		!slices.Equal(statuses(out), []string{"failed", "failed_not_started"}) || !slices.Equal(out.ExecutedOrdinals, []int{1}) ||
 		out.Results[0].ExitCode != 77 || !strings.HasPrefix(out.Results[0].Stderr, "denied\n") {
 		t.Fatalf("RunBatch = %+v, %v", out, err)
+	}
+}
+
+// Signature leak closed on run_batch (S:2023): a signed step whose exec
+// request is rejected ran nothing, and neither the error nor any part of the
+// output carries the envelope, the signature or the payload.
+func TestRunBatchSync_ExecRejectedLeaksNoSignature(t *testing.T) {
+	t.Parallel()
+	fx := newBatchFixture(t, sshResponse{match: "restart app", exit: -1,
+		err: &gatessh.PhasedError{Class: "failed_not_started", Phase: "exec", Detail: "exec request rejected"}})
+	out, err := fx.runner.RunBatch(context.Background(), batchInput("systemctl restart app"))
+	if !slices.Equal(statuses(out), []string{"failed_not_started"}) || len(out.ExecutedOrdinals) != 0 || len(fx.approvals.signatures) != 1 {
+		t.Fatalf("RunBatch = %+v, %v; signatures %d", out, err, len(fx.approvals.signatures))
+	}
+	sig, payload, _ := strings.Cut(strings.TrimPrefix(fx.approvals.signatures[0], "SSHGATE_SIG:"), ":")
+	body, _ := json.Marshal(out)
+	texts := []string{string(body)}
+	if err != nil {
+		texts = append(texts, err.Error())
+	}
+	for _, text := range texts {
+		if strings.Contains(text, "SSHGATE_SIG:") || strings.Contains(text, sig) || strings.Contains(text, payload) {
+			t.Fatalf("signature material leaked: %q", text)
+		}
 	}
 }
