@@ -305,7 +305,7 @@ func (handler *policyHumanHandler) vote(writer http.ResponseWriter, request *htt
 	}
 	method := policystore.AuthnSession
 	if row.VoteStepUpRequired {
-		if !handler.human.allowAuth(writer, request, operator, "vote") {
+		if !handler.human.allowSignedIn(writer, operator, "vote") {
 			return
 		}
 		if voteBody.StepUpTOTP == "" {
@@ -313,6 +313,9 @@ func (handler *policyHumanHandler) vote(writer http.ResponseWriter, request *htt
 			return
 		}
 		if _, err := handler.human.Auth.StepUp(request.Context(), operator, StepUpTOTP, voteBody.StepUpTOTP); err != nil {
+			if handler.human.totpRefused(writer, request, operator, err) {
+				return
+			}
 			switch {
 			case errors.Is(err, ErrTOTPNotEnrolled):
 				writeJSONError(writer, http.StatusForbidden, "not eligible")

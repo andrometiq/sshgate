@@ -190,6 +190,17 @@ CREATE TABLE IF NOT EXISTS legacy_expiry_outbox (
 );
 CREATE INDEX IF NOT EXISTS idx_legacy_expiry_outbox_due ON legacy_expiry_outbox(resolved_at,request_id);
 `},
+	// One wrong-code bucket per (account, class): full_at is when the bucket
+	// holds every try again, seen_at the server time of the row's last write.
+	{Version: 9, Name: "totp_lockout", SQL: `
+CREATE TABLE IF NOT EXISTS totp_lockout (
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ class TEXT NOT NULL CHECK (class IN ('signin','session')),
+ full_at INTEGER NOT NULL,
+ seen_at INTEGER NOT NULL,
+ PRIMARY KEY (user_id, class)
+);
+`},
 }
 
 // applyMigration2 makes the one non-idempotent part of migration 2 safe to

@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const {TextEncoder} = require('node:util');
+const assets = process.env.REFAPP_ASSETS || path.join(__dirname, '..', 'assets');
 
 class FakeNode {
   constructor(tag) {
@@ -49,7 +50,6 @@ function loadPolicy() {
   };
   context.window = context;
   vm.createContext(context);
-  const assets = path.join(__dirname, '..', 'assets');
   vm.runInContext(fs.readFileSync(path.join(assets, 'app.js'), 'utf8'), context);
   const policy = fs.readFileSync(path.join(assets, 'policy-common.js'), 'utf8');
   vm.runInContext(policy + `
@@ -319,4 +319,71 @@ test('named preset mapping is frozen', () => {
   assert.equal(context.__policyTest.policyPreset({miss_action: 'ask', growth: 'out-of-band'}), 'strict');
   assert.equal(context.__policyTest.policyPreset({miss_action: 'ask', growth: 'sign-to-add'}), 'ask');
   assert.equal(context.__policyTest.policyPreset({miss_action: 'deny', growth: 'none'}), 'custom');
+});
+
+class FormNode extends FakeNode {
+  constructor(tag) {
+    super(tag);
+    this.value = '';
+    this.hidden = false;
+    this.listeners = {};
+  }
+
+  addEventListener(kind, fn) {
+    this.listeners[kind] = fn;
+  }
+}
+
+function loadPolicyRequest(answer) {
+  const nodes = new Map();
+  const posts = [];
+  const node = (id) => {
+    if (!nodes.has(id)) nodes.set(id, new FormNode('input'));
+    return nodes.get(id);
+  };
+  const context = {
+    ArrayBuffer,
+    Uint8Array,
+    TextEncoder,
+    atob,
+    btoa,
+    console,
+    document: {createElement: (tag) => new FakeNode(tag), createTextNode: (value) => String(value), getElementById: node},
+    location: {pathname: '/policy-request.html', href: ''},
+    navigator: {},
+    fetch: async (url, options) => {
+      if (options.method === 'GET') return {ok: false, status: 404, text: async () => ''};
+      posts.push({url, body: JSON.parse(options.body)});
+      return {ok: answer.status === 200, status: answer.status, text: async () => JSON.stringify(answer.data)};
+    },
+  };
+  context.window = context;
+  vm.createContext(context);
+  for (const name of ['app.js', 'policy-common.js', 'policy-request.js']) {
+    vm.runInContext(fs.readFileSync(path.join(assets, name), 'utf8'), context);
+  }
+  return {context, node, posts};
+}
+
+test('policy vote clears the code box after every answer except busy — retry', async () => {
+  const answers = [
+    [{status: 401, data: {error: 'step-up required'}}, ''],
+    [{status: 409, data: {error: 'vote_conflict'}}, ''],
+    [{status: 429, data: {error: 'too many wrong codes; try again later'}}, ''],
+    [{status: 503, data: {error: 'policy service unavailable'}}, ''],
+    [{status: 200, data: {}}, ''],
+    [{status: 503, data: {error: 'busy — retry'}}, '123456'],
+  ];
+  for (const [answer, kept] of answers) {
+    const page = loadPolicyRequest(answer);
+    page.node('policy-review-id').value = 'pr_' + '1'.repeat(32);
+    page.node('policy-step-up-code').value = '123456';
+    await vm.runInContext("submitPolicyVote('approve')", page.context);
+    assert.deepEqual(page.posts, [{url: '/ui/policy/requests/pr_' + '1'.repeat(32) + '/approve', body: {step_up_totp: '123456'}}]);
+    assert.equal(page.node('policy-step-up-code').value, kept, 'MUTATION-EFFECT ui-keeps-code');
+    if (answer.status === 429) {
+      assert.equal(page.node('status').textContent, 'too many wrong codes; try again later');
+      assert.equal(page.context.location.href, '');
+    }
+  }
 });

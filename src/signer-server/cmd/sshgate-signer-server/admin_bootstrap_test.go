@@ -436,7 +436,7 @@ func TestBootstrapCrashStates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := auth.VerifyTOTP(ctx, "root-admin", "000000"); !errors.Is(err, hosted.ErrTOTPNotEnrolled) {
+		if err := auth.VerifyTOTP(ctx, "root-admin", "000000", store.TOTPClassSignIn); !errors.Is(err, hosted.ErrTOTPNotEnrolled) {
 			t.Fatalf("factorless account passed TOTP: %v", err)
 		}
 		if _, _, err := auth.BeginLogin(ctx, "root-admin"); err == nil {

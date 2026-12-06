@@ -21,7 +21,9 @@ document.getElementById('code').addEventListener('click', async function () {
   if (!username || !code) { setStatus('Enter your operator name and code.', 'error'); return; }
   setStatus('Checking…', '');
   const result = await apiPost('/auth/login', {username, totp_code: code}, {keep401: true});
-  if (result.ok) location.href = 'pending.html';
+  if (result.ok) { location.href = 'pending.html'; return; }
+  document.getElementById('totp').value = '';
+  if (result.status === 429) setStatus((result.data && result.data.error) || 'Too many attempts; try again later.', 'error');
   else setStatus('Invalid credentials.', 'error');
 });
 
