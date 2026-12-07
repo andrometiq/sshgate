@@ -1,6 +1,6 @@
 # C2 body files: the executor job record without its output bodies
 
-**Status: built and merged into the integration branch, except the fallback (§13).** Built on
+**Status: built and merged into the integration branch; fallback (§13) built and measured on `feat/v02-overnight`.** Built on
 `wi2/fh` on top of the fault-cutpoint commit (see
 [executor-fault-hooks.md](executor-fault-hooks.md)); merged as `8e2350b`.
 - Committed: stop 1 `approvalplan, securestate: verified bodies, R2 stored form, batched removes
@@ -447,8 +447,9 @@ from the reviews. Rules already folded into the text above are listed for refere
 - **R26 (orchestrator)** Retention never commits a lost view before `final_at` + 7 days (§5). It
   also fixes the case where a kept file stays forever while the report is unsettled. Built in fix
   round 2, with a fix for a nil-map write after `Close` and the remaining small review items.
-- **R27** The R26 gate is one check, in `retainJobLocked`. A second skip in `retainLocked` would
-  only save a full `Load`, and no test could tell it from its absence.
+- **R27** The R26 gate is one check, in `retainJobLocked`. The later `BUILD-PLAN.md` step 2 work
+  added the matching N5 skip in `retainLocked` (`src/executor/retention_linux.go`) so R26-held
+  lost-body jobs skip the full `Load`, pinned by `TestRetainLockedSkipsFullLoadForR26HeldLostBody`.
 - **R28** `RemoveNames` makes a partial batch durable and reports it as `PartialRemoveError`,
   instead of turning a definite failure after the first unlink into `ErrCommitUncertain`. Its only
   caller is the executor's drain, which keeps the removed prefix and goes on with the rest (§8).

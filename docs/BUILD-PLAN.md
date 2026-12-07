@@ -114,10 +114,10 @@ against its full contract, race tests).
 - The wind-up docs (`wi2/docs-windup`, this section) merge last.
 
 **Half built.**
-- **Executor (C2).** Commits a–e, the fault cutpoints and the body-file format are built. The 1 s
-  step-marker gate is not met yet: the next step is the fallback the owner chose (below). C2f–C2i
-  are not started: every admitted kind, admin and transfer dispatch, the production wiring in
-  `sshgate-executor`, and the goldens.
+- **Executor (C2).** Commits a–e, the fault cutpoints, the body-file format, the Step 3 lock-hold
+  fallback + N5 skip (1 s step-marker gate cleared at ext4 p99 0.311–0.389 s), and C2f (executable
+  scope for all admitted kinds) are built on `feat/v02-overnight`. C2g–C2i remain: admin and
+  transfer dispatch, production wiring in `sshgate-executor`, and the goldens.
 - **A13b.** c1–c9 and their fix rounds are built. The real-lifecycle sync cases (S:2038–2040) are
   not.
 - **#22 Phase 3** (`feat/22-p3`): code complete; phase-end VM runs, the CI union and the merge to
@@ -177,7 +177,8 @@ phase-end reviews for Phases A–D; and #22 Phases 5–7 (plans on `main`). Thei
    race suite and `make test-integration` passed on the integration tip after the last merges. The
    suite caught one test outside the lanes' own packages (`TestXferE2E_GrepTheLogs`), ported in
    `a870bfd`: run the whole suite after every merge batch, not only the lane's packages.
-2. Merge `main` (v0.1.6) into the integration branch. A trial merge on 2026-12-06 conflicts in
+2. (Merged on `feat/v02-overnight` @ `e998eb1`; host `make test` for jail/`srcmut`/`lifecycle` still
+   owed before fast-forwarding `feat/76-65-approval-lifecycle`.) Merge `main` (v0.1.6) into the integration branch. A trial merge on 2026-12-06 conflicts in
    nine files: `CHANGELOG.md` (keep `main`'s `[0.1.6]` entry and this branch's `[Unreleased]`;
    both sides carry the same macOS-build Fixed line, so keep one), `Makefile` and `README.md`
    (keep this branch's side: it has the same macOS fix plus the executor and closure targets),

@@ -14,7 +14,7 @@ Launch Claude Code normally with `claude`; SSHGate needs no special
 launch flags.
 
 There are no tagged releases or prebuilt binaries yet (the code line is
-v0.1.5), so every path below builds from a clone of the repository.
+v0.1.6), so every path below builds from a clone of the repository.
 
 **Names used below.** The signer's Unix user is `sshgatesigner` (no
 hyphen). The signer binary and its systemd service are both

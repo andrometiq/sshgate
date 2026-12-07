@@ -87,7 +87,7 @@ func holdWithoutDispatch(job ap.R2, step int) bool {
 		return true
 	}
 	s := job.Draft.CommandJob.Steps[step-1]
-	return s.Route == ap.RouteSignedAdmin && strings.HasPrefix(s.ExactCommand, "SSHGATE_UPDATE ")
+	return s.Route == ap.RouteSignedAdmin && strings.HasPrefix(s.ExactCommand, ap.AdminVerbPrefix+"UPDATE ")
 }
 
 type commandActor struct {

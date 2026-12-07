@@ -164,7 +164,6 @@ func newScopeHarness(t *testing.T, fillToCapMinusOne bool) *scopeHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(service.Close)
 
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -236,6 +235,9 @@ func newScopeHarness(t *testing.T, fillToCapMinusOne bool) *scopeHarness {
 		engine.Close()
 		<-runDone
 	})
+	// Register service.Close after engine cleanup so LIFO teardown stops
+	// executor workers before the lifecycle engine closes.
+	t.Cleanup(service.Close)
 
 	return &scopeHarness{
 		service:     service,
