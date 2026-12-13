@@ -697,7 +697,17 @@ func TestLane2PinnedAbsentDenied(t *testing.T) {
 	if code != exitNoPermVal || out != "" || !strings.Contains(stderr, "read jail unavailable") {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out, stderr)
 	}
-	oneDeniedRead(t, dir, "jail:absent:landlock:ENOSYS", exitNoPermVal)
+	wantReason := "jail:absent:landlock:ENOSYS"
+	if os.Geteuid() != 0 {
+		facts := confine.ReadHostFacts()
+		switch {
+		case facts.MaxUserNS == 0:
+			wantReason = "jail:absent:clone:ENOSPC"
+		case facts.AppArmorUsernsClamp:
+			wantReason = "jail:absent:clone:EACCES"
+		}
+	}
+	oneDeniedRead(t, dir, wantReason, exitNoPermVal)
 }
 
 func TestNeedsNetwork(t *testing.T) {
