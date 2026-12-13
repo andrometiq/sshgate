@@ -1,9 +1,12 @@
 # Command job workers
 
-`StartCommandJobs` explicitly enables job execution and recovery on a service
-for every admitted kind (`run`, `run_batch`, `revoke_server`, `update_gate`, and
-`transfer`). The production entry point does not call it yet (production wiring
-is separate). `revoke_server` runs through `jobplan.Runner` without editing
+`StartCommandJobs` enables job execution and recovery on a service for every
+admitted kind (`run`, `run_batch`, `revoke_server`, `update_gate`, and
+`transfer`). `cmd/sshgate-executor` wires `StartCommandJobs` with the real
+signer client (`src/mcp/sign.ApprovalClient`) and `RunPhased` SSH transport
+(`src/mcp/ssh.Client`), sharing `sshgate-mcp`'s `ssh/sshgate_ed25519` and
+`known_hosts` paths and refusing startup if either exists with mode looser than
+`0600`. `revoke_server` runs through `jobplan.Runner` without editing
 `servers.json` (succeeded revokes carry `jobplan.AnnRevokeRegistryKept`).
 `update_gate` enforces a 64 MiB staged-binary bound at admission and shares a
 2-slot large-buffer semaphore with `transfer` at dispatch; immediately before
@@ -42,10 +45,9 @@ await writes queue a delivery fact for the actor; await reads do not write it.
 Close latches out commits, cancels effects, and joins the workers. Interrupted
 effects leave recovery to the next epoch.
 
-With command workers enabled, retention runs at startup, on due timer wakes,
-and before admission. Production admission remains unchanged until that wiring
-is enabled. Timer wakes inspect a commit-maintained due index and load only due
-records.
+With command workers enabled (including the production entry point), retention
+runs at startup, on due timer wakes, and before admission. Timer wakes inspect
+a commit-maintained due index and load only due records.
 It uses `final_at` for ages: bodies expire after seven days; budget pressure can
 remove them after delivery is at least 24 hours old. A settled report and absent
 bodies allow token removal. File deletion additionally waits until

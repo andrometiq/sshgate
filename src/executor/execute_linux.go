@@ -29,7 +29,7 @@ type CommandSigner interface {
 }
 
 // StartCommandJobs enables recovery and execution of all admitted job kinds
-// (command, admin, and transfer drafts). Production main wiring is separate.
+// (command, admin, and transfer drafts), wired by cmd/sshgate-executor.
 func (s *Service) StartCommandJobs(signer CommandSigner, ssh jobplan.PhasedRunner) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

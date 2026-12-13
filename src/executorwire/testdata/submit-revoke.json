@@ -1,0 +1,1 @@
+{"proto_version":1,"kind":"exec_submit","input":{"request_id":"a2_ABEiM0RVZneImaq7zN3u_w","submit_not_after":"2026-01-02T03:04:05Z","tool":"revoke_server","server":"example","reason":"Revoke the example server","max_output_bytes":1024},"input_hash":"5607b8315b70a7e54e0bdb5334f72a970677f6ea6b80f2583db59d51e7e8d261"}
