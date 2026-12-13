@@ -3,10 +3,13 @@
 package executor
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/internal/faultpoint"
@@ -75,15 +78,19 @@ func executable(job ap.R2) bool {
 	return true
 }
 
-// holdStepWithoutDispatch holds admin steps other than exact SSHGATE_REVOKE
-// (allowlist, matching jobplan.stepKind) until C2g wires update_gate dispatch.
+func isAdminUpdate(s ap.Step) bool {
+	return s.Route == ap.RouteSignedAdmin && strings.HasPrefix(s.ExactCommand, ap.AdminVerbPrefix+"UPDATE ")
+}
+
+// holdStepWithoutDispatch holds any RouteSignedAdmin verb outside the wired
+// allowlist (SSHGATE_REVOKE and SSHGATE_UPDATE, matching jobplan.stepKind).
 func holdStepWithoutDispatch(s ap.Step) bool {
-	return s.Route == ap.RouteSignedAdmin && s.ExactCommand != ap.AdminVerbPrefix+"REVOKE"
+	return s.Route == ap.RouteSignedAdmin && s.ExactCommand != ap.AdminVerbPrefix+"REVOKE" && !isAdminUpdate(s)
 }
 
 // holdWithoutDispatch holds kinds whose dispatch wiring lands in later commits
-// (update_gate in C2g, transfer in C2h) without starting SSH execution; the
-// actor re-evaluates JobNext on wakes until K16 ends them expired_unexecuted.
+// (transfer in C2h) without starting SSH execution; the actor re-evaluates
+// JobNext on wakes until K16 ends them expired_unexecuted.
 func holdWithoutDispatch(job ap.R2, step int) bool {
 	if job.Draft.Transfer != nil {
 		return true
@@ -255,8 +262,18 @@ func (a *commandActor) checkTargets(job ap.R2, step int) bool {
 }
 
 func (a *commandActor) checkEndpoint(alias, wantDigest string) bool {
+	return a.checkEndpointDetail(alias, wantDigest) == ""
+}
+
+func (a *commandActor) checkEndpointDetail(alias, wantDigest string) string {
 	target, digest, err := a.service.servers.ReadCurrent(alias)
-	return err == nil && ap.ValidateRouteSnapshot(target) == nil && digest == wantDigest && target.Digest() == digest
+	switch {
+	case err != nil && err.Error() == "registry unreadable":
+		return "registry unreadable"
+	case err != nil || ap.ValidateRouteSnapshot(target) != nil || digest != wantDigest || target.Digest() != digest:
+		return "target changed before dispatch"
+	}
+	return ""
 }
 
 func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) {
@@ -447,15 +464,54 @@ func (a *commandActor) dispatch(job ap.R2, action ap.JobAction) error {
 	if err := a.ensureRunner(job); err != nil {
 		return err
 	}
+	step := job.Draft.CommandJob.Steps[action.Step-1]
 	a.ordinal = action.Step
 	dispatch := jobplan.Dispatch{WireCommand: a.signatures[action.Step]}
+	if isAdminUpdate(step) {
+		release, ok := a.service.acquireLargeBuffer(a.service.effects)
+		if !ok {
+			return nil
+		}
+		defer release()
+		abortPreDispatch := func(status ap.StepStatus, annotation string) error {
+			a.runner.Close()
+			clear(a.signatures)
+			clear(a.memory.Held)
+			return a.AfterStep(action.Step, ap.NoOutputResult(status, annotation))
+		}
+		// Never fall through to RunStep with empty Stdin on a failed pre-read check:
+		// re-checking in RunStep could see a transient state clear and dispatch
+		// SSHGATE_UPDATE with 0-byte stdin, bypassing U7.
+		if detail := a.checkEndpointDetail(step.Target.ServerAlias, step.RegistryEntryDigest); detail != "" {
+			return abortPreDispatch(ap.StepStaleTarget, detail)
+		}
+		now := ap.Now{Wall: a.service.clock.Wall(), Elapsed: a.service.clock.Elapsed()}
+		held, hasHeld := a.memory.Held[action.Step]
+		if !hasHeld || !held.PassesK16(now) {
+			return abortPreDispatch(ap.StepExpiredUnexecuted, "signature window closed before dispatch")
+		}
+		approvedHash, hasPrefix := strings.CutPrefix(step.ExactCommand, ap.AdminVerbPrefix+"UPDATE ")
+		body, readErr := readStagedGate(a.service.stagedGatePath)
+		var sum [32]byte
+		if readErr == nil {
+			sum = sha256.Sum256(body)
+		}
+		if readErr != nil || !hasPrefix || hex.EncodeToString(sum[:]) != approvedHash {
+			// Row U7: staged gate binary changed, empty, oversized, or unreadable
+			// since admission. Drop authority and commit failed_not_started with
+			// no marker and zero SSH traffic.
+			return abortPreDispatch(ap.StepFailedNotStarted, jobplan.AnnUpdateStagedChanged)
+		}
+		dispatch.Stdin = bytes.NewReader(body)
+		dispatch.StreamedLen = int64(len(body))
+	}
 	_, err := a.runner.RunStep(a.service.effects, action.Step, dispatch, len(ap.JobView(job, a.service.epoch).ExecutedOrdinals) > 0, a)
 	// Runner drops its held windows at the last signed Start. Do not retain the
 	// corresponding wire authority across an unsigned tail or a failed dispatch.
 	lastSigned := 0
-	for _, step := range job.Draft.CommandJob.Steps {
-		if step.Route.Signed() {
-			lastSigned = step.Ordinal
+	for _, s := range job.Draft.CommandJob.Steps {
+		if s.Route.Signed() {
+			lastSigned = s.Ordinal
 		}
 	}
 	if action.Step >= lastSigned || err != nil {

@@ -49,6 +49,11 @@ type Config struct {
 	Signer         SubmitSigner
 }
 
+// largeBufferSlots caps concurrent large in-memory buffers across update_gate
+// (up to 64 MiB) and transfer (up to MaxTransferEnvelopeBytes) dispatches
+// (ruling O4 / P2-5, q3-tool-port-design.md §3.4).
+const largeBufferSlots = 2
+
 // Service serializes admission with job commits. C2's job transitions must use
 // this same critical section so released reservations cannot race admission.
 type Service struct {
@@ -82,6 +87,9 @@ type Service struct {
 	jobFileLimit      int
 	budgetLimit       int64
 	reservationLimit  int64                                         // Test seam; production uses R2Max.
+	largeBuffers      chan struct{}                                 // Bounded large-buffer slots (update_gate + transfer).
+	onLargeBuffer     func(delta int)                               // Test seam; nil in production.
+	onLargeBufferWait func()                                        // Test seam before semaphore select; nil in production.
 	onClaimSettled    func(id string, hasRunner bool, sigCount int) // Test seam; nil in production.
 	commitStage       func(id, stage string, job *ap.R2)            // Test seam (sshgate_perf); nil in production.
 }
@@ -105,7 +113,38 @@ func NewService(config Config) (*Service, error) {
 		effects: effects, cancelEffects: cancelEffects, submitTimeout: SubmitNotificationTimeout,
 		waiterDone: make(chan struct{}), waiterWake: make(chan struct{}, 1), jobNudges: make(map[string]chan struct{}), waitJobs: make(map[string]bool),
 		stagedGatePath: config.StagedGatePath, epoch: hex.EncodeToString(epoch[:]), reservationLimit: ap.R2Max, jobFileLimit: ap.ExecutorJobFiles, budgetLimit: ap.ExecutorBudget,
+		largeBuffers: make(chan struct{}, largeBufferSlots),
 	}, nil
+}
+
+// acquireLargeBuffer claims one of the service's large-buffer slots until the
+// returned release function is called or ctx is cancelled. The test hook runs
+// strictly while the slot is held so observed concurrency never exceeds
+// largeBufferSlots.
+func (s *Service) acquireLargeBuffer(ctx context.Context) (func(), bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	if s.onLargeBufferWait != nil {
+		s.onLargeBufferWait()
+	}
+	select {
+	case s.largeBuffers <- struct{}{}:
+		if s.onLargeBuffer != nil {
+			s.onLargeBuffer(1)
+		}
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				if s.onLargeBuffer != nil {
+					s.onLargeBuffer(-1)
+				}
+				<-s.largeBuffers
+			})
+		}, true
+	case <-ctx.Done():
+		return nil, false
+	}
 }
 
 // Submit returns only public job facts, and only after the durable commit.
@@ -150,8 +189,16 @@ func (s *Service) submit(request executorwire.SubmitRequest, admitted func(strin
 	if _, err := rand.Read(token[:]); err != nil {
 		return executorwire.Job{}, err
 	}
+	var staged *stagedGateMeta
+	if in.Tool == "update_gate" {
+		meta, err := s.readStagedGateMeta()
+		if err != nil {
+			return executorwire.Job{}, refusal("invalid_request")
+		}
+		staged = &meta
+	}
 	// The exact encoded reservation includes the current registry snapshot.
-	draft, err := s.buildDraft(in, ap.ClaimTokenHash(token))
+	draft, err := s.buildDraftWithStaged(in, ap.ClaimTokenHash(token), staged)
 	if err != nil {
 		return executorwire.Job{}, err
 	}
@@ -163,7 +210,7 @@ func (s *Service) submit(request executorwire.SubmitRequest, admitted func(strin
 		return executorwire.Job{}, err
 	}
 	// Freeze the route only after admission, then account for its actual size.
-	draft, err = s.buildDraft(in, ap.ClaimTokenHash(token))
+	draft, err = s.buildDraftWithStaged(in, ap.ClaimTokenHash(token), staged)
 	if err != nil {
 		return executorwire.Job{}, err
 	}

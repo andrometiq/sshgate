@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -323,13 +325,13 @@ func TestEveryAdmittedKindReachesFinal(t *testing.T) {
 	cases := []struct {
 		tool      string
 		wantClass ap.JobClass
-		held      bool // C2f holds update_gate (until C2g) and transfer (until C2h) without dispatch
+		held      bool // C2g wired update_gate; C2h wires transfer
 		wantExecs int32
 	}{
 		{tool: "run", wantClass: ap.ClassSucceeded, wantExecs: 1},
 		{tool: "run_batch", wantClass: ap.ClassSucceeded, wantExecs: 2},
 		{tool: "revoke_server", wantClass: ap.ClassSucceeded, wantExecs: 1},
-		{tool: "update_gate", wantClass: ap.ClassExpiredUnexecuted, held: true, wantExecs: 0},
+		{tool: "update_gate", wantClass: ap.ClassSucceeded, wantExecs: 1},
 		{tool: "transfer", wantClass: ap.ClassExpiredUnexecuted, held: true, wantExecs: 0},
 	}
 	for _, tc := range cases {
@@ -381,7 +383,7 @@ func TestEveryAdmittedKindReachesFinal(t *testing.T) {
 			}
 
 			var execs atomic.Int32
-			fakeSSH := commandSSHFunc(func(ctx context.Context, wire string, guard func() error, out, _ io.Writer) (int, error) {
+			fakeSSH := commandSSHStdinFunc(func(ctx context.Context, wire string, stdin io.Reader, guard func() error, out, _ io.Writer) (int, error) {
 				if guard != nil {
 					if err := guard(); err != nil {
 						return -1, &gatessh.PhasedError{Class: "guard_refused"}
@@ -399,6 +401,20 @@ func TestEveryAdmittedKindReachesFinal(t *testing.T) {
 				switch {
 				case cmd == "SSHGATE_REVOKE":
 					io.WriteString(out, "SSHGATE_REVOKED lines=1 dir=removed\n")
+				case strings.HasPrefix(cmd, "SSHGATE_UPDATE "):
+					if stdin == nil {
+						return 65, nil
+					}
+					body, err := io.ReadAll(stdin)
+					if err != nil {
+						return 70, nil
+					}
+					sum := sha256.Sum256(body)
+					gotHash := hex.EncodeToString(sum[:])
+					if gotHash != strings.TrimPrefix(cmd, "SSHGATE_UPDATE ") {
+						return 65, nil
+					}
+					fmt.Fprintf(out, "SSHGATE_UPDATED sha256=%s size=%d rev=v0.1.6\n", gotHash, len(body))
 				default:
 					if recv, err := xferwire.ParseRecv(cmd); err == nil {
 						fmt.Fprintf(out, "SSHGATE_XFER_RECEIVED xfer=%s bytes=1\n", recv.XferID)
