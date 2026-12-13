@@ -6,13 +6,13 @@ for every admitted kind (`run`, `run_batch`, `revoke_server`, `update_gate`, and
 is separate). `revoke_server` runs through `jobplan.Runner` without editing
 `servers.json` (succeeded revokes carry `jobplan.AnnRevokeRegistryKept`).
 `update_gate` enforces a 64 MiB staged-binary bound at admission and shares a
-2-slot large-buffer semaphore at dispatch; immediately before `BeforeStep` it
-re-reads and re-hashes the staged file and commits `failed_not_started` (U7)
-with no marker if changed or unreadable, otherwise streaming that exact buffer
-without writing binary bytes to the job store. Until transfer dispatch is wired,
-`transfer` jobs are admitted, submitted, observed, claimed, checked (both
-endpoints), and held without dispatch until their signature window expires
-(`expired_unexecuted`), releasing their live slots and reporting cleanly.
+2-slot large-buffer semaphore with `transfer` at dispatch; immediately before
+`BeforeStep` an update re-reads and re-hashes the staged file and commits
+`failed_not_started` (U7) with no marker if changed or unreadable, otherwise
+streaming that exact buffer without writing binary bytes to the job store.
+`transfer` verifies both Claim legs (`jobplan.VerifyTransferLegs`), runs
+through `jobplan.TransferRunner` under a large-buffer slot, and releases
+authority via `OnRelease` on RECV's pre-Start guard or any abort.
 
 Each command job has one actor driven by `approvalplan.JobNext`. An unacknowledged
 job keeps submitting after the notification response bound and after restart. A

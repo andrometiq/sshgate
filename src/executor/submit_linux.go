@@ -90,6 +90,7 @@ type Service struct {
 	largeBuffers      chan struct{}                                 // Bounded large-buffer slots (update_gate + transfer).
 	onLargeBuffer     func(delta int)                               // Test seam; nil in production.
 	onLargeBufferWait func()                                        // Test seam before semaphore select; nil in production.
+	transferWake      func(time.Duration) <-chan time.Time          // Test seam for TransferRunner SEND wake; nil uses transferTimers.
 	onClaimSettled    func(id string, hasRunner bool, sigCount int) // Test seam; nil in production.
 	commitStage       func(id, stage string, job *ap.R2)            // Test seam (sshgate_perf); nil in production.
 }

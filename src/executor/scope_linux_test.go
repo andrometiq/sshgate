@@ -325,14 +325,13 @@ func TestEveryAdmittedKindReachesFinal(t *testing.T) {
 	cases := []struct {
 		tool      string
 		wantClass ap.JobClass
-		held      bool // C2g wired update_gate; C2h wires transfer
 		wantExecs int32
 	}{
 		{tool: "run", wantClass: ap.ClassSucceeded, wantExecs: 1},
 		{tool: "run_batch", wantClass: ap.ClassSucceeded, wantExecs: 2},
 		{tool: "revoke_server", wantClass: ap.ClassSucceeded, wantExecs: 1},
 		{tool: "update_gate", wantClass: ap.ClassSucceeded, wantExecs: 1},
-		{tool: "transfer", wantClass: ap.ClassExpiredUnexecuted, held: true, wantExecs: 0},
+		{tool: "transfer", wantClass: ap.ClassSucceeded, wantExecs: 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {
@@ -416,24 +415,29 @@ func TestEveryAdmittedKindReachesFinal(t *testing.T) {
 					}
 					fmt.Fprintf(out, "SSHGATE_UPDATED sha256=%s size=%d rev=v0.1.6\n", gotHash, len(body))
 				default:
-					if recv, err := xferwire.ParseRecv(cmd); err == nil {
+					if _, err := xferwire.ParseSend(cmd); err == nil {
+						io.WriteString(out, "SEALED-ENVELOPE-BYTES")
+					} else if recv, err := xferwire.ParseRecv(cmd); err == nil {
+						if stdin == nil {
+							return 65, nil
+						}
+						envBytes, err := io.ReadAll(stdin)
+						if err != nil || len(envBytes) == 0 {
+							return 65, nil
+						}
 						fmt.Fprintf(out, "SSHGATE_XFER_RECEIVED xfer=%s bytes=1\n", recv.XferID)
 					}
 				}
 				return 0, nil
 			})
 
-			type claimState struct {
-				hasRunner bool
-				sigCount  int
-			}
-			claimSettled := make(chan claimState, 1)
-			if tc.held {
+			var sawTransferClaim atomic.Bool
+			if tc.tool == "transfer" {
 				h.service.onClaimSettled = func(id string, hasRunner bool, sigCount int) {
 					if id == in.RequestID {
-						select {
-						case claimSettled <- claimState{hasRunner: hasRunner, sigCount: sigCount}:
-						default:
+						sawTransferClaim.Store(true)
+						if hasRunner {
+							t.Errorf("transfer job created a command Runner at Claim")
 						}
 					}
 				}
@@ -443,39 +447,16 @@ func TestEveryAdmittedKindReachesFinal(t *testing.T) {
 			}
 
 			key := ap.RecordKey(st.PrincipalA, in.RequestID)
-			if tc.held {
-				waitRecordClaimed(t, h.mem, key)
-				select {
-				case cs := <-claimSettled:
-					if cs.hasRunner {
-						t.Fatalf("held %s created a Runner at Claim", tc.tool)
-					}
-					if cs.sigCount != 0 {
-						t.Fatalf("held %s retained %d wire signatures at Claim; want 0", tc.tool, cs.sigCount)
-					}
-				case <-time.After(10 * time.Second):
-					t.Fatalf("held %s never settled Claim", tc.tool)
-				}
-				if got := execs.Load(); got != 0 {
-					t.Fatalf("held %s dispatched %d exec requests before expiry", tc.tool, got)
-				}
-				h.clock.Advance(6 * time.Minute)
-				// Wake the actor immediately so expiry does not wait out a 2 s backoff under -race load.
-				h.service.mu.Lock()
-				h.service.nudgeLocked(in.RequestID)
-				h.service.mu.Unlock()
-			}
-
 			final := waitCommand(t, h.service, in.RequestID, commandFinal)
+			if tc.tool == "transfer" && !sawTransferClaim.Load() {
+				t.Errorf("transfer onClaimSettled hook never fired")
+			}
 			view := ap.JobView(final, h.service.epoch)
 			if view.State != ap.JobFinal || view.Class != tc.wantClass {
 				t.Fatalf("%s final view: state=%s class=%s; want final/%s (job=%+v)", tc.tool, view.State, view.Class, tc.wantClass, final)
 			}
 			if got := execs.Load(); got != tc.wantExecs {
 				t.Errorf("%s exec requests = %d; want %d", tc.tool, got, tc.wantExecs)
-			}
-			if tc.held && final.Steps[0].Marker != nil {
-				t.Errorf("%s committed a marker without dispatch", tc.tool)
 			}
 			if tc.tool == "revoke_server" {
 				if final.Steps[0].Result == nil || final.Steps[0].Result.Annotation != jobplan.AnnRevokeRegistryKept {

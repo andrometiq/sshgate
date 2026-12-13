@@ -159,7 +159,21 @@ func TestCommandJobRegistryFailures(t *testing.T) {
 func TestCommandJobLastSignedStartDropsAuthority(t *testing.T) {
 	s, store, _, request := commandFixture(t)
 	job := store.jobs[request.Input.RequestID]
-	actor := commandActor{service: s, id: job.RequestID, ordinal: 1, lastSigned: 1, signatures: map[int]string{1: "secret"}, memory: ap.JobMemory{Held: map[int]ap.Held{1: {}}}}
+	claim := commandClaim(t, job)
+	now := ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}
+	actor := commandActor{service: s, id: job.RequestID, job: &job}
+	var answer ap.SignerAnswer
+	if !actor.acceptSignatures(job, claim, &answer) {
+		t.Fatal("acceptSignatures refused valid claim")
+	}
+	actor.memory.Held = map[int]ap.Held{1: ap.Acquire(now, answer.Windows[0], time.Duration(job.Draft.CommandJob.Steps[0].SignatureTTLSeconds)*time.Second)}
+	if err := actor.ensureRunner(job); err != nil {
+		t.Fatal(err)
+	}
+	if err := actor.runner.HoldWindows(now, answer.Windows); err != nil {
+		t.Fatal(err)
+	}
+	var ran bool
 	s.commandSSH = commandSSHFunc(func(c context.Context, w string, g func() error, out, err io.Writer) (int, error) {
 		if err := g(); err != nil {
 			t.Fatal(err)
@@ -167,10 +181,14 @@ func TestCommandJobLastSignedStartDropsAuthority(t *testing.T) {
 		if len(actor.signatures) != 0 || len(actor.memory.Held) != 0 {
 			t.Fatal("authority survives last Start")
 		}
+		ran = true
 		return 0, nil
 	})
-	if _, err := actor.RunPhasedTo(context.Background(), "", "", 0, "", nil, func() error { return nil }, io.Discard, io.Discard); err != nil {
+	if err := actor.dispatch(job, ap.JobAction{Kind: ap.JobActDispatch, Step: 1}); err != nil {
 		t.Fatal(err)
+	}
+	if !ran {
+		t.Fatal("command did not run")
 	}
 }
 

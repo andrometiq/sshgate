@@ -88,12 +88,12 @@ func holdStepWithoutDispatch(s ap.Step) bool {
 	return s.Route == ap.RouteSignedAdmin && s.ExactCommand != ap.AdminVerbPrefix+"REVOKE" && !isAdminUpdate(s)
 }
 
-// holdWithoutDispatch holds kinds whose dispatch wiring lands in later commits
-// (transfer in C2h) without starting SSH execution; the actor re-evaluates
-// JobNext on wakes until K16 ends them expired_unexecuted.
+// holdWithoutDispatch holds any command step outside the wired admin allowlist
+// without starting SSH execution; the actor re-evaluates JobNext on wakes
+// until K16 ends it expired_unexecuted.
 func holdWithoutDispatch(job ap.R2, step int) bool {
 	if job.Draft.Transfer != nil {
-		return true
+		return false
 	}
 	if job.Draft.CommandJob == nil || step < 1 || step > len(job.Draft.CommandJob.Steps) {
 		return true
@@ -105,7 +105,7 @@ func holdWithoutDispatch(job ap.R2, step int) bool {
 // creating a runner, holding runner windows, or retaining wire signatures.
 func holdClaimWithoutDispatch(job ap.R2) bool {
 	if job.Draft.Transfer != nil {
-		return true
+		return false
 	}
 	if job.Draft.CommandJob == nil || len(job.Draft.CommandJob.Steps) == 0 {
 		return true
@@ -119,16 +119,32 @@ func holdClaimWithoutDispatch(job ap.R2) bool {
 }
 
 type commandActor struct {
-	service    *Service
-	id         string
-	memory     ap.JobMemory
-	runner     *jobplan.Runner
-	signatures map[int]string
-	ordinal    int
-	lastSigned int
-	journalErr error
-	reconcile  bool
-	job        *ap.R2
+	service        *Service
+	id             string
+	memory         ap.JobMemory
+	runner         *jobplan.Runner
+	transferRunner *jobplan.TransferRunner
+	signatures     map[int]string
+	transferLegs   *jobplan.TransferLegs
+	journalErr     error
+	reconcile      bool
+	job            *ap.R2
+}
+
+func (a *commandActor) releaseAuthority() {
+	clear(a.signatures)
+	a.transferLegs = nil
+	clear(a.memory.Held)
+}
+
+func (a *commandActor) closeRunners() {
+	if a.runner != nil {
+		a.runner.Close()
+	}
+	if a.transferRunner != nil {
+		a.transferRunner.Close()
+	}
+	a.releaseAuthority()
 }
 
 // Caller holds mu. Actor lifetime is separate from the coalesced nudge flag.
@@ -141,12 +157,7 @@ func (s *Service) startCommandActorLocked(id string, flag chan struct{}) {
 	s.actorGroup.Add(1)
 	go func() {
 		defer s.actorGroup.Done()
-		defer func() {
-			if actor.runner != nil {
-				actor.runner.Close()
-			}
-			clear(actor.signatures)
-		}()
+		defer actor.closeRunners()
 		backoff := 250 * time.Millisecond
 		for {
 			select {
@@ -217,11 +228,7 @@ func (a *commandActor) next() (bool, bool, error) {
 		return false, true, nil
 	}
 	if ap.JobView(job, s.epoch).State == ap.JobFinal {
-		clear(a.signatures)
-		clear(a.memory.Held)
-		if a.runner != nil {
-			a.runner.Close()
-		}
+		a.closeRunners()
 	}
 	action := ap.JobNext(job, ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}, s.epoch, a.memory)
 	if action.Kind == ap.JobActSubmit && a.reconcile {
@@ -368,17 +375,30 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 	a.publishNotification(notification)
 	if action.Kind == ap.JobActClaim && answer.Code == "" && !answer.Lost && answer.Claim == ap.ClaimSignatures {
 		if holdClaimWithoutDispatch(job) {
-			clear(a.signatures)
+			a.releaseAuthority()
 			if s.onClaimSettled != nil {
 				s.onClaimSettled(a.id, a.runner != nil, len(a.signatures))
 			}
 			return true, false, nil
 		}
-		if err := a.ensureRunner(job); err != nil {
-			return false, false, err
-		}
-		if err := a.runner.HoldWindows(answer.SentAt, answer.Windows); err != nil {
-			return false, false, err
+		if job.Draft.Transfer != nil {
+			if err := a.ensureTransferRunner(job); err != nil {
+				a.releaseAuthority()
+				return false, false, err
+			}
+			if err := a.transferRunner.HoldWindows(answer.SentAt, answer.Windows); err != nil {
+				a.closeRunners()
+				return false, false, err
+			}
+		} else {
+			if err := a.ensureRunner(job); err != nil {
+				a.releaseAuthority()
+				return false, false, err
+			}
+			if err := a.runner.HoldWindows(answer.SentAt, answer.Windows); err != nil {
+				a.closeRunners()
+				return false, false, err
+			}
 		}
 		if s.onClaimSettled != nil {
 			s.onClaimSettled(a.id, a.runner != nil, len(a.signatures))
@@ -400,11 +420,14 @@ func (a *commandActor) acceptSignatures(job ap.R2, claim approvalwire.ClaimAnswe
 		if len(job.Steps) != 1 {
 			return false
 		}
-		if _, err := jobplan.VerifyTransferLegs(job.Draft, *claim.DecidedAt, claim.Signatures); err != nil {
+		legs, err := jobplan.VerifyTransferLegs(job.Draft, *claim.DecidedAt, claim.Signatures)
+		if err != nil {
+			a.transferLegs = nil
 			return false
 		}
 		answer.Windows[0] = time.Unix(claim.DecidedAt.Unix()+int64(job.Draft.Transfer.SignatureTTLSeconds), 0).UTC()
 		clear(a.signatures)
+		a.transferLegs = &legs
 		return true
 	}
 	if job.Draft.CommandJob == nil {
@@ -451,21 +474,43 @@ func (a *commandActor) ensureRunner(job ap.R2) error {
 		}
 	}
 	var err error
-	for _, step := range job.Draft.CommandJob.Steps {
-		if step.Route.Signed() {
-			a.lastSigned = step.Ordinal
-		}
-	}
 	a.runner, err = jobplan.NewRunner(job.Draft, a, a.service.servers, a.service.clock, retained)
-	return err
+	if err != nil {
+		return err
+	}
+	a.runner.SetOnRelease(a.releaseAuthority)
+	return nil
+}
+
+func (a *commandActor) ensureTransferRunner(job ap.R2) error {
+	if a.transferRunner != nil {
+		return nil
+	}
+	if job.Draft.Transfer == nil {
+		return errors.New("executor: transfer runner requires transfer job")
+	}
+	_, _, wake := transferTimers(nil)
+	if a.service.transferWake != nil {
+		wake = a.service.transferWake
+	}
+	var err error
+	a.transferRunner, err = jobplan.NewTransferRunner(job.Draft, a, a.service.servers, a.service.clock, wake)
+	if err != nil {
+		return err
+	}
+	a.transferRunner.OnRelease = a.releaseAuthority
+	return nil
 }
 
 func (a *commandActor) dispatch(job ap.R2, action ap.JobAction) error {
+	a.journalErr = nil
+	if job.Draft.Transfer != nil {
+		return a.dispatchTransfer(job)
+	}
 	if err := a.ensureRunner(job); err != nil {
 		return err
 	}
 	step := job.Draft.CommandJob.Steps[action.Step-1]
-	a.ordinal = action.Step
 	dispatch := jobplan.Dispatch{WireCommand: a.signatures[action.Step]}
 	if isAdminUpdate(step) {
 		release, ok := a.service.acquireLargeBuffer(a.service.effects)
@@ -475,8 +520,7 @@ func (a *commandActor) dispatch(job ap.R2, action ap.JobAction) error {
 		defer release()
 		abortPreDispatch := func(status ap.StepStatus, annotation string) error {
 			a.runner.Close()
-			clear(a.signatures)
-			clear(a.memory.Held)
+			a.releaseAuthority()
 			return a.AfterStep(action.Step, ap.NoOutputResult(status, annotation))
 		}
 		// Never fall through to RunStep with empty Stdin on a failed pre-read check:
@@ -506,17 +550,38 @@ func (a *commandActor) dispatch(job ap.R2, action ap.JobAction) error {
 		dispatch.StreamedLen = int64(len(body))
 	}
 	_, err := a.runner.RunStep(a.service.effects, action.Step, dispatch, len(ap.JobView(job, a.service.epoch).ExecutedOrdinals) > 0, a)
-	// Runner drops its held windows at the last signed Start. Do not retain the
-	// corresponding wire authority across an unsigned tail or a failed dispatch.
-	lastSigned := 0
-	for _, s := range job.Draft.CommandJob.Steps {
-		if s.Route.Signed() {
-			lastSigned = s.Ordinal
-		}
+	if err != nil {
+		a.runner.Close()
+		a.releaseAuthority()
 	}
-	if action.Step >= lastSigned || err != nil {
-		clear(a.signatures)
-		clear(a.memory.Held)
+	if a.journalErr != nil {
+		return a.journalErr
+	}
+	return err
+}
+
+func (a *commandActor) dispatchTransfer(job ap.R2) error {
+	release, ok := a.service.acquireLargeBuffer(a.service.effects)
+	if !ok {
+		return nil
+	}
+	defer release()
+	if err := a.ensureTransferRunner(job); err != nil {
+		a.releaseAuthority()
+		return err
+	}
+	if a.transferLegs == nil {
+		a.transferRunner.Close()
+		a.releaseAuthority()
+		return errors.New("executor: missing transfer legs")
+	}
+	legs := *a.transferLegs
+	runCtx, cancel, _ := transferTimers(a.service.effects)
+	defer cancel()
+	_, err := a.transferRunner.Run(runCtx, legs, a)
+	if err != nil {
+		a.transferRunner.Close()
+		a.releaseAuthority()
 	}
 	if a.journalErr != nil {
 		return a.journalErr
@@ -655,23 +720,16 @@ func (a *commandActor) commit(command ap.JobCommand) error {
 	}
 }
 
-// RunPhasedTo releases the envelope set at the same pre-Start point as the
-// runner's held windows, rather than keeping it through a long final command.
+// RunPhasedTo forwards to the configured SSH transport, checking ctx before
+// the runner's pre-Start guard (which releases held authority via OnRelease on
+// the final signed Start or on K16 refusal).
 func (a *commandActor) RunPhasedTo(ctx context.Context, host, user string, port int, wire string, stdin io.Reader, guard func() error, stdout, stderr io.Writer) (int, error) {
 	preStart := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if guard != nil {
-			if err := guard(); err != nil {
-				clear(a.signatures)
-				clear(a.memory.Held)
-				return err
-			}
-		}
-		if a.ordinal == a.lastSigned {
-			clear(a.signatures)
-			clear(a.memory.Held)
+			return guard()
 		}
 		return nil
 	}
@@ -717,9 +775,21 @@ func (s *Service) delivered(ids []string) {
 	}
 }
 
+// transferRunBound bounds RECV after SEND completes; SEND is bounded by its
+// held K16 window through TransferRunner's wake channel.
+const transferRunBound = 2 * ap.MaxTransferTTLSeconds * time.Second
+
 // Timers schedule effects; they never judge an authority window.
 func commandCallContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, SubmitNotificationTimeout)
+}
+
+func transferTimers(ctx context.Context) (context.Context, context.CancelFunc, func(time.Duration) <-chan time.Time) {
+	if ctx == nil {
+		return nil, nil, time.After
+	}
+	ctx, cancel := context.WithTimeout(ctx, transferRunBound)
+	return ctx, cancel, time.After
 }
 
 func (a *commandActor) publishNotification(status ap.NotificationStatus) {
