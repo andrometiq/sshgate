@@ -115,9 +115,10 @@ against its full contract, race tests).
 
 **Half built.**
 - **Executor (C2).** Commits a–e, the fault cutpoints, the body-file format, the Step 3 lock-hold
-  fallback + N5 skip (1 s step-marker gate cleared at ext4 p99 0.311–0.389 s), and C2f (executable
-  scope for all admitted kinds) are built on `feat/v02-overnight`. C2g–C2i remain: admin and
-  transfer dispatch, production wiring in `sshgate-executor`, and the goldens.
+  fallback + N5 skip (1 s step-marker gate cleared on the real `(*commandActor).commit` path at
+  ext4 p99 0.274–0.373 s), and C2f (executable scope for all admitted kinds) are built on
+  `feat/v02-overnight`. C2g–C2i remain: admin and transfer dispatch, production wiring in
+  `sshgate-executor`, and the goldens.
 - **A13b.** c1–c9 and their fix rounds are built. The real-lifecycle sync cases (S:2038–2040) are
   not.
 - **#22 Phase 3** (`feat/22-p3`): code complete; phase-end VM runs, the CI union and the merge to
@@ -191,11 +192,13 @@ phase-end reviews for Phases A–D; and #22 Phases 5–7 (plans on `main`). Thei
    regenerated with `make release-gate`, at the v0.2 cut. Afterwards run `make vet`,
    `make verify-darwin-build` and the whole race suite.
 3. (Built and measured on `feat/v02-overnight`.) C2: build the fallback. `Load`, `ApplyJobVerified`
-   and `EncodeR2Stored` come off `Service.mu`, so only the record write is serialized. Re-ran
-   `TestExecutorContention` (build tag `sshgate_perf`) three times on ext4 (p99 0.311 s, 0.389 s,
-   0.324 s; max 0.342–0.496 s; tmpfs p99 0.208 s) and recorded the numbers in the spec's C2
-   contention item and in [c2-body-files.md](plans/v0.2/c2-body-files.md) §13. Also skipped the
-   full `Load` in `retainLocked` for R26-held lost-body jobs (N5), pinned by a load-counter test.
+   and `EncodeR2Stored` come off `Service.mu`, so only the record write is serialized (legacy locked
+   branch deleted; single commit path across production and tests). Re-ran `TestExecutorContention`
+   (build tag `sshgate_perf`, driving real `(*commandActor).commit`) three times on ext4 (p99
+   0.355 s, 0.373 s, 0.274 s; max 0.279–0.490 s; tmpfs p99 0.188 s) and recorded the numbers in the
+   spec's C2 contention item and in [c2-body-files.md](plans/v0.2/c2-body-files.md) §13. Also
+   skipped the full `Load` in `retainLocked` for R26-held lost-body jobs (N5), pinned by a
+   load-counter test.
 4. (C2f built on `feat/v02-overnight`.) C2f → C2g → C2h → C2i ([wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.6), cut from the
    integration tip. Next: C2g → C2h → C2i.
 5. A13b-docs after A13b; C3 after A13b-docs and C2i's goldens; then C5.
@@ -293,7 +296,8 @@ named, or to whoever next edits that code.
   deadline.
 - C2g: set `Dispatch.StreamedLen` to the exact streamed length on update dispatch, or every
   update reads `indeterminate`.
-- C2h: at a transfer Claim call `VerifyTransferLegs` (a mismatch is `signer_incompatible`, T1),
+- C2h: transfer Claim already validates legs via `VerifyTransferLegs` (pinned by
+  `TestTransferTamperedClaimLegEndsSignerIncompatible` in C2f); C2h wires dispatch:
   build the `TransferRunner` with a deadline and a `wake` timer, hold the large-buffer slot, and
   replace the ordinal shim with `OnRelease`; keep fault cut 5 reachable for transfer legs.
 - C2i: wire `StartCommandJobs` into `sshgate-executor`; the fault harness may then build the real

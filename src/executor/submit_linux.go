@@ -18,10 +18,13 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 )
 
-// Store is the committed job state. All mutations must share Service's lock,
-// except staging and draining bodies, which take no executor lock.
+// Store is the committed job state. Record commits and removals serialize under
+// Service.mu; staging/draining bodies, Load/LoadFacts decoding, and actor
+// transition preparation (snapshotForTransition -> ApplyJobVerified ->
+// EncodeR2Stored) run outside Service.mu and verify the job's generation under
+// Service.mu in commitPrepared.
 // LoadFacts serves every reader that needs no body; Load adds the bodies, for
-// transitions, retention's body predicates and a final job's await.
+// retention's body predicates and a final job's await.
 type Store interface {
 	Load(string) (ap.R2, error)
 	LoadFacts(string) (ap.R2, error)
@@ -33,6 +36,9 @@ type Store interface {
 	DrainBodies() error
 	UncountedBytes() (int64, error)
 	LossUnrecorded(string) bool
+	snapshotForTransition(string) (jobSnapshot, error)
+	currentGen(string) (uint64, bool)
+	commitPrepared(preparedCommit) (bool, error)
 }
 
 type Config struct {
@@ -75,7 +81,9 @@ type Service struct {
 	epoch             string
 	jobFileLimit      int
 	budgetLimit       int64
-	reservationLimit  int64 // Test seam; production uses R2Max.
+	reservationLimit  int64                                         // Test seam; production uses R2Max.
+	onClaimSettled    func(id string, hasRunner bool, sigCount int) // Test seam; nil in production.
+	commitStage       func(id, stage string, job *ap.R2)            // Test seam (sshgate_perf); nil in production.
 }
 
 func NewService(config Config) (*Service, error) {

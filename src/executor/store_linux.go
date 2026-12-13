@@ -51,9 +51,11 @@ type storedJob struct {
 // jobSnapshot is an immutable snapshot of one committed job and its staged
 // bodies, taken under JobStore's read locks so transition preparation (Load,
 // ApplyJobVerified, EncodeR2Stored) can run outside Service.mu and JobStore.mu.
+// inline is set only by in-memory test stores that keep bodies inline.
 type jobSnapshot struct {
 	entry  storedJob
 	staged []stagedBody
+	inline *approvalplan.R2
 }
 
 // preparedCommit is an encoded, validated record ready to write under
@@ -64,14 +66,6 @@ type preparedCommit struct {
 	job     approvalplan.R2
 	record  []byte
 	next    storedJob
-}
-
-// optimisticStore lets commandActor prepare transitions off Service.mu and
-// serialize only the disk write under Service.mu (C2-bodyfile §13 fallback).
-type optimisticStore interface {
-	snapshotForTransition(requestID string) (jobSnapshot, error)
-	currentGen(requestID string) (uint64, bool)
-	commitPrepared(p preparedCommit) (bool, error)
 }
 
 // JobStore owns the write-through snapshot of the locked job directory and
@@ -287,6 +281,9 @@ func (s *JobStore) currentGen(requestID string) (uint64, bool) {
 }
 
 func (snap jobSnapshot) load() (approvalplan.R2, []approvalplan.VerifiedBody, error) {
+	if snap.inline != nil {
+		return *snap.inline, nil, nil
+	}
 	job, err := snap.entry.facts()
 	if err != nil {
 		return approvalplan.R2{}, nil, err
@@ -304,6 +301,13 @@ func (snap jobSnapshot) load() (approvalplan.R2, []approvalplan.VerifiedBody, er
 }
 
 func prepareCommitFromSnapshot(snap jobSnapshot, job approvalplan.R2, verified []approvalplan.VerifiedBody) (preparedCommit, error) {
+	if snap.inline != nil {
+		return preparedCommit{
+			key:     snap.entry.Key,
+			baseGen: snap.entry.gen,
+			job:     job,
+		}, nil
+	}
 	if err := validateStoredJob(job); err != nil {
 		return preparedCommit{}, err
 	}

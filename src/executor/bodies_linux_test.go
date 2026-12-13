@@ -842,8 +842,8 @@ func (c *loadCounter) count(m map[string]int) {
 
 func (c *loadCounter) check(t *testing.T, facts ...string) {
 	t.Helper()
-	// Transitions, retention's body predicates and a final job's await.
-	allowed := map[string]bool{"(*commandActor).next": true, "(*commandActor).commit": true, "(*Service).retainLocked": true,
+	// Transitions use snapshotForTransition (not Load); only these callers load full records.
+	allowed := map[string]bool{"(*commandActor).next": true, "(*Service).retainLocked": true,
 		"(*Service).retainDueJobLocked": true, "(*Service).awaitSnapshot": true, "(*Service).submitNotification": true}
 	c.mu.Lock()
 	defer c.mu.Unlock()

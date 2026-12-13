@@ -45,7 +45,10 @@ remove them after delivery is at least 24 hours old. A settled report and absent
 bodies allow token removal. File deletion additionally waits until
 `submit_not_after + 24h` and either 30 days after finality or count pressure.
 Pressure reclaims oldest final jobs first. Active actors and submission handlers
-pin files; Get, admission, commits and deletion share the service lock. An await
+pin files; Get, admission, commits and deletion share the service lock. Actor
+transitions prepare off the service lock (`Load`, `ApplyJobVerified`,
+`EncodeR2Stored`) and re-check a monotonic per-job generation under the lock
+before writing (`commitPrepared`). An await
 response delivered after file deletion is ignored. Every record change is
 durable; a body file is removed after its record says so, outside the service
 lock except under admission pressure, and a failed removal is counted, logged

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/internal/faultpoint"
@@ -76,6 +75,12 @@ func executable(job ap.R2) bool {
 	return true
 }
 
+// holdStepWithoutDispatch holds admin steps other than exact SSHGATE_REVOKE
+// (allowlist, matching jobplan.stepKind) until C2g wires update_gate dispatch.
+func holdStepWithoutDispatch(s ap.Step) bool {
+	return s.Route == ap.RouteSignedAdmin && s.ExactCommand != ap.AdminVerbPrefix+"REVOKE"
+}
+
 // holdWithoutDispatch holds kinds whose dispatch wiring lands in later commits
 // (update_gate in C2g, transfer in C2h) without starting SSH execution; the
 // actor re-evaluates JobNext on wakes until K16 ends them expired_unexecuted.
@@ -86,8 +91,24 @@ func holdWithoutDispatch(job ap.R2, step int) bool {
 	if job.Draft.CommandJob == nil || step < 1 || step > len(job.Draft.CommandJob.Steps) {
 		return true
 	}
-	s := job.Draft.CommandJob.Steps[step-1]
-	return s.Route == ap.RouteSignedAdmin && strings.HasPrefix(s.ExactCommand, ap.AdminVerbPrefix+"UPDATE ")
+	return holdStepWithoutDispatch(job.Draft.CommandJob.Steps[step-1])
+}
+
+// holdClaimWithoutDispatch reports whether a claimed job must be held without
+// creating a runner, holding runner windows, or retaining wire signatures.
+func holdClaimWithoutDispatch(job ap.R2) bool {
+	if job.Draft.Transfer != nil {
+		return true
+	}
+	if job.Draft.CommandJob == nil || len(job.Draft.CommandJob.Steps) == 0 {
+		return true
+	}
+	for _, s := range job.Draft.CommandJob.Steps {
+		if holdStepWithoutDispatch(s) {
+			return true
+		}
+	}
+	return false
 }
 
 type commandActor struct {
@@ -329,7 +350,11 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 	}
 	a.publishNotification(notification)
 	if action.Kind == ap.JobActClaim && answer.Code == "" && !answer.Lost && answer.Claim == ap.ClaimSignatures {
-		if job.Draft.Transfer != nil {
+		if holdClaimWithoutDispatch(job) {
+			clear(a.signatures)
+			if s.onClaimSettled != nil {
+				s.onClaimSettled(a.id, a.runner != nil, len(a.signatures))
+			}
 			return true, false, nil
 		}
 		if err := a.ensureRunner(job); err != nil {
@@ -337,6 +362,9 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 		}
 		if err := a.runner.HoldWindows(answer.SentAt, answer.Windows); err != nil {
 			return false, false, err
+		}
+		if s.onClaimSettled != nil {
+			s.onClaimSettled(a.id, a.runner != nil, len(a.signatures))
 		}
 		return true, false, nil
 	}
@@ -479,59 +507,9 @@ func (a *commandActor) AfterStep(ordinal int, result ap.StepResult) error {
 
 func (a *commandActor) commit(command ap.JobCommand) error {
 	s := a.service
-	opt, ok := s.store.(optimisticStore)
-	if !ok {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.stopping {
-			return refusal("executor_unavailable")
-		}
-		job, err := s.store.Load(a.id)
-		if err != nil {
-			return err
-		}
-		next, answer := ap.ApplyJobVerified(job, command, ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}, s.epoch, s.store.VerifiedBodies(a.id))
-		if answer.Refused != "" || answer.AlreadyMarked {
-			return errors.New("executor: job transition refused")
-		}
-		if !answer.Changed {
-			return nil
-		}
-		switch command.(type) {
-		case ap.SignerAck:
-			faultpoint.Exit("executor.before-ack")
-		case ap.RecordResult:
-			faultpoint.Exit("executor.before-result")
-		case ap.SettleReport:
-			faultpoint.Exit("executor.before-report-result")
-		}
-		if err := s.store.Commit(next); err != nil {
-			return err
-		}
-		switch command.(type) {
-		case ap.MarkDelivered:
-			delete(s.deliveries, a.id)
-		case ap.MarkStep:
-			faultpoint.Exit("executor.after-marker")
-		case ap.RecordResult:
-			faultpoint.Exit("executor.after-result")
-		}
-		s.jobCommittedLocked(next)
-		return nil
-	}
-	return a.commitOptimistic(opt, command)
-}
-
-func (a *commandActor) commitOptimistic(opt optimisticStore, command ap.JobCommand) error {
-	s := a.service
+	stage := s.commitStage
 	for {
-		s.mu.Lock()
-		stopping := s.stopping
-		s.mu.Unlock()
-		if stopping {
-			return refusal("executor_unavailable")
-		}
-		snap, err := opt.snapshotForTransition(a.id)
+		snap, err := s.store.snapshotForTransition(a.id)
 		if err != nil {
 			return err
 		}
@@ -539,36 +517,48 @@ func (a *commandActor) commitOptimistic(opt optimisticStore, command ap.JobComma
 		if err != nil {
 			return err
 		}
+		if stage != nil {
+			stage(a.id, "loaded", nil)
+		}
 		now := ap.Now{Wall: s.clock.Wall(), Elapsed: s.clock.Elapsed()}
 		next, answer := ap.ApplyJobVerified(job, command, now, s.epoch, verified)
 		if answer.Refused != "" || answer.AlreadyMarked {
-			if gen, ok := opt.currentGen(a.id); ok && gen != snap.entry.gen {
+			if gen, ok := s.store.currentGen(a.id); ok && gen != snap.entry.gen {
 				continue
 			}
 			return errors.New("executor: job transition refused")
 		}
 		if !answer.Changed {
-			if gen, ok := opt.currentGen(a.id); ok && gen != snap.entry.gen {
+			if gen, ok := s.store.currentGen(a.id); ok && gen != snap.entry.gen {
 				continue
 			}
 			return nil
 		}
+		if stage != nil {
+			stage(a.id, "applied", nil)
+		}
 		prepared, err := prepareCommitFromSnapshot(snap, next, verified)
 		if err != nil {
-			if gen, ok := opt.currentGen(a.id); ok && gen != snap.entry.gen {
+			if gen, ok := s.store.currentGen(a.id); ok && gen != snap.entry.gen {
 				continue
 			}
 			return err
 		}
+		if stage != nil {
+			stage(a.id, "encoded", nil)
+		}
 		s.mu.Lock()
+		if stage != nil {
+			stage(a.id, "locked", nil)
+		}
 		if s.stopping {
 			s.mu.Unlock()
 			return refusal("executor_unavailable")
 		}
-		if gen, ok := opt.currentGen(a.id); !ok || gen != snap.entry.gen {
+		if gen, ok := s.store.currentGen(a.id); !ok || gen != snap.entry.gen {
 			s.mu.Unlock()
 			if !ok {
-				if _, snapErr := opt.snapshotForTransition(a.id); snapErr != nil {
+				if _, snapErr := s.store.snapshotForTransition(a.id); snapErr != nil {
 					return snapErr
 				}
 			}
@@ -583,7 +573,7 @@ func (a *commandActor) commitOptimistic(opt optimisticStore, command ap.JobComma
 		case ap.SettleReport:
 			faultpoint.Exit("executor.before-report-result")
 		}
-		committed, err := opt.commitPrepared(prepared)
+		committed, err := s.store.commitPrepared(prepared)
 		if err != nil {
 			s.mu.Unlock()
 			return err
@@ -601,6 +591,9 @@ func (a *commandActor) commitOptimistic(opt optimisticStore, command ap.JobComma
 			faultpoint.Exit("executor.after-result")
 		}
 		s.jobCommittedLocked(next)
+		if stage != nil {
+			stage(a.id, "done", &next)
+		}
 		s.mu.Unlock()
 		return nil
 	}

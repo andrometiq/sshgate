@@ -177,6 +177,20 @@ func TestCommandJobSingleFlightAndDelivery(t *testing.T) {
 	}
 	s.delivered([]string{j.RequestID})
 	waitCommand(t, s, j.RequestID, func(j ap.R2) bool { return j.FirstDeliveredAt != nil })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		active := s.actors[j.RequestID] != nil
+		pending := s.deliveries[j.RequestID]
+		s.mu.Unlock()
+		if !active && !pending {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("actor did not clear delivery and exit after MarkDelivered (active=%v pending=%v)", active, pending)
+		}
+		time.Sleep(time.Millisecond)
+	}
 	s.Close()
 	body, _ := json.Marshal(store.jobs[j.RequestID])
 	if bytes.Contains(body, []byte("SSHGATE_SIG:")) {

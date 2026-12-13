@@ -74,10 +74,13 @@ func TestCommandJobMaximumCaptureAndReportAfterBodyRemoval(t *testing.T) {
 	if err := s.StartCommandJobs(signer, ssh); err != nil {
 		t.Fatal(err)
 	}
-	// Bound waiting on progress effects rather than a flat wall-clock deadline so
-	// heavy CPU load under -race does not trip the test while a genuine stall still fails.
+	// Bound waiting on progress effects (observed on the real commit path via
+	// store.beforeCommit) alongside an outer absolute cap so a commit retry
+	// livelock still fails promptly instead of waiting for the package timeout.
 	stall := time.NewTimer(30 * time.Second)
 	defer stall.Stop()
+	overall := time.NewTimer(5 * time.Minute)
+	defer overall.Stop()
 	var report []byte
 	for report == nil {
 		select {
@@ -94,6 +97,8 @@ func TestCommandJobMaximumCaptureAndReportAfterBodyRemoval(t *testing.T) {
 			t.Fatal(err)
 		case <-t.Context().Done():
 			t.Fatalf("maximum capture did not complete: %v", t.Context().Err())
+		case <-overall.C:
+			t.Fatal("maximum capture exceeded outer 5m bound")
 		case <-stall.C:
 			t.Fatal("maximum capture stalled without progress")
 		}

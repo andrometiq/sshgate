@@ -24,6 +24,7 @@ import (
 	lct "github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle/lifecycletest"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/executorwire"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
@@ -406,6 +407,21 @@ func TestEveryAdmittedKindReachesFinal(t *testing.T) {
 				return 0, nil
 			})
 
+			type claimState struct {
+				hasRunner bool
+				sigCount  int
+			}
+			claimSettled := make(chan claimState, 1)
+			if tc.held {
+				h.service.onClaimSettled = func(id string, hasRunner bool, sigCount int) {
+					if id == in.RequestID {
+						select {
+						case claimSettled <- claimState{hasRunner: hasRunner, sigCount: sigCount}:
+						default:
+						}
+					}
+				}
+			}
 			if err := h.service.StartCommandJobs(commandLifecycleAdapter{h.engine}, fakeSSH); err != nil {
 				t.Fatal(err)
 			}
@@ -413,10 +429,25 @@ func TestEveryAdmittedKindReachesFinal(t *testing.T) {
 			key := ap.RecordKey(st.PrincipalA, in.RequestID)
 			if tc.held {
 				waitRecordClaimed(t, h.mem, key)
+				select {
+				case cs := <-claimSettled:
+					if cs.hasRunner {
+						t.Fatalf("held %s created a Runner at Claim", tc.tool)
+					}
+					if cs.sigCount != 0 {
+						t.Fatalf("held %s retained %d wire signatures at Claim; want 0", tc.tool, cs.sigCount)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatalf("held %s never settled Claim", tc.tool)
+				}
 				if got := execs.Load(); got != 0 {
 					t.Fatalf("held %s dispatched %d exec requests before expiry", tc.tool, got)
 				}
 				h.clock.Advance(6 * time.Minute)
+				// Wake the actor immediately so expiry does not wait out a 2 s backoff under -race load.
+				h.service.mu.Lock()
+				h.service.nudgeLocked(in.RequestID)
+				h.service.mu.Unlock()
 			}
 
 			final := waitCommand(t, h.service, in.RequestID, commandFinal)
@@ -564,5 +595,75 @@ func TestTransferUnenrolledEndpointEndsInvalidRequest(t *testing.T) {
 	}
 	if execs.Load() != 0 {
 		t.Fatalf("unenrolled transfer dispatched %d exec requests; want 0", execs.Load())
+	}
+}
+
+type tamperedTransferClaimAdapter struct {
+	commandLifecycleAdapter
+	reports *atomic.Int32
+}
+
+func (a tamperedTransferClaimAdapter) Claim(c context.Context, id, h string, tok [32]byte) (approvalwire.ClaimAnswer, error) {
+	ans, err := a.commandLifecycleAdapter.Claim(c, id, h, tok)
+	if err == nil && ans.Status == ap.ClaimSignatures && len(ans.Signatures) > 0 {
+		// Swap the first transfer leg with a valid-looking but mismatched signed command
+		// so only jobplan.VerifyTransferLegs catches the tamper.
+		sig, p, decErr := sigwire.DecodeSigned(ans.Signatures[0])
+		if decErr == nil {
+			p.Cmd = p.Cmd + " --tampered"
+			if re, encErr := sigwire.EncodeSigned(sig, p); encErr == nil {
+				ans.Signatures[0] = re
+			}
+		}
+	}
+	return ans, err
+}
+
+func (a tamperedTransferClaimAdapter) Report(c context.Context, id, h string, tok [32]byte, r approvalwire.Report) error {
+	a.reports.Add(1)
+	return a.commandLifecycleAdapter.Report(c, id, h, tok, r)
+}
+
+func TestTransferTamperedClaimLegEndsSignerIncompatible(t *testing.T) {
+	h := newScopeHarness(t, false)
+	startAutoApprover(t, h.engine, h.notifier)
+
+	in := submitRequest(t, 1).Input
+	in.Tool = "transfer"
+	in.Command = ""
+	in.Server = ""
+	in.Transfer = &executorwire.TransferInput{
+		SourceAlias: "server", DestinationAlias: "dest",
+		SourcePath: "/a", DestinationPath: "/b", Mode: ap.TransferMode,
+	}
+	if _, err := h.service.Submit(requestWith(t, in)); err != nil {
+		t.Fatalf("submit transfer: %v", err)
+	}
+
+	var execs, reports atomic.Int32
+	fakeSSH := commandSSHFunc(func(context.Context, string, func() error, io.Writer, io.Writer) (int, error) {
+		execs.Add(1)
+		return 0, nil
+	})
+	adapter := tamperedTransferClaimAdapter{
+		commandLifecycleAdapter: commandLifecycleAdapter{h.engine},
+		reports:                 &reports,
+	}
+	if err := h.service.StartCommandJobs(adapter, fakeSSH); err != nil {
+		t.Fatal(err)
+	}
+
+	final := waitCommand(t, h.service, in.RequestID, commandFinal)
+	if final.Outcome == nil || final.Outcome.Kind != ap.OutcomeJobError || final.Outcome.Code != ap.CodeSignerIncompatible {
+		t.Fatalf("tampered transfer outcome = %+v; want job_error/signer_incompatible", final.Outcome)
+	}
+	if final.Steps[0].Marker != nil {
+		t.Fatal("tampered transfer committed a marker")
+	}
+	if execs.Load() != 0 {
+		t.Fatalf("tampered transfer dispatched %d exec requests; want 0", execs.Load())
+	}
+	if reports.Load() != 0 {
+		t.Fatalf("tampered transfer sent %d reports; want 0", reports.Load())
 	}
 }

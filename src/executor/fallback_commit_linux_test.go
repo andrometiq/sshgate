@@ -288,3 +288,40 @@ func TestRetainLockedSkipsFullLoadForR26HeldLostBody(t *testing.T) {
 		t.Fatal("R26-held loss should remain unrecorded before FinalAt + 7d")
 	}
 }
+
+func TestCommandActorCommitRefusesWhenStopping(t *testing.T) {
+	service, counted, _, _ := submitService(t)
+	request := submitRequest(t, 1)
+	if _, err := service.Submit(request); err != nil {
+		t.Fatal(err)
+	}
+	id := request.Input.RequestID
+	job, err := counted.LoadFacts(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	origUpdate := counted.JobStore.update
+	counted.JobStore.update = func(fn func(*securestate.Transaction) error) error {
+		writes++
+		return origUpdate(fn)
+	}
+	service.store = &pauseSnapshotStore{
+		JobStore: counted.JobStore,
+		onFirstSnapshot: func() {
+			// Latch stopping after snapshotForTransition ran off-lock, before commit takes Service.mu.
+			service.mu.Lock()
+			service.stopping = true
+			service.mu.Unlock()
+		},
+	}
+	actor := &commandActor{service: service, id: id}
+	err = actor.commit(ap.SignerAck{PlanHash: job.DraftHash})
+	if err == nil {
+		t.Fatal("commit succeeded after service stopping latch")
+	}
+	requireCode(t, err, "executor_unavailable")
+	if writes != 0 {
+		t.Fatalf("stopping commit touched disk %d times, want 0", writes)
+	}
+}

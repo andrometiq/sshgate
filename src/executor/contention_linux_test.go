@@ -9,8 +9,8 @@
 // EXECUTOR_TEST_CONFIG_PARENT puts the job and body stores on another
 // filesystem (roots); the default is /tmp.
 //
-// Each marker's lock hold is split into segments, timed from this file
-// only (the store's update seam), so production code is unchanged.
+// Each marker's lock hold is split into segments, timed via the nil-in-production
+// Service.commitStage seam and the store's update seam (no time.Now in production code).
 
 package executor
 
@@ -33,7 +33,6 @@ import (
 
 	"github.com/karthikeyan5/sshgate/internal/securestate"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
-	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	"github.com/karthikeyan5/sshgate/src/executorwire"
 	"golang.org/x/sys/unix"
 )
@@ -123,70 +122,78 @@ func TestExecutorContention(t *testing.T) {
 			StdoutBytes: int64(len(stdout)), StderrBytes: int64(len(stderr)), StdoutSHA256: stdoutSHA, StderrSHA256: stderrSHA}
 	}
 	// The job store's update seam marks where Commit's write begins and ends.
-	// Only the goroutine holding service.mu commits, so clock needs no lock.
-	var clock *commitClock
+	// Only the goroutine holding service.mu updates curClock; traces is guarded by traceMu.
+	var curClock commitClock
 	var staging atomic.Int32 // StageBodies calls in flight
 	updates := store.update
 	store.update = func(fn func(*securestate.Transaction) error) error {
-		c := clock
-		if c == nil {
-			return updates(fn)
-		}
-		c.updates++
-		c.updateIn = time.Now()
+		curClock.updates++
+		curClock.updateIn = time.Now()
 		err := updates(func(tx *securestate.Transaction) error {
-			c.txIn, c.stagers = time.Now(), int(staging.Load())
+			curClock.txIn, curClock.stagers = time.Now(), int(staging.Load())
 			err := fn(tx)
-			c.txOut = time.Now()
+			curClock.txOut = time.Now()
 			return err
 		})
 		return err
 	}
-	// transition mirrors commandActor.commit: Load, ApplyJobVerified and
-	// EncodeR2Stored run off service.mu; only commitPrepared holds service.mu.
-	transition := func(id string, command ap.JobCommand, began time.Time) (ap.R2, int64, holdTiming, error) {
-		for {
-			snap, err := store.snapshotForTransition(id)
-			if err != nil {
-				return ap.R2{}, 0, holdTiming{}, err
-			}
-			job, verified, err := snap.load()
-			if err != nil {
-				return ap.R2{}, 0, holdTiming{}, err
-			}
-			loaded := time.Now()
-			next, answer := ap.ApplyJobVerified(job, command, ap.Now{Wall: st.T0}, service.epoch, verified)
-			if !answer.Changed {
-				return ap.R2{}, 0, holdTiming{}, fmt.Errorf("%T: %+v", command, answer)
-			}
-			applied := time.Now()
-			prepared, err := prepareCommitFromSnapshot(snap, next, verified)
-			if err != nil {
-				return ap.R2{}, 0, holdTiming{}, err
-			}
-			encoded := time.Now()
-			service.mu.Lock()
-			locked := time.Now()
-			var c commitClock
-			clock = &c
-			committed, err := store.commitPrepared(prepared)
-			clock = nil
-			done := time.Now()
-			encodedBytes := store.files[ap.JobKey(id)].EncodedBytes
-			service.mu.Unlock()
-			if err != nil {
-				return ap.R2{}, 0, holdTiming{}, err
-			}
-			if !committed {
-				continue
-			}
-			return next, encodedBytes, holdTiming{
-				segments: [segmentCount]time.Duration{locked.Sub(encoded), loaded.Sub(began), applied.Sub(loaded),
-					encoded.Sub(applied), c.txIn.Sub(c.updateIn), c.txOut.Sub(c.txIn), done.Sub(c.txOut),
-					done.Sub(locked), done.Sub(began)},
-				stagers: c.stagers, updates: c.updates,
-			}, nil
+	type commitRecord struct {
+		loaded, applied, encoded, locked, done time.Time
+		job                                    ap.R2
+		c                                      commitClock
+		encodedBytes                           int64
+		complete                               bool
+	}
+	var traceMu sync.Mutex
+	traces := make(map[string]*commitRecord, len(ids))
+	service.commitStage = func(id, stage string, job *ap.R2) {
+		now := time.Now()
+		traceMu.Lock()
+		rec := traces[id]
+		if rec == nil {
+			rec = &commitRecord{}
+			traces[id] = rec
 		}
+		switch stage {
+		case "loaded":
+			rec.loaded = now
+		case "applied":
+			rec.applied = now
+		case "encoded":
+			rec.encoded = now
+		case "locked":
+			rec.locked = now
+			curClock = commitClock{}
+		case "done":
+			rec.done = now
+			rec.job = *job
+			rec.c = curClock
+			rec.encodedBytes = store.files[ap.JobKey(id)].EncodedBytes
+			rec.complete = true
+		}
+		traceMu.Unlock()
+	}
+	// transition drives the real production (*commandActor).commit path
+	// (including stopping check, currentGen, commitPrepared and jobCommittedLocked).
+	transition := func(id string, command ap.JobCommand, began time.Time) (ap.R2, int64, holdTiming, error) {
+		actor := &commandActor{service: service, id: id}
+		if err := actor.commit(command); err != nil {
+			return ap.R2{}, 0, holdTiming{}, err
+		}
+		traceMu.Lock()
+		rec := traces[id]
+		delete(traces, id)
+		traceMu.Unlock()
+		if rec == nil || !rec.complete {
+			return ap.R2{}, 0, holdTiming{}, fmt.Errorf("%T: commit produced no trace", command)
+		}
+		c := rec.c
+		return rec.job, rec.encodedBytes, holdTiming{
+			segments: [segmentCount]time.Duration{rec.locked.Sub(rec.encoded), rec.loaded.Sub(began), rec.applied.Sub(rec.loaded),
+				rec.encoded.Sub(rec.applied), c.txIn.Sub(c.updateIn), c.txOut.Sub(c.txIn), rec.done.Sub(c.txOut),
+				rec.done.Sub(rec.locked), rec.done.Sub(began)},
+			stagers: c.stagers, updates: c.updates,
+		}, nil
 	}
 	var written int64
 	for _, id := range ids {

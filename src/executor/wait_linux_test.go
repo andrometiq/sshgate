@@ -18,9 +18,14 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/sign"
 )
 
-// Service.mu owns this store just as it owns the production store.
+// waiterStore is an in-memory Store for unit tests. It implements the same
+// generation-checked commitPrepared contract as JobStore so every actor test
+// exercises the single production commit path.
 type waiterStore struct {
+	mu           sync.Mutex
 	jobs         map[string]ap.R2
+	gens         map[string]uint64
+	nextGen      uint64
 	loads        int
 	commits      int
 	listErr      error
@@ -30,9 +35,14 @@ type waiterStore struct {
 }
 
 func (m *waiterStore) Load(id string) (ap.R2, error) {
-	if m.beforeLoad != nil {
-		m.beforeLoad(id)
+	m.mu.Lock()
+	hook := m.beforeLoad
+	m.mu.Unlock()
+	if hook != nil {
+		hook(id)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.loads++
 	j, ok := m.jobs[id]
 	if !ok {
@@ -48,9 +58,14 @@ func (m *waiterStore) LoadFacts(id string) (ap.R2, error) {
 }
 
 func (m *waiterStore) List() ([]JobFile, error) {
-	if m.beforeList != nil {
-		m.beforeList()
+	m.mu.Lock()
+	hook := m.beforeList
+	m.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var files []JobFile
 	for id, job := range m.jobs {
 		files = append(files, JobFile{RequestID: id, BodyLengths: inlineBodyLengths(job)})
@@ -77,18 +92,99 @@ func withoutBodies(job ap.R2) ap.R2 {
 	}
 	return job
 }
+
 func (m *waiterStore) Commit(j ap.R2) error {
-	if m.beforeCommit != nil {
-		if err := m.beforeCommit(j); err != nil {
+	m.mu.Lock()
+	hook := m.beforeCommit
+	m.mu.Unlock()
+	if hook != nil {
+		if err := hook(j); err != nil {
 			return err
 		}
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.gens == nil {
+		m.gens = make(map[string]uint64)
+	}
+	m.nextGen++
 	m.jobs[j.RequestID] = j
+	m.gens[j.RequestID] = m.nextGen
 	m.commits++
 	return nil
 }
 
-func (m *waiterStore) Remove(id string) error { delete(m.jobs, id); return nil }
+func (m *waiterStore) snapshotForTransition(id string) (jobSnapshot, error) {
+	m.mu.Lock()
+	hook := m.beforeLoad
+	m.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.loads++
+	j, ok := m.jobs[id]
+	if !ok {
+		return jobSnapshot{}, securestate.ErrNotFound
+	}
+	j.Steps = slices.Clone(j.Steps)
+	return jobSnapshot{
+		entry:  storedJob{JobFile: JobFile{Key: ap.JobKey(id), RequestID: id}, gen: m.gens[id]},
+		inline: &j,
+	}, nil
+}
+
+func (m *waiterStore) currentGen(id string) (uint64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.jobs[id]
+	return m.gens[id], ok
+}
+
+func (m *waiterStore) commitPrepared(p preparedCommit) (bool, error) {
+	m.mu.Lock()
+	id := p.job.RequestID
+	if _, ok := m.jobs[id]; !ok {
+		m.mu.Unlock()
+		return false, securestate.ErrNotFound
+	}
+	if m.gens[id] != p.baseGen {
+		m.mu.Unlock()
+		return false, nil
+	}
+	hook := m.beforeCommit
+	m.mu.Unlock()
+	if hook != nil {
+		if err := hook(p.job); err != nil {
+			return false, err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.jobs[id]; !ok {
+		return false, securestate.ErrNotFound
+	}
+	if m.gens[id] != p.baseGen {
+		return false, nil
+	}
+	if m.gens == nil {
+		m.gens = make(map[string]uint64)
+	}
+	m.nextGen++
+	m.jobs[id] = p.job
+	m.gens[id] = m.nextGen
+	m.commits++
+	return true, nil
+}
+
+func (m *waiterStore) Remove(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.jobs, id)
+	delete(m.gens, id)
+	return nil
+}
 
 type waitSignerFake struct {
 	submitSignerFake

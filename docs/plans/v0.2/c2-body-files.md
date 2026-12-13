@@ -195,8 +195,10 @@ For step k with output:
      the write is refused.
    - **Write.** `WriteFile` (O_EXCL temp, fsync, rename, directory fsync), then index the name and
      its `VerifiedBody` under `bodyMu` after re-checking both flags.
-3. The result commit runs as before (service lock, `Load`, the transition, the `before-result`
-   cut, `Commit`), with `ApplyJobVerified`. A stream equal in digest **and** bytes to an indexed
+3. The result commit runs through the actor's single optimistic commit path: `snapshotForTransition`,
+   `Load`, `ApplyJobVerified` and `EncodeR2Stored` run off `Service.mu`, then `Service.mu` serializes
+   only the stop-latch check, per-job generation check, `before-result` cut and `commitPrepared`
+   (retrying against a fresh snapshot on a concurrent generation bump). A stream equal in digest **and** bytes to an indexed
    `VerifiedBody` is not hashed again; any other body is hashed, so `ApplyJobVerified` refuses
    exactly what `ApplyJob` refuses. Plain `ApplyJob` is unchanged.
 4. `Commit` accepts only bodies already committed or staged: `EncodeR2Stored` refuses any retained,
@@ -516,3 +518,18 @@ and body attachment because `storedJob` fields are immutable once installed. Mea
 Median lock hold on ext4 dropped from 13.5–16.7 ms to 4.5–5.7 ms (almost purely the disk write),
 and all three ext4 runs cleared the 1 s marker-commit p99 gate at 0.311–0.389 s (max 0.342–0.496 s)
 even at 98% disk utilization.
+
+**Re-measured on the real `(*commandActor).commit` path (2026-12-13).** After removing the legacy
+locked commit branch and replacing the test-only `commitOptimistic` helper so `TestExecutorContention`
+drives `(*commandActor).commit` directly (timed via the nil-in-production `Service.commitStage` seam):
+
+| Run | Disk | Load avg | Marker p50 / p99 / max (s) | Hold p50 / p99 (ms) | Write p50 / p99 (ms) | Wait for lock p50 / p99 (ms) |
+|---|---|---|---|---|---|---|
+| tmpfs | tmpfs (2% full) | 2.63 | 0.085 / 0.188 / 0.282 | 0.3 / 26.5 | 0.2 / 0.4 | 67.8 / 150.9 |
+| ext4-1 | ext4, 99% full (2.3 GiB free) | 2.78 | 0.237 / 0.355 / 0.490 | 7.8 / 25.4 | 7.7 / 20.7 | 215.2 / 307.6 |
+| ext4-2 | ext4, 99% full (2.3 GiB free) | 2.77 | 0.220 / 0.373 / 0.389 | 7.9 / 15.5 | 7.4 / 13.4 | 196.7 / 350.5 |
+| ext4-3 | ext4, 99% full (2.3 GiB free) | 2.89 | 0.179 / 0.274 / 0.279 | 6.4 / 13.2 | 5.7 / 12.4 | 158.7 / 250.2 |
+
+All three ext4 runs cleared the 1 s marker-commit p99 gate at 0.274–0.373 s (max 0.279–0.490 s;
+tmpfs p99 0.188 s) even at 99% disk utilization, with median lock hold 6.4–7.9 ms matching the
+record write (5.7–7.7 ms) while `Load`, `ApplyJobVerified`, and `EncodeR2Stored` stay off `Service.mu`.
