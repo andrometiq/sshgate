@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/karthikeyan5/sshgate/src/mcp/execclient"
 )
 
 // StatusInput is the JSON input to sshgate.status. The tool takes no
@@ -54,12 +56,23 @@ type ServerStatus struct {
 	ReadOnly  bool   `json:"read_only,omitempty"`
 }
 
+// ExecutorStatus captures the optional local sshgate-executor socket probe
+// (spec C3). Configured is true when Path exists on disk; Reachable is true
+// iff Probe succeeded (0700 owner dir + dial + SO_PEERCRED match).
+type ExecutorStatus struct {
+	Path       string `json:"path,omitempty"`
+	Reachable  bool   `json:"reachable"`
+	Configured bool   `json:"configured"`
+	Error      string `json:"error,omitempty"`
+}
+
 // StatusOutput is the structured result of sshgate.status. The
 // signer block stands on its own (always present); Servers is the
 // alphabetically-sorted per-registered-server health view.
 type StatusOutput struct {
-	SignerSocket SignerStatus   `json:"signer_socket"`
-	Servers      []ServerStatus `json:"servers"`
+	SignerSocket   SignerStatus    `json:"signer_socket"`
+	ExecutorSocket *ExecutorStatus `json:"executor_socket,omitempty"`
+	Servers        []ServerStatus  `json:"servers"`
 }
 
 const (
@@ -97,15 +110,22 @@ func (r *Runner) Status(ctx context.Context, _ StatusInput) (StatusOutput, error
 		SignerSocket: SignerStatus{Path: r.SignerSockPath},
 	}
 
-	// Signer socket probe and server probes run concurrently. The
-	// signer side is one dial; the server side is N probes through
-	// a bounded worker pool.
+	// Signer socket probe, optional executor socket probe, and server probes
+	// run concurrently.
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		out.SignerSocket = probeSignerSocket(ctx, r.SignerSockPath)
 	}()
+	if r.Executor != nil || r.ExecutorSockPath != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st := r.probeExecutorSocket(ctx)
+			out.ExecutorSocket = &st
+		}()
+	}
 
 	servers := r.snapshotRegistry()
 	statuses := make([]ServerStatus, len(servers))
@@ -216,5 +236,25 @@ func probeSignerSocket(ctx context.Context, path string) SignerStatus {
 	}
 	_ = conn.Close()
 	s.Reachable = true
+	return s
+}
+
+func (r *Runner) probeExecutorSocket(ctx context.Context) ExecutorStatus {
+	s := ExecutorStatus{Path: r.ExecutorSockPath}
+	if s.Path != "" {
+		if _, err := os.Stat(s.Path); err == nil {
+			s.Configured = true
+		}
+	}
+	client := r.Executor
+	if client == nil {
+		client = &execclient.Client{SocketPath: s.Path}
+	}
+	if err := client.Probe(ctx); err != nil {
+		s.Error = err.Error()
+		return s
+	}
+	s.Reachable = true
+	s.Configured = true
 	return s
 }

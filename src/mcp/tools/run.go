@@ -59,7 +59,11 @@ type RunInput struct {
 	// appended and is NOT counted against the budget). Absent (nil) uses the
 	// server default (256 KiB); 0 disables the cap (unlimited output). Raise
 	// it only when you genuinely need the full output of a large read.
-	MaxOutputBytes *int `json:"max_output_bytes,omitempty" jsonschema:"optional per-command output byte cap; each of stdout/stderr is truncated independently with a marker. Absent uses the server default (262144); 0 = unlimited."`
+	MaxOutputBytes *int `json:"max_output_bytes,omitempty" jsonschema:"optional per-command output byte cap; each of stdout/stderr is truncated independently with a marker. Absent uses the server default (262144); 0 = unlimited (refused for async)."`
+	// Async submits a write to the local sshgate-executor service and returns
+	// promptly with request_id (collect results via await_approvals). Plain
+	// reads ignore async and run immediately (spec K9, C3).
+	Async bool `json:"async,omitempty" jsonschema:"submit this write asynchronously to sshgate-executor and return immediately with request_id (collect results via await_approvals). Plain reads ignore async and run immediately."`
 }
 
 // RunOutput is the structured result. The MCP server layer also
@@ -103,11 +107,13 @@ type RunOutput struct {
 
 	// The v2 approval request a write or reveal went through (spec A13b, E20):
 	// its ID, decision, and the job's E29 class, executed steps and partial flag.
-	RequestID        string `json:"request_id,omitempty" jsonschema:"the approval request this write or reveal went through"`
-	ApprovalStatus   string `json:"approval_status,omitempty" jsonschema:"the approval decision: pending, approved, denied, canceled, expired or error"`
-	ExecutionStatus  string `json:"execution_status,omitempty" jsonschema:"what ran: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target or failed_not_started"`
-	ExecutedOrdinals []int  `json:"executed_ordinals,omitempty" jsonschema:"the steps that ran or may have run"`
-	Partial          bool   `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`
+	RequestID          string `json:"request_id,omitempty" jsonschema:"the approval request this write or reveal went through"`
+	ApprovalStatus     string `json:"approval_status,omitempty" jsonschema:"the approval decision: pending, approved, denied, canceled, expired or error"`
+	ExecutionStatus    string `json:"execution_status,omitempty" jsonschema:"what ran: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target, failed_not_started, or async job state"`
+	NotificationStatus string `json:"notification_status,omitempty" jsonschema:"async submit notification status: sent, sending, failed or not_applicable"`
+	Async              bool   `json:"async,omitempty" jsonschema:"true when submitted asynchronously to sshgate-executor"`
+	ExecutedOrdinals   []int  `json:"executed_ordinals,omitempty" jsonschema:"the steps that ran or may have run"`
+	Partial            bool   `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`
 }
 
 // SignClient is the subset of sign.Client that Runner needs. It
@@ -243,6 +249,14 @@ type Runner struct {
 	// Production wires the same path into both.
 	SignerSockPath string
 
+	// Executor is the local sshgate-executor client for async run/run_batch,
+	// await_approvals, list_pending_approvals and status probing (spec C3).
+	// Nil when async execution is not wired; sync paths stay unaffected.
+	Executor ExecutorClient
+	// ExecutorSockPath is the configured sshgate-executor socket path shown
+	// in Status(). Empty disables executor reporting when Executor is nil.
+	ExecutorSockPath string
+
 	// DefaultMaxOutputBytes is the default per-command output byte cap
 	// applied to the STRUCTURED run/run_batch stdout and stderr (each
 	// stream capped independently) when a call does not override it
@@ -286,7 +300,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 	if r.Servers == nil {
 		return RunOutput{}, errors.New("tools: Servers is nil")
 	}
-	if r.Sign == nil && !in.Network {
+	if r.Sign == nil && !in.Network && !in.Async {
 		return RunOutput{}, errors.New("tools: Sign is nil")
 	}
 	if r.SSH == nil {
@@ -312,6 +326,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 	cap := r.effectiveOutputCap(in.MaxOutputBytes)
 
 	if in.Network {
+		if in.Async {
+			return RunOutput{}, errors.New("tools: async is not supported with network:true; use synchronous run")
+		}
 		return r.runNetwork(ctx, in, entry, cap)
 	}
 
@@ -326,6 +343,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 		if strings.TrimSpace(in.Reason) == "" {
 			return RunOutput{Denial: newDenial(VerdictRevealNeedsReason)},
 				errors.New("tools: reveal requires a non-empty reason (a SECRET-REVEAL exposes raw secret values to the agent; the human approver needs to know why)")
+		}
+		if in.Async {
+			return r.runAsync(ctx, in.Alias, entry, in.Command, true, in.Reason, "", in.MaxOutputBytes)
 		}
 		// The reveal route is intentional, not a misclassification — no reason.
 		return r.runWrite(ctx, in.Alias, entry, in.Command, true, in.Reason, "", cap)
@@ -344,6 +364,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 	case classify.KindRead:
 		return r.runRead(ctx, entry, in.Command, cap)
 	case classify.KindWrite:
+		if in.Async {
+			return r.runAsync(ctx, in.Alias, entry, in.Command, false, in.Reason, rs, in.MaxOutputBytes)
+		}
 		return r.runWrite(ctx, in.Alias, entry, in.Command, false, in.Reason, rs, cap)
 	default:
 		return RunOutput{}, fmt.Errorf("tools: unexpected classification %v", kind)

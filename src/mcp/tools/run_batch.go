@@ -43,6 +43,9 @@ type RunBatchInput struct {
 	MaxOutputBytes *int `json:"max_output_bytes,omitempty" jsonschema:"optional per-command output byte cap; each command's stdout/stderr is truncated independently with a marker. Absent uses the server default (262144); 0 = unlimited."`
 	// Reason is the request-level intent a batch with any write needs (E12).
 	Reason string `json:"reason,omitempty" jsonschema:"Agent-stated intent for the whole request (required for any approval; 1–500 bytes, one line). Shown to the approver as unverified."`
+	// Async submits a write-containing batch to sshgate-executor and returns
+	// promptly with request_id. All-read batches ignore async (spec K9, C3).
+	Async bool `json:"async,omitempty" jsonschema:"submit this write batch asynchronously to sshgate-executor and return immediately with request_id (collect results via await_approvals). All-read batches ignore async and run immediately."`
 }
 
 // CommandResult is the per-command outcome inside a RunBatchOutput.
@@ -101,11 +104,13 @@ type RunBatchOutput struct {
 
 	// The v2 approval request a batch with any write went through (spec
 	// A13b, E20), as on RunOutput.
-	RequestID        string `json:"request_id,omitempty" jsonschema:"the approval request this batch went through"`
-	ApprovalStatus   string `json:"approval_status,omitempty" jsonschema:"the approval decision: pending, approved, denied, canceled, expired or error"`
-	ExecutionStatus  string `json:"execution_status,omitempty" jsonschema:"what ran: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target or failed_not_started"`
-	ExecutedOrdinals []int  `json:"executed_ordinals,omitempty" jsonschema:"the 1-based steps that ran or may have run"`
-	Partial          bool   `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`
+	RequestID          string `json:"request_id,omitempty" jsonschema:"the approval request this batch went through"`
+	ApprovalStatus     string `json:"approval_status,omitempty" jsonschema:"the approval decision: pending, approved, denied, canceled, expired or error"`
+	ExecutionStatus    string `json:"execution_status,omitempty" jsonschema:"what ran: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target, failed_not_started, or async job state"`
+	NotificationStatus string `json:"notification_status,omitempty" jsonschema:"async submit notification status: sent, sending, failed or not_applicable"`
+	Async              bool   `json:"async,omitempty" jsonschema:"true when submitted asynchronously to sshgate-executor"`
+	ExecutedOrdinals   []int  `json:"executed_ordinals,omitempty" jsonschema:"the 1-based steps that ran or may have run"`
+	Partial            bool   `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`
 }
 
 // RunBatch executes a sequence of commands against the alias's host.
@@ -139,7 +144,7 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 	if r.Servers == nil {
 		return RunBatchOutput{}, errors.New("tools: Servers is nil")
 	}
-	if r.Sign == nil {
+	if r.Sign == nil && !in.Async {
 		return RunBatchOutput{}, errors.New("tools: Sign is nil")
 	}
 	if r.SSH == nil {
@@ -197,6 +202,9 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 		}
 		if strings.TrimSpace(in.Reason) == "" {
 			return RunBatchOutput{Server: in.Alias, Denial: newDenial(VerdictReasonRequired)}, errReasonRequired
+		}
+		if in.Async {
+			return r.runBatchAsync(ctx, in)
 		}
 		return r.runBatchSync(ctx, in, entry, kinds, reasons)
 	}

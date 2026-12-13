@@ -333,7 +333,7 @@ func (s *Server) runHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in t
 		// ourselves, and let the SDK marshal `out` (Denial included) into
 		// StructuredContent. True infra errors (out.Denial==nil) keep the
 		// current text-only IsError path.
-		if out.Denial != nil {
+		if out.Denial != nil || out.RequestID != "" {
 			res := &mcpsdk.CallToolResult{
 				IsError: true,
 				Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: err.Error()}},
@@ -341,6 +341,12 @@ func (s *Server) runHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in t
 			return res, out, nil
 		}
 		return nil, tools.RunOutput{}, err
+	}
+	if out.Async {
+		s.Logger.Printf("run async alias=%s request_id=%s status=%s", in.Alias, out.RequestID, out.ExecutionStatus)
+		return &mcpsdk.CallToolResult{
+			Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: formatRunSummary(out)}},
+		}, out, nil
 	}
 	s.Logger.Printf("run alias=%s kind=%s approved=%v exit=%d", in.Alias, out.Kind, out.Approved, out.ExitCode)
 	// Tier 6b — append the full command + full output to the MCP-side
@@ -409,6 +415,12 @@ func (s *Server) runBatchHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		}
 		return nil, tools.RunBatchOutput{}, err
 	}
+	if out.Async {
+		s.Logger.Printf("run_batch async alias=%s request_id=%s status=%s", in.Alias, out.RequestID, out.ExecutionStatus)
+		return &mcpsdk.CallToolResult{
+			Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: formatRunBatchSummary(out)}},
+		}, out, nil
+	}
 	s.Logger.Printf("run_batch alias=%s n=%d approved=%v denied=%v reason=%s", in.Alias, len(out.Results), out.Approved, out.Denied, out.Reason)
 	// Tier 6b — append one live-log entry per command result (full output).
 	// Skipped commands (stop_on_error) and a wholly-denied batch (empty
@@ -458,6 +470,14 @@ func (s *Server) runBatchHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 // fallback TextContent. Stdout/stderr are truncated to keep the
 // chat-side log compact; structured content carries the full output.
 func formatRunSummary(out tools.RunOutput) string {
+	if out.Async {
+		var b strings.Builder
+		fmt.Fprintf(&b, "async submitted request_id=%s execution_status=%s", out.RequestID, out.ExecutionStatus)
+		if out.NotificationStatus != "" {
+			fmt.Fprintf(&b, " notification_status=%s", out.NotificationStatus)
+		}
+		return b.String()
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s exit=%d", out.Kind, out.ExitCode)
 	if out.Kind == "write" {
@@ -484,6 +504,14 @@ func formatRunSummary(out tools.RunOutput) string {
 // outcome for the fallback TextContent block. Structured content
 // carries the full per-command stdout/stderr/exit.
 func formatRunBatchSummary(out tools.RunBatchOutput) string {
+	if out.Async {
+		var b strings.Builder
+		fmt.Fprintf(&b, "async batch submitted on %s request_id=%s execution_status=%s", out.Server, out.RequestID, out.ExecutionStatus)
+		if out.NotificationStatus != "" {
+			fmt.Fprintf(&b, " notification_status=%s", out.NotificationStatus)
+		}
+		return b.String()
+	}
 	var b strings.Builder
 	if out.Denied {
 		fmt.Fprintf(&b, "batch denied (%s) on %s", out.Reason, out.Server)
@@ -838,6 +866,16 @@ func formatStatusSummary(out tools.StatusOutput) string {
 		// Configured (socket file present) but the dial failed — a real
 		// Tier-2 daemon problem worth surfacing.
 		fmt.Fprintf(&b, "signer: UNREACHABLE (%s): %s", out.SignerSocket.Path, out.SignerSocket.Error)
+	}
+	if ex := out.ExecutorSocket; ex != nil {
+		switch {
+		case ex.Reachable:
+			fmt.Fprintf(&b, "\nexecutor: reachable (%s)", ex.Path)
+		case !ex.Configured:
+			fmt.Fprintf(&b, "\nexecutor: not configured (%s) — async disabled; synchronous tools work normally", ex.Path)
+		default:
+			fmt.Fprintf(&b, "\nexecutor: UNREACHABLE (%s): %s", ex.Path, ex.Error)
+		}
 	}
 	for _, sv := range out.Servers {
 		if sv.Reachable {

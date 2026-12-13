@@ -49,6 +49,10 @@ const (
 	VerdictExecutionIndeterminate = "execution_indeterminate"
 	VerdictSignerIncompatible     = "signer_incompatible"
 	VerdictApprovalPending        = "approval_pending"
+
+	// C3 async executor refusal (spec E11, E75): covers absent/untrusted
+	// executor and executor_full.
+	VerdictExecutorUnavailable = "executor_unavailable"
 )
 
 // required_action values (closed enum). A Denial carries exactly one.
@@ -306,7 +310,35 @@ func newDenial(class string) *Denial {
 				"Ask the user what to do: deny the pending request, check the signer if it was already approved, or approve a fresh request while you wait.",
 			},
 		}
+	case VerdictExecutorUnavailable:
+		// Covers an absent, unreachable, unsupported-OS or untrusted
+		// sshgate-executor socket (spec E11, C3).
+		return &Denial{
+			VerdictClass:   VerdictExecutorUnavailable,
+			Summary:        "The local sshgate-executor service is unavailable or untrusted, so this async request was not submitted.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo: []string{
+				"Run the operation synchronously (omit async) if you can wait for approval.",
+				"On Linux, ask a human to check sshgate.status and install or start the sshgate-executor user service (scripts/install-executor.sh).",
+			},
+		}
 	default:
 		return nil
+	}
+}
+
+// newExecutorFullDenial returns the executor_unavailable Denial tailored for
+// the executor's capacity refusal (spec E11, E75, C3).
+func newExecutorFullDenial() *Denial {
+	return &Denial{
+		VerdictClass:   VerdictExecutorUnavailable,
+		Summary:        "The local sshgate-executor service is full (capacity reached), so this async request was not admitted.",
+		RequiredAction: ActionEscalateToHuman,
+		Retryable:      false,
+		HowTo: []string{
+			"Collect finished results with await_approvals to free executor capacity, then retry.",
+			"Or run the operation synchronously (omit async).",
+		},
 	}
 }

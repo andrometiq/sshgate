@@ -35,9 +35,11 @@ func TestNewDenial_ShapePinned(t *testing.T) {
 		{VerdictExecutionIndeterminate, ActionStopDoNotRetry, false},
 		{VerdictSignerIncompatible, ActionEscalateToHuman, false},
 		{VerdictApprovalPending, ActionStopDoNotRetry, false},
+		// C3's executor_unavailable class (E11; named bump 20 -> 21).
+		{VerdictExecutorUnavailable, ActionEscalateToHuman, false},
 	}
-	if len(cases) != 20 {
-		t.Fatalf("expected 20 verdict classes pinned; got %d", len(cases))
+	if len(cases) != 21 {
+		t.Fatalf("expected 21 verdict classes pinned; got %d", len(cases))
 	}
 	for _, tc := range cases {
 		tc := tc

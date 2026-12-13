@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/src/mcp"
+	"github.com/karthikeyan5/sshgate/src/mcp/execclient"
 	"github.com/karthikeyan5/sshgate/src/mcp/livelog"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
@@ -153,6 +154,7 @@ func buildServer(cfgRoot, socketPath string, logger *log.Logger) (*mcp.Server, e
 
 	signer := &signpkg.Client{SocketPath: socketPath, Timeout: signTimeout}
 	sshClient := &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: sshTimeout}
+	execSock := execclient.DefaultSocketPath()
 	runner := &tools.Runner{
 		Servers:               servers,
 		Sign:                  signer,
@@ -164,6 +166,8 @@ func buildServer(cfgRoot, socketPath string, logger *log.Logger) (*mcp.Server, e
 		StagedGatePath:        stagedGatePath(cfgRoot),
 		KeyPath:               keyPath,
 		SignerSockPath:        socketPath,
+		Executor:              &execclient.Client{SocketPath: execSock},
+		ExecutorSockPath:      execSock,
 		DefaultMaxOutputBytes: tools.DefaultOutputCapBytes,
 		Logger:                logger,
 	}
