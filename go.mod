@@ -12,8 +12,8 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.6.0
 	github.com/pquerna/otp v1.5.0
 	go.uber.org/goleak v1.3.0
-	golang.org/x/crypto v0.52.0
-	golang.org/x/sys v0.45.0
+	golang.org/x/crypto v0.55.0
+	golang.org/x/sys v0.47.0
 	modernc.org/sqlite v1.50.1
 )
 

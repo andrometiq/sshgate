@@ -1,6 +1,7 @@
-.PHONY: all build install-local test test-jail test-integration vet clean sshgate-gate-linux \
+.PHONY: all build install-local test test-jail test-integration test-journey vet clean sshgate-gate-linux \
 	sshgate-mcp-darwin sshgate-signer-telegram-darwin darwin cross sshgate-signer-server \
 	preflight e2e smoke gitleaks release-gate verify-dist verify-repro verify-versions mcpb \
+	verify-darwin-build \
 	test-refapp-js test-jail-root test-jail-mutate selftest-testjail selftest-jailmut
 
 # ---------------------------------------------------------------------------
@@ -51,11 +52,25 @@ SIGNER_SERVER_VERSION_FLAGS := -ldflags '-X main.version=$(VERSION)'
 
 all: vet test build
 
+# HOST_OS is this machine's kernel name (Linux on a Linux laptop, Darwin on a
+# Mac). The gate is Linux-only: it runs on the remote Linux servers and its
+# package uses Linux-only syscalls, so it does not compile for macOS. `build`
+# therefore makes the native bin/sshgate-gate only on a Linux host; elsewhere
+# the gate comes from sshgate-gate-linux (a cross-compile) and install-local
+# stages the committed dist/gate binary. On Linux the recipe is unchanged.
+# uname, not `go env GOOS`: a parse-time go call would spend the one-shot fake
+# go failure of the make fixtures in scripts/jailmut/testjail_test.go.
+HOST_OS := $(shell uname -s)
+
 build: sshgate-signer-server sshgate-gate-linux
 	mkdir -p bin
 	go build $(MCP_VERSION_FLAGS)    -o bin/sshgate-mcp              ./src/mcp/cmd/sshgate-mcp
 	go build $(SIGNER_VERSION_FLAGS) -o bin/sshgate-signer-telegram  ./src/signer/cmd/sshgate-signer-telegram
+ifeq ($(HOST_OS),Linux)
 	go build -o bin/sshgate-gate             ./src/gate/cmd/sshgate-gate
+else
+	@echo "build: skipping the native bin/sshgate-gate on $(HOST_OS): the gate is Linux-only (bin/sshgate-gate-linux-amd64 is its build for the remote servers)"
+endif
 	go build -o bin/sshgate                  ./src/cli/cmd/sshgate
 
 # sshgate-signer-server: v2 hosted approval daemon (scaffold). Built into
@@ -135,11 +150,32 @@ darwin: sshgate-mcp-darwin sshgate-signer-telegram-darwin
 # Full cross-build matrix: linux laptop binaries + linux remote sshgate-gate + darwin laptop binaries.
 cross: build darwin
 
+# verify-darwin-build is the macOS regression guard. On a Mac, `make build` and
+# `make install-local` compile these packages natively, and release.yml
+# publishes each of them for darwin/amd64 and darwin/arm64. A Linux-only symbol
+# reaching any of them (as NewDurableFileAuditSink once reached the hosted
+# signer-server) breaks every Mac install, and nothing on a Linux box notices.
+# This cross-compiles and links each one for both Mac architectures, with
+# CGO_ENABLED=0 as release.yml builds them, discarding the output (bin/ is not
+# touched). The gate is deliberately absent: it is Linux-only.
+DARWIN_BUILD_PKGS := ./src/mcp/cmd/sshgate-mcp ./src/signer/cmd/sshgate-signer-telegram \
+	./src/signer-server/cmd/sshgate-signer-server ./src/cli/cmd/sshgate
+
+verify-darwin-build:
+	@for arch in amd64 arm64; do \
+		for pkg in $(DARWIN_BUILD_PKGS); do \
+			CGO_ENABLED=0 GOOS=darwin GOARCH=$$arch go build -o /dev/null $$pkg || { \
+				echo "verify-darwin-build: FAIL — $$pkg does not build for darwin/$$arch (make install-local would fail on a Mac)" >&2; exit 1; }; \
+		done; \
+	done
+	@echo "verify-darwin-build: OK — the laptop binaries and sshgate-signer-server build for darwin/amd64 and darwin/arm64"
+
 # install-local is the fresh-clone laptop install used by /sshgate:setup
 # and INSTALL.md. It depends on `build`, so ONE `make install-local`
 # produces everything the install needs:
-#   - <clone>/bin/*  (sshgate-mcp, sshgate-signer-telegram, sshgate-gate,
-#                     sshgate (human CLI), sshgate-gate-linux-amd64) for dev
+#   - <clone>/bin/*  (sshgate-mcp, sshgate-signer-telegram, sshgate-gate
+#                     (Linux only, see HOST_OS), sshgate (human CLI),
+#                     sshgate-gate-linux-amd64) for dev
 #   - $PATH binaries in $(go env GOPATH)/bin via `go install`
 #                     (.mcp.json now references the bare `sshgate-mcp`)
 #   - the COMMITTED, CI-verified gate (dist/gate/sshgate-gate-linux-amd64)
@@ -178,6 +214,8 @@ test:
 # skip": this target FAILS on any `--- SKIP`/`SKIP jail` as well as on any FAIL. -count=1: the go
 # test cache does not track host jail facts, so a cached replay proves nothing.
 # Each invocation owns its status file; a later pass cannot erase an earlier failure.
+# -timeout=30m: go test's 10-minute default is too short for the confine matrix on
+# a loaded host; a hang still ends the run.
 # The confine run also includes the untagged unit-proof tests (filter and syscall
 # tables, spec/status protocol, catalogue units): the case manifest checked below
 # requires their PROOF lines in every lane.
@@ -197,13 +235,13 @@ define jail-runner
 		tee -a "$$log" < "$$invlog" || fail=1; \
 		cat "$$invjson" >> "$$json" || fail=1; \
 	}; \
-	run_jail go test -json -race -count=1 -tags=jail_e2e ./src/gate/confine/ -v -run 'TestJailMatrix|TestPhase1Tables|TestJailAttemptUsernsCountUsedUpIsFailed|TestFilterTables|TestHostPIDFilters|TestSyscallRowDecisions|TestStrictSpecDecode|TestStatusMutation|TestCatalogueControls|TestCatalogueRouting|TestLane2WorkerJail'; \
-	run_jail go test -json -race -count=1 -v -run 'TestExecWithRedactionConfine' ./src/gate/; \
-	run_jail go test -json -race -count=1 -tags=jail_e2e -v -run 'TestRunReadJailedRealEffect|TestGateBinaryJailedRead|TestRunReadJailSetupFailureDenies|TestRunReadJailAbsentFallsBack|TestPhase2Tables|TestJailMatrixPhase2|TestPhase3Tables|TestJailMatrixPhase3|TestPhase4Tables|TestJailMatrixPhase4|TestGateBinaryNetworkPin|TestGateBinaryNetGrant|TestInProcessReadLeavesDumpable|TestGateBinaryJailVerb|TestDoctorRehearsalRealHost|TestGateBinaryLane2|TestLane2HeldFDsClosedJailed|TestLane2DockerHostContact' ./src/gate/cmd/sshgate-gate/; \
+	run_jail go test -json -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/confine/ -v -run 'TestJailMatrix|TestPhase1Tables|TestJailAttemptUsernsCountUsedUpIsFailed|TestFilterTables|TestHostPIDFilters|TestSyscallRowDecisions|TestStrictSpecDecode|TestStatusMutation|TestCatalogueControls|TestCatalogueRouting|TestLane2WorkerJail'; \
+	run_jail go test -json -race -count=1 -timeout=30m -v -run 'TestExecWithRedactionConfine' ./src/gate/; \
+	run_jail go test -json -race -count=1 -timeout=30m -tags=jail_e2e -v -run 'TestRunReadJailedRealEffect|TestGateBinaryJailedRead|TestRunReadJailSetupFailureDenies|TestRunReadJailAbsentFallsBack|TestPhase2Tables|TestJailMatrixPhase2|TestPhase3Tables|TestJailMatrixPhase3|TestPhase4Tables|TestJailMatrixPhase4|TestGateBinaryNetworkPin|TestGateBinaryNetGrant|TestInProcessReadLeavesDumpable|TestGateBinaryJailVerb|TestDoctorRehearsalRealHost|TestSealResidualJailedCommandReachable|TestGateBinaryLane2|TestLane2HeldFDsClosedJailed|TestLane2DockerHostContact' ./src/gate/cmd/sshgate-gate/; \
 	grep -qE '^FAIL' "$$log" && fail=1; \
 	grep -qE -- '--- SKIP|SKIP jail|no tests to run' "$$log" && fail=1; \
 	if [ "$${SSHGATE_JAIL_CI:-}" = 1 ]; then grep -q 'CONTROL-SKIPPED' "$$log" && fail=1; fi; \
-	for t in TestPhase1Tables TestFilterTables TestHostPIDFilters TestSyscallRowDecisions TestStrictSpecDecode TestLane2WorkerJail TestStatusMutation TestCatalogueControls TestCatalogueRouting TestJailMatrix TestJailMatrixP12 TestJailMatrixPhase1 TestJailMatrixP14 TestJailMatrixP15 TestJailMatrixP15c TestJailMatrixCovers TestJailMatrixCredentials TestJailMatrixCatalogue TestJailMatrixWrite TestJailMatrixSyscallSweep TestJailAttemptUsernsCountUsedUpIsFailed TestExecWithRedactionConfinedNamespace TestExecWithRedactionConfineLifecycle TestExecWithRedactionConfinedEROFS TestExecWithRedactionConfineFailClosed TestExecWithRedactionConfineClosesInheritedFDs TestRunReadJailedRealEffect TestGateBinaryJailedRead TestRunReadJailSetupFailureDenies TestRunReadJailAbsentFallsBack TestPhase2Tables TestJailMatrixPhase2 TestPhase3Tables TestJailMatrixPhase3 TestPhase4Tables TestJailMatrixPhase4 TestGateBinaryNetworkPin TestGateBinaryNetGrant TestInProcessReadLeavesDumpable TestGateBinaryJailVerb TestDoctorRehearsalRealHost TestGateBinaryLane2 TestLane2HeldFDsClosedJailed TestLane2DockerHostContact; do \
+	for t in TestPhase1Tables TestFilterTables TestHostPIDFilters TestSyscallRowDecisions TestStrictSpecDecode TestLane2WorkerJail TestStatusMutation TestCatalogueControls TestCatalogueRouting TestJailMatrix TestJailMatrixP12 TestJailMatrixPhase1 TestJailMatrixP14 TestJailMatrixP15 TestJailMatrixP15c TestJailMatrixCovers TestJailMatrixCredentials TestJailMatrixCatalogue TestJailMatrixWrite TestJailMatrixSyscallSweep TestJailAttemptUsernsCountUsedUpIsFailed TestExecWithRedactionConfinedNamespace TestExecWithRedactionConfineLifecycle TestExecWithRedactionConfinedEROFS TestExecWithRedactionConfineFailClosed TestExecWithRedactionConfineClosesInheritedFDs TestRunReadJailedRealEffect TestGateBinaryJailedRead TestRunReadJailSetupFailureDenies TestRunReadJailAbsentFallsBack TestPhase2Tables TestJailMatrixPhase2 TestPhase3Tables TestJailMatrixPhase3 TestPhase4Tables TestJailMatrixPhase4 TestGateBinaryNetworkPin TestGateBinaryNetGrant TestInProcessReadLeavesDumpable TestGateBinaryJailVerb TestDoctorRehearsalRealHost TestSealResidualJailedCommandReachable TestGateBinaryLane2 TestLane2HeldFDsClosedJailed TestLane2DockerHostContact; do \
 		grep -qE -- "^--- PASS: $$t( |$$)" "$$log" || { echo "test-jail: no PASS line for $$t"; fail=1; }; \
 	done; \
 	printf '%s\n' "$$fail" > "$$json.status"; \
@@ -272,7 +310,7 @@ clean:
 # unit suite, a secret scan of the commits about to be pushed, a clean build,
 # the CHEAP verified-release-channel checks, and the two-build reproducibility
 # assertion. No Docker, so it runs anywhere in well under a minute.
-preflight: vet test test-refapp-js gitleaks build verify-dist verify-versions verify-repro verify-no-sqlite-local verify-no-humanauth-local
+preflight: vet test test-refapp-js gitleaks build verify-darwin-build verify-dist verify-versions verify-repro verify-no-sqlite-local verify-no-humanauth-local
 	@echo "preflight: OK — safe to push"
 
 # verify-no-sqlite-local proves the SQLite-containment invariant (D10 / spec
@@ -491,11 +529,14 @@ gitleaks:
 		echo "gitleaks: NOT INSTALLED — install before pushing (https://github.com/gitleaks/gitleaks)"; \
 	fi
 
+test-journey:
+	scripts/test-journey.sh
+
 # e2e: the full end-to-end strategy. Everything in preflight, plus the Docker
 # integration suite (real gate deploy + read / write-denial over SSH against a
-# live sshd) and the fresh-install keyless-startup smoke. Run this after a
-# large build or before cutting a release. Requires Docker.
-e2e: preflight test-integration smoke
+# live sshd), the keyless-startup smoke, and the installed user journey.
+# Run on a disposable amd64 Linux Docker host before cutting a release.
+e2e: preflight test-integration smoke test-journey
 	@echo "e2e: OK — full end-to-end strategy passed"
 
 # smoke: the headless fresh-user regression — the MCP server must start with
@@ -507,8 +548,8 @@ smoke:
 test-fidelity-smoke:
 	@tmp=$$(mktemp -d) || exit 1; \
 	trap 'rm -rf "$$tmp"' 0; \
-	{ go test -race -count=1 -tags=jail_e2e ./src/gate/confine -v -run '^TestFidelitySmoke$$' && \
-	  go test -race -count=1 -tags=jail_e2e ./src/gate/cmd/sshgate-gate -v -run '^TestFidelitySmokeDaemonRead$$'; echo $$? > "$$tmp/status"; } 2>&1 | tee "$$tmp/log"; tee_st=$$?; \
+	{ go test -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/confine -v -run '^TestFidelitySmoke$$' && \
+	  go test -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/cmd/sshgate-gate -v -run '^TestFidelitySmokeDaemonRead$$'; echo $$? > "$$tmp/status"; } 2>&1 | tee "$$tmp/log"; tee_st=$$?; \
 	[ -f "$$tmp/status" ] && [ "$$(cat "$$tmp/status")" = 0 ] && [ "$$tee_st" = 0 ] || exit 1; \
 	! grep -qE -- '--- SKIP|no tests to run' "$$tmp/log" || exit 1; \
 	grep -qE '^--- PASS: TestFidelitySmoke( |$$)' "$$tmp/log" && grep -qE '^--- PASS: TestFidelitySmokeDaemonRead( |$$)' "$$tmp/log"

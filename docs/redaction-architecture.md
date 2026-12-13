@@ -12,7 +12,7 @@ the document keeps the design text and marks each section **[BUILT]**,
 
 **About the version labels.** "v1.2", "v1.2.0", "v1.2.1" and the task labels
 "R1"–"R7" below name generations and phases of this *redactor design*. They
-are not SSHGate releases. The product code line is v0.1.5 and nothing has
+are not SSHGate releases. The product code line is v0.1.6 and nothing has
 been tagged yet.
 
 **Built and running in the gate today:**

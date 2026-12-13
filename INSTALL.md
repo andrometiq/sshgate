@@ -72,11 +72,11 @@ can check each server after adding it (step 7).
 
 ### What you need
 
-- **Tier 1 (read-only):** Go 1.25 or newer, and a Linux (x86-64) server you can already SSH into.
-  No sudo, no Telegram. About 2 minutes.
-- **Tier 2 (phone approvals):** also a systemd-based Linux machine where you have sudo, `jq` on
-  your `PATH`, and a Telegram account. About 10 minutes. You can create the bot token and look up
-  your Telegram user ID during the install (@BotFather and @userinfobot).
+- **Tier 1 (read-only):** Go 1.25 or newer on a Linux or macOS laptop, and a Linux (x86-64)
+  server you can already SSH into. No sudo, no Telegram. About 2 minutes.
+- **Tier 2 (phone approvals):** also a systemd-based Linux machine (not macOS) where you have
+  sudo, `jq` on your `PATH`, and a Telegram account. About 10 minutes. You can create the bot
+  token and look up your Telegram user ID during the install (@BotFather and @userinfobot).
 
 ### Which tier
 
@@ -129,6 +129,10 @@ Code itself was launched with. `/plugin install` copies only the plugin files
 (`.claude-plugin/`, `commands/`, `skills/`, `.mcp.json`) into a cache, not the source or `bin/`,
 so the MCP binary must be found on `PATH`. A shell where `command -v` works is not enough if
 Claude Code was started from somewhere else.
+
+On macOS, `make install-local` prints that it is skipping the native `bin/sshgate-gate`. That is
+expected: the gate runs only on the Linux servers, and the install stages the committed
+`dist/gate/` build for them.
 
 Wait until the user confirms `command -v sshgate-mcp` prints a path, and note the clone path for
 step 3. Do not go on to step 3 before that.

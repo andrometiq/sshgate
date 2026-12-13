@@ -14,7 +14,7 @@ Launch Claude Code normally with `claude`; SSHGate needs no special
 launch flags.
 
 There are no tagged releases or prebuilt binaries yet (the code line is
-v0.1.5), so every path below builds from a clone of the repository.
+v0.1.6), so every path below builds from a clone of the repository.
 
 **Names used below.** The signer's Unix user is `sshgatesigner` (no
 hyphen). The signer binary and its systemd service are both
@@ -131,14 +131,14 @@ check a server.
 
 ### macOS users
 
-macOS install is **not yet automated** — `make darwin` produces
-working `sshgate-mcp` and `sshgate-signer-telegram` binaries for
-darwin/amd64 and darwin/arm64, but the install path
-(`scripts/install.sh`, systemd unit, sshgatesigner user provisioning)
-is Linux-only, so a macOS install is manual today. A scripted native
-macOS install (launchd plist + `install-darwin.sh`) is a deferred
-roadmap item with no committed release. The rest of this guide assumes
-Linux.
+On macOS, `make install-local` builds `sshgate-mcp`, `sshgate` and
+`sshgate-signer-telegram` and stages the committed `dist/gate/` build for
+your Linux servers, which is all Tier 1 needs (it skips only the native build of the Linux-only gate). CI cross-compiles
+these for macOS (`make verify-darwin-build`) but does not run them there.
+The Tier 2 signer install (`scripts/install.sh`, the systemd unit, the
+`sshgatesigner` user) is Linux-only; a native macOS signer install (a
+launchd plist and `install-darwin.sh`) is a deferred roadmap item with no
+committed release. The Tier 2 steps in this guide assume Linux.
 
 ---
 

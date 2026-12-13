@@ -25,10 +25,10 @@ and rely on continuously — the bar is "as unremarkable to run in production as
 the OS itself," not "it works for us." Until then every version is `v0.x`, and
 the version number must never imply the product is finished.
 
-**The current code line is v0.1.5** (the `VERSION` file). There are no git tags
+**The current code line is v0.1.6** (the `VERSION` file). There are no git tags
 or GitHub releases yet; install from a clone (see [INSTALL.md](../INSTALL.md)).
-v0.1.5 contains the shipped baseline listed under *Already shipped* below, and
-**phase 1 of the kernel read jail (#22)** — see
+v0.1.6 contains the shipped baseline listed under *Already shipped* below,
+**phases 1 and 2 of the kernel read jail (#22)** and two security fixes — see
 [CHANGELOG.md](../CHANGELOG.md).
 
 **The next milestone is v0.2, the "daily-usable" release. It is not cut.** v0.2
@@ -45,8 +45,10 @@ is tagged only when its release gates pass:
   public-hygiene review, followed by one coordinated version, changelog and
   distribution cut.
 
-No interim release is cut before that. On 2026-10-14 the maintainers narrowed
-v0.2 to the items above so it ships sooner. The rest of the earlier v0.2 queue
+The one interim step is the v0.1.6 point release (a code line on `main`, not a
+tag), which shipped read-jail phase 2 and two security fixes; no other interim
+release is planned before v0.2. On 2026-10-14 the maintainers narrowed v0.2 to
+the items above so it ships sooner. The rest of the earlier v0.2 queue
 moves to **v0.3**: the hosted signer's policy authority (Tier 3), product shape
 and packaging (#74, including the hosted signer as an embeddable library and a
 simple reference web app), bundled DevOps skills (#75), friendlier gate
@@ -61,8 +63,8 @@ described under *Next (unscheduled)*.
 
 - **Read jail (#22).** The kernel jail is the read-only wall for reads, and it
   replaced the earlier plan to execute reads from a parsed `argv` without a
-  shell. Phase 1 is built and in v0.1.5; phases 2–7 are work item 1 of
-  [BUILD-PLAN.md](BUILD-PLAN.md).
+  shell. Phase 1 is built and in v0.1.5, phase 2 in v0.1.6; phases 3–7 are
+  work item 1 of [BUILD-PLAN.md](BUILD-PLAN.md).
 - **Asynchronous approval lifecycle (#65) and LLM approval-assist (#76)** —
   work item 2: a reason on every write, durable approval records,
   sign-at-approval, an advisory AI assessment of each request, async dispatch
@@ -323,7 +325,7 @@ they are not reopened by accident.
   gate dispatcher and sign matrix, a signer `sign-envelope` kind, MCP
   `redact.*`/`unredact.*` tools, operator anchor literals, and a
   standard/thorough `redact.mode` switch (plus a depth-1 decode pass). The
-  implementation lives on the `feat/v1.2-redactor` branch but is not mergeable —
+  implementation lives on an unpublished `feat/v1.2-redactor` reference branch and is not mergeable —
   main rewrote the redaction scanner underneath it — so reviving it is a **port
   of the design onto the current scanner**, reusing the branch's store, envelope
   and signer pieces and its signing-model design doc. The branch's "filemode"
@@ -406,10 +408,10 @@ of reliability, safety and ergonomics gaps, ranked by impact.
 ## Deferred
 
 - **Tier-3 hosted signer: policy authority and extensions (#83).** The
-  `pkg/signerkit` library and `sshgate-signer-server` provide a foundation, but
-  the hosted policy authority still needs design and implementation work before
-  it is a release-ready approval boundary; that is scheduled for v0.3 (see
-  above). A stable HTTPS hostname is a deployment prerequisite because passkeys
+  `pkg/signerkit` library and `sshgate-signer-server` implement the hosted
+  policy authority, but it is not yet a release-ready approval boundary;
+  getting it there is scheduled for v0.3 (see above). A stable HTTPS hostname
+  is a deployment prerequisite because passkeys
   and mutation-origin checks are origin-bound. Deferred extensions: per-client
   credentials, hosted Telegram/grants/reveal/transfer, HA, a policy-management UI,
   and metrics. See [approval-architecture.md](approval-architecture.md) and

@@ -167,9 +167,12 @@ tier. It is safe to re-run.
 
 **Requirements**
 
-- Laptop: Go 1.25 or newer (the build may download the pinned Go toolchain on first run). Linux
-  for the Tier 2 signer, which also needs systemd, sudo and `jq`. macOS can build the agent side;
-  a native signer install is not available yet
+- Laptop: Go 1.25 or newer (the build may download the pinned Go toolchain on first run), on
+  Linux or macOS. On both, `make install-local` builds `sshgate-mcp`, `sshgate` and
+  `sshgate-signer-telegram` and stages the committed gate, which is all Tier 1 needs; on macOS it
+  skips only the native build of the Linux-only gate. CI checks that these compile for macOS
+  (`make verify-darwin-build`) but does not run them there. The Tier 2 signer needs Linux with
+  systemd, sudo and `jq`; a native macOS signer install is not available yet
   ([details](docs/install-step-by-step.md#macos-users)).
 - Phone: a Telegram account (Tier 2 only).
 - Servers: Linux on x86-64, reachable over SSH, OpenSSH 7.2 or newer. For the kernel read jail,
@@ -251,8 +254,8 @@ fails the rest stop.
 
 ## The kernel read jail
 
-New in 0.1.5. On a host that supports it, the gate runs every command the classifier calls a read
-inside a kernel jail (profile `ro-v1`):
+New in 0.1.5; host pinning and network-off reads (phase 2) are new in 0.1.6. On a host that
+supports it, the gate runs every command the classifier calls a read inside a kernel jail (profile `ro-v1`):
 
 - the command gets its own user, mount and IPC namespaces (it shares the host's PID namespace);
 - the host filesystem is mounted read-only; host `/tmp` and `/var/tmp` stay visible, read-only;
@@ -378,7 +381,7 @@ The full guide, including which tests need root or a disposable host, is
 
 ## Project status
 
-The code line is **v0.1.5**. There are no tagged releases yet; install from a clone of `main`.
+The code line is **v0.1.6**. There are no tagged releases yet; install from a clone of `main`.
 
 - **Working today:** Tier 1 (read-only) and Tier 2 (local Telegram signer), the eleven agent tools,
   human-only provisioning, standing grants, secret redaction and reveal, verified gate updates,

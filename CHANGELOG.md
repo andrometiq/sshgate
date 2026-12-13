@@ -10,36 +10,16 @@ published; entries are ordered newest-first by version.
 
 ## [Unreleased]
 
-Phase 2 of the kernel read jail (work item #22): P2.1 and P2.2, released
-together, Phase 3 (the `systemctl`/`docker` read verbs), and the Phase-4 gate
-support for signed network grants and the unsigned read envelope (P4.2).
-
 ### Added
 
-- **Gate support for per-read signed network grants.** A verified `Net=true`
-  read runs in a strict jail with network; an unavailable jail or an unmet
-  clause refuses it with exit 77. `SSHGATE_JAIL` reports `net_grants=true`.
-  Signer and MCP support remain separate Phase-4 steps.
+- **Gate support for per-read signed network grants** (read jail #22 P4.2). A
+  verified `Net=true` read runs in a strict jail with network; an unavailable
+  jail or an unmet clause refuses it with exit 77. `SSHGATE_JAIL` reports
+  `net_grants=true`. Signer and MCP support remain separate Phase-4 steps.
 - **`SSHGATE_READ1 confined[,net] <cmd>`**, an unsigned read envelope that
   requires a strict jailed run on either signer tier. It never grants network:
   `net` requires a valid `net=allow` pin at admission, or exit 77. Executed-read
   and denial audits carry `envelope` and `net_grant` to distinguish the sources.
-
-- **`gate doctor --pin --net=allow|deny [--accept-fs=network[,autofs]]`** pins
-  a host after a rehearsal: doctor builds test fixtures (a file, a named pipe,
-  Unix and TCP listeners, a running process, a `/tmp` file), runs a fixed probe
-  menu inside the exact read jail the pin would give, checks every effect from
-  outside, and writes the `jail` pin (0600, atomically) only if every check
-  passed; otherwise it exits 77 and writes nothing. A matching pin is left
-  unchanged. `--pin` also repairs a damaged pin or a leftover `jail-floor`.
-- **`SSHGATE_JAIL`**, an unsigned, unaudited verb that read-only hosts answer
-  too: one jail attempt of `:` and one JSON line saying how reads are enforced,
-  whether the host is pinned, whether reads have network, the Landlock ABI, the
-  read label and any denial reason. No byte the agent sends runs.
-- **The read label.** Doctor and the verb report what a read here is:
-  `classifier-only (jail available; pin to claim)` on an unpinned host with the
-  jail, `kernel-jailed (read-only label not enabled in this build)` on a pinned
-  one, `kernel-jailed, network open — not read-only` with `net=allow`, and so on.
 
 ### Security
 
@@ -51,45 +31,20 @@ support for signed network grants and the unsigned read envelope (P4.2).
   `gate: network is not available for daemon-read verbs`), whatever the pin or
   jail availability. An envelope with `confined` alone still permits a daemon
   read in its jail without network.
-
-- **The `systemctl`/`docker` read verbs are admitted before they run.** A typed
-  grammar decides which lines are these verbs, and the gate runs its own
-  canonical command: long flag spellings, a fixed binary path, and a prefix that
-  fixes the daemon (`--no-pager --no-ask-password` for `systemctl`,
-  `--host=unix://<socket>` for `docker`, the pin's `docker_socket` when set). The
-  client binary, its ELF interpreter, its library search paths and the daemon
-  socket must be owned by root (a pinned `docker_socket`: by the gate's user)
-  and replaceable by no other user. An untrusted client, interpreter or search
-  path, or a missing or mis-owned daemon socket, refuses the read with exit 77
-  (`gate: daemon read refused: <check>; nothing ran`); before, the read ran, or
-  ran and failed to connect. The verbs run from `/` with `TMPDIR=/dev/shm`.
-- **The gate seals itself while a jailed read runs.** It becomes
-  non-dumpable right after the read's jail starts, so another process of the
-  same user outside the jail can no longer read its environment or redaction
-  key, or inject bytes into the client's output, through `/proc`. A gate binary
-  its owner cannot read refuses every jailed read; doctor says so.
+- **The `systemctl`/`docker` read verbs are admitted before they run** (read
+  jail #22 Phase 3). A typed grammar decides which lines are these verbs, and
+  the gate runs its own canonical command: long flag spellings, a fixed binary
+  path, and a prefix that fixes the daemon (`--no-pager --no-ask-password` for
+  `systemctl`, `--host=unix://<socket>` for `docker`, the pin's `docker_socket`
+  when set). The client binary, its ELF interpreter, its library search paths
+  and the daemon socket must be owned by root (a pinned `docker_socket`: by the
+  gate's user) and replaceable by no other user. An untrusted client,
+  interpreter or search path, or a missing or mis-owned daemon socket, refuses
+  the read with exit 77 (`gate: daemon read refused: <check>; nothing ran`);
+  before, the read ran, or ran and failed to connect. The verbs run from `/`
+  with `TMPDIR=/dev/shm`.
 
 ### Changed
-
-- **Network is off by default for unsigned reads.** On a host where the
-  kernel jail runs, an unsigned read can no longer open a TCP or UDP socket,
-  not even to localhost. Turn it back on per host by pinning the host
-  `net=allow` (`gate doctor --pin --net=allow`); the gate also accepts a
-  per-read signed network grant. A jailed network tool that fails for this reason
-  gets one note on stderr. Hosts without a usable jail run reads classifier-only,
-  as before, and keep network.
-- **Every read attempts the jail; there is no separate probe.** A setup
-  failure caused by the host lacking the jail (user namespaces off, Ubuntu's
-  AppArmor userns restriction, an LSM-refused mount, a missing kernel feature)
-  is *Absent*: an unpinned host runs the read classifier-only. Any other
-  failure is *Failed* and refuses the read (exit 77), as does any failure on a
-  pinned host. A command the jail may have started is never run again.
-- **The `jail` pin replaces `jail-floor`.** A `jail` file in the gate
-  directory (`profile=ro-v1`, `net=allow|deny`, optional `accept_fs=`), written
-  by `gate doctor --pin`, pins the host: reads never run outside the jail, runs are strict (a mount the jail
-  cannot hide refuses the read), and the pin sets network. A damaged pin
-  refuses every read. **Upgrading:** a leftover `jail-floor` with no `jail` pin
-  refuses every read until the host is re-pinned or the file is removed.
 - **The `systemctl`/`docker` read verbs now run in the read jail,** in a
   narrower form: Unix stream sockets to their pinned daemon only (from Landlock
   ABI 9), `EXECUTE` only on the client and its interpreter, no `memfd`, and
@@ -114,6 +69,100 @@ support for signed network grants and the unsigned read envelope (P4.2).
     argument; `systemctl` `--type`, `--state`, `--lines` or `--property` on a
     verb that does not use them, and list values such as `--type=service,socket`
     or `--state=a,b`.
+
+### Fixed
+
+- **`make install-local` builds on macOS again.** In v0.1.5 and v0.1.6 it
+  stopped with a compile error on every Mac, before installing anything: the
+  hosted `sshgate-signer-server` called a durable policy audit sink that exists
+  only on Linux, and `make build` also compiled the Linux-only gate natively.
+  The sink now has a non-Linux stub that returns a "requires Linux" error, so
+  off Linux the signer-server compiles and only its policy plane refuses to
+  start. `make build` skips the native gate off Linux; the gate for your
+  servers is still the committed `dist/gate/` build. The darwin
+  `sshgate-signer-server` builds in `release.yml` compile again too. A new `make verify-darwin-build`, run in CI
+  and in `make preflight`, cross-compiles the macOS binaries so this cannot
+  break silently again. Linux builds and `dist/gate` are unchanged.
+
+## [0.1.6]
+
+Phase 2 of the kernel read jail (work item #22): P2.1 and P2.2, released
+together, plus two security fixes carried over from the v0.2 work: an SSH
+library update and an owner check in the hosted signer. This is a code line,
+not a tagged release, and not the v0.2 milestone (see `docs/ROADMAP.md`).
+
+### Added
+
+- **`gate doctor --pin --net=allow|deny [--accept-fs=network[,autofs]]`** pins
+  a host after a rehearsal: doctor builds test fixtures (a file, a named pipe,
+  Unix and TCP listeners, a running process, a `/tmp` file), runs a fixed probe
+  menu inside the exact read jail the pin would give, checks every effect from
+  outside, and writes the `jail` pin (0600, atomically) only if every check
+  passed; otherwise it exits 77 and writes nothing. A matching pin is left
+  unchanged. `--pin` also repairs a damaged pin or a leftover `jail-floor`.
+- **`SSHGATE_JAIL`**, an unsigned, unaudited verb that read-only hosts answer
+  too: one jail attempt of `:` and one JSON line saying how reads are enforced,
+  whether the host is pinned, whether reads have network, the Landlock ABI, the
+  read label and any denial reason. No byte the agent sends runs.
+- **The read label.** Doctor and the verb report what a read here is:
+  `classifier-only (jail available; pin to claim)` on an unpinned host with the
+  jail, `kernel-jailed (read-only label not enabled in this build)` on a pinned
+  one, `kernel-jailed, network open — not read-only` with `net=allow`, and so on.
+
+### Security
+
+- **A server can no longer hang or crash `sshgate-mcp`.** With
+  `golang.org/x/crypto` v0.52.0, a server that dropped the connection just
+  after the SSH session opened could leave the tool call running forever, with
+  `sshgate-mcp` at full CPU, and cancelling the call did not stop it. A server
+  that sent a malformed exit status (shorter than four bytes) crashed
+  `sshgate-mcp`. Both now end the call with an error. The `sshgate add`
+  bootstrap had the same exposure. Fixed by moving to `golang.org/x/crypto`
+  v0.55.0 (and `golang.org/x/sys` v0.45.0 -> v0.47.0), the newest that keeps
+  `go 1.25.0`. Nothing to do beyond updating: pull `main`, run
+  `make install-local` and restart Claude Code. The gate does not run SSH
+  sessions; it is rebuilt for the new version, and updating it on your
+  servers is optional.
+- **The hosted signer reads its API key file and bootstrap files only if it
+  owns them.** `sshgate-signer-server` refused a file that group or others
+  could read, but did not check who owned it. If a manual bootstrap wrote into
+  a directory other local users can write, one of them could plant the
+  bootstrap file first, and the TOTP secret in it became the operator's second
+  factor. The file must now belong to the account the server runs as, and a
+  named pipe is refused at once instead of hanging the start. `deploy.sh`
+  already creates both files as that account, so nothing to do beyond
+  updating. A hand-made setup that now stops with `is owned by uid N, not the
+  effective uid M` needs `chown` of that file to the account the server runs
+  as.
+- **The gate process seals itself while a jailed read runs.** It becomes
+  non-dumpable right after the read's jail starts, so another process of the
+  same user outside the jail can no longer reach the gate's own session file
+  descriptors, environment or redaction key through `/proc`. The jailed command
+  itself stays reachable by such processes (its environment, and its output
+  pipes); the threat model lists this. A gate binary its owner cannot read
+  refuses every jailed read; doctor says so.
+
+### Changed
+
+- **Network is off by default for unsigned reads.** On a host where the
+  kernel jail runs, an unsigned read can no longer open a TCP or UDP socket,
+  not even to localhost. Turn it back on per host by pinning the host
+  `net=allow` (`gate doctor --pin --net=allow`); a per-read signed network grant
+  is planned. A jailed network tool that fails for this reason gets one note on
+  stderr. Hosts without a usable jail run reads classifier-only, as before, and
+  keep network.
+- **Every read attempts the jail; there is no separate probe.** A setup
+  failure caused by the host lacking the jail (user namespaces off, Ubuntu's
+  AppArmor userns restriction, an LSM-refused mount, a missing kernel feature)
+  is *Absent*: an unpinned host runs the read classifier-only. Any other
+  failure is *Failed* and refuses the read (exit 77), as does any failure on a
+  pinned host. A command the jail may have started is never run again.
+- **The `jail` pin replaces `jail-floor`.** A `jail` file in the gate
+  directory (`profile=ro-v1`, `net=allow|deny`, optional `accept_fs=`), written
+  by `gate doctor --pin`, pins the host: reads never run outside the jail, runs are strict (a mount the jail
+  cannot hide refuses the read), and the pin sets network. A damaged pin
+  refuses every read. **Upgrading:** a leftover `jail-floor` with no `jail` pin
+  refuses every read until the host is re-pinned or the file is removed.
 - **On Ubuntu with the AppArmor userns restriction** each read makes one jail
   attempt, which logs one AppArmor `userns_create` denial. Install an AppArmor
   profile for the gate, accept classifier-only reads, or pin the host to refuse

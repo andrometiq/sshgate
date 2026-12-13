@@ -305,7 +305,7 @@ test -f "${HOME}/.config/sshgate/ssh/sshgate_ed25519" && echo "exists" || ssh-ke
 Verify mode is 0600:
 
 ```bash
-stat -c '%a' "${HOME}/.config/sshgate/ssh/sshgate_ed25519"
+stat -c '%a' "${HOME}/.config/sshgate/ssh/sshgate_ed25519" 2>/dev/null || stat -f '%Lp' "${HOME}/.config/sshgate/ssh/sshgate_ed25519"
 ```
 
 Expect `600`. If looser (e.g. 644), tighten:
@@ -641,7 +641,7 @@ reads work but every write returns a permission-denied at the signer socket.
 Run these checks in order; report each one's pass/fail.
 
 ```bash
-test -f "${HOME}/.config/sshgate/ssh/sshgate_ed25519" && stat -c '%a' "${HOME}/.config/sshgate/ssh/sshgate_ed25519"
+test -f "${HOME}/.config/sshgate/ssh/sshgate_ed25519" && { stat -c '%a' "${HOME}/.config/sshgate/ssh/sshgate_ed25519" 2>/dev/null || stat -f '%Lp' "${HOME}/.config/sshgate/ssh/sshgate_ed25519"; }
 ```
 
 Expect `600`.

@@ -108,7 +108,10 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
   host's client or daemon socket failed the gate's ownership checks: don't retry. Hosts without the
   jail run reads classifier-only, with network, unless the operator pinned the host. A read denied with 77 and `read jail unavailable` means the pin is
   damaged, or the host's jail could not be set up (or is missing on a pinned host, or for
-  a read that must run confined), so nothing ran: don't retry; a human runs
+  a read that must run confined). Nothing ran, with one exception: if that line says the read
+  may have started (the jail failed after reporting itself ready), the command may have run and
+  its result is not trusted, so pass that warning on to the user as it is. Either way, don't
+  retry; a human runs
   `~/.sshgate-gate/gate doctor` on the host, and pins it with `gate doctor --pin --net=deny`
   (or `--net=allow`). Details: `docs/THREAT-MODEL.md`.
 - `transfer` failing with `src/dest server not registered for transfer`: that endpoint has no
@@ -129,6 +132,9 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
 
 - Read `docs/BUILD-PLAN.md` before starting any development work. It is the committed build
   order: work items and their steps run top to bottom, and each step has its own acceptance.
+  The v0.2 release is paused mid-build: its "Release v0.2" section says what works, what is
+  half built, which branch holds what, the open owner decisions and the ordered next steps.
+  `docs/plans/v0.2/` holds the detailed plans.
 - Take the first step that is not `done` and whose dependencies are done. Don't start work that
   is not in the plan; unscheduled ideas live in `docs/ROADMAP.md`.
 - When a step lands, set its status to `done` in the same commit. A change to the order or
@@ -147,6 +153,16 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
   path also needs `make test-jail`, `make test-jail-root` (root, disposable host) and
   `make test-jail-mutate MUTATE=<protection IDs>`. `docs/TESTING.md` has every target and
   what it needs.
+- Mutation checks never edit source files in place: pass the mutant with `go test -overlay`.
+  An agent killed mid-run leaves an in-place mutant behind, and it then looks like shipped code.
+- CI runs only after a push, so it is not a pre-push check. Before pushing gate, jail or CI
+  changes, run `make vet && make test` on a stock Ubuntu 24.04 host (`/bin/sh` is `dash`,
+  AppArmor restricts unprivileged user namespaces) and `make test-jail` with `GOMODCACHE`
+  pointed at an empty directory. A dev host with `bash` as `/bin/sh`, no AppArmor clamp and a
+  warm module cache hides failures that CI on `ubuntu-latest` then hits.
+- When something passes in tests but fails live, first check the build revision of the binaries
+  actually deployed (`go version -m <binary>`): a signer and MCP built from different commits
+  fail in ways that look like logic bugs.
 - This repo is public. Operator notes, per-server inventories and design reviews never go
   in a tracked file; keep them in a gitignored local directory (`local-workspace/` and
   `local-notes/` are ignored for this).
