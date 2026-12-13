@@ -74,6 +74,7 @@ type ApprovalRuntime struct {
 	forwardCalls    sync.WaitGroup
 	wait            func(context.Context, time.Duration) bool
 	snapshots       *lifecycle.Snapshots // outlives generations (gap ruling #29)
+	reopenAttempts  int
 }
 
 // NewApprovalRuntime retains ownership even when initial loading fails. Status
@@ -193,6 +194,48 @@ func (r *ApprovalRuntime) ResolveAdmin(id string) (*lifecycle.Engine, string, er
 	return engine, handle, nil
 }
 
+// ApprovalRuntimeMetrics surfaces E59 runtime storage-uncertainty state,
+// reopen attempts, and the active generation's queue metrics.
+type ApprovalRuntimeMetrics struct {
+	StorageUncertain bool
+	ReopenAttempts   int
+	Queue            *lifecycle.QueueMetrics
+}
+
+// Metrics returns E59's storage-uncertainty flag, reopen-attempt count, and
+// active lifecycle queue metrics (nil when running as a hosted forwarder or
+// while no generation is loaded).
+func (r *ApprovalRuntime) Metrics() ApprovalRuntimeMetrics {
+	r.mu.Lock()
+	engine := r.engine
+	cause := r.cause
+	reopens := r.reopenAttempts
+	r.mu.Unlock()
+
+	uncertain := false
+	var coded *ap.CodeError
+	if errors.As(cause, &coded) && coded.Code == ap.CodeStorageUncertain {
+		uncertain = true
+	}
+	if engine != nil {
+		if err := engine.Availability(); err != nil {
+			if errors.As(err, &coded) && coded.Code == ap.CodeStorageUncertain {
+				uncertain = true
+			}
+			return ApprovalRuntimeMetrics{StorageUncertain: uncertain, ReopenAttempts: reopens}
+		}
+		q := engine.Metrics()
+		if err := engine.Availability(); err != nil {
+			if errors.As(err, &coded) && coded.Code == ap.CodeStorageUncertain {
+				uncertain = true
+			}
+			return ApprovalRuntimeMetrics{StorageUncertain: uncertain, ReopenAttempts: reopens}
+		}
+		return ApprovalRuntimeMetrics{StorageUncertain: uncertain, ReopenAttempts: reopens, Queue: &q}
+	}
+	return ApprovalRuntimeMetrics{StorageUncertain: uncertain, ReopenAttempts: reopens}
+}
+
 // Status reports ErrHostedForwarder for a live proxy, or the local recovery cause.
 func (r *ApprovalRuntime) Status() error {
 	if r.config.Forwarder != nil {
@@ -279,6 +322,9 @@ func (r *ApprovalRuntime) Run(ctx context.Context) error {
 		if !r.wait(r.ctx, delay) {
 			break
 		}
+		r.mu.Lock()
+		r.reopenAttempts++
+		r.mu.Unlock()
 		if err := r.rebuild(); err != nil {
 			r.mu.Lock()
 			var coded *ap.CodeError

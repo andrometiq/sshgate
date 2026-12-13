@@ -95,6 +95,7 @@ func (e *Engine) Reconcile() error {
 		return err
 	}
 	now := e.now()
+	e.observeWallStepLocked(now)
 	e.expireGrantsLocked(now)
 	for _, key := range e.dueKeys(now) {
 		if err := e.reconcileLocked(key, now); err != nil {

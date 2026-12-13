@@ -45,6 +45,27 @@ type V2Cursor struct {
 // V2Counts is the admission snapshot under the caller's write lock.
 type V2Counts struct{ Full, All int64 }
 
+// V2MetricsSummary is the plain WAL read snapshot of approvals_v2 for E59
+// hosted structured queue metrics (never takes a write transaction).
+type V2MetricsSummary struct {
+	Pending               int64
+	Approved              int64
+	Denied                int64
+	Canceled              int64
+	Expired               int64
+	Error                 int64
+	OldestPendingAt       *time.Time
+	Live                  int64
+	AwaitingReport        int64
+	Settled               int64
+	Shed                  int64
+	Full                  int64
+	Total                 int64
+	ClockSkewMints        int64
+	OutboxBacklog         int64
+	OldestOutboxAnchorAt  *time.Time
+}
+
 var ErrV2AmbiguousHandle = errors.New("sqlitestore: ambiguous approval handle")
 
 // BeginV2 takes SQLite's BEGIN IMMEDIATE lock. The caller owns Commit/Rollback
@@ -259,4 +280,74 @@ func (s *DB) queryV2(ctx context.Context, query string, args ...any) ([]*V2Row, 
 		return nil, err
 	}
 	return result, nil
+}
+
+// MetricsV2 computes E59's per-view, retention-class, cap, clock-skew mint,
+// and outbox-backlog aggregates using plain read queries on approvals_v2
+// (never BEGIN IMMEDIATE).
+func (s *DB) MetricsV2(ctx context.Context) (V2MetricsSummary, error) {
+	var m V2MetricsSummary
+	var oldestPending sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `
+SELECT
+  COALESCE(SUM(CASE WHEN decision_status IS NULL THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN decision_status = 'approved' THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN decision_status = 'denied' THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN decision_status = 'canceled' THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN decision_status = 'expired' THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN decision_status = 'error' THEN 1 ELSE 0 END), 0),
+  MIN(CASE WHEN decision_status IS NULL THEN created_at END),
+  COALESCE(SUM(CASE WHEN class = 'live' THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN class = 'awaiting_report' THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN class = 'settled' THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN shed = 1 THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN shed = 0 THEN 1 ELSE 0 END), 0),
+  COUNT(*),
+  COALESCE(SUM(CASE WHEN mint_state = 'error' AND mint_error_reason = 'clock_skew' THEN 1 ELSE 0 END), 0)
+FROM approvals_v2`).Scan(
+		&m.Pending, &m.Approved, &m.Denied, &m.Canceled, &m.Expired, &m.Error,
+		&oldestPending,
+		&m.Live, &m.AwaitingReport, &m.Settled,
+		&m.Shed, &m.Full, &m.Total, &m.ClockSkewMints,
+	)
+	if err != nil {
+		return V2MetricsSummary{}, err
+	}
+	if oldestPending.Valid {
+		t := time.Unix(oldestPending.Int64, 0).UTC()
+		m.OldestPendingAt = &t
+	}
+
+	rows, err := s.db.QueryContext(ctx, `SELECT record_json FROM approvals_v2 WHERE audited_complete = 0`)
+	if err != nil {
+		return V2MetricsSummary{}, err
+	}
+	defer rows.Close()
+	var oldestOutbox time.Time
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return V2MetricsSummary{}, err
+		}
+		rec, err := ap.DecodeR1(raw)
+		if err != nil || len(rec.Header.Outbox) == 0 {
+			continue
+		}
+		m.OutboxBacklog += int64(len(rec.Header.Outbox))
+		anchor := rec.Header.CreatedAt
+		if rec.Header.Outbox[0].Seq > 1 && rec.Header.Decision != nil && !rec.Header.Decision.DecidedAt.IsZero() {
+			anchor = rec.Header.Decision.DecidedAt
+		}
+		if !anchor.IsZero() && (oldestOutbox.IsZero() || anchor.Before(oldestOutbox)) {
+			oldestOutbox = anchor
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return V2MetricsSummary{}, err
+	}
+	if !oldestOutbox.IsZero() {
+		t := oldestOutbox.UTC()
+		m.OldestOutboxAnchorAt = &t
+	}
+	return m, nil
 }

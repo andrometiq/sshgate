@@ -26,6 +26,9 @@ func AcquireFileStore(_ string, _ uint32) (*FileStore, error) {
 
 func (s *FileStore) Close() error { return nil }
 
+// OrphanTempsRemoved returns 0 on non-Linux platforms where FileStore is volatile.
+func (s *FileStore) OrphanTempsRemoved() int { return 0 }
+
 // Reopen discards volatile approvals as a process restart would.
 func (s *FileStore) Reopen() error {
 	s.mu.Lock()

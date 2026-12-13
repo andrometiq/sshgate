@@ -85,11 +85,14 @@ func (e *ApprovalV2Engine) Run(ctx context.Context) error {
 	var previous ap.Now
 	var warned time.Duration
 	hasWarned := false
+	var lastMetricsLog time.Duration
+	hasLoggedMetrics := false
 	for {
 		now := e.now()
 		if !previous.Wall.IsZero() {
 			drift := now.Wall.Sub(previous.Wall) - (now.Elapsed - previous.Elapsed)
-			if drift > time.Second || drift < -time.Second {
+			if drift > 2*time.Second || drift < -2*time.Second {
+				e.recordWallStep(drift, now.Wall)
 				e.config.Logger.Printf("approval clock wall step: %s", drift)
 			}
 		}
@@ -99,10 +102,18 @@ func (e *ApprovalV2Engine) Run(ctx context.Context) error {
 				e.config.Logger.Printf("approval startup: %v", err)
 			} else {
 				startup = false
+				e.logMetrics(ctx)
+				lastMetricsLog = now.Elapsed
+				hasLoggedMetrics = true
 			}
 		}
 		if err := e.reconcile(ctx); err != nil && ctx.Err() == nil {
 			e.config.Logger.Printf("approval worker: %v", err)
+		}
+		if !hasLoggedMetrics || now.Elapsed-lastMetricsLog >= e.config.MetricsLogInterval {
+			e.logMetrics(ctx)
+			lastMetricsLog = now.Elapsed
+			hasLoggedMetrics = true
 		}
 		if e.config.Settings.MaxAge == 0 && (!hasWarned || now.Elapsed-warned >= time.Hour) {
 			full, err := e.rowCeiling(ctx)
@@ -365,6 +376,7 @@ func hostedApprovalMetadata(key sqlitestore.V2Key, h ap.R1Header, event ap.Outbo
 func (e *ApprovalV2Engine) reconcileStartup(ctx context.Context) error {
 	var cursor *sqlitestore.V2Key
 	var result error
+	futureDated := 0
 	for {
 		rows, err := e.startupRows(ctx, cursor)
 		if err != nil {
@@ -381,6 +393,9 @@ func (e *ApprovalV2Engine) reconcileStartup(ctx context.Context) error {
 				continue
 			}
 			now := e.now()
+			if hostedFutureDated(rec, now, e.config.Settings) {
+				futureDated++
+			}
 			work := ap.Next(rec, now, e.epoch, e.config.Settings, e.grantLive(rec))
 			if !work.Clock && !work.Shed && !work.Delete && !approvalProjectionChanged(row, e.view(rec, now), work.DueAt) {
 				continue
@@ -390,6 +405,7 @@ func (e *ApprovalV2Engine) reconcileStartup(ctx context.Context) error {
 			}
 		}
 		if len(rows) < ap.FlushBatch {
+			e.setFutureDatedStartup(futureDated)
 			return result
 		}
 		next := rows[len(rows)-1].Key

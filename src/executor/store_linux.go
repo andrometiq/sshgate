@@ -77,9 +77,10 @@ type JobStore struct {
 	mu        sync.RWMutex
 	disk      *securestate.Store
 	files     map[string]storedJob
-	nextGen   uint64
-	keptBytes int64
-	poisoned  bool
+	nextGen     uint64
+	keptBytes   int64
+	orphanTemps int
+	poisoned    bool
 	closed    bool
 	// update is a failure-injection seam; production uses disk.Update.
 	update func(func(*securestate.Transaction) error) error
@@ -140,7 +141,8 @@ func (l *Local) openJobStore(wrap func(bodyUpdate) bodyUpdate) (*JobStore, error
 func (s *JobStore) loadRecords(l *Local) (map[string]approvalplan.R2, error) {
 	for _, update := range []func(func(*securestate.Transaction) error) error{s.disk.Update, s.bodyDisk.Update} {
 		if err := update(func(tx *securestate.Transaction) error {
-			_, err := tx.RemoveOrphanTemps()
+			n, err := tx.RemoveOrphanTemps()
+			s.orphanTemps += n
 			return err
 		}); err != nil {
 			return nil, err

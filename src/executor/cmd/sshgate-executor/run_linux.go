@@ -65,6 +65,27 @@ func run(ctx context.Context) error {
 	if err := service.StartCommandJobs(signer, sshClient); err != nil {
 		return err
 	}
+	if m, err := service.Metrics(); err == nil {
+		fmt.Fprintf(os.Stderr, "executor queue metrics: %s\n", m.LogSummary())
+	}
+	metricsCtx, stopMetrics := context.WithCancel(ctx)
+	metricsDone := make(chan struct{})
+	go func() {
+		defer close(metricsDone)
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-metricsCtx.Done():
+				return
+			case <-ticker.C:
+				if m, err := service.Metrics(); err == nil {
+					fmt.Fprintf(os.Stderr, "executor queue metrics: %s\n", m.LogSummary())
+				}
+			}
+		}
+	}()
+	defer func() { stopMetrics(); <-metricsDone }()
 	return service.Serve(ctx, local)
 }
 

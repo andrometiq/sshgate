@@ -49,8 +49,9 @@ type ApprovalV2Config struct {
 	MaxFullRows        int64
 	MaxRows            int64
 	// Use ProcessAuditSink for file output; custom sinks must honor cancellation.
-	AuditSink signerkit.AuditSink
-	Logger    *log.Logger
+	AuditSink          signerkit.AuditSink
+	Logger             *log.Logger
+	MetricsLogInterval time.Duration // Default 5m; periodic E59 structured log cadence.
 	// LegacyStore must share Store's database; the hosted expiry outbox is atomic with its transitions.
 	LegacyStore interface {
 		ListPending(context.Context) ([]*store.Request, error)
@@ -74,10 +75,16 @@ type ApprovalV2Engine struct {
 	runMu             sync.Mutex
 	running           bool
 	legacyAuditCursor string
-	assistContext     context.Context
-	assistCancel      context.CancelFunc
-	assistMu          sync.Mutex     // serializes effect registration with cancellation
-	assistJobs        sync.WaitGroup // includes synchronous full-pool completion
+	assistContext        context.Context
+	assistCancel         context.CancelFunc
+	assistMu             sync.Mutex     // serializes effect registration with cancellation
+	assistJobs           sync.WaitGroup // includes synchronous full-pool completion
+	metricsMu            sync.Mutex
+	epochStart           time.Time
+	futureDatedAtStartup int
+	wallStepCount        int
+	largestWallStep      time.Duration
+	lastWallStepAt       time.Time
 }
 
 func NewApprovalV2Engine(c ApprovalV2Config) (*ApprovalV2Engine, error) {
@@ -116,6 +123,9 @@ func NewApprovalV2Engine(c ApprovalV2Config) (*ApprovalV2Engine, error) {
 	if c.Logger == nil {
 		c.Logger = log.Default()
 	}
+	if c.MetricsLogInterval <= 0 {
+		c.MetricsLogInterval = 5 * time.Minute
+	}
 	epoch, err := ap.NewEpoch(rand.Reader)
 	if err != nil {
 		return nil, err
@@ -123,7 +133,7 @@ func NewApprovalV2Engine(c ApprovalV2Config) (*ApprovalV2Engine, error) {
 	assistContext, assistCancel := context.WithCancel(context.Background())
 	return &ApprovalV2Engine{
 		assistContext: assistContext, assistCancel: assistCancel,
-		config: c, epoch: epoch, writerAdmission: make(chan struct{}, 1), commit: func(tx *sql.Tx) error { return tx.Commit() },
+		config: c, epoch: epoch, epochStart: c.Clock.Wall().UTC().Round(0), writerAdmission: make(chan struct{}, 1), commit: func(tx *sql.Tx) error { return tx.Commit() },
 		waiters: make(map[sqlitestore.V2Key]map[chan struct{}]struct{}), flushNudge: make(chan struct{}, 1),
 		newest: make(map[approvalGrantOwner]sqlitestore.V2Key), grants: make(map[sqlitestore.V2Key]ap.Held),
 	}, nil

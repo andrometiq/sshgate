@@ -919,6 +919,21 @@ func formatStatusSummary(out tools.StatusOutput) string {
 		// Tier-2 daemon problem worth surfacing.
 		fmt.Fprintf(&b, "signer: UNREACHABLE (%s): %s", out.SignerSocket.Path, out.SignerSocket.Error)
 	}
+	if aq := out.ApprovalQueue; aq != nil {
+		if aq.ProbeError != "" {
+			fmt.Fprintf(&b, "\napprovals queue: unavailable (%s)", aq.ProbeError)
+		} else {
+			oldest := ""
+			if aq.OldestPendingSeconds != nil {
+				oldest = fmt.Sprintf(" (oldest %ds)", *aq.OldestPendingSeconds)
+			}
+			fmt.Fprintf(&b, "\napprovals queue: pending=%d%s awaiting_report=%d approved=%d denied=%d canceled=%d expired=%d error=%d total=%d",
+				aq.Pending, oldest, aq.AwaitingReport, aq.Approved, aq.Denied, aq.Canceled, aq.Expired, aq.Error, aq.Total)
+			if aq.Truncated {
+				b.WriteString(" (truncated)")
+			}
+		}
+	}
 	if ex := out.ExecutorSocket; ex != nil {
 		switch {
 		case ex.Reachable:
@@ -931,6 +946,17 @@ func formatStatusSummary(out tools.StatusOutput) string {
 			}
 		default:
 			fmt.Fprintf(&b, "\nexecutor: UNREACHABLE (%s): %s", ex.Path, ex.Error)
+		}
+	}
+	if eq := out.ExecutorQueue; eq != nil {
+		if eq.ProbeError != "" {
+			fmt.Fprintf(&b, "\nexecutor queue: unavailable (%s)", eq.ProbeError)
+		} else {
+			fmt.Fprintf(&b, "\nexecutor queue: submitted=%d acknowledged=%d approved=%d executing=%d final=%d total=%d",
+				eq.Submitted, eq.Acknowledged, eq.Approved, eq.Executing, eq.Final, eq.Total)
+			if eq.Truncated {
+				b.WriteString(" (truncated)")
+			}
 		}
 	}
 	for _, sv := range out.Servers {

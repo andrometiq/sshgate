@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/mcp/execclient"
 )
 
@@ -66,13 +68,46 @@ type ExecutorStatus struct {
 	Error      string `json:"error,omitempty"`
 }
 
+// ApprovalQueueStatus summarizes the signer's v2 approval queue via bounded
+// approval_list_v2 pagination (spec E59). Omitted when the signer is unreachable
+// or does not support v2 approvals.
+type ApprovalQueueStatus struct {
+	Pending              int    `json:"pending"`
+	Approved             int    `json:"approved"`
+	Denied               int    `json:"denied"`
+	Canceled             int    `json:"canceled"`
+	Expired              int    `json:"expired"`
+	Error                int    `json:"error"`
+	AwaitingReport       int    `json:"awaiting_report"`
+	Total                int    `json:"total"`
+	OldestPendingSeconds *int64 `json:"oldest_pending_seconds,omitempty"`
+	Truncated            bool   `json:"truncated,omitempty"`
+	ProbeError           string `json:"probe_error,omitempty"`
+}
+
+// ExecutorQueueStatus summarizes the local sshgate-executor job queue via
+// bounded exec_list pagination (spec E59). Omitted when the executor is
+// unreachable or not configured.
+type ExecutorQueueStatus struct {
+	Submitted    int    `json:"submitted"`
+	Acknowledged int    `json:"acknowledged"`
+	Approved     int    `json:"approved"`
+	Executing    int    `json:"executing"`
+	Final        int    `json:"final"`
+	Total        int    `json:"total"`
+	Truncated    bool   `json:"truncated,omitempty"`
+	ProbeError   string `json:"probe_error,omitempty"`
+}
+
 // StatusOutput is the structured result of sshgate.status. The
 // signer block stands on its own (always present); Servers is the
 // alphabetically-sorted per-registered-server health view.
 type StatusOutput struct {
-	SignerSocket   SignerStatus    `json:"signer_socket"`
-	ExecutorSocket *ExecutorStatus `json:"executor_socket,omitempty"`
-	Servers        []ServerStatus  `json:"servers"`
+	SignerSocket   SignerStatus         `json:"signer_socket"`
+	ApprovalQueue  *ApprovalQueueStatus `json:"approval_queue,omitempty"`
+	ExecutorSocket *ExecutorStatus      `json:"executor_socket,omitempty"`
+	ExecutorQueue  *ExecutorQueueStatus `json:"executor_queue,omitempty"`
+	Servers        []ServerStatus       `json:"servers"`
 }
 
 const (
@@ -87,6 +122,10 @@ const (
 	// status against many servers does not fan out unboundedly
 	// (go.md §3.11).
 	statusServerProbeWorkers = 4
+	// statusQueueProbeTimeout bounds best-effort E59 queue list pagination so
+	// status stays snappy even under contention.
+	statusQueueProbeTimeout = 3 * time.Second
+	statusQueueMaxPages     = 50
 )
 
 // Status concurrently probes the signer socket and every registered
@@ -117,6 +156,11 @@ func (r *Runner) Status(ctx context.Context, _ StatusInput) (StatusOutput, error
 	go func() {
 		defer wg.Done()
 		out.SignerSocket = probeSignerSocket(ctx, r.SignerSockPath)
+		if out.SignerSocket.Reachable {
+			if lister, ok := r.Approvals.(ApprovalLister); ok && lister != nil {
+				out.ApprovalQueue = r.probeApprovalQueue(ctx, lister)
+			}
+		}
 	}()
 	if r.Executor != nil || r.ExecutorSockPath != "" {
 		wg.Add(1)
@@ -124,6 +168,9 @@ func (r *Runner) Status(ctx context.Context, _ StatusInput) (StatusOutput, error
 			defer wg.Done()
 			st := r.probeExecutorSocket(ctx)
 			out.ExecutorSocket = &st
+			if st.Reachable && r.Executor != nil {
+				out.ExecutorQueue = r.probeExecutorQueue(ctx)
+			}
 		}()
 	}
 
@@ -257,4 +304,107 @@ func (r *Runner) probeExecutorSocket(ctx context.Context) ExecutorStatus {
 	s.Reachable = true
 	s.Configured = true
 	return s
+}
+
+func (r *Runner) probeApprovalQueue(ctx context.Context, lister ApprovalLister) *ApprovalQueueStatus {
+	probeCtx, cancel := context.WithTimeout(ctx, statusQueueProbeTimeout)
+	defer cancel()
+
+	q := &ApprovalQueueStatus{}
+	seen := make(map[string]bool)
+	var oldestPending time.Time
+	cursor := ""
+	for page := 0; page < statusQueueMaxPages; page++ {
+		items, next, err := lister.List(probeCtx, listPageLimit, cursor)
+		if err != nil {
+			if errors.Is(err, approvalwire.ErrSignerIncompatible) {
+				return nil
+			}
+			return &ApprovalQueueStatus{ProbeError: err.Error()}
+		}
+		for _, s := range items {
+			if seen[s.RequestID] {
+				continue
+			}
+			seen[s.RequestID] = true
+			q.Total++
+			if s.Class == ap.ClassAwaitingReport {
+				q.AwaitingReport++
+			}
+			switch s.ApprovalStatus {
+			case ap.ApprovalPending:
+				q.Pending++
+				if !s.CreatedAt.IsZero() && (oldestPending.IsZero() || s.CreatedAt.Before(oldestPending)) {
+					oldestPending = s.CreatedAt
+				}
+			case ap.ApprovalApproved:
+				q.Approved++
+			case ap.ApprovalDenied:
+				q.Denied++
+			case ap.ApprovalCanceled:
+				q.Canceled++
+			case ap.ApprovalExpired:
+				q.Expired++
+			case ap.ApprovalError:
+				q.Error++
+			}
+		}
+		if next == "" || next == cursor || len(items) == 0 {
+			break
+		}
+		if page == statusQueueMaxPages-1 {
+			q.Truncated = true
+		}
+		cursor = next
+	}
+	if !oldestPending.IsZero() {
+		ageSec := int64(r.syncClock().Wall().UTC().Sub(oldestPending) / time.Second)
+		if ageSec < 0 {
+			ageSec = 0
+		}
+		q.OldestPendingSeconds = &ageSec
+	}
+	return q
+}
+
+func (r *Runner) probeExecutorQueue(ctx context.Context) *ExecutorQueueStatus {
+	probeCtx, cancel := context.WithTimeout(ctx, statusQueueProbeTimeout)
+	defer cancel()
+
+	q := &ExecutorQueueStatus{}
+	seen := make(map[string]bool)
+	cursor := ""
+	for page := 0; page < statusQueueMaxPages; page++ {
+		items, next, err := r.Executor.List(probeCtx, listPageLimit, cursor)
+		if err != nil {
+			return &ExecutorQueueStatus{ProbeError: err.Error()}
+		}
+		for _, it := range items {
+			if it.Job == nil || seen[it.RequestID] {
+				continue
+			}
+			seen[it.RequestID] = true
+			q.Total++
+			switch it.Job.ExecutionStatus {
+			case ap.JobSubmitted:
+				q.Submitted++
+			case ap.JobAcknowledged:
+				q.Acknowledged++
+			case ap.JobApproved:
+				q.Approved++
+			case ap.JobExecuting:
+				q.Executing++
+			case ap.JobFinal:
+				q.Final++
+			}
+		}
+		if next == "" || next == cursor || len(items) == 0 {
+			break
+		}
+		if page == statusQueueMaxPages-1 {
+			q.Truncated = true
+		}
+		cursor = next
+	}
+	return q
 }

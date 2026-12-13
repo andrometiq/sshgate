@@ -488,7 +488,10 @@ func runContext(parent context.Context, args []string) int {
 	if err := runtime.Status(); errors.Is(err, signerkit.ErrHostedForwarder) {
 		logf("approvals: %v", err)
 	} else if err != nil {
-		logf("approval lifecycle unavailable: %v", err)
+		m := runtime.Metrics()
+		logf("approval lifecycle unavailable: %v (storage_uncertain=%t reopen_attempts=%d)", err, m.StorageUncertain, m.ReopenAttempts)
+	} else if m := runtime.Metrics(); m.Queue != nil {
+		logf("approval queue metrics: %s storage_uncertain=%t reopen_attempts=%d", m.Queue.LogSummary(), m.StorageUncertain, m.ReopenAttempts)
 	}
 	runtimeDone := make(chan struct{})
 	go func() {
@@ -498,6 +501,29 @@ func runContext(parent context.Context, args []string) int {
 		}
 	}()
 	defer func() { stop(); runtime.Close(); <-runtimeDone }()
+	metricsDone := make(chan struct{})
+	go func() {
+		defer close(metricsDone)
+		if cfg.Backend.Type == "hosted" {
+			return
+		}
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m := runtime.Metrics()
+				if m.Queue != nil {
+					logf("approval queue metrics: %s storage_uncertain=%t reopen_attempts=%d", m.Queue.LogSummary(), m.StorageUncertain, m.ReopenAttempts)
+				} else {
+					logf("approval queue metrics: unavailable (%v) storage_uncertain=%t reopen_attempts=%d", runtime.Status(), m.StorageUncertain, m.ReopenAttempts)
+				}
+			}
+		}
+	}()
+	defer func() { stop(); <-metricsDone }()
 	if tb, ok := bk.(*backend.TelegramBackend); ok {
 		if err := tb.Run(ctx); err != nil {
 			logf("start telegram polling: %v", err)

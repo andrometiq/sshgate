@@ -84,6 +84,11 @@ type Service struct {
 	clock             elapsed.Clock
 	stagedGatePath    string
 	epoch             string
+	epochStart        time.Time
+	lastTick          ap.Now
+	wallStepCount     int
+	largestWallStep   time.Duration
+	lastWallStepAt    time.Time
 	jobFileLimit      int
 	budgetLimit       int64
 	reservationLimit  int64                                         // Test seam; production uses R2Max.
@@ -108,12 +113,13 @@ func NewService(config Config) (*Service, error) {
 	}
 	waitSigner, _ := config.Signer.(WaitSigner)
 	effects, cancelEffects := context.WithCancel(context.Background())
+	startNow := ap.Now{Wall: config.Clock.Wall().UTC().Round(0), Elapsed: config.Clock.Elapsed()}
 	return &Service{
 		actors: make(map[string]*commandActor), deliveries: make(map[string]bool), retentionDue: make(map[string]time.Time), submitReaders: make(map[string]int), store: config.Store, servers: config.Servers, clock: config.Clock,
 		signer: config.Signer, waitSigner: waitSigner, submissions: make(map[string]*submitAttempt), fatal: make(chan error, 1),
 		effects: effects, cancelEffects: cancelEffects, submitTimeout: SubmitNotificationTimeout,
 		waiterDone: make(chan struct{}), waiterWake: make(chan struct{}, 1), jobNudges: make(map[string]chan struct{}), waitJobs: make(map[string]bool),
-		stagedGatePath: config.StagedGatePath, epoch: hex.EncodeToString(epoch[:]), reservationLimit: ap.R2Max, jobFileLimit: ap.ExecutorJobFiles, budgetLimit: ap.ExecutorBudget,
+		stagedGatePath: config.StagedGatePath, epoch: hex.EncodeToString(epoch[:]), epochStart: startNow.Wall, lastTick: startNow, reservationLimit: ap.R2Max, jobFileLimit: ap.ExecutorJobFiles, budgetLimit: ap.ExecutorBudget,
 		largeBuffers: make(chan struct{}, largeBufferSlots),
 	}, nil
 }

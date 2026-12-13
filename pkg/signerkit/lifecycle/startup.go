@@ -19,6 +19,8 @@ func (e *Engine) startup() error {
 	}
 	e.published.epoch = e.epoch
 	now := e.now()
+	e.epochStart = now.Wall
+	e.lastTick = now
 	for _, entry := range entries {
 		if !validKey(entry.Key) || entry.EncodedSize < 0 {
 			return keyError()

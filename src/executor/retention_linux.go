@@ -149,9 +149,10 @@ func (s *Service) retainDue() error {
 	s.mu.Lock()
 	var ids []string
 	if !s.stopping {
-		now := s.clock.Wall()
+		now := ap.Now{Wall: s.clock.Wall().UTC().Round(0), Elapsed: s.clock.Elapsed()}
+		s.observeWallStepLocked(now)
 		for id, due := range s.retentionDue {
-			if !now.Before(due) {
+			if !now.Wall.Before(due) {
 				ids = append(ids, id)
 			}
 		}

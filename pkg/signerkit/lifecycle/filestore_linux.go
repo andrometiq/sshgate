@@ -150,6 +150,11 @@ func (s *FileStore) Reopen() error {
 	}); err != nil {
 		return err
 	}
+	if removed > 0 {
+		s.mu.Lock()
+		s.orphanTemps += removed
+		s.mu.Unlock()
+	}
 	records := make(map[string]fileRecord)
 	err = disk.View(func(tx *securestate.Transaction) error {
 		names, err := tx.ListNames(ap.LocalRecordsTotal)
@@ -182,10 +187,17 @@ func (s *FileStore) Reopen() error {
 	s.disk = disk
 	s.mu.Lock()
 	s.records, s.poisoned = records, false
-	s.orphanTemps += removed
 	s.mu.Unlock()
 	success = true
 	return nil
+}
+
+// OrphanTempsRemoved returns the total orphan .tmp-* files cleaned across
+// startup and reopen passes (spec E59 r5.1).
+func (s *FileStore) OrphanTempsRemoved() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.orphanTemps
 }
 
 func storageUncertain() error { return &ap.CodeError{Code: ap.CodeStorageUncertain} }

@@ -53,6 +53,11 @@ type Engine struct {
 	projections   projections
 
 	futureDatedAtStartup int // E59; set once by startup
+	epochStart           time.Time
+	lastTick             ap.Now
+	wallStepCount        int
+	largestWallStep      time.Duration
+	lastWallStepAt       time.Time
 
 	legacy *LegacyService
 }
