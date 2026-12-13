@@ -2,7 +2,7 @@ ARG UBUNTU_IMAGE
 FROM ${UBUNTU_IMAGE}
 ENV container=docker
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    systemd systemd-sysv dbus openssh-server openssh-client sudo make gcc libc6-dev \
+    systemd systemd-sysv dbus dbus-user-session openssh-server openssh-client sudo make gcc libc6-dev \
     git ca-certificates python3 curl iproute2 procps && rm -rf /var/lib/apt/lists/* \
     && useradd -m -s /bin/bash sgop && useradd -m -s /bin/bash user \
     && echo 'sgop ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/sgop \

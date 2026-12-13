@@ -23,10 +23,13 @@ type journeyCall struct {
 	completed time.Time
 }
 type journeyCard struct {
-	id        int
-	at        time.Time
-	requestID string
-	text      string
+	id          int
+	at          time.Time
+	requestID   string
+	text        string
+	approveData string
+	denyData    string
+	fromEdit    bool
 }
 
 func startCall(c *journeyMCP, name string, args map[string]any) <-chan journeyCall {
@@ -100,6 +103,43 @@ func (r *journeyRig) events(t *testing.T) []faketg.Event {
 	}
 	return response.Result.Events
 }
+// parseCardRequestID extracts the v2 request ID from the decision card line
+// "Request: <request_id> · Card: <handle>" (approvalreview/telegram.go:227).
+func parseCardRequestID(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		rest, ok := strings.CutPrefix(trimmed, "Request:")
+		if !ok {
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		if idx := strings.Index(rest, "·"); idx >= 0 {
+			rest = strings.TrimSpace(rest[:idx])
+		}
+		if fields := strings.Fields(rest); len(fields) > 0 {
+			return fields[0]
+		}
+	}
+	return ""
+}
+
+// parseCardExpires extracts the RFC 3339 timestamp from the v2 decision card
+// line "Expires: <rfc3339>" (approvalreview/telegram.go:239).
+func parseCardExpires(text string) (time.Time, bool) {
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		rest, ok := strings.CutPrefix(trimmed, "Expires:")
+		if !ok {
+			continue
+		}
+		ts, err := time.Parse(time.RFC3339, strings.TrimSpace(rest))
+		if err == nil {
+			return ts, true
+		}
+	}
+	return time.Time{}, false
+}
+
 func cards(events []faketg.Event) map[int]journeyCard {
 	found := map[int]journeyCard{}
 	for _, event := range events {
@@ -111,17 +151,26 @@ func cards(events []faketg.Event) map[int]journeyCard {
 			continue
 		}
 		approve, deny := false, false
-		requestID := ""
+		legacyReqID := ""
+		approveData, denyData := "", ""
 		for _, row := range keyboard.InlineKeyboard {
 			for _, button := range row {
 				if button.CallbackData == nil {
 					continue
 				}
-				if strings.HasPrefix(*button.CallbackData, "approve:") {
-					requestID = strings.TrimPrefix(*button.CallbackData, "approve:")
+				data := *button.CallbackData
+				if strings.HasPrefix(data, "approve:") {
+					legacyReqID = strings.TrimPrefix(data, "approve:")
 				}
-				approve = approve || strings.Contains(strings.ToLower(button.Text), "approve")
-				deny = deny || strings.Contains(strings.ToLower(button.Text), "deny")
+				label := strings.ToLower(button.Text)
+				if strings.Contains(label, "approve") {
+					approve = true
+					approveData = data
+				}
+				if strings.Contains(label, "deny") {
+					deny = true
+					denyData = data
+				}
 			}
 		}
 		if !approve || !deny {
@@ -131,9 +180,25 @@ func cards(events []faketg.Event) map[int]journeyCard {
 		if json.Unmarshal(event.Result, &message) != nil {
 			continue
 		}
+		text := message.Text
+		if text == "" {
+			text = event.Fields["text"]
+		}
+		requestID := parseCardRequestID(text)
+		if requestID == "" {
+			requestID = legacyReqID
+		}
 		if message.MessageID != 0 {
 			if _, ok := found[message.MessageID]; !ok {
-				found[message.MessageID] = journeyCard{message.MessageID, event.Time, requestID, message.Text}
+				found[message.MessageID] = journeyCard{
+					id:          message.MessageID,
+					at:          event.Time,
+					requestID:   requestID,
+					text:        text,
+					approveData: approveData,
+					denyData:    denyData,
+					fromEdit:    event.Method != "sendMessage",
+				}
 			}
 		}
 	}
@@ -141,9 +206,14 @@ func cards(events []faketg.Event) map[int]journeyCard {
 }
 func pollJourney(t *testing.T, description string, timeout time.Duration, predicate func() bool) {
 	t.Helper()
+	pollJourneyEvery(t, description, timeout, 250*time.Millisecond, predicate)
+}
+
+func pollJourneyEvery(t *testing.T, description string, timeout, interval time.Duration, predicate func() bool) {
+	t.Helper()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		if predicate() {
@@ -191,11 +261,95 @@ func (r *journeyRig) tap(t *testing.T, card journeyCard, action string, replay b
 	}
 	r.telegramAdmin(t, route, fmt.Sprintf(`{"message_id":%d,"action":%q}`, card.id, action))
 }
-func (r *journeyRig) replayRefused(t *testing.T, card journeyCard, action string) {
-	before := r.events(t)
-	sequence := 0
-	if len(before) > 0 {
-		sequence = before[len(before)-1].Sequence
+func (r *journeyRig) lastEventSeq(t *testing.T) int {
+	t.Helper()
+	events := r.events(t)
+	if len(events) == 0 {
+		return 0
+	}
+	return events[len(events)-1].Sequence
+}
+
+// waitSignerPolledAfter waits until the restarted signer has completed startup
+// store recovery and begun polling (getMe followed by its initial offset=0
+// getUpdates) after sequence seqBefore.
+func (r *journeyRig) waitSignerPolledAfter(t *testing.T, seqBefore int) {
+	t.Helper()
+	pollJourney(t, "restarted signer startup poll", 30*time.Second, func() bool {
+		sawGetMe := false
+		for _, event := range r.events(t) {
+			if event.Sequence <= seqBefore {
+				continue
+			}
+			if event.Method == "getMe" {
+				sawGetMe = true
+				continue
+			}
+			if sawGetMe && event.Method == "getUpdates" && event.Fields["offset"] == "0" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// hasCardConfirmedRow reports whether controller audit rows from index since
+// onward contain the durable delivery confirmation for card's Revision-1
+// message (card_outcome{sent} after CardDone, or card_confirmed after EditDone).
+func hasCardConfirmedRow(rows []map[string]any, since int, requestID string, fromEdit bool) bool {
+	if requestID == "" {
+		return false
+	}
+	if since < 0 {
+		since = 0
+	}
+	if since > len(rows) {
+		since = len(rows)
+	}
+	want := "card_outcome{sent}"
+	if fromEdit {
+		want = "card_confirmed"
+	}
+	for _, row := range rows[since:] {
+		apObj, ok := row["approval"].(map[string]any)
+		if !ok || apObj == nil {
+			continue
+		}
+		if replay, _ := apObj["replay"].(bool); replay {
+			continue
+		}
+		rowReqID, _ := apObj["request_id"].(string)
+		if rowReqID == "" {
+			rowReqID, _ = row["request_id"].(string)
+		}
+		if rowReqID != requestID {
+			continue
+		}
+		if tr, _ := apObj["transition"].(string); tr == want {
+			return true
+		}
+	}
+	return false
+}
+
+// waitCardConfirmed waits until the signer has persisted and flushed the
+// Revision-1 card confirmation before a disruptive restart so the restarted
+// signer keeps the original card handle/challenge active.
+func (r *journeyRig) waitCardConfirmed(t *testing.T, since int, card journeyCard) {
+	t.Helper()
+	pollJourney(t, "card delivery confirmed "+card.requestID, 30*time.Second, func() bool {
+		return hasCardConfirmedRow(r.audit(t, "controller"), since, card.requestID, card.fromEdit)
+	})
+}
+
+func (r *journeyRig) replayRefused(t *testing.T, card journeyCard, action, wantDecision string) {
+	t.Helper()
+	sequence := r.lastEventSeq(t)
+	wantData := action + ":" + card.requestID
+	if action == "approve" && card.approveData != "" {
+		wantData = card.approveData
+	} else if action == "deny" && card.denyData != "" {
+		wantData = card.denyData
 	}
 	r.tap(t, card, action, true)
 	pollJourney(t, "stale callback refusal", 30*time.Second, func() bool {
@@ -211,7 +365,7 @@ func (r *journeyRig) replayRefused(t *testing.T, card journeyCard, action string
 			}
 			for _, update := range updates {
 				cb := update.CallbackQuery
-				if cb != nil && cb.Message != nil && cb.Message.MessageID == card.id && cb.Data == action+":"+card.requestID {
+				if cb != nil && cb.Message != nil && cb.Message.MessageID == card.id && cb.Data == wantData {
 					callbackID = cb.ID
 				}
 			}
@@ -220,8 +374,11 @@ func (r *journeyRig) replayRefused(t *testing.T, card journeyCard, action string
 			return false
 		}
 		for _, event := range events {
-			if event.Sequence > sequence && event.Method == "answerCallbackQuery" && event.Fields["callback_query_id"] == callbackID && strings.Contains(event.Fields["text"], "expired or already resolved") {
-				return true
+			if event.Sequence > sequence && event.Method == "answerCallbackQuery" && event.Fields["callback_query_id"] == callbackID {
+				ans := event.Fields["text"]
+				if strings.Contains(ans, "expired or already resolved") || (wantDecision != "" && ans == wantDecision) {
+					return true
+				}
 			}
 		}
 		return false
@@ -265,31 +422,20 @@ func (r *journeyRig) audit(t *testing.T, host string) []map[string]any {
 	}
 	return rows
 }
+// auditCount counts gate audit entries for command on a target host.
+// Controller v2 approval assertions use v2Decision instead.
 func (r *journeyRig) auditCount(t *testing.T, host, command, status string, want int) {
 	t.Helper()
+	if host == "controller" {
+		t.Fatalf("controller v2 audits must use v2Decision, not auditCount")
+	}
 	pollJourney(t, "audit "+host+" "+command, 30*time.Second, func() bool {
 		count := 0
 		for _, row := range r.audit(t, host) {
-			match := row["command"] == command
-			if host == "controller" {
-				match = false
-				if commands, ok := row["commands"].([]any); ok {
-					for _, c := range commands {
-						match = match || c == command
-					}
-				}
-			}
-			if !match {
+			if row["command"] != command {
 				continue
 			}
-			field := "approval_status"
-			if host == "controller" {
-				field = "status"
-			}
-			if status == "" || row[field] == status || (status == "approved" && strings.HasPrefix(fmt.Sprint(row[field]), "approved")) {
-				if status == "approved" && want > 0 && (row[field] != "approved" || row["auth_mode"] != "human" || !nonemptyString(row["request_id"])) {
-					t.Fatal("signer approval was not delivered with human authorization")
-				}
+			if status == "" || row["approval_status"] == status {
 				if status == "signed" && row["exit_code"] != float64(0) {
 					t.Fatal("signed gate execution failed")
 				}
@@ -321,6 +467,10 @@ func runArgs(command string) map[string]any {
 	return map[string]any{"alias": "web1", "command": command}
 }
 
+func writeArgs(command, reason string) map[string]any {
+	return map[string]any{"alias": "web1", "command": command, "reason": reason}
+}
+
 // Re-tiering follows the documented human-only deprovision/re-add procedure.
 func (r *journeyRig) signedCandidate(t *testing.T) {
 	publicKey := strings.TrimSpace(r.operator(t, "sshgate pubkey 2>/dev/null"))
@@ -346,7 +496,9 @@ PY`)
 	client := r.mcp(t)
 	r.operator(t, "cp ~/src/SSHGate/bin/sshgate-gate-linux-amd64 ~/.config/sshgate/bin/sshgate-gate-linux-amd64")
 	r.telegramAdmin(t, "/policy", `{"policy":"approve_now"}`)
-	client.call(t, "update_gate", map[string]any{"alias": "web2"}, nil)
+	if res := client.call(t, "update_gate", map[string]any{"alias": "web2", "reason": "install candidate gate on web2"}, nil); res.IsError {
+		t.Fatal("update_gate on web2 returned a tool error")
+	}
 	r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
 	client.close(t)
 	expected := strings.Fields(r.operator(t, "sha256sum ~/src/SSHGate/bin/sshgate-gate-linux-amd64"))[0]
@@ -389,7 +541,7 @@ func TestJourneyMain(t *testing.T) {
 			}
 		}
 		var denied tool.RunOutput
-		finishCall(t, evidence, startCall(client, "run", runArgs("touch /home/user/tier1-marker")), &denied, true)
+		finishCall(t, evidence, startCall(client, "run", writeArgs("touch /home/user/tier1-marker", "journey tier-1 read-only refusal test")), &denied, true)
 		assertDenial(t, denied, "read_only_server")
 		r.absent(t, "target-a", "/home/user/tier1-marker")
 		r.operator(t, `set +e
@@ -441,8 +593,9 @@ test "$code" = 77`)
 		command := "printf 'marker\\n' > /home/user/immediate; printf 'approved\\n'"
 		r.absent(t, "target-a", "/home/user/immediate")
 		before := cards(r.events(t))
+		auditBefore := len(r.audit(t, "controller"))
 		r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
-		done := startCall(client, "run", runArgs(command))
+		done := startCall(client, "run", writeArgs(command, "journey immediate approval test"))
 		card := r.nextCard(t, before)
 		r.absent(t, "target-a", "/home/user/immediate")
 		select {
@@ -454,14 +607,14 @@ test "$code" = 77`)
 		var out tool.RunOutput
 		finishCall(t, evidence, done, &out, false)
 		assertRun(t, out, "approved\n")
-		r.cardEdit(t, card, "Approved")
+		r.cardEdit(t, card, "client-reported: succeeded")
 		if len(cards(r.events(t))) != len(before)+1 {
 			t.Fatal("expected one decision")
 		}
 		if r.exec(t, "target-a", "cat", "/home/user/immediate") != "marker\n" {
 			t.Fatal("marker bytes differ")
 		}
-		r.signerDecision(t, card, []string{command}, []string{"web1"}, "approved")
+		r.v2Decision(t, auditBefore, card, "command_job", "approved")
 		r.auditCount(t, "target-a", command, "signed", 1)
 	}) {
 		return
@@ -469,16 +622,16 @@ test "$code" = 77`)
 	if !t.Run("deny_and_replay", func(t *testing.T) {
 		command := "touch /home/user/denied"
 		before := cards(r.events(t))
+		auditBefore := len(r.audit(t, "controller"))
 		r.telegramAdmin(t, "/policy", `{"policy":"deny"}`)
 		var out tool.RunOutput
-		finishCall(t, evidence, startCall(client, "run", runArgs(command)), &out, true)
+		finishCall(t, evidence, startCall(client, "run", writeArgs(command, "journey deny and replay test")), &out, true)
 		assertDenial(t, out, "approval_denied")
 		card := r.nextCard(t, before)
-		r.cardEdit(t, card, "Denied")
-		r.replayRefused(t, card, "deny")
+		r.cardEdit(t, card, "Approval: denied")
+		r.replayRefused(t, card, "deny", "denied")
 		r.absent(t, "target-a", "/home/user/denied")
-		r.signerDecision(t, card, []string{command}, []string{"web1"}, "denied")
-		r.auditCount(t, "controller", command, "", 1)
+		r.v2Decision(t, auditBefore, card, "command_job", "denied")
 		r.auditCount(t, "target-a", command, "", 0)
 		if len(cards(r.events(t))) != len(before)+1 {
 			t.Fatal("duplicate decision")
@@ -490,55 +643,70 @@ test "$code" = 77`)
 		return
 	}
 	if !t.Run("restart_pending", func(t *testing.T) {
+		// WI2 Phase B: pending v2 records and delivered card identity survive
+		// a signer restart, so tapping the original card after restart approves
+		// the waiting synchronous request once without resubmission.
 		r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
-		command := "touch /home/user/restart-marker"
+		command := "printf 'restarted\\n' > /home/user/restart-marker; printf 'restarted\\n'"
 		before := cards(r.events(t))
-		done := startCall(client, "run", runArgs(command))
+		auditBefore := len(r.audit(t, "controller"))
+		done := startCall(client, "run", writeArgs(command, "journey durable restart test"))
 		card := r.nextCard(t, before)
+		r.waitCardConfirmed(t, auditBefore, card)
 		r.absent(t, "target-a", "/home/user/restart-marker")
+		seqBeforeRestart := r.lastEventSeq(t)
 		r.exec(t, "controller", "systemctl", "restart", "sshgate-signer-telegram")
 		r.wait(t, "controller", "systemctl", "is-active", "sshgate-signer-telegram")
-		// The old socket must terminate; a transport failure is also fail-closed.
-		select {
-		case call := <-done:
-			evidence.record(t, map[string]any{"result": call.result, "transport_error": fmt.Sprint(call.err)})
-			if call.err == nil && call.result != nil && !call.result.IsError {
-				t.Fatal("pending request succeeded across restart")
-			}
-		case <-time.After(40 * time.Second):
-			t.Fatal("old request did not terminate after restart")
-		}
-		r.replayRefused(t, card, "approve")
+		r.waitSignerPolledAfter(t, seqBeforeRestart)
 		r.absent(t, "target-a", "/home/user/restart-marker")
-		r.auditCount(t, "target-a", command, "", 0)
-		r.auditCount(t, "controller", command, "approved", 0)
+		select {
+		case <-done:
+			t.Fatal("pending request completed across restart before tap")
+		default:
+		}
+		r.tap(t, card, "approve", false)
+		var out tool.RunOutput
+		finishCall(t, evidence, done, &out, false)
+		assertRun(t, out, "restarted\n")
+		r.cardEdit(t, card, "client-reported: succeeded")
+		if r.exec(t, "target-a", "cat", "/home/user/restart-marker") != "restarted\n" {
+			t.Fatal("restart-marker bytes differ")
+		}
+		r.v2Decision(t, auditBefore, card, "command_job", "approved")
+		r.auditCount(t, "target-a", command, "signed", 1)
+		r.replayRefused(t, card, "approve", "approved")
+		r.auditCount(t, "target-a", command, "signed", 1)
 		if len(cards(r.events(t))) != len(before)+1 {
-			t.Fatal("restart automatically resubmitted")
+			t.Fatal("restart created a duplicate approval card")
 		}
 	}) {
 		return
 	}
-	t.Run("secret_transfer", func(t *testing.T) { testJourneyTransfer(t, r, client, evidence) })
+	if !t.Run("secret_transfer", func(t *testing.T) { testJourneyTransfer(t, r, client, evidence) }) {
+		return
+	}
+	t.Run("async_executor", func(t *testing.T) { testJourneyAsync(t, r, evidence) })
 }
 
 func testJourneyWindow(t *testing.T, r *journeyRig, client *journeyMCP, evidence *journeyEvidence) {
 	r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
 	before := cards(r.events(t))
+	auditBefore := len(r.audit(t, "controller"))
 	commands := []string{"printf 'enabled=1\\n' > /home/user/health.conf; printf 'configured\\n'", "printf 'once\\n' >> /home/user/fix-counter; printf 'counted\\n'"}
-	late := startCall(client, "run_batch", map[string]any{"alias": "web1", "commands": commands})
+	late := startCall(client, "run_batch", map[string]any{"alias": "web1", "commands": commands, "reason": "enable health service and record fix"})
 	lateCard := r.nextCard(t, before)
 	r.telegramAdmin(t, "/policy", `{"policy":"never"}`)
 	beforeNever := cards(r.events(t))
 	neverCommand := "touch /home/user/never-marker"
-	never := startCall(client, "run", runArgs(neverCommand))
+	never := startCall(client, "run", writeArgs(neverCommand, "journey unanswered timeout test"))
 	neverCard := r.nextCard(t, beforeNever)
 	r.telegramAdmin(t, "/policy", `{"policy":"approve_after_sync_wait"}`)
 	beforeExpired := cards(r.events(t))
 	expiredCommand := "touch /home/user/expired-marker"
-	expired := startCall(client, "run", runArgs(expiredCommand))
+	expired := startCall(client, "run", writeArgs(expiredCommand, "journey post-expiry tap refusal test"))
 	expiredCard := r.nextCard(t, beforeExpired)
 	// Continuously observe invariants; the timer is anchored to delivered-card evidence.
-	pollJourney(t, "240 seconds after card delivery", 250*time.Second, func() bool {
+	pollJourneyEvery(t, "240 seconds after card delivery", 250*time.Second, 3*time.Second, func() bool {
 		r.health(t, "disabled: enabled=0\n503")
 		if r.exec(t, "target-a", "cat", "/home/user/health.conf") != "enabled=0\n" {
 			t.Fatal("configuration changed before approval")
@@ -561,12 +729,12 @@ func testJourneyWindow(t *testing.T, r *journeyRig, client *journeyMCP, evidence
 		}
 		r.auditCount(t, "target-a", commands[i], "signed", 1)
 	}
-	r.signerDecision(t, lateCard, commands, []string{"web1", "web1"}, "approved")
+	r.v2Decision(t, auditBefore, lateCard, "command_job", "approved")
 	r.health(t, "ok\n200")
 	if r.exec(t, "target-a", "cat", "/home/user/health.conf") != "enabled=1\n" || r.exec(t, "target-a", "cat", "/home/user/fix-counter") != "once\n" {
 		t.Fatal("repair effects differ")
 	}
-	r.cardEdit(t, lateCard, "Approved")
+	r.cardEdit(t, lateCard, "client-reported: succeeded")
 	for _, request := range []struct {
 		done          <-chan journeyCall
 		card          journeyCard
@@ -580,32 +748,33 @@ func testJourneyWindow(t *testing.T, r *journeyRig, client *journeyMCP, evidence
 		assertWindow(t, request.card, call.completed)
 		evidence.record(t, map[string]any{"request_id": request.card.requestID, "card_at": request.card.at, "completed_at": call.completed})
 		assertDenial(t, out, "approval_timeout")
-		r.cardEdit(t, request.card, "Expired")
+		r.cardEdit(t, request.card, "Approval: expired")
 		for _, event := range r.events(t) {
-			if event.Method == "editMessageText" && event.Fields["message_id"] == fmt.Sprint(request.card.id) && strings.Contains(event.Fields["text"], "Expired") {
+			if event.Method == "editMessageText" && event.Fields["message_id"] == fmt.Sprint(request.card.id) && strings.Contains(event.Fields["text"], "Approval: expired") {
 				assertWindow(t, request.card, event.Time)
 			}
 		}
 		r.absent(t, "target-a", request.path)
 		r.auditCount(t, "target-a", request.command, "", 0)
-		r.signerDecision(t, request.card, []string{request.command}, []string{"web1"}, "timeout")
-		r.auditCount(t, "controller", request.command, "approved", 0)
+		r.v2Decision(t, auditBefore, request.card, "command_job", "expired")
 	}
-	r.replayRefused(t, expiredCard, "approve")
+	r.replayRefused(t, expiredCard, "approve", "expired")
 	r.absent(t, "target-a", "/home/user/expired-marker")
-	r.auditCount(t, "controller", expiredCommand, "approved", 0)
+	r.v2Decision(t, auditBefore, expiredCard, "command_job", "expired")
 	r.auditCount(t, "target-a", expiredCommand, "", 0)
 	if len(cards(r.events(t))) != len(before)+3 {
 		t.Fatal("expected one decision per independent request")
 	}
 }
 
-func nonemptyString(value any) bool { s, ok := value.(string); return ok && s != "" }
-
 func assertWindow(t *testing.T, card journeyCard, completed time.Time) {
 	t.Helper()
-	if !strings.Contains(card.text, "5m0s") {
-		t.Fatal("card does not advertise five-minute validity")
+	expires, ok := parseCardExpires(card.text)
+	if !ok {
+		t.Fatalf("card missing RFC 3339 Expires line: %q", card.text)
+	}
+	if advertised := expires.Sub(card.at); advertised < 285*time.Second || advertised > 315*time.Second {
+		t.Fatalf("card Expires line advertises %s from delivery, want ~300s (OQ1)", advertised)
 	}
 	elapsed := completed.Sub(card.at)
 	if elapsed < 295*time.Second || elapsed > 330*time.Second {
@@ -613,30 +782,88 @@ func assertWindow(t *testing.T, card journeyCard, completed time.Time) {
 	}
 }
 
-func (r *journeyRig) signerDecision(t *testing.T, card journeyCard, commands, servers []string, status string) {
+// checkV2DecisionRows inspects controller audit rows from index since onward
+// for a single v2 requestID/kind and asserts the decision + mint invariants
+// (q3-tool-port-design.md §4.3a and §8 R3-1). Returns (false, nil) while the
+// outbox flusher has not yet written the expected decision/mint rows.
+func checkV2DecisionRows(rows []map[string]any, since int, requestID, kind, decision string) (bool, error) {
+	if requestID == "" {
+		return false, fmt.Errorf("v2 decision check requires non-empty request_id")
+	}
+	if since < 0 {
+		since = 0
+	}
+	if since > len(rows) {
+		since = len(rows)
+	}
+	decisions := 0
+	mints := 0
+	for _, row := range rows[since:] {
+		apObj, ok := row["approval"].(map[string]any)
+		if !ok || apObj == nil {
+			continue
+		}
+		if replay, _ := apObj["replay"].(bool); replay {
+			continue
+		}
+		rowReqID, _ := apObj["request_id"].(string)
+		if rowReqID == "" {
+			rowReqID, _ = row["request_id"].(string)
+		}
+		if rowReqID != requestID {
+			continue
+		}
+		rowKind, _ := apObj["kind"].(string)
+		if rowKind != kind {
+			return false, fmt.Errorf("request %s audit kind=%q, want %q", requestID, rowKind, kind)
+		}
+		tr, _ := apObj["transition"].(string)
+		if tr == "decision" || strings.HasPrefix(tr, "decision{") {
+			decisions++
+			gotDec, _ := apObj["decision"].(string)
+			if gotDec != decision {
+				return false, fmt.Errorf("request %s decision=%q, want %q", requestID, gotDec, decision)
+			}
+			if decision == "approved" {
+				decidedBy, _ := apObj["decided_by"].(string)
+				if decidedBy == "" || strings.HasPrefix(decidedBy, "grant:") {
+					return false, fmt.Errorf("request %s approved with non-human decided_by=%q", requestID, decidedBy)
+				}
+			}
+		}
+		if strings.HasPrefix(tr, "mint{signatures") {
+			mints++
+		}
+	}
+	if decisions > 1 {
+		return false, fmt.Errorf("request %s recorded %d decision rows, want 1", requestID, decisions)
+	}
+	if decision != "approved" && mints > 0 {
+		return false, fmt.Errorf("request %s (%s) unexpectedly minted %d signature rows", requestID, decision, mints)
+	}
+	if decision == "approved" && mints > 1 {
+		return false, fmt.Errorf("request %s recorded %d mint rows, want 1", requestID, mints)
+	}
+	if decisions != 1 {
+		return false, nil
+	}
+	if decision == "approved" && mints != 1 {
+		return false, nil
+	}
+	return true, nil
+}
+
+func (r *journeyRig) v2Decision(t *testing.T, since int, card journeyCard, kind, decision string) {
 	t.Helper()
 	if card.requestID == "" {
-		t.Fatal("card has no request identity")
+		t.Fatal("v2 card has no Request: identity")
 	}
-	pollJourney(t, "correlated signer decision", 30*time.Second, func() bool {
-		count := 0
-		for _, row := range r.audit(t, "controller") {
-			if row["request_id"] != card.requestID {
-				continue
-			}
-			count++
-			encodedCommands, _ := json.Marshal(row["commands"])
-			wantCommands, _ := json.Marshal(commands)
-			encodedServers, _ := json.Marshal(row["servers"])
-			wantServers, _ := json.Marshal(servers)
-			if string(encodedCommands) != string(wantCommands) || string(encodedServers) != string(wantServers) || row["status"] != status || (status == "approved" && row["auth_mode"] != "human") {
-				t.Fatal("correlated signer decision differs")
-			}
+	pollJourney(t, fmt.Sprintf("v2 signer decision %s %s (%s)", kind, decision, card.requestID), 30*time.Second, func() bool {
+		done, err := checkV2DecisionRows(r.audit(t, "controller"), since, card.requestID, kind, decision)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if count > 1 {
-			t.Fatal("duplicate signer decision")
-		}
-		return count == 1
+		return done
 	})
 }
 

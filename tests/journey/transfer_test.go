@@ -51,25 +51,27 @@ print(len(data), hashlib.sha256(data).hexdigest(), oct(p.stat().st_mode & 0o7777
 	r.absent(t, "target-b", destination)
 	r.telegramAdmin(t, "/policy", `{"policy":"approve_now"}`)
 	before := cards(r.events(t))
-	args := map[string]any{"src_alias": "web1", "src_path": source, "dest_alias": "web2", "dest_path": destination}
+	auditBefore := len(r.audit(t, "controller"))
+	args := map[string]any{"src_alias": "web1", "src_path": source, "dest_alias": "web2", "dest_path": destination, "reason": "journey secret transfer test"}
 	var out tool.TransferOutput
 	call := finishCall(t, evidence, startCall(client, "transfer", args), &out, false)
 	if !transferMetadataOnly(call.result, out) {
 		t.Fatal("transfer returned non-metadata content")
 	}
 	if out.XferID == "" || out.Bytes != int64(len(secret)) || out.AuthMode != "human" || out.Mode != "0600" ||
-		out.SrcAlias != "web1" || out.DestAlias != "web2" || out.SrcPath != source || out.DestPath != destination {
-		t.Fatal("transfer metadata mismatch")
+		out.SrcAlias != "web1" || out.DestAlias != "web2" || out.SrcPath != source || out.DestPath != destination ||
+		out.RequestID == "" || out.ApprovalStatus != "approved" || out.ExecutionStatus != "succeeded" || !slices.Equal(out.ExecutedOrdinals, []int{1}) {
+		t.Fatalf("transfer metadata mismatch: %+v", out)
 	}
 	if metadata("target-a", source) != expected || metadata("target-b", destination) != expected {
 		t.Fatal("transfer changed source or destination metadata differs")
 	}
 	card := r.nextCard(t, before)
-	r.cardEdit(t, card, "Approved")
+	r.cardEdit(t, card, "client-reported: succeeded")
 	if len(cards(r.events(t))) != len(before)+1 {
 		t.Fatal("transfer required more than one decision")
 	}
-	banner := false
+	banner := strings.Contains(card.text, "SECRET TRANSFER")
 	for _, event := range r.events(t) {
 		var message struct {
 			ID int `json:"message_id"`
@@ -117,7 +119,7 @@ print(len(data), hashlib.sha256(data).hexdigest(), oct(p.stat().st_mode & 0o7777
 			return count == 1
 		})
 	}
-	r.transferDecision(t, card, out.XferID, "approved")
+	r.v2Decision(t, auditBefore, card, "transfer", "approved")
 	before = cards(r.events(t))
 	signerBefore := len(r.audit(t, "controller"))
 	gateA := len(r.audit(t, "target-a"))
@@ -126,12 +128,9 @@ print(len(data), hashlib.sha256(data).hexdigest(), oct(p.stat().st_mode & 0o7777
 	args["dest_path"] = "/home/user/denied-transfer.bin"
 	finishCall(t, evidence, startCall(client, "transfer", args), nil, true)
 	denied := r.nextCard(t, before)
-	r.cardEdit(t, denied, "Denied")
+	r.cardEdit(t, denied, "Approval: denied")
 	r.absent(t, "target-b", "/home/user/denied-transfer.bin")
-	r.transferDecision(t, denied, "", "denied")
-	if len(r.audit(t, "controller")) != signerBefore+1 {
-		t.Fatal("denied transfer signer count mismatch")
-	}
+	r.v2Decision(t, signerBefore, denied, "transfer", "denied")
 	if len(cards(r.events(t))) != len(before)+1 {
 		t.Fatal("denied transfer decision count mismatch")
 	}
@@ -173,7 +172,24 @@ func transferMetadataOnly(result *mcp.CallToolResult, out tool.TransferOutput) b
 	if result == nil || len(result.Meta) != 0 {
 		return false
 	}
-	expected := map[string]any{"src_alias": out.SrcAlias, "src_path": out.SrcPath, "dest_alias": out.DestAlias, "dest_path": out.DestPath, "mode": out.Mode, "xfer_id": out.XferID, "bytes": out.Bytes, "auth_mode": out.AuthMode}
+	expected := map[string]any{
+		"src_alias":         out.SrcAlias,
+		"src_path":          out.SrcPath,
+		"dest_alias":        out.DestAlias,
+		"dest_path":         out.DestPath,
+		"mode":              out.Mode,
+		"xfer_id":           out.XferID,
+		"bytes":             out.Bytes,
+		"auth_mode":         out.AuthMode,
+		"execution_status":  out.ExecutionStatus,
+		"executed_ordinals": out.ExecutedOrdinals,
+	}
+	if out.RequestID != "" {
+		expected["request_id"] = out.RequestID
+	}
+	if out.ApprovalStatus != "" {
+		expected["approval_status"] = out.ApprovalStatus
+	}
 	actualJSON, err := json.Marshal(result.StructuredContent)
 	if err != nil {
 		return false
@@ -187,36 +203,16 @@ func transferMetadataOnly(result *mcp.CallToolResult, out tool.TransferOutput) b
 	return !result.IsError && reflect.DeepEqual(result.Content, []mcp.Content{&mcp.TextContent{Text: text}})
 }
 
-func (r *journeyRig) transferDecision(t *testing.T, card journeyCard, id, status string) {
-	t.Helper()
-	// Resolve the identities from the operator's registry, independently of the audit.
-	var registry map[string]struct {
-		HostKeyFingerprint string `json:"fingerprint"`
-	}
-	raw := r.operator(t, "cat ~/.config/sshgate/servers.json")
-	if err := json.Unmarshal([]byte(raw), &registry); err != nil {
-		t.Fatal(err)
-	}
-	src, dest := registry["web1"].HostKeyFingerprint, registry["web2"].HostKeyFingerprint
-	if src == "" || dest == "" {
-		t.Fatal("missing transfer host identities")
-	}
-	cardID := ""
-	for _, line := range strings.Split(card.text, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "Xfer:") {
-			cardID = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "Xfer:"))
-		}
-	}
-	if cardID == "" || (id != "" && cardID != id) {
-		t.Fatal("transfer ID does not match card")
-	}
-	id = cardID
-	command := fmt.Sprintf("transfer src=%s dest=%s xfer=%s mode=0600", src, dest, id)
-	r.signerDecision(t, card, []string{command}, []string{src, dest}, status)
-}
-
 func TestTransferMetadataOnly(t *testing.T) {
-	out := tool.TransferOutput{SrcAlias: "a", DestAlias: "b", XferID: "id", Bytes: 12, Mode: "0600", AuthMode: "human"}
+	out := tool.TransferOutput{
+		SrcAlias: "a", DestAlias: "b", XferID: "id", Bytes: 12, Mode: "0600", AuthMode: "human",
+		AdminExecution: tool.AdminExecution{
+			RequestID:        "a2_transfer_req",
+			ApprovalStatus:   "approved",
+			ExecutionStatus:  "succeeded",
+			ExecutedOrdinals: []int{1},
+		},
+	}
 	encoded, _ := json.Marshal(out)
 	var structured map[string]any
 	_ = json.Unmarshal(encoded, &structured)
