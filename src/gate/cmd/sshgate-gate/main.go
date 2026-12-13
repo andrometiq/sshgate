@@ -12,8 +12,9 @@
 //	     SSHGATE_UPDATE, prints SSHGATE_UPDATED)
 //	1  — generic runtime failure or non-zero from /bin/sh -c on the
 //	     non-pass-through paths
-//	65 — EX_DATAERR: bad signature, bad envelope format, expired sig,
-//	     validity window too long; also a SSHGATE_UPDATE refusal (malformed
+//	65 — EX_DATAERR: bad signature, bad signed-envelope format, expired sig,
+//	     not yet valid, validity window too long, or a signed network grant
+//	     this build cannot honour; also a SSHGATE_UPDATE refusal (malformed
 //	     hash, empty/oversized/undersized stdin, hash mismatch, or a
 //	     non-ELF/wrong-arch binary — nothing is written)
 //	70 — EX_SOFTWARE: pubkey file unreadable, corrupt, or has insecure
@@ -24,7 +25,10 @@
 //	     unavailable" on stderr: the jail pin is damaged (or a jail-floor
 //	     from an earlier release is left with no jail pin), the read must run
 //	     confined and cannot, the jail failed to set up (or failed after the
-//	     read may have started), or the host has no usable jail and is pinned
+//	     read may have started), or the host has no usable jail and is pinned;
+//	     also a bad read envelope, a signed envelope, a non-read in an
+//	     envelope or network grant, a network request on a daemon-read verb,
+//	     or an envelope net flag on a host not pinned net=allow
 //	143 — a signed admin verb, a read whose jail never started, or
 //	     SSHGATE_JAIL, cancelled before it ran
 //
@@ -209,6 +213,10 @@ func run() int {
 		return exitSoftware
 	}
 
+	if strings.HasPrefix(raw, sigwire.EnvelopePrefix) {
+		return runEnvelope(audit, raw)
+	}
+
 	// Decide whether the inbound line is signed.
 	signed := sigwire.IsSigned(raw)
 
@@ -229,7 +237,7 @@ func run() int {
 		kind := classify.Classify(raw)
 		if kind == classify.KindRead {
 			// Tier-1 read-only: unsigned read, never revealed.
-			return execRead(audit, raw, "unsigned", false)
+			return execRead(audit, raw, "unsigned", false, readFlags{})
 		}
 		// KindWrite or KindUnknown (empty/whitespace already handled
 		// upstream — anything else unknown falls through as write).
@@ -245,13 +253,14 @@ func run() int {
 	// like any other output). The agent cannot set this; only a human approval
 	// turned into a signature can.
 	reveal := false
+	netGrant := false
 	if signed {
-		// Self-derive THIS gate's host-key fingerprints so VerifySigned can
+		// Self-derive THIS gate's host-key fingerprints so Verify can
 		// enforce the per-server binding: a signature approved for server X
 		// must name X's pinned host key, so it cannot be replayed on server Y.
 		// Reading the world-readable static /etc/ssh/ssh_host_*.pub files at
 		// process start is identity, not decision state — the gate stays
-		// stateless. An empty set fails closed inside VerifySigned
+		// stateless. An empty set fails closed inside Verify
 		// (ErrHostMismatch), which is the correct outcome when the gate cannot
 		// identify itself; we surface a clearer error here when the glob itself
 		// errored.
@@ -260,7 +269,7 @@ func run() int {
 			logf("derive host-key fingerprints: %v", herr)
 			return exitSoftware
 		}
-		ic, rev, err := gate.VerifySigned(raw, pubkey, time.Now(), selfHostFPs)
+		verified, err := gate.Verify(raw, pubkey, time.Now(), selfHostFPs)
 		if err != nil {
 			logf("%v", err)
 			// A signature that failed to verify (bad/expired/wrong-host) is a
@@ -271,8 +280,17 @@ func run() int {
 			auditNoExec(audit, raw, "write", "denied", exitDataErr)
 			return exitDataErr
 		}
-		innerCmd = ic
-		reveal = rev
+		innerCmd, reveal, netGrant = verified.Cmd, verified.Reveal, verified.Net
+		if strings.HasPrefix(innerCmd, sigwire.EnvelopePrefix) {
+			logf(sigwire.GateDenySignedEnvelope)
+			auditNoExecReason(audit, innerCmd, "write", "denied", exitNoPermVal, "envelope:signed", readFlags{netGrant: netGrant})
+			return exitNoPermVal
+		}
+		if netGrant && (strings.HasPrefix(innerCmd, "SSHGATE_") || classify.Classify(innerCmd) != classify.KindRead) {
+			logf(sigwire.GateDenyNetReadsOnly)
+			auditNoExecReason(audit, innerCmd, "write", "denied", exitNoPermVal, "net:not-a-read", readFlags{netGrant: true})
+			return exitNoPermVal
+		}
 	}
 
 	// Administrative commands. Only valid when signed.
@@ -320,7 +338,7 @@ func run() int {
 		if signed {
 			status = "signed"
 		}
-		return execRead(audit, innerCmd, status, reveal)
+		return execRead(audit, innerCmd, status, reveal, readFlags{netGrant: netGrant})
 	case classify.KindWrite, classify.KindUnknown:
 		// Fail-safe: unknown is treated as write (classify.Classify
 		// already returns KindWrite for the truly-unknown cases; an
@@ -399,22 +417,26 @@ func execChild(cmd string, reveal bool, captureLimit int, plan execPlan) (rc int
 		Reveal:       reveal,
 		CaptureLimit: captureLimit,
 	}
-	if plan.confine != nil || plan.read != nil && plan.argv == nil {
-		// Jailed reads and their classifier-only fallback hold the client
-		// sink: the fallback runs after the jail attempt made the client fds
-		// non-blocking. Signed writes and daemon reads keep it nil.
+	if plan.confine != nil || plan.read != nil {
+		// Every read holds the client sink: an unconfined fallback runs after
+		// the jail attempt made the client fds non-blocking. Signed writes
+		// keep it nil.
 		opts.ClientSink = sessionSink
 	}
 	var err error
 	switch {
 	case plan.argv != nil:
-		res, err = gate.ExecArgvWithRedaction(ctx, plan.argv, lane2Env, opts)
+		res, err = gate.ExecArgvWithRedaction(ctx, plan.execPath, plan.argv, confine.Lane2Env(), opts)
 	default:
 		opts.Confine = plan.confine
+		command := cmd
 		if plan.confine != nil {
 			opts.Seal = sealRead
+			if plan.confine.Lane2 != nil {
+				command = confine.EncodeArgv(plan.lane2)
+			}
 		}
-		res, err = executeCommand(ctx, cmd, opts)
+		res, err = executeCommand(ctx, command, opts)
 	}
 	if plan.confine != nil && res.ExitCode < 0 {
 		// The read router logs the outcome: a deny line, or nothing for a
@@ -563,6 +585,8 @@ func execAndAudit(audit *gate.AuditLogger, cmd, classification, approval string,
 		Stdout:    res.Stdout,
 		Stderr:    res.Stderr,
 		ReadAudit: plan.read,
+		Envelope:  plan.envelope,
+		NetGrant:  plan.netGrant,
 	}
 	if res.Transport.CleanupError == "" {
 		res.Transport.CleanupError = res.CleanupError
@@ -577,18 +601,23 @@ func execAndAudit(audit *gate.AuditLogger, cmd, classification, approval string,
 
 // execPlan says how execChild runs a command. The zero value is the plain
 // /bin/sh -c of a signed write. A read sets read (its audit block) and at most
-// one of argv (Lane 2, shell-free) or confine (the jail); a read with neither
-// is a classifier-only run.
+// one of confine (the jail; for a daemon read, with lane2, its canonical argv)
+// or argv (a daemon read's unconfined fallback, shell-free); a read with
+// neither is a classifier-only run. execPath is a daemon read's admitted
+// client.
 type execPlan struct {
-	argv    []string
-	confine *confine.Spec
-	read    *gate.ReadAudit
+	netGrant, envelope bool
+	execPath           string
+	argv               []string
+	lane2              []string
+	confine            *confine.Spec
+	read               *gate.ReadAudit
 }
 
 // auditReadDenied records a read the read jail refused, with its deny
 // reason. The deny line must already be written: this finishes delivery.
-func auditReadDenied(audit *gate.AuditLogger, cmd, reason string, exit int, outcome ...gate.TransportMetadata) {
-	auditNoExecReason(audit, cmd, "read", "denied", exit, reason, outcome...)
+func auditReadDenied(audit *gate.AuditLogger, cmd, reason string, exit int, flags readFlags, outcome ...gate.TransportMetadata) {
+	auditNoExecReason(audit, cmd, "read", "denied", exit, reason, flags, outcome...)
 }
 
 // auditNoExec records a Tier-6a line for a command that ran NO /bin/sh
@@ -596,12 +625,14 @@ func auditReadDenied(audit *gate.AuditLogger, cmd, reason string, exit int, outc
 // signed admin verb handled internally (approval="signed"). Meta is nil
 // because there is no output metadata. The write is fail-open.
 func auditNoExec(audit *gate.AuditLogger, cmd, classification, approval string, exit int, outcome ...gate.TransportMetadata) {
-	auditNoExecReason(audit, cmd, classification, approval, exit, "", outcome...)
+	auditNoExecReason(audit, cmd, classification, approval, exit, "", readFlags{}, outcome...)
 }
 
-func auditNoExecReason(audit *gate.AuditLogger, cmd, classification, approval string, exit int, denyReason string, outcome ...gate.TransportMetadata) {
+func auditNoExecReason(audit *gate.AuditLogger, cmd, classification, approval string, exit int, denyReason string, flags readFlags, outcome ...gate.TransportMetadata) {
 	record := gate.AuditRecord{
 		DenyReason: denyReason,
+		Envelope:   flags.envelope,
+		NetGrant:   flags.netGrant,
 		TS:         time.Now().UTC().Unix(),
 		// Redact a secret embedded in the command string even on the no-exec
 		// (denial / admin-verb) path — a denied command can still carry a

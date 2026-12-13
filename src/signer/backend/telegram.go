@@ -470,7 +470,6 @@ func (t *TelegramBackend) Wait() {
 		<-done
 	}
 }
-
 // pollLoop dispatches updates until cancellation.
 func (t *TelegramBackend) pollLoop(ctx context.Context) {
 	// Cancel-watcher: cancelling ctx must terminate the long-poll

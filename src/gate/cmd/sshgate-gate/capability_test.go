@@ -142,7 +142,7 @@ func TestJailVerbOneJSONLine(t *testing.T) {
 			got := decodeVerbLine(t, out)
 			want := jailVerbReport{V: 1, Profile: confine.ProfileROv1, Enforcement: s.enforcement, Pinned: s.pinned, Net: s.net,
 				LandlockABI: s.abi, Label: s.label, Reason: s.reason, Unmet: append([]string{}, s.unmet...),
-				AcceptFS: append([]string{}, s.acceptFS...), CorePattern: readCorePattern()}
+				AcceptFS: append([]string{}, s.acceptFS...), CorePattern: readCorePattern(), NetGrants: true}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("verb\n got %+v\nwant %+v", got, want)
 			}
@@ -366,6 +366,27 @@ func unitLabelContract(t *testing.T) {
 	} {
 		if off, on := confine.Label(row.state, row.net, false), confine.Label(row.state, row.net, true); off != row.off || on != row.on {
 			t.Errorf("%+v net=%v: labels %q / %q, want %q / %q", row.state, row.net, off, on, row.off, row.on)
+		}
+	}
+	// A daemon read keeps its own label in every pin state, jailed or not; only
+	// a damaged pin denies it.
+	daemon := "daemon read, limited verbs: systemctl (not kernel read-only)"
+	for _, pin := range bools {
+		for _, damaged := range bools {
+			for _, strict := range bools {
+				for _, net := range bools {
+					for _, enabled := range bools {
+						s := confine.LabelState{Pinned: pin, Damaged: damaged, Strict: strict, Outcome: confine.RunDaemonRead, Profile: confine.ProfileROv1, ABI: 3, Binary: "systemctl"}
+						want := daemon
+						if damaged {
+							want = confine.LabelDenied
+						}
+						if got := confine.Label(s, net, enabled); got != want {
+							t.Errorf("%+v net=%v enabled=%v: daemon-read label %q, want %q", s, net, enabled, got, want)
+						}
+					}
+				}
+			}
 		}
 	}
 	if off := confine.Label(pinned, false, false); off != confine.LabelKernelNoLabel && off != confine.LabelReadOnlyKernel {

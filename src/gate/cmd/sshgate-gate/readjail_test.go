@@ -221,12 +221,12 @@ func TestPhase2Tables(t *testing.T) {
 				p := newProof(t, "U-ExecReadConfineRequired")
 				changed := false
 				for name, pin := range pins {
-					for _, grant := range []bool{false, true} {
-						requires := requiresConfinement(pin, grant)
-						if want := pin.valid && pin.pin.Net || grant; requires != want {
+					for _, flags := range []readFlags{{}, {netGrant: true}, {envelope: true}, {envelope: true, expectNet: true}} {
+						grant := flags.netGrant
+						requires := requiresConfinement(pin, grant || flags.envelope)
+						if want := pin.valid && pin.pin.Net || grant || flags.envelope; requires != want {
 							t.Fatalf("%s grant=%v: requires = %v", name, grant, requires)
 						}
-						changed = changed || routeBeforeAttempt(requires) != !requires
 						for _, class := range []confine.FailureClass{confine.Absent, confine.Failed} {
 							want := class == confine.Absent && !pin.valid && !requires
 							changed = changed || routeAfterSetupFailure(pin.valid, requires, class) != want
@@ -241,8 +241,9 @@ func TestPhase2Tables(t *testing.T) {
 				p := newProof(t, "U-SpecStrictSources")
 				changed := false
 				for name, pin := range pins {
-					for _, grant := range []bool{false, true} {
-						requires := requiresConfinement(pin, grant)
+					for _, flags := range []readFlags{{}, {netGrant: true}, {envelope: true}, {envelope: true, expectNet: true}} {
+						grant := flags.netGrant
+						requires := requiresConfinement(pin, grant || flags.envelope)
 						got := readSpec(pin, requires, grant)
 						want := confine.Spec{Profile: confine.ProfileROv1, Strict: pin.valid || requires, Net: pin.pin.Net || grant}
 						if pin.valid {
@@ -458,12 +459,14 @@ func TestRunReadAbsentPinnedDenies(t *testing.T) {
 			if tc.pin != "" {
 				plantPin(t, dir, tc.pin, 0o644)
 			}
-			forceNetGrant = tc.grant
-			t.Cleanup(func() { forceNetGrant = false })
 			fake := withFakeAttempt(t, gate.ExecResult{}, nil)
 			fake.result, fake.err = setupFailure("landlock", syscall.ENOSYS)
 			target := seedTarget(t, dir)
-			code, out, stderr := runWith(t, "stat "+target+" ran")
+			command := "stat " + target + " ran"
+			if tc.grant {
+				command = signedNetRead(t, dir, command)
+			}
+			code, out, stderr := runWith(t, command)
 			if code != exitNoPermVal || out != "" || !strings.Contains(stderr, "gate: read jail unavailable: this host has no usable jail (landlock: function not implemented) "+tc.line+"; nothing ran") {
 				t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out, stderr)
 			}
@@ -546,7 +549,7 @@ func TestRunReadCancelledBeforeFallback(t *testing.T) {
 						}
 						sessionSink, sessionContext = nil, nil
 					}()
-					code = execRead(newAuditLogger(), "stat "+target+" ran", "unsigned", false)
+					code = execRead(newAuditLogger(), "stat "+target+" ran", "unsigned", false, readFlags{})
 				})
 			})
 			if code != exitCancelled || strings.Contains(stderr, "read jail unavailable") {
@@ -682,16 +685,29 @@ func TestJailUnavailableNeverBlocksWritesOrAdmin(t *testing.T) {
 	})
 }
 
-func TestLane2DeniedWhenConfinementRequired(t *testing.T) {
+// TestLane2PinnedAbsentDenied: on a pinned host whose jail is Absent, a daemon
+// read is denied like any read; it never runs unjailed.
+func TestLane2PinnedAbsentDenied(t *testing.T) {
 	withLane2Bins(t)
+	withAbsentJail(t)
 	dir := t.TempDir()
 	withGateDir(t, dir)
 	plantPin(t, dir, pinAllow, 0o644)
 	code, out, stderr := runWith(t, "docker ps")
-	if code != exitNoPermVal || out != "" || stderr != "gate: read jail unavailable: this read must run confined and docker cannot run in the jail yet; nothing ran\n" {
+	if code != exitNoPermVal || out != "" || !strings.Contains(stderr, "read jail unavailable") {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out, stderr)
 	}
-	oneDeniedRead(t, dir, "confine:required", exitNoPermVal)
+	wantReason := "jail:absent:landlock:ENOSYS"
+	if os.Geteuid() != 0 {
+		facts := confine.ReadHostFacts()
+		switch {
+		case facts.MaxUserNS == 0:
+			wantReason = "jail:absent:clone:ENOSPC"
+		case facts.AppArmorUsernsClamp:
+			wantReason = "jail:absent:clone:EACCES"
+		}
+	}
+	oneDeniedRead(t, dir, wantReason, exitNoPermVal)
 }
 
 func TestNeedsNetwork(t *testing.T) {
@@ -765,4 +781,14 @@ func TestNetworkHintReachesClient(t *testing.T) {
 	if len(recs) != 1 || recs[0]["exit_code"] != float64(6) || recs[0]["enforcement"] != "kernel" || recs[0]["net"] != false {
 		t.Fatalf("audit = %v", recs)
 	}
+}
+
+func signedNetRead(t *testing.T, dir, command string) string {
+	t.Helper()
+	pub, private := genKey(t)
+	seedPub(t, dir, pub, 0600)
+	withHostFPs(t, testGateHostFP)
+	payload := freshPayload(command)
+	payload.Net = true
+	return signedLine(t, private, payload)
 }

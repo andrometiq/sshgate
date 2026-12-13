@@ -14,14 +14,12 @@ import (
 	"github.com/karthikeyan5/sshgate/src/gate"
 	"github.com/karthikeyan5/sshgate/src/gate/confine"
 	"github.com/karthikeyan5/sshgate/src/gate/confine/jailmut"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // Test-only seams, the same class as executeCommand and gateDirFn: package
 // variables, never the environment.
 var (
-	// forceNetGrant stands in for a signed network grant until the signed
-	// wire carries one.
-	forceNetGrant bool
 	// readSpecHook adjusts the read Spec (ForceABI, InjectFailAt).
 	readSpecHook func(*confine.Spec)
 	hostFactsFn  = confine.ReadHostFacts
@@ -132,12 +130,6 @@ func requiresConfinement(pin pinState, grant bool) bool {
 	return pin.valid && pin.pin.Net || grant
 }
 
-// routeBeforeAttempt reports whether a daemon read may run: it runs outside
-// the jail, so a read that requires confinement is refused.
-func routeBeforeAttempt(requires bool) bool {
-	return !requires || jailmut.On("P-G-CONFINE-REQUIRED")
-}
-
 // routeAfterSetupFailure reports whether a jail that never reached the command
 // may fall back to a classifier-only run: only an Absent jail on an unpinned
 // host, for a read that does not require confinement.
@@ -146,6 +138,17 @@ func routeAfterSetupFailure(pinned, requires bool, class confine.FailureClass) b
 		return false
 	}
 	return !requires || jailmut.On("P-G-CONFINE-REQUIRED")
+}
+
+// lane2Spec is a daemon read's jail: the read jail the pin gives (strict, the
+// accepted filesystems), never network, from /, running the admitted client.
+func lane2Spec(pin pinState, requires bool, plan *lane2Execution) confine.Spec {
+	spec := readSpec(pin, requires, false)
+	if !jailmut.On("P-L2-NET-OFF") {
+		spec.Net = false
+	}
+	spec.Cwd, spec.Lane2 = "/", plan.jailLane2()
+	return spec
 }
 
 // readSpec builds the jail for a read: readSpecBase, then the test-only
@@ -179,58 +182,98 @@ func readSpecBase(pin pinState, requires, grant bool) confine.Spec {
 	return spec
 }
 
+type readFlags struct {
+	netGrant, envelope, expectNet bool
+}
+
+var readAdmittedHook func(pinState)
+
 // execRead runs a command the classifier called a read, on the Tier-1 and
 // signed read paths alike. Signed writes and admin verbs never reach it.
 //
-// A damaged pin denies. An exact daemon read runs shell-free outside the jail
-// unless the read requires confinement. Everything else attempts the jail:
-// the attempt is the probe. A setup failure that never reached the command is
-// classified, and only an Absent jail on an unpinned host, for a read that
-// does not require confinement, falls back to a classifier-only run. Nothing
-// that may have reached the command is ever run again.
-func execRead(audit *gate.AuditLogger, cmd, approval string, reveal bool) int {
+// A damaged pin denies, and so does a daemon read whose admission fails.
+// Every other read attempts the jail; the attempt is the probe. A daemon read
+// runs its admitted client in its own narrower jail. A setup failure that
+// never reached the command is classified, and only an Absent jail on an
+// unpinned host, for a read that does not require confinement, falls back to
+// an unconfined run: classifier-only, or the shell-free client for a daemon
+// read. Nothing that may have reached the command is ever run again.
+func execRead(audit *gate.AuditLogger, cmd, approval string, reveal bool, flags readFlags) int {
+	if _, matched := lane2Parse(cmd); matched && (flags.netGrant || flags.expectNet) && !jailmut.On("P-G-NET-DAEMON-READ") {
+		logf("%s", sigwire.GateDenyNetDaemonRead)
+		auditReadDenied(audit, cmd, "net:daemon-read", exitNoPermVal, flags)
+		return exitNoPermVal
+	}
 	pin := jailPinFn()
+	if readAdmittedHook != nil {
+		readAdmittedHook(pin)
+	}
 	if pin.damaged != "" {
 		reason, line := pin.denial()
 		logf("read jail unavailable: %s", line)
-		auditReadDenied(audit, cmd, reason, exitNoPermVal)
+		auditReadDenied(audit, cmd, reason, exitNoPermVal, flags)
 		return exitNoPermVal
 	}
-	grant := forceNetGrant
-	requires := requiresConfinement(pin, grant)
-	if argv, ok := lane2Argv(cmd); ok {
-		if !routeBeforeAttempt(requires) {
-			logf("read jail unavailable: this read must run confined and %s cannot run in the jail yet; nothing ran", filepath.Base(argv[0]))
-			auditReadDenied(audit, cmd, "confine:required", exitNoPermVal)
-			return exitNoPermVal
-		}
-		read := &gate.ReadAudit{Enforcement: "daemon-read", Pinned: pin.valid, Net: true}
-		rc, _, _ := execAndAudit(audit, cmd, "read", approval, reveal, execPlan{argv: argv, read: read})
-		return rc
+	if flags.expectNet && !(pin.valid && pin.pin.Net) && !jailmut.On("P-G-ENVELOPE-EXPECT-NET") {
+		logf("%s", sigwire.GateDenyNetNotPermitted)
+		auditReadDenied(audit, cmd, "net:not-permitted", exitNoPermVal, flags)
+		return exitNoPermVal
 	}
-	spec := readSpec(pin, requires, grant)
-	read := &gate.ReadAudit{Enforcement: "kernel", Profile: spec.Profile, Pinned: pin.valid, AcceptFS: spec.AcceptFS, RequiresConfinement: requires}
-	rc, res, setupErr := execAndAudit(audit, cmd, "read", approval, reveal, execPlan{confine: &spec, read: read})
+	grant := flags.netGrant
+	requires := requiresConfinement(pin, grant || flags.envelope)
+	plan, matched, refusal := lane2Plan(cmd, pin)
+	defer plan.Close()
+	if !matched {
+		spec := readSpec(pin, requires, grant)
+		read := &gate.ReadAudit{Enforcement: "kernel", Profile: spec.Profile, Pinned: pin.valid, AcceptFS: spec.AcceptFS, RequiresConfinement: requires}
+		return routeRead(audit, cmd, approval, reveal, pin, requires, execPlan{netGrant: flags.netGrant, envelope: flags.envelope, confine: &spec, read: read},
+			execPlan{netGrant: flags.netGrant, envelope: flags.envelope, read: &gate.ReadAudit{Enforcement: "classifier", Net: true}})
+	}
+	if refusal != "" {
+		logf("daemon read refused: %s; nothing ran", refusal)
+		auditReadDenied(audit, cmd, "lane2:admit:"+refusal, exitNoPermVal, flags)
+		return exitNoPermVal
+	}
+	if lane2AfterAdmitHook != nil {
+		lane2AfterAdmitHook(&plan)
+	}
+	spec := lane2Spec(pin, requires, &plan)
+	read := &gate.ReadAudit{Enforcement: "daemon-read", Profile: spec.Profile, Pinned: pin.valid, AcceptFS: spec.AcceptFS, RequiresConfinement: requires}
+	return routeRead(audit, cmd, approval, reveal, pin, requires, execPlan{netGrant: flags.netGrant, envelope: flags.envelope, confine: &spec, lane2: plan.argv, execPath: plan.binary.path, read: read},
+		execPlan{netGrant: flags.netGrant, envelope: flags.envelope, argv: plan.argv, execPath: plan.binary.path, read: &gate.ReadAudit{Enforcement: "daemon-read", Net: true}})
+}
+
+// lane2AfterAdmitHook runs, in tests only, between a daemon read's admission
+// and its jail, to replace an admitted object at a fixed point. Production
+// leaves it nil; TestLane2TrustDefaults guards that.
+var lane2AfterAdmitHook func(*lane2Execution)
+
+// routeRead attempts the jail with jailed and applies the outcome table: the
+// read ran there, the session ended, it is denied, or it falls back once to
+// the unconfined fallback plan, which never reached the command before.
+func routeRead(audit *gate.AuditLogger, cmd, approval string, reveal bool, pin pinState, requires bool, jailed, fallback execPlan) int {
+	flags := readFlags{netGrant: jailed.netGrant, envelope: jailed.envelope}
+	rc, res, setupErr := execAndAudit(audit, cmd, "read", approval, reveal, jailed)
 	route := routeAttempt(pin.valid, requires, res, setupErr)
 	switch {
 	case route.kernel:
 		return rc
 	case route.cancelled:
-		auditReadDenied(audit, cmd, route.reason, exitCancelled, res.Transport)
+		auditReadDenied(audit, cmd, route.reason, exitCancelled, flags, res.Transport)
 		return exitCancelled
 	case !route.fallback:
 		logf("read jail unavailable: %s", route.line)
-		auditReadDenied(audit, cmd, route.reason, exitNoPermVal, res.Transport)
+		auditReadDenied(audit, cmd, route.reason, exitNoPermVal, flags, res.Transport)
 		return exitNoPermVal
 	}
 	if sessionContext != nil && sessionContext.Err() != nil {
-		auditReadDenied(audit, cmd, "cancelled", exitCancelled, res.Transport)
+		auditReadDenied(audit, cmd, "cancelled", exitCancelled, flags, res.Transport)
 		return exitCancelled
 	}
-	// The command never started, so running it once, classifier-only, is
-	// its first run. Nothing removes network here.
-	fallback := &gate.ReadAudit{Enforcement: "classifier", Net: true, JailAbsent: route.jailAbsent}
-	rc, _, _ = execAndAudit(audit, cmd, "read", approval, reveal, execPlan{read: fallback})
+	// The command never started, so running it once, unconfined, is its
+	// first run. Nothing removes network here.
+	fallback.read.JailAbsent = route.jailAbsent
+	rc, _, _ = execAndAudit(audit, cmd, "read", approval, reveal, fallback)
 	return rc
 }
 

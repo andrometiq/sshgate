@@ -12,6 +12,14 @@ published; entries are ordered newest-first by version.
 
 ### Added
 
+- **Gate support for per-read signed network grants** (read jail #22 P4.2). A
+  verified `Net=true` read runs in a strict jail with network; an unavailable
+  jail or an unmet clause refuses it with exit 77. `SSHGATE_JAIL` reports
+  `net_grants=true`.
+- **`SSHGATE_READ1 confined[,net] <cmd>`**, an unsigned read envelope that
+  requires a strict jailed run on either signer tier. It never grants network:
+  `net` requires a valid `net=allow` pin at admission, or exit 77. Executed-read
+  and denial audits carry `envelope` and `net_grant` to distinguish the sources.
 - **Hosted signer: `--bootstrap-admin <name>`** creates an admin account
   offline, the way `--bootstrap-operator` creates an operator: a TOTP secret
   generated in the process, written once to a 0600 artifact. Admins read the
@@ -41,6 +49,26 @@ published; entries are ordered newest-first by version.
 
 ### Security
 
+- **Network grants cover reads only.** A grant on an admin verb, write or
+  unknown command is denied before dispatch (exit 77,
+  `gate: network grant covers reads only`). Signed inner read envelopes are
+  denied with `gate: the read envelope is unsigned-only`. A daemon-read verb
+  refuses either a signed grant or an envelope `net` flag (exit 77,
+  `gate: network is not available for daemon-read verbs`), whatever the pin or
+  jail availability. An envelope with `confined` alone still permits a daemon
+  read in its jail without network.
+- **The `systemctl`/`docker` read verbs are admitted before they run** (read
+  jail #22 Phase 3). A typed grammar decides which lines are these verbs, and
+  the gate runs its own canonical command: long flag spellings, a fixed binary
+  path, and a prefix that fixes the daemon (`--no-pager --no-ask-password` for
+  `systemctl`, `--host=unix://<socket>` for `docker`, the pin's `docker_socket`
+  when set). The client binary, its ELF interpreter, its library search paths
+  and the daemon socket must be owned by root (a pinned `docker_socket`: by the
+  gate's user) and replaceable by no other user. An untrusted client,
+  interpreter or search path, or a missing or mis-owned daemon socket, refuses
+  the read with exit 77 (`gate: daemon read refused: <check>; nothing ran`);
+  before, the read ran, or ran and failed to connect. The verbs run from `/`
+  with `TMPDIR=/dev/shm`.
 - **Hosted signer: wrong TOTP codes are limited per account and stored.**
   Each account has two buckets of ten wrong codes, each getting one try back
   every 2.4 hours: `signin` (code sign-in and `/auth/totp/verify`) and
@@ -76,6 +104,30 @@ published; entries are ordered newest-first by version.
 
 ### Changed
 
+- **The `systemctl`/`docker` read verbs now run in the read jail,** in a
+  narrower form: Unix stream sockets to their pinned daemon only (from Landlock
+  ABI 9), `EXECUTE` only on the client and its interpreter, no `memfd`, and
+  never network, whatever the pin. A host pinned `net=allow` runs them jailed
+  without network instead of refusing them. Like any read, one on a pinned host
+  whose jail is Absent or has an unmet clause, or on any host whose jail is
+  Failed, is now denied (exit 77) where before it ran outside the jail; only an
+  unpinned host without the jail runs them unjailed. A daemon restart that
+  recreates its socket between admission and the jail fails that one read
+  (exit 77, `jail:failed:lane2id:…`).
+- **Fewer lines count as `systemctl`/`docker` read verbs.** A line outside the
+  new grammar is no longer one of these verbs and runs as an ordinary read
+  instead (jailed, it cannot reach the daemon; on an unpinned host without the
+  jail, classifier-only as before):
+  - `docker info`, which runs the CLI's plugins;
+  - `systemctl is-enabled`, which runs a helper program for a SysV-only service.
+    In the jail plain `systemctl is-enabled <unit>` fails (`Failed to connect to
+    bus`); `systemctl --root=/ is-enabled <unit>` or
+    `SYSTEMD_OFFLINE=1 systemctl is-enabled <unit>` gives the same answer as an
+    unjailed run. The gate does not rewrite the command;
+  - `--format` other than `json` or `table`; `docker top` with more than one
+    argument; `systemctl` `--type`, `--state`, `--lines` or `--property` on a
+    verb that does not use them, and list values such as `--type=service,socket`
+    or `--state=a,b`.
 - **Hosted signer: schema version 9 (`totp_lockout`)**, applied at the first
   start. An older binary refuses a version-9 database. To go back, stop the
   service, run `DROP TABLE totp_lockout; DELETE FROM schema_migrations WHERE
@@ -220,9 +272,6 @@ not a tagged release, and not the v0.2 milestone (see `docs/ROADMAP.md`).
   cannot hide refuses the read), and the pin sets network. A damaged pin
   refuses every read. **Upgrading:** a leftover `jail-floor` with no `jail` pin
   refuses every read until the host is re-pinned or the file is removed.
-- **On a host pinned `net=allow`, the `systemctl`/`docker` read verbs are
-  refused** (exit 77): they run outside the jail, and such a host requires
-  confinement. They move into the jail in a later phase.
 - **On Ubuntu with the AppArmor userns restriction** each read makes one jail
   attempt, which logs one AppArmor `userns_create` denial. Install an AppArmor
   profile for the gate, accept classifier-only reads, or pin the host to refuse

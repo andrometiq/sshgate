@@ -5,11 +5,14 @@ This is a part-by-part guide to testing SSHGate. The standing invariant is:
 > `go test ./...` stays green at every commit **with no sudo, Docker, network,
 > systemd or CGO**.
 
-Three groups of tests sit outside that unit gate, each behind a build tag or a
+Four groups of tests sit outside that unit gate, each behind a build tag or a
 make target:
 
 - **Docker integration** — the red-team live test under `internal/redteam` and
   the suite under `tests/integration` (see §11).
+- **Installed user journey** — `tests/journey`, tagged `journey`, runs the real
+  installer, systemd signer and MCP against two SSH targets on a disposable
+  privileged Docker host (see §11.1).
 - **The kernel read jail** — the jail's acceptance matrix and mutation proof need
   a Linux host with unprivileged user namespaces and Landlock, and some lanes need
   root on a disposable machine (see §12).
@@ -44,11 +47,12 @@ All the make targets that run tests or checks:
 | `make release-gate` | the **only** target that writes `dist/gate/`: a reproducible gate build with the pinned toolchain, checked to contain no test hooks | network access the first time (Go downloads the pinned toolchain) | at release only |
 | `make test-integration` | the Docker suites (§11) | Docker | exercising real `sshd` |
 | `make smoke` | `scripts/smoke-fresh-install.sh` (keyless first-run startup) | — | fresh-user regression |
-| `make e2e` | `preflight test-integration smoke` | Docker | after a large build / before release |
+| `make test-journey` | `scripts/test-journey.sh` (§11.1) | disposable amd64 Linux host, Docker Compose, cgroup v2; explicit privileged opt-in | every PR / push and release |
+| `make e2e` | `preflight test-integration smoke test-journey` | same disposable host as journey | after a large build / before release |
 | `make test-jail` | the read jail's acceptance matrix, non-root lane (§12) | Linux with unprivileged user namespaces that can mount, Landlock, FUSE | any change to the jail or the gate's read path |
 | `make test-jail-root` | the same matrix as root | root on a **disposable** machine | same |
 | `make test-jail-mutate MUTATE=<IDs>` | the mutation proof: removes protections and checks a named test catches each (§12) | as `test-jail` (root lane: run it as root) | when you add or touch a jail protection |
-| `make test-fidelity-smoke` | compares jailed and unjailed output of `ps`, `top`, `pgrep`, `ss` | as `test-jail` | jail changes |
+| `make test-fidelity-smoke` | compares jailed and unjailed output of `ps`, `top`, `pgrep`, `ss` | as `test-jail`, plus a reachable Docker daemon and the `sqlite3` and `git` CLIs (a missing tool fails as `SETUP:`) | jail changes |
 | `make selftest-testjail`, `make selftest-jailmut` | self-tests of the jail test runner and the mutation harness | — | when you change the jail test tooling |
 
 The standing gates are also listed in `docs/E2E-TEST-STRATEGY.md`. The rule of
@@ -87,7 +91,7 @@ is structurally avoided:
 | Never required | How it's avoided |
 | --- | --- |
 | **sudo / root** | Permission assertions run as the ordinary test user; tests that depend on unix perms being *enforced* skip when `os.Geteuid() == 0` (root bypasses mode bits — see §10). Components that refuse to run as root are tested via `assertNonRoot()`, not by actually being root. |
-| **Docker** | Docker-backed tests are integration-tagged under `internal/redteam` and `tests/integration`, so plain `go test ./...` excludes them. |
+| **Docker** | Docker-backed tests are integration-tagged under `internal/redteam` and `tests/integration`, and journey-tagged under `tests/journey`, so plain `go test ./...` excludes them. |
 | **network** | Every "socket" is a Unix-domain socket on `t.TempDir()` or a loopback `127.0.0.1:0` listener. The three HTTP collaborators (Telegram Bot API, OpenAI-compatible LLM, hosted v2 signer) are faked with `httptest.Server` on loopback. The MCP server uses the SDK **in-memory** transport — no TCP at all. |
 | **systemd** | Nothing under test talks to systemd. The signer's single-instance guarantee is a `flock` on a lockfile in `t.TempDir()` (`TestFlockOrFail_SecondLockBlocks`), not a unit. |
 | **CGO** | `sqlite` is pure-Go: `modernc.org/sqlite` in `go.mod` (no `mattn/go-sqlite3`). Plain `go test ./...` passes with `CGO_ENABLED=0`. CGO is only pulled in by `-race`. |
@@ -128,8 +132,7 @@ single-call indirections:
 
 - `gateDirFn` / `homeDirFn` — `src/gate/cmd/sshgate-gate/main.go` (`var gateDirFn`, `var homeDirFn`)
 - `executeCommand` (`main.go`) and the read router's seams in
-  `src/gate/cmd/sshgate-gate/readjail.go`: `forceNetGrant` (stands in for a signed network grant
-  until the signed wire carries one), `readSpecHook` (forces a Landlock ABI or a setup failure),
+  `src/gate/cmd/sshgate-gate/readjail.go`: `readSpecHook` (forces a Landlock ABI or a setup failure),
   `hostFactsFn`, `pinUIDFn`, `jailPinFn`, `sealFn` (the seal of a jailed read) and
   `resetVerbEnv` (the `SSHGATE_JAIL` environment reset); the in-process test binary
   records the last two instead of sealing itself or clearing its environment. The
@@ -139,7 +142,24 @@ single-call indirections:
   `rehearsalObserveHook`. Doctor's are `fixturesFn` (the fixtures and the rehearsal behind the
   `rehearser` interface), `mountOfFn` and `describeMountsFn`. The gate legs that need the gate in its own process
   set the same seams through the test binary's `SSHGATE_TEST_GATE` mode (`jail_testmain_test.go`);
-  the gate itself never reads them from the environment.
+  the gate itself never reads them from the environment. `testGateConfig.HostFPs` supplies
+  host fingerprints through `hostKeyFPsFn` for real signed grants; `Absent` forces Landlock
+  unavailable (and takes precedence over `ABI`). The old `forceNetGrant` seam is gone. `envelopeParsedHook` runs
+  between parsing and admission; `readAdmittedHook` runs after the one pin snapshot, so tests
+  can change the pin on either side of admission and check the network decision.
+- The daemon-read seams in `src/gate/cmd/sshgate-gate/lane2.go` and `lane2admit.go`:
+  `lane2BinDirs` (where the client is looked up), `lane2TrustedUIDs` (the owners admission
+  trusts, `{0}` in production) and `lane2SystemEndpoints` (the default daemon sockets).
+  `withLane2Seams` sets all three for a test (the test's binary directory, root plus the test
+  user, and test-owned listening sockets) and restores them. `lane2AfterAdmitHook` (in
+  `readjail.go`, nil in production) lets an identity leg replace an admitted object between
+  admission and the jail. These are trust decisions, so `TestLane2TrustDefaults` checks their
+  initialisers in the source and fails on any assignment, in-place change or address-taking of
+  them outside `_test.go` files.
+  Subprocess tests pass `testGateConfig.Lane2` (binary directory, trusted owners and daemon
+  sockets) from the test-only `__jailtest_lane2fixtures` sentinel. `Lane2IsolationDir`
+  excludes host clients in the negative control; the fixture's `ps-connect` mode sends a
+  nonce to the parent-owned listener to prove the client reached the fake daemon.
 - `dialWithCtx` — `src/mcp/sign/client.go` (`var dialWithCtx`)
 - `randRead` — `src/signer/daemon.go` (`var randRead`)
 - `dialAgentSock`, `parsePrivateKey` — `src/mcp/tools/add_server.go` (package vars)
@@ -295,8 +315,12 @@ Without a jail spec, `executor.go` runs `exec.CommandContext(ctx, "/bin/sh",
 "-c", cmd)` — a real shell. With a jail spec (a read on a jail-capable host), the
 gate re-executes itself to build the jail, and the jailed worker then runs
 `/bin/sh` (`src/gate/confine/doc.go`); those paths are tested in §12, not here.
-The fixed `systemctl`/`docker` read verbs run shell-free through
-`ExecArgvWithRedaction`. `executor_test.go` genuinely shells out and depends on
+The fixed `systemctl`/`docker` read verbs run shell-free: in their own jail
+(the worker execs the admitted client with the argv from fd 3), or, as the
+unconfined fallback, through `ExecArgvWithRedaction`. Their jail legs use the C
+client `src/gate/cmd/sshgate-gate/testdata/lane2client`, never the race-built
+test binary, whose modes (`sg-<mode>.<nonce>`) report argv and env, run a
+plugin, a memfd copy or the loader, and connect to sockets the leg lists. `executor_test.go` genuinely shells out and depends on
 coreutils being present: `TestExec` runs `echo hello` and asserts stdout
 `"hello\n"`; a large-output case runs `yes x | head -c 65536`; a timeout case
 runs `sleep 10`. This is the one place the unit suite assumes a POSIX `/bin/sh`
@@ -609,6 +633,39 @@ The full list of make targets is the table in §0.
 
 ---
 
+### 11.1 Installed user journey
+
+Run `JOURNEY_ALLOW_PRIVILEGED=1 make test-journey` only on a disposable amd64
+Linux VM with Docker Compose and cgroup v2, without host secrets. The privileged
+controller can access host disks. Commit the candidate before acceptance: the
+installer uses bundled HEAD, not uncommitted production changes. The same opt-in
+is needed for `make e2e`, which now includes this target.
+
+Preparation uses the network; execution uses only an internal Docker network
+and fake Telegram on controller loopback. The journey covers installation,
+Tier-1 refusal, immediate and late approval, denial, expiry/post-expiry taps,
+restart and secret transfer. It asserts classifier fallback, not kernel jail
+coverage. Missing infrastructure fails rather than skips.
+
+The `journey` CI job runs every PR and push on Ubuntu 24.04, with a 28-minute
+combined preparation/test step inside a 40-minute job. The suite's own go test
+timeout is 20 minutes, so it fires before the step limit and its stack dump
+reaches the log. Checkout and Go setup are capped at 2 and 3 minutes, teardown
+at 3, and artifact upload at 1. Evidence is written incrementally, so a killed
+run still leaves it. The script stages modules,
+the toolchain and fake API binary, then builds the image before running tests;
+its temporary state and cleanup trap span both phases. Require it in branch protection. Only Go modules
+and build results are cached by OS/arch/toolchain/`go.sum`, never installed state.
+`JOURNEY_ARTIFACT_DIR/main-evidence.json` holds bounded (8 MiB), redacted evidence;
+CI uploads only this file on failure, with seven-day retention. No keys, tokens,
+secret fixtures or raw journals are uploaded. Evidence is collected before
+teardown; the runner traps exits and CI always attempts leftover cleanup.
+
+See [E2E-TEST-STRATEGY.md](E2E-TEST-STRATEGY.md#installed-user-journey-disposable-runner-only)
+and [the fixture guide](../tests/journey/fixtures/README.md) for the full contract.
+
+---
+
 ## 12. The kernel read jail test system
 
 The read jail (`src/gate/confine/`, see [THREAT-MODEL.md](THREAT-MODEL.md)) is
@@ -624,8 +681,12 @@ them.
   namespaces that can mount (on Ubuntu 24.04 that means
   `kernel.apparmor_restrict_unprivileged_userns=0` or an AppArmor profile for the
   test binaries), Landlock, seccomp, `/dev/fuse` and `fusermount3`, at least two
-  CPUs, and both `dash` and `bash`. The CI workflow `.github/workflows/jail.yml`
-  shows a complete runner setup.
+  CPUs, a live system bus at `/run/dbus/system_bus_socket`, both `dash` and
+  `bash`, and a C compiler (`cc`): the daemon-read legs build
+  their test clients from `src/gate/cmd/sshgate-gate/testdata/lane2client`. The
+  `docker` client at `/usr/bin/docker` (no daemon needed) for
+  `TestLane2DockerHostContact`, which checks it dials exactly the admitted socket. The
+  CI workflow `.github/workflows/jail.yml` shows a complete runner setup.
 - **Root lane (`make test-jail-root`):** everything above, run as root, plus
   systemd, `systemd-mount`, loop devices, `losetup`, `mkfs.ext4`, `binfmt_misc`,
   `useradd` and `userdel`, and host `CAP_SYS_NICE`. **Use a disposable VM or
@@ -660,14 +721,26 @@ read router's decision tables (`TestPhase2Tables`) and its gate legs
 (`TestJailMatrixPhase2`, `TestGateBinaryNetworkPin`), the in-process read's
 recorded seal (`TestInProcessReadLeavesDumpable`), the `SSHGATE_JAIL` verb through
 the real binary (`TestGateBinaryJailVerb`), and the real binary's `gate doctor`
-rehearsal and `--pin` on the host (`TestDoctorRehearsalRealHost`), and the seal's
-documented residual: a same-uid process outside the jail still reaches the jailed
-command (`TestSealResidualJailedCommandReachable`). The two tests that prove
+rehearsal and `--pin` on the host (`TestDoctorRehearsalRealHost`), the seal's
+documented residual (a same-uid process outside the jail still reaches the jailed
+command, `TestSealResidualJailedCommandReachable`), and the jailed
+daemon-read rows that need a working jail (`TestLane2HeldFDsClosedJailed`,
+`TestLane2DockerHostContact`). The two tests that prove
 classifier-only reads on a host with Ubuntu's AppArmor userns restriction
 (`TestRunReadClampHostRunsClassifierOnly`, `TestGateBinaryClampHostClassifierOnly`) are not
 in this target, which needs a working jail; `make test` runs them, and CI requires them to pass
 on `ubuntu-latest`. It
 then checks the combined log against the case manifest (see 12.4).
+
+Phase-4 decision legs run under `TestPhase4Tables/{native,abi1}` and effect legs under
+`TestJailMatrixPhase4/{native,abi1}`. Their manifest is `proof_cases_phase4_test.go` and
+protections are in `phase4_registry_test.go`, both in `src/gate/confine`. The renamed
+`G-NET-NO-FALLBACK` and `G-NET-UNMET` legs remain under `TestJailMatrixPhase2/{native,abi1}`;
+they now use real signed grants. `TestGateBinaryNetGrant` uses the production gate and
+host-key loader: unjailed controls can change a file and connect to loopback; jailed grant
+and envelope reads cannot change the file, and only the grant connects on an unpinned host.
+The runner requires PASS lines for both Phase-4 roots and this binary test. Root and FUSE
+legs remain owed at the Phase-4 phase-end; the non-root results do not complete that gate.
 
 Some fast checks need no jail at all:
 
@@ -719,7 +792,12 @@ and `TestDistGateHasNoMutationBuild` checks the committed one.
   control, the jailed attempt, the outside observation) and prints exactly one
   `PROOF-COMPLETE` line when it finishes. `PROOF-OMITTED` needs a declared reason
   (CI accepts only lane reasons) and `PROOF-RESIDUAL` must name an accepted
-  residual. `make test-jail` and `make test-jail-root` check their logs against
+  residual from `harness.DocumentedResiduals` (each tied to THREAT-MODEL). A
+  case's `ResidualABIs` fixes, on the host that judges it, which lanes report a
+  residual instead of completing: for example the daemon-read socket pin is a
+  residual in the ABI-1 lane and natively below Landlock ABI 9. A residual in any
+  other lane, a completion in a residual lane, or a residual where a mutation
+  was expected to show its effect fails the run. `make test-jail` and `make test-jail-root` check their logs against
   the case manifest, so free-text omissions give no coverage.
 - **Phase-end gate.** On a disposable runner, run both lanes in CI mode and keep
   their evidence:
