@@ -340,12 +340,12 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 	// before any Telegram tap, so the agent always supplies a justification the
 	// human can weigh.
 	if in.Reveal {
+		if in.Async {
+			return RunOutput{}, errors.New("tools: async is not supported with reveal:true (revealed secrets must not be stored in the durable executor journal); omit async to run synchronously")
+		}
 		if strings.TrimSpace(in.Reason) == "" {
 			return RunOutput{Denial: newDenial(VerdictRevealNeedsReason)},
 				errors.New("tools: reveal requires a non-empty reason (a SECRET-REVEAL exposes raw secret values to the agent; the human approver needs to know why)")
-		}
-		if in.Async {
-			return r.runAsync(ctx, in.Alias, entry, in.Command, true, in.Reason, "", in.MaxOutputBytes)
 		}
 		// The reveal route is intentional, not a misclassification — no reason.
 		return r.runWrite(ctx, in.Alias, entry, in.Command, true, in.Reason, "", cap)

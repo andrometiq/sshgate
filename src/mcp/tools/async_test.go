@@ -401,3 +401,31 @@ func TestStatusProbesExecutorSocket(t *testing.T) {
 		t.Fatalf("ExecutorSocket down = %+v; want unreachable & not configured", outDown.ExecutorSocket)
 	}
 }
+
+// TestRunAsyncRevealRejectedOQ2 pins owner ruling OQ2 (2026-10-18, oq2:reject):
+// run(async:true, reveal:true) is refused at input validation before any
+// executor or signer call and points the caller to synchronous run.
+func TestRunAsyncRevealRejectedOQ2(t *testing.T) {
+	t.Parallel()
+	ex := &fakeExecutor{}
+	r, _, _ := newAsyncRunner(t, ex, false)
+
+	for _, cmd := range []string{"cat /etc/app/secret.env", "touch /tmp/secret"} {
+		out, err := r.Run(context.Background(), tools.RunInput{
+			Alias:   "srv",
+			Command: cmd,
+			Reason:  "Need secret value",
+			Reveal:  true,
+			Async:   true,
+		})
+		if err == nil {
+			t.Fatalf("cmd=%q: expected OQ2 refusal for async:true + reveal:true, got out=%+v", cmd, out)
+		}
+		if !strings.Contains(err.Error(), "synchronous") {
+			t.Fatalf("cmd=%q: error %q should point to synchronous call", cmd, err.Error())
+		}
+	}
+	if len(ex.submits) != 0 {
+		t.Fatalf("executor received %d submits for rejected async+reveal; want 0", len(ex.submits))
+	}
+}
