@@ -186,7 +186,9 @@ You've confirmed a cause. Only now do you touch a write. The method for the fix:
    the change is reversible-sensitive (config edits: copy the file first, then
    validate with the service's own checker like `nginx -t` before reloading).
 3. **Batch them.** Put every write of the one logical fix into
-   `sshgate.run_batch` so the whole fix is **one Telegram tap**, not N taps —
+   `sshgate.run_batch` with a clear one-line `reason` (required, 1–500 bytes,
+   shown to the approver marked as unverified; plain reads need none) so the
+   whole fix is **one Telegram tap**, not N taps —
    the human may be reached via the approval channel but is **not watching
    live**, so respect their attention. (Mechanics: see `debugging-remote-servers`
    §Fixes and §Cost shape.)
@@ -194,7 +196,8 @@ You've confirmed a cause. Only now do you touch a write. The method for the fix:
    approving the prompt on their phone runs it in order. Wait for their "go".
 5. **Repetitive write session?** If the fix is really a long series of writes
    the human can't tap one-by-one (a migration, an overnight cleanup),
-   `sshgate.request_grant` for a *narrow* `scope=commands` window instead — but
+   `sshgate.request_grant` (also requiring a one-line `reason`) for a *narrow*
+   `scope=commands` window instead — but
    that itself needs a distinct human **STANDING GRANT tap**, so surface the
    exact command set first. Drop it with `revoke_grant` the moment you're done.
 6. **Verify.** After the batch runs, re-run the ONE read that proves the cause

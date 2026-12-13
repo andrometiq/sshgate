@@ -119,7 +119,9 @@ does. No surprises.
 Two shapes, pick by how the session will run:
 
 **A) One `run_batch` tap (default).** The whole ordered write set goes in a
-single `sshgate.run_batch(alias, commands[])`. One Telegram tap approves every
+single `sshgate.run_batch(alias, commands[], reason)` (`reason` is required for
+any write batch: one line, 1–500 bytes, shown to the approver marked as
+unverified). One Telegram tap approves every
 write in it; each command is still individually signed and audited. Keep
 `stop_on_error` at its default (true for a write batch) so an early failure
 aborts before later steps run against a broken half-state. This is the right
@@ -129,7 +131,7 @@ choice when you can present the plan and the user is available to tap once.
 span many separate writes over a stretch where the user can't tap each — an
 overnight bring-up, an iterative configure-test-reconfigure loop — request a
 grant instead: `sshgate.request_grant(alias, scope, commands?, duration_hours,
-reason?)`. **This still needs the human's tap** — a distinct "STANDING GRANT"
+reason)` (`reason` is required). **This still needs the human's tap** — a distinct "STANDING GRANT"
 approval; you can never self-grant. State the **scope and expiry** explicitly
 when you ask:
 

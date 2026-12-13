@@ -202,19 +202,27 @@ differs by tier: [docs/approval-architecture.md](docs/approval-architecture.md).
 
 The MCP server gives the agent exactly eleven tools:
 
-| Tool | What it does | Approval |
-|------|--------------|----------|
-| `run` | Run one command on a server | Writes: one tap |
-| `run_batch` | Run several commands in order | All writes in the batch share one tap |
-| `list_servers` | List registered servers and each one's tier | None |
-| `status` | Signer health and reachability of every server | None |
-| `ping` | Cheap reachability check of one server | None |
-| `revoke_server` | Remove the gate and SSHGate's key from a server | One tap |
-| `request_grant` | Ask for a standing grant: matching writes auto-sign for up to 24 hours | One tap to grant |
-| `revoke_grant` | Drop a server's standing grant | None |
-| `list_grants` | Show the grants the signer holds | None |
-| `update_gate` | Replace a server's gate binary with the verified build | One tap, on a distinct banner |
-| `transfer` | Move a secret file between two servers, end-to-end encrypted, so the agent never sees it | One tap (Tier 2 only) |
+| Tool | What it does | Approval | Reason |
+|------|--------------|----------|--------|
+| `run` | Run one command on a server | Writes / reveals / `network:true`: one tap | Required for writes, reveals and `network:true` reads; none for plain reads |
+| `run_batch` | Run several commands in order | All writes in the batch share one tap | Required if the batch has any write; none for all-read batches |
+| `list_servers` | List registered servers and each one's tier | None | None |
+| `status` | Signer health and reachability of every server | None | None |
+| `ping` | Cheap reachability check of one server | None | None |
+| `revoke_server` | Remove the gate and SSHGate's key from a server | One tap | Required |
+| `request_grant` | Ask for a standing grant: matching writes auto-sign for up to 24 hours | One tap to grant | Required |
+| `revoke_grant` | Drop a server's standing grant | None | None |
+| `list_grants` | Show the grants the signer holds | None | None |
+| `update_gate` | Replace a server's gate binary with the verified build | One tap, on a distinct banner | Required |
+| `transfer` | Move a secret file between two servers, end-to-end encrypted, so the agent never sees it | One tap (Tier 2 only) | Required |
+
+Every approval-gated request requires a one-line `reason` (1–500 bytes, shown to the approver
+marked as unverified); plain reads need none.
+
+Admin (`revoke_server`, `update_gate`) and `transfer` results carry `execution_status`:
+`indeterminate` means the action may have run — do not re-run it; ask a human to check the host
+(`sshgate status`, and for revoke the registry). A refused `transfer` send means nothing was
+transferred, and a `revoke_server` that failed partway may have left the server unreachable.
 
 Adding a server is **not** an agent tool. Provisioning uses the human-only `sshgate` CLI
 (`sshgate pubkey`, `sshgate add`), so the agent can never widen its own reach. Standing grants,
@@ -231,7 +239,7 @@ Claude Code also gets slash commands: `/sshgate:setup`, `/sshgate:status`, `/ssh
 phone notification is sent.
 
 **Write, one tap.** *"Restart nginx on prod-db."* The agent calls
-`run(alias="prod-db", command="systemctl restart nginx")` and your phone shows:
+`run(alias="prod-db", command="systemctl restart nginx", reason="Restart nginx after config update")` and your phone shows:
 
 ```
 🔐 SSHGate approval — prod-db
@@ -325,8 +333,8 @@ clearly marked approval. A standing grant never covers a reveal. Design and limi
 
 ## Approving a gate update
 
-`update_gate(alias)` replaces a server's gate binary in place with one signed approval, instead of
-a full re-provision. The agent supplies only the alias. The MCP hashes the gate binary staged on
+`update_gate(alias, reason)` replaces a server's gate binary in place with one signed approval, instead of
+a full re-provision. The agent supplies only the alias and a one-line `reason`, never bytes or a hash. The MCP hashes the gate binary staged on
 your laptop, the approval banner shows that exact SHA-256, and the gate re-hashes what it receives
 and refuses a mismatch. So what is installed is what you approved.
 

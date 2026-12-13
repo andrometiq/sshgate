@@ -39,7 +39,11 @@ for the single approval. Do not call `run_batch` until you have surfaced
 this plan.
 
 Call `mcp__sshgate__run_batch` with
-`{ "alias": "<alias>", "commands": ["<cmd1>", "<cmd2>", ...] }`.
+`{ "alias": "<alias>", "commands": ["<cmd1>", "<cmd2>", ...], "reason": "<one-line rationale>" }`.
+Input `reason` is required (1–500 bytes, single line, shown to the approver
+marked as unverified; one reason covers the whole batch) whenever the batch
+contains any write; all-read batches need none. (Omitting `reason` on a write
+batch returns `reason_required` before any signer call.)
 
 `stop_on_error`, when you leave it out, depends on what the batch holds:
 - **A batch with at least one write** stops on error, but only a WRITE's
@@ -83,9 +87,15 @@ re-interpret it as a command failure:
   re-submit; ask why and propose alternatives.
 - **`timeout`** (exact token) — no tap landed inside the approval window. The
   request expired; offer to re-run so a fresh prompt is sent.
-- **verdict unknown** (starts with `verdict_unknown:`) — the signer decided
-  but the answer was lost; a human may have denied it. Do NOT auto-retry;
-  check `/sshgate:status` and the Telegram thread first.
+- **approval pending** (full sentence; `denial.verdict_class == "approval_pending"`)
+  — `reason` reads `Approval request … is still pending …` because the
+  synchronous wait budget ended while the approval was still pending (or the
+  signer was busy). Do NOT blindly resubmit; check `/sshgate:status` and the
+  approval thread first.
+- **verdict unknown** (starts with `verdict_unknown:`) — a v2 submit answer was
+  lost and remained unsettled after `Get` (the request may be pending, approved,
+  or denied). Do NOT auto-retry; check `/sshgate:status` and the Telegram
+  thread first.
 - **signer unreachable** (full sentence) — one of two shapes, already
   disambiguated in the text: `no signer configured (Tier-1 read-only). …` →
   there is no signer at all; a human runs `/sshgate:setup`, then re-tiers each
@@ -144,8 +154,13 @@ Some exit codes come from the gate itself (not the remote command). Call
 them out per command instead of treating them as a generic command failure:
 
 - **77 on a read — read jail unavailable.** The gate refused to run the
-  read because it could not confirm or set up the host's kernel read jail;
-  the command did not run. The result's stderr contains
+  read because it could not confirm or set up the host's kernel read jail. On
+  an unsigned read the command did not run, with one exception: if stderr says
+  the read may have started, the jail failed after reporting itself ready, so
+  the command may have run and its result is not trusted — pass that warning on
+  to the user. (On a signed step, stderr is not execution evidence, so exit 77
+  with this line still counts as executed with `read_jail_unavailable`
+  remediation and no retry advice.) The result's stderr contains
   `gate: read jail unavailable`. (Inside a batch there is no per-command
   `denial` object for this; the stderr line is the signal.) Do NOT retry and
   do NOT tell the user to add a signer: reads on that host are refused the
@@ -159,7 +174,11 @@ them out per command instead of treating them as a generic command failure:
   none yet) and re-tier it by hand. Re-run the batch after the re-add.
 - **65 — signature rejected.** The signature was present but invalid or
   expired — usually clock skew between laptop and remote, or a stale approval.
-  Retry once; if it persists, check the clocks on both ends.
+  Retry once **only** if it was the first executed step of the batch — never
+  re-run a batch after earlier writes already executed (check
+  `executed_ordinals`; a pre-dispatch window expiry returns
+  `expired_unexecuted` with `stop_do_not_retry` and lists executed ordinals).
+  If it persists, check the clocks on both ends.
 - **70 — gate configuration error.** The gate could not read its signer
   pubkey file, or the file has an insecure mode. A human must fix it on the
   host.

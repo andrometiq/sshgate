@@ -12,19 +12,25 @@ per fix, and no surprises.
 
 Your tool surface is exactly eleven tools:
 
-| Tool | What it does | Approval |
-|---|---|---|
-| `sshgate.list_servers` | Registered aliases, with host, user and tier | none |
-| `sshgate.run` | One command. Reads run directly; a write asks for a tap | write: one tap |
-| `sshgate.run_batch` | A list of commands; all its writes share one tap | one tap for all writes |
-| `sshgate.ping` | Is ONE server reachable right now (short probe) | none |
-| `sshgate.status` | Signer health plus reachability of every server | none |
-| `sshgate.request_grant` | Ask for a standing grant (tap-free write window) | its own tap |
-| `sshgate.revoke_grant` | Drop a grant early | none |
-| `sshgate.list_grants` | List live grants | none |
-| `sshgate.update_gate` | Signed update of the gate binary on a server | its own tap |
-| `sshgate.transfer` | Move a secret file between two servers, end-to-end encrypted | its own tap |
-| `sshgate.revoke_server` | Remove SSHGate from a server and forget the alias | its own tap |
+| Tool | What it does | Approval | Reason |
+|---|---|---|---|
+| `sshgate.list_servers` | Registered aliases, with host, user and tier | none | none |
+| `sshgate.run` | One command. Reads run directly; a write, reveal or `network:true` read asks for a tap | write/reveal/`network:true`: one tap | required for writes, reveals & `network:true` reads; none for plain reads |
+| `sshgate.run_batch` | A list of commands; all its writes share one tap | one tap for all writes | required if batch has any write; none for all-read batches |
+| `sshgate.ping` | Is ONE server reachable right now (short probe) | none | none |
+| `sshgate.status` | Signer health plus reachability of every server | none | none |
+| `sshgate.request_grant` | Ask for a standing grant (tap-free write window) | its own tap | required |
+| `sshgate.revoke_grant` | Drop a grant early | none | none |
+| `sshgate.list_grants` | List live grants | none | none |
+| `sshgate.update_gate` | Signed update of the gate binary on a server | its own tap | required |
+| `sshgate.transfer` | Move a secret file between two servers, end-to-end encrypted | its own tap | required |
+| `sshgate.revoke_server` | Remove SSHGate from a server and forget the alias | its own tap | required |
+
+Every approval-gated request requires an input `reason` (one line, 1–500 bytes,
+shown to the approver marked as unverified; one reason covers the whole
+request). Plain reads need none. Do not confuse input `reason` with the output
+`reason` field (which names why a command counted as a write or why it was
+denied).
 
 Most debugging uses the first three.
 
@@ -141,16 +147,20 @@ itself, not just in the classifier. What this means for you:
   classifier only. You can't see which one applies; a human can check with
   `~/.sshgate-gate/gate doctor` on the host.
 
-If a read comes back with **exit 77 and stderr `gate: read jail unavailable`**
-(in `run`, the denial class is `read_jail_unavailable`), nothing ran: the gate
-could not confirm or set up the jail (or the host is pinned to require it and
-lacks it), and in that case it never falls back to running the read unjailed.
-The one exception is a line saying the read may have started: the jail failed
-after reporting itself ready, so the command may have run and its result is not
-trusted. Pass that warning on to the user; don't call it "nothing ran".
-Don't retry, because every read on that host fails the same
-way until it is fixed. Tell the user to run `~/.sshgate-gate/gate doctor` on
-the host. Writes are not affected.
+If a command comes back with **exit 77 and stderr `gate: read jail unavailable`**
+(in `run`, the denial class is `read_jail_unavailable`), on an unsigned read
+nothing ran: the gate could not confirm or set up the jail (or the host is
+pinned to require it and lacks it), and in that case it never falls back to
+running the read unjailed. The one exception is a line saying the read may have
+started: the jail failed after reporting itself ready, so the command may have
+run and its result is not trusted. On a signed route (`signed_write` or
+`signed_reveal`), stderr is not execution evidence, so exit 77 with this line
+still counts as executed (`failed`, in `executed_ordinals`) with
+`read_jail_unavailable` remediation and no retry advice. Pass that warning on
+to the user; don't call it "nothing ran". Don't retry, because every read on
+that host fails the same way until it is fixed. Tell the user to run
+`~/.sshgate-gate/gate doctor` on the host. Ordinary writes are not blocked by a
+broken read jail.
 
 ## Fixes: the batched part
 
@@ -169,7 +179,9 @@ Approving the prompt on your phone runs them in order. Reply "go" to
 proceed, or tell me what to change.
 ```
 
-Wait for the user's go. Then call `sshgate.run_batch` with the same list.
+Wait for the user's go. Then call `sshgate.run_batch` with the same list and a
+concise one-line `reason` (required whenever any step is a write; shown to the
+approver marked as unverified).
 
 `stop_on_error` defaults to **true** for a batch that contains any write: the
 batch stops at the first **write** that exits non-zero, so a failed `nginx -t`
@@ -202,8 +214,8 @@ When you expect **many writes** on one server while the user can't tap each
 one (an overnight maintenance run, a long unattended build), request a
 standing grant instead:
 
-- **`sshgate.request_grant(alias, scope, commands?, duration_hours, reason?)`**
-  only *asks*. The user approves a distinct "STANDING GRANT" message. You can
+- **`sshgate.request_grant(alias, scope, commands?, duration_hours, reason)`**
+  only *asks* (`reason` is required). The user approves a distinct "STANDING GRANT" message. You can
   never grant yourself. Once approved, matching writes are signed without a
   tap until the grant expires.
 - **`scope`:** prefer `commands`: only the exact strings you list (exact match,
@@ -236,11 +248,11 @@ secret between servers, use `transfer` instead.
 
 ## Moving a secret file: `transfer`
 
-`sshgate.transfer(src_alias, src_path, dest_alias, dest_path, mode?)` copies one
+`sshgate.transfer(src_alias, src_path, dest_alias, dest_path, reason, mode?)` copies one
 file from one registered server to another without the secret ever reaching
-you. The source gate encrypts it for the destination; the MCP relays only
+you (`reason` is required). The source gate encrypts it for the destination; the MCP relays only
 ciphertext; the destination gate decrypts and writes it. You get back only
-metadata (`xfer_id`, byte count).
+metadata (`xfer_id`, byte count) and `execution_status`.
 
 - Paths are absolute. `mode` is optional and only `0600` is accepted today.
   The file is replaced atomically if it exists. The limit is 8 MiB.
@@ -250,6 +262,9 @@ metadata (`xfer_id`, byte count).
 - `src/dest server not registered for transfer` means that server has no
   transfer key yet. The user runs `sshgate xfer-register <alias>` on their
   machine; then retry.
+- **Outcome rules:** a refused send means nothing was transferred (`failed_not_started`).
+  If `execution_status` is `indeterminate`, the write may have landed — do not
+  re-run; ask a human to check the destination host (`sshgate status`).
 
 Prefer `transfer` to `cat`-with-reveal plus a write: it keeps the value out of
 your context and the logs.
@@ -257,23 +272,29 @@ your context and the logs.
 ## Updating a server's gate: `update_gate`
 
 When a gate change (a new redaction rule, a classifier fix) must reach an
-already-registered server, call **`sshgate.update_gate(alias)`**. You supply
-only the alias, never bytes or a hash. The MCP hashes the gate binary the
+already-registered server, call **`sshgate.update_gate(alias, reason)`**. You supply
+only the alias and a one-line `reason`, never bytes or a hash. The MCP hashes the gate binary the
 operator staged locally, and the user approves a distinct "GATE BINARY UPDATE"
 message bound to that SHA-256. It refuses and writes nothing on a hash
-mismatch, a wrong-architecture binary or a read-only server. It onboards no
-new server and is never covered by a grant.
+mismatch, a wrong-architecture binary or a read-only server (exit 65 is a
+deterministic binary-check refusal — do not retry). It onboards no
+new server and is never covered by a grant. The result carries `execution_status`:
+if `indeterminate`, the update may have been applied — do not re-run; ask a human
+to check the host (`sshgate status`).
 
 ## Removing a server: `revoke_server`
 
-Use **`sshgate.revoke_server(alias)`** only when the user explicitly asks to
-remove SSHGate from a server. After one approval, the gate removes its
+Use **`sshgate.revoke_server(alias, reason)`** only when the user explicitly asks to
+remove SSHGate from a server (`reason` is required). After one approval, the gate removes its
 `authorized_keys` line (keeping a backup at
 `~/.ssh/authorized_keys.sshgate-revoke-backup`) and its `~/.sshgate-gate/`
 directory, and the alias is dropped from the registry. After that you can't
 reach the server at all, and only a human can re-add it. A read-only (Tier-1)
 server is refused before any tap; a human removes it by hand
-(`sshgate revoke <alias>` prints the steps).
+(`sshgate revoke <alias>` prints the steps). The result carries
+`execution_status`: if `indeterminate`, the revoke may have run — do not re-run,
+and ask a human to check the host (`sshgate status`) and the registry; a revoke
+that failed partway may have left the server unreachable.
 
 ## Long-running tasks: launch detached, then poll
 
@@ -328,15 +349,19 @@ When a command does not run, `run` and `run_batch` return a structured
 | `verdict_class` | Meaning | What to do |
 |---|---|---|
 | `approval_denied` | The user tapped Deny | Don't resubmit. Ask why and propose an alternative. |
-| `approval_timeout` | No tap within the 5-minute window | Resubmit the same call **once**. If it times out again, ask the user when they can approve. |
-| `verdict_unknown` | The signer decided, but the answer never arrived; it may have been a Deny | Don't auto-retry. Check `sshgate.status` and ask the user what they tapped. |
-| `bad_signature` | Exit 65: signature expired or invalid (clock skew, stale approval) | Resubmit once. If it fails again, check the host clock. |
+| `approval_timeout` | No tap within the approval window | Resubmit the same call **once**. If it times out again, ask the user when they can approve. |
+| `approval_pending` | Sync wait budget ended while the approval is still pending (or busy) | Don't blindly resubmit; check `sshgate.status` and the approval thread with the user. |
+| `verdict_unknown` | Approval outcome could not be confirmed (v2 reconcile lost or v1 `run(network:true)` / reveal+network undelivered) | Don't auto-retry. Check `sshgate.status` and ask the user what they tapped. |
+| `expired_unexecuted` | Step's signature window closed before dispatch | Don't re-run blindly (`stop_do_not_retry`); check `executed_ordinals` first so earlier writes aren't duplicated. |
+| `execution_indeterminate` | Action may have run (`indeterminate`) | Don't re-run. Ask a human to check the host (`sshgate status`, and for revoke the registry). |
+| `bad_signature` | Exit 65: signature expired or invalid (clock skew, stale approval) | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. |
 | `missing_signature` | Exit 77 on a write: the host has no signer key, or the signature was missing | Don't retry. Check `sshgate.status`; a human fixes the tier. |
 | `read_only_server` | Write to a Tier-1 server | See the read-only section above. |
-| `read_jail_unavailable` | Exit 77 on a read: the jail could not be set up | Don't retry. A human runs `~/.sshgate-gate/gate doctor`. |
+| `read_jail_unavailable` | Exit 77: the jail could not be set up (on a signed route, stderr is unverified and the step still counts as executed) | Don't retry. A human runs `~/.sshgate-gate/gate doctor`. |
 | `no_signer_configured` | No signer installed yet | The user runs `/sshgate:setup`. |
 | `signer_permission` | The signer runs, but this session isn't in the `sshgatesigner` group yet (normal right after the first setup) | Stop. The user logs out and back in, restarts Claude Code fully and runs `/mcp`. The daemon is not dead. |
 | `signer_unreachable` | The signer socket exists but doesn't answer | Stop. The user checks `systemctl status sshgate-signer-telegram` and `journalctl -u sshgate-signer-telegram -n 50`. |
+| `reason_required` | Approval-gated call missing a valid one-line `reason` (1–500 bytes) | Resend with a clear one-line `reason`. |
 | `reveal_needs_reason` | `reveal=true` without a reason | Resend with a real reason. |
 
 In `run_batch`, a denied or timed-out approval returns `denied: true`, no
@@ -394,8 +419,8 @@ old path. Fix it."
 3. `sshgate.run prod-db "ls -la /etc/letsencrypt/live/"` → the new directory
    is `new-domain`.
 4. Show the plan (the four writes from **Fixes** above) and wait for "go".
-5. `sshgate.run_batch` with those four commands: one tap covers all four.
-   Each command is still signed separately and audited.
+5. `sshgate.run_batch` with those four commands and a one-line `reason`: one
+   tap covers all four. Each command is still signed separately and audited.
 6. `sshgate.run prod-db "systemctl status nginx"` → confirm the reload
    worked and the log shows no errors.
 

@@ -28,15 +28,21 @@ Before calling the tool, tell the user verbatim:
 
 (A standing grant never auto-signs a revoke; it always needs a tap.)
 
-Then call `mcp__sshgate__revoke_server` with `{ "alias": "<alias>" }`.
+Then call `mcp__sshgate__revoke_server` with
+`{ "alias": "<alias>", "reason": "<concise one-line rationale>" }`.
+Input `reason` is required (1–500 bytes, single line, shown to the approver
+marked as unverified; omitting it returns `reason_required` before any signer
+call).
 
 Surface the tool's output:
 
+- `execution_status` — execution outcome (`succeeded`, `failed`,
+  `failed_not_started`, `indeterminate`, etc.).
 - `remote_cleaned` (bool) — did the gate confirm `SSHGATE_REVOKED` on the remote?
 - `registry_removed` (bool) — was the alias dropped from `~/.config/sshgate/servers.json`?
 - `message` — human-readable summary from the tool.
 
-On success (both bools true), print:
+On success (both bools true and `execution_status == "succeeded"`), print:
 
 ```
 ✓ Revoked '<alias>'.
@@ -44,18 +50,25 @@ On success (both bools true), print:
   Run /sshgate:status to confirm.
 ```
 
-If the tool returns an error, print it verbatim. Common failure
-modes — surface but do not invent fixes:
+If the tool returns an error or non-succeeded `execution_status`, surface it
+verbatim. Common failure modes — surface but do not invent fixes:
 
+- **`indeterminate` (`execution_indeterminate`)** → the revoke may have run.
+  **Do NOT re-run.** Ask a human to check the host (`sshgate status`) and the
+  local registry (`~/.config/sshgate/servers.json`).
+- **Failed partway** → a revoke that failed after dispatch may have left the
+  server unreachable (for example, `authorized_keys` modified before cleanup
+  finished). Do not blindly re-run; ask a human to check the host (`sshgate
+  status`) and the registry.
 - **Read-only (Tier 1) server** → refused before any tap. A Tier-1 gate
   has no signer pubkey, so it could never verify a signed revoke. A human
   removes it by hand; `sshgate revoke <alias>` (the human CLI) prints the
   exact steps and changes nothing itself. The error text says the same.
-- Telegram approval denied or timed out → say so; ask the user if
-  they want to retry.
-- Remote unreachable → the registry entry stays; tell the user the
-  alias is still listed locally and they can re-run revoke later or
-  edit `~/.config/sshgate/servers.json` by hand.
+- Telegram approval denied or timed out → say so; for a denial do not
+  re-submit, and for a timeout ask the user if they want to retry.
+- Remote unreachable before dispatch (`failed_not_started`) → the registry
+  entry stays; tell the user the alias is still listed locally and they can
+  re-run revoke later or edit `~/.config/sshgate/servers.json` by hand.
 - Alias not registered → surface verbatim; suggest
   `/sshgate:status` to see what is registered.
 

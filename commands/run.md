@@ -24,7 +24,13 @@ Alias must match [a-z][a-z0-9-]{0,30}.
 
 …and stop. Do not prompt inline.
 
-Call `mcp__sshgate__run` with `{ "alias": "<alias>", "command": "<command>" }`.
+Call `mcp__sshgate__run` with `{ "alias": "<alias>", "command": "<command>" }`
+(adding `"reason": "<one-line rationale>"` whenever the command is a write, a
+network read, or `reveal` is set). Plain reads need no `reason`; writes,
+network reads, and reveals require a one-line `reason` (1–500 bytes, shown to
+the approver marked as unverified; omitting it fails before any signer call
+with `reason_required` for writes, `network_needs_reason` for `network:true`
+reads, or `reveal_needs_reason` for `reveal:true`).
 
 The tool also accepts optional inputs this slash command does not set on
 its own. Use them only when the user asks:
@@ -34,7 +40,7 @@ its own. Use them only when the user asks:
 - `reveal` + `reason` — run this one command with output redaction turned
   off, so raw secret values reach the agent. It always needs its own
   Telegram approval (even for a read) and `reason` must be non-empty; the
-  approver sees it.
+  approver sees it marked as unverified.
 
 The tool classifies the command (the result carries a top-level `kind`
 field, `"read"` or `"write"`):
@@ -109,11 +115,14 @@ them out instead of treating them as a generic command failure:
 
 - **77 on a read — read jail unavailable.** The gate refused to run the
   read because it could not confirm or set up the host's kernel read jail.
-  The command did not run, with one exception: when the line says the read
-  may have started, the jail failed after reporting itself ready, so the
-  command may have run and its result is not trusted. Keep that warning in
-  what you tell the user; never report such a read as "nothing ran".
-  stderr contains `gate: read jail unavailable`
+  On an unsigned read the command did not run, with one exception: when the line
+  says the read may have started, the jail failed after reporting itself ready,
+  so the command may have run and its result is not trusted. On a signed route
+  (`signed_write` or `signed_reveal`), stderr is not execution evidence, so an
+  exit 77 with this line still counts as executed with `read_jail_unavailable`
+  remediation and no retry advice. Keep that warning in what you tell the user;
+  never report such a command as "nothing ran". stderr contains
+  `gate: read jail unavailable`
   and the result's `denial.verdict_class` is `read_jail_unavailable`.
   This happens when the host's jail pin is damaged (or a 0.1.x
   `jail-floor` is left with no pin), when jail setup fails, or when the
@@ -138,7 +147,9 @@ them out instead of treating them as a generic command failure:
   the re-add.
 - **65 — signature rejected.** The signature was present but invalid or
   expired — usually clock skew between laptop and remote, or a stale approval.
-  Retry the command once; if it persists, check the clocks on both ends.
+  Retry once for a single `run` write (first executed step); if it persists,
+  check the clocks on both ends. (A pre-dispatch window expiry returns
+  `expired_unexecuted` with `stop_do_not_retry`.)
 - **70 — gate configuration error.** The gate could not read its signer
   pubkey file, or the file has an insecure mode. A human must fix the file
   on the host.

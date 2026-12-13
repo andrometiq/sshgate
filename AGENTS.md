@@ -17,30 +17,38 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
 
 ## Agent tool surface (exactly eleven tools)
 
-- `run(alias, command)`: one command on a registered server.
-- `run_batch(alias, commands[])`: several commands; writes bulk-approve in one Telegram tap.
+- `run(alias, command, reason?, reveal?, network?, max_output_bytes?)`: one command on a registered
+  server. Plain reads run freely with no `reason`. Writes, reveals and `network:true` reads require
+  `reason` (one line, 1–500 bytes, shown to the approver marked as unverified).
+- `run_batch(alias, commands[], reason?, stop_on_error?, max_output_bytes?)`: several commands;
+  writes bulk-approve in one Telegram tap. `reason` is required when the batch contains any write
+  (one reason covers the whole batch); all-read batches need none.
 - `list_servers()`: registered aliases, each with its `read_only` tier.
 - `status()`: signer health and reachability of every server, each with its `read_only` tier.
 - `ping(alias)`: READ-class reachability probe of one server. No approval, no signer, no tap;
   cheaper than `status`, which fans out across every server.
-- `revoke_server(alias)`: uninstall the gate from a server (needs Telegram approval).
-- `request_grant(alias, scope, commands?, duration_hours, reason?)`: ask for a standing grant
+- `revoke_server(alias, reason)`: uninstall the gate from a server (needs Telegram approval and
+  `reason`).
+- `request_grant(alias, scope, commands?, duration_hours, reason)`: ask for a standing grant
   so matching writes auto-sign for a window (≤ 24h). A human approves it separately; the
-  agent can only request one.
+  agent can only request one, and `reason` is required.
 - `revoke_grant(alias)`: drop a server's standing grant (de-escalation, always safe, no approval).
 - `list_grants(alias?)`: the signer's live standing grants (read-only, no approval).
-- `update_gate(alias)`: signed, in-place update of the gate binary on a registered server. The
-  agent supplies only the alias, never bytes or a hash. The MCP hashes the operator's locally
-  staged gate binary and the operator approves a distinct "GATE BINARY UPDATE" banner bound to
-  that SHA-256. Fail-closed: a hash mismatch, wrong-arch binary or Tier-1 host refuses and
-  writes nothing. It is audited, onboards no new server, and a grant never auto-signs it.
-- `transfer(src_alias, src_path, dest_alias, dest_path, mode?)`: move a secret file between two
-  registered servers, end-to-end encrypted through the gate (default mode `0600`). The agent
-  gives only aliases and absolute paths, never keys, fingerprints or an id. The MCP relays only
-  ciphertext, so the plaintext never reaches the agent or any log; you get metadata only (xfer
-  id, byte count). One "SECRET TRANSFER" approval covers both legs; a grant never auto-signs
-  it; Tier-1 servers are refused before any tap. Both endpoints must be registered for transfer,
-  and it needs the local (Tier-2) Telegram signer: the hosted (Tier-3) signer fails closed.
+- `update_gate(alias, reason)`: signed, in-place update of the gate binary on a registered server
+  (requires `reason`). The agent supplies only the alias and a one-line `reason`, never bytes or a
+  hash. The MCP hashes
+  the operator's locally staged gate binary and the operator approves a distinct "GATE BINARY
+  UPDATE" banner bound to that SHA-256. Fail-closed: a hash mismatch, wrong-arch binary or
+  Tier-1 host refuses and writes nothing. It is audited, onboards no new server, and a grant
+  never auto-signs it.
+- `transfer(src_alias, src_path, dest_alias, dest_path, reason, mode?)`: move a secret file
+  between two registered servers, end-to-end encrypted through the gate (default mode `0600`;
+  requires `reason`). The agent gives only aliases and absolute paths, never keys, fingerprints
+  or an id. The MCP relays only ciphertext, so the plaintext never reaches the agent or any log;
+  you get metadata only (xfer id, byte count). One "SECRET TRANSFER" approval covers both legs;
+  a grant never auto-signs it; Tier-1 servers are refused before any tap. Both endpoints must be
+  registered for transfer, and it needs the local (Tier-2) Telegram signer: the hosted (Tier-3)
+  signer fails closed.
 
 ## Operating a server
 
@@ -52,14 +60,32 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
   3. Queue fixes into `run_batch` so the user approves them in ONE tap. ALWAYS show the user
      the planned writes before calling it.
   4. After fixes, re-run a read health check.
+- **Input `reason`:** every call that needs approval (`run` write, reveal or `network:true` read,
+  `run_batch` with any write, `revoke_server`, `update_gate`, `request_grant`, `transfer`) requires
+  a one-line `reason` (1–500 bytes, no newlines or control characters; one reason covers the whole
+  request).
+  The approver sees it marked as unverified, so state plainly what you are doing and why. Plain
+  reads need no `reason`. Do not confuse input `reason` with the output `reason` field (which
+  explains why a command counted as a write or why it was denied).
 - A Telegram denial is final. Never re-submit a denied write; ask why and propose alternatives.
 - Never log MCP tool args that contain user-supplied secrets to stdout.
+- **Admin and transfer `execution_status`:** `revoke_server`, `update_gate` and `transfer`
+  results carry `execution_status`.
+  - `indeterminate` means **may have run**: do not re-run; ask a human to check the host
+    (`sshgate status`, and for revoke the registry).
+  - A refused `transfer` send means nothing was transferred.
+  - A `revoke_server` that failed partway may have left the server unreachable.
 - **Phantom-live grant.** If `request_grant` errors or times out, the grant may still be live.
   Call `list_grants` before re-requesting: a re-request prompts the human twice and risks a
   double grant.
-- **Verdict undelivered** (`the signer decided but the response did not arrive; a human may
-  have DENIED this`): do NOT auto-retry. Check `status` and the Telegram approval thread, and
-  resubmit only once you confirm it was not a denial.
+- **Uncertain approval / verdict undelivered:**
+  - On the v2 approval path (all six approval-gated tools), a lost submit or answer reconciles
+    by `Get` against the signer rather than re-submitting blindly. If a call ends
+    `approval_pending`, `verdict_unknown` or `execution_indeterminate`, do NOT auto-retry: check
+    `status` and the approval thread, and confirm with a human before acting.
+  - Legacy v1 "Verdict undelivered" (`the signer decided but the response did not arrive; a human
+    may have DENIED this`) now applies only to `run(network:true)` and reveal+network: do NOT
+    auto-retry; check `status` and the Telegram thread first.
 
 ## Provisioning is human-only
 
@@ -94,7 +120,11 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
 - Gate deny exit codes come back annotated. **77** = missing signature, or the host has no
   signer pubkey (Tier-1): check `status`; with no signer, the user runs `/sshgate:setup` and
   re-tiers as above (a bare re-add of a registered alias is refused). **65** = bad or expired
-  signature, usually clock skew or a stale approval: retry once.
+  signature (usually clock skew or a stale approval): retry once **only** if it was the first
+  executed step of a `run`/`run_batch` write — never re-run a batch after earlier writes already
+  executed (check `executed_ordinals`; a pre-dispatch window expiry returns `expired_unexecuted`
+  with `stop_do_not_retry` and lists executed ordinals). For `update_gate`, exit 65 is a
+  deterministic binary-check refusal — do not retry.
 - **Read jail.** On hosts with unprivileged user namespaces and Landlock, reads run in a
   kernel jail: they cannot change host files, reach Unix-socket daemons (a few fixed
   `systemctl`/`docker` read verbs reach their own daemon, in a narrower jail without
@@ -108,11 +138,13 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
   host's client or daemon socket failed the gate's ownership checks: don't retry. Hosts without the
   jail run reads classifier-only, with network, unless the operator pinned the host. A read denied with 77 and `read jail unavailable` means the pin is
   damaged, or the host's jail could not be set up (or is missing on a pinned host, or for
-  a read that must run confined). Nothing ran, with one exception: if that line says the read
-  may have started (the jail failed after reporting itself ready), the command may have run and
-  its result is not trusted, so pass that warning on to the user as it is. Either way, don't
-  retry; a human runs
-  `~/.sshgate-gate/gate doctor` on the host, and pins it with `gate doctor --pin --net=deny`
+  a read that must run confined). On an unsigned read nothing ran, with one exception: if that
+  line says the read may have started (the jail failed after reporting itself ready), the command
+  may have run and its result is not trusted, so pass that warning on to the user as it is. On a
+  signed route (`signed_write` or `signed_reveal`), stderr is never execution evidence: an exit
+  77 with `read jail unavailable` still counts as executed (`failed`, in `executed_ordinals`)
+  with `read_jail_unavailable` remediation and no retry advice. Either way, don't retry; a human
+  runs `~/.sshgate-gate/gate doctor` on the host, and pins it with `gate doctor --pin --net=deny`
   (or `--net=allow`). Details: `docs/THREAT-MODEL.md`.
 - `transfer` failing with `src/dest server not registered for transfer`: that endpoint has no
   transfer key on the signer. The user runs `sshgate xfer-register <alias>`, then you retry.

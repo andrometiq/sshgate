@@ -163,7 +163,9 @@ a write (one tap, or the grant in step 1). The honest current pattern:
 
 1. **Request a scoped standing grant** so the launch **auto-signs** without a
    live tap — the human isn't watching:
-   `sshgate.request_grant(alias, scope="commands", commands=[…], duration_hours=<small>, reason="unattended install")`.
+   `sshgate.request_grant(alias, scope="commands", commands=[…], duration_hours=<small>, reason="unattended install")`
+   (`reason` is required for `request_grant` and for any write `run`/`run_batch`:
+   one line, 1–500 bytes, shown to the approver marked as unverified).
    Grant matching is **exact-string, no patterns**: `commands` must contain
    verbatim, character-for-character, the **exact string you will pass to
    `sshgate.run`** — i.e. the full wrapped launch line
