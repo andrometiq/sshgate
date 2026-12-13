@@ -34,17 +34,20 @@ v0.1.6 contains the shipped baseline listed under *Already shipped* below,
 **The next milestone is v0.2, the "daily-usable" release. It is not cut.** v0.2
 is tagged only when its release gates pass:
 
-- **#22 read jail** — the remaining phases (network as a permission, the host
-  pin, labels, daemon-read verbs inside the jail) are work item 1 of
-  [BUILD-PLAN.md](BUILD-PLAN.md).
+- **#22 read jail** — Phases 1–2 shipped in v0.1.5–v0.1.6; Phases 3–4 (admitted
+  daemon reads, per-read signed network grants, `SSHGATE_READ1`) are merged to
+  `main`; Phases 5–7 remain in work item 1 of [BUILD-PLAN.md](BUILD-PLAN.md).
 - **#76 approval-assist and #65 async approval** — work item 2 of
-  [BUILD-PLAN.md](BUILD-PLAN.md). Hosted deny-all moves to v0.3 (owner decision
+  [BUILD-PLAN.md](BUILD-PLAN.md): built and verified on the integration branch
+  (`feat/76-65-approval-lifecycle`), covering durable v2 approvals, AI advisory
+  assist, Linux async executor + 13-tool MCP surface, E59 queue metrics, and
+  v2 integration/journey suites. Hosted deny-all moves to v0.3 (owner decision
   2026-11-01).
-- **CI green** on every workflow, including the jail lanes on GitHub's runners.
-- **The combined release checks** — cross-review and integration of the
-  outstanding fixes, `make preflight`, `make e2e`, the jail test lanes, and a
-  public-hygiene review, followed by one coordinated version, changelog and
-  distribution cut.
+- **CI green** on every workflow, including the jail and `journey` lanes on
+  GitHub's runners.
+- **The combined release checks** — final triple-lens and independent review,
+  `make preflight`, `make e2e`, the jail test lanes, and a public-hygiene
+  review, followed by one coordinated version, changelog and distribution cut.
 
 The one interim step is the v0.1.6 point release (a code line on `main`, not a
 tag), which shipped read-jail phase 2 and two security fixes; no other interim

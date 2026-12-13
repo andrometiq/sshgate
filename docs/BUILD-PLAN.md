@@ -39,174 +39,75 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 
 ## Current state
 
-### Release v0.2: status 2026-12-06
+### Release v0.2: status 2026-12-13
 
-This section is the current status of v0.2. It was written when the build was wound up on
-2026-12-06, so that anyone can finish v0.2 from the repository alone. The step statuses further
-down describe `main`; work on other branches is listed here and is marked `done` there only when
-it reaches `main`. "Merged" below means merged into the integration branch
-`feat/76-65-approval-lifecycle`, not into `main`. S:n cites a line of the spec as it stands at
-the end of the wind-up.
+This section tracks the current status of v0.2 across `main` and the v0.2
+integration branch `feat/76-65-approval-lifecycle`. The step statuses further
+down describe `main`; work on `feat/76-65-approval-lifecycle` is marked `done`
+there when it merges to `main`.
 
-**What works today.**
-- `main` is v0.1.6 (`01d6d8d`, untagged, like v0.1.5): the shipped baseline and #22 Phases 1–2,
-  plus two security fixes carried over from the integration branch. The hosted signer-server
-  reads its API key and bootstrap files only if it owns them, and `golang.org/x/crypto` v0.55.0
-  fixes an SSH client hang (a host that drops the connection after the session opens) and a crash
-  (a malformed exit status). `dist/gate/` was rebuilt for it. Install from `main`.
-- The integration branch holds almost all of work item 2, but **v0.2 is not release-complete**.
-  The executor is not wired into production and does not yet run admin or transfer jobs
-  (C2f–C2i), its contention gate is not met, and the release gate below has not been run. Don't
-  install from it.
-- Working and tested on the integration branch:
-  - the v2 approval lifecycle in the local Telegram signer (durable store at `journal_root`) and in
-    the hosted signer's human plane, with the hosted proxy (A12);
-  - all six approval-using MCP tools on the v2 sync path (A13b, on A13c's shared `jobplan`);
-  - Telegram `/pending`, `/deny_all` (up to 12 parts, one confirm button) and `/cancel` (D1a, D1b);
-  - hosted admin setup again: `--bootstrap-admin` and the installer's
-    `SIGNER_SERVER_BOOTSTRAP_ADMIN`, with owner-checked bootstrap files (ADM);
-  - the hosted TOTP lockout, `--clear-totp-lock` and step-up on cancel with a 5-minute grace
-    (ADM-L);
-  - executor command jobs end to end in tests (C2 commits a–e), the executor's process fault
-    cutpoints, and output bodies stored as files beside a facts-only job record (C2 body files);
-  - #22 P4.0, and the signer and MCP sides of the per-read network permission: P4.3 (lane S) and
-    P4.4 (lane M).
+**What is built and verified.**
+- **`main`** holds v0.1.6 plus the merged and VM-verified #22 Phases 3 and 4
+  (admitted daemon reads, per-read signed network grants, `SSHGATE_READ1`
+  envelope) and the `feat/journey-e2e` test infrastructure. `main` has not been
+  pushed or tagged yet (`pub:wait` — publishes with the v0.2 cut).
+- **`feat/76-65-approval-lifecycle`** has `main` merged in and completes **all
+  of Work Item 2** (#76 approval-assist and #65 async approval lifecycle):
+  - **Phase A (complete):** `approvalplan`, `approvalwire`, `approvalreview`,
+    `assist`, local `lifecycle`, hosted `sqlitestore` (migration 7–9) and
+    `hosted` v2 engine/UI/admin bootstrap/TOTP lockout, hosted proxy (A12),
+    `jobplan` (A13a/A13c), all six approval-using MCP tools on v2 sync (A13b)
+    plus A13b-docs, and A0b gate closure verification (zero `go list -deps`
+    diff in `sshgate-gate` vs `main`).
+  - **Phase B (complete):** B0 `securestate`, B1s/B1f/B1w local durable store
+    and single-owner directory `flock`, B2 `/renotify`, restart matrix, and
+    SIGTERM durability.
+  - **Phase C (complete):** C1 `executorwire` + `sshgate-executor` store, C2
+    command/admin/transfer job engine + body files + contention gate cleared +
+    production wiring & Q3 goldens (C2a–C2i), C3 13-tool MCP async surface +
+    `execclient` + OQ2 `async+reveal` rejection, C4 systemd-user packaging +
+    Makefile/closure gates, C5a Docker async E2E suite (`async_e2e_test.go`),
+    and C5b/J5 v2 journey suite updates (`tests/journey/`).
+  - **Phase D (complete):** D1a/D1b Telegram `/pending`, `/deny_all`, `/cancel`;
+    D2 hosted v2 UI, pagination, and step-up cancel (hosted deny-all deferred
+    to v0.3 per owner decision 2026-11-01); D3 E59 queue metrics across local
+    signer, executor, hosted structured logs, and MCP `status`, plus
+    `THREAT-MODEL.md`, retention/storage docs, K7 disclosure, E23 integrator
+    note, and `CHANGELOG.md`.
 
-**Scope.** v0.2 is the rest of work item 1 (the read jail, #22 Phases 3–7), all of work item 2
-(the approval lifecycle, #76 and #65) with **all six approval-using MCP tools on the v2 path**
-(owner decision 2026-11-01, gap ruling R-Q3), and green CI including the journey job. Hosted
-deny-all is v0.3 (R-Q4), and v0.2 takes no new cuts (W-1). Everything else waits for v0.3
-([ROADMAP.md](ROADMAP.md)). Detailed plans: [plans/v0.2/](plans/v0.2/README.md).
+**Remaining before tagging v0.2.**
+1. **#22 Phases 5–7** (work item 1): parked on owner answers to O1–O5 in
+   [read-jail-p5-plan.md](plans/v0.2/read-jail-p5-plan.md) (and
+   [read-jail-p6-p7-plan.md](plans/v0.2/read-jail-p6-p7-plan.md)).
+2. **Release gate:** merge `feat/76-65-approval-lifecycle` into `main`, run CI
+   (`tests`, `jail`, `journey`, `verify-gate`) green, run `make release-gate`
+   at the v0.2 version cut, and complete the cold-install outside-tester check.
 
-**Where the plans are.**
-- Spec: [approval-lifecycle-spec.md](plans/v0.2/approval-lifecycle-spec.md).
-- Lane contracts and dated lane rulings: [wave3-lanes.md](plans/v0.2/wave3-lanes.md) (§2 graph,
-  §3 contracts, §3.6 the Q3 port lanes, rulings at the end).
-- Every ruling and owner decision:
-  [wave3-gap-rulings.md](plans/v0.2/wave3-gap-rulings.md). The latest are in its last section,
-  "Rulings 2026-12-06 — wind-up fold", grouped by lane.
-- Designs: [q3-tool-port-design.md](plans/v0.2/q3-tool-port-design.md) (folded),
-  [hosted-admin-bootstrap.md](plans/v0.2/hosted-admin-bootstrap.md) (built),
-  [hosted-totp-lockout.md](plans/v0.2/hosted-totp-lockout.md),
-  [c2-body-files.md](plans/v0.2/c2-body-files.md) and
-  [executor-fault-hooks.md](plans/v0.2/executor-fault-hooks.md).
-- How lanes share one machine (the test lock, frozen selectors, overlay-only mutants, the review
-  rhythm): [TESTING.md §13](TESTING.md#13-working-in-parallel-worktrees).
-- The #22 Phase 5 plan (`read-jail-p5-plan.md`, parked on owner questions O1–O5) and the Phases 6–7
-  plan (`read-jail-p6-p7-plan.md`) are in `docs/plans/v0.2/` on `main`; they reach this branch
-  when `main` is next merged in.
+**Branches.**
+- `main`: #22 Phases 1–4 + `journey-e2e` (unpushed until release / owner word).
+- `feat/76-65-approval-lifecycle`: all of Work Item 2 built on top of `main`.
+- `feat/v1.2-redactor`: standing local reference branch (never merged/deleted).
 
-**Merged into the integration branch** (each lane: independent review, an end-of-lane check
-against its full contract, race tests).
-- Earlier waves: B0, A1a (with A1a-net, A1a-fr, A1a-oq1 and A1a-auth), A1b, A2, A3, A4, A5, A6
-  (with A6E, A6R and A6P), A7, A8, A9, A10, A11, A12, A13a, B1s, B1f, B1w, basefix, B2, C1, C4, D2,
-  #22 P4.0 and P4 lanes S (P4.3) and M (P4.4), merged in `db3c213`.
-- C2 commits a–e: executor Submit, the `WaitMany` waiter, command-job `JobNext`/Claim/step/report,
-  retention, and a command job through the hosted proxy under busy.
-- 2026-12-06: the Q3 port fold (`6ca16d8`); two flaky-test fixes (`9e5e0e6`); ADM (`79ac7f4`);
-  A13b c1–c4 with A13c and both review fix rounds (`f6e4f32`); the x/crypto bump and two SSH
-  stream fixes (`b2e47f5`); D1a with D1b (`b66ce7e`).
-- Later on 2026-12-06: ADM-L with its review fix round 1 (`007ccda`); A13b c5–c9 with the fix
-  round for their review (`0bbdf01`); the C2 fault cutpoints and body files with both review fix
-  rounds and the contention diagnosis (`8e2350b`). Both fix rounds were re-checked (GO); A13b's
-  second fix round (`a870bfd`: a flake-free contention pin, wording, and the gate's transfer
-  end-to-end test ported to the v2 path) is merged after them.
-- The wind-up docs (`wi2/docs-windup`, this section) merge last.
+**Open owner decisions.**
+- **#22 Phase 5 questions O1–O5**, listed at the top of
+  [read-jail-p5-plan.md](plans/v0.2/read-jail-p5-plan.md).
+- **Tags and pushes:** `main` and v0.2 wait for the owner's explicit word.
+- **Two optional spec follow-ups** (only if wanted later): retry a Telegram
+  status edit after a 5xx or transport error (D1b); make a received SSH exit
+  status wait for the end of stdout (`x/crypto` follow-up).
 
-**Half built.**
-- **Executor (C2).** Commits a–e, the fault cutpoints, the body-file format, the Step 3 lock-hold
-  fallback + N5 skip (1 s step-marker gate cleared on the real `(*commandActor).commit` path at
-  ext4 p99 0.274–0.373 s), and C2f (executable scope for all admitted kinds) are built on
-  `feat/v02-overnight`. C2g–C2i remain: admin and transfer dispatch, production wiring in
-  `sshgate-executor`, and the goldens.
-- **A13b.** c1–c9 and their fix rounds are built. The real-lifecycle sync cases (S:2038–2040) are
-  not.
-- **#22 Phase 3** (`feat/22-p3`): code complete; phase-end VM runs, the CI union and the merge to
-  `main` are left.
-- **#22 Phase 4.** Its three build lanes map to the steps below: lane G is P4.2 (the gate), lane S
-  is P4.3 (the signer) and lane M is P4.4 (the MCP side). P4.3 and P4.4 are built and merged; they
-  are marked `done` when lane G lands and Phase 4 closes, since P4.4's end-to-end acceptance needs
-  the P4.2 gate. Lane G (`feat/22-p4-g-early`, parked) has its root and FUSE legs left.
-- **The journey test** (`feat/journey-e2e`): the CI `journey` job ran green at the branch tip
-  `bdabdcc` (the `tests` workflow, run 39911715671, 2026-10-23; `jail` and `verify-gate` passed
-  there too). It still needs the v2 journey edits before it merges.
+<details>
+<summary>2026-12-06 wind-up archive (superseded by 2026-12-13 status above)</summary>
 
-**Not started.** C2f–C2i; A13b-docs; C3 (the MCP's async client); C5 (the async integration
-tests); A0b (the absolute gate check); D3 (the `status` surface with queue metrics, including B2's
-future-dated startup count, the hosted log names, THREAT-MODEL additions and the docs); the
-phase-end reviews for Phases A–D; and #22 Phases 5–7 (plans on `main`). Their contracts are in
-[wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.
+- Earlier waves A0–A13c, B0–B2, C1, C2a–C2f, C4, D1–D2, ADM, ADM-L, and
+  `#22` P4.0/P4.3/P4.4 landed on `feat/76-65-approval-lifecycle` by 2026-12-06.
+- Remaining work completed on 2026-12-13: `#22` Phase 3 & Phase 4 VM
+  verification and merge to `main`, `feat/journey-e2e` merge to `main`, C2g–C2i
+  executor admin/transfer/production wiring, A13b-docs, C3 13-tool async MCP
+  surface + OQ2 rejection, C5a Docker async integration E2E, C5b/J5 v2 journey
+  updates, A0b gate closure check, and D3 E59 queue metrics + documentation.
 
-**Where the branches are.**
-- `main`: v0.1.6. The integration branch must merge it before the v0.2 release (next steps).
-- `feat/76-65-approval-lifecycle`: the integration branch; every v0.2 lane is merged here.
-- `wi2/*`: lane branches; their work is in the integration branch. Kept for history; safe to
-  delete after v0.2.
-- `feat/22-p3`: #22 Phase 3 (P3.0–P3.2) with its phase-end review fixes. Needs the phase-end runs
-  on fresh Debian 12, Ubuntu 24.04 and Arch VMs, the CI union, and the merge to `main`.
-- `feat/22-p4-g-early`: lane G, that is P4.2 (G-1b, G-2, G-3, docs), on top of `feat/22-p3`. All
-  non-root mutation cases are killed. It waits for a root jail test run,
-  `sudo make test-jail-root`, for the root and FUSE legs. `feat/22-p4-g` is the older G-1a base;
-  keep it.
-- `feat/journey-e2e`: the real-use journey test (`make test-journey` on that branch), the CI
-  `journey` job and a signer fix for an early tap. Its CI `journey` job ran green at `bdabdcc`
-  (run 39911715671). It merges to `main` and then to integration ahead of C5; when it meets
-  A13b's v2 tools it needs the journey edits in the Q3 port design §4.3a as amended by §8.
-- `wip/a10-5`, `wip/a8-1` (remote copies): older interrupted work. The finished versions are
-  merged; don't use these.
-- `feat/v1.2-redactor`: a reference for a later port, not a merge. It lives only in the
-  maintainer's clone (not on GitHub); keep it.
-
-**Open owner decisions.** Work that needs one of these waits for it.
-- **#22 Phase 5 questions O1–O5**, listed at the top of the Phase 5 plan on `main`.
-- **Release scope and process** (proposed, on hold): gate commits only on serious review findings;
-  merge Phase 3 sooner; move jail Phases 6–7 to a later release. These three points are the whole
-  proposal. Until the owner decides, work follows this plan as written.
-- **Tags.** v0.1.6 is untagged; a tag waits for the owner's word, as does v0.2's. (The darwin build
-  fix it waited on landed at the wind-up.)
-- **Two spec questions, only if the answer is yes:** retry a Telegram status edit after a 5xx or a
-  transport error (D1b; needs an actor change and a spec amendment); make a received SSH exit
-  status wait for the end of stdout (x/crypto follow-up).
-- **Hands on machines.** The Phase 3 phase-end runs need fresh VMs, and lane G needs
-  `sudo make test-jail-root` on a disposable machine.
-- Decided on 2026-12-06, for reference: C2 body files (yes), then find the cause first, then
-  build the named fallback in v0.2; ADM-L D1 = B and D2 = A; the wind-up, with v0.1.6 as the point
-  release. Each is in the rulings file.
-
-**Next steps, in order.**
-1. (Done at the wind-up.) Every lane merged on 2026-12-06 finished its review loop, and the full
-   race suite and `make test-integration` passed on the integration tip after the last merges. The
-   suite caught one test outside the lanes' own packages (`TestXferE2E_GrepTheLogs`), ported in
-   `a870bfd`: run the whole suite after every merge batch, not only the lane's packages.
-2. (Merged on `feat/v02-overnight` @ `e998eb1`; host `make test` for jail/`srcmut`/`lifecycle` still
-   owed before fast-forwarding `feat/76-65-approval-lifecycle`.) Merge `main` (v0.1.6) into the integration branch. A trial merge on 2026-12-06 conflicts in
-   nine files: `CHANGELOG.md` (keep `main`'s `[0.1.6]` entry and this branch's `[Unreleased]`;
-   both sides carry the same macOS-build Fixed line, so keep one), `Makefile` and `README.md`
-   (keep this branch's side: it has the same macOS fix plus the executor and closure targets),
-   `owner_file_test.go` in `src/signer-server/cmd/sshgate-signer-server` (keep this branch's
-   side: its `bootstrapArtifact` has `Role` and `Account`), `docs/BUILD-PLAN.md` (keep this
-   branch's v0.2 status; take `main`'s v0.1.6 facts), and four files in `docs/plans/v0.2/`
-   (`README.md`, `approval-lifecycle-spec.md`, `wave3-gap-rulings.md`, `wave3-lanes.md`: keep this
-   branch's side; `main` holds an older snapshot). The version sites follow `01d6d8d` on `main`
-   (`make verify-dist` checks the manifests). Never hand-merge `dist/gate/`: it is only ever
-   regenerated with `make release-gate`, at the v0.2 cut. Afterwards run `make vet`,
-   `make verify-darwin-build` and the whole race suite.
-3. (Built and measured on `feat/v02-overnight`.) C2: build the fallback. `Load`, `ApplyJobVerified`
-   and `EncodeR2Stored` come off `Service.mu`, so only the record write is serialized (legacy locked
-   branch deleted; single commit path across production and tests). Re-ran `TestExecutorContention`
-   (build tag `sshgate_perf`, driving real `(*commandActor).commit`) three times on ext4 (p99
-   0.355 s, 0.373 s, 0.274 s; max 0.279–0.490 s; tmpfs p99 0.188 s) and recorded the numbers in the
-   spec's C2 contention item and in [c2-body-files.md](plans/v0.2/c2-body-files.md) §13. Also
-   skipped the full `Load` in `retainLocked` for R26-held lost-body jobs (N5), pinned by a
-   load-counter test.
-4. (C2f built on `feat/v02-overnight`.) C2f → C2g → C2h → C2i ([wave3-lanes.md](plans/v0.2/wave3-lanes.md) §3.6), cut from the
-   integration tip. Next: C2g → C2h → C2i.
-5. A13b-docs after A13b; C3 after A13b-docs and C2i's goldens; then C5.
-6. #22: Phase 3's phase-end runs and its merge to `main`; lane G's (P4.2's) root and FUSE legs,
-   then P4.4's end-to-end acceptance against the P4.2 gate, which closes Phase 4 (P4.2–P4.4
-   marked `done`); answer Phase 5's O1–O5 and revise its plan; then Phases 5–7.
-7. Merge `feat/journey-e2e` with the v2 journey edits; then A0b, D3, the phase-end reviews and the
-   release gate.
+</details>
 
 **Open items by lane.** One line each; P2 and P3 are review severities. Each belongs to the lane
 named, or to whoever next edits that code.
@@ -289,8 +190,9 @@ named, or to whoever next edits that code.
 - `AdminOutcome`'s forced-failed path keeps the caller's message; set a failed-path message.
 
 *C2 (executor).*
-- (Done on `feat/v02-overnight`.) The fallback and the re-measure (next steps, step 3) plus the
-  `retainLocked` R26 skip before `Load` (fix round 2 re-check's N5, pinned with a load counter).
+- (Done.) The contention fallback (off-lock `Load`/`ApplyJobVerified`/`EncodeR2Stored`) and
+  re-measure (ext4 p99 0.274–0.373 s) plus the `retainLocked` R26 skip before `Load` (fix round 2
+  re-check's N5, pinned with a load counter).
 - (Done in C2f on `feat/v02-overnight`.) C2f: `TestCommandJobMaximumCaptureAndReportAfterBodyRemoval`
   now uses a progress-resetting stall bound (effect-wait bound) instead of a flat 30 s wall-clock
   deadline.
@@ -376,7 +278,6 @@ named, or to whoever next edits that code.
   the signer process tests can leave `signer-process-test-*` directories under the temp dir.
 - Hosted `claimOnce` mints before its transaction, so a busy Claim discards one signature set. It
   is never returned.
-- `pkg/signerkit/audit_sink.go` names only the legacy-expired outbox event (D3).
 - `Servers.Remove` persists the process's cached registry without reloading, so a concurrent add
   can be lost (Q3 port design §6.3).
 - CI `verify-gate` fails on this branch by design until `make release-gate` at the v0.2 cut.
@@ -421,8 +322,8 @@ named, or to whoever next edits that code.
 - Tag only on the owner's word.
 
 **How to cut v0.2.** In this order. Steps 1–5 run on the integration branch.
-1. Merge `main` into the integration branch first (next steps, step 2), so v0.2 carries v0.1.6 and
-   every later `main` fix.
+1. Ensure `main` is merged into the integration branch (done for #22 Phases 1–4 and `journey-e2e`;
+   re-merge if `main` advances further).
 2. Set `VERSION` to `v0.2.0` and move every version site with it: `.claude-plugin/plugin.json`,
    `server.json` (its two `version` fields and the release download URL),
    `gemini-extension.json`, `packaging/mcpb/manifest.json`, and the current-version lines in
@@ -468,7 +369,7 @@ Before the first tag (v0.2's, or v0.1.6's if that is tagged first):
    then a review, a chunk review before each merge.
 4. A lane's task lists every ruling that names the lane, from both rulings files and its design.
    Step back after a third fix round on the same subsystem.
-5. Start at "Next steps, in order", step 2 (step 1 is done).
+5. Check "Remaining before tagging v0.2" above for the next open step.
 
 ### Shipped baseline
 
@@ -970,8 +871,9 @@ Status: done (root and FUSE legs owed at the Phase 4 phase-end).
 - *Deliverables:* `Net` in `CommandReq` (the socket-wire fields landed in P4.0), replacing the
   daemon's interim refusal; `signAll` copies it into the payload; `HandleSignRequest` rejects `Net` on admin verbs, and rejects a request where any
   command has `Net` unless it is the sole command, has a non-empty `Reason`, and is not an
-  admin verb; it also rejects `Net` on a command `classify.Classify` calls a write; `matchGrant`
-  never auto-signs a network read (`if c.Reveal || c.Net || isAdminVerb(c.Cmd)`); the hosted
+  admin verb; it also rejects `Net` on a command `classify.Classify` calls a write; under OQ3
+  ruling (b) v1 `sign` spends no standing grant at all (neither plain writes nor network reads;
+  the pre-v2 `matchGrant` helper was deleted in A7); the hosted
   signer refuses `Net` before any HTTP call, with the fixed error prefix `net_unsupported:`; on
   the remote-signature path, `respond` decodes each envelope and refuses unless the decoded
   `Cmd`, `Host`, `Reveal` and `Net` equal the request's (the outer `Cmd` check alone does not
@@ -983,12 +885,13 @@ Status: done (root and FUSE legs owed at the Phase 4 phase-end).
   `THREAT-MODEL.md` states: a network grant authorises the exact command on the bound host for
   its admission window (at most 330 s: 300 s of validity plus the 30 s skew allowance) and may
   run more than once in it; expiry limits admission and does not end a running command.
-- *Acceptance:* `TestMatchGrantNeverAutoSignsNet`, `TestHostedRefusesNet`,
+- *Acceptance:* `TestV1GrantNeverAutoSignsPlainOrNet` (replacing the pre-OQ3
+  `TestMatchGrantNeverAutoSignsNet` once v1 `sign` stopped spending grants in A7), `TestHostedRefusesNet`,
   `TestApprovalMessageNetBanner`, `TestApprovalMessageRevealNetBanner`,
   `TestSignRejectsNetInBatch` and `TestSignRejectsNetWithoutReason` pass (the socket-wire
   golden and the old-daemon compatibility test are P4.0's); `TestRemoteSignatureCmdMismatch`: a remote response with the right outer `Cmd`
-  and a valid envelope for a different command is refused; the `matchGrant` guard
-  and the hosted refusal have source-patch mutation legs.
+  and a valid envelope for a different command is refused; the hosted refusal has a source-patch
+  mutation leg.
 - *Depends:* P4.0.
 
 **P4.4 — MCP: the `network` request.** Status: open.
@@ -1206,9 +1109,9 @@ display-redacted (hidden-byte counts and the SHA-256 of the exact bytes shown), 
 labelled as requester-supplied, the reason, and an advisory AI assessment of whether the
 commands match the reason. The assessment never changes what is signed, and a failed or late
 assessment shows as unavailable. The signer signs when the approved request is claimed for
-execution (sign-at-approval), so signatures stay short-lived while a pending request can live
-longer. A synchronous call waits for the approval and returns `approval_pending`, having run
-nothing, if it does not come in time. On Linux, an asynchronous call hands the job to a
+execution (sign-at-approval), so signatures stay short-lived while a pending async request can live
+longer. A synchronous call sends `requested_validity_seconds = 300` (OQ1), waits for approval, and
+expires with the call (`approval_timeout`, having run nothing) if it does not come in time. On Linux, an asynchronous call hands the job to a
 user-level executor service and returns at once; the agent collects results with
 `await_approvals` and `list_pending_approvals`. Operators can list and cancel pending requests,
 and deny all pending requests on Telegram. The local Telegram signer and the hosted signer serve the same records.
@@ -1217,8 +1120,10 @@ and deny all pending requests on Telegram. The local Telegram signer and the hos
 
 - A synchronous request is refused before any prompt above 32 steps, any command over 4 KiB,
   or 24 KiB in total (`request_too_large`).
-- A synchronous write whose approval has not arrived after about 5 minutes returns
-  `approval_pending`; approving the card later does not run it, and the card says so.
+- A synchronous write carries `requested_validity_seconds = 300` (OQ1 adopted 2026-10-18; signer
+  freezes `min(requested, configured)` with a 300 s floor) so if approval has not arrived within
+  about 5 minutes, the request expires with the call as `approval_timeout` ("retry once") rather
+  than leaving an orphan 24-hour card pending.
 - Standing grants become per-uid and host-bound. A write approved under a grant is signed only
   when claimed; a grant revoked or expired before the claim stops it. Grants requested by older
   (v1) clients no longer auto-sign; every v1 sign request prompts.

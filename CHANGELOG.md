@@ -12,6 +12,13 @@ published; entries are ordered newest-first by version.
 
 ### Added
 
+- **Queue metrics across `status` and structured logs (D3, E59).** Added
+  structured queue, cap, outbox-backlog, storage/reservation, quarantine,
+  orphan-temp, future-dated startup, `clock_skew` mint, owed-report,
+  `storage_uncertain`/reopen-attempt, and >2 s wall-step metrics across local
+  signer (`sshgate-signer-telegram`), local executor (`sshgate-executor`),
+  hosted structured logs (`sshgate-signer-server`, plain WAL reads with no new
+  HTTP endpoint), and MCP `status` (`approval_queue` and `executor_queue`).
 - **Thirteen-tool MCP surface and asynchronous execution (C3, K9, OQ2).**
   Added `await_approvals` and `list_pending_approvals` alongside `async:true`
   on `run` and `run_batch`, backed by an authenticated `src/mcp/execclient`
@@ -57,6 +64,20 @@ published; entries are ordered newest-first by version.
 
 ### Security
 
+- **Standing grants bound to host and principal; v1 `sign` spends no grant
+  (E24, OQ3 ruling (b)).** v2 standing grants are durable approval records
+  bound to `(principal, alias, trusted_host_fingerprint)` that die with the
+  store epoch, cover only their own principal, and never cover v1 requests,
+  reveals, admin verbs, or transfers. Frozen v1 `sign` no longer spends any
+  standing grant (every v1 `sign` prompts), closing the pre-existing cross-host
+  v1 grant gap in this release.
+- **Synchronous validity and async reveal rulings (OQ1, OQ2).** Synchronous
+  requests send `requested_validity_seconds = 300` (signer freezes
+  `min(requested, configured)`, floor 300 s) so unanswered sync cards expire
+  with the call. `run` with `async:true` and `reveal:true` is rejected at input
+  validation (`run_batch` has no `reveal` field and rejects unknown `reveal` at
+  schema validation) so revealed secrets never sit in the executor's durable
+  job or body files.
 - **Network grants cover reads only.** A grant on an admin verb, write or
   unknown command is denied before dispatch (exit 77,
   `gate: network grant covers reads only`). Signed inner read envelopes are
@@ -141,6 +162,15 @@ published; entries are ordered newest-first by version.
   service, run `DROP TABLE totp_lockout; DELETE FROM schema_migrations WHERE
   version = 9;` against the database, then install the older binary; every
   lock is lost.
+- **Integrator note for embedders of `pkg/signerkit` (E23).** Custom
+  `AuditSink` implementations consuming approval-lifecycle events must check
+  the optional `Approval` (`*approvalplan.AuditMetadata`) field:
+  - A `Verdict` with `Approval != nil && Approval.Replay` is an **inert**
+    duplicate or refused vote, never a resolution (`AppendOnlySink` emits kind
+    `"verdict_inert"`; `AuditLog` writes status `"approval-<transition>"`).
+    Verdict counters must exclude replay lines.
+  - A `Call` whose `Lifecycle` starts with `"approval-"` is an
+    approval-lifecycle event, not key custody or signature minting.
 - **Hosted signer: Go API of `pkg/signerkit`.** `hosted.AuthManager.VerifyTOTP`
   takes a `store.TOTPClass`. `store.Store` drops `ConsumeTOTPStep` and gains
   `AttemptTOTP`, now the only way to consume a TOTP step, so a custom store

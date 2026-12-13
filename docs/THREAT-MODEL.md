@@ -425,6 +425,129 @@ item 1; others are outside what a read jail can promise.
   never run under the jail's seccomp filter: the tests run the rehearsal's
   selftest from a separate non-race build.
 
+## Approval lifecycle, standing grants, and async execution
+
+This section states the security properties and limits of the v2 approval
+lifecycle (`src/approvalplan`, `pkg/signerkit/lifecycle`,
+`pkg/signerkit/hosted`, `src/executor`), standing grants, and the gate's audit
+log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
+
+- **Gate enforcement stays independent (invariant 3 is an interface property).**
+  The v2 approval lifecycle coordinates human consent, review rendering, and
+  client-side dispatch; it never replaces the remote gate's signature, host-key,
+  or TTL checks. The gate remains stateless and verifies every signed write on
+  its own.
+- **Execution results are client-reported.** Final execution statuses and step
+  summaries stored on the signer (and rendered on cards, `/pending`, and hosted
+  views) come from the MCP coordinator or local executor and are labelled
+  `client-reported`. The signer never observes remote execution directly.
+- **Display redaction and AI advisory (K20, K7).** Approval cards and the hosted
+  web UI render display-redacted commands with hidden-byte counts and the
+  original command SHA-256 (an unrenderable command is refused with
+  `request_unrenderable` rather than shown blank). AI approval-assist is
+  strictly **opt-in and disabled by default**; when enabled, it sends redacted
+  commands and agent-supplied reasons to the operator's configured external
+  provider, is purely advisory (never approves, denies, or blocks Deny/Cancel),
+  and runs with a fresh per-request redaction salt.
+- **Requester-supplied, signer-unverified context (E33, E35).** Route facts
+  (`servers.json` host/user/port/tier), agent `reason` text, and `update_gate`
+  `Build:` metadata displayed on approval cards come from the requester and are
+  **not** verified by the signer. Only the signed command bytes (and, for
+  `update_gate`, the signed SHA-256) are enforced at the gate.
+- **Reserved control verbs checked at intake and mint (E71).** `SSHGATE_REVOKE`,
+  `SSHGATE_UPDATE`, `SSHGATE_XFER_*`, and read-envelope control verbs are
+  rejected on command bytes at every intake, freeze, and custody mint path so
+  they cannot be smuggled through ordinary `run`, `run_batch`, or
+  `standing_grant` requests.
+- **Standing grants (E24, SA-6.6, OQ3 ruling (b)).**
+  - In v2, standing grants are durable approval records bound to
+    `(principal, alias, trusted_host_fingerprint)` that **die with the store
+    epoch**: restarting the signer or reopening after an uncertain storage
+    commit drops every grant immediately.
+  - A v2 grant covers only its own principal (local uid or hosted client) and
+    **never** covers a v1 request, a secret-reveal, an admin verb
+    (`update_gate`, `revoke_server`), or a `transfer`. A write approved by a
+    grant is signed only at first claim; if the grant is revoked, replaced,
+    expires, or dies with the epoch before claim, signing fails closed
+    (`grant_not_live`).
+  - `list_grants` is principal-scoped for v2; `revoke_grant(alias)` is
+    alias-global de-escalation (revoking every grant for that alias). When the
+    local approval runtime is degraded or closed (or encounters a corrupt
+    record), `list_grants` returns an error rather than falling back to the v1
+    map alone, and `revoke_grant` clears any v1 entry and still reports an error
+    rather than partial success (`pkg/signerkit/daemon.go:911-926,993-1001`).
+  - Under OQ3 ruling (b), frozen v1 `sign` spends **no grant at all** — every v1
+    `sign` prompts for approval. This closes the pre-existing cross-host grant
+    gap on v1-created grants (where v1 `matchGrant` did not check host
+    fingerprints) in this release and leaves it only in older signers.
+- **Principal scoping and record handles (E19, SA-2, SA-6.6).** On the hosted
+  plane, `sub_principal` (`requester_sub`) partitions local uids behind a shared
+  bearer credential / proxy; it is a **partition inside one hosted client, not
+  an authentication boundary**. Because a bare `request_id` is unique only per
+  principal, operator surfaces (`/pending`, cards, `/cancel`, `/renotify`, and
+  hosted `/ui/v2/request/{handle}`) address v2 records by derived record handle
+  and refuse ambiguous matches.
+- **No async secret-reveal (OQ2).** `run` with `async:true` and `reveal:true` is
+  refused at input validation (`oq2:reject`), and `run_batch` has no `reveal`
+  input field at all (unknown `reveal` is rejected at schema validation), so raw
+  unredacted reveal output is never written to the executor's durable job or
+  body files. Use synchronous `run(reveal:true)` when a raw value must be
+  inspected.
+- **Synchronous validity (OQ1) and signature clock skew (`sigwire.MaxClockSkew`,
+  spec §1.4 item 5).**
+  Synchronous requests carry `requested_validity_seconds = 300`, and the signer
+  freezes `min(requested, configured)` (floor 300 s), so unanswered sync cards
+  expire with the call. Signer stamps use the signer's wall clock, and the
+  current gate enforces `now < exp`, `exp − ts ≤ 300 s`, and
+  `now ≥ ts − 30 s` (`sigwire.MaxClockSkew`, `src/gate/verify.go:88-104`,
+  capping admissibility at 330 s of gate time). Older deployed gates without the
+  `ErrNotYetValid` future-TS check accept signatures minted by a fast signer
+  clock until `exp`; updating those hosts via `update_gate` closes that gap, and
+  the signer's own release check (`decided_at ≤ now + 5 s`) prevents v2 from
+  releasing future-dated signatures after a clock correction.
+- **Signature confidentiality (E28, SA-3).** Signature bytes are never written
+  to SSH or MCP error messages, executor job records, output body files,
+  reports, or logs. The executor re-claims signatures from the signer while the
+  window is open and drops held sets immediately at the last signed step's
+  `Start`, a K16 check failure, job finality, or process exit.
+- **Uncertain storage commits and single-process ownership (SA-8, SA-1 rule 1).**
+  One process owns each local store directory (`journal_root`, `executor/`,
+  `executor-bodies/`) via non-blocking `flock` on a local filesystem for its
+  entire life; a second process, a non-local filesystem without working `flock`,
+  or unsafe directory permissions refuses startup and names the directory. An
+  unexpected directory entry refuses startup on the executor naming the entry;
+  on the local signer it fails store reopen, logs the entry, and keeps the
+  signer in degraded `lifecycle_unavailable` (refusing all v2 commands
+  fail-closed while retrying reopen; v1 keeps serving). An uncertain storage
+  commit restarts the store's owner and fails closed: the local signer drops the
+  generation (and all standing grants), answers `storage_uncertain`, and reopens
+  from the held inode; the executor exits non-zero so the next epoch marks any
+  unmarked in-flight step `indeterminate` and never re-dispatches it.
+- **Clocks, write-once closures, and replay (SA-1 rule 3, §1.4 item 6, R-2).**
+  - Time-based closures (`expired`, `window_closed`, erased signatures) are
+    committed write-once facts, so no clock step reopens what was shown.
+  - Standing grants and held signature sets end at the **first** of their
+    wall-clock deadline and their elapsed (`CLOCK_BOOTTIME` on Linux) deadline,
+    so neither a wall-clock step back nor laptop suspend extends them. *(Note on
+    older releases, §1.4 item 6: shipped v1 signers checked v1 grant expiry on
+    Go's monotonic clock, which pauses during Linux suspend and therefore
+    extended v1 grants across sleep; in this build v1 `sign` spends no grant
+    under OQ3 (b).)*
+  - After a wall-clock step back of more than 24 hours, an exact replay of a
+    request that both the signer and executor have already deleted is accepted
+    only as a **new** request, which still requires a fresh human tap or a live
+    standing grant (SA-1 rule 3, R-2).
+- **Gate-side audit log tamper resistance.** The gate writes one append-only,
+  `fsync`-backed JSON line per command to `~/.sshgate-gate/audit.log` (or the
+  path in `~/.sshgate-gate/audit-path`, level from `audit-level`, default
+  `all+meta`). By default the file is owned by the gate's run-as user; stronger
+  tamper-resistance (pointing `audit-path` at a separate `sshgate-audit` user
+  directory, `chattr +a`, or syslog/journald) stays a manual admin step. Because
+  unsigned reads run inside the read jail (read-only host filesystem), the agent
+  cannot rewrite or truncate the audit log or change `audit-level`/`audit-path`
+  without a human-approved signed write (on hosts without the jail, the
+  classifier still routes writes to approval).
+
 ## What SSHGate does NOT protect against (be honest)
 
 - **A privileged rogue agent on the same machine (Tier 2 local signer).** If the

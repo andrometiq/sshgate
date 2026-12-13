@@ -42,16 +42,20 @@ All the make targets that run tests or checks:
 | --- | --- | --- | --- |
 | `make test` | `go test -race ./...`, the unit gate | a C toolchain (for `-race`) | every commit |
 | `make vet` | `go vet` | — | every commit |
-| `make preflight` | `vet test test-refapp-js gitleaks build verify-dist verify-versions verify-repro verify-no-sqlite-local verify-no-humanauth-local` | Node.js; gitleaks (skipped with a warning if missing) | before every push |
+| `make preflight` | `vet test test-refapp-js gitleaks build verify-darwin-build verify-dist verify-versions verify-repro verify-no-sqlite-local verify-no-humanauth-local verify-gate-closure verify-mcp-closure verify-lifecycle-closure verify-executor-closure` | Node.js; gitleaks (skipped with a warning if missing) | before every push |
+| `make verify-darwin-build` | cross-compiles the laptop binaries (`sshgate-mcp`, `sshgate`, `sshgate-signer-telegram`) and `sshgate-signer-server` for `darwin/amd64` and `darwin/arm64` | — | part of `preflight` |
+| `make verify-no-sqlite-local`, `verify-no-humanauth-local` | import-graph checks proving the local Telegram signer never links `modernc.org/sqlite`, `go-webauthn`, or `pquerna/otp` | — | part of `preflight` |
+| `make verify-gate-closure`, `verify-mcp-closure`, `verify-lifecycle-closure`, `verify-executor-closure` | WI2 import-graph checks keeping approval lifecycle, `signerkit`, SQLite, and human-auth packages out of binaries that must not link them | — | part of `preflight` |
 | `make verify-dist` | checks that the committed `dist/gate/` binary matches its `.sha256`, and that `VERSION`, the plugin manifest and `server.json` agree (part of `preflight`) | — | before every push |
 | `make release-gate` | the **only** target that writes `dist/gate/`: a reproducible gate build with the pinned toolchain, checked to contain no test hooks | network access the first time (Go downloads the pinned toolchain) | at release only |
-| `make test-integration` | the Docker suites (§11) | Docker | exercising real `sshd` |
+| `make test-integration` | the Docker suites (§11), including `tests/integration/async_e2e_test.go` (real executor, dual MCP, v2 signer, fault cuts) | Docker | exercising real `sshd` |
 | `make smoke` | `scripts/smoke-fresh-install.sh` (keyless first-run startup) | — | fresh-user regression |
 | `make test-journey` | `scripts/test-journey.sh` (§11.1) | disposable amd64 Linux host, Docker Compose, cgroup v2; explicit privileged opt-in | every PR / push and release |
 | `make e2e` | `preflight test-integration smoke test-journey` | same disposable host as journey | after a large build / before release |
 | `make test-jail` | the read jail's acceptance matrix, non-root lane (§12) | Linux with unprivileged user namespaces that can mount, Landlock, FUSE | any change to the jail or the gate's read path |
 | `make test-jail-root` | the same matrix as root | root on a **disposable** machine | same |
 | `make test-jail-mutate MUTATE=<IDs>` | the mutation proof: removes protections and checks a named test catches each (§12) | as `test-jail` (root lane: run it as root) | when you add or touch a jail protection |
+| `make test-srcmut SRCMUT=<IDs>`, `make selftest-srcmut` | overlay-based source-mutation runner and self-tests (`scripts/srcmut/sets/`) | clean HEAD | when adding/changing guarded rules (§13.3) |
 | `make test-fidelity-smoke` | compares jailed and unjailed output of `ps`, `top`, `pgrep`, `ss` | as `test-jail`, plus a reachable Docker daemon and the `sqlite3` and `git` CLIs (a missing tool fails as `SETUP:`) | jail changes |
 | `make selftest-testjail`, `make selftest-jailmut` | self-tests of the jail test runner and the mutation harness | — | when you change the jail test tooling |
 
@@ -614,9 +618,13 @@ persist at mode 0600, reload-after-`Add`. The edge test has an
 
 Docker-backed tests live in `internal/redteam/tripwire_live_test.go` and
 `tests/integration`, behind `//go:build integration` (e.g. `e2e_test.go`,
-`phase2/3/4_test.go`, `helpers_test.go`, `setup_test.go`). The build tag means
-plain `go test ./...` never compiles or runs them — that is structurally why
-they can never be part of the unit gate.
+`phase2/3/4_test.go`, `async_e2e_test.go`, `helpers_test.go`, `setup_test.go`).
+`async_e2e_test.go` (C5a) exercises real `sshgate-executor` (untagged and
+`-tags=sshgate_faults`), dual `sshgate-mcp` stdio processes, a real v2 signer
+daemon, and real `sshd` across E70 isolation, OQ2 refusals, SIGKILL
+`indeterminate` recovery, all four fault cuts, drop-once retry idempotency, and
+SIGTERM mid-notification. Run `go vet -tags integration ./...` in addition to
+`make vet` (E58) because plain `go vet` skips integration-tagged files.
 
 What the `tests/integration` suite needs and proves (per
 `tests/integration/README.md`): a throwaway
@@ -644,9 +652,14 @@ is needed for `make e2e`, which now includes this target.
 
 Preparation uses the network; execution uses only an internal Docker network
 and fake Telegram on controller loopback. The journey covers installation,
-Tier-1 refusal, immediate and late approval, denial, expiry/post-expiry taps,
-restart and secret transfer. It asserts classifier fallback, not kernel jail
-coverage. Missing infrastructure fails rather than skips.
+Tier-1 refusal, v2 durable approvals (mandatory `reason`, handle-addressed
+cards, `client-reported` terminal card edits), immediate and >300s late async
+approval via `sshgate-executor` (`dbus-user-session` user service), OQ2
+`async+reveal` rejection, denial, expiry/post-expiry taps, durable signer and
+MCP restarts, and secret transfer. It asserts classifier fallback, not kernel
+jail coverage. Missing infrastructure fails rather than skips. Verify syntax
+locally without running privileged Docker via `go vet -tags=journey ./tests/journey/...`
+and `go test -race ./tests/journey/faketg/... ./tests/journey/...`.
 
 The `journey` CI job runs every PR and push on Ubuntu 24.04, with a 28-minute
 combined preparation/test step inside a 40-minute job. The suite's own go test

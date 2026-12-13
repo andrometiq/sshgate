@@ -85,6 +85,18 @@ The **"executor ID" asked for is simply the OS PID** (or a per-job dir with a fl
 
 **Architecture: signer-side standing grant (auto-sign), NOT a gate-side grant blob.** (Decided 2026-06-22; this *revises* the section's earlier "grant presented on the wire" framing — rationale below.)
 
+> **v0.2 correction (E24, OQ3 ruling (b)):** The v1 implementation's `matchGrant`
+> checked only `(alias, command)` and signed whatever host fingerprint the
+> requester supplied, so the claim below that host-binding alone stopped a
+> same-group caller from spending a v1 grant against another server held only
+> for an honest requester. In **v0.2**, standing grants are durable v2 approval
+> records bound to `(principal, alias, trusted_host_fingerprint)` that die with
+> the signer's store epoch (restart or uncertain storage reopen drops every
+> grant), cover only their own principal, and never cover v1 requests. Frozen v1
+> `sign` spends **no grant at all** (every v1 `sign` prompts), closing that
+> cross-host gap in v0.2 and leaving it only in older signers. See
+> [THREAT-MODEL.md](../THREAT-MODEL.md#approval-lifecycle-standing-grants-and-async-execution).
+
 A **standing grant** is state the *signer* holds after one human approval; it never appears on the wire, and the **gate is completely unchanged and unaware of grants**. On the human approver's one Telegram approval, the signer records `{alias, scope, expiry ≤ 24h}` in memory. During the window, when the MCP requests a signature for a matching `(alias, command)`, the signer **auto-approves** (no tap) and emits a **normal per-command `SigPayload`** — host-bound (§3), `ts`/`exp` ≤ 60s/5min, exactly as today. The gate just verifies normal signatures, unchanged.
 
 - **Scope = `all`** → any command on that alias auto-signs (meant for a fresh, throwaway box being built up).
@@ -93,7 +105,7 @@ A **standing grant** is state the *signer* holds after one human approval; it ne
 - **Window ≤ 24h** hard ceiling, enforced by the **signer** (it won't auto-sign past the grant's expiry). Each auto-signed sig is still independently capped at ≤ 5 min by the gate (unchanged), so the gate's replay window is unchanged.
 - **Revocable — "stop the signer kills grants":** the grant lives in the signer, kept **in-memory**, so a signer restart also drops every grant. An explicit revoke drops a standing grant. There is nothing for the agent to hold or replay — it never sees a grant, only normal per-command sigs minted on demand.
 - **Audited:** grant issuance + every command auto-signed under it are logged (the signer's approval log + the gate-side audit §6 records *every* command, grant or not).
-- **Self-elevation impossible:** the agent can *request* a grant (the **`request_grant`** MCP tool; with `revoke_grant` and `list_grants`, three of today's eleven tools), but only the human approver *creates* one by approving a distinct, scary grant message (showing alias + scope + duration). The agent can never self-grant; the gate can never self-grant.
+- **Self-elevation impossible:** the agent can *request* a grant (the **`request_grant`** MCP tool; with `revoke_grant` and `list_grants`, three of today's thirteen tools), but only the human approver *creates* one by approving a distinct, scary grant message (showing alias + scope + duration). The agent can never self-grant; the gate can never self-grant.
 
 ### Why signer-side (model I) over a gate-side grant blob (model II)
 - **The gate stays stateless AND untouched** — the hard invariant, maximally preserved; zero new gate code = zero new gate attack surface; the wire is unchanged.

@@ -26,4 +26,13 @@
 // verifies both front-ends' signatures with the same code — the Signer seam
 // pins crypto.Hash(0) (pure Ed25519) precisely so a file key routed through
 // crypto.Signer stays byte-identical to the pre-seam ed25519.Sign path.
+//
+// AUDIT INTEGRATOR NOTE (E23). Custom AuditSink implementations consuming
+// approval-lifecycle events must check the optional Approval metadata:
+//   - An AuditVerdict with Approval != nil && Approval.Replay is an inert
+//     duplicate or refused vote, never a resolution; verdict counters must
+//     exclude it (AppendOnlySink encodes it with kind "verdict_inert"; AuditLog
+//     uses status "approval-<transition>").
+//   - An AuditCall whose Lifecycle starts with "approval-" records an
+//     approval-lifecycle transition, not key custody or signing.
 package signerkit

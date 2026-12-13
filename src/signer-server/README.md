@@ -206,9 +206,9 @@ of consulting the current policy head. The ordinary command UI and its v1
 routes remain separate and unchanged.
 
 The embedded UI has no external assets and enforces a restrictive Content
-Security Policy. The ordinary pages render the exact command, command SHA-256,
-target server, host-key fingerprint, validity, tally, voters, and final audit
-rows.
+Security Policy. The ordinary pages render display-redacted commands (with
+hidden-byte counts and original command SHA-256; K20), target server, host-key
+fingerprint, validity, tally, voters, and final audit rows.
 
 ## Current scope and limits
 
@@ -227,10 +227,12 @@ The embeddable implementation lives under `pkg/signerkit` and `pkg/signerkit/hos
 The `/v2/approvals` machine routes require the bearer credential and its fixed
 `--machine-client-id` in both machine-only and UI modes. The ordinary worker
 runs with or without the policy plane. It expires requests, sheds settled
-payloads, flushes durable audit events, and deletes eligible rows only when
-maximum age is enabled. Shutdown stops and joins it and the advisory pool
-before closing SQLite. The v2 human approval UI is a separate implementation
-step; exposing machine routes alone does not provide a v2 voting UI.
+payloads, flushes durable audit events, logs E59 structured queue metrics
+(`approval queue metrics: ...`) on startup and every 5 minutes (no new HTTP
+endpoint is added), and deletes eligible rows only when maximum age is enabled.
+Shutdown stops and joins it and the advisory pool before closing SQLite. With
+`--ui`, operators and admins view and act on v2 records via handle-addressed
+`/ui/v2/request/{handle}` routes (hosted deny-all is deferred to v0.3).
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -250,13 +252,16 @@ TOML configuration is read. `--required-approvals` cannot exceed 256 in either
 mode. Existing rows keep their frozen policy and expiry. A draft may request a shorter
 validity; its expiry uses the smaller of that request and the configured validity.
 
-Advisory assessment is optional. Set all three of `--assist-endpoint` (the full
-Chat Completions URL), `--assist-model`, and `--assist-key-file` (a non-symlink,
-owner-only key file, normally mode 0600) to enable it. Startup validates the
-configuration without contacting the endpoint. Four calls may run concurrently,
-with no queue; saturation or failure yields an unavailable advisory and never
-an approval. Each call receives a separately redacted copy with a fresh salt.
-The stored review also uses the complete redaction rules and a fresh per-request
+Advisory assessment is **opt-in and disabled by default** (K7). Enabling it by
+setting all three of `--assist-endpoint` (the full Chat Completions URL),
+`--assist-model`, and `--assist-key-file` (a non-symlink, owner-only key file,
+normally mode 0600) sends **redacted** command text and the agent-supplied
+`reason` for each approval request to that configured external provider (never
+raw secrets caught by the redactor). Startup validates the configuration
+without contacting the endpoint. Four calls may run concurrently, with no
+queue; saturation or failure yields an unavailable advisory and never an
+approval. Each call receives a separately redacted copy with a fresh salt. The
+stored review also uses the complete redaction rules and a fresh per-request
 salt. No salt is persisted.
 
 Ordinary audit JSON lines and diagnostics share one process-owned stderr

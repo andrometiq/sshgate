@@ -113,6 +113,15 @@ by something it read. It does that with one hard boundary and softer layers arou
 - **Bounded reads:** on a jail-capable host, a read cannot change the host's files, reach local
   daemons over Unix sockets, or signal other processes.
 - **Secrets in output** are redacted before they reach the agent.
+- **Gate-side audit log:** the gate writes an append-only, `fsync`-backed JSON line per command to
+  `~/.sshgate-gate/audit.log` (path configurable via `audit-path`). By default the log is owned by
+  the gate's run-as user — stronger tamper-resistance (separate `sshgate-audit` user, `chattr +a`,
+  or syslog/journald) is a manual admin step — and on jail-capable hosts an agent cannot rewrite
+  the log or change its config without an approved signed write because unsigned reads run in the
+  read-only jail.
+- **Optional AI advisory (opt-in, disabled by default):** configuring an LLM explainer/assessor on
+  the signer sends redacted commands and agent-supplied reasons to your chosen external provider;
+  it is strictly advisory and never approves a write.
 
 What it does **not** do, stated plainly (details in the threat model):
 
@@ -214,7 +223,7 @@ The MCP server gives the agent exactly thirteen tools:
 | `run` | Run one command on a server (`async:true` submits via Linux `sshgate-executor`) | Writes / reveals / `network:true`: one tap | Required for writes, reveals and `network:true` reads; none for plain reads |
 | `run_batch` | Run several commands in order (`async:true` submits via Linux `sshgate-executor`) | All writes in the batch share one tap | Required if the batch has any write; none for all-read batches |
 | `list_servers` | List registered servers and each one's tier | None | None |
-| `status` | Signer health, optional executor health, and reachability of every server | None | None |
+| `status` | Signer health, v2 approval & executor queue summaries, and reachability of every server | None | None |
 | `ping` | Cheap reachability check of one server | None | None |
 | `revoke_server` | Remove the gate and SSHGate's key from a server | One tap | Required |
 | `request_grant` | Ask for a standing grant: matching writes auto-sign for up to 24 hours | One tap to grant | Required |

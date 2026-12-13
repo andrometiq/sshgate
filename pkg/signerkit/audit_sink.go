@@ -63,7 +63,7 @@ type DurableAuditSink interface {
 // an incoming hosted sign request on the machine plane, before any human has
 // voted; RequestID, HostKeyFP, and Command carry that request. A non-empty
 // Lifecycle starting with "approval-" is an approval lifecycle event;
-// "legacy-expired" carries terminal vote evidence in LegacyExpiry. Other
+// "legacy-expired" and "legacy-canceled" carry terminal vote evidence in LegacyExpiry. Other
 // non-empty values are custody transitions ("lock", "unlock", or "rotate"); Reason and
 // Operator carry the authorization context and the request fields are empty.
 // Existing AuditSink implementations that only understand hosted calls remain

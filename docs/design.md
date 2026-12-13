@@ -293,7 +293,7 @@ reach and **operating** within those machines.
   | `run` | Run one command on a registered server. Reads run immediately; writes request approval, then run (or submit asynchronously via Linux `sshgate-executor` when `async:true`). | Required for writes, reveals and `network:true` reads (1–500 bytes, single line, shown as unverified); none for plain reads |
   | `run_batch` | Run several commands; writes bulk-approve together in one Telegram tap (or submit asynchronously via Linux `sshgate-executor` when `async:true`). `stop_on_error` defaults to true for a batch containing any write and to continue-on-error for an all-read batch (override explicitly). | Required when the batch contains any write (one reason covers the batch); none for all-read batches |
   | `list_servers` | List the registered server aliases (each with its `read_only` tier). | None |
-  | `status` | Report signer health, optional executor health, and per-server reachability (each with its `read_only` tier). | None |
+  | `status` | Report signer health, v2 approval queue summary (per-view counts + oldest pending age), optional executor health and job queue summary, and per-server reachability (each with its `read_only` tier). | None |
   | `ping` | Probe reachability of ONE named server (short SSHGATE_OK check). READ-class — no approval, no signer, no fan-out across every server. | None |
   | `revoke_server` | Uninstall the gate from a server (itself an approved action). Result carries `execution_status`. | Required |
   | `request_grant` | Request a standing grant so matching writes auto-sign for a window (≤ 24h); the human must approve a distinct "STANDING GRANT" Telegram message — the agent can only request, never self-grant. | Required |
@@ -308,10 +308,69 @@ reach and **operating** within those machines.
   agent directs the human to the CLI steps above.
 
 For reads the MCP SSHes directly and returns output. For writes it assembles a
-sign request, sends it to the signer over the local socket, waits for the
-operator's decision, and only then SSHes the signed command across. When several
-writes are queued together they go into a single sign request, so one approval
-tap covers all of them while each command stays individually signed.
+v2 approval draft, submits it to the signer (directly for synchronous tools, or
+through the Linux `sshgate-executor` user service when `async:true`), waits for
+the operator's decision, claims short-lived signatures only after approval is
+audited, executes over SSH, and reports the client-observed outcome back to the
+signer. When several writes are queued together they share one approval card
+while each command stays individually signed.
+
+### Durable approval lifecycle, retention, and storage bounds
+
+Approval records persist across signer restarts (on Linux; macOS local signer
+keeps v2 records in memory only) and follow write-once facts with bounded
+storage:
+
+- **Local signer (`[approvals]` in `config.toml`):**
+  - `journal_root` (default `<dir of paths.key>/approvals`) — single-owner
+    local directory (`flock`-locked, mode `0700`).
+  - `pending_validity` (default `24h`, range `5m..168h`) — maximum lifetime of a
+    pending async request (synchronous calls request `300s`).
+  - `report_horizon` (default `24h`, range `1h..168h`) — time after the last
+    signed window ends before an unreported claimed job provisionally displays
+    as `unreported` (a later report still lands while the header is retained).
+  - `retention` (default `168h` / 7 d, range `1h..168h`) — age from decision at
+    which settled, fully audited records shed their payloads (local record
+    deletion runs at the fixed `168h` / 7 d max age or under the 65,536-record
+    cap, never before `submit_not_after + 24h`).
+  - Caps: ≤100 live/principal, ≤256 live total, ≤512 full-payload records,
+    96 MiB reserved payload budget, ≤65,536 total records.
+- **Hosted signer (`sshgate-signer-server` CLI flags):**
+  - `--approval-validity` (`24h`), `--approval-report-horizon` (`24h`),
+    `--approval-retention` (`168h`), `--approval-max-age` (`0` = keep terminal
+    headers indefinitely; set positive to enable eligible deletion past
+    `submit_not_after + 24h`), `--approval-max-full-rows` (`4096`),
+    `--approval-max-rows` (`200000`), `--legacy-v1-pending-ttl` (`24h`).
+  - E59 queue metrics are emitted via `status` (bounded list probe) and
+    structured daemon log lines (local signer, executor, and hosted worker); no
+    new HTTP endpoint is added.
+- **Local async executor (`sshgate-executor`):**
+  - Stores job records in `$XDG_CONFIG_HOME/sshgate/executor/` and raw output
+    bodies beside them in `executor-bodies/` (both single-owner `flock`-locked
+    local directories).
+  - Caps: ≤100 live jobs, 256 MiB reserved storage budget, ≤10,000 job files.
+    Bodies are removed 7 d after `final_at` (or under budget pressure once
+    delivered ≥24 h earlier); job files are deleted 30 d after `final_at` (or
+    earlier under count pressure) once final, bodies removed, report settled,
+    and past `submit_not_after + 24h`.
+
+### Integrator note for embedders of `pkg/signerkit` (E23)
+
+Applications embedding `pkg/signerkit` with a custom `AuditSink` must inspect
+the optional `Approval` (`*approvalplan.AuditMetadata`) field rather than
+assuming every callback represents a custody decision:
+
+- A `Verdict` event whose `Approval != nil && Approval.Replay` is set is an
+  **inert** duplicate or refused vote (`vote_replay`, `vote_duplicate`,
+  `vote_refused`, `legacy_vote_*`), **never** a resolution. Any `AuditSink`
+  that counts approvals or denials must skip replay lines.
+- A `Call` event whose `Lifecycle` begins with `approval-` records an
+  approval-lifecycle transition (submission, assist, decision, cancel, expiry,
+  report), **not** key custody or signature minting.
+- On the local `AuditLog` file sink, approval-lifecycle and inert replay lines
+  use `status: "approval-<transition>"` (and on `AppendOnlySink`, kind
+  `"verdict_inert"` for replays) so ordinary `"approved"` / `"denied"` counters
+  never miscount replays.
 
 ---
 

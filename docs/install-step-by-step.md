@@ -613,15 +613,21 @@ reads work but every write returns permission-denied at the signer socket.
 
 ### 4b. (Optional) LLM command explainer
 
-> **You can skip this step.** Tier 2 is fully functional once the
-> `sshgatesigner` group is active (step 4) — the approval messages list every
-> command verbatim. This step
-> only adds a one-line plain-English gloss beneath each command in
-> the Telegram approval message, drawn from an OpenAI-compatible LLM.
-> It's a quality-of-life add-on; if you don't want a third-party LLM
-> in the loop or want to defer this decision, jump to **Troubleshooting**.
+> **You can skip this step (opt-in, disabled by default).** Tier 2 is fully
+> functional once the `sshgatesigner` group is active (step 4) — the approval
+> messages show every command (display-redacted for secrets caught by the
+> redactor, with hidden-byte counts and original SHA-256).
+>
+> **External-provider disclosure (K7):** Enabling this feature causes the signer
+> to send **redacted** command text and the agent-supplied `reason` for each
+> approval request to the external LLM endpoint you configure below (using a
+> fresh per-request redaction salt; secrets caught by the redactor are scrubbed
+> first). The LLM output is purely advisory — it never approves, denies, or
+> delays a Deny/Cancel. Leave it disabled (or point `endpoint` at a local
+> model) if you do not want commands or reasons sent to a third-party provider.
 
-By default the approval message lists the queued commands verbatim.
+By default the approval message lists the queued commands (display-redacted for
+detected secrets) with no AI gloss.
 With this step enabled, signer additionally asks an OpenAI-compatible
 LLM to write a one-sentence plain-English explanation of each command
 and renders them beneath the corresponding command line — handy when
@@ -684,12 +690,42 @@ journalctl -u sshgate-signer-telegram -n 10 --no-pager
 
 On the next approval request you should see, beneath each command,
 an indented `→ <plain-English explanation>` line. If the LLM is
-unreachable or slow, you'll see the verbatim commands plus a
+unreachable or slow, you'll see the display-redacted commands plus a
 `(no explanations: …)` footer — the daemon still asks for approval
 exactly as before.
 
 To disable the explainer later, set `enabled = false` (or remove the
 block entirely) and restart the daemon.
+
+### 4c. (Optional) Local approval journal and retention settings
+
+The local Telegram signer persists v2 approval records in a single-owner
+`flock`-locked directory (`[approvals]` in
+`/var/lib/sshgatesigner/config/config.toml`). Defaults work out of the box;
+you can tune them with Go duration strings (`pending_validity` in `5m..168h`;
+`report_horizon` and `retention` in `1h..168h`):
+
+```toml
+[approvals]
+journal_root     = "/var/lib/sshgatesigner/keys/approvals" # default: <dir of paths.key>/approvals
+pending_validity = "24h"   # async pending lifetime (5m..168h; sync requests ask for 300s)
+report_horizon   = "24h"   # time after signed window before unreported claimed job shows unreported (1h..168h)
+retention        = "168h"  # age from decision before settled, audited records shed payloads (1h..168h)
+```
+
+Keep `journal_root` on a local filesystem with working `flock`: a second signer
+process on the same directory, a non-local filesystem, or unsafe directory mode
+causes startup to exit non-zero naming the path. If an unexpected entry is found
+inside `journal_root`, the signer logs the entry, starts in degraded
+`lifecycle_unavailable` (refusing all v2 commands fail-closed while retrying
+reopen, leaving v1 serving), and recovers once the entry is removed. Local
+record deletion runs at the fixed `168h` (7 d) max age or under the 65,536-record
+cap (never before `submit_not_after + 24h`). Local bounds are ≤100 live records
+per principal, ≤256 live total, ≤512 full-payload records, 96 MiB reserved
+payload budget, and ≤65,536 records in total. The signer logs E59 queue metrics
+(`approval queue metrics: ...`) on startup and every 5 minutes to
+`journalctl -u sshgate-signer-telegram`, and `sshgate.status` reports a live
+summary.
 
 ---
 
