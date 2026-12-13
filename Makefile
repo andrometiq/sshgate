@@ -235,13 +235,13 @@ define jail-runner
 		tee -a "$$log" < "$$invlog" || fail=1; \
 		cat "$$invjson" >> "$$json" || fail=1; \
 	}; \
-	run_jail go test -json -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/confine/ -v -run 'TestJailMatrix|TestPhase1Tables|TestJailAttemptUsernsCountUsedUpIsFailed|TestFilterTables|TestHostPIDFilters|TestSyscallRowDecisions|TestStrictSpecDecode|TestStatusMutation|TestCatalogueControls|TestCatalogueRouting'; \
+	run_jail go test -json -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/confine/ -v -run 'TestJailMatrix|TestPhase1Tables|TestJailAttemptUsernsCountUsedUpIsFailed|TestFilterTables|TestHostPIDFilters|TestSyscallRowDecisions|TestStrictSpecDecode|TestStatusMutation|TestCatalogueControls|TestCatalogueRouting|TestLane2WorkerJail'; \
 	run_jail go test -json -race -count=1 -timeout=30m -v -run 'TestExecWithRedactionConfine' ./src/gate/; \
-	run_jail go test -json -race -count=1 -timeout=30m -tags=jail_e2e -v -run 'TestRunReadJailedRealEffect|TestGateBinaryJailedRead|TestRunReadJailSetupFailureDenies|TestRunReadJailAbsentFallsBack|TestPhase2Tables|TestJailMatrixPhase2|TestGateBinaryNetworkPin|TestInProcessReadLeavesDumpable|TestGateBinaryJailVerb|TestDoctorRehearsalRealHost|TestSealResidualJailedCommandReachable' ./src/gate/cmd/sshgate-gate/; \
+	run_jail go test -json -race -count=1 -timeout=30m -tags=jail_e2e -v -run 'TestRunReadJailedRealEffect|TestGateBinaryJailedRead|TestRunReadJailSetupFailureDenies|TestRunReadJailAbsentFallsBack|TestPhase2Tables|TestJailMatrixPhase2|TestPhase3Tables|TestJailMatrixPhase3|TestGateBinaryNetworkPin|TestInProcessReadLeavesDumpable|TestGateBinaryJailVerb|TestDoctorRehearsalRealHost|TestSealResidualJailedCommandReachable|TestGateBinaryLane2|TestLane2HeldFDsClosedJailed|TestLane2DockerHostContact' ./src/gate/cmd/sshgate-gate/; \
 	grep -qE '^FAIL' "$$log" && fail=1; \
 	grep -qE -- '--- SKIP|SKIP jail|no tests to run' "$$log" && fail=1; \
 	if [ "$${SSHGATE_JAIL_CI:-}" = 1 ]; then grep -q 'CONTROL-SKIPPED' "$$log" && fail=1; fi; \
-	for t in TestPhase1Tables TestFilterTables TestHostPIDFilters TestSyscallRowDecisions TestStrictSpecDecode TestStatusMutation TestCatalogueControls TestCatalogueRouting TestJailMatrix TestJailMatrixP12 TestJailMatrixPhase1 TestJailMatrixP14 TestJailMatrixP15 TestJailMatrixP15c TestJailMatrixCovers TestJailMatrixCredentials TestJailMatrixCatalogue TestJailMatrixWrite TestJailMatrixSyscallSweep TestJailAttemptUsernsCountUsedUpIsFailed TestExecWithRedactionConfinedNamespace TestExecWithRedactionConfineLifecycle TestExecWithRedactionConfinedEROFS TestExecWithRedactionConfineFailClosed TestExecWithRedactionConfineClosesInheritedFDs TestRunReadJailedRealEffect TestGateBinaryJailedRead TestRunReadJailSetupFailureDenies TestRunReadJailAbsentFallsBack TestPhase2Tables TestJailMatrixPhase2 TestGateBinaryNetworkPin TestInProcessReadLeavesDumpable TestGateBinaryJailVerb TestDoctorRehearsalRealHost TestSealResidualJailedCommandReachable; do \
+	for t in TestPhase1Tables TestFilterTables TestHostPIDFilters TestSyscallRowDecisions TestStrictSpecDecode TestLane2WorkerJail TestStatusMutation TestCatalogueControls TestCatalogueRouting TestJailMatrix TestJailMatrixP12 TestJailMatrixPhase1 TestJailMatrixP14 TestJailMatrixP15 TestJailMatrixP15c TestJailMatrixCovers TestJailMatrixCredentials TestJailMatrixCatalogue TestJailMatrixWrite TestJailMatrixSyscallSweep TestJailAttemptUsernsCountUsedUpIsFailed TestExecWithRedactionConfinedNamespace TestExecWithRedactionConfineLifecycle TestExecWithRedactionConfinedEROFS TestExecWithRedactionConfineFailClosed TestExecWithRedactionConfineClosesInheritedFDs TestRunReadJailedRealEffect TestGateBinaryJailedRead TestRunReadJailSetupFailureDenies TestRunReadJailAbsentFallsBack TestPhase2Tables TestJailMatrixPhase2 TestPhase3Tables TestJailMatrixPhase3 TestGateBinaryNetworkPin TestInProcessReadLeavesDumpable TestGateBinaryJailVerb TestDoctorRehearsalRealHost TestSealResidualJailedCommandReachable TestGateBinaryLane2 TestLane2HeldFDsClosedJailed TestLane2DockerHostContact; do \
 		grep -qE -- "^--- PASS: $$t( |$$)" "$$log" || { echo "test-jail: no PASS line for $$t"; fail=1; }; \
 	done; \
 	printf '%s\n' "$$fail" > "$$json.status"; \
@@ -548,7 +548,8 @@ smoke:
 test-fidelity-smoke:
 	@tmp=$$(mktemp -d) || exit 1; \
 	trap 'rm -rf "$$tmp"' 0; \
-	{ go test -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/confine -v -run '^TestFidelitySmoke$$'; echo $$? > "$$tmp/status"; } 2>&1 | tee "$$tmp/log"; tee_st=$$?; \
+	{ go test -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/confine -v -run '^TestFidelitySmoke$$' && \
+	  go test -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/cmd/sshgate-gate -v -run '^TestFidelitySmokeDaemonRead$$'; echo $$? > "$$tmp/status"; } 2>&1 | tee "$$tmp/log"; tee_st=$$?; \
 	[ -f "$$tmp/status" ] && [ "$$(cat "$$tmp/status")" = 0 ] && [ "$$tee_st" = 0 ] || exit 1; \
 	! grep -qE -- '--- SKIP|no tests to run' "$$tmp/log" || exit 1; \
-	grep -qE '^--- PASS: TestFidelitySmoke( |$$)' "$$tmp/log"
+	grep -qE '^--- PASS: TestFidelitySmoke( |$$)' "$$tmp/log" && grep -qE '^--- PASS: TestFidelitySmokeDaemonRead( |$$)' "$$tmp/log"

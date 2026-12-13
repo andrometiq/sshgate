@@ -10,6 +10,48 @@ published; entries are ordered newest-first by version.
 
 ## [Unreleased]
 
+### Security
+
+- **The `systemctl`/`docker` read verbs are admitted before they run** (read
+  jail #22 Phase 3). A typed grammar decides which lines are these verbs, and
+  the gate runs its own canonical command: long flag spellings, a fixed binary
+  path, and a prefix that fixes the daemon (`--no-pager --no-ask-password` for
+  `systemctl`, `--host=unix://<socket>` for `docker`, the pin's `docker_socket`
+  when set). The client binary, its ELF interpreter, its library search paths
+  and the daemon socket must be owned by root (a pinned `docker_socket`: by the
+  gate's user) and replaceable by no other user. An untrusted client,
+  interpreter or search path, or a missing or mis-owned daemon socket, refuses
+  the read with exit 77 (`gate: daemon read refused: <check>; nothing ran`);
+  before, the read ran, or ran and failed to connect. The verbs run from `/`
+  with `TMPDIR=/dev/shm`.
+
+### Changed
+
+- **The `systemctl`/`docker` read verbs now run in the read jail,** in a
+  narrower form: Unix stream sockets to their pinned daemon only (from Landlock
+  ABI 9), `EXECUTE` only on the client and its interpreter, no `memfd`, and
+  never network, whatever the pin. A host pinned `net=allow` runs them jailed
+  without network instead of refusing them. Like any read, one on a pinned host
+  whose jail is Absent or has an unmet clause, or on any host whose jail is
+  Failed, is now denied (exit 77) where before it ran outside the jail; only an
+  unpinned host without the jail runs them unjailed. A daemon restart that
+  recreates its socket between admission and the jail fails that one read
+  (exit 77, `jail:failed:lane2id:…`).
+- **Fewer lines count as `systemctl`/`docker` read verbs.** A line outside the
+  new grammar is no longer one of these verbs and runs as an ordinary read
+  instead (jailed, it cannot reach the daemon; on an unpinned host without the
+  jail, classifier-only as before):
+  - `docker info`, which runs the CLI's plugins;
+  - `systemctl is-enabled`, which runs a helper program for a SysV-only service.
+    In the jail plain `systemctl is-enabled <unit>` fails (`Failed to connect to
+    bus`); `systemctl --root=/ is-enabled <unit>` or
+    `SYSTEMD_OFFLINE=1 systemctl is-enabled <unit>` gives the same answer as an
+    unjailed run. The gate does not rewrite the command;
+  - `--format` other than `json` or `table`; `docker top` with more than one
+    argument; `systemctl` `--type`, `--state`, `--lines` or `--property` on a
+    verb that does not use them, and list values such as `--type=service,socket`
+    or `--state=a,b`.
+
 ### Fixed
 
 - **`make install-local` builds on macOS again.** In v0.1.5 and v0.1.6 it
@@ -103,9 +145,6 @@ not a tagged release, and not the v0.2 milestone (see `docs/ROADMAP.md`).
   cannot hide refuses the read), and the pin sets network. A damaged pin
   refuses every read. **Upgrading:** a leftover `jail-floor` with no `jail` pin
   refuses every read until the host is re-pinned or the file is removed.
-- **On a host pinned `net=allow`, the `systemctl`/`docker` read verbs are
-  refused** (exit 77): they run outside the jail, and such a host requires
-  confinement. They move into the jail in a later phase.
 - **On Ubuntu with the AppArmor userns restriction** each read makes one jail
   attempt, which logs one AppArmor `userns_create` denial. Install an AppArmor
   profile for the gate, accept classifier-only reads, or pin the host to refuse

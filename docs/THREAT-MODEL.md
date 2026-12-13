@@ -163,8 +163,7 @@ command did not run, with one rare exception: if the jail fails after reporting
 itself ready, the line says the read may have started and its result is not
 trusted. A read whose session ends before the jail starts exits 143 instead. A
 damaged pin denies every read. A read that **requires confinement** — any read on
-a host pinned `net=allow` — never runs outside the jail; that is why such a host
-refuses the fixed `systemctl`/`docker` read verbs below. The fallback runs the
+a host pinned `net=allow` — never runs outside the jail. The fallback runs the
 command once, only when the attempt provably never started it: the failure came
 before the jail reported itself ready, and nothing was written.
 
@@ -195,19 +194,63 @@ write and is denied. A gate older than this verb answers it with exit 77 and no
 JSON.
 
 A small fixed list of `systemctl` and `docker` read verbs (for example
-`systemctl status`, `docker ps`, `docker logs`) **always runs outside the jail**,
-on every host, because those reads need the daemon's Unix socket. They run
-without a shell, from a fixed binary path, with only allowlisted flags and a
-fixed minimal environment that also stops `docker` from reading the SSH user's
-own `~/.docker` config (`src/gate/cmd/sshgate-gate/lane2.go`). Remember that
-`docker.sock` is root-equivalent: these verbs are trusted to be read-only by
-their own design, not by the kernel.
+`systemctl status`, `docker ps`, `docker logs`) needs the daemon's Unix socket,
+so these **daemon reads** run in the same `ro-v1` jail with three differences,
+all scoped to the admitted client: they may open Unix stream sockets (and from
+Landlock ABI 9 connect only to the admitted daemon sockets); only the admitted
+client and its interpreter may be executed (no plugins, hooks or pagers); and
+they may not create a `memfd`. A jailed daemon read never has network, whatever
+the pin; below Landlock ABI 9 it can reach other Unix sockets (see the residual
+risks). Just before the client runs, the jail re-checks every admitted object
+(client, interpreter, sockets) against the inode admission held, so one
+replaced in between is refused (`jail:failed:lane2id`); a daemon restart that
+recreates its socket at that moment fails that one read. Only where a plain read
+would run classifier-only (an unpinned host whose jail is Absent, the read not
+required to run confined) does a daemon read run unjailed: shell-free, with the
+same grammar, admission and closed environment, but with network and nothing
+limiting which sockets it reaches or what it executes. A typed
+grammar decides what counts as one: each verb has a fixed set of flags with
+typed values and a bounded number of arguments, and any other line is an
+ordinary read. The gate then runs its own canonical command, never the agent's
+words: a fixed binary path, each flag in its long spelling, and a gate-chosen
+prefix that fixes the daemon (`--no-pager --no-ask-password` for `systemctl`,
+`--host=unix://<socket>` for `docker`). It runs without a shell, from `/`, with
+a fixed minimal environment that also stops `docker` from reading the SSH
+user's own `~/.docker` config (`src/gate/cmd/sshgate-gate/lane2.go`).
+
+Before one runs, the gate admits its client
+(`src/gate/cmd/sshgate-gate/lane2admit.go`). The binary,
+every directory above it, its ELF interpreter (every symlink resolved), each
+directory on its `DT_RPATH`/`DT_RUNPATH`, and the daemon socket must be owned by
+root and replaceable by no other user; a pinned `docker_socket` must be owned by
+the gate's user instead. A socket's own mode bits are not checked (they allow
+connecting, not replacing it); its owner and the directories above it are. A
+`docker` socket whose resolved name `docker --host` would rewrite (it trims
+trailing white space) is refused, so the client dials the socket admitted. A
+`systemctl` socket that is absent must lie under a directory only root can
+write, so no other user can create it before the client connects. A relative,
+empty or `$ORIGIN`-style search path, a loader audit module, or a library name
+containing `/` is refused. ELF tags are read the way the loader reads them,
+from the program headers at their mapped addresses, and a binary whose load
+segments share a memory page is refused. A failed check refuses the read with
+exit 77 (`gate: daemon read refused: <check>; nothing ran`, audited as
+`lane2:admit:<check>`). Remember that `docker.sock` is root-equivalent: these
+verbs are trusted to be read-only by their own design, not by the kernel.
+
+`systemctl is-enabled` is not one of these verbs. For a service that has only a
+SysV init script, it runs a helper program to answer, and a daemon read is not
+meant to run other programs. It is an ordinary read: in the jail, plain
+`systemctl is-enabled <unit>` cannot reach the service manager and fails
+(`Failed to connect to bus`). `systemctl --root=/ is-enabled <unit>` and
+`SYSTEMD_OFFLINE=1 systemctl is-enabled <unit>` answer from the unit files
+instead, and in the jail they print the same result as an unjailed run, for
+native units and SysV services alike. The gate never rewrites a command to
+make it work: a clear failure is better than a silently wrong answer.
 
 Signed writes and the admin verbs (`SSHGATE_REVOKE`, `SSHGATE_UPDATE`,
 `SSHGATE_XFER_*`) run exactly as before, unconfined; a jail problem never
 blocks them. Signed reads (for example an approved secret-reveal) are jailed
-like any other read. Because a daemon read runs outside the jail, it is denied
-on a host pinned `net=allow` (the read requires confinement there).
+like any other read.
 
 ### What a jailed read cannot do
 
@@ -221,7 +264,9 @@ and refuses the read if any check fails. With that, a jailed read **cannot**:
   timestamps, extended attributes) anywhere on the host, including writing into
   or resizing an existing named pipe (FIFO);
 - connect to a local daemon over a Unix socket, or reach the host's System V or
-  POSIX IPC objects or kernel keyrings;
+  POSIX IPC objects or kernel keyrings. The exception is a daemon read: it
+  connects to its admitted daemon, and below Landlock ABI 9 to any path socket
+  its user may (below ABI 6, abstract sockets too);
 - signal, trace or re-tune (priority, CPU affinity) a process outside the jail,
   or read its memory, file descriptors or environment (so tools such as `lsof`
   cannot see which process holds a file or socket);
@@ -327,8 +372,38 @@ item 1; others are outside what a read jail can promise.
   handler that root registered with a fixed interpreter runs that interpreter even
   if it lives on a hidden mount. A read can squat an abstract Unix socket name so a
   daemon starting at that moment cannot bind it.
-- **Daemon-read verbs** run outside the jail (see above); their safety rests on
-  the fixed verb and flag list and on the installed `systemctl`/`docker` client.
+- **Daemon reads talk to a root-equivalent daemon.** `docker.sock` access is
+  root-equivalent; a daemon read's safety rests on the read-only nature of the
+  allowlisted verbs and their typed grammar, not on the kernel.
+- **The loader route** (`R-L2-LOADER-ROUTE`). Inside a daemon read, the admitted
+  interpreter may run any readable ELF on an exec-capable mount
+  (`ld.so /usr/bin/id`). Reaching it needs code execution inside the client
+  first, which the agent does not get: it controls only grammar-checked
+  arguments of a fixed client that never invokes the loader on another binary,
+  and code running inside the client already holds the daemon socket. Narrow
+  `EXECUTE` exists to stop the client's own exec features. A test fails if the
+  route ever closes, so this text cannot go stale.
+- **Socket targets below Landlock ABI 9** (`R-L2-SOCKET-BELOW-ABI9`). Only from
+  ABI 9 can the jail pin which socket a daemon read connects to; below it, the
+  client may connect to any path socket the SSH user may, though its target is
+  the client's pinned endpoint, never an agent choice. **Abstract sockets below
+  ABI 6** likewise (`R-L2-ABSTRACT-BELOW-ABI6`).
+- **Root's systemctl needs both of its sockets admitted.** It tries systemd's
+  private socket first and does not fall back to the bus when Landlock denies
+  the private one; admission never produces that state, since it admits every
+  present endpoint.
+- **Unpinned hosts without a jail** still run daemon reads unjailed (the
+  classifier-only fallback), with the grammar, admission and closed
+  environment, and with network.
+- **The daemon-read client's dependency closure is trusted.** Admission refuses
+  search paths, interpreters and sockets another user could replace; it does
+  not certify the installed packages. The libraries the system loader finds
+  through its cache and `/etc/ld.so.preload`, and the client's own code, are
+  trusted as installed. In the same spirit, admission reads the dynamic table
+  where the kernel maps it, but it does not model every way a binary crafted by
+  root could make the loader see different program headers (for example a
+  `PT_PHDR` that disagrees with where the kernel maps them). Only a trusted
+  owner can install such a client.
 - **Proof gaps.** Every jail protection has a test that fails when the protection
   is removed (`TESTING.md` §12), but a few are proved only by the error the kernel
   returns, not by observing the effect (for example the page-migration calls,
