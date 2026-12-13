@@ -63,7 +63,7 @@ been tagged yet.
   `unredact.*` command (`redact.why`, `redact.mode`, …). `SSHGATE_REVOKE`
   and `SSHGATE_UPDATE` keep their own forms; nothing aliases them.
 - MCP tools such as `add_redact_pattern` / `add_unredact_pattern`. The MCP
-  server has exactly eleven tools and none of them manages redaction rules.
+  server has exactly thirteen tools and none of them manages redaction rules.
 - `gate --service-probe` and the install-time service detection and mode
   menu. Provisioning (`sshgate add`) does none of this.
 - API verification of matches (`verified` mode) and BPE scoring.

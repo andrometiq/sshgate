@@ -150,11 +150,18 @@ There are three ways in; all of them build from a clone (there are no published 
     "mcpServers": {
       "sshgate": {
         "command": "sshgate-mcp",
-        "env": { "SSHGATE_SIGNER_SOCK": "/run/sshgatesigner/sock" }
+        "env": {
+          "SSHGATE_SIGNER_SOCK": "/run/sshgatesigner/sock",
+          "SSHGATE_EXECUTOR_SOCK": ""
+        }
       }
     }
   }
   ```
+
+  `SSHGATE_EXECUTOR_SOCK` is optional (empty uses `$XDG_RUNTIME_DIR/sshgate/executor.sock`):
+  async writes (`async:true`) require the Linux `sshgate-executor` user service; on macOS or
+  without it, async returns `executor_unavailable` while synchronous tools work normally.
 
   Codex can also install the plugin directly (`codex plugin marketplace add andrometiq/sshgate`,
   then `codex plugin add sshgate@sshgate`), and Gemini CLI reads the root `gemini-extension.json`.
@@ -200,14 +207,14 @@ differs by tier: [docs/approval-architecture.md](docs/approval-architecture.md).
 
 ## What the agent can do
 
-The MCP server gives the agent exactly eleven tools:
+The MCP server gives the agent exactly thirteen tools:
 
 | Tool | What it does | Approval | Reason |
 |------|--------------|----------|--------|
-| `run` | Run one command on a server | Writes / reveals / `network:true`: one tap | Required for writes, reveals and `network:true` reads; none for plain reads |
-| `run_batch` | Run several commands in order | All writes in the batch share one tap | Required if the batch has any write; none for all-read batches |
+| `run` | Run one command on a server (`async:true` submits via Linux `sshgate-executor`) | Writes / reveals / `network:true`: one tap | Required for writes, reveals and `network:true` reads; none for plain reads |
+| `run_batch` | Run several commands in order (`async:true` submits via Linux `sshgate-executor`) | All writes in the batch share one tap | Required if the batch has any write; none for all-read batches |
 | `list_servers` | List registered servers and each one's tier | None | None |
-| `status` | Signer health and reachability of every server | None | None |
+| `status` | Signer health, optional executor health, and reachability of every server | None | None |
 | `ping` | Cheap reachability check of one server | None | None |
 | `revoke_server` | Remove the gate and SSHGate's key from a server | One tap | Required |
 | `request_grant` | Ask for a standing grant: matching writes auto-sign for up to 24 hours | One tap to grant | Required |
@@ -215,6 +222,8 @@ The MCP server gives the agent exactly eleven tools:
 | `list_grants` | Show the grants the signer holds | None | None |
 | `update_gate` | Replace a server's gate binary with the verified build | One tap, on a distinct banner | Required |
 | `transfer` | Move a secret file between two servers, end-to-end encrypted, so the agent never sees it | One tap (Tier 2 only) | Required |
+| `await_approvals` | Collect status and stored execution results for 1..100 request IDs (0..55 s wait) | None (read-only) | None |
+| `list_pending_approvals` | List owned, non-terminal approval requests joined with executor state | None (read-only) | None |
 
 Every approval-gated request requires a one-line `reason` (1–500 bytes, shown to the approver
 marked as unverified); plain reads need none.
@@ -391,7 +400,7 @@ The full guide, including which tests need root or a disposable host, is
 
 The code line is **v0.1.6**. There are no tagged releases yet; install from a clone of `main`.
 
-- **Working today:** Tier 1 (read-only) and Tier 2 (local Telegram signer), the eleven agent tools,
+- **Working today:** Tier 1 (read-only) and Tier 2 (local Telegram signer), the thirteen agent tools,
   human-only provisioning, standing grants, secret redaction and reveal, verified gate updates,
   encrypted server-to-server transfer, and the kernel read jail on supporting hosts.
 - **Not ready:** the hosted Tier 3 signer is present as source and deployment tooling, but it is

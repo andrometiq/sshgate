@@ -71,7 +71,7 @@ type RunInput struct {
 type RunOutput struct {
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
-	ExitCode int    `json:"exit_code"`
+	ExitCode int    `json:"exit_code" jsonschema:"remote exit status; meaningful only when execution_status is a terminal known result (not while async is pending)"`
 	// Kind is "read" or "write" — Claude can see whether the command
 	// was routed through the approval flow.
 	Kind string `json:"kind"`
@@ -110,7 +110,7 @@ type RunOutput struct {
 	RequestID          string `json:"request_id,omitempty" jsonschema:"the approval request this write or reveal went through"`
 	ApprovalStatus     string `json:"approval_status,omitempty" jsonschema:"the approval decision: pending, approved, denied, canceled, expired or error"`
 	ExecutionStatus    string `json:"execution_status,omitempty" jsonschema:"what ran: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target, failed_not_started, or async job state"`
-	NotificationStatus string `json:"notification_status,omitempty" jsonschema:"async submit notification status: sent, sending, failed or not_applicable"`
+	NotificationStatus string `json:"notification_status,omitempty" jsonschema:"async submit notification status: not_started, sending, sent, uncertain, error or not_applicable"`
 	Async              bool   `json:"async,omitempty" jsonschema:"true when submitted asynchronously to sshgate-executor"`
 	ExecutedOrdinals   []int  `json:"executed_ordinals,omitempty" jsonschema:"the steps that ran or may have run"`
 	Partial            bool   `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`
@@ -365,7 +365,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 		return r.runRead(ctx, entry, in.Command, cap)
 	case classify.KindWrite:
 		if in.Async {
-			return r.runAsync(ctx, in.Alias, entry, in.Command, false, in.Reason, rs, in.MaxOutputBytes)
+			return r.runAsync(ctx, in.Alias, entry, in.Command, in.Reason, rs, in.MaxOutputBytes)
 		}
 		return r.runWrite(ctx, in.Alias, entry, in.Command, false, in.Reason, rs, cap)
 	default:

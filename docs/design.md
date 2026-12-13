@@ -286,14 +286,14 @@ reach and **operating** within those machines.
   own reach. It only ever operates within boundaries a human established.
 
 - **Operating is the data plane and is the agent's surface.** The MCP exposes
-  exactly eleven tools:
+  exactly thirteen tools:
 
   | Tool | Purpose | Reason |
   |---|---|---|
-  | `run` | Run one command on a registered server. Reads run immediately; writes request approval, then run. | Required for writes, reveals and `network:true` reads (1–500 bytes, single line, shown as unverified); none for plain reads |
-  | `run_batch` | Run several commands; writes bulk-approve together in one Telegram tap. `stop_on_error` defaults to true for a batch containing any write and to continue-on-error for an all-read batch (override explicitly). | Required when the batch contains any write (one reason covers the batch); none for all-read batches |
+  | `run` | Run one command on a registered server. Reads run immediately; writes request approval, then run (or submit asynchronously via Linux `sshgate-executor` when `async:true`). | Required for writes, reveals and `network:true` reads (1–500 bytes, single line, shown as unverified); none for plain reads |
+  | `run_batch` | Run several commands; writes bulk-approve together in one Telegram tap (or submit asynchronously via Linux `sshgate-executor` when `async:true`). `stop_on_error` defaults to true for a batch containing any write and to continue-on-error for an all-read batch (override explicitly). | Required when the batch contains any write (one reason covers the batch); none for all-read batches |
   | `list_servers` | List the registered server aliases (each with its `read_only` tier). | None |
-  | `status` | Report signer health and per-server reachability (each with its `read_only` tier). | None |
+  | `status` | Report signer health, optional executor health, and per-server reachability (each with its `read_only` tier). | None |
   | `ping` | Probe reachability of ONE named server (short SSHGATE_OK check). READ-class — no approval, no signer, no fan-out across every server. | None |
   | `revoke_server` | Uninstall the gate from a server (itself an approved action). Result carries `execution_status`. | Required |
   | `request_grant` | Request a standing grant so matching writes auto-sign for a window (≤ 24h); the human must approve a distinct "STANDING GRANT" Telegram message — the agent can only request, never self-grant. | Required |
@@ -301,6 +301,8 @@ reach and **operating** within those machines.
   | `list_grants` | List the live standing grants the signer currently holds (optionally filtered to one alias). Read-only, no approval — used to reconcile true grant state after a `request_grant` whose approval may have timed out. | None |
   | `update_gate` | Request a signed, in-place update of the gate binary on an already-registered server. The agent supplies only the alias and a one-line `reason` (never bytes or a hash); the MCP hashes the operator's locally-staged gate binary and the human must approve a distinct "GATE BINARY UPDATE" Telegram banner bound to that exact SHA-256. Fail-closed (hash mismatch / wrong-arch binary / Tier-1 all refuse and write nothing), signed, and audited; onboards no new server (so it can't expand the agent's reach) and a standing grant never auto-signs it. Result carries `execution_status`. | Required |
   | `transfer` | Move a secret file between two registered servers end-to-end encrypted through the gate under one human approval. The agent supplies only aliases + absolute paths (never keys, fingerprints, or an id); the MCP relays only ciphertext (SEND stdout → RECV stdin), so the plaintext never reaches the agent or any log. A standing grant can never auto-sign it, and read-only (Tier-1) servers are refused before any tap. Requires the local Tier-2 Telegram signer (the hosted Tier-3 signer fails closed on transfers). Result carries `execution_status`. | Required |
+  | `await_approvals` | Inspect or wait (0..55 s) for 1..100 approval request IDs and collect stored execution results. Read-only: never signs, claims, or executes; terminal results are idempotently repeatable. | None |
+  | `list_pending_approvals` | List owned, non-terminal approval requests (sync and async) joined with `sshgate-executor` job state, oldest-first. Read-only; never returns signatures or raw secrets. | None |
 
   There is intentionally no provisioning tool here. If asked to add a server, the
   agent directs the human to the CLI steps above.

@@ -60,7 +60,11 @@ func (r *Runner) resolveAsyncOutputCap(explicit *int) (int64, error) {
 // submitAsync mints one request_id and fixed submit_not_after, hashes the
 // input once, and calls Executor.Submit. On ErrResponseLost it retries ONCE
 // with the exact same SubmitRequest bytes (same request_id, submit_not_after
-// and input_hash, R3.7).
+// and input_hash, R3.7) when ctx is still active. Once the request was written
+// in full (ErrResponseLost), a failed retry NEVER downgrades uncertainty to
+// "not submitted" / VerdictExecutorUnavailable: it preserves ErrResponseLost
+// and RequestID so callers check list_pending_approvals instead of risking
+// double execution.
 func (r *Runner) submitAsync(ctx context.Context, in executorwire.Input) (executorwire.Response, *Denial, error) {
 	if _, err := approvalplan.ValidateRationale(in.Reason); err != nil {
 		return executorwire.Response{}, newDenial(VerdictReasonRequired), fmt.Errorf("tools: invalid reason: %w", err)
@@ -89,22 +93,48 @@ func (r *Runner) submitAsync(ctx context.Context, in executorwire.Input) (execut
 	}
 
 	resp, err := r.Executor.Submit(ctx, req)
-	if errors.Is(err, execclient.ErrResponseLost) {
+	firstLost := errors.Is(err, execclient.ErrResponseLost)
+	if firstLost && ctx.Err() == nil {
 		// R3.7: retry once with the exact same request_id, submit_not_after
 		// and input_hash so the executor returns the already-admitted job.
-		resp, err = r.Executor.Submit(ctx, req)
+		retryResp, retryErr := r.Executor.Submit(ctx, req)
+		if retryErr == nil {
+			return retryResp, nil, nil
+		}
+		// Only a definitive refusal proving the job was never admitted may
+		// replace firstLost. Any transport failure, ErrUnavailable, or
+		// executor_unavailable (stopping latch) leaves admission uncertain,
+		// so preserve ErrResponseLost + RequestID.
+		if isDefinitiveUnadmittedRetryRefusal(retryErr) {
+			err = retryErr
+			firstLost = false
+		}
 	}
 	if err != nil {
 		var partial executorwire.Response
-		if errors.Is(err, execclient.ErrResponseLost) {
+		if firstLost || errors.Is(err, execclient.ErrResponseLost) {
 			partial.Job = &executorwire.Job{RequestID: id}
+			return partial, nil, formatAsyncSubmitErr(id, err)
 		}
-		return partial, mapAsyncSubmitErr(id, err), formatAsyncSubmitErr(id, err)
+		return partial, mapAsyncSubmitErr(err), formatAsyncSubmitErr(id, err)
 	}
 	return resp, nil, nil
 }
 
-func mapAsyncSubmitErr(id string, err error) *Denial {
+func isDefinitiveUnadmittedRetryRefusal(err error) bool {
+	var wireErr *executorwire.WireError
+	if !errors.As(err, &wireErr) || wireErr == nil {
+		return false
+	}
+	switch wireErr.Code {
+	case "submit_window_closed", "invalid_request", "request_too_large", "request_unrenderable":
+		return true
+	default:
+		return false
+	}
+}
+
+func mapAsyncSubmitErr(err error) *Denial {
 	if errors.Is(err, execclient.ErrUnavailable) {
 		return newDenial(VerdictExecutorUnavailable)
 	}
@@ -113,13 +143,16 @@ func mapAsyncSubmitErr(id string, err error) *Denial {
 		switch wireErr.Code {
 		case "executor_full":
 			return newExecutorFullDenial()
+		case "executor_unavailable":
+			return newDenial(VerdictExecutorUnavailable)
 		case "request_too_large":
 			return newDenial(VerdictRequestTooLarge)
+		case "request_unrenderable":
+			return newDenial(VerdictRequestUnrenderable)
 		case "signer_incompatible":
 			return newDenial(VerdictSignerIncompatible)
 		}
 	}
-	_ = id
 	return nil
 }
 
@@ -135,6 +168,8 @@ func formatAsyncSubmitErr(id string, err error) error {
 		switch wireErr.Code {
 		case "executor_full":
 			return fmt.Errorf("tools: executor capacity reached (collect finished results with await_approvals to free space): %w", wireErr)
+		case "executor_unavailable":
+			return fmt.Errorf("tools: sshgate-executor unavailable (run synchronously without async, or check sshgate.status): %w", wireErr)
 		case "submit_window_closed":
 			return fmt.Errorf("tools: async submit window closed for %s: %w", id, wireErr)
 		default:
@@ -144,8 +179,15 @@ func formatAsyncSubmitErr(id string, err error) error {
 	return fmt.Errorf("tools: async submit %s: %w", id, err)
 }
 
-func (r *Runner) runAsync(ctx context.Context, alias string, e registry.Entry, cmd string, reveal bool, reason, classifyReason string, explicitCap *int) (RunOutput, error) {
-	out := RunOutput{Kind: "write", Reason: classifyReason, Async: true, Revealed: reveal}
+func validateAsyncCommand(cmd string) error {
+	if err := approvalplan.ValidateStepBytes(approvalplan.RouteSignedWrite, cmd); err != nil {
+		return err
+	}
+	return approvalplan.ValidateGrantEntry(cmd)
+}
+
+func (r *Runner) runAsync(ctx context.Context, alias string, e registry.Entry, cmd, reason, classifyReason string, explicitCap *int) (RunOutput, error) {
+	out := RunOutput{Kind: "write", Reason: classifyReason, Async: true}
 	if e.ReadOnly {
 		out.Denial = newDenial(VerdictReadOnlyServer)
 		return out, readOnlyWriteErr(alias, classifyReason)
@@ -155,14 +197,11 @@ func (r *Runner) runAsync(ctx context.Context, alias string, e registry.Entry, c
 		return out, err
 	}
 	if strings.TrimSpace(reason) == "" {
-		if reveal {
-			out.Denial = newDenial(VerdictRevealNeedsReason)
-			return out, errors.New("tools: reveal requires a non-empty reason (a SECRET-REVEAL exposes raw secret values to the agent; the human approver needs to know why)")
-		}
 		out.Denial = newDenial(VerdictReasonRequired)
 		return out, errReasonRequired
 	}
-	if err := approvalplan.ValidateGrantEntry(cmd); err != nil {
+	if err := validateAsyncCommand(cmd); err != nil {
+		out.Denial = draftDenial(err)
 		return out, fmt.Errorf("tools: %w", err)
 	}
 	capBytes, err := r.resolveAsyncOutputCap(explicitCap)
@@ -174,7 +213,6 @@ func (r *Runner) runAsync(ctx context.Context, alias string, e registry.Entry, c
 		Tool:           "run",
 		Server:         alias,
 		Command:        cmd,
-		Reveal:         reveal,
 		Reason:         reason,
 		MaxOutputBytes: capBytes,
 	})
@@ -195,9 +233,10 @@ func (r *Runner) runAsync(ctx context.Context, alias string, e registry.Entry, c
 }
 
 func (r *Runner) runBatchAsync(ctx context.Context, in RunBatchInput) (RunBatchOutput, error) {
-	out := RunBatchOutput{Server: in.Alias, Async: true}
+	out := RunBatchOutput{Server: in.Alias, Results: []CommandResult{}, Async: true}
 	for i, cmd := range in.Commands {
-		if err := approvalplan.ValidateGrantEntry(cmd); err != nil {
+		if err := validateAsyncCommand(cmd); err != nil {
+			out.Denial = draftDenial(err)
 			return out, fmt.Errorf("tools: commands[%d]: %w", i, err)
 		}
 	}

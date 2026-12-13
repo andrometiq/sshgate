@@ -20,8 +20,8 @@ func (c *Client) dialVerified(ctx context.Context) (*net.UnixConn, error) {
 	if c.SocketPath == "" {
 		return nil, fmt.Errorf("%w: socket path not configured", ErrUnavailable)
 	}
-	if !filepath.IsAbs(c.SocketPath) {
-		return nil, fmt.Errorf("%w: socket path must be absolute", ErrUnavailable)
+	if !filepath.IsAbs(c.SocketPath) || filepath.Clean(c.SocketPath) != c.SocketPath {
+		return nil, fmt.Errorf("%w: socket path must be clean and absolute", ErrUnavailable)
 	}
 	wantUID := c.currentUID()
 	if err := checkSocketPath(c.SocketPath, wantUID); err != nil {

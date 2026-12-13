@@ -24,6 +24,11 @@
           "description": "Unix socket of the local SSHGate signer daemon (default /run/sshgatesigner/sock). The MCP server dials it to get a human Telegram approval for writes; reads never touch it.",
           "isRequired": false,
           "default": "/run/sshgatesigner/sock"
+        },
+        {
+          "name": "SSHGATE_EXECUTOR_SOCK",
+          "description": "Optional Unix socket of the Linux sshgate-executor user service (default $XDG_RUNTIME_DIR/sshgate/executor.sock). Async writes (async:true) require this Linux service; without it async returns executor_unavailable while synchronous tools work normally.",
+          "isRequired": false
         }
       ]
     }

@@ -21,13 +21,14 @@ import (
 )
 
 // connectAllTools mirrors Server.Serve's agent-facing tool registration
-// (the eight tools the agent can call) over the SDK's in-memory
-// transport. The existing connectInProcess helper wires only
-// run/run_batch; this one closes the gap so list_servers, status, ping,
-// revoke_server, request_grant, revoke_grant, and list_grants are also
-// exercised at the SDK boundary (request → handler → structured result).
-// add_server is intentionally absent: it is no longer an MCP tool —
-// provisioning is the human-only `sshgate` CLI.
+// (the non-run/run_batch agent tools) over the SDK's in-memory
+// transport. The existing connectInProcess helper wires run/run_batch;
+// this one closes the gap so list_servers, status, ping, revoke_server,
+// request_grant, revoke_grant, list_grants, await_approvals, and
+// list_pending_approvals are also exercised at the SDK boundary
+// (request → handler → structured result). add_server is intentionally
+// absent: it is no longer an MCP tool — provisioning is the human-only
+// `sshgate` CLI.
 //
 // Handlers here are thin shims that call the same Runner methods the
 // production handlers in server.go call — no production behavior is
@@ -112,6 +113,26 @@ func connectAllTools(t *testing.T, server *mcp.Server) (*mcpsdk.ClientSession, f
 		out, err := server.Runner.ListGrants(ctx, in)
 		if err != nil {
 			return nil, tools.ListGrantsOutput{}, err
+		}
+		return nil, out, nil
+	})
+	mcpsdk.AddTool(sdkServer, &mcpsdk.Tool{
+		Name:        mcp.ToolNameAwaitApprovals,
+		Description: "Collect status and stored execution results for 1..100 request IDs.",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in tools.AwaitApprovalsInput) (*mcpsdk.CallToolResult, tools.AwaitApprovalsOutput, error) {
+		out, err := server.Runner.AwaitApprovals(ctx, in)
+		if err != nil {
+			return nil, tools.AwaitApprovalsOutput{}, err
+		}
+		return nil, out, nil
+	})
+	mcpsdk.AddTool(sdkServer, &mcpsdk.Tool{
+		Name:        mcp.ToolNameListPendingApprovals,
+		Description: "List owned non-terminal approvals joined with executor job states.",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in tools.ListPendingApprovalsInput) (*mcpsdk.CallToolResult, tools.ListPendingApprovalsOutput, error) {
+		out, err := server.Runner.ListPendingApprovals(ctx, in)
+		if err != nil {
+			return nil, tools.ListPendingApprovalsOutput{}, err
 		}
 		return nil, out, nil
 	})

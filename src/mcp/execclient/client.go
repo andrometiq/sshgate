@@ -41,7 +41,7 @@ const (
 //     and submit_not_after (R3.7).
 var (
 	ErrUnavailable  = errors.New("executor unavailable")
-	ErrResponseLost = errors.New("executor response lost")
+	ErrResponseLost = executorwire.ErrResponseLost
 )
 
 // DefaultSocketPath resolves the executor Unix socket path:
@@ -232,7 +232,7 @@ func (c *Client) call(ctx context.Context, kind string, req any, timeout time.Du
 	line, err := lineframe.Read(conn, executorwire.MaxResponseBytes)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return executorwire.Response{}, fmt.Errorf("%w: %s canceled after request written: %v", ErrResponseLost, kind, ctxErr)
+			return executorwire.Response{}, fmt.Errorf("%w: %s canceled after request written: %w", ErrResponseLost, kind, ctxErr)
 		}
 		if isResponseLost(err) {
 			return executorwire.Response{}, fmt.Errorf("%w: %s: %v", ErrResponseLost, kind, err)

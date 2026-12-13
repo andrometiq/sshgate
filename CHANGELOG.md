@@ -12,6 +12,14 @@ published; entries are ordered newest-first by version.
 
 ### Added
 
+- **Thirteen-tool MCP surface and asynchronous execution (C3, K9, OQ2).**
+  Added `await_approvals` and `list_pending_approvals` alongside `async:true`
+  on `run` and `run_batch`, backed by an authenticated `src/mcp/execclient`
+  client (`SO_PEERCRED` + `0700` same-user socket dir check before any byte is
+  sent; configured via optional `SSHGATE_EXECUTOR_SOCK`, Linux-only). Added
+  `executor_unavailable` denial (21 pinned verdict classes, including
+  `executor_full` remedy), executor probing in `status`, and OQ2 rejection of
+  `async:true` with `reveal:true`.
 - **Gate support for per-read signed network grants** (read jail #22 P4.2). A
   verified `Net=true` read runs in a strict jail with network; an unavailable
   jail or an unmet clause refuses it with exit 77. `SSHGATE_JAIL` reports

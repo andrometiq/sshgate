@@ -16,7 +16,7 @@ jail — see the `debugging-remote-servers` skill; this one does not re-teach
 them. One consequence of the read jail matters here: discovery reads cannot
 change the box, so every change, however small, belongs in the write batch.
 
-The tool surface is the same eleven tools. Setup lives almost entirely in
+The tool surface is the same thirteen tools. Setup lives almost entirely in
 `sshgate.run` (reads, to discover and verify) and `sshgate.run_batch` (the one
 batched write that does the actual configuration), with `sshgate.request_grant`
 as the option for a longer session. **You cannot add or re-tier a server** —

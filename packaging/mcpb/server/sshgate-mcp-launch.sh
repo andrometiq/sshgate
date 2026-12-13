@@ -5,8 +5,10 @@
 # architecture selector in the manifest spec. So the bundle ships one binary per
 # OS+arch under server/bin/ and this launcher execs the one matching the host's
 # `uname -s`/`uname -m`. It forwards argv and inherits the environment (including
-# SSHGATE_SIGNER_SOCK, which the manifest sets from user_config), so it is a thin
-# shim: exactly equivalent to running sshgate-mcp directly on the right arch.
+# SSHGATE_SIGNER_SOCK and SSHGATE_EXECUTOR_SOCK, which the manifest sets from
+# user_config; async execution requires the Linux sshgate-executor service), so
+# it is a thin shim: exactly equivalent to running sshgate-mcp directly on the
+# right arch.
 set -eu
 
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

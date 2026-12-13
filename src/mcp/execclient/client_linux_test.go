@@ -201,6 +201,36 @@ func TestUnsafeSocketDirRefusedBeforeDial(t *testing.T) {
 			t.Fatalf("foreign dir dialed/wrote: accepts=%d bytes=%d; want 0/0", accepts.Load(), bytesRead.Load())
 		}
 	})
+
+	t.Run("symlink_socket_and_non_socket_and_unclean_path", func(t *testing.T) {
+		dir, sock := shortSocketDir(t, 0o700)
+		bytesRead, accepts := startFakeExecutor(t, sock, nil)
+
+		linkSock := filepath.Join(dir, "link.sock")
+		if err := os.Symlink(sock, linkSock); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (&Client{SocketPath: linkSock}).Submit(context.Background(), sampleSubmit(t, testID1)); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("symlink socket err = %v; want ErrUnavailable", err)
+		}
+
+		regFile := filepath.Join(dir, "plain.sock")
+		if err := os.WriteFile(regFile, []byte("not a socket"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (&Client{SocketPath: regFile}).Submit(context.Background(), sampleSubmit(t, testID1)); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("regular file err = %v; want ErrUnavailable", err)
+		}
+
+		unclean := dir + "/../" + filepath.Base(dir) + "/executor.sock"
+		if _, err := (&Client{SocketPath: unclean}).Submit(context.Background(), sampleSubmit(t, testID1)); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("unclean socket path err = %v; want ErrUnavailable", err)
+		}
+
+		if accepts.Load() != 0 || bytesRead.Load() != 0 {
+			t.Fatalf("invalid socket paths dialed/wrote: accepts=%d bytes=%d; want 0/0", accepts.Load(), bytesRead.Load())
+		}
+	})
 }
 
 func TestRoundTripsAndC2iGoldensOverSocket(t *testing.T) {
@@ -350,8 +380,8 @@ func TestDroppedReplyReturnsErrResponseLostAndWireErrorsPropagate(t *testing.T) 
 	c := &Client{SocketPath: sock}
 
 	mode.Store(0)
-	if _, err := c.Submit(context.Background(), sampleSubmit(t, testID1)); !errors.Is(err, ErrResponseLost) {
-		t.Fatalf("dropped reply err = %v; want ErrResponseLost", err)
+	if _, err := c.Submit(context.Background(), sampleSubmit(t, testID1)); !errors.Is(err, ErrResponseLost) || !errors.Is(err, executorwire.ErrResponseLost) {
+		t.Fatalf("dropped reply err = %v; want ErrResponseLost / executorwire.ErrResponseLost", err)
 	}
 
 	mode.Store(1)

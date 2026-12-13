@@ -101,7 +101,7 @@ func (c *journeyMCP) assertTools(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	expected := []string{"list_grants", "list_servers", "ping", "request_grant", "revoke_grant", "revoke_server", "run", "run_batch", "status", "transfer", "update_gate"}
+	expected := []string{"await_approvals", "list_grants", "list_pending_approvals", "list_servers", "ping", "request_grant", "revoke_grant", "revoke_server", "run", "run_batch", "status", "transfer", "update_gate"}
 	if !reflect.DeepEqual(names, expected) {
 		t.Fatalf("tool surface = %v, want %v", names, expected)
 	}

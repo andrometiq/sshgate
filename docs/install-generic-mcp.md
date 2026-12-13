@@ -56,7 +56,8 @@ This is the same shape as SSHGate's own [`.mcp.json`](../.mcp.json):
     "sshgate": {
       "command": "sshgate-mcp",
       "env": {
-        "SSHGATE_SIGNER_SOCK": "/run/sshgatesigner/sock"
+        "SSHGATE_SIGNER_SOCK": "/run/sshgatesigner/sock",
+        "SSHGATE_EXECUTOR_SOCK": ""
       }
     }
   }
@@ -66,6 +67,10 @@ This is the same shape as SSHGate's own [`.mcp.json`](../.mcp.json):
 `SSHGATE_SIGNER_SOCK` is the Unix socket of the local signer daemon. Reads never
 touch it; writes dial it to get a human Telegram approval. If no signer is
 configured yet, the server still starts and serves reads (Tier-1 / read-only).
+`SSHGATE_EXECUTOR_SOCK` is optional (empty uses `$XDG_RUNTIME_DIR/sshgate/executor.sock`):
+async writes (`async:true`) require the Linux `sshgate-executor` user service;
+without it, async returns `executor_unavailable` while synchronous tools work
+normally.
 
 ## 3. OpenAI Codex
 
@@ -118,10 +123,16 @@ a future improvement.
 
 ## 6. What the agent gets
 
-`sshgate-mcp` registers eleven tools, the same in every client: `run`,
+`sshgate-mcp` registers thirteen tools, the same in every client: `run`,
 `run_batch`, `list_servers`, `status`, `ping`, `revoke_server`,
-`request_grant`, `revoke_grant`, `list_grants`, `update_gate` and `transfer`.
+`request_grant`, `revoke_grant`, `list_grants`, `update_gate`, `transfer`,
+`await_approvals` and `list_pending_approvals`.
 There is no tool to add a server: that stays with the human `sshgate` CLI.
+Async writes (`async:true` on `run` / `run_batch`) require the Linux
+`sshgate-executor` user service (override its socket path with
+`SSHGATE_EXECUTOR_SOCK`; default `$XDG_RUNTIME_DIR/sshgate/executor.sock`). On
+macOS or hosts without the executor, async returns `executor_unavailable` while
+synchronous tools work normally.
 The Claude Code slash commands (`/sshgate:setup`, `/sshgate:run`, …) are
 plugin prompts, not MCP tools, so other clients may not show them.
 

@@ -3,7 +3,8 @@
     "sshgate": {
       "command": "sshgate-mcp",
       "env": {
-        "SSHGATE_SIGNER_SOCK": "/run/sshgatesigner/sock"
+        "SSHGATE_SIGNER_SOCK": "/run/sshgatesigner/sock",
+        "SSHGATE_EXECUTOR_SOCK": ""
       }
     }
   }

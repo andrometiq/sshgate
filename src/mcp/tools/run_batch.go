@@ -40,7 +40,7 @@ type RunBatchInput struct {
 	// to this many bytes (a truncation marker naming the dropped/total byte
 	// counts is appended and is NOT counted against the budget). Absent (nil)
 	// uses the server default (256 KiB); 0 disables the cap (unlimited).
-	MaxOutputBytes *int `json:"max_output_bytes,omitempty" jsonschema:"optional per-command output byte cap; each command's stdout/stderr is truncated independently with a marker. Absent uses the server default (262144); 0 = unlimited."`
+	MaxOutputBytes *int `json:"max_output_bytes,omitempty" jsonschema:"optional per-command output byte cap; each command's stdout/stderr is truncated independently with a marker. Absent uses the server default (262144); 0 = unlimited (refused for async)."`
 	// Reason is the request-level intent a batch with any write needs (E12).
 	Reason string `json:"reason,omitempty" jsonschema:"Agent-stated intent for the whole request (required for any approval; 1–500 bytes, one line). Shown to the approver as unverified."`
 	// Async submits a write-containing batch to sshgate-executor and returns
@@ -54,7 +54,7 @@ type CommandResult struct {
 	Kind     string `json:"kind"` // "read" | "write"
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
-	ExitCode int    `json:"exit_code"`
+	ExitCode int    `json:"exit_code" jsonschema:"remote exit status; meaningful only when status is a terminal known result"`
 	// Skipped is true when stop_on_error=true and a previous command
 	// exited non-zero (so this one never ran).
 	Skipped bool `json:"skipped"`
@@ -107,7 +107,7 @@ type RunBatchOutput struct {
 	RequestID          string `json:"request_id,omitempty" jsonschema:"the approval request this batch went through"`
 	ApprovalStatus     string `json:"approval_status,omitempty" jsonschema:"the approval decision: pending, approved, denied, canceled, expired or error"`
 	ExecutionStatus    string `json:"execution_status,omitempty" jsonschema:"what ran: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target, failed_not_started, or async job state"`
-	NotificationStatus string `json:"notification_status,omitempty" jsonschema:"async submit notification status: sent, sending, failed or not_applicable"`
+	NotificationStatus string `json:"notification_status,omitempty" jsonschema:"async submit notification status: not_started, sending, sent, uncertain, error or not_applicable"`
 	Async              bool   `json:"async,omitempty" jsonschema:"true when submitted asynchronously to sshgate-executor"`
 	ExecutedOrdinals   []int  `json:"executed_ordinals,omitempty" jsonschema:"the 1-based steps that ran or may have run"`
 	Partial            bool   `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`

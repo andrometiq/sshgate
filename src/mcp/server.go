@@ -8,6 +8,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -124,6 +125,16 @@ const ToolNameUpdateGate = "update_gate"
 // Claude Code's surface name is "mcp__sshgate__transfer".
 const ToolNameTransfer = "transfer"
 
+// ToolNameAwaitApprovals collects status and stored execution results for 1..100
+// approval request IDs without signing, claiming, or executing any job (K9, §7.2).
+// Claude Code's surface name is "mcp__sshgate__await_approvals".
+const ToolNameAwaitApprovals = "await_approvals"
+
+// ToolNameListPendingApprovals lists owned, non-terminal approval requests joined
+// with executor job states, oldest-first (K9, §7.3).
+// Claude Code's surface name is "mcp__sshgate__list_pending_approvals".
+const ToolNameListPendingApprovals = "list_pending_approvals"
+
 // serverInstructions is the MCP server-level prompt surfaced to the agent
 // at initialize. It teaches the agent how the gate's read/write split
 // behaves so it doesn't accidentally turn cheap inventory reads into
@@ -139,7 +150,8 @@ The gate FAILS CLOSED: a command is treated as a read ONLY when every part of it
 - For genuine writes, batch them into run_batch so all writes in a task share ONE approval tap, and always show the user the planned writes first.
 - Writes to a read-only (Tier-1) server are refused locally before any tap.
 - Every request that needs approval takes an INPUT "reason": your stated intent for the whole request, one line, 1–500 bytes. It is required for a write (run or run_batch), a reveal, a network read, revoke_server, update_gate, request_grant and transfer; one reason covers the whole request. The approver sees it marked as unverified, so state plainly what you are doing and why. A plain read needs none.
-- The OUTPUT "reason" is a different field: on a write result it names the segment/rule that made the command a write, or why it was denied. If a command you meant as a read shows a write reason, rephrase per that reason — this covers sed scripts, uncommon tools, redirects and substitutions, not just the cases listed above.`
+- The OUTPUT "reason" is a different field: on a write result it names the segment/rule that made the command a write, or why it was denied. If a command you meant as a read shows a write reason, rephrase per that reason — this covers sed scripts, uncommon tools, redirects and substitutions, not just the cases listed above.
+- Async writes (run / run_batch with async:true) run through the Linux sshgate-executor service and return a request_id immediately; collect results with await_approvals. After an MCP restart, or when an async call's reply was lost, call list_pending_approvals before resubmitting; under a live standing grant a resubmitted write runs again without a tap.`
 
 // Server is the MCP front-end. It owns a single tool implementation
 // (the Runner) and is configured by main. Logger is the operator-side
@@ -165,6 +177,18 @@ type Server struct {
 	// without them (older tests) still works.
 	RedactSalt  [32]byte
 	RedactRules []redact.Rule
+
+	asyncLogMu     sync.Mutex
+	asyncMeta      map[string]asyncJobMeta
+	asyncMetaOrder []string
+	loggedAsync    map[string]bool
+	loggedOrder    []string
+}
+
+type asyncJobMeta struct {
+	server   string
+	commands []string
+	revealed bool
 }
 
 // redactCommand scrubs a command string about to be written to the live
@@ -303,6 +327,24 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			"A human MUST approve a distinct \"SECRET TRANSFER\" Telegram banner (both source and destination must be registered for transfer); a standing grant can NEVER auto-sign it. Read-only (Tier-1) servers are refused before any tap.",
 	}, s.transferHandler)
 
+	// await_approvals — collect status and stored execution results for 1..100
+	// request IDs (async jobs and abandoned sync requests). Read-only: never
+	// signs, claims, or executes.
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name: ToolNameAwaitApprovals,
+		Description: "Inspect or wait (0..55s) for 1..100 approval request IDs and collect stored execution results. " +
+			"Returns one item per ID in input order; terminal results are idempotently repeatable. " +
+			"Read-only collector: never signs, claims, or executes a job.",
+	}, s.awaitApprovalsHandler)
+
+	// list_pending_approvals — list owned, non-terminal approval requests joined
+	// with sshgate-executor job state, oldest-first.
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name: ToolNameListPendingApprovals,
+		Description: "List owned, non-terminal approval requests (sync and async) joined with sshgate-executor job states, oldest-first. " +
+			"Read-only: never returns signatures or raw secret output. Call before resubmitting after an MCP restart or lost async reply.",
+	}, s.listPendingApprovalsHandler)
+
 	t := &mcpsdk.IOTransport{
 		Reader: readerCloser{in},
 		Writer: writerCloser{out},
@@ -333,6 +375,9 @@ func (s *Server) runHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in t
 		// ourselves, and let the SDK marshal `out` (Denial included) into
 		// StructuredContent. True infra errors (out.Denial==nil) keep the
 		// current text-only IsError path.
+		if out.Async && out.RequestID != "" {
+			s.rememberAsyncJob(out.RequestID, in.Alias, []string{in.Command}, in.Reveal)
+		}
 		if out.Denial != nil || out.RequestID != "" {
 			res := &mcpsdk.CallToolResult{
 				IsError: true,
@@ -343,6 +388,7 @@ func (s *Server) runHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in t
 		return nil, tools.RunOutput{}, err
 	}
 	if out.Async {
+		s.rememberAsyncJob(out.RequestID, in.Alias, []string{in.Command}, in.Reveal)
 		s.Logger.Printf("run async alias=%s request_id=%s status=%s", in.Alias, out.RequestID, out.ExecutionStatus)
 		return &mcpsdk.CallToolResult{
 			Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: formatRunSummary(out)}},
@@ -406,6 +452,9 @@ func (s *Server) runBatchHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		// Preserve it while keeping IsError + prose text (see runHandler). A
 		// v2 batch (RequestID set) keeps its output too, so the results of
 		// the steps that ran are never dropped (F10).
+		if out.Async && out.RequestID != "" {
+			s.rememberAsyncJob(out.RequestID, in.Alias, in.Commands, false)
+		}
 		if out.Denial != nil || out.RequestID != "" {
 			res := &mcpsdk.CallToolResult{
 				IsError: true,
@@ -416,6 +465,7 @@ func (s *Server) runBatchHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		return nil, tools.RunBatchOutput{}, err
 	}
 	if out.Async {
+		s.rememberAsyncJob(out.RequestID, in.Alias, in.Commands, false)
 		s.Logger.Printf("run_batch async alias=%s request_id=%s status=%s", in.Alias, out.RequestID, out.ExecutionStatus)
 		return &mcpsdk.CallToolResult{
 			Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: formatRunBatchSummary(out)}},
@@ -472,10 +522,11 @@ func (s *Server) runBatchHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 func formatRunSummary(out tools.RunOutput) string {
 	if out.Async {
 		var b strings.Builder
-		fmt.Fprintf(&b, "async submitted request_id=%s execution_status=%s", out.RequestID, out.ExecutionStatus)
+		fmt.Fprintf(&b, "NOT EXECUTED YET — collect with await_approvals (request_id=%s execution_status=%s", out.RequestID, out.ExecutionStatus)
 		if out.NotificationStatus != "" {
 			fmt.Fprintf(&b, " notification_status=%s", out.NotificationStatus)
 		}
+		b.WriteByte(')')
 		return b.String()
 	}
 	var b strings.Builder
@@ -506,10 +557,11 @@ func formatRunSummary(out tools.RunOutput) string {
 func formatRunBatchSummary(out tools.RunBatchOutput) string {
 	if out.Async {
 		var b strings.Builder
-		fmt.Fprintf(&b, "async batch submitted on %s request_id=%s execution_status=%s", out.Server, out.RequestID, out.ExecutionStatus)
+		fmt.Fprintf(&b, "NOT EXECUTED YET — collect with await_approvals (batch on %s request_id=%s execution_status=%s", out.Server, out.RequestID, out.ExecutionStatus)
 		if out.NotificationStatus != "" {
 			fmt.Fprintf(&b, " notification_status=%s", out.NotificationStatus)
 		}
+		b.WriteByte(')')
 		return b.String()
 	}
 	var b strings.Builder
@@ -872,7 +924,11 @@ func formatStatusSummary(out tools.StatusOutput) string {
 		case ex.Reachable:
 			fmt.Fprintf(&b, "\nexecutor: reachable (%s)", ex.Path)
 		case !ex.Configured:
-			fmt.Fprintf(&b, "\nexecutor: not configured (%s) — async disabled; synchronous tools work normally", ex.Path)
+			if ex.Path == "" {
+				b.WriteString("\nexecutor: not configured — async disabled; synchronous tools work normally")
+			} else {
+				fmt.Fprintf(&b, "\nexecutor: not configured (%s) — async disabled; synchronous tools work normally", ex.Path)
+			}
 		default:
 			fmt.Fprintf(&b, "\nexecutor: UNREACHABLE (%s): %s", ex.Path, ex.Error)
 		}
@@ -896,6 +952,191 @@ func tierTag(readOnly bool) string {
 		return " [read-only]"
 	}
 	return ""
+}
+
+func (s *Server) rememberAsyncJob(id, server string, cmds []string, revealed bool) {
+	if id == "" {
+		return
+	}
+	s.asyncLogMu.Lock()
+	defer s.asyncLogMu.Unlock()
+	if s.asyncMeta == nil {
+		s.asyncMeta = make(map[string]asyncJobMeta)
+	}
+	if _, exists := s.asyncMeta[id]; !exists {
+		if len(s.asyncMetaOrder) >= 1024 {
+			evict := s.asyncMetaOrder[0]
+			s.asyncMetaOrder = s.asyncMetaOrder[1:]
+			delete(s.asyncMeta, evict)
+		}
+		s.asyncMetaOrder = append(s.asyncMetaOrder, id)
+	}
+	s.asyncMeta[id] = asyncJobMeta{
+		server:   server,
+		commands: append([]string(nil), cmds...),
+		revealed: revealed,
+	}
+}
+
+func (s *Server) logTerminalAsyncOnce(item tools.AwaitApprovalItem) {
+	if s.LiveLog == nil || item.RequestID == "" || item.ExecutionStatus != "final" || len(item.Results) == 0 {
+		return
+	}
+	s.asyncLogMu.Lock()
+	if s.loggedAsync == nil {
+		s.loggedAsync = make(map[string]bool)
+	}
+	if s.loggedAsync[item.RequestID] {
+		s.asyncLogMu.Unlock()
+		return
+	}
+	if len(s.loggedOrder) >= 4096 {
+		evict := s.loggedOrder[0]
+		s.loggedOrder = s.loggedOrder[1:]
+		delete(s.loggedAsync, evict)
+	}
+	s.loggedOrder = append(s.loggedOrder, item.RequestID)
+	s.loggedAsync[item.RequestID] = true
+	meta := s.asyncMeta[item.RequestID]
+	s.asyncLogMu.Unlock()
+
+	srv := meta.server
+	if srv == "" {
+		srv = "(async)"
+	}
+	for i, res := range item.Results {
+		cmd := fmt.Sprintf("async:%s[%d]", item.RequestID, i+1)
+		if i < len(meta.commands) {
+			cmd = s.redactCommand(meta.commands[i])
+		}
+		exit := -1
+		if res.ExitCode != nil {
+			exit = *res.ExitCode
+		}
+		stdout, stderr := res.Stdout, res.Stderr
+		if meta.revealed {
+			stdout, stderr = "", ""
+		}
+		s.LiveLog.Log(livelog.Entry{
+			Server:         srv,
+			Command:        cmd,
+			Classification: "write",
+			ExitCode:       exit,
+			Approved:       true,
+			AuthMode:       item.AuthMode,
+			Revealed:       meta.revealed,
+			Stdout:         stdout,
+			Stderr:         stderr,
+		})
+	}
+}
+
+func (s *Server) awaitApprovalsHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in tools.AwaitApprovalsInput) (*mcpsdk.CallToolResult, tools.AwaitApprovalsOutput, error) {
+	out, err := s.Runner.AwaitApprovals(ctx, in)
+	if err != nil {
+		s.Logger.Printf("await_approvals n=%d err=%v", len(in.RequestIDs), err)
+		return nil, tools.AwaitApprovalsOutput{}, err
+	}
+	for _, item := range out.Items {
+		s.logTerminalAsyncOnce(item)
+	}
+	s.Logger.Printf("await_approvals n=%d wait_elapsed=%v", len(out.Items), out.WaitElapsed)
+	return &mcpsdk.CallToolResult{
+		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: formatAwaitApprovalsSummary(out)}},
+	}, out, nil
+}
+
+func (s *Server) listPendingApprovalsHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in tools.ListPendingApprovalsInput) (*mcpsdk.CallToolResult, tools.ListPendingApprovalsOutput, error) {
+	out, err := s.Runner.ListPendingApprovals(ctx, in)
+	if err != nil {
+		s.Logger.Printf("list_pending_approvals err=%v", err)
+		return nil, tools.ListPendingApprovalsOutput{}, err
+	}
+	s.Logger.Printf("list_pending_approvals items=%d exec_unavail=%v signer_busy=%v", len(out.Items), out.ExecutorUnavailable, out.SignerBusy)
+	return &mcpsdk.CallToolResult{
+		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: formatListPendingApprovalsSummary(out)}},
+	}, out, nil
+}
+
+func formatAwaitApprovalsSummary(out tools.AwaitApprovalsOutput) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d approval item(s)", len(out.Items))
+	if out.WaitElapsed {
+		b.WriteString(" (wait_elapsed)")
+	}
+	for _, item := range out.Items {
+		fmt.Fprintf(&b, "\n- %s:", item.RequestID)
+		if item.Error != "" {
+			fmt.Fprintf(&b, " error=%s", item.Error)
+			continue
+		}
+		if item.ApprovalStatus != "" {
+			fmt.Fprintf(&b, " approval=%s", item.ApprovalStatus)
+		}
+		if item.ExecutionStatus != "" {
+			fmt.Fprintf(&b, " execution=%s", item.ExecutionStatus)
+		}
+		if item.Class != "" {
+			fmt.Fprintf(&b, " class=%s", item.Class)
+		}
+		if len(item.Steps) > 0 {
+			fmt.Fprintf(&b, " steps=[%s]", strings.Join(item.Steps, ","))
+		}
+		if item.ResultStatus != "" {
+			fmt.Fprintf(&b, " result_status=%s", item.ResultStatus)
+			if item.Hint != "" {
+				fmt.Fprintf(&b, " (%s)", item.Hint)
+			}
+		}
+		for i, res := range item.Results {
+			fmt.Fprintf(&b, "\n    [%d] %s", i+1, res.Status)
+			if res.ExitCode != nil {
+				fmt.Fprintf(&b, " exit=%d", *res.ExitCode)
+			}
+			if res.Annotation != "" {
+				fmt.Fprintf(&b, " — %s", res.Annotation)
+			}
+			if res.Remediation != "" {
+				fmt.Fprintf(&b, "\n        remediation: %s", res.Remediation)
+			}
+			if res.Stdout != "" {
+				fmt.Fprintf(&b, "\n        stdout: %s", truncate(res.Stdout, 1000))
+			}
+			if res.Stderr != "" {
+				fmt.Fprintf(&b, "\n        stderr: %s", truncate(res.Stderr, 1000))
+			}
+		}
+		if item.Denial != nil {
+			fmt.Fprintf(&b, "\n    denial (%s): %s", item.Denial.VerdictClass, item.Denial.Summary)
+		}
+	}
+	return b.String()
+}
+
+func formatListPendingApprovalsSummary(out tools.ListPendingApprovalsOutput) string {
+	var b strings.Builder
+	if out.Note != "" {
+		fmt.Fprintf(&b, "note: %s\n", out.Note)
+	}
+	if len(out.Items) == 0 {
+		b.WriteString("no pending approvals")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "%d pending approval(s):", len(out.Items))
+	for _, it := range out.Items {
+		fmt.Fprintf(&b, "\n- %s", it.RequestID)
+		if it.RecordHandle != "" {
+			fmt.Fprintf(&b, " (%s)", it.RecordHandle)
+		}
+		if it.Kind != "" {
+			fmt.Fprintf(&b, " kind=%s", it.Kind)
+		}
+		fmt.Fprintf(&b, " approval=%s execution=%s", it.ApprovalStatus, it.ExecutionStatus)
+		if it.AssistState != "" {
+			fmt.Fprintf(&b, " assist=%s", it.AssistState)
+		}
+	}
+	return b.String()
 }
 
 // readerCloser / writerCloser adapt plain io.Reader / io.Writer to

@@ -6,14 +6,17 @@ bundle — the single-file artifact meant to be listed on the
 [`server.json`](../../server.json)) and installable on Smithery and any MCPB-aware
 client. **Nothing is published yet:** there is no tagged release, so the bundle
 exists only when you build it locally. It bundles **only** the MCP client half
-(`sshgate-mcp`); the signer daemon and per-server gate provisioning are still
-prerequisites (see [`INSTALL.md`](../../INSTALL.md)).
+(`sshgate-mcp`); the signer daemon, per-server gate provisioning, and (for Linux
+async execution) the `sshgate-executor` user service are still prerequisites
+(see [`INSTALL.md`](../../INSTALL.md)). On macOS or installs without
+`sshgate-executor`, `async:true` returns `executor_unavailable` while
+synchronous tools work normally.
 
 ## Layout
 
 | Path | Committed? | What it is |
 |---|---|---|
-| `manifest.json` | yes | MCPB manifest template (`manifest_version` 0.3, `server.type` `binary`, 11 tool declarations, `user_config.signer_sock`). Its `version` is re-stamped from the repo `VERSION` at pack time. |
+| `manifest.json` | yes | MCPB manifest template (`manifest_version` 0.3, `server.type` `binary`, 13 tool declarations, `user_config.signer_sock` and `user_config.executor_sock`). Its `version` is re-stamped from the repo `VERSION` at pack time. |
 | `server/sshgate-mcp-launch.sh` | yes | Launcher. MCPB `platform_overrides` key on OS only, so this picks the `sshgate-mcp-<os>-<arch>` binary from `server/bin/` at runtime and `exec`s it. |
 | `dist/` | no (gitignored) | Build output: the cross-compiled binaries and the packed `sshgate-mcp.mcpb`. |
 

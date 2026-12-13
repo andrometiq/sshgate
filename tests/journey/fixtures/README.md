@@ -55,7 +55,7 @@ fake transcript for API failures. Approval uses the actual rendered button and c
 
 `newJourneyRig` starts the containers, checks systemd and network isolation, clones HEAD and runs
 `make install-local`. `rig.mcp` initializes the real installed stdio MCP process; `assertTools`
-checks the eleven-tool surface and `call` decodes structured content even when `IsError=true`.
+checks the thirteen-tool surface and `call` decodes structured content even when `IsError=true`.
 Transport/protocol failures abort; callers must assert success or the expected refusal explicitly.
 `addReadOnly` creates the SSH key via the CLI, simulates pasting its public half, provisions web1, and verifies the untouched
 published gate hash: `dist/gate` = installed artifact = deployed gate. `installSigner` drives the

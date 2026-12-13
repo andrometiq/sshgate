@@ -15,14 +15,18 @@ the master Ed25519 signing key and asks the operator to approve writes via Teleg
 server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a human-only
 `sshgate` CLI, kept off the agent surface so the agent can't expand its own reach.
 
-## Agent tool surface (exactly eleven tools)
+## Agent tool surface (exactly thirteen tools)
 
-- `run(alias, command, reason?, reveal?, network?, max_output_bytes?)`: one command on a registered
-  server. Plain reads run freely with no `reason`. Writes, reveals and `network:true` reads require
-  `reason` (one line, 1–500 bytes, shown to the approver marked as unverified).
-- `run_batch(alias, commands[], reason?, stop_on_error?, max_output_bytes?)`: several commands;
-  writes bulk-approve in one Telegram tap. `reason` is required when the batch contains any write
-  (one reason covers the whole batch); all-read batches need none.
+- `run(alias, command, reason?, reveal?, network?, max_output_bytes?, async?)`: one command on a
+  registered server. Plain reads run freely with no `reason` (and ignore `async`). Writes, reveals
+  and `network:true` reads require `reason` (one line, 1–500 bytes, shown to the approver marked
+  as unverified). Set `async:true` on a write to submit through the Linux `sshgate-executor`
+  service and return a `request_id` immediately (collect results with `await_approvals`);
+  `async:true` with `reveal:true` or `network:true` is refused.
+- `run_batch(alias, commands[], reason?, stop_on_error?, max_output_bytes?, async?)`: several
+  commands; writes bulk-approve in one Telegram tap. `reason` is required when the batch contains
+  any write (one reason covers the whole batch); all-read batches need none and ignore `async`.
+  Set `async:true` on a write batch to submit through `sshgate-executor` and return immediately.
 - `list_servers()`: registered aliases, each with its `read_only` tier.
 - `status()`: signer health and reachability of every server, each with its `read_only` tier.
 - `ping(alias)`: READ-class reachability probe of one server. No approval, no signer, no tap;
@@ -49,6 +53,12 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
   a grant never auto-signs it; Tier-1 servers are refused before any tap. Both endpoints must be
   registered for transfer, and it needs the local (Tier-2) Telegram signer: the hosted (Tier-3)
   signer fails closed.
+- `await_approvals(request_ids[], timeout_seconds?)`: inspect or wait (0..55 s) for 1..100
+  request IDs and collect stored execution results. Read-only: never signs, claims, or executes.
+  Terminal results are idempotently repeatable.
+- `list_pending_approvals()`: list owned, non-terminal approval requests (sync and async) joined
+  with `sshgate-executor` job state, oldest-first. Read-only; never returns signatures or raw
+  secrets.
 
 ## Operating a server
 
@@ -83,6 +93,8 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
     by `Get` against the signer rather than re-submitting blindly. If a call ends
     `approval_pending`, `verdict_unknown` or `execution_indeterminate`, do NOT auto-retry: check
     `status` and the approval thread, and confirm with a human before acting.
+  - After an MCP restart, or when an async call's reply was lost, call `list_pending_approvals`
+    before resubmitting; under a live standing grant a resubmitted write runs again without a tap.
   - Legacy v1 "Verdict undelivered" (`the signer decided but the response did not arrive; a human
     may have DENIED this`) now applies only to `run(network:true)` and reveal+network: do NOT
     auto-retry; check `status` and the Telegram thread first.

@@ -24,7 +24,8 @@
       "command": "${__dirname}/server/sshgate-mcp-launch.sh",
       "args": [],
       "env": {
-        "SSHGATE_SIGNER_SOCK": "${user_config.signer_sock}"
+        "SSHGATE_SIGNER_SOCK": "${user_config.signer_sock}",
+        "SSHGATE_EXECUTOR_SOCK": "${user_config.executor_sock}"
       }
     }
   },
@@ -34,6 +35,13 @@
       "title": "Signer socket path",
       "description": "Unix socket of the local SSHGate signer daemon. Writes are approved through it; reads never touch it. Leave the default unless you moved the signer socket.",
       "default": "/run/sshgatesigner/sock",
+      "required": false
+    },
+    "executor_sock": {
+      "type": "string",
+      "title": "Executor socket path (Linux async)",
+      "description": "Optional Unix socket of the Linux sshgate-executor user service (empty uses $XDG_RUNTIME_DIR/sshgate/executor.sock). Async writes require this Linux service; on macOS or without it async returns executor_unavailable.",
+      "default": "",
       "required": false
     }
   },
@@ -52,6 +60,8 @@
     {"name": "revoke_grant", "description": "Drop a server's standing grant so writes prompt again. De-escalation only — always safe, no approval."},
     {"name": "list_grants", "description": "List the live standing grants the signer holds (optionally one alias). Read-only, no approval; use to reconcile after a timeout."},
     {"name": "update_gate", "description": "Request a signed, in-place update of a server's gate binary. Human approves a hash-bound GATE BINARY UPDATE banner; never grant-signed."},
-    {"name": "transfer", "description": "Move a secret file between two registered servers, end-to-end encrypted through the gate under one SECRET TRANSFER approval. Plaintext never reaches the agent."}
+    {"name": "transfer", "description": "Move a secret file between two registered servers, end-to-end encrypted through the gate under one SECRET TRANSFER approval. Plaintext never reaches the agent."},
+    {"name": "await_approvals", "description": "Inspect or wait (0..55s) for 1..100 approval request IDs and collect stored execution results. Read-only: never signs, claims, or executes."},
+    {"name": "list_pending_approvals", "description": "List owned, non-terminal approval requests joined with sshgate-executor job states, oldest-first. Read-only; never returns signatures or raw secrets."}
   ]
 }

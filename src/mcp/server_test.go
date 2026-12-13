@@ -249,9 +249,10 @@ func TestServer_CallToolUnknownAliasReturnsToolError(t *testing.T) {
 
 // TestServe_RegistersExactlyAgentTools drives the REAL Serve() over a
 // pair of pipes and asserts the production tool registration is exactly
-// the agent-facing set {run, run_batch, list_servers, status, ping,
-// revoke_server, request_grant, revoke_grant, list_grants, update_gate,
-// transfer} — and, critically, that add_server is NOT among them.
+// the thirteen agent-facing tools {run, run_batch, list_servers, status,
+// ping, revoke_server, request_grant, revoke_grant, list_grants,
+// update_gate, transfer, await_approvals, list_pending_approvals} — and,
+// critically, that add_server is NOT among them.
 // Provisioning was removed from the agent surface (it is now the
 // human-only `sshgate` CLI); this test is the regression guard that the
 // MCP server never re-exposes it.
@@ -294,17 +295,19 @@ func TestServe_RegistersExactlyAgentTools(t *testing.T) {
 		got[tool.Name] = true
 	}
 	want := map[string]bool{
-		mcp.ToolName:             true, // run
-		mcp.ToolNameRunBatch:     true,
-		mcp.ToolNameListServers:  true,
-		mcp.ToolNameStatus:       true,
-		mcp.ToolNamePing:         true,
-		mcp.ToolNameRevokeServer: true,
-		mcp.ToolNameRequestGrant: true,
-		mcp.ToolNameRevokeGrant:  true,
-		mcp.ToolNameListGrants:   true,
-		mcp.ToolNameUpdateGate:   true,
-		mcp.ToolNameTransfer:     true,
+		mcp.ToolName:                     true, // run
+		mcp.ToolNameRunBatch:             true,
+		mcp.ToolNameListServers:          true,
+		mcp.ToolNameStatus:               true,
+		mcp.ToolNamePing:                 true,
+		mcp.ToolNameRevokeServer:         true,
+		mcp.ToolNameRequestGrant:         true,
+		mcp.ToolNameRevokeGrant:          true,
+		mcp.ToolNameListGrants:           true,
+		mcp.ToolNameUpdateGate:           true,
+		mcp.ToolNameTransfer:             true,
+		mcp.ToolNameAwaitApprovals:       true,
+		mcp.ToolNameListPendingApprovals: true,
 	}
 	if len(res.Tools) != len(want) {
 		t.Errorf("registered %d tools; want %d (%v)", len(res.Tools), len(want), got)

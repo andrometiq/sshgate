@@ -429,3 +429,108 @@ func TestRunAsyncRevealRejectedOQ2(t *testing.T) {
 		t.Fatalf("executor received %d submits for rejected async+reveal; want 0", len(ex.submits))
 	}
 }
+
+// TestAsyncResponseLostRetryNeverDowngradesToUnavailable pins P1 #1: once the
+// first exec_submit returned ErrResponseLost (bytes written in full), a retry
+// that hits ErrUnavailable, WireError{executor_unavailable}, or a canceled ctx
+// must preserve RequestID + ErrResponseLost and must NEVER emit
+// VerdictExecutorUnavailable ("not submitted").
+func TestAsyncResponseLostRetryNeverDowngradesToUnavailable(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		retryErr error
+		cancelOn bool
+	}{
+		{name: "retry_unavailable", retryErr: execclient.ErrUnavailable},
+		{name: "retry_stopping_wire", retryErr: &executorwire.WireError{Code: "executor_unavailable", Message: "stopping"}},
+		{name: "ctx_canceled_during_first", cancelOn: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ex := &fakeExecutor{
+				submitFn: func(call int, _ executorwire.SubmitRequest) (executorwire.Response, error) {
+					if call == 0 {
+						if tc.cancelOn {
+							cancel()
+						}
+						return executorwire.Response{}, execclient.ErrResponseLost
+					}
+					return executorwire.Response{}, tc.retryErr
+				},
+			}
+			r, _, _ := newAsyncRunner(t, ex, false)
+			out, err := r.Run(ctx, tools.RunInput{
+				Alias:   "srv",
+				Command: "touch /tmp/uncertain",
+				Reason:  "Verify uncertainty preserved",
+				Async:   true,
+			})
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !ap.ValidRequestID(out.RequestID) {
+				t.Fatalf("out.RequestID = %q; want valid request ID preserved", out.RequestID)
+			}
+			if out.Denial != nil && out.Denial.VerdictClass == tools.VerdictExecutorUnavailable {
+				t.Fatalf("must NOT downgrade ErrResponseLost to executor_unavailable: %+v", out.Denial)
+			}
+			if !strings.Contains(err.Error(), out.RequestID) || !strings.Contains(err.Error(), "list_pending_approvals") {
+				t.Fatalf("error %q must name request_id and list_pending_approvals", err.Error())
+			}
+			if tc.cancelOn && len(ex.submits) != 1 {
+				t.Fatalf("canceled ctx should not attempt retry; got %d submits", len(ex.submits))
+			}
+		})
+	}
+}
+
+func TestAsyncWireDenialsAndOversizeCommandDenial(t *testing.T) {
+	t.Parallel()
+	t.Run("wire_executor_unavailable", func(t *testing.T) {
+		ex := &fakeExecutor{
+			submitFn: func(int, executorwire.SubmitRequest) (executorwire.Response, error) {
+				return executorwire.Response{}, &executorwire.WireError{Code: "executor_unavailable", Message: "stopping"}
+			},
+		}
+		r, _, _ := newAsyncRunner(t, ex, false)
+		out, err := r.Run(context.Background(), tools.RunInput{
+			Alias: "srv", Command: "touch /tmp/x", Reason: "Test stopping", Async: true,
+		})
+		if err == nil || out.Denial == nil || out.Denial.VerdictClass != tools.VerdictExecutorUnavailable {
+			t.Fatalf("out=%+v err=%v; want executor_unavailable Denial", out, err)
+		}
+	})
+
+	t.Run("wire_request_unrenderable", func(t *testing.T) {
+		ex := &fakeExecutor{
+			submitFn: func(int, executorwire.SubmitRequest) (executorwire.Response, error) {
+				return executorwire.Response{}, &executorwire.WireError{Code: "request_unrenderable", Message: "unrenderable"}
+			},
+		}
+		r, _, _ := newAsyncRunner(t, ex, false)
+		out, err := r.Run(context.Background(), tools.RunInput{
+			Alias: "srv", Command: "touch /tmp/x", Reason: "Test unrenderable", Async: true,
+		})
+		if err == nil || out.Denial == nil || out.Denial.VerdictClass != tools.VerdictRequestUnrenderable {
+			t.Fatalf("out=%+v err=%v; want request_unrenderable Denial", out, err)
+		}
+	})
+
+	t.Run("oversize_command_gets_request_too_large_denial", func(t *testing.T) {
+		ex := &fakeExecutor{}
+		r, _, _ := newAsyncRunner(t, ex, false)
+		huge := "touch /tmp/" + strings.Repeat("a", ap.MaxStepBytes+10)
+		out, err := r.Run(context.Background(), tools.RunInput{
+			Alias: "srv", Command: huge, Reason: "Test oversize", Async: true,
+		})
+		if err == nil || out.Denial == nil || out.Denial.VerdictClass != tools.VerdictRequestTooLarge {
+			t.Fatalf("out=%+v err=%v; want request_too_large Denial", out, err)
+		}
+		if len(ex.submits) != 0 {
+			t.Fatalf("executor received %d submits; want 0", len(ex.submits))
+		}
+	})
+}

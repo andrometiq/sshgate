@@ -11,8 +11,9 @@
 //
 // Environment overrides:
 //
-//	$XDG_CONFIG_HOME         — config root (default ~/.config)
-//	$SSHGATE_SIGNER_SOCK  — signer socket (default /run/sshgatesigner/sock)
+//	$XDG_CONFIG_HOME        — config root (default ~/.config)
+//	$SSHGATE_SIGNER_SOCK    — signer socket (default /run/sshgatesigner/sock)
+//	$SSHGATE_EXECUTOR_SOCK  — optional Linux sshgate-executor socket (default $XDG_RUNTIME_DIR/sshgate/executor.sock)
 //
 // Stdio: stdout is the JSON-RPC channel (do not log there). stderr
 // is the operator log. stdin EOF is a clean shutdown signal.
