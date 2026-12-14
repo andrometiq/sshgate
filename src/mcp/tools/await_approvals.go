@@ -68,8 +68,10 @@ type AwaitApprovalItem struct {
 
 // AwaitApprovalsOutput is the structured result of sshgate.await_approvals.
 type AwaitApprovalsOutput struct {
-	Items       []AwaitApprovalItem `json:"items"`
-	WaitElapsed bool                `json:"wait_elapsed,omitempty"`
+	Items               []AwaitApprovalItem `json:"items"`
+	WaitElapsed         bool                `json:"wait_elapsed,omitempty"`
+	Note                string              `json:"note,omitempty"`
+	ExecutorUnavailable bool                `json:"executor_unavailable,omitempty"`
 }
 
 // AwaitApprovals collects status and stored results for 1..100 request IDs.
@@ -184,7 +186,16 @@ func (r *Runner) AwaitApprovals(ctx context.Context, in AwaitApprovalsInput) (Aw
 		}
 		if err != nil {
 			if isApprovalNotFound(err) {
-				items[i] = AwaitApprovalItem{RequestID: id, Error: "not_found"}
+				// Never report an unqualified "not_found" while the executor is
+				// unreachable: an async job may still exist locally on
+				// sshgate-executor (for example before signer Submit completes
+				// or after signer retention), and claiming absence risks a
+				// duplicate resubmit under a live standing grant.
+				msg := "not_found"
+				if execUnavailable {
+					msg = "executor_unavailable"
+				}
+				items[i] = AwaitApprovalItem{RequestID: id, Error: msg}
 				continue
 			}
 			items[i] = AwaitApprovalItem{RequestID: id, Error: err.Error()}
@@ -192,16 +203,21 @@ func (r *Runner) AwaitApprovals(ctx context.Context, in AwaitApprovalsInput) (Aw
 		}
 
 		item := renderSignerSummaryItem(sum)
-		if in.TimeoutSeconds > 0 && isNonTerminalSummary(sum) {
-			waitElapsed = true
+		if execUnavailable && sum.Coordinator == ap.CoordinatorExecutor && isExecutorStateUnknownOnFallback(sum) {
+			item.ExecutionStatus = executorUnavailableStatus
 		}
 		items[i] = item
 	}
 
-	return AwaitApprovalsOutput{
-		Items:       items,
-		WaitElapsed: waitElapsed,
-	}, nil
+	out := AwaitApprovalsOutput{
+		Items:               items,
+		WaitElapsed:         waitElapsed,
+		ExecutorUnavailable: execUnavailable,
+	}
+	if execUnavailable {
+		out.Note = "sshgate-executor is unavailable; cannot confirm absence, live execution state, or stored output for executor-backed jobs"
+	}
+	return out, nil
 }
 
 func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
@@ -307,7 +323,7 @@ func renderSignerSummaryItem(sum ap.Summary) AwaitApprovalItem {
 	return item
 }
 
-func isNonTerminalSummary(sum ap.Summary) bool {
+func isExecutorStateUnknownOnFallback(sum ap.Summary) bool {
 	if sum.ApprovalStatus == ap.ApprovalPending {
 		return true
 	}

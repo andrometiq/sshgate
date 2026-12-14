@@ -202,7 +202,8 @@ func (r *Runner) ListPendingApprovals(ctx context.Context, _ ListPendingApproval
 	}
 
 	// Append any non-final executor jobs not yet visible in the signer list
-	// (for example a freshly submitted job whose Submit is still in flight).
+	// (for example a freshly submitted job whose Submit is still in flight, or
+	// an executing job after signer retention or pagination).
 	for _, id := range execLiveOrder {
 		if seen[id] {
 			continue
@@ -210,7 +211,8 @@ func (r *Runner) ListPendingApprovals(ctx context.Context, _ ListPendingApproval
 		if len(items) >= listDisplayCap {
 			break
 		}
-		items = append(items, pendingItemFromExecutorOnly(execJobs[id], string(ap.ApprovalPending)))
+		job := execJobs[id]
+		items = append(items, pendingItemFromExecutorOnly(job, executorOnlyApprovalStatus(job, r.Approvals != nil)))
 	}
 
 	out.Items = items
@@ -254,6 +256,18 @@ func isListedNonTerminal(s ap.Summary, execJobs map[string]executorwire.Job) boo
 		return true
 	}
 	return false
+}
+
+func executorOnlyApprovalStatus(job executorwire.Job, hasSigner bool) string {
+	switch job.ExecutionStatus {
+	case ap.JobApproved, ap.JobExecuting:
+		return string(ap.ApprovalApproved)
+	default:
+		if !hasSigner {
+			return signerUnavailableUnknown
+		}
+		return string(ap.ApprovalPending)
+	}
 }
 
 func pendingItemFromExecutorOnly(job executorwire.Job, approvalStatus string) PendingApprovalItem {

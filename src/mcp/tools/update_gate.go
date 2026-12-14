@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -92,8 +93,9 @@ func (r *Runner) UpdateGate(ctx context.Context, in UpdateGateInput) (UpdateGate
 	}
 	// READ ONCE: hash THIS buffer and stream THIS buffer. Re-opening the path
 	// would open a window in which a concurrent overwrite could send bytes the
-	// operator never approved.
-	body, err := os.ReadFile(r.StagedGatePath)
+	// operator never approved. Bound the read to regular files <= 64 MiB
+	// (matching src/executor/draft_linux.go).
+	body, err := readStagedGateFile(r.StagedGatePath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return out, fmt.Errorf(
@@ -176,4 +178,39 @@ func probeAlive(ctx context.Context, sshRunner SSHRunner, host, user string, por
 		return false
 	}
 	return strings.Contains(string(stdout), "SSHGATE_OK")
+}
+
+const maxStagedGateBytes = 64 << 20 // matches src/executor/draft_linux.go
+
+func readStagedGateFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file (mode %s)", info.Mode())
+	}
+	if info.Size() > maxStagedGateBytes {
+		return nil, fmt.Errorf("exceeds %d-byte limit (%d bytes)", maxStagedGateBytes, info.Size())
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file (mode %s)", fi.Mode())
+	}
+	body, err := io.ReadAll(io.LimitReader(f, maxStagedGateBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxStagedGateBytes {
+		return nil, fmt.Errorf("exceeds %d-byte limit", maxStagedGateBytes)
+	}
+	return body, nil
 }

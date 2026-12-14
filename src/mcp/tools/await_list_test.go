@@ -712,4 +712,108 @@ func TestAwaitApprovalsUnreachableSignerPostAwaitBusyRetryWithheldAndAbortPreced
 			t.Fatalf("step 1 should retain ReadJailRemediation: %+v", out.Items[1].Results[0])
 		}
 	})
+
+	t.Run("executor_unavailable_does_not_mask_as_not_found_and_marks_executor_fallback_unknown", func(t *testing.T) {
+		const awaitID4 = "a2_CAUGBwgJCgsMDQ4PEBESEx"
+		ex := &fakeExecutor{
+			awaitFn: func([]string, int) (executorwire.Response, error) {
+				return executorwire.Response{}, execclient.ErrUnavailable
+			},
+		}
+		app := newFakeAsyncApprovals()
+		app.getFn = func(_ int, id string) (ap.Summary, error) {
+			switch id {
+			case awaitID1:
+				// Absent from signer while executor is down: must report executor_unavailable,
+				// never unqualified not_found.
+				return ap.Summary{}, &approvalwire.WireError{Code: ap.CodeNotFound, Message: approvalwire.MessageNotFound}
+			case awaitID2:
+				// Executor-backed executing record: signer execution_status may be stale.
+				return ap.Summary{
+					RequestID:       id,
+					Coordinator:     ap.CoordinatorExecutor,
+					ApprovalStatus:  ap.ApprovalApproved,
+					ExecutionStatus: ap.ExecutionExecuting,
+					Kind:            ap.KindCommandJob,
+				}, nil
+			case awaitID3:
+				// Executor-backed final record: signer already recorded durable finality.
+				return ap.Summary{
+					RequestID:       id,
+					Coordinator:     ap.CoordinatorExecutor,
+					ApprovalStatus:  ap.ApprovalApproved,
+					ExecutionStatus: ap.ExecutionFinal,
+					ExecutionClass:  ap.ClassSucceeded,
+					Kind:            ap.KindCommandJob,
+				}, nil
+			case awaitID4:
+				// Sync-backed pending record: keeps signer execution_status ("none").
+				return ap.Summary{
+					RequestID:       id,
+					Coordinator:     ap.CoordinatorInProcessSync,
+					ApprovalStatus:  ap.ApprovalPending,
+					ExecutionStatus: ap.ExecutionNone,
+					Kind:            ap.KindCommandJob,
+				}, nil
+			default:
+				return ap.Summary{}, &approvalwire.WireError{Code: ap.CodeNotFound, Message: approvalwire.MessageNotFound}
+			}
+		}
+		r, _, _ := newAsyncRunner(t, ex, false)
+		r.Approvals = app
+
+		out, err := r.AwaitApprovals(context.Background(), tools.AwaitApprovalsInput{
+			RequestIDs:     []string{awaitID1, awaitID2, awaitID3, awaitID4},
+			TimeoutSeconds: 10,
+		})
+		if err != nil {
+			t.Fatalf("AwaitApprovals with down executor: %v", err)
+		}
+		if !out.ExecutorUnavailable || out.Note == "" {
+			t.Fatalf("out = %+v; want ExecutorUnavailable=true and non-empty Note", out)
+		}
+		if out.WaitElapsed {
+			t.Fatalf("WaitElapsed = true when no wait occurred; want false")
+		}
+		if out.Items[0].Error != "executor_unavailable" {
+			t.Fatalf("item[0] (signer not_found + down executor) = %+v; want error=executor_unavailable", out.Items[0])
+		}
+		if out.Items[1].ApprovalStatus != string(ap.ApprovalApproved) || out.Items[1].ExecutionStatus != "unknown (executor unavailable)" {
+			t.Fatalf("item[1] (executor-backed executing) = %+v; want approved + unknown (executor unavailable)", out.Items[1])
+		}
+		if out.Items[2].ExecutionStatus != string(ap.ExecutionFinal) || out.Items[2].Class != string(ap.ClassSucceeded) {
+			t.Fatalf("item[2] (executor-backed final) = %+v; want preserved final/succeeded", out.Items[2])
+		}
+		if out.Items[3].ApprovalStatus != string(ap.ApprovalPending) || out.Items[3].ExecutionStatus != string(ap.ExecutionNone) {
+			t.Fatalf("item[3] (sync-backed pending) = %+v; want pending/none", out.Items[3])
+		}
+	})
+
+	t.Run("list_pending_executor_only_preserves_approved_state", func(t *testing.T) {
+		execJob := executorwire.FromSummary(ap.JobSummary{RequestID: awaitID1, State: ap.JobExecuting})
+		subJob := executorwire.FromSummary(ap.JobSummary{RequestID: awaitID2, State: ap.JobSubmitted})
+		ex := &fakeExecutor{
+			listFn: func(int, string) ([]executorwire.Item, string, error) {
+				return []executorwire.Item{
+					{RequestID: awaitID1, Job: &execJob},
+					{RequestID: awaitID2, Job: &subJob},
+				}, "", nil
+			},
+		}
+		r, _, _ := newAsyncRunner(t, ex, false)
+		// r.Approvals == nil: executing job is known approved; submitted job is unknown (signer unavailable).
+		out, err := r.ListPendingApprovals(context.Background(), tools.ListPendingApprovalsInput{})
+		if err != nil {
+			t.Fatalf("ListPendingApprovals: %v", err)
+		}
+		if len(out.Items) != 2 {
+			t.Fatalf("items = %+v; want 2", out.Items)
+		}
+		if out.Items[0].ApprovalStatus != string(ap.ApprovalApproved) {
+			t.Fatalf("executing executor-only item = %+v; want approval_status=approved", out.Items[0])
+		}
+		if out.Items[1].ApprovalStatus != "unknown (signer unavailable)" {
+			t.Fatalf("submitted executor-only item with nil signer = %+v; want unknown (signer unavailable)", out.Items[1])
+		}
+	})
 }

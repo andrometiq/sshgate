@@ -1086,6 +1086,9 @@ func (s *Server) listPendingApprovalsHandler(ctx context.Context, _ *mcpsdk.Call
 
 func formatAwaitApprovalsSummary(out tools.AwaitApprovalsOutput) string {
 	var b strings.Builder
+	if out.Note != "" {
+		fmt.Fprintf(&b, "note: %s\n", out.Note)
+	}
 	fmt.Fprintf(&b, "%d approval item(s)", len(out.Items))
 	if out.WaitElapsed {
 		b.WriteString(" (wait_elapsed)")

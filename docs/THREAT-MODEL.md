@@ -488,11 +488,11 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   hosted `/ui/v2/request/{handle}`) address v2 records by derived record handle
   and refuse ambiguous matches.
 - **No async secret-reveal (OQ2).** `run` with `async:true` and `reveal:true` is
-  refused at input validation (`oq2:reject`), and `run_batch` has no `reveal`
-  input field at all (unknown `reveal` is rejected at schema validation), so raw
-  unredacted reveal output is never written to the executor's durable job or
-  body files. Use synchronous `run(reveal:true)` when a raw value must be
-  inspected.
+  refused at the MCP input boundary (`oq2:reject`), and `run_batch` has no
+  `reveal` input field at all (unknown `reveal` is rejected at schema
+  validation), so raw unredacted reveal output is never written through MCP to
+  the executor's durable job or body files. Use synchronous `run(reveal:true)`
+  when a raw value must be inspected.
 - **Synchronous validity (OQ1) and signature clock skew (`sigwire.MaxClockSkew`,
   spec §1.4 item 5).**
   Synchronous requests carry `requested_validity_seconds = 300`, and the signer
@@ -522,7 +522,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   commit restarts the store's owner and fails closed: the local signer drops the
   generation (and all standing grants), answers `storage_uncertain`, and reopens
   from the held inode; the executor exits non-zero so the next epoch marks any
-  unmarked in-flight step `indeterminate` and never re-dispatches it.
+  marked in-flight step (marker committed without a result) `indeterminate` and
+  never re-dispatches it.
 - **Clocks, write-once closures, and replay (SA-1 rule 3, §1.4 item 6, R-2).**
   - Time-based closures (`expired`, `window_closed`, erased signatures) are
     committed write-once facts, so no clock step reopens what was shown.
