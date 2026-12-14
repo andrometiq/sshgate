@@ -80,6 +80,8 @@ func TestV2JourneyHelpers(t *testing.T) {
 			{"request_id": "a2_old", "approval": map[string]any{"request_id": "a2_old", "kind": "command_job", "transition": "decision", "decision": "denied"}},
 			// Concurrent requests after index 1: a2_app (approved + minted) and a2_exp (expired, no mint) + replay noise.
 			{"request_id": "a2_app", "approval": map[string]any{"request_id": "a2_app", "kind": "command_job", "transition": "submitted"}},
+			// Wire-level refusal during a signer restart carries wire verb kind; must not fail record-kind check.
+			{"request_id": "a2_app", "approval": map[string]any{"request_id": "a2_app", "kind": "approval_get_v2", "transition": "refused{lifecycle_unavailable}"}},
 			{"request_id": "a2_exp", "approval": map[string]any{"request_id": "a2_exp", "kind": "command_job", "transition": "decision{timeout}", "decision": "expired"}},
 			{"request_id": "a2_app", "approval": map[string]any{"request_id": "a2_app", "kind": "command_job", "transition": "decision", "decision": "approved", "decided_by": "telegram:424242"}},
 			{"request_id": "a2_app", "approval": map[string]any{"request_id": "a2_app", "kind": "command_job", "transition": "decision", "decision": "approved", "replay": true}},
@@ -106,6 +108,19 @@ func TestV2JourneyHelpers(t *testing.T) {
 		}
 		if _, err := checkV2DecisionRows(badDenied, 0, "a2_d", "transfer", "denied"); err == nil {
 			t.Fatal("spurious mint on denied transfer was accepted")
+		}
+		// Genuine wrong record kind and forged wire-verb decision rows must still fail.
+		wrongKind := []map[string]any{
+			{"request_id": "a2_wk", "approval": map[string]any{"request_id": "a2_wk", "kind": "transfer", "transition": "decision", "decision": "denied"}},
+		}
+		if _, err := checkV2DecisionRows(wrongKind, 0, "a2_wk", "command_job", "denied"); err == nil {
+			t.Fatal("wrong record kind was accepted")
+		}
+		forgedWire := []map[string]any{
+			{"request_id": "a2_fw", "approval": map[string]any{"request_id": "a2_fw", "kind": "approval_get_v2", "transition": "decision", "decision": "denied"}},
+		}
+		if _, err := checkV2DecisionRows(forgedWire, 0, "a2_fw", "command_job", "denied"); err == nil {
+			t.Fatal("forged wire-verb decision row was accepted")
 		}
 	})
 }

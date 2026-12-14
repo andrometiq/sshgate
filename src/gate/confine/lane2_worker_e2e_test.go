@@ -134,10 +134,13 @@ func TestLane2WorkerJail(t *testing.T) {
 				t.Errorf("argv for another client: %s %q", got, result.stdout)
 			}
 
+			// Build a standalone non-symlink ELF binary distinct from /usr/bin/env
+			// (some distros symlink coreutils utilities to a single multicall binary).
+			otherBin := lane2MemfdClient(t)
 			wrongID := lane2Client(t, "/usr/bin/env", socket)
 			wrongID.BinaryID.Ino++
 			other := lane2Client(t, "/usr/bin/env", socket)
-			other.BinaryFile, _ = lane2Held(t, "/usr/bin/true", unix.O_RDONLY)
+			other.BinaryFile, _ = lane2Held(t, otherBin, unix.O_RDONLY)
 			notSocket := lane2Client(t, "/usr/bin/env", socket)
 			regular := filepath.Join(dir, "regular")
 			if err := os.WriteFile(regular, nil, 0o644); err != nil {
@@ -162,14 +165,14 @@ func TestLane2WorkerJail(t *testing.T) {
 			}
 
 			// Narrow EXECUTE: the admitted client cannot run another program.
-			got := run(lane2Client(t, "/usr/bin/env", socket), "/usr/bin/true")
+			got := run(lane2Client(t, "/usr/bin/env", socket), otherBin)
 			if got.setupErr != nil || got.exit != 126 || !strings.Contains(got.stderr, "Permission denied") {
 				t.Errorf("client exec of another program: exit=%d setup=%v stderr=%q", got.exit, got.setupErr, got.stderr)
 			}
 
 			// A daemon read cannot create a memfd (no anonymous executable past
 			// narrow EXECUTE).
-			if got := run(lane2Client(t, lane2MemfdClient(t), socket), "--"); got.setupErr != nil || got.stdout != "memfd:Operation not permitted\n" {
+			if got := run(lane2Client(t, otherBin, socket), "--"); got.setupErr != nil || got.stdout != "memfd:Operation not permitted\n" {
 				t.Errorf("memfd_create in a daemon read: setup=%v stdout=%q stderr=%q", got.setupErr, got.stdout, got.stderr)
 			}
 

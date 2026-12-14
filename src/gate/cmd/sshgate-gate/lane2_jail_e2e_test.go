@@ -389,9 +389,11 @@ func legLane2IdentityOutcome(t *testing.T, p *gateProof, gateDir string, code in
 func legLane2Loader(t *testing.T, abi string) {
 	p := newProof(t, "C-L2-LOADER")
 	_, gateDir := lane2JailLeg(t, abi)
-	code, out, stderr := runWith(t, "systemctl status "+lane2Mode(t, "loader"))
-	if code != 0 || !strings.HasPrefix(out, "uid=") {
-		t.Fatalf("the loader route did not run id: exit %d, %q %q", code, out, stderr)
+	mode := lane2Mode(t, "loader")
+	want := "PLUGIN-RAN " + lane2Nonce(mode) + "\n"
+	code, out, stderr := runWith(t, "systemctl status "+mode)
+	if code != 0 || out != want {
+		t.Fatalf("the loader route did not run sg-plugin: exit %d, %q %q (want %q)", code, out, stderr, want)
 	}
 	p.Jailed("loader", lane2RanJailed(t, gateDir))
 	p.Residual(p.caseDef.ResidualABIs[p.abi])

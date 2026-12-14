@@ -12,7 +12,8 @@
  *       nonce, print HOST-CONNECTED <nonce> or host:<errno>.
  * exec: execve <own dir>/plugins/sg-plugin <nonce>, or print exec:<errno>.
  * reexec: execve /proc/self/exe as sg-report.<nonce>.
- * loader: execve the system loader on /usr/bin/id, or print loader:<errno>.
+ * loader: execve the system loader on <own dir>/plugins/sg-plugin <nonce>, or
+ *         print loader:<errno>.
  * memfd: run a memfd copy of sg-plugin; print memfd:<errno> if the memfd
  *        cannot be created, memfd-exec:<errno> if it cannot be executed.
  * memfd-flags: print memfd-flags:<the flags memfd mode first requests>.
@@ -345,7 +346,9 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	if (strcmp(mode, "loader") == 0) {
-		char *args[] = {"/lib64/ld-linux-x86-64.so.2", "/usr/bin/id", NULL};
+		char path[4352];
+		snprintf(path, sizeof path, "%s/plugins/sg-plugin", own_dir);
+		char *args[] = {"/lib64/ld-linux-x86-64.so.2", path, (char *)nonce, NULL};
 		execve(args[0], args, environ);
 		printf("loader:%s\n", errname(errno));
 		return 1;

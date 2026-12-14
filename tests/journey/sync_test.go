@@ -814,10 +814,16 @@ func checkV2DecisionRows(rows []map[string]any, since int, requestID, kind, deci
 			continue
 		}
 		rowKind, _ := apObj["kind"].(string)
+		tr, _ := apObj["transition"].(string)
+		// Wire-level refusals (for example approval_get_v2 during a signer
+		// restart) carry the wire verb in approval.kind rather than the record
+		// kind; ignore them here while still enforcing kind on record rows.
+		if strings.HasPrefix(tr, "refused{") && strings.HasPrefix(rowKind, "approval_") {
+			continue
+		}
 		if rowKind != kind {
 			return false, fmt.Errorf("request %s audit kind=%q, want %q", requestID, rowKind, kind)
 		}
-		tr, _ := apObj["transition"].(string)
 		if tr == "decision" || strings.HasPrefix(tr, "decision{") {
 			decisions++
 			gotDec, _ := apObj["decision"].(string)
