@@ -1,23 +1,23 @@
 # Read jail (#22) Phase 5 plan
 
-**Status (2026-10-23): plan v3. Parked: a third critique found 2 major and 2 minor issues, and owner questions O1-O5 (listed in the plan) must be answered before it is revised and built.**
+**Status (2026-12-18): plan v4.1 (P5.0 critique GO). Critique-3 findings and P5.0 schema/ownership freeze folded; B5 landed (`b803115`, current branch base `c8e867f`); owner rulings O1, O2, O3, and O5-experiment approved (2026-12-18); A0 Ubuntu 24.04 AppArmor feasibility proven (`local-notes/p5-a0-apparmor-evidence.md`); O4 concrete schemas Rev 2 (`local-notes/p50-o4-schemas.md`) and O5 publication awaiting owner tap.**
 
-Findings of the third critique, to fold into plan v4:
+Changelog — critique pass 3 (folded into v4):
 
-1. **Major: rotation lacks the busy-guard prerequisite.** §5 brings rotation into the ownership protocol, but the binary-support proof covers only fresh provisioning and preservation repair. Today's rotation re-uploads the gate and signer key and can roll back after a key-generation or verification failure. With an older, guardless binary kept in place, `VERSION` stays available during rotation, so recovery could register an installation before a rollback. Fix: rotation keeps the existing gate binary and signer key and does not use the re-upload path. While ownership is held, prove the existing binary implements the busy guard before re-locking authorization or generating keys. An unsupported binary needs a separate operator-approved update, and the refusal reports any surviving full-shell access. Add unsupported-rotation and recovery-during-rotation cases to the functional and real-SSH manifests.
-2. **Major: the ownership protocol lacks mutation proof for several protections.** §7 adds only "unowned cleanup" and "VERSION busy bypass" rows. Fix: register separate mutation variants for exclusive acquisition, stale-state revalidation, mutating-operation ownership, conditional authorization restoration, premature release, and rollback after committed insertion, plus the guard-support admission from finding 1. Name the exact direct and effect-or-state leaves, markers and controls. Drop the claim that the two existing rows prove the concurrency remedy.
-3. **Minor: documentation timing.** State that D-owned edits needed by `TestDocsReadJailLabels` land before or with I1 acceptance. The AppArmor recipe and final documentation audit stay at D1.
-4. **Minor: a wrong citation** in the closing rules (step 12's paragraph). Cite the repository `AGENTS.md` for preflight and `docs/BUILD-PLAN.md` for the review and publishing rules.
+1. **Major — rotation busy-guard prerequisite:** §5 now requires rotation to preserve the existing gate binary and signer key (never using the re-upload path) and, while ownership is held, prove the existing canonical binary implements the busy guard before re-locking authorization or generating keys. Unsupported binaries refuse and report any surviving full-shell access. Added `UnsupportedRotationGate` and `RecoveryDuringRotation` to functional and real-SSH manifests.
+2. **Major — expanded ownership mutation proof:** §7 now registers separate direct/effect/green source-mutation variants for exclusive acquisition, stale-state revalidation, mutating-operation ownership, conditional authorization restoration, premature release, rollback after committed insertion, and guard-support admission (fresh, preservation repair, rotation), alongside unowned cleanup and VERSION busy bypass. Replaced the claim that two rows alone proved the concurrency remedy.
+3. **Minor — documentation timing:** §6/§8 now state that D-owned documentation edits required by `TestDocsReadJailLabels` land before or alongside I1 acceptance; the validated AppArmor recipe and final documentation audit remain at D1.
+4. **Minor — publishing citations:** §10 closing rules cite repository `AGENTS.md` for `make preflight` and `docs/BUILD-PLAN.md` (plus dev-agent-kit/personal rules) for PII review and publication authorization.
 
-Owner questions (detail in §3 below):
+Owner decisions (recorded 2026-12-18 in `local-notes/v02-rulings-2026-12-18.md`):
 
-- **O1:** allow an explicit, genuine-absent classifier fallback for fresh provisioning, or require pinning everywhere?
-- **O2:** allow unavailable or unknown recovery for signed repair when there is affirmative Tier-2 evidence?
-- **O3:** keep the narrowly defined duplicate-key preservation repair, or require manual repair?
-- **O4:** approve the concrete schemas, examples and compatibility rules once P5.0 prepares them.
-- **O5:** authorize the scoped disposable-host AppArmor experiment, then separately approve its validated publication recipe. O5 is not a prerequisite for the other lanes.
+- **O1 (APPROVED — recommended):** allow an explicit `--accept-classifier-only` fallback on genuine Absent hosts for fresh provisioning; otherwise require successful pinning.
+- **O2 (APPROVED — recommended):** allow unavailable or unknown recovery for signed repairs only when the host confirms affirmative Tier-2 (`tier=rw`).
+- **O3 (APPROVED — recommended):** keep the narrowly defined duplicate-key preservation repair (preserve existing gate, pin, and keys).
+- **O4 (PENDING TAP):** concrete schemas, JSON/text examples, and compatibility rules prepared in P5.0 (`local-notes/p50-o4-schemas.md`); B1/H1/R1/I1 wait for owner tap.
+- **O5 (EXPERIMENT AUTHORIZED; PUBLICATION SEPARATE):** authorized to run the scoped disposable-VM Ubuntu 24.04 AppArmor experiment (restricted → profile → restored); publishing the validated recipe stays a separate later approval.
 
-Building also needs Phase 4 reviewed and integrated (the plan's B5 step). Citations below are to the baseline the plan names; re-anchor them before building.
+Integrated B5 baseline: Phase 4 Stage I landed at `b803115` (and Step 2 follow-ups at `c8e867f` on `feat/76-65-approval-lifecycle`). Historical line citations below remain anchored to the original `65e0916` baseline unless updated inline.
 
 ---
 
@@ -224,7 +224,13 @@ B1 must provide:
 8. No SSH while registry locks are held.
 9. Refresh/persistence/CAS failure reports the failure without publishing a rejected observation or restamping the old one. Never attach an old host’s probe to its replacement.
 
-P5.0 freezes registration-incarnation representation, observation-token representation, stale-update disposition and provisioning commit/uncertainty outcomes. An uncertain insertion outcome must not trigger an assumed-safe remote rollback. These guarantees cover upgraded cooperating writers; advisory locks cannot serialize old binaries or arbitrary manual edits. (`src/mcp/registry/servers.go:350`.)
+P5.0 frozen storage identity and disposition contract (built in B1):
+
+- **Registration incarnation (`Entry.RegistrationID`, JSON `registration_id`, `omitempty`):** 128-bit random hex minted by `InsertNew` and `Add`, distinguishing replacement registrations even within the same wall-clock second. Legacy entries lacking `registration_id` match on `(host, port, user, fingerprint, read_only, added_at via time.Time.Equal, registration_id=="")`.
+- **Observation token (`Entry.CapabilityRev`, JSON `capability_rev`, `omitempty`):** monotonic `uint64` incremented by 1 on every committed `UpdateCapability` (`InsertNew`/`Add` set `CapabilityRev = 1` when inserting with a non-nil `HostCapability`, and `0` when `nil`, so `0` strictly means no stored observation yet). CAS requires matching registration identity, matching prior `capability_rev`, and non-regressing timestamp (`!newProbedAt.Before(oldProbedAt)` so equal 1-second RFC3339 refreshes succeed).
+- **Corrupt snapshot tolerance (`Entry.UnmarshalJSON`):** Both `Servers.Load` and `Servers.ReadCurrent` decode `host_capability` via `json.RawMessage`, validate completeness, and normalize malformed/incomplete values to `HostCapability = nil` (projecting to `{"enforcement":"unknown"}`) without failing load or discarding valid server identity, while preserving `Entry` comparability for legacy wrapper detection. Whole-file invalid JSON still fails closed.
+- **View reflection & UTF-8 bounds (`src/mcp/capability`):** `View` uses required `Enforcement string` plus `omitempty` `Pinned *bool`, `Net *bool`, `Label string`, `LabelClauseUnmet *[]string`, `ProbedAt string` with custom `MarshalJSON` normalizing zero/incomplete views to `{"enforcement":"unknown"}` and emitting all 6 keys (including explicit `false` and non-nil `[]`) when complete. `Snapshot` normalization never persists a `nil` `LabelClauseUnmet` slice. Rich printable validation accepts valid UTF-8 printable runes (`utf8.ValidString` + `unicode.IsPrint`, rejecting `unicode.Cf` format/BiDi controls — preserving `LabelNetworkOpen`'s em-dash `—`), bounded to max 8 KiB wire line, 256-byte `label`, 64 `label_clause_unmet` items (128 bytes each), and 512-byte `capability_error`. Expose separate `ParseRouting` (Phase-4 5-field contract) and `ParseSnapshot` (rich completeness contract) over shared framing.
+- **Cross-process lock & dispositions:** Never `flock` `servers.json` itself (atomic rename replaces its inode); serialize all `Add`, `Remove`, `InsertNew`, and `UpdateCapability` writers with an in-process mutex plus a dedicated never-unlinked sibling lockfile (`.servers.json.lock`, `0o600`). `UpdateCapability` returns `(CapUpdateDisposition, error)` distinguishing `CapUpdated`, `CapStaleIdentity`, `CapStaleObservation`, and `CapTimestampRegression`. `InsertNew` rejects existing alias with `ErrAliasExists` and returns mutually exclusive `InsertOutcome{Committed, Uncertain}` (invalidating in-memory cache on `Uncertain`, where `Provision` never rolls back remote state). These guarantees cover upgraded cooperating writers; advisory locks cannot serialize old binaries or arbitrary manual edits. (`src/mcp/registry/servers.go:350`.)
 
 **Exclusive remote ownership**
 
@@ -243,7 +249,13 @@ Proposed protocol:
 9. **Keep the marker on uncertainty.** Cancellation, transport loss, an unconfirmed child, uncertain insertion or incomplete cleanup does not establish that rollback completed. Leave the marker/journal and give concrete manual reconciliation advice.
 10. **Do not undo a committed registration.** If insertion succeeded but release failed, keep the registration and installation; report registration committed with cleanup pending. Never restore a plain key merely because marker removal failed.
 
-P5.0 freezes the precise journal, ownership checks, operation-completion mechanism and rollback outcomes before P1. The protection covers upgraded cooperating provisioners, including different aliases and different local installations; it does not claim to control old tools or arbitrary manual edits. The retained bootstrap connection’s authority after rewriting makes explicit revalidation necessary. (`src/mcp/tools/provision.go:353`.)
+P5.0 frozen remote ownership journal and completion contract (built in P1):
+
+- **Fixed marker directory:** `~/.sshgate-provision.lock` created atomically with strictly POSIX `mkdir -m 0700` (no `-p`, no `umask` race), verified via `lstat` as a non-symlink directory owned by the current remote UID with mode `0700`. In `provision_guard.go`, resolve via `provisionLockPathFn` (defaulting to `filepath.Join(homeDirFn(), ".sshgate-provision.lock")`) and fail closed (exit 75, empty stdout, exact stderr) on any existing entry or any `lstat` error other than `fs.ErrNotExist`.
+- **Attempt journal (`~/.sshgate-provision.lock/owner.json`, mode `0600`):** carries random 128-bit hex `token`, `op` (`fresh`|`repair`|`rotate`), `created_at`, `pre_auth_sha256` (exact SHA-256 of pre-mutation `authorized_keys`, or `"absent"`), `written_auth_sha256` (planned SHA-256 atomically committed to `owner.json` *before* replacing `authorized_keys`, eliminating any post-rewrite crash gap), `gate_existed`, `gate_dev_ino` (`dev:ino` captured right after exclusive `mkdir -m 0700 ~/.sshgate-gate`), and `pin_sha256`. Attempt-private backup lives at `~/.sshgate-provision.lock/authkeys.bak` (`0600`).
+- **Atomic `authorized_keys` replace & operation-boundary guard:** every remote mutating step and every cleanup/rollback step runs strictly POSIX `sh` validating lockdir non-symlink/owner/mode AND exact `owner.json` `token` match before mutating. `authorized_keys` is written to an attempt-private `0600` file, its SHA-256 is recorded in `owner.json` (`tmp + mv`), and the final `mv` onto `~/.ssh/authorized_keys` runs in the same ownership-checked remote command asserting `current_sha256 == pre_auth_sha256`.
+- **Completion barrier:** only a confirmed remote exit status (`*ssh.ExitError` or exit 0 with `ctx.Err() == nil`) permits scoped rollback or marker release; `*ssh.ExitMissingError`, transport/copy error, timeout, or `ctx.Err() != nil` leaves `~/.sshgate-provision.lock` in place with zero rollback and surfaces concrete manual reconciliation guidance.
+- **`update_gate` busy awareness:** `update_gate`'s pre-update `SSHGATE_VERSION` probe recognizes exit 75 + `gate: provisioning in progress or incomplete` before soliciting any approval and refuses without retry or transition hint. The retained bootstrap connection’s authority after rewriting makes explicit revalidation necessary. (`src/mcp/tools/provision.go:353`.)
 
 **Prevent recovery from adopting a provisional installation**
 
@@ -275,7 +287,7 @@ This is explicitly owned gate work in P1, not an undeclared exception to lane bo
 
 For preservation repair:
 
-- Establish actual tier from validated existing host state; preserve it. Apply the recovery admission and explicit-network rules.
+- Establish actual tier while holding ownership by inspecting `~/.sshgate-gate/gate.pub` directly over the plain bootstrap shell (since `SSHGATE_VERSION` exits 75 while `~/.sshgate-provision.lock` is held): absent → Tier-1; regular non-symlink owned by remote UID with mode `& 0o022 == 0` holding a valid Ed25519 pubkey → Tier-2 (affirmative Tier-2 for O2); present-but-corrupt/symlink/group-or-world-writable → refuse as unsafe without mutating. Preserve that tier and apply the recovery admission and explicit-network rules.
 - Preserve the gate binary, signer key, transfer keys and **exact pin bytes and metadata**, including `net`, `accept_fs` and `docker_socket`.
 - Do not upload a gate or signer key, run doctor, generate transfer keys or repin.
 - Change only authorization entries matching the intended key; preserve unrelated entries.
@@ -284,7 +296,7 @@ For preservation repair:
 
 Existing duplicate repair removes matching plain/restricted entries and emits one restricted entry. Ordinary `doctor --pin` reconstructs `net` and `accept_fs`, retaining only an existing `docker_socket`; therefore it is not a preservation operation. (`src/mcp/tools/authorizedkeys.go:55`; `src/gate/cmd/sshgate-gate/doctor.go:83`, `src/gate/cmd/sshgate-gate/doctor.go:89`.)
 
-Rotation/re-lock joins the same ownership protocol because it calls the shared setup and rollback paths. Preserve its host-fingerprint check and dedicated key-rotation semantics. Do not apply fresh default networking or doctor pinning to rotation. Preserve existing pin policy and all material outside the explicitly requested rotation. Release only after confirmed re-lock, key-generation/readback and verification, or completed scoped rollback; uncertain key generation is never retried automatically. (`src/mcp/tools/provision.go:636`, `src/mcp/tools/provision.go:658`, `src/mcp/tools/provision.go:667`, `src/mcp/tools/provision.go:677`.)
+Rotation/re-lock joins the same ownership protocol and **preserves the existing gate binary and signer key; it does not use the current re-upload path (and no longer loads local `GateBinaryPath`/`GatePubPath`).** While ownership is held, prove that the existing canonical binary implements the busy guard (`SSH_ORIGINAL_COMMAND=SSHGATE_VERSION` returns exit 75, empty stdout, and `gate: provisioning in progress or incomplete`) before re-locking authorization or generating keys. Unsupported binaries require restoring/re-locking the forced command and running a separate operator-approved `sshgate.update_gate` (or manual binary upgrade); refusal must accurately report any surviving full-shell access. Preserve rotation's host-fingerprint check, existing pin policy/bytes (never applying fresh default networking or doctor pinning), and all material outside the explicitly requested transfer-key rotation. Release ownership only after confirmed re-lock, key-generation/readback and verification, or completed scoped rollback; uncertain key generation is never retried automatically. (`src/mcp/tools/provision.go:636`, `src/mcp/tools/provision.go:658`, `src/mcp/tools/provision.go:667`, `src/mcp/tools/provision.go:677`.)
 
 **Provisioning sequence**
 
@@ -319,7 +331,7 @@ The existing rollback wording already establishes the full-shell consequence tha
 
 Use original command classification and the entry bound to execution. Reveal reads currently route through `runWrite`, so result `Kind` alone cannot determine read metadata. (`src/mcp/tools/run.go:247`.)
 
-For every materialized read result:
+For every materialized read result (strictly keyed on `classify.Classify(in.Command) == classify.KindRead`, so write commands rejected on `network:true` never receive read metadata, while read commands with `reveal:true` or `network:true` do; pre-execution local refusals on valid registered-alias read commands such as `reveal_needs_reason`, `network_needs_reason`, and `read_only_server` carry read metadata alongside their `Denial`, whereas invalid-input/unknown-alias errors do not fabricate rows):
 
 - Set command `enforcement` to `"unknown"`.
 - Attach the separately qualified stored `host_capability`.
@@ -330,24 +342,24 @@ For every materialized read result:
 
 Before execution, initialize every admitted batch row’s command, classification/reason and read metadata. Initialize rows as skipped; clear `skipped` only when attempted. A transport failure leaves trailing rows fully identified and skipped.
 
-Keep the attempted row’s partial stdout/stderr, returned exit information and transport-error context. Text must distinguish “not run” from “attempted; transport failed”; a zero-valued exit field is not proof of success. Current initialization happens inside the loop and a transport error returns immediately. (`src/mcp/tools/run_batch.go:248`, `src/mcp/tools/run_batch.go:251`, `src/mcp/tools/run_batch.go:270`.)
+Keep the attempted row’s partial stdout/stderr, returned exit information, and additive `CommandResult.Error` (`json:"error,omitempty"`) transport-error context so structured content distinguishes `"attempted; transport failed"` from `exit_code: 0` success and from `"skipped (not run)"`. Current initialization happens inside the loop and a transport error returns immediately. (`src/mcp/tools/run_batch.go:248`, `src/mcp/tools/run_batch.go:251`, `src/mcp/tools/run_batch.go:270`.)
 
 Aggregate refusals incrementally or through a common finalizer before every return:
 
 - Use the existing batch-level `Denial`.
 - Recognize read-jail refusal only with exit 77 and the recognized jail diagnostic.
-- Preserve the earliest recognized refusal in command order across reads and writes.
+- Preserve the earliest recognized per-step refusal in command order across reads and writes while preserving Work Item 2's pinned E29 job-abort precedence (`indeterminate`/`expired_unexecuted`/`stale_target` over earlier per-step denials).
 - Retain stderr and any “may have started” qualification.
 - Preserve `Denied`, stop-on-error defaults, execution order and retry behavior.
 - Add no row-level denial schema.
 
 The existing matcher and batch semantics are the anchors. (`src/mcp/tools/run.go:307`, `src/mcp/tools/run.go:317`; `src/mcp/tools/run_batch.go:75`, `src/mcp/tools/run_batch.go:230`, `src/mcp/tools/run_batch.go:299`.)
 
-I1 preserves structured partial SDK output even without a `Denial`, retaining `IsError` and useful text. Partial failures remain outside the convenience live log. Current handlers otherwise discard outputs on those errors. (`src/mcp/server.go:320`, `src/mcp/server.go:385`, `src/mcp/server.go:399`.)
+I1 preserves structured partial/read-error SDK output (`runHandler` when `out.Enforcement != ""`, `runBatchHandler` when `len(out.Results) > 0`) even without a `Denial`, retaining `IsError` and useful text while keeping `StructuredContent == nil` on pre-materialization invalid/infra errors. Partial failures remain outside the convenience live log. Current handlers otherwise discard outputs on those errors. (`src/mcp/server.go:320`, `src/mcp/server.go:385`, `src/mcp/server.go:399`.)
 
 **6. Dependency graph and implementation steps**
 
-`B5` is the integrated, reviewed Phase-4 SHA after G, S, M and Stage I land. This early checkout is not B5. Phase 4 assigns real-producer and cross-component acceptance to Stage I.
+`B5` is the integrated, reviewed Phase-4 SHA after G, S, M and Stage I land (`b803115`, current branch base `c8e867f`). Phase 4 assigns real-producer and cross-component acceptance to Stage I.
 
 ```text
 Full Phase 4 → B5 → P5.0 → B1
@@ -358,7 +370,7 @@ Full Phase 4 → B5 → P5.0 → B1
                     |       |       |
                     +-------+-------+
                             |
-                            I1
+                 I1 (+ pre-I1 D-owned doc edits for TestDocsReadJailLabels)
                             |
                             I2 --------------------+
                             |                      |
@@ -367,7 +379,7 @@ B5 → authorized A0 experiment → feasibility        |
                             |
                    O5 publication approval
                             |
-                            D1
+                            D1 (AppArmor recipe + final doc audit)
                             |
                             I3
 ```
@@ -382,10 +394,10 @@ A0 can run independently with a source-built gate after its concrete disposable-
 | **P2 — activate provisioning policy** | Flags/help/output, fresh admission, post-pin observation, material-independent recovery, effective-tier checks, preservation repair, insert-only registration and unsupported-artifact refusal. | P1/O1–O3. A; provisioning package acceptance and mutations. |
 | **H1 — host reporting** | Status/ping refresh, independent liveness, retained observations on failure, conditional persistence, stored-only list output. | B1. A; `go test -race -count=1 ./src/mcp/tools ./src/mcp/registry`; reporting mutations. |
 | **R1 — result metadata/batch refusals** | Unknown read enforcement, fully initialized partial rows and existing batch-level first-refusal propagation. | B1 and integrated Phase-4 routes. A; `go test -race -count=1 ./src/mcp/tools`; result mutations. |
-| **I1 — SDK/presentation/update advice** | Structured error/partial results, matching text, label with “as of”, independent write tier, instructions/descriptions, conditional update hint and documentation contract test. | P2/H1/R1 integrated. A; `go test -race -count=1 ./src/mcp/...`; frozen SDK/update regressions and SDK mutations. |
+| **I1 — SDK/presentation/update advice** | Structured error/partial results, matching text, label with “as of”, independent write tier, instructions/descriptions, conditional update hint and documentation contract test. D-owned operational/label doc edits required by `TestDocsReadJailLabels` land before or alongside I1 acceptance. | P2/H1/R1 integrated. A; `go test -race -count=1 ./src/mcp/...`; frozen SDK/update regressions and SDK mutations. |
 | **A0 — profile feasibility** | Authorized candidate, attachment/cleanup scope and stock-host restricted/profile/restored evidence through real SSH. | B5 and candidate-test authorization. No P/H/R dependency. |
 | **I2 — real-SSH and strict integration** | Real-SSH fixtures/manifests, ownership races, actual registry/SDK, unsupported artifacts, strict Docker acceptance and integrated profile replay. | I1; candidate authorization for profile mode. A; `make test-integration-strict`; all three `test-provision-jail` modes; judge self-tests. |
-| **D1 — documentation/profile recipe** | Complete inventory and code-to-claim audit, including operational instructions; exact validated profile recipe. | I1/I2 evidence; O5 publication approval. A; I1-owned documentation test and manual audit. |
+| **D1 — documentation/profile recipe** | Complete remaining inventory, validated AppArmor recipe (post-O5 publication approval), and final code-to-claim audit across all surfaces. | I1/I2 evidence; O5 publication approval. A; I1-owned documentation test and manual audit. |
 | **I3 — phase-end gate** | Full source mutations, independent per-host jail unions, frozen selectors, static/repro checks, strict integration/SSH evidence, release handoff and final reviews. | All required prior acceptance, including D1/O5. Complete P5.1/P5.2 only when earned; retain P5.3 deferred. |
 
 **Exact proposed functional-test inventory**
@@ -393,7 +405,7 @@ A0 can run independently with a source-built gate after its concrete disposable-
 | Step | Tests |
 |---|---|
 | B1 | `TestHostCapabilityParse`, `TestHostCapabilitySchema`, `TestCapabilitySnapshotRoundTrip`, `TestCapabilitySnapshotLegacyUnknown`, `TestCapabilitySnapshotDeepCopy`, `TestCapabilityUpdateIdentity`, `TestCapabilityUpdateStaleCAS`, `TestCapabilityUpdatePersistFailure`, `TestCapabilityUpdateConcurrentWriters`, `TestRegistryDelayedReloadCannotOverwriteCommit`, `TestRegistryInsertNewConcurrent` |
-| P1 | `TestProvisionDoctorReportParse`, `TestProvisionBootstrapExitStatus`, `TestProvisionBootstrapCancellation`, `TestProvisionStageFinalizeOrder`, `TestProvisionExistingGateState`, `TestProvisionRemoteOwnership`, `TestProvisionRemoteStateRevalidation`, `TestProvisionOwnershipUncertainCompletion`, `TestGateVersionProvisionBusy`, `TestProvisionGuardCompatibility`, `TestRotateXferKeysPreservesJailPolicy`, `TestRotateXferKeysProvisionOwnership` |
+| P1 | `TestProvisionDoctorReportParse`, `TestProvisionBootstrapExitStatus`, `TestProvisionBootstrapCancellation`, `TestProvisionStageFinalizeOrder`, `TestProvisionExistingGateState`, `TestProvisionRemoteOwnership`, `TestProvisionRemoteStateRevalidation`, `TestProvisionOwnershipUncertainCompletion`, `TestGateVersionProvisionBusy`, `TestProvisionGuardCompatibility`, `TestRotateXferKeysPreservesJailPolicy`, `TestRotateXferKeysProvisionOwnership`, `TestRotateXferKeysUnsupportedGateRefused`, `TestRecoveryDuringRotationBusy` |
 | P2 | `TestRunAddJailFlags`, `TestProvisionDoctorBeforeFinalize`, `TestProvisionDoctorRefusalLeavesNoFinalization`, `TestProvisionClassifierAcceptance`, `TestProvisionPostPinCapability`, `TestProvisionIdempotentJailProbe`, `TestProvisionRecoveryWithoutInstallMaterials`, `TestProvisionRecoveryDuringInstall`, `TestProvisionPreserveRepairPin`, `TestProvisionJailFailureRollback`, `TestProvisionAliasClaimRace`, `TestProvisionUnsupportedStagedGate` |
 | H1 | `TestStatusCapabilityRefresh`, `TestPingCapabilityRefresh`, `TestCapabilityRefreshFailureKeepsTimestamp`, `TestCapabilityRefreshUnavailableIsObservation`, `TestCapabilityRefreshPersistenceFailure`, `TestListServersStoredCapability`, `TestLabelContractMCP`, `TestCapabilityRefreshAliasChanged` |
 | R1 | `TestRunEnforcementUnknown`, `TestRunBatchEnforcementUnknown`, `TestRevealReadEnforcementUnknown`, `TestRunEnforcementUnknownDoesNotProbe`, `TestRunBatchJailDenial`, `TestRunBatchJailDenialPreservesOrdering`, `TestRunBatchPartialFailureMetadata` |
@@ -474,7 +486,16 @@ Entry names are globally unique: use `p51-` plus protection/variant identity.
 | `P-R-CAPABILITY-MERGE` / stale-map | `TestCapabilityUpdateLostAliasDirect` → `registry-entry-lost-direct` | `TestCapabilityUpdateLostAliasEffect` → `registry-entry-lost` | `TestCapabilitySingleWriterControl` |
 | `P-R-CAPABILITY-MERGE` / stale-publication | `TestRegistryStalePublicationDirect` → `stale-registry-published-direct` | `TestRegistryStalePublicationEffect` → `stale-registry-published` | `TestRegistryFreshPublicationControl` |
 | `P-R-PROVISION-INSERT` / replace | `TestProvisionAliasClaimRaceDirect` → `alias-owner-overwritten-direct` | `TestProvisionAliasClaimRaceEffect` → `alias-owner-overwritten` | `TestProvisionDistinctAliasControl` |
+| `P-M-PROVISION-OWNERSHIP` / acquire-exclusive | `TestProvisionAcquireExclusiveDirect` → `ownership-acquire-not-exclusive-direct` | `TestProvisionAcquireExclusiveEffect` → `ownership-acquire-not-exclusive` | `TestProvisionFreshStageControl` |
+| `P-M-PROVISION-OWNERSHIP` / stale-revalidation | `TestProvisionStaleRevalidateDirect` → `stale-state-not-revalidated-direct` | `TestProvisionStaleRevalidateEffect` → `stale-state-acted-upon` | `TestProvisionFreshStageControl` |
+| `P-M-PROVISION-OWNERSHIP` / operation-boundary | `TestProvisionOpOwnershipDirect` → `unowned-mutation-accepted-direct` | `TestProvisionOpOwnershipEffect` → `unowned-mutation-applied` | `TestProvisionFreshStageControl` |
+| `P-M-PROVISION-OWNERSHIP` / conditional-restore | `TestProvisionConditionalRestoreDirect` → `unconditional-auth-restore-direct` | `TestProvisionConditionalRestoreEffect` → `unrelated-auth-overwritten` | `TestProvisionOwnedRollbackControl` |
+| `P-M-PROVISION-OWNERSHIP` / premature-release | `TestProvisionPrematureReleaseDirect` → `ownership-released-early-direct` | `TestProvisionPrematureReleaseEffect` → `marker-removed-before-complete` | `TestProvisionFreshStageControl` |
+| `P-M-PROVISION-OWNERSHIP` / committed-rollback | `TestProvisionCommittedNoRollbackDirect` → `committed-insert-rolled-back-direct` | `TestProvisionCommittedNoRollbackEffect` → `committed-install-undone` | `TestProvisionOwnedRollbackControl` |
 | `P-M-PROVISION-OWNERSHIP` / unowned-cleanup | `TestProvisionUnownedCleanupDirect` → `unowned-cleanup-accepted-direct` | `TestProvisionUnownedCleanupEffect` → `foreign-installation-altered` | `TestProvisionOwnedRollbackControl` |
+| `P-M-PROVISION-GUARD-ADMIT` / fresh-guard-support | `TestProvisionFreshGuardSupportDirect` → `fresh-guardless-gate-admitted-direct` | `TestProvisionFreshGuardSupportEffect` → `fresh-guardless-gate-finalized` | `TestProvisionFreshStageControl` |
+| `P-M-PROVISION-GUARD-ADMIT` / repair-guard-support | `TestProvisionRepairGuardSupportDirect` → `repair-guardless-gate-admitted-direct` | `TestProvisionRepairGuardSupportEffect` → `repair-guardless-gate-rewritten` | `TestProvisionPreserveRepairControl` |
+| `P-M-PROVISION-GUARD-ADMIT` / rotation-guard-support | `TestProvisionRotationGuardSupportDirect` → `rotation-guardless-gate-admitted-direct` | `TestProvisionRotationGuardSupportEffect` → `rotation-guardless-gate-relocked` | `TestProvisionRotationControl` |
 | `P-G-PROVISION-VERSION-BUSY` / bypass | `TestProvisionVersionBusyDirect` → `provision-busy-bypassed-direct` | `TestProvisionVersionBusyEffect` → `provisional-version-published` | `TestProvisionVersionReadyControl` |
 | `P-M-CAPABILITY-REFRESH` / failed-stamp | `TestCapabilityFailedRefreshDirect` → `failed-refresh-restamped-direct` | `TestCapabilityFailedRefreshEffect` → `failed-refresh-restamped` | `TestCapabilitySuccessfulRefreshControl` |
 | `P-M-PROVISION-PIN` / bypass | `TestProvisionWithoutPinAdmissionDirect` → `finalized-without-pin-admission-direct` | `TestProvisionWithoutPinAdmissionEffect` → `finalized-without-pin-admission` | `TestProvisionPinnedControl` |
@@ -488,7 +509,7 @@ Entry names are globally unique: use `p51-` plus protection/variant identity.
 | `P-M-ENFORCEMENT-UNKNOWN` / text | `TestEnforcementTextSDKDirect` → `text-enforcement-claimed-direct` | `TestEnforcementTextSDKEffect` → `text-enforcement-claimed` | `TestWriteTextSDKControl` |
 | `P-M-BATCH-JAIL-DENIAL` / drop | `TestRunBatchJailDenialDirect` → `jail-denial-missing-direct` | `TestRunBatchJailDenialEffect` → `jail-denial-missing` | `TestRunBatchNonJail77Control` |
 
-The retained rows come from plan v2; the two ownership rows supply proof for the accepted concurrent-provisioning remedy.
+Every ownership and guard-support safeguard now carries its own separately registered direct, effect/state, and green-control proof entries above (critique-3 finding 2).
 
 **Mutation sites and observations**
 
@@ -501,7 +522,16 @@ The retained rows come from plan v2; the two ownership rows supply proof for the
 | stale-map | Persist cached map instead of freshly loaded disk state. | Transaction loses an unrelated entry. | Reopened registry confirms disk loss. |
 | stale-publication | Bypass publication serialization/generation. | Delayed reader publishes obsolete state. | Later getters expose it after the newer commit. |
 | replace | Replace rather than reject an insert conflict. | `InsertNew` incorrectly succeeds. | Reopened registry shows the winning owner overwritten. |
+| acquire-exclusive | Replace exclusive lock creation (`mkdir` without `-p` / atomic check) with non-exclusive create. | Contending attempt acquires an already-held lock. | Two concurrent attempts both obtain ownership over the same remote directory. |
+| stale-revalidation | Skip post-acquisition re-read of remote authorization/gate state. | Stale bootstrap connection proceeds without revalidation. | Stale connection overwrites or stages over a completed installation. |
+| operation-boundary | Bypass token/directory ownership check on mutating remote operations. | Mutating write proceeds after foreign ownership change. | Lost-ownership attempt modifies remote gate or `authorized_keys`. |
+| conditional-restore | Skip SHA-256 match check before restoring `authorized_keys`. | Rollback restores backup even when `authorized_keys` diverged. | Unrelated operator edits to `authorized_keys` are overwritten. |
+| premature-release | Release ownership marker before final verification/insertion or with in-flight/uncertain remote ops. | Marker removed before transaction completion. | Marker absent while transaction is still provisional or uncertain. |
+| committed-rollback | Trigger rollback after `InsertNew` committed cleanly when marker release fails. | Committed registration invokes rollback path. | Committed remote gate/forced key is undone after registration succeeded. |
 | unowned-cleanup | Bypass the enforcing ownership check in the production cleanup operation. | Wrong/no ownership is accepted. | A controlled stale attempt alters another installation or authorization state. |
+| fresh-guard-support | Bypass busy-guard proof before fresh forced-key finalization. | Guardless staged gate admitted on fresh path. | Forced-command key finalized against a guardless binary. |
+| repair-guard-support | Bypass busy-guard proof on existing binary before preservation repair. | Guardless existing gate admitted for preservation repair. | `authorized_keys` rewritten against a guardless binary. |
+| rotation-guard-support | Bypass busy-guard proof on existing binary before rotation re-lock/genkeys. | Guardless existing gate admitted for rotation. | Rotation re-locks or generates keys against a guardless binary. |
 | VERSION busy bypass | Remove the production busy guard. | Guard permits VERSION during active ownership. | Full production VERSION dispatch publishes success while the installation remains provisional. |
 | failed-stamp | Publish/restamp after refresh failure. | Failed refresh receives successful-update disposition. | Stored/displayed observation or time changes. |
 | pin bypass | Bypass doctor admission. | Fresh admission proceeds without required evidence. | Ordered operations/remote state show forced-key finalization. |
@@ -513,7 +543,11 @@ The retained rows come from plan v2; the two ownership rows supply proof for the
 | text | Present host capability as command enforcement. | Formatter loses the distinction. | Actual SDK fallback makes the incorrect claim. |
 | drop | Suppress recognized batch jail denial. | First-refusal selection omits it. | Full/partial batch loses the verdict while stderr records refusal. |
 
-For ownership proof, exercise the actual production cleanup operation against independently observed fixture state; a mock’s return value is insufficient. For VERSION proof, compile and execute the production dispatch in the selected gate test binary. Source overlays do not modify a separately built child gate. (`scripts/srcmut/main.go:280`.)
+For ownership proof, exercise the actual production cleanup/mutating operations against independently observed fixture state; a mock’s return value is insufficient. Observe these masking-check constraints so each mutant proves its exact guard:
+- `fresh-guard-support`: fixture gate passes `doctor --pin` cleanly while omitting the VERSION busy guard, so doctor admission cannot mask a removed guard-support check; each of the 3 `P-M-PROVISION-GUARD-ADMIT` rows (`fresh`, `repair`, `rotation`) targets its own distinct single-occurrence production call site (`bytes.Count(head, Old) == 1`).
+- `premature-release`: test observes the remote marker state mid-transaction via a barrier before final verification/insertion completes (and after an unconfirmed/uncertain op), proving the marker is still present.
+- `stale-revalidation`: test mutates remote state after the pre-lock observation and after another attempt's release so exclusive acquisition alone does not mask a skipped revalidation.
+For VERSION proof, compile and execute the production dispatch in the selected gate test binary. Source overlays do not modify a separately built child gate. (`scripts/srcmut/main.go:280`.)
 
 **Stale-observation schedule**
 
@@ -552,7 +586,7 @@ D cannot edit executable code, tests, scripts, service units, workflow behavior,
 
 Any additional shared Runner field lands before the fork or through a serialized foundation follow-up. Shared setup changes must preserve rotation and bring it into ownership. (`src/mcp/tools/provision.go:658`.)
 
-Merge **P → H → R → I1**, with orchestrator-run `make vet` and `make test` after each merge. Reserve overlapping paths against Work-item-2 writers. (`docs/BUILD-PLAN.md:25`.)
+Merge **P → H → R → (pre-I1 D-owned doc edits + I1)**, with orchestrator-run `make vet` and `make test` after each merge. Reserve overlapping paths against Work-item-2 writers. (`docs/BUILD-PLAN.md:25`.)
 
 **9. Real-SSH, strict integration, AppArmor, documentation and compatibility acceptance**
 
@@ -580,7 +614,7 @@ Validate exact leaf sets from `go test -json`; abbreviated names below share the
 
 | Mode | Required leaves |
 |---|---|
-| capable | `TestProvisionJailOverSSH/Tier1Deny`, `/Tier1Allow`, `/Tier2Deny`, `/Tier2Allow`, `/IdempotentTier1`, `/IdempotentTier2`, `/SnapshotRefresh`, `/ReadResultsUnknown`, `/UnsupportedStagedTier1`, `/UnsupportedStagedTier2`, `/ConcurrentSameAlias`, `/ConcurrentDifferentAliases`, `/StaleBootstrapRevalidation`, `/RecoveryDuringInstall`, `/RecoveryMissingMaterialsTier1`, `/RecoveryMissingMaterialsTier2`, `/PreservationRepair`, `/UnsupportedRepairGate`, `/RotationOwnership` |
+| capable | `TestProvisionJailOverSSH/Tier1Deny`, `/Tier1Allow`, `/Tier2Deny`, `/Tier2Allow`, `/IdempotentTier1`, `/IdempotentTier2`, `/SnapshotRefresh`, `/ReadResultsUnknown`, `/UnsupportedStagedTier1`, `/UnsupportedStagedTier2`, `/ConcurrentSameAlias`, `/ConcurrentDifferentAliases`, `/StaleBootstrapRevalidation`, `/RecoveryDuringInstall`, `/RecoveryMissingMaterialsTier1`, `/RecoveryMissingMaterialsTier2`, `/PreservationRepair`, `/UnsupportedRepairGate`, `/RotationOwnership`, `/UnsupportedRotationGate`, `/RecoveryDuringRotation` |
 | absent | `TestProvisionJailAbsentOverSSH/DefaultRefusedTier1`, `/DefaultRefusedTier2`, `/AcceptedTier1`, `/AcceptedTier2`; amend explicitly if approved O1 differs |
 | apparmor | `TestProvisionAppArmorProfile/Restricted`, `/ScopedProfile`, `/Restored` |
 
@@ -671,7 +705,7 @@ Exercise both tiers with independently controlled incompatibilities:
 - Report surviving full-shell access accurately.
 - Verify owned cleanup and expose cleanup failure/uncertainty.
 - Never overwrite or remove pre-existing installation state.
-- An existing repair binary lacking the guard is refused without replacement.
+- An existing repair or rotation binary lacking the busy guard is refused without replacement, reporting any surviving full-shell access accurately.
 
 Provisioning’s staged-binary seam is the local read followed by remote upload. (`src/mcp/tools/provision.go:245`; `src/mcp/tools/add_server.go:242`.)
 
@@ -873,7 +907,7 @@ Before completion:
 11. Run one fresh final scope check against the original request and actual evidence.
 12. Mark P5.1/P5.2 done only in the commits completing their acceptance; keep P5.3 deferred.
 
-Per-step review and same-commit status updates remain required. PII review and `make preflight` precede any separately authorized push; Phase 5 authorizes no push, tag, release or deployment. (`docs/BUILD-PLAN.md:13`, `docs/BUILD-PLAN.md:25`, `docs/BUILD-PLAN.md:35`.)
+Per-step review and same-commit status updates remain required (`docs/BUILD-PLAN.md`). `make preflight` (repository `AGENTS.md`) and PII review + explicit owner publication authorization (`docs/BUILD-PLAN.md` and dev-agent-kit/personal rules) precede any separately authorized push; Phase 5 authorizes no push, tag, release or deployment.
 
 **11. Principal risks and stop conditions**
 
