@@ -458,6 +458,10 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 	// bootstrap connection, protected by the ownership guard.
 	var boxPubLine, idPubLine string
 	if !in.ReadOnly {
+		if err := validateOwnershipToken(own.token); err != nil {
+			rb := rollbackOwnedAttempt(ctx, bootSess, own)
+			return ProvisionOutput{}, formatOwnedFailure(err, own, rb, in.User, in.Host)
+		}
 		genCmd := "set -eu\n" + ownershipGuardShell(own.token) + `"$HOME/.sshgate-gate/gate" genkeys`
 		outBytes, _, gerr := bootSess.Run(ctx, genCmd)
 		if gerr != nil {
@@ -1017,6 +1021,10 @@ func RotateXferKeys(ctx context.Context, cfg provisionCfg, in RotateInput) (Rota
 
 	// Regenerate transfer keys on the host over the still-plain shell under
 	// ownership guard. Never auto-retry on uncertain completion.
+	if err := validateOwnershipToken(own.token); err != nil {
+		rb := rollbackOwnedAttempt(ctx, bootSess, own)
+		return RotateOutput{}, formatOwnedFailure(err, own, rb, user, host)
+	}
 	genCmd := "set -eu\n" + ownershipGuardShell(own.token) + `"$HOME/.sshgate-gate/gate" genkeys --rotate`
 	outBytes, _, gerr := bootSess.Run(ctx, genCmd)
 	if gerr != nil {

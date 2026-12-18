@@ -572,7 +572,8 @@ func writeOwnerJournalShell(journal string) string {
 	return fmt.Sprintf(`cat > "$L/owner.json.tmp" <<'SSHGATE_OWNER_EOF'
 %s
 SSHGATE_OWNER_EOF
-chmod 600 "$L/owner.json.tmp" && mv "$L/owner.json.tmp" "$L/owner.json"
+chmod 600 "$L/owner.json.tmp"
+mv "$L/owner.json.tmp" "$L/owner.json"
 `, journal)
 }
 
@@ -966,12 +967,12 @@ func stageFreshGateOwned(ctx context.Context, sess bootstrapSession, own *remote
 		return err
 	}
 	// Step 1: Exclusively create ~/.sshgate-gate (mode 0700) and record dev:ino.
-	mkdirCmd := "set -eu\n" + ownershipGuardShell(own.token) + `umask 077
+	mkdirCmd := "set -eu\n" + ownershipGuardShell(own.token) + fmt.Sprintf(`umask 077
 G="$HOME/.sshgate-gate"
 mkdir -m 0700 "$G"
-[ ! -L "$G" ] && [ -d "$G" ] && [ "$(stat -c '%u:%a' "$G")" = "$(id -u):700" ]
-echo "GATE_DEVINO=$(stat -c '%d:%i' "$G")"
-`
+[ ! -L "$G" ] && [ -d "$G" ] && [ "$(stat -c '%%u:%%a' "$G")" = "$(id -u):700" ] || { echo "sshgate-provision: gate dir verification failed" >&2; exit %d; }
+echo "GATE_DEVINO=$(stat -c '%%d:%%i' "$G")"
+`, remoteOwnershipLostExit)
 	stdout, _, err := sess.Run(ctx, mkdirCmd)
 	if err != nil {
 		if !isConfirmedRemoteOutcome(ctx, err) {
@@ -1151,7 +1152,8 @@ func finalizeAuthorizedKeysOwned(ctx context.Context, sess bootstrapSession, own
 	cmd := "set -eu\n" + ownershipGuardShell(own.token) + posixHelpers + "umask 077\nAK=\"$HOME/.ssh/authorized_keys\"\n" +
 		writeOwnerJournalShell(own.journalJSON()) +
 		preCheck + "\n" +
-		fmt.Sprintf(`mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+		fmt.Sprintf(`mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
 chmod 600 "$L/%s"
 mv "$L/%s" "$AK"
 `, stageFile, stageFile)
@@ -1243,7 +1245,7 @@ func rollbackOwnedAttempt(ctx context.Context, sess bootstrapSession, own *remot
 		} else {
 			restoreAction := `rm -f "$AK"`
 			if own.preAuthPresent {
-				restoreAction = `cp "$L/authkeys.bak" "$L/authkeys.restore.tmp" && chmod 600 "$L/authkeys.restore.tmp" && mv "$L/authkeys.restore.tmp" "$AK"`
+				restoreAction = "cp \"$L/authkeys.bak\" \"$L/authkeys.restore.tmp\"\nchmod 600 \"$L/authkeys.restore.tmp\"\nmv \"$L/authkeys.restore.tmp\" \"$AK\""
 			}
 			restoreCmd := "set -eu\n" + cleanupOwnershipGuardShell(own.token) + posixHelpers +
 				"umask 077\nAK=\"$HOME/.ssh/authorized_keys\"\n" +
