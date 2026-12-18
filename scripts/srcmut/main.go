@@ -195,7 +195,7 @@ func validate(e entry) error {
 		}
 	}
 	for k, v := range e.Env {
-		if k == "" || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, 0) || k == "SRCMUT_STATUS_FILE" {
+		if k == "" || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, 0) || k == "SRCMUT_STATUS_FILE" || k == "SSHGATE_TEST_SOURCE_OVERLAY" {
 			return errors.New("invalid environment")
 		}
 	}
@@ -341,7 +341,7 @@ func (r *runner) execute(e entry, overlay string) result {
 	args = append(args, e.Package)
 	command := exec.Command("go", args...)
 	command.Dir = r.root
-	command.Env = append(environment(e), "SRCMUT_STATUS_FILE="+status)
+	command.Env = append(environment(e), "SRCMUT_STATUS_FILE="+status, "SSHGATE_TEST_SOURCE_OVERLAY="+overlay)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout

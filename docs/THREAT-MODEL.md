@@ -626,9 +626,10 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   per-address bucket would hide this but multiplies the guessing budget, and
   a decoy bucket for unknown names grows without bound, so neither is used.
 - **A flood of sign-in requests (Tier 3).** The per-minute limit on sign-in
-  keeps one table of at most 4,096 live keys, and each request from a new
-  address with a new name adds two, so about 2,048 such requests a minute fill
-  it (one IPv6 /64 holds enough addresses). While it is full, a sign-in from
+  keeps one table of at most 4,096 live keys, keying IPv6 clients by their `/64`
+  prefix so a single `/64` shares one address bucket. Each request from a new
+  IPv4 address or IPv6 `/64` with a new account name adds two keys, so about
+  2,048 distinct sources a minute fill the table. While it is full, a sign-in from
   an address or name not already in it is refused, so in practice nobody can
   sign in. It fails closed: nothing is approved. Signed-in actions (approve,
   deny, cancel, policy votes, factor changes) are limited per account in a
@@ -645,9 +646,12 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   server clock off by more than 90 seconds, or that bucket empty, no hosted
   cancel is possible until the clock is fixed, 2.4 hours pass, or someone runs
   `--clear-totp-lock`; pending requests then end only by expiry. One verified
-  code covers its session's cancels for five minutes, held in memory only, so a
-  stolen session inside that window can cancel without a code. A cancel only
-  ends requests; it never approves one.
+  code covers its session's cancels for five minutes of monotonic time, held in
+  memory only, so a stolen session inside that window can cancel without a
+  code. Because monotonic time pauses if the host suspends, a suspend can
+  stretch the five-minute grace in wall time up to the session's wall-clock
+  expiry (which still ends the session). A cancel only ends requests; it never
+  approves one.
 
 ## The trust the operator machine holds
 

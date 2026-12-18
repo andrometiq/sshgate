@@ -158,8 +158,9 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
   with `read_jail_unavailable` remediation and no retry advice. Either way, don't retry; a human
   runs `~/.sshgate-gate/gate doctor` on the host, and pins it with `gate doctor --pin --net=deny`
   (or `--net=allow`). Details: `docs/THREAT-MODEL.md`.
-- `transfer` failing with `src/dest server not registered for transfer`: that endpoint has no
-  transfer key on the signer. The user runs `sshgate xfer-register <alias>`, then you retry.
+- `transfer` failing with `the signer refused this transfer request (invalid_request)`: on a local
+  signer that endpoint has no transfer key yet (hosted signers serve no transfers). The user runs
+  `sshgate xfer-register <alias>` (`sshgate xfer-status` checks), then you retry.
 
 ## Signer problems: when to stop
 

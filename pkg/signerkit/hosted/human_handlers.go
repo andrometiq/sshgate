@@ -18,6 +18,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -1554,11 +1555,30 @@ func (h *HumanAPI) allowSignedIn(w http.ResponseWriter, userID, scope string) bo
 // (allowPrincipal) once the body is decoded. Actions behind a session use
 // allowSignedIn instead, so they never meet this table.
 func (h *HumanAPI) allowAuth(w http.ResponseWriter, r *http.Request, scope string) bool {
-	if !h.authLimiter().allow(scope + ":ip:" + h.authClientIP(r)) {
+	if !h.authLimiter().allow(scope + ":ip:" + rateLimitIPKey(h.authClientIP(r))) {
 		writeRateLimited(w)
 		return false
 	}
 	return true
+}
+
+func parseClientAddr(raw string) (netip.Addr, bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return addr.WithZone("").Unmap(), true
+}
+
+func rateLimitIPKey(raw string) string {
+	addr, ok := parseClientAddr(raw)
+	if !ok {
+		return raw
+	}
+	if addr.Is6() {
+		return netip.PrefixFrom(addr, 64).Masked().String()
+	}
+	return addr.String()
 }
 
 func (h *HumanAPI) authClientIP(r *http.Request) string {
@@ -1566,17 +1586,17 @@ func (h *HumanAPI) authClientIP(r *http.Request) string {
 	if parsed, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		host = parsed
 	}
-	peer := net.ParseIP(strings.TrimSpace(host))
-	if peer != nil {
+	peer, peerOK := parseClientAddr(host)
+	if peerOK {
 		host = peer.String()
 	}
-	if !h.Cfg.TrustProxyHeaders || peer == nil || !peer.IsLoopback() {
+	if !h.Cfg.TrustProxyHeaders || !peerOK || !peer.IsLoopback() {
 		return host
 	}
 	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
 	for i := len(parts) - 1; i >= 0; i-- {
-		if ip := net.ParseIP(strings.TrimSpace(parts[i])); ip != nil {
-			return ip.String()
+		if addr, ok := parseClientAddr(parts[i]); ok {
+			return addr.String()
 		}
 	}
 	return host

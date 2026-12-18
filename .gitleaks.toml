@@ -12,7 +12,7 @@ title = "SSHGate"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Redactor test fixtures + rule-pattern files hold intentional secret-SHAPED strings: test files verify the scanner redacts them, and rules/*.go are the DETECTION regexes themselves (e.g. a -----BEGIN PRIVATE KEY----- pattern). None are real credentials. Scoped to the redactor; a real secret anywhere else is still caught."
 paths = [
   '''src/redact/.*_test\.go$''',
@@ -34,6 +34,12 @@ paths = [
   # to the files directly in that one testdata directory, so a real secret
   # anywhere else in the executor is still caught.
   '''^src/executor/testdata/stored-form/[^/]+$''',
+  # Approval-lifecycle v2 golden/fixture JSON and text vectors hold synthetic
+  # plan hashes, claim tokens, and fake transfer/key IDs (never real secrets).
+  # Path-scoped to testdata directories only.
+  '''^src/approvalplan/testdata/''',
+  '''^src/approvalreview/testdata/''',
+  '''^src/approvalwire/testdata/''',
 ]
 # The gate red-team rig (internal/redteam) references the SSH key FIXTURE
 # PATH "sshgate_ed25519.pub" — a filename, not a credential — which trips the
@@ -43,23 +49,46 @@ paths = [
 # fixture-key token specifically (NOT the whole package) so a real secret in
 # the rig would still be caught.
 #
-# "AKIA1234567890ABCDEF" is an unmistakably-fake AWS-access-key-SHAPED fixture
-# (sequential 1234567890ABCDEF) used by the gate reveal/audit/redaction tests
-# (src/gate/**/*_test.go) and the redactor tests to verify secrets are
-# redacted / reveal-bypassed / audited. It is a constant, never a real key.
-# Allowlist this exact token (NOT the gate package) so a real AWS key anywhere
-# in the tree is still caught.
+# "AKIA1234567890ABCDEF", "AKIAIOSFODNN7EXAMPLE", and
+# "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" are unmistakably-fake AWS-key
+# documentation examples used by gate reveal/audit/redaction and assist tests
+# to verify secrets are redacted / reveal-bypassed / audited. None are real
+# keys. Value-scoped (NOT package-scoped) so a real AWS key anywhere in the
+# tree is still caught.
 #
 # The "hunter2..." family (the canonical joke password) and the fake
-# "ghp_abcd1234efgh.../ghp_unredacted..." GitHub-PAT-SHAPED tokens are the
-# command-string redaction-sink fixtures added 2026-06-24 (F5/F4): tests across
-# src/gate, src/mcp, src/signer{,/backend} embed these intentionally-fake
-# secrets to prove each at-rest log + the Telegram approval message scrubs them.
-# Value-scoped (NOT package-scoped) so a real secret in any of those files is
-# still caught.
+# "ghp_abcd1234efgh.../ghp_unredacted.../ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"
+# GitHub-PAT-SHAPED tokens are the command-string and assist redaction-sink
+# fixtures: tests across src/gate, src/mcp, src/signer{,/backend}, and
+# pkg/signerkit/assist embed these intentionally-fake secrets to prove each
+# at-rest log, approval message, and assist payload scrubs them. Value-scoped
+# (NOT package-scoped) so a real secret in any of those files is still caught.
 regexes = [
   '''sshgate_ed25519\.pub''',
   '''AKIA1234567890ABCDEF''',
+  '''AKIAIOSFODNN7EXAMPLE''',
+  '''wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY''',
   '''hunter2[A-Za-z0-9-]*''',
-  '''ghp_(abcd1234efgh|unredacted)[A-Za-z0-9]*''',
+  '''ghp_(abcd1234efgh|unredacted|aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789)[A-Za-z0-9]*''',
+]
+
+[[allowlists]]
+description = "Historical already-deleted filestore stress-test directory committed during lifecycle development (absent in HEAD; scanned by origin/main..HEAD). Pinned to its exact two commits and path."
+condition = "AND"
+commits = [
+  "f8d06d088a5098c6b18481487a5ce0deebdfcf2c",
+  "d5f92808bcc3f675b84e8012d8edb5e8b9f1f1bb",
+]
+paths = [
+  '''^pkg/signerkit/lifecycle/filestore-stress-794173886/''',
+]
+
+[[allowlists]]
+description = "Bare 42-char OpenSSH format-header probe string in pkg/signerkit/assist/input_test.go:193 (base64 of 'openssh-key-v1\\0...none...none', no key material). Anchored and path-scoped so real OpenSSH private keys are still caught everywhere."
+condition = "AND"
+paths = [
+  '''^pkg/signerkit/assist/input_test\.go$''',
+]
+regexes = [
+  '''^b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ$''',
 ]

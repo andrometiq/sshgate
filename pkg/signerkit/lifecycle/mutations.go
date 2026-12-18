@@ -194,7 +194,11 @@ func (e *Engine) claimLocked(ctx context.Context, principal, key string, claim a
 		}
 		digests, err := e.config.XferDigests.Current(ctx, *transfer)
 		if err != nil {
-			return ap.Answer{}, err
+			var stale *StaleEnrollmentError
+			if !errors.As(err, &stale) || stale == nil {
+				return ap.Answer{}, err
+			}
+			digests = stale.Digests
 		}
 		in.XferDigests = &digests
 	}

@@ -438,7 +438,7 @@ func TestRunSync_SignerRestartInsideTheBudget(t *testing.T) {
 	}
 }
 
-// F9 and Opus P2-3 (S:1982, E25): a call that ends with nothing run after a
+// F9 and review P2-3 (S:1982, E25): a call that ends with nothing run after a
 // Claim may have released the signatures sends the one negative report; one
 // whose Claims never released them sends none (the record then closes as
 // expired_unclaimed). A lost Claim answer is recovered by the repeat Claim.
@@ -506,5 +506,31 @@ func TestRunSync_EarlyWaitAnswersArePaced(t *testing.T) {
 	out, err := fx.runner.Run(context.Background(), syncWrite())
 	if verdict(out) != tools.VerdictApprovalPending || err == nil || a.count("wait") > 160 || fx.clock.Elapsed() < 299*time.Second {
 		t.Fatalf("Run = %+v, %v; waits %d, E spent %v", out, err, a.count("wait"), fx.clock.Elapsed())
+	}
+}
+
+// D51: command-job Claim must tie decided_at (and request_id) to the approved
+// summary, refusing mismatched envelopes before any dial.
+func TestRunSync_CommandClaimChecksDecidedAt(t *testing.T) {
+	t.Parallel()
+	fx := newSyncFixture(t)
+	fx.approvals.claimShift = time.Second
+	out, err := fx.runner.Run(context.Background(), syncWrite())
+	if err == nil || verdict(out) != tools.VerdictSignerIncompatible || fx.phased.count() != 0 || len(fx.approvals.reports) != 1 ||
+		fx.approvals.reports[0].Class != approvalplan.ClassFailedNotStarted {
+		t.Fatalf("Run = %+v, %v; phased=%d reports=%+v", out, err, fx.phased.count(), fx.approvals.reports)
+	}
+}
+
+// Claim's last backoff sleep is capped to the remaining wait budget so a call
+// does not sleep past W.
+func TestRunSync_ClaimBackoffCappedAtBudget(t *testing.T) {
+	t.Parallel()
+	fx := newSyncFixture(t)
+	fx.runner.SyncWaitBudget = 1200 * time.Millisecond
+	fx.approvals.claimStatus = approvalplan.ClaimNotReady
+	out, err := fx.runner.Run(context.Background(), syncWrite())
+	if err == nil || verdict(out) != tools.VerdictApprovalPending || fx.phased.count() != 0 || fx.clock.Elapsed() != fx.runner.SyncWaitBudget {
+		t.Fatalf("Run = %+v, %v; E spent %v want %v", out, err, fx.clock.Elapsed(), fx.runner.SyncWaitBudget)
 	}
 }

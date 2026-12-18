@@ -115,6 +115,9 @@ func (r *Runner) Transfer(ctx context.Context, in TransferInput) (TransferOutput
 		}
 		return out, err
 	}
+	if step == nil || step.Receipt == nil {
+		return out, fmt.Errorf("tools: approval request %s: transfer succeeded without a receipt", ex.RequestID)
+	}
 	out.XferID, out.Bytes, out.AuthMode = step.Receipt.XferID, step.Receipt.Bytes, ex.authMode
 	return out, nil
 }

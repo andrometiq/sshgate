@@ -479,20 +479,17 @@ func (d approvalXferDigests) Current(ctx context.Context, transfer ap.Transfer) 
 		return ap.XferDigests{}, err
 	}
 	if d.registry == nil {
-		return ap.XferDigests{}, errors.New("transfer registry unavailable")
+		return ap.XferDigests{}, &lifecycle.StaleEnrollmentError{}
 	}
 	d.registry.mu.RLock()
 	defer d.registry.mu.RUnlock()
 	return transferDigestsLocked(d.registry, transfer)
 }
 func transferDigestsLocked(registry *XferRegistry, transfer ap.Transfer) (ap.XferDigests, error) {
-	source, err := registry.snapshotLocked(transfer.Source.Target.TrustedHostFingerprint)
-	if err != nil {
-		return ap.XferDigests{}, err
-	}
-	destination, err := registry.snapshotLocked(transfer.Destination.Target.TrustedHostFingerprint)
-	if err != nil {
-		return ap.XferDigests{}, err
+	source, sourceErr := registry.snapshotLocked(transfer.Source.Target.TrustedHostFingerprint)
+	destination, destinationErr := registry.snapshotLocked(transfer.Destination.Target.TrustedHostFingerprint)
+	if sourceErr != nil || destinationErr != nil {
+		return ap.XferDigests{}, &lifecycle.StaleEnrollmentError{Digests: ap.XferDigests{Source: source.EntryDigest, Destination: destination.EntryDigest}}
 	}
 	return ap.XferDigests{Source: source.EntryDigest, Destination: destination.EntryDigest}, nil
 }

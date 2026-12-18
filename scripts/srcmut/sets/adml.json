@@ -1,0 +1,1190 @@
+[
+  {
+    "id": "P-ADML-BUCKET",
+    "name": "adml-bucket-no-lock",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "return v.fullAt-v.now > (b.size-1)*b.refill",
+    "new": "return false",
+    "red": [
+      {
+        "test": "TestTOTPBucketBound",
+        "markers": [
+          "bucket-no-lock"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketSlackBoundary"
+    ]
+  },
+  {
+    "id": "P-ADML-BUCKET",
+    "name": "adml-bucket-boundary",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "return v.fullAt-v.now > (b.size-1)*b.refill",
+    "new": "return v.fullAt-v.now >= (b.size-1)*b.refill",
+    "red": [
+      {
+        "test": "TestTOTPBucketBound",
+        "markers": [
+          "bucket-boundary"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketSlackBoundary"
+    ]
+  },
+  {
+    "id": "P-ADML-BUCKET",
+    "name": "adml-bucket-uncounted",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "view.fullAt = max(view.fullAt, view.now) + budget.refill",
+    "new": "view.fullAt = max(view.fullAt, view.now)",
+    "red": [
+      {
+        "test": "TestTOTPBucketBound",
+        "markers": [
+          "bucket-uncounted"
+        ]
+      }
+    ],
+    "green": [
+      "TestMigration9UpgradeCascadeWayBack"
+    ]
+  },
+  {
+    "id": "P-ADML-BUCKET",
+    "name": "adml-bucket-refill",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "budget := totpBudget{size: int64(bucket.Size), refill: int64(bucket.Refill / time.Second)}",
+    "new": "budget := totpBudget{size: int64(bucket.Size), refill: int64(bucket.Refill/time.Second) / 2}",
+    "red": [
+      {
+        "test": "TestTOTPBucketBound",
+        "markers": [
+          "bucket-refill"
+        ]
+      }
+    ],
+    "green": [
+      "TestMigration9UpgradeCascadeWayBack"
+    ]
+  },
+  {
+    "id": "P-ADML-ATOMIC",
+    "name": "adml-atomic-count",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "case budget.empty(view):\n\t\tresult = budget.locked(view, false)",
+    "new": "case false:\n\t\tresult = budget.locked(view, false)",
+    "red": [
+      {
+        "test": "TestAttemptTOTPConcurrentExact",
+        "markers": [
+          "atomic-count"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketSlackBoundary"
+    ]
+  },
+  {
+    "id": "P-ADML-ONE-TX",
+    "name": "adml-attempt-split",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "\ttx, err := s.db.BeginTx(ctx, nil)\n\tif err != nil {\n\t\treturn store.TOTPAttempt{}, fmt.Errorf(\"attempt totp: begin: %w\", err)\n\t}",
+    "new": "\tif matchedStep >= 0 {\n\t\t_, _ = s.db.ExecContext(ctx, consumeTOTPStepSQL, matchedStep, userID, secret)\n\t}\n\ttx, err := s.db.BeginTx(ctx, nil)\n\tif err != nil {\n\t\treturn store.TOTPAttempt{}, fmt.Errorf(\"attempt totp: begin: %w\", err)\n\t}",
+    "red": [
+      {
+        "test": "TestAttemptTOTPRollsBackTogether",
+        "markers": [
+          "attempt-split"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketSlackBoundary"
+    ]
+  },
+  {
+    "id": "P-ADML-ONE-TX",
+    "name": "adml-commit-code-kept",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "return store.TOTPAttempt{}, fmt.Errorf(\"attempt totp: commit: %v\", err)",
+    "new": "return store.TOTPAttempt{}, fmt.Errorf(\"attempt totp: commit: %w\", err)",
+    "red": [
+      {
+        "test": "TestAttemptTOTPRollsBackTogether",
+        "markers": [
+          "commit-code-kept"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-ONE-TX",
+    "name": "adml-begin-busy-lost",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "return store.TOTPAttempt{}, fmt.Errorf(\"attempt totp: begin: %w\", err)",
+    "new": "return store.TOTPAttempt{}, fmt.Errorf(\"attempt totp: begin: %v\", err)",
+    "red": [
+      {
+        "test": "TestAttemptTOTPRollsBackTogether",
+        "markers": [
+          "begin-busy-lost"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-PROPERTY",
+    "name": "adml-match-counted",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "if affected == 1 {\n\t\t\tresult.Outcome = store.TOTPAccepted\n\t\t}",
+    "new": "if affected == 1 {\n\t\t\tresult.Outcome = store.TOTPAccepted\n\t\t\tview.fullAt = max(view.fullAt, view.now) + budget.refill\n\t\t\twrite = true\n\t\t}",
+    "red": [
+      {
+        "test": "TestAttemptTOTPInterleavingProperty",
+        "markers": [
+          "match-counted"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-PROPERTY",
+    "name": "adml-replay-counted",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "result.Outcome = store.TOTPReplay\n\t\tif affected == 1 {",
+    "new": "result.Outcome = store.TOTPReplay\n\t\tif affected == 0 {\n\t\t\tview.fullAt = max(view.fullAt, view.now) + budget.refill\n\t\t\twrite = true\n\t\t}\n\t\tif affected == 1 {",
+    "red": [
+      {
+        "test": "TestAttemptTOTPInterleavingProperty",
+        "markers": [
+          "replay-counted"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-DURABLE",
+    "name": "adml-durable-lock",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "if write {\n\t\tif _, err := tx.ExecContext(ctx, `",
+    "new": "if false && write {\n\t\tif _, err := tx.ExecContext(ctx, `",
+    "red": [
+      {
+        "test": "TestTOTPBucketSurvivesReopen",
+        "markers": [
+          "durable-lock"
+        ]
+      }
+    ],
+    "green": [
+      "TestOpenExistingDoesNotCreateOrMigrate"
+    ]
+  },
+  {
+    "id": "P-ADML-CLASS",
+    "name": "adml-class-shared",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "const selectTOTPBucketSQL = `SELECT full_at, seen_at FROM totp_lockout WHERE user_id = ? AND class = ?`",
+    "new": "const selectTOTPBucketSQL = `SELECT full_at, seen_at FROM totp_lockout WHERE user_id = ? AND (? != '' OR 1=1) LIMIT 1`",
+    "red": [
+      {
+        "test": "TestTOTPBucketClassesSeparate",
+        "markers": [
+          "class-shared"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketSlackBoundary"
+    ]
+  },
+  {
+    "id": "P-ADML-CLOCK",
+    "name": "adml-clock-no-shift",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "case gap > totpClockSlack:",
+    "new": "case false:",
+    "red": [
+      {
+        "test": "TestTOTPBucketClockStepBack",
+        "markers": [
+          "clock-shift-missing"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-CLOCK",
+    "name": "adml-clock-not-persisted",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "write := view.shifted",
+    "new": "write := false",
+    "red": [
+      {
+        "test": "TestTOTPBucketClockStepBack",
+        "markers": [
+          "clamp-not-persisted"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-CLOCK",
+    "name": "adml-clock-slack-boundary",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "const totpClockSlack = 15",
+    "new": "const totpClockSlack = 14",
+    "red": [
+      {
+        "test": "TestTOTPBucketSlackBoundary",
+        "markers": [
+          "slack-boundary"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-CLOCK",
+    "name": "adml-clock-slack-too-wide",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "const totpClockSlack = 15",
+    "new": "const totpClockSlack = 16",
+    "red": [
+      {
+        "test": "TestTOTPBucketSlackBoundary",
+        "markers": [
+          "slack-too-wide"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-WRITE-LOCK",
+    "name": "adml-locked-takes-lock",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "if !view.shifted && budget.empty(view) {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestLockedRefusalTakesNoWriteLock",
+        "markers": [
+          "locked-takes-lock"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-MIGRATE",
+    "name": "adml-fk-no-cascade",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/migrations.go",
+    "old": "CREATE TABLE IF NOT EXISTS totp_lockout (\n user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,",
+    "new": "CREATE TABLE IF NOT EXISTS totp_lockout (\n user_id TEXT NOT NULL REFERENCES users(id),",
+    "red": [
+      {
+        "test": "TestMigration9UpgradeCascadeWayBack",
+        "markers": [
+          "fk-no-cascade"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-CLEAR",
+    "name": "adml-clear-all-rows",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "res, err := s.db.ExecContext(ctx, `DELETE FROM totp_lockout WHERE user_id = ?`, user.ID)",
+    "new": "_ = user\n\tres, err := s.db.ExecContext(ctx, `DELETE FROM totp_lockout`)",
+    "red": [
+      {
+        "test": "TestClearTOTPLockoutOneAccount",
+        "markers": [
+          "clear-all-rows"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketBound"
+    ]
+  },
+  {
+    "id": "P-ADML-CLEAR",
+    "name": "adml-clear-newer-schema",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/operators.go",
+    "old": "if err := validateMigrationLedger(ctx, s.db); err != nil {\n\t\treturn 0, fmt.Errorf(\"clear totp lock: this binary does not know the database's schema, use the binary that serves it: %w\", err)\n\t}",
+    "new": "if err := validateMigrationLedger(ctx, s.db); false && err != nil {\n\t\treturn 0, fmt.Errorf(\"clear totp lock: this binary does not know the database's schema, use the binary that serves it: %w\", err)\n\t}",
+    "red": [
+      {
+        "test": "TestClearTOTPLockoutRefusesNewerSchema",
+        "markers": [
+          "clear-newer-schema"
+        ]
+      }
+    ],
+    "green": [
+      "TestClearTOTPLockoutOneAccount"
+    ]
+  },
+  {
+    "id": "P-ADML-CLEAR",
+    "name": "adml-clear-exclusive",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if clearTOTPLockAccount != \"\" && (bootstrapName != \"\" || *initSigningKey || *compactPolicyBefore != \"\" || *clearPolicyRecoveryLease != \"\") {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestClearTOTPLockRefusals/bootstrap",
+        "markers": [
+          "clear-exclusive"
+        ]
+      },
+      {
+        "test": "TestClearTOTPLockRefusals/init-signing-key",
+        "markers": [
+          "clear-exclusive"
+        ]
+      },
+      {
+        "test": "TestClearTOTPLockRefusals/compact-policy-before",
+        "markers": [
+          "clear-exclusive"
+        ]
+      },
+      {
+        "test": "TestClearTOTPLockRefusals/clear-policy-recovery-lease",
+        "markers": [
+          "clear-exclusive"
+        ]
+      }
+    ],
+    "green": [
+      "TestClearTOTPLockCommand"
+    ]
+  },
+  {
+    "id": "P-ADML-CLEAR",
+    "name": "adml-clear-blank",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if (f.Name == \"bootstrap-admin\" || f.Name == \"bootstrap-operator\" || f.Name == \"clear-totp-lock\") && strings.TrimSpace(f.Value.String()) == \"\" && blankBootstrapFlag == \"\" {",
+    "new": "if (f.Name == \"bootstrap-admin\" || f.Name == \"bootstrap-operator\") && strings.TrimSpace(f.Value.String()) == \"\" && blankBootstrapFlag == \"\" {",
+    "red": [
+      {
+        "test": "TestClearTOTPLockRefusals/blank",
+        "markers": [
+          "clear-blank"
+        ]
+      },
+      {
+        "test": "TestClearTOTPLockRefusals/spaces",
+        "markers": [
+          "clear-blank"
+        ]
+      }
+    ],
+    "green": [
+      "TestClearTOTPLockCommand"
+    ]
+  },
+  {
+    "id": "P-ADML-CLEAR",
+    "name": "adml-clear-allows-root",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "if err := assertNonRoot(euid); err != nil {",
+    "new": "if err := assertNonRoot(euid); false && err != nil {",
+    "red": [
+      {
+        "test": "TestClearTOTPLockRefusals/root",
+        "markers": [
+          "clear-allows-root"
+        ]
+      }
+    ],
+    "green": [
+      "TestClearTOTPLockCommand"
+    ]
+  },
+  {
+    "id": "P-ADML-CLEAR",
+    "name": "adml-clear-opens-new",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "db, err := sqlitestore.OpenExisting(dbPath)",
+    "new": "db, err := sqlitestore.Open(dbPath)",
+    "red": [
+      {
+        "test": "TestClearTOTPLockPredatesMigration9",
+        "markers": [
+          "clear-opens-new"
+        ]
+      }
+    ],
+    "green": [
+      "TestClearTOTPLockCommand"
+    ]
+  },
+  {
+    "id": "P-ADML-CLEAR",
+    "name": "adml-clear-http-caller",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
+    "old": "func clearTOTPLock(ctx context.Context, dbPath, account string) (int64, error) {",
+    "new": "func _clearLeakMutant(db *sqlitestore.DB) { _, _ = db.ClearTOTPLockout(context.Background(), \"\") }\nfunc clearTOTPLock(ctx context.Context, dbPath, account string) (int64, error) {",
+    "red": [
+      {
+        "test": "TestClearTOTPLockoutHasNoHTTPCaller",
+        "markers": [
+          "clear-http-caller"
+        ]
+      }
+    ],
+    "green": [
+      "TestClearTOTPLockCommand"
+    ]
+  },
+  {
+    "id": "P-ADML-VERIFY",
+    "name": "adml-locked-checks-code",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/auth.go",
+    "old": "case store.TOTPLocked:\n\t\treturn &TOTPLockedError{Class: class, Until: attempt.Until, Started: attempt.Started}",
+    "new": "case store.TOTPLocked:\n\t\tif matchedStep >= 0 {\n\t\t\treturn nil\n\t\t}\n\t\treturn &TOTPLockedError{Class: class, Until: attempt.Until, Started: attempt.Started}",
+    "red": [
+      {
+        "test": "TestVerifyTOTPLockedRefusesRightCode",
+        "markers": [
+          "locked-checks-code"
+        ]
+      }
+    ],
+    "green": [
+      "TestStepUpEmptyCodeDoesNotLock"
+    ]
+  },
+  {
+    "id": "P-ADML-VERIFY",
+    "name": "adml-attempt-error-open",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/auth.go",
+    "old": "attempt, err := m.store.AttemptTOTP(ctx, userID, class, secret, matchedStep, now, bucket)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"hosted: VerifyTOTP: %w\", err)\n\t}",
+    "new": "attempt, err := m.store.AttemptTOTP(ctx, userID, class, secret, matchedStep, now, bucket)\n\tif err != nil {\n\t\treturn nil\n\t}",
+    "red": [
+      {
+        "test": "TestVerifyTOTPAttemptErrorFailsClosed",
+        "markers": [
+          "attempt-error-open"
+        ]
+      }
+    ],
+    "green": [
+      "TestStepUpEmptyCodeDoesNotLock"
+    ]
+  },
+  {
+    "id": "P-ADML-VERIFY",
+    "name": "adml-malformed-counted",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/auth.go",
+    "old": "if len(trimmed) != 6 || strings.Trim(trimmed, \"0123456789\") != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestStepUpEmptyCodeDoesNotLock",
+        "markers": [
+          "malformed-counted"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyTOTPLockedRefusesRightCode"
+    ]
+  },
+  {
+    "id": "P-ADML-VERIFY",
+    "name": "adml-match-early-break",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/auth.go",
+    "old": "if ok && matchedStep < 0 {\n\t\t\tmatchedStep = step\n\t\t}",
+    "new": "if ok && matchedStep < 0 {\n\t\t\tmatchedStep = step\n\t\t\tbreak\n\t\t}",
+    "red": [
+      {
+        "test": "TestMatchTOTPStepComparesEveryStep",
+        "markers": [
+          "match-early-break"
+        ]
+      }
+    ],
+    "green": [
+      "TestStepUpEmptyCodeDoesNotLock"
+    ]
+  },
+  {
+    "id": "P-ADML-VERIFY",
+    "name": "adml-stepup-class-signin",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/auth.go",
+    "old": "if err := m.VerifyTOTP(ctx, userID, totpCode, store.TOTPClassSession); err != nil {",
+    "new": "if err := m.VerifyTOTP(ctx, userID, totpCode, store.TOTPClassSignIn); err != nil {",
+    "red": [
+      {
+        "test": "TestTOTPClassPerRoute",
+        "markers": [
+          "stepup-class-signin"
+        ]
+      }
+    ],
+    "green": [
+      "TestStepUpEmptyCodeDoesNotLock"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-lock-map-login",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.TOTPCode, store.TOTPClassSignIn); err != nil {\n\t\tif h.totpRefused(w, r, user.ID, err) {",
+    "new": "if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.TOTPCode, store.TOTPClassSignIn); err != nil {\n\t\tif false && h.totpRefused(w, r, user.ID, err) {",
+    "red": [
+      {
+        "test": "TestLoginLockedAnswers429",
+        "markers": [
+          "lock-map-login"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-retry-after-rounds-down",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "retry := int64(math.Ceil(locked.Until.Sub(h.Auth.now()).Seconds()))",
+    "new": "retry := int64(math.Floor(locked.Until.Sub(h.Auth.now()).Seconds()))",
+    "red": [
+      {
+        "test": "TestTOTPRetryAfterRoundsUp",
+        "markers": [
+          "retry-after-rounds-down"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-wrong-log-missing",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "h.logWrongCode(r, account, wrong.Class, wrong.Count, \"\")",
+    "new": "_ = wrong",
+    "red": [
+      {
+        "test": "TestTOTPWrongCodeLogged",
+        "markers": [
+          "wrong-log-missing"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-log-unquoted",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "logger.Printf(\"auth: totp wrong code account=%q class=%s count=%d/%d ip=%s path=%q server_time=%s%s\",",
+    "new": "logger.Printf(\"auth: totp wrong code account=%s class=%s count=%d/%d ip=%s path=%q server_time=%s%s\",",
+    "red": [
+      {
+        "test": "TestTOTPWrongCodeLogged",
+        "markers": [
+          "log-unquoted"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-stepup-busy-fresh",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "if isV2 && IsApprovalBusy(err) {\n\t\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry\")",
+    "new": "if isV2 && IsApprovalBusy(err) {\n\t\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry with a fresh code\")",
+    "red": [
+      {
+        "test": "TestHumanVoteStepUpContention/attempt",
+        "markers": [
+          "stepup-busy-fresh"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-signedin-shared-table",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "h.signedInLimits = newAuthRateLimiter()",
+    "new": "h.signedInLimits = h.limits",
+    "red": [
+      {
+        "test": "TestSignInFloodLeavesSignedInStepUps",
+        "markers": [
+          "flood-refuses-vote",
+          "flood-refuses-policy-vote",
+          "flood-refuses-cancel",
+          "flood-refuses-register-begin",
+          "flood-refuses-enroll"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-signedin-vote-public",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "if !h.allowSignedIn(w, userID, \"vote\") {",
+    "new": "if !h.allowAuth(w, r, \"vote\") {",
+    "red": [
+      {
+        "test": "TestSignInFloodLeavesSignedInStepUps",
+        "markers": [
+          "flood-refuses-vote"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-signedin-policy-public",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/policy_human_handlers.go",
+    "old": "if !handler.human.allowSignedIn(writer, operator, \"vote\") {",
+    "new": "if !handler.human.allowAuth(writer, request, \"vote\") {",
+    "red": [
+      {
+        "test": "TestSignInFloodLeavesSignedInStepUps",
+        "markers": [
+          "flood-refuses-policy-vote"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-signedin-cancel-public",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "if !h.allowSignedIn(w, userID, \"vote\") {",
+    "new": "if !h.allowAuth(w, r, \"vote\") {",
+    "red": [
+      {
+        "test": "TestSignInFloodLeavesSignedInStepUps",
+        "markers": [
+          "flood-refuses-cancel"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-verify-class-session",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.Code, store.TOTPClassSignIn); err != nil {",
+    "new": "if err := h.Auth.VerifyTOTP(r.Context(), user.ID, req.Code, store.TOTPClassSession); err != nil {",
+    "red": [
+      {
+        "test": "TestTOTPClassPerRoute",
+        "markers": [
+          "verify-class-session"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-lock-map-vote",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {\n\t\t\tif h.totpRefused(w, r, userID, err) {",
+    "new": "if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {\n\t\t\tif false && h.totpRefused(w, r, userID, err) {",
+    "red": [
+      {
+        "test": "TestTOTPClassPerRoute",
+        "markers": [
+          "lock-map-vote"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-lock-map-policy",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/policy_human_handlers.go",
+    "old": "if _, err := handler.human.Auth.StepUp(request.Context(), operator, StepUpTOTP, voteBody.StepUpTOTP); err != nil {\n\t\t\tif handler.human.totpRefused(writer, request, operator, err) {",
+    "new": "if _, err := handler.human.Auth.StepUp(request.Context(), operator, StepUpTOTP, voteBody.StepUpTOTP); err != nil {\n\t\t\tif false && handler.human.totpRefused(writer, request, operator, err) {",
+    "red": [
+      {
+        "test": "TestTOTPClassPerRoute",
+        "markers": [
+          "lock-map-policy"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-retry-after-zero",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "w.Header().Set(\"Retry-After\", strconv.FormatInt(max(retry, 1), 10))",
+    "new": "w.Header().Set(\"Retry-After\", strconv.FormatInt(retry, 10))",
+    "red": [
+      {
+        "test": "TestTOTPRetryAfterRoundsUp",
+        "markers": [
+          "retry-after-zero"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-log-no-server-time",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "logger.Printf(\"auth: totp wrong code account=%q class=%s count=%d/%d ip=%s path=%q server_time=%s%s\",",
+    "new": "logger.Printf(\"auth: totp wrong code account=%q class=%s count=%d/%d ip=%s path=%q ts=%s%s\",",
+    "red": [
+      {
+        "test": "TestTOTPWrongCodeLogged",
+        "markers": [
+          "log-no-server-time"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-signedin-session-public",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "if !h.allowSignedIn(w, userID, \"session\") {",
+    "new": "if !h.allowAuth(w, r, \"session\") {",
+    "red": [
+      {
+        "test": "TestSignInFloodLeavesSignedInStepUps",
+        "markers": [
+          "flood-refuses-register-begin",
+          "flood-refuses-enroll"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-HANDLERS",
+    "name": "adml-signedin-keyed-by-address",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "if !h.allowSignedIn(w, userID, \"session\") {\n\t\t\treturn\n\t\t}",
+    "new": "if !h.signedInLimiter().allow(\"session:ip:\" + h.authClientIP(r)) {\n\t\t\twriteRateLimited(w)\n\t\t\treturn\n\t\t}",
+    "red": [
+      {
+        "test": "TestSignedInLimitKeysTheAccount",
+        "markers": [
+          "signedin-keyed-by-address"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CLOSURE",
+    "name": "adml-stepup-route-unlisted",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "mux.Handle(\"POST /auth/totp/enroll\", h.withSessionAuthLimit(h.handleTOTPEnroll))",
+    "new": "mux.Handle(\"POST /auth/totp/enroll\", h.withSessionAuthLimit(h.handleTOTPEnroll))\n\tmux.HandleFunc(\"POST /ui/unlisted-mutation\", func(http.ResponseWriter, *http.Request) {})",
+    "red": [
+      {
+        "test": "TestHumanMutationRoutesAllTakeStepUp",
+        "markers": [
+          "stepup-route-unlisted"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-cancel-v1-no-stepup",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "if h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, body.StepUpTOTP, false) {",
+    "new": "if false && h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, body.StepUpTOTP, false) {",
+    "red": [
+      {
+        "test": "TestCancelStepUpRequired/v1",
+        "markers": [
+          "cancel-v1-no-stepup"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-cancel-v2-no-stepup",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, true) {",
+    "new": "if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) {",
+    "red": [
+      {
+        "test": "TestCancelStepUpRequired/v2",
+        "markers": [
+          "cancel-v2-no-stepup"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-cancel-decided-precheck",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "case current.Header.Decision != nil:",
+    "new": "case false:",
+    "red": [
+      {
+        "test": "TestCancelChecksBeforeSpendingStep",
+        "markers": [
+          "cancel-decided-precheck"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-cancel-plan-precheck",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "case current.Header.PlanHash != planHash:",
+    "new": "case false:",
+    "red": [
+      {
+        "test": "TestCancelChecksBeforeSpendingStep",
+        "markers": [
+          "cancel-plan-precheck"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-cancel-clock-precheck",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "current, _, err := engine.transact(ctx, row.Key, func(_ *sql.Tx, before *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {\n\t\tif before == nil {\n\t\t\treturn nil, ap.Inputs{}, &ap.CodeError{Code: ap.CodeNotFound}\n\t\t}\n\t\treturn ap.Tick{}, ap.Inputs{}, nil\n\t})",
+    "new": "current, err := row.Record, error(nil)",
+    "red": [
+      {
+        "test": "TestCancelChecksBeforeSpendingStep",
+        "markers": [
+          "cancel-clock-precheck"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-cancel-busy-message",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "if busyIs503 && IsApprovalBusy(err) {\n\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry\")",
+    "new": "if false && busyIs503 && IsApprovalBusy(err) {\n\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry\")",
+    "red": [
+      {
+        "test": "TestCancelV2BusyAroundStepUp",
+        "markers": [
+          "cancel-busy-message"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-grace-opens-on-verify",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "\th.cancelGrace.open(session.ID)\n\treturn true",
+    "new": "\treturn true",
+    "red": [
+      {
+        "test": "TestCancelV2BusyAroundStepUp",
+        "markers": [
+          "grace-opens-on-verify"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-grace-no-expiry",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "return ok && session != \"\" && now.Before(until)",
+    "new": "_, _ = now, until\n\treturn ok && session != \"\"",
+    "red": [
+      {
+        "test": "TestCancelGraceExpiry",
+        "markers": [
+          "grace-no-expiry"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-grace-any-session",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "until, ok := g.until[session]",
+    "new": "var until time.Time\n\tvar ok bool\n\tfor _, u := range g.until {\n\t\tuntil, ok = u, true\n\t\tbreak\n\t}",
+    "red": [
+      {
+        "test": "TestCancelGraceScope",
+        "markers": [
+          "grace-any-session"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-grace-wall-clock",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "g.until[session] = now.Add(cancelGraceFor)",
+    "new": "g.until[session] = now.Add(cancelGraceFor).Round(0)",
+    "red": [
+      {
+        "test": "TestCancelGraceMonotonic",
+        "markers": [
+          "grace-wall-clock"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-cancel-probe-always",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "if h.Cfg.RequireStepUp {\n\t\tif !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, true) {\n\t\t\treturn\n\t\t}\n\t}",
+    "new": "if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) {\n\t\treturn\n\t}\n\tif h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, req.StepUpTOTP, true) {\n\t\treturn\n\t}",
+    "red": [
+      {
+        "test": "TestCancelStepUpOffIsUnchanged",
+        "markers": [
+          "cancel-probe-always"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpRequired/v1"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-grace-slides",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_cancel.go",
+    "old": "if h.cancelGrace.live(session.ID) {\n\t\treturn true\n\t}",
+    "new": "if h.cancelGrace.live(session.ID) {\n\t\th.cancelGrace.open(session.ID)\n\t\treturn true\n\t}",
+    "red": [
+      {
+        "test": "TestCancelGraceExpiry",
+        "markers": [
+          "grace-slides"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-grace-covers-vote",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "if h.Cfg.RequireStepUp {\n\t\tif !h.allowSignedIn(w, userID, \"vote\") {",
+    "new": "if sess, _ := r.Context().Value(voteSessionContextKey{}).(voteSession); h.Cfg.RequireStepUp && !h.cancelGrace.live(sess.ID) {\n\t\tif !h.allowSignedIn(w, userID, \"vote\") {",
+    "red": [
+      {
+        "test": "TestCancelGraceScope",
+        "markers": [
+          "grace-covers-vote"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-ADML-CANCEL",
+    "name": "adml-grace-covers-enroll",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "func (h *HumanAPI) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, userID string) {\n\tvar auth enrollmentAuthRequest\n\tif !decodeJSON(w, r, &auth) {\n\t\treturn\n\t}\n\tif auth.CurrentTOTP == \"\" {\n\t\twriteJSONError(w, http.StatusUnauthorized, \"factor step-up required\")\n\t\treturn\n\t}\n\tif _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {\n\t\tif h.totpRefused(w, r, userID, err) {\n\t\t\treturn\n\t\t}\n\t\twriteJSONError(w, http.StatusUnauthorized, \"factor step-up required\")\n\t\treturn\n\t}",
+    "new": "func (h *HumanAPI) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, userID string) {\n\tvar auth enrollmentAuthRequest\n\tif !decodeJSON(w, r, &auth) {\n\t\treturn\n\t}\n\tif sess, _ := r.Context().Value(voteSessionContextKey{}).(voteSession); !h.cancelGrace.live(sess.ID) {\n\t\tif auth.CurrentTOTP == \"\" {\n\t\t\twriteJSONError(w, http.StatusUnauthorized, \"factor step-up required\")\n\t\t\treturn\n\t\t}\n\t\tif _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {\n\t\t\tif h.totpRefused(w, r, userID, err) {\n\t\t\t\treturn\n\t\t\t}\n\t\t\twriteJSONError(w, http.StatusUnauthorized, \"factor step-up required\")\n\t\t\treturn\n\t\t}\n\t}",
+    "red": [
+      {
+        "test": "TestCancelGraceScope",
+        "markers": [
+          "grace-covers-enroll"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelStepUpOffIsUnchanged"
+    ]
+  }
+]

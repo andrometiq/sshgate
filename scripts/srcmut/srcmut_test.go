@@ -368,6 +368,7 @@ func TestValidation(t *testing.T) {
 		{"duplicate-leaf", func(e *entry) { e.Green = []string{"TestRed"} }},
 		{"empty-level", func(e *entry) { e.Red[0].Test = "TestP/" }},
 		{"reserved-environment", func(e *entry) { e.Env = map[string]string{"SRCMUT_STATUS_FILE": "replacement"} }},
+		{"reserved-overlay", func(e *entry) { e.Env = map[string]string{"SSHGATE_TEST_SOURCE_OVERLAY": "/tmp/o.json"} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := fixtureEntry()

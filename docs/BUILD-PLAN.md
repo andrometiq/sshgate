@@ -113,12 +113,12 @@ there when it merges to `main`.
 named, or to whoever next edits that code.
 
 *A13b (MCP tools).*
-- A Claim on an approved transfer whose registry entry is gone (only after a signer restart, as
-  there is no runtime removal) still answers `lifecycle_unavailable`
-  (`pkg/signerkit/daemon_approvals.go`, reached from `lifecycle/mutations.go`); answer the typed
-  stale-key error instead (P3).
-- `AGENTS.md` and `skills/debugging-remote-servers/SKILL.md` quote the v1 refusal text "src/dest
-  server not registered for transfer"; update them to the v2 text (A13b-docs, P3).
+- (Done.) Claim on an approved transfer with a missing registry entry answers typed
+  `stale_transfer_key` (`daemon_approvals.go`, `lifecycle/mutations.go`); `AGENTS.md` and
+  `skills/debugging-remote-servers/SKILL.md` updated to v2 transfer refusal text; command-job
+  `acceptSignatures` checks `request_id` and `decided_at` (D51); T12 quotes a bounded stderr head;
+  `transfer` checks `step.Receipt != nil`; Claim's backoff sleep is capped at W; `sync_batch_test.go`
+  and `sync_endings_test.go` comments relabeled to plain review labels.
 - `src/gate/cmd/sshgate-gate/genkeys_e2e_test.go` mints through the v1 daemon transfer handler; port
   it when that handler is removed.
 - The real-lifecycle sync cases (S:2038–2040: `not_ready` with the flusher delayed 1 s and 6 s,
@@ -126,8 +126,6 @@ named, or to whoever next edits that code.
   `signerkit.Server` and the file store, sharing one fake elapsed clock with the engine. One idea:
   pause the flusher by failing a wrapped `Config.AuditWriter`, and add one test hook for Claim's
   2 s flush wait.
-- Command jobs do not tie the Claim's `decided_at` and `request_id` to the approved summary, as
-  `transfer` does (D51); add the same two checks at the top of `acceptSignatures`.
 - Two tool texts restate `jobplan` with no drift test: the read-jail doctor command
   (`tools/run.go`) and `gateDenyNote`'s 65 and 77 notes.
 - The receipt-parser tripwire misses split string literals and does not scan `src/mcp`; the
@@ -139,9 +137,6 @@ named, or to whoever next edits that code.
 - `transfer`'s no-key refusal carries no Denial; the other tools give `no_signer_configured`.
 - `request_grant` reports success from `grant_id` and `grant_expires_at` alone, without the live
   class.
-- T12 quotes the destination gate's whole stderr into the tool text and the server log; quote a
-  bounded head.
-- `transfer` dereferences `step.Receipt` without the nil check `update_gate` has.
 - A Claim that answers an unexpected status reads as `signer_unreachable` with a stray-space
   message.
 - `update_gate` reads the staged binary with no size cap and sends one unsigned version probe
@@ -150,8 +145,6 @@ named, or to whoever next edits that code.
 - `runHandler` drops the structured output when a v2 `run` ends with an error and no Denial.
 - A definitive code on Wait (`record_corrupt`, `not_found`) maps to `signer_unreachable` while
   the request may still be pending.
-- Claim's last backoff sleep is not capped, so a call can return up to 2 s after W (no Claim is
-  sent after W).
 - `revoke_server`: if another process removed the alias during the run, the tool reports a manual
   removal though nothing is left to remove (D47).
 - `request_grant` needs `Runner.Phased` set, though a grant dials nothing.
@@ -163,9 +156,6 @@ named, or to whoever next edits that code.
   through `SSH.Run`: two read paths until C3 decides.
 - The journey edits (Q3-O15) and `replayRefused`, which matches only v1 callback data, are owed
   at the journey merge.
-- Two test comments cite a review finding by the reviewing AI model's name instead of a plain
-  review label: the F10 comment in `src/mcp/tools/sync_batch_test.go` and the F9 comment in
-  `src/mcp/tools/sync_endings_test.go`. Relabel them in the "review F10" style.
 
 *A13b-docs (spec and design text the code now overrides).*
 - D61: spec S:2026, S:2042 and S:2043 are stale against ruling 19 and OQ1 (sync drafts carry
@@ -212,14 +202,11 @@ named, or to whoever next edits that code.
   then fails each transition (needs write access to both stores).
 
 *ADM-L (hosted TOTP lockout).*
-- Step O's last item: `scripts/srcmut/sets/adml.json`, the source-mutant set for the lane's tests
-  ([hosted-totp-lockout.md](plans/v0.2/hosted-totp-lockout.md) §5, §6).
-- Re-check P3: no test pins the per-account per-minute limit at the vote, cancel and policy-vote
-  step-ups; add one table test (13 code-less requests per route, the 13th answers 429).
-- Re-check P3: the 5-minute cancel grace runs on the monotonic clock, which stops while the host
-  is suspended (the session's wall-clock expiry still bounds it). Say so in THREAT-MODEL, or end
-  the grace when either clock reaches five minutes.
-- Key IPv6 by /64 in the public per-minute table (residual R-L5's own fix).
+- (Done.) `scripts/srcmut/sets/adml.json` covering all Go rows of `hosted-totp-lockout.md` §5
+  (Step O; reference-UI JS mutations live in `make test-refapp-js`); per-route step-up rate-limit
+  test (`TestSignedInStepUpPerRouteLimit`, P3-1); cancel-grace monotonic suspend clause in
+  `docs/THREAT-MODEL.md` (P3-2); IPv6 `/64` public limiter keying (`rateLimitIPKey` +
+  `TestPublicLimiterKeysIPv6By64`, R-L5).
 - Decide whether `--version` with `--clear-totp-lock` should be refused instead of printing the
   version.
 - A half-closed connection can answer 500 after a right code was consumed (pre-existing).
@@ -274,20 +261,16 @@ named, or to whoever next edits that code.
   the 60-minute per-binary timeout; `TestAdmissionMatchesFullScanReference` alone took about 15
   minutes. Run its heavy iteration count only without `-race`, or split the package, before CI
   depends on it.
-- Stray test directories: `filestore_acceptance_linux_test.go` calls `os.MkdirTemp(".", …)`, and
-  the signer process tests can leave `signer-process-test-*` directories under the temp dir.
+- Stray test directories: `filestore_acceptance_linux_test.go` now writes under `os.UserCacheDir()`
+  with `b.Cleanup`; the signer process tests can still leave `signer-process-test-*` directories
+  under the temp dir.
 - Hosted `claimOnce` mints before its transaction, so a busy Claim discards one signature set. It
   is never returned.
 - `Servers.Remove` persists the process's cached registry without reloading, so a concurrent add
-  can be lost (Q3 port design §6.3).
+  can be lost (Q3 port design §6.3; planned for Phase 5 B1).
 - CI `verify-gate` fails on this branch by design until `make release-gate` at the v0.2 cut.
-- `make preflight`'s `gitleaks` step scans `origin/main..HEAD`, which on this branch includes
-  about 3,600 findings in already-pushed test fixtures (mostly `pkg/signerkit/lifecycle`), so it
-  fails here. Until those fixtures get a path-scoped allowlist (the way
-  `src/executor/testdata/stored-form/` has one), the gitleaks check for a push or for the release
-  gate is the push-delta scan, and it must be clean:
-  `gitleaks detect -c .gitleaks.toml --log-opts="origin/<branch>..HEAD"`. Run the other preflight
-  targets as usual. Adding that allowlist (and then the plain `make preflight`) is a v0.2 task.
+- (Done.) `.gitleaks.toml` carries narrow path- and value-scoped allowlists for committed test
+  fixtures so plain `make gitleaks` passes across `origin/main..HEAD`.
 - `TestHumanVoteOrdinaryWorkerLifecycle` can flake (401) under full `make test` load.
 - The hosted v2 pending query does a full scan; an index waits for the next hosted migration (10).
 - Callback taps from non-allowed members of a group-linked legacy chat are answered per tap

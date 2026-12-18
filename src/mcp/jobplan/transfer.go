@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/karthikeyan5/sshgate/internal/elapsed"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -20,9 +21,27 @@ import (
 // in its xfer.go): a received secret is at most 8 MiB, and a SEND stdout
 // longer than the envelope bound is no usable envelope (T7).
 const (
-	maxTransferPlaintextBytes = 8 << 20
-	MaxTransferEnvelopeBytes  = 2*maxTransferPlaintextBytes + 64<<10
+	maxTransferPlaintextBytes  = 8 << 20
+	MaxTransferEnvelopeBytes   = 2*maxTransferPlaintextBytes + 64<<10
+	maxTransferStderrHeadBytes = 512
 )
+
+// boundedStderrHead trims stderr and bounds what T12 quotes into Outcome.Message
+// so a large gate stderr never floods tool text or server logs.
+func boundedStderrHead(stderr []byte) string {
+	s := strings.TrimSpace(string(stderr))
+	if len(s) <= maxTransferStderrHeadBytes {
+		return s
+	}
+	cut := maxTransferStderrHeadBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	if cut == 0 {
+		cut = maxTransferStderrHeadBytes
+	}
+	return s[:cut] + "..."
+}
 
 // TransferLegs are a transfer's two signed legs in canonical wire form, as
 // VerifyTransferLegs accepted them for one draft. Only VerifyTransferLegs
@@ -136,7 +155,7 @@ func TransferStepOutcome(send PhasedResult, envelope bool, recv PhasedResult, ev
 		if o.Annotation == "" {
 			o.Annotation = AnnXferRecvUnexpectedExit
 		}
-		o.Message += fmt.Sprintf(" (gate: %q)", strings.TrimSpace(string(recv.Stderr))) // T12, as v1
+		o.Message += fmt.Sprintf(" (gate: %q)", boundedStderrHead(recv.Stderr)) // T12, bounded head
 	case approvalplan.StepSucceeded:
 		class, receipt := ParseXferReceipt(ev.Head, ev.Overflow)
 		switch {

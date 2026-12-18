@@ -613,7 +613,8 @@ func TestTransferBoundsMatchGate(t *testing.T) {
 }
 
 // RECV bodies are capped at a transfer draft's per-stream cap on both paths,
-// and the capped step still commits.
+// and the capped step still commits. On T12 failure, Outcome.Message quotes a
+// bounded stderr head rather than the full stderr body.
 func TestTransferRunnerRecvCap(t *testing.T) {
 	o := defaultRig()
 	o.dst.stderr = bytes.Repeat([]byte("e"), approvalplan.MaxStreamOutputBytes+1)
@@ -624,6 +625,37 @@ func TestTransferRunnerRecvCap(t *testing.T) {
 		t.Fatalf("status %s, stderr %d of %d bytes, truncated %v", result.Status, len(result.Stderr), result.StderrBytes, result.Truncated)
 	}
 	assertStepCommits(t, r.draft, result, true, true)
+
+	t.Run("T12/long-stderr-head-bounded", func(t *testing.T) {
+		o := defaultRig()
+		o.dst.exit = 65
+		o.dst.stdout = nil
+		o.dst.stderr = bytes.Repeat([]byte("x"), maxTransferStderrHeadBytes+200)
+		r := newTransferRig(t, o)
+		x := r.run(t)
+		want := xferRecvExitNote(65) + fmt.Sprintf(" (gate: %q)", strings.Repeat("x", maxTransferStderrHeadBytes)+"...")
+		if x.exec.Result.Status != approvalplan.StepFailed || x.exec.Outcome.Message != want {
+			t.Fatalf("status=%s msg=%q want=%q", x.exec.Result.Status, x.exec.Outcome.Message, want)
+		}
+		if len(x.exec.Result.Stderr) != maxTransferStderrHeadBytes+200 {
+			t.Fatalf("stored stderr len=%d want %d", len(x.exec.Result.Stderr), maxTransferStderrHeadBytes+200)
+		}
+	})
+
+	t.Run("T12/utf8-boundary-and-invalid-bytes", func(t *testing.T) {
+		// 511 ASCII bytes + 3-byte rune '€' (bytes 511..513): must cut before '€', not mid-rune.
+		in := append(bytes.Repeat([]byte("a"), maxTransferStderrHeadBytes-1), []byte("€tail")...)
+		got := boundedStderrHead(in)
+		if got != strings.Repeat("a", maxTransferStderrHeadBytes-1)+"..." {
+			t.Fatalf("multibyte boundary = %q", got)
+		}
+		// All invalid continuation bytes past cap: falls back cleanly to maxTransferStderrHeadBytes without panic.
+		bad := bytes.Repeat([]byte{0x80}, maxTransferStderrHeadBytes+10)
+		gotBad := boundedStderrHead(bad)
+		if len(gotBad) != maxTransferStderrHeadBytes+len("...") {
+			t.Fatalf("invalid utf8 len=%d want %d", len(gotBad), maxTransferStderrHeadBytes+len("..."))
+		}
+	})
 }
 
 // T1: legs that disagree with the draft are refused before any runner is

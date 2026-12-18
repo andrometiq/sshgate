@@ -348,7 +348,7 @@ func TestRunBatchSync_EndingsBeforeDispatch(t *testing.T) {
 	}
 }
 
-// F10 (Opus P3-5): a later step that ends the batch with no Denial of its own
+// F10 (review P3-5): a later step that ends the batch with no Denial of its own
 // (an SSH dial failure: failed_not_started) keeps the earlier step's Denial,
 // and the output keeps every result, the request ID and executed_ordinals
 // beside the error.

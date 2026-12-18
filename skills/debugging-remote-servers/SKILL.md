@@ -263,9 +263,11 @@ metadata (`xfer_id`, byte count) and `execution_status`.
 - One "SECRET TRANSFER" approval covers both ends; a grant never covers it.
 - Both servers must be signed-write (Tier-2) and registered for transfer, and
   it needs the local Telegram signer (the hosted signer refuses transfers).
-- `src/dest server not registered for transfer` means that server has no
-  transfer key yet. The user runs `sshgate xfer-register <alias>` on their
-  machine; then retry.
+- `the signer refused this transfer request (invalid_request)` means either a
+  hosted signer is configured (no transfers) or one of the servers has no
+  transfer key on the local signer yet. The user runs
+  `sshgate xfer-register <alias>` on their machine (`sshgate xfer-status`
+  shows which servers hold transfer keys); then retry.
 - **Outcome rules:** a refused send means nothing was transferred (`failed_not_started`).
   If `execution_status` is `indeterminate`, the write may have landed — do not
   re-run; ask a human to check the destination host (`sshgate status`).

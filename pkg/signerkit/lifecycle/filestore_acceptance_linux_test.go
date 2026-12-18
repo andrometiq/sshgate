@@ -72,18 +72,34 @@ func fileClaimReport(t *testing.T, e *Engine, id int, sum ap.Summary) {
 	flushRecord(t, e, id)
 }
 
+// diskTempDir creates a temporary directory under the user's cache filesystem
+// rather than the repository working tree: /tmp may be tmpfs, while the repo
+// tree should never hold stray temp dirs.
+func diskTempDir(tb testing.TB, pattern string) string {
+	tb.Helper()
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	base = filepath.Join(base, "sshgate-bench")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		tb.Fatal(err)
+	}
+	root, err := os.MkdirTemp(base, pattern)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() { _ = os.RemoveAll(root) })
+	return root
+}
+
 // BenchmarkFileStoreStartupMeasurement is the disk acceptance run; use -benchtime=1x.
 func BenchmarkFileStoreStartupMeasurement(b *testing.B) {
 	t := b
 	if testing.Short() {
 		t.Skip("65,536-record disk measurement")
 	}
-	// Use the workspace filesystem: the system temporary directory may be tmpfs.
-	root, err := os.MkdirTemp(".", "filestore-startup-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(root)
+	root := diskTempDir(b, "filestore-startup-")
 	path := filepath.Join(root, "approvals")
 	s, err := AcquireFileStore(path, uint32(os.Getuid()))
 	if err != nil {
@@ -235,13 +251,22 @@ func TestFileStoreGrantStress(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the E54 latency gate does not hold under race instrumentation")
 	}
-	for _, base := range []string{".", "/dev/shm"} {
-		t.Run(filepath.Base(base), func(t *testing.T) {
-			root, err := os.MkdirTemp(base, "filestore-stress-")
+	for _, tc := range []struct {
+		name string
+		root func(*testing.T) string
+	}{
+		{"disk", func(t *testing.T) string { return diskTempDir(t, "filestore-stress-") }},
+		{"shm", func(t *testing.T) string {
+			root, err := os.MkdirTemp("/dev/shm", "filestore-stress-")
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer os.RemoveAll(root)
+			t.Cleanup(func() { _ = os.RemoveAll(root) })
+			return root
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := tc.root(t)
 			s, err := OpenFileStore(filepath.Join(root, "approvals"), uint32(os.Getuid()))
 			if err != nil {
 				t.Fatal(err)

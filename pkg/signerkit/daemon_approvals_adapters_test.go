@@ -580,3 +580,64 @@ func TestApprovalAdaptersClaimEnrollmentRotation(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalClaimMissingTransferEnrollmentIsStale(t *testing.T) {
+	ctx := context.Background()
+	for _, scenario := range []string{"web-1", "db-1", "nil-registry"} {
+		t.Run(scenario, func(t *testing.T) {
+			service, draft := adapterTransfer(t, st.T0)
+			draft.RequestID = st.ID(1)
+			draft.ExecutorClaimTokenHash = ap.ClaimTokenHash(st.Token(st.ID(1)))
+			plan, err := service.ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalA, "", st.T0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			trace := lt.RecoveryTrace(t)
+			record := trace[len(trace)-1]
+			record.Payload.Plan = plan
+			record.Header.PlanHash, err = ap.PlanHash(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record.Header.Kind = ap.KindTransfer
+			record.Header.StepCount = 1
+			record.Header.StepTTLs = []int{plan.Transfer.SignatureTTLSeconds}
+			record.Header.SubmitNotAfter = plan.SubmitNotAfter
+			record.Header.RequestExpiresAt = plan.RequestExpiresAt
+			record.Header.AuditedThrough = record.Header.OutboxSeq
+			record.Header.Outbox = nil
+			store := &lc.MemStore{}
+			key := ap.RecordKey(st.PrincipalA, st.ID(1))
+			if err := store.Commit(key, record); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "nil-registry" {
+				service.daemon.XferRegistry = nil
+			} else {
+				registry := service.daemon.XferRegistry
+				registry.mu.Lock()
+				delete(registry.servers, st.Fingerprint(scenario))
+				registry.mu.Unlock()
+			}
+			engine, err := lc.New(lc.Config{Store: store, Clock: elapsedtest.NewFake(st.T0), Freezer: service.ApprovalFreezer(time.Hour), SnapshotBuilder: runtimeSnapshot{}, Minter: service.ApprovalMinter(), XferDigests: service.ApprovalXferDigests()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer engine.Close()
+			answer, err := engine.Claim(ctx, st.PrincipalA, st.ID(1), ap.Claim{Token: st.Token(st.ID(1)), PlanHash: record.Header.PlanHash})
+			if err != nil || answer.Claim != ap.ClaimMaterializationError || answer.Reason != ap.MintReasonStaleTransferKey {
+				t.Fatalf("missing enrollment outcome: %+v %v", answer, err)
+			}
+			persisted, err := store.Load(key)
+			if err != nil || persisted.Header.Mint == nil || persisted.Header.Mint.State != ap.MintError || persisted.Header.Mint.Reason != ap.MintReasonStaleTransferKey {
+				t.Fatalf("stale error not persisted: %+v %v", persisted.Header.Mint, err)
+			}
+			if len(persisted.Header.Outbox) != 1 || persisted.Header.Outbox[0].Kind != ap.EventMint || persisted.Header.Outbox[0].Detail != ap.MintReasonStaleTransferKey {
+				t.Fatalf("wrong stale audit event: %+v", persisted.Header.Outbox)
+			}
+			if service.daemon.Signer.(*countingApprovalSigner).calls != 0 {
+				t.Fatal("missing enrollment reached custody")
+			}
+		})
+	}
+}

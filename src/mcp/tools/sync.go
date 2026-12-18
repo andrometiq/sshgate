@@ -491,7 +491,12 @@ func (j *syncJob) claim(ctx context.Context, end, toW approvalplan.Held) (approv
 		default:
 			return sentAt, answer, stop(j.end(VerdictSignerUnreachable, "approval request %s was approved, but the signer did not release its signatures (claim answered %s %s%s); nothing ran", id, answer.Status, answer.Reason, answer.Class)), false
 		}
-		if err := j.sleep(ctx, backoff.next()); err != nil {
+		now := j.now()
+		left := min(end.WallEnd.Sub(now.Wall), end.ElapsedEnd-now.Elapsed, toW.WallEnd.Sub(now.Wall), toW.ElapsedEnd-now.Elapsed)
+		if left <= 0 {
+			continue
+		}
+		if err := j.sleep(ctx, min(backoff.next(), left)); err != nil {
 			return sentAt, answer, stop(syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w", id, err)}), false
 		}
 	}
@@ -636,7 +641,7 @@ func transferTimers(ctx context.Context) (context.Context, context.CancelFunc, f
 func (j *syncJob) acceptSignatures(claim approvalwire.ClaimAnswer) ([]time.Time, []string, bool) {
 	steps := j.draft.CommandJob.Steps
 	windows, wires := make([]time.Time, len(steps)), make([]string, len(steps))
-	if claim.DecidedAt == nil {
+	if j.summary.RequestID != j.draft.RequestID || claim.DecidedAt == nil || j.summary.DecidedAt == nil || !claim.DecidedAt.Equal(*j.summary.DecidedAt) {
 		return nil, nil, false
 	}
 	at := claim.DecidedAt.Unix()
