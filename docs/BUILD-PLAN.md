@@ -761,8 +761,7 @@ below).
 - *Acceptance:* the review is GO, and any change it makes is written into P4.2–P4.4 here.
 - *Depends:* Phase 3.
 
-**P4.0 — The wire and the admission window, before the lanes.** Status: in progress (the
-admission window is done).
+**P4.0 — The wire and the admission window, before the lanes.** Status: done.
 
 - *Goal:* land everything P4.2, P4.3 and P4.4 share, so the three can be built in parallel and
   every commit and merge order fails closed.
@@ -799,7 +798,7 @@ admission window is done).
 - *Depends:* P4.1.
 
 **P4.2 — Gate: signed network and the envelope.**
-Status: done (root and FUSE legs owed at the Phase 4 phase-end).
+Status: done.
 
 - *Deliverables:*
   - The admission window moved to P4.0 (done there).
@@ -866,7 +865,7 @@ Status: done (root and FUSE legs owed at the Phase 4 phase-end).
   unpinned no-network twins.
 - *Depends:* P4.0 and Phase 3.
 
-**P4.3 — Signer.** Status: open.
+**P4.3 — Signer.** Status: done.
 
 - *Deliverables:* `Net` in `CommandReq` (the socket-wire fields landed in P4.0), replacing the
   daemon's interim refusal; `signAll` copies it into the payload; `HandleSignRequest` rejects `Net` on admin verbs, and rejects a request where any
@@ -894,7 +893,7 @@ Status: done (root and FUSE legs owed at the Phase 4 phase-end).
   mutation leg.
 - *Depends:* P4.0.
 
-**P4.4 — MCP: the `network` request.** Status: open.
+**P4.4 — MCP: the `network` request.** Status: done (Stage I end-to-end `M-` legs, real capability producer, interleavings, and `jailmut`/`srcmut` proofs landed; full phase-end VM union runs with the disposable VM suite).
 
 - *Deliverables:*
   - `run` gains `network` (one read only; a reason is required; `run_batch` refuses it). `run`

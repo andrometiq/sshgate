@@ -169,5 +169,67 @@
     "green": [
       "TestRunNetworkProtection/ordinary"
     ]
+  },
+  {
+    "id": "P-M-NET-ENVELOPE",
+    "name": "net-envelope-plain-e2e",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/netroute.go",
+    "tags": "jail_e2e",
+    "old": "sigwire.EnvelopeConfinedNet+in.Command",
+    "new": "in.Command",
+    "red": [
+      {
+        "test": "TestSrcmutM/M-NET-CACHED-OLD-GATE",
+        "markers": [
+          "old-gate-ran"
+        ]
+      }
+    ],
+    "green": [
+      "TestSrcmutM/M-NET-CACHED-OLD-GATE-TWIN"
+    ]
+  },
+  {
+    "id": "P-M-REVEAL-NET",
+    "name": "reveal-net-drop-net-e2e",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/netroute.go",
+    "tags": "jail_e2e",
+    "old": "Reveal: in.Reveal, Net: true, Reason: in.Reason",
+    "new": "Reveal: in.Reveal, Net: !in.Reveal, Reason: in.Reason",
+    "red": [
+      {
+        "test": "TestSrcmutM/M-REVEAL-NET-DENY",
+        "markers": [
+          "combined-net"
+        ]
+      }
+    ],
+    "green": [
+      "TestSrcmutM/M-NET-CACHED-OLD-GATE",
+      "TestSrcmutM/M-NET-CACHED-OLD-GATE-TWIN"
+    ]
+  },
+  {
+    "id": "P-M-REVEAL-NET",
+    "name": "reveal-net-via-envelope-e2e",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/netroute.go",
+    "tags": "jail_e2e",
+    "old": "if !in.Reveal && capability != nil",
+    "new": "if capability != nil",
+    "red": [
+      {
+        "test": "TestSrcmutM/M-REVEAL-NET-ALLOW",
+        "markers": [
+          "combined-reveal"
+        ]
+      }
+    ],
+    "green": [
+      "TestSrcmutM/M-NET-CACHED-OLD-GATE",
+      "TestSrcmutM/M-NET-CACHED-OLD-GATE-TWIN"
+    ]
   }
 ]

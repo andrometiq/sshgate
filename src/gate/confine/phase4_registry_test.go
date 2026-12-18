@@ -35,14 +35,31 @@ func phase4Registry() []prot {
 	}
 	for i := range result {
 		p := &result[i]
-		if p.ID != "P-G-NET-DAEMON-READ" {
-			continue
+		switch p.ID {
+		case "P-G-ENVELOPE-EXPECT-NET":
+			p.Class = "multi"
+			p.Partners = []string{"P-G-CONFINE-REQUIRED"}
+			p.EffectLegs = append(p.EffectLegs, "M-NET-PIN-REMOVED-ABSENT")
+			p.MutationSets[0].Legs = append(p.MutationSets[0].Legs, phase4Leg("M-NET-PIN-REMOVED-ABSENT"), phase4Leg("M-NET-PIN-REMOVED-ABSENT-TWIN"))
+			p.MutationSets = append(p.MutationSets, harness.MutationSet{
+				IDs:  []string{"P-G-ENVELOPE-EXPECT-NET", "P-G-CONFINE-REQUIRED"},
+				Legs: []harness.Leg{phase4Leg("M-NET-PIN-REMOVED-ABSENT", "MUTATION-EFFECT ran-unconfined"), phase4Leg("M-NET-PIN-REMOVED-ABSENT-TWIN")},
+			})
+		case "P-G-NET-DAEMON-READ":
+			p.Class = "multi"
+			p.Partners = []string{"P-G-CONFINE-REQUIRED"}
+			p.EffectLegs = append(p.EffectLegs, "G-NET-LANE2-ABSENT", "M-NET-LANE2-ABSENT")
+			p.MutationSets[0].Legs = append(p.MutationSets[0].Legs, phase4Leg("G-NET-LANE2-ABSENT"), phase4Leg("G-NET-LANE2-ABSENT-TWIN"), phase4Leg("M-NET-LANE2-ABSENT"), phase4Leg("M-NET-LANE2-ABSENT-TWIN"))
+			p.MutationSets = append(p.MutationSets, harness.MutationSet{
+				IDs: []string{"P-G-NET-DAEMON-READ", "P-G-CONFINE-REQUIRED"},
+				Legs: []harness.Leg{
+					phase4Leg("G-NET-LANE2-ABSENT", "MUTATION-EFFECT lane2-ran"),
+					phase4Leg("G-NET-LANE2-ABSENT-TWIN"),
+					phase4Leg("M-NET-LANE2-ABSENT", "MUTATION-EFFECT lane2-ran"),
+					phase4Leg("M-NET-LANE2-ABSENT-TWIN"),
+				},
+			})
 		}
-		p.Class = "multi"
-		p.Partners = []string{"P-G-CONFINE-REQUIRED"}
-		p.EffectLegs = append(p.EffectLegs, "G-NET-LANE2-ABSENT")
-		p.MutationSets[0].Legs = append(p.MutationSets[0].Legs, phase4Leg("G-NET-LANE2-ABSENT"), phase4Leg("G-NET-LANE2-ABSENT-TWIN"))
-		p.MutationSets = append(p.MutationSets, harness.MutationSet{IDs: []string{"P-G-NET-DAEMON-READ", "P-G-CONFINE-REQUIRED"}, Legs: []harness.Leg{phase4Leg("G-NET-LANE2-ABSENT", "MUTATION-EFFECT lane2-ran"), phase4Leg("G-NET-LANE2-ABSENT-TWIN")}})
 	}
 	return result
 }
@@ -52,7 +69,17 @@ func phase4Extend(registry []prot) {
 		p := &registry[i]
 		if p.ID == "P-G-CONFINE-REQUIRED" {
 			p.EffectLegs = append(p.EffectLegs, "G-ENVELOPE-ABSENT")
-			p.MutationSets[0].Legs = append(p.MutationSets[0].Legs, phase4Leg("G-ENVELOPE-ABSENT", "MUTATION-EFFECT ran-unconfined"), phase4Leg("G-ENVELOPE-ABSENT-TWIN"), phase4Leg("G-NET-NO-FALLBACK-TWIN"), phase4Leg("G-NET-LANE2-ABSENT"), phase4Leg("G-NET-LANE2-ABSENT-TWIN"))
+			p.MutationSets[0].Legs = append(p.MutationSets[0].Legs,
+				phase4Leg("G-ENVELOPE-ABSENT", "MUTATION-EFFECT ran-unconfined"),
+				phase4Leg("G-ENVELOPE-ABSENT-TWIN"),
+				phase4Leg("G-NET-NO-FALLBACK-TWIN"),
+				phase4Leg("G-NET-LANE2-ABSENT"),
+				phase4Leg("G-NET-LANE2-ABSENT-TWIN"),
+				phase4Leg("M-NET-PIN-REMOVED-ABSENT"),
+				phase4Leg("M-NET-PIN-REMOVED-ABSENT-TWIN"),
+				phase4Leg("M-NET-LANE2-ABSENT"),
+				phase4Leg("M-NET-LANE2-ABSENT-TWIN"),
+			)
 		}
 		if p.ID == "P-G-NET-STRICT" {
 			p.EffectLegs = append(p.EffectLegs, "G-ENVELOPE-UNMET")

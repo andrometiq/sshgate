@@ -38,6 +38,9 @@ var proofLaunchExceptions = map[string]string{
 	"fuse_fixture_e2e_test.go:gateFuse.stop":                "gate FUSE observer shutdown and verdict join",
 	"phase22_e2e_test.go:startSealGate":                     "subprocess gate startup and cleanup reap",
 	"phase22_e2e_test.go:sealGate.finish":                   "subprocess gate FIFO feed and exit join",
+	"netroute_e2e_test.go:startRealSigner":                  "unjailed test signer socket cleanup WaitGroup",
+	"netroute_e2e_test.go:startOlderSigner":                 "unjailed legacy test signer socket cleanup WaitGroup",
+	"netroute_e2e_test.go:stageITCPListener":                "unjailed loopback TCP observer cleanup WaitGroup",
 }
 
 type proofFunction struct {
@@ -97,7 +100,7 @@ func proofRoots(functions map[string][]proofFunction) map[string]bool {
 		for _, function := range items {
 			ast.Inspect(function.body, func(node ast.Node) bool {
 				if call, ok := node.(*ast.CallExpr); ok {
-					if target, ok := call.Fun.(*ast.Ident); ok && (target.Name == "newProof" || target.Name == "RunCase") {
+					if target, ok := call.Fun.(*ast.Ident); ok && (target.Name == "newProof" || target.Name == "newMCPProof" || target.Name == "RunCase") {
 						roots[name] = true
 					}
 				}
@@ -185,7 +188,7 @@ func TestLegsUseProofAPI(t *testing.T) {
 		}
 	}
 	fs := token.NewFileSet()
-	functions := parseProofFunctions(t, fs, ".", "..", "../cmd/sshgate-gate")
+	functions := parseProofFunctions(t, fs, ".", "..", "../cmd/sshgate-gate", "../../mcp/tools")
 	roots := proofRoots(functions)
 	for _, items := range functions {
 		for _, function := range items {
@@ -197,7 +200,7 @@ func TestLegsUseProofAPI(t *testing.T) {
 				if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Run" && len(call.Args) > 0 {
 					if literal, ok := call.Args[0].(*ast.BasicLit); ok && literal.Kind == token.STRING {
 						name, _ := strconv.Unquote(literal.Value)
-						if strings.HasPrefix(name, "L-") || strings.HasPrefix(name, "U-") || strings.HasPrefix(name, "G-") {
+						if strings.HasPrefix(name, "L-") || strings.HasPrefix(name, "U-") || strings.HasPrefix(name, "G-") || strings.HasPrefix(name, "M-") {
 							declared := known[name] || pendingMigration[name] != "" || proofScanExceptions[filepath.Base(function.file)+":"+name] != ""
 							for full := range known {
 								declared = declared || strings.HasPrefix(full, name+"/")
@@ -213,7 +216,7 @@ func TestLegsUseProofAPI(t *testing.T) {
 		}
 	}
 	// A declaration removed from its body cannot escape the scan simply by deleting newProof.
-	for _, name := range []string{"TestJailMatrixPhase1", "TestPhase1Tables", "TestJailMatrixCovers", "legCoverWalkDenied", "legSelfcheckDeniedSafe", "TestJailMatrixPhase2", "TestPhase2Tables", "TestJailMatrixPhase3", "TestPhase3Tables"} {
+	for _, name := range []string{"TestJailMatrixPhase1", "TestPhase1Tables", "TestJailMatrixCovers", "legCoverWalkDenied", "legSelfcheckDeniedSafe", "TestJailMatrixPhase2", "TestPhase2Tables", "TestJailMatrixPhase3", "TestPhase3Tables", "TestJailMatrixPhase4", "TestPhase4Tables", "TestJailMatrixM"} {
 		roots[name] = true
 	}
 	for _, violation := range proofLaunchViolations(fs, functions, roots, proofLaunchExceptions) {
