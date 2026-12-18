@@ -1,0 +1,177 @@
+[
+  {
+    "id": "P-M-CAPABILITY-COMPLETE",
+    "name": "p51-capability-incomplete",
+    "package": "./src/mcp/capability",
+    "file": "src/mcp/capability/capability.go",
+    "old": "if !richWireComplete(wire.V, wire.Enforcement, wire.Pinned, wire.Net, wire.Label, wire.Unmet) {\n\t\treturn nil, errors.New(\"capability: incomplete SSHGATE_JAIL snapshot\")\n\t}\n\tunmet := make([]string, len(*wire.Unmet))\n\tcopy(unmet, *wire.Unmet)\n\tsnap := &Snapshot{\n\t\tEnforcement:      *wire.Enforcement,\n\t\tPinned:           *wire.Pinned,\n\t\tNet:              *wire.Net,\n\t\tLabel:            copyProducerLabel(*wire.Label, *wire.Enforcement),\n\t\tLabelClauseUnmet: unmet,\n\t\tProbedAt:         probedAt.UTC().Format(time.RFC3339),\n\t}",
+    "new": "_ = richWireComplete(wire.V, wire.Enforcement, wire.Pinned, wire.Net, wire.Label, wire.Unmet)\n\tvar enf, lbl string\n\tvar pinned, net bool\n\tif wire.Enforcement != nil { enf = *wire.Enforcement }\n\tif wire.Pinned != nil { pinned = *wire.Pinned }\n\tif wire.Net != nil { net = *wire.Net }\n\tif wire.Label != nil { lbl = *wire.Label }\n\tunmet := []string{}\n\tif wire.Unmet != nil { unmet = append(unmet, *wire.Unmet...) }\n\tsnap := &Snapshot{\n\t\tEnforcement:      enf,\n\t\tPinned:           pinned,\n\t\tNet:              net,\n\t\tLabel:            copyProducerLabel(lbl, enf),\n\t\tLabelClauseUnmet: unmet,\n\t\tProbedAt:         probedAt.UTC().Format(time.RFC3339),\n\t}",
+    "red": [
+      {
+        "test": "TestCapabilityIncompleteSnapshotDirect",
+        "markers": [
+          "incomplete-snapshot-claimed-direct"
+        ]
+      },
+      {
+        "test": "TestCapabilityIncompleteSnapshotEffect",
+        "markers": [
+          "incomplete-snapshot-claimed"
+        ]
+      }
+    ],
+    "green": [
+      "TestCapabilityCompleteSnapshotControl"
+    ]
+  },
+  {
+    "id": "P-M-CAPABILITY-LABEL",
+    "name": "p51-capability-reconstruct",
+    "package": "./src/mcp/capability",
+    "file": "src/mcp/capability/capability.go",
+    "old": "func copyProducerLabel(wireLabel, enforcement string) string {\n\t_ = enforcement\n\treturn wireLabel\n}",
+    "new": "func copyProducerLabel(wireLabel, enforcement string) string {\n\t_ = wireLabel\n\treturn \"reconstructed:\" + enforcement\n}",
+    "red": [
+      {
+        "test": "TestCapabilityLabelCopiedDirect",
+        "markers": [
+          "label-reconstructed-direct"
+        ]
+      },
+      {
+        "test": "TestCapabilityLabelCopiedEffect",
+        "markers": [
+          "label-reconstructed"
+        ]
+      }
+    ],
+    "green": [
+      "TestCapabilityUnknownLabelControl"
+    ]
+  },
+  {
+    "id": "P-R-CAPABILITY-IDENTITY",
+    "name": "p51-capability-registration",
+    "package": "./src/mcp/registry",
+    "file": "src/mcp/registry/servers.go",
+    "old": "func registrationIdentityMatches(id RegistrationIdentity, cur Entry) bool {\n\treturn id.Matches(cur)\n}",
+    "new": "func registrationIdentityMatches(id RegistrationIdentity, cur Entry) bool {\n\t_, _ = id, cur\n\treturn true\n}",
+    "red": [
+      {
+        "test": "TestCapabilityAliasReplacedDirect",
+        "markers": [
+          "wrong-host-capability-direct"
+        ]
+      },
+      {
+        "test": "TestCapabilityAliasReplacedEffect",
+        "markers": [
+          "wrong-host-capability"
+        ]
+      }
+    ],
+    "green": [
+      "TestCapabilitySameIdentityControl"
+    ]
+  },
+  {
+    "id": "P-R-CAPABILITY-IDENTITY",
+    "name": "p51-capability-stale-observation",
+    "package": "./src/mcp/registry",
+    "file": "src/mcp/registry/servers.go",
+    "old": "func priorObservationMatches(curRev, priorRev uint64) bool {\n\treturn curRev == priorRev\n}",
+    "new": "func priorObservationMatches(curRev, priorRev uint64) bool {\n\t_, _ = curRev, priorRev\n\treturn true\n}",
+    "red": [
+      {
+        "test": "TestCapabilityStaleObservationDirect",
+        "markers": [
+          "stale-observation-accepted-direct"
+        ]
+      },
+      {
+        "test": "TestCapabilityStaleObservationEffect",
+        "markers": [
+          "stale-observation-overwritten"
+        ]
+      }
+    ],
+    "green": [
+      "TestCapabilityCurrentObservationControl"
+    ]
+  },
+  {
+    "id": "P-R-CAPABILITY-MERGE",
+    "name": "p51-capability-stale-map",
+    "package": "./src/mcp/registry",
+    "file": "src/mcp/registry/servers.go",
+    "old": "func (s *Servers) loadBaseForWrite() (map[string]Entry, error) {\n\tdisk, _, _, _, err := readAndParseRegistryFile(s.path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn disk, nil\n}",
+    "new": "func (s *Servers) loadBaseForWrite() (map[string]Entry, error) {\n\treturn s.cloneCached(), nil\n}",
+    "red": [
+      {
+        "test": "TestCapabilityUpdateLostAliasDirect",
+        "markers": [
+          "registry-entry-lost-direct"
+        ]
+      },
+      {
+        "test": "TestCapabilityUpdateLostAliasEffect",
+        "markers": [
+          "registry-entry-lost"
+        ]
+      }
+    ],
+    "green": [
+      "TestCapabilitySingleWriterControl"
+    ]
+  },
+  {
+    "id": "P-R-CAPABILITY-MERGE",
+    "name": "p51-capability-stale-publication",
+    "package": "./src/mcp/registry",
+    "file": "src/mcp/registry/servers.go",
+    "old": "func shouldPublish(curGen, startGen uint64) bool {\n\treturn curGen == startGen\n}",
+    "new": "func shouldPublish(curGen, startGen uint64) bool {\n\t_, _ = curGen, startGen\n\treturn true\n}",
+    "red": [
+      {
+        "test": "TestRegistryStalePublicationDirect",
+        "markers": [
+          "stale-registry-published-direct"
+        ]
+      },
+      {
+        "test": "TestRegistryStalePublicationEffect",
+        "markers": [
+          "stale-registry-published"
+        ]
+      }
+    ],
+    "green": [
+      "TestRegistryFreshPublicationControl"
+    ]
+  },
+  {
+    "id": "P-R-PROVISION-INSERT",
+    "name": "p51-provision-replace",
+    "package": "./src/mcp/registry",
+    "file": "src/mcp/registry/servers.go",
+    "old": "func aliasExistsInWrite(base map[string]Entry, alias string) bool {\n\t_, exists := base[alias]\n\treturn exists\n}",
+    "new": "func aliasExistsInWrite(base map[string]Entry, alias string) bool {\n\t_, _ = base, alias\n\treturn false\n}",
+    "red": [
+      {
+        "test": "TestProvisionAliasClaimRaceDirect",
+        "markers": [
+          "alias-owner-overwritten-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionAliasClaimRaceEffect",
+        "markers": [
+          "alias-owner-overwritten"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionDistinctAliasControl"
+    ]
+  }
+]
