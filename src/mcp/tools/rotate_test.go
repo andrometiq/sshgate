@@ -28,16 +28,19 @@ func seedServer(t *testing.T, cfg provisionCfg, alias, fp string, readOnly bool)
 // RotateXferKeys re-locks, runs genkeys --rotate, verifies, and returns the new
 // public lines under the SAME fingerprint.
 func TestRotateXferKeys_HappyPath(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
-	seedServer(t, cfg, "prod", "SHA256:rot", false)
+	spec := defaultFakeGateSpec(t)
 	block, wantBox, wantID := genKeysReadbackBlock(t)
-	sess := &fakeBootstrapSession{
-		catAuthKeys: plainPastedLine(t, pub),
-		probeOut:    []byte("SSHGATE_OK\n"),
-		genkeysOut:  block,
-		// versionProbeOut empty => no gate answers => plain shell (rotate proceeds).
-	}
-	installFakeBootstrapSession(t, sess, "SHA256:rot")
+	spec.GenKeysOut = string(block)
+	cfg, pub, gatePub := provisionMaterialsWithGate(t, spec)
+	// Prove rotation does NOT read local GateBinaryPath or GatePubPath.
+	cfg.GateBinaryPath = "/nonexistent/gate-bin"
+	cfg.GatePubPath = "/nonexistent/gate.pub"
+
+	seedServer(t, cfg, "prod", "SHA256:rot", false)
+	host := newLocalShellHost(t, pub, "SHA256:rot")
+	host.writeAuthKeys(plainPastedLine(t, pub))
+	host.seedGate(spec, gatePub, []byte("profile=ro-v1\nnet=allow\naccept_fs=network\n"))
+	host.install()
 
 	out, err := RotateXferKeys(context.Background(), cfg, RotateInput{Alias: "prod"})
 	if err != nil {
@@ -49,7 +52,16 @@ func TestRotateXferKeys_HappyPath(t *testing.T) {
 	if out.XferBoxPub != wantBox || out.XferIDPub != wantID {
 		t.Error("rotate did not return the parsed genkeys public lines")
 	}
-	if !sess.ranContaining(remoteGateBin + " genkeys --rotate") {
+	if host.lockExists() {
+		t.Error("provisioning lock still present after successful rotate")
+	}
+	ranGenkeys := false
+	for _, ev := range host.snapshotEvents() {
+		if ev.Kind == "run" && strings.Contains(ev.Cmd, "genkeys --rotate") {
+			ranGenkeys = true
+		}
+	}
+	if !ranGenkeys {
 		t.Error("genkeys --rotate did not run on the plain shell")
 	}
 }

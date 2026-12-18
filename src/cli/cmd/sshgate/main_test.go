@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"github.com/karthikeyan5/sshgate/src/mcp/capability"
+	"github.com/karthikeyan5/sshgate/src/mcp/tools"
+)
 
 func TestParseUserHostPort(t *testing.T) {
 	cases := []struct {
@@ -60,5 +66,68 @@ func TestRunDispatch(t *testing.T) {
 	}
 	if code := run([]string{"add", "alias", "u@host", "--bogus"}); code != 2 {
 		t.Errorf("run(add ... --bogus) = %d; want 2 (unknown flag)", code)
+	}
+}
+
+func TestRunAddJailFlags(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	orig := provisionAddFn
+	t.Cleanup(func() { provisionAddFn = orig })
+
+	var got tools.ProvisionInput
+	provisionAddFn = func(_ context.Context, _ tools.ProvisionConfig, in tools.ProvisionInput) (tools.ProvisionOutput, error) {
+		got = in
+		return tools.ProvisionOutput{
+			Alias:          in.Alias,
+			Host:           in.Host,
+			Port:           in.Port,
+			User:           in.User,
+			Fingerprint:    "SHA256:test",
+			BinaryPath:     "~/.sshgate-gate/gate",
+			VerifiedOK:     true,
+			ReadOnlyMode:   in.ReadOnly,
+			HostCapability: capability.UnknownView(),
+		}, nil
+	}
+
+	// Omitted --net MUST pass "" (distinct from explicit --net=deny so recovery
+	// never silently asserts deny).
+	if code := run([]string{"add", "srv", "u@10.0.0.1"}); code != 0 {
+		t.Fatalf("default add exit=%d; want 0", code)
+	}
+	if got.Net != "" || got.AcceptClassifierOnly || got.ReadOnly {
+		t.Fatalf("omitted flags got=%+v; want Net=\"\" AcceptClassifierOnly=false ReadOnly=false", got)
+	}
+
+	// Explicit --net=deny + --read-only
+	if code := run([]string{"add", "srv", "u@10.0.0.1", "--ro", "--net=deny"}); code != 0 {
+		t.Fatalf("--net=deny exit=%d; want 0", code)
+	}
+	if got.Net != "deny" || !got.ReadOnly || got.AcceptClassifierOnly {
+		t.Fatalf("--net=deny got=%+v", got)
+	}
+
+	// Explicit --net allow (space form) + --accept-classifier-only
+	if code := run([]string{"add", "srv", "u@10.0.0.1", "--net", "allow", "--accept-classifier-only"}); code != 0 {
+		t.Fatalf("--net allow exit=%d; want 0", code)
+	}
+	if got.Net != "allow" || !got.AcceptClassifierOnly || got.ReadOnly {
+		t.Fatalf("--net allow got=%+v", got)
+	}
+
+	// Invalid / duplicate / unsupported flags must exit 2 without invoking Provision.
+	for _, bad := range [][]string{
+		{"add", "srv", "u@10.0.0.1", "--net=open"},
+		{"add", "srv", "u@10.0.0.1", "--net"},
+		{"add", "srv", "u@10.0.0.1", "--net=deny", "--net=allow"},
+		{"add", "srv", "u@10.0.0.1", "--accept-fs=network"},
+	} {
+		got = tools.ProvisionInput{}
+		if code := run(bad); code != 2 {
+			t.Errorf("run(%v) exit=%d; want 2", bad, code)
+		}
+		if got.Alias != "" {
+			t.Errorf("run(%v) invoked Provision despite invalid flag", bad)
+		}
 	}
 }

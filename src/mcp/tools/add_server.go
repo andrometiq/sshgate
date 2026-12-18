@@ -98,8 +98,38 @@ type AddServerConfig = addServerCfg
 const remoteGateDir = "~/.sshgate-gate"
 const remoteGateBin = "~/.sshgate-gate/gate"
 const remoteGatePub = "~/.sshgate-gate/gate.pub"
+const remoteGatePin = "~/.sshgate-gate/jail"
 const remoteAuthKeys = "~/.ssh/authorized_keys"
 const remoteAuthKeysBackup = "~/.ssh/authorized_keys.sshgate-backup"
+const remoteProvisionLockDir = "~/.sshgate-provision.lock"
+const remoteProvisionOwnerFile = "~/.sshgate-provision.lock/owner.json"
+const remoteProvisionAuthBak = "~/.sshgate-provision.lock/authkeys.bak"
+
+// RemoteExitError wraps a confirmed non-zero exit status from a remote SSH
+// command or upload. Unlike transport errors, timeouts, or *ssh.ExitMissingError,
+// a RemoteExitError confirms the remote child terminated with a known exit code.
+type RemoteExitError struct {
+	Code   int
+	Stderr string
+	Err    error
+}
+
+func (e *RemoteExitError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Stderr != "" {
+		return fmt.Sprintf("exit %d: %s", e.Code, e.Stderr)
+	}
+	return fmt.Sprintf("exit %d", e.Code)
+}
+
+func (e *RemoteExitError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
 
 // aliasPattern is the allowed alias shape: lowercase ASCII start,
 // lowercase / digit / hyphen continuation, 1-31 chars total.
@@ -448,12 +478,21 @@ func runSSH(ctx context.Context, client *ssh.Client, cmd string) ([]byte, []byte
 		}
 	}()
 	if err := sess.Run(cmd); err != nil {
+		if ctx.Err() != nil {
+			return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("run %q: %w", cmd, ctx.Err())
+		}
 		var ee *ssh.ExitError
 		if errors.As(err, &ee) {
-			return stdout.Bytes(), stderr.Bytes(),
-				fmt.Errorf("exit %d: %s", ee.ExitStatus(), strings.TrimSpace(stderr.String()))
+			return stdout.Bytes(), stderr.Bytes(), &RemoteExitError{
+				Code:   ee.ExitStatus(),
+				Stderr: strings.TrimSpace(stderr.String()),
+				Err:    ee,
+			}
 		}
 		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("run %q: %w", cmd, err)
+	}
+	if ctx.Err() != nil {
+		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("run %q: %w", cmd, ctx.Err())
 	}
 	return stdout.Bytes(), stderr.Bytes(), nil
 }
@@ -510,11 +549,21 @@ func uploadFile(ctx context.Context, c *ssh.Client, body []byte, remotePath, mod
 		return fmt.Errorf("close stdin: %w", err)
 	}
 	if err := sess.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("upload wait: %w", ctx.Err())
+		}
 		var ee *ssh.ExitError
 		if errors.As(err, &ee) {
-			return fmt.Errorf("upload exit %d: %s", ee.ExitStatus(), strings.TrimSpace(stderr.String()))
+			return &RemoteExitError{
+				Code:   ee.ExitStatus(),
+				Stderr: strings.TrimSpace(stderr.String()),
+				Err:    ee,
+			}
 		}
 		return fmt.Errorf("upload wait: %w", err)
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("upload wait: %w", ctx.Err())
 	}
 	return nil
 }

@@ -204,15 +204,16 @@ func plainPastedLine(t *testing.T, pub ssh.PublicKey) []byte {
 // ---------------------------------------------------------------------
 
 // TestProvision_ReadOnlyHappyPath drives the tier-1 CLI add: dial with the
-// SSHGate key, upload gate (NO gate.pub), rewrite the pasted plain line into
-// the restricted line, verify, register read_only=true.
+// SSHGate key, upload gate (NO gate.pub), doctor --pin, rewrite the pasted
+// plain line into the restricted line, verify, register read_only=true.
 func TestProvision_ReadOnlyHappyPath(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
+	cfg, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
 	// Point gate.pub at a nonexistent file to PROVE tier-1 never reads it.
 	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent-gate-pub")
 
-	sess := &fakeBootstrapSession{catAuthKeys: plainPastedLine(t, pub), probeOut: []byte("SSHGATE_OK\n")}
-	cap := installFakeBootstrapSession(t, sess, "SHA256:ro")
+	host := newLocalShellHost(t, pub, "SHA256:ro")
+	host.writeAuthKeys(plainPastedLine(t, pub))
+	host.install()
 
 	out, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias:    "ro1",
@@ -232,33 +233,29 @@ func TestProvision_ReadOnlyHappyPath(t *testing.T) {
 	if !out.VerifiedOK {
 		t.Error("VerifiedOK = false; want true")
 	}
-	// gate.pub must NOT have been uploaded.
-	if _, ok := sess.uploadedTo(remoteGatePub); ok {
-		t.Error("gate.pub was uploaded in tier-1 read-only mode; it must be skipped")
+	// gate.pub must NOT exist on the host in tier-1 read-only mode.
+	if _, err := os.Stat(filepath.Join(host.homeDir, ".sshgate-gate", "gate.pub")); !os.IsNotExist(err) {
+		t.Errorf("gate.pub present in tier-1 read-only mode (err=%v)", err)
 	}
-	// gate binary + authorized_keys rewrite still happen.
-	if _, ok := sess.uploadedTo(remoteGateBin); !ok {
-		t.Error("gate binary not uploaded in tier-1")
+	// gate binary + pin + authorized_keys rewrite must be in place, lock released.
+	if _, err := os.Stat(filepath.Join(host.homeDir, ".sshgate-gate", "gate")); err != nil {
+		t.Errorf("gate binary missing in tier-1: %v", err)
 	}
-	au, ok := sess.uploadedTo(remoteAuthKeys)
-	if !ok {
-		t.Fatal("authorized_keys rewrite missing in tier-1")
+	if host.lockExists() {
+		t.Error("provisioning lock still exists after successful add")
 	}
-	// The rewritten file must carry the restricted entry for our key and NOT
-	// the plain duplicate.
-	if !hasRestrictedEntryForKey(au.body, pub, remoteGateBin) {
+	auBody, err := host.readAuthKeys()
+	if err != nil {
+		t.Fatalf("read authorized_keys: %v", err)
+	}
+	if !hasRestrictedEntryForKey(auBody, pub, remoteGateBin) {
 		t.Error("rewritten authorized_keys lacks the canonical forced-command entry")
 	}
-	if hasPlainLineForKey(au.body, pub) {
+	if hasPlainLineForKey(auBody, pub) {
 		t.Error("rewritten authorized_keys still has a PLAIN (unrestricted) line for the sshgate key")
 	}
 
-	// The dial must have used the SSHGate private key (cfg threaded the user).
-	if cap.cfg == nil || cap.cfg.User != "u" {
-		t.Errorf("dial cfg user = %v; want the target user threaded in", cap.cfg)
-	}
-
-	// Registry on disk holds the read-only entry.
+	// Registry on disk holds the read-only entry with complete capability snapshot.
 	reg, err := registry.New(cfg.ServersPath)
 	if err != nil {
 		t.Fatalf("reload registry: %v", err)
@@ -269,6 +266,8 @@ func TestProvision_ReadOnlyHappyPath(t *testing.T) {
 		t.Error("registry entry not marked read-only for tier-1 add")
 	} else if e.Fingerprint != "SHA256:ro" {
 		t.Errorf("registry entry Fingerprint = %q; want the pinned dial fingerprint SHA256:ro", e.Fingerprint)
+	} else if e.HostCapability == nil || !e.HostCapability.Pinned {
+		t.Errorf("registry entry missing pinned HostCapability: %+v", e.HostCapability)
 	}
 }
 
@@ -297,10 +296,13 @@ func genKeysReadbackBlock(t *testing.T) (block []byte, boxLine, idLine string) {
 // and read_only=false, and the genkeys leg's readback populates the transfer
 // pubkey fields.
 func TestProvision_WriteHappyPath(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
+	spec := defaultFakeGateSpec(t)
 	block, wantBox, wantID := genKeysReadbackBlock(t)
-	sess := &fakeBootstrapSession{catAuthKeys: plainPastedLine(t, pub), probeOut: []byte("SSHGATE_OK\n"), genkeysOut: block}
-	installFakeBootstrapSession(t, sess, "SHA256:rw")
+	spec.GenKeysOut = string(block)
+	cfg, pub, _ := provisionMaterialsWithGate(t, spec)
+	host := newLocalShellHost(t, pub, "SHA256:rw")
+	host.writeAuthKeys(plainPastedLine(t, pub))
+	host.install()
 
 	out, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias: "prod",
@@ -314,22 +316,16 @@ func TestProvision_WriteHappyPath(t *testing.T) {
 	if out.ReadOnlyMode {
 		t.Error("ReadOnlyMode = true; want false for tier-2")
 	}
-	// The genkeys readback populated the transfer pubkey fields with the parsed,
-	// validated canonical lines.
 	if out.XferBoxPub != wantBox {
 		t.Errorf("XferBoxPub = %q; want %q", out.XferBoxPub, wantBox)
 	}
 	if out.XferIDPub != wantID {
 		t.Errorf("XferIDPub = %q; want %q", out.XferIDPub, wantID)
 	}
-	// The gate genkeys command actually ran on the plain shell.
-	if !sess.ranContaining(remoteGateBin + " genkeys") {
-		t.Error("genkeys leg did not run on the plain shell for a Tier-2 add")
-	}
-	if u, ok := sess.uploadedTo(remoteGatePub); !ok {
-		t.Error("gate.pub was not uploaded (tier-2 must push it)")
-	} else if u.mode != "644" {
-		t.Errorf("gate.pub mode = %q; want 644", u.mode)
+	if info, err := os.Stat(filepath.Join(host.homeDir, ".sshgate-gate", "gate.pub")); err != nil {
+		t.Errorf("gate.pub was not installed (tier-2 must push it): %v", err)
+	} else if info.Mode().Perm() != 0o644 {
+		t.Errorf("gate.pub mode = %#o; want 0644", info.Mode().Perm())
 	}
 	if out.Port != 2222 {
 		t.Errorf("output Port = %d; want 2222", out.Port)
@@ -345,8 +341,6 @@ func TestProvision_WriteHappyPath(t *testing.T) {
 	} else if e.Port != 2222 || e.User != "deploy" || e.Host != "h.example.com" {
 		t.Errorf("registry entry fields wrong: %+v", e)
 	} else if e.Fingerprint != "SHA256:rw" {
-		// The pinned host-key fingerprint must be stored so the MCP can later
-		// bind sign requests to this host.
 		t.Errorf("registry entry Fingerprint = %q; want the pinned dial fingerprint SHA256:rw", e.Fingerprint)
 	}
 	if out.Fingerprint != "SHA256:rw" {
@@ -354,20 +348,20 @@ func TestProvision_WriteHappyPath(t *testing.T) {
 	}
 }
 
-// TestProvision_WriteRequiresGatePub: tier-2 (write) with the local gate.pub
-// absent must error clearly before touching the remote.
+// TestProvision_WriteRequiresGatePub: tier-2 (write) fresh install with the
+// local gate.pub absent must error clearly before staging anything remotely.
 func TestProvision_WriteRequiresGatePub(t *testing.T) {
-	cfg, _ := provisionMaterials(t)
+	cfg, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
 	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent-gate-pub")
 
-	sess := &fakeBootstrapSession{}
-	installFakeBootstrapSession(t, sess, "SHA256:nogatepub")
+	host := newLocalShellHost(t, pub, "SHA256:nogatepub")
+	host.writeAuthKeys(plainPastedLine(t, pub))
+	host.install()
 
 	_, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias: "needpub",
 		Host:  "h.example.com",
 		User:  "u",
-		// ReadOnly false => tier-2 => requires gate.pub.
 	})
 	if err == nil {
 		t.Fatal("Provision = nil; want an error for missing gate.pub in write mode")
@@ -375,9 +369,11 @@ func TestProvision_WriteRequiresGatePub(t *testing.T) {
 	if !strings.Contains(err.Error(), "gate signing public key") && !strings.Contains(err.Error(), "read-only") {
 		t.Errorf("err = %v; want a clear missing-gate.pub / pass-read-only message", err)
 	}
-	// Nothing should have been uploaded.
-	if len(sess.uploads) != 0 {
-		t.Errorf("uploaded %d file(s) despite the missing gate.pub fail-fast", len(sess.uploads))
+	if host.gateDirExists() {
+		t.Error("~/.sshgate-gate was created despite missing gate.pub")
+	}
+	if host.lockExists() {
+		t.Error("unused lock was left behind after missing gate.pub fail-fast")
 	}
 }
 
@@ -390,9 +386,8 @@ func TestProvision_WriteRequiresGatePub(t *testing.T) {
 // sshgate key restricted, the plain duplicate gone, and the unrelated key
 // verbatim.
 func TestProvision_RewriteReplacesPlainKeepsOthers(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
+	cfg, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
 
-	// An unrelated key the human already had in authorized_keys.
 	otherPubRaw, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -401,14 +396,15 @@ func TestProvision_RewriteReplacesPlainKeepsOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherLine := ssh.MarshalAuthorizedKey(otherPub) // ssh-ed25519 AAAA...\n
+	otherLine := ssh.MarshalAuthorizedKey(otherPub)
 
 	existing := append(append([]byte(nil), otherLine...), plainPastedLine(t, pub)...)
 
-	sess := &fakeBootstrapSession{catAuthKeys: existing, probeOut: []byte("SSHGATE_OK\n")}
-	installFakeBootstrapSession(t, sess, "SHA256:rewrite")
+	host := newLocalShellHost(t, pub, "SHA256:rewrite")
+	host.writeAuthKeys(existing)
+	host.install()
 
-	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent") // tier-1 for simplicity
+	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent")
 	_, err = Provision(context.Background(), cfg, ProvisionInput{
 		Alias:    "rw",
 		Host:     "h.example.com",
@@ -419,31 +415,31 @@ func TestProvision_RewriteReplacesPlainKeepsOthers(t *testing.T) {
 		t.Fatalf("Provision: %v", err)
 	}
 
-	au, ok := sess.uploadedTo(remoteAuthKeys)
-	if !ok {
-		t.Fatal("authorized_keys was not rewritten")
+	auBody, err := host.readAuthKeys()
+	if err != nil {
+		t.Fatalf("read authorized_keys: %v", err)
 	}
-	if !hasRestrictedEntryForKey(au.body, pub, remoteGateBin) {
+	if !hasRestrictedEntryForKey(auBody, pub, remoteGateBin) {
 		t.Error("sshgate key is not restricted in the rewritten file")
 	}
-	if hasPlainLineForKey(au.body, pub) {
+	if hasPlainLineForKey(auBody, pub) {
 		t.Error("plain sshgate line survived the rewrite")
 	}
-	// The unrelated key's exact line must be preserved.
-	if !strings.Contains(string(au.body), strings.TrimRight(string(otherLine), "\n")) {
+	if !strings.Contains(string(auBody), strings.TrimRight(string(otherLine), "\n")) {
 		t.Error("unrelated authorized_keys line was not preserved verbatim")
 	}
 }
 
-// TestProvision_Idempotent: re-running against a host whose authorized_keys
-// ALREADY has the restricted entry must skip the rewrite (no uploads of the
-// gate / authorized_keys) and just verify + register.
+// TestProvision_Idempotent: re-running against an already-gated host whose
+// authorized_keys has the restricted entry must skip staging/rewrite and just
+// verify + register.
 func TestProvision_Idempotent(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
-	existing := canonicalAuthKeysLine(t, pub)
-
-	sess := &fakeBootstrapSession{catAuthKeys: existing, probeOut: []byte("SSHGATE_OK\n")}
-	installFakeBootstrapSession(t, sess, "SHA256:idem")
+	spec := defaultFakeGateSpec(t)
+	cfg, pub, gatePub := provisionMaterialsWithGate(t, spec)
+	host := newLocalShellHost(t, pub, "SHA256:idem")
+	host.writeAuthKeys(canonicalAuthKeysLine(t, pub))
+	host.seedGate(spec, gatePub, []byte("profile=ro-v1\nnet=deny\n"))
+	host.install()
 
 	out, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias: "again",
@@ -456,11 +452,10 @@ func TestProvision_Idempotent(t *testing.T) {
 	if !out.Idempotent {
 		t.Error("Idempotent = false; want true when the restricted entry already exists")
 	}
-	if len(sess.uploads) != 0 {
-		t.Errorf("idempotent re-run uploaded %d file(s); want 0", len(sess.uploads))
-	}
-	if sess.ranContaining("mkdir -p " + remoteGateDir) {
-		t.Error("idempotent re-run ran mkdir; setup must be skipped")
+	for _, ev := range host.snapshotEvents() {
+		if ev.Kind == "upload" {
+			t.Errorf("idempotent re-run performed upload %+v; want 0 uploads", ev)
+		}
 	}
 	reg, err := registry.New(cfg.ServersPath)
 	if err != nil {
@@ -472,27 +467,17 @@ func TestProvision_Idempotent(t *testing.T) {
 }
 
 // TestProvision_ProbeIdempotent_GateAnswers: when the SSHGATE_VERSION probe on
-// the dedicated-key dial is answered by a live gate, Provision must take the
-// idempotent path WITHOUT ever reading authorized_keys — on an already-gated
-// host that read routes through the gate, where its `2>/dev/null` redirect
-// classifies as an unsigned write (exit 77) and the gate's redactor scrubs the
-// key base64 the fallback detection matches on. It must skip install/rewrite,
-// verify, and (re)register the alias with the TOFU fingerprint (a lost
-// servers.json is the main reason a human re-adds).
+// the dedicated-key dial is answered by a live gate, Provision takes the
+// nonmutating recovery path without reading authorized_keys or uploading files.
 func TestProvision_ProbeIdempotent_GateAnswers(t *testing.T) {
-	cfg, _ := provisionMaterials(t)
+	spec := defaultFakeGateSpec(t)
+	spec.VersionRev = "abc123def456"
+	cfg, pub, gatePub := provisionMaterialsWithGate(t, spec)
 
-	sess := &fakeBootstrapSession{
-		// A live gate answers the version probe...
-		versionProbeOut: []byte("SSHGATE_VERSION rev=abc123def456\n"),
-		// ...and the SSHGATE_OK verify re-dial succeeds.
-		probeOut: []byte("SSHGATE_OK\n"),
-		// What a REAL gated host would return for the cat: the redactor has
-		// scrubbed the key base64, so the fallback detection could never match
-		// it. The probe-first path must not even issue the cat.
-		catAuthKeys: []byte(`command="~/.sshgate-gate/gate",no-port-forwarding ssh-ed25519 [SSHGATE_REDACTED key=deadbeef] sshgate-dedicated` + "\n"),
-	}
-	installFakeBootstrapSession(t, sess, "SHA256:probeidem")
+	host := newLocalShellHost(t, pub, "SHA256:probeidem")
+	host.writeAuthKeys(canonicalAuthKeysLine(t, pub))
+	host.seedGate(spec, gatePub, []byte("profile=ro-v1\nnet=deny\n"))
+	host.install()
 
 	out, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias: "readd",
@@ -505,20 +490,14 @@ func TestProvision_ProbeIdempotent_GateAnswers(t *testing.T) {
 	if !out.Idempotent {
 		t.Error("Idempotent = false; want true when a gate answers the version probe")
 	}
-	// The authorized_keys read must NOT have run — through the gate it would
-	// exit 77 (the very failure the probe-first design closes).
-	if sess.ranContaining("cat " + remoteAuthKeys) {
-		t.Error("probe-idempotent path read authorized_keys; the probe must short-circuit it")
+	for _, ev := range host.snapshotEvents() {
+		if ev.Kind == "upload" {
+			t.Errorf("probe-idempotent re-run uploaded %+v; want 0", ev)
+		}
+		if ev.Kind == "run" && strings.Contains(ev.Cmd, "authorized_keys") {
+			t.Errorf("probe-idempotent path touched authorized_keys: %q", ev.Cmd)
+		}
 	}
-	// No install/rewrite of any kind.
-	if len(sess.uploads) != 0 {
-		t.Errorf("probe-idempotent re-run uploaded %d file(s); want 0", len(sess.uploads))
-	}
-	if sess.ranContaining("mkdir -p " + remoteGateDir) {
-		t.Error("probe-idempotent re-run ran mkdir; setup must be skipped")
-	}
-	// The alias is registered with the freshly pinned fingerprint, exactly
-	// like a fresh provision would record it.
 	reg, err := registry.New(cfg.ServersPath)
 	if err != nil {
 		t.Fatal(err)
@@ -533,23 +512,20 @@ func TestProvision_ProbeIdempotent_GateAnswers(t *testing.T) {
 	}
 }
 
-// TestProvision_ReconcileTierToHost is the #62 tier-reconcile. On an idempotent
-// re-add where the gate self-reports its tier via the additive tier= token, the
-// registry must follow HOST truth (gate.pub presence is the enforcement point),
-// and a --read-only flag that disagreed must be overridden with a loud NOTE. An
-// old gate that omits tier= keeps the caller's flag (faith-based, backward-compat).
+// TestProvision_ReconcileTierToHost is the #62 tier-reconcile.
 func TestProvision_ReconcileTierToHost(t *testing.T) {
 	cases := []struct {
 		name         string
-		versionOut   string
+		omitTier     bool
+		forceTier    string
 		flagReadOnly bool
-		wantReadOnly bool // what should land in the registry / output
+		wantReadOnly bool
 		wantNote     bool
 		noteContains string
 	}{
 		{
 			name:         "host ro overrides absent flag",
-			versionOut:   "SSHGATE_VERSION rev=v1.4.0 tier=ro\n",
+			forceTier:    "ro",
 			flagReadOnly: false,
 			wantReadOnly: true,
 			wantNote:     true,
@@ -557,7 +533,7 @@ func TestProvision_ReconcileTierToHost(t *testing.T) {
 		},
 		{
 			name:         "host rw overrides --read-only",
-			versionOut:   "SSHGATE_VERSION rev=v1.4.0 tier=rw\n",
+			forceTier:    "rw",
 			flagReadOnly: true,
 			wantReadOnly: false,
 			wantNote:     true,
@@ -565,14 +541,14 @@ func TestProvision_ReconcileTierToHost(t *testing.T) {
 		},
 		{
 			name:         "matching tier: no note, no override",
-			versionOut:   "SSHGATE_VERSION rev=v1.4.0 tier=ro\n",
+			forceTier:    "ro",
 			flagReadOnly: true,
 			wantReadOnly: true,
 			wantNote:     false,
 		},
 		{
 			name:         "old gate omits tier=: faith-based, no reconcile",
-			versionOut:   "SSHGATE_VERSION rev=v1.4.0\n",
+			omitTier:     true,
 			flagReadOnly: false,
 			wantReadOnly: false,
 			wantNote:     false,
@@ -581,12 +557,17 @@ func TestProvision_ReconcileTierToHost(t *testing.T) {
 	for _, c := range cases {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
-			cfg, _ := provisionMaterials(t)
-			sess := &fakeBootstrapSession{
-				versionProbeOut: []byte(c.versionOut),
-				probeOut:        []byte("SSHGATE_OK\n"),
+			spec := defaultFakeGateSpec(t)
+			spec.OmitTierToken = c.omitTier
+			spec.ForceTier = c.forceTier
+			cfg, pub, gatePub := provisionMaterialsWithGate(t, spec)
+			host := newLocalShellHost(t, pub, "SHA256:reconcile")
+			host.writeAuthKeys(canonicalAuthKeysLine(t, pub))
+			if c.forceTier == "ro" {
+				gatePub = nil
 			}
-			installFakeBootstrapSession(t, sess, "SHA256:reconcile")
+			host.seedGate(spec, gatePub, []byte("profile=ro-v1\nnet=deny\n"))
+			host.install()
 
 			out, err := Provision(context.Background(), cfg, ProvisionInput{
 				Alias:    "recon",
@@ -635,22 +616,13 @@ func TestProvision_ReconcileTierToHost(t *testing.T) {
 }
 
 // TestProvision_ProbeFails_FreshFlowUnchanged: when the SSHGATE_VERSION probe
-// hard-fails (a plain shell runs it — "command not found", exit 127), Provision
-// must swallow the probe error and proceed with the fresh-provision flow
-// exactly as before: plain-shell authorized_keys read, install, rewrite,
-// verify, register.
+// returns a confirmed plain-shell exit 127 ("command not found"), Provision
+// proceeds with the fresh-provision flow cleanly.
 func TestProvision_ProbeFails_FreshFlowUnchanged(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
-
-	block, _, _ := genKeysReadbackBlock(t)
-	sess := &fakeBootstrapSession{
-		// The probe errors like a plain shell's exit 127.
-		failRunSub:  "SSHGATE_VERSION",
-		catAuthKeys: plainPastedLine(t, pub),
-		probeOut:    []byte("SSHGATE_OK\n"),
-		genkeysOut:  block,
-	}
-	installFakeBootstrapSession(t, sess, "SHA256:fresh")
+	cfg, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
+	host := newLocalShellHost(t, pub, "SHA256:fresh")
+	host.writeAuthKeys(plainPastedLine(t, pub))
+	host.install()
 
 	out, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias: "fresh",
@@ -661,21 +633,16 @@ func TestProvision_ProbeFails_FreshFlowUnchanged(t *testing.T) {
 		t.Fatalf("Provision (probe fails → fresh flow): %v", err)
 	}
 	if out.Idempotent {
-		t.Error("Idempotent = true; want false on a fresh host (probe failed)")
+		t.Error("Idempotent = true; want false on a fresh host")
 	}
-	// The fallback authorized_keys read ran on the plain shell.
-	if !sess.ranContaining("cat " + remoteAuthKeys) {
-		t.Error("fresh flow skipped the authorized_keys read; the fallback detection must still run")
+	if _, err := os.Stat(filepath.Join(host.homeDir, ".sshgate-gate", "gate")); err != nil {
+		t.Errorf("gate binary missing on the fresh flow: %v", err)
 	}
-	// Full install happened: gate uploaded + authorized_keys rewritten.
-	if _, ok := sess.uploadedTo(remoteGateBin); !ok {
-		t.Error("gate binary not uploaded on the fresh flow")
+	auBody, err := host.readAuthKeys()
+	if err != nil {
+		t.Fatalf("read authorized_keys: %v", err)
 	}
-	au, ok := sess.uploadedTo(remoteAuthKeys)
-	if !ok {
-		t.Fatal("authorized_keys was not rewritten on the fresh flow")
-	}
-	if !hasRestrictedEntryForKey(au.body, pub, remoteGateBin) {
+	if !hasRestrictedEntryForKey(auBody, pub, remoteGateBin) {
 		t.Error("rewritten authorized_keys lacks the canonical forced-command entry")
 	}
 	reg, err := registry.New(cfg.ServersPath)
@@ -693,16 +660,17 @@ func TestProvision_ProbeFails_FreshFlowUnchanged(t *testing.T) {
 
 // TestProvision_VerifyFailureRollsBack: setup completes but the verify probe
 // does not return SSHGATE_OK; Provision must roll back authorized_keys from
-// the backup and remove the gate dir, and must NOT register.
+// the attempt-private backup and remove the owned gate dir, and NOT register.
 func TestProvision_VerifyFailureRollsBack(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
-	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent") // tier-1
+	spec := defaultFakeGateSpec(t)
+	spec.ProbeOut = "nope"
+	cfg, pub, _ := provisionMaterialsWithGate(t, spec)
+	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent")
 
-	sess := &fakeBootstrapSession{
-		catAuthKeys: plainPastedLine(t, pub),
-		probeOut:    []byte("nope\n"), // gate probe (via re-dial) returns junk
-	}
-	installFakeBootstrapSession(t, sess, "SHA256:verifyfail")
+	origAuth := plainPastedLine(t, pub)
+	host := newLocalShellHost(t, pub, "SHA256:verifyfail")
+	host.writeAuthKeys(origAuth)
+	host.install()
 
 	_, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias:    "bad",
@@ -716,11 +684,15 @@ func TestProvision_VerifyFailureRollsBack(t *testing.T) {
 	if !strings.Contains(err.Error(), "SSHGATE_OK") {
 		t.Errorf("err = %v; want a verify-probe SSHGATE_OK failure", err)
 	}
-	if !sess.ranContaining(remoteAuthKeysBackup) {
-		t.Error("rollback did not restore authorized_keys from backup")
+	afterAuth, rerr := host.readAuthKeys()
+	if rerr != nil || string(afterAuth) != string(origAuth) {
+		t.Errorf("authorized_keys not restored verbatim: got=%q want=%q err=%v", afterAuth, origAuth, rerr)
 	}
-	if !sess.ranContaining("rm -rf " + remoteGateDir) {
-		t.Error("rollback did not remove the gate dir")
+	if host.gateDirExists() {
+		t.Error("rollback did not remove the owned gate dir")
+	}
+	if host.lockExists() {
+		t.Error("provisioning lock not released after clean rollback")
 	}
 	reg, err := registry.New(cfg.ServersPath)
 	if err != nil {
@@ -848,15 +820,16 @@ func fmtCommandPrefix() string {
 // Provision MUST instead force the rewrite, producing authorized_keys with NO
 // plain line for the key and EXACTLY ONE restricted entry.
 func TestProvision_HIGH1_RestrictedPlusPlainForcesRewrite(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
-	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent") // tier-1 for simplicity
+	spec := defaultFakeGateSpec(t)
+	cfg, pub, _ := provisionMaterialsWithGate(t, spec)
+	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent")
 
-	// Seed BOTH: the canonical restricted line AND a stray plain duplicate.
+	// Seed BOTH: a stray plain duplicate FIRST (so sshd authenticates plain)
+	// plus the canonical restricted line, with an existing gate (O3 repair).
 	restricted := canonicalAuthKeysLine(t, pub)
 	plain := plainPastedLine(t, pub)
-	existing := append(append([]byte(nil), restricted...), plain...)
+	existing := append(append([]byte(nil), plain...), restricted...)
 
-	// Sanity: the pre-condition the bug relies on actually holds.
 	if !hasRestrictedEntryForKey(existing, pub, remoteGateBin) {
 		t.Fatal("test seed lacks the restricted entry")
 	}
@@ -864,8 +837,10 @@ func TestProvision_HIGH1_RestrictedPlusPlainForcesRewrite(t *testing.T) {
 		t.Fatal("test seed lacks the coexisting plain duplicate")
 	}
 
-	sess := &fakeBootstrapSession{catAuthKeys: existing, probeOut: []byte("SSHGATE_OK\n")}
-	installFakeBootstrapSession(t, sess, "SHA256:high1")
+	host := newLocalShellHost(t, pub, "SHA256:high1")
+	host.writeAuthKeys(existing)
+	host.seedGate(spec, nil, []byte("profile=ro-v1\nnet=deny\n"))
+	host.install()
 
 	out, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias:    "high1",
@@ -876,39 +851,36 @@ func TestProvision_HIGH1_RestrictedPlusPlainForcesRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-	// The host must NOT be treated as idempotent — the rewrite has to run.
 	if out.Idempotent {
 		t.Fatal("Idempotent = true despite a coexisting PLAIN line; the rewrite was skipped and the full-shell key survives (HIGH-1)")
 	}
-	au, ok := sess.uploadedTo(remoteAuthKeys)
-	if !ok {
-		t.Fatal("authorized_keys was not rewritten; the coexisting plain line was left live (HIGH-1)")
+	if !out.PreservationRepair {
+		t.Fatal("PreservationRepair = false; want true for existing gate + duplicate key")
 	}
-	if hasPlainLineForKey(au.body, pub) {
+	auBody, err := host.readAuthKeys()
+	if err != nil {
+		t.Fatalf("read authorized_keys: %v", err)
+	}
+	if hasPlainLineForKey(auBody, pub) {
 		t.Error("PLAIN (full-shell) sshgate line survived; HIGH-1 not fixed")
 	}
-	if !hasRestrictedEntryForKey(au.body, pub, remoteGateBin) {
+	if !hasRestrictedEntryForKey(auBody, pub, remoteGateBin) {
 		t.Error("restricted entry missing after the forced rewrite")
 	}
-	if n := countRestrictedEntries(t, au.body, pub); n != 1 {
+	if n := countRestrictedEntries(t, auBody, pub); n != 1 {
 		t.Errorf("restricted entries = %d; want exactly 1 after the rewrite", n)
 	}
 }
 
-// TestProvision_HIGH2_VerifyFailureSurfacesPlainKeyRemediation is the HIGH-2
-// regression. When verify fails after authorized_keys was modified, the
-// shared rollback restores the backup — which for Provision is the human's
-// PLAIN pasted line, i.e. the key is back to FULL SHELL. The returned error
-// MUST tell the human that explicitly and name the host so it is actionable.
 func TestProvision_HIGH2_VerifyFailureSurfacesPlainKeyRemediation(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
-	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent") // tier-1
+	spec := defaultFakeGateSpec(t)
+	spec.ProbeOut = "nope"
+	cfg, pub, _ := provisionMaterialsWithGate(t, spec)
+	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent")
 
-	sess := &fakeBootstrapSession{
-		catAuthKeys: plainPastedLine(t, pub),
-		probeOut:    []byte("nope\n"), // verify re-dial returns junk => verify fails
-	}
-	installFakeBootstrapSession(t, sess, "SHA256:high2verify")
+	host := newLocalShellHost(t, pub, "SHA256:high2verify")
+	host.writeAuthKeys(plainPastedLine(t, pub))
+	host.install()
 
 	_, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias:    "high2",
@@ -920,11 +892,9 @@ func TestProvision_HIGH2_VerifyFailureSurfacesPlainKeyRemediation(t *testing.T) 
 		t.Fatal("Provision = nil; want a verify failure with remediation")
 	}
 	msg := err.Error()
-	// Names the host so the human knows exactly which file to fix.
 	if !strings.Contains(msg, "target.example.com") {
 		t.Errorf("err = %v; want the host named for actionability", err)
 	}
-	// Spells out the danger and the fix.
 	if !strings.Contains(msg, "FULL SHELL") {
 		t.Errorf("err = %v; want the explicit FULL SHELL warning", err)
 	}
@@ -934,30 +904,26 @@ func TestProvision_HIGH2_VerifyFailureSurfacesPlainKeyRemediation(t *testing.T) 
 	if !strings.Contains(msg, "authorized_keys") {
 		t.Errorf("err = %v; want the authorized_keys file referenced", err)
 	}
-	// The underlying cause must still be wrapped in.
 	if !strings.Contains(msg, "SSHGATE_OK") {
 		t.Errorf("err = %v; want the underlying verify cause preserved", err)
 	}
 }
 
-// TestProvision_HIGH2_RollbackRestoreFailureEscalates is the second half of
-// HIGH-2: when the rollback's authorized_keys RESTORE itself fails, the host
-// may be left holding an un-restricted SSHGate key in an indeterminate state.
-// The error must ESCALATE to the "ROLLBACK ALSO FAILED — manually inspect"
-// message rather than the (now misleading) "rolled back to the plain line".
 func TestProvision_HIGH2_RollbackRestoreFailureEscalates(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
-	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent") // tier-1
+	spec := defaultFakeGateSpec(t)
+	spec.ProbeOut = "nope"
+	cfg, pub, _ := provisionMaterialsWithGate(t, spec)
+	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent")
 
-	sess := &fakeBootstrapSession{
-		catAuthKeys: plainPastedLine(t, pub),
-		probeOut:    []byte("nope\n"), // force verify failure -> rollback
-		// Fail ONLY the rollback restore (cp FROM backup TO authorized_keys).
-		// The setup backup step copies the other direction (authkeys -> backup)
-		// so it is NOT matched and setup still completes.
-		failRunSub: "cp " + remoteAuthKeysBackup + " " + remoteAuthKeys,
+	host := newLocalShellHost(t, pub, "SHA256:high2restore")
+	host.writeAuthKeys(plainPastedLine(t, pub))
+	host.onRun = func(_ context.Context, _ bool, cmd string) (bool, []byte, []byte, error) {
+		if strings.Contains(cmd, `cp "$L/authkeys.bak" "$AK"`) {
+			return true, nil, []byte("restore failed"), &RemoteExitError{Code: 1, Stderr: "restore failed"}
+		}
+		return false, nil, nil, nil
 	}
-	installFakeBootstrapSession(t, sess, "SHA256:high2restore")
+	host.install()
 
 	_, err := Provision(context.Background(), cfg, ProvisionInput{
 		Alias:    "high2b",
@@ -983,17 +949,10 @@ func TestProvision_HIGH2_RollbackRestoreFailureEscalates(t *testing.T) {
 	}
 }
 
-// TestProvision_RewriteRobustness_CRLFOptionsDuplicate exercises the
-// Provision-level rewrite against a gnarly seed: the pasted plain line carries
-// CRLF line endings AND leading options (from="..."), a SECOND duplicate paste
-// of the same key, and an UNRELATED other key. After Provision, authorized_keys
-// must have exactly one restricted line, no surviving plain line for the key,
-// and the unrelated key preserved.
 func TestProvision_RewriteRobustness_CRLFOptionsDuplicate(t *testing.T) {
-	cfg, pub := provisionMaterials(t)
-	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent") // tier-1
+	cfg, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
+	cfg.GatePubPath = filepath.Join(t.TempDir(), "absent")
 
-	// An unrelated key already present in authorized_keys.
 	otherRaw, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -1003,26 +962,21 @@ func TestProvision_RewriteRobustness_CRLFOptionsDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherLine := strings.TrimRight(string(ssh.MarshalAuthorizedKey(otherPub)), "\n")
-
-	// Bare key (no comment), to compose option-prefixed / CRLF variants.
 	bare := strings.TrimRight(string(ssh.MarshalAuthorizedKey(pub)), "\n")
 
-	// Seed: CRLF endings throughout; first sshgate paste carries leading
-	// options; a second duplicate paste is plain; an unrelated key sits in
-	// between.
 	withOptions := `from="10.0.0.0/8" ` + bare
 	seed := withOptions + "\r\n" +
 		otherLine + "\r\n" +
 		bare + "\r\n"
 	existing := []byte(seed)
 
-	// Pre-conditions the rewrite must clean up.
 	if !hasPlainLineForKey(existing, pub) {
 		t.Fatal("seed should contain at least one plain sshgate line")
 	}
 
-	sess := &fakeBootstrapSession{catAuthKeys: existing, probeOut: []byte("SSHGATE_OK\n")}
-	installFakeBootstrapSession(t, sess, "SHA256:robust")
+	host := newLocalShellHost(t, pub, "SHA256:robust")
+	host.writeAuthKeys(existing)
+	host.install()
 
 	_, err = Provision(context.Background(), cfg, ProvisionInput{
 		Alias:    "robust",
@@ -1034,21 +988,20 @@ func TestProvision_RewriteRobustness_CRLFOptionsDuplicate(t *testing.T) {
 		t.Fatalf("Provision: %v", err)
 	}
 
-	au, ok := sess.uploadedTo(remoteAuthKeys)
-	if !ok {
-		t.Fatal("authorized_keys was not rewritten")
+	auBody, err := host.readAuthKeys()
+	if err != nil {
+		t.Fatalf("read authorized_keys: %v", err)
 	}
-	if hasPlainLineForKey(au.body, pub) {
+	if hasPlainLineForKey(auBody, pub) {
 		t.Error("a PLAIN sshgate line (CRLF / options / duplicate) survived the rewrite")
 	}
-	if !hasRestrictedEntryForKey(au.body, pub, remoteGateBin) {
+	if !hasRestrictedEntryForKey(auBody, pub, remoteGateBin) {
 		t.Error("restricted entry missing after the rewrite")
 	}
-	if n := countRestrictedEntries(t, au.body, pub); n != 1 {
+	if n := countRestrictedEntries(t, auBody, pub); n != 1 {
 		t.Errorf("restricted entries = %d; want exactly 1 (both pastes collapse to one)", n)
 	}
-	// The unrelated key must still be present.
-	if !lineSetHasKey(au.body, otherPub) {
+	if !lineSetHasKey(auBody, otherPub) {
 		t.Error("unrelated authorized_keys key was not preserved")
 	}
 }

@@ -1,0 +1,377 @@
+[
+  {
+    "id": "P-M-PROVISION-OWNERSHIP",
+    "name": "p51-ownership-acquire-exclusive",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func acquireLockDirCmd() string {\n\treturn `mkdir -m 0700 \"$L\"`\n}",
+    "new": "func acquireLockDirCmd() string {\n\treturn `mkdir -p -m 0700 \"$L\"`\n}",
+    "red": [
+      {
+        "test": "TestProvisionAcquireExclusiveDirect",
+        "markers": [
+          "ownership-acquire-not-exclusive-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionAcquireExclusiveEffect",
+        "markers": [
+          "ownership-acquire-not-exclusive"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionFreshStageControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-OWNERSHIP",
+    "name": "p51-ownership-stale-revalidation",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func revalidateAfterOwnership(ctx context.Context, sess bootstrapSession, own *remoteOwnership, preLock revalidatedRemoteState) (revalidatedRemoteState, error) {\n\t_ = preLock\n\treturn revalidateRemoteState(ctx, sess, own)\n}",
+    "new": "func revalidateAfterOwnership(ctx context.Context, sess bootstrapSession, own *remoteOwnership, preLock revalidatedRemoteState) (revalidatedRemoteState, error) {\n\t_, _ = ctx, sess\n\town.preAuthPresent = preLock.authPresent\n\town.preAuthSHA = preLock.authSHA\n\treturn preLock, nil\n}",
+    "red": [
+      {
+        "test": "TestProvisionStaleRevalidateDirect",
+        "markers": [
+          "stale-state-not-revalidated-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionStaleRevalidateEffect",
+        "markers": [
+          "stale-state-acted-upon"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionFreshStageControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-OWNERSHIP",
+    "name": "p51-ownership-operation-boundary",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func ownershipGuardShell(token string) string {\n\treturn fmt.Sprintf(`L=\"$HOME/.sshgate-provision.lock\"\n[ ! -L \"$L\" ] && [ -d \"$L\" ] || { echo \"sshgate-provision: ownership lock missing or symlink\" >&2; exit %d; }\n[ \"$(stat -c '%%u:%%a' \"$L\")\" = \"$(id -u):700\" ] || { echo \"sshgate-provision: ownership lock uid/mode invalid\" >&2; exit %d; }\n[ ! -L \"$L/owner.json\" ] && [ -f \"$L/owner.json\" ] || { echo \"sshgate-provision: owner journal missing\" >&2; exit %d; }\ngrep -Fq '\"token\":\"%s\"' \"$L/owner.json\" || { echo \"sshgate-provision: ownership token mismatch\" >&2; exit %d; }\n`, remoteOwnershipLostExit, remoteOwnershipLostExit, remoteOwnershipLostExit, token, remoteOwnershipLostExit)\n}",
+    "new": "func ownershipGuardShell(token string) string {\n\t_ = token\n\treturn \"L=\\\"$HOME/.sshgate-provision.lock\\\"\\n\"\n}",
+    "red": [
+      {
+        "test": "TestProvisionOpOwnershipDirect",
+        "markers": [
+          "unowned-mutation-accepted-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionOpOwnershipEffect",
+        "markers": [
+          "unowned-mutation-applied"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionFreshStageControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-OWNERSHIP",
+    "name": "p51-ownership-conditional-restore",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func conditionalRestoreCheckShell(writtenSHA string) string {\n\treturn fmt.Sprintf(`[ -f \"$AK\" ] && [ ! -L \"$AK\" ] && [ \"$(sg_sha256 \"$AK\")\" = \"%s\" ] || { echo \"sshgate-provision: authorized_keys diverged since attempt write; refusing overwrite\" >&2; exit %d; }`, writtenSHA, remoteAuthDivergedExit)\n}",
+    "new": "func conditionalRestoreCheckShell(writtenSHA string) string {\n\t_ = writtenSHA\n\treturn \":\"\n}",
+    "red": [
+      {
+        "test": "TestProvisionConditionalRestoreDirect",
+        "markers": [
+          "unconditional-auth-restore-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionConditionalRestoreEffect",
+        "markers": [
+          "unrelated-auth-overwritten"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionOwnedRollbackControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-OWNERSHIP",
+    "name": "p51-ownership-premature-release",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func canReleaseRemoteOwnership(ctx context.Context, own *remoteOwnership, transactionResolved bool) bool {\n\tif own == nil || !own.acquired || own.released {\n\t\treturn false\n\t}\n\tif ctx.Err() != nil || own.uncertain || !transactionResolved {\n\t\treturn false\n\t}\n\treturn true\n}",
+    "new": "func canReleaseRemoteOwnership(ctx context.Context, own *remoteOwnership, transactionResolved bool) bool {\n\t_, _ = ctx, transactionResolved\n\treturn own != nil && own.acquired && !own.released\n}",
+    "red": [
+      {
+        "test": "TestProvisionPrematureReleaseDirect",
+        "markers": [
+          "ownership-released-early-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionPrematureReleaseEffect",
+        "markers": [
+          "marker-removed-before-complete"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionFreshStageControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-OWNERSHIP",
+    "name": "p51-ownership-committed-rollback",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func shouldRollbackAfterInsert(out registry.InsertOutcome) bool {\n\treturn !out.Committed && !out.Uncertain\n}",
+    "new": "func shouldRollbackAfterInsert(out registry.InsertOutcome) bool {\n\t_ = out\n\treturn true\n}",
+    "red": [
+      {
+        "test": "TestProvisionCommittedNoRollbackDirect",
+        "markers": [
+          "committed-insert-rolled-back-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionCommittedNoRollbackEffect",
+        "markers": [
+          "committed-install-undone"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionOwnedRollbackControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-OWNERSHIP",
+    "name": "p51-ownership-unowned-cleanup",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func cleanupOwnershipGuardShell(token string) string {\n\treturn fmt.Sprintf(`L=\"$HOME/.sshgate-provision.lock\"\n[ ! -L \"$L\" ] && [ -d \"$L\" ] || { echo \"sshgate-provision: cleanup refused (ownership lock missing or symlink)\" >&2; exit %d; }\n[ \"$(stat -c '%%u:%%a' \"$L\")\" = \"$(id -u):700\" ] || { echo \"sshgate-provision: cleanup refused (ownership uid/mode invalid)\" >&2; exit %d; }\n[ ! -L \"$L/owner.json\" ] && [ -f \"$L/owner.json\" ] || { echo \"sshgate-provision: cleanup refused (owner journal missing)\" >&2; exit %d; }\ngrep -Fq '\"token\":\"%s\"' \"$L/owner.json\" || { echo \"sshgate-provision: cleanup refused (token mismatch)\" >&2; exit %d; }\n`, remoteOwnershipLostExit, remoteOwnershipLostExit, remoteOwnershipLostExit, token, remoteOwnershipLostExit)\n}",
+    "new": "func cleanupOwnershipGuardShell(token string) string {\n\t_ = token\n\treturn \"L=\\\"$HOME/.sshgate-provision.lock\\\"\\n\"\n}",
+    "red": [
+      {
+        "test": "TestProvisionUnownedCleanupDirect",
+        "markers": [
+          "unowned-cleanup-accepted-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionUnownedCleanupEffect",
+        "markers": [
+          "foreign-installation-altered"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionOwnedRollbackControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-GUARD-ADMIT",
+    "name": "p51-guard-fresh-support",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func proveFreshGateBusyGuard(ctx context.Context, sess bootstrapSession, own *remoteOwnership) error {\n\treturn verifyGateBusyGuard(ctx, sess, own, \"fresh staged\")\n}",
+    "new": "func proveFreshGateBusyGuard(ctx context.Context, sess bootstrapSession, own *remoteOwnership) error {\n\t_, _, _ = ctx, sess, own\n\treturn nil\n}",
+    "red": [
+      {
+        "test": "TestProvisionFreshGuardSupportDirect",
+        "markers": [
+          "fresh-guardless-gate-admitted-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionFreshGuardSupportEffect",
+        "markers": [
+          "fresh-guardless-gate-finalized"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionFreshStageControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-GUARD-ADMIT",
+    "name": "p51-guard-repair-support",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func proveRepairGateBusyGuard(ctx context.Context, sess bootstrapSession, own *remoteOwnership) error {\n\treturn verifyGateBusyGuard(ctx, sess, own, \"existing preservation-repair\")\n}",
+    "new": "func proveRepairGateBusyGuard(ctx context.Context, sess bootstrapSession, own *remoteOwnership) error {\n\t_, _, _ = ctx, sess, own\n\treturn nil\n}",
+    "red": [
+      {
+        "test": "TestProvisionRepairGuardSupportDirect",
+        "markers": [
+          "repair-guardless-gate-admitted-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionRepairGuardSupportEffect",
+        "markers": [
+          "repair-guardless-gate-rewritten"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionPreserveRepairControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-GUARD-ADMIT",
+    "name": "p51-guard-rotation-support",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func proveRotationGateBusyGuard(ctx context.Context, sess bootstrapSession, own *remoteOwnership) error {\n\treturn verifyGateBusyGuard(ctx, sess, own, \"existing rotation\")\n}",
+    "new": "func proveRotationGateBusyGuard(ctx context.Context, sess bootstrapSession, own *remoteOwnership) error {\n\t_, _, _ = ctx, sess, own\n\treturn nil\n}",
+    "red": [
+      {
+        "test": "TestProvisionRotationGuardSupportDirect",
+        "markers": [
+          "rotation-guardless-gate-admitted-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionRotationGuardSupportEffect",
+        "markers": [
+          "rotation-guardless-gate-relocked"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionRotationControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-PIN",
+    "name": "p51-provision-pin-bypass",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func admitFreshDoctor(exitCode int, rep *provisionDoctorReport, wantNet string, acceptClassifierOnly bool) (freshAdmissionKind, error) {\n\treturn evaluateFreshDoctorAdmission(exitCode, rep, wantNet, acceptClassifierOnly)\n}",
+    "new": "func admitFreshDoctor(exitCode int, rep *provisionDoctorReport, wantNet string, acceptClassifierOnly bool) (freshAdmissionKind, error) {\n\t_, _, _, _ = exitCode, rep, wantNet, acceptClassifierOnly\n\treturn freshAdmitPinned, nil\n}",
+    "red": [
+      {
+        "test": "TestProvisionWithoutPinAdmissionDirect",
+        "markers": [
+          "finalized-without-pin-admission-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionWithoutPinAdmissionEffect",
+        "markers": [
+          "finalized-without-pin-admission"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionPinnedControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-CLASSIFIER",
+    "name": "p51-provision-classifier-consent",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func classifierConsentGranted(acceptClassifierOnly bool) bool {\n\treturn acceptClassifierOnly\n}",
+    "new": "func classifierConsentGranted(acceptClassifierOnly bool) bool {\n\t_ = acceptClassifierOnly\n\treturn true\n}",
+    "red": [
+      {
+        "test": "TestProvisionWithoutClassifierConsentDirect",
+        "markers": [
+          "classifier-unaccepted-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionWithoutClassifierConsentEffect",
+        "markers": [
+          "classifier-unaccepted"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionClassifierConsentControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-CLASSIFIER",
+    "name": "p51-provision-classifier-unavailable",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func isGenuineAbsentDoctor(rep *provisionDoctorReport) bool {\n\tif rep == nil || rep.Enforcement == nil || rep.Pinned == nil {\n\t\treturn false\n\t}\n\tif rep.Pin.State != \"absent\" || rep.Pin.Result != \"refused\" || rep.Rehearsal.Passed {\n\t\treturn false\n\t}\n\tif *rep.Enforcement != capability.EnforcementClassifier || *rep.Pinned {\n\t\treturn false\n\t}\n\tif !strings.HasPrefix(rep.Features.Now.Route, \"jail:absent:\") {\n\t\treturn false\n\t}\n\tif rep.Features.Precheck == nil || !strings.HasPrefix(rep.Features.Precheck.Route, \"jail:absent:\") {\n\t\treturn false\n\t}\n\treturn true\n}",
+    "new": "func isGenuineAbsentDoctor(rep *provisionDoctorReport) bool {\n\treturn rep != nil\n}",
+    "red": [
+      {
+        "test": "TestProvisionUnavailableAcceptedDirect",
+        "markers": [
+          "unavailable-accepted-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionUnavailableAcceptedEffect",
+        "markers": [
+          "unavailable-accepted"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionPinnedControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-IDEMPOTENT",
+    "name": "p51-provision-idempotent-mutate",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func isLiveGateRecovery(probe versionProbeOutcome) bool {\n\treturn probe.kind == versionProbeLiveGate\n}",
+    "new": "func isLiveGateRecovery(probe versionProbeOutcome) bool {\n\t_ = probe\n\treturn false\n}",
+    "red": [
+      {
+        "test": "TestProvisionIdempotentWriteDirect",
+        "markers": [
+          "idempotent-mutated-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionIdempotentWriteEffect",
+        "markers": [
+          "idempotent-mutated"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionFreshStageControl"
+    ]
+  },
+  {
+    "id": "P-M-PROVISION-SNAPSHOT",
+    "name": "p51-provision-snapshot-prepin",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "func selectProvisionSnapshot(doctorSnap, finalCap *capability.Snapshot) *capability.Snapshot {\n\t_ = doctorSnap\n\treturn finalCap\n}",
+    "new": "func selectProvisionSnapshot(doctorSnap, finalCap *capability.Snapshot) *capability.Snapshot {\n\t_ = finalCap\n\treturn doctorSnap\n}",
+    "red": [
+      {
+        "test": "TestProvisionPrePinSnapshotDirect",
+        "markers": [
+          "snapshot-not-observed-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionPrePinSnapshotEffect",
+        "markers": [
+          "snapshot-not-observed"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionPostPinSnapshotControl"
+    ]
+  }
+]

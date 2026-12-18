@@ -80,11 +80,17 @@ Usage:
         absent). Paste this line into the target server's
         ~/.ssh/authorized_keys, then run "sshgate add".
 
-  sshgate add <alias> <user@host>[:port] [--read-only|--ro]
-        Connect to the target with SSHGate's key, install the gate, and lock
-        the pasted key down behind a forced-command entry. Registers <alias>.
+  sshgate add <alias> <user@host>[:port] [--read-only|--ro] [--net=deny|allow] [--accept-classifier-only]
+        Connect to the target with SSHGate's key, rehearse and pin the read jail,
+        install the gate, and lock the pasted key down behind a forced-command
+        entry. Registers <alias> with the final forced-session capability.
         --read-only (--ro): tier-1 install (no signer pubkey; writes denied
         at the gate).
+        --net=deny|allow: read-jail network policy (fresh installs default to
+        deny; recovery/repair never repin and verify explicit --net only when
+        pinned).
+        --accept-classifier-only: allow classifier-only reads when a genuine
+        Absent host cannot run the kernel read jail.
 
   sshgate revoke <alias>
         PRINT-ONLY out-of-band de-provision plan for <alias>. Connects to nothing
@@ -143,18 +149,57 @@ func runPubkey(args []string) int {
 	return 0
 }
 
-// runAdd implements `sshgate add <alias> <user@host>[:port] [--read-only|--ro]`.
+// provisionAddFn is the test seam for runAdd; production calls tools.Provision.
+var provisionAddFn = tools.Provision
+
+// runAdd implements `sshgate add <alias> <user@host>[:port] [--read-only|--ro] [--net=deny|allow] [--accept-classifier-only]`.
 func runAdd(args []string) int {
+	const addUsage = "usage: sshgate add <alias> <user@host>[:port] [--read-only|--ro] [--net=deny|allow] [--accept-classifier-only]"
 	var (
-		positional []string
-		readOnly   bool
+		positional           []string
+		readOnly             bool
+		explicitNet          string
+		seenNet              bool
+		acceptClassifierOnly bool
 	)
-	for _, a := range args {
-		switch a {
-		case "--read-only", "--ro":
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--read-only" || a == "--ro":
 			readOnly = true
-		case "-h", "--help":
-			fmt.Fprintln(os.Stdout, "usage: sshgate add <alias> <user@host>[:port] [--read-only|--ro]")
+		case a == "--accept-classifier-only":
+			acceptClassifierOnly = true
+		case a == "--net":
+			if seenNet {
+				fmt.Fprintln(os.Stderr, "sshgate add: --net specified more than once")
+				return 2
+			}
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "sshgate add: --net requires deny or allow")
+				return 2
+			}
+			i++
+			v := args[i]
+			if v != "deny" && v != "allow" {
+				fmt.Fprintf(os.Stderr, "sshgate add: invalid --net value %q (must be deny or allow)\n", v)
+				return 2
+			}
+			explicitNet = v
+			seenNet = true
+		case strings.HasPrefix(a, "--net="):
+			if seenNet {
+				fmt.Fprintln(os.Stderr, "sshgate add: --net specified more than once")
+				return 2
+			}
+			v := strings.TrimPrefix(a, "--net=")
+			if v != "deny" && v != "allow" {
+				fmt.Fprintf(os.Stderr, "sshgate add: invalid --net value %q (must be deny or allow)\n", v)
+				return 2
+			}
+			explicitNet = v
+			seenNet = true
+		case a == "-h" || a == "--help":
+			fmt.Fprintln(os.Stdout, addUsage)
 			return 0
 		default:
 			if strings.HasPrefix(a, "-") {
@@ -165,7 +210,7 @@ func runAdd(args []string) int {
 		}
 	}
 	if len(positional) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: sshgate add <alias> <user@host>[:port] [--read-only|--ro]")
+		fmt.Fprintln(os.Stderr, addUsage)
 		return 2
 	}
 	alias := positional[0]
@@ -182,12 +227,14 @@ func runAdd(args []string) int {
 	}
 	cfg := provisionConfig(root)
 
-	out, err := tools.Provision(context.Background(), cfg, tools.ProvisionInput{
-		Alias:    alias,
-		Host:     host,
-		Port:     port,
-		User:     user,
-		ReadOnly: readOnly,
+	out, err := provisionAddFn(context.Background(), cfg, tools.ProvisionInput{
+		Alias:                alias,
+		Host:                 host,
+		Port:                 port,
+		User:                 user,
+		ReadOnly:             readOnly,
+		Net:                  explicitNet,
+		AcceptClassifierOnly: acceptClassifierOnly,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sshgate add: %v\n", err)
@@ -206,6 +253,15 @@ func runAdd(args []string) int {
 	fmt.Fprintf(os.Stdout, "  gate:        %s\n", out.BinaryPath)
 	fmt.Fprintf(os.Stdout, "  verified:    %t\n", out.VerifiedOK)
 	fmt.Fprintf(os.Stdout, "  mode:        %s\n", mode)
+	if out.HostCapability.IsComplete() {
+		fmt.Fprintf(os.Stdout, "  capability:  %s (enforcement=%s pinned=%t net=%t as of %s)\n",
+			out.HostCapability.Label, out.HostCapability.Enforcement, *out.HostCapability.Pinned, *out.HostCapability.Net, out.HostCapability.ProbedAt)
+	} else {
+		fmt.Fprintf(os.Stdout, "  capability:  unknown\n")
+	}
+	if out.PreservationRepair {
+		fmt.Fprintf(os.Stdout, "  repaired:    true (duplicate plain key removed; existing gate, pin, and keys preserved)\n")
+	}
 	if out.Idempotent {
 		fmt.Fprintf(os.Stdout, "  idempotent:  true (restricted entry already present; verify + register only)\n")
 		if !out.ReadOnlyMode {
@@ -215,12 +271,17 @@ func runAdd(args []string) int {
 		}
 	}
 
-	// #62 tier-reconcile: a loud NOTE (to stderr so it stands out and never
-	// contaminates a piped stdout) when the registered tier was reconciled to
-	// the host's self-reported tier because the --read-only flag disagreed.
 	if out.TierNote != "" {
 		fmt.Fprintln(os.Stderr, "")
 		fmt.Fprintln(os.Stderr, out.TierNote)
+	}
+	if out.PolicyNote != "" {
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, out.PolicyNote)
+	}
+	if out.CleanupPending != "" {
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "WARNING:", out.CleanupPending)
 	}
 
 	// Transfer-key registration leg (Tier-2 fresh add only — XferBoxPub is "" on a

@@ -279,6 +279,9 @@ func runXferRotate(args []string) int {
 		fmt.Fprintf(os.Stderr, "sshgate xfer-rotate: %v\n", err)
 		return 1
 	}
+	if out.CleanupPending != "" {
+		fmt.Fprintln(os.Stderr, "WARNING:", out.CleanupPending)
+	}
 	fmt.Fprintf(os.Stdout, "transfer keys regenerated on host; re-registering with the signer…\n")
 	fmt.Fprintf(os.Stdout, "  box: %s\n", out.XferBoxPub)
 	fmt.Fprintf(os.Stdout, "  id:  %s\n", out.XferIDPub)
