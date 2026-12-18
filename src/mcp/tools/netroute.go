@@ -16,6 +16,11 @@ import (
 
 func (r *Runner) runNetwork(ctx context.Context, in RunInput, entry registry.Entry, outputCap int) (out RunOutput, err error) {
 	defer func() {
+		if in.Reveal {
+			annotateRevealRead(&out, in.Command, entry)
+		} else {
+			annotateSingleRead(&out, in.Command, entry)
+		}
 		if out.Denial != nil && strings.HasPrefix(out.Denial.VerdictClass, "network_") {
 			r.invalidateCap(in.Alias)
 		}

@@ -341,9 +341,7 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 		if in.Async {
 			return RunOutput{}, errors.New("tools: async is not supported with network:true; use synchronous run")
 		}
-		out, err := r.runNetwork(ctx, in, entry, cap)
-		annotateSingleRead(&out, in.Command, entry)
-		return out, err
+		return r.runNetwork(ctx, in, entry, cap)
 	}
 
 	// SECRET-REVEAL is signed-only: a reveal must carry a human approval that
