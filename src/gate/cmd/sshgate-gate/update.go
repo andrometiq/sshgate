@@ -246,12 +246,14 @@ func runningGateVersion() string {
 // pubkey is loadable (signed-write / Tier-2), else "ro" (read-only / Tier-1).
 //
 // It is FAIL-SAFE — any resolution/load error (gate dir unresolvable, gate.pub
-// absent, corrupt, or insecure-mode) reports the conservative "ro". So the
-// version probe NEVER fails, a Tier-1 gate still answers (tier=ro, exit 0), and
-// a reconcile consumer follows host truth toward read-only rather than falsely
-// asserting write capability. This mirrors why SSHGATE_VERSION is answered
-// before the main pubkey load in run(): reporting the tier must not depend on a
-// successful signature-verification setup.
+// absent, corrupt, or insecure-mode) reports the conservative "ro". So tier
+// resolution itself never fails a ready gate, a Tier-1 gate still answers
+// (tier=ro, exit 0), and a reconcile consumer follows host truth toward
+// read-only rather than falsely asserting write capability. (SSHGATE_VERSION
+// fails closed with exit 75 only when ~/.sshgate-provision.lock is present or
+// ambiguous; see provision_guard.go.) This mirrors why SSHGATE_VERSION is
+// answered before the main pubkey load in run(): reporting the tier must not
+// depend on a successful signature-verification setup.
 func gateTier() string {
 	pubPath, err := pubKeyPath()
 	if err != nil {

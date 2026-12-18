@@ -20,6 +20,8 @@
 //	70 — EX_SOFTWARE: pubkey file unreadable, corrupt, or has insecure
 //	     mode; also a SSHGATE_UPDATE filesystem/replace failure (old gate
 //	     left intact), and SSHGATE_JAIL could not open or write its output
+//	75 — EX_TEMPFAIL: SSHGATE_VERSION refused because ~/.sshgate-provision.lock
+//	     is present or ambiguous (provisioning in progress or incomplete)
 //	77 — EX_NOPERM: write command without a verified SSHGATE_SIG prefix;
 //	     also a read refused by the read jail, with "gate: read jail
 //	     unavailable" on stderr: the jail pin is damaged (or a jail-floor
@@ -100,7 +102,7 @@ const (
 	exitGeneric   = 1
 	exitDataErr   = 65  // EX_DATAERR
 	exitSoftware  = 70  // EX_SOFTWARE
-	exitTempFail  = 75  // EX_TEMPFAIL: doctor --pin found the gate dir locked
+	exitTempFail  = 75  // EX_TEMPFAIL: doctor --pin lock or provisioning VERSION busy
 	exitNoPermVal = 77  // EX_NOPERM
 	exitCancelled = 143 // 128+SIGTERM: cancelled before an admin verb ran
 )
@@ -177,12 +179,11 @@ func run() int {
 	if raw == "SSHGATE_VERSION" {
 		// Unsigned build-identity probe: report THIS running gate's build
 		// revision so the MCP can tell which gate is on a box and confirm a
-		// prior SSHGATE_UPDATE took effect. Version info only, no secrets and
-		// no filesystem/exec — treated like the empty-cmd probe (not audited,
-		// works on both tiers). Recognised BEFORE the pubkey load so a Tier-1
-		// read-only gate can answer it too.
-		fmt.Println(runningGateVersion())
-		return exitOK
+		// prior SSHGATE_UPDATE took effect. While ~/.sshgate-provision.lock
+		// exists or is ambiguous, runVersionProbe fails closed with exit 75
+		// so a concurrent recovery cannot adopt a provisional install.
+		// Recognised BEFORE the pubkey load so a Tier-1 gate answers it too.
+		return runVersionProbe()
 	}
 
 	if command, ok := jailVerbProbe(raw); ok {

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "P-G-PROVISION-VERSION-BUSY",
+    "name": "p51-provision-version-busy",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/provision_guard.go",
+    "old": "func provisioningBusy() bool {\n\tpath, err := provisionLockPathFn()\n\tif err != nil || path == \"\" {\n\t\treturn true\n\t}\n\t_, err = os.Lstat(path)\n\tif errors.Is(err, fs.ErrNotExist) {\n\t\treturn false\n\t}\n\treturn true\n}",
+    "new": "func provisioningBusy() bool {\n\t_, _ = provisionLockPathFn()\n\t_, _ = os.Lstat, fs.ErrNotExist\n\treturn false\n}",
+    "red": [
+      {
+        "test": "TestProvisionVersionBusyDirect",
+        "markers": [
+          "provision-busy-bypassed-direct"
+        ]
+      },
+      {
+        "test": "TestProvisionVersionBusyEffect",
+        "markers": [
+          "provisional-version-published"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionVersionReadyControl"
+    ]
+  }
+]
