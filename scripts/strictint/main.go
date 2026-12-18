@@ -121,6 +121,12 @@ func runIntegrationStrict(fixturePath, evidenceOut, timeout string, stdout, stde
 		return err
 	}
 
+	isoDir, err := os.MkdirTemp("", "sshgate-strictint-iso-")
+	if err != nil {
+		return fmt.Errorf("create signer isolation dir: %w", err)
+	}
+	defer os.RemoveAll(isoDir)
+
 	args := []string{
 		"test", "-count=1", "-p=1", "-race", "-tags=integration", "-json",
 		"./internal/redteam", "./tests/integration/...",
@@ -129,6 +135,7 @@ func runIntegrationStrict(fixturePath, evidenceOut, timeout string, stdout, stde
 	env := append(os.Environ(),
 		"SSHGATE_INTEGRATION_STRICT=1",
 		"SSHGATE_INTEGRATION_FIXTURE="+absFixture,
+		"SSHGATE_SIGNER_SOCK="+filepath.Join(isoDir, "isolated-no-signer.sock"),
 	)
 
 	stream, procErr, exitCode := runProducerCommand("go", args, env, stderr)

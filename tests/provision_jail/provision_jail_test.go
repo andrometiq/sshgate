@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -734,26 +735,79 @@ func TestProvisionJailOverSSH(t *testing.T) {
 		env.resetRemote(t)
 		st := env.newLocalState(t)
 		env.pasteKey(t, st.pubLine)
+		akBefore := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`)
 		st.cfg.GateBinaryPath = writeGuardlessGateScript(t, t.TempDir())
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		if _, err := tools.Provision(ctx, st.cfg, tools.ProvisionInput{
 			Alias: "unsup2a", Host: env.fx.Host, Port: env.fx.Port, User: env.fx.User,
-		}); err == nil || !strings.Contains(err.Error(), "busy guard") {
-			t.Fatalf("guardless Tier-2 staged gate not refused: %v", err)
+		}); err == nil || !strings.Contains(err.Error(), "busy guard") || !strings.Contains(err.Error(), "FULL SHELL") {
+			t.Fatalf("guardless Tier-2 staged gate refusal wrong: %v", err)
+		}
+		if strings.TrimSpace(env.adminRun(t, `test -e "$HOME/.sshgate-gate" && echo PRESENT || echo ABSENT`)) != "ABSENT" {
+			t.Fatal("guardless Tier-2 failure leaked ~/.sshgate-gate")
+		}
+		if strings.TrimSpace(env.adminRun(t, `test -e "$HOME/.sshgate-provision.lock" && echo PRESENT || echo ABSENT`)) != "ABSENT" {
+			t.Fatal("guardless Tier-2 failure leaked ~/.sshgate-provision.lock")
+		}
+		if got := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`); got != akBefore {
+			t.Fatalf("guardless Tier-2 failure modified authorized_keys")
 		}
 		st.cfg.GateBinaryPath = writeGuardOKDoctorUnsupportedScript(t, t.TempDir())
 		if _, err := tools.Provision(ctx, st.cfg, tools.ProvisionInput{
 			Alias: "unsup2b", Host: env.fx.Host, Port: env.fx.Port, User: env.fx.User, AcceptClassifierOnly: true,
-		}); err == nil || !strings.Contains(err.Error(), "doctor") {
-			t.Fatalf("doctor-unsupported Tier-2 staged gate not refused: %v", err)
+		}); err == nil || !strings.Contains(err.Error(), "doctor") || !strings.Contains(err.Error(), "FULL SHELL") {
+			t.Fatalf("doctor-unsupported Tier-2 staged gate refusal wrong: %v", err)
+		}
+		if strings.TrimSpace(env.adminRun(t, `test -e "$HOME/.sshgate-gate" && echo PRESENT || echo ABSENT`)) != "ABSENT" {
+			t.Fatal("doctor-unsupported Tier-2 failure leaked ~/.sshgate-gate")
+		}
+		if strings.TrimSpace(env.adminRun(t, `test -e "$HOME/.sshgate-provision.lock" && echo PRESENT || echo ABSENT`)) != "ABSENT" {
+			t.Fatal("doctor-unsupported Tier-2 failure leaked ~/.sshgate-provision.lock")
+		}
+		if got := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`); got != akBefore {
+			t.Fatalf("doctor-unsupported Tier-2 failure modified authorized_keys")
+		}
+		if reg, err := registry.New(st.cfg.ServersPath); err == nil {
+			if _, ok := reg.Get("unsup2a"); ok {
+				t.Fatal("unsup2a leaked into servers.json")
+			}
+			if _, ok := reg.Get("unsup2b"); ok {
+				t.Fatal("unsup2b leaked into servers.json")
+			}
 		}
 	})
+
+	hasPlainKeyLine := func(authKeys, pubLine string) bool {
+		want := strings.TrimSpace(pubLine)
+		for _, ln := range strings.Split(authKeys, "\n") {
+			if strings.TrimSpace(ln) == want {
+				return true
+			}
+		}
+		return false
+	}
 
 	t.Run("ConcurrentSameAlias", func(t *testing.T) {
 		env.resetRemote(t)
 		st := env.newLocalState(t)
 		env.pasteKey(t, st.pubLine)
+
+		// Synchronize both real plain bootstrap SSH sessions right before lock
+		// acquisition so both race on ~/.sshgate-provision.lock concurrently.
+		var entered atomic.Int32
+		release := make(chan struct{})
+		restore := tools.SetProvisionBeforeAcquireHook(func(ctx context.Context, _ string) {
+			if entered.Add(1) == 2 {
+				close(release)
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		})
+		defer restore()
+
 		var wg sync.WaitGroup
 		errs := make([]error, 2)
 		for i := 0; i < 2; i++ {
@@ -769,6 +823,9 @@ func TestProvisionJailOverSSH(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+		if got := entered.Load(); got != 2 {
+			t.Fatalf("ConcurrentSameAlias barrier entered=%d; want 2", got)
+		}
 		wins := 0
 		for _, err := range errs {
 			if err == nil {
@@ -779,9 +836,18 @@ func TestProvisionJailOverSSH(t *testing.T) {
 			t.Fatalf("ConcurrentSameAlias wins=%d errs=%v; want exactly 1", wins, errs)
 		}
 		assertPinModeAndNet(t, "deny")
-		reg, _ := registry.New(st.cfg.ServersPath)
+		reg, err := registry.New(st.cfg.ServersPath)
+		if err != nil {
+			t.Fatalf("registry.New: %v", err)
+		}
 		if _, ok := reg.Get("samebox"); !ok {
 			t.Fatal("winner alias missing from registry")
+		}
+		if hasPlainKeyLine(env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`), st.pubLine) {
+			t.Fatal("ConcurrentSameAlias left plain key line in authorized_keys")
+		}
+		if strings.TrimSpace(env.adminRun(t, `test -e "$HOME/.sshgate-provision.lock" && echo PRESENT || echo ABSENT`)) != "ABSENT" {
+			t.Fatal("ConcurrentSameAlias leaked ~/.sshgate-provision.lock")
 		}
 	})
 
@@ -789,6 +855,22 @@ func TestProvisionJailOverSSH(t *testing.T) {
 		env.resetRemote(t)
 		st := env.newLocalState(t)
 		env.pasteKey(t, st.pubLine)
+
+		// Synchronize both real plain bootstrap SSH sessions right before lock
+		// acquisition so both aliases race on the same remote account.
+		var entered atomic.Int32
+		release := make(chan struct{})
+		restore := tools.SetProvisionBeforeAcquireHook(func(ctx context.Context, _ string) {
+			if entered.Add(1) == 2 {
+				close(release)
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		})
+		defer restore()
+
 		var wg sync.WaitGroup
 		errs := make([]error, 2)
 		hosts := []string{env.fx.Host, env.fx.AltHost}
@@ -806,10 +888,32 @@ func TestProvisionJailOverSSH(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+		if got := entered.Load(); got != 2 {
+			t.Fatalf("ConcurrentDifferentAliases barrier entered=%d; want 2", got)
+		}
 		if errs[0] != nil && errs[1] != nil {
 			t.Fatalf("both concurrent different-alias attempts failed: %v", errs)
 		}
 		assertPinModeAndNet(t, "deny")
+		reg, err := registry.New(st.cfg.ServersPath)
+		if err != nil {
+			t.Fatalf("registry.New: %v", err)
+		}
+		for i, alias := range aliases {
+			_, present := reg.Get(alias)
+			if errs[i] == nil && !present {
+				t.Fatalf("winner alias %q missing from servers.json", alias)
+			}
+			if errs[i] != nil && present {
+				t.Fatalf("loser alias %q unexpectedly present in servers.json", alias)
+			}
+		}
+		if hasPlainKeyLine(env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`), st.pubLine) {
+			t.Fatal("ConcurrentDifferentAliases left plain key line in authorized_keys")
+		}
+		if strings.TrimSpace(env.adminRun(t, `test -e "$HOME/.sshgate-provision.lock" && echo PRESENT || echo ABSENT`)) != "ABSENT" {
+			t.Fatal("ConcurrentDifferentAliases leaked ~/.sshgate-provision.lock")
+		}
 		// Winner's forced command and gate must remain intact and plain line gone.
 		if o, se, ex, err := env.gatedRun(t, st, "uname -r"); err != nil || ex != 0 || !strings.Contains(o, env.kernelRel) {
 			t.Fatalf("post-race gated read failed: out=%q stderr=%q exit=%d err=%v", o, se, ex, err)
@@ -820,20 +924,71 @@ func TestProvisionJailOverSSH(t *testing.T) {
 		env.resetRemote(t)
 		st := env.newLocalState(t)
 		env.pasteKey(t, st.pubLine)
+
+		// Pause reval2 on a REAL plain bootstrap SSH session BEFORE lock
+		// acquisition while reval1 runs to completion and locks authorized_keys.
+		// When released, reval2 acquires the lock on its stale plain session,
+		// revalidates remote state, enters Case A, releases the unused lock,
+		// and recovers via a fresh gated redial without mutating gate or pin.
+		reval2Entered := make(chan struct{})
+		releaseReval2 := make(chan struct{})
+		var pausedOnce atomic.Bool
+		restore := tools.SetProvisionBeforeAcquireHook(func(ctx context.Context, _ string) {
+			if pausedOnce.CompareAndSwap(false, true) {
+				close(reval2Entered)
+				select {
+				case <-releaseReval2:
+				case <-ctx.Done():
+				}
+			}
+		})
+		defer restore()
+
+		type res struct {
+			out tools.ProvisionOutput
+			err error
+		}
+		reval2Done := make(chan res, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			out, err := tools.Provision(ctx, st.cfg, tools.ProvisionInput{
+				Alias: "reval2", Host: env.fx.Host, Port: env.fx.Port, User: env.fx.User, ReadOnly: true,
+			})
+			reval2Done <- res{out: out, err: err}
+		}()
+
+		select {
+		case <-reval2Entered:
+		case <-time.After(30 * time.Second):
+			close(releaseReval2)
+			t.Fatal("reval2 never reached plain bootstrap pre-acquire hook")
+		}
+
+		// Complete reval1 while reval2 is paused on its plain bootstrap SSH session.
 		provisionFresh(t, st, "reval1", true, "deny")
 		gateHashBefore := strings.TrimSpace(env.adminRun(t, `sha256sum "$HOME/.sshgate-gate/gate" | awk '{print $1}'`))
 		pinBefore := env.adminRun(t, `cat "$HOME/.sshgate-gate/jail"`)
+		akBefore := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`)
 
-		// Hold a foreign lock briefly? No — test completed installation recovery
-		// preserves exact binary and pin without staging.
-		out2 := provisionFresh(t, st, "reval2", true, "")
-		if !out2.Idempotent {
-			t.Fatalf("expected nonmutating recovery; got %+v", out2)
+		// Release reval2 so its stale plain bootstrap session acquires lock ->
+		// revalidates -> Case A -> releases unused lock -> recovers.
+		close(releaseReval2)
+		r2 := <-reval2Done
+		if r2.err != nil {
+			t.Fatalf("stale bootstrap revalidation failed: %v", r2.err)
+		}
+		if !r2.out.Idempotent {
+			t.Fatalf("expected Case A idempotent recovery; got %+v", r2.out)
 		}
 		gateHashAfter := strings.TrimSpace(env.adminRun(t, `sha256sum "$HOME/.sshgate-gate/gate" | awk '{print $1}'`))
 		pinAfter := env.adminRun(t, `cat "$HOME/.sshgate-gate/jail"`)
-		if gateHashBefore != gateHashAfter || pinBefore != pinAfter {
-			t.Fatal("stale/recovery revalidation altered existing gate or pin")
+		akAfter := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`)
+		if gateHashBefore != gateHashAfter || pinBefore != pinAfter || akBefore != akAfter {
+			t.Fatal("stale bootstrap revalidation altered existing gate, pin, or authorized_keys")
+		}
+		if strings.TrimSpace(env.adminRun(t, `test -e "$HOME/.sshgate-provision.lock" && echo PRESENT || echo ABSENT`)) != "ABSENT" {
+			t.Fatal("stale bootstrap revalidation leaked ~/.sshgate-provision.lock")
 		}
 	})
 
@@ -937,11 +1092,31 @@ func TestProvisionJailOverSSH(t *testing.T) {
 		}
 		existingAK := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`)
 		env.writeAuthKeys(t, env.adminPub+"\n"+st.pubLine+"\n"+existingAK)
+		akBefore := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`)
+		gateHashBefore := strings.TrimSpace(env.adminRun(t, `sha256sum "$HOME/.sshgate-gate/gate" | awk '{print $1}'`))
+		pinBefore := env.adminRun(t, `cat "$HOME/.sshgate-gate/jail"`)
 
 		if _, err := tools.Provision(ctx, st.cfg, tools.ProvisionInput{
 			Alias: "urep2", Host: env.fx.Host, Port: env.fx.Port, User: env.fx.User, ReadOnly: true,
-		}); err == nil || !strings.Contains(err.Error(), "busy guard") {
-			t.Fatalf("UnsupportedRepairGate not refused: %v", err)
+		}); err == nil || !strings.Contains(err.Error(), "busy guard") || !strings.Contains(err.Error(), "FULL SHELL") {
+			t.Fatalf("UnsupportedRepairGate refusal wrong: %v", err)
+		}
+		if got := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`); got != akBefore {
+			t.Fatal("UnsupportedRepairGate modified authorized_keys")
+		}
+		if got := strings.TrimSpace(env.adminRun(t, `sha256sum "$HOME/.sshgate-gate/gate" | awk '{print $1}'`)); got != gateHashBefore {
+			t.Fatal("UnsupportedRepairGate altered existing gate binary")
+		}
+		if got := env.adminRun(t, `cat "$HOME/.sshgate-gate/jail"`); got != pinBefore {
+			t.Fatal("UnsupportedRepairGate altered existing jail pin")
+		}
+		if strings.TrimSpace(env.adminRun(t, `test -e "$HOME/.sshgate-provision.lock" && echo PRESENT || echo ABSENT`)) != "ABSENT" {
+			t.Fatal("UnsupportedRepairGate leaked ~/.sshgate-provision.lock")
+		}
+		if reg, err := registry.New(st.cfg.ServersPath); err == nil {
+			if _, ok := reg.Get("urep2"); ok {
+				t.Fatal("UnsupportedRepairGate leaked urep2 into servers.json")
+			}
 		}
 	})
 
@@ -993,9 +1168,31 @@ func TestProvisionJailOverSSH(t *testing.T) {
 			t.Fatalf("seed guardless gate: %v", err)
 		}
 		env.writeAuthKeys(t, env.adminPub+"\n"+st.pubLine+"\n")
+		akBefore := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`)
+		gateHashBefore := strings.TrimSpace(env.adminRun(t, `sha256sum "$HOME/.sshgate-gate/gate" | awk '{print $1}'`))
+		pinBefore := env.adminRun(t, `cat "$HOME/.sshgate-gate/jail"`)
+		xferBefore := env.adminRun(t, `sha256sum "$HOME/.sshgate-gate/xfer-box.key" "$HOME/.sshgate-gate/xfer-id.key"`)
 
-		if _, err := tools.RotateXferKeys(ctx, st.cfg, tools.RotateInput{Alias: "urot1"}); err == nil || !strings.Contains(err.Error(), "busy guard") {
-			t.Fatalf("UnsupportedRotationGate not refused: %v", err)
+		if _, err := tools.RotateXferKeys(ctx, st.cfg, tools.RotateInput{Alias: "urot1"}); err == nil ||
+			!strings.Contains(err.Error(), "busy guard") ||
+			!strings.Contains(err.Error(), "FULL SHELL") ||
+			!strings.Contains(err.Error(), "update_gate") {
+			t.Fatalf("UnsupportedRotationGate refusal wrong: %v", err)
+		}
+		if got := env.adminRun(t, `cat "$HOME/.ssh/authorized_keys"`); got != akBefore {
+			t.Fatal("UnsupportedRotationGate modified authorized_keys")
+		}
+		if got := strings.TrimSpace(env.adminRun(t, `sha256sum "$HOME/.sshgate-gate/gate" | awk '{print $1}'`)); got != gateHashBefore {
+			t.Fatal("UnsupportedRotationGate altered existing gate binary")
+		}
+		if got := env.adminRun(t, `cat "$HOME/.sshgate-gate/jail"`); got != pinBefore {
+			t.Fatal("UnsupportedRotationGate altered existing jail pin")
+		}
+		if got := env.adminRun(t, `sha256sum "$HOME/.sshgate-gate/xfer-box.key" "$HOME/.sshgate-gate/xfer-id.key"`); got != xferBefore {
+			t.Fatal("UnsupportedRotationGate altered xfer key files")
+		}
+		if strings.TrimSpace(env.adminRun(t, `test -e "$HOME/.sshgate-provision.lock" && echo PRESENT || echo ABSENT`)) != "ABSENT" {
+			t.Fatal("UnsupportedRotationGate leaked ~/.sshgate-provision.lock")
 		}
 	})
 

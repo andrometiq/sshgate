@@ -299,11 +299,11 @@ reach and **operating** within those machines.
 
   | Tool | Purpose | Reason |
   |---|---|---|
-  | `run` | Run one command on a registered server. Reads run immediately; writes request approval, then run (or submit asynchronously via Linux `sshgate-executor` when `async:true`). | Required for writes, reveals and `network:true` reads (1–500 bytes, single line, shown as unverified); none for plain reads |
+  | `run` | Run one command on a registered server. Reads run immediately; writes, reveals, and signed `network:true` reads request approval, then run (non-reveal `network:true` on a capable allow-pinned host uses the pin-authorized envelope without signing; writes can submit asynchronously via Linux `sshgate-executor` when `async:true`). | Required for writes, reveals and `network:true` reads (1–500 bytes, single line, shown as unverified); none for plain reads |
   | `run_batch` | Run several commands; writes bulk-approve together in one Telegram tap (or submit asynchronously via Linux `sshgate-executor` when `async:true`). `stop_on_error` defaults to true for a batch containing any write and to continue-on-error for an all-read batch (override explicitly). | Required when the batch contains any write (one reason covers the batch); none for all-read batches |
   | `list_servers` | List the registered server aliases (each with its `read_only` tier). | None |
   | `status` | Report signer health, v2 approval queue summary (per-view counts + oldest pending age), optional executor health and job queue summary, and per-server reachability (each with its `read_only` tier). | None |
-  | `ping` | Probe reachability of ONE named server (short SSHGATE_OK check). READ-class — no approval, no signer, no fan-out across every server. | None |
+  | `ping` | Probe reachability of ONE named server (short `SSHGATE_OK` check) and refresh its `SSHGATE_JAIL` capability snapshot. READ-class — no approval, no signer, no fan-out across every server. | None |
   | `revoke_server` | Uninstall the gate from a server (itself an approved action). Result carries `execution_status`. | Required |
   | `request_grant` | Request a standing grant so matching writes auto-sign for a window (≤ 24h); the human must approve a distinct "STANDING GRANT" Telegram message — the agent can only request, never self-grant. | Required |
   | `revoke_grant` | Drop a server's standing grant so writes prompt again. De-escalation only — always safe, needs no approval. | None |

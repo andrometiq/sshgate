@@ -196,6 +196,7 @@ func run(mode, fixturePath, evidenceOut, timeout string, stdout, stderr io.Write
 		"SSHGATE_PROVISION_FIXTURE="+absFixture,
 		"SSHGATE_PROVISION_GATE_BIN="+gateBin,
 		"SSHGATE_PROVISION_CLI_BIN="+cliBin,
+		"SSHGATE_SIGNER_SOCK="+filepath.Join(tmpDir, "isolated-no-signer.sock"),
 	)
 
 	cmd := exec.Command("go", args...)
@@ -264,6 +265,9 @@ func judgeLeaves(stream []byte, exitCode int, procErr error, requiredLeaves []st
 		if err := json.Unmarshal(line, &ev); err != nil {
 			return nil, fmt.Errorf("malformed JSON at line %d: %w", lineNo, err)
 		}
+		if ev.Action == "" {
+			return nil, fmt.Errorf("empty Action in JSON event at line %d", lineNo)
+		}
 		if ev.Action == "build-fail" {
 			return nil, fmt.Errorf("build-fail in package %s", ev.Package)
 		}
@@ -317,6 +321,8 @@ func judgeLeaves(stream []byte, exitCode int, procErr error, requiredLeaves []st
 	reqSet := map[string]bool{}
 	for _, leaf := range requiredLeaves {
 		reqSet[leaf] = true
+	}
+	for _, leaf := range requiredLeaves {
 		st := tests[leaf]
 		if st == nil || !st.ran || st.terminal != "pass" {
 			return nil, fmt.Errorf("required leaf %s did not run and pass (state=%+v)", leaf, st)

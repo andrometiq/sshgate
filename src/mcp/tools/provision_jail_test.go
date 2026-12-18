@@ -1501,4 +1501,37 @@ func TestProvisionReviewRegressions(t *testing.T) {
 			t.Fatalf("did not observe expected revalidate (%v) and finalize (%v) scripts", sawRevalidate, sawFinalize)
 		}
 	})
+
+	t.Run("case_d_revoked_plain_key_refused_without_resurrection", func(t *testing.T) {
+		resetProvisionHooks(t)
+		cfg, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
+		host := newLocalShellHost(t, pub, "SHA256:revoked")
+		host.writeAuthKeys(plainPastedLine(t, pub))
+		// Operator removes the plain key from authorized_keys between SSH auth
+		// and ownership lock acquisition; Case D must refuse without staging
+		// or appending a forced entry for the revoked key.
+		provisionBeforeAcquireHook = func(_ context.Context, _ string) {
+			host.writeAuthKeys([]byte(""))
+		}
+		host.install()
+
+		_, err := Provision(context.Background(), cfg, ProvisionInput{
+			Alias:    "revoked",
+			Host:     "h.example.com",
+			User:     "u",
+			ReadOnly: true,
+		})
+		if err == nil || !strings.Contains(err.Error(), "no longer present as a plain bootstrap entry") {
+			t.Fatalf("err=%v; want Case D refusal for revoked plain key", err)
+		}
+		if akBytes, rerr := host.readAuthKeys(); rerr != nil || strings.TrimSpace(string(akBytes)) != "" {
+			t.Fatalf("revoked plain key was resurrected in authorized_keys: %q (err=%v)", string(akBytes), rerr)
+		}
+		if _, statErr := os.Stat(filepath.Join(host.homeDir, ".sshgate-gate")); !os.IsNotExist(statErr) {
+			t.Fatalf("~/.sshgate-gate created despite revoked plain key: %v", statErr)
+		}
+		if _, statErr := os.Stat(filepath.Join(host.homeDir, ".sshgate-provision.lock")); !os.IsNotExist(statErr) {
+			t.Fatalf("~/.sshgate-provision.lock leaked after Case D refusal: %v", statErr)
+		}
+	})
 }

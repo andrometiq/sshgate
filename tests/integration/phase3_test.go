@@ -157,12 +157,14 @@ func TestPhase3Provision_VerifyFailureRollsBack(t *testing.T) {
 	dedicatedPriv, dedicatedPub := generateStandaloneSSHKey(t)
 	pasteSSHGatePlainLine(t, dedicatedPub)
 
-	// DELIBERATELY hand Provision a DIFFERENT pubkey via SSHGatePubPath.
+	// DELIBERATELY hand Provision a DIFFERENT pubkey via SSHGatePubPath (and
+	// paste its plain line too so Case D post-lock revalidation sees it).
 	// rewriteAuthorizedKeys then gates the WRONG key and leaves the
 	// dedicated key's PLAIN line untouched — so the verify re-dial (with the
 	// dedicated key) lands on a bare shell, the empty-command probe returns
 	// no SSHGATE_OK, and Provision rolls back.
 	_, wrongPub := generateStandaloneSSHKey(t)
+	pasteSSHGatePlainLine(t, wrongPub)
 
 	gateBin := buildGateLinux(t)
 	_, gatePub := generateGateKeyPair(t)

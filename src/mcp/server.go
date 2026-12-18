@@ -584,6 +584,12 @@ func formatRunSummary(out tools.RunOutput) string {
 	var b strings.Builder
 	if out.Error != "" {
 		fmt.Fprintf(&b, "%s attempted; transport failed: %s (exit=%d)", out.Kind, out.Error, out.ExitCode)
+	} else if out.Denial != nil && out.ExitCode == 0 && out.Stdout == "" && out.Stderr == "" {
+		if out.Kind != "" {
+			fmt.Fprintf(&b, "%s denied (not executed)", out.Kind)
+		} else {
+			b.WriteString("denied (not executed)")
+		}
 	} else {
 		fmt.Fprintf(&b, "%s exit=%d", out.Kind, out.ExitCode)
 	}

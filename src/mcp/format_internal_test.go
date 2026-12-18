@@ -197,6 +197,17 @@ func TestFormatSummaries_EchoDenial(t *testing.T) {
 		t.Errorf("formatRunSummary missing denial echo: %q", got)
 	}
 
+	// Pre-exec local refusal (ExitCode==0, no stdout/stderr, Denial!=nil) must
+	// not emit a misleading "exit=0" header.
+	preExec := tools.RunOutput{
+		Kind:        "read",
+		Enforcement: "unknown",
+		Denial:      &tools.Denial{VerdictClass: tools.VerdictNetworkNeedsReason, Summary: "REASONREQ"},
+	}
+	if got := formatRunSummary(preExec); strings.Contains(got, "exit=0") || !strings.Contains(got, "read denied (not executed)") || !strings.Contains(got, "denial: REASONREQ") {
+		t.Errorf("formatRunSummary(pre-exec denial) = %q; want 'read denied (not executed)' without 'exit=0'", got)
+	}
+
 	// run_batch, whole-batch denied path.
 	batchDenied := tools.RunBatchOutput{
 		Server: "h1", Denied: true, Reason: "denied",

@@ -228,11 +228,11 @@ The MCP server gives the agent exactly thirteen tools:
 
 | Tool | What it does | Approval | Reason |
 |------|--------------|----------|--------|
-| `run` | Run one command on a server (`async:true` submits via Linux `sshgate-executor`) | Writes / reveals / `network:true`: one tap | Required for writes, reveals and `network:true` reads; none for plain reads |
+| `run` | Run one command on a server (`async:true` submits via Linux `sshgate-executor`) | Writes / reveals / signed `network:true`: one tap (`network:true` without `reveal` on an allow-pinned host uses the pin-authorized envelope with no tap) | Required for writes, reveals and `network:true` reads; none for plain reads |
 | `run_batch` | Run several commands in order (`async:true` submits via Linux `sshgate-executor`) | All writes in the batch share one tap | Required if the batch has any write; none for all-read batches |
 | `list_servers` | List registered servers and each one's tier | None | None |
 | `status` | Signer health, v2 approval & executor queue summaries, and reachability of every server | None | None |
-| `ping` | Cheap reachability check of one server | None | None |
+| `ping` | Cheap reachability check of one server plus `SSHGATE_JAIL` capability refresh | None | None |
 | `revoke_server` | Remove the gate and SSHGate's key from a server | One tap | Required |
 | `request_grant` | Ask for a standing grant: matching writes auto-sign for up to 24 hours | One tap to grant | Required |
 | `revoke_grant` | Drop a server's standing grant | None | None |

@@ -232,7 +232,7 @@ signing; `reveal` + `network` always stays signed and human-approved. On a
 `net=deny` (or unpinned) capable host, `run(network:true, reason:"...")`
 requires a human-approved signed network grant from a supported local signer
 (never standing-grant auto-signed, never silently retried or fallen back to an
-ordinary read). Signed network grants are single-use per window (bounded by the
+ordinary read). Signed network grants are single-command per approval (bounded by the
 existing Ed25519 signature TTL and host-key fingerprint binding; replay within
 the short validity window is subject to the same stateless-gate limit as signed
 writes) and are rejected for non-reads and daemon reads.
@@ -366,7 +366,7 @@ Small visible differences: files owned by users the jail does not map may list a
 `nobody`/`65534` (access is unchanged), and tools that need privileges the jail
 removes (`sudo`, `dmesg` on a restricted host, `iptables -L`) do not work.
 
-### Residual risks in phase 1 (accepted, stated plainly)
+### Residual risks (accepted, stated plainly)
 
 These are known gaps of the shipped jail. Some close in later phases of work
 item 1; others are outside what a read jail can promise.
@@ -724,6 +724,6 @@ operators who need the key off the agent's machine entirely.
 - [`security-readonly-bypass.md`](security-readonly-bypass.md) — the read-only
   bypass landscape and per-item CLOSED/open status.
 - [`BUILD-PLAN.md`](BUILD-PLAN.md) — what is built next, including the remaining
-  phases of the read jail (signed network grants, labels).
+  phases of the read jail (characterization, full fidelity, distro matrix, and enabling the kernel read-only label).
 - [`TESTING.md`](TESTING.md) — how the jail's protections are proved.
 - [`FUTURE.md`](FUTURE.md) — the honest limitations list and deferred directions.
