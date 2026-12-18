@@ -453,7 +453,7 @@ func TestProvision_Idempotent(t *testing.T) {
 		t.Error("Idempotent = false; want true when the restricted entry already exists")
 	}
 	for _, ev := range host.snapshotEvents() {
-		if ev.Kind == "upload" {
+		if ev.Kind == "upload" || ev.Kind == "run_stdin" {
 			t.Errorf("idempotent re-run performed upload %+v; want 0 uploads", ev)
 		}
 	}
@@ -491,7 +491,7 @@ func TestProvision_ProbeIdempotent_GateAnswers(t *testing.T) {
 		t.Error("Idempotent = false; want true when a gate answers the version probe")
 	}
 	for _, ev := range host.snapshotEvents() {
-		if ev.Kind == "upload" {
+		if ev.Kind == "upload" || ev.Kind == "run_stdin" {
 			t.Errorf("probe-idempotent re-run uploaded %+v; want 0", ev)
 		}
 		if ev.Kind == "run" && strings.Contains(ev.Cmd, "authorized_keys") {
@@ -918,7 +918,7 @@ func TestProvision_HIGH2_RollbackRestoreFailureEscalates(t *testing.T) {
 	host := newLocalShellHost(t, pub, "SHA256:high2restore")
 	host.writeAuthKeys(plainPastedLine(t, pub))
 	host.onRun = func(_ context.Context, _ bool, cmd string) (bool, []byte, []byte, error) {
-		if strings.Contains(cmd, `cp "$L/authkeys.bak" "$AK"`) {
+		if strings.Contains(cmd, `authkeys.restore.tmp`) {
 			return true, nil, []byte("restore failed"), &RemoteExitError{Code: 1, Stderr: "restore failed"}
 		}
 		return false, nil, nil, nil

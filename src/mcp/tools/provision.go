@@ -24,10 +24,10 @@ import (
 )
 
 // This file implements the HUMAN-ONLY CLI provisioning path (the `sshgate`
-// binary's `pubkey` and `add` subcommands). It lives in the tools package so
-// it can reuse the shared auto-setup machinery — runAutoSetup,
-// rewriteAuthorizedKeys, hasRestrictedEntryForKey, the backup + rollback, and
-// the bootstrapSession seam — rather than duplicating any of it.
+// binary's `pubkey`, `add`, and `xfer-rotate` subcommands). It lives in the
+// tools package so it can reuse rewriteAuthorizedKeys,
+// hasRestrictedEntryForKey, the account-wide remote ownership machinery in
+// provision_jail.go, and the bootstrapSession seam.
 //
 // Provision dials with the SSHGate dedicated key itself — the human has
 // already pasted its PLAIN public key into the target's authorized_keys
@@ -331,8 +331,9 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 	// Case A: Stale plain bootstrap connection now observes a completed
 	// installation (another attempt finished before we acquired the lock).
 	// Release ONLY our own unused lock, close the stale connection, and redial
-	// for nonmutating recovery.
-	if hasRestr && !hasPlain && st.gateDirState == "ok" && st.gateBinState == "ok" {
+	// for nonmutating recovery. Require gate.pub not to be unsafe so a corrupt
+	// or group/world-writable gate.pub falls through to Case C refusal.
+	if hasRestr && !hasPlain && st.gateDirState == "ok" && st.gateBinState == "ok" && st.gatePubState != "unsafe" {
 		if relErr := releaseRemoteOwnership(ctx, bootSess, own, true); relErr != nil {
 			return ProvisionOutput{}, fmt.Errorf("stale plain connection saw completed installation, and releasing unused lock failed: %w", relErr)
 		}
@@ -375,11 +376,23 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 		return ProvisionOutput{}, cause
 	}
 
-	// Case D: Fresh installation. Load local installation materials ONLY now.
+	// Case D: Fresh installation. Require that the pasted plain bootstrap key
+	// is still present in authorized_keys after revalidation, then load local
+	// installation materials ONLY now.
+	if !hasPlain {
+		relErr := releaseRemoteOwnership(ctx, bootSess, own, true)
+		cause := fmt.Errorf("SSHGate public key is no longer present as a plain bootstrap entry in %s:~/.ssh/authorized_keys after ownership revalidation; refusing fresh installation", in.Host)
+		if relErr != nil {
+			return ProvisionOutput{}, fmt.Errorf("%w (also failed to release unused lock: %v)", cause, relErr)
+		}
+		return ProvisionOutput{}, cause
+	}
 	gateBin, err := readLocalFile(cfg.GateBinaryPath, "gate binary",
 		"run `make install-local` to install the committed, CI-verified sshgate-gate-linux-amd64 (copied from dist/gate/, never rebuilt) into ~/.config/sshgate/bin/")
 	if err != nil {
-		_ = releaseRemoteOwnership(ctx, bootSess, own, true)
+		if relErr := releaseRemoteOwnership(ctx, bootSess, own, true); relErr != nil {
+			return ProvisionOutput{}, fmt.Errorf("%w (also failed to release unused lock: %v)", err, relErr)
+		}
 		return ProvisionOutput{}, err
 	}
 	var gatePubBytes []byte
@@ -387,7 +400,9 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 		gatePubBytes, err = readLocalFile(cfg.GatePubPath, "gate signing public key",
 			"no signer pubkey found; run /sshgate:setup tier-2 to generate it, or pass --read-only")
 		if err != nil {
-			_ = releaseRemoteOwnership(ctx, bootSess, own, true)
+			if relErr := releaseRemoteOwnership(ctx, bootSess, own, true); relErr != nil {
+				return ProvisionOutput{}, fmt.Errorf("%w (also failed to release unused lock: %v)", err, relErr)
+			}
 			return ProvisionOutput{}, err
 		}
 	}
@@ -443,7 +458,7 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 	// bootstrap connection, protected by the ownership guard.
 	var boxPubLine, idPubLine string
 	if !in.ReadOnly {
-		genCmd := ownershipGuardShell(own.token) + `"$HOME/.sshgate-gate/gate" genkeys`
+		genCmd := "set -eu\n" + ownershipGuardShell(own.token) + `"$HOME/.sshgate-gate/gate" genkeys`
 		outBytes, _, gerr := bootSess.Run(ctx, genCmd)
 		if gerr != nil {
 			if !isConfirmedRemoteOutcome(ctx, gerr) {
@@ -960,6 +975,18 @@ func RotateXferKeys(ctx context.Context, cfg provisionCfg, in RotateInput) (Rota
 		rb := rollbackOwnedAttempt(ctx, bootSess, own)
 		return RotateOutput{}, formatOwnedFailure(err, own, rb, user, host)
 	}
+	// Stale plain connection check: if authorized_keys no longer has an open
+	// plain line for the SSHGate key (e.g., another rotation already re-locked
+	// the host before we acquired ownership), release only our unused lock and
+	// refuse without running genkeys --rotate.
+	if !hasPlainLineForKey(st.authBytes, sshgatePub) {
+		relErr := releaseRemoteOwnership(ctx, bootSess, own, true)
+		cause := fmt.Errorf("server %q is no longer in an open plain-key rotation window after ownership revalidation (another rotation may already have completed); refusing without running genkeys --rotate", in.Alias)
+		if relErr != nil {
+			return RotateOutput{}, fmt.Errorf("%w (also failed to release unused lock: %v)", cause, relErr)
+		}
+		return RotateOutput{}, cause
+	}
 	if st.gateDirState != "ok" || st.gateBinState != "ok" || st.gatePubState != "valid_rw" {
 		rb := rollbackOwnedAttempt(ctx, bootSess, own)
 		return RotateOutput{}, formatOwnedFailure(
@@ -990,7 +1017,7 @@ func RotateXferKeys(ctx context.Context, cfg provisionCfg, in RotateInput) (Rota
 
 	// Regenerate transfer keys on the host over the still-plain shell under
 	// ownership guard. Never auto-retry on uncertain completion.
-	genCmd := ownershipGuardShell(own.token) + `"$HOME/.sshgate-gate/gate" genkeys --rotate`
+	genCmd := "set -eu\n" + ownershipGuardShell(own.token) + `"$HOME/.sshgate-gate/gate" genkeys --rotate`
 	outBytes, _, gerr := bootSess.Run(ctx, genCmd)
 	if gerr != nil {
 		if !isConfirmedRemoteOutcome(ctx, gerr) {
@@ -1086,52 +1113,6 @@ func XferKeysOnHost(ctx context.Context, cfg provisionCfg, alias string) (presen
 	return present, true
 }
 
-// provisionRollback runs the shared rollback after a Provision failure that
-// occurred AFTER authorized_keys was modified, then wraps cause in an
-// actionable, security-explicit error. Provision's backup is the human's
-// PLAIN pasted line — so a rollback restores the SSHGate key to FULL SHELL.
-// The human must be told that explicitly:
-//
-//   - On a clean restore: tell them the key is back to the plain full-shell
-//     line they pasted and how to remediate (remove it or re-run `sshgate add`).
-//   - On a FAILED restore: escalate — the host may now hold an un-restricted
-//     SSHGate key in an indeterminate state, so they must inspect it manually.
-//
-// host/user are included so the message names the exact file to fix.
-func provisionRollback(ctx context.Context, r *Runner, bootSess bootstrapSession, existing []byte, user, host string, cause error) error {
-	restoreErr := r.rollback(ctx, bootSess, existing != nil)
-	if restoreErr != nil {
-		return fmt.Errorf(
-			"provisioning failed (%w); ROLLBACK ALSO FAILED (%v) — manually inspect %s:~/.ssh/authorized_keys; it may contain an un-restricted SSHGate key (FULL SHELL) for %s@%s",
-			cause, restoreErr, host, user, host)
-	}
-	return fmt.Errorf(
-		"provisioning failed (%w); the SSHGate key on %s@%s has been rolled back to the PLAIN line you pasted, which grants FULL SHELL — remove that line from %s:~/.ssh/authorized_keys now, or re-run `sshgate add` to complete the lockdown",
-		cause, user, host, host)
-}
-
-// probeGateAnswers reports whether a live gate answered the unsigned
-// SSHGATE_VERSION verb (a plain shell fails it and reports false). It is the
-// bool-only wrapper over probeGateVersion for callers that don't need the tier
-// (RotateXferKeys).
-func probeGateAnswers(ctx context.Context, sess bootstrapSession) bool {
-	answered, _ := probeGateVersion(ctx, sess)
-	return answered
-}
-
-// probeGateVersion sends the unsigned SSHGATE_VERSION verb over the already-
-// dialed dedicated-key session and reports whether a live gate answered plus
-// its self-reported tier when present. Provision and RotateXferKeys use the
-// typed probeGateVersionTyped directly so busy (exit 75) and uncertain failures
-// never collapse into plain-shell setup.
-func probeGateVersion(ctx context.Context, sess bootstrapSession) (answered bool, tier string) {
-	res := probeGateVersionTyped(ctx, sess)
-	if res.kind == versionProbeLiveGate {
-		return true, res.tier
-	}
-	return false, ""
-}
-
 // parseProbedTier extracts the additive tier= token from a SSHGATE_VERSION reply
 // ("SSHGATE_VERSION rev=<v> tier=ro|rw"). It returns "ro" or "rw" for a
 // recognised value, or "" when the token is absent (old gate) or unrecognised —
@@ -1150,35 +1131,4 @@ func parseProbedTier(stdout string) string {
 		}
 	}
 	return ""
-}
-
-// verifyProvision re-dials the target with the (now gated) SSHGate key and
-// runs the empty-command SSHGATE_OK probe. It opens a FRESH connection so the
-// gate's forced command is exercised on a new session (the pre-rewrite
-// connection is still authenticated by the old plain entry). Returns nil on
-// SSHGATE_OK, an error otherwise.
-func verifyProvision(ctx context.Context, host string, port int, bootCfg *ssh.ClientConfig) error {
-	dialCtx, cancel := context.WithTimeout(ctx, bootstrapDialTimeout)
-	defer cancel()
-	// Dial on a COPY of the config. dialBootstrap (add_server.go) wraps and
-	// REPLACES cfg.HostKeyCallback in place to capture the fingerprint, so the
-	// caller's bootCfg has already been mutated by the first dial. Passing a
-	// shallow copy keeps the verify dial from depending on — or further
-	// mutating — that shared callback state. (HostKeyCallback is the only
-	// field dialBootstrap touches; the TOFU store it points at is the durable
-	// pin and is unaffected by the copy.)
-	cfgCopy := *bootCfg
-	sess, _, err := newBootstrapSession(dialCtx, host, port, &cfgCopy)
-	if err != nil {
-		return fmt.Errorf("verify re-dial: %w", err)
-	}
-	defer sess.Close()
-	probe, _, err := sess.Run(ctx, "")
-	if err != nil {
-		return fmt.Errorf("verify probe: %w (stdout=%q)", err, string(probe))
-	}
-	if !strings.Contains(string(probe), "SSHGATE_OK") {
-		return fmt.Errorf("verify probe did not return SSHGATE_OK (got %q)", string(probe))
-	}
-	return nil
 }

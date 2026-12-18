@@ -277,7 +277,7 @@ func TestProvisionStaleRevalidateEffect(t *testing.T) {
 	// If stale state was acted upon, Provision attempted fresh staging/upload
 	// instead of closing stale conn and recovering cleanly.
 	for _, ev := range host.snapshotEvents() {
-		if ev.Kind == "upload" || (ev.Kind == "run" && strings.Contains(ev.Cmd, `mkdir -m 0700 "$G"`)) {
+		if ev.Kind == "upload" || ev.Kind == "run_stdin" || (ev.Kind == "run" && strings.Contains(ev.Cmd, `mkdir -m 0700 "$G"`)) {
 			t.Fatalf("MUTATION-EFFECT stale-state-acted-upon\nstale bootstrap staged over completed installation: %+v (err=%v)", ev, err)
 		}
 	}
@@ -408,6 +408,10 @@ func TestProvisionPrematureReleaseEffect(t *testing.T) {
 	cfg, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
 	host := newLocalShellHost(t, pub, "SHA256:prem")
 	host.writeAuthKeys(plainPastedLine(t, pub))
+	sawLockAtBeforeInsert := false
+	provisionBeforeInsertHook = func(_ context.Context, _ string, _ string) {
+		sawLockAtBeforeInsert = host.lockExists()
+	}
 	host.onRun = func(_ context.Context, _ bool, cmd string) (bool, []byte, []byte, error) {
 		if strings.Contains(cmd, `" genkeys`) {
 			return true, nil, nil, &ssh.ExitMissingError{}
@@ -423,6 +427,27 @@ func TestProvisionPrematureReleaseEffect(t *testing.T) {
 	})
 	if !host.lockExists() {
 		t.Fatalf("MUTATION-EFFECT marker-removed-before-complete\n~/.sshgate-provision.lock was removed despite uncertain remote genkeys completion")
+	}
+
+	// Also prove a normal read-only run keeps the lock held across the
+	// mid-transaction barrier (before registry insertion completes).
+	host2 := newLocalShellHost(t, pub, "SHA256:prem2")
+	host2.writeAuthKeys(plainPastedLine(t, pub))
+	sawLockAtBeforeInsert = false
+	provisionBeforeInsertHook = func(_ context.Context, _ string, _ string) {
+		sawLockAtBeforeInsert = host2.lockExists()
+	}
+	host2.install()
+	if _, err := Provision(context.Background(), cfg, ProvisionInput{
+		Alias:    "prem-mid",
+		Host:     "h2.example.com",
+		User:     "u",
+		ReadOnly: true,
+	}); err != nil {
+		t.Fatalf("mid-transaction control failed: %v", err)
+	}
+	if !sawLockAtBeforeInsert {
+		t.Fatalf("MUTATION-EFFECT marker-removed-before-complete\n~/.sshgate-provision.lock was released before registry insertion")
 	}
 }
 
@@ -772,7 +797,7 @@ func TestProvisionIdempotentWriteEffect(t *testing.T) {
 		ReadOnly: true,
 	})
 	for _, ev := range host.snapshotEvents() {
-		if ev.Kind == "upload" || strings.Contains(ev.Cmd, "mkdir -m 0700") || strings.Contains(ev.Cmd, "doctor") {
+		if ev.Kind == "upload" || ev.Kind == "run_stdin" || strings.Contains(ev.Cmd, "mkdir -m 0700") || strings.Contains(ev.Cmd, "doctor") {
 			t.Fatalf("MUTATION-EFFECT idempotent-mutated\nrecovery ran mutating command %+v", ev)
 		}
 	}

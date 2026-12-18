@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -493,6 +494,35 @@ func (o *remoteOwnership) journalJSON() string {
 	return string(b)
 }
 
+var (
+	devInoPattern    = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
+	hexTokenPattern  = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	sha256HexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	octalModePattern = regexp.MustCompile(`^[0-7]{3,4}$`)
+	stageFilePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
+func validateOwnershipToken(token string) error {
+	if !hexTokenPattern.MatchString(token) {
+		return fmt.Errorf("invalid ownership token %q", token)
+	}
+	return nil
+}
+
+func validateDevIno(devIno string) error {
+	if !devInoPattern.MatchString(devIno) {
+		return fmt.Errorf("invalid remote dev:ino identity %q", devIno)
+	}
+	return nil
+}
+
+func validateSHA256Hex(sum string) error {
+	if !sha256HexPattern.MatchString(sum) {
+		return fmt.Errorf("invalid sha256 hex digest %q", sum)
+	}
+	return nil
+}
+
 func newOwnershipToken() (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -559,7 +589,7 @@ func acquireRemoteOwnership(ctx context.Context, sess bootstrapSession, op strin
 		op:        op,
 		createdAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	cmd := "umask 077\nL=\"$HOME/.sshgate-provision.lock\"\n" +
+	cmd := "set -eu\numask 077\nL=\"$HOME/.sshgate-provision.lock\"\n" +
 		acquireLockDirCmd() + " || { echo \"sshgate-provision: lock exists\" >&2; exit 75; }\n" +
 		fmt.Sprintf(`[ ! -L "$L" ] && [ -d "$L" ] && [ "$(stat -c '%%u:%%a' "$L")" = "$(id -u):700" ] || { echo "sshgate-provision: lock verification failed" >&2; exit %d; }`, remoteOwnershipLostExit) + "\n" +
 		writeOwnerJournalShell(own.journalJSON())
@@ -617,7 +647,7 @@ func observePreLockPlainState(ctx context.Context, sess bootstrapSession) revali
 	if ctx.Err() != nil {
 		return revalidatedRemoteState{gateDirState: "absent", authSHA: "absent"}
 	}
-	body := posixHelpers + `
+	body := "set -eu\n" + posixHelpers + `
 AK="$HOME/.ssh/authorized_keys"
 if [ -f "$AK" ] && [ ! -L "$AK" ]; then
   echo "AUTH_STATE=present"
@@ -661,6 +691,9 @@ func revalidateRemoteState(ctx context.Context, sess bootstrapSession, own *remo
 		own.uncertain = true
 		return revalidatedRemoteState{}, ctx.Err()
 	}
+	if err := validateOwnershipToken(own.token); err != nil {
+		return revalidatedRemoteState{}, err
+	}
 	body := posixHelpers + `
 umask 077
 SELF_UID="$(id -u)"
@@ -669,10 +702,11 @@ AK="$HOME/.ssh/authorized_keys"
 if [ -L "$AK" ]; then
   echo "AUTH_STATE=unsafe"
 elif [ -f "$AK" ]; then
+  cp "$AK" "$L/authkeys.bak"
+  chmod 600 "$L/authkeys.bak"
   echo "AUTH_STATE=present"
-  echo "AUTH_SHA=$(sg_sha256 "$AK")"
-  cp "$AK" "$L/authkeys.bak" && chmod 600 "$L/authkeys.bak"
-  echo "AUTH_B64=$(sg_b64 "$AK")"
+  echo "AUTH_SHA=$(sg_sha256 "$L/authkeys.bak")"
+  echo "AUTH_B64=$(sg_b64 "$L/authkeys.bak")"
 elif [ -e "$AK" ]; then
   echo "AUTH_STATE=unsafe"
 else
@@ -730,7 +764,7 @@ else
   echo "PIN_STATE=absent"
 fi
 `
-	cmd := ownershipGuardShell(own.token) + body
+	cmd := "set -eu\n" + ownershipGuardShell(own.token) + body
 	stdout, _, err := sess.Run(ctx, cmd)
 	if err != nil {
 		if !isConfirmedRemoteOutcome(ctx, err) {
@@ -839,7 +873,10 @@ func syncOwnerJournal(ctx context.Context, sess bootstrapSession, own *remoteOwn
 		own.uncertain = true
 		return ctx.Err()
 	}
-	cmd := ownershipGuardShell(own.token) + "umask 077\n" + writeOwnerJournalShell(own.journalJSON())
+	if err := validateOwnershipToken(own.token); err != nil {
+		return err
+	}
+	cmd := "set -eu\n" + ownershipGuardShell(own.token) + "umask 077\n" + writeOwnerJournalShell(own.journalJSON())
 	if _, _, err := sess.Run(ctx, cmd); err != nil {
 		if !isConfirmedRemoteOutcome(ctx, err) {
 			own.uncertain = true
@@ -881,6 +918,9 @@ func parseStat3(s string) (uid string, mode uint64, devIno string, ok bool) {
 	if err != nil {
 		return "", 0, "", false
 	}
+	if !devInoPattern.MatchString(parts[2]) {
+		return "", 0, "", false
+	}
 	return parts[0], m, parts[2], true
 }
 
@@ -888,13 +928,45 @@ func parseStat3(s string) (uid string, mode uint64, devIno string, ok bool) {
 // Owned staging, busy-guard proof, finalization, rollback, and release
 // ---------------------------------------------------------------------
 
+// uploadOwnedFile streams body into an attempt-private file inside
+// ~/.sshgate-provision.lock ONLY after verifying lock directory identity,
+// uid/0700 mode, and ownership token on the remote host under set -eu and
+// umask 077.
+func uploadOwnedFile(ctx context.Context, sess bootstrapSession, own *remoteOwnership, body []byte, stageFile, mode string) error {
+	if ctx.Err() != nil {
+		own.uncertain = true
+		return ctx.Err()
+	}
+	if err := validateOwnershipToken(own.token); err != nil {
+		return err
+	}
+	if !stageFilePattern.MatchString(stageFile) || strings.Contains(stageFile, "..") {
+		return fmt.Errorf("invalid stage file name %q", stageFile)
+	}
+	if !octalModePattern.MatchString(mode) {
+		return fmt.Errorf("invalid file mode %q", mode)
+	}
+	cmd := "set -eu\numask 077\n" + ownershipGuardShell(own.token) +
+		fmt.Sprintf("cat > \"$L/%s\"\nchmod %s \"$L/%s\"\n", stageFile, mode, stageFile)
+	if _, _, err := sess.RunWithStdin(ctx, cmd, bytes.NewReader(body)); err != nil {
+		if !isConfirmedRemoteOutcome(ctx, err) {
+			own.uncertain = true
+		}
+		return err
+	}
+	return nil
+}
+
 func stageFreshGateOwned(ctx context.Context, sess bootstrapSession, own *remoteOwnership, gateBin, gatePubBytes []byte) error {
 	if ctx.Err() != nil {
 		own.uncertain = true
 		return ctx.Err()
 	}
+	if err := validateOwnershipToken(own.token); err != nil {
+		return err
+	}
 	// Step 1: Exclusively create ~/.sshgate-gate (mode 0700) and record dev:ino.
-	mkdirCmd := ownershipGuardShell(own.token) + `umask 077
+	mkdirCmd := "set -eu\n" + ownershipGuardShell(own.token) + `umask 077
 G="$HOME/.sshgate-gate"
 mkdir -m 0700 "$G"
 [ ! -L "$G" ] && [ -d "$G" ] && [ "$(stat -c '%u:%a' "$G")" = "$(id -u):700" ]
@@ -908,9 +980,9 @@ echo "GATE_DEVINO=$(stat -c '%d:%i' "$G")"
 		return fmt.Errorf("create ~/.sshgate-gate: %w", err)
 	}
 	devIno := parseKeyValueLines(stdout)["GATE_DEVINO"]
-	if devIno == "" {
+	if err := validateDevIno(devIno); err != nil {
 		own.uncertain = true
-		return errors.New("create ~/.sshgate-gate: missing dev:ino identity")
+		return fmt.Errorf("create ~/.sshgate-gate: %w", err)
 	}
 	own.gateDirCreated = true
 	own.gateDevIno = devIno
@@ -918,20 +990,19 @@ echo "GATE_DEVINO=$(stat -c '%d:%i' "$G")"
 		return err
 	}
 
-	// Step 2: Upload gate binary to attempt-private staging path inside lockdir,
-	// then atomically move into ~/.sshgate-gate/gate under ownership check.
-	gateStagePath := fmt.Sprintf("%s/gate.%s.stage", remoteProvisionLockDir, own.token)
-	if err := sess.Upload(ctx, gateBin, gateStagePath, "755"); err != nil {
-		if !isConfirmedRemoteOutcome(ctx, err) {
-			own.uncertain = true
-		}
+	// Step 2: Stream gate binary into attempt-private staging path under
+	// ownership guard, then atomically move into ~/.sshgate-gate/gate with
+	// permissions already set.
+	gateStageFile := fmt.Sprintf("gate.%s.stage", own.token)
+	if err := uploadOwnedFile(ctx, sess, own, gateBin, gateStageFile, "755"); err != nil {
 		return fmt.Errorf("upload gate binary: %w", err)
 	}
-	moveGateCmd := ownershipGuardShell(own.token) + fmt.Sprintf(
+	moveGateCmd := "set -eu\n" + ownershipGuardShell(own.token) + fmt.Sprintf(
 		`G="$HOME/.sshgate-gate"
 [ ! -L "$G" ] && [ -d "$G" ] && [ "$(stat -c '%%d:%%i' "$G")" = "%s" ] || { echo "sshgate-provision: gate dir identity changed" >&2; exit %d; }
-mv "$L/gate.%s.stage" "$G/gate" && chmod 755 "$G/gate"
-`, own.gateDevIno, remoteOwnershipLostExit, own.token)
+chmod 755 "$L/%s"
+mv "$L/%s" "$G/gate"
+`, own.gateDevIno, remoteOwnershipLostExit, gateStageFile, gateStageFile)
 	if _, _, err := sess.Run(ctx, moveGateCmd); err != nil {
 		if !isConfirmedRemoteOutcome(ctx, err) {
 			own.uncertain = true
@@ -939,20 +1010,19 @@ mv "$L/gate.%s.stage" "$G/gate" && chmod 755 "$G/gate"
 		return fmt.Errorf("install gate binary: %w", err)
 	}
 
-	// Step 3: Upload gate.pub (Tier-2 only) through attempt-private path.
+	// Step 3: Stream gate.pub (Tier-2 only) under ownership guard and move
+	// atomically with final mode already set.
 	if gatePubBytes != nil {
-		pubStagePath := fmt.Sprintf("%s/gatepub.%s.stage", remoteProvisionLockDir, own.token)
-		if err := sess.Upload(ctx, gatePubBytes, pubStagePath, "644"); err != nil {
-			if !isConfirmedRemoteOutcome(ctx, err) {
-				own.uncertain = true
-			}
+		pubStageFile := fmt.Sprintf("gatepub.%s.stage", own.token)
+		if err := uploadOwnedFile(ctx, sess, own, gatePubBytes, pubStageFile, "644"); err != nil {
 			return fmt.Errorf("upload gate.pub: %w", err)
 		}
-		movePubCmd := ownershipGuardShell(own.token) + fmt.Sprintf(
+		movePubCmd := "set -eu\n" + ownershipGuardShell(own.token) + fmt.Sprintf(
 			`G="$HOME/.sshgate-gate"
 [ ! -L "$G" ] && [ -d "$G" ] && [ "$(stat -c '%%d:%%i' "$G")" = "%s" ] || { echo "sshgate-provision: gate dir identity changed" >&2; exit %d; }
-mv "$L/gatepub.%s.stage" "$G/gate.pub" && chmod 644 "$G/gate.pub"
-`, own.gateDevIno, remoteOwnershipLostExit, own.token)
+chmod 644 "$L/%s"
+mv "$L/%s" "$G/gate.pub"
+`, own.gateDevIno, remoteOwnershipLostExit, pubStageFile, pubStageFile)
 		if _, _, err := sess.Run(ctx, movePubCmd); err != nil {
 			if !isConfirmedRemoteOutcome(ctx, err) {
 				own.uncertain = true
@@ -971,7 +1041,10 @@ func verifyGateBusyGuard(ctx context.Context, sess bootstrapSession, own *remote
 		own.uncertain = true
 		return ctx.Err()
 	}
-	cmd := ownershipGuardShell(own.token) + `SSH_ORIGINAL_COMMAND=SSHGATE_VERSION "$HOME/.sshgate-gate/gate"`
+	if err := validateOwnershipToken(own.token); err != nil {
+		return err
+	}
+	cmd := "set -eu\n" + ownershipGuardShell(own.token) + `SSH_ORIGINAL_COMMAND=SSHGATE_VERSION "$HOME/.sshgate-gate/gate"`
 	stdout, stderr, err := sess.Run(ctx, cmd)
 	if ctx.Err() != nil {
 		own.uncertain = true
@@ -1011,7 +1084,13 @@ func runDoctorPinOwned(ctx context.Context, sess bootstrapSession, own *remoteOw
 		own.uncertain = true
 		return -1, nil, ctx.Err()
 	}
-	cmd := ownershipGuardShell(own.token) + fmt.Sprintf(`"$HOME/.sshgate-gate/gate" doctor --pin --net=%s --json`, wantNet)
+	if err := validateOwnershipToken(own.token); err != nil {
+		return -1, nil, err
+	}
+	if wantNet != "deny" && wantNet != "allow" {
+		return -1, nil, fmt.Errorf("invalid --net policy %q", wantNet)
+	}
+	cmd := "set -eu\n" + ownershipGuardShell(own.token) + fmt.Sprintf(`"$HOME/.sshgate-gate/gate" doctor --pin --net=%s --json`, wantNet)
 	stdout, _, err := sess.Run(ctx, cmd)
 	if ctx.Err() != nil {
 		own.uncertain = true
@@ -1049,12 +1128,18 @@ func finalizeAuthorizedKeysOwned(ctx context.Context, sess bootstrapSession, own
 		return ctx.Err()
 	}
 
-	writtenSHA := sha256HexBytes(rewritten)
-	stagePath := fmt.Sprintf("%s/authkeys.%s.new", remoteProvisionLockDir, own.token)
-	if err := sess.Upload(ctx, rewritten, stagePath, "600"); err != nil {
-		if !isConfirmedRemoteOutcome(ctx, err) {
-			own.uncertain = true
+	if err := validateOwnershipToken(own.token); err != nil {
+		return err
+	}
+	if own.preAuthPresent {
+		if err := validateSHA256Hex(own.preAuthSHA); err != nil {
+			return fmt.Errorf("finalize authorized_keys: %w", err)
 		}
+	}
+
+	writtenSHA := sha256HexBytes(rewritten)
+	stageFile := fmt.Sprintf("authkeys.%s.new", own.token)
+	if err := uploadOwnedFile(ctx, sess, own, rewritten, stageFile, "600"); err != nil {
 		return fmt.Errorf("upload staged authorized_keys: %w", err)
 	}
 
@@ -1063,12 +1148,13 @@ func finalizeAuthorizedKeysOwned(ctx context.Context, sess bootstrapSession, own
 	if own.preAuthPresent {
 		preCheck = fmt.Sprintf(`[ -f "$AK" ] && [ ! -L "$AK" ] && [ "$(sg_sha256 "$AK")" = "%s" ] || { echo "sshgate-provision: authorized_keys changed since revalidation" >&2; exit 78; }`, own.preAuthSHA)
 	}
-	cmd := ownershipGuardShell(own.token) + posixHelpers + "umask 077\nAK=\"$HOME/.ssh/authorized_keys\"\n" +
+	cmd := "set -eu\n" + ownershipGuardShell(own.token) + posixHelpers + "umask 077\nAK=\"$HOME/.ssh/authorized_keys\"\n" +
 		writeOwnerJournalShell(own.journalJSON()) +
 		preCheck + "\n" +
 		fmt.Sprintf(`mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-mv "$L/authkeys.%s.new" "$AK" && chmod 600 "$AK"
-`, own.token)
+chmod 600 "$L/%s"
+mv "$L/%s" "$AK"
+`, stageFile, stageFile)
 
 	if _, _, err := sess.Run(ctx, cmd); err != nil {
 		if !isConfirmedRemoteOutcome(ctx, err) {
@@ -1100,7 +1186,10 @@ func releaseRemoteOwnership(ctx context.Context, sess bootstrapSession, own *rem
 	if !canReleaseRemoteOwnership(ctx, own, transactionResolved) {
 		return errors.New("ownership release withheld: transaction unresolved or uncertain")
 	}
-	cmd := cleanupOwnershipGuardShell(own.token) + `rm -rf "$L"`
+	if err := validateOwnershipToken(own.token); err != nil {
+		return err
+	}
+	cmd := "set -eu\n" + cleanupOwnershipGuardShell(own.token) + `rm -rf "$L"`
 	if _, _, err := sess.Run(ctx, cmd); err != nil {
 		if !isConfirmedRemoteOutcome(ctx, err) {
 			own.uncertain = true
@@ -1142,48 +1231,64 @@ func rollbackOwnedAttempt(ctx context.Context, sess bootstrapSession, own *remot
 	}
 
 	var errs []string
+	if err := validateOwnershipToken(own.token); err != nil {
+		own.uncertain = true
+		rep.err = err
+		return rep
+	}
 	if own.authKeysMutated && own.writtenAuthSHA != "" {
-		restoreAction := `rm -f "$AK"`
-		if own.preAuthPresent {
-			restoreAction = `cp "$L/authkeys.bak" "$AK" && chmod 600 "$AK"`
-		}
-		restoreCmd := cleanupOwnershipGuardShell(own.token) + posixHelpers +
-			"umask 077\nAK=\"$HOME/.ssh/authorized_keys\"\n" +
-			conditionalRestoreCheckShell(own.writtenAuthSHA) + "\n" +
-			restoreAction + "\n"
-		if _, _, err := sess.Run(ctx, restoreCmd); err != nil {
-			code, _, confirmed := remoteExitStatus(err)
-			if !isConfirmedRemoteOutcome(ctx, err) {
-				own.uncertain = true
-			}
-			if confirmed && code == remoteAuthDivergedExit {
-				rep.authConflict = true
-				own.uncertain = true
-			}
+		if err := validateSHA256Hex(own.writtenAuthSHA); err != nil {
+			own.uncertain = true
 			errs = append(errs, fmt.Sprintf("restore authorized_keys: %v", err))
 		} else {
-			rep.authRestored = true
+			restoreAction := `rm -f "$AK"`
+			if own.preAuthPresent {
+				restoreAction = `cp "$L/authkeys.bak" "$L/authkeys.restore.tmp" && chmod 600 "$L/authkeys.restore.tmp" && mv "$L/authkeys.restore.tmp" "$AK"`
+			}
+			restoreCmd := "set -eu\n" + cleanupOwnershipGuardShell(own.token) + posixHelpers +
+				"umask 077\nAK=\"$HOME/.ssh/authorized_keys\"\n" +
+				conditionalRestoreCheckShell(own.writtenAuthSHA) + "\n" +
+				restoreAction + "\n"
+			if _, _, err := sess.Run(ctx, restoreCmd); err != nil {
+				code, _, confirmed := remoteExitStatus(err)
+				if !isConfirmedRemoteOutcome(ctx, err) {
+					own.uncertain = true
+				}
+				if confirmed && code == remoteAuthDivergedExit {
+					rep.authConflict = true
+					own.uncertain = true
+				}
+				errs = append(errs, fmt.Sprintf("restore authorized_keys: %v", err))
+			} else {
+				rep.authRestored = true
+			}
 		}
 	}
 
 	// Only fresh attempts that exclusively created ~/.sshgate-gate may remove it,
-	// and only while dev:ino still matches. Preservation repair and rotation
-	// NEVER remove an existing gate directory.
-	if !own.gateExisted && own.gateDirCreated && own.gateDevIno != "" {
-		rmGateCmd := cleanupOwnershipGuardShell(own.token) + fmt.Sprintf(
-			`G="$HOME/.sshgate-gate"
+	// only while dev:ino still matches, and NEVER after an auth conflict,
+	// failed authorized_keys restore, or uncertain remote outcome (deleting
+	// ~/.sshgate-gate while authorized_keys still points to it breaks the gate).
+	if !own.uncertain && ctx.Err() == nil && !rep.authConflict && (!own.authKeysMutated || rep.authRestored) && !own.gateExisted && own.gateDirCreated && own.gateDevIno != "" {
+		if err := validateDevIno(own.gateDevIno); err != nil {
+			own.uncertain = true
+			errs = append(errs, fmt.Sprintf("remove owned gate dir: %v", err))
+		} else {
+			rmGateCmd := "set -eu\n" + cleanupOwnershipGuardShell(own.token) + fmt.Sprintf(
+				`G="$HOME/.sshgate-gate"
 if [ -e "$G" ] || [ -L "$G" ]; then
   [ ! -L "$G" ] && [ -d "$G" ] && [ "$(stat -c '%%d:%%i' "$G")" = "%s" ] || { echo "sshgate-provision: gate dir identity changed; refusing removal" >&2; exit %d; }
   rm -rf "$G"
 fi
 `, own.gateDevIno, remoteOwnershipLostExit)
-		if _, _, err := sess.Run(ctx, rmGateCmd); err != nil {
-			if !isConfirmedRemoteOutcome(ctx, err) {
-				own.uncertain = true
+			if _, _, err := sess.Run(ctx, rmGateCmd); err != nil {
+				if !isConfirmedRemoteOutcome(ctx, err) {
+					own.uncertain = true
+				}
+				errs = append(errs, fmt.Sprintf("remove owned gate dir: %v", err))
+			} else {
+				rep.gateRemoved = true
 			}
-			errs = append(errs, fmt.Sprintf("remove owned gate dir: %v", err))
-		} else {
-			rep.gateRemoved = true
 		}
 	}
 

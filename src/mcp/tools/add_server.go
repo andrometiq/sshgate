@@ -98,12 +98,8 @@ type AddServerConfig = addServerCfg
 const remoteGateDir = "~/.sshgate-gate"
 const remoteGateBin = "~/.sshgate-gate/gate"
 const remoteGatePub = "~/.sshgate-gate/gate.pub"
-const remoteGatePin = "~/.sshgate-gate/jail"
 const remoteAuthKeys = "~/.ssh/authorized_keys"
-const remoteAuthKeysBackup = "~/.ssh/authorized_keys.sshgate-backup"
 const remoteProvisionLockDir = "~/.sshgate-provision.lock"
-const remoteProvisionOwnerFile = "~/.sshgate-provision.lock/owner.json"
-const remoteProvisionAuthBak = "~/.sshgate-provision.lock/authkeys.bak"
 
 // RemoteExitError wraps a confirmed non-zero exit status from a remote SSH
 // command or upload. Unlike transport errors, timeouts, or *ssh.ExitMissingError,
@@ -199,28 +195,33 @@ const bootstrapDialTimeout = 20 * time.Second
 //
 // The method set is deliberately matched to the current call sites and
 // nothing more:
-//   - Run mirrors runSSH(ctx, client, cmd) — used for the
-//     authorized_keys idempotency probe, mkdir, backup, and rollback.
-//   - Upload mirrors uploadFile(ctx, client, body, remotePath, mode) —
-//     used for the gate binary, gate.pub, and the rewritten
-//     authorized_keys.
+//   - Run mirrors runSSH(ctx, client, cmd) — used for probes, ownership
+//     guards, revalidation, doctor, finalization, and rollback.
+//   - RunWithStdin mirrors runSSHWithStdin(ctx, client, cmd, stdin) — used for
+//     ownership-guarded file staging over stdin.
+//   - Upload mirrors uploadFile(ctx, client, body, remotePath, mode).
 //   - Close mirrors *ssh.Client.Close — the deferred connection teardown.
 type bootstrapSession interface {
 	Run(ctx context.Context, cmd string) (stdout, stderr []byte, err error)
+	RunWithStdin(ctx context.Context, cmd string, stdin io.Reader) (stdout, stderr []byte, err error)
 	Upload(ctx context.Context, body []byte, remotePath, mode string) error
 	Close() error
 }
 
 // sshBootstrapSession is the production bootstrapSession: a thin wrapper
-// over a connected *ssh.Client. Run/Upload forward to the package functions
-// runSSH / uploadFile; Close forwards to the client. The indirection exists
-// solely so tests can swap in an in-memory fake.
+// over a connected *ssh.Client. Run/RunWithStdin/Upload forward to the package
+// functions runSSH / runSSHWithStdin / uploadFile; Close forwards to the
+// client. The indirection exists solely so tests can swap in an in-memory fake.
 type sshBootstrapSession struct {
 	client *ssh.Client
 }
 
 func (s *sshBootstrapSession) Run(ctx context.Context, cmd string) ([]byte, []byte, error) {
 	return runSSH(ctx, s.client, cmd)
+}
+
+func (s *sshBootstrapSession) RunWithStdin(ctx context.Context, cmd string, stdin io.Reader) ([]byte, []byte, error) {
+	return runSSHWithStdin(ctx, s.client, cmd, stdin)
 }
 
 func (s *sshBootstrapSession) Upload(ctx context.Context, body []byte, remotePath, mode string) error {
@@ -246,105 +247,6 @@ var newBootstrapSession = func(ctx context.Context, host string, port int, cfg *
 		return nil, "", err
 	}
 	return &sshBootstrapSession{client: client}, fingerprint, nil
-}
-
-// runAutoSetup executes steps 1–5 of the auto-setup flow (mkdir,
-// upload, backup, rewrite authorized_keys). On any failure, it
-// restores authorized_keys from the backup and removes ~/.sshgate-gate/.
-//
-// When gatePubBytes is nil, the gate.pub upload step is skipped
-// — the remote runs in tier-1 read-only mode (gate's keystore
-// treats missing pubkey as "no signer configured"; reads execute,
-// writes are denied at the gate).
-func (r *Runner) runAutoSetup(
-	ctx context.Context, bootSess bootstrapSession,
-	gateBin, gatePubBytes []byte,
-	sshgatePub ssh.PublicKey, existingAuthKeys []byte,
-) error {
-	// Step 1: ensure ~/.sshgate-gate/ exists with the right perms.
-	if _, _, err := bootSess.Run(ctx,
-		"mkdir -p "+remoteGateDir+" && chmod 700 "+remoteGateDir,
-	); err != nil {
-		return fmt.Errorf("tools: mkdir .gate: %w", err)
-	}
-
-	// Step 2: upload gate binary.
-	if err := bootSess.Upload(ctx, gateBin, remoteGateBin, "755"); err != nil {
-		r.rollbackPartial(ctx, bootSess, existingAuthKeys, false /* authKeysRewritten */)
-		return fmt.Errorf("tools: upload gate: %w", err)
-	}
-
-	// Step 3: upload gate.pub (skipped in tier-1 read-only mode).
-	if gatePubBytes != nil {
-		if err := bootSess.Upload(ctx, gatePubBytes, remoteGatePub, "644"); err != nil {
-			r.rollbackPartial(ctx, bootSess, existingAuthKeys, false)
-			return fmt.Errorf("tools: upload gate.pub: %w", err)
-		}
-	}
-
-	// Step 4: backup authorized_keys (no-op if already exists).
-	if _, _, err := bootSess.Run(ctx,
-		// Use -n on cp via test; do not overwrite an existing backup
-		// (we want to preserve the ORIGINAL state, not the most recent
-		// pre-rewrite state, in case of repeated runs).
-		"mkdir -p ~/.ssh && touch "+remoteAuthKeys+
-			" && if [ ! -f "+remoteAuthKeysBackup+" ]; then cp "+remoteAuthKeys+" "+remoteAuthKeysBackup+"; fi",
-	); err != nil {
-		r.rollbackPartial(ctx, bootSess, existingAuthKeys, false)
-		return fmt.Errorf("tools: backup authorized_keys: %w", err)
-	}
-
-	// Step 5: rewrite authorized_keys for the sshgate dedicated key.
-	rewritten, err := rewriteAuthorizedKeys(existingAuthKeys, sshgatePub, remoteGateBin)
-	if err != nil {
-		r.rollbackPartial(ctx, bootSess, existingAuthKeys, false)
-		return fmt.Errorf("tools: build authorized_keys: %w", err)
-	}
-	if err := bootSess.Upload(ctx, rewritten, remoteAuthKeys, "600"); err != nil {
-		r.rollbackPartial(ctx, bootSess, existingAuthKeys, true)
-		return fmt.Errorf("tools: write authorized_keys: %w", err)
-	}
-	return nil
-}
-
-// rollbackPartial cleans up after a mid-setup failure. authKeysRewritten
-// indicates whether the rewrite finished (in which case the backup
-// must be restored to undo it). Errors here are logged-implicitly via
-// nil-discard; the caller already has a primary error to surface.
-func (r *Runner) rollbackPartial(ctx context.Context, c bootstrapSession, original []byte, authKeysRewritten bool) {
-	if authKeysRewritten {
-		// Try the backup first; if that fails for some reason, write
-		// the captured original directly.
-		_, _, _ = c.Run(ctx,
-			"if [ -f "+remoteAuthKeysBackup+" ]; then cp "+remoteAuthKeysBackup+" "+remoteAuthKeys+
-				" && chmod 600 "+remoteAuthKeys+"; fi")
-		if original != nil {
-			_ = c.Upload(ctx, original, remoteAuthKeys, "600")
-		}
-	}
-	_, _, _ = c.Run(ctx, "rm -rf "+remoteGateDir)
-}
-
-// rollback is the post-verify rollback path: the auto-setup completed
-// but the verification probe failed. We restore authorized_keys from
-// the backup and remove ~/.sshgate-gate/. The hadOriginal flag is reserved
-// for future granularity (e.g. distinguishing "no original file" from
-// "original was empty") — today both cases collapse to restore-or-noop.
-//
-// It returns the error (if any) from the authorized_keys RESTORE step.
-// Provision uses it to decide whether to escalate its remediation message:
-// for the CLI path the "backup" is the human's PLAIN pasted line, so a
-// restore failure can leave an un-restricted SSHGate key on the host and the
-// human must be told. The gate-dir removal error is intentionally not
-// surfaced — a leftover ~/.sshgate-gate/ is harmless next to a
-// correctly-restricted key.
-func (r *Runner) rollback(ctx context.Context, c bootstrapSession, hadOriginal bool) error {
-	_ = hadOriginal
-	_, _, restoreErr := c.Run(ctx,
-		"if [ -f "+remoteAuthKeysBackup+" ]; then cp "+remoteAuthKeysBackup+" "+remoteAuthKeys+
-			" && chmod 600 "+remoteAuthKeys+"; fi")
-	_, _, _ = c.Run(ctx, "rm -rf "+remoteGateDir)
-	return restoreErr
 }
 
 // readLocalFile reads path with a helpful error envelope. The error
@@ -456,9 +358,18 @@ func dialBootstrap(ctx context.Context, host string, port int, cfg *ssh.ClientCo
 }
 
 // runSSH executes cmd in a fresh session on client and returns its
-// stdout and stderr. A non-zero exit is surfaced as an error wrapping
-// "exit N: <stderr>" so callers can react without parsing.
+// stdout and stderr. A non-zero exit is surfaced as *RemoteExitError
+// so callers can distinguish confirmed exits from transport uncertainty.
 func runSSH(ctx context.Context, client *ssh.Client, cmd string) ([]byte, []byte, error) {
+	return runSSHWithStdin(ctx, client, cmd, nil)
+}
+
+// runSSHWithStdin executes cmd in a fresh session on client, optionally
+// streaming stdin to the remote process. Wait status is evaluated BEFORE any
+// stdin write error so an early remote rejection (e.g. exit 76 ownership guard
+// exiting before reading stdin) surfaces as *RemoteExitError rather than an
+// uncertain broken-pipe error.
+func runSSHWithStdin(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader) ([]byte, []byte, error) {
 	sess, err := client.NewSession()
 	if err != nil {
 		return nil, nil, fmt.Errorf("new session: %w", err)
@@ -477,22 +388,53 @@ func runSSH(ctx context.Context, client *ssh.Client, cmd string) ([]byte, []byte
 		case <-stopWatch:
 		}
 	}()
-	if err := sess.Run(cmd); err != nil {
+
+	var waitErr error
+	var copyErr error
+	if stdin == nil {
+		waitErr = sess.Run(cmd)
+	} else {
+		stdinPipe, perr := sess.StdinPipe()
+		if perr != nil {
+			return nil, nil, fmt.Errorf("stdin pipe: %w", perr)
+		}
+		if serr := sess.Start(cmd); serr != nil {
+			return nil, nil, fmt.Errorf("start %q: %w", cmd, serr)
+		}
+		copyDone := make(chan error, 1)
+		go func() {
+			_, cerr := io.Copy(stdinPipe, stdin)
+			closeErr := stdinPipe.Close()
+			if cerr != nil {
+				copyDone <- cerr
+				return
+			}
+			copyDone <- closeErr
+		}()
+		waitErr = sess.Wait()
+		_ = sess.Close()
+		copyErr = <-copyDone
+	}
+
+	if waitErr != nil {
 		if ctx.Err() != nil {
 			return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("run %q: %w", cmd, ctx.Err())
 		}
 		var ee *ssh.ExitError
-		if errors.As(err, &ee) {
+		if errors.As(waitErr, &ee) {
 			return stdout.Bytes(), stderr.Bytes(), &RemoteExitError{
 				Code:   ee.ExitStatus(),
 				Stderr: strings.TrimSpace(stderr.String()),
 				Err:    ee,
 			}
 		}
-		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("run %q: %w", cmd, err)
+		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("run %q: %w", cmd, waitErr)
 	}
 	if ctx.Err() != nil {
 		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("run %q: %w", cmd, ctx.Err())
+	}
+	if copyErr != nil {
+		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("write stdin %q: %w", cmd, copyErr)
 	}
 	return stdout.Bytes(), stderr.Bytes(), nil
 }
@@ -528,7 +470,7 @@ func uploadFile(ctx context.Context, c *ssh.Client, body []byte, remotePath, mod
 	// Single shell command: cat to file, then chmod. remotePath is a
 	// vetted constant — see the check above; we paste it verbatim so
 	// the leading "~" tilde-expands as the remote shell intends.
-	cmd := fmt.Sprintf("cat > %s && chmod %s %s", remotePath, mode, remotePath)
+	cmd := fmt.Sprintf("umask 077 && cat > %s && chmod %s %s", remotePath, mode, remotePath)
 	stopWatch := make(chan struct{})
 	defer close(stopWatch)
 	go func() {

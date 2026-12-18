@@ -137,7 +137,7 @@ func TestProvisionStageFinalizeOrder(t *testing.T) {
 			if idxAcquire == -1 {
 				idxAcquire = i
 			}
-		case ev.Kind == "upload" && strings.Contains(ev.RemotePath, "/gate."):
+		case ev.Kind == "run_stdin" && strings.Contains(ev.Cmd, `cat > "$L/gate.`):
 			idxStageGate = i
 		case ev.Kind == "run" && strings.Contains(ev.Cmd, "SSH_ORIGINAL_COMMAND=SSHGATE_VERSION"):
 			idxBusyGuard = i
@@ -974,7 +974,7 @@ func TestProvisionRecoveryWithoutInstallMaterials(t *testing.T) {
 				t.Error("expected Idempotent=true")
 			}
 			for _, ev := range host.snapshotEvents() {
-				if ev.Kind == "upload" || strings.Contains(ev.Cmd, "doctor") || strings.Contains(ev.Cmd, "genkeys") {
+				if ev.Kind == "upload" || ev.Kind == "run_stdin" || strings.Contains(ev.Cmd, "doctor") || strings.Contains(ev.Cmd, "genkeys") {
 					t.Errorf("%s: recovery ran mutating op %+v", tc.name, ev)
 				}
 			}
@@ -1296,4 +1296,209 @@ func TestProvisionUnsupportedStagedGate(t *testing.T) {
 		})
 	}
 	_ = time.Second
+}
+
+// ---------------------------------------------------------------------
+// Security & hardening regressions (P1+P2 review findings)
+// ---------------------------------------------------------------------
+
+func TestProvisionReviewRegressions(t *testing.T) {
+	t.Run("shell_injection_devino_rejected", func(t *testing.T) {
+		if _, _, _, ok := parseStat3("1000 700 1:2;touch_/tmp/pwn"); ok {
+			t.Fatal("parseStat3 accepted non-numeric dev:ino payload")
+		}
+		_, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
+		host := newLocalShellHost(t, pub, "SHA256:devino")
+		host.writeAuthKeys(plainPastedLine(t, pub))
+		host.onRun = func(_ context.Context, _ bool, cmd string) (bool, []byte, []byte, error) {
+			if strings.Contains(cmd, `echo "GATE_DEVINO=`) {
+				return true, []byte("GATE_DEVINO=1:2\";id;#\n"), nil, nil
+			}
+			return false, nil, nil, nil
+		}
+		sess := &localShellSession{host: host, gated: false}
+		own, err := acquireRemoteOwnership(context.Background(), sess, "fresh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stageFreshGateOwned(context.Background(), sess, own, []byte("#!/bin/sh\n"), nil); err == nil {
+			t.Fatal("stageFreshGateOwned accepted shell-injection dev:ino")
+		}
+		if !own.uncertain {
+			t.Error("expected own.uncertain=true on malformed dev:ino")
+		}
+	})
+
+	t.Run("auth_conflict_preserves_gate_dir", func(t *testing.T) {
+		resetProvisionHooks(t)
+		spec := defaultFakeGateSpec(t)
+		spec.ProbeOut = "fail-ok"
+		cfg, pub, _ := provisionMaterialsWithGate(t, spec)
+		host := newLocalShellHost(t, pub, "SHA256:confkeep")
+		host.writeAuthKeys(plainPastedLine(t, pub))
+		host.install()
+
+		provisionAfterFinalizeHook = func(_ context.Context, _ string, _ string) {
+			au, _ := host.readAuthKeys()
+			host.writeAuthKeys(append(au, []byte("# operator-concurrent-edit\n")...))
+		}
+		_, err := Provision(context.Background(), cfg, ProvisionInput{
+			Alias:    "confkeep",
+			Host:     "h.example.com",
+			User:     "u",
+			ReadOnly: true,
+		})
+		if err == nil || !strings.Contains(err.Error(), "refused to overwrite") {
+			t.Fatalf("err=%v; want auth-conflict refusal", err)
+		}
+		if !host.gateDirExists() {
+			t.Fatal("~/.sshgate-gate was deleted after authorized_keys conflict — active gate broken")
+		}
+		if !host.lockExists() {
+			t.Fatal("~/.sshgate-provision.lock was removed after authorized_keys conflict")
+		}
+	})
+
+	t.Run("stale_plain_rotation_refuses_without_genkeys", func(t *testing.T) {
+		resetProvisionHooks(t)
+		spec := defaultFakeGateSpec(t)
+		cfg, pub, gatePub := provisionMaterialsWithGate(t, spec)
+		seedServer(t, cfg, "rot-stale", "SHA256:rotstale", false)
+		host := newLocalShellHost(t, pub, "SHA256:rotstale")
+		host.writeAuthKeys(plainPastedLine(t, pub))
+		host.seedGate(spec, gatePub, []byte("profile=ro-v1\nnet=deny\n"))
+		host.install()
+
+		provisionBeforeAcquireHook = func(_ context.Context, _ string) {
+			// Another rotation completed and re-locked authorized_keys before we acquired lock.
+			host.writeAuthKeys(canonicalAuthKeysLine(t, pub))
+		}
+		_, err := RotateXferKeys(context.Background(), cfg, RotateInput{Alias: "rot-stale"})
+		if err == nil || !strings.Contains(err.Error(), "no longer in an open plain-key rotation window") {
+			t.Fatalf("err=%v; want stale-rotation refusal", err)
+		}
+		if host.lockExists() {
+			t.Error("unused lock not released after stale-rotation refusal")
+		}
+		for _, ev := range host.snapshotEvents() {
+			if strings.Contains(ev.Cmd, "genkeys") {
+				t.Fatalf("stale rotation ran genkeys: %+v", ev)
+			}
+		}
+	})
+
+	t.Run("owned_upload_rejects_foreign_lock_before_writing", func(t *testing.T) {
+		_, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
+		host := newLocalShellHost(t, pub, "SHA256:ownedup")
+		host.writeAuthKeys(plainPastedLine(t, pub))
+		sess := &localShellSession{host: host, gated: false}
+		own, err := acquireRemoteOwnership(context.Background(), sess, "fresh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(host.homeDir, ".sshgate-provision.lock", "owner.json"), []byte(`{"token":"dddddddddddddddddddddddddddddddd"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stageFile := "gate." + own.token + ".stage"
+		err = uploadOwnedFile(context.Background(), sess, own, []byte("payload"), stageFile, "755")
+		if err == nil {
+			t.Fatal("uploadOwnedFile succeeded under foreign lock token")
+		}
+		if _, statErr := os.Stat(filepath.Join(host.homeDir, ".sshgate-provision.lock", stageFile)); !os.IsNotExist(statErr) {
+			t.Fatalf("uploadOwnedFile created staged file despite foreign token (err=%v)", statErr)
+		}
+	})
+
+	t.Run("case_a_unsafe_gate_pub_refuses", func(t *testing.T) {
+		resetProvisionHooks(t)
+		spec := defaultFakeGateSpec(t)
+		cfg, pub, gatePub := provisionMaterialsWithGate(t, spec)
+		host := newLocalShellHost(t, pub, "SHA256:unsafepub")
+		host.writeAuthKeys(plainPastedLine(t, pub))
+		host.install()
+
+		provisionBeforeAcquireHook = func(_ context.Context, _ string) {
+			host.seedGate(spec, gatePub, []byte("profile=ro-v1\nnet=deny\n"))
+			// Make gate.pub group/world-writable (unsafe).
+			_ = os.Chmod(filepath.Join(host.homeDir, ".sshgate-gate", "gate.pub"), 0o666)
+			host.writeAuthKeys(canonicalAuthKeysLine(t, pub))
+		}
+		_, err := Provision(context.Background(), cfg, ProvisionInput{
+			Alias: "unsafepub",
+			Host:  "h.example.com",
+			User:  "u",
+		})
+		if err == nil || !strings.Contains(err.Error(), "pub=unsafe") {
+			t.Fatalf("err=%v; want Case C refusal for unsafe gate.pub", err)
+		}
+	})
+
+	t.Run("case_d_missing_gate_pub_surfaces_lock_release_error", func(t *testing.T) {
+		resetProvisionHooks(t)
+		cfg, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
+		cfg.GatePubPath = filepath.Join(t.TempDir(), "missing-gate.pub")
+		host := newLocalShellHost(t, pub, "SHA256:relerr")
+		host.writeAuthKeys(plainPastedLine(t, pub))
+		host.onRun = func(_ context.Context, _ bool, cmd string) (bool, []byte, []byte, error) {
+			if strings.Contains(cmd, `rm -rf "$L"`) {
+				return true, nil, []byte("rm failed"), &RemoteExitError{Code: 1, Stderr: "rm failed"}
+			}
+			return false, nil, nil, nil
+		}
+		host.install()
+
+		_, err := Provision(context.Background(), cfg, ProvisionInput{
+			Alias: "relerr",
+			Host:  "h.example.com",
+			User:  "u",
+		})
+		if err == nil || !strings.Contains(err.Error(), "also failed to release unused lock") {
+			t.Fatalf("err=%v; want wrapped lock release failure", err)
+		}
+	})
+
+	t.Run("set_eu_single_read_backup_and_atomic_chmod_before_mv", func(t *testing.T) {
+		resetProvisionHooks(t)
+		cfg, pub, _ := provisionMaterialsWithGate(t, defaultFakeGateSpec(t))
+		host := newLocalShellHost(t, pub, "SHA256:seteu")
+		host.writeAuthKeys(plainPastedLine(t, pub))
+		host.install()
+
+		if _, err := Provision(context.Background(), cfg, ProvisionInput{
+			Alias:    "seteu",
+			Host:     "h.example.com",
+			User:     "u",
+			ReadOnly: true,
+		}); err != nil {
+			t.Fatalf("Provision: %v", err)
+		}
+		sawRevalidate := false
+		sawFinalize := false
+		for _, ev := range host.snapshotEvents() {
+			if ev.Gated || (ev.Kind != "run" && ev.Kind != "run_stdin") {
+				continue
+			}
+			if ev.Cmd == "SSHGATE_VERSION" {
+				continue
+			}
+			if !strings.HasPrefix(ev.Cmd, "set -eu\n") {
+				t.Errorf("plain shell command missing leading set -eu: %q", ev.Cmd)
+			}
+			if strings.Contains(ev.Cmd, `AUTH_SHA=$(sg_sha256 "$L/authkeys.bak")`) &&
+				strings.Contains(ev.Cmd, `AUTH_B64=$(sg_b64 "$L/authkeys.bak")`) {
+				sawRevalidate = true
+			}
+			if strings.Contains(ev.Cmd, `mv "$L/authkeys.`) {
+				sawFinalize = true
+				chmodIdx := strings.Index(ev.Cmd, `chmod 600 "$L/authkeys.`)
+				mvIdx := strings.Index(ev.Cmd, `mv "$L/authkeys.`)
+				if chmodIdx < 0 || chmodIdx > mvIdx {
+					t.Errorf("finalize command did not chmod 600 before mv: %q", ev.Cmd)
+				}
+			}
+		}
+		if !sawRevalidate || !sawFinalize {
+			t.Fatalf("did not observe expected revalidate (%v) and finalize (%v) scripts", sawRevalidate, sawFinalize)
+		}
+	})
 }

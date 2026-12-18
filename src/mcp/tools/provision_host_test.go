@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -424,7 +425,15 @@ type localShellSession struct {
 }
 
 func (s *localShellSession) Run(ctx context.Context, cmdStr string) ([]byte, []byte, error) {
-	s.host.record(hostEvent{Kind: "run", Gated: s.gated, Cmd: cmdStr})
+	return s.runInternal(ctx, "run", cmdStr, nil)
+}
+
+func (s *localShellSession) RunWithStdin(ctx context.Context, cmdStr string, stdin io.Reader) ([]byte, []byte, error) {
+	return s.runInternal(ctx, "run_stdin", cmdStr, stdin)
+}
+
+func (s *localShellSession) runInternal(ctx context.Context, kind, cmdStr string, stdin io.Reader) ([]byte, []byte, error) {
+	s.host.record(hostEvent{Kind: kind, Gated: s.gated, Cmd: cmdStr})
 	s.host.mu.Lock()
 	runHook := s.host.onRun
 	s.host.mu.Unlock()
@@ -445,6 +454,9 @@ func (s *localShellSession) Run(ctx context.Context, cmdStr string) ([]byte, []b
 	} else {
 		c = exec.CommandContext(ctx, "/bin/sh", "-c", cmdStr)
 		c.Env = cleanBaseEnv(s.host.homeDir)
+	}
+	if stdin != nil {
+		c.Stdin = stdin
 	}
 	var stdout, stderr bytes.Buffer
 	c.Stdout = &stdout

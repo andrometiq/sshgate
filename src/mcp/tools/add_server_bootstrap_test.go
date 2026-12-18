@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -109,6 +110,10 @@ func (f *fakeBootstrapSession) Run(_ context.Context, cmd string) ([]byte, []byt
 		return f.probeOut, nil, nil
 	}
 	return nil, nil, nil
+}
+
+func (f *fakeBootstrapSession) RunWithStdin(ctx context.Context, cmd string, _ io.Reader) ([]byte, []byte, error) {
+	return f.Run(ctx, cmd)
 }
 
 func (f *fakeBootstrapSession) Upload(_ context.Context, body []byte, remotePath, mode string) error {
