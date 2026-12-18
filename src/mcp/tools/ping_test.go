@@ -32,9 +32,10 @@ func TestPing_ReachableServer(t *testing.T) {
 	if out.Alias != "h1" {
 		t.Errorf("Alias=%q; want h1", out.Alias)
 	}
-	// The probe must be the empty SSHGATE_OK probe — no shell command.
-	if ssh.gotCmd != "" {
-		t.Errorf("probe cmd=%q; want empty (SSHGATE_OK probe)", ssh.gotCmd)
+	// The probe must be the empty SSHGATE_OK liveness probe followed by the
+	// unsigned SSHGATE_JAIL capability refresh — never a shell command.
+	if len(ssh.callHistory) != 2 || ssh.callHistory[0] != "" || ssh.callHistory[1] != "SSHGATE_JAIL" {
+		t.Errorf("probe cmds=%q; want [\"\" \"SSHGATE_JAIL\"]", ssh.callHistory)
 	}
 	// Read-class: the signer must never be touched by ping.
 	if sign.signCalled {

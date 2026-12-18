@@ -13,7 +13,9 @@ import (
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 	"github.com/karthikeyan5/sshgate/src/mcp/execclient"
+	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 )
 
 // StatusInput is the JSON input to sshgate.status. The tool takes no
@@ -45,17 +47,20 @@ type SignerStatus struct {
 // ServerStatus is one row in StatusOutput.Servers. PingMS is the
 // round-trip in milliseconds on success and omitted on failure;
 // Error carries a short failure summary suitable for surfacing to
-// Claude. ReadOnly surfaces the server's TIER from the registry
-// (true = Tier-1 read-only, writes denied at the gate; false/absent =
-// signed-write). It is set from the trusted registry entry regardless
-// of reachability — the tier is a property of how the server was
-// provisioned, not of whether it currently answers a probe (W3-7).
+// Claude. ReadOnly surfaces the server's WRITE TIER from the registry
+// (true = Tier-1 writes denied at the gate; false/absent = Tier-2
+// signed-write), independent of read-jail enforcement. HostCapability carries
+// the latest complete or unknown host read-jail observation; CapabilityError
+// carries bounded transient refresh/persistence failure text without
+// restamping a prior observation.
 type ServerStatus struct {
-	Alias     string `json:"alias"`
-	Reachable bool   `json:"reachable"`
-	PingMS    int64  `json:"ping_ms,omitempty"`
-	Error     string `json:"error,omitempty"`
-	ReadOnly  bool   `json:"read_only,omitempty"`
+	Alias           string          `json:"alias"`
+	Reachable       bool            `json:"reachable"`
+	PingMS          int64           `json:"ping_ms,omitempty"`
+	Error           string          `json:"error,omitempty"`
+	ReadOnly        bool            `json:"read_only,omitempty" jsonschema:"write tier only: true means Tier-1 (writes denied at the gate); false/omitted means Tier-2 (signed writes). Independent of read-jail enforcement."`
+	HostCapability  capability.View `json:"host_capability"`
+	CapabilityError string          `json:"capability_error,omitempty"`
 }
 
 // ExecutorStatus captures the optional local sshgate-executor socket probe
@@ -203,14 +208,12 @@ func (r *Runner) Status(ctx context.Context, _ StatusInput) (StatusOutput, error
 	return out, nil
 }
 
-// registryRow pairs an alias with its registry entry — used internally
-// so the status workers do not need to take r.Servers's lock per probe.
+// registryRow pairs an alias with its pre-probe registry Entry snapshot so
+// status/ping workers never hold r.Servers's lock during SSH and retain exact
+// registration identity + prior capability_rev for CAS persistence.
 type registryRow struct {
-	alias    string
-	host     string
-	user     string
-	port     int
-	readOnly bool
+	alias string
+	entry registry.Entry
 }
 
 // snapshotRegistry returns the registry contents sorted alphabetically
@@ -219,26 +222,31 @@ func (r *Runner) snapshotRegistry() []registryRow {
 	raw := r.Servers.List()
 	rows := make([]registryRow, 0, len(raw))
 	for alias, e := range raw {
-		rows = append(rows, registryRow{alias: alias, host: e.Host, user: e.User, port: e.Port, readOnly: e.ReadOnly})
+		rows = append(rows, registryRow{alias: alias, entry: e})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].alias < rows[j].alias })
 	return rows
 }
 
-// probeServer runs the SSHGATE_OK probe against row's host and returns
-// a populated ServerStatus. Errors and non-SSHGATE_OK bodies both
-// surface as Reachable=false with a descriptive Error string.
+// probeServer runs the SSHGATE_OK liveness probe and (when reachable) a
+// best-effort SSHGATE_JAIL capability refresh inside one shared 5s per-server
+// timeout budget. Liveness and ping_ms remain independent of capability refresh
+// failures, and unreachable hosts retain their last stored host_capability.
 func (r *Runner) probeServer(ctx context.Context, row registryRow) ServerStatus {
 	probeCtx, cancel := context.WithTimeout(ctx, statusServerDialTimeout)
 	defer cancel()
 
 	start := time.Now()
-	stdout, _, _, err := r.SSH.Run(probeCtx, row.host, row.user, row.port, "")
+	stdout, _, _, err := r.SSH.Run(probeCtx, row.entry.Host, row.entry.User, row.entry.Port, "")
 	elapsed := time.Since(start)
 
-	// Tier is a registry property, so it is reported regardless of
-	// reachability (an unreachable server still has a known tier).
-	s := ServerStatus{Alias: row.alias, ReadOnly: row.readOnly}
+	// Write tier and stored host capability come from the trusted registry
+	// snapshot even when the host is currently unreachable.
+	s := ServerStatus{
+		Alias:          row.alias,
+		ReadOnly:       row.entry.ReadOnly,
+		HostCapability: capability.ViewFromSnapshot(row.entry.HostCapability),
+	}
 	if err != nil {
 		s.Error = err.Error()
 		return s
@@ -249,6 +257,8 @@ func (r *Runner) probeServer(ctx context.Context, row registryRow) ServerStatus 
 	}
 	s.Reachable = true
 	s.PingMS = elapsed.Milliseconds()
+
+	s.HostCapability, s.CapabilityError = r.probeCapabilityNow(probeCtx, row.alias, row.entry)
 	return s
 }
 

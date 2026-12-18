@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sort"
 	"time"
+
+	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 )
 
 // ListServersInput is the JSON input to the sshgate.list_servers tool.
@@ -13,20 +15,19 @@ import (
 type ListServersInput struct{}
 
 // ServerInfo is one row in a ListServersOutput. AddedAt and LastSeen
-// are RFC3339 strings (omitted when zero) so the structured output is
-// directly readable by Claude without an extra time-parsing step.
-// ReadOnly surfaces the server's TIER from the registry (true = Tier-1
-// read-only, writes denied at the gate; false/absent = signed-write),
-// so the agent can tell a server's tier before attempting a write
-// (W3-7).
+// are RFC3339 strings (omitted when zero). ReadOnly surfaces the server's
+// WRITE TIER from the registry (true = Tier-1 writes denied at the gate;
+// false/absent = Tier-2 signed-write). HostCapability projects the stored
+// registry observation only (never runs SSH).
 type ServerInfo struct {
-	Alias    string `json:"alias"`
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	User     string `json:"user"`
-	AddedAt  string `json:"added_at"`
-	LastSeen string `json:"last_seen,omitempty"`
-	ReadOnly bool   `json:"read_only,omitempty"`
+	Alias          string          `json:"alias"`
+	Host           string          `json:"host"`
+	Port           int             `json:"port"`
+	User           string          `json:"user"`
+	AddedAt        string          `json:"added_at"`
+	LastSeen       string          `json:"last_seen,omitempty"`
+	ReadOnly       bool            `json:"read_only,omitempty" jsonschema:"write tier only: true means Tier-1 (writes denied at the gate); false/omitted means Tier-2 (signed writes). Independent of read-jail enforcement."`
+	HostCapability capability.View `json:"host_capability"`
 }
 
 // ListServersOutput is the structured result of sshgate.list_servers.
@@ -59,12 +60,13 @@ func (r *Runner) ListServers(_ context.Context, _ ListServersInput) (ListServers
 	for _, alias := range aliases {
 		e := raw[alias]
 		out.Servers = append(out.Servers, ServerInfo{
-			Alias:    alias,
-			Host:     e.Host,
-			Port:     e.Port,
-			User:     e.User,
-			AddedAt:  e.AddedAt.UTC().Format(time.RFC3339),
-			ReadOnly: e.ReadOnly,
+			Alias:          alias,
+			Host:           e.Host,
+			Port:           e.Port,
+			User:           e.User,
+			AddedAt:        e.AddedAt.UTC().Format(time.RFC3339),
+			ReadOnly:       e.ReadOnly,
+			HostCapability: capability.ViewFromSnapshot(e.HostCapability),
 		})
 	}
 	return out, nil

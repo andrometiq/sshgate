@@ -1,0 +1,27 @@
+[
+  {
+    "id": "P-M-CAPABILITY-REFRESH",
+    "name": "p51-capability-failed-stamp",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/caprefresh.go",
+    "old": "func resolveFailedRefresh(prior *capability.Snapshot, now time.Time, cause string) (*capability.Snapshot, string, bool) {\n\t_ = now\n\treturn prior, capability.BoundError(cause), false\n}",
+    "new": "func resolveFailedRefresh(prior *capability.Snapshot, now time.Time, cause string) (*capability.Snapshot, string, bool) {\n\tif prior == nil {\n\t\treturn nil, capability.BoundError(cause), false\n\t}\n\tcp := prior.Clone()\n\tcp.ProbedAt = now.UTC().Format(time.RFC3339)\n\treturn cp, \"\", true\n}",
+    "red": [
+      {
+        "test": "TestCapabilityFailedRefreshDirect",
+        "markers": [
+          "failed-refresh-restamped-direct"
+        ]
+      },
+      {
+        "test": "TestCapabilityFailedRefreshEffect",
+        "markers": [
+          "failed-refresh-restamped"
+        ]
+      }
+    ],
+    "green": [
+      "TestCapabilitySuccessfulRefreshControl"
+    ]
+  }
+]

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 )
 
 // PingInput is the JSON input to the sshgate.ping tool. It names the
@@ -13,16 +15,17 @@ type PingInput struct {
 }
 
 // PingOutput mirrors one ServerStatus row: the reachability of the named
-// server via the SSHGATE_OK probe. PingMS is the round-trip in
-// milliseconds on success (omitted on failure); Error carries a short
-// failure summary. ReadOnly surfaces the server's tier from the registry
-// (W3-7), reported regardless of reachability.
+// server via the SSHGATE_OK probe plus refreshed (or retained) host read-jail
+// capability. ReadOnly surfaces the server's write tier only (Tier-1 vs
+// Tier-2), independent of read-jail enforcement.
 type PingOutput struct {
-	Alias     string `json:"alias"`
-	Reachable bool   `json:"reachable"`
-	PingMS    int64  `json:"ping_ms,omitempty"`
-	Error     string `json:"error,omitempty"`
-	ReadOnly  bool   `json:"read_only,omitempty"`
+	Alias           string          `json:"alias"`
+	Reachable       bool            `json:"reachable"`
+	PingMS          int64           `json:"ping_ms,omitempty"`
+	Error           string          `json:"error,omitempty"`
+	ReadOnly        bool            `json:"read_only,omitempty" jsonschema:"write tier only: true means Tier-1 (writes denied at the gate); false/omitted means Tier-2 (signed writes). Independent of read-jail enforcement."`
+	HostCapability  capability.View `json:"host_capability"`
+	CapabilityError string          `json:"capability_error,omitempty"`
 }
 
 // Ping probes the reachability of exactly ONE registered server via the
@@ -53,15 +56,18 @@ func (r *Runner) Ping(ctx context.Context, in PingInput) (PingOutput, error) {
 		return PingOutput{}, fmt.Errorf("tools: unknown server alias %q (check sshgate.list_servers)", in.Alias)
 	}
 
-	// Reuse the battle-tested single-server probe (5s timeout, SSHGATE_OK
-	// check). The tier rides along from the trusted registry entry.
-	row := registryRow{alias: in.Alias, host: e.Host, user: e.User, port: e.Port, readOnly: e.ReadOnly}
+	// Reuse the single-server probe (shared 5s budget across SSHGATE_OK and
+	// SSHGATE_JAIL). Write tier and stored capability ride along from the
+	// trusted registry entry.
+	row := registryRow{alias: in.Alias, entry: e}
 	s := r.probeServer(ctx, row)
 	return PingOutput{
-		Alias:     s.Alias,
-		Reachable: s.Reachable,
-		PingMS:    s.PingMS,
-		Error:     s.Error,
-		ReadOnly:  s.ReadOnly,
+		Alias:           s.Alias,
+		Reachable:       s.Reachable,
+		PingMS:          s.PingMS,
+		Error:           s.Error,
+		ReadOnly:        s.ReadOnly,
+		HostCapability:  s.HostCapability,
+		CapabilityError: s.CapabilityError,
 	}, nil
 }

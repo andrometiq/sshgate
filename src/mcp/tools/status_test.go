@@ -17,17 +17,19 @@ import (
 // canned reply keyed by host so a single fake can serve multiple
 // servers in the same Status() call.
 type trackingSSH struct {
-	mu       sync.Mutex
-	stdouts  map[string][]byte
-	errs     map[string]error
-	gotProbe map[string]string // host -> command observed
+	mu        sync.Mutex
+	stdouts   map[string][]byte
+	errs      map[string]error
+	gotProbe  map[string]string   // host -> last command observed
+	gotProbes map[string][]string // host -> ordered commands observed
 }
 
 func newTrackingSSH() *trackingSSH {
 	return &trackingSSH{
-		stdouts:  make(map[string][]byte),
-		errs:     make(map[string]error),
-		gotProbe: make(map[string]string),
+		stdouts:   make(map[string][]byte),
+		errs:      make(map[string]error),
+		gotProbe:  make(map[string]string),
+		gotProbes: make(map[string][]string),
 	}
 }
 
@@ -47,6 +49,7 @@ func (t *trackingSSH) Run(_ context.Context, host, _ string, _ int, cmd string) 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.gotProbe[host] = cmd
+	t.gotProbes[host] = append(t.gotProbes[host], cmd)
 	if err := t.errs[host]; err != nil {
 		return nil, nil, 1, err
 	}
@@ -194,9 +197,15 @@ func TestStatus_MixedServerReachability(t *testing.T) {
 	if out.Servers[1].Error == "" {
 		t.Error("dead.Error is empty; want dial-failure message")
 	}
-	// Each server's probe is the empty SSH_ORIGINAL_COMMAND.
-	if ssh.gotProbe["alive.example.com"] != "" {
-		t.Errorf("alive probe cmd = %q; want empty (SSHGATE_OK probe)", ssh.gotProbe["alive.example.com"])
+	// Reachable server runs empty SSHGATE_OK liveness probe followed by
+	// SSHGATE_JAIL capability refresh; unreachable server stops after liveness.
+	aliveCmds := ssh.gotProbes["alive.example.com"]
+	if len(aliveCmds) != 2 || aliveCmds[0] != "" || aliveCmds[1] != "SSHGATE_JAIL" {
+		t.Errorf("alive probe cmds = %q; want [\"\" \"SSHGATE_JAIL\"]", aliveCmds)
+	}
+	deadCmds := ssh.gotProbes["dead.example.com"]
+	if len(deadCmds) != 1 || deadCmds[0] != "" {
+		t.Errorf("dead probe cmds = %q; want [\"\"]", deadCmds)
 	}
 }
 
