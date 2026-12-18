@@ -27,8 +27,16 @@ SSHGate removes the relay without handing over the shell:
   signature made after your tap, valid for a short window and for that one host. The agent never
   holds the signing key.
 - **Reads are jailed by the kernel.** On hosts that support it, reads run in a kernel jail that
-  cannot write to the host's files, reach local daemons over Unix sockets, or signal other
-  processes, even if a write were mistaken for a read.
+  cannot write to the host's files, reach local daemons over Unix sockets (except a small fixed
+  list of `systemctl`/`docker` read verbs, which run in a narrower jail without network — even on
+  an allow-pinned host), or signal other processes, even if a write were mistaken for a read.
+  Ordinary jailed reads have no network by default; they obtain network only via a host `net=allow`
+  pin or a per-read `run(network:true, reason:"...")` grant (signed and human-approved unless using
+  the allow-pinned envelope without reveal; `reveal` + `network` stays signed). Hosts without a
+  usable jail run classifier-only (retaining network) only when unpinned and explicitly accepted
+  with `--accept-classifier-only`. `status`/`ping` report refreshed host capability (with
+  `probed_at` age and separate refresh errors), while per-command enforcement on read results is
+  reported as `unknown`.
 
 Start read-only: no phone, no sudo, about two minutes. Add phone approvals when you want writes.
 

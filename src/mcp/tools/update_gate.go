@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -34,12 +35,16 @@ type UpdateGateInput struct {
 // from the gate's confirmed receipt (set only when the step succeeded);
 // VerifiedAlive reports whether a post-update liveness re-probe saw the new
 // gate answer (best-effort — the receipt already confirmed the update).
+// NetworkTransitionHint carries conditional read-networking migration advice
+// when the update may have crossed into deny-by-default jailed networking
+// (v0.1.6+).
 type UpdateGateOutput struct {
-	Alias         string `json:"alias"`
-	NewHash       string `json:"new_hash"`
-	Size          int64  `json:"size"`
-	Revision      string `json:"revision"`
-	VerifiedAlive bool   `json:"verified_alive"`
+	Alias                 string `json:"alias"`
+	NewHash               string `json:"new_hash"`
+	Size                  int64  `json:"size"`
+	Revision              string `json:"revision"`
+	VerifiedAlive         bool   `json:"verified_alive"`
+	NetworkTransitionHint string `json:"network_transition_hint,omitempty"`
 	AdminExecution
 }
 
@@ -114,11 +119,16 @@ func (r *Runner) UpdateGate(ctx context.Context, in UpdateGateInput) (UpdateGate
 	// (downgrade visibility, Finding 4), each "unknown" when it cannot be read,
 	// so a marker-stripped staged binary can never hide the running version.
 	// The staged version is scanned from the SAME buffer (gatever.Scan, the
-	// gate's own marker rule); the running one is a best-effort probe. The
-	// arch-bearing basename names the right .sha256 to check (LOW-5).
+	// gate's own marker rule); the running one is probed via SSHGATE_VERSION.
+	// If the host reports exit 75 ("gate: provisioning in progress or
+	// incomplete"), refuse BEFORE any approval tap without retrying.
+	runningRev, busy, busyDetail := probeRunningRevTyped(ctx, r.SSH, entry.Host, entry.User, entry.Port)
+	if busy {
+		return out, fmt.Errorf("tools: gate update refused for %q: %s (provisioning or rotation is in progress or incomplete on the host — do not retry automatically; wait for it to finish or inspect ~/.sshgate-provision.lock on the host)", in.Alias, busyDetail)
+	}
 	display := approvalplan.TrustedDisplay{StagedBasename: filepath.Base(r.StagedGatePath),
 		StagedVersion:  cmp.Or(gatever.Scan(body), gatever.Unknown),
-		RunningVersion: cmp.Or(probeRunningRev(ctx, r.SSH, entry.Host, entry.User, entry.Port), gatever.Unknown),
+		RunningVersion: cmp.Or(runningRev, gatever.Unknown),
 		Size:           int64(len(body))}
 
 	ex, step, err := r.adminJob(ctx, in.Reason, body, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
@@ -135,6 +145,9 @@ func (r *Runner) UpdateGate(ctx context.Context, in UpdateGateInput) (UpdateGate
 		return out, fmt.Errorf("tools: approval request %s: the update succeeded without its receipt; check the server", ex.RequestID)
 	}
 	out.NewHash, out.Size, out.Revision = step.Receipt.SHA256, step.Receipt.Size, step.Receipt.Rev
+	if shouldEmitNetworkTransitionHint(display.RunningVersion, out.Revision) {
+		out.NetworkTransitionHint = networkTransitionHintText
+	}
 
 	// Best-effort liveness re-probe: an empty command makes the gate print
 	// SSHGATE_OK. The receipt already confirmed the update, so a failed probe
@@ -143,29 +156,114 @@ func (r *Runner) UpdateGate(ctx context.Context, in UpdateGateInput) (UpdateGate
 	return out, nil
 }
 
-// probeRunningRev best-effort reads the running gate's build revision via the
-// unsigned SSHGATE_VERSION verb. An old gate that predates the verb classifies
-// it as an unknown write (exit 77) and never prints "rev=", so this returns
-// "unknown" rather than failing — the caller must NEVER fail on a probe error.
-func probeRunningRev(ctx context.Context, sshRunner SSHRunner, host, user string, port int) string {
-	stdout, _, exit, err := sshRunner.Run(ctx, host, user, port, "SSHGATE_VERSION")
-	if err != nil || exit != 0 {
-		return "unknown"
+const networkTransitionHintText = "If the previous gate predated v0.1.6, unsigned jailed reads on a host not pinned net=allow no longer have network (unconfined classifier-only reads retain network). For a single read needing network, use sshgate.run with network:true and a reason; changing a host's jail pin is a human operator decision."
+
+// shouldEmitNetworkTransitionHint reports whether a successful gate update may
+// have moved the server across the v0.1.6 deny-by-default jailed networking
+// boundary. Emits iff the new revision is dev or semver >= v0.1.6 AND the
+// pre-update revision was neither dev nor semver >= v0.1.6 (covering "unknown",
+// legacy pre-semver git SHAs, and releases < v0.1.6).
+func shouldEmitNetworkTransitionHint(preRev, newRev string) bool {
+	if !isDenyByDefaultOrNewerRev(newRev) {
+		return false
+	}
+	return !isDenyByDefaultOrNewerRev(preRev)
+}
+
+func isDenyByDefaultOrNewerRev(rev string) bool {
+	rev = strings.TrimSpace(rev)
+	if rev == "dev" {
+		return true
+	}
+	major, minor, patch, preRelease, ok := parseGateSemver(rev)
+	if !ok {
+		return false
+	}
+	if major != 0 {
+		return major > 0
+	}
+	if minor != 1 {
+		return minor > 1
+	}
+	if patch > 6 {
+		return true
+	}
+	return patch == 6 && !preRelease
+}
+
+func parseGateSemver(rev string) (major, minor, patch int, preRelease bool, ok bool) {
+	s := strings.TrimPrefix(strings.TrimSpace(rev), "v")
+	if s == "" {
+		return 0, 0, 0, false, false
+	}
+	if core, _, hasBuild := strings.Cut(s, "+"); hasBuild {
+		s = core
+	}
+	if core, _, hasPre := strings.Cut(s, "-"); hasPre {
+		s = core
+		preRelease = true
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return 0, 0, 0, false, false
+	}
+	var err error
+	if major, err = strconv.Atoi(parts[0]); err != nil || major < 0 {
+		return 0, 0, 0, false, false
+	}
+	if minor, err = strconv.Atoi(parts[1]); err != nil || minor < 0 {
+		return 0, 0, 0, false, false
+	}
+	if patch, err = strconv.Atoi(parts[2]); err != nil || patch < 0 {
+		return 0, 0, 0, false, false
+	}
+	return major, minor, patch, preRelease, true
+}
+
+// probeRunningRevTyped reads the running gate's build revision via the
+// unsigned SSHGATE_VERSION verb while preserving the terminal exit-75
+// provisioning busy signal. Any other probe failure (e.g. an older gate
+// exiting 77 or a transport hiccup) falls back to "unknown" rather than
+// blocking the update.
+func probeRunningRevTyped(ctx context.Context, sshRunner SSHRunner, host, user string, port int) (rev string, busy bool, busyDetail string) {
+	stdout, stderr, exit, err := sshRunner.Run(ctx, host, user, port, "SSHGATE_VERSION")
+	errText := strings.TrimSpace(string(stderr))
+	if exit == 75 && strings.Contains(errText, remoteProvisionBusyMsg) {
+		return "", true, errText
+	}
+	if err != nil {
+		var re *RemoteExitError
+		if errors.As(err, &re) && re.Code == 75 && strings.Contains(re.Stderr, remoteProvisionBusyMsg) {
+			return "", true, re.Stderr
+		}
+		return "unknown", false, ""
+	}
+	if exit != 0 {
+		return "unknown", false, ""
 	}
 	s := string(stdout)
 	i := strings.Index(s, "rev=")
 	if i < 0 {
-		return "unknown"
+		return "unknown", false, ""
 	}
 	tok := strings.TrimSpace(s[i+len("rev="):])
 	if tok == "" {
+		return "unknown", false, ""
+	}
+	if fields := strings.Fields(tok); len(fields) > 0 {
+		return fields[0], false, ""
+	}
+	return "unknown", false, ""
+}
+
+// probeRunningRev returns the best-effort running revision string, preserving
+// compatibility for internal callers and tests that do not need the busy signal.
+func probeRunningRev(ctx context.Context, sshRunner SSHRunner, host, user string, port int) string {
+	rev, busy, _ := probeRunningRevTyped(ctx, sshRunner, host, user, port)
+	if busy || rev == "" {
 		return "unknown"
 	}
-	// Take the first whitespace-delimited token after rev=.
-	if fields := strings.Fields(tok); len(fields) > 0 {
-		return fields[0]
-	}
-	return "unknown"
+	return rev
 }
 
 // probeAlive best-effort re-probes the server with an empty command (the gate

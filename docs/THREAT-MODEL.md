@@ -188,18 +188,56 @@ AppArmor `userns_create` denial in the kernel audit log. Install an AppArmor
 profile for the gate, accept classifier-only reads, or pin the host to refuse
 them.
 
-**Asking a host what reads get.** The unsigned `SSHGATE_JAIL` verb (those exact
-bytes; answered before the key is loaded, so read-only hosts answer it too, and
-not audited) makes one jail attempt of the shell builtin `:`, with the
-environment cleared, and prints one JSON line: how reads are enforced (`kernel`,
-`classifier` or `unavailable`), whether the host is pinned, whether reads have
-network, the Landlock ABI, the read label, the reason for a denial, the unsafe
-mounts the jail could not hide (they stay visible, read-only; mounts it did hide
-are not listed), the pin's `accept_fs`, and `core_pattern`. The same caller
-could already read each of these. No byte the agent sends runs: any other line is
-an ordinary command, and on a read-only host an unknown command counts as a
-write and is denied. A gate older than this verb answers it with exit 77 and no
-JSON.
+**Asking a host what reads get (and snapshot limits).** The unsigned
+`SSHGATE_JAIL` verb (those exact bytes; answered before the key is loaded, so
+read-only hosts answer it too, and not audited) makes one jail attempt of the
+shell builtin `:`, with the environment cleared, and prints one JSON line: how
+reads are enforced (`kernel`, `classifier` or `unavailable`), whether the host
+is pinned, whether ordinary jailed reads have network, whether signed network
+grants are supported (`net_grants`), the Landlock ABI, the read label, any
+unmet label clauses, the reason for a denial, the unsafe mounts the jail could
+not hide (they stay visible, read-only; mounts it did hide are not listed), the
+pin's `accept_fs`, and `core_pattern`. The same caller could already read each
+of these. No byte the agent sends runs: any other line is an ordinary command,
+and on a read-only host an unknown command counts as a write and is denied. A
+gate older than this verb answers it with exit 77 and no JSON.
+
+The MCP stores complete `host_capability` observations (including
+`enforcement: "unavailable"`) with a `probed_at` timestamp in `servers.json`
+during provisioning and on `status`/`ping` refreshes (never restamping a prior
+observation on `capability_error`, and never letting a stale refresh overwrite
+a replacement registration or newer observation). **Snapshot limits:** a stored
+`host_capability` snapshot — even a recent one, or a label prefix alone —
+establishes neither effective networking nor how a particular command actually
+ran (host kernel/sysctl/pin state can change between calls, and jailed daemon
+reads never have network even under a `net=allow` pin). Persisted snapshots
+never authorize execution; `run`/`run_batch` read results always report
+per-command `enforcement: "unknown"`, and `await_approvals` rows omit
+enforcement.
+
+**Per-read network grants and envelopes.** Ordinary jailed reads have no
+network by default. On a capable host pinned `net=allow`, `run(network:true)`
+without `reveal` uses the pin-authorized confined-network envelope without
+signing; `reveal` + `network` always stays signed and human-approved. On a
+`net=deny` (or unpinned) capable host, `run(network:true, reason:"...")`
+requires a human-approved signed network grant from a supported local signer
+(never standing-grant auto-signed, never silently retried or fallen back to an
+ordinary read). Signed network grants are single-use per window (bounded by the
+existing Ed25519 signature TTL and host-key fingerprint binding; replay within
+the short validity window is subject to the same stateless-gate limit as signed
+writes) and are rejected for non-reads and daemon reads.
+
+**Provisioning ownership limits.** `sshgate add` and `sshgate xfer-rotate`
+coordinate account-wide via an exclusive `~/.sshgate-provision.lock` directory
+(mode `0700`, `owner.json` token, post-lock revalidation, ownership-checked
+staging/writes, conditional SHA-256 `authorized_keys` rollback, and the gate's
+exit-75 `SSHGATE_VERSION` busy guard). This serializes cooperating SSHGate
+clients and prevents stale or lost-ownership attempts from clobbering another
+installation, but is not a boundary against a malicious local user with shell
+access to the same target account (who already owns `authorized_keys` and
+`~/.sshgate-gate`). On uncertain remote outcomes (transport drop, cancelled
+context, or `authorized_keys` conflict), SSHGate withholds destructive cleanup
+and preserves `~/.sshgate-provision.lock` for manual operator inspection.
 
 A small fixed list of `systemctl` and `docker` read verbs (for example
 `systemctl status`, `docker ps`, `docker logs`) needs the daemon's Unix socket,

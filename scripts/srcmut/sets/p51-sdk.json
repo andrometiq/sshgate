@@ -1,0 +1,27 @@
+[
+  {
+    "id": "P-M-ENFORCEMENT-UNKNOWN",
+    "name": "p51-enforcement-unknown-text",
+    "package": "./src/mcp",
+    "file": "src/mcp/server.go",
+    "old": "func formatCommandEnforcementLine(commandEnforcement string, hostCap *capability.View) string {\n\tenf := commandEnforcement\n\tif enf == \"\" {\n\t\tenf = capability.EnforcementUnknown\n\t}",
+    "new": "func formatCommandEnforcementLine(commandEnforcement string, hostCap *capability.View) string {\n\tenf := commandEnforcement\n\tif hostCap != nil && hostCap.IsComplete() {\n\t\tenf = hostCap.Enforcement\n\t}",
+    "red": [
+      {
+        "test": "TestEnforcementTextSDKDirect",
+        "markers": [
+          "text-enforcement-claimed-direct"
+        ]
+      },
+      {
+        "test": "TestEnforcementTextSDKEffect",
+        "markers": [
+          "text-enforcement-claimed"
+        ]
+      }
+    ],
+    "green": [
+      "TestWriteTextSDKControl"
+    ]
+  }
+]

@@ -287,12 +287,21 @@ without network (only from Landlock ABI 9 is that jail held to the daemon's own
 socket); on an unpinned host without a usable jail they run unjailed, like
 other reads there. Signed writes never run in the jail.
 
-**Network.** Unsigned reads in the jail have **no network** by default: they
-cannot open TCP or UDP sockets, not even to services on localhost. A host
-pinned `net=allow` (below) gives them network; a per-read signed network
-grant is planned. When a network tool such as `curl` fails for this reason,
-the gate prints one note on stderr saying so. A host without the jail runs
-reads classifier-only, and those keep network.
+**Network.** Ordinary unsigned reads in the jail have **no network** by default:
+they cannot open TCP or UDP sockets, not even to services on localhost. They
+obtain network only through a host `net=allow` pin (below) or a per-read
+`sshgate.run(..., network:true, reason:"...")` grant: on a capable host pinned
+`net=allow`, `network:true` without `reveal` uses the pin-authorized
+confined-network envelope without signing; otherwise (and always for
+`reveal:true` + `network:true`) it requires a human-approved signed network
+grant via a supported local signer (never covered by a standing grant, and
+never silently retried or fallen back to an ordinary read). When a network tool
+such as `curl` fails for lack of network, the gate prints one note on stderr
+saying so. A host without a usable jail (when unpinned) runs reads
+classifier-only, and those retain network. Jailed `systemctl`/`docker` daemon
+reads NEVER have network, including under a `net=allow` pin (only permitted
+unconfined fallback retains network), and explicit `network:true` requests for
+daemon reads or writes are refused.
 
 To see what applies, log in to the server **with your own admin access**
 (not SSHGate's key, which only runs the gate) as the same user you
@@ -330,11 +339,21 @@ file in `/etc/sysctl.d/` to keep it after a reboot) lets the gate build the
 jail, but it also allows unprivileged user namespaces for every user on that
 host, so weigh that before you do it.
 
-**Optional: pin the host.** Without a pin, a host that loses the jail (a
-kernel or sysctl change) goes back to classifier-only reads. A pin makes the
-gate refuse reads instead (exit 77, `gate: read jail unavailable`; the agent
-is told to ask you to run `gate doctor`), and sets the host's network for
-reads. Pin with doctor, as the same user:
+**Pinning on fresh installs and manual re-pinning.** Fresh `sshgate add` runs
+`gate doctor --pin --net=deny` (or `--net=allow` if passed) automatically
+BEFORE locking `authorized_keys`, requiring a passing rehearsal and pin unless
+`--accept-classifier-only` is passed on a genuine unpinned Absent host.
+Already-gated recovery and duplicate-key preservation repair never overwrite or
+repin an existing installation. If an add or `xfer-rotate` hits an active lock
+(exit 75) or an uncertain remote outcome, inspect
+`~/.sshgate-provision.lock/owner.json` on the host before retrying.
+
+Without a pin, a host that loses the jail (a kernel or sysctl change) goes back
+to classifier-only reads. A pin makes the gate refuse reads instead (exit 77,
+`gate: read jail unavailable`; the agent is told to ask you to run
+`gate doctor`), and sets the host's network policy for ordinary jailed reads.
+To pin an existing host or change an existing pin manually, run doctor as the
+registered user:
 
 ```bash
 ~/.sshgate-gate/gate doctor --pin --net=deny
@@ -342,10 +361,10 @@ reads. Pin with doctor, as the same user:
 
 Doctor rehearses the jail the pin would give and writes the pin only if the
 rehearsal passed; otherwise it exits 77 and writes nothing. Running it again
-leaves the pin unchanged. `--net=allow` gives jailed reads network; on such a
-host the fixed `systemctl`/`docker` list is refused, because it cannot run in
-the jail. `--accept-fs=network` (or `network,autofs`) makes the jail show those
-mounts instead of hiding them.
+leaves the pin unchanged. `--net=allow` gives ordinary jailed reads network
+(jailed `systemctl`/`docker` daemon reads still run without network, even under
+`--net=allow`). `--accept-fs=network` (or `network,autofs`) makes the jail show
+those mounts instead of hiding them.
 
 The host can be pinned only if the jail shows the gate directory. If the gate
 directory is on a network file system, add `--accept-fs=network`. If it is on

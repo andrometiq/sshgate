@@ -14,11 +14,11 @@ Your tool surface is exactly thirteen tools:
 
 | Tool | What it does | Approval | Reason |
 |---|---|---|---|
-| `sshgate.list_servers` | Registered aliases, with host, user and tier | none | none |
-| `sshgate.run` | One command. Reads run directly; a write, reveal or `network:true` read asks for a tap (`async:true` submits writes via Linux `sshgate-executor`) | write/reveal/`network:true`: one tap | required for writes, reveals & `network:true` reads; none for plain reads |
-| `sshgate.run_batch` | A list of commands; all its writes share one tap (`async:true` submits write batches via Linux `sshgate-executor`) | one tap for all writes | required if batch has any write; none for all-read batches |
-| `sshgate.ping` | Is ONE server reachable right now (short probe) | none | none |
-| `sshgate.status` | Signer health, optional executor health, plus reachability of every server | none | none |
+| `sshgate.list_servers` | Registered aliases, with host, user, write tier (`read_only`), and stored `host_capability` (no network probe) | none | none |
+| `sshgate.run` | One command. Plain reads run directly; writes, reveals, and `network:true` reads require a `reason` (writes/reveals/signed network reads need one tap; `network:true` without reveal on an allow-pinned host uses the pin-authorized envelope without signing; `async:true` submits writes via Linux `sshgate-executor`) | write/reveal/signed `network:true`: one tap; allow-pinned `network:true` (no reveal): envelope (no tap) | required for writes, reveals & `network:true` reads; none for plain reads |
+| `sshgate.run_batch` | A list of commands; plain reads run directly (`network:true` is refused); all writes share one tap (`async:true` submits write batches via Linux `sshgate-executor`) | one tap for all writes | required if batch has any write; none for all-read batches |
+| `sshgate.ping` | Is ONE server reachable right now (short `SSHGATE_OK` + `SSHGATE_JAIL` capability refresh) | none | none |
+| `sshgate.status` | Signer health, optional executor health, plus reachability and refreshed `host_capability` of every server | none | none |
 | `sshgate.request_grant` | Ask for a standing grant (tap-free write window) | its own tap | required |
 | `sshgate.revoke_grant` | Drop a grant early | none | none |
 | `sshgate.list_grants` | List live grants | none | none |
@@ -104,15 +104,30 @@ itself, not just in the classifier. What this means for you:
   `/tmp` and `/var/tmp` are visible but read-only. The only writable space is
   a private 64 MiB `/dev/shm` (`TMPDIR` points there), discarded when the read
   ends. Anything that has to change the box is a write: put it in a batch.
-- **Network depends on the host.** The operator's pin decides whether a
-  jailed read can open TCP/UDP sockets, even for
-  `curl http://localhost:<port>/health`. When a network tool fails for lack of
-  network, the gate prints a note saying so: don't retry, ask the user.
-  Hosts without the jail run reads classifier-only, with network.
+- **Network depends on the host and route.** Ordinary jailed reads have no
+  network by default (not even `curl http://localhost:<port>/health`); they
+  obtain network only through an allow pin (`net=allow`) or an approved
+  `sshgate.run(..., network:true, reason:"...")` grant.
+  - On a capable host pinned `net=allow`, `sshgate.run` with `network:true`
+    (without `reveal`) uses the pin-authorized confined-network envelope
+    without signing, still requiring a `reason`.
+  - `reveal:true` combined with `network:true` ALWAYS stays signed and
+    human-approved (never uses the unsigned envelope).
+  - Signed network routes require supported local signing, are never covered
+    by a standing grant, and never silently retry or fall back to an ordinary
+    read when refused.
+  - Permitted unconfined classifier-only fallback retains networking.
+  - Jailed daemon reads (the fixed `systemctl`/`docker` list below) NEVER have
+    network, even on a host pinned `net=allow` (only permitted unconfined
+    fallback retains network). Explicit `network:true` requests for daemon
+    reads or writes are refused; `run_batch` refuses `network:true`.
+  - When a network tool fails for lack of network, the gate prints a note
+    saying so: don't retry blindly — use `sshgate.run` with `network:true` and
+    a clear `reason`, or ask the user.
 - **No local daemons over Unix sockets.** A fixed set of `systemctl` and
   `docker` reads still works, because the gate runs them in a narrower jail
-  that can reach their own daemon (never network; from Landlock ABI 9 only
-  that socket), but only in their plain
+  that can reach their own daemon (never network, including under `net=allow`
+  pins; from Landlock ABI 9 only that socket), but only in their plain
   form: one command, no pipe, no quotes.
   - `systemctl status | is-active | is-failed | list-units |
     list-unit-files | show | cat | get-default`, with display flags such as
@@ -147,9 +162,22 @@ itself, not just in the classifier. What this means for you:
   another process's file descriptors, so `lsof -i :80` finds nothing and the
   process column of `ss -tlnp` stays empty (`ss` also prints a harmless
   "Cannot open netlink socket" line). `ss -tln` still shows which ports listen; find the owner with `systemctl status <unit>` or `ps aux | grep <name>`.
-- **On a host without jail support**, reads run as before, protected by the
-  classifier only. You can't see which one applies; a human can check with
-  `~/.sshgate-gate/gate doctor` on the host.
+- **Checking host capability vs command enforcement.** `sshgate.status` and
+  `sshgate.ping` refresh each server's `host_capability` via `SSHGATE_JAIL`
+  (carrying `enforcement`, `pinned`, `net`, `label`, `label_clause_unmet`, and
+  `probed_at` — or `{enforcement:"unknown"}`). When a refresh fails, the prior
+  stored observation and timestamp are kept unchanged (never restamped) and
+  `capability_error` is shown separately. `sshgate.list_servers` shows stored
+  observations only without probing.
+  - **Label prefixes alone establish neither networking nor how a command
+    ran**, and even a recent `host_capability` snapshot does not prove how a
+    specific command executed.
+  - Read results on `run` and `run_batch` therefore always report per-command
+    `enforcement: "unknown"` alongside the stored `host_capability`;
+    `await_approvals` step rows omit enforcement (`unknown`).
+  - Write tier (`read_only`) is independent of read-jail capability. A human
+    can run `~/.sshgate-gate/gate doctor` on the host for full mount/rehearsal
+    diagnostics or to manage the pin.
 
 If a command comes back with **exit 77 and stderr `gate: read jail unavailable`**
 (in `run`, the denial class is `read_jail_unavailable`), on an unsigned read
@@ -374,7 +402,13 @@ In `run_batch`, a denied or timed-out approval returns `denied: true`, no
 results and the `denial` object; nothing ran. A gate refusal of one write
 inside a batch that otherwise ran shows up in that command's stderr and the
 batch-level `denial`. A read refused by the jail inside a batch shows as exit
-77 with `gate: read jail unavailable` in its stderr.
+77 with `gate: read jail unavailable` in its stderr and sets the batch-level
+`denial` (carrying `denial.diagnostic` so `"may have started"` survives output
+caps) when no earlier refusal is already recorded. If an all-read batch aborts
+partway on an SSH transport error, earlier rows keep their results, the failing
+row carries `error` and `exit_code: -1`, trailing rows are marked `skipped:
+true`, and any earlier recognized refusal is preserved in the batch-level
+`denial`.
 
 ## What counts as a read
 

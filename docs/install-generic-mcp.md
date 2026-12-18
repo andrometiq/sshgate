@@ -64,9 +64,10 @@ This is the same shape as SSHGate's own [`.mcp.json`](../.mcp.json):
 }
 ```
 
-`SSHGATE_SIGNER_SOCK` is the Unix socket of the local signer daemon. Reads never
-touch it; writes dial it to get a human Telegram approval. If no signer is
-configured yet, the server still starts and serves reads (Tier-1 / read-only).
+`SSHGATE_SIGNER_SOCK` is the Unix socket of the local signer daemon. Plain
+reads never touch it; writes, secret reveals, and signed `network:true` reads
+dial it to get a human Telegram approval. If no signer is configured yet, the
+server still starts and serves plain reads (Tier-1 / read-only).
 `SSHGATE_EXECUTOR_SOCK` is optional (empty uses `$XDG_RUNTIME_DIR/sshgate/executor.sock`):
 async writes (`async:true`) require the Linux `sshgate-executor` user service;
 without it, async returns `executor_unavailable` while synchronous tools work
@@ -140,16 +141,23 @@ plugin prompts, not MCP tools, so other clients may not show them.
 
 Whatever client you use, the same boundary applies:
 
-- **Reads run free.** Reachability + diagnostics work as soon as a server is
-  registered. On a host that supports it (unprivileged user namespaces and
-  Landlock), the gate runs each read inside a kernel jail that cannot write to
-  the host; elsewhere reads run classifier-only unless the host is pinned. See
+- **Plain reads run directly.** Reachability (`ping`/`status`, which also
+  refresh `host_capability` via `SSHGATE_JAIL`) and plain diagnostics work as
+  soon as a server is registered. On a host that supports it (unprivileged user
+  namespaces and Landlock), the gate runs each read inside a kernel jail that
+  cannot write to the host (ordinary jailed reads have no network unless
+  host-pinned `net=allow` or granted via `run(network:true, reason:"...")`;
+  jailed daemon reads never get network, even under `net=allow`). Elsewhere
+  reads run classifier-only (retaining network) when unpinned and accepted.
+  Read results always report per-command `enforcement: "unknown"` alongside the
+  stored `host_capability`. See
   [Check the server's read jail](install-step-by-step.md#5-check-the-servers-read-jail)
-  for how to check a host.
-- **Writes need the signer daemon + a provisioned gate.** Set those up per
-  [`INSTALL.md`](../INSTALL.md). Without them, every write is denied at the gate —
-  by design, not by bug. The security boundary is the Ed25519 signature checked
-  on each host under an OpenSSH forced command; the classifier only routes. See
+  for how to check or pin a host.
+- **Writes, reveals, and signed network reads need the signer daemon + a
+  provisioned gate.** Set those up per [`INSTALL.md`](../INSTALL.md). Without
+  them, writes and signed reads are denied at the gate — by design, not by bug.
+  The security boundary is the Ed25519 signature checked on each host under an
+  OpenSSH forced command; the classifier only routes. See
   [`docs/THREAT-MODEL.md`](THREAT-MODEL.md).
 - **Provisioning stays human-only.** A new server is onboarded with the `sshgate`
   CLI, never through the agent — the agent can never expand its own reach.

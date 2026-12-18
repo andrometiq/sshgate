@@ -12,6 +12,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 	"github.com/karthikeyan5/sshgate/src/mcp/livelog"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 	"github.com/karthikeyan5/sshgate/src/redact"
@@ -148,9 +149,17 @@ The gate FAILS CLOSED: a command is treated as a read ONLY when every part of it
 - For inventory/diagnostics, send SEPARATE read calls instead of chaining with &&, ||, ';', or wrapping in test/sh -c — a compound that includes any non-read or unknown segment will be classified a write and need a tap.
 - If a command you intended as a read is refused as a write, simplify it (drop the redirect/compound/uncommon tool) rather than retrying.
 - For genuine writes, batch them into run_batch so all writes in a task share ONE approval tap, and always show the user the planned writes first.
-- Writes to a read-only (Tier-1) server are refused locally before any tap.
-- Every request that needs approval takes an INPUT "reason": your stated intent for the whole request, one line, 1–500 bytes. It is required for a write (run or run_batch), a reveal, a network read, revoke_server, update_gate, request_grant and transfer; one reason covers the whole request. The approver sees it marked as unverified, so state plainly what you are doing and why. A plain read needs none.
+- Writes to a read-only (Tier-1) server are refused locally before any tap. Write tier (read_only) is independent of host read-jail capability.
+- Host read-jail capability vs per-command enforcement:
+  - status and ping refresh host_capability (with probed_at age) via SSHGATE_JAIL and preserve any prior stored observation without restamping when a refresh fails (surfacing capability_error separately). list_servers returns stored observations only.
+  - A host_capability observation (even a recent one, or a label prefix alone) does NOT establish networking or how a specific command ran. Read results always report per-command enforcement="unknown" alongside the stored host_capability; await_approvals step rows omit enforcement (unknown).
+- Read networking policy:
+  - Ordinary jailed reads have no network by default; they obtain network only via a host allow pin (net=allow) or an approved run(network:true, reason:"...") grant. Permitted unconfined classifier-only fallback retains networking.
+  - Jailed daemon reads (the fixed systemctl/docker read verbs) NEVER have network, even on a host pinned net=allow (permitted unconfined fallback retains network). Explicit run(network:true) requests for daemon reads or writes are refused.
+  - run(network:true) without reveal on a capable host pinned net=allow uses the pin-authorized confined-network envelope without signing; reveal+network always remains signed and approved. Signed network routes require supported local signing, never auto-sign under standing grants, and never silently retry or fall back to an ordinary read.
+- Every request that needs approval takes an INPUT "reason": your stated intent for the whole request, one line, 1–500 bytes. It is required for a write (run or run_batch), a reveal, a network:true read (including allow-pinned envelope requests), revoke_server, update_gate, request_grant and transfer; one reason covers the whole request. The approver sees it marked as unverified, so state plainly what you are doing and why. A plain read needs none.
 - The OUTPUT "reason" is a different field: on a write result it names the segment/rule that made the command a write, or why it was denied. If a command you meant as a read shows a write reason, rephrase per that reason — this covers sed scripts, uncommon tools, redirects and substitutions, not just the cases listed above.
+- Partial batch failures and read-jail refusals (exit 77): read_jail_unavailable on an unsigned read means nothing ran UNLESS the diagnostic says the read may have started (on a signed route, exit 77 still counts as executed). Do not retry read_jail_unavailable or daemon-read refusals; ask a human to run gate doctor on the host.
 - Async writes (run / run_batch with async:true) run through the Linux sshgate-executor service and return a request_id immediately; collect results with await_approvals. After an MCP restart, or when an async call's reply was lost, call list_pending_approvals before resubmitting; under a live standing grant a resubmitted write runs again without a tap.`
 
 // Server is the MCP front-end. It owns a single tool implementation
@@ -225,14 +234,14 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	// SDK derives the input schema from RunInput automatically.
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        ToolName,
-		Description: "Run a shell command on a registered server. Read commands run directly; write commands request human approval (a Telegram tap) before running.",
+		Description: "Run a shell command on a registered server. Plain read commands run directly (ordinary jailed reads have no network unless host-pinned net=allow; use network:true + reason for one ordinary read needing network — allow-pinned hosts use a pin-authorized envelope without signing, otherwise a signed local approval is required; daemon reads never get network and reject network:true). Read results always report command enforcement:\"unknown\" separately from stored host_capability. Write commands and reveals request human approval (a Telegram tap) before running.",
 	}, s.runHandler)
 
 	// run_batch — same approval engine, but one Telegram tap covers
 	// the whole batch of writes (reads stay direct).
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        ToolNameRunBatch,
-		Description: "Run a sequence of shell commands on a registered server. Reads run directly; all writes are bundled into a single approval (one Telegram tap). stop_on_error defaults to true for a batch containing any write (ordering matters) and to continue-on-error for an all-read batch; set stop_on_error explicitly to override.",
+		Description: "Run a sequence of shell commands on a registered server. Plain reads run directly (network:true is refused on run_batch); all writes are bundled into a single approval (one Telegram tap). Read rows report command enforcement:\"unknown\" alongside stored host_capability; partial failures preserve prior row results, transport errors, trailing skipped rows, and the earliest batch-level denial. stop_on_error defaults to true for a batch containing any write and to continue-on-error for an all-read batch; set stop_on_error explicitly to override.",
 	}, s.runBatchHandler)
 
 	// Provisioning is intentionally NOT exposed to the agent: server
@@ -243,13 +252,13 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	// list_servers — returns every registered alias with its host/port/user.
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        ToolNameListServers,
-		Description: "List every registered SSHGate server (alias, host, port, user, added_at). Output is sorted alphabetically by alias.",
+		Description: "List every registered SSHGate server (alias, host, port, user, added_at, read_only write tier, and stored host_capability observation without probing the host). Output is sorted alphabetically by alias.",
 	}, s.listServersHandler)
 
 	// status — health probe of signer and every registered server.
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        ToolNameStatus,
-		Description: "Report signer-socket reachability and per-server SSH reachability (via the SSHGATE_OK probe), plus each server's read_only tier. Server probes run in parallel with a short timeout.",
+		Description: "Report signer-socket reachability, optional executor health, and per-server SSH reachability (SSHGATE_OK) plus refreshed host_capability (SSHGATE_JAIL, retaining prior stored observation and timestamp on capability_error) and each server's read_only write tier. Server probes run in parallel with a short timeout.",
 	}, s.statusHandler)
 
 	// ping — reachability of ONE named server. READ-class by construction
@@ -257,7 +266,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	// check a single box without status's fan-out across every server.
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        ToolNamePing,
-		Description: "Check whether ONE registered server is reachable (single SSH dial + SSHGATE_OK probe, short 5s timeout). Read-only: runs immediately, never requests approval and never involves the signer. Unlike status, it probes only the alias you name instead of fanning out across every server. Returns reachability, round-trip ms, and the server's read_only tier.",
+		Description: "Check whether ONE registered server is reachable (single SSH dial + SSHGATE_OK + SSHGATE_JAIL capability refresh, short 5s timeout). Read-only: runs immediately, never requests approval and never involves the signer. Unlike status, it probes only the alias you name. Returns reachability, round-trip ms, read_only write tier, refreshed host_capability (or retained prior observation plus capability_error on refresh failure).",
 	}, s.pingHandler)
 
 	// revoke_server — signs SSHGATE_REVOKE, ships it, removes the alias
@@ -307,9 +316,11 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name: ToolNameUpdateGate,
 		Description: "Request a SIGNED, in-place update of the gate binary on an already-registered server. " +
-			"You supply ONLY the alias — never binary bytes or a hash: the MCP reads the operator's locally-staged gate binary, computes its SHA-256, and requests a signature bound to that exact hash. " +
+			"You supply ONLY the alias and reason — never binary bytes or a hash: the MCP reads the operator's locally-staged gate binary, computes its SHA-256, and requests a signature bound to that exact hash. " +
 			"A human MUST approve a distinct, scary \"GATE BINARY UPDATE\" Telegram banner showing that hash + build revision; a standing grant can NEVER auto-sign it. " +
+			"Refuses before any tap if provisioning or rotation is in progress on the host (do not retry automatically). " +
 			"The gate re-hashes the bytes it receives and refuses on mismatch, so an approval authorizes exactly that one binary. " +
+			"On success, may return a conditional network_transition_hint if the previous gate may have predated deny-by-default jailed networking (separate from measured host_capability). " +
 			"This does not expand your reach — no new server is onboarded (provisioning stays the human-only sshgate CLI). Read-only (Tier-1) servers are refused before any tap.",
 	}, s.updateGateHandler)
 
@@ -333,7 +344,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name: ToolNameAwaitApprovals,
 		Description: "Inspect or wait (0..55s) for 1..100 approval request IDs and collect stored execution results. " +
-			"Returns one item per ID in input order; terminal results are idempotently repeatable. " +
+			"Returns one item per ID in input order; terminal results are idempotently repeatable. Step rows omit per-command read-jail enforcement (unknown). " +
 			"Read-only collector: never signs, claims, or executes a job.",
 	}, s.awaitApprovalsHandler)
 
@@ -378,10 +389,14 @@ func (s *Server) runHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in t
 		if out.Async && out.RequestID != "" {
 			s.rememberAsyncJob(out.RequestID, in.Alias, []string{in.Command}, in.Reveal)
 		}
-		if out.Denial != nil || out.RequestID != "" {
+		if out.Denial != nil || out.RequestID != "" || out.Enforcement != "" {
+			text := err.Error()
+			if out.Enforcement != "" {
+				text = text + "\n" + formatRunSummary(out)
+			}
 			res := &mcpsdk.CallToolResult{
 				IsError: true,
-				Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: err.Error()}},
+				Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}},
 			}
 			return res, out, nil
 		}
@@ -455,10 +470,14 @@ func (s *Server) runBatchHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		if out.Async && out.RequestID != "" {
 			s.rememberAsyncJob(out.RequestID, in.Alias, in.Commands, false)
 		}
-		if out.Denial != nil || out.RequestID != "" {
+		if out.Denial != nil || out.RequestID != "" || len(out.Results) > 0 {
+			text := err.Error()
+			if len(out.Results) > 0 {
+				text = text + "\n" + formatRunBatchSummary(out)
+			}
 			res := &mcpsdk.CallToolResult{
 				IsError: true,
-				Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: err.Error()}},
+				Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}},
 			}
 			return res, out, nil
 		}
@@ -516,6 +535,39 @@ func (s *Server) runBatchHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 	}, out, nil
 }
 
+// formatHostCapabilityLine renders a host_capability observation (plus any
+// separate refresh error) for human-readable fallback TextContent. The wire
+// label is copied verbatim without reconstruction, and complete observations
+// always show enforcement, net, and observation timestamp ("as of").
+func formatHostCapabilityLine(view capability.View, capErr string) string {
+	if view.IsComplete() {
+		base := fmt.Sprintf("host read capability: %s (enforcement=%s net=%t as of %s)",
+			view.Label, view.Enforcement, *view.Net, view.ProbedAt)
+		if capErr != "" {
+			return base + fmt.Sprintf("; refresh failed: %s", capErr)
+		}
+		return base
+	}
+	if capErr != "" {
+		return fmt.Sprintf("host read capability: unknown (refresh failed: %s)", capErr)
+	}
+	return "host read capability: unknown"
+}
+
+// formatCommandEnforcementLine renders per-command enforcement separately from
+// the stored host read-jail capability observation. Until deferred P5.3, a
+// host capability snapshot never establishes how a particular command ran.
+func formatCommandEnforcementLine(commandEnforcement string, hostCap *capability.View) string {
+	enf := commandEnforcement
+	if enf == "" {
+		enf = capability.EnforcementUnknown
+	}
+	if hostCap == nil {
+		return fmt.Sprintf("command enforcement=%s; %s", enf, formatHostCapabilityLine(capability.UnknownView(), ""))
+	}
+	return fmt.Sprintf("command enforcement=%s; %s", enf, formatHostCapabilityLine(*hostCap, ""))
+}
+
 // formatRunSummary returns a short human-readable summary of out for
 // fallback TextContent. Stdout/stderr are truncated to keep the
 // chat-side log compact; structured content carries the full output.
@@ -530,12 +582,19 @@ func formatRunSummary(out tools.RunOutput) string {
 		return b.String()
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s exit=%d", out.Kind, out.ExitCode)
+	if out.Error != "" {
+		fmt.Fprintf(&b, "%s attempted; transport failed: %s (exit=%d)", out.Kind, out.Error, out.ExitCode)
+	} else {
+		fmt.Fprintf(&b, "%s exit=%d", out.Kind, out.ExitCode)
+	}
 	if out.Kind == "write" {
 		fmt.Fprintf(&b, " approved=%v", out.Approved)
 		if out.Reason != "" {
 			fmt.Fprintf(&b, "\nreason: %s", out.Reason)
 		}
+	}
+	if out.Enforcement != "" {
+		fmt.Fprintf(&b, "\n%s", formatCommandEnforcementLine(out.Enforcement, out.HostCapability))
 	}
 	if out.Stdout != "" {
 		fmt.Fprintf(&b, "\n--- stdout ---\n%s", truncate(out.Stdout, 2000))
@@ -547,6 +606,9 @@ func formatRunSummary(out tools.RunOutput) string {
 	// Strictly appended; structured content carries the full Denial object.
 	if out.Denial != nil {
 		fmt.Fprintf(&b, "\ndenial: %s", out.Denial.Summary)
+		if out.Denial.Diagnostic != "" {
+			fmt.Fprintf(&b, "\ndiagnostic: %s", out.Denial.Diagnostic)
+		}
 	}
 	return b.String()
 }
@@ -575,9 +637,16 @@ func formatRunBatchSummary(out tools.RunBatchOutput) string {
 	}
 	fmt.Fprintf(&b, "batch on %s: %d command(s), approved=%v", out.Server, len(out.Results), out.Approved)
 	for i, r := range out.Results {
-		fmt.Fprintf(&b, "\n[%d] %s exit=%d", i, r.Kind, r.ExitCode)
-		if r.Skipped {
-			fmt.Fprintf(&b, " (skipped)")
+		switch {
+		case r.Skipped:
+			fmt.Fprintf(&b, "\n[%d] %s (skipped, not run)", i, r.Kind)
+		case r.Error != "":
+			fmt.Fprintf(&b, "\n[%d] %s attempted; transport failed: %s (exit=%d)", i, r.Kind, r.Error, r.ExitCode)
+		default:
+			fmt.Fprintf(&b, "\n[%d] %s exit=%d", i, r.Kind, r.ExitCode)
+		}
+		if r.Enforcement != "" {
+			fmt.Fprintf(&b, "\n     %s", formatCommandEnforcementLine(r.Enforcement, r.HostCapability))
 		}
 		// #26: name why a write classified as a write, so a misclassified
 		// read is easy to spot and rephrase.
@@ -595,6 +664,9 @@ func formatRunBatchSummary(out tools.RunBatchOutput) string {
 	// batch otherwise ran (Denied=false, Results populated). Echo its summary.
 	if out.Denial != nil {
 		fmt.Fprintf(&b, "\ndenial: %s", out.Denial.Summary)
+		if out.Denial.Diagnostic != "" {
+			fmt.Fprintf(&b, "\ndiagnostic: %s", out.Denial.Diagnostic)
+		}
 	}
 	return b.String()
 }
@@ -701,8 +773,12 @@ func (s *Server) updateGateHandler(ctx context.Context, _ *mcpsdk.CallToolReques
 // formatUpdateGateSummary renders a short human summary for the fallback
 // TextContent block. Structured output carries the full UpdateGateOutput.
 func formatUpdateGateSummary(out tools.UpdateGateOutput) string {
-	return fmt.Sprintf("updated gate on %s: sha256=%s size=%d rev=%s verified_alive=%v",
+	base := fmt.Sprintf("updated gate on %s: sha256=%s size=%d rev=%s verified_alive=%v",
 		out.Alias, out.NewHash, out.Size, out.Revision, out.VerifiedAlive)
+	if out.NetworkTransitionHint != "" {
+		return base + "\n" + out.NetworkTransitionHint
+	}
+	return base
 }
 
 // transferHandler is the typed handler for sshgate.transfer. A denial or
@@ -874,13 +950,14 @@ func (s *Server) pingHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 	}, out, nil
 }
 
-// formatPingSummary renders a one-line human summary for the fallback
-// TextContent block. Structured content carries the full PingOutput.
+// formatPingSummary renders a human summary for the fallback TextContent
+// block. Structured content carries the full PingOutput.
 func formatPingSummary(out tools.PingOutput) string {
+	capLine := formatHostCapabilityLine(out.HostCapability, out.CapabilityError)
 	if out.Reachable {
-		return fmt.Sprintf("%s: ok %dms%s", out.Alias, out.PingMS, tierTag(out.ReadOnly))
+		return fmt.Sprintf("%s: ok %dms%s; %s", out.Alias, out.PingMS, tierTag(out.ReadOnly), capLine)
 	}
-	return fmt.Sprintf("%s: DOWN %s%s", out.Alias, out.Error, tierTag(out.ReadOnly))
+	return fmt.Sprintf("%s: DOWN %s%s; %s", out.Alias, out.Error, tierTag(out.ReadOnly), capLine)
 }
 
 // formatListServersSummary returns a compact human listing for the
@@ -893,7 +970,7 @@ func formatListServersSummary(out tools.ListServersOutput) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d server(s):", out.Total)
 	for _, s := range out.Servers {
-		fmt.Fprintf(&b, "\n  %s  %s@%s:%d%s", s.Alias, s.User, s.Host, s.Port, tierTag(s.ReadOnly))
+		fmt.Fprintf(&b, "\n  %s  %s@%s:%d%s — %s", s.Alias, s.User, s.Host, s.Port, tierTag(s.ReadOnly), formatHostCapabilityLine(s.HostCapability, ""))
 	}
 	return b.String()
 }
@@ -960,24 +1037,24 @@ func formatStatusSummary(out tools.StatusOutput) string {
 		}
 	}
 	for _, sv := range out.Servers {
+		capLine := formatHostCapabilityLine(sv.HostCapability, sv.CapabilityError)
 		if sv.Reachable {
-			fmt.Fprintf(&b, "\n  %s: ok %dms%s", sv.Alias, sv.PingMS, tierTag(sv.ReadOnly))
+			fmt.Fprintf(&b, "\n  %s: ok %dms%s; %s", sv.Alias, sv.PingMS, tierTag(sv.ReadOnly), capLine)
 		} else {
-			fmt.Fprintf(&b, "\n  %s: DOWN %s%s", sv.Alias, sv.Error, tierTag(sv.ReadOnly))
+			fmt.Fprintf(&b, "\n  %s: DOWN %s%s; %s", sv.Alias, sv.Error, tierTag(sv.ReadOnly), capLine)
 		}
 	}
 	return b.String()
 }
 
-// tierTag returns " [read-only]" for a Tier-1 server and "" for a
-// signed-write one, so the human-readable fallback summaries surface a
-// server's tier alongside its reachability (W3-7). The structured
-// output carries the same information as the read_only boolean.
+// tierTag renders the server's write tier separately from its read-jail
+// capability so Tier-1 write denial is never conflated with kernel read
+// confinement.
 func tierTag(readOnly bool) string {
 	if readOnly {
-		return " [read-only]"
+		return " [writes: denied (Tier-1)]"
 	}
-	return ""
+	return " [writes: signed (Tier-2)]"
 }
 
 func (s *Server) rememberAsyncJob(id, server string, cmds []string, revealed bool) {

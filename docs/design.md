@@ -114,9 +114,18 @@ with shell access (or an approved signed write) can change:
 - `gate.pub` — the signing public key, the gate's trust anchor. On a read-only
   host it is absent, so writes can never be authorized there regardless of
   what the client sends.
-- `jail` (optional) — the jail pin: reads never run outside the jail, and it
-  says whether reads get network. A damaged pin denies reads, and so does a
-  leftover `jail-floor` from 0.1.x when there is no `jail` pin.
+- `jail` (optional, created automatically on fresh `sshgate add` unless
+  `--accept-classifier-only` is passed on a genuine Absent host) — the jail
+  pin: reads never run outside the jail, and it sets whether ordinary jailed
+  reads get network (`net=deny` or `net=allow`; jailed `systemctl`/`docker`
+  daemon reads never get network even under `net=allow`). A damaged pin denies
+  reads, and so does a leftover `jail-floor` from 0.1.x when there is no `jail`
+  pin. Host capability observations (`SSHGATE_JAIL`) are refreshed by `status`
+  and `ping` and stored with a `probed_at` timestamp, separately from write
+  tier (`read_only`) and separately from per-command `enforcement: "unknown"`
+  on read results. Per-read network access on a `net=deny` capable host uses a
+  human-approved signed network grant (or the pin-authorized confined-network
+  envelope without signing when `net=allow` and `reveal` is false).
 - `audit-level` and `audit-path` (optional) — how much the gate's audit log
   records and where it is written (default: all commands with output metadata,
   in `audit.log` in the gate directory).

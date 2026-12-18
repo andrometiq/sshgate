@@ -3,8 +3,8 @@
   "name": "sshgate",
   "display_name": "SSHGate",
   "version": "0.1.6",
-  "description": "Agent SSH to your Linux servers: reads run free, writes need a human Telegram tap.",
-  "long_description": "SSHGate is a security gate for AI-agent SSH access. This bundle installs ONLY the MCP client half (sshgate-mcp). It is not a complete install on its own: writes require the local SSHGate signer daemon (which holds the signing key under a dedicated Unix user and asks for a Telegram approval), and every target server must first be provisioned with the SSHGate gate binary + a forced-command SSH key line. Do the one-time signer + per-server gate setup from INSTALL.md before expecting writes to work; reads work as soon as at least one server is registered. The security boundary is the Ed25519 signature checked by the on-host gate under an OpenSSH forced command — the read/write classifier only routes.",
+  "description": "Agent SSH to your Linux servers: plain reads run directly, writes/reveals/signed network reads need a human Telegram tap.",
+  "long_description": "SSHGate is a security gate for AI-agent SSH access. This bundle installs ONLY the MCP client half (sshgate-mcp). It is not a complete install on its own: writes, secret reveals, and signed network reads require the local SSHGate signer daemon (which holds the signing key under a dedicated Unix user and asks for a Telegram approval), and every target server must first be provisioned with the SSHGate gate binary + a forced-command SSH key line. Do the one-time signer + per-server gate setup from INSTALL.md before expecting writes to work; plain reads work as soon as at least one server is registered. The security boundary is the Ed25519 signature checked by the on-host gate under an OpenSSH forced command (plus the kernel read jail where supported and pinned) — the read/write classifier only routes.",
   "author": {
     "name": "Essdee",
     "url": "https://github.com/karthikeyan5/SSHGate"
@@ -33,7 +33,7 @@
     "signer_sock": {
       "type": "string",
       "title": "Signer socket path",
-      "description": "Unix socket of the local SSHGate signer daemon. Writes are approved through it; reads never touch it. Leave the default unless you moved the signer socket.",
+      "description": "Unix socket of the local SSHGate signer daemon. Writes, reveals, and signed network reads are approved through it; plain reads never touch it. Leave the default unless you moved the signer socket.",
       "default": "/run/sshgatesigner/sock",
       "required": false
     },
@@ -50,18 +50,18 @@
   },
   "tools_generated": false,
   "tools": [
-    {"name": "run", "description": "Run one shell command on a registered server. Reads run directly; writes request a human Telegram approval first."},
-    {"name": "run_batch", "description": "Run a sequence of commands on a server; all writes bundle into a single approval (one tap). Reads run directly."},
-    {"name": "list_servers", "description": "List every registered server (alias, host, port, user, added_at, read_only tier), sorted by alias."},
-    {"name": "status", "description": "Report signer-socket reachability and per-server SSH reachability plus each server's read_only tier."},
-    {"name": "ping", "description": "Check whether ONE registered server is reachable (single SSH dial + SSHGATE_OK probe). Read-only, no approval."},
+    {"name": "run", "description": "Run one shell command on a registered server. Plain reads run directly (jailed reads have no network unless pinned net=allow or granted via network:true + reason); writes, reveals, and signed network reads request human Telegram approval first. Read results report command enforcement:\"unknown\" alongside stored host_capability."},
+    {"name": "run_batch", "description": "Run a sequence of commands on a server; plain reads run directly (network:true is refused), and all writes bundle into a single approval (one tap). Read rows report enforcement:\"unknown\" alongside stored host_capability."},
+    {"name": "list_servers", "description": "List every registered server (alias, host, port, user, added_at, read_only write tier, and stored host_capability without probing), sorted by alias."},
+    {"name": "status", "description": "Report signer-socket reachability, optional executor health, and per-server SSH reachability plus refreshed host_capability and each server's read_only write tier."},
+    {"name": "ping", "description": "Check whether ONE registered server is reachable (single SSH dial + SSHGATE_OK + SSHGATE_JAIL capability refresh). Read-only, no approval."},
     {"name": "revoke_server", "description": "Revoke a registered server: signs SSHGATE_REVOKE (one approval), the gate tears down its authorized_keys line and files."},
     {"name": "request_grant", "description": "Request a standing grant so matching writes auto-sign for a 1-24h window. Requires a distinct human approval; the agent can only request."},
     {"name": "revoke_grant", "description": "Drop a server's standing grant so writes prompt again. De-escalation only — always safe, no approval."},
     {"name": "list_grants", "description": "List the live standing grants the signer holds (optionally one alias). Read-only, no approval; use to reconcile after a timeout."},
-    {"name": "update_gate", "description": "Request a signed, in-place update of a server's gate binary. Human approves a hash-bound GATE BINARY UPDATE banner; never grant-signed."},
+    {"name": "update_gate", "description": "Request a signed, in-place update of a server's gate binary. Human approves a hash-bound GATE BINARY UPDATE banner; never grant-signed; refuses if provisioning is active and may emit a conditional network_transition_hint."},
     {"name": "transfer", "description": "Move a secret file between two registered servers, end-to-end encrypted through the gate under one SECRET TRANSFER approval. Plaintext never reaches the agent."},
-    {"name": "await_approvals", "description": "Inspect or wait (0..55s) for 1..100 approval request IDs and collect stored execution results. Read-only: never signs, claims, or executes."},
+    {"name": "await_approvals", "description": "Inspect or wait (0..55s) for 1..100 approval request IDs and collect stored execution results (step rows omit read-jail enforcement). Read-only: never signs, claims, or executes."},
     {"name": "list_pending_approvals", "description": "List owned, non-terminal approval requests joined with sshgate-executor job states, oldest-first. Read-only; never returns signatures or raw secrets."}
   ]
 }

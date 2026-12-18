@@ -107,9 +107,16 @@ the `sshgate` CLI (installed to `~/go/bin/sshgate` by `make install-local`):
 
 1. `sshgate pubkey`: print SSHGate's dedicated public-key line.
 2. Paste that line into the target's `~/.ssh/authorized_keys` by hand, over existing admin access.
-3. `sshgate add <alias> <user@host>[:port] [--read-only]`: install the gate and rewrite the
-   pasted line into the locked `command="~/.sshgate-gate/gate"` forced command. The alias lands
-   in `~/.config/sshgate/servers.json`, the registry the MCP reads.
+3. `sshgate add <alias> <user@host>[:port] [--read-only] [--net=deny|allow] [--accept-classifier-only]`:
+   acquires exclusive remote provisioning ownership (`~/.sshgate-provision.lock`), stages the gate,
+   proves the provisioning busy guard, runs `gate doctor --pin --net=<deny|allow> --json` BEFORE
+   rewriting `~/.ssh/authorized_keys` into the locked `command="~/.sshgate-gate/gate"` forced
+   command, verifies the forced session (`SSHGATE_OK` + `SSHGATE_JAIL`), and registers the alias
+   in `~/.config/sshgate/servers.json` with its observed `host_capability`. Fresh installs default
+   to `--net=deny`; genuine unpinned Absent hosts refuse unless `--accept-classifier-only` is
+   explicitly passed. Already-gated recovery is nonmutating and works without unused local install
+   materials. If an attempt hits an active lock (exit 75) or uncertain remote outcome, do NOT retry
+   automatically — inspect `~/.sshgate-provision.lock/owner.json` on the host.
 
 Transfer keys are enrolled the same way: `sshgate xfer-register <alias>` (`xfer-rotate` to
 re-key, `xfer-status` for tier, on-host keys and fingerprint). If asked to add a server or enrol
@@ -137,27 +144,40 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
   executed (check `executed_ordinals`; a pre-dispatch window expiry returns `expired_unexecuted`
   with `stop_do_not_retry` and lists executed ordinals). For `update_gate`, exit 65 is a
   deterministic binary-check refusal — do not retry.
-- **Read jail.** On hosts with unprivileged user namespaces and Landlock, reads run in a
-  kernel jail: they cannot change host files, reach Unix-socket daemons (a few fixed
-  `systemctl`/`docker` read verbs reach their own daemon, in a narrower jail without
-  network; only from Landlock ABI 9 can the kernel hold them to that one socket) or touch other processes. They see
-  the host's `/tmp` and `/var/tmp` read-only; their only writable space is a private
-  `/dev/shm` (`TMPDIR` points there), so a tool that insists on writing to `/tmp` fails.
-  Whether jailed reads have network (even localhost TCP) is set per host by the operator's
-  pin; when a network tool fails for lack of it, the gate prints a note saying so. `systemctl is-enabled`
-  is not one of them: spell it `systemctl --root=/ is-enabled <unit>` (or with
-  `SYSTEMD_OFFLINE=1`), which works in the jail. A 77 with `daemon read refused` means the
-  host's client or daemon socket failed the gate's ownership checks: don't retry. Hosts without the
-  jail run reads classifier-only, with network, unless the operator pinned the host. A read denied with 77 and `read jail unavailable` means the pin is
-  damaged, or the host's jail could not be set up (or is missing on a pinned host, or for
-  a read that must run confined). On an unsigned read nothing ran, with one exception: if that
-  line says the read may have started (the jail failed after reporting itself ready), the command
-  may have run and its result is not trusted, so pass that warning on to the user as it is. On a
-  signed route (`signed_write` or `signed_reveal`), stderr is never execution evidence: an exit
-  77 with `read jail unavailable` still counts as executed (`failed`, in `executed_ordinals`)
-  with `read_jail_unavailable` remediation and no retry advice. Either way, don't retry; a human
-  runs `~/.sshgate-gate/gate doctor` on the host, and pins it with `gate doctor --pin --net=deny`
-  (or `--net=allow`). Details: `docs/THREAT-MODEL.md`.
+- **Read jail, host capability, and networking.** On hosts with unprivileged user namespaces and
+  Landlock, reads run in a kernel jail: they cannot change host files, reach Unix-socket daemons
+  (a few fixed `systemctl`/`docker` read verbs reach their own daemon, in a narrower jail that
+  NEVER has network — including under `net=allow` pins; only from Landlock ABI 9 can the kernel
+  hold them to that one socket) or touch other processes. They see the host's `/tmp` and
+  `/var/tmp` read-only; their only writable space is a private `/dev/shm` (`TMPDIR` points there),
+  so a tool that insists on writing to `/tmp` fails.
+  - Ordinary jailed reads have no network by default; they get network via an allow pin
+    (`net=allow`) or an approved `run(network:true, reason:"...")` grant (`network:true` without
+    `reveal` on a capable allow-pinned host uses the pin-authorized confined-network envelope
+    without signing; `reveal` + `network` stays signed and approved; signed network routes require
+    supported local signing, never auto-sign under standing grants, and never silently retry or
+    fall back to an ordinary read). Permitted unconfined classifier-only fallback retains network.
+    Explicit `network:true` requests for daemon reads or writes are refused, and `run_batch`
+    refuses `network:true`.
+  - `status` and `ping` refresh `host_capability` via `SSHGATE_JAIL` and preserve any prior stored
+    observation and timestamp unchanged on `capability_error`; `list_servers` reports stored
+    observations only. Write tier (`read_only`) is independent of read-jail capability. Label
+    prefixes alone establish neither networking nor how a command ran, and even a recent host
+    capability snapshot does not prove command enforcement (`run`/`run_batch` read results always
+    report per-command `enforcement: "unknown"`, and `await_approvals` rows omit enforcement).
+  - `systemctl is-enabled` is not on the daemon list: spell it
+    `systemctl --root=/ is-enabled <unit>` (or with `SYSTEMD_OFFLINE=1`), which works in the jail.
+    A 77 with `daemon read refused` means the host's client or daemon socket failed the gate's
+    ownership checks: don't retry. A read denied with 77 and `read jail unavailable` means the pin
+    is damaged, or the host's jail could not be set up (or is missing on a pinned host, or for a
+    read that must run confined). On an unsigned read nothing ran, with one exception: if that line
+    (also preserved in `denial.diagnostic`) says the read may have started (the jail failed after
+    reporting itself ready), the command may have run and its result is not trusted, so pass that
+    warning on to the user as it is. On a signed route (`signed_write` or `signed_reveal`), stderr
+    is never execution evidence: an exit 77 with `read jail unavailable` still counts as executed
+    (`failed`, in `executed_ordinals`) with `read_jail_unavailable` remediation and no retry advice.
+    Either way, don't retry; a human runs `~/.sshgate-gate/gate doctor` on the host, and pins it with
+    `gate doctor --pin --net=deny` (or `--net=allow`). Details: `docs/THREAT-MODEL.md`.
 - `transfer` failing with `the signer refused this transfer request (invalid_request)`: on a local
   signer that endpoint has no transfer key yet (hosted signers serve no transfers). The user runs
   `sshgate xfer-register <alias>` (`sshgate xfer-status` checks), then you retry.

@@ -347,17 +347,25 @@ Print verbatim:
 >
 >     sshgate add <alias> <user@host> --read-only
 >
+> Fresh installs run `gate doctor --pin --net=deny` automatically before locking
+> down `authorized_keys` (pass `--net=allow` to pin allow-network reads, or
+> `--accept-classifier-only` on a genuine Absent host without kernel jail
+> support). Write tier (`--read-only`) is independent of read-jail capability.
+> Already-gated recovery is nonmutating and does not require unused local
+> installation files; duplicate-key preservation repair keeps existing gate/pin
+> state. If provisioning reports an active lock (busy) or uncertain remote state,
+> inspect `~/.sshgate-provision.lock/owner.json` on the host before retrying.
+>
 > Reads will work through the gate; writes will be denied locally with:
 >
 >     gate: no signing key configured (read-only install — re-run /sshgate:setup to add a signer)
 >
-> On servers with Landlock and unprivileged user namespaces, the gate runs
-> each read inside a kernel jail that cannot write to the host. To see
-> whether a server gets it, log in with your own admin access as the
-> registered user and run `~/.sshgate-gate/gate doctor` (the `reads:` line
-> says `kernel-jailed, …`, `classifier-only …` or `denied (…)`). A pin on the
-> host sets whether jailed reads get network and makes the gate refuse reads
-> rather than run them outside the jail.
+> On servers with Landlock and unprivileged user namespaces, the gate runs each
+> read inside a kernel jail that cannot write to the host. `/sshgate:status` and
+> `sshgate.ping` refresh and display each host's observed `host_capability` (with
+> `probed_at` age); to inspect mount details or change a host pin manually, log
+> in with your own admin access as the registered user and run
+> `~/.sshgate-gate/gate doctor`.
 > Details: docs/install-step-by-step.md, "Check the server's read jail".
 >
 > Re-run /sshgate:setup any time to add a Telegram signer.

@@ -274,23 +274,31 @@ Tell the user:
 >     sshgate add <alias> <user@host>[:port] --read-only   # Tier 1
 >     sshgate add <alias> <user@host>[:port]               # Tier 2 (signed writes)
 >
-> `sshgate add` connects with SSHGate's key, installs the gate, and locks that key line down so it
-> can only start the gate. On Tier 1 you must pass `--read-only`, because there is no signer key
-> to install yet. The alias is lowercase letters, digits and dashes, starting with a letter.
+> `sshgate add` connects with SSHGate's key, acquires exclusive provisioning ownership on the host,
+> installs the gate, runs `gate doctor --pin --net=deny` (or `--net=allow`) BEFORE locking down
+> `authorized_keys`, verifies the forced session (`SSHGATE_OK` + `SSHGATE_JAIL`), and records the
+> host's observed read-jail capability. Fresh installs require successful pinning unless you
+> explicitly pass `--accept-classifier-only` on a genuine unpinned Absent host (for example a stock
+> Ubuntu 24.04 host before an AppArmor profile is installed). On Tier 1 you must pass `--read-only`,
+> because there is no signer key to install yet. The alias is lowercase letters, digits and dashes,
+> starting with a letter.
 >
-> **Check the read jail (optional, recommended).** Log in to the server yourself, as the same
-> user you gave to `sshgate add`, and run:
+> **Check the read jail and capability.** `/sshgate:status` (and `sshgate.ping`) refresh each
+> host's read-jail capability (`host_capability` + `probed_at`, or a separate `capability_error`
+> without restamping stale observations), while `list_servers` shows the stored observation. You
+> can also log in to the server yourself, as the same user you gave to `sshgate add`, and run:
 >
 >     ~/.sshgate-gate/gate doctor
 >
 > The `reads:` line shows what happens to reads there: `kernel-jailed, …` means reads run inside
-> the kernel jail; `classifier-only` means the host lacks unprivileged user namespaces or
-> Landlock, so reads are guarded by the classifier only, as before. Stock Ubuntu 24.04 restricts
+> the kernel jail; `classifier-only` means the host lacks unprivileged user namespaces or Landlock,
+> so reads are guarded by the classifier only (and retain networking). Stock Ubuntu 24.04 restricts
 > the unprivileged user namespaces the jail needs through AppArmor (`gate doctor` then shows
-> `apparmor_userns_clamp: yes`); reads there run classifier-only until root lifts that
-> restriction or gives the gate an AppArmor profile. Jailed reads have no network unless the host
-> is pinned to allow it, and a pin also makes the gate refuse reads rather than ever run them
-> unjailed: see [step 5 of the install guide](docs/install-step-by-step.md#5-check-the-servers-read-jail).
+> `apparmor_userns_clamp: yes`); reads there stay classifier-only until root installs a scoped
+> AppArmor profile for the gate (or lifts the restriction). Ordinary jailed reads have no network
+> unless the host is pinned `--net=allow` or the agent requests one read with
+> `run(network:true, reason:"...")`; jailed `systemctl`/`docker` daemon reads never have network,
+> even under `--net=allow`. See [step 5 of the install guide](docs/install-step-by-step.md#5-check-the-servers-read-jail).
 >
 > **Use it.** Ask me in plain English, for example *What's eating disk on prod-db?* or
 > *Restart nginx on staging.* Reads come back at once. On Tier 2, writes wait for your tap on
