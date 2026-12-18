@@ -35,8 +35,15 @@ v0.1.6 contains the shipped baseline listed under *Already shipped* below,
 is tagged only when its release gates pass:
 
 - **#22 read jail** — Phases 1–2 shipped in v0.1.5–v0.1.6; Phases 3–4 (admitted
-  daemon reads, per-read signed network grants, `SSHGATE_READ1`) are merged to
-  `main`; Phases 5–7 remain in work item 1 of [BUILD-PLAN.md](BUILD-PLAN.md).
+  daemon reads, per-read signed network grants, `SSHGATE_READ1`) and Phase 5
+  (provisioning ownership/pinning, `host_capability` reporting, unknown
+  per-command enforcement, conditional `update_gate` transition hint, strict
+  Docker & real-SSH acceptance, Ubuntu 24.04 scoped AppArmor recipe; `P5.3`
+  explicitly deferred) are built on the integration branch; Phases 6–7 remain
+  in work item 1 of [BUILD-PLAN.md](BUILD-PLAN.md). Note: Phase 5 acceptance
+  uses source-built binaries; production installed-CLI / staged `dist/gate/`
+  compatibility is verified in the separate release handoff after
+  `make release-gate`.
 - **#76 approval-assist and #65 async approval** — work item 2 of
   [BUILD-PLAN.md](BUILD-PLAN.md): built and verified on the integration branch
   (`feat/76-65-approval-lifecycle`), covering durable v2 approvals, AI advisory

@@ -376,12 +376,13 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 		return ProvisionOutput{}, cause
 	}
 
-	// Case D: Fresh installation. Require that the pasted plain bootstrap key
-	// is still present in authorized_keys after revalidation, then load local
-	// installation materials ONLY now.
-	if !hasPlain {
+	// Case D: Fresh installation. If authorized_keys already holds a locked
+	// forced-command entry without a plain line (while ~/.sshgate-gate is
+	// absent), refuse rather than overwriting an unexpected partial state.
+	// Load local installation materials ONLY now.
+	if hasRestr && !hasPlain {
 		relErr := releaseRemoteOwnership(ctx, bootSess, own, true)
-		cause := fmt.Errorf("SSHGate public key is no longer present as a plain bootstrap entry in %s:~/.ssh/authorized_keys after ownership revalidation; refusing fresh installation", in.Host)
+		cause := fmt.Errorf("SSHGate public key is already locked in %s:~/.ssh/authorized_keys without a plain bootstrap entry while ~/.sshgate-gate is absent; refusing fresh installation", in.Host)
 		if relErr != nil {
 			return ProvisionOutput{}, fmt.Errorf("%w (also failed to release unused lock: %v)", cause, relErr)
 		}

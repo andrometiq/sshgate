@@ -232,6 +232,7 @@ func TestPhase4RevokeServer_FullCycle(t *testing.T) {
 	// then Provision dials with the dedicated key itself and rewrites that
 	// plain line into the restricted forced-command line.
 	pasteSSHGatePlainLine(t, dedicatedPub)
+	acceptClassifier := integrationProvisionAcceptClassifier(t, bootstrapPriv, gateBin)
 	addOut, err := tools.Provision(ctx, tools.ProvisionConfig{
 		GateBinaryPath: gateBin,
 		GatePubPath:    gatePub,
@@ -240,10 +241,11 @@ func TestPhase4RevokeServer_FullCycle(t *testing.T) {
 		KnownHostsPath: khPath,
 		ServersPath:    regPath,
 	}, tools.ProvisionInput{
-		Alias: "phase4",
-		Host:  "127.0.0.1",
-		Port:  sshContainerPort,
-		User:  remoteUser,
+		Alias:                "phase4",
+		Host:                 "127.0.0.1",
+		Port:                 sshContainerPort,
+		User:                 remoteUser,
+		AcceptClassifierOnly: acceptClassifier,
 	})
 	if err != nil {
 		t.Fatalf("Provision: %v", err)

@@ -66,6 +66,7 @@ func TestPhase3Provision_Success(t *testing.T) {
 	// Cross-compile gate + generate signing keypair.
 	gateBin := buildGateLinux(t)
 	_, gatePub := generateGateKeyPair(t)
+	acceptClassifier := integrationProvisionAcceptClassifier(t, bootstrapPriv, gateBin)
 
 	regPath := filepath.Join(t.TempDir(), "servers.json")
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
@@ -80,10 +81,11 @@ func TestPhase3Provision_Success(t *testing.T) {
 		KnownHostsPath: khPath,
 		ServersPath:    regPath,
 	}, tools.ProvisionInput{
-		Alias: "test",
-		Host:  "127.0.0.1",
-		Port:  sshContainerPort,
-		User:  remoteUser,
+		Alias:                "test",
+		Host:                 "127.0.0.1",
+		Port:                 sshContainerPort,
+		User:                 remoteUser,
+		AcceptClassifierOnly: acceptClassifier,
 	})
 	if err != nil {
 		t.Fatalf("Provision: %v", err)
@@ -164,6 +166,7 @@ func TestPhase3Provision_VerifyFailureRollsBack(t *testing.T) {
 
 	gateBin := buildGateLinux(t)
 	_, gatePub := generateGateKeyPair(t)
+	acceptClassifier := integrationProvisionAcceptClassifier(t, bootstrapPriv, gateBin)
 
 	regPath := filepath.Join(t.TempDir(), "servers.json")
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
@@ -180,10 +183,11 @@ func TestPhase3Provision_VerifyFailureRollsBack(t *testing.T) {
 		KnownHostsPath: khPath,
 		ServersPath:    regPath,
 	}, tools.ProvisionInput{
-		Alias: "test",
-		Host:  "127.0.0.1",
-		Port:  sshContainerPort,
-		User:  remoteUser,
+		Alias:                "test",
+		Host:                 "127.0.0.1",
+		Port:                 sshContainerPort,
+		User:                 remoteUser,
+		AcceptClassifierOnly: acceptClassifier,
 	})
 	if err == nil {
 		t.Fatalf("Provision: nil err; expected verify failure")
@@ -269,6 +273,7 @@ func TestPhase3Provision_IdempotentReAdd(t *testing.T) {
 
 	gateBin := buildGateLinux(t)
 	_, gatePub := generateGateKeyPair(t)
+	acceptClassifier := integrationProvisionAcceptClassifier(t, bootstrapPriv, gateBin)
 
 	regPath := filepath.Join(t.TempDir(), "servers.json")
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
@@ -284,10 +289,11 @@ func TestPhase3Provision_IdempotentReAdd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	out, err := tools.Provision(ctx, cfg, tools.ProvisionInput{
-		Alias: "first",
-		Host:  "127.0.0.1",
-		Port:  sshContainerPort,
-		User:  remoteUser,
+		Alias:                "first",
+		Host:                 "127.0.0.1",
+		Port:                 sshContainerPort,
+		User:                 remoteUser,
+		AcceptClassifierOnly: acceptClassifier,
 	})
 	if err != nil {
 		t.Fatalf("first Provision: %v", err)
@@ -302,10 +308,11 @@ func TestPhase3Provision_IdempotentReAdd(t *testing.T) {
 	// the canonical restricted entry, skips the rewrite, and just verifies +
 	// registers the new alias.
 	out2, err := tools.Provision(ctx, cfg, tools.ProvisionInput{
-		Alias: "second",
-		Host:  "127.0.0.1",
-		Port:  sshContainerPort,
-		User:  remoteUser,
+		Alias:                "second",
+		Host:                 "127.0.0.1",
+		Port:                 sshContainerPort,
+		User:                 remoteUser,
+		AcceptClassifierOnly: acceptClassifier,
 	})
 	if err != nil {
 		t.Fatalf("second Provision (idempotent): %v", err)
@@ -339,6 +346,7 @@ func TestPhase3Provision_ReadOnly(t *testing.T) {
 	pasteSSHGatePlainLine(t, dedicatedPub)
 
 	gateBin := buildGateLinux(t)
+	acceptClassifier := integrationProvisionAcceptClassifier(t, bootstrapPriv, gateBin)
 	// GatePubPath points at a non-existent file — Provision in ReadOnly
 	// mode must not read it. The tier-1 flow doesn't have it on disk yet.
 	gatePubPath := filepath.Join(t.TempDir(), "definitely-not-here.pub")
@@ -356,11 +364,12 @@ func TestPhase3Provision_ReadOnly(t *testing.T) {
 		KnownHostsPath: khPath,
 		ServersPath:    regPath,
 	}, tools.ProvisionInput{
-		Alias:    "ro",
-		Host:     "127.0.0.1",
-		Port:     sshContainerPort,
-		User:     remoteUser,
-		ReadOnly: true,
+		Alias:                "ro",
+		Host:                 "127.0.0.1",
+		Port:                 sshContainerPort,
+		User:                 remoteUser,
+		ReadOnly:             true,
+		AcceptClassifierOnly: acceptClassifier,
 	})
 	if err != nil {
 		t.Fatalf("Provision (read-only): %v", err)

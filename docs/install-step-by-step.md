@@ -329,15 +329,72 @@ that passed. The `reads:` line is one of:
 verb returns, the host's jail features, every mount and whether the jail shows
 it, the rehearsal's rows, the pin, and advice.
 
-On Ubuntu 23.10 and newer, `apparmor_userns_clamp: yes` means the default
-AppArmor restriction blocks the namespaces the jail needs, so reads run
-classifier-only, and each read logs one AppArmor `userns_create` denial in
-the kernel audit log. SSHGate does not ship an AppArmor profile for the gate
-yet. Turning the restriction off
-(`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, plus a
-file in `/etc/sysctl.d/` to keep it after a reboot) lets the gate build the
-jail, but it also allows unprivileged user namespaces for every user on that
-host, so weigh that before you do it.
+On Ubuntu 24.04 (tested on Ubuntu 24.04.5, kernel `6.8.0-155-generic`),
+`apparmor_userns_clamp: yes` means the default AppArmor restriction
+(`kernel.apparmor_restrict_unprivileged_userns=1`) blocks the namespaces the
+jail needs, so reads run classifier-only (and fresh `sshgate add` refuses
+unless `--accept-classifier-only` is passed), with each read logging an
+AppArmor `userns_create` denial in the kernel audit log.
+
+**Recommended Ubuntu 24.04 scoped AppArmor profile** (keeps
+`kernel.apparmor_restrict_unprivileged_userns=1` enabled globally — remove any
+earlier `/etc/sysctl.d/` override that disabled it):
+
+First, resolve the registered SSH account's canonical home directory on the
+server (`readlink -f "$HOME"`, e.g. `/home/<user>` — replace `<user>` with the
+exact account name; `/home/*/.sshgate-gate/gate` should be used ONLY on
+single-user hosts). Then create `/etc/apparmor.d/sshgate-gate` owned
+`root:root` mode `0644` and load it with `apparmor_parser -r -W`:
+
+```bash
+sudo tee /etc/apparmor.d/sshgate-gate >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile sshgate-gate /home/<user>/.sshgate-gate/gate flags=(unconfined) {
+  userns,
+}
+EOF
+sudo chown root:root /etc/apparmor.d/sshgate-gate
+sudo chmod 0644 /etc/apparmor.d/sshgate-gate
+sudo apparmor_parser -r -W /etc/apparmor.d/sshgate-gate
+```
+
+Verify the profile is loaded, persistent across reboots, and that the global
+restriction stays enabled:
+
+```bash
+sudo aa-status | grep sshgate-gate
+systemctl is-enabled apparmor
+sysctl kernel.apparmor_restrict_unprivileged_userns
+```
+
+**Important caveats and operational limits:**
+
+- **Not a local-user security boundary:** `<user>` owns
+  `~/.sshgate-gate/gate`, so a local shell compromise of `<user>` can replace
+  that binary and gain `userns` under `sshgate-gate`; and any child process
+  spawned by the gate (jailed reads or signed writes) inherits the
+  `sshgate-gate` AppArmor label (on a host without
+  `kernel.apparmor_restrict_unprivileged_unconfined=1`, local users may also
+  exercise `aa-exec` transitions if permitted). This profile scopes the `userns`
+  exception away from unrelated system daemons and other accounts — it is NOT a
+  substitute for host account isolation.
+- **Immediate effect on unpinned hosts:** loading the profile immediately
+  enables the kernel read jail for that account, so unpinned ordinary reads
+  move from classifier-only (with network) to jailed (no network unless pinned
+  `--net=allow` or granted via `run(network:true)`).
+- **Pinned-host removal warning:** if `~/.sshgate-gate/jail` is pinned on that
+  host, unloading or removing `/etc/apparmor.d/sshgate-gate` makes every read
+  fail closed (`exit 77`, `gate: read jail unavailable`) until you either reload
+  the profile or manually delete `~/.sshgate-gate/jail` (`gate doctor` has no
+  unpin command). To roll back cleanly:
+
+```bash
+rm -f ~/.sshgate-gate/jail
+sudo apparmor_parser -R /etc/apparmor.d/sshgate-gate
+sudo rm -f /etc/apparmor.d/sshgate-gate
+```
 
 **Pinning on fresh installs and manual re-pinning.** Fresh `sshgate add` runs
 `gate doctor --pin --net=deny` (or `--net=allow` if passed) automatically

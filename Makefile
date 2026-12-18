@@ -301,6 +301,18 @@ test-refapp-js:
 test-integration:
 	go test -count=1 -p=1 -race -tags=integration ./internal/redteam ./tests/integration/... -timeout=300s -v
 
+.PHONY: test-integration-strict selftest-integration-strict test-provision-jail
+test-integration-strict:
+	@if [ -z "$(INTEGRATION_FIXTURE)" ]; then echo "test-integration-strict: set INTEGRATION_FIXTURE=<path-to-descriptor.json>" >&2; exit 1; fi
+	go run ./scripts/strictint -fixture "$(INTEGRATION_FIXTURE)" $(if $(INTEGRATION_EVIDENCE),-evidence "$(INTEGRATION_EVIDENCE)",)
+
+selftest-integration-strict:
+	go test -race -count=1 -v ./scripts/strictint -run '^TestIntegrationStrictJudge$$'
+
+test-provision-jail:
+	@if [ -z "$(PROVISION_CASE)" ] || [ -z "$(PROVISION_FIXTURE)" ]; then echo "test-provision-jail: set PROVISION_CASE=capable|absent|apparmor and PROVISION_FIXTURE=<path-to-descriptor.json>" >&2; exit 1; fi
+	go run ./scripts/provjail -case "$(PROVISION_CASE)" -fixture "$(PROVISION_FIXTURE)" $(if $(PROVISION_EVIDENCE),-evidence "$(PROVISION_EVIDENCE)",)
+
 # `go vet ./...` errors with "matched no packages" while the module is empty
 # (Phase 0). Guard with `go list` so vet is a no-op until source exists.
 vet:

@@ -182,11 +182,21 @@ pin, denies every read (exit 77) until the host is re-pinned or the file is
 removed: its operator asked never to run reads outside the jail. Under a valid
 `jail` pin it is ignored.
 
-On stock Ubuntu 24.04 the AppArmor userns restriction refuses the jail's
-clone, so unsigned reads there run classifier-only, and each read logs one
-AppArmor `userns_create` denial in the kernel audit log. Install an AppArmor
-profile for the gate, accept classifier-only reads, or pin the host to refuse
-them.
+On stock Ubuntu 24.04 (tested on 24.04.5), the AppArmor userns restriction
+(`kernel.apparmor_restrict_unprivileged_userns=1`) refuses the jail's clone, so
+unsigned reads there run classifier-only (and each read logs one AppArmor
+`userns_create` denial in the kernel audit log). Install the explicit canonical
+account profile `/etc/apparmor.d/sshgate-gate` targeting
+`/home/<user>/.sshgate-gate/gate` (`root:root 0644`, loaded with
+`sudo apparmor_parser -r -W`, see `docs/install-step-by-step.md` §5) to enable
+kernel pinning while keeping `kernel.apparmor_restrict_unprivileged_userns=1`
+active globally, or explicitly accept classifier-only reads with
+`--accept-classifier-only`. Security limits of that profile: `<user>` owns the
+gate binary, child processes (jailed reads and signed writes) inherit the
+`sshgate-gate` label, and the profile scopes `userns` away from other accounts
+rather than acting as a local-user boundary against `<user>`. Unloading the
+profile on a pinned host causes all reads to fail closed (`exit 77`) until
+reloaded or `~/.sshgate-gate/jail` is manually removed.
 
 **Asking a host what reads get (and snapshot limits).** The unsigned
 `SSHGATE_JAIL` verb (those exact bytes; answered before the key is loaded, so

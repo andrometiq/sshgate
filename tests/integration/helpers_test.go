@@ -16,9 +16,11 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -107,13 +109,24 @@ func dockerCompose(t *testing.T, args ...string) *exec.Cmd {
 		full := append([]string{"-f", composeFile(t)}, args...)
 		return exec.Command("docker-compose", full...)
 	}
-	t.Skip("docker compose not available; skipping integration e2e")
+	strictFailOrSkip(t, "docker compose not available; skipping integration e2e")
 	return nil
+}
+
+// strictFailOrSkip fails loudly when SSHGATE_INTEGRATION_STRICT=1 (make
+// test-integration-strict) and preserves contributor skip behavior otherwise.
+func strictFailOrSkip(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("SSHGATE_INTEGRATION_STRICT") == "1" {
+		t.Fatalf("strict integration mode forbids skip: "+format, args...)
+	}
+	t.Skipf(format, args...)
 }
 
 // bootContainer brings the SSH target up and waits for its banner.
 // Returns a cleanup func that calls `docker compose down -v`. If
-// Docker (or compose) isn't available, the test is skipped.
+// Docker (or compose) isn't available, the test is skipped (or fails in strict
+// mode).
 //
 // The container reads the SSHGate public key from a bind-mounted
 // fixtures dir, so callers MUST call generateSSHKey before
@@ -127,7 +140,7 @@ func bootContainer(t *testing.T) func() {
 	if cmd := exec.Command("docker", "info"); cmd != nil {
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Skipf("docker daemon not reachable: %v\n%s", err, out)
+			strictFailOrSkip(t, "docker daemon not reachable: %v\n%s", err, out)
 		}
 	}
 
@@ -135,7 +148,7 @@ func bootContainer(t *testing.T) func() {
 	up.Stdout = os.Stderr
 	up.Stderr = os.Stderr
 	if err := up.Run(); err != nil {
-		t.Skipf("docker compose up failed (likely no Docker permissions or image pull blocked): %v", err)
+		strictFailOrSkip(t, "docker compose up failed (likely no Docker permissions or image pull blocked): %v", err)
 	}
 
 	// Wait for SSH banner on host:port. linuxserver image takes ~5s
@@ -874,4 +887,134 @@ func directUnsignedSSH(t *testing.T, sshKeyPath, host string, port int, user, cm
 // newlines removed; convenience for assertions on remote output.
 func trimAll(s string) string {
 	return strings.TrimSpace(s)
+}
+
+type integrationFixtureDesc struct {
+	Name               string `json:"name"`
+	DeclaredCapability string `json:"declared_capability"`
+	HostNotes          string `json:"host_notes,omitempty"`
+}
+
+type integrationDoctorProbe struct {
+	V           int    `json:"v"`
+	Enforcement string `json:"enforcement"`
+	Pinned      bool   `json:"pinned"`
+	Features    struct {
+		Now struct {
+			Route string `json:"route"`
+		} `json:"now"`
+		Precheck *struct {
+			Route string `json:"route"`
+		} `json:"precheck"`
+	} `json:"features"`
+	Rehearsal struct {
+		Passed bool `json:"passed"`
+	} `json:"rehearsal"`
+}
+
+// integrationProvisionAcceptClassifier independently validates the live Docker
+// SSH container's read-jail capability against the declared INTEGRATION_FIXTURE
+// before Provision runs (Phase 5 §9).
+//   - In strict mode (SSHGATE_INTEGRATION_STRICT=1), SSHGATE_INTEGRATION_FIXTURE
+//     MUST be set and declare "capable" or "absent" upfront.
+//   - "capable" fixtures MUST pass rehearsal and NEVER receive classifier consent.
+//   - "absent" fixtures MUST independently prove genuine unpinned Absent
+//     (enforcement=classifier, pinned=false, now=jail:absent:*, precheck=jail:absent:*).
+//   - Failed, malformed, unknown, or mismatched hosts always FAIL loudly.
+func integrationProvisionAcceptClassifier(t *testing.T, bootstrapPriv, gateBin string) bool {
+	t.Helper()
+	strict := os.Getenv("SSHGATE_INTEGRATION_STRICT") == "1"
+	fixturePath := strings.TrimSpace(os.Getenv("SSHGATE_INTEGRATION_FIXTURE"))
+
+	var declared string
+	if fixturePath != "" {
+		raw, err := os.ReadFile(fixturePath)
+		if err != nil {
+			t.Fatalf("read SSHGATE_INTEGRATION_FIXTURE %s: %v", fixturePath, err)
+		}
+		var fx integrationFixtureDesc
+		if err := json.Unmarshal(raw, &fx); err != nil {
+			t.Fatalf("parse SSHGATE_INTEGRATION_FIXTURE %s: %v", fixturePath, err)
+		}
+		if fx.DeclaredCapability != "capable" && fx.DeclaredCapability != "absent" {
+			t.Fatalf("SSHGATE_INTEGRATION_FIXTURE %s has invalid declared_capability %q (want capable or absent)", fixturePath, fx.DeclaredCapability)
+		}
+		declared = fx.DeclaredCapability
+	} else if strict {
+		t.Fatalf("strict integration mode requires SSHGATE_INTEGRATION_FIXTURE declaring capable or absent")
+	}
+
+	// Independently probe the live target in its real SSH session mount namespace
+	// under $HOME (same filesystem as ~/.sshgate-gate), cleaning up the temp binary
+	// immediately so ~/.sshgate-gate stays untouched.
+	gateBytes, err := os.ReadFile(gateBin)
+	if err != nil {
+		t.Fatalf("read gate binary %s: %v", gateBin, err)
+	}
+	c := &sshpkg.Client{
+		KeyPath:        bootstrapPriv,
+		KnownHostsPath: filepath.Join(t.TempDir(), "known_hosts"),
+		Timeout:        15 * time.Second,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	probeCmd := `set -eu
+P="$HOME/.sg-int-doctor-probe.$$"
+trap 'rm -f "$P"' EXIT
+cat > "$P"
+chmod 755 "$P"
+"$P" doctor --json
+`
+	stdout, stderr, exit, err := c.RunWithStdin(ctx, "127.0.0.1", remoteUser, sshContainerPort, probeCmd, bytes.NewReader(gateBytes))
+	if err != nil || exit != 0 {
+		t.Fatalf("independent container doctor probe failed (exit=%d err=%v stderr=%q)", exit, err, string(stderr))
+	}
+	var rep integrationDoctorProbe
+	if err := json.Unmarshal(bytes.TrimSpace(stdout), &rep); err != nil {
+		t.Fatalf("parse independent container doctor JSON: %v (raw=%q)", err, string(stdout))
+	}
+	if rep.V != 1 {
+		t.Fatalf("unexpected independent doctor version %d", rep.V)
+	}
+	isCapable := rep.Rehearsal.Passed && rep.Features.Now.Route == "kernel"
+	isGenuineAbsent := rep.Enforcement == "classifier" && !rep.Pinned &&
+		strings.HasPrefix(rep.Features.Now.Route, "jail:absent:") &&
+		(rep.Features.Precheck == nil || strings.HasPrefix(rep.Features.Precheck.Route, "jail:absent:"))
+	// Note: plain `doctor --json` (without --pin) sets precheck only when
+	// rehearsal checks a pin target; double-check with `--pin` semantics if
+	// precheck was nil: `now.route == jail:absent:*` with enforcement=classifier.
+	if isGenuineAbsent && rep.Features.Precheck != nil && !strings.HasPrefix(rep.Features.Precheck.Route, "jail:absent:") {
+		isGenuineAbsent = false
+	}
+
+	t.Logf("integration fixture probe: declared=%q observed_enforcement=%s now=%s rehearsal_passed=%v",
+		declared, rep.Enforcement, rep.Features.Now.Route, rep.Rehearsal.Passed)
+
+	switch declared {
+	case "capable":
+		if !isCapable {
+			t.Fatalf("fixture declared capable, but container failed independent rehearsal (enforcement=%s now=%s rehearsal_passed=%v)",
+				rep.Enforcement, rep.Features.Now.Route, rep.Rehearsal.Passed)
+		}
+		return false
+	case "absent":
+		if !isGenuineAbsent {
+			t.Fatalf("fixture declared absent, but container is NOT genuine unpinned Absent (enforcement=%s pinned=%v now=%s)",
+				rep.Enforcement, rep.Pinned, rep.Features.Now.Route)
+		}
+		return true
+	default:
+		// Non-strict contributor run without an explicit fixture descriptor:
+		// allow genuine Absent Docker container under O1 while still failing
+		// loudly on Failed, malformed, or damaged environments.
+		if isCapable {
+			return false
+		}
+		if isGenuineAbsent {
+			return true
+		}
+		t.Fatalf("container is neither pin-capable nor genuine Absent (enforcement=%s pinned=%v now=%s); refusing",
+			rep.Enforcement, rep.Pinned, rep.Features.Now.Route)
+		return false
+	}
 }
