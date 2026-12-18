@@ -87,6 +87,10 @@ func (r *Runner) execNetwork(ctx context.Context, entry registry.Entry, command 
 	out.Stdout, _ = capOutput(string(stdout), outputCap)
 	out.Stderr, _ = capOutput(string(stderr), outputCap)
 	out.ExitCode = exit
+	if err != nil {
+		out.ExitCode = -1
+		out.Error = err.Error()
+	}
 	// Inspect the complete diagnostic before applying the output cap.
 	out.Denial = networkGateDenial(exit, string(stderr))
 	if out.Denial != nil {

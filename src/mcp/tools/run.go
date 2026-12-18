@@ -19,6 +19,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/classify"
+	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
@@ -104,6 +105,17 @@ type RunOutput struct {
 	// It is SET on every recognised refusal return; the MCP handler preserves
 	// it even on the Go-error path (server.go runHandler) so it is not lost.
 	Denial *Denial `json:"denial,omitempty"`
+	// Enforcement is the per-command read-jail enforcement for materialized
+	// read commands (always literal "unknown" until deferred P5.3; omitted on
+	// writes). Never copied from HostCapability.
+	Enforcement string `json:"enforcement,omitempty" jsonschema:"per-command read-jail enforcement; always 'unknown' on materialized read results (omitted on writes)"`
+	// HostCapability is the stored host-level read-jail capability observation
+	// from the registry, qualified separately from per-command Enforcement.
+	// Present on materialized read results; omitted on writes.
+	HostCapability *capability.View `json:"host_capability,omitempty" jsonschema:"stored host read-jail capability observation, qualified separately from per-command enforcement; present on materialized read results"`
+	// Error carries transport or execution error context when a command failed
+	// before producing a normal remote exit status (ExitCode is -1).
+	Error string `json:"error,omitempty" jsonschema:"transport or execution error context when the command failed before a normal remote exit status"`
 
 	// The v2 approval request a write or reveal went through (spec A13b, E20):
 	// its ID, decision, and the job's E29 class, executed steps and partial flag.
@@ -329,7 +341,9 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 		if in.Async {
 			return RunOutput{}, errors.New("tools: async is not supported with network:true; use synchronous run")
 		}
-		return r.runNetwork(ctx, in, entry, cap)
+		out, err := r.runNetwork(ctx, in, entry, cap)
+		annotateSingleRead(&out, in.Command, entry)
+		return out, err
 	}
 
 	// SECRET-REVEAL is signed-only: a reveal must carry a human approval that
@@ -344,11 +358,15 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 			return RunOutput{}, errors.New("tools: async is not supported with reveal:true (revealed secrets must not be stored in the durable executor journal); omit async to run synchronously")
 		}
 		if strings.TrimSpace(in.Reason) == "" {
-			return RunOutput{Denial: newDenial(VerdictRevealNeedsReason)},
+			out := RunOutput{Denial: newDenial(VerdictRevealNeedsReason)}
+			annotateRevealRead(&out, in.Command, entry)
+			return out,
 				errors.New("tools: reveal requires a non-empty reason (a SECRET-REVEAL exposes raw secret values to the agent; the human approver needs to know why)")
 		}
 		// The reveal route is intentional, not a misclassification — no reason.
-		return r.runWrite(ctx, in.Alias, entry, in.Command, true, in.Reason, "", cap)
+		out, err := r.runWrite(ctx, in.Alias, entry, in.Command, true, in.Reason, "", cap)
+		annotateRevealRead(&out, in.Command, entry)
+		return out, err
 	}
 
 	// Explain returns the SAME Kind as Classify plus the first write reason
@@ -374,28 +392,26 @@ func (r *Runner) Run(ctx context.Context, in RunInput) (RunOutput, error) {
 }
 
 func (r *Runner) runRead(ctx context.Context, e registry.Entry, cmd string, cap int) (RunOutput, error) {
+	out := RunOutput{Kind: "read"}
+	annotateSingleRead(&out, cmd, e)
 	if err := r.checkKeyReady(); err != nil {
-		return RunOutput{Kind: "read"}, err
+		out.ExitCode = -1
+		out.Error = err.Error()
+		return out, err
 	}
 	stdout, stderr, exit, err := r.SSH.Run(ctx, e.Host, e.User, e.Port, cmd)
 	outStr, _ := capOutput(string(stdout), cap)
 	errStr, _ := capOutput(string(stderr), cap)
+	out.Stdout = outStr
+	out.Stderr = errStr
 	if err != nil {
-		return RunOutput{Stdout: outStr, Stderr: errStr, ExitCode: exit, Kind: "read"},
-			fmt.Errorf("ssh exec: %w", err)
+		out.ExitCode = -1
+		out.Error = err.Error()
+		return out, fmt.Errorf("ssh exec: %w", err)
 	}
-	var denial *Denial
-	if readJailDenied(exit, stderr) {
-		denial = newDenial(VerdictReadJailUnavailable)
-	}
-	return RunOutput{
-		Stdout:   outStr,
-		Stderr:   errStr,
-		ExitCode: exit,
-		Kind:     "read",
-		Approved: false,
-		Denial:   denial,
-	}, nil
+	out.ExitCode = exit
+	out.Denial = readJailDenialWithDiagnostic(exit, stderr)
+	return out, nil
 }
 
 // gateReadJailMarker is the line prefix the gate writes to stderr when it
@@ -494,7 +510,9 @@ func (r *Runner) runWrite(ctx context.Context, alias string, e registry.Entry, c
 		// A signed step's stderr is never evidence that it did not run (E10).
 		switch step.Outcome.VerdictClass {
 		case VerdictReadJailUnavailable:
-			out.Denial = newDenial(VerdictReadJailUnavailable)
+			d := newDenial(VerdictReadJailUnavailable)
+			d.Diagnostic = gateLines(string(step.Result.Stderr))
+			out.Denial = d
 			return out, fmt.Errorf("tools: the gate reported its read jail unavailable (exit 77) for approved request %s; the command may have run (executed_ordinals %v), so do not retry it; a human runs `~/.sshgate-gate/gate doctor` on the host", id, out.ExecutedOrdinals)
 		case VerdictBadSignature, VerdictMissingSignature:
 			out.Denial = denialForGateExit(out.ExitCode)

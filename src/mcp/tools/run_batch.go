@@ -9,6 +9,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/classify"
+	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
@@ -72,6 +73,15 @@ type CommandResult struct {
 	// Status is the step's E29 status in an approved batch (E20); empty on
 	// the all-read path.
 	Status string `json:"status,omitempty" jsonschema:"the step's status in an approved batch: succeeded, failed, indeterminate (may have run), expired_unexecuted, stale_target, failed_not_started, skipped or not_run"`
+	// Enforcement is the per-command read-jail enforcement for materialized
+	// read rows (always literal "unknown" until deferred P5.3; omitted on writes).
+	Enforcement string `json:"enforcement,omitempty" jsonschema:"per-command read-jail enforcement; always 'unknown' on materialized read rows (omitted on writes)"`
+	// HostCapability is the stored host-level read-jail capability observation
+	// from the registry, qualified separately from per-command Enforcement.
+	HostCapability *capability.View `json:"host_capability,omitempty" jsonschema:"stored host read-jail capability observation, qualified separately from per-command enforcement; present on materialized read rows"`
+	// Error carries transport or execution error context on an attempted row
+	// when SSH failed before producing a normal exit status (ExitCode is -1).
+	Error string `json:"error,omitempty" jsonschema:"transport or execution error context on an attempted row when execution failed before a normal exit status"`
 }
 
 // RunBatchOutput is the structured result returned to the MCP client.
@@ -220,27 +230,37 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 	// stdout/stderr below.
 	cap := r.effectiveOutputCap(in.MaxOutputBytes)
 
+	// Pre-initialize every admitted row BEFORE execution so a mid-batch
+	// transport failure leaves trailing rows fully identified, marked Skipped,
+	// and carrying literal enforcement:"unknown" + stored host_capability.
 	out.Results = make([]CommandResult, len(in.Commands))
-	aborted := false
 	for i, cmd := range in.Commands {
 		out.Results[i].Command = cmd
 		out.Results[i].Kind = kindLabel(kinds[i])
+		out.Results[i].Skipped = true
+		annotateBatchRead(&out.Results[i], cmd, entry)
+	}
+	aborted := false
+	for i, cmd := range in.Commands {
 		if aborted {
-			out.Results[i].Skipped = true
 			continue
 		}
+		out.Results[i].Skipped = false
 		stdout, stderr, exit, err := r.SSH.Run(ctx, entry.Host, entry.User, entry.Port, cmd)
 		outStr, _ := capOutput(string(stdout), cap)
 		errStr, _ := capOutput(string(stderr), cap)
 		out.Results[i].Stdout = outStr
 		out.Results[i].Stderr = errStr
-		out.Results[i].ExitCode = exit
 		if err != nil {
-			// SSH transport-layer error: surface as the rest of the
-			// batch being aborted. We keep what we have so the caller
-			// sees the partial state plus the wrapped error.
+			// SSH transport-layer error: mark this row attempted with ExitCode=-1
+			// and Error context while keeping earlier results, earliest Denial,
+			// and trailing skipped rows intact.
+			out.Results[i].ExitCode = -1
+			out.Results[i].Error = err.Error()
 			return out, fmt.Errorf("ssh exec [%d]: %w", i, err)
 		}
+		out.Results[i].ExitCode = exit
+		out.Denial = selectBatchReadJailDenial(out.Denial, exit, stderr)
 		if exit != 0 && stopOnError {
 			aborted = true
 		}
@@ -285,6 +305,8 @@ func (r *Runner) runBatchSync(ctx context.Context, in RunBatchInput, entry regis
 		cr.Command, cr.Kind = cmd, kindLabel(kinds[i])
 		if kinds[i] == classify.KindWrite {
 			cr.Reason = reasons[i].String()
+		} else {
+			annotateBatchRead(cr, cmd, entry)
 		}
 		if i < len(sum.Steps) {
 			cr.Status = string(sum.Steps[i])
@@ -299,13 +321,20 @@ func (r *Runner) runBatchSync(ctx context.Context, in RunBatchInput, entry regis
 		cr.ExitCode = -1
 		if step.Result.ExitCode != nil {
 			cr.ExitCode = *step.Result.ExitCode
+		} else if step.Result.Annotation != "" {
+			cr.Error = step.Result.Annotation
 		}
 		d, note, err := batchStepEnd(step, cr.ExitCode, i+1, id, sum.ExecutedOrdinals)
+		if d == nil && kinds[i] == classify.KindRead && step.Result.ExitCode != nil {
+			d = readJailDenialWithDiagnostic(cr.ExitCode, step.Result.Stderr)
+		}
 		if note != "" {
 			cr.Stderr = appendNote(cr.Stderr, note)
 		}
-		// The step that ended the batch abnormally names its Denial, if it
-		// has one; otherwise the first per-step refusal does.
+		// E29 job-abort errors (indeterminate, expired_unexecuted, stale_target,
+		// or signed read-jail refusal) retain their precedence over earlier
+		// per-step refusals; otherwise the earliest recognized per-step refusal
+		// in command order wins.
 		if err != nil {
 			runErr = err
 		}
@@ -326,10 +355,14 @@ func batchStepEnd(step jobplan.StepExecution, exit, k int, id string, executed [
 	switch {
 	case outcome.VerdictClass == VerdictReadJailUnavailable && step.Result.Status == approvalplan.StepFailedNotStarted:
 		// An unsigned read the gate refused before it ran (E10).
-		return newDenial(VerdictReadJailUnavailable), outcome.Message, nil
+		d := newDenial(VerdictReadJailUnavailable)
+		d.Diagnostic = gateLines(string(step.Result.Stderr))
+		return d, outcome.Message, nil
 	case outcome.VerdictClass == VerdictReadJailUnavailable:
 		// A signed step's stderr is never evidence that it did not run (E10).
-		return newDenial(VerdictReadJailUnavailable), outcome.Message, fmt.Errorf("tools: the gate reported its read jail unavailable (exit 77) on step %d of approved request %s; the command may have run (executed_ordinals %v), so do not retry it; a human runs `~/.sshgate-gate/gate doctor` on the host", k, id, executed)
+		d := newDenial(VerdictReadJailUnavailable)
+		d.Diagnostic = gateLines(string(step.Result.Stderr))
+		return d, outcome.Message, fmt.Errorf("tools: the gate reported its read jail unavailable (exit 77) on step %d of approved request %s; the command may have run (executed_ordinals %v), so do not retry it; a human runs `~/.sshgate-gate/gate doctor` on the host", k, id, executed)
 	case outcome.VerdictClass == VerdictMissingSignature:
 		return newDenial(VerdictMissingSignature), gateDenyNote(exit), nil
 	case outcome.VerdictClass == VerdictBadSignature && !others:

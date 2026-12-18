@@ -1,0 +1,102 @@
+[
+  {
+    "id": "P-M-ENFORCEMENT-UNKNOWN",
+    "name": "p51-enforcement-unknown-single",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/readmeta.go",
+    "old": "func singleReadEnforcement(hostCap *capability.Snapshot) string {\n\t_ = hostCap\n\treturn capability.EnforcementUnknown\n}",
+    "new": "func singleReadEnforcement(hostCap *capability.Snapshot) string {\n\tif hostCap != nil {\n\t\treturn hostCap.Enforcement\n\t}\n\treturn capability.EnforcementUnknown\n}",
+    "red": [
+      {
+        "test": "TestRunEnforcementUnknownDirect",
+        "markers": [
+          "command-enforcement-claimed-direct"
+        ]
+      },
+      {
+        "test": "TestRunEnforcementUnknownEffect",
+        "markers": [
+          "command-enforcement-claimed"
+        ]
+      }
+    ],
+    "green": [
+      "TestRunEnforcementUnknownWriteControl"
+    ]
+  },
+  {
+    "id": "P-M-ENFORCEMENT-UNKNOWN",
+    "name": "p51-enforcement-unknown-batch",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/readmeta.go",
+    "old": "func batchReadEnforcement(hostCap *capability.Snapshot) string {\n\t_ = hostCap\n\treturn capability.EnforcementUnknown\n}",
+    "new": "func batchReadEnforcement(hostCap *capability.Snapshot) string {\n\tif hostCap != nil {\n\t\treturn hostCap.Enforcement\n\t}\n\treturn capability.EnforcementUnknown\n}",
+    "red": [
+      {
+        "test": "TestRunBatchEnforcementUnknownDirect",
+        "markers": [
+          "batch-enforcement-claimed-direct"
+        ]
+      },
+      {
+        "test": "TestRunBatchEnforcementUnknownEffect",
+        "markers": [
+          "batch-enforcement-claimed"
+        ]
+      }
+    ],
+    "green": [
+      "TestRunBatchWriteControl"
+    ]
+  },
+  {
+    "id": "P-M-ENFORCEMENT-UNKNOWN",
+    "name": "p51-enforcement-unknown-reveal",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/readmeta.go",
+    "old": "func revealReadEnforcement(hostCap *capability.Snapshot) string {\n\t_ = hostCap\n\treturn capability.EnforcementUnknown\n}",
+    "new": "func revealReadEnforcement(hostCap *capability.Snapshot) string {\n\t_ = hostCap\n\treturn \"\"\n}",
+    "red": [
+      {
+        "test": "TestRevealReadEnforcementUnknownDirect",
+        "markers": [
+          "read-enforcement-missing-direct"
+        ]
+      },
+      {
+        "test": "TestRevealReadEnforcementUnknownEffect",
+        "markers": [
+          "read-enforcement-missing"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevealWriteControl"
+    ]
+  },
+  {
+    "id": "P-M-BATCH-JAIL-DENIAL",
+    "name": "p51-batch-jail-denial-drop",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/readmeta.go",
+    "old": "func selectBatchReadJailDenial(current *Denial, exit int, stderr []byte) *Denial {\n\tif current != nil {\n\t\treturn current\n\t}\n\treturn readJailDenialWithDiagnostic(exit, stderr)\n}",
+    "new": "func selectBatchReadJailDenial(current *Denial, exit int, stderr []byte) *Denial {\n\t_, _ = exit, stderr\n\treturn current\n}",
+    "red": [
+      {
+        "test": "TestRunBatchJailDenialDirect",
+        "markers": [
+          "jail-denial-missing-direct"
+        ]
+      },
+      {
+        "test": "TestRunBatchJailDenialEffect",
+        "markers": [
+          "jail-denial-missing"
+        ]
+      }
+    ],
+    "green": [
+      "TestRunBatchNonJail77Control"
+    ]
+  }
+]
