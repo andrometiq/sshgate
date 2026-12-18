@@ -172,12 +172,19 @@ func TestCapabilityUpdateIdentity(t *testing.T) {
 	orig, _ := s.Get("web")
 	origID := IdentityOf(orig)
 
-	// Delete and re-add exact same fields in the same wall-clock second -> distinct RegistrationID.
+	// Delete and re-add exact same fields (even carrying the old RegistrationID/CapabilityRev)
+	// in the same wall-clock second -> must mint a distinct RegistrationID and reset CapabilityRev.
 	if err := s.Remove("web"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.InsertNew("web", Entry{Host: "192.0.2.1", Port: 22, User: "u", AddedAt: now, Fingerprint: "SHA256:old"}); err != nil {
+	reused := orig.Clone()
+	reused.CapabilityRev = 99
+	if _, err := s.InsertNew("web", reused); err != nil {
 		t.Fatal(err)
+	}
+	readded, _ := s.Get("web")
+	if readded.RegistrationID == orig.RegistrationID || readded.CapabilityRev != 0 {
+		t.Fatalf("InsertNew preserved caller identity/rev: orig=%+v readded=%+v", orig, readded)
 	}
 	disp, err := s.UpdateCapability("web", origID, orig.CapabilityRev, sampleSnap(capability.EnforcementKernel, false, "2026-12-18T10:00:00Z"))
 	if err != nil || disp != CapStaleIdentity {
@@ -422,10 +429,19 @@ func TestRegistryDelayedReloadCannotOverwriteCommit(t *testing.T) {
 			if err := s.Add("winner", Entry{Host: "192.0.2.9", Port: 22, User: "u", AddedAt: time.Now().UTC()}); err != nil {
 				t.Fatal(err)
 			}
+			s.mu.Lock()
+			winnerHash := s.lastHash
+			s.mu.Unlock()
 			close(release)
 			<-done
 			s.beforeReloadPublish = nil
 
+			s.mu.Lock()
+			afterHash := s.lastHash
+			s.mu.Unlock()
+			if afterHash != winnerHash {
+				t.Fatalf("mode %s: delayed reload overwrote committed lastHash", mode)
+			}
 			if _, ok := s.Get("winner"); !ok {
 				t.Fatalf("mode %s: delayed reload overwrote newer committed winner", mode)
 			}

@@ -213,9 +213,6 @@ func (v View) MarshalJSON() ([]byte, error) {
 		}{Enforcement: EnforcementUnknown})
 	}
 	unmet := *v.LabelClauseUnmet
-	if unmet == nil {
-		unmet = []string{}
-	}
 	return json.Marshal(Snapshot{
 		Enforcement:      v.Enforcement,
 		Pinned:           *v.Pinned,
@@ -284,7 +281,7 @@ func PrintableUTF8(s string, maxBytes int) bool {
 }
 
 func validLabel(s string) bool {
-	return s != "" && PrintableUTF8(s, MaxLabelBytes)
+	return strings.TrimSpace(s) != "" && PrintableUTF8(s, MaxLabelBytes)
 }
 
 func validUnmet(items []string) bool {
@@ -292,7 +289,7 @@ func validUnmet(items []string) bool {
 		return false
 	}
 	for _, item := range items {
-		if item == "" || !PrintableUTF8(item, MaxUnmetItemBytes) {
+		if strings.TrimSpace(item) == "" || !PrintableUTF8(item, MaxUnmetItemBytes) {
 			return false
 		}
 	}

@@ -105,7 +105,7 @@
     "package": "./src/mcp/registry",
     "file": "src/mcp/registry/servers.go",
     "old": "func (s *Servers) loadBaseForWrite() (map[string]Entry, error) {\n\tdisk, _, _, _, err := readAndParseRegistryFile(s.path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn disk, nil\n}",
-    "new": "func (s *Servers) loadBaseForWrite() (map[string]Entry, error) {\n\treturn s.cloneCached(), nil\n}",
+    "new": "func (s *Servers) loadBaseForWrite() (map[string]Entry, error) {\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\treturn deepCloneMap(s.data), nil\n}",
     "red": [
       {
         "test": "TestCapabilityUpdateLostAliasDirect",

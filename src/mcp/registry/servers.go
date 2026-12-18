@@ -243,20 +243,26 @@ func (s *Servers) Load() error {
 	return nil
 }
 
-// readAndParseRegistryFile reads, permission-checks, and decodes path without
-// touching any in-memory Servers state.
+// readAndParseRegistryFile reads, permission-checks, and decodes path through
+// a single open file descriptor without touching any in-memory Servers state.
 func readAndParseRegistryFile(path string) (map[string]Entry, [sha256.Size]byte, bool, bool, error) {
-	info, err := os.Stat(path)
+	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return make(map[string]Entry), [sha256.Size]byte{}, false, false, nil
 	}
 	if err != nil {
-		return nil, [sha256.Size]byte{}, false, false, fmt.Errorf("stat %s: %w", path, err)
+		return nil, [sha256.Size]byte{}, false, false, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, [sha256.Size]byte{}, true, false, fmt.Errorf("stat %s: %w", path, err)
 	}
 	if perm := info.Mode().Perm(); perm&0o022 != 0 {
 		return nil, [sha256.Size]byte{}, true, false, fmt.Errorf("registry %s has insecure mode %#o (group/world writable)", path, perm)
 	}
-	body, err := os.ReadFile(path)
+	body, err := io.ReadAll(f)
 	if err != nil {
 		return nil, [sha256.Size]byte{}, true, false, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -325,8 +331,8 @@ func (s *Servers) reloadIfChanged() {
 	curHash := s.lastHash
 	s.mu.Unlock()
 
-	info, statErr := os.Stat(s.path)
-	if errors.Is(statErr, fs.ErrNotExist) {
+	f, openErr := os.Open(s.path)
+	if errors.Is(openErr, fs.ErrNotExist) {
 		if !hasHash || wasPresent {
 			if s.beforeReloadPublish != nil {
 				s.beforeReloadPublish()
@@ -341,27 +347,18 @@ func (s *Servers) reloadIfChanged() {
 		}
 		return
 	}
+	if openErr != nil {
+		fmt.Fprintf(warnw, "sshgate: registry %s read failed (%v); keeping last-known servers\n", s.path, openErr)
+		return
+	}
+	info, statErr := f.Stat()
 	if statErr != nil {
+		_ = f.Close()
 		fmt.Fprintf(warnw, "sshgate: registry %s read failed (%v); keeping last-known servers\n", s.path, statErr)
 		return
 	}
-
-	body, readErr := os.ReadFile(s.path)
-	if errors.Is(readErr, fs.ErrNotExist) {
-		if !hasHash || wasPresent {
-			if s.beforeReloadPublish != nil {
-				s.beforeReloadPublish()
-			}
-			s.mu.Lock()
-			if shouldPublish(s.pubGen, startGen) {
-				s.data = make(map[string]Entry)
-				s.recordHashLocked([sha256.Size]byte{}, false)
-				s.pubGen++
-			}
-			s.mu.Unlock()
-		}
-		return
-	}
+	body, readErr := io.ReadAll(f)
+	_ = f.Close()
 	if readErr != nil {
 		fmt.Fprintf(warnw, "sshgate: registry %s read failed (%v); keeping last-known servers\n", s.path, readErr)
 		return
@@ -391,7 +388,11 @@ func (s *Servers) reloadIfChanged() {
 		return
 	}
 	if parseErr != nil {
+		if s.hasHash && s.filePresent && s.lastHash == bodyHash {
+			return
+		}
 		s.recordHashLocked(bodyHash, true)
+		s.pubGen++
 		fmt.Fprintf(warnw, "sshgate: registry %s reload failed (%v); keeping last-known servers\n", s.path, parseErr)
 		return
 	}
@@ -436,19 +437,15 @@ func prepareInsertedEntry(e Entry) (Entry, error) {
 	cp := e.Clone()
 	cp.HostCapability = cp.HostCapability.Normalize()
 	if cp.HostCapability != nil {
-		if cp.CapabilityRev == 0 {
-			cp.CapabilityRev = 1
-		}
+		cp.CapabilityRev = 1
 	} else {
 		cp.CapabilityRev = 0
 	}
-	if cp.RegistrationID == "" {
-		id, err := newRegistrationID()
-		if err != nil {
-			return Entry{}, err
-		}
-		cp.RegistrationID = id
+	id, err := newRegistrationID()
+	if err != nil {
+		return Entry{}, err
 	}
+	cp.RegistrationID = id
 	return cp, nil
 }
 
@@ -461,12 +458,6 @@ func (s *Servers) loadBaseForWrite() (map[string]Entry, error) {
 		return nil, err
 	}
 	return disk, nil
-}
-
-func (s *Servers) cloneCached() map[string]Entry {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return deepCloneMap(s.data)
 }
 
 func aliasExistsInWrite(base map[string]Entry, alias string) bool {

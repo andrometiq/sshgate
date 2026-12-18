@@ -192,6 +192,43 @@ func TestHostCapabilitySchema(t *testing.T) {
 			t.Fatalf("%s failed readSchema validation: %v (json=%s)", name, err, b)
 		}
 	}
+
+	// 4. Schema must reject an invalid shape (missing required enforcement).
+	var badObj any
+	if err := json.Unmarshal([]byte(`{"alias":"bad","host_capability":{"pinned":true}}`), &badObj); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolvedHost.Validate(badObj); err == nil {
+		t.Fatal("resolvedHost.Validate accepted host_capability without required enforcement")
+	}
+}
+
+func TestViewUnmarshalJSON(t *testing.T) {
+	t.Parallel()
+	var v View
+	if err := json.Unmarshal([]byte(`{"enforcement":"kernel","pinned":true,"net":false,"label":"ok","label_clause_unmet":[],"probed_at":"2026-12-18T10:00:00Z"}`), &v); err != nil {
+		t.Fatalf("unmarshal complete: %v", err)
+	}
+	if !v.IsComplete() || v.Enforcement != EnforcementKernel || !*v.Pinned || *v.Net || v.Label != "ok" {
+		t.Fatalf("complete view mismatch: %+v", v)
+	}
+	for name, raw := range map[string]string{
+		"null":       `null`,
+		"unknown":    `{"enforcement":"unknown"}`,
+		"incomplete": `{"enforcement":"kernel","pinned":true}`,
+	} {
+		var u View
+		if err := json.Unmarshal([]byte(raw), &u); err != nil {
+			t.Fatalf("%s unmarshal err: %v", name, err)
+		}
+		if u.IsComplete() || u.Enforcement != EnforcementUnknown {
+			t.Fatalf("%s view=%+v want unknown", name, u)
+		}
+	}
+	var bad View
+	if err := json.Unmarshal([]byte(`{not-json`), &bad); err == nil {
+		t.Fatal("malformed JSON accepted by View.UnmarshalJSON")
+	}
 }
 
 func mustJSON(t *testing.T, v any) string {
