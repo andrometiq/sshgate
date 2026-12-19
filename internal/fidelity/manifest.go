@@ -328,7 +328,7 @@ func ValidateDiagnosticManifest(m DiagnosticManifest, allowedCategories map[stri
 		return errors.New("diagnostics: empty manifest")
 	}
 	seen := map[string]bool{}
-	hasPidofArgv, hasPidofExe, hasSQLiteTables, hasSQLiteQuery := false, false, false, false
+	hasPidofArgv, hasPidofExe, hasSQLiteTables, hasSQLiteQuery, hasSQLiteWrite := false, false, false, false, false
 	for _, r := range m.Rows {
 		if r.ID == "" || seen[r.ID] {
 			return fmt.Errorf("diagnostics: invalid or duplicate id %q", r.ID)
@@ -372,10 +372,12 @@ func ValidateDiagnosticManifest(m DiagnosticManifest, allowedCategories map[stri
 			hasSQLiteTables = true
 		case "diag-sqlite-query":
 			hasSQLiteQuery = true
+		case "diag-sqlite-write-denied":
+			hasSQLiteWrite = true
 		}
 	}
-	if !hasPidofArgv || !hasPidofExe || !hasSQLiteTables || !hasSQLiteQuery {
-		return errors.New("diagnostics: missing mandatory pidof (argv/exe) or sqlite (.tables/query) coverage")
+	if !hasPidofArgv || !hasPidofExe || !hasSQLiteTables || !hasSQLiteQuery || !hasSQLiteWrite {
+		return errors.New("diagnostics: missing mandatory pidof (argv/exe) or sqlite (.tables/query/write-denied) coverage")
 	}
 	return nil
 }

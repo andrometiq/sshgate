@@ -303,6 +303,17 @@ func TestFidelityComparatorRejectsCorruption(t *testing.T) {
 			t.Fatal("NET-DENIED-NO-PIN accepted leaked network witness in jailed stdout")
 		}
 	})
+
+	t.Run("net-deny-rejects-gate-exit-77", func(t *testing.T) {
+		err := Compare(
+			ChannelResult{Exit: 0, Stdout: "http-nonce\n"},
+			ChannelResult{Exit: 77, Stdout: "", Stderr: "gate: read jail unavailable\n"},
+			CompareOptions{RowID: "curl", Comparator: "net_deny", ExpectedDiff: "NET-DENIED-NO-PIN", WitnessTokens: []string{"http-nonce"}},
+		)
+		if err == nil {
+			t.Fatal("NET-DENIED-NO-PIN accepted gate exit 77 refusal as confined client denial")
+		}
+	})
 }
 
 func TestFidelityExpectedDifferenceDisappeared(t *testing.T) {

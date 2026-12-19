@@ -50,7 +50,7 @@ var validComparators = map[string]bool{
 	"uptime_shape": true, "free_shape": true, "date_shape": true,
 	"last_w_who": true, "du_shape": true, "dmesg_bounded": true,
 	"locate_entries": true, "ordinary_daemon_deny": true,
-	"net_deny": true, "net_allow": true, "follow_nonce": true,
+	"net_deny": true, "net_allow": true, "net_allow_rtt": true, "follow_nonce": true,
 	"pidof_exe_denied": true, "sqlite_write_denied": true,
 }
 
@@ -125,6 +125,9 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 		if jailed.Exit == 0 {
 			return fmt.Errorf("%s: declared expected difference NET-DENIED-NO-PIN disappeared (jailed command succeeded)", opts.RowID)
 		}
+		if jailed.Exit == 77 || strings.Contains(jailed.Stderr, "read jail unavailable") {
+			return fmt.Errorf("%s: NET-DENIED-NO-PIN received gate refusal (exit=%d stderr=%q) instead of confined client network denial", opts.RowID, jailed.Exit, jailed.Stderr)
+		}
 		// Ensure jailed output did NOT receive the control's network payload witness.
 		for _, tok := range opts.WitnessTokens {
 			if strings.Contains(jailed.Stdout, tok) {
@@ -148,6 +151,9 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 		if jailed.Exit == 0 {
 			return fmt.Errorf("%s: ORDINARY-DAEMON-SOCKET-DENIED expected non-zero jailed exit, got 0 (stdout=%q)", opts.RowID, jailed.Stdout)
 		}
+		if jailed.Exit == 77 || strings.Contains(jailed.Stderr, "read jail unavailable") {
+			return fmt.Errorf("%s: ORDINARY-DAEMON-SOCKET-DENIED received gate refusal (exit=%d stderr=%q)", opts.RowID, jailed.Exit, jailed.Stderr)
+		}
 		if strings.TrimSpace(jailed.Stderr) == "" {
 			return fmt.Errorf("%s: ORDINARY-DAEMON-SOCKET-DENIED missing denial diagnostic on stderr", opts.RowID)
 		}
@@ -167,6 +173,11 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 		if !strings.Contains(jailed.Stdout, "/dev/shm") && !strings.Contains(jailed.Stdout, "Filesystem") {
 			return fmt.Errorf("%s: DEV-SHM corrupted df output: %q", opts.RowID, truncate(jailed.Stdout, 240))
 		}
+		for _, tok := range opts.WitnessTokens {
+			if !strings.Contains(jailed.Stdout, tok) {
+				return fmt.Errorf("%s: DEV-SHM jailed stdout missing required witness %q", opts.RowID, tok)
+			}
+		}
 		return nil
 
 	case "SS-PROCFS-V6ONLY":
@@ -175,6 +186,13 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 		}
 		if ctrl.Stdout == jailed.Stdout && ctrl.Stderr == jailed.Stderr {
 			return fmt.Errorf("%s: declared expected difference SS-PROCFS-V6ONLY disappeared", opts.RowID)
+		}
+		if jailed.Stderr != "" {
+			for _, line := range strings.Split(strings.TrimSuffix(jailed.Stderr, "\n"), "\n") {
+				if line != "Cannot open netlink socket: Operation not permitted" {
+					return fmt.Errorf("%s: SS-PROCFS-V6ONLY unexpected stderr line %q", opts.RowID, line)
+				}
+			}
 		}
 		if opts.ExtraDiffCheck != nil {
 			if err := opts.ExtraDiffCheck(ctrl, jailed); err != nil {
@@ -189,11 +207,24 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 		return nil
 
 	case "LSOF-SOCKET-INODE-MASKED":
+		if jailed.Exit == 77 || strings.Contains(jailed.Stderr, "read jail unavailable") {
+			return fmt.Errorf("%s: LSOF-SOCKET-INODE-MASKED received gate refusal (exit=%d stderr=%q)", opts.RowID, jailed.Exit, jailed.Stderr)
+		}
 		if jailed.Exit != ctrl.Exit && jailed.Exit != 1 {
 			return fmt.Errorf("%s: LSOF-SOCKET-INODE-MASKED unexpected exit %d (stderr=%q)", opts.RowID, jailed.Exit, jailed.Stderr)
 		}
 		if jailed.Exit == ctrl.Exit && jailed.Stdout == ctrl.Stdout && jailed.Stderr == ctrl.Stderr {
 			return fmt.Errorf("%s: declared expected difference LSOF-SOCKET-INODE-MASKED disappeared", opts.RowID)
+		}
+		// Reject unexpected crash messages on stderr (only empty or lsof warning lines permitted).
+		for _, line := range strings.Split(strings.TrimSpace(jailed.Stderr), "\n") {
+			if line == "" {
+				continue
+			}
+			low := strings.ToLower(line)
+			if !strings.Contains(low, "lsof:") && !strings.Contains(low, "warning") && !strings.Contains(low, "permission") {
+				return fmt.Errorf("%s: LSOF-SOCKET-INODE-MASKED unexpected stderr %q", opts.RowID, line)
+			}
 		}
 		return nil
 
@@ -204,6 +235,9 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 		if jailed.Exit == 0 {
 			return fmt.Errorf("%s: DMESG-CAP-RESTRICTED expected denied exit, got 0", opts.RowID)
 		}
+		if jailed.Exit == 77 || strings.Contains(jailed.Stderr, "read jail unavailable") {
+			return fmt.Errorf("%s: DMESG-CAP-RESTRICTED received gate refusal (exit=%d stderr=%q)", opts.RowID, jailed.Exit, jailed.Stderr)
+		}
 		if !strings.Contains(strings.ToLower(jailed.Stderr), "operation not permitted") && !strings.Contains(strings.ToLower(jailed.Stderr), "permission denied") {
 			return fmt.Errorf("%s: DMESG-CAP-RESTRICTED unexpected stderr %q", opts.RowID, jailed.Stderr)
 		}
@@ -212,6 +246,9 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 	case "ENV-JAIL-PATH-OR-SANDBOX":
 		if jailed.Exit != ctrl.Exit || jailed.Stderr != ctrl.Stderr {
 			return fmt.Errorf("%s: ENV diff exit/stderr mismatch: ctrl=(%d,%q) jailed=(%d,%q)", opts.RowID, ctrl.Exit, ctrl.Stderr, jailed.Exit, jailed.Stderr)
+		}
+		if jailed.Stdout == ctrl.Stdout {
+			return fmt.Errorf("%s: declared expected difference ENV-JAIL-PATH-OR-SANDBOX disappeared", opts.RowID)
 		}
 		for _, tok := range opts.WitnessTokens {
 			if !strings.Contains(jailed.Stdout, tok) {
@@ -272,6 +309,13 @@ func projectOutputs(comp, ctrl, jailed string, opts CompareOptions) (string, str
 	switch comp {
 	case "exact", "nonzero_diff", "net_allow", "follow_nonce", "systemctl_show", "docker_logs", "locate_entries":
 		return ctrl, jailed, nil
+	case "net_allow_rtt":
+		// Ping/traceroute emit dynamic RTT numbers; normalize digits while preserving
+		// non-empty structure (exact exit, stderr, and WitnessTokens are enforced by Compare).
+		if strings.TrimSpace(ctrl) == "" || strings.TrimSpace(jailed) == "" {
+			return "", "", errors.New("net_allow_rtt empty output")
+		}
+		return procMemNumRE.ReplaceAllString(ctrl, "N"), procMemNumRE.ReplaceAllString(jailed, "N"), nil
 	case "ip_lifetimes":
 		return ipLifetimesRE.ReplaceAllString(ctrl, "lifetimes"), ipLifetimesRE.ReplaceAllString(jailed, "lifetimes"), nil
 	case "ls_entries":
@@ -628,10 +672,16 @@ func projectEnvSubset(ctrl, jailed string) (string, string, error) {
 }
 
 func projectUptimeShape(out string) string {
-	if strings.Contains(out, "load average:") {
-		return "uptime:load-average"
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var projected []string
+	for _, line := range lines {
+		if strings.Contains(line, "load average:") {
+			projected = append(projected, "uptime:load-average")
+		} else if t := strings.TrimSpace(line); t != "" {
+			projected = append(projected, t)
+		}
 	}
-	return strings.TrimSpace(out)
+	return strings.Join(projected, "\n")
 }
 
 func projectFreeShape(out string) string {
@@ -659,7 +709,16 @@ func projectFirstLineHeader(out string) string {
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "" {
 		return ""
 	}
-	return "nonempty-header"
+	first := lines[0]
+	// For `w` ("08:12:01 up ...") normalize dynamic clock/load header; for `ps` / `last`
+	// preserve the actual header column names/first token so corrupted output fails!
+	if strings.Contains(first, "load average:") {
+		if len(lines) >= 2 {
+			return "w:load-average\n" + strings.Join(strings.Fields(lines[1]), " ")
+		}
+		return "w:load-average"
+	}
+	return strings.Join(strings.Fields(first), " ")
 }
 
 func truncate(s string, max int) string {

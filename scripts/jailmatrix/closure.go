@@ -37,8 +37,8 @@ func ValidateReadSafeClosure(bundle ReadSafeClosureBundle, codeList []string, ex
 	if bundle.Schema != "sshgate.readsafe.closure.v1" {
 		return fmt.Errorf("closure: unexpected schema %q", bundle.Schema)
 	}
-	if strings.TrimSpace(bundle.SourceSHA) == "" || (expectedSourceSHA != "" && bundle.SourceSHA != expectedSourceSHA) {
-		return fmt.Errorf("closure: stale or missing source_sha (got %q want %q)", bundle.SourceSHA, expectedSourceSHA)
+	if !isLowerHex(bundle.SourceSHA, 40) || (expectedSourceSHA != "" && bundle.SourceSHA != expectedSourceSHA) {
+		return fmt.Errorf("closure: invalid, stale, or missing 40-hex source_sha (got %q want %q)", bundle.SourceSHA, expectedSourceSHA)
 	}
 	if strings.TrimSpace(bundle.KernelScope) == "" {
 		return errors.New("closure: missing kernel_scope")

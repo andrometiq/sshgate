@@ -308,11 +308,36 @@ func (f *daemonFidelityFixture) runDaemonProduct(t *testing.T, abi, line string,
 	if allowNet {
 		wireLine = "SSHGATE_READ1 confined,net " + line
 	}
+	verifyAudit := func(gateDir string, beforeCount int, res fidelity.ChannelResult) {
+		t.Helper()
+		recs := auditRecords(t, gateDir)
+		if len(recs) != beforeCount+1 {
+			t.Fatalf("%s daemon/go-cli run %q appended %d audit records (want 1); stderr=%q", abi, line, len(recs)-beforeCount, res.Stderr)
+		}
+		rec := recs[len(recs)-1]
+		wantEnf := "kernel"
+		wantNet := allowNet
+		if expectDaemon {
+			wantEnf = "daemon-read"
+			wantNet = false
+		}
+		if rec["enforcement"] != wantEnf || rec["profile"] != "ro-v1" {
+			t.Fatalf("%s run %q audited enforcement=%v profile=%v, want %s/ro-v1 (audit=%v stderr=%q)",
+				abi, line, rec["enforcement"], rec["profile"], wantEnf, rec, res.Stderr)
+		}
+		if netVal, _ := rec["net"].(bool); netVal != wantNet {
+			t.Fatalf("%s run %q audited net=%v, want %v (audit=%v)", abi, line, rec["net"], wantNet, rec)
+		}
+		if dr, _ := rec["deny_reason"].(string); dr != "" {
+			t.Fatalf("%s run %q denied at gate boundary (deny_reason=%q, audit=%v)", abi, line, dr, rec)
+		}
+	}
 	if abi == "native" {
 		gateDir := f.NativeDenyGateDir
 		if allowNet {
 			gateDir = f.NativeAllowGateDir
 		}
+		before := countAuditLines(gateDir)
 		cmd := exec.Command(filepath.Join(gateDir, "gate"))
 		cmd.Dir = "/"
 		cmd.Env = append(os.Environ(), "SSH_ORIGINAL_COMMAND="+wireLine)
@@ -320,6 +345,7 @@ func (f *daemonFidelityFixture) runDaemonProduct(t *testing.T, abi, line string,
 		if err != nil {
 			t.Fatalf("native gate daemon run %q failed: %v", line, err)
 		}
+		verifyAudit(gateDir, before, res)
 		return res
 	}
 	abi1Mu.Lock()
@@ -336,11 +362,7 @@ func (f *daemonFidelityFixture) runDaemonProduct(t *testing.T, abi, line string,
 	readSpecHook = func(spec *confine.Spec) { spec.ForceABI = 1 }
 	defer func() { readSpecHook = prevSpec }()
 	code, stdout, stderr := runWith(t, wireLine)
-	if expectDaemon {
-		recs := auditRecords(t, gateDir)
-		if len(recs) != 1 || recs[0]["enforcement"] != "daemon-read" || recs[0]["profile"] != "ro-v1" {
-			t.Fatalf("abi1 daemon row %q did not audit as daemon-read/ro-v1: %v (stderr=%q)", line, recs, stderr)
-		}
-	}
-	return fidelity.ChannelResult{Exit: code, Stdout: stdout, Stderr: stderr}
+	res := fidelity.ChannelResult{Exit: code, Stdout: stdout, Stderr: stderr}
+	verifyAudit(gateDir, 0, res)
+	return res
 }

@@ -1075,17 +1075,20 @@ A read on a host labelled `read-only (kernel)`:
   memory, file descriptors or environment.
 - **Kernel settings:** cannot change mounts, namespaces or sysctls, or use any capability in the
   initial user namespace.
-- **Network:** cannot open an IPv4/IPv6 socket unless approved, and an approval removes the label.
+- **Network:** cannot open an IPv4/IPv6 socket unless approved, and an approval removes the label
+  for that run (or for the host when pinned `net=allow`).
 
 Not covered, and stated on the same page: kernel bugs; module autoload; crash dumps to a socket
-`core_pattern` handler; page cache and shared machine resources (including CPU-timer accounting
+`core_pattern` handler (or to a pipe `core_pattern` handler when the gate inherits a hard
+`RLIMIT_CORE` limit of 0); page cache and shared machine resources (including CPU-timer accounting
 on other processes); shared file locks; FIFO drain by reading; filesystem housekeeping a read can
 trigger; exposure of a hidden mount by something outside the read; root-registered fixed
-`binfmt_misc` interpreters; abstract socket name squatting; automount with `accept_fs=autofs`;
-driver-specific proc and sysfs side effects; notification events and kernel log lines; data the
-SSH user can already read; declared fidelity losses; best-effort cleanup of descendants; audit
-and output stalls on a stalled filesystem; the daemon-read verbs (own label); classifier-only and
-unpinned hosts; signed writes, which run unconfined by design.
+`binfmt_misc` interpreters; abstract socket name squatting; remote-server or network-storage I/O
+and server-side effects on mounts admitted via `accept_fs=network`; automount with
+`accept_fs=autofs`; driver-specific proc and sysfs side effects; notification events and kernel log
+lines; data the SSH user can already read; declared fidelity losses; best-effort cleanup of
+descendants; audit and output stalls on a stalled filesystem; the daemon-read verbs (own label);
+classifier-only and unpinned hosts; signed writes, which run unconfined by design.
 
 ---
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/gate/confine"
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 )
@@ -54,6 +55,10 @@ func independentKernelPinnedDenyLabel(enabled bool) string {
 func TestLabelSDKContract(t *testing.T) {
 	t.Parallel()
 	intendedEnabled := loadIntendedLabelEnabled(t)
+	if intendedEnabled != confine.KernelLabelEnabled {
+		t.Fatalf("release state mismatch: kernel-label-release-state.json intended_enabled=%t != confine.KernelLabelEnabled=%t",
+			intendedEnabled, confine.KernelLabelEnabled)
+	}
 	wantPinnedDenyLabel := independentKernelPinnedDenyLabel(intendedEnabled)
 
 	staleTS := "2026-12-18T08:00:00Z"

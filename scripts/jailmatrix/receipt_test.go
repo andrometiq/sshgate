@@ -12,7 +12,7 @@ func sampleValidReceipt(cfg MatrixConfigSpec) MatrixReceipt {
 	makeDiags := func(priv string) []DirectDiagnosticRecord {
 		var out []DirectDiagnosticRecord
 		for _, abi := range []string{"native", "abi1"} {
-			for _, id := range []string{"pidof-argv", "pidof-executable", "sqlite3-tables", "sqlite3-query"} {
+			for _, id := range []string{"diag-pidof-argv", "diag-pidof-exe", "diag-sqlite-tables", "diag-sqlite-query", "diag-sqlite-write-denied"} {
 				out = append(out, DirectDiagnosticRecord{
 					RowID:            id,
 					Route:            "direct-confinement",
@@ -153,11 +153,16 @@ func TestMatrixReceiptRequiresDirectDiagnostics(t *testing.T) {
 	if err := ValidateMatrixReceipt(rec, cfg, rec.SourceSHA, rec.ManifestSHA256); err == nil || !strings.Contains(err.Error(), "direct-confinement diagnostic") {
 		t.Fatalf("accepted receipt missing mandatory direct diagnostic: %v", err)
 	}
-	// Direct diagnostic claiming release-candidate role must be rejected.
+	// Direct diagnostic claiming release-candidate role or READ classification must be rejected.
 	rec2 := sampleValidReceipt(cfg)
 	rec2.Lanes[0].DirectDiagnostics[0].Executable.Role = "release-candidate"
 	if err := ValidateMatrixReceipt(rec2, cfg, rec2.SourceSHA, rec2.ManifestSHA256); err == nil || !strings.Contains(err.Error(), "release-candidate") {
 		t.Fatalf("accepted direct diagnostic claiming release-candidate role: %v", err)
+	}
+	rec3 := sampleValidReceipt(cfg)
+	rec3.Lanes[0].DirectDiagnostics[0].ClassifierResult = "READ"
+	if err := ValidateMatrixReceipt(rec3, cfg, rec3.SourceSHA, rec3.ManifestSHA256); err == nil || !strings.Contains(err.Error(), "classifier_result") {
+		t.Fatalf("accepted direct diagnostic claiming READ class: %v", err)
 	}
 }
 
@@ -184,5 +189,11 @@ func TestMatrixAppArmorProfileCoverage(t *testing.T) {
 	badPaths.Lanes[0].AppArmor.HelperPath = badPaths.Lanes[0].AppArmor.ProductionPath
 	if err := ValidateMatrixReceipt(badPaths, cfg, badPaths.SourceSHA, badPaths.ManifestSHA256); err == nil {
 		t.Fatal("accepted identical production and helper paths")
+	}
+	// Missing unprofiled_refused fails validation.
+	noUnprof := sampleValidReceipt(cfg)
+	noUnprof.Lanes[0].AppArmor.UnprofiledRefused = false
+	if err := ValidateMatrixReceipt(noUnprof, cfg, noUnprof.SourceSHA, noUnprof.ManifestSHA256); err == nil {
+		t.Fatal("accepted AppArmor evidence with unprofiled_refused=false")
 	}
 }

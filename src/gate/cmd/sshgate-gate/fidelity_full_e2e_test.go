@@ -283,20 +283,17 @@ func TestFidelityFull(t *testing.T) {
 						// 2. Positive twin (authorized network via net=allow pin + SSHGATE_READ1 confined,net).
 						t.Run("net-allow", func(t *testing.T) {
 							jailedAllow := f.runGateProduct(t, abi, cwd, cmdStr, row.env, true)
-							// Note: ping/traceroute may need raw sockets or ping_group_range depending on host kernel/uid;
-							// if unjailed control succeeded, check whether jailed succeeded cleanly.
+							comp := "net_allow"
+							if head == "ping" || head == "traceroute" {
+								// Dynamic RTT/ms timings differ between control and jailed runs;
+								// net_allow_rtt enforces exact exit, exact stderr, and all WitnessTokens (" ms" / "127.0.0.1").
+								comp = "net_allow_rtt"
+							}
 							opts := fidelity.CompareOptions{
 								RowID:         row.id + "/net-allow",
-								Comparator:    "net_allow",
+								Comparator:    comp,
 								ExpectedExit:  row.expectedExit,
 								WitnessTokens: witnesses,
-							}
-							if head == "ping" || head == "traceroute" {
-								// Dynamic RTT/ms timings differ between control and jailed runs; compare witness + exit!
-								opts.Comparator = "dmesg_bounded"
-								if ctrlRes.Exit == 0 && jailedAllow.Exit == 0 && strings.Contains(jailedAllow.Stdout, "127.0.0.1") {
-									return
-								}
 							}
 							if err := fidelity.Compare(ctrlRes, jailedAllow, opts); err != nil {
 								t.Fatalf("net-allow twin failed: %v", err)
@@ -334,7 +331,7 @@ func TestFidelityFull(t *testing.T) {
 						opts.ProjectControl = func(s string) string { return projectControlIdentityForID(t, s) }
 					}
 					if row.comparator == "ss_procfs" {
-						opts.WitnessTokens = append(witnesses, f.TCP4Port)
+						opts.WitnessTokens = append(witnesses, f.SocketAnchors...)
 					}
 					if err := fidelity.Compare(ctrlRes, jailedRes, opts); err != nil {
 						t.Fatalf("ordinary fidelity failed: %v", err)
@@ -363,9 +360,15 @@ func TestFidelityABI1FollowHelper(t *testing.T) {
 	}
 	defer func() { readSpecHook = prevSpec }()
 	// Stream straight to os.Stdout/os.Stderr (real product run() path).
+	// Pin net=deny so an Absent fallback can never pass the follow helper silently.
+	if err := os.WriteFile(filepath.Join(gateDir, confine.PinFile), confine.Pin{Profile: confine.ProfileROv1, Net: false}.Canonical(), 0o600); err != nil {
+		t.Fatalf("SETUP: pin follow helper: %v", err)
+	}
 	if cwd != "" {
 		_ = os.Chdir(cwd)
 	}
 	withEnv(t, "SSH_ORIGINAL_COMMAND", cmdStr)
-	_ = run()
+	if code := run(); code != 0 {
+		t.Fatalf("follow helper run() exited %d", code)
+	}
 }

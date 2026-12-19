@@ -71,6 +71,18 @@ func ExportVerifiedArtifacts(receiptPath, sourceRoot, exportDir string) (ExportR
 		if !info.Mode().IsRegular() {
 			return ExportReport{}, fmt.Errorf("collect: artifact %s is not a regular file", art.RelPath)
 		}
+		// Reject any intermediate symlink inside sourceRoot that escapes absSrc.
+		realSrcRoot, err := filepath.EvalSymlinks(absSrc)
+		if err != nil {
+			return ExportReport{}, fmt.Errorf("collect: eval source root: %w", err)
+		}
+		realFile, err := filepath.EvalSymlinks(srcPath)
+		if err != nil {
+			return ExportReport{}, fmt.Errorf("collect: eval artifact %s: %w", art.RelPath, err)
+		}
+		if !strings.HasPrefix(realFile, realSrcRoot+string(filepath.Separator)) {
+			return ExportReport{}, fmt.Errorf("collect: artifact %s resolves outside source root (%s)", art.RelPath, realFile)
+		}
 		data, err := os.ReadFile(srcPath)
 		if err != nil {
 			return ExportReport{}, fmt.Errorf("collect: read %s: %w", art.RelPath, err)

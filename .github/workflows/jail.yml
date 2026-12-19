@@ -11,7 +11,12 @@ on:
       - 'src/classify/**'
       - 'src/redact/**'
       - 'src/sigwire/**'
+      - 'src/gatever/**'
+      - 'src/hostkey/**'
+      - 'src/xfer/**'
+      - 'src/xferwire/**'
       - 'src/mcp/**'
+      - 'src/signer/**'
       - 'pkg/signerkit/**'
       - 'internal/fidelity/**'
       - 'internal/gatecandidate/**'
@@ -29,7 +34,12 @@ on:
       - 'src/classify/**'
       - 'src/redact/**'
       - 'src/sigwire/**'
+      - 'src/gatever/**'
+      - 'src/hostkey/**'
+      - 'src/xfer/**'
+      - 'src/xferwire/**'
       - 'src/mcp/**'
+      - 'src/signer/**'
       - 'pkg/signerkit/**'
       - 'internal/fidelity/**'
       - 'internal/gatecandidate/**'
@@ -209,6 +219,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
             sqlite3 git lsof net-tools dnsutils iputils-ping traceroute wget plocate file less
+          # Verify kubectl is on PATH (preinstalled on ubuntu-latest, else install checksum-verified release).
+          if ! command -v kubectl >/dev/null 2>&1; then
+            KVER="v1.31.4"
+            curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/${KVER}/bin/linux/amd64/kubectl"
+            curl -fsSL -o /tmp/kubectl.sha256 "https://dl.k8s.io/release/${KVER}/bin/linux/amd64/kubectl.sha256"
+            printf '%s  /tmp/kubectl\n' "$(cat /tmp/kubectl.sha256)" | sha256sum -c -
+            sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
+          fi
+          kubectl version --client
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
           sudo systemctl start docker || true

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -125,25 +126,87 @@ func TestMatrixPathFilterCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Must include gate transitive imports, harnesses, manifests, and Makefile.
-	want := []string{
-		"src/gate/**",
-		"src/classify/**",
-		"src/redact/**",
-		"src/sigwire/**",
-		"scripts/jailmut/**",
-		"scripts/srcmut/**",
-		"scripts/jailmatrix/**",
-		"tests/testdata/**",
-		"Makefile",
+	// 1. Cross-check actual transitive local imports of ./src/gate/cmd/sshgate-gate
+	//    via `go list -deps` so no gate dependency can silently skip CI!
+	depsCmd := exec.Command("go", "list", "-deps", "./src/gate/cmd/sshgate-gate")
+	depsCmd.Dir = root
+	depsOut, err := depsCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps: %v\n%s", err, depsOut)
 	}
-	have := map[string]bool{}
-	for _, p := range m.RequiredCIPathFilters {
-		have[p] = true
+	const modPrefix = "github.com/karthikeyan5/sshgate/"
+	coveredBy := func(filters []string, relPkg string) bool {
+		for _, f := range filters {
+			f = strings.Trim(strings.TrimSpace(f), `'"`)
+			if f == relPkg {
+				return true
+			}
+			if prefix, ok := strings.CutSuffix(f, "/**"); ok {
+				if relPkg == prefix || strings.HasPrefix(relPkg, prefix+"/") {
+					return true
+				}
+			}
+		}
+		return false
 	}
-	for _, w := range want {
-		if !have[w] {
-			t.Fatalf("required_ci_path_filters missing %q", w)
+
+	// 2. Parse .github/workflows/jail.yml push & pull_request path filters.
+	ymlBytes, err := os.ReadFile(filepath.Join(root, ".github/workflows/jail.yml"))
+	if err != nil {
+		t.Fatalf("read jail.yml: %v", err)
+	}
+	sectionFilters := map[string][]string{"push": nil, "pull_request": nil}
+	curEvent := ""
+	inPaths := false
+	for _, raw := range strings.Split(string(ymlBytes), "\n") {
+		trim := strings.TrimSpace(raw)
+		if raw == "  push:" {
+			curEvent, inPaths = "push", false
+			continue
+		}
+		if raw == "  pull_request:" {
+			curEvent, inPaths = "pull_request", false
+			continue
+		}
+		if curEvent != "" && !strings.HasPrefix(raw, "  ") && trim != "" && !strings.HasPrefix(trim, "#") {
+			curEvent, inPaths = "", false
+			continue
+		}
+		if curEvent != "" && trim == "paths:" {
+			inPaths = true
+			continue
+		}
+		if curEvent != "" && inPaths && strings.HasPrefix(trim, "- ") {
+			p := strings.Trim(strings.TrimSpace(strings.TrimPrefix(trim, "- ")), `'"`)
+			sectionFilters[curEvent] = append(sectionFilters[curEvent], p)
+		}
+	}
+	for _, ev := range []string{"push", "pull_request"} {
+		if len(sectionFilters[ev]) == 0 {
+			t.Fatalf(".github/workflows/jail.yml missing paths under %s", ev)
+		}
+		// Every required_ci_path_filters entry in jail-matrix.json must be in jail.yml!
+		have := map[string]bool{}
+		for _, f := range sectionFilters[ev] {
+			have[f] = true
+		}
+		for _, req := range m.RequiredCIPathFilters {
+			if !have[req] {
+				t.Errorf(".github/workflows/jail.yml %s.paths missing required filter %q", ev, req)
+			}
+		}
+		// Every transitive local package imported by sshgate-gate must be covered!
+		for _, dep := range strings.Split(strings.TrimSpace(string(depsOut)), "\n") {
+			if !strings.HasPrefix(dep, modPrefix) {
+				continue
+			}
+			rel := strings.TrimPrefix(dep, modPrefix)
+			if !coveredBy(m.RequiredCIPathFilters, rel) {
+				t.Errorf("jail-matrix.json required_ci_path_filters does not cover gate dependency %q", rel)
+			}
+			if !coveredBy(sectionFilters[ev], rel) {
+				t.Errorf(".github/workflows/jail.yml %s.paths does not cover gate dependency %q", ev, rel)
+			}
 		}
 	}
 }

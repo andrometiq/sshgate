@@ -266,10 +266,15 @@ func validateJSONStream(stream, stderr []byte, childExit int, procErr error, wan
 		return nil, fmt.Errorf("empty test JSON stream (child_exit=%d err=%v)", childExit, procErr)
 	}
 	type tstate struct {
+		pkg      string
+		name     string
 		ran      bool
 		terminal string
+		sawSkip  bool
+		sawFail  bool
 	}
 	tests := map[string]*tstate{}
+	byName := map[string][]*tstate{}
 	pkgTerm := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(stream))
 	sc.Buffer(make([]byte, 0, 256*1024), 16*1024*1024)
@@ -299,16 +304,24 @@ func validateJSONStream(stream, stderr []byte, childExit int, procErr error, wan
 			}
 			continue
 		}
-		st, ok := tests[ev.Test]
+		key := ev.Package + "\x00" + ev.Test
+		st, ok := tests[key]
 		if !ok {
-			st = &tstate{}
-			tests[ev.Test] = st
+			st = &tstate{pkg: ev.Package, name: ev.Test}
+			tests[key] = st
+			byName[ev.Test] = append(byName[ev.Test], st)
 		}
 		switch ev.Action {
 		case "run":
 			st.ran = true
-		case "pass", "fail", "skip":
+		case "pass":
 			st.terminal = ev.Action
+		case "fail":
+			st.terminal = ev.Action
+			st.sawFail = true
+		case "skip":
+			st.terminal = ev.Action
+			st.sawSkip = true
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -329,21 +342,32 @@ func validateJSONStream(stream, stderr []byte, childExit int, procErr error, wan
 		return nil, errors.New("zero tests executed")
 	}
 	var passed []string
-	for name, st := range tests {
-		if st.terminal == "fail" {
-			return nil, fmt.Errorf("test %s failed", name)
+	for _, st := range tests {
+		if st.sawFail || st.terminal == "fail" {
+			return nil, fmt.Errorf("test %s (%s) failed", st.name, st.pkg)
 		}
-		if st.terminal == "skip" {
-			return nil, fmt.Errorf("test %s skipped (skips forbidden)", name)
+		if st.sawSkip || st.terminal == "skip" {
+			return nil, fmt.Errorf("test %s (%s) skipped (skips forbidden)", st.name, st.pkg)
 		}
 		if !st.ran || st.terminal != "pass" {
-			return nil, fmt.Errorf("test %s incomplete (ran=%v terminal=%q)", name, st.ran, st.terminal)
+			return nil, fmt.Errorf("test %s (%s) incomplete (ran=%v terminal=%q)", st.name, st.pkg, st.ran, st.terminal)
 		}
-		passed = append(passed, name)
+		passed = append(passed, st.name)
+	}
+	allPassed := func(name string) bool {
+		list := byName[name]
+		if len(list) == 0 {
+			return false
+		}
+		for _, st := range list {
+			if !st.ran || st.terminal != "pass" || st.sawFail || st.sawSkip {
+				return false
+			}
+		}
+		return true
 	}
 	for _, root := range wantRoots {
-		st := tests[root]
-		if st == nil || !st.ran || st.terminal != "pass" {
+		if !allPassed(root) {
 			return nil, fmt.Errorf("required root %s did not run and pass", root)
 		}
 	}
@@ -352,12 +376,11 @@ func validateJSONStream(stream, stderr []byte, childExit int, procErr error, wan
 		leafSet[leaf] = true
 	}
 	for _, leaf := range wantLeaves {
-		st := tests[leaf]
-		if st == nil || !st.ran || st.terminal != "pass" {
+		if !allPassed(leaf) {
 			return nil, fmt.Errorf("required leaf %s did not run and pass", leaf)
 		}
 		prefix := leaf + "/"
-		for name := range tests {
+		for name := range byName {
 			if strings.HasPrefix(name, prefix) && !leafSet[name] {
 				return nil, fmt.Errorf("unexpected child subtest %s under %s", name, leaf)
 			}

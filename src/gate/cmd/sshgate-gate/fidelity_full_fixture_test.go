@@ -469,18 +469,37 @@ func projectControlIdentityForID(t *testing.T, output string) string {
 var abi1Mu sync.Mutex
 
 // runGateProduct runs line through the real gate binary (native) or guarded
-// in-process gate with ForceABI=1 (abi1), enforcing audit/confinement facts.
+// in-process gate with ForceABI=1 (abi1), enforcing audit/confinement facts so
+// a silent fallback to classifier-only can never pass as confined fidelity.
 func (f *ordinaryFidelityFixture) runGateProduct(t *testing.T, abi, cwd, line string, extraEnv map[string]string, allowNet bool) fidelity.ChannelResult {
 	t.Helper()
 	wireLine := line
 	if allowNet {
 		wireLine = "SSHGATE_READ1 confined,net " + line
 	}
+	verifyAudit := func(gateDir string, beforeCount int, res fidelity.ChannelResult) {
+		t.Helper()
+		recs := auditRecords(t, gateDir)
+		if len(recs) != beforeCount+1 {
+			t.Fatalf("%s gate run %q appended %d audit records (want 1); stderr=%q", abi, line, len(recs)-beforeCount, res.Stderr)
+		}
+		rec := recs[len(recs)-1]
+		if rec["enforcement"] != "kernel" || rec["profile"] != "ro-v1" {
+			t.Fatalf("%s gate run %q did not run in kernel ro-v1 jail (possible fallback!): audit=%v stderr=%q", abi, line, rec, res.Stderr)
+		}
+		if netVal, _ := rec["net"].(bool); netVal != allowNet {
+			t.Fatalf("%s gate run %q audit net=%v, want %v (audit=%v)", abi, line, rec["net"], allowNet, rec)
+		}
+		if dr, _ := rec["deny_reason"].(string); dr != "" {
+			t.Fatalf("%s gate run %q was denied at gate boundary (deny_reason=%q, audit=%v)", abi, line, dr, rec)
+		}
+	}
 	if abi == "native" {
 		gateDir := f.NativeDenyGateDir
 		if allowNet {
 			gateDir = f.NativeAllowGateDir
 		}
+		before := countAuditLines(gateDir)
 		cmd := exec.Command(filepath.Join(gateDir, "gate"))
 		cmd.Dir = cwd
 		env := append(os.Environ(), "SSH_ORIGINAL_COMMAND="+wireLine)
@@ -492,6 +511,7 @@ func (f *ordinaryFidelityFixture) runGateProduct(t *testing.T, abi, cwd, line st
 		if err != nil {
 			t.Fatalf("native gate product run %q failed: %v", line, err)
 		}
+		verifyAudit(gateDir, before, res)
 		return res
 	}
 
@@ -522,5 +542,19 @@ func (f *ordinaryFidelityFixture) runGateProduct(t *testing.T, abi, cwd, line st
 		defer func() { _ = os.Chdir(origWD) }()
 	}
 	code, stdout, stderr := runWith(t, wireLine)
-	return fidelity.ChannelResult{Exit: code, Stdout: stdout, Stderr: stderr}
+	res := fidelity.ChannelResult{Exit: code, Stdout: stdout, Stderr: stderr}
+	verifyAudit(gateDir, 0, res)
+	return res
+}
+
+func countAuditLines(gateDir string) int {
+	b, err := os.ReadFile(filepath.Join(gateDir, "audit.log"))
+	if err != nil {
+		return 0
+	}
+	trimmed := strings.TrimSpace(string(b))
+	if trimmed == "" {
+		return 0
+	}
+	return strings.Count(trimmed, "\n") + 1
 }

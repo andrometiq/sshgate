@@ -23,41 +23,21 @@ import (
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
-type matrixConfigDecl struct {
-	ID            string `json:"id"`
-	NonRootCap    string `json:"non_root_capability"`
-	RootCap       string `json:"root_capability"`
-	AbsentStage   string `json:"expected_absent_stage"`
-	AbsentErrno   string `json:"expected_absent_errno"`
-	AppArmorClamp string `json:"apparmor_userns_restrict"`
-}
-
 func loadDeclaredAbsentReason(t *testing.T) (stage, errno string) {
 	t.Helper()
 	cfgID := strings.TrimSpace(os.Getenv("MATRIX_CONFIG"))
 	if cfgID == "" {
 		cfgID = "ubuntu-24.04-stock-absent"
 	}
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "testdata", "jail-matrix.json"))
+	lane := "non-root"
+	if os.Getuid() == 0 {
+		lane = "root"
+	}
+	stage, errno, err := parseDeclaredAbsentReason(filepath.Join("..", "..", "..", "..", "tests", "testdata", "jail-matrix.json"), cfgID, lane)
 	if err != nil {
-		t.Fatalf("SETUP: read jail-matrix.json: %v", err)
+		t.Fatalf("SETUP: %v", err)
 	}
-	var doc struct {
-		Configs []matrixConfigDecl `json:"configs"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatalf("SETUP: parse jail-matrix.json: %v", err)
-	}
-	for _, c := range doc.Configs {
-		if c.ID == cfgID {
-			if c.AbsentStage == "" || c.AbsentErrno == "" {
-				t.Fatalf("SETUP: matrix config %q does not declare expected_absent_stage/errno", cfgID)
-			}
-			return c.AbsentStage, c.AbsentErrno
-		}
-	}
-	t.Fatalf("SETUP: unknown MATRIX_CONFIG=%q", cfgID)
-	return "", ""
+	return stage, errno
 }
 
 func runRealGateBin(t *testing.T, bin, origCmd string, args ...string) (int, string, string) {
@@ -198,12 +178,10 @@ func TestJailExpectAbsent(t *testing.T) {
 		}
 
 		// 3. Supplied net=deny pin refuses ordinary reads (exit 77) with zero execution.
-		marker := filepath.Join(dir, "ran")
 		code, stdout, stderr := runRealGateBin(t, bin, "cat "+pinPath)
 		if code != 77 || stdout != "" || !strings.Contains(stderr, "read jail unavailable") {
 			t.Fatalf("pinned net=deny read not refused cleanly: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 		}
-		_ = marker
 	})
 
 	t.Run("pin-allow", func(t *testing.T) {
@@ -235,14 +213,29 @@ func TestJailExpectAbsent(t *testing.T) {
 	})
 
 	t.Run("envelope-net", func(t *testing.T) {
+		// 1. Unpinned host: refused at net:not-permitted sentinel before jail.
 		_, bin := newGateDir(t)
 		before := hits.Load()
 		code, stdout, stderr := runRealGateBin(t, bin, "SSHGATE_READ1 confined,net curl -fsS "+srv.URL)
-		if code != 77 || stdout != "" || stderr == "" {
-			t.Fatalf("envelope-net not refused cleanly: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+		if code != 77 || stdout != "" || !strings.Contains(stderr, sigwire.GateDenyNetNotPermitted) {
+			t.Fatalf("unpinned envelope-net not refused with expected sentinel: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 		}
 		if hits.Load() != before {
-			t.Fatalf("refused envelope-net read contacted HTTP server (%d -> %d)", before, hits.Load())
+			t.Fatalf("refused unpinned envelope-net contacted HTTP server (%d -> %d)", before, hits.Load())
+		}
+		// 2. Supplied net=allow pin on Absent host: passes net expectation check and
+		//    must refuse at the jail boundary ("read jail unavailable") with zero hits!
+		dir2, bin2 := newGateDir(t)
+		if err := os.WriteFile(filepath.Join(dir2, confine.PinFile), confine.Pin{Profile: confine.ProfileROv1, Net: true}.Canonical(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before = hits.Load()
+		code, stdout, stderr = runRealGateBin(t, bin2, "SSHGATE_READ1 confined,net curl -fsS "+srv.URL)
+		if code != 77 || stdout != "" || !strings.Contains(stderr, "read jail unavailable") {
+			t.Fatalf("pinned-allow envelope-net on absent host not refused cleanly: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+		if hits.Load() != before {
+			t.Fatalf("refused pinned-allow envelope-net contacted HTTP server (%d -> %d)", before, hits.Load())
 		}
 	})
 
@@ -373,6 +366,26 @@ func TestMatrixAppArmorProfileLive(t *testing.T) {
 	}
 	if stdout.String() != "apparmor-fifo-release\n" {
 		t.Fatalf("profiled gate FIFO stdout = %q, want apparmor-fifo-release", stdout.String())
+	}
+
+	// Verify the profiled gate binary ACTUALLY ran inside the kernel jail (never
+	// silently fell back to classifier-only!) via both doctor --json and audit.log.
+	profDir := filepath.Dir(profiledPath)
+	recs := auditRecords(t, profDir)
+	if len(recs) == 0 || recs[len(recs)-1]["enforcement"] != "kernel" || recs[len(recs)-1]["profile"] != "ro-v1" {
+		t.Fatalf("profiled gate FIFO run did not execute in kernel jail (audit=%v)", recs)
+	}
+	pCode, pDocOut, pDocErr := runRealGateBin(t, profiledPath, "", "doctor", "--json")
+	if pCode != 0 {
+		t.Fatalf("profiled gate doctor --json exit=%d stderr=%q", pCode, pDocErr)
+	}
+	var pRep doctorReport
+	if err := json.Unmarshal([]byte(pDocOut), &pRep); err != nil {
+		t.Fatalf("profiled gate doctor JSON: %v", err)
+	}
+	if pRep.Enforcement != "kernel" || !pRep.Rehearsal.Passed {
+		t.Fatalf("profiled gate doctor did not prove kernel confinement + passing rehearsal: enforcement=%q passed=%t now=%+v",
+			pRep.Enforcement, pRep.Rehearsal.Passed, pRep.Features.Now)
 	}
 
 	// 2. Verify an unprofiled copy at a temporary path is refused (Absent: clone:EACCES).

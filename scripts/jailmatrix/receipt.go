@@ -157,21 +157,26 @@ func ValidateMatrixReceipt(rec MatrixReceipt, cfg MatrixConfigSpec, wantSourceSH
 }
 
 func validateDirectDiagnosticsForLane(cfgID, priv string, rows []DirectDiagnosticRecord) error {
-	// Mandatory direct-confinement diagnostics at BOTH native and abi1:
-	// pidof-argv, pidof-executable, sqlite3-tables, sqlite3-query (plan §7).
+	// Mandatory direct-confinement diagnostics at BOTH native and abi1
+	// matching tests/testdata/fidelity-diagnostics.json (plan §7).
 	required := map[string]bool{
-		"native|pidof-argv":       false,
-		"native|pidof-executable": false,
-		"native|sqlite3-tables":   false,
-		"native|sqlite3-query":    false,
-		"abi1|pidof-argv":         false,
-		"abi1|pidof-executable":   false,
-		"abi1|sqlite3-tables":     false,
-		"abi1|sqlite3-query":      false,
+		"native|diag-pidof-argv":          false,
+		"native|diag-pidof-exe":           false,
+		"native|diag-sqlite-tables":       false,
+		"native|diag-sqlite-query":        false,
+		"native|diag-sqlite-write-denied": false,
+		"abi1|diag-pidof-argv":            false,
+		"abi1|diag-pidof-exe":             false,
+		"abi1|diag-sqlite-tables":         false,
+		"abi1|diag-sqlite-query":          false,
+		"abi1|diag-sqlite-write-denied":   false,
 	}
 	for _, r := range rows {
 		if r.Route != "direct-confinement" {
 			return fmt.Errorf("receipt %s/%s: direct diagnostic %s has invalid route %q", cfgID, priv, r.RowID, r.Route)
+		}
+		if r.ClassifierResult != "WRITE" {
+			return fmt.Errorf("receipt %s/%s: direct diagnostic %s classifier_result=%q, want WRITE", cfgID, priv, r.RowID, r.ClassifierResult)
 		}
 		if r.Executable.Role == "release-candidate" {
 			return fmt.Errorf("receipt %s/%s: direct diagnostic %s must never claim release-candidate role", cfgID, priv, r.RowID)
@@ -208,8 +213,8 @@ func ValidateAppArmorAttachment(ev *AppArmorAttachmentEvidence) error {
 	if strings.TrimSpace(ev.ObservedProfile) == "" || strings.EqualFold(strings.TrimSpace(ev.ObservedProfile), "unconfined") {
 		return fmt.Errorf("AppArmor observed_profile must name attached profile, got %q", ev.ObservedProfile)
 	}
-	if !ev.ReadyWitness || !ev.CleanupOK {
-		return errors.New("AppArmor attachment requires ready_witness=true and cleanup_ok=true")
+	if !ev.ReadyWitness || !ev.UnprofiledRefused || !ev.CleanupOK {
+		return errors.New("AppArmor attachment requires ready_witness=true, unprofiled_refused=true, and cleanup_ok=true")
 	}
 	return nil
 }

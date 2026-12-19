@@ -341,7 +341,8 @@ test-jail-expect-absent:
 	echo "test-jail-expect-absent: OK (config=$$cfg, all 7 leaves passed)"
 
 test-jail-matrix:
-	@if [ -z "$(MATRIX_CONFIG)" ] || [ -z "$(MATRIX_EVIDENCE)" ]; then \
+	@set -e; \
+	if [ -z "$(MATRIX_CONFIG)" ] || [ -z "$(MATRIX_EVIDENCE)" ]; then \
 		echo "test-jail-matrix: set MATRIX_CONFIG=<id> MATRIX_EVIDENCE=<dir>" >&2; exit 1; \
 	fi; \
 	if [ -e "$(MATRIX_EVIDENCE)" ] && [ -n "$$(ls -A "$(MATRIX_EVIDENCE)" 2>/dev/null)" ]; then \

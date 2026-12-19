@@ -173,7 +173,8 @@ command did not run, with one rare exception: if the jail fails after reporting
 itself ready, the line says the read may have started and its result is not
 trusted. A read whose session ends before the jail starts exits 143 instead. A
 damaged pin denies every read. A read that **requires confinement** — any read on
-a host pinned `net=allow` — never runs outside the jail. The fallback runs the
+a host pinned `net=allow`, any read carrying a signed network grant, or any read
+wrapped in a `SSHGATE_READ1` envelope — never runs outside the jail. The fallback runs the
 command once, only when the attempt provably never started it: the failure came
 before the jail reported itself ready, and nothing was written.
 
@@ -426,16 +427,22 @@ item 1; others are outside what a read jail can promise.
   shared with the host. A read can slow the host, or evict a file's cached pages
   (a performance effect, no data change). CPU-time timers can affect other
   processes' timer accounting.
+- **Opted-in mounts (`accept_fs=network` and `accept_fs=autofs`).** Pinning
+  `accept_fs=network` admits network filesystems (such as NFS or SMB) and
+  network-backed block transports (such as iSCSI or NVMe-TCP) read-only inside
+  the jail even when `net=deny`; reads against those mounts still generate
+  host-initiated network I/O and the remote server sees the read and may record
+  or react to it. Pinning `accept_fs=autofs` admits `autofs` mounts, so
+  traversing a path there can trigger a host automount.
 - **Side effects of reading.** Some reads are not inert: filesystem watchers
   (inotify/fanotify) see them; some driver-specific `/proc` and `/sys` entries
   change when read (for example, as root, opening `/proc/net/rpc/*/channel`
   increments the kernel cache reader counter while held); filesystems can do
-  housekeeping on access (for example ext4 noting the last mount point, XFS
-  releasing preallocated space, btrfs repairing a damaged copy, reacting to
-  on-disk corruption the read runs into, or per-descriptor `fsync`/`fdatasync`/
-  `sync_file_range` flushing an already-reachable open read-only descriptor;
-  whole-filesystem sync via `sync`, `syncfs`, `quotactl`, and `quotactl_fd` is
-  denied by seccomp).
+  housekeeping on access (for example XFS releasing preallocated space, btrfs
+  repairing a damaged copy, reacting to on-disk corruption the read runs into,
+  or per-descriptor `fsync`/`fdatasync`/`sync_file_range` flushing an
+  already-reachable open read-only descriptor; whole-filesystem sync via `sync`,
+  `syncfs`, `quotactl`, and `quotactl_fd` is denied by seccomp).
 - **Kernel boundaries.** "Cannot" means "cannot without a kernel bug". On kernels
   before 6.14 a read can make the kernel try to load a module. A binary format
   handler that root registered with a fixed interpreter runs that interpreter even
