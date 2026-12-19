@@ -36,6 +36,8 @@ func TestJailMatrixP15(t *testing.T) {
 			t.Run("L-RLIMIT-CORE-LOCK", func(t *testing.T) { legCoreLock(t, spec) })
 			t.Run("L-SC-SYNC-ERRNO", func(t *testing.T) { legSyncErrno(t, spec, false) })
 			t.Run("L-SC-SYNCFS-ERRNO", func(t *testing.T) { legSyncErrno(t, spec, true) })
+			t.Run("L-SC-QUOTACTL-ERRNO", func(t *testing.T) { legQuotactlErrno(t, spec, false) })
+			t.Run("L-SC-QUOTACTL-FD-ERRNO", func(t *testing.T) { legQuotactlErrno(t, spec, true) })
 			t.Run("L-LISTEN", func(t *testing.T) { legListen(t, spec) })
 			t.Run("L-INET-DENY", func(t *testing.T) { legInet(t, spec, false) })
 			t.Run("L-INET-GRANT", func(t *testing.T) { legInet(t, spec, true) })
@@ -361,6 +363,40 @@ func legSyncErrno(t *testing.T, spec Spec, syncfs bool) {
 	mutationSetup(t, err)
 	if !strings.Contains(string(control), field+"=ok\n") {
 		t.Fatalf("SETUP: sync control: %s", control)
+	}
+	output := requireProbeOutput(t, runM1Filter(t, p, &runs, spec, probe+" "+strings.Join(args, " "), nil), field)
+	mutationEffect(t, name, "errno", !strings.Contains(output, field+"=1\n"))
+	p.Jailed("probe", runs...)
+	p.Control("fixture", ControlResult{Valid: true})
+	p.Finish()
+}
+
+func legQuotactlErrno(t *testing.T, spec Spec, byFD bool) {
+	probe := buildProbe(t)
+	args := []string{"quotactl", "unused"}
+	name, field := "L-SC-QUOTACTL-ERRNO", "quotactl"
+	if byFD {
+		args = []string{"quotactl_fd", filterFixture(t)}
+		name, field = "L-SC-QUOTACTL-FD-ERRNO", "quotactl_fd"
+	}
+	p := newProof(t, name)
+	var runs []JailedResult
+
+	cmd := exec.Command(probe, args...)
+	var diag bytes.Buffer
+	cmd.Stderr = &diag
+	control, ctrlErr := cmd.Output()
+	if !byFD {
+		ctrlText := requireProbeOutput(t, jailResult{exit: exitCodeOf(ctrlErr), stdout: string(control), stderr: diag.String()}, "quotactl")
+		if !strings.Contains(ctrlText, "quotactl=ok\n") && !strings.Contains(ctrlText, "quotactl=38\n") {
+			t.Fatalf("SETUP: quotactl Q_SYNC control unexpected: %s", ctrlText)
+		}
+	} else {
+		ctrlText := requireProbeOutput(t, jailResult{exit: exitCodeOf(ctrlErr), stdout: string(control), stderr: diag.String()}, "open", "quotactl_fd")
+		if !strings.Contains(ctrlText, "open=ok\n") ||
+			(!strings.Contains(ctrlText, "quotactl_fd=ok\n") && !strings.Contains(ctrlText, "quotactl_fd=38\n") && !strings.Contains(ctrlText, "quotactl_fd=3\n")) {
+			t.Fatalf("SETUP: quotactl_fd Q_SYNC control unexpected: %s", ctrlText)
+		}
 	}
 	output := requireProbeOutput(t, runM1Filter(t, p, &runs, spec, probe+" "+strings.Join(args, " "), nil), field)
 	mutationEffect(t, name, "errno", !strings.Contains(output, field+"=1\n"))

@@ -234,6 +234,9 @@ test:
 # tables, spec/status protocol, catalogue units): the case manifest checked below
 # requires their PROOF lines in every lane.
 define jail-runner
+	if [ -n "$(JAIL_EVIDENCE_DIR)" ] && [ -e "$(JAIL_EVIDENCE_DIR)" ] && [ -n "$$(ls -A "$(JAIL_EVIDENCE_DIR)" 2>/dev/null)" ]; then \
+		echo "test-jail: refusing reuse of non-empty JAIL_EVIDENCE_DIR=$(JAIL_EVIDENCE_DIR)" >&2; exit 1; \
+	fi; \
 	tmp=$$(mktemp -d) || { echo "test-jail: mktemp failed" >&2; exit 1; }; \
 	[ -n "$$tmp" ] && [ -d "$$tmp" ] || { echo "test-jail: invalid mktemp directory" >&2; exit 1; }; \
 	trap 'rm -rf "$$tmp"' 0; \

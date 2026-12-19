@@ -156,10 +156,12 @@ write can change it. A pin that fails any check, or holds an unknown key or
 value, is *damaged*.
 
 A host can be pinned only if the read jail shows the gate directory. On a network
-file system that needs `--accept-fs=network`. A gate directory on FUSE, ZFS,
-`overlay`, or a block device behind LVM, LUKS, md, a loop device or device-mapper
-cannot be pinned in this build: doctor says so, and reads there stay
-classifier-only.
+file system (or a block device over a network transport such as iSCSI or
+NVMe-TCP) that needs `--accept-fs=network`. A gate directory on FUSE, ZFS,
+`overlay`, or an indirect block device behind a loop device, `nbd`, `ublk`, or
+`drbd` (or a device-mapper/md stack whose slaves include one or cannot be walked
+to direct storage) cannot be pinned in this build: doctor says so, and reads
+there stay classifier-only.
 
 | | Absent | Failed |
 |---|---|---|
@@ -426,9 +428,14 @@ item 1; others are outside what a read jail can promise.
   processes' timer accounting.
 - **Side effects of reading.** Some reads are not inert: filesystem watchers
   (inotify/fanotify) see them; some driver-specific `/proc` and `/sys` entries
-  change when read; filesystems can do housekeeping on access (for example ext4
-  noting the last mount point, XFS releasing preallocated space, btrfs repairing
-  a damaged copy, or reacting to on-disk corruption the read runs into).
+  change when read (for example, as root, opening `/proc/net/rpc/*/channel`
+  increments the kernel cache reader counter while held); filesystems can do
+  housekeeping on access (for example ext4 noting the last mount point, XFS
+  releasing preallocated space, btrfs repairing a damaged copy, reacting to
+  on-disk corruption the read runs into, or per-descriptor `fsync`/`fdatasync`/
+  `sync_file_range` flushing an already-reachable open read-only descriptor;
+  whole-filesystem sync via `sync`, `syncfs`, `quotactl`, and `quotactl_fd` is
+  denied by seccomp).
 - **Kernel boundaries.** "Cannot" means "cannot without a kernel bug". On kernels
   before 6.14 a read can make the kernel try to load a module. A binary format
   handler that root registered with a fixed interpreter runs that interpreter even

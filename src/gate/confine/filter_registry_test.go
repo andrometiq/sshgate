@@ -139,6 +139,10 @@ func p15Registry() []prot {
 			p.MutationSets[0].Legs = append(p.MutationSets[0].Legs, p15Leg("L-SC-SYNC-ERRNO", "MUTATION-EFFECT errno"))
 		case "P-SC-SYNCFS":
 			p.MutationSets[0].Legs = append(p.MutationSets[0].Legs, p15Leg("L-SC-SYNCFS-ERRNO", "MUTATION-EFFECT errno"))
+		case "P-SC-QUOTACTL":
+			p.MutationSets[0].Legs = append(p.MutationSets[0].Legs, p15Leg("L-SC-QUOTACTL-ERRNO", "MUTATION-EFFECT errno"))
+		case "P-SC-QUOTACTL_FD":
+			p.MutationSets[0].Legs = append(p.MutationSets[0].Legs, p15Leg("L-SC-QUOTACTL-FD-ERRNO", "MUTATION-EFFECT errno"))
 		case "P-SC-LISTEN":
 			p.MutationSets[0].Legs = append(p.MutationSets[0].Legs, p15Leg("L-LISTEN", "MUTATION-EFFECT errno"))
 		case "P-SC-SOCKDIAG":

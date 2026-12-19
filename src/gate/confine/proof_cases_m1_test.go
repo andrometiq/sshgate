@@ -91,6 +91,8 @@ func proofCasesM1() []harness.Case {
 		"U-SC-MQ_GETSETATTR",
 		"U-SC-SYNC",
 		"U-SC-SYNCFS",
+		"U-SC-QUOTACTL",
+		"U-SC-QUOTACTL_FD",
 		"U-SC-CLONE3",
 		"U-SC-USELIB",
 		"U-SC-_SYSCTL",
@@ -217,6 +219,8 @@ func proofCasesM1() []harness.Case {
 		{"L-IOCTL", "Execution", Execute, []string{"EFFECT:errno"}},
 		{"L-SC-SYNC-ERRNO", "Execution", Execute, []string{"EFFECT:errno"}},
 		{"L-SC-SYNCFS-ERRNO", "Execution", Execute, []string{"EFFECT:errno"}},
+		{"L-SC-QUOTACTL-ERRNO", "Execution", Execute, []string{"EFFECT:errno"}},
+		{"L-SC-QUOTACTL-FD-ERRNO", "Execution", Execute, []string{"EFFECT:errno"}},
 		{"L-SOCKDIAG", "Execution", Execute, []string{"EFFECT:errno"}},
 		{"L-SC-CEILING", "Execution", Execute, []string{}},
 	} {

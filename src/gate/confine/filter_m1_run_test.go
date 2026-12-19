@@ -31,7 +31,9 @@ func validateM1Filter(command string, result jailResult) error {
 	expected := map[string][]string{
 		"pipesz": {"pipesz", "size"}, "rwhint": {"open", "rwhint"},
 		"rlimit-lock": {"getrlimit", "before", "setrlimit", "prlimit64", "getrlimit-after", "after"},
-		"raw":         {"raw"}, "syncfs": {"open", "syncfs"}, "listen": {"socket", "listen"},
+		"raw":         {"raw"}, "syncfs": {"open", "syncfs"},
+		"quotactl": {"quotactl"}, "quotactl_fd": {"open", "quotactl_fd"},
+		"listen": {"socket", "listen"},
 		"socket-tuple": {"socket"}, "socketpair-tuple": {"socketpair"},
 		"clone-ns": {"clone", "clone>wait"}, "setns": {"open", "setns"},
 		"dgram-send": {"socketpair", "socketpair>sendto"}, "signal": {"kill"},

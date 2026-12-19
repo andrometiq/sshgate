@@ -1004,7 +1004,7 @@ Status: done.
 
 ### Phase 6: matrix and fidelity
 
-**P6.0 — Remaining characterisation probes.** Status: open.
+**P6.0 — Remaining characterisation probes.** Status: done (2026-12-19; all 4 probes empirically executed via `jailmatrix run` with zero classifier contradictions, plus 23/23 read-safe FS positive kernel review closed after P6.0-3 denied `QUOTACTL`/`QUOTACTL_FD` in seccomp).
 
 - *Deliverables:* throwaway probes on disposable VMs, results recorded in the commit message:
   block-device transport classification against a software iSCSI LUN and an NVMe/TCP namespace

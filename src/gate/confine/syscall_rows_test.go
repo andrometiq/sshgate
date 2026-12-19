@@ -421,6 +421,18 @@ func TestSyscallRowDecisions(t *testing.T) {
 				p.Control("decision", ControlResult{Valid: !t.Failed(), Detail: "independent syscall number, arguments and action evaluated"})
 				p.Finish()
 			})
+			t.Run("U-SC-QUOTACTL", func(t *testing.T) {
+				p := newProof(t, "U-SC-QUOTACTL")
+				checkSyscallRow(t, "QUOTACTL", 179, actDeny)
+				p.Control("decision", ControlResult{Valid: !t.Failed(), Detail: "independent syscall number, arguments and action evaluated"})
+				p.Finish()
+			})
+			t.Run("U-SC-QUOTACTL_FD", func(t *testing.T) {
+				p := newProof(t, "U-SC-QUOTACTL_FD")
+				checkSyscallRow(t, "QUOTACTL_FD", 443, actDeny)
+				p.Control("decision", ControlResult{Valid: !t.Failed(), Detail: "independent syscall number, arguments and action evaluated"})
+				p.Finish()
+			})
 			t.Run("U-SC-CLONE3", func(t *testing.T) {
 				p := newProof(t, "U-SC-CLONE3")
 				checkSyscallRow(t, "CLONE3", 435, actEnosys)

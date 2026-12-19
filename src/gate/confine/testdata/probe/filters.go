@@ -145,6 +145,20 @@ func filterProbe(op string, args []string) bool {
 		}
 		defer unix.Close(fd)
 		report("syncfs", unix.Syncfs(fd))
+	case "quotactl":
+		// QCMD(Q_SYNC=0x800001, USRQUOTA=0) = 0x80000100; unprivileged in fs/quota/quota.c.
+		const qSyncUsr = uintptr((0x800001 << 8) | 0)
+		_, _, e := unix.Syscall6(unix.SYS_QUOTACTL, qSyncUsr, 0, 0, 0, 0, 0)
+		report("quotactl", errnoOrNil(e))
+	case "quotactl_fd":
+		const qSyncUsr = uintptr((0x800001 << 8) | 0)
+		fd, err := unix.Open(args[0], unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if !report("open", err) {
+			return true
+		}
+		defer unix.Close(fd)
+		_, _, e := unix.Syscall6(unix.SYS_QUOTACTL_FD, uintptr(fd), qSyncUsr, 0, 0, 0, 0)
+		report("quotactl_fd", errnoOrNil(e))
 	case "socket-sweep":
 		grant := args[0] == "grant"
 		protocols := []int{}
