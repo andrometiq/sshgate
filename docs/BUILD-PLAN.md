@@ -39,12 +39,12 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 
 ## Current state
 
-### Release v0.2: status 2026-12-13
+### Release v0.2: status 2026-12-19
 
 This section tracks the current status of v0.2 across `main` and the v0.2
 integration branch `feat/76-65-approval-lifecycle`. The step statuses further
-down describe `main`; work on `feat/76-65-approval-lifecycle` is marked `done`
-there when it merges to `main`.
+down reflect verified work on `feat/76-65-approval-lifecycle` ready for local
+merge to `main` (unpushed until owner sign-off).
 
 **What is built and verified.**
 - **`main`** holds v0.1.6 plus the merged and VM-verified #22 Phases 3 and 4
@@ -52,7 +52,10 @@ there when it merges to `main`.
   envelope) and the `feat/journey-e2e` test infrastructure. `main` has not been
   pushed or tagged yet (`pub:wait` — publishes with the v0.2 cut).
 - **`feat/76-65-approval-lifecycle`** has `main` merged in and completes **all
-  of Work Item 2** (#76 approval-assist and #65 async approval lifecycle):
+  of Work Item 2** (#76 approval-assist and #65 async approval lifecycle),
+  **#22 Phase 4 Stage I**, and **#22 Phase 5** (P5.1 provisioning/ownership/
+  capability reporting + P5.2 docs/instructions; P5.3 remains deferred; O1–O5
+  closed):
   - **Phase A (complete):** `approvalplan`, `approvalwire`, `approvalreview`,
     `assist`, local `lifecycle`, hosted `sqlitestore` (migration 7–9) and
     `hosted` v2 engine/UI/admin bootstrap/TOTP lockout, hosted proxy (A12),
@@ -76,21 +79,25 @@ there when it merges to `main`.
     note, and `CHANGELOG.md`.
 
 **Remaining before tagging v0.2.**
-1. **#22 Phases 5–7** (work item 1): parked on owner answers to O1–O5 in
-   [read-jail-p5-plan.md](plans/v0.2/read-jail-p5-plan.md) (and
-   [read-jail-p6-p7-plan.md](plans/v0.2/read-jail-p6-p7-plan.md)).
-2. **Release gate:** merge `feat/76-65-approval-lifecycle` into `main`, run CI
-   (`tests`, `jail`, `journey`, `verify-gate`) green, run `make release-gate`
-   at the v0.2 version cut, and complete the cold-install outside-tester check.
+1. **#22 Phases 6–7** (work item 1): characterization probes, 23-filesystem
+   review closure, full fidelity, distro/ABI matrix, and enabling
+   `read-only (kernel)` ([read-jail-p6-p7-plan.md](plans/v0.2/read-jail-p6-p7-plan.md)).
+2. **Release gate & Phase 5 production-artifact handoff:** run `make release-gate`
+   at the v0.2 version cut, execute the Phase 5 installed-CLI / staged-artifact
+   (`dist/gate/sshgate-gate-linux-amd64`) real-SSH compatibility handoff (not
+   claimed run until executed against the released `dist/gate/` bytes), run
+   full release verification (`make preflight`, `make e2e`, `test-journey`,
+   cold-install check, PII audit, release audit), merge locally to `main`, and
+   hold before pushing/tagging until owner sign-off.
 
 **Branches.**
 - `main`: #22 Phases 1–4 + `journey-e2e` (unpushed until release / owner word).
-- `feat/76-65-approval-lifecycle`: all of Work Item 2 built on top of `main`.
+- `feat/76-65-approval-lifecycle`: all of Work Item 2 + #22 Phase 4 Stage I + Phase 5 built on top of `main`.
 - `feat/v1.2-redactor`: standing local reference branch (never merged/deleted).
 
 **Open owner decisions.**
-- **#22 Phase 5 questions O1–O5**, listed at the top of
-  [read-jail-p5-plan.md](plans/v0.2/read-jail-p5-plan.md).
+- **#22 Phase 5 questions O1–O5:** closed (2026-12-18/19; O4 & O5 tightened via
+  4-model independent review and empirically verified on Ubuntu 24.04).
 - **Tags and pushes:** `main` and v0.2 wait for the owner's explicit word.
 - **Two optional spec follow-ups** (only if wanted later): retry a Telegram
   status edit after a 5xx or transport error (D1b); make a received SSH exit
@@ -940,7 +947,7 @@ Status: done.
 
 ### Phase 5: provisioning and docs
 
-**P5.1 — Provisioning and capability reporting.** Status: open.
+**P5.1 — Provisioning and capability reporting.** Status: done (2026-12-19; B1/P1/P2/H1/R1/I1/I2/I3 verified green across full `-race`, `make test-srcmut`, strict Docker integration, 28/28 real-SSH provisioning leaves across capable/absent/AppArmor+reboot, and both independent CI-equivalent `u2404` ABI 4 and Arch ABI 11 jail mutation unions; installed-CLI / staged `dist/gate/` release handoff recorded as a release-cut prerequisite after `make release-gate`, not yet executed).
 
 - *Deliverables:*
   - `sshgate add` runs `gate doctor --pin --net=<deny|allow> --json` on the fresh bootstrap
@@ -962,7 +969,7 @@ Status: done.
   tiers and the idempotent path.
 - *Depends:* Phase 4.
 
-**P5.2 — Docs and instructions.** Status: open.
+**P5.2 — Docs and instructions.** Status: done (2026-12-19; all 13 documentation and operational surfaces audited code-to-claim and guarded by `TestDocsReadJailLabels`, including the empirically validated explicit-path Ubuntu 24.04 AppArmor recipe; `KernelLabelEnabled` remains `false`).
 
 - *Deliverables:* rewrite the MCP server instructions: describe network through effective
   enforcement and pin or grant policy, not label prefixes. An ordinary jailed read has network
