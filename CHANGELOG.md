@@ -57,16 +57,17 @@ item 2 (#76 approval-assist and #65 asynchronous approval lifecycle).
   signer), mint short-lived signatures only at claim time (sign-at-claim), support
   `Get` reconciliation after lost replies, and enforce dual wall-clock + monotonic
   elapsed-time bounds. Review cards display redacted command views (`RedactSpans`,
-  hidden-byte counts, and SHA-256 digests of exact shown bytes) with fail-closed
-  `request_unrenderable` and `request_too_large` bounds (32 steps, 4 KiB per
-  command, 24 KiB total). Adds Telegram `/pending`, `/renotify`, `/cancel`, and
-  `/deny_all` commands, plus the Linux `sshgate-executor` user service and
-  `scripts/{install,uninstall}-executor.sh`.
-- **Optional AI advisory approval assist (#76).** Local Telegram signer accepts
-  optional OpenAI-compatible explainer settings (`[backend.telegram.explainer]` /
-  `--assist-*`) with a 5-second deadline and fail-closed secret redaction before
-  any provider call; the advisory assessment never changes what is signed and
-  surfaces as unavailable when disabled, slow, or failing.
+  hidden-byte counts, and SHA-256 digests of the exact original command bytes)
+  with fail-closed `request_unrenderable` and `request_too_large` bounds (32
+  steps, 4 KiB per command, 24 KiB total). Adds Telegram `/pending`, `/renotify`,
+  `/cancel`, and `/deny_all` commands, plus the Linux `sshgate-executor` user
+  service and `scripts/{install,uninstall}-executor.sh`.
+- **Optional AI advisory approval assist (#76).** Signers accept optional
+  OpenAI-compatible explainer settings (`[backend.telegram.explainer]` on
+  `sshgate-signer-telegram`; `--assist-*` flags on `sshgate-signer-server`) with
+  a 5-second deadline and fail-closed secret redaction before any provider call;
+  the advisory assessment never changes what is signed and surfaces as
+  unavailable when disabled, slow, or failing.
 - **Queue metrics across `status` and structured logs (D3, E59).** Added
   structured queue, cap, outbox-backlog, storage/reservation, quarantine,
   orphan-temp, future-dated startup, `clock_skew` mint, owed-report,
