@@ -398,7 +398,8 @@ func killMappingWaiters(t *testing.T) {
 		}
 		fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
 		wchan, _ := os.ReadFile(fmt.Sprintf("/proc/%d/wchan", pid))
-		if len(fields) > 1 && fields[1] == strconv.Itoa(os.Getpid()) && string(wchan) == "pipe_read" {
+		w := strings.TrimSpace(string(wchan))
+		if len(fields) > 1 && fields[1] == strconv.Itoa(os.Getpid()) && (w == "pipe_read" || w == "anon_pipe_read") {
 			mutationSetup(t, unix.Kill(pid, unix.SIGKILL))
 			killed++
 		}
