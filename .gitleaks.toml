@@ -92,3 +92,13 @@ paths = [
 regexes = [
   '''^b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ$''',
 ]
+
+[[allowlists]]
+description = "Linux kernel ioctl macro list 'FIOSETOWN/SIOCSPGRP/TIOCSPGRP' immediately following 'FS_IOC_*_ENCRYPTION_KEY' in tests/testdata/readsafe-review-inventory.json:293 (trips generic-api-key entropy rule; no credential). Anchored and path-scoped."
+condition = "AND"
+paths = [
+  '''^tests/testdata/readsafe-review-inventory\.json$''',
+]
+regexes = [
+  '''^FIOSETOWN/SIOCSPGRP/TIOCSPGRP$''',
+]
