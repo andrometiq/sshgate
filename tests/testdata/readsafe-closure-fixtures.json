@@ -1,0 +1,39 @@
+{
+  "schema": "sshgate.readsafe.closure-fixtures.v1",
+  "cases": [
+    {
+      "name": "valid_closed_bundle",
+      "expect_error": ""
+    },
+    {
+      "name": "rejects_unresolved_retained_row",
+      "mutate": "set_ext4_unresolved",
+      "expect_error": "unresolved"
+    },
+    {
+      "name": "rejects_missing_fstype",
+      "mutate": "drop_pstore",
+      "expect_error": "missing"
+    },
+    {
+      "name": "rejects_removed_still_in_code",
+      "mutate": "mark_ramfs_removed",
+      "expect_error": "removed"
+    },
+    {
+      "name": "rejects_stale_list_digest",
+      "mutate": "tamper_list_digest",
+      "expect_error": "list digest"
+    },
+    {
+      "name": "rejects_missing_review_evidence",
+      "mutate": "clear_proc_evidence",
+      "expect_error": "evidence"
+    },
+    {
+      "name": "rejects_stale_source_sha",
+      "mutate": "tamper_source_sha",
+      "expect_error": "source_sha"
+    }
+  ]
+}

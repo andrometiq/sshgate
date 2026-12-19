@@ -32,6 +32,7 @@ type entry struct {
 type runner struct {
 	root, temporary, wrapper string
 	timeout, grace           time.Duration
+	evidence                 *srcEvidenceStore
 }
 type result struct {
 	stream, stderr []byte
@@ -48,27 +49,61 @@ type testResult struct {
 
 func main() {
 	timeout := flag.Duration("timeout", 10*time.Minute, "per-run test timeout (process group killed 30s later)")
+	evidenceDir := flag.String("evidence-dir", "", "retain raw per-entry baseline/mutated evidence and hashes (also SRCMUT_EVIDENCE_DIR)")
+	requireEvidence := flag.Bool("require-evidence", false, "fail if nested evidence persistence is disabled")
 	flag.Parse()
-	if err := run(*timeout); err != nil {
+	evDir := strings.TrimSpace(*evidenceDir)
+	if evDir == "" {
+		evDir = strings.TrimSpace(os.Getenv("SRCMUT_EVIDENCE_DIR"))
+	}
+	if err := runWithEvidence(*timeout, evDir, *requireEvidence); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 func run(timeout time.Duration) error {
+	return runWithEvidence(timeout, "", false)
+}
+func runWithEvidence(timeout time.Duration, evidenceDir string, requireEvidence bool) error {
 	root, err := moduleRoot()
 	if err != nil {
 		return err
 	}
-	entries, err := loadEntries(filepath.Join(root, "scripts/srcmut/sets"), os.Getenv("SRCMUT"))
+	if requireEvidence && evidenceDir == "" {
+		return errors.New("evidence persistence required (-evidence-dir or SRCMUT_EVIDENCE_DIR)")
+	}
+	filter := os.Getenv("SRCMUT")
+	var store *srcEvidenceStore
+	if evidenceDir != "" {
+		store, err = newSrcEvidenceStore(evidenceDir, root, filter)
+		if err != nil {
+			return err
+		}
+	}
+	finalize := func(runErr error) error {
+		if store == nil {
+			return runErr
+		}
+		finErr := store.finalize(runErr)
+		if runErr != nil {
+			if finErr != nil {
+				return fmt.Errorf("%w (also evidence finalize failed: %v)", runErr, finErr)
+			}
+			return runErr
+		}
+		return finErr
+	}
+	entries, err := loadEntries(filepath.Join(root, "scripts/srcmut/sets"), filter)
 	if err != nil {
-		return err
+		return finalize(err)
 	}
 	r, cleanup, err := newRunner(root, timeout)
 	if err != nil {
-		return err
+		return finalize(err)
 	}
+	r.evidence = store
 	defer cleanup()
-	return checkEntries(r, entries, os.Stdout)
+	return finalize(checkEntries(r, entries, os.Stdout))
 }
 
 func checkEntries(r *runner, entries []entry, output io.Writer) error {
@@ -368,16 +403,71 @@ func (r *runner) execute(e entry, overlay string) result {
 }
 func (r *runner) check(e entry) error {
 	if err := validate(e); err != nil {
+		if r.evidence != nil {
+			_ = r.evidence.persistSkippedPhase(e, "overlay", "invalid_entry", err)
+		}
 		return err
 	}
 	overlay, err := r.overlay(e)
 	if err != nil {
-		return fmt.Errorf("infrastructure: %w", err)
+		infraErr := fmt.Errorf("infrastructure: %w", err)
+		if r.evidence != nil {
+			if perr := r.evidence.persistSkippedPhase(e, "overlay", "overlay_failed", infraErr); perr != nil {
+				return fmt.Errorf("%w (also evidence persistence failed: %v)", infraErr, perr)
+			}
+		}
+		return infraErr
 	}
-	if err = judge(e, r.execute(e, ""), false); err != nil {
-		return fmt.Errorf("baseline: %w", err)
+
+	baseRun := r.execute(e, "")
+	var baseRec *srcEntryEvidenceRecord
+	var baseDir string
+	if r.evidence != nil {
+		var perr error
+		baseRec, baseDir, perr = r.evidence.persistRunRaw(e, "baseline", baseRun)
+		if perr != nil {
+			return perr
+		}
 	}
-	return judge(e, r.execute(e, overlay), true)
+	baseErr := judge(e, baseRun, false)
+	if r.evidence != nil {
+		if perr := r.evidence.persistJudgment(baseRec, baseDir, baseErr); perr != nil {
+			if baseErr != nil {
+				return fmt.Errorf("baseline: %w (also evidence persistence failed: %v)", baseErr, perr)
+			}
+			return perr
+		}
+	}
+	if baseErr != nil {
+		wrapped := fmt.Errorf("baseline: %w", baseErr)
+		if r.evidence != nil {
+			if perr := r.evidence.persistSkippedPhase(e, "mutated", "baseline_failed_mutant_not_run", wrapped); perr != nil {
+				return fmt.Errorf("%w (also evidence persistence failed: %v)", wrapped, perr)
+			}
+		}
+		return wrapped
+	}
+
+	mutRun := r.execute(e, overlay)
+	var mutRec *srcEntryEvidenceRecord
+	var mutDir string
+	if r.evidence != nil {
+		var perr error
+		mutRec, mutDir, perr = r.evidence.persistRunRaw(e, "mutated", mutRun)
+		if perr != nil {
+			return perr
+		}
+	}
+	mutErr := judge(e, mutRun, true)
+	if r.evidence != nil {
+		if perr := r.evidence.persistJudgment(mutRec, mutDir, mutErr); perr != nil {
+			if mutErr != nil {
+				return fmt.Errorf("%w (also evidence persistence failed: %v)", mutErr, perr)
+			}
+			return perr
+		}
+	}
+	return mutErr
 }
 func childCode(path string) (int, error) {
 	data, err := os.ReadFile(path)

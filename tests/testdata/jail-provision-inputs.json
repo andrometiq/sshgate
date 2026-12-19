@@ -1,0 +1,59 @@
+{
+  "schema": "sshgate.jail.provision-inputs.v1",
+  "go_version": "1.26.4",
+  "go_linux_amd64_sha256": "87811314262295271122a424290042c7224d8414502026a03466312573578532",
+  "root_toolchain_path": "/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+  "disposable_guest_policy": {
+    "test_only_keys": true,
+    "forbid_host_signer_sock": true,
+    "forbid_operator_credentials": true
+  },
+  "images": [
+    {
+      "id": "ubuntu-24.04",
+      "source_url": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
+      "checksum_source": "https://cloud-images.ubuntu.com/noble/current/SHA256SUMS",
+      "verify_before_boot": true,
+      "verification_method": "sha256"
+    },
+    {
+      "id": "arch-rolling",
+      "source_url": "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2",
+      "checksum_source": "https://fastly.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2.SHA256",
+      "verify_before_boot": true,
+      "verification_method": "sha256"
+    },
+    {
+      "id": "debian-12",
+      "source_url": "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2",
+      "checksum_source": "https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS",
+      "verify_before_boot": true,
+      "verification_method": "sha512"
+    },
+    {
+      "id": "ubuntu-22.04",
+      "source_url": "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img",
+      "checksum_source": "https://cloud-images.ubuntu.com/jammy/current/SHA256SUMS",
+      "verify_before_boot": true,
+      "verification_method": "sha256"
+    },
+    {
+      "id": "rocky-9",
+      "source_url": "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2",
+      "checksum_source": "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/CHECKSUM",
+      "verify_before_boot": true,
+      "verification_method": "sha256"
+    },
+    {
+      "id": "al2023",
+      "source_url": "https://cdn.amazonlinux.com/al2023/os-images/latest/kvm/",
+      "checksum_source": "https://cdn.amazonlinux.com/al2023/os-images/latest/kvm/SHA256SUMS",
+      "verify_before_boot": true,
+      "verification_method": "sha256"
+    }
+  ],
+  "package_recipes": {
+    "debian": "scripts/jailmatrix/provision-debian.sh",
+    "rpm": "scripts/jailmatrix/provision-rpm.sh"
+  }
+}

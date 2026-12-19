@@ -261,7 +261,23 @@ define jail-runner
 	done; \
 	printf '%s\n' "$$fail" > "$$json.status"; \
 	go run ./scripts/jailmut -check-manifest "$$json" || fail=1; \
-	if [ $$fail = 0 ] && [ -n "$(JAIL_BASELINE)" ]; then cp "$$json" "$(JAIL_BASELINE)" && cp "$$json.status" "$(JAIL_BASELINE).status" || fail=1; fi; \
+	if [ -n "$(JAIL_EVIDENCE_DIR)" ]; then \
+		if [ -e "$(JAIL_EVIDENCE_DIR)" ] && [ -n "$$(ls -A "$(JAIL_EVIDENCE_DIR)" 2>/dev/null)" ]; then \
+			echo "test-jail: refusing reuse of non-empty JAIL_EVIDENCE_DIR=$(JAIL_EVIDENCE_DIR)" >&2; fail=1; \
+		else \
+			mkdir -p "$(JAIL_EVIDENCE_DIR)" && chmod 0700 "$(JAIL_EVIDENCE_DIR)" && \
+			cp "$$json" "$(JAIL_EVIDENCE_DIR)/raw.jsonl" && \
+			cp "$$log" "$(JAIL_EVIDENCE_DIR)/rendered.log" && \
+			cp "$$tmp"/status-* "$(JAIL_EVIDENCE_DIR)/" 2>/dev/null || true; \
+			cp "$$tmp"/stderr-* "$(JAIL_EVIDENCE_DIR)/" 2>/dev/null || true; \
+		fi; \
+	fi; \
+	if [ $$fail = 0 ] && [ -n "$(JAIL_BASELINE)" ]; then \
+		cp "$$json" "$(JAIL_BASELINE)" && printf '0\n' > "$(JAIL_BASELINE).status" || fail=1; \
+	fi; \
+	if [ -n "$(JAIL_EVIDENCE_DIR)" ] && [ -d "$(JAIL_EVIDENCE_DIR)" ]; then \
+		printf '%s\n' "$$fail" > "$(JAIL_EVIDENCE_DIR)/final.status" || fail=1; \
+	fi; \
 	[ $$fail = 0 ] || { echo "test-jail: FAILED"; exit 1; }; \
 	echo "test-jail: OK (every invocation, logger and expected test passed)"
 endef
@@ -278,7 +294,7 @@ test-jail-mutate:
 	@tmp=$$(mktemp -d) || { echo "test-jail-mutate: mktemp failed" >&2; exit 1; }; \
 	[ -n "$$tmp" ] && [ -d "$$tmp" ] || exit 1; \
 	trap 'rm -rf "$$tmp"' 0; st="$$tmp/status"; \
-	{ go run ./scripts/jailmut -mutate "$(MUTATE)" -report "$(MUTATION_REPORT)" -union "$(MUTATION_UNION)" -proof-log "$(JAIL_PROOF_LOG)"; echo $$? > "$$st"; } 2>&1 | tee "$$tmp/log"; tee_st=$$?; \
+	{ go run ./scripts/jailmut -mutate "$(MUTATE)" -report "$(MUTATION_REPORT)" -union "$(MUTATION_UNION)" -proof-log "$(JAIL_PROOF_LOG)" -evidence-dir "$(JAILMUT_EVIDENCE_DIR)"; echo $$? > "$$st"; } 2>&1 | tee "$$tmp/log"; tee_st=$$?; \
 	[ -f "$$st" ] && [ "$$(cat "$$st")" = 0 ] && [ "$$tee_st" = 0 ]
 
 selftest-testjail:
@@ -287,6 +303,14 @@ selftest-testjail:
 selftest-jailmut:
 	go test -count=1 ./scripts/jailmut ./src/gate/confine/jailmut/... -run '^TestHarness|^TestRegistryValidation|^TestCase|^TestManifest|^TestBaseline|^TestRender' -v
 	go test -count=1 -tags=jail_mutation ./src/gate/confine/jailmut -run '^TestHarnessHooksOn$$' -v
+
+.PHONY: selftest-jailmatrix check-readsafe-closure
+selftest-jailmatrix:
+	go test -race -count=1 -v ./scripts/jailmatrix ./internal/gatecandidate
+
+check-readsafe-closure:
+	@if [ -z "$(READSAFE_CLOSURE)" ] || [ -z "$(READSAFE_CLOSURE_SHA256)" ]; then echo "check-readsafe-closure: set READSAFE_CLOSURE=<path> and READSAFE_CLOSURE_SHA256=<hex>" >&2; exit 1; fi
+	go run ./scripts/jailmatrix check-closure --bundle "$(READSAFE_CLOSURE)" --sha256 "$(READSAFE_CLOSURE_SHA256)"
 
 test-refapp-js:
 	@command -v node >/dev/null 2>&1 || { echo "test-refapp-js: node is required to verify the hosted WebAuthn browser adapter" >&2; exit 1; }
@@ -631,7 +655,7 @@ test-fidelity-smoke:
 # Source overlays affect only code compiled into the selected test binary.
 .PHONY: test-srcmut selftest-srcmut
 test-srcmut:
-	SRCMUT='$(SRCMUT)' go run ./scripts/srcmut -timeout 30m
+	SRCMUT='$(SRCMUT)' SRCMUT_EVIDENCE_DIR='$(SRCMUT_EVIDENCE_DIR)' go run ./scripts/srcmut -timeout 30m
 
 selftest-srcmut:
 	go test -count=1 -timeout 30m ./scripts/srcmut ./scripts/srcmut/execwrap ./internal/srcmut

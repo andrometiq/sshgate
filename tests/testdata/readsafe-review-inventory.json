@@ -1,0 +1,623 @@
+{
+  "schema": "sshgate.readsafe.inventory.v1",
+  "fstype_list_sha256": "90ed3b1cb9c0d7c1ca6b61cfeeab8d5e547d253e551a533e9f2809f97f90589f",
+  "kernel_scope": "Linux 6.1-7.x mainline + Ubuntu 22.04/24.04, Debian 12, RHEL 9, AL2023, Arch defaults",
+  "rows": [
+    {
+      "fstype": "ext2",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; served by native fs/ext2 (CONFIG_EXT2_FS) or fs/ext4 via CONFIG_EXT4_USE_FOR_EXT2=y (default on Debian 12, Ubuntu 22.04/24.04, RHEL 9, AL2023, Arch) with CONFIG_QUOTA=y.",
+      "reachable_ops": "read_and_metadata: open(O_RDONLY/O_PATH), read/pread/readv, getdents/getdents64, stat/fstat/lstat/statx, readlink, statfs/fstatfs, access/faccessat, getxattr/listxattr, readahead, fadvise64, name_to_handle_at, statmount/listmount, file_getattr.; mmap: PROT_READ/PROT_EXEC MAP_PRIVATE and MAP_SHARED read-only mappings (MAP_SHARED PROT_WRITE blocked by O_RDONLY/MNT_READONLY/Landlock); madvise/mincore/msync allowed.; allowed_ioctls: VFS read-only (FIGETBSZ, FIONREAD, FIOQSIZE, FS_IOC_GETFLAGS, FS_IOC_FSGETXATTR, FS_IOC_FIEMAP [note FIEMAP_FLAG_SYNC flushes inode], FS_IOC_GETFSUUID, FS_IOC_GETFSSYSFSPATH, FS_IOC_GETFSLABEL); ext2 (FS_IOC_GETVERSION, EXT2_IOC_GETRSVSZ); under CONFIG_EXT4_USE_FOR_EXT2 also read-only ext4 ioctls (EXT4_IOC_GETVERSION, EXT4_IOC_PRECACHE_EXTENTS, EXT4_IOC_GETSTATE, EXT4_IOC_GET_ES_CACHE, EXT4_IOC_GETFSUUID, EXT4_IOC_GET_TUNE_SB_PARAM, FS_IOC_GET_ENCRYPTION_*, FS_IOC_MEASURE_VERITY) plus owner-only volatile cache drop EXT4_IOC_CLEAR_ES_CACHE (no mnt_want_write_file; RAM-only).; fsync_and_sync: sync (162) and syncfs (306) are DENIED by seccomp (syscall_table_linux.go:174,318). HOWEVER: (1) fsync (74), fdatasync (75), sync_file_range (277), msync (26) are ALLOWED (syscall_table_linux.go:38,86-87,289) and succeed on O_RDONLY fds on host-RW superblocks; (2) GAP: quotactl (179) and quotactl_fd (443) are ALLOWED (syscall_table_linux.go:191,368) and allow unprivileged Q_SYNC -> dquot_quota_sync -> sb->s_op->sync_fs(sb, 1) on quota-enabled ext2 (and globally via iterate_supers).",
+      "delegation_and_backing": "Single-device block filesystem; no userspace or host-transport delegation. Checked via blockFstypes (fstypes_linux.go:18,276) -> backingInspector.device (fstypes_linux.go:73-215): loop/nbd/ublk/drbd unconditionally covered (:137-139); iSCSI/FC/SRP/USB-IP/NVMe-TCP/RDMA/FC/RBD classified backingNetwork (covered unless accept_fs=network, :140-203,281); dm-*/md*/multipath recursively walk slaves/multipath (:107-135); unknown drivers/ancestors fail closed (:188-190,211-214). Skips internalJournal (:217) safely: native ext2 has no journal, and under CONFIG_EXT4_USE_FOR_EXT2=y ext4_fill_super checks IS_EXT2_SB(sb) -> ext2_feature_set_ok(sb) and refuses HAS_JOURNAL / external journal_dev.",
+      "walls": [
+        "Writes/creates/unlinks/renames/truncates/fallocate/open(O_WRONLY|O_RDWR|O_CREAT|O_TRUNC): namespace_linux.go:44-56 (recursive MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115 (ro/nosuid/nodev/private check), landlock_linux.go:14-45,52-56,118-121 (READ_FILE|READ_DIR|EXECUTE only on /; WRITE_FILE/MAKE_*/REMOVE_*/REFER/TRUNCATE denied).",
+        "Metadata mutators (chmod/chown/utimes/setxattr/removexattr/file_setattr): syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394 (seccomp EPERM) + MNT_READONLY.",
+        "Fileattr/chattr ioctls (FS_IOC_SETFLAGS 64/32, FS_IOC_FSSETXATTR): syscalls_linux.go:17-19, seccomp_args_linux.go:109-113 (seccomp EPERM) + mnt_want_write_file (EROFS).",
+        "fscrypt keyring ioctls (under CONFIG_EXT4_USE_FOR_EXT2): seccomp_args_linux.go:14,97-105 (ADD/REMOVE/REMOVE_ALL EPERM) + syscall_table_linux.go:260-262 (ADD_KEY/REQUEST_KEY/KEYCTL EPERM); FS_IOC_SET_ENCRYPTION_POLICY / FS_IOC_GET_ENCRYPTION_PWSALT / FS_IOC_ENABLE_VERITY / EXT2_IOC_SETRSVSZ / SETVERSION / EXT4_IOC_{ALLOC_DA_BLKS,MIGRATE,MOVE_EXT,SWAP_BOOT}: MNT_READONLY -> mnt_want_write_file (EROFS).",
+        "Admin/FS-wide ioctls (FITRIM, FIFREEZE, FITHAW, FS_IOC_SETFSLABEL, EXT4_IOC_{RESIZE_FS,GROUP_*,CHECKPOINT,SETFSUUID,SET_TUNE_SB_PARAM,SHUTDOWN}, FIBMAP): spec_linux.go:108 (CLONE_NEWUSER) + caps_linux.go:24-32,74-116 (NNP + drop all caps except root CAP_DAC_READ_SEARCH) + selfcheck_linux.go:52-88 -> capable(CAP_SYS_ADMIN/CAP_SYS_RAWIO) fails EPERM.",
+        "Device nodes & handles: namespace_linux.go:45,58-83 (MOUNT_ATTR_NODEV except 6 char devNodes), landlock_linux.go:38-40,52-56 (IOCTL_DEV denied on / at ABI>=5), syscall_table_linux.go:316 (OPEN_BY_HANDLE_AT EPERM).",
+        "Locks & sync & fcntl: seccomp_args_linux.go:13,32-59 (flock LOCK_EX denied; fcntl allowlist blocks F_SETPIPE_SZ/F_SET_RW_HINT), syscall_table_linux.go:174,318 (SYNC/SYNCFS EPERM), syscall_table_linux.go:350-352 (IO_URING_* EPERM).",
+        "Indirect/network backing & covers: fstypes_linux.go:18,73-215,260-284, covers_linux.go:104-257, selfcheck_linux.go:117-212."
+      ],
+      "accepted_residuals": [
+        "Filesystem housekeeping/error reaction on reads (docs/THREAT-MODEL.md:429-431, docs/BUILD-PLAN.md:1075-1076).",
+        "Page cache & shared machine resources, including volatile cache eviction like fadvise/EXT4_IOC_CLEAR_ES_CACHE (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) blocking exclusive writers (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "Reading an existing host FIFO drains its data (docs/THREAT-MODEL.md:399-402, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify watcher events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "Exposure of a hidden mount by external process rename (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), root-registered fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "unresolved",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Pending P6.0-2/P6.0-3/P6.2 verification",
+      "fidelity_consequences": "GAP: syscall_table_linux.go:191,368 allows QUOTACTL and QUOTACTL_FD as 'cap-gated-init', but fs/quota/quota.c:check_quotactl_permission() permits unprivileged Q_SYNC -> dquot_quota_sync -> sb->s_op->sync_fs(sb, 1) on quota-enabled ext2 (and globally across covered mounts via quotactl(Q_SYNC, NULL, ...)), bypassing P-SC-SYNC and P-SC-SYNCFS. Also note fsync/fdatasync/sync_file_range are allowed on O_RDONLY fds. Deny QUOTACTL/QUOTACTL_FD in syscall_table_linux.go to move ext2 to retained."
+    },
+    {
+      "fstype": "ext3",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; always served by fs/ext4 (ext3_fs_type; standalone fs/ext3 removed in Linux 4.3) with jbd2 and CONFIG_QUOTA=y.",
+      "reachable_ops": "read_and_metadata: Same VFS read/stat/readdir/getxattr/listxattr/statfs/readahead/fadvise64/statmount/listmount/file_getattr surface as ext4.; mmap: Read-only/exec MAP_PRIVATE and MAP_SHARED; writable MAP_SHARED blocked by O_RDONLY/MNT_READONLY/Landlock.; allowed_ioctls: Same read-only VFS + ext4 ioctls as ext4 (FS_IOC_GETFLAGS, FS_IOC_FSGETXATTR, FS_IOC_FIEMAP [FIEMAP_FLAG_SYNC flushes inode], EXT4_IOC_GETVERSION, EXT4_IOC_PRECACHE_EXTENTS, EXT4_IOC_GETSTATE, EXT4_IOC_GET_ES_CACHE, EXT4_IOC_GETFSUUID, EXT4_IOC_GET_TUNE_SB_PARAM, FS_IOC_GETFSUUID/GETFSSYSFSPATH/GETFSLABEL, FS_IOC_GET_ENCRYPTION_*, FS_IOC_MEASURE_VERITY) plus owner-only volatile RAM cache drop EXT4_IOC_CLEAR_ES_CACHE.; fsync_and_sync: sync (162) and syncfs (306) DENIED by seccomp (syscall_table_linux.go:174,318). fsync (74), fdatasync (75), sync_file_range (277), msync (26) ALLOWED (syscall_table_linux.go:38,86-87,289) and can flush a reachable dirtied inode/jbd2 transaction on O_RDONLY fd. GAP: QUOTACTL (179) and QUOTACTL_FD (443) ALLOWED (syscall_table_linux.go:191,368), permitting unprivileged Q_SYNC -> dquot_quota_sync -> ext4_sync_fs(sb, 1) (sync/syncfs bypass).",
+      "delegation_and_backing": "Single data device + mandatory internal jbd2 journal check: fstypes_linux.go:217,287-311 (internalJournal) requires a /proc/fs/jbd2/<devname>-<digits> directory matching the data device's sysfs basename (jbd2_journal_init_inode format '%pg-%lu'). External journals (jbd2_journal_init_dev creates '/proc/fs/jbd2/<jdev>' without '-<ino>'), missing journals, or unreadable /proc/fs/jbd2 all fail closed to backingCovered. Data device then verified via blockFstypes -> backingInspector.device (fstypes_linux.go:18,73-215,276). No userspace or host-transport delegation.",
+      "walls": [
+        "Writes/directory mutations/truncation: namespace_linux.go:44-56 (MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115, landlock_linux.go:14-45,52-56,118-121.",
+        "Metadata syscalls: syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394 (seccomp EPERM) + MNT_READONLY.",
+        "chattr/fileattr ioctls: syscalls_linux.go:17-19, seccomp_args_linux.go:109-113 (FS_IOC_SETFLAGS 64/32, FS_IOC_FSSETXATTR EPERM) + mnt_want_write_file.",
+        "fscrypt & verity & ext4 mutator ioctls: seccomp_args_linux.go:14,97-105 (fscrypt add/remove/remove_all EPERM), syscall_table_linux.go:260-262 (keyrings EPERM); SET_ENCRYPTION_POLICY, GET_ENCRYPTION_PWSALT (zero-salt init), ENABLE_VERITY, EXT4_IOC_{SETVERSION,ALLOC_DA_BLKS,MIGRATE,MOVE_EXT,SWAP_BOOT} blocked by MNT_READONLY -> mnt_want_write_file (EROFS); EXT4_IOC_{GROUP_EXTEND,GROUP_ADD,RESIZE_FS,CHECKPOINT,SETFSUUID,SET_TUNE_SB_PARAM,SHUTDOWN}, FITRIM, FIFREEZE, FITHAW, FS_IOC_SETFSLABEL, FIBMAP blocked by CLONE_NEWUSER + dropCaps (spec_linux.go:108, caps_linux.go:24-32,74-116, selfcheck_linux.go:52-88 -> capable(CAP_SYS_ADMIN/RAWIO) EPERM).",
+        "External journal & indirect/network backing: fstypes_linux.go:18,73-219,260-311, covers_linux.go:104-257, selfcheck_linux.go:117-212.",
+        "Devices, handles, locks, sync, io_uring: namespace_linux.go:45,58-83, landlock_linux.go:38-40, syscall_table_linux.go:174,316,318,350-352, seccomp_args_linux.go:13,32-59."
+      ],
+      "accepted_residuals": [
+        "Filesystem housekeeping / error reaction on reads (docs/THREAT-MODEL.md:429-431, docs/BUILD-PLAN.md:1075-1076).",
+        "Page cache & shared machine resources, including volatile EXT4_IOC_CLEAR_ES_CACHE (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "FIFO drain by reading (docs/THREAT-MODEL.md:399-402, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "External rename exposing hidden mount (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "unresolved",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Pending P6.0-2/P6.0-3/P6.2 verification",
+      "fidelity_consequences": "GAP: Same QUOTACTL/QUOTACTL_FD Q_SYNC seccomp bypass (syscall_table_linux.go:191,368) triggering unprivileged dquot_quota_sync -> ext4_sync_fs(sb, 1) on quota-enabled ext3 (and covered mounts globally), defeating P-SC-SYNC/P-SC-SYNCFS. External journal check (fstypes_linux.go:217,287-311) is sound and fail-closed. Deny QUOTACTL/QUOTACTL_FD to move ext3 to retained."
+    },
+    {
+      "fstype": "ext4",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; fs/ext4 (CONFIG_EXT4_FS=y/m) with jbd2, fscrypt (CONFIG_FS_ENCRYPTION), fs-verity (CONFIG_FS_VERITY), and CONFIG_QUOTA=y.",
+      "reachable_ops": "read_and_metadata: open(O_RDONLY/O_PATH), read/pread/readv, getdents/getdents64, stat/fstat/lstat/statx, readlink, statfs/fstatfs, access/faccessat, getxattr/listxattr, readahead, fadvise64, name_to_handle_at, statmount/listmount, file_getattr.; mmap: Read-only/exec MAP_PRIVATE and MAP_SHARED; writable MAP_SHARED blocked by O_RDONLY/MNT_READONLY/Landlock.; allowed_ioctls: Read-only VFS & ext4 ioctls: FIGETBSZ, FIONREAD, FIOQSIZE, FS_IOC_GETFLAGS, FS_IOC_FSGETXATTR, FS_IOC_FIEMAP (FIEMAP_FLAG_SYNC flushes inode), FS_IOC_GETFSUUID, FS_IOC_GETFSSYSFSPATH, FS_IOC_GETFSLABEL, FS_IOC_GETLBMD_CAP, EXT4_IOC_GETVERSION, EXT4_IOC_PRECACHE_EXTENTS, EXT4_IOC_GETSTATE, EXT4_IOC_GET_ES_CACHE, EXT4_IOC_GETFSUUID, EXT4_IOC_GET_TUNE_SB_PARAM (6.18+), FS_IOC_GET_ENCRYPTION_POLICY/_EX/_KEY_STATUS/_NONCE, FS_IOC_MEASURE_VERITY, FS_IOC_READ_VERITY_METADATA; plus owner-only EXT4_IOC_CLEAR_ES_CACHE (clears volatile in-memory ES tree only; no disk write).; fsync_and_sync: sync (162) and syncfs (306) DENIED by seccomp (syscall_table_linux.go:174,318). fsync (74), fdatasync (75), sync_file_range (277), msync (26) ALLOWED (syscall_table_linux.go:38,86-87,289) and can flush a reachable dirtied inode/jbd2 tx on an O_RDONLY fd. GAP: QUOTACTL (179) and QUOTACTL_FD (443) ALLOWED (syscall_table_linux.go:191,368), permitting unprivileged Q_SYNC -> dquot_quota_sync -> ext4_sync_fs(sb, 1) (sync/syncfs bypass).",
+      "delegation_and_backing": "Single data device + mandatory internal jbd2 journal verification (fstypes_linux.go:217,287-311): internalJournal checks /proc/fs/jbd2/<dev>-<digits> directory existence. External journal (jbd2_journal_init_dev), journal-less ext4 (-O ^has_journal), -o ro,noload, or unreadable /proc/fs/jbd2 all fail closed to backingCovered. Data device verified via blockFstypes -> backingInspector.device (fstypes_linux.go:18,73-215,276). No userspace or host-transport delegation (fscrypt/fs-verity execute purely in-kernel).",
+      "walls": [
+        "Writes/creates/deletes/renames/truncates/fallocate: namespace_linux.go:44-56 (MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115, landlock_linux.go:14-45,52-56,118-121.",
+        "Metadata syscalls: syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394 (seccomp EPERM) + MNT_READONLY.",
+        "chattr/fileattr ioctls (FS_IOC_SETFLAGS 64/32, FS_IOC_FSSETXATTR): syscalls_linux.go:17-19, seccomp_args_linux.go:109-113 (seccomp EPERM) + mnt_want_write_file (EROFS).",
+        "fscrypt key ioctls (no mnt_want_write_file in kernel): seccomp_args_linux.go:14,97-105 (0xc0506617/0xc0406618/0xc0406619 EPERM) + syscall_table_linux.go:260-262 (ADD_KEY/REQUEST_KEY/KEYCTL EPERM).",
+        "Mount-write-gated ext4/VFS ioctls (FS_IOC_SET_ENCRYPTION_POLICY, FS_IOC_GET_ENCRYPTION_PWSALT lazy init, FS_IOC_ENABLE_VERITY, EXT4_IOC_{SETVERSION,ALLOC_DA_BLKS,MIGRATE,MOVE_EXT,SWAP_BOOT}): namespace_linux.go:45,55 -> mnt_want_write_file (EROFS; MOVE_EXT/SWAP_BOOT also require FMODE_WRITE).",
+        "CAP_SYS_ADMIN/RAWIO-gated ioctls (FITRIM, FIFREEZE, FITHAW, FS_IOC_SETFSLABEL, FS_IOC_GETFSMAP, EXT4_IOC_{GROUP_EXTEND,GROUP_ADD,RESIZE_FS,CHECKPOINT,SETFSUUID,SET_TUNE_SB_PARAM,SHUTDOWN}, FIBMAP): spec_linux.go:108 + caps_linux.go:24-32,74-116 + selfcheck_linux.go:52-88 -> EPERM.",
+        "External journal, indirect/network backing, covers: fstypes_linux.go:18,73-219,260-311, covers_linux.go:104-257, selfcheck_linux.go:117-212.",
+        "Devices, handles, locks, sync, io_uring: namespace_linux.go:45,58-83, landlock_linux.go:38-40, syscall_table_linux.go:174,316,318,350-352, seccomp_args_linux.go:13,32-59."
+      ],
+      "accepted_residuals": [
+        "Filesystem housekeeping / error reaction on reads (docs/THREAT-MODEL.md:429-431, docs/BUILD-PLAN.md:1075-1076).",
+        "Page cache & shared machine resources, including volatile EXT4_IOC_CLEAR_ES_CACHE (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "FIFO drain by reading (docs/THREAT-MODEL.md:399-402, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "External rename exposing hidden mount (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "unresolved",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Pending P6.0-2/P6.0-3/P6.2 verification",
+      "fidelity_consequences": "GAP: syscall_table_linux.go:191,368 allows QUOTACTL and QUOTACTL_FD, permitting unprivileged Q_SYNC -> dquot_quota_sync -> ext4_sync_fs(sb, 1) on quota-enabled ext4 (and globally across covered mounts via iterate_supers), bypassing P-SC-SYNC and P-SC-SYNCFS. Also note fsync/fdatasync/sync_file_range are allowed on O_RDONLY fds, and journal-less/-o ro,noload ext4 fails closed to covered. Deny QUOTACTL/QUOTACTL_FD to move ext4 to retained."
+    },
+    {
+      "fstype": "xfs",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; fs/xfs (CONFIG_XFS_FS=y/m; RHEL 9 default root fs) including Linux 6.10+ exchange/commit-range and 6.15\u20137.x health/verify-media ioctls.",
+      "reachable_ops": "read_and_metadata: open(O_RDONLY/O_PATH), read/pread/readv, getdents/getdents64, stat/fstat/lstat/statx, readlink, statfs/fstatfs, access/faccessat, getxattr/listxattr, readahead, fadvise64, name_to_handle_at, statmount/listmount, file_getattr.; mmap: Read-only/exec MAP_PRIVATE and MAP_SHARED; writable MAP_SHARED blocked by O_RDONLY/MNT_READONLY/Landlock.; allowed_ioctls: Read-only VFS & XFS ioctls: FIGETBSZ, FIONREAD, FIOQSIZE, FS_IOC_GETFLAGS/XFS_IOC_GETXFLAGS, FS_IOC_FSGETXATTR/XFS_IOC_FSGETXATTRA, XFS_IOC_GETVERSION, XFS_IOC_DIOINFO, XFS_IOC_GETBMAP/GETBMAPA/GETBMAPX (note: flushes inode dirty pages unless BMV_IF_DELALLOC, same class as allowed fsync), XFS_IOC_START_COMMIT (read-only freshness sample), XFS_IOC_FSGEOMETRY(_V1/_V4), XFS_IOC_AG_GEOMETRY, XFS_IOC_RTGROUP_GEOMETRY, XFS_IOC_FSCOUNTS, XFS_IOC_GET_RESBLKS, XFS_IOC_GETPARENTS (readable fd), XFS_IOC_PATH_TO_FSHANDLE/PATH_TO_HANDLE/FD_TO_HANDLE (handle creation only; all *_BY_HANDLE consumers need CAP_SYS_ADMIN), FS_IOC_FIEMAP (FIEMAP_FLAG_SYNC flushes inode), FS_IOC_GETFSLABEL/GETFSUUID/GETFSSYSFSPATH/GETLBMD_CAP.; fsync_and_sync: sync (162) and syncfs (306) DENIED by seccomp (syscall_table_linux.go:174,318). XFS Q_XQUOTASYNC is a kernel no-op since Linux 3.4 (fs/xfs/xfs_quotaops.c). fsync (74), fdatasync (75), sync_file_range (277), msync (26) ALLOWED (syscall_table_linux.go:38,86-87,289) and can flush a reachable dirtied inode/log sequence on an O_RDONLY fd.",
+      "delegation_and_backing": "Data device checked via blockFstypes -> backingInspector.device (fstypes_linux.go:18,73-215,276). External log and realtime subvolume cover rule (fstypes_linux.go:249-256): any XFS mount whose superOpts contains logdev= or rtdev= is UNCONDITIONALLY classified backingCovered (even if direct and even with accept_fs=network), matching fs/xfs/xfs_super.c:xfs_fs_show_options() which emits logdev=/rtdev= whenever m_logname/m_rtname is set. No userspace or host-transport delegation. Live P6.0-2 verification (TestP60XFSExternalLog + backing-I/O observer) scheduled per plan \u00a75.",
+      "walls": [
+        "Writes/creates/deletes/renames/truncates/fallocate: namespace_linux.go:44-56 (MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115, landlock_linux.go:14-45,52-56,118-121.",
+        "Metadata syscalls: syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394 (seccomp EPERM) + MNT_READONLY.",
+        "chattr/fileattr ioctls (FS_IOC_SETFLAGS/XFS_IOC_SETXFLAGS, FS_IOC_FSSETXATTR): syscalls_linux.go:17-19, seccomp_args_linux.go:109-113 (seccomp EPERM) + mnt_want_write_file.",
+        "Space/extent/clone mutator ioctls (XFS_IOC_{RESVSP,UNRESVSP,RESVSP64,UNRESVSP64,ZERO_RANGE,SWAPEXT,EXCHANGE_RANGE,COMMIT_RANGE}, FICLONE, FICLONERANGE, FIDEDUPERANGE): namespace_linux.go:45,55 (MNT_READONLY -> mnt_want_write_file EROFS) + Landlock WRITE_FILE (blocks FMODE_WRITE open) + no CAP_SYS_ADMIN for FIDEDUPERANGE.",
+        "Admin/handle/scrub/shutdown ioctls (XFS_IOC_{FREE_EOFBLOCKS,SCRUB_METADATA,SCRUBV_METADATA,HEALTH_MONITOR,VERIFY_MEDIA,OPEN_BY_HANDLE,READLINK_BY_HANDLE,ATTRLIST_BY_HANDLE,ATTRMULTI_BY_HANDLE,GETPARENTS_BY_HANDLE,FSBULKSTAT*,BULKSTAT,FSINUMBERS,INUMBERS,FSGROWFSDATA,FSGROWFSLOG,FSGROWFSRT,SET_RESBLKS,ERROR_INJECTION,ERROR_CLEARALL,GOINGDOWN}, FITRIM, FIFREEZE, FITHAW, FS_IOC_SETFSLABEL, FS_IOC_GETFSMAP, FIBMAP): spec_linux.go:108 + caps_linux.go:24-32,74-116 + selfcheck_linux.go:52-88 -> capable(CAP_SYS_ADMIN/RAWIO) EPERM.",
+        "Auxiliary logdev=/rtdev= & indirect/network backing: fstypes_linux.go:18,73-215,249-256,260-284, covers_linux.go:104-257, selfcheck_linux.go:117-212.",
+        "Devices, handles, locks, sync, io_uring: namespace_linux.go:45,58-83, landlock_linux.go:38-40, syscall_table_linux.go:174,316,318,350-352, seccomp_args_linux.go:13,32-59."
+      ],
+      "accepted_residuals": [
+        "Filesystem housekeeping on access, explicitly including XFS releasing speculative preallocated post-EOF space and corruption reaction (docs/THREAT-MODEL.md:429-431, docs/BUILD-PLAN.md:1075-1076).",
+        "Page cache & shared machine resources (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "FIFO drain by reading (docs/THREAT-MODEL.md:399-402, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "External rename exposing hidden mount (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "All XFS write/metadata/extent/handle/scrub/shutdown/eofblocks mutators are blocked by MNT_READONLY, Landlock, seccomp, and lack of init_user_ns CAP_SYS_ADMIN; XFS Q_XQUOTASYNC is a no-op; logdev=/rtdev= mounts are unconditionally covered. Note: (1) per-fd fsync/fdatasync/sync_file_range/XFS_IOC_GETBMAP flush of already-dirty reachable inodes is allowed by seccomp; (2) P6.0-2 live external-log/backing-I/O probe remains a scheduled pre-P7.1 verification gate."
+    },
+    {
+      "fstype": "btrfs",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; fs/btrfs (CONFIG_BTRFS_FS=y/m) including fs-verity and Linux 6.13+ BTRFS_IOC_SUBVOL_SYNC_WAIT.",
+      "reachable_ops": "read_and_metadata: open(O_RDONLY/O_PATH), read/pread/readv, getdents/getdents64, stat/fstat/lstat/statx, readlink, statfs/fstatfs, access/faccessat, getxattr/listxattr, readahead, fadvise64, name_to_handle_at, statmount/listmount, file_getattr.; mmap: Read-only/exec MAP_PRIVATE and MAP_SHARED; writable MAP_SHARED blocked by O_RDONLY/MNT_READONLY/Landlock.; allowed_ioctls: Read-only/wait-only VFS & btrfs ioctls: FIGETBSZ, FIONREAD, FIOQSIZE, FS_IOC_GETFLAGS, FS_IOC_FSGETXATTR, FS_IOC_FIEMAP (FIEMAP_FLAG_SYNC flushes inode), FS_IOC_GETFSLABEL/BTRFS_IOC_GET_FSLABEL, FS_IOC_GETFSUUID, FS_IOC_GETFSSYSFSPATH, FS_IOC_MEASURE_VERITY, FS_IOC_READ_VERITY_METADATA, BTRFS_IOC_SUBVOL_GETFLAGS, BTRFS_IOC_SPACE_INFO, BTRFS_IOC_FS_INFO, BTRFS_IOC_DEV_INFO, BTRFS_IOC_GET_DEV_STATS (read-only; RESET flag requires CAP_SYS_ADMIN), BTRFS_IOC_GET_FEATURES, BTRFS_IOC_GET_SUPPORTED_FEATURES, BTRFS_IOC_GET_SUBVOL_INFO, BTRFS_IOC_GET_SUBVOL_ROOTREF, BTRFS_IOC_INO_LOOKUP_USER, BTRFS_IOC_BALANCE_PROGRESS, BTRFS_IOC_SCRUB_PROGRESS, BTRFS_IOC_QUOTA_RESCAN_STATUS, BTRFS_IOC_SUBVOL_SYNC_WAIT (6.13+, unprivileged wait on dead-subvol cleanup; does not commit transactions). Legacy BTRFS_IOC_TRANS_START/END removed (EOPNOTSUPP).; fsync_and_sync: sync (162) and syncfs (306) DENIED (syscall_table_linux.go:174,318); btrfs superblock sync ioctls BTRFS_IOC_SYNC (0x9408), BTRFS_IOC_START_SYNC (0x80089418), BTRFS_IOC_WAIT_SYNC (0x40089416) DENIED by seccomp (seccomp_args_linux.go:14,106-108). fsync (74), fdatasync (75), sync_file_range (277), msync (26) ALLOWED (syscall_table_linux.go:38,86-87,289) and can trigger btrfs_sync_file on an O_RDONLY fd if an outside writer dirtied that inode.",
+      "delegation_and_backing": "Multi-device/seed/dev-replace pool checked via /sys/fs/btrfs/*/devices/*/dev union (fstypes_linux.go:221-248,276), ignoring anonymous mountinfo 0:N dev and skipping only global 'features'. Verified in fs/btrfs/sysfs.c: btrfs_sysfs_add_fs_devices registers primary devices, attached seed_list devices, and active dev_replace target devices under /sys/fs/btrfs/<fsid>/devices/. Every device is passed through backingInspector.device and combined via combineBacking (direct < network < covered). Missing/empty/unreadable /sys/fs/btrfs or extra non-fsid dirs (e.g. /sys/fs/btrfs/debug under CONFIG_BTRFS_DEBUG=y) fail closed to backingCovered. No userspace or host-transport delegation.",
+      "walls": [
+        "Writes/creates/deletes/renames/truncates/fallocate: namespace_linux.go:44-56 (MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115, landlock_linux.go:14-45,52-56,118-121.",
+        "Metadata syscalls: syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394 (seccomp EPERM) + MNT_READONLY.",
+        "chattr/fileattr ioctls (FS_IOC_SETFLAGS 64/32, FS_IOC_FSSETXATTR): syscalls_linux.go:17-19, seccomp_args_linux.go:109-113 (seccomp EPERM) + mnt_want_write_file.",
+        "Btrfs sync ioctls (BTRFS_IOC_SYNC 0x9408, BTRFS_IOC_START_SYNC 0x80089418, BTRFS_IOC_WAIT_SYNC 0x40089416): seccomp_args_linux.go:14,106-108 (seccomp EPERM).",
+        "Mount-write-gated btrfs mutator ioctls (BTRFS_IOC_{SNAP_CREATE,SNAP_CREATE_V2,SUBVOL_CREATE,SUBVOL_CREATE_V2,SNAP_DESTROY,SNAP_DESTROY_V2,SUBVOL_SETFLAGS,SET_RECEIVED_SUBVOL,DEFRAG,DEFRAG_RANGE,CLONE,CLONE_RANGE,FILE_EXTENT_SAME}, FICLONE*, FIDEDUPERANGE, FS_IOC_ENABLE_VERITY): namespace_linux.go:45,55 (MNT_READONLY -> mnt_want_write_file EROFS) + Landlock WRITE_FILE (blocks FMODE_WRITE open for defrag/clone/dedupe).",
+        "CAP_SYS_ADMIN-gated btrfs ioctls (BTRFS_IOC_{RESIZE,ADD_DEV,RM_DEV,RM_DEV_V2,BALANCE,BALANCE_V2,BALANCE_CTL,DEFAULT_SUBVOL,SCRUB,SCRUB_CANCEL,QUOTA_CTL,QGROUP_*,QUOTA_RESCAN,QUOTA_RESCAN_WAIT,DEV_REPLACE,SET_FEATURES,SET_FSLABEL,ENCODED_WRITE,ENCODED_READ,SHUTDOWN,SEND,TREE_SEARCH*,INO_LOOKUP,INO_PATHS,LOGICAL_INO*,GET_CSUMS}, BTRFS_IOC_GET_DEV_STATS with BTRFS_DEV_STATS_RESET, FITRIM, FIFREEZE, FITHAW): spec_linux.go:108 + caps_linux.go:24-32,74-116 + selfcheck_linux.go:52-88 -> EPERM.",
+        "/dev/btrfs-control ioctls (SCAN_DEV, FORGET_DEV, DEVICES_READY \u2014 not in btrfs_ioctl): namespace_linux.go:45,58-83 (MOUNT_ATTR_NODEV), landlock_linux.go:38-40 (IOCTL_DEV), CAP_SYS_ADMIN.",
+        "Device union & indirect/network backing: fstypes_linux.go:73-215,221-248,260-284, covers_linux.go:104-257, selfcheck_linux.go:117-212.",
+        "Handles, locks, sync, io_uring: syscall_table_linux.go:174,316,318,350-352, seccomp_args_linux.go:13,32-59."
+      ],
+      "accepted_residuals": [
+        "Filesystem housekeeping on access, explicitly including btrfs read-repair of a damaged mirror/copy and corruption reaction (docs/THREAT-MODEL.md:429-431, docs/BUILD-PLAN.md:1075-1076).",
+        "Page cache & shared machine resources (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "FIFO drain by reading (docs/THREAT-MODEL.md:399-402, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "External rename exposing hidden mount (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "All btrfs mutator ioctls and superblock sync ioctls are blocked; the /sys/fs/btrfs/*/devices union covers multi-device, seed, and dev_replace targets and fails closed. Minor notes (non-blocking): (1) BTRFS_IOC_{SYNC,START_SYNC,WAIT_SYNC} lack dedicated per-ioctl mutation hooks and live e2e entries in legIoctlFilter (covered by U-IoctlBlocksLiteral + P-SC-IOCTL); (2) CONFIG_BTRFS_DEBUG=y fails closed to covered; (3) per-fd fsync/fdatasync/sync_file_range remain allowed."
+    },
+    {
+      "fstype": "vfat",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; fs/fat (CONFIG_VFAT_FS=y/m; commonly mounted at /boot/efi).",
+      "reachable_ops": "read_and_metadata: open(O_RDONLY/O_PATH), read/pread/readv, getdents/getdents64, stat/fstat/lstat/statx, statfs/fstatfs, access/faccessat, readahead, fadvise64, name_to_handle_at, statmount/listmount (no symlinks, xattrs, or FIFOs on FAT).; mmap: Read-only/exec MAP_PRIVATE and MAP_SHARED; writable MAP_SHARED blocked by O_RDONLY/MNT_READONLY/Landlock.; allowed_ioctls: VFS read-only (FIGETBSZ, FIONREAD, FIOQSIZE, FS_IOC_GETFSUUID, FS_IOC_GETFSSYSFSPATH); FAT read-only (VFAT_IOCTL_READDIR_BOTH, VFAT_IOCTL_READDIR_SHORT, FAT_IOCTL_GET_ATTRIBUTES, FAT_IOCTL_GET_VOLUME_ID).; fsync_and_sync: sync (162) and syncfs (306) DENIED by seccomp (syscall_table_linux.go:174,318). fsync (74), fdatasync (75), sync_file_range (277), msync (26) ALLOWED (syscall_table_linux.go:38,86-87,289) on O_RDONLY fds (flushes already-dirty pages of that inode if dirtied by an outside writer).",
+      "delegation_and_backing": "Single-device block filesystem; no journal, no auxiliary device, no userspace or host-transport delegation. Checked via blockFstypes -> backingInspector.device (fstypes_linux.go:18,73-215,276); loop/nbd/ublk/drbd covered, network transports covered unless accept_fs=network, unknown drivers/ancestors fail closed.",
+      "walls": [
+        "Writes/creates/deletes/renames/truncates/fallocate: namespace_linux.go:44-56 (MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115, landlock_linux.go:14-45,52-56,118-121.",
+        "Metadata syscalls: syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394 (seccomp EPERM) + MNT_READONLY.",
+        "FAT_IOCTL_SET_ATTRIBUTES (0x40047211): namespace_linux.go:45,55 (MNT_READONLY -> fs/fat/file.c:fat_ioctl_set_attributes calls mnt_want_write_file -> EROFS) + selfcheck_linux.go:90-115.",
+        "FITRIM, FIFREEZE, FITHAW, FIBMAP: spec_linux.go:108 + caps_linux.go:24-32,74-116 + selfcheck_linux.go:52-88 -> capable(CAP_SYS_ADMIN/RAWIO) EPERM.",
+        "Indirect/network backing & covers: fstypes_linux.go:18,73-215,260-284, covers_linux.go:104-257, selfcheck_linux.go:117-212.",
+        "Devices, handles, locks, sync, io_uring: namespace_linux.go:45,58-83, landlock_linux.go:38-40, syscall_table_linux.go:174,316,318,350-352, seccomp_args_linux.go:13,32-59."
+      ],
+      "accepted_residuals": [
+        "Filesystem error reaction on corruption (fat_fs_error per host errors= option) (docs/THREAT-MODEL.md:429-431, docs/BUILD-PLAN.md:1075-1076).",
+        "Page cache & shared machine resources (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "External rename exposing hidden mount (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "All mutating operations and ioctls are blocked and backing is verified single-device direct-only. Minor defense-in-depth note: FAT_IOCTL_SET_ATTRIBUTES (0x40047211) relies on MNT_READONLY (mnt_want_write_file) without a redundant seccomp entry in fileattrIoctlDeny (syscalls_linux.go:19); per-fd fsync/fdatasync remain allowed."
+    },
+    {
+      "fstype": "msdos",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; fs/fat (CONFIG_MSDOS_FS=y/m; shares fs/fat/file.c and fs/fat/dir.c with vfat, 8.3 names only).",
+      "reachable_ops": "read_and_metadata: open(O_RDONLY/O_PATH), read/pread/readv, getdents/getdents64, stat/fstat/lstat/statx, statfs/fstatfs, access/faccessat, readahead, fadvise64, name_to_handle_at, statmount/listmount.; mmap: Read-only/exec MAP_PRIVATE and MAP_SHARED; writable MAP_SHARED blocked by O_RDONLY/MNT_READONLY/Landlock.; allowed_ioctls: VFS read-only (FIGETBSZ, FIONREAD, FIOQSIZE, FS_IOC_GETFSUUID, FS_IOC_GETFSSYSFSPATH); FAT read-only (FAT_IOCTL_GET_ATTRIBUTES, FAT_IOCTL_GET_VOLUME_ID, VFAT_IOCTL_READDIR_BOTH/SHORT).; fsync_and_sync: sync (162) and syncfs (306) DENIED by seccomp (syscall_table_linux.go:174,318). fsync (74), fdatasync (75), sync_file_range (277), msync (26) ALLOWED (syscall_table_linux.go:38,86-87,289).",
+      "delegation_and_backing": "Single-device block filesystem; no journal, no auxiliary device, no userspace or host-transport delegation. Checked via blockFstypes -> backingInspector.device (fstypes_linux.go:18,73-215,276).",
+      "walls": [
+        "Writes/creates/deletes/renames/truncates/fallocate: namespace_linux.go:44-56 (MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115, landlock_linux.go:14-45,52-56,118-121.",
+        "Metadata syscalls: syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394 (seccomp EPERM) + MNT_READONLY.",
+        "FAT_IOCTL_SET_ATTRIBUTES (0x40047211): namespace_linux.go:45,55 (MNT_READONLY -> fat_ioctl_set_attributes -> mnt_want_write_file EROFS) + selfcheck_linux.go:90-115.",
+        "FITRIM, FIFREEZE, FITHAW, FIBMAP: spec_linux.go:108 + caps_linux.go:24-32,74-116 + selfcheck_linux.go:52-88 -> capable(CAP_SYS_ADMIN/RAWIO) EPERM.",
+        "Indirect/network backing & covers: fstypes_linux.go:18,73-215,260-284, covers_linux.go:104-257, selfcheck_linux.go:117-212.",
+        "Devices, handles, locks, sync, io_uring: namespace_linux.go:45,58-83, landlock_linux.go:38-40, syscall_table_linux.go:174,316,318,350-352, seccomp_args_linux.go:13,32-59."
+      ],
+      "accepted_residuals": [
+        "Filesystem error reaction on corruption (docs/THREAT-MODEL.md:429-431, docs/BUILD-PLAN.md:1075-1076).",
+        "Page cache & shared machine resources (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "External rename exposing hidden mount (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Shares fs/fat implementation with vfat; all mutating paths and ioctls are blocked and backing is direct-only. Same minor defense-in-depth note on FAT_IOCTL_SET_ATTRIBUTES (0x40047211) and per-fd fsync/fdatasync."
+    },
+    {
+      "fstype": "exfat",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; native kernel fs/exfat (CONFIG_EXFAT_FS=y/m; note FUSE exfat mounts appear as fuseblk and are excluded/covered).",
+      "reachable_ops": "read_and_metadata: open(O_RDONLY/O_PATH), read/pread/readv, getdents/getdents64, stat/fstat/lstat/statx, statfs/fstatfs, access/faccessat, readahead, fadvise64, name_to_handle_at, statmount/listmount, file_getattr.; mmap: Read-only/exec MAP_PRIVATE and MAP_SHARED; writable MAP_SHARED blocked by O_RDONLY/MNT_READONLY/Landlock.; allowed_ioctls: VFS read-only (FIGETBSZ, FIONREAD, FIOQSIZE, FS_IOC_GETFLAGS, FS_IOC_FSGETXATTR, FS_IOC_GETFSUUID, FS_IOC_GETFSSYSFSPATH); exFAT read-only (FAT_IOCTL_GET_ATTRIBUTES).; fsync_and_sync: sync (162) and syncfs (306) DENIED by seccomp (syscall_table_linux.go:174,318). fsync (74), fdatasync (75), sync_file_range (277), msync (26) ALLOWED (syscall_table_linux.go:38,86-87,289).",
+      "delegation_and_backing": "Single-device block filesystem; no journal, no auxiliary device, no userspace or host-transport delegation (FUSE-based exfat mounts use fstype fuseblk and are covered). Checked via blockFstypes -> backingInspector.device (fstypes_linux.go:18,73-215,276).",
+      "walls": [
+        "Writes/creates/deletes/renames/truncates/fallocate: namespace_linux.go:44-56 (MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115, landlock_linux.go:14-45,52-56,118-121.",
+        "Metadata syscalls: syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394 (seccomp EPERM) + MNT_READONLY.",
+        "FS_IOC_SETFLAGS / FS_IOC_FSSETXATTR: syscalls_linux.go:17-19, seccomp_args_linux.go:109-113 (seccomp EPERM) + mnt_want_write_file.",
+        "FAT_IOCTL_SET_ATTRIBUTES (exfat_ioctl_set_attributes): namespace_linux.go:45,55 (MNT_READONLY -> mnt_want_write_file EROFS) + selfcheck_linux.go:90-115.",
+        "FITRIM (exfat_ioctl_fitrim), EXFAT_IOC_SHUTDOWN (exfat_ioctl_shutdown, _IOR('X',125,__u32)), FIFREEZE, FITHAW, FIBMAP: spec_linux.go:108 + caps_linux.go:24-32,74-116 + selfcheck_linux.go:52-88 -> capable(CAP_SYS_ADMIN/RAWIO) EPERM.",
+        "Indirect/network backing & covers: fstypes_linux.go:18,73-215,260-284, covers_linux.go:104-257, selfcheck_linux.go:117-212.",
+        "Devices, handles, locks, sync, io_uring: namespace_linux.go:45,58-83, landlock_linux.go:38-40, syscall_table_linux.go:174,316,318,350-352, seccomp_args_linux.go:13,32-59."
+      ],
+      "accepted_residuals": [
+        "Filesystem error reaction on corruption (exfat_fs_error per host errors= option) (docs/THREAT-MODEL.md:429-431, docs/BUILD-PLAN.md:1075-1076).",
+        "Page cache & shared machine resources (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "External rename exposing hidden mount (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "All exFAT mutators (writes, exfat_ioctl_set_attributes, FITRIM, EXFAT_IOC_SHUTDOWN) are blocked and backing is verified direct-only. Same minor defense-in-depth note on FAT_IOCTL_SET_ATTRIBUTES (0x40047211) and per-fd fsync/fdatasync."
+    },
+    {
+      "fstype": "iso9660",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; fs/isofs (CONFIG_ISO9660_FS=y/m; inherently read-only, Rock Ridge/Joliet/zisofs).",
+      "reachable_ops": "read_and_metadata: open(O_RDONLY/O_PATH), read/pread/readv, getdents/getdents64, stat/fstat/lstat/statx, readlink (Rock Ridge), statfs/fstatfs, access/faccessat, readahead, fadvise64, name_to_handle_at, statmount/listmount.; mmap: Read-only/exec MAP_PRIVATE and MAP_SHARED only (SB_RDONLY + MNT_READONLY + Landlock).; allowed_ioctls: No custom unlocked_ioctl in fs/isofs; only generic VFS read-only ioctls (FIGETBSZ, FIONREAD, FIOQSIZE).; fsync_and_sync: Inherently read-only superblock (SB_RDONLY forced in isofs_fill_super; no writeback/fsync). sync/syncfs denied by seccomp (syscall_table_linux.go:174,318).",
+      "delegation_and_backing": "Single-device inherently read-only block filesystem; no journal, no auxiliary device, no userspace or host-transport delegation. Checked via blockFstypes -> backingInspector.device (fstypes_linux.go:18,73-215,276). Note: loop-mounted ISOs are covered (:137); optical drives (/dev/sr*, driver sr) fail closed to backingCovered (:158,188); direct disk/NVMe/virtio/ram/zram mounts classify backingDirect.",
+      "walls": [
+        "Inherently SB_RDONLY superblock + namespace_linux.go:44-56 (MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115, landlock_linux.go:14-45,52-56,118-121.",
+        "Metadata syscalls & fileattr ioctls: syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394, syscalls_linux.go:17-19, seccomp_args_linux.go:109-113.",
+        "FIBMAP / FIFREEZE / FITHAW: spec_linux.go:108 + caps_linux.go:24-32,74-116 + selfcheck_linux.go:52-88 -> EPERM.",
+        "Rock Ridge device nodes: namespace_linux.go:45,58-83 (MOUNT_ATTR_NODEV), landlock_linux.go:38-40 (IOCTL_DEV).",
+        "Indirect/network backing & covers: fstypes_linux.go:18,73-215,260-284, covers_linux.go:104-257, selfcheck_linux.go:117-212.",
+        "Handles, locks, sync, io_uring: syscall_table_linux.go:174,316,318,350-352, seccomp_args_linux.go:13,32-59."
+      ],
+      "accepted_residuals": [
+        "Page cache & shared machine resources (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "FIFO drain by reading if Rock Ridge FIFO exists (docs/THREAT-MODEL.md:399-402, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "External rename exposing hidden mount (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Inherently read-only kernel filesystem with no custom ioctl handlers, no write paths, and no external delegation; backing check fails closed on loop/optical/network/unknown devices. No security gaps found."
+    },
+    {
+      "fstype": "squashfs",
+      "scope": "Linux 6.1\u20137.x mainline & distro defaults; fs/squashfs (CONFIG_SQUASHFS=y/m; inherently read-only compressed block fs, optional CONFIG_SQUASHFS_XATTR).",
+      "reachable_ops": "read_and_metadata: open(O_RDONLY/O_PATH), read/pread/readv, getdents/getdents64, stat/fstat/lstat/statx, readlink, statfs/fstatfs, access/faccessat, getxattr/listxattr (read-only), readahead, fadvise64, name_to_handle_at, statmount/listmount.; mmap: Read-only/exec MAP_PRIVATE and MAP_SHARED only (SB_RDONLY + MNT_READONLY + Landlock).; allowed_ioctls: No custom unlocked_ioctl in fs/squashfs; only generic VFS read-only ioctls (FIGETBSZ, FIONREAD, FIOQSIZE).; fsync_and_sync: Inherently read-only superblock (SB_RDONLY forced in squashfs_fill_super; no writeback/fsync). sync/syncfs denied by seccomp (syscall_table_linux.go:174,318).",
+      "delegation_and_backing": "Single-device inherently read-only compressed block filesystem; no journal, no auxiliary device, no userspace or host-transport delegation. Checked via blockFstypes -> backingInspector.device (fstypes_linux.go:18,73-215,276). Crucially, loop-mounted squashfs (e.g., Snap /snap/* on /dev/loop*) is covered (:137 -> backingCovered) so loop backing files on FUSE/network/other filesystems cannot be delegated to; direct-block squashfs partitions classify backingDirect.",
+      "walls": [
+        "Inherently SB_RDONLY superblock + namespace_linux.go:44-56 (MOUNT_ATTR_RDONLY), selfcheck_linux.go:90-115, landlock_linux.go:14-45,52-56,118-121.",
+        "Metadata syscalls & fileattr ioctls: syscall_table_linux.go:102-106,144,200-202,209-211,247,272-273,280,292,377,388,391,394, syscalls_linux.go:17-19, seccomp_args_linux.go:109-113.",
+        "FIFREEZE / FITHAW: spec_linux.go:108 + caps_linux.go:24-32,74-116 + selfcheck_linux.go:52-88 -> EPERM.",
+        "Device nodes inside image: namespace_linux.go:45,58-83 (MOUNT_ATTR_NODEV), landlock_linux.go:38-40 (IOCTL_DEV).",
+        "Loop/indirect/network backing & covers: fstypes_linux.go:18,73-215,260-284, covers_linux.go:104-257, selfcheck_linux.go:117-212.",
+        "Handles, locks, sync, io_uring: syscall_table_linux.go:174,316,318,350-352, seccomp_args_linux.go:13,32-59."
+      ],
+      "accepted_residuals": [
+        "Page cache & shared machine resources (including CPU decompression cost) (docs/THREAT-MODEL.md:423-426, docs/BUILD-PLAN.md:1074-1075).",
+        "Shared file locks (flock LOCK_SH, fcntl F_RDLCK) (docs/THREAT-MODEL.md:403-405, docs/BUILD-PLAN.md:1075).",
+        "FIFO drain by reading if FIFO inode exists (docs/THREAT-MODEL.md:399-402, docs/BUILD-PLAN.md:1075).",
+        "inotify/fanotify events and kernel log lines (docs/THREAT-MODEL.md:427-428, docs/BUILD-PLAN.md:1078).",
+        "External rename exposing hidden mount (docs/THREAT-MODEL.md:393-398, docs/BUILD-PLAN.md:1076).",
+        "Audit/output stalls on stalled filesystem (docs/THREAT-MODEL.md:419-422, docs/BUILD-PLAN.md:1079-1080).",
+        "Kernel bugs, module autoload (<6.14), fixed binfmt_misc interpreters (docs/THREAT-MODEL.md:432-436, docs/BUILD-PLAN.md:1073,1076-1077)."
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Inherently read-only compressed kernel filesystem with no custom ioctls, no write paths, and no external delegation; loop-backed squashfs mounts (Snaps) are properly covered by fstypes_linux.go:137. No security gaps found."
+    },
+    {
+      "fstype": "tmpfs",
+      "scope": "Linux 6.1\u20137.x mainline & all server distro defaults (mm/shmem.c, mm/memfd.c; CONFIG_TMPFS=y, CONFIG_TMPFS_POSIX_ACL=y, CONFIG_TMPFS_XATTR=y, CONFIG_TMPFS_INODE64=y, CONFIG_TMPFS_QUOTA=y since 6.6). Covers two distinct roles: (1) host tmpfs mounts (/tmp, /run, /run/lock, /sys/fs/cgroup parent, hidden host /dev/shm) and (2) the jail's private 64 MiB /dev/shm scratch mount + empty 0555 RO tmpfs covers.",
+      "reachable_ops": "read: Host tmpfs: shmem_file_read_iter, generic_file_splice_read, readdir/getdents64, readlink; touch_atime() is skipped by VFS __mnt_is_readonly(). Private /dev/shm: full read/write within 64 MiB private mount, discarded on exit.; metadata: Host tmpfs: stat/lstat/statx/statfs/getxattr/listxattr/file_getattr (read-only). All mutators (chmod*/chown*/utime*/setxattr*/removexattr*/file_setattr, FS_IOC_SETFLAGS/FS_IOC_FSSETXATTR) blocked even on private /dev/shm. CONFIG_TMPFS_QUOTA (6.6+): Q_SETQUOTA/Q_QUOTAON/Q_QUOTAOFF/Q_SETINFO require capable(CAP_SYS_ADMIN) in init_user_ns (fs/quota/quota.c:check_quotactl_permission); Q_SYNC on tmpfs has no backing sync_fs.; ioctl: shmem_file_operations defines no unlocked_ioctl in upstream Linux 6.1\u20137.x (Android-only CONFIG_MEMFD_ASHMEM_SHIM is out-of-tree and memfd-only). Generic VFS ioctls: FS_IOC_SETFLAGS (0x40086602/0x40046602), FS_IOC_FSSETXATTR (0x401c5820), FS_IOC_*_ENCRYPTION_KEY, FIOSETOWN/SIOCSPGRP/TIOCSPGRP are seccomp-denied; FIFREEZE/FITHAW/FITRIM/FIBMAP require init_user_ns caps; FICLONE/FIDEDUPERANGE/VERITY/FSCRYPT unsupported on shmem. fcntl(F_ADD_SEALS, 0x409) is in fcntlAllowed but memfd_add_seals() requires FMODE_WRITE and non-memfd tmpfs inodes initialize with F_SEAL_SEAL, returning -EPERM on host tmpfs.; mmap: shmem_mmap: MAP_PRIVATE and MAP_SHARED|PROT_READ work on host tmpfs; MAP_SHARED|PROT_WRITE requires FMODE_WRITE (blocked). madvise(MADV_REMOVE) checks vma_is_shared_maywrite() -> vfs_fallocate() requiring FMODE_WRITE (-EACCES/-EBADF). On private /dev/shm, MS_NOEXEC blocks mmap(PROT_EXEC) and execve().; fsync: noop_fsync (pure kernel no-op).",
+      "delegation_and_backing": "Pure kernel memory (mm/shmem.c), pageable to host swap under memory pressure. Zero delegation to userspace, firmware, network, or another filesystem. Private /dev/shm is isolated in the jail's MS_PRIVATE mount namespace and destroyed on exit; host tmpfs FIFOs/sockets are VFS objects subject to Landlock/seccomp.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273-283 (readSafeFstypes admission)",
+        "src/gate/confine/namespace_linux.go:11,21-31,44-56 (MS_REC|MS_PRIVATE; recursive MOUNT_ATTR_RDONLY|MOUNT_ATTR_NODEV|MOUNT_ATTR_NOSUID on all host tmpfs mounts)",
+        "src/gate/confine/namespace_linux.go:85-95 (private /dev/shm overmount: tmpfs MS_NOSUID|MS_NODEV|MS_NOEXEC, mode=1777, size=64MiB)",
+        "src/gate/confine/covers_linux.go:92-95,104-123 (uncoverable /dev/shm; RO/NOSUID/NODEV/NOEXEC tmpfs covers)",
+        "src/gate/confine/selfcheck_linux.go:90-115,122,165 (verifies writable==1 exclusively at /dev/shm tmpfs with noexec/nodev/nosuid, all other mounts ro+nosuid+nodev, no shared:/master: propagation)",
+        "src/gate/confine/landlock_linux.go:14-62,104-121,141-173 & spec_linux.go:418-420 (/ read-only; writeRights only on /dev/shm & /dev/null; REFER denied ABI>=2; RESOLVE_UNIX denied ABI>=9; FIFO writes blocked EACCES)",
+        "src/gate/confine/seccomp_args_linux.go:13,32-59,83-114,128-149 & syscalls_linux.go:19 & syscall_table_linux.go:62,102-106,144,167,174,177-178,200-202,209-211,247,272-273,280,292,318,353-358,367,377,388,391-392,394 (blocks all metadata syscalls, fileattr ioctls, mount syscalls, F_SETPIPE_SZ, LOCK_EX, AF_UNIX on ordinary reads, listen)",
+        "src/gate/confine/spec_linux.go:105-136 & caps_linux.go:74-116 (child userns + dropped caps deny init_user_ns CAP_MKNOD/CAP_SYS_ADMIN quota/freeze/mknod-dev)"
+      ],
+      "accepted_residuals": [
+        "FIFO drain by reading (docs/THREAT-MODEL.md:399-402; docs/BUILD-PLAN.md:1075)",
+        "Shared file locks via flock(LOCK_SH) / fcntl(F_RDLCK) (docs/THREAT-MODEL.md:403-405; docs/BUILD-PLAN.md:1075)",
+        "Shared machine resources / page-cache & swap pressure (docs/THREAT-MODEL.md:423-426; docs/BUILD-PLAN.md:1074-1075)",
+        "inotify/fanotify read notifications (docs/THREAT-MODEL.md:427-428; docs/BUILD-PLAN.md:1078)",
+        "Best-effort descendant cleanup / R-LIFECYCLE (docs/THREAT-MODEL.md:414-418; docs/BUILD-PLAN.md:1079)",
+        "Host /tmp, /var/tmp, world-readable data visibility (docs/THREAT-MODEL.md:356-359; docs/BUILD-PLAN.md:1078-1079)",
+        "External rename/mount exposure race (docs/THREAT-MODEL.md:393-398; docs/BUILD-PLAN.md:1076)",
+        "Daemon-read Unix sockets below ABI 9/6: R-L2-SOCKET-BELOW-ABI9, R-L2-ABSTRACT-BELOW-ABI6 (docs/THREAT-MODEL.md:448-452)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Host tmpfs mounts are triple-walled against data/metadata/device mutation (RO+NODEV+NOSUID mount + Landlock + seccomp metadata/fileattr deny); private /dev/shm is strictly isolated, 64 MiB-capped, noexec/nodev/nosuid, verified as the sole writable mount, and discarded on exit. No blocking gap found."
+    },
+    {
+      "fstype": "ramfs",
+      "scope": "Linux 6.1\u20137.x mainline & all distro defaults (fs/ramfs/inode.c, fs/ramfs/file-mmu.c; unconditional built-in; used for rootfs/initramfs and operator in-memory mounts).",
+      "reachable_ops": "read: generic_file_read_iter, generic_file_splice_read, simple_dir_operations (readdir), simple_lookup, readlink; touch_atime() skipped under MOUNT_ATTR_RDONLY.; metadata: stat/lstat/statx/statfs only. ramfs implements no xattrs, no fileattr_get/set, no quotas; all VFS metadata mutators are seccomp-denied (EPERM) and RO-blocked (EROFS).; ioctl: ramfs_file_operations sets unlocked_ioctl=NULL. Only read-only/per-fd generic VFS ioctls reach VFS; mutating generic ioctls are seccomp-denied or init_user_ns cap-gated.; mmap: generic_file_mmap: MAP_PRIVATE and MAP_SHARED|PROT_READ only; MAP_SHARED|PROT_WRITE requires FMODE_WRITE (blocked by RO mount + Landlock). ramfs implements no fallocate (MADV_REMOVE returns -EOPNOTSUPP/-EACCES).; fsync: noop_fsync (pure kernel no-op).",
+      "delegation_and_backing": "Pure non-swappable kernel page cache and dcache. Zero delegation to userspace, firmware, swap, network, or another filesystem. Unbounded-RAM DoS cannot occur because host ramfs mounts are RO and mounting a new ramfs is blocked by seccomp + dropped CAP_SYS_ADMIN.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,261-263,273-283 (readSafeFstypes; SAFE-DROP=ramfs mutation seam tested by cover_e2e_test.go:129-145)",
+        "src/gate/confine/namespace_linux.go:44-56 (recursive MOUNT_ATTR_RDONLY|MOUNT_ATTR_NODEV|MOUNT_ATTR_NOSUID)",
+        "src/gate/confine/selfcheck_linux.go:90-115 (verifies ro, nosuid, nodev, non-propagating)",
+        "src/gate/confine/landlock_linux.go:14-56,118,141-173 (read-only beneath /, denying WRITE_FILE/REMOVE_*/MAKE_*/REFER/TRUNCATE/IOCTL_DEV/RESOLVE_UNIX)",
+        "src/gate/confine/seccomp_args_linux.go:13,32-59,83-114,128-149 & syscall_table_linux.go:102-106,144,167,177-178,200-202,209-211,247,272-273,280,292,353-358,367,377,388,391-392,394 (denies metadata mutators, fileattr ioctls, mount/fsopen syscalls, F_SETPIPE_SZ, LOCK_EX, AF_UNIX)"
+      ],
+      "accepted_residuals": [
+        "FIFO drain by reading (docs/THREAT-MODEL.md:399-402; docs/BUILD-PLAN.md:1075)",
+        "Shared file locks (docs/THREAT-MODEL.md:403-405; docs/BUILD-PLAN.md:1075)",
+        "inotify/fanotify read notifications (docs/THREAT-MODEL.md:427-428; docs/BUILD-PLAN.md:1078)",
+        "External rename/mount exposure race (docs/THREAT-MODEL.md:393-398; docs/BUILD-PLAN.md:1076)",
+        "Daemon-read Unix sockets below ABI 9/6: R-L2-SOCKET-BELOW-ABI9, R-L2-ABSTRACT-BELOW-ABI6 (docs/THREAT-MODEL.md:448-452)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Minimalist kernel page-cache filesystem with no ioctl/xattr/fallocate/delegation surface; host mounts are fully sealed by RO+NODEV+NOSUID mount, Landlock, and seccomp, and fresh ramfs mounts are blocked. No gaps found."
+    },
+    {
+      "fstype": "devtmpfs",
+      "scope": "Linux 6.1\u20137.x mainline & all server distro defaults (drivers/base/devtmpfs.c; CONFIG_DEVTMPFS=y, backed internally by shmem_init_fs_context under CONFIG_TMPFS or ramfs_init_fs_context; mounted at /dev).",
+      "reachable_ops": "read: Directory listing, stat/lstat/statx/readlink/O_PATH on /dev entries. Opening ANY char/block device node on /dev (including /dev/ptmx, /dev/fuse, /dev/mem, /dev/kmsg, /dev/pmsg0, /dev/sda, /dev/nvme*, /dev/tty*, /dev/kvm, /dev/net/tun) fails with -EACCES in fs/namei.c:may_open()->may_open_dev() (MNT_NODEV) before chrdev_open()/blkdev_open(). ONLY the 6 single-inode bind-mounted devices (devNodes: null, zero, full, random, urandom, tty) clear MOUNT_ATTR_NODEV: /dev/null is writable (write_null discards bytes, read returns EOF); /dev/zero, /dev/full, /dev/random, /dev/urandom are O_RDONLY-only (Landlock denies WRITE_FILE, blocking entropy-pool write injection; Linux 6.1\u20137.x ChaCha20 CRNG reads never deplete entropy); /dev/tty returns -ENXIO in tty_open_current_tty() because establishSession() calls setsid() detaching ctty.; metadata: stat/lstat/statx/statfs only. All metadata mutators (chmod*/chown*/utime*/setxattr*/file_setattr, FS_IOC_SETFLAGS/FS_IOC_FSSETXATTR) are seccomp-denied (EPERM); /dev and all 6 bind mounts keep MOUNT_ATTR_RDONLY (EROFS for ftruncate/dir mutations).; ioctl: Blocked by MNT_NODEV on all non-rebound devices. On the 6 rebound devices: Landlock ABI>=5 blocks IOCTL_DEV on {zero,full,random,urandom,tty} (granted only on /dev/null). On ABI 1\u20134 (no IOCTL_DEV): null_fops/zero_fops/full_fops have no unlocked_ioctl (-ENOTTY); random_ioctl (drivers/char/random.c) allows only read-only RNDGETENTCNT unprivileged while RNDADDTOENTCNT/RNDADDENTROPY/RNDZAPENTCNT/RNDCLEARPOOL/RNDRESEEDCRNG all require capable(CAP_SYS_ADMIN) in init_user_ns (-EPERM); /dev/tty cannot be opened (-ENXIO after setsid()). Generic VFS mutating/async-owner ioctls and TIOCSTI/TIOCLINUX are seccomp-denied.; mmap: /dev/zero (mmap_zero) maps private zero pages or anonymous private shmem (shmem_zero_setup) with zero host impact; null/full/random/urandom/tty have no .mmap (-ENODEV); regular files on devtmpfs follow shmem RO mmap rules.; fsync: noop_fsync on regular files; -EINVAL on char devices.",
+      "delegation_and_backing": "Backed by in-kernel shmem (or ramfs) populated by kernel devtmpfsd thread. No userspace, firmware, or network delegation. Non-safe submounts under /dev (e.g., /dev/mqueue, /dev/hugepages) are covered by coverMounts() with empty RO/noexec/nodev tmpfs; /dev/shm is overmounted by private scratch tmpfs; /dev/pts is separately audited.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273-283 (readSafeFstypes)",
+        "src/gate/confine/namespace_linux.go:13,44-56 (devNodes = {null,zero,full,random,urandom,tty}; recursive MOUNT_ATTR_RDONLY|MOUNT_ATTR_NODEV|MOUNT_ATTR_NOSUID on /dev)",
+        "src/gate/confine/namespace_linux.go:58-83 (bindDevNodes: Lstat S_IFCHR check, MS_BIND onto self, clears ONLY MOUNT_ATTR_NODEV on the 6 nodes)",
+        "src/gate/confine/covers_linux.go:92-102,125-257 (uncoverable guard for /dev/shm & 6 devNodes; covers unsafe submounts under /dev)",
+        "src/gate/confine/selfcheck_linux.go:90-115,126-148 (verifies /dev is ro+nosuid+nodev and only the 6 S_IFCHR device mount IDs omit nodev)",
+        "src/gate/confine/landlock_linux.go:38-40,52-72,104-121,188-212 & spec_linux.go:418-420 (writableSet allows WRITE_FILE/IOCTL_DEV only on /dev/shm and /dev/null; denies WRITE_FILE on {zero,full,random,urandom,tty} and host FIFOs; denies IOCTL_DEV on all non-writable devices at ABI>=5)",
+        "src/gate/confine/lifecycle_linux.go:27-42 & spec_linux.go:349,375,473-478 & src/gate/confined_execution.go:67,87-95 (setsid() detaches ctty so /dev/tty returns ENXIO; stdin=/dev/null, stdout/stderr=pipes, close_range(3..MAX) prevents inherited device/tty fds)",
+        "src/gate/confine/caps_linux.go:74-116 & spec_linux.go:105-136 (child userns + dropped caps block init_user_ns CAP_SYS_ADMIN random_ioctl mutators and CAP_MKNOD)",
+        "src/gate/confine/seccomp_args_linux.go:83-114,128-149 & syscall_table_linux.go:102-106,144,177-178,200-202,209-211,247,272-273,280,292,353-358,363,367,377,388,391-392,394 (blocks TIOCSTI/TIOCLINUX/TIOCSPGRP/FIOSETOWN/SIOCSPGRP, metadata mutators, mount syscalls, PIDFD_GETFD, AF_UNIX)"
+      ],
+      "accepted_residuals": [
+        "FIFO drain by reading on any host FIFO under /dev (docs/THREAT-MODEL.md:399-402; docs/BUILD-PLAN.md:1075)",
+        "External rename/mount exposure race (docs/THREAT-MODEL.md:393-398; docs/BUILD-PLAN.md:1076)",
+        "Daemon-read Unix sockets below ABI 9/6 e.g. /dev/log symlink target: R-L2-SOCKET-BELOW-ABI9, R-L2-ABSTRACT-BELOW-ABI6 (docs/THREAT-MODEL.md:448-452)",
+        "inotify/fanotify read notifications (docs/THREAT-MODEL.md:427-428; docs/BUILD-PLAN.md:1078)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "All non-allowlisted device nodes on devtmpfs are blocked before driver open by MNT_NODEV; the 6 rebound devices are verified read-safe across Landlock ABI 1\u20139+ (tested by L-DEV-OPEN, L-DEVNODE-WRITE, L-TTY-STATE). Minor defense-in-depth hardening notes (not exploitable under the threat model because /dev is root-owned): (1) bindDevNodes() (namespace_linux.go:64-74) and selfcheckMounts() (selfcheck_linux.go:127-145) verify S_IFCHR but do not assert expected major:minor st.Rdev (1:3, 1:5, 1:7, 1:8, 1:9, 5:0); (2) selfcheckMounts() (selfcheck_linux.go:140-144) records devices[pathMountID('/dev/'+node)]=true without asserting that ID != pathMountID('/dev') (harmless in intact code since bindDevNodes always creates per-file bind mounts, but tightening it prevents a hypothetical dual-fault P-DEV-SIX+P-NODEV bypass of selfcheckMountFlags)."
+    },
+    {
+      "fstype": "devpts",
+      "scope": "Linux 6.1\u20137.x mainline & all server distro defaults (fs/devpts/inode.c, drivers/tty/pty.c, drivers/tty/tty_io.c; CONFIG_UNIX98_PTYS=y, multiple instances always enabled; mounted at /dev/pts and any container devpts mounts).",
+      "reachable_ops": "read: Directory readdir (simple_dir_operations), lookup (simple_dir_inode_operations \u2014 lookup ONLY, no create/mkdir/mknod/unlink/rename/symlink), stat/lstat/statx/statfs, open(O_PATH) on /dev/pts/ptmx and /dev/pts/<N> (needed by ps/who/w). Opening /dev/pts/ptmx (c 5:2) or any PTY slave /dev/pts/<N> (c 136:N) with O_RDONLY/O_WRONLY/O_RDWR is BLOCKED with -EACCES by MNT_NODEV in fs/namei.c:may_open()->may_open_dev() BEFORE chrdev_open()/ptmx_open()/pty_open(), so neither PTY allocation nor cross-session PTY read/write is reachable. Reopening an O_PATH fd via /proc/self/fd/N hits the same MNT_NODEV check (-EACCES).; metadata: stat/lstat/statx/statfs only. Metadata mutators seccomp-denied (EPERM) and RO-blocked (EROFS).; ioctl: Unreachable on any devpts node because MNT_NODEV blocks opening /dev/pts/ptmx and /dev/pts/<N> (O_PATH fds reject ioctl with -EBADF), and sshgate-gate never passes a PTY on stdin/stdout/stderr (confined_execution.go:67,87-95; authorized_keys restrict,no-pty). Consequently ptmx_open, TIOCGPTPEER, TIOCSPTLCK, TCSETS*, TIOCSWINSZ, TIOCEXCL, TIOCSETD, TIOCSTI, TIOCLINUX, TIOCSPGRP, TIOCSCTTY cannot target any host PTY. Defense-in-depth: Landlock ABI>=5 denies IOCTL_DEV on /, and seccomp explicitly denies TIOCSTI (0x5412), TIOCLINUX (0x541c), TIOCSPGRP (0x5410), FIOSETOWN (0x8901), SIOCSPGRP (0x8902); VHANGUP (syscall 153) requires init_user_ns CAP_SYS_TTY_CONFIG and a ctty.; mmap: Unreachable (device open blocked by MNT_NODEV; tty_fops has no .mmap).; fsync: Unreachable (device open blocked by MNT_NODEV).",
+      "delegation_and_backing": "Pure in-memory kernel pseudo-filesystem (pts_fs_info IDA allocator + simple_dir_*). Zero userspace, firmware, or network delegation. Because MNT_NODEV blocks open() before chrdev_open(), TTY line-discipline drivers are never entered via devpts.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273-283 (readSafeFstypes)",
+        "src/gate/confine/namespace_linux.go:44-56 (recursive MOUNT_ATTR_RDONLY|MOUNT_ATTR_NODEV|MOUNT_ATTR_NOSUID on /dev/pts and all devpts mounts; neither /dev/ptmx nor /dev/pts/* is in devNodes at :13)",
+        "src/gate/confine/selfcheck_linux.go:90-115 (verifies every devpts mount has ro, nosuid, nodev)",
+        "src/gate/confine/landlock_linux.go:38-40,52-56,118 (denies WRITE_FILE at all ABIs and IOCTL_DEV at ABI>=5 beneath /)",
+        "src/gate/confine/seccomp_args_linux.go:83-96 & syscall_table_linux.go:102-106,144,177-178,200-202,209-211,247,272-273,280,292,353-358,363,367,377,388,391-392,394 (blocks TIOCSTI, TIOCLINUX, TIOCSPGRP, FIOSETOWN, SIOCSPGRP, metadata mutators, mount/fsopen newinstance devpts, PIDFD_GETFD)",
+        "src/gate/confine/lifecycle_linux.go:27-42 & spec_linux.go:349,375,473-478 & src/gate/confined_execution.go:67,87-95 (setsid(), /dev/null stdin, pipe stdout/stderr, close_range(3..MAX); authorized_keys restrict,no-pty at docs/THREAT-MODEL.md:634-644)"
+      ],
+      "accepted_residuals": [
+        "External rename/mount exposure race (docs/THREAT-MODEL.md:393-398; docs/BUILD-PLAN.md:1076)",
+        "inotify/fanotify read notifications (docs/THREAT-MODEL.md:427-428; docs/BUILD-PLAN.md:1078)",
+        "Kernel bugs (docs/THREAT-MODEL.md:432; docs/BUILD-PLAN.md:1073)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Completely read-only and device-inaccessible: MNT_NODEV (verified by selfcheckMountFlags) prevents opening both /dev/pts/ptmx (blocking PTY creation/allocation) and /dev/pts/<N> (blocking cross-session snooping and all terminal ioctls, proven by L-DEV-OPEN and L-TTY-STATE across native and ABI 1), while directory inode ops only expose lookup. Note: below Landlock ABI 5, TCSETS/TIOCSWINSZ/TIOCEXCL rely solely on the MNT_NODEV + pipe-stdio + setsid wall rather than seccomp (intentional per seccomp_test.go:274-283), which is sound in production because sshgate-gate never passes a TTY fd."
+    },
+    {
+      "fstype": "proc",
+      "scope": "Linux 6.1-7.x mainline fs/proc/* (base.c, generic.c, inode.c, proc_sysctl.c, proc_net.c, task_mmu.c, kmsg.c, kcore.c, namespaces.c) plus in-tree extensible proc_create* providers (net/sunrpc/cache.c, drivers/pci/proc.c, arch/x86/kernel/cpu/mtrr/if.c, drivers/hwmon/dell-smm-hwmon.c, security/keys/proc.c, fs/*, net/*) under Ubuntu 22.04/24.04, Debian 12, RHEL 9, and AL2023 default configs. Distinct filesystems mounted under /proc (nfsd, rpc_pipefs, xenfs) are not in readSafeFstypes and are covered; binfmt_misc is reviewed separately.",
+      "reachable_ops": "read: System-wide read-only stats (/proc/{cpuinfo,meminfo,stat,uptime,mounts,mountinfo,net/*,pressure/*}, readable /proc/sys/* knobs, /proc/keys metadata scoped by seq_user_ns, /proc/sysvipc/* scoped to jailed empty CLONE_NEWIPC) and per-PID non-ptrace files (/proc/<pid>/{cmdline,stat,status,comm,cgroup,mountinfo,limits,attr/current}). Cross-process sensitive files (/proc/<pid>/{mem,environ,fd/*,fdinfo/*,exe,root,cwd,ns/*,maps,smaps,pagemap,auxv,map_files/*,syscall,stack,io}) are BLOCKED for all outside PIDs (both non-root and root SSH) by cap_ptrace_access_check() cross-userns check; same-userns shim (__jail) is blocked by PR_SET_DUMPABLE=0 + dropped CAP_SYS_PTRACE. /proc/kmsg (kmsg_open -> SYSLOG_ACTION_OPEN -> capable(CAP_SYSLOG) in init_user_ns, even when dmesg_restrict=0) and /proc/kcore (open_kcore -> capable(CAP_SYS_RAWIO) in init_user_ns) are denied even for root SSH. Write-only /proc/sysrq-trigger (0200), /proc/sys/vm/{drop_caches,compact_memory}, and all writes to /proc/sys/* or /proc/self/* (comm, attr/*, clear_refs, oom_score_adj, uid_map) are blocked with EROFS/EACCES. Extensible provider caveat: if sunrpc/nfsd is loaded, root SSH (uid=0 mapped 0->0) passes DAC 0600 on /proc/net/rpc/<cache>/channel O_RDONLY open (cache_open has no capable() check).; metadata: stat/statx/lstat/getdents/readlink on non-ptrace links work; all metadata-mutating syscalls (chmod/chown/utime/xattr/file_setattr) are denied by seccomp, MOUNT_ATTR_RDONLY, and Landlock.; ioctl: Reached on O_RDONLY S_IFREG fds for non-denylisted ioctl numbers (Landlock IOCTL_DEV applies only to S_IFCHR/S_IFBLK; seccomp filter:ioctl is a targeted denylist). Audited mainline .proc_ioctl handlers: PAGEMAP_SCAN (/proc/<pid>/pagemap, 6.7+) is gated by ptrace_may_access (self/jailed children only); proc_bus_pci_ioctl (/proc/bus/pci/*) only toggles per-fd flags or returns domain number; mtrr_ioctl (/proc/mtrr) requires capable(CAP_SYS_ADMIN) in init_user_ns + FMODE_WRITE; i8k_ioctl (/proc/i8k, CONFIG_I8K) requires capable(CAP_SYS_ADMIN) in init_user_ns under default restricted=1 (non-default restricted=0 or unguarded out-of-tree module .proc_ioctl is outside default mainline scope).; mmap: VFS do_mmap rejects PROT_WRITE|MAP_SHARED without FMODE_WRITE (-EACCES). Mainline .proc_mmap handlers: /proc/bus/pci/* requires capable(CAP_SYS_RAWIO) in init_user_ns; /proc/vmcore is read-only.; fsync: No .fsync on proc_ops/file_operations -> returns -EINVAL.",
+      "delegation_and_backing": "In-kernel pseudo-fs over task/kernel/driver state; no userspace filesystem daemon. Specific extensible-provider finding: when sunrpc/nfsd is loaded, /proc/net/rpc/<cache>/channel (net/sunrpc/cache.c, mode 0600 root:root) is a kernel-to-daemon upcall queue inside procfs. Opening O_RDONLY as root SSH executes cache_open() without capable(), incrementing cd->readers (flipping cache_listeners_exist() true while held open, which can make unserviced cache misses defer instead of fail-fast) and attaching a cache_reader cursor. It cannot steal upcalls from an active rpc.mountd/rpc.idmapd (multi-reader queue via list_move) and cannot inject downcalls (write blocked by RO mount + Landlock). /proc/self/fd/* carries only fds 0/1/2 after closeInheritedFDs().",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273,283",
+        "src/gate/confine/namespace_linux.go:21-26,44-56",
+        "src/gate/confine/covers_linux.go:125-257",
+        "src/gate/confine/landlock_linux.go:14-56,104-173,215-226",
+        "src/gate/confine/spec_linux.go:105-136,152,349,473-485",
+        "src/gate/confine/caps_linux.go:24-32,74-116",
+        "src/gate/confine/validate_linux.go:126-152",
+        "src/gate/confine/selfcheck_linux.go:26-115,153-211",
+        "src/gate/confine/seal_linux.go:11-13",
+        "src/gate/cmd/sshgate-gate/readjail.go:30,38-43",
+        "src/gate/confine/seccomp_linux.go:145-253",
+        "src/gate/confine/seccomp_args_linux.go:10-14,18-114,205-245",
+        "src/gate/confine/syscall_table_linux.go:102-106,113,144,167,174,177-178,200-202,209-211,247,260-262,272-273,280,292,316,318,320,322-323,353-358,360,363,367,373,377,388,391-392,394"
+      ],
+      "accepted_residuals": [
+        "driver-specific proc and sysfs side effects (docs/BUILD-PLAN.md:1078, docs/THREAT-MODEL.md:428)",
+        "data the SSH user can already read (docs/BUILD-PLAN.md:1078-1079, docs/THREAT-MODEL.md:356-359)",
+        "notification events and kernel log lines (docs/BUILD-PLAN.md:1078, docs/THREAT-MODEL.md:427-428)",
+        "page cache and shared machine resources (docs/BUILD-PLAN.md:1074, docs/THREAT-MODEL.md:423-426)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Essential for ps/top/ss/ip, selfcheck, and CleanupDescendants. All writes and cross-process ptrace-gated reads are stopped by MOUNT_ATTR_RDONLY, Landlock RO, CLONE_NEWUSER (cap_ptrace_access_check + zero init_user_ns caps), sealShim, and seccomp. Concrete caveats carried into Phase 6 closure notes: (1) root-only /proc/net/rpc/*/channel O_RDONLY cache_open() cd->readers++ side effect when sunrpc/nfsd is loaded (falls under driver-specific proc side effects; non-destructive to active daemons and write-blocked); (2) Landlock IOCTL_DEV does not cover S_IFREG /proc files and seccomp ioctl is a denylist, so positive safety covers mainline default configs."
+    },
+    {
+      "fstype": "sysfs",
+      "scope": "Linux 6.1-7.x mainline fs/sysfs/* and fs/kernfs/* plus in-tree driver attribute/bin_attribute providers under Ubuntu 22.04/24.04, Debian 12, RHEL 9, and AL2023 default configs. Distinct mounts under /sys (debugfs, tracefs, securityfs, efivarfs, bpf, configfs, resctrl) are excluded from readSafeFstypes and covered by coverMounts; cgroup, cgroup2, fusectl, selinuxfs, and pstore are audited separately.",
+      "reachable_ops": "read: Dispatches via kernfs_file_fops -> kernfs_fop_read_iter -> sysfs_kf_seq_show / sysfs_kf_read / sysfs_kf_bin_read. All .store and bin_attribute.write mutators (/sys/power/*, unbind/bind, drivers_probe, uevent, PCI rescan/remove, rom enable, cpufreq/LEDs, devcoredump free) are blocked by MOUNT_ATTR_RDONLY (EROFS) and Landlock RO (EACCES). PCI extended config space (>=64 bytes) and I/O port resources additionally require capable(CAP_SYS_ADMIN)/capable(CAP_SYS_RAWIO) in init_user_ns.; metadata: stat/statx/lstat/getdents/readlink permitted; metadata mutations and dir create/remove blocked by seccomp, MOUNT_ATTR_RDONLY, and Landlock.; ioctl: Unsupported at filesystem layer: kernfs_file_fops (fs/kernfs/file.c) defines NO .unlocked_ioctl or .compat_ioctl -> returns -ENOTTY.; mmap: Supported via kernfs_fop_mmap -> sysfs_kf_bin_mmap -> bin_attribute.mmap. VFS do_mmap rejects PROT_WRITE|MAP_SHARED without FMODE_WRITE (-EACCES) and clears VM_MAYWRITE. PCI resource* BARs require capable(CAP_SYS_RAWIO) in init_user_ns (denied even for root SSH); root-only p2pdma/allocate (transient, freed on unmap) and vmbus ring (RO when bound to uio_hv_generic) fall under accepted residuals.; fsync: kernfs_file_fops.fsync = noop_fsync (no-op).",
+      "delegation_and_backing": "Pure in-kernel kernfs backed by driver kobjects; no userspace daemon delegation on O_RDONLY. Driver .show() / bin_attribute.read() callbacks can trigger hardware register reads, clear-on-read hardware counters, or pm_runtime_get_sync() device wakeups.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273,283",
+        "src/gate/confine/namespace_linux.go:21-26,44-56",
+        "src/gate/confine/covers_linux.go:125-257",
+        "src/gate/confine/landlock_linux.go:14-56,104-173",
+        "src/gate/confine/spec_linux.go:105-136",
+        "src/gate/confine/caps_linux.go:24-32,74-116",
+        "src/gate/confine/selfcheck_linux.go:90-211",
+        "src/gate/confine/seccomp_args_linux.go:83-114",
+        "src/gate/confine/syscall_table_linux.go:102-106,144,167,177-178,200-202,209-211,247,272-273,280,292,353-358,367,377,388,391-392,394"
+      ],
+      "accepted_residuals": [
+        "driver-specific proc and sysfs side effects (docs/BUILD-PLAN.md:1078, docs/THREAT-MODEL.md:428)",
+        "page cache and shared machine resources (docs/BUILD-PLAN.md:1074, docs/THREAT-MODEL.md:423-426)",
+        "data the SSH user can already read (docs/BUILD-PLAN.md:1078-1079, docs/THREAT-MODEL.md:356-359)",
+        "notification events and kernel log lines (docs/BUILD-PLAN.md:1078, docs/THREAT-MODEL.md:427-428)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Required for device/network/storage diagnostics and for backingInspector/mount hierarchy under /sys. kernfs exposes zero custom ioctls, all writes are stopped by MOUNT_ATTR_RDONLY + Landlock RO, PCI BAR mmap/extended-config are blocked by init_user_ns CAP_SYS_RAWIO/CAP_SYS_ADMIN checks, and driver .show()/.read() hardware side effects plus transient root-only P2PDMA/VMBus RO mmap fall within already-accepted residuals."
+    },
+    {
+      "fstype": "cgroup",
+      "scope": "Linux 6.1-7.x mainline kernel/cgroup/cgroup.c, kernel/cgroup/cgroup-v1.c, and all v1 controllers (cpu, cpuacct, cpuset, memory, blkio, pids, rdma, hugetlb, misc, freezer, devices, net_cls, net_prio, perf_event, debug, named hierarchies) on Ubuntu 22.04/24.04, Debian 12, RHEL 9, and AL2023.",
+      "reachable_ops": "read: Dispatches via kernfs_file_fops -> cgroup_kf_ops / cgroup_kf_single_ops. Exposes read-only hierarchy membership and controller stats/limits. All mutators (tasks, cgroup.procs, release_agent, cgroup.event_control, memory.force_empty, freezer.state, devices.{allow,deny}, resource limits, mkdir/rmdir) are blocked by MOUNT_ATTR_RDONLY (EROFS) and Landlock RO (EACCES).; metadata: stat/statx/lstat/getdents permitted; mkdir/rmdir/chmod/chown/xattr blocked by seccomp, MOUNT_ATTR_RDONLY, and Landlock.; ioctl: Unsupported: kernfs_file_fops defines NO .unlocked_ioctl or .compat_ioctl -> returns -ENOTTY.; mmap: Unsupported: cgroup_kf_ops and cgroup_kf_single_ops define NO .mmap -> returns -ENODEV.; fsync: kernfs_file_fops.fsync = noop_fsync (no-op).",
+      "delegation_and_backing": "Pure in-kernel kernfs over cgroup subsystem state. Zero userspace delegation on O_RDONLY.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273,283",
+        "src/gate/confine/namespace_linux.go:21-26,44-56",
+        "src/gate/confine/landlock_linux.go:14-56,104-173",
+        "src/gate/confine/spec_linux.go:105-136",
+        "src/gate/confine/caps_linux.go:24-32,74-116",
+        "src/gate/confine/selfcheck_linux.go:90-211",
+        "src/gate/confine/syscall_table_linux.go:102-106,144,167,177-178,200-202,209-211,247,272-273,280,292,353-358,367,377,388,391-392,394"
+      ],
+      "accepted_residuals": [
+        "data the SSH user can already read (docs/BUILD-PLAN.md:1078-1079, docs/THREAT-MODEL.md:356-359)",
+        "notification events and kernel log lines (docs/BUILD-PLAN.md:1078, docs/THREAT-MODEL.md:427-428)",
+        "page cache and shared machine resources (docs/BUILD-PLAN.md:1074, docs/THREAT-MODEL.md:423-426)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Clean positive verification across all v1 controllers: zero ioctl/mmap surface, zero userspace delegation on O_RDONLY, all mutators blocked by MOUNT_ATTR_RDONLY + Landlock RO."
+    },
+    {
+      "fstype": "cgroup2",
+      "scope": "Linux 6.1-7.x mainline kernel/cgroup/cgroup.c and all v2 controllers (cpu, cpuset, memory, io, pids, rdma, hugetlb, misc, dmem [6.14+], debug, PSI cpu/memory/io.pressure) on Ubuntu 22.04/24.04, Debian 12, RHEL 9, and AL2023.",
+      "reachable_ops": "read: Dispatches via kernfs_file_fops -> cgroup_kf_ops / cgroup_kf_single_ops. Exposes read-only cgroup.* and controller telemetry. All mutators (cgroup.kill [0200], cgroup.freeze write, migration, subtree_control, memory.reclaim, limits, mkdir/rmdir, PSI trigger registration) are blocked by MOUNT_ATTR_RDONLY (EROFS) and Landlock RO (EACCES).; metadata: stat/statx/lstat/getdents/poll permitted; mkdir/rmdir/chmod/chown/xattr blocked by seccomp, MOUNT_ATTR_RDONLY, and Landlock.; ioctl: Unsupported: kernfs_file_fops defines NO .unlocked_ioctl or .compat_ioctl -> returns -ENOTTY.; mmap: Unsupported: NO .mmap -> returns -ENODEV.; fsync: kernfs_file_fops.fsync = noop_fsync (no-op).",
+      "delegation_and_backing": "Pure in-kernel kernfs; zero userspace delegation on O_RDONLY.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273,283",
+        "src/gate/confine/namespace_linux.go:21-26,44-56",
+        "src/gate/confine/landlock_linux.go:14-56,104-173",
+        "src/gate/confine/spec_linux.go:105-136",
+        "src/gate/confine/caps_linux.go:24-32,74-116",
+        "src/gate/confine/selfcheck_linux.go:90-211",
+        "src/gate/confine/syscall_table_linux.go:102-106,144,167,177-178,200-202,209-211,247,272-273,280,292,353-358,367,377,388,391-392,394"
+      ],
+      "accepted_residuals": [
+        "data the SSH user can already read (docs/BUILD-PLAN.md:1078-1079, docs/THREAT-MODEL.md:356-359)",
+        "notification events and kernel log lines (docs/BUILD-PLAN.md:1078, docs/THREAT-MODEL.md:427-428)",
+        "page cache and shared machine resources (docs/BUILD-PLAN.md:1074, docs/THREAT-MODEL.md:423-426)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Required unified cgroup hierarchy on all target distros. Clean positive verification across all v2 controllers including 6.14+ dmem and PSI: zero ioctl/mmap surface, zero userspace delegation, all mutators blocked by MOUNT_ATTR_RDONLY + Landlock RO."
+    },
+    {
+      "fstype": "pstore",
+      "scope": "Linux 6.1\u20137.x mainline & all server distro defaults (fs/pstore/inode.c, fs/pstore/platform.c; CONFIG_PSTORE=y; backends: efi-pstore [drivers/firmware/efi/efi-pstore.c], ACPI ERST [drivers/acpi/apei/erst.c], ramoops [fs/pstore/ram.c], pstore_blk/pstore_zone; mounted at /sys/fs/pstore).",
+      "reachable_ops": "read: pstore_file_operations = {.open = pstore_file_open, .read = pstore_file_read, .llseek = pstore_file_llseek, .release = seq_release}. CRITICAL VERIFICATION: pstore_file_open(), pstore_file_read(), and seq_release() NEVER invoke any backend callback (psi->open/read/close/erase/write). All crash/dmesg/console/ftrace records are pre-fetched into kernel RAM (struct pstore_private -> record->buf, already decompressed) by pstore_get_backend_records() at backend registration, mount (pstore_fill_super), or kernel background timer (pstore_timer_func); user reads copy solely from RAM via simple_read_from_buffer() or seq_read(). No .write/.write_iter exists.; metadata: pstore_dir_inode_operations = {.lookup = simple_lookup, .unlink = pstore_unlink}. NO create/mkdir/mknod/symlink/link/rename/rmdir/xattr callbacks exist. CRITICAL MUTATOR: pstore_unlink() invokes ps->psi->erase(ps->record), which DOES call into firmware/EFI NVRAM (efivar_entry_remove/SetVariable), ACPI ERST (erst_clear), ramoops, or pstore_blk to permanently erase crash records. Both MOUNT_ATTR_RDONLY (do_unlinkat -> mnt_want_write -> -EROFS) and Landlock (LANDLOCK_ACCESS_FS_REMOVE_FILE -> security_path_unlink -> -EACCES) stop unlink BEFORE vfs_unlink() -> pstore_unlink(). Metadata mutators (chmod*/chown*/utime*/setxattr*/file_setattr) are seccomp-denied (EPERM) and RO-blocked (EROFS).; ioctl: pstore_file_operations defines no unlocked_ioctl/compat_ioctl; generic VFS mutating ioctls are seccomp-denied or cap-gated.; mmap: Not supported (.mmap=NULL -> -ENODEV).; fsync: Not supported (.fsync=NULL -> -EINVAL).",
+      "delegation_and_backing": "Backend storage may be UEFI NVRAM (efi-pstore), ACPI ERST, reserved RAM (ramoops), or block zone (pstore_blk), BUT zero backend/firmware calls are reachable from a jailed read: (1) open/read/readdir/stat read only pre-populated kernel RAM pstore_private buffers; (2) unlink -> psi->erase() is blocked pre-callback by RO mount + Landlock REMOVE_FILE; (3) fresh mount -t pstore -> pstore_fill_super() -> pstore_get_backend_records() is blocked by seccomp MOUNT/FSOPEN/FSMOUNT deny + dropped CAP_SYS_ADMIN + lack of FS_USERNS_MOUNT; (4) pstore's userspace-writable character device /dev/pmsg0 (fs/pstore/pmsg.c) lives on devtmpfs, not pstore, and is blocked by MOUNT_ATTR_NODEV + Landlock WRITE_FILE.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273-283 (readSafeFstypes)",
+        "src/gate/confine/namespace_linux.go:44-56 (recursive MOUNT_ATTR_RDONLY|MOUNT_ATTR_NODEV|MOUNT_ATTR_NOSUID on /sys/fs/pstore; blocks do_unlinkat -> mnt_want_write with EROFS before pstore_unlink -> psi->erase)",
+        "src/gate/confine/selfcheck_linux.go:90-115 (verifies /sys/fs/pstore is ro, nosuid, nodev)",
+        "src/gate/confine/landlock_linux.go:19,30-56,118,141-173 (handles LANDLOCK_ACCESS_FS_REMOVE_FILE and omits it from / readRights -> blocks unlink with EACCES before pstore_unlink)",
+        "src/gate/confine/syscall_table_linux.go:102-106,144,167,177-178,200-202,209-211,247,272-273,280,292,353-358,367,377,388,391-392,394 (blocks metadata mutators and mount/fsopen/fsmount so pstore_fill_super cannot be triggered)",
+        "src/gate/confine/caps_linux.go:74-116 & spec_linux.go:105-136 (child userns + dropped CAP_SYS_ADMIN)"
+      ],
+      "accepted_residuals": [
+        "inotify/fanotify read notifications (docs/THREAT-MODEL.md:427-428; docs/BUILD-PLAN.md:1078)",
+        "Data the SSH user can already read (docs/THREAT-MODEL.md:356-359; docs/BUILD-PLAN.md:1078-1079)",
+        "External rename/mount exposure race (docs/THREAT-MODEL.md:393-398; docs/BUILD-PLAN.md:1076)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Despite pstore's firmware/EFI/ACPI backing, reads/opens/seeks never touch the backend (serving purely from pre-cached kernel RAM in pstore_private), and the sole backend-mutating VFS entrypoint (pstore_unlink -> psi->erase) is double-walled pre-callback by MOUNT_ATTR_RDONLY (EROFS) and Landlock REMOVE_FILE (EACCES). Mounting a fresh pstore instance and opening /dev/pmsg0 are independently blocked. Minor test-coverage note: no dedicated pstore unlink/read e2e leg exists yet (walls are currently covered by generic P-RO, P-LL-FS, and P-SELFCHECK-MOUNTS proofs)."
+    },
+    {
+      "fstype": "binfmt_misc",
+      "scope": "Linux 6.1-7.x mainline fs/binfmt_misc.c on Ubuntu 22.04/24.04, Debian 12, RHEL 9, and AL2023.",
+      "reachable_ops": "read: status (0644) and <entry> (0644) read metadata only; register (0200) has no .read handler and open(O_RDONLY) has no side effect. All writes are blocked by MOUNT_ATTR_RDONLY (EROFS) and Landlock RO (EACCES).; metadata: stat/statx/lstat/getdents permitted; unlink/chmod/chown/xattr blocked by seccomp, MOUNT_ATTR_RDONLY, and Landlock.; ioctl: Unsupported -> -ENOTTY.; mmap: Unsupported -> -ENODEV.; fsync: Unsupported -> -EINVAL.",
+      "delegation_and_backing": "Filesystem reads are strictly in-kernel with zero delegation. On execve(), root-registered F-flag entries retain an open struct file *interp_file pinned at registration time (already accepted residual and characterized by legBinfmtFixed). C-flag elevation is neutralized by MOUNT_ATTR_NOSUID + NoNewPrivs; unprivileged userns mounting is blocked by seccomp + dropped CAP_SYS_ADMIN.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,270-275,283",
+        "src/gate/confine/mounts_linux.go:205-225",
+        "src/gate/confine/covers_linux.go:121-122,125-257",
+        "src/gate/confine/namespace_linux.go:21-26,44-56",
+        "src/gate/confine/landlock_linux.go:14-56,104-173",
+        "src/gate/confine/caps_linux.go:24-32,74-116",
+        "src/gate/confine/selfcheck_linux.go:90-211",
+        "src/gate/confine/syscall_table_linux.go:102-106,167,177-178,353-358,367,392"
+      ],
+      "accepted_residuals": [
+        "root-registered fixed binfmt_misc interpreters (docs/BUILD-PLAN.md:1076-1077, docs/THREAT-MODEL.md:433-435)",
+        "module autoload (docs/BUILD-PLAN.md:1073, docs/THREAT-MODEL.md:432-433)",
+        "data the SSH user can already read (docs/BUILD-PLAN.md:1078-1079, docs/THREAT-MODEL.md:356-359)",
+        "notification events and kernel log lines (docs/BUILD-PLAN.md:1078, docs/THREAT-MODEL.md:427-428)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "The binfmt_misc mount itself is inert under RO mount + Landlock RO; F-flag interpreter exec and <6.14 binfmt autoload are execve-time accepted residuals."
+    },
+    {
+      "fstype": "fusectl",
+      "scope": "Linux 6.1-7.x mainline fs/fuse/control.c (/sys/fs/fuse/connections) on Ubuntu 22.04/24.04, Debian 12, RHEL 9, and AL2023.",
+      "reachable_ops": "read: waiting (0400), max_background (0600), congestion_threshold (0600) read pure in-kernel struct fuse_conn integers. abort (0200) has only .open=nonseekable_open and .write=fuse_conn_abort_write (inert on O_RDONLY, -EINVAL on read). All writes blocked by MOUNT_ATTR_RDONLY + Landlock RO.; metadata: stat/statx/lstat/getdents permitted; all mutations blocked by seccomp, MOUNT_ATTR_RDONLY, and Landlock.; ioctl: Unsupported -> -ENOTTY.; mmap: Unsupported -> -ENODEV.; fsync: Unsupported -> -EINVAL.",
+      "delegation_and_backing": "Zero delegation to FUSE userspace daemons; actual fuse/fuseblk data mounts are excluded from readSafeFstypes and covered.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273,283",
+        "src/gate/confine/namespace_linux.go:21-26,44-56",
+        "src/gate/confine/landlock_linux.go:14-56,104-173",
+        "src/gate/confine/spec_linux.go:105-136",
+        "src/gate/confine/caps_linux.go:24-32,74-116",
+        "src/gate/confine/selfcheck_linux.go:90-211",
+        "src/gate/confine/syscall_table_linux.go:102-106,144,167,177-178,200-202,209-211,247,272-273,280,292,353-358,367,377,388,391-392,394"
+      ],
+      "accepted_residuals": [
+        "data the SSH user can already read (docs/BUILD-PLAN.md:1078-1079, docs/THREAT-MODEL.md:356-359)",
+        "notification events and kernel log lines (docs/BUILD-PLAN.md:1078, docs/THREAT-MODEL.md:427-428)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Clean positive verification: strictly in-kernel metadata on O_RDONLY, zero FUSE daemon delegation, zero ioctl/mmap surface, abort/tuning writes doubly blocked."
+    },
+    {
+      "fstype": "nsfs",
+      "scope": "Linux 6.1\u20137.x mainline & all distro defaults (fs/nsfs.c, include/uapi/linux/nsfs.h; unconditional built-in; exposed via /proc/<pid>/ns/* and persistent bind mounts such as /run/netns/*, /run/docker/netns/*).",
+      "reachable_ops": "read: open(O_RDONLY)/open(O_PATH), fstat/stat/lstat/statx/fstatfs, readlink (ns_get_name e.g. net:[4026531957]). ns_file_operations implements NO read/read_iter/write/write_iter (-EINVAL) and sets llseek=no_llseek (-ESPIPE). /proc/<other_pid>/ns/* is gated by ptrace_may_access(PTRACE_MODE_READ_FSCREDS) -> -EACCES across userns; bind-mounted nsfs files (e.g., /run/netns/*) may be opened O_RDONLY if DAC/CAP_DAC_READ_SEARCH permits.; metadata: fstat/stat/statx/fstatfs/readlink only; metadata mutators seccomp-denied (EPERM) and RO-blocked (EROFS). listmount/statmount (allowed syscalls 457/458) and listns (allowed syscall 470) are read-only and cap-gated for foreign namespaces.; ioctl: ns_file_operations.unlocked_ioctl = ns_ioctl, validated by nsfs_ioctl_valid(). Audited across Linux 6.1 through 7.x: NS_GET_USERNS (0xb701), NS_GET_PARENT (0xb702), NS_GET_NSTYPE (0xb703), NS_GET_OWNER_UID (0xb704), NS_GET_MNTNS_ID (0xb705, 6.8+), NS_GET_PID_FROM_PIDNS / NS_GET_TGID_FROM_PIDNS / NS_GET_PID_IN_PIDNS / NS_GET_TGID_IN_PIDNS (0xb706\u20130xb709, 6.13/6.14+), NS_MNT_GET_INFO / NS_MNT_GET_NEXT / NS_MNT_GET_PREV (6.12+; NEXT/PREV gated by may_see_all_namespaces() -> ns_capable(CAP_SYS_ADMIN) -> -EPERM), NS_GET_ID (0xb713, 6.18+/7.x). EVERY ns_ioctl command is strictly read-only metadata/hierarchy inspection; zero mutating ioctls exist in nsfs.c. Any nsfd returned by open() or NS_GET_USERNS/NS_GET_PARENT cannot enter a namespace because setns() is seccomp-denied (EPERM).; mmap: Not supported (.mmap=NULL -> -ENODEV).; fsync: Not supported (.fsync=NULL -> -EINVAL).",
+      "delegation_and_backing": "Pure in-kernel ns_common object references. Zero delegation to userspace, firmware, network, or another filesystem. Holding an open nsfs fd pins the referenced namespace's kernel refcount until the fd closes at process exit (standard open-fd pinning, bounded by process exit / R-LIFECYCLE).",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273-283 (readSafeFstypes)",
+        "src/gate/confine/syscall_table_linux.go:320 (SETNS = deny -> EPERM; blocks attaching to any nsfs fd)",
+        "src/gate/confine/seccomp_args_linux.go:10-11,18-31 & syscall_table_linux.go:360 (clone/unshare block all CLONE_NEW* bits; clone3 -> ENOSYS)",
+        "src/gate/confine/syscall_table_linux.go:167,177-178,316,353-358,367,392 (blocks mount/open_tree/move_mount/mount_setattr/open_by_handle_at \u2014 cannot bind-mount or pin namespaces permanently)",
+        "src/gate/confine/namespace_linux.go:44-56 & selfcheck_linux.go:90-115 (nsfs bind mounts remounted ro,nosuid,nodev)",
+        "src/gate/confine/landlock_linux.go:14-56,118 (read-only beneath /)",
+        "src/gate/confine/spec_linux.go:105-136 & caps_linux.go:74-116 (child userns + dropped caps block /proc/<other>/ns/* ptrace_may_access and NS_MNT_GET_NEXT/PREV)"
+      ],
+      "accepted_residuals": [
+        "Best-effort descendant cleanup / R-LIFECYCLE (surviving jailed descendant could keep an opened nsfs fd pinned until killed; docs/THREAT-MODEL.md:414-418; docs/BUILD-PLAN.md:1079)",
+        "Data/metadata the SSH user can already read (docs/THREAT-MODEL.md:356-359; docs/BUILD-PLAN.md:1078-1079)",
+        "External rename/mount exposure race (docs/THREAT-MODEL.md:393-398; docs/BUILD-PLAN.md:1076)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "All nsfs operations and NS_GET_*/NS_MNT_GET_* ioctls through Linux 7.x are strictly read-only, nsfs supports no read/write/mmap/fsync, and setns() plus all mount syscalls are seccomp-denied (verified by seccomp_test.go:172-176). Minor test-coverage note: no live e2e leg exercises opening a bind-mounted nsfs file and verifying setns EPERM (covered only by BPF unit test + selfcheck_linux_test.go:190)."
+    },
+    {
+      "fstype": "selinuxfs",
+      "scope": "Linux 6.1-7.x mainline security/selinux/selinuxfs.c (/sys/fs/selinux) on RHEL 9 and AL2023 defaults (and optional SELinux-enabled hosts).",
+      "reachable_ops": "read: Pure in-kernel O_RDONLY reads on enforce, mls, policyvers, deny_unknown, reject_unknown, checkreqprot, status, policy (AVC SECURITY__READ_POLICY), booleans/*, avc/*, class/*, initial_contexts/*, policy_capabilities/*. All mutators and O_RDWR transaction files (access, create, relabel, user, member, context, validatetrans) blocked with EROFS/EACCES; O_RDONLY read on transaction files returns immediate EOF (0) with no side effect. /sys/fs/selinux/null (S_IFCHR 1:3) blocked by MOUNT_ATTR_NODEV.; metadata: stat/statx/lstat/getdents permitted; all mutations blocked by seccomp, MOUNT_ATTR_RDONLY, and Landlock.; ioctl: Unsupported -> -ENOTTY.; mmap: Only status and policy support mmap; both reject VM_WRITE|VM_MAYWRITE (-EACCES).; fsync: Unsupported -> -EINVAL.",
+      "delegation_and_backing": "Pure in-kernel SELinux security server; zero userspace daemon delegation.",
+      "walls": [
+        "src/gate/confine/fstypes_linux.go:16,273,283",
+        "src/gate/confine/namespace_linux.go:21-26,44-83",
+        "src/gate/confine/landlock_linux.go:14-56,104-173",
+        "src/gate/confine/spec_linux.go:105-136",
+        "src/gate/confine/caps_linux.go:24-32,74-116",
+        "src/gate/confine/selfcheck_linux.go:90-211",
+        "src/gate/confine/seccomp_args_linux.go:129-149",
+        "src/gate/confine/syscall_table_linux.go:102-106,144,167,177-178,200-202,209-211,247,272-273,280,292,353-358,367,377,388,391-392,394"
+      ],
+      "accepted_residuals": [
+        "data the SSH user can already read (docs/BUILD-PLAN.md:1078-1079, docs/THREAT-MODEL.md:356-359)",
+        "notification events and kernel log lines (docs/BUILD-PLAN.md:1078, docs/THREAT-MODEL.md:427-428)",
+        "page cache and shared machine resources (docs/BUILD-PLAN.md:1074, docs/THREAT-MODEL.md:423-426)",
+        "declared fidelity losses (docs/BUILD-PLAN.md:1079)"
+      ],
+      "disposition": "retained",
+      "review_evidence": "Phase 6 \u00a76 positive kernel/codebase source review (Linux 6.1-7.x + src/gate/confine/*_linux.go)",
+      "runtime_evidence": "Covered by P1-P5 test-jail + P6.0/P6.1/P6.2 suites",
+      "fidelity_consequences": "Required for getenforce/sestatus/SELinux-aware read tools on RHEL 9 and AL2023. Strictly read-only under MOUNT_ATTR_RDONLY + MOUNT_ATTR_NODEV + Landlock RO; zero ioctl surface, zero writable mmap, zero userspace delegation."
+    }
+  ]
+}

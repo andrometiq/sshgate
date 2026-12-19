@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -402,5 +404,212 @@ func TestValidation(t *testing.T) {
 		if _, err = loadEntries(t.TempDir(), os.Getenv("SRCMUT")); err == nil || !strings.Contains(err.Error(), "empty selection") {
 			t.Fatal(err)
 		}
+	}
+}
+
+func verifySrcArtifact(t *testing.T, rootDir string, d srcArtifactDigest) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(rootDir, filepath.FromSlash(d.RelPath)))
+	if err != nil {
+		t.Fatalf("read retained artifact %s: %v", d.RelPath, err)
+	}
+	if int64(len(b)) != d.Size {
+		t.Fatalf("artifact %s size=%d want %d", d.RelPath, len(b), d.Size)
+	}
+	sum := sha256.Sum256(b)
+	if hex.EncodeToString(sum[:]) != d.SHA256 {
+		t.Fatalf("artifact %s sha256 mismatch", d.RelPath)
+	}
+	return b
+}
+
+func TestSourceMutationEvidenceRetention(t *testing.T) {
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("detected_retains_baseline_and_mutated_through_cleanup", func(t *testing.T) {
+		evDir := filepath.Join(t.TempDir(), "srcmut-ev-ok")
+		store, err := newSrcEvidenceStore(evDir, root, "P-A")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, cleanup, err := newRunner(root, 5*time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.evidence = store
+		checkErr := r.check(fixtureEntry())
+		cleanup() // Disposable overlay/execwrap cleanup must NOT remove retained evidence.
+		if err := store.finalize(checkErr); err != nil {
+			t.Fatalf("finalize: %v", err)
+		}
+		if checkErr != nil {
+			t.Fatalf("expected detected entry, got %v", checkErr)
+		}
+
+		idxBytes, err := os.ReadFile(filepath.Join(evDir, "evidence-index.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var idx srcEvidenceIndex
+		if err := json.Unmarshal(idxBytes, &idx); err != nil {
+			t.Fatal(err)
+		}
+		if len(idx.Records) != 2 || idx.Records[0].Phase != "baseline" || idx.Records[1].Phase != "mutated" {
+			t.Fatalf("expected baseline + mutated records, got %+v", idx.Records)
+		}
+		for _, rec := range idx.Records {
+			if !rec.JudgmentOK || len(rec.Artifacts) < 5 {
+				t.Fatalf("unexpected record: %+v", rec)
+			}
+			for _, art := range rec.Artifacts {
+				verifySrcArtifact(t, evDir, art)
+			}
+		}
+		var fin srcFinalStatus
+		finBytes, err := os.ReadFile(filepath.Join(evDir, "final-status.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(finBytes, &fin); err != nil {
+			t.Fatal(err)
+		}
+		if !fin.OK {
+			t.Fatalf("final-status not ok: %+v", fin)
+		}
+	})
+
+	t.Run("failed_baseline_records_mutant_not_run", func(t *testing.T) {
+		evDir := filepath.Join(t.TempDir(), "srcmut-ev-basefail")
+		store, err := newSrcEvidenceStore(evDir, root, "P-A")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := testRunner(t)
+		r.evidence = store
+		e := fixtureEntry()
+		// TestG with SKIP_CONTROL=always skips in the unmutated baseline, so
+		// baseline fails and the mutant phase must be recorded as skipped.
+		e.Green = []string{"TestG"}
+		e.Env = map[string]string{"SKIP_CONTROL": "always"}
+		checkErr := r.check(e)
+		if checkErr == nil || !strings.Contains(checkErr.Error(), "baseline:") {
+			t.Fatalf("want baseline failure, got %v", checkErr)
+		}
+		if err := store.finalize(checkErr); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.records) != 2 || store.records[0].Phase != "baseline" || store.records[0].JudgmentOK ||
+			store.records[1].Phase != "mutated" || store.records[1].SkippedReason != "baseline_failed_mutant_not_run" {
+			t.Fatalf("unexpected baseline-fail records: %+v", store.records)
+		}
+		for _, rec := range store.records {
+			for _, art := range rec.Artifacts {
+				verifySrcArtifact(t, evDir, art)
+			}
+		}
+	})
+
+	t.Run("undetected_mutation_retained_with_hashes", func(t *testing.T) {
+		evDir := filepath.Join(t.TempDir(), "srcmut-ev-undetected")
+		store, err := newSrcEvidenceStore(evDir, root, "P-A")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := testRunner(t)
+		r.evidence = store
+		e := fixtureEntry()
+		e.Env = map[string]string{"MODE": "pass"}
+		checkErr := r.check(e)
+		if checkErr == nil || !strings.Contains(checkErr.Error(), "not detected") {
+			t.Fatalf("want not detected, got %v", checkErr)
+		}
+		if err := store.finalize(checkErr); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.records) != 2 || !store.records[0].JudgmentOK || store.records[1].JudgmentOK {
+			t.Fatalf("unexpected undetected records: %+v", store.records)
+		}
+		for _, rec := range store.records {
+			for _, art := range rec.Artifacts {
+				verifySrcArtifact(t, evDir, art)
+			}
+		}
+	})
+}
+
+func TestSourceMutationEvidenceIsolation(t *testing.T) {
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evDir := filepath.Join(t.TempDir(), "srcmut-ev-iso")
+	store, err := newSrcEvidenceStore(evDir, root, "P-A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testRunner(t)
+	r.evidence = store
+
+	// Attempt 1 fails (undetected); Attempt 2 passes (detected). Earlier failure
+	// directory must stay intact alongside attempt-2.
+	failEntry := fixtureEntry()
+	failEntry.Env = map[string]string{"MODE": "pass"}
+	if err := r.check(failEntry); err == nil {
+		t.Fatal("attempt 1 unexpectedly passed")
+	}
+	if err := r.check(fixtureEntry()); err != nil {
+		t.Fatalf("attempt 2 failed: %v", err)
+	}
+	if err := store.finalize(nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.records) != 4 {
+		t.Fatalf("records=%d; want 4 (2 baseline + 2 mutated)", len(store.records))
+	}
+	dirs := map[string]bool{}
+	for _, rec := range store.records {
+		if dirs[rec.Dir] {
+			t.Fatalf("duplicate retained dir %s", rec.Dir)
+		}
+		dirs[rec.Dir] = true
+		for _, art := range rec.Artifacts {
+			verifySrcArtifact(t, evDir, art)
+		}
+	}
+	// Refuses reuse of non-empty directory.
+	if _, err := newSrcEvidenceStore(evDir, root, "P-A"); err == nil || !strings.Contains(err.Error(), "refusing reuse") {
+		t.Fatalf("expected reuse refusal, got %v", err)
+	}
+}
+
+func TestSourceMutationEvidencePersistenceFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 0500 read-only dir check requires non-root")
+	}
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evDir := filepath.Join(t.TempDir(), "srcmut-ro")
+	store, err := newSrcEvidenceStore(evDir, root, "P-A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(evDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(evDir, 0o700) })
+
+	r := testRunner(t)
+	r.evidence = store
+	if err := r.check(fixtureEntry()); err == nil || !strings.Contains(err.Error(), "evidence persistence") {
+		t.Fatalf("expected evidence persistence failure despite valid entry, got %v", err)
+	}
+	// Require-evidence flag must fail when evidenceDir is empty.
+	if err := runWithEvidence(time.Minute, "", true); err == nil || !strings.Contains(err.Error(), "evidence persistence required") {
+		t.Fatalf("expected require-evidence refusal, got %v", err)
 	}
 }

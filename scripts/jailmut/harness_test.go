@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -240,3 +243,236 @@ func TestRenderJSONPreservesChildFramesAsOutput(t *testing.T) {
 type rejectOutput struct{}
 
 func (rejectOutput) Write([]byte) (int, error) { return 0, fmt.Errorf("fixture writer closed") }
+
+func verifyDigestMatchesDisk(t *testing.T, rootDir string, d artifactDigest) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(rootDir, filepath.FromSlash(d.RelPath)))
+	if err != nil {
+		t.Fatalf("read retained artifact %s: %v", d.RelPath, err)
+	}
+	if int64(len(b)) != d.Size {
+		t.Fatalf("artifact %s size=%d want %d", d.RelPath, len(b), d.Size)
+	}
+	sum := sha256.Sum256(b)
+	if hex.EncodeToString(sum[:]) != d.SHA256 {
+		t.Fatalf("artifact %s sha256 mismatch", d.RelPath)
+	}
+	return b
+}
+
+func makeFixtureJSONStream(leg harness.Leg, abi, mode string) []byte {
+	testName := leg.Names[abi]
+	switch mode {
+	case "red":
+		return []byte(
+			`{"Action":"run","Package":"` + leg.Package + `","Test":"` + testName + `"}` + "\n" +
+				`{"Action":"output","Package":"` + leg.Package + `","Test":"` + testName + `","Output":"MUTATION-EFFECT write\nPROOF-COMPLETE ` + leg.Name + ` ` + abi + ` markers=EFFECT:write\n"}` + "\n" +
+				`{"Action":"pass","Package":"` + leg.Package + `","Test":"` + testName + `"}` + "\n" +
+				`{"Action":"pass","Package":"` + leg.Package + `"}` + "\n",
+		)
+	case "pass":
+		return []byte(
+			`{"Action":"run","Package":"` + leg.Package + `","Test":"` + testName + `"}` + "\n" +
+				`{"Action":"output","Package":"` + leg.Package + `","Test":"` + testName + `","Output":"PROOF-COMPLETE ` + leg.Name + ` ` + abi + ` markers=\n"}` + "\n" +
+				`{"Action":"pass","Package":"` + leg.Package + `","Test":"` + testName + `"}` + "\n" +
+				`{"Action":"pass","Package":"` + leg.Package + `"}` + "\n",
+		)
+	case "malformed":
+		return []byte(`{"Action":"run","Package":"` + leg.Package + `"` + "\ntruncated-not-json")
+	default:
+		return nil
+	}
+}
+
+func TestHarnessEvidenceRetention(t *testing.T) {
+	leg := fixtureLeg()
+	set := harness.MutationSet{IDs: []string{"P-FIXTURE"}, Legs: []harness.Leg{leg}}
+	origExec := execLegFunc
+	t.Cleanup(func() { execLegFunc = origExec })
+
+	cases := []struct {
+		name         string
+		mode         string
+		stderr       string
+		childExit    int
+		childMissing bool
+		captureErr   error
+		wantOK       bool
+		wantErrSub   string
+	}{
+		{"expected_red", "red", "", 0, false, nil, true, ""},
+		{"undetected_pass", "pass", "", 0, false, nil, false, "mutation not detected"},
+		{"malformed_json", "malformed", "", 0, false, nil, false, ""},
+		{"missing_child_status", "red", "capture failed", -1, true, fmt.Errorf("infrastructure: status capture: missing"), false, "status capture"},
+		{"build_failure", "", "compile error", 2, false, nil, false, ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			evDir := filepath.Join(t.TempDir(), "ev")
+			store, err := newEvidenceStore(evDir, false, true, "P-FIXTURE")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantStream := makeFixtureJSONStream(leg, "native", tc.mode)
+			execLegFunc = func(_ []string) ([]byte, []byte, []byte, int, int, bool, error) {
+				var raw []byte
+				if !tc.childMissing {
+					raw = []byte(fmt.Sprintf("%d\n", tc.childExit))
+				}
+				return wantStream, []byte(tc.stderr), raw, 0, tc.childExit, tc.childMissing, tc.captureErr
+			}
+
+			_, runErr := runLegProofWithEvidence(store, set, leg, "native", "non-root")
+			if tc.wantOK && runErr != nil {
+				t.Fatalf("want OK, got %v", runErr)
+			}
+			if !tc.wantOK {
+				if runErr == nil {
+					t.Fatalf("want error for %s, got nil", tc.name)
+				}
+				if tc.wantErrSub != "" && !strings.Contains(runErr.Error(), tc.wantErrSub) {
+					t.Fatalf("err=%v; want substring %q", runErr, tc.wantErrSub)
+				}
+			}
+			if err := store.finalize(runErr); err != nil {
+				t.Fatalf("finalize: %v", err)
+			}
+
+			var idx evidenceIndex
+			idxBytes, err := os.ReadFile(filepath.Join(evDir, "evidence-index.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(idxBytes, &idx); err != nil {
+				t.Fatal(err)
+			}
+			if len(idx.Records) != 1 {
+				t.Fatalf("records=%d; want 1", len(idx.Records))
+			}
+			rec := idx.Records[0]
+			if rec.JudgmentOK != tc.wantOK {
+				t.Fatalf("record JudgmentOK=%v; want %v", rec.JudgmentOK, tc.wantOK)
+			}
+			if len(rec.Artifacts) < 6 {
+				t.Fatalf("expected >=6 retained artifacts, got %d", len(rec.Artifacts))
+			}
+			sawStdout := false
+			for _, art := range rec.Artifacts {
+				data := verifyDigestMatchesDisk(t, evDir, art)
+				if strings.HasSuffix(art.RelPath, "/stdout.jsonl") {
+					sawStdout = true
+					if !bytes.Equal(data, wantStream) {
+						t.Fatalf("retained stdout bytes differ from raw capture")
+					}
+				}
+			}
+			if !sawStdout {
+				t.Fatal("missing stdout.jsonl in retained artifact index")
+			}
+
+			var fin finalStatus
+			finBytes, err := os.ReadFile(filepath.Join(evDir, "final-status.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(finBytes, &fin); err != nil {
+				t.Fatal(err)
+			}
+			if fin.OK != tc.wantOK {
+				t.Fatalf("final-status ok=%v; want %v", fin.OK, tc.wantOK)
+			}
+			idxSum := sha256.Sum256(idxBytes)
+			if fin.EvidenceIndexSHA256 != hex.EncodeToString(idxSum[:]) {
+				t.Fatalf("final-status index sha256 mismatch")
+			}
+		})
+	}
+}
+
+func TestHarnessEvidenceIsolation(t *testing.T) {
+	leg := fixtureLeg()
+	set := harness.MutationSet{IDs: []string{"P-FIXTURE"}, Legs: []harness.Leg{leg}}
+	origExec := execLegFunc
+	t.Cleanup(func() { execLegFunc = origExec })
+
+	evDir := filepath.Join(t.TempDir(), "ev-iso")
+	store, err := newEvidenceStore(evDir, false, true, "P-FIXTURE")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Attempt 1 fails (undetected mutation); Attempt 2 passes (expected red).
+	// Attempt 2 must allocate attempt-2 and preserve attempt-1 verbatim.
+	failStream := makeFixtureJSONStream(leg, "native", "pass")
+	passStream := makeFixtureJSONStream(leg, "native", "red")
+	execLegFunc = func(_ []string) ([]byte, []byte, []byte, int, int, bool, error) {
+		return failStream, []byte("first-attempt-stderr"), []byte("0\n"), 0, 0, false, nil
+	}
+	if _, err := runLegProofWithEvidence(store, set, leg, "native", "non-root"); err == nil {
+		t.Fatal("attempt 1 unexpectedly passed")
+	}
+	execLegFunc = func(_ []string) ([]byte, []byte, []byte, int, int, bool, error) {
+		return passStream, nil, []byte("0\n"), 0, 0, false, nil
+	}
+	if _, err := runLegProofWithEvidence(store, set, leg, "native", "non-root"); err != nil {
+		t.Fatalf("attempt 2 failed: %v", err)
+	}
+	if err := store.finalize(nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.records) != 2 || store.records[0].Dir == store.records[1].Dir {
+		t.Fatalf("attempts did not isolate dirs: %+v", store.records)
+	}
+	b1, err := os.ReadFile(filepath.Join(evDir, filepath.FromSlash(store.records[0].Dir), "stdout.jsonl"))
+	if err != nil || !bytes.Equal(b1, failStream) {
+		t.Fatalf("attempt 1 failure evidence overwritten or missing: err=%v", err)
+	}
+	b2, err := os.ReadFile(filepath.Join(evDir, filepath.FromSlash(store.records[1].Dir), "stdout.jsonl"))
+	if err != nil || !bytes.Equal(b2, passStream) {
+		t.Fatalf("attempt 2 pass evidence missing: err=%v", err)
+	}
+
+	// Reusing a non-empty evidence directory must be refused.
+	if _, err := newEvidenceStore(evDir, false, true, "P-FIXTURE"); err == nil || !strings.Contains(err.Error(), "refusing reuse") {
+		t.Fatalf("expected reuse refusal, got %v", err)
+	}
+}
+
+func TestHarnessEvidencePersistenceFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 0500 read-only dir check requires non-root")
+	}
+	leg := fixtureLeg()
+	set := harness.MutationSet{IDs: []string{"P-FIXTURE"}, Legs: []harness.Leg{leg}}
+	origExec := execLegFunc
+	t.Cleanup(func() { execLegFunc = origExec })
+
+	evDir := filepath.Join(t.TempDir(), "ro-ev")
+	store, err := newEvidenceStore(evDir, false, true, "P-FIXTURE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Make evidence root read-only so persisting raw artifacts fails EVEN THOUGH
+	// the leg itself would judge green.
+	if err := os.Chmod(evDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(evDir, 0o700) })
+
+	execLegFunc = func(_ []string) ([]byte, []byte, []byte, int, int, bool, error) {
+		return makeFixtureJSONStream(leg, "native", "red"), nil, []byte("0\n"), 0, 0, false, nil
+	}
+	if _, err := runLegProofWithEvidence(store, set, leg, "native", "non-root"); err == nil || !strings.Contains(err.Error(), "evidence persistence") {
+		t.Fatalf("expected evidence persistence failure despite red judgment, got %v", err)
+	}
+
+	// Non-directory path must also fail initialization.
+	filePath := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(filePath, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newEvidenceStore(filePath, false, true, ""); err == nil {
+		t.Fatal("accepted regular file as evidence directory")
+	}
+}

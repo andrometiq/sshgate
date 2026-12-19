@@ -1,0 +1,79 @@
+{
+  "schema": "sshgate.p60.probes.v1",
+  "probes": [
+    {
+      "id": "p60-block-transport",
+      "package": ".",
+      "root": "TestP60BlockTransport",
+      "leaves": [
+        "TestP60BlockTransport/direct-control",
+        "TestP60BlockTransport/iscsi-lun",
+        "TestP60BlockTransport/nvme-tcp-namespace"
+      ],
+      "kernel_constraint": "any-capable",
+      "informational": false,
+      "required_observations": [
+        "sysfs_chain",
+        "transport_metadata",
+        "mountinfo",
+        "filesystem_shape",
+        "class_block_backing_network",
+        "covered_without_accept_fs_network",
+        "admitted_with_accept_fs_network",
+        "jail_visibility"
+      ]
+    },
+    {
+      "id": "p60-xfs-external-log",
+      "package": ".",
+      "root": "TestP60XFSExternalLog",
+      "leaves": [
+        "TestP60XFSExternalLog/direct-logdev",
+        "TestP60XFSExternalLog/loop-logdev",
+        "TestP60XFSExternalLog/nbd-or-network-logdev",
+        "TestP60XFSExternalLog/rtdev",
+        "TestP60XFSExternalLog/backing-io-observer"
+      ],
+      "kernel_constraint": "any-capable-with-xfs",
+      "informational": false,
+      "required_observations": [
+        "mounted_options_logdev_or_rtdev",
+        "covered_default",
+        "covered_with_accept_fs_network",
+        "outside_observer_control_nonzero_io",
+        "outside_observer_jailed_zero_delegated_io"
+      ]
+    },
+    {
+      "id": "p60-binfmt-autoload",
+      "package": ".",
+      "root": "TestP60BinfmtAutoload",
+      "leaves": [
+        "TestP60BinfmtAutoload/kernel-below-6.14"
+      ],
+      "kernel_constraint": "<6.14",
+      "informational": true,
+      "required_observations": [
+        "kernel_version",
+        "cold_warm_module_state",
+        "trigger_and_control"
+      ]
+    },
+    {
+      "id": "p60-socket-core",
+      "package": ".",
+      "root": "TestP60SocketCore",
+      "leaves": [
+        "TestP60SocketCore/kernel-ge-6.17"
+      ],
+      "kernel_constraint": ">=6.17",
+      "informational": true,
+      "required_observations": [
+        "kernel_version",
+        "unjailed_control_nonce_received",
+        "jailed_crash_nonce_received",
+        "core_pattern_restored"
+      ]
+    }
+  ]
+}

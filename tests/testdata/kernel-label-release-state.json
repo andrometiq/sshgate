@@ -1,0 +1,6 @@
+{
+  "schema": "sshgate.kernel-label-release-state.v1",
+  "intended_enabled": false,
+  "phase": "P6",
+  "note": "Remains false through Phase 6; set to true ONLY in P7.1-2b after all Phase 6 gates, 23-FS closure, both unions, and whole-read-path GO pass."
+}

@@ -1,0 +1,200 @@
+{
+  "schema": "sshgate.jail.matrix.v1",
+  "required_frozen_selectors": [
+    {
+      "package": "./src/sigwire",
+      "tests": [
+        "TestEncodeSigned_Golden",
+        "TestEncodeSigned_NetGolden",
+        "TestEncodeSigned_RevealNetGolden"
+      ]
+    },
+    {
+      "package": "./pkg/signerkit",
+      "tests": [
+        "TestEnvelopeGolden_SignNet",
+        "TestEnvelopeGolden_SignHost",
+        "TestEnvelopeGolden_SignReveal",
+        "TestEnvelopeGolden_TransferLegs",
+        "TestEnvelopeGolden_RoundTrip",
+        "TestSocketGolden_Sign",
+        "TestSocketGolden_Grant",
+        "TestSocketGolden_RevokeGrant",
+        "TestSocketGolden_ListGrants",
+        "TestSocketGolden_Transfer",
+        "TestSocketGolden_RegisterKey"
+      ]
+    },
+    {
+      "package": "./pkg/signerkit/hosted",
+      "tests": [
+        "TestWireFrozen_HostedClientStillDecodesV1",
+        "TestWireFrozen_SignResponseShape",
+        "TestWireFrozen_HealthzUnchanged",
+        "TestWireFrozen_UIV1SecretRowGolden",
+        "TestWireFrozen_LegacyExpiryAuditAddition",
+        "TestWireFrozen_LegacyCancelAuditAddition"
+      ]
+    },
+    {
+      "package": "./src/mcp/sign",
+      "tests": [
+        "TestSignRequestWireNoNetGolden"
+      ]
+    },
+    {
+      "package": "./src/gate/cmd/sshgate-gate",
+      "tests": [
+        "TestGateClassifyUnchanged",
+        "TestLane2CanonicalArgvGolden"
+      ]
+    },
+    {
+      "package": "./src/classify",
+      "tests": [
+        "TestClassify_Corpus",
+        "TestClassify_FPCorpus"
+      ]
+    }
+  ],
+  "required_ci_path_filters": [
+    "src/gate/**",
+    "src/classify/**",
+    "src/redact/**",
+    "src/sigwire/**",
+    "src/gatever/**",
+    "src/hostkey/**",
+    "src/xfer/**",
+    "src/xferwire/**",
+    "src/mcp/**",
+    "src/signer/**",
+    "pkg/signerkit/**",
+    "internal/gatecandidate/**",
+    "internal/fidelity/**",
+    "scripts/jailmut/**",
+    "scripts/srcmut/**",
+    "scripts/jailmatrix/**",
+    "tests/testdata/**",
+    "Makefile",
+    ".github/workflows/jail.yml"
+  ],
+  "configurations": [
+    {
+      "id": "ubuntu-22.04",
+      "distro_family": "debian",
+      "expected_abi_class": "abi1-or-4",
+      "apparmor_mode": "unrestricted",
+      "lanes": {
+        "non-root": { "capability": "capable" },
+        "root": { "capability": "capable" }
+      },
+      "requires_docker": true,
+      "requires_systemd": true,
+      "union_host": false
+    },
+    {
+      "id": "ubuntu-24.04-stock-absent",
+      "distro_family": "debian",
+      "expected_abi_class": "abi4",
+      "apparmor_mode": "stock-restricted-no-profile",
+      "lanes": {
+        "non-root": { "capability": "absent", "expected_absent_reason": "jail:absent:clone:EACCES" },
+        "root": { "capability": "capable" }
+      },
+      "requires_docker": false,
+      "requires_systemd": true,
+      "union_host": false
+    },
+    {
+      "id": "ubuntu-24.04-apparmor-profile",
+      "distro_family": "debian",
+      "expected_abi_class": "abi4",
+      "apparmor_mode": "scoped-operator-profile",
+      "lanes": {
+        "non-root": { "capability": "capable" },
+        "root": { "capability": "capable" }
+      },
+      "requires_docker": true,
+      "requires_systemd": true,
+      "union_host": true
+    },
+    {
+      "id": "debian-12",
+      "distro_family": "debian",
+      "expected_abi_class": "abi2",
+      "apparmor_mode": "unrestricted",
+      "lanes": {
+        "non-root": { "capability": "capable" },
+        "root": { "capability": "capable" }
+      },
+      "requires_docker": true,
+      "requires_systemd": true,
+      "union_host": false
+    },
+    {
+      "id": "rhel-9",
+      "distro_family": "rpm",
+      "expected_abi_class": "abi1",
+      "apparmor_mode": "selinux",
+      "lanes": {
+        "non-root": { "capability": "capable" },
+        "root": { "capability": "capable" }
+      },
+      "requires_docker": false,
+      "requires_systemd": true,
+      "union_host": false
+    },
+    {
+      "id": "al2023",
+      "distro_family": "rpm",
+      "expected_abi_class": "abi2",
+      "apparmor_mode": "selinux",
+      "lanes": {
+        "non-root": { "capability": "capable" },
+        "root": { "capability": "capable" }
+      },
+      "requires_docker": true,
+      "requires_systemd": true,
+      "union_host": false
+    },
+    {
+      "id": "linux-abi5",
+      "distro_family": "debian",
+      "expected_abi_class": "abi5",
+      "apparmor_mode": "unrestricted",
+      "lanes": {
+        "non-root": { "capability": "capable" },
+        "root": { "capability": "capable" }
+      },
+      "requires_docker": true,
+      "requires_systemd": true,
+      "union_host": false
+    },
+    {
+      "id": "linux-abi6",
+      "distro_family": "debian",
+      "expected_abi_class": "abi6",
+      "apparmor_mode": "unrestricted",
+      "lanes": {
+        "non-root": { "capability": "capable" },
+        "root": { "capability": "capable" }
+      },
+      "requires_docker": true,
+      "requires_systemd": true,
+      "union_host": false
+    },
+    {
+      "id": "arch-abi9plus",
+      "distro_family": "arch",
+      "expected_abi_class": "abi>=9",
+      "apparmor_mode": "unrestricted",
+      "lanes": {
+        "non-root": { "capability": "capable" },
+        "root": { "capability": "capable" }
+      },
+      "requires_docker": true,
+      "requires_systemd": true,
+      "union_host": true
+    }
+  ]
+}
