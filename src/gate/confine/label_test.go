@@ -1,6 +1,7 @@
 package confine
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -135,8 +136,49 @@ func TestLabelStringsMatchBuildPlan(t *testing.T) {
 			t.Errorf("label %q is not in the BUILD-PLAN labels table", label)
 		}
 	}
-	if KernelLabelEnabled {
-		t.Error("KernelLabelEnabled is on before P7.1")
+}
+
+// TestKernelLabelReleaseState checks confine.KernelLabelEnabled against the
+// independently declared release-state fixture (tests/testdata/kernel-label-release-state.json)
+// and verifies both explicit switch values and the live compiled switch against
+// literal expected label strings.
+func TestKernelLabelReleaseState(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(moduleRoot(t), "tests", "testdata", "kernel-label-release-state.json"))
+	if err != nil {
+		t.Fatalf("read kernel-label-release-state.json: %v", err)
+	}
+	var st struct {
+		Schema          string `json:"schema"`
+		IntendedEnabled bool   `json:"intended_enabled"`
+		Phase           string `json:"phase"`
+	}
+	if err := json.Unmarshal(data, &st); err != nil {
+		t.Fatalf("parse kernel-label-release-state.json: %v", err)
+	}
+	if st.Schema != "sshgate.kernel-label-release-state.v1" {
+		t.Fatalf("unexpected release state schema %q", st.Schema)
+	}
+	if KernelLabelEnabled != st.IntendedEnabled {
+		t.Fatalf("KernelLabelEnabled=%t disagrees with tests/testdata/kernel-label-release-state.json intended_enabled=%t (phase=%q)",
+			KernelLabelEnabled, st.IntendedEnabled, st.Phase)
+	}
+	pinned := LabelState{Pinned: true, Strict: true, Outcome: RunKernel, Profile: ProfileROv1, ABI: 3}
+	const (
+		literalDisabled = "kernel-jailed (read-only label not enabled in this build)"
+		literalEnabled  = "read-only (kernel)"
+	)
+	if got := Label(pinned, false, false); got != literalDisabled {
+		t.Errorf("Label(pinned, net=false, enabled=false) = %q, want %q", got, literalDisabled)
+	}
+	if got := Label(pinned, false, true); got != literalEnabled {
+		t.Errorf("Label(pinned, net=false, enabled=true) = %q, want %q", got, literalEnabled)
+	}
+	wantLive := literalDisabled
+	if st.IntendedEnabled {
+		wantLive = literalEnabled
+	}
+	if got := Label(pinned, false, KernelLabelEnabled); got != wantLive {
+		t.Errorf("Label(pinned, net=false, KernelLabelEnabled=%t) = %q, want %q", KernelLabelEnabled, got, wantLive)
 	}
 }
 

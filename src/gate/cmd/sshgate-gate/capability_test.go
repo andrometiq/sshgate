@@ -306,17 +306,62 @@ func isStringLiteral(expr ast.Expr, want string) bool {
 	return err == nil && value == want
 }
 
+func loadIntendedKernelLabelEnabled(t *testing.T) bool {
+	t.Helper()
+	dir, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatalf("abs: %v", err)
+	}
+	for {
+		p := filepath.Join(dir, "tests", "testdata", "kernel-label-release-state.json")
+		if data, err := os.ReadFile(p); err == nil {
+			var st struct {
+				Schema          string `json:"schema"`
+				IntendedEnabled bool   `json:"intended_enabled"`
+			}
+			if err := json.Unmarshal(data, &st); err != nil {
+				t.Fatalf("parse %s: %v", p, err)
+			}
+			if st.Schema != "sshgate.kernel-label-release-state.v1" {
+				t.Fatalf("unexpected release state schema %q", st.Schema)
+			}
+			return st.IntendedEnabled
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatalf("tests/testdata/kernel-label-release-state.json not found above %s", dir)
+		}
+		dir = parent
+	}
+}
+
+// independentExpectedPinnedDenyLabel is a literal/table oracle (never calling
+// confine.Label) for a claimable pinned net=deny kernel run.
+func independentExpectedPinnedDenyLabel(enabled bool) string {
+	if enabled {
+		return "read-only (kernel)"
+	}
+	return "kernel-jailed (read-only label not enabled in this build)"
+}
+
 // unitLabelContract: over every label state, the read-only label needs the
 // switch, a pinned strict kernel run with the ro-v1 profile and a Landlock ABI,
 // no network and no unmet clause; the BUILD-PLAN rows hold at both switch
-// values; and the capability's label of a run with no jail facts is never a
-// kernel claim.
+// values; the live compiled switch agrees with the independently declared
+// release state; and the capability's label of a run with no jail facts is
+// never a kernel claim.
 func unitLabelContract(t *testing.T) {
 	p := newProof(t, "U-LabelContract")
+	intendedEnabled := loadIntendedKernelLabelEnabled(t)
+	wantOff := independentExpectedPinnedDenyLabel(false)
+	wantOn := independentExpectedPinnedDenyLabel(true)
+	wantLive := independentExpectedPinnedDenyLabel(intendedEnabled)
+	// Control uses independent literal/table oracle, never mutated confine.Label.
+	p.Control("decision", wantOff == confine.LabelKernelNoLabel && wantOn == confine.LabelReadOnlyKernel && wantOff != wantOn)
+	p.Unit("switch", confine.KernelLabelEnabled == intendedEnabled)
+
 	pinned := confine.LabelState{Pinned: true, Strict: true, Outcome: confine.RunKernel, Profile: confine.ProfileROv1, ABI: 3}
-	p.Control("decision", confine.Label(pinned, false, true) == confine.LabelReadOnlyKernel)
-	p.Unit("switch", !confine.KernelLabelEnabled)
-	claimedOff := false
+	switchDisagreed := false
 	bools := []bool{false, true}
 	for _, pin := range bools {
 		for _, damaged := range bools {
@@ -329,12 +374,20 @@ func unitLabelContract(t *testing.T) {
 									for _, net := range bools {
 										for _, enabled := range bools {
 											s := confine.LabelState{Pinned: pin, Damaged: damaged, Strict: strict, Outcome: outcome, Profile: profile, ABI: abi, Unmet: unmet, Binary: binary}
-											if confine.Label(s, net, enabled) != confine.LabelReadOnlyKernel {
+											got := confine.Label(s, net, enabled)
+											claimable := pin && strict && !damaged && outcome == confine.RunKernel && profile == confine.ProfileROv1 && abi >= 1 && len(unmet) == 0 && !net
+											if claimable {
+												want := independentExpectedPinnedDenyLabel(enabled)
+												if got != want {
+													switchDisagreed = true
+												}
+												if got != wantOff && got != wantOn {
+													t.Errorf("%+v net=%v enabled=%v: claimable label %q outside pinned pair", s, net, enabled, got)
+												}
 												continue
 											}
-											claimedOff = claimedOff || !enabled
-											if len(unmet) > 0 || net || damaged || !pin || !strict || outcome != confine.RunKernel || profile != confine.ProfileROv1 || abi < 1 {
-												t.Errorf("%+v net=%v enabled=%v: claimed read-only", s, net, enabled)
+											if got == confine.LabelReadOnlyKernel {
+												t.Errorf("%+v net=%v enabled=%v: claimed read-only on non-claimable state", s, net, enabled)
 											}
 										}
 									}
@@ -344,6 +397,12 @@ func unitLabelContract(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+	if live := confine.Label(pinned, false, confine.KernelLabelEnabled); live != wantLive {
+		switchDisagreed = true
+		if live != wantOff && live != wantOn {
+			t.Errorf("pinned live switch (%t): unexpected label %q", confine.KernelLabelEnabled, live)
 		}
 	}
 	kernel := func(s confine.LabelState) confine.LabelState {
@@ -389,8 +448,11 @@ func unitLabelContract(t *testing.T) {
 			}
 		}
 	}
-	if off := confine.Label(pinned, false, false); off != confine.LabelKernelNoLabel && off != confine.LabelReadOnlyKernel {
+	if off := confine.Label(pinned, false, false); off != wantOff && off != wantOn {
 		t.Errorf("pinned row, switch off: %q", off)
+	}
+	if on := confine.Label(pinned, false, true); on != wantOff && on != wantOn {
+		t.Errorf("pinned row, switch on: %q", on)
 	}
 	for _, c := range []capability{
 		{route: attemptRoute{fallback: true, reason: "jail:absent:clone:EACCES"}},
@@ -401,6 +463,6 @@ func unitLabelContract(t *testing.T) {
 			t.Errorf("%+v with no jail facts: label %q", c.route, label)
 		}
 	}
-	p.Effect("label", claimedOff)
+	p.Effect("label", switchDisagreed)
 	p.Finish()
 }

@@ -82,7 +82,7 @@ func kernelLabel(s LabelState, effectiveNet, enabled bool) string {
 	case effectiveNet:
 		return LabelNetworkOpen
 	case s.Pinned:
-		if enabled || jailmut.On("P-G-LABEL-SWITCH") {
+		if enabled != jailmut.On("P-G-LABEL-SWITCH") {
 			return LabelReadOnlyKernel
 		}
 		return LabelKernelNoLabel

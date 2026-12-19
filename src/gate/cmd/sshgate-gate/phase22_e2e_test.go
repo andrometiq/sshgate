@@ -196,8 +196,9 @@ func legSealGuard(t *testing.T, abi string) {
 }
 
 // legJailVerbLabel: a subprocess gate pinned net=deny answers SSHGATE_JAIL
-// with a kernel run whose facts would earn the read-only label with the switch
-// on, and reports the not-enabled label while the switch is off.
+// with a kernel run whose independently verified facts qualify for the pinned
+// kernel label, and detects any disagreement with the independently declared
+// intended release policy (both before and after P7.1 activation).
 func legJailVerbLabel(t *testing.T, abi string) {
 	p := newProof(t, "G-JAILVERB-LABEL")
 	dir := t.TempDir()
@@ -205,10 +206,13 @@ func legJailVerbLabel(t *testing.T, abi string) {
 	code, out := runTestGate(t, testGateConfig{Dir: dir, ABI: abi}, dir, "SSHGATE_JAIL")
 	report := decodeVerbLine(t, out)
 	p.Observed("json", true)
-	state := confine.LabelState{Pinned: report.Pinned, Strict: report.Pinned, Outcome: confine.RunKernel, Profile: report.Profile, ABI: report.LandlockABI, Unmet: report.Unmet}
-	claimable := confine.Label(state, report.Net, true) == confine.LabelReadOnlyKernel
+	// Derive claim eligibility directly from checked facts, never by calling
+	// mutated confine.Label.
+	claimable := report.Enforcement == "kernel" && report.Pinned && !report.Net &&
+		report.Profile == confine.ProfileROv1 && report.LandlockABI >= 1 && len(report.Unmet) == 0
 	abiOK := report.LandlockABI >= 1 && (abi != "abi1" || report.LandlockABI == 1)
-	p.Effect("label", report.Label == confine.LabelReadOnlyKernel)
+	intended := independentExpectedPinnedDenyLabel(loadIntendedKernelLabelEnabled(t))
+	p.Effect("label", report.Label != intended)
 	p.Jailed("verb", code == exitOK && report.Enforcement == "kernel" && report.Pinned && !report.Net && abiOK && claimable &&
 		(report.Label == confine.LabelKernelNoLabel || report.Label == confine.LabelReadOnlyKernel))
 	p.Finish()
