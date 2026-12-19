@@ -4,8 +4,9 @@ This directory is the source for SSHGate's [MCPB](https://github.com/anthropics/
 bundle — the single-file artifact meant to be listed on the
 [Official MCP Registry](https://registry.modelcontextprotocol.io) (via
 [`server.json`](../../server.json)) and installable on Smithery and any MCPB-aware
-client. **Nothing is published yet:** there is no tagged release, so the bundle
-exists only when you build it locally. It bundles **only** the MCP client half
+client. Tagged releases (starting with `v0.2.0`) attach the reproducible bundle
+to GitHub Releases and publish `server.json`; you can also build it locally. It
+bundles **only** the MCP client half
 (`sshgate-mcp`); the signer daemon, per-server gate provisioning, and (for Linux
 async execution) the `sshgate-executor` user service are still prerequisites
 (see [`INSTALL.md`](../../INSTALL.md)). On macOS or installs without

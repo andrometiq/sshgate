@@ -288,7 +288,7 @@ fails the rest stop.
 
 ## The kernel read jail
 
-New in 0.1.5; host pinning and network-off reads (phase 2) are new in 0.1.6. On a host that
+New in 0.1.5; host pinning and network-off reads (phase 2) landed in 0.1.6; admitted daemon reads, per-read signed network grants, provisioning ownership & capability reporting, 9-distro matrix verification, and the `read-only (kernel)` label landed in **v0.2.0**. On a host that
 supports it, the gate runs every command the classifier calls a read inside a kernel jail (profile `ro-v1`):
 
 - the command gets its own user, mount and IPC namespaces (it shares the host's PID namespace);
@@ -424,15 +424,17 @@ The full guide, including which tests need root or a disposable host, is
 
 ## Project status
 
-The code line is **v0.1.6**. There are no tagged releases yet; install from a clone of `main`.
+The current release is **v0.2.0** (install from the GitHub release or build from a clone of `main`).
 
-- **Working today:** Tier 1 (read-only) and Tier 2 (local Telegram signer), the thirteen agent tools,
-  human-only provisioning, standing grants, secret redaction and reveal, verified gate updates,
-  encrypted server-to-server transfer, and the kernel read jail on supporting hosts.
+- **Working today:** Tier 1 (read-only) and Tier 2 (local Telegram signer), the thirteen agent tools
+  (including Linux async execution via `sshgate-executor`, `await_approvals`, and
+  `list_pending_approvals`), durable v2 approvals with AI advisory assist, human-only provisioning
+  with ownership locking and jail pinning, standing grants, secret redaction and reveal, verified
+  gate updates, encrypted server-to-server transfer, and the kernel read jail (`read-only (kernel)`
+  on pinned `net=deny` Linux hosts).
 - **Not ready:** the hosted Tier 3 signer is present as source and deployment tooling, but it is
   not a release-ready separate-machine boundary. Hosted grants, reveals and transfers fail closed;
   use the local signer for those.
-- **v0.2** is a milestone that has not been cut; its release gates are still open.
 
 What gets built next, in order: [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md). Release status and
 unscheduled ideas: [docs/ROADMAP.md](docs/ROADMAP.md). History: [CHANGELOG.md](CHANGELOG.md).

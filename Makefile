@@ -531,7 +531,7 @@ verify-dist:
 	fi; \
 	identifier_lines=$$(sed -n '/^[[:space:]]*"identifier"[[:space:]]*:/p' server.json | wc -l | tr -d '[:space:]'); \
 	identifier=$$(sed -n 's/^[[:space:]]*"identifier"[[:space:]]*:[[:space:]]*"\([^"]*\)"[[:space:]]*,\{0,1\}[[:space:]]*$$/\1/p' server.json); \
-	expected_identifier="https://github.com/karthikeyan5/SSHGate/releases/download/$(VERSION)/sshgate-mcp.mcpb"; \
+	expected_identifier="https://github.com/andrometiq/sshgate/releases/download/$(VERSION)/sshgate-mcp.mcpb"; \
 	if [ "$$identifier_lines" != 1 ] || [ -z "$$identifier" ] || [ "$$identifier" != "$$expected_identifier" ]; then \
 		echo "verify-dist: server.json packages[0].identifier must be exactly '$$expected_identifier' (release tag + sshgate-mcp.mcpb asset)" >&2; exit 1; \
 	fi

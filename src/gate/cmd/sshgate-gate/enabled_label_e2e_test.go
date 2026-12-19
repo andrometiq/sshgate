@@ -4,6 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"debug/buildinfo"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"os"
@@ -165,5 +168,47 @@ func TestGateBinaryEnabledLabelContract(t *testing.T) {
 	dir := shortTempDir(t)
 	bin := filepath.Join(dir, "gate")
 	stageNativeGateBinary(t, bin)
+	verifyEnabledGateLabelContract(t, dir, bin)
+}
+
+// TestReleaseGateLabelContract verifies the committed dist/gate release binary
+// matches its .sha256 sidecar, carries zero mutation build flags, and satisfies
+// the shared enabled-state label contract without rebuilding.
+func TestReleaseGateLabelContract(t *testing.T) {
+	requireJail(t)
+	distDir := filepath.Join("..", "..", "..", "..", "dist", "gate")
+	srcBin := filepath.Join(distDir, "sshgate-gate-linux-amd64")
+	sidecarRaw, err := os.ReadFile(srcBin + ".sha256")
+	if err != nil {
+		t.Fatalf("read dist/gate sidecar: %v", err)
+	}
+	fields := strings.Fields(string(sidecarRaw))
+	if len(fields) < 1 || len(fields[0]) != 64 {
+		t.Fatalf("malformed dist/gate .sha256 sidecar: %q", string(sidecarRaw))
+	}
+	wantSHA := strings.ToLower(fields[0])
+	raw, err := os.ReadFile(srcBin)
+	if err != nil {
+		t.Fatalf("read dist/gate binary: %v", err)
+	}
+	sum := sha256.Sum256(raw)
+	if got := hex.EncodeToString(sum[:]); got != wantSHA {
+		t.Fatalf("dist/gate digest mismatch: got %s, sidecar wants %s", got, wantSHA)
+	}
+	info, err := buildinfo.ReadFile(srcBin)
+	if err != nil {
+		t.Fatalf("buildinfo.ReadFile(%s): %v", srcBin, err)
+	}
+	for _, setting := range info.Settings {
+		if (setting.Key == "-tags" && strings.Contains(setting.Value, "jail_mutation")) ||
+			(setting.Key == "-ldflags" && strings.Contains(setting.Value, "jailmut")) {
+			t.Fatalf("dist/gate carries mutation setting %s=%s", setting.Key, setting.Value)
+		}
+	}
+	dir := shortTempDir(t)
+	bin := filepath.Join(dir, "gate")
+	if err := os.WriteFile(bin, raw, 0o755); err != nil {
+		t.Fatalf("stage dist/gate copy: %v", err)
+	}
 	verifyEnabledGateLabelContract(t, dir, bin)
 }

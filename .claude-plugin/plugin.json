@@ -1,13 +1,13 @@
 {
   "name": "sshgate",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "description": "Claude Code plugin that SSHs into your servers; reads run freely, writes need a Telegram tap to approve.",
   "author": {
     "name": "Essdee",
-    "url": "https://github.com/karthikeyan5/SSHGate"
+    "url": "https://github.com/andrometiq/sshgate"
   },
-  "homepage": "https://github.com/karthikeyan5/SSHGate",
-  "repository": "https://github.com/karthikeyan5/SSHGate",
+  "homepage": "https://github.com/andrometiq/sshgate",
+  "repository": "https://github.com/andrometiq/sshgate",
   "license": "MIT",
   "keywords": ["ssh", "remote", "ops", "security", "telegram"]
 }

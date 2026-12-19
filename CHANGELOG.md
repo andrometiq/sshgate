@@ -5,13 +5,50 @@ All notable changes to SSHGate are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Dates are intentionally omitted where a release has not yet been tagged and
-published; entries are ordered newest-first by version.
+Entries are ordered newest-first by version. Historical 0.1.x pre-tag code
+lines omit dates; tagged releases carry ISO dates.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+First tagged release and the "daily-usable" v0.2 milestone, shipping work item 1
+(#22 kernel read jail Phases 3–7, culminating in `read-only (kernel)`) and work
+item 2 (#76 approval-assist and #65 asynchronous approval lifecycle).
+
 ### Added
 
+- **`read-only (kernel)` label enabled (read jail #22 Phase 7, `P7.1`).**
+  Flips `confine.KernelLabelEnabled = true` after completing the 9-distro VM
+  matrix, both independent host-local phase-end mutation unions (Arch Linux
+  ABI 11 and Ubuntu 24.04 AppArmor-profiled ABI 4), the 23-filesystem positive
+  no-delegation closure, and independent whole-read-path audits. Publishes the
+  complete `read-only (kernel)` contract alongside its complete not-covered list
+  in `README.md`, `docs/THREAT-MODEL.md`, MCP server instructions, and
+  `packaging/mcpb/manifest.json`, and preserves the immutable pre-network v0.1.6
+  gate fixture under `tests/testdata/gate-legacy/`.
+- **Provisioning ownership locking, jail pinning, and host capability reporting
+  (read jail #22 Phase 5).** `sshgate add` and `sshgate xfer-rotate` serialize
+  per-account remote mutations via `~/.sshgate-provision.lock` (`owner.json`
+  token, post-lock revalidation, conditional SHA-256 `authorized_keys` rollback,
+  and exit-75 `SSHGATE_VERSION` busy guard), support `--accept-classifier-only`
+  on genuine Absent hosts, and store timestamped `host_capability` snapshots in
+  `servers.json` refreshed by `status` and `ping` (preserving prior timestamps
+  on `capability_error`). Read results always report per-command
+  `enforcement: "unknown"` separately from stored `host_capability`;
+  `update_gate` emits a conditional `network_transition_hint` across the v0.1.6
+  deny-by-default boundary; Ubuntu 24.04 gains a documented scoped AppArmor
+  profile recipe (`/etc/apparmor.d/sshgate-gate`).
+- **Full read-jail fidelity suite, 23-FS closure, and 9-distro matrix harness
+  (read jail #22 Phase 6).** Adds `internal/fidelity`, `make test-fidelity`,
+  `make test-jail-expect-absent`, `make test-jail-matrix`, and
+  `make check-readsafe-closure`; denies `QUOTACTL` (179) and `QUOTACTL_FD`
+  (443) in seccomp (`P-SC-QUOTACTL`, `P-SC-QUOTACTL_FD`) to close the `Q_SYNC`
+  gap; verifies all 9 matrix configurations (Ubuntu 22.04 ABI 1, Ubuntu 24.04
+  stock Absent + AppArmor-profiled ABI 4, Debian 12 ABI 2 + `docker.io`,
+  Rocky 9.9 ABI 6 SELinux Enforcing, Amazon Linux 2023 ABI 2 + `docker`,
+  Fedora 41 actual ABI 5 SELinux Enforcing, Debian 13 actual ABI 6, Arch Linux
+  ABI 11).
 - **Queue metrics across `status` and structured logs (D3, E59).** Added
   structured queue, cap, outbox-backlog, storage/reservation, quarantine,
   orphan-temp, future-dated startup, `clock_skew` mint, owed-report,

@@ -25,48 +25,34 @@ and rely on continuously — the bar is "as unremarkable to run in production as
 the OS itself," not "it works for us." Until then every version is `v0.x`, and
 the version number must never imply the product is finished.
 
-**The current code line is v0.1.6** (the `VERSION` file). There are no git tags
-or GitHub releases yet; install from a clone (see [INSTALL.md](../INSTALL.md)).
-v0.1.6 contains the shipped baseline listed under *Already shipped* below,
-**phases 1 and 2 of the kernel read jail (#22)** and two security fixes — see
-[CHANGELOG.md](../CHANGELOG.md).
+**The current release is v0.2.0** (the `VERSION` file; see
+[CHANGELOG.md](../CHANGELOG.md) and [INSTALL.md](../INSTALL.md)). **v0.2.0** is
+the "daily-usable" milestone and delivers both v0.2 work items on top of the
+v0.1.6 baseline:
 
-**The next milestone is v0.2, the "daily-usable" release. It is not cut.** v0.2
-is tagged only when its release gates pass:
-
-- **#22 read jail** — Phases 1–2 shipped in v0.1.5–v0.1.6; Phases 3–4 (admitted
-  daemon reads, per-read signed network grants, `SSHGATE_READ1`) and Phase 5
-  (provisioning ownership/pinning, `host_capability` reporting, unknown
-  per-command enforcement, conditional `update_gate` transition hint, strict
-  Docker & real-SSH acceptance, Ubuntu 24.04 scoped AppArmor recipe; `P5.3`
-  explicitly deferred) are built on the integration branch; Phases 6–7 remain
-  in work item 1 of [BUILD-PLAN.md](BUILD-PLAN.md). Note: Phase 5 acceptance
-  uses source-built binaries; production installed-CLI / staged `dist/gate/`
-  compatibility is verified in the separate release handoff after
-  `make release-gate`.
+- **#22 read jail (Phases 1–7 complete)** — Phases 1–2 shipped in v0.1.5–v0.1.6;
+  v0.2.0 ships Phases 3–7: admitted `systemctl`/`docker` daemon reads inside the
+  narrowed jail, per-read signed network grants and `SSHGATE_READ1` envelopes,
+  provisioning ownership locking and jail pinning (including the Ubuntu 24.04
+  scoped AppArmor recipe; `P5.3` explicitly deferred), `host_capability`
+  reporting with per-command `enforcement: "unknown"`, 23-filesystem closure
+  with `QUOTACTL`/`QUOTACTL_FD` seccomp denial, full fidelity suite, 9-distro
+  VM matrix + both host-local phase-end mutation unions, and activation of the
+  `read-only (kernel)` label.
 - **#76 approval-assist and #65 async approval** — work item 2 of
-  [BUILD-PLAN.md](BUILD-PLAN.md): built and verified on the integration branch
-  (`feat/76-65-approval-lifecycle`), covering durable v2 approvals, AI advisory
-  assist, Linux async executor + 13-tool MCP surface, E59 queue metrics, and
-  v2 integration/journey suites. Hosted deny-all moves to v0.3 (owner decision
-  2026-11-01).
-- **CI green** on every workflow, including the jail and `journey` lanes on
-  GitHub's runners.
-- **The combined release checks** — final triple-lens and independent review,
-  `make preflight`, `make e2e`, the jail test lanes, and a public-hygiene
-  review, followed by one coordinated version, changelog and distribution cut.
+  [BUILD-PLAN.md](BUILD-PLAN.md): durable v2 approvals, AI advisory assist,
+  Linux async executor + 13-tool MCP surface (`await_approvals`,
+  `list_pending_approvals`), E59 queue metrics, hosted admin bootstrap and TOTP
+  lockout controls, and v2 integration/journey suites. Hosted deny-all moves to
+  v0.3 (owner decision 2026-11-01).
 
-The one interim step is the v0.1.6 point release (a code line on `main`, not a
-tag), which shipped read-jail phase 2 and two security fixes; no other interim
-release is planned before v0.2. On 2026-10-14 the maintainers narrowed v0.2 to
-the items above so it ships sooner. The rest of the earlier v0.2 queue
-moves to **v0.3**: the hosted signer's policy authority (Tier 3), product shape
-and packaging (#74, including the hosted signer as an embeddable library and a
-simple reference web app), bundled DevOps skills (#75), friendlier gate
-responses (#26), multiple gate modes (#80), the background-job verb, the SQL
-service adapter (#24), transparent gated SSH (#81, work item 3) and the gated
-interactive session (#25). Items not yet in [BUILD-PLAN.md](BUILD-PLAN.md) are
-described under *Next (unscheduled)*.
+The rest of the earlier queue moves to **v0.3**: the hosted signer's policy
+authority (Tier 3), product shape and packaging (#74, including the hosted
+signer as an embeddable library and a simple reference web app), bundled DevOps
+skills (#75), friendlier gate responses (#26), multiple gate modes (#80), the
+background-job verb, the SQL service adapter (#24), transparent gated SSH (#81,
+work item 3) and the gated interactive session (#25). Items not yet in
+[BUILD-PLAN.md](BUILD-PLAN.md) are described under *Next (unscheduled)*.
 
 ---
 
