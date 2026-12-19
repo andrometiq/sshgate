@@ -307,9 +307,51 @@ selftest-jailmut:
 	go test -count=1 ./scripts/jailmut ./src/gate/confine/jailmut/... -run '^TestHarness|^TestRegistryValidation|^TestCase|^TestManifest|^TestBaseline|^TestRender' -v
 	go test -count=1 -tags=jail_mutation ./src/gate/confine/jailmut -run '^TestHarnessHooksOn$$' -v
 
-.PHONY: selftest-jailmatrix check-readsafe-closure
+.PHONY: selftest-jailmatrix check-readsafe-closure test-jail-expect-absent test-jail-matrix
 selftest-jailmatrix:
 	go test -race -count=1 -v ./scripts/jailmatrix ./internal/gatecandidate
+	go test -race -count=1 -v ./src/gate/cmd/sshgate-gate -run '^TestAbsentTargetStatusCapture$$'
+	go test -race -count=1 -v ./src/mcp/tools -run '^TestLabelSDKContract$$'
+
+test-jail-expect-absent:
+	@cfg="$${MATRIX_CONFIG:-ubuntu-24.04-stock-absent}"; \
+	ev="$${MATRIX_EVIDENCE:-}"; \
+	if [ -n "$$ev" ] && [ -e "$$ev" ] && [ -n "$$(ls -A "$$ev" 2>/dev/null)" ]; then \
+		echo "test-jail-expect-absent: refusing reuse of non-empty MATRIX_EVIDENCE=$$ev" >&2; exit 1; \
+	fi; \
+	tmp=$$(mktemp -d) || exit 1; \
+	trap 'rm -rf "$$tmp"' 0; \
+	st="$$tmp/status"; json="$$tmp/raw.jsonl"; errlog="$$tmp/stderr"; log="$$tmp/rendered.log"; fail=0; \
+	{ MATRIX_CONFIG="$$cfg" go test -json -race -count=1 -timeout=10m -tags=jail_e2e ./src/gate/cmd/sshgate-gate -v -run '^TestJailExpectAbsent$$'; echo $$? > "$$st"; } 2>"$$errlog" | tee "$$json" >/dev/null; tee_st=$$?; \
+	[ -f "$$st" ] && [ "$$(cat "$$st")" = 0 ] && [ "$$tee_st" = 0 ] || fail=1; \
+	go run ./scripts/jailmut -render-json "$$json" > "$$log" || fail=1; \
+	cat "$$errlog" >> "$$log" || fail=1; \
+	[ ! -s "$$errlog" ] || fail=1; \
+	cat "$$log"; \
+	grep -qE '^FAIL|--- SKIP|no tests to run' "$$log" && fail=1; \
+	for leaf in doctor unsigned pin-deny pin-allow envelope-confined envelope-net signed-net; do \
+		grep -qE -- "PASS: TestJailExpectAbsent/$$leaf( |$$)" "$$log" || { echo "test-jail-expect-absent: missing PASS for $$leaf" >&2; fail=1; }; \
+	done; \
+	if [ -n "$$ev" ]; then \
+		mkdir -p "$$ev" && chmod 0700 "$$ev" && \
+		cp "$$json" "$$ev/raw.jsonl" && cp "$$log" "$$ev/rendered.log" && cp "$$st" "$$ev/status" && cp "$$errlog" "$$ev/stderr" && \
+		printf '%s\n' "$$fail" > "$$ev/final.status"; \
+	fi; \
+	[ $$fail = 0 ] || { echo "test-jail-expect-absent: FAILED" >&2; exit 1; }; \
+	echo "test-jail-expect-absent: OK (config=$$cfg, all 7 leaves passed)"
+
+test-jail-matrix:
+	@if [ -z "$(MATRIX_CONFIG)" ] || [ -z "$(MATRIX_EVIDENCE)" ]; then \
+		echo "test-jail-matrix: set MATRIX_CONFIG=<id> MATRIX_EVIDENCE=<dir>" >&2; exit 1; \
+	fi; \
+	if [ -e "$(MATRIX_EVIDENCE)" ] && [ -n "$$(ls -A "$(MATRIX_EVIDENCE)" 2>/dev/null)" ]; then \
+		echo "test-jail-matrix: refusing reuse of non-empty MATRIX_EVIDENCE=$(MATRIX_EVIDENCE)" >&2; exit 1; \
+	fi; \
+	mkdir -p "$(MATRIX_EVIDENCE)" && chmod 0700 "$(MATRIX_EVIDENCE)"; \
+	SSHGATE_JAIL_CI=1 $(MAKE) test-jail JAIL_EVIDENCE_DIR="$(MATRIX_EVIDENCE)/jail-nonroot" JAIL_BASELINE="$(MATRIX_EVIDENCE)/nonroot-baseline.json"; \
+	SSHGATE_JAIL_CI=1 $(MAKE) test-fidelity FIDELITY_EVIDENCE_DIR="$(MATRIX_EVIDENCE)/fidelity-nonroot"; \
+	go test -race -count=1 ./src/mcp/tools -run '^TestLabelSDKContract$$' -v > "$(MATRIX_EVIDENCE)/sdk-contract.log" 2>&1; \
+	echo "test-jail-matrix: OK (config=$(MATRIX_CONFIG))"
 
 check-readsafe-closure:
 	@if [ -z "$(READSAFE_CLOSURE)" ] || [ -z "$(READSAFE_CLOSURE_SHA256)" ]; then echo "check-readsafe-closure: set READSAFE_CLOSURE=<path> and READSAFE_CLOSURE_SHA256=<hex>" >&2; exit 1; fi

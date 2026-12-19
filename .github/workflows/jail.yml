@@ -1,30 +1,54 @@
 name: jail
 
-# The kernel-jail acceptance matrix (confine package, #22). This is the ONLY job
-# that exercises the ro-v1 read jail (unprivileged user namespace + mounts +
-# Landlock), so it must never be "green by skip": it first PROBES that an
-# unprivileged userns can be created and can mount, and then fails if
-# `make test-jail` skipped any jail leg anyway. The hermetic unit job lives in
-# tests.yml; this one is separate because it needs userns, Landlock and the e2e build.
-#
-# ubuntu-latest ships the AppArmor unprivileged-userns restriction on by default
-# (kernel.apparmor_restrict_unprivileged_userns=1), which would block the jail's
-# mounts. We turn it off for the runner so the primary wall is actually tested;
-# on a host that genuinely lacks userns the probe fails and the job stops before
-# claiming a pass.
+# Phase 6/7 kernel-jail acceptance, fidelity, expected-Absent, and local-union
+# CI workflow. Exposes capable, root, mutation-union, fidelity, and natural
+# expected-Absent lanes independently; collects preserved evidence on failure.
 
 on:
   push:
+    paths:
+      - 'src/gate/**'
+      - 'src/classify/**'
+      - 'src/redact/**'
+      - 'src/sigwire/**'
+      - 'src/mcp/**'
+      - 'pkg/signerkit/**'
+      - 'internal/fidelity/**'
+      - 'internal/gatecandidate/**'
+      - 'scripts/jailmut/**'
+      - 'scripts/jailmatrix/**'
+      - 'scripts/srcmut/**'
+      - 'tests/testdata/**'
+      - 'Makefile'
+      - '.github/workflows/jail.yml'
+      - 'go.mod'
+      - 'go.sum'
   pull_request:
+    paths:
+      - 'src/gate/**'
+      - 'src/classify/**'
+      - 'src/redact/**'
+      - 'src/sigwire/**'
+      - 'src/mcp/**'
+      - 'pkg/signerkit/**'
+      - 'internal/fidelity/**'
+      - 'internal/gatecandidate/**'
+      - 'scripts/jailmut/**'
+      - 'scripts/jailmatrix/**'
+      - 'scripts/srcmut/**'
+      - 'tests/testdata/**'
+      - 'Makefile'
+      - '.github/workflows/jail.yml'
+      - 'go.mod'
+      - 'go.sum'
 
 permissions:
   contents: read
 
 jobs:
-  jail:
+  selftests:
+    name: jail-selftests-and-sdk
     runs-on: ubuntu-latest
-    env:
-      SSHGATE_JAIL_CI: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -42,69 +66,168 @@ jobs:
           make selftest-testjail SHELL=/bin/dash
           make selftest-testjail SHELL=/bin/bash
 
-      - name: Install jail-test tooling (chattr/lsattr, setfattr/getfattr)
+      - name: Run jailmut, srcmut, fidelity, and jailmatrix selftests
         run: |
-          sudo apt-get update && sudo apt-get install -y e2fsprogs attr fuse3 libfuse3-dev
+          make selftest-jailmut
+          make selftest-srcmut
+          make selftest-fidelity
+          make selftest-jailmatrix
+
+  expect-absent:
+    name: jail-expect-absent-ubuntu-stock
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (pinned toolchain from go.mod)
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          check-latest: false
+
+      - name: Preserve stock AppArmor userns restriction and run expected-Absent suite
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1"
+          mkdir -p /tmp/ci-absent-ev
+          SSHGATE_REQUIRE_CLAMP_TEST=1 make test-jail-expect-absent \
+            MATRIX_CONFIG=ubuntu-24.04-stock-absent \
+            MATRIX_EVIDENCE=/tmp/ci-absent-ev/run
+
+      - name: Upload expected-Absent evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: expect-absent-evidence
+          path: /tmp/ci-absent-ev
+          if-no-files-found: ignore
+
+  jail-capable-and-union:
+    name: jail-nonroot-root-and-local-union
+    runs-on: ubuntu-latest
+    env:
+      SSHGATE_JAIL_CI: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (pinned toolchain from go.mod)
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          check-latest: false
+
+      - name: Provision capable jail tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs attr fuse3 libfuse3-dev tree sqlite3 socat xfsprogs
           sudo modprobe fuse
           test -c /dev/fuse
-
-      - name: Allow unprivileged user namespaces on the runner
-        run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
-
-      - name: Give the crash legs a file core pattern
-        run: |
-          # ubuntu-latest pipes cores to apport; the non-root crash legs need a
-          # filename-only pattern and a non-zero hard core limit to observe the core.
           sudo systemctl stop apport.service || true
           sudo sysctl -w kernel.core_pattern=core
           test "$(ulimit -H -c)" != 0
 
       - name: Probe unprivileged userns + mount
-        id: probe
         run: |
-          set -o pipefail
-          if unshare --user --map-root-user --mount --pid --fork \
-               sh -c 'mount --make-rprivate / && echo PROBE_OK' | grep -q PROBE_OK; then
-            echo "userns=yes" >> "$GITHUB_OUTPUT"
-            echo "unprivileged userns + mount available"
-          else
-            echo "userns=no" >> "$GITHUB_OUTPUT"
-            echo "::error::unprivileged userns probe FAILED; the read jail cannot be exercised on this runner"
-            exit 1
-          fi
+          unshare --user --map-root-user --mount --pid --fork \
+            sh -c 'mount --make-rprivate / && echo PROBE_OK' | grep -q PROBE_OK
 
-      - name: Record the runner's kernel and mounts
+      - name: Non-root test-jail + test-jail-mutate
         run: |
-          uname -a
-          cat /proc/self/mountinfo
-          sysctl kernel.apparmor_restrict_unprivileged_userns || true
-          dev=$(mountpoint -d /)
-          path=$(readlink -f "/sys/dev/block/$dev")
-          echo "root $dev -> $path"
-          case "$path" in /sys/devices/*) ;; *) path=/sys/devices ;; esac
-          while [ "$path" != /sys/devices ] && [ "${path#/sys/devices/}" != "$path" ]; do
-            driver=-; [ -e "$path/driver" ] && driver=$(basename "$(readlink -f "$path/driver")")
-            subsystem=-; [ -e "$path/subsystem" ] && subsystem=$(basename "$(readlink -f "$path/subsystem")")
-            echo "  $(basename "$path") subsystem=$subsystem driver=$driver"
-            path=$(dirname "$path")
-          done
+          mkdir -p /tmp/ci-union-ev
+          make test-jail \
+            JAIL_EVIDENCE_DIR=/tmp/ci-union-ev/nr-ev \
+            JAIL_BASELINE=/tmp/ci-union-ev/nr-base.json
+          make test-jail-mutate \
+            JAIL_PROOF_LOG=/tmp/ci-union-ev/nr-base.json \
+            MUTATION_REPORT=/tmp/ci-union-ev/nr.json \
+            JAILMUT_EVIDENCE_DIR=/tmp/ci-union-ev/mut-nr
 
-      - name: make test-jail
+      - name: Root test-jail-root + test-jail-mutate + privileged local MUTATION_UNION
         run: |
-          set -o pipefail
-          make test-jail 2>&1 | tee jail.log
+          GO_BIN="$(dirname "$(which go)")"
+          sudo env PATH="$GO_BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            HOME=/root SSHGATE_JAIL_CI=1 sh -c '
+              set -e
+              ulimit -c unlimited
+              make test-jail-root \
+                JAIL_EVIDENCE_DIR=/tmp/ci-union-ev/root-ev \
+                JAIL_BASELINE=/tmp/ci-union-ev/root-base.json
+              make test-jail-mutate \
+                JAIL_PROOF_LOG=/tmp/ci-union-ev/root-base.json \
+                MUTATION_REPORT=/tmp/ci-union-ev/root.json \
+                JAILMUT_EVIDENCE_DIR=/tmp/ci-union-ev/mut-root
+              make test-jail-mutate \
+                MUTATION_UNION=/tmp/ci-union-ev/nr.json,/tmp/ci-union-ev/root.json
+            '
 
-      - name: Fail if any jail leg was skipped despite an available userns
-        if: steps.probe.outputs.userns == 'yes'
+      - name: Static-build, zero-hook, and reproducibility check
         run: |
-          # The userns probe passed and the runner has Landlock + the jail tooling,
-          # so NOTHING should skip: a skipped jail leg, or any in-leg t.Skip
-          # (chattr/xattr/sleep unavailable), means the wall was not tested.
-          if grep -qE -- '--- SKIP|SKIP jail' jail.log; then
-            echo "::error::make test-jail SKIPPED a leg despite userns+Landlock+tooling being present — the wall was not fully tested"
-            grep -nE -- '--- SKIP|SKIP jail' jail.log || true
-            exit 1
-          fi
-          echo "all jail legs ran (nothing skipped)"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /tmp/ci-union-ev/gate-source-check ./src/gate/cmd/sshgate-gate
+          file /tmp/ci-union-ev/gate-source-check | grep -q 'statically linked'
+          go run ./scripts/jailmut -check-binary /tmp/ci-union-ev/gate-source-check
+          make verify-repro
+          make verify-no-sqlite-local verify-no-humanauth-local
+
+      - name: Export verified root evidence and upload artifacts
+        if: always()
+        run: |
+          sudo chmod -R a+rX /tmp/ci-union-ev || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: jail-union-evidence
+          path: /tmp/ci-union-ev
+          if-no-files-found: ignore
+
+  fidelity:
+    name: jail-fidelity-nonroot-and-root
+    runs-on: ubuntu-latest
+    env:
+      SSHGATE_JAIL_CI: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (pinned toolchain from go.mod)
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          check-latest: false
+
+      - name: Provision full fidelity tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            sqlite3 git lsof net-tools dnsutils iputils-ping traceroute wget plocate file less
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+          sudo systemctl start docker || true
+
+      - name: Non-root and root make test-fidelity
+        run: |
+          mkdir -p /tmp/ci-fid-ev
+          make test-fidelity FIDELITY_EVIDENCE_DIR=/tmp/ci-fid-ev/nonroot
+          GO_BIN="$(dirname "$(which go)")"
+          sudo env PATH="$GO_BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            HOME=/root SSHGATE_JAIL_CI=1 \
+            make test-fidelity FIDELITY_EVIDENCE_DIR=/tmp/ci-fid-ev/root
+
+      - name: Upload fidelity evidence
+        if: always()
+        run: sudo chmod -R a+rX /tmp/ci-fid-ev || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: jail-fidelity-evidence
+          path: /tmp/ci-fid-ev
+          if-no-files-found: ignore

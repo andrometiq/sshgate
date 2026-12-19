@@ -238,11 +238,7 @@ func TestGateBinaryJailVerb(t *testing.T) {
 	requireJail(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "gate")
-	build := exec.Command("go", "build", "-trimpath", "-o", bin, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build gate: %v\n%s", err, out)
-	}
+	stageNativeGateBinary(t, bin)
 	runGate := func(command string) (int, string, string) {
 		gate := exec.Command(bin)
 		gate.Env = append(os.Environ(), "SSH_ORIGINAL_COMMAND="+command, "LD_PRELOAD=/nonexistent")
@@ -397,11 +393,7 @@ func TestDoctorRehearsalRealHost(t *testing.T) {
 	requireJail(t)
 	dir := shortTempDir(t)
 	bin := filepath.Join(dir, "gate")
-	build := exec.Command("go", "build", "-trimpath", "-o", bin, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build gate: %v\n%s", err, out)
-	}
+	stageNativeGateBinary(t, bin)
 	doctor := func(args ...string) (int, doctorReport) {
 		t.Helper()
 		command := exec.Command(bin, append([]string{"doctor", "--json"}, args...)...)

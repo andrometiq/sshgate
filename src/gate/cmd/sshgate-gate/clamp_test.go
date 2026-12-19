@@ -60,11 +60,7 @@ func TestGateBinaryClampHostClassifierOnly(t *testing.T) {
 	requireClampHost(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "gate")
-	build := exec.Command("go", "build", "-trimpath", "-o", bin, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build gate: %v\n%s", err, out)
-	}
+	stageNativeGateBinary(t, bin)
 	fixture := filepath.Join(dir, "fixture")
 	if err := os.WriteFile(fixture, []byte("clamp fixture\n"), 0o644); err != nil {
 		t.Fatal(err)

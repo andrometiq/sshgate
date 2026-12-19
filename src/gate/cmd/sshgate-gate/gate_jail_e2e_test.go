@@ -35,12 +35,7 @@ func TestGateBinaryJailedRead(t *testing.T) {
 
 	dir := t.TempDir() // under the jail-visible TMPDIR set by TestMain
 	bin := filepath.Join(dir, "gate")
-	build := exec.Command("go", "build", "-trimpath", "-o", bin, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		unexpected(t, "build gate: %v\n%s", err, out)
-		t.FailNow()
-	}
+	stageNativeGateBinary(t, bin)
 	target := filepath.Join(dir, "target")
 	const content = "orig AKIA1234567890ABCDEF\n"
 	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
@@ -96,7 +91,7 @@ func TestGateBinaryJailedRead(t *testing.T) {
 	// A test-owned cat on PATH lets the existing syscall probe exercise a
 	// classifier-approved read through the production forced-command path.
 	probe := filepath.Join(dir, "cat")
-	build = exec.Command("go", "build", "-trimpath", "-o", probe, "../../confine/testdata/probe")
+	build := exec.Command("go", "build", "-trimpath", "-o", probe, "../../confine/testdata/probe")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		unexpected(t, "build INET probe: %v\n%s", err, out)
@@ -172,7 +167,8 @@ func TestGateBinaryNetworkPin(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "gate")
 	tools := filepath.Join(dir, "tools")
-	for _, item := range []struct{ output, source string }{{bin, "."}, {filepath.Join(tools, "cat"), "../../confine/testdata/probe"}, {filepath.Join(tools, "curl"), "../../confine/testdata/probe"}} {
+	stageNativeGateBinary(t, bin)
+	for _, item := range []struct{ output, source string }{{filepath.Join(tools, "cat"), "../../confine/testdata/probe"}, {filepath.Join(tools, "curl"), "../../confine/testdata/probe"}} {
 		build := exec.Command("go", "build", "-trimpath", "-o", item.output, item.source)
 		build.Env = append(os.Environ(), "CGO_ENABLED=0")
 		if out, err := build.CombinedOutput(); err != nil {
@@ -244,11 +240,7 @@ func TestGateBinaryLane2(t *testing.T) {
 	requireJail(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "gate")
-	build := exec.Command("go", "build", "-trimpath", "-o", bin, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build gate: %v\n%s", err, out)
-	}
+	stageNativeGateBinary(t, bin)
 	gate := exec.Command(bin)
 	gate.Env = append(os.Environ(), "SSH_ORIGINAL_COMMAND=systemctl show --property=Version")
 	var stdout, stderr bytes.Buffer

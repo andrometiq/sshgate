@@ -23,13 +23,9 @@ func TestGateBinaryNetGrant(t *testing.T) {
 	readNamedWriter(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "gate")
-	build := exec.Command("go", "build", "-trimpath", "-o", bin, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build gate: %v\n%s", err, out)
-	}
+	stageNativeGateBinary(t, bin)
 	probe := filepath.Join(dir, "cat")
-	build = exec.Command("go", "build", "-trimpath", "-o", probe, "../../confine/testdata/probe")
+	build := exec.Command("go", "build", "-trimpath", "-o", probe, "../../confine/testdata/probe")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build network probe: %v\n%s", err, out)
