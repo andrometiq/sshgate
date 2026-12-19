@@ -477,7 +477,7 @@ func (r *journeyRig) signedCandidate(t *testing.T) {
 	if strings.ContainsAny(publicKey, "'\r\n") {
 		t.Fatal("invalid public key")
 	}
-	r.exec(t, "target-a", "bash", "-ec", "printf '%s\\n' '"+publicKey+"' > /home/user/.ssh/authorized_keys")
+	r.exec(t, "target-a", "bash", "-ec", "printf '%s\\n' '"+publicKey+"' > /home/user/.ssh/authorized_keys; rm -rf /home/user/.sshgate-gate")
 	r.operator(t, `python3 - <<'PY'
 import json
 from pathlib import Path
