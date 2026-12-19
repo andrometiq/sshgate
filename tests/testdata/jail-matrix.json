@@ -134,7 +134,7 @@
     {
       "id": "rhel-9",
       "distro_family": "rpm",
-      "expected_abi_class": "abi1",
+      "expected_abi_class": "abi6",
       "apparmor_mode": "selinux",
       "lanes": {
         "non-root": { "capability": "capable" },
@@ -159,9 +159,9 @@
     },
     {
       "id": "linux-abi5",
-      "distro_family": "debian",
+      "distro_family": "rpm",
       "expected_abi_class": "abi5",
-      "apparmor_mode": "unrestricted",
+      "apparmor_mode": "selinux",
       "lanes": {
         "non-root": { "capability": "capable" },
         "root": { "capability": "capable" }
