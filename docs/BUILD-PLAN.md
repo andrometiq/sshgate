@@ -1060,7 +1060,7 @@ Status: done.
 
 ### Phase 7: turn the label on
 
-**P7.1 — Enable `read-only (kernel)`.** Status: open.
+**P7.1 — Enable `read-only (kernel)`.** Status: done (2026-12-20; `confine.KernelLabelEnabled = true`, immutable pre-network v0.1.6 gate fixture preserved under `tests/testdata/gate-legacy/`, inverted `P-G-LABEL-SWITCH` verified across both lanes, published contract + full not-covered list in `README.md`/`docs/THREAT-MODEL.md`/MCP `serverInstructions`/`packaging/mcpb/manifest.json`, `v0.2.0` `dist/gate/sshgate-gate-linux-amd64` rebuilt reproducibly on `go1.26.4` at `eefe093fda869949bc179ee10a34d8654cc1848b50f4ebcdf367939594652da8`, and enabled candidate-mode matrix + both local phase-end unions + non-root/root fidelity green on Arch ABI 11 and Ubuntu 24.04 ABI 4 incl. stock-absent and AppArmor `clamp=1`).
 
 - *Preconditions:* P6.2 green on every matrix configuration; the full mutation union green at
   native ABI and ABI 1, non-root and root; the review of every retained read-safe filesystem
