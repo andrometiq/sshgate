@@ -1,0 +1,25 @@
+{
+  "schema": "sshgate.fidelity.smoke.v1",
+  "rows": [
+    {"smoke_name": "ps aux", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "occ-029-ps-aux"},
+    {"smoke_name": "top -bn1", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "occ-030-top-b-n-1"},
+    {"smoke_name": "pgrep", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "occ-031-pgrep-f-nginx"},
+    {"smoke_name": "pidof executable", "suite": "TestFidelitySmoke", "owner": "F", "route": "direct-confinement", "full_id": "diag-pidof-exe"},
+    {"smoke_name": "pidof", "suite": "TestFidelitySmoke", "owner": "F", "route": "direct-confinement", "full_id": "diag-pidof-argv"},
+    {"smoke_name": "ss -tuna", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "occ-033-ss-tulpn"},
+    {"smoke_name": "ip a", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "occ-035-ip-addr"},
+    {"smoke_name": "df -h", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "occ-020-df-h"},
+    {"smoke_name": "ls -l /", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "ord-ls-root"},
+    {"smoke_name": "cat /tmp/<f>", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "ord-cat-tmp"},
+    {"smoke_name": "git in /tmp", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "occ-057-git-status"},
+    {"smoke_name": "sqlite3 <db> .tables", "suite": "TestFidelitySmoke", "owner": "F", "route": "direct-confinement", "full_id": "diag-sqlite-tables"},
+    {"smoke_name": "journalctl -n 20", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "occ-043-journalctl-u-nginx"},
+    {"smoke_name": "getent passwd", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "ord-getent-passwd"},
+    {"smoke_name": "id", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "occ-027-id"},
+    {"smoke_name": "relative home read", "suite": "TestFidelitySmoke", "owner": "F", "route": "ordinary", "full_id": "ord-relative-home-read"},
+    {"smoke_name": "systemctl status --lines=0 systemd-journald.service", "suite": "TestFidelitySmokeDaemonRead", "owner": "D", "route": "daemon", "full_id": "occ-048-systemctl-status-nginx"},
+    {"smoke_name": "systemctl show --property=Id,LoadState,ActiveState,UnitFileState systemd-journald.service", "suite": "TestFidelitySmokeDaemonRead", "owner": "D", "route": "daemon", "full_id": "sup-systemctl-show"},
+    {"smoke_name": "docker ps --no-trunc --format json", "suite": "TestFidelitySmokeDaemonRead", "owner": "D", "route": "daemon", "full_id": "occ-052-docker-ps"},
+    {"smoke_name": "docker version --format json", "suite": "TestFidelitySmokeDaemonRead", "owner": "D", "route": "daemon", "full_id": "sup-docker-version"}
+  ]
+}

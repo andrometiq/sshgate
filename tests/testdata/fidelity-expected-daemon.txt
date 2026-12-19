@@ -1,0 +1,6 @@
+# Declared expected-difference categories for Phase 6 full daemon & Go-CLI fidelity.
+# Format: <CATEGORY> — <narrow description of the expected difference>
+# Daemon-read verbs admitted through lane2 are expected to match unjailed behavior
+# through their narrow projections; only kubectl ordinary no-network denial differs.
+
+NET-DENIED-NO-PIN — Ordinary-route Go CLI (kubectl) without network permission fails cleanly without contacting the local disposable API server.

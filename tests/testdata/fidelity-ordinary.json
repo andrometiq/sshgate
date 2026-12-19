@@ -1,0 +1,65 @@
+{
+  "schema": "sshgate.fidelity.ordinary.v1",
+  "rows": [
+    {
+      "id": "ord-ls-root",
+      "smoke_anchor": "src/gate/confine/fidelity_smoke_e2e_test.go:69",
+      "owner": "F",
+      "route": "ordinary",
+      "family": "system",
+      "rendered_template": "ls -l /",
+      "cwd_template": "/",
+      "network": "deny",
+      "expected_exit": "zero",
+      "witness": "etc",
+      "teardown": "exit",
+      "comparator": "ls_entries",
+      "cells": ["capable-nonroot", "capable-root"]
+    },
+    {
+      "id": "ord-cat-tmp",
+      "smoke_anchor": "src/gate/confine/fidelity_smoke_e2e_test.go:70",
+      "owner": "F",
+      "route": "ordinary",
+      "family": "tmp",
+      "rendered_template": "cat {{TMP_DIR}}/visible",
+      "cwd_template": "/",
+      "network": "deny",
+      "expected_exit": "zero",
+      "witness": "smoke-canary",
+      "teardown": "exit",
+      "comparator": "exact",
+      "cells": ["capable-nonroot", "capable-root"]
+    },
+    {
+      "id": "ord-getent-passwd",
+      "smoke_anchor": "src/gate/confine/fidelity_smoke_e2e_test.go:72",
+      "owner": "F",
+      "route": "ordinary",
+      "family": "nss",
+      "rendered_template": "getent passwd",
+      "cwd_template": "/",
+      "network": "deny",
+      "expected_exit": "zero",
+      "witness": "root:",
+      "teardown": "exit",
+      "comparator": "exact",
+      "cells": ["capable-nonroot", "capable-root"]
+    },
+    {
+      "id": "ord-relative-home-read",
+      "smoke_anchor": "src/gate/confine/fidelity_smoke_e2e_test.go:72",
+      "owner": "F",
+      "route": "ordinary",
+      "family": "tmp",
+      "rendered_template": "cat {{HOME_FILE_BASE}}",
+      "cwd_template": "{{HOME_DIR}}",
+      "network": "deny",
+      "expected_exit": "zero",
+      "witness": "home-canary",
+      "teardown": "exit",
+      "comparator": "exact",
+      "cells": ["capable-nonroot", "capable-root"]
+    }
+  ]
+}

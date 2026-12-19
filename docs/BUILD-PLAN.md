@@ -1017,7 +1017,7 @@ Status: done.
   the backing classifier changes the code first.
 - *Depends:* Phase 5.
 
-**P6.1 — Full fidelity.** Status: open.
+**P6.1 — Full fidelity.** Status: done (2026-12-19; `internal/fidelity` + 103/103 corpus occurrence accounting + 5 mandatory direct-confinement diagnostics + all 8 `systemctl` & 7 `docker` daemon verbs + 50 MiB Docker logs & real `kubectl` TLS deny/allow Go-CLI workloads; `make selftest-fidelity` + non-root & root `make test-fidelity` green on Arch 7.3.8 ABI 11).
 
 - *Deliverables:* `make test-fidelity` and `tests/testdata/fidelity-expected.txt`, extending the
   smoke target (which stays a subset): the classifier corpus read rows plus the diagnostic set

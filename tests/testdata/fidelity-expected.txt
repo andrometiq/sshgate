@@ -1,0 +1,14 @@
+# Declared expected-difference categories for Phase 6 full ordinary & direct fidelity.
+# Format: <CATEGORY> — <narrow description of the expected difference>
+# A row declaring a category MUST still exhibit that difference (if it disappears, the test fails)
+# and must not exhibit unrelated damage.
+
+DEV-SHM — Private /dev/shm tmpfs and mount covers change df output lines while preserving exit 0 and host root visibility.
+SS-PROCFS-V6ONLY — NETLINK_SOCK_DIAG denial falls back to procfs; interface suffixes/diagnostic detail are absent and [::] becomes *, while held IPv4/IPv6 sockets remain listed.
+PIDOF-EXE-DENIED — Across the user namespace, /proc/<pid>/exe readlink is denied by ptrace access checks, so pidof <exe-path> exits 1 with empty output when argv[0] differs.
+SQLITE-READONLY-WRITE — Direct-confinement sqlite3 write attempt fails with readonly database error while leaving the SQLite file byte-for-byte / query unchanged.
+NET-DENIED-NO-PIN — Without a net=allow pin or signed network grant, seccomp denies AF_INET/AF_INET6 sockets so network clients fail cleanly without contacting the local endpoint.
+ORDINARY-DAEMON-SOCKET-DENIED — Read-classified daemon commands outside lane2 grammar (e.g. systemctl is-enabled) run on the ordinary route where AF_UNIX daemon sockets are denied.
+LSOF-SOCKET-INODE-MASKED — Across the user namespace, lsof cannot read /proc/<pid>/fd socket links for unowned/outside processes or netlink details, producing a narrower exit/table than unjailed.
+DMESG-CAP-RESTRICTED — Dropping CAP_SYSLOG inside the jail denies dmesg kernel ring buffer access on kernels with dmesg_restrict=1 (EPERM).
+ENV-JAIL-PATH-OR-SANDBOX — Jailed env inherits or normalizes sandbox environment metadata while preserving caller PATH and explicit command env overrides.

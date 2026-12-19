@@ -645,7 +645,7 @@ e2e: preflight test-integration smoke test-journey
 smoke:
 	@bash scripts/smoke-fresh-install.sh
 
-.PHONY: test-fidelity-smoke
+.PHONY: test-fidelity-smoke test-fidelity selftest-fidelity
 test-fidelity-smoke:
 	@tmp=$$(mktemp -d) || exit 1; \
 	trap 'rm -rf "$$tmp"' 0; \
@@ -654,6 +654,47 @@ test-fidelity-smoke:
 	[ -f "$$tmp/status" ] && [ "$$(cat "$$tmp/status")" = 0 ] && [ "$$tee_st" = 0 ] || exit 1; \
 	! grep -qE -- '--- SKIP|no tests to run' "$$tmp/log" || exit 1; \
 	grep -qE '^--- PASS: TestFidelitySmoke( |$$)' "$$tmp/log" && grep -qE '^--- PASS: TestFidelitySmokeDaemonRead( |$$)' "$$tmp/log"
+
+selftest-fidelity:
+	go test -race -count=1 -v ./internal/fidelity
+	go test -race -count=1 -v ./src/gate/cmd/sshgate-gate -run '^(TestFidelityDaemonGrammarCoverage|TestFidelityTargetStatusCapture|TestProjectDockerPs)$$'
+
+# Full Phase 6/7 fidelity: smoke subset + mandatory direct-confinement diagnostics
+# + all ordinary corpus occurrences + all 8 systemctl / 7 docker daemon verbs
+# + Go-CLI (docker 50MiB logs/stats, kubectl ordinary) at native ABI and ABI 1.
+test-fidelity:
+	@if [ -n "$(FIDELITY_EVIDENCE_DIR)" ] && [ -e "$(FIDELITY_EVIDENCE_DIR)" ] && [ -n "$$(ls -A "$(FIDELITY_EVIDENCE_DIR)" 2>/dev/null)" ]; then \
+		echo "test-fidelity: refusing reuse of non-empty FIDELITY_EVIDENCE_DIR=$(FIDELITY_EVIDENCE_DIR)" >&2; exit 1; \
+	fi; \
+	tmp=$$(mktemp -d) || exit 1; \
+	trap 'rm -rf "$$tmp"' 0; \
+	log="$$tmp/log"; json="$$tmp/events.jsonl"; : > "$$json"; fail=0; inv=0; \
+	run_fid() { \
+		inv=$$((inv + 1)); st="$$tmp/status-$$inv"; ij="$$tmp/json-$$inv"; ie="$$tmp/stderr-$$inv"; il="$$tmp/log-$$inv"; \
+		{ "$$@"; echo $$? > "$$st"; } 2>"$$ie" | tee "$$ij" >/dev/null; tee_st=$$?; \
+		[ -f "$$st" ] && [ "$$(cat "$$st")" = 0 ] && [ "$$tee_st" = 0 ] || fail=1; \
+		go run ./scripts/jailmut -render-json "$$ij" > "$$il" || fail=1; \
+		cat "$$ie" >> "$$il" || fail=1; \
+		[ ! -s "$$ie" ] || fail=1; \
+		tee -a "$$log" < "$$il" || fail=1; \
+		cat "$$ij" >> "$$json" || fail=1; \
+	}; \
+	run_fid go test -json -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/confine -v -run '^(TestFidelitySmoke|TestFidelityDirectDiagnostics)$$'; \
+	run_fid go test -json -race -count=1 -timeout=45m -tags=jail_e2e ./src/gate/cmd/sshgate-gate -v -run '^(TestFidelitySmokeDaemonRead|TestFidelityFull|TestFidelityFullDaemonRead|TestFidelityGoCLI)$$'; \
+	grep -qE '^FAIL|--- SKIP|no tests to run' "$$log" && fail=1; \
+	for t in TestFidelitySmoke TestFidelityDirectDiagnostics TestFidelitySmokeDaemonRead TestFidelityFull TestFidelityFullDaemonRead TestFidelityGoCLI; do \
+		grep -qE -- "^--- PASS: $$t( |$$)" "$$log" || { echo "test-fidelity: no PASS line for $$t" >&2; fail=1; }; \
+	done; \
+	if [ -n "$(FIDELITY_EVIDENCE_DIR)" ]; then \
+		mkdir -p "$(FIDELITY_EVIDENCE_DIR)" && chmod 0700 "$(FIDELITY_EVIDENCE_DIR)" && \
+		cp "$$json" "$(FIDELITY_EVIDENCE_DIR)/raw.jsonl" && \
+		cp "$$log" "$(FIDELITY_EVIDENCE_DIR)/rendered.log" && \
+		cp "$$tmp"/status-* "$(FIDELITY_EVIDENCE_DIR)/" 2>/dev/null || true; \
+		cp "$$tmp"/stderr-* "$(FIDELITY_EVIDENCE_DIR)/" 2>/dev/null || true; \
+		printf '%s\n' "$$fail" > "$(FIDELITY_EVIDENCE_DIR)/final.status"; \
+	fi; \
+	[ $$fail = 0 ] || { echo "test-fidelity: FAILED" >&2; exit 1; }; \
+	echo "test-fidelity: OK (all smoke, direct-diagnostic, ordinary, daemon, and Go-CLI roots passed)"
 
 # Source overlays affect only code compiled into the selected test binary.
 .PHONY: test-srcmut selftest-srcmut

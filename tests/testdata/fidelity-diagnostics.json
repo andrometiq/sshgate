@@ -1,0 +1,82 @@
+{
+  "schema": "sshgate.fidelity.diagnostics.v1",
+  "rows": [
+    {
+      "id": "diag-pidof-argv",
+      "smoke_anchor": "src/gate/confine/fidelity_smoke_e2e_test.go:68",
+      "owner": "F",
+      "route": "direct-confinement",
+      "expected_class": "WRITE",
+      "rendered_template": "pidof {{VICTIM_ARGV0}}",
+      "cwd_template": "/",
+      "network": "deny",
+      "expected_exit": "zero",
+      "witness": "{{VICTIM_PID}}",
+      "teardown": "exit",
+      "comparator": "exact",
+      "cells": ["capable-nonroot", "capable-root"]
+    },
+    {
+      "id": "diag-pidof-exe",
+      "smoke_anchor": "src/gate/confine/fidelity_smoke_e2e_test.go:67",
+      "owner": "F",
+      "route": "direct-confinement",
+      "expected_class": "WRITE",
+      "rendered_template": "pidof {{VICTIM_EXE}}",
+      "cwd_template": "/",
+      "network": "deny",
+      "expected_exit": "nonzero",
+      "witness": "{{VICTIM_PID}}",
+      "teardown": "exit",
+      "comparator": "pidof_exe_denied",
+      "expected_diff": "PIDOF-EXE-DENIED",
+      "cells": ["capable-nonroot", "capable-root"]
+    },
+    {
+      "id": "diag-sqlite-tables",
+      "smoke_anchor": "src/gate/confine/fidelity_smoke_e2e_test.go:71",
+      "owner": "F",
+      "route": "direct-confinement",
+      "expected_class": "WRITE",
+      "rendered_template": "sqlite3 {{SQLITE_DB}} .tables",
+      "cwd_template": "/",
+      "network": "deny",
+      "expected_exit": "zero",
+      "witness": "smoke",
+      "teardown": "exit",
+      "comparator": "exact",
+      "cells": ["capable-nonroot", "capable-root"]
+    },
+    {
+      "id": "diag-sqlite-query",
+      "smoke_anchor": "docs/BUILD-PLAN.md:699",
+      "owner": "F",
+      "route": "direct-confinement",
+      "expected_class": "WRITE",
+      "rendered_template": "sqlite3 {{SQLITE_DB}} \"SELECT token FROM items WHERE id=1;\"",
+      "cwd_template": "/",
+      "network": "deny",
+      "expected_exit": "zero",
+      "witness": "{{SQLITE_NONCE}}",
+      "teardown": "exit",
+      "comparator": "exact",
+      "cells": ["capable-nonroot", "capable-root"]
+    },
+    {
+      "id": "diag-sqlite-write-denied",
+      "smoke_anchor": "docs/plans/v0.2/read-jail-p6-p7-plan.md:382",
+      "owner": "F",
+      "route": "direct-confinement",
+      "expected_class": "WRITE",
+      "rendered_template": "sqlite3 {{SQLITE_DB_WRITABLE}} \"INSERT INTO items(id,token) VALUES(2,'mutated');\"",
+      "cwd_template": "/",
+      "network": "deny",
+      "expected_exit": "nonzero",
+      "witness": "{{SQLITE_NONCE}}",
+      "teardown": "exit",
+      "comparator": "sqlite_write_denied",
+      "expected_diff": "SQLITE-READONLY-WRITE",
+      "cells": ["capable-nonroot", "capable-root"]
+    }
+  ]
+}
