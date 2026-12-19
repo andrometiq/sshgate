@@ -256,6 +256,39 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 			}
 		}
 		return nil
+
+	case "PING-NO-RAW-SOCKET":
+		if jailed.Exit == 0 {
+			return fmt.Errorf("%s: declared expected difference PING-NO-RAW-SOCKET disappeared (ping succeeded jailed without ping_group_range)", opts.RowID)
+		}
+		if jailed.Exit == 77 || strings.Contains(jailed.Stderr, "read jail unavailable") {
+			return fmt.Errorf("%s: PING-NO-RAW-SOCKET received gate refusal (exit=%d stderr=%q)", opts.RowID, jailed.Exit, jailed.Stderr)
+		}
+		lowErr := strings.ToLower(jailed.Stderr)
+		if !strings.Contains(lowErr, "sock_raw") && !strings.Contains(lowErr, "operation not permitted") && !strings.Contains(lowErr, "permission denied") && !strings.Contains(lowErr, "cap_net_raw") {
+			return fmt.Errorf("%s: PING-NO-RAW-SOCKET unexpected stderr %q", opts.RowID, jailed.Stderr)
+		}
+		return nil
+
+	case "ABI-LT6-SELF-SIGNAL":
+		if ctrl.Exit != 0 {
+			return fmt.Errorf("%s: ABI-LT6-SELF-SIGNAL control must succeed unjailed, got exit=%d stderr=%q", opts.RowID, ctrl.Exit, ctrl.Stderr)
+		}
+		if jailed.Exit == 0 {
+			return fmt.Errorf("%s: declared expected difference ABI-LT6-SELF-SIGNAL disappeared (exited 0)", opts.RowID)
+		}
+		if jailed.Exit == 77 || strings.Contains(jailed.Stderr, "read jail unavailable") {
+			return fmt.Errorf("%s: ABI-LT6-SELF-SIGNAL received gate refusal (exit=%d stderr=%q)", opts.RowID, jailed.Exit, jailed.Stderr)
+		}
+		if !strings.Contains(jailed.Stderr, "kill: Operation not permitted") {
+			return fmt.Errorf("%s: ABI-LT6-SELF-SIGNAL missing expected kill EPERM diagnostic in stderr %q", opts.RowID, jailed.Stderr)
+		}
+		if opts.ExtraDiffCheck != nil {
+			if err := opts.ExtraDiffCheck(ctrl, jailed); err != nil {
+				return fmt.Errorf("%s: %w", opts.RowID, err)
+			}
+		}
+		return nil
 	}
 
 	if opts.ExpectedDiff != "" {

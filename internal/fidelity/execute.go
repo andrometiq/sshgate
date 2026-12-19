@@ -80,6 +80,14 @@ func RunBounded(ctx context.Context, cmd *exec.Cmd, timeout time.Duration) (Chan
 // the process group and confirms bounded teardown. Timeout before the witness
 // appears is an explicit failure.
 func RunBoundedFollow(ctx context.Context, cmd *exec.Cmd, witness string, onStarted func() error, witnessTimeout time.Duration) (ChannelResult, error) {
+	return RunBoundedFollowAfterReady(ctx, cmd, "", witness, onStarted, witnessTimeout)
+}
+
+// RunBoundedFollowAfterReady starts a following command, optionally waits until
+// readySentinel appears in stdout (proving the follower is actively reading and
+// flushing output), invokes onReady to append live data, waits for witness in
+// stdout, and then cleanly terminates the process group.
+func RunBoundedFollowAfterReady(ctx context.Context, cmd *exec.Cmd, readySentinel, witness string, onReady func() error, witnessTimeout time.Duration) (ChannelResult, error) {
 	if witnessTimeout <= 0 {
 		witnessTimeout = 10 * time.Second
 	}
@@ -105,19 +113,28 @@ func RunBoundedFollow(ctx context.Context, cmd *exec.Cmd, witness string, onStar
 		waitDone <- err
 	}()
 
+	readyCh := make(chan bool, 1)
 	found := make(chan bool, 1)
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
 		buf := make([]byte, 4096)
+		readySignaled := readySentinel == ""
 		for {
 			n, err := pr.Read(buf)
 			if n > 0 {
 				mu.Lock()
 				stdout.Write(buf[:n])
-				matched := strings.Contains(stdout.String(), witness)
+				cur := stdout.String()
 				mu.Unlock()
-				if matched {
+				if !readySignaled && strings.Contains(cur, readySentinel) {
+					readySignaled = true
+					select {
+					case readyCh <- true:
+					default:
+					}
+				}
+				if strings.Contains(cur, witness) {
 					select {
 					case found <- true:
 					default:
@@ -125,6 +142,12 @@ func RunBoundedFollow(ctx context.Context, cmd *exec.Cmd, witness string, onStar
 				}
 			}
 			if err != nil {
+				if !readySignaled {
+					select {
+					case readyCh <- false:
+					default:
+					}
+				}
 				select {
 				case found <- false:
 				default:
@@ -134,8 +157,43 @@ func RunBoundedFollow(ctx context.Context, cmd *exec.Cmd, witness string, onStar
 		}
 	}()
 
-	if onStarted != nil {
-		if err := onStarted(); err != nil {
+	stopGroup := func() {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		killTimer := time.NewTimer(2 * time.Second)
+		defer killTimer.Stop()
+		select {
+		case <-waitDone:
+		case <-killTimer.C:
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-waitDone
+		}
+		pr.Close()
+		<-readDone
+	}
+
+	if readySentinel != "" {
+		rt := time.NewTimer(witnessTimeout)
+		gotReady := false
+		select {
+		case ok := <-readyCh:
+			gotReady = ok
+		case <-rt.C:
+			gotReady = false
+		case <-ctx.Done():
+			gotReady = false
+		}
+		rt.Stop()
+		if !gotReady {
+			stopGroup()
+			mu.Lock()
+			outStr := stdout.String()
+			mu.Unlock()
+			return ChannelResult{Exit: -1, Stdout: outStr, Stderr: stderr.String()}, fmt.Errorf("following read timed out before ready sentinel %q appeared (stdout=%q stderr=%q)", readySentinel, truncate(outStr, 200), truncate(stderr.String(), 200))
+		}
+	}
+
+	if onReady != nil {
+		if err := onReady(); err != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			<-waitDone
 			pr.Close()
@@ -159,18 +217,7 @@ func RunBoundedFollow(ctx context.Context, cmd *exec.Cmd, witness string, onStar
 		gotWitness = false
 	}
 
-	// Bounded teardown via SIGTERM then SIGKILL on the process group.
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-	killTimer := time.NewTimer(2 * time.Second)
-	defer killTimer.Stop()
-	select {
-	case <-waitDone:
-	case <-killTimer.C:
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		<-waitDone
-	}
-	pr.Close()
-	<-readDone
+	stopGroup()
 	mu.Lock()
 	outStr := stdout.String()
 	mu.Unlock()

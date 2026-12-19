@@ -448,6 +448,21 @@ item 1; others are outside what a read jail can promise.
   handler that root registered with a fixed interpreter runs that interpreter even
   if it lives on a hidden mount. A read can squat an abstract Unix socket name so a
   daemon starting at that moment cannot bind it.
+- **Declared fidelity losses (read-only jail trade-offs).** Certain read tools
+  behave more narrowly inside the jail by design: `df` shows the private
+  `/dev/shm` tmpfs; `ss` falls back to `/proc` when `NETLINK_SOCK_DIAG` is
+  denied; `lsof` and `pidof <exe-path>` cannot read other processes' `/proc`
+  links across the user namespace; `dmesg` is denied when `dmesg_restrict=1`
+  because `CAP_SYSLOG` is dropped; on hosts whose `net.ipv4.ping_group_range`
+  excludes the SSH user's GID (e.g. stock Ubuntu 24.04 / Debian 12 `1 0`),
+  `ping` fails even under `net=allow` because `NO_NEW_PRIVS`, capability drop,
+  and seccomp `SOCK_RAW` deny intentionally block raw ICMP sockets; and below
+  Landlock ABI 6 (where seccomp restricts `kill` to `pid == 0` or `sig == 0`
+  and denies `tkill`/`tgkill`), multi-threaded tools that signal their own
+  explicit PID at shutdown (such as BIND 9.18 `dig`/`nslookup` in
+  `isc_app_ctxshutdown`) abort with `kill: Operation not permitted` even after
+  receiving their DNS answer under `net=allow` (Landlock ABI 6+ scopes signals
+  in-kernel and runs them cleanly).
 - **Daemon reads talk to a root-equivalent daemon.** `docker.sock` access is
   root-equivalent; a daemon read's safety rests on the read-only nature of the
   allowlisted verbs and their typed grammar, not on the kernel.

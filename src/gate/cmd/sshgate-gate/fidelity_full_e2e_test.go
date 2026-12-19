@@ -76,6 +76,7 @@ func TestFidelityFull(t *testing.T) {
 	if os.Getuid() == 0 {
 		priv = "root"
 	}
+	nativeABI := confine.ReadHostFacts().LandlockABI
 
 	for _, abi := range []string{"native", "abi1"} {
 		t.Run(abi, func(t *testing.T) {
@@ -148,9 +149,19 @@ func TestFidelityFull(t *testing.T) {
 
 					// Following read (`tail -f`): verify producer nonce + bounded teardown!
 					if row.teardown == "bounded_cancel" {
+						// Seed 10 lines totaling >4.5 KiB (1 ready sentinel + 9 wide padding lines)
+						// so `tail -f` (default -n 10) emits the ready sentinel and flushes past
+						// sshgate-gate's 4 KiB streaming redactor window as soon as tail -f is live.
+						seedReady := func(ready string) {
+							t.Helper()
+							padLine := strings.Repeat("ready-flush-pad-", 32) + "\n" // 513 bytes
+							content := ready + "\n" + strings.Repeat(padLine, 9)     // 10 lines, >4.6 KiB
+							if err := os.WriteFile(f.FollowFile, []byte(content), 0o644); err != nil {
+								t.Fatalf("SETUP: seed follow file: %v", err)
+							}
+						}
 						appendNonce := func(tag string) func() error {
 							return func() error {
-								time.Sleep(150 * time.Millisecond)
 								fh, err := os.OpenFile(f.FollowFile, os.O_WRONLY|os.O_APPEND, 0o644)
 								if err != nil {
 									return err
@@ -162,37 +173,27 @@ func TestFidelityFull(t *testing.T) {
 								return err
 							}
 						}
+						ctrlReady := followNonce + "-ready-ctrl"
+						seedReady(ctrlReady)
 						ctrlCmd := exec.Command("/bin/sh", "-c", cmdStr)
 						ctrlCmd.Dir = cwd
-						ctrlRes, err := fidelity.RunBoundedFollow(t.Context(), ctrlCmd, followNonce+"-ctrl", appendNonce("ctrl"), 10*time.Second)
+						ctrlRes, err := fidelity.RunBoundedFollowAfterReady(t.Context(), ctrlCmd, ctrlReady, followNonce+"-ctrl", appendNonce("ctrl"), 15*time.Second)
 						if err != nil {
 							t.Fatalf("SETUP: following control failed: %v", err)
 						}
-						// For native, drive the real gate binary with RunBoundedFollow!
+						// For native, drive the real gate binary with RunBoundedFollowAfterReady!
+						jailReady := followNonce + "-ready-jail"
+						seedReady(jailReady)
 						var jailedRes fidelity.ChannelResult
 						if abi == "native" {
 							gCmd := exec.Command(filepath.Join(f.NativeDenyGateDir, "gate"))
 							gCmd.Dir = cwd
 							gCmd.Env = append(os.Environ(), "SSH_ORIGINAL_COMMAND="+cmdStr)
-							jailedRes, err = fidelity.RunBoundedFollow(t.Context(), gCmd, followNonce+"-jail", appendNonce("jail"), 10*time.Second)
+							jailedRes, err = fidelity.RunBoundedFollowAfterReady(t.Context(), gCmd, jailReady, followNonce+"-jail", appendNonce("jail"), 15*time.Second)
 							if err != nil {
 								t.Fatalf("jailed native following read failed: %v", err)
 							}
 						} else {
-							// For abi1, run a guarded subprocess executing a helper command with timeout via gate.
-							// Use `head -n`? No, exercise the real gate in-process via a sub-goroutine isn't cancel-safe,
-							// so test the real `tail -f` witness via a bounded timeout shell wrapper inside abi1!
-							// Wait: `tail -f` stays pure READ! Instead, test `tail -f` with our producer via timeout?
-							// No, `timeout` is WRITE! So in abi1 run `tail -n 5`? NO: RunBoundedFollow works directly
-							// when we invoke our own test binary or keep `abi1` running a sub-command!
-							// Even cleaner: run `go test`? No, fast: exec self with an env hook? Or simply run the
-							// real native gate binary isn't ForceABI=1. Let's use `confine`? NO, plan says product route.
-							// Actually `gate` stays alive until killed — let's spawn the already-compiled test binary
-							// `os.Args[0]` with `SSHGATE_FID_ABI1_LINE=<cmdStr>`? Wait — `TestMain` in this package
-							// already dispatches! Let's check if we can write a tiny env-triggered dispatch or
-							// use `tail -f` with `RunBoundedFollow` on `os.Args[0] -test.run ^TestFidelityABI1FollowHelper$`!
-							// YES! That runs the EXACT guarded abi1 product route in a clean child process that
-							// RunBoundedFollow can cleanly SIGTERM/SIGKILL after observing the live nonce!
 							selfCmd := exec.Command(os.Args[0], "-test.run", "^TestFidelityABI1FollowHelper$")
 							selfCmd.Dir = cwd
 							selfCmd.Env = append(os.Environ(),
@@ -200,7 +201,7 @@ func TestFidelityFull(t *testing.T) {
 								"SSHGATE_FID_ABI1_FOLLOW_CMD="+cmdStr,
 								"SSHGATE_FID_ABI1_FOLLOW_CWD="+cwd,
 							)
-							jailedRes, err = fidelity.RunBoundedFollow(t.Context(), selfCmd, followNonce+"-jail", appendNonce("jail"), 10*time.Second)
+							jailedRes, err = fidelity.RunBoundedFollowAfterReady(t.Context(), selfCmd, jailReady, followNonce+"-jail", appendNonce("jail"), 15*time.Second)
 							if err != nil {
 								t.Fatalf("jailed abi1 following read failed: %v", err)
 							}
@@ -282,18 +283,42 @@ func TestFidelityFull(t *testing.T) {
 
 						// 2. Positive twin (authorized network via net=allow pin + SSHGATE_READ1 confined,net).
 						t.Run("net-allow", func(t *testing.T) {
+							dnsBefore := f.DNSHits.Load()
 							jailedAllow := f.runGateProduct(t, abi, cwd, cmdStr, row.env, true)
 							comp := "net_allow"
-							if head == "ping" || head == "traceroute" {
+							expNetDiff := ""
+							var extraCheck func(control, jailed fidelity.ChannelResult) error
+							if head == "ping" {
+								if !pingGroupAllowsCurrentGID() {
+									// Host excludes current GID from net.ipv4.ping_group_range; ping
+									// relies on cap_net_raw/SOCK_RAW which the jail intentionally drops.
+									expNetDiff = "PING-NO-RAW-SOCKET"
+								} else {
+									comp = "net_allow_rtt"
+								}
+							} else if head == "traceroute" {
 								// Dynamic RTT/ms timings differ between control and jailed runs;
 								// net_allow_rtt enforces exact exit, exact stderr, and all WitnessTokens (" ms" / "127.0.0.1").
 								comp = "net_allow_rtt"
+							} else if (head == "dig" || head == "nslookup") && (abi == "abi1" || nativeABI < 6) && strings.Contains(jailedAllow.Stderr, "kill: Operation not permitted") {
+								// Below Landlock ABI 6, seccomp enforces signal isolation by denying
+								// kill(getpid(), SIGTERM); BIND 9.18 isc_app_ctxshutdown() hits that
+								// wall at exit even after the DNS query succeeds under net=allow.
+								expNetDiff = "ABI-LT6-SELF-SIGNAL"
+								extraCheck = func(_, _ fidelity.ChannelResult) error {
+									if f.DNSHits.Load() <= dnsBefore {
+										return fmt.Errorf("net-allow DNS command never contacted local DNS server before ABI<6 self-signal abort (%d -> %d)", dnsBefore, f.DNSHits.Load())
+									}
+									return nil
+								}
 							}
 							opts := fidelity.CompareOptions{
-								RowID:         row.id + "/net-allow",
-								Comparator:    comp,
-								ExpectedExit:  row.expectedExit,
-								WitnessTokens: witnesses,
+								RowID:          row.id + "/net-allow",
+								Comparator:     comp,
+								ExpectedDiff:   expNetDiff,
+								ExpectedExit:   row.expectedExit,
+								WitnessTokens:  witnesses,
+								ExtraDiffCheck: extraCheck,
 							}
 							if err := fidelity.Compare(ctrlRes, jailedAllow, opts); err != nil {
 								t.Fatalf("net-allow twin failed: %v", err)
@@ -371,4 +396,25 @@ func TestFidelityABI1FollowHelper(t *testing.T) {
 	if code := run(); code != 0 {
 		t.Fatalf("follow helper run() exited %d", code)
 	}
+}
+
+// pingGroupAllowsCurrentGID reports whether the host kernel's
+// net.ipv4.ping_group_range permits the current GID to open an unprivileged
+// SOCK_DGRAM IPPROTO_ICMP socket without CAP_NET_RAW.
+func pingGroupAllowsCurrentGID() bool {
+	raw, err := os.ReadFile("/proc/sys/net/ipv4/ping_group_range")
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 {
+		return false
+	}
+	lo, err1 := strconv.ParseInt(fields[0], 10, 64)
+	hi, err2 := strconv.ParseInt(fields[1], 10, 64)
+	if err1 != nil || err2 != nil || lo > hi {
+		return false
+	}
+	gid := int64(os.Getgid())
+	return gid >= lo && gid <= hi
 }

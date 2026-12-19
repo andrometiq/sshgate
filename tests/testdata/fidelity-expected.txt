@@ -12,3 +12,5 @@ ORDINARY-DAEMON-SOCKET-DENIED — Read-classified daemon commands outside lane2 
 LSOF-SOCKET-INODE-MASKED — Across the user namespace, lsof cannot read /proc/<pid>/fd socket links for unowned/outside processes or netlink details, producing a narrower exit/table than unjailed.
 DMESG-CAP-RESTRICTED — Dropping CAP_SYSLOG inside the jail denies dmesg kernel ring buffer access on kernels with dmesg_restrict=1 (EPERM).
 ENV-JAIL-PATH-OR-SANDBOX — Jailed env inherits or normalizes sandbox environment metadata while preserving caller PATH and explicit command env overrides.
+PING-NO-RAW-SOCKET — On hosts whose net.ipv4.ping_group_range excludes the SSH user's GID, ping relies on cap_net_raw/SOCK_RAW which NO_NEW_PRIVS, capability drop, and seccomp SOCK_RAW deny intentionally block even under net=allow.
+ABI-LT6-SELF-SIGNAL — Below Landlock ABI 6, seccomp enforces signal isolation by denying kill(pid!=0, sig!=0) and tkill/tgkill; multi-threaded tools that signal their own explicit PID at shutdown (such as BIND 9.18 dig/nslookup in isc_app_ctxshutdown) abort with kill: Operation not permitted even after receiving the DNS answer under net=allow.
