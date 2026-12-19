@@ -83,7 +83,11 @@ func TestFidelityFullDaemonRead(t *testing.T) {
 					}
 
 					// Control run: unjailed client with identical clean daemon env.
-					ctrlCmd := exec.Command("/bin/sh", "-c", cmdStr)
+					// Match lane2grammar's canonical `--format={{json .}}` expansion so
+					// older Docker CLIs (e.g. Debian 12 docker.io 20.10) emit JSON on the
+					// control just as the jailed lane2 route does.
+					ctrlCmdStr := strings.ReplaceAll(cmdStr, "--format json", "--format '{{json .}}'")
+					ctrlCmd := exec.Command("/bin/sh", "-c", ctrlCmdStr)
 					ctrlCmd.Dir = "/"
 					ctrlCmd.Env = []string{
 						"PATH=/usr/bin:/bin",

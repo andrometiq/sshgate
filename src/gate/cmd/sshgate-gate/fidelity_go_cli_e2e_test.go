@@ -74,7 +74,7 @@ func TestFidelityGoCLI(t *testing.T) {
 				// 2. docker stats --no-stream -a --format json.
 				t.Run("stats-all", func(t *testing.T) {
 					cmdStr := "docker stats --no-stream -a --format json"
-					ctrlCmd := exec.Command("/usr/bin/docker", "--host=unix:///run/docker.sock", "stats", "--no-stream", "-a", "--format", "json")
+					ctrlCmd := exec.Command("/usr/bin/docker", "--host=unix:///run/docker.sock", "stats", "--no-stream", "-a", "--format={{json .}}")
 					ctrlRes, err := fidelity.RunBounded(t.Context(), ctrlCmd, 45*time.Second)
 					if err != nil {
 						t.Fatalf("SETUP: control docker stats -a failed: %v", err)
