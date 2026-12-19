@@ -160,7 +160,9 @@ func (r *journeyRig) addReadOnly(t *testing.T) {
 	for _, host := range []string{"target-a", "target-b"} {
 		r.exec(t, host, "bash", "-ec", "printf '%s\\n' '"+publicKey+"' > /home/user/.ssh/authorized_keys; chown user:user /home/user/.ssh/authorized_keys; chmod 600 /home/user/.ssh/authorized_keys")
 	}
-	r.operator(t, "sshgate add web1 user@target-a --read-only")
+	// Target containers disable userns (no-userns.json), so fresh add refuses
+	// without --accept-classifier-only (O1) and succeeds when opted in.
+	r.operator(t, "sshgate add web1 user@target-a --read-only --accept-classifier-only")
 	r.exec(t, "target-a", "test", "!", "-e", "/home/user/.sshgate-gate/gate.pub")
 	r.operator(t, `test "$(stat -c %a ~/.config/sshgate/ssh/sshgate_ed25519)" = 600`)
 	r.exec(t, "target-a", "bash", "-ec", `grep -q 'command=.*gate' /home/user/.ssh/authorized_keys; grep -q 'no-pty' /home/user/.ssh/authorized_keys`)
@@ -215,7 +217,7 @@ with open('/var/lib/sshgatesigner/config/peer.json') as peer:
     assert json.load(peer)['chat_id'] == 424242`)
 	r.telegramAdmin(t, "/policy", `{"policy":"approve_now"}`)
 	// A new login is also used for every subsequent MCP process.
-	output := r.operator(t, "sshgate add web2 user@target-b")
+	output := r.operator(t, "sshgate add web2 user@target-b --accept-classifier-only")
 	r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
 	if !strings.Contains(output, `transfer:    registered (label "web2")`) {
 		t.Fatal("web2 transfer enrollment did not succeed")

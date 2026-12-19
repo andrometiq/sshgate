@@ -487,7 +487,7 @@ del data["web1"]
 p.write_text(json.dumps(data))
 PY`)
 	r.telegramAdmin(t, "/policy", `{"policy":"approve_now"}`)
-	enrollment := r.operator(t, "SSHGATE_GATE_BIN=$HOME/src/SSHGate/bin/sshgate-gate-linux-amd64 sshgate add web1 user@target-a")
+	enrollment := r.operator(t, "SSHGATE_GATE_BIN=$HOME/src/SSHGate/bin/sshgate-gate-linux-amd64 sshgate add web1 user@target-a --accept-classifier-only")
 	if !strings.Contains(enrollment, `transfer:    registered (label "web1")`) {
 		t.Fatal("web1 transfer enrollment failed")
 	}
@@ -885,7 +885,7 @@ from pathlib import Path
 p=Path.home()/".config/sshgate/servers.json"
 data=json.loads(p.read_text()); del data["web1"]; p.write_text(json.dumps(data))
 PYTHON`)
-	r.operator(t, "SSHGATE_GATE_BIN=$HOME/src/SSHGate/bin/sshgate-gate-linux-amd64 sshgate add web1 user@target-a --read-only")
+	r.operator(t, "SSHGATE_GATE_BIN=$HOME/src/SSHGate/bin/sshgate-gate-linux-amd64 sshgate add web1 user@target-a --read-only --accept-classifier-only")
 	r.exec(t, "target-a", "test", "!", "-e", "/home/user/.sshgate-gate/gate.pub")
 	expected := strings.Fields(r.operator(t, "sha256sum ~/src/SSHGate/bin/sshgate-gate-linux-amd64"))[0]
 	if strings.Fields(r.exec(t, "target-a", "sha256sum", "/home/user/.sshgate-gate/gate"))[0] != expected {
