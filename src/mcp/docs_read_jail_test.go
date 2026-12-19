@@ -22,30 +22,32 @@ func repoRootFromMCP(t *testing.T) string {
 	return root
 }
 
-// TestDocsReadJailLabels is the Phase 5 I1 documentation and label contract
-// guard. It verifies:
-//   - confine.KernelLabelEnabled remains false in Phase 5 (read from source
-//     without importing src/gate/confine so verify-mcp-closure stays clean).
-//   - No non-test Go source under src/mcp/ or src/cli/ contains the unshipped
-//     literal "read-only (kernel)".
+// TestDocsReadJailLabels is the P7.1 documentation and label contract guard.
+// It verifies:
+//   - confine.KernelLabelEnabled is true and matches tests/testdata/kernel-label-release-state.json.
+//   - No non-test Go source under src/mcp/ or src/cli/ hardcodes the string
+//     literal "read-only (kernel)" (Go instructions reuse confine.LabelReadOnlyKernel).
+//   - Publication surfaces (README.md, docs/THREAT-MODEL.md, packaging/mcpb/manifest.json)
+//     publish the complete read-only (kernel) contract alongside the complete
+//     not-covered list on the same page.
 //   - Operational documents (commands/status.md, skills/debugging-remote-servers/SKILL.md)
-//     and the §9 documentation surfaces accurately reflect Phase 5 host
-//     capability reporting, unknown per-command enforcement, effective
-//     networking rules, and daemon-read exceptions without unshipped label claims.
+//     accurately reflect host capability reporting, unknown per-command
+//     enforcement, effective networking rules, and daemon-read exceptions.
 func TestDocsReadJailLabels(t *testing.T) {
 	t.Parallel()
 	root := repoRootFromMCP(t)
 
-	// 1. Verify confine.KernelLabelEnabled stays false while Phase 5 is active.
+	// 1. Verify confine.KernelLabelEnabled is true in P7.1.
 	labelSrc, err := os.ReadFile(filepath.Join(root, "src", "gate", "confine", "label.go"))
 	if err != nil {
 		t.Fatalf("read label.go: %v", err)
 	}
-	if !strings.Contains(string(labelSrc), "const KernelLabelEnabled = false") {
-		t.Fatalf("expected KernelLabelEnabled = false in Phase 5; label.go changed")
+	if !strings.Contains(string(labelSrc), "const KernelLabelEnabled = true") {
+		t.Fatalf("expected KernelLabelEnabled = true in P7.1; label.go changed")
 	}
 
-	// 2. No non-test MCP or CLI Go file may manufacture the literal "read-only (kernel)".
+	// 2. No non-test MCP or CLI Go file may hardcode the literal "read-only (kernel)"
+	//    (AST single-producer rule: Go instructions must reuse confine.LabelReadOnlyKernel).
 	for _, sub := range []string{"src/mcp", "src/cli"} {
 		err := filepath.WalkDir(filepath.Join(root, sub), func(p string, d fs.DirEntry, werr error) error {
 			if werr != nil {
@@ -59,7 +61,7 @@ func TestDocsReadJailLabels(t *testing.T) {
 				return rerr
 			}
 			if strings.Contains(strings.ToLower(string(raw)), "read-only (kernel)") {
-				t.Errorf("%s contains forbidden unshipped literal 'read-only (kernel)'", p)
+				t.Errorf("%s hardcodes literal 'read-only (kernel)' instead of referencing confine.LabelReadOnlyKernel", p)
 			}
 			return nil
 		})
@@ -68,7 +70,8 @@ func TestDocsReadJailLabels(t *testing.T) {
 		}
 	}
 
-	// 3. No Phase 5 documentation surface may claim the unshipped "read-only (kernel)" label.
+	// 3. Publication surfaces must carry the complete read-only (kernel) contract
+	//    and the complete not-covered list on the same page.
 	docPaths := []string{
 		"commands/status.md",
 		"skills/debugging-remote-servers/SKILL.md",
@@ -88,10 +91,36 @@ func TestDocsReadJailLabels(t *testing.T) {
 		if rerr != nil {
 			t.Fatalf("read %s: %v", rel, rerr)
 		}
-		text := string(raw)
-		docBody[rel] = text
-		if strings.Contains(strings.ToLower(text), "read-only (kernel)") {
-			t.Errorf("%s claims unshipped 'read-only (kernel)' while KernelLabelEnabled=false", rel)
+		docBody[rel] = string(raw)
+	}
+	contractMustContain := []string{
+		"read-only (kernel)",
+		"/dev/shm",
+		"/dev/null",
+		"accept_fs",
+		"kernel bugs",
+		"module autoload",
+		"core_pattern",
+		"RLIMIT_CORE",
+		"CPU-timer accounting",
+		"shared file locks",
+		"FIFO drain",
+		"binfmt_misc",
+		"abstract socket name squatting",
+		"accept_fs=network",
+		"accept_fs=autofs",
+		"declared fidelity losses",
+		"best-effort cleanup of descendants",
+		"stalled filesystem",
+		"daemon-read verbs",
+		"signed writes",
+	}
+	for _, pub := range []string{"README.md", "docs/THREAT-MODEL.md", "packaging/mcpb/manifest.json"} {
+		norm := strings.Join(strings.Fields(docBody[pub]), " ")
+		for _, want := range contractMustContain {
+			if !strings.Contains(strings.ToLower(norm), strings.ToLower(want)) {
+				t.Errorf("%s missing required P7.1 published contract/not-covered item %q", pub, want)
+			}
 		}
 	}
 

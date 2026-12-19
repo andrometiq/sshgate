@@ -336,8 +336,17 @@ daemon. On an unpinned host without a usable jail, where ordinary reads run clas
 reads run unjailed, with network, keeping only the grammar and the gate's checks. Signed writes and
 the gate's own admin commands run exactly as before, and a jail problem never blocks them.
 
-**What it does not stop.** Network where a read is allowed it, and some narrow residual effects.
-Both are listed in [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
+**The `read-only (kernel)` contract.** On a pinned `net=deny` host with no unmet label clauses, `gate doctor` and `SSHGATE_JAIL` report the label `read-only (kernel)` (the host capability snapshot is timestamped separately from per-command `enforcement: "unknown"`). A read on a host labelled `read-only (kernel)`:
+
+- **Files:** cannot change file contents, metadata or directories on any reachable filesystem, except its private `/dev/shm`; cannot open device nodes other than the six re-bound ones, or write any of them except `/dev/null`; cannot write or resize an existing host FIFO. Mounts of filesystem types not on the reviewed read-safe list are hidden unless the pin's `accept_fs` opts network filesystems or `autofs` in.
+- **Local daemons:** cannot contact them over sockets of any family or through filesystems that forward to a daemon; host System V/POSIX IPC and kernel keyrings are inaccessible.
+- **Other processes:** cannot signal, trace or retune a process outside the jail, or read its memory, file descriptors or environment.
+- **Kernel settings:** cannot change mounts, namespaces or sysctls, or use any capability in the initial user namespace.
+- **Network:** cannot open an IPv4/IPv6 socket unless approved, and an approval removes the label for that run (or for the host when pinned `net=allow`).
+
+**Not covered (stated on the same page):** kernel bugs; module autoload; crash dumps to a socket `core_pattern` handler (or to a pipe `core_pattern` handler when the gate inherits a hard `RLIMIT_CORE` limit of 0); page cache and shared machine resources (including CPU-timer accounting on other processes); shared file locks; FIFO drain by reading; filesystem housekeeping a read can trigger; exposure of a hidden mount by something outside the read; root-registered fixed `binfmt_misc` interpreters; abstract socket name squatting; remote-server or network-storage I/O and server-side effects on mounts admitted via `accept_fs=network`; automount with `accept_fs=autofs`; driver-specific proc and sysfs side effects; notification events and kernel log lines; data the SSH user can already read; declared fidelity losses; best-effort cleanup of descendants; audit and output stalls on a stalled filesystem; the daemon-read verbs (own label); classifier-only and unpinned hosts; signed writes, which run unconfined by design.
+
+See [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for the detailed threat model and per-layer residuals.
 
 ## Secret redaction
 

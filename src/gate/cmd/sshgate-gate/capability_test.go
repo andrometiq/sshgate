@@ -101,7 +101,7 @@ func verbStates() []verbState {
 	return []verbState{
 		{name: "unpinned kernel", facts: capableFacts, result: kernelRun(roFacts(false, nil)), attempts: 1, enforcement: "kernel", abi: 3, label: confine.LabelPinToClaim},
 		{name: "unpinned kernel with unmet", facts: capableFacts, result: kernelRun(roFacts(false, unmetFuse)), attempts: 1, enforcement: "kernel", abi: 3, label: confine.LabelClassifierOnly, unmet: unmetFuse},
-		{name: "pinned deny", pin: pinDeny + "accept_fs=network\n", pinMode: 0o600, facts: capableFacts, result: kernelRun(roFacts(false, nil)), attempts: 1, enforcement: "kernel", pinned: true, abi: 3, label: confine.LabelKernelNoLabel, acceptFS: []string{"network"}},
+		{name: "pinned deny", pin: pinDeny + "accept_fs=network\n", pinMode: 0o600, facts: capableFacts, result: kernelRun(roFacts(false, nil)), attempts: 1, enforcement: "kernel", pinned: true, abi: 3, label: confine.LabelReadOnlyKernel, acceptFS: []string{"network"}},
 		{name: "pinned allow", pin: pinAllow, pinMode: 0o600, facts: capableFacts, result: kernelRun(roFacts(true, nil)), attempts: 1, enforcement: "kernel", pinned: true, net: true, abi: 3, label: confine.LabelNetworkOpen},
 		{name: "unpinned absent", facts: clamp, result: absent, err: absentErr, attempts: 1, enforcement: "classifier", net: true, abi: 6, label: confine.LabelClassifierOnly, reason: "jail:absent:clone:EACCES"},
 		{name: "pinned absent", pin: pinDeny, pinMode: 0o600, facts: clamp, result: absent, err: absentErr, attempts: 1, enforcement: "unavailable", pinned: true, abi: 6, label: confine.LabelDenied, reason: "jail:absent:clone:EACCES"},

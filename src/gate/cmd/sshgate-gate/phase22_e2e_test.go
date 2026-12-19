@@ -428,7 +428,7 @@ func TestDoctorRehearsalRealHost(t *testing.T) {
 	}
 
 	code, d := doctor()
-	if code != exitOK || d.Label != confine.LabelPinToClaim || !d.Rehearsal.Passed || d.Pin.Result != "not-requested" || d.Pin.LabelAfter != confine.LabelKernelNoLabel {
+	if code != exitOK || d.Label != confine.LabelPinToClaim || !d.Rehearsal.Passed || d.Pin.Result != "not-requested" || d.Pin.LabelAfter != confine.LabelReadOnlyKernel {
 		t.Fatalf("before --pin: exit %d, %+v", code, d)
 	}
 	if code, d = doctor("--pin", "--net=deny"); code != exitOK || d.Pin.Result != "written" {
@@ -437,7 +437,7 @@ func TestDoctorRehearsalRealHost(t *testing.T) {
 	if code, d = doctor("--pin", "--net=deny"); code != exitOK || d.Pin.Result != "unchanged" {
 		t.Fatalf("second --pin: exit %d, %+v", code, d.Pin)
 	}
-	if label := verbLabel(); label != confine.LabelKernelNoLabel {
+	if label := verbLabel(); label != confine.LabelReadOnlyKernel {
 		t.Fatalf("pinned verb label %q", label)
 	}
 	if err := os.Chmod(filepath.Join(dir, confine.PinFile), 0o666); err != nil {

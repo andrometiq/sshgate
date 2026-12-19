@@ -2,10 +2,10 @@ package confine
 
 import "github.com/karthikeyan5/sshgate/src/gate/confine/jailmut"
 
-// KernelLabelEnabled is the switch for the read-only label. While it is false,
-// a pinned kernel run reports LabelKernelNoLabel instead of
-// LabelReadOnlyKernel. Every caller of Label passes this constant.
-const KernelLabelEnabled = false
+// KernelLabelEnabled is the switch for the read-only label. Enabled in P7.1
+// after all Phase 6 matrix cells, both unions, 23-FS closure, and independent
+// whole-read-path audits passed. Every caller of Label passes this constant.
+const KernelLabelEnabled = true
 
 // The label strings. Label is their only producer.
 const (

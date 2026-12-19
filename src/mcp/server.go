@@ -12,6 +12,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/karthikeyan5/sshgate/src/gate/confine"
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 	"github.com/karthikeyan5/sshgate/src/mcp/livelog"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
@@ -140,7 +141,7 @@ const ToolNameListPendingApprovals = "list_pending_approvals"
 // at initialize. It teaches the agent how the gate's read/write split
 // behaves so it doesn't accidentally turn cheap inventory reads into
 // approval-gated writes.
-const serverInstructions = `SSHGate runs commands on registered servers through a security gate.
+var serverInstructions = `SSHGate runs commands on registered servers through a security gate.
 
 READ commands run immediately, no approval. WRITE commands require a human Telegram approval tap.
 
@@ -153,6 +154,13 @@ The gate FAILS CLOSED: a command is treated as a read ONLY when every part of it
 - Host read-jail capability vs per-command enforcement:
   - status and ping refresh host_capability (with probed_at age) via SSHGATE_JAIL and preserve any prior stored observation without restamping when a refresh fails (surfacing capability_error separately). list_servers returns stored observations only.
   - A host_capability observation (even a recent one, or a label prefix alone) does NOT establish networking or how a specific command ran. Read results always report per-command enforcement="unknown" alongside the stored host_capability; await_approvals step rows omit enforcement (unknown).
+- Kernel read-jail contract (` + confine.LabelReadOnlyKernel + ` on a pinned net=deny host with no unmet clauses):
+  - Files: cannot change file contents, metadata or directories on any reachable filesystem except its private /dev/shm; cannot open device nodes other than the six re-bound ones or write any except /dev/null; cannot write or resize an existing host FIFO; unreviewed filesystem types are hidden unless the pin's accept_fs opts network filesystems or autofs in.
+  - Local daemons: cannot contact them over sockets of any family or through delegating filesystems; host System V/POSIX IPC and kernel keyrings are inaccessible.
+  - Other processes: cannot signal, trace or retune a process outside the jail, or read its memory, file descriptors or environment.
+  - Kernel settings: cannot change mounts, namespaces or sysctls, or use any capability in the initial user namespace.
+  - Network: cannot open an IPv4/IPv6 socket unless approved, and an approval removes the label for that run (or for the host when pinned net=allow, labelled ` + confine.LabelNetworkOpen + `).
+  - Not covered: kernel bugs; module autoload; crash dumps to a socket core_pattern handler (or to a pipe core_pattern handler when the gate inherits a hard RLIMIT_CORE limit of 0); page cache and shared machine resources (including CPU-timer accounting on other processes); shared file locks; FIFO drain by reading; filesystem housekeeping a read can trigger; exposure of a hidden mount by something outside the read; root-registered fixed binfmt_misc interpreters; abstract socket name squatting; remote-server or network-storage I/O and server-side effects on mounts admitted via accept_fs=network; automount with accept_fs=autofs; driver-specific proc and sysfs side effects; notification events and kernel log lines; data the SSH user can already read; declared fidelity losses; best-effort cleanup of descendants; audit and output stalls on a stalled filesystem; the daemon-read verbs (own label); classifier-only and unpinned hosts; signed writes, which run unconfined by design.
 - Read networking policy:
   - Ordinary jailed reads have no network by default; they obtain network only via a host allow pin (net=allow) or an approved run(network:true, reason:"...") grant. Permitted unconfined classifier-only fallback retains networking.
   - Jailed daemon reads (the fixed systemctl/docker read verbs) NEVER have network, even on a host pinned net=allow (permitted unconfined fallback retains network). Explicit run(network:true) requests for daemon reads or writes are refused.

@@ -317,7 +317,7 @@ func TestDoctorReportsPinToClaimBeforePin(t *testing.T) {
 	pinHost(t)
 	code, d, _ := runDoctorJSON(t)
 	if code != exitOK || d.Label != confine.LabelPinToClaim || d.Enforcement != "kernel" || !d.Rehearsal.Passed ||
-		d.Pin.Result != "not-requested" || d.Pin.LabelAfter != confine.LabelKernelNoLabel || d.Features.Precheck == nil || d.Features.Precheck.Route != "kernel" {
+		d.Pin.Result != "not-requested" || d.Pin.LabelAfter != confine.LabelReadOnlyKernel || d.Features.Precheck == nil || d.Features.Precheck.Route != "kernel" {
 		t.Fatalf("exit %d, doctor %+v", code, d)
 	}
 }

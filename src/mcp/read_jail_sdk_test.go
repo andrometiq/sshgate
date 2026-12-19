@@ -637,13 +637,26 @@ func TestServerInstructionsReadJailContract(t *testing.T) {
 		"standing grants",
 		"await_approvals",
 		"read_jail_unavailable",
+		"read-only (kernel)",
+		"Not covered:",
+		"kernel bugs",
+		"module autoload",
+		"core_pattern",
+		"RLIMIT_CORE",
+		"CPU-timer accounting",
+		"binfmt_misc",
+		"abstract socket name squatting",
+		"accept_fs=network",
+		"accept_fs=autofs",
+		"declared fidelity losses",
+		"best-effort cleanup of descendants",
+		"stalled filesystem",
+		"daemon-read verbs",
+		"signed writes",
 	} {
 		if !strings.Contains(inst, want) {
 			t.Errorf("serverInstructions missing %q", want)
 		}
-	}
-	if strings.Contains(strings.ToLower(inst), "read-only (kernel)") {
-		t.Errorf("serverInstructions contains forbidden unshipped label 'read-only (kernel)'")
 	}
 
 	toolsRes, err := cs.ListTools(context.Background(), nil)
@@ -653,9 +666,6 @@ func TestServerInstructionsReadJailContract(t *testing.T) {
 	byName := map[string]string{}
 	for _, tl := range toolsRes.Tools {
 		byName[tl.Name] = tl.Description
-		if strings.Contains(strings.ToLower(tl.Description), "read-only (kernel)") {
-			t.Errorf("tool %s description contains forbidden 'read-only (kernel)'", tl.Name)
-		}
 	}
 	checks := map[string][]string{
 		ToolName:                {"network:true", `enforcement:"unknown"`, "host_capability"},

@@ -1,0 +1,8 @@
+{
+  "schema": "sshgate.gate-legacy-fixture.v1",
+  "version": "v0.1.6",
+  "origin_commit": "01d6d8d5e74eedc99639d8cbd014e56cd4440049",
+  "file": "sshgate-gate-linux-amd64",
+  "sha256": "62ee3d7e28ffa5eb812b0edd72ee28c088b68182afe6a75963d6d13a42abc581",
+  "note": "Immutable pre-network v0.1.6 release gate binary preserved before P7.1 dist/gate refresh; rejects SSHGATE_READ1 envelopes (exit 77) and signed SigPayload.Net payloads (exit 65)."
+}

@@ -78,10 +78,7 @@ func TestJailMatrixPhase4(t *testing.T) {
 						pub, _ := genKey(t)
 						seedPub(t, dir, pub, 0600)
 					}
-					binary, err := os.ReadFile("../../../../dist/gate/sshgate-gate-linux-amd64")
-					if err != nil {
-						t.Fatal(err)
-					}
+					binary := readVerifiedLegacyGateBytes(t)
 					path := filepath.Join(dir, "gate")
 					if err := os.WriteFile(path, binary, 0700); err != nil {
 						t.Fatal(err)
