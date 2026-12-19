@@ -466,7 +466,8 @@ item 1; others are outside what a read jail can promise.
 - **SELinux context display (`STAT-SELINUX-RO-MOUNT`).** On SELinux-enforcing
   hosts, remounting `/sys/fs/selinux` read-only inside the jail causes
   `libselinux` (`is_selinux_enabled()`) to report disabled, so `stat` omits the
-  `Context:` line while reporting all other file metadata identically.
+  `Context:` line and `id` omits the trailing `context=...` field while
+  reporting all other metadata and identity fields identically.
 - **Daemon reads talk to a root-equivalent daemon.** `docker.sock` access is
   root-equivalent; a daemon read's safety rests on the read-only nature of the
   allowlisted verbs and their typed grammar, not on the kernel.

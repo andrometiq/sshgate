@@ -320,6 +320,14 @@ func stablePS(output string, stable map[string]string) string {
 // jailed identity fields intact, so an incorrect mapping remains a difference.
 func projectIdentity(t *testing.T, name, output string) string {
 	t.Helper()
+	if name == "id" {
+		// On SELinux-enforcing hosts, remounting /sys/fs/selinux read-only inside
+		// the jail causes libselinux is_selinux_enabled() to report disabled, so
+		// `id` omits the trailing ` context=...` field while uid/gid/groups match.
+		if before, _, hasCtx := strings.Cut(strings.TrimSuffix(output, "\n"), " context="); hasCtx {
+			output = before + "\n"
+		}
+	}
 	if os.Getuid() == 0 {
 		return output
 	}

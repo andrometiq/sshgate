@@ -422,6 +422,12 @@ func projectControlIdentityForPS(t *testing.T, output string) string {
 // control output to overflowgid (exact single-ID userns mapping behavior).
 func projectControlIdentityForID(t *testing.T, output string) string {
 	t.Helper()
+	// On SELinux-enforcing hosts, remounting /sys/fs/selinux read-only inside
+	// the jail causes libselinux is_selinux_enabled() to report disabled, so
+	// `id` omits the trailing ` context=...` field while uid/gid/groups match.
+	if before, _, hasCtx := strings.Cut(strings.TrimSuffix(output, "\n"), " context="); hasCtx {
+		output = before + "\n"
+	}
 	if os.Getuid() == 0 {
 		return output
 	}
