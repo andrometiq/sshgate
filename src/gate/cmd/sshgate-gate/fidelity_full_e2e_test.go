@@ -337,6 +337,11 @@ func TestFidelityFull(t *testing.T) {
 					if row.id == "occ-044-dmesg" && ctrlRes.Exit == 0 && jailedRes.Exit != 0 {
 						expDiff = "DMESG-CAP-RESTRICTED"
 					}
+					// stat on SELinux-enforcing hosts: /sys/fs/selinux is remounted read-only inside
+					// the jail so libselinux reports disabled and GNU stat omits the Context: line.
+					if head == "stat" && strings.Contains(ctrlRes.Stdout, "\nContext: ") {
+						expDiff = "STAT-SELINUX-RO-MOUNT"
+					}
 					// systemctl is-enabled: some systemd versions read unit files directly without dbus
 					// when run offline/direct; if control fails identically or succeeds identically, check!
 					// Actually let's check real behavior on VM during verification!

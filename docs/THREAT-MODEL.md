@@ -463,6 +463,10 @@ item 1; others are outside what a read jail can promise.
   `isc_app_ctxshutdown`) abort with `kill: Operation not permitted` even after
   receiving their DNS answer under `net=allow` (Landlock ABI 6+ scopes signals
   in-kernel and runs them cleanly).
+- **SELinux context display (`STAT-SELINUX-RO-MOUNT`).** On SELinux-enforcing
+  hosts, remounting `/sys/fs/selinux` read-only inside the jail causes
+  `libselinux` (`is_selinux_enabled()`) to report disabled, so `stat` omits the
+  `Context:` line while reporting all other file metadata identically.
 - **Daemon reads talk to a root-equivalent daemon.** `docker.sock` access is
   root-equivalent; a daemon read's safety rests on the read-only nature of the
   allowlisted verbs and their typed grammar, not on the kernel.

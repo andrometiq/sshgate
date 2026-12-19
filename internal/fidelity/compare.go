@@ -123,7 +123,7 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 			return fmt.Errorf("%s: NET-DENIED-NO-PIN control must succeed unjailed, got exit=%d stderr=%q", opts.RowID, ctrl.Exit, ctrl.Stderr)
 		}
 		if jailed.Exit == 0 {
-			return fmt.Errorf("%s: declared expected difference NET-DENIED-NO-PIN disappeared (jailed command succeeded)", opts.RowID)
+			return fmt.Errorf("%s: declared expected difference NET-DENIED-NO-PIN disappeared (jailed command exited 0: stdout=%q stderr=%q)", opts.RowID, truncate(jailed.Stdout, 160), truncate(jailed.Stderr, 160))
 		}
 		if jailed.Exit == 77 || strings.Contains(jailed.Stderr, "read jail unavailable") {
 			return fmt.Errorf("%s: NET-DENIED-NO-PIN received gate refusal (exit=%d stderr=%q) instead of confined client network denial", opts.RowID, jailed.Exit, jailed.Stderr)
@@ -287,6 +287,29 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 			if err := opts.ExtraDiffCheck(ctrl, jailed); err != nil {
 				return fmt.Errorf("%s: %w", opts.RowID, err)
 			}
+		}
+		return nil
+
+	case "STAT-SELINUX-RO-MOUNT":
+		if jailed.Exit != ctrl.Exit || jailed.Stderr != ctrl.Stderr {
+			return fmt.Errorf("%s: STAT-SELINUX-RO-MOUNT exit/stderr mismatch: ctrl=(%d,%q) jailed=(%d,%q)", opts.RowID, ctrl.Exit, ctrl.Stderr, jailed.Exit, jailed.Stderr)
+		}
+		if !strings.Contains(ctrl.Stdout, "\nContext: ") {
+			return fmt.Errorf("%s: STAT-SELINUX-RO-MOUNT requires Context: line in control stdout", opts.RowID)
+		}
+		if strings.Contains(jailed.Stdout, "\nContext: ") {
+			return fmt.Errorf("%s: declared expected difference STAT-SELINUX-RO-MOUNT disappeared (Context: present jailed)", opts.RowID)
+		}
+		// Stripping the single Context: line from control must match jailed byte-for-byte.
+		var stripped []string
+		for _, line := range strings.Split(ctrl.Stdout, "\n") {
+			if strings.HasPrefix(line, "Context: ") {
+				continue
+			}
+			stripped = append(stripped, line)
+		}
+		if strings.Join(stripped, "\n") != jailed.Stdout {
+			return fmt.Errorf("%s: STAT-SELINUX-RO-MOUNT non-Context mismatch:\ncontrol(stripped): %q\njailed:            %q", opts.RowID, truncate(strings.Join(stripped, "\n"), 300), truncate(jailed.Stdout, 300))
 		}
 		return nil
 	}
