@@ -264,7 +264,8 @@ both are fine. Do not widen it on a server you register with SSHGate.
 To move a tier-1 server to tier-2 later (after you've added a signer),
 **de-provision and re-add** it by hand: on the host, replace SSHGate's forced
 `command="..."` line in `~/.ssh/authorized_keys` with `sshgate pubkey`'s plain
-line, drop the alias from the registry (`~/.config/sshgate/servers.json`), then
+line and remove `~/.sshgate-gate` (`rm -rf ~/.sshgate-gate`), drop the alias
+from the registry (`~/.config/sshgate/servers.json`), then
 `sshgate add <alias> <user@host>` **without** `--read-only`.
 `sshgate revoke <alias>` prints these exact commands for one alias; it
 changes nothing itself. A tier-1 gate has no signer pubkey, so a signed
@@ -650,7 +651,8 @@ no signer pubkey, so a signed remote revoke can't run on it — `/sshgate:revoke
 refuses a read-only host before any tap — so the tier change is a manual
 de-provision + re-add: for each registered alias, on the host replace SSHGate's
 forced `command="..."` line in `~/.ssh/authorized_keys` with `sshgate pubkey`'s
-plain line, drop the alias from the registry (`~/.config/sshgate/servers.json`),
+plain line and remove `~/.sshgate-gate` (`rm -rf ~/.sshgate-gate`), drop the
+alias from the registry (`~/.config/sshgate/servers.json`),
 then run `sshgate add <alias> <user@host>` **without** `--read-only`, which now
 finds the staged `gate.pub` and deploys signed-write. `sshgate revoke <alias>`
 prints the exact commands for one alias. (Servers you provision fresh from

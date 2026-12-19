@@ -45,7 +45,7 @@ func TestTier1RefusalStrings_NoCircularRevokeAdvice(t *testing.T) {
 	// registry) so the advice is actually actionable, and must interpolate the
 	// alias into both the drop-from-registry and re-add instructions.
 	got := retierManualPath("db")
-	for _, sub := range []string{"authorized_keys", "servers.json", `"db"`, "sshgate add db"} {
+	for _, sub := range []string{"authorized_keys", ".sshgate-gate", "servers.json", `"db"`, "sshgate add db"} {
 		if !strings.Contains(got, sub) {
 			t.Errorf("retierManualPath is missing %q: %q", sub, got)
 		}

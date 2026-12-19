@@ -2,7 +2,7 @@
 
 > Integrates findings from [`secrets-redaction-research.md`](secrets-redaction-research.md). This is the design reference for the gate-side output redactor.
 
-## Read this first: what is built and what is design only (as of v0.1.5)
+## Read this first: what is built and what is design only (as of v0.2.0)
 
 This document started as the full design of the redactor. Only part of that
 design is built. The status below is checked against the code; the rest of

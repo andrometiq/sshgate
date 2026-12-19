@@ -96,7 +96,7 @@ Tracked from [`security-readonly-bypass.md`](security-readonly-bypass.md). Statu
 
 ## Release and distribution
 
-- **Tagged releases.** The verified release channel is built (the committed `dist/gate/sshgate-gate-linux-amd64`, its published `.sha256`, and the reproducible-build CI check; `make release-gate` pins the Go toolchain from `go.mod` and locks the build environment). Still open: tagged GitHub Releases and a build-attestation artifact per release.
+- **Tagged releases and build attestations.** The verified release channel is built (the committed `dist/gate/sshgate-gate-linux-amd64`, its published `.sha256`, the reproducible-build CI check, and the `v0.2.0` release workflow; `make release-gate` pins the Go toolchain from `go.mod` and locks the build environment). Still open: signed SLSA build-attestation artifacts per release.
 - **Plugin manifest validation** against the current Claude Code plugin schema before each publish.
 - **Hosted deployment extensions:** a Docker image or Compose profile, a first-class browser passkey-enrollment page, backup automation and HA deployment for the hosted signer.
 

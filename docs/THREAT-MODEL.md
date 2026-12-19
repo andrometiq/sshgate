@@ -108,8 +108,8 @@ the classifier and the jail are both discussed honestly below.
 ## The kernel read jail (profile `ro-v1`)
 
 Code: `src/gate/confine/` (the jail) and `src/gate/cmd/sshgate-gate/readjail.go`
-(how a read is routed). The remaining phases are work item 1 of
-[BUILD-PLAN.md](BUILD-PLAN.md).
+(how a read is routed). All seven phases of work item 1 are shipped in v0.2.0;
+see [BUILD-PLAN.md](BUILD-PLAN.md).
 
 ### Which hosts get it
 
@@ -371,8 +371,8 @@ removes (`sudo`, `dmesg` on a restricted host, `iptables -L`) do not work.
 
 ### Residual risks (accepted, stated plainly)
 
-These are known gaps of the shipped jail. Some close in later phases of work
-item 1; others are outside what a read jail can promise.
+These accepted residual risks are outside what a kernel read jail can promise
+and are published alongside the `read-only (kernel)` contract below.
 
 **Published `read-only (kernel)` contract.** On a capable host pinned `net=deny`
 with no unmet label clauses, `gate doctor` and `SSHGATE_JAIL` report the host
@@ -795,7 +795,7 @@ operators who need the key off the agent's machine entirely.
   *where the signer runs*, and the current approval surface for each tier.
 - [`security-readonly-bypass.md`](security-readonly-bypass.md) — the read-only
   bypass landscape and per-item CLOSED/open status.
-- [`BUILD-PLAN.md`](BUILD-PLAN.md) — what is built next, including the remaining
-  phases of the read jail (characterization, full fidelity, distro matrix, and enabling the kernel read-only label).
+- [`BUILD-PLAN.md`](BUILD-PLAN.md) — completed v0.2 build record (including all
+  seven read-jail phases) and the work items scheduled for v0.3+.
 - [`TESTING.md`](TESTING.md) — how the jail's protections are proved.
 - [`FUTURE.md`](FUTURE.md) — the honest limitations list and deferred directions.

@@ -39,12 +39,13 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 
 ## Current state
 
-### Release v0.2: status 2026-12-19
+### Release v0.2: status 2026-12-20
 
 This section tracks the current status of v0.2 across `main` and the v0.2
-integration branch `feat/76-65-approval-lifecycle`. The step statuses further
-down reflect verified work on `feat/76-65-approval-lifecycle` ready for local
-merge to `main` (unpushed until owner sign-off).
+integration branch `feat/76-65-approval-lifecycle`. All planned v0.2 code,
+verification, and release-cut prep on `feat/76-65-approval-lifecycle` are
+complete and ready for local merge to `main` (unpushed and untagged until owner
+sign-off).
 
 **What is built and verified.**
 - **`main`** holds v0.1.6 plus the merged and VM-verified #22 Phases 3 and 4
@@ -52,47 +53,50 @@ merge to `main` (unpushed until owner sign-off).
   envelope) and the `feat/journey-e2e` test infrastructure. `main` has not been
   pushed or tagged yet (`pub:wait` — publishes with the v0.2 cut).
 - **`feat/76-65-approval-lifecycle`** has `main` merged in and completes **all
-  of Work Item 2** (#76 approval-assist and #65 async approval lifecycle),
-  **#22 Phase 4 Stage I**, and **#22 Phase 5** (P5.1 provisioning/ownership/
-  capability reporting + P5.2 docs/instructions; P5.3 remains deferred; O1–O5
-  closed):
-  - **Phase A (complete):** `approvalplan`, `approvalwire`, `approvalreview`,
-    `assist`, local `lifecycle`, hosted `sqlitestore` (migration 7–9) and
-    `hosted` v2 engine/UI/admin bootstrap/TOTP lockout, hosted proxy (A12),
-    `jobplan` (A13a/A13c), all six approval-using MCP tools on v2 sync (A13b)
-    plus A13b-docs, and A0b gate closure verification (zero `go list -deps`
-    diff in `sshgate-gate` vs `main`).
-  - **Phase B (complete):** B0 `securestate`, B1s/B1f/B1w local durable store
-    and single-owner directory `flock`, B2 `/renotify`, restart matrix, and
-    SIGTERM durability.
-  - **Phase C (complete):** C1 `executorwire` + `sshgate-executor` store, C2
-    command/admin/transfer job engine + body files + contention gate cleared +
-    production wiring & Q3 goldens (C2a–C2i), C3 13-tool MCP async surface +
-    `execclient` + OQ2 `async+reveal` rejection, C4 systemd-user packaging +
-    Makefile/closure gates, C5a Docker async E2E suite (`async_e2e_test.go`),
-    and C5b/J5 v2 journey suite updates (`tests/journey/`).
-  - **Phase D (complete):** D1a/D1b Telegram `/pending`, `/deny_all`, `/cancel`;
-    D2 hosted v2 UI, pagination, and step-up cancel (hosted deny-all deferred
-    to v0.3 per owner decision 2026-11-01); D3 E59 queue metrics across local
-    signer, executor, hosted structured logs, and MCP `status`, plus
-    `THREAT-MODEL.md`, retention/storage docs, K7 disclosure, E23 integrator
-    note, and `CHANGELOG.md`.
+  of Work Item 2** (#76 approval-assist and #65 async approval lifecycle) and
+  **all of Work Item 1 (#22 Read Jail Phases 1–7)**:
+  - **Phase A–D (Work Item 2 complete):** `approvalplan`, `approvalwire`,
+    `approvalreview`, `assist`, local `lifecycle` + durable `securestate` store
+    with single-owner `flock`, `/renotify`/`/pending`/`/cancel`/`/deny_all`,
+    hosted `sqlitestore` (migrations 7–9) and `hosted` v2 engine/UI/admin
+    bootstrap/TOTP lockout, hosted proxy, `jobplan`, all six approval-using MCP
+    tools on v2, `executorwire` + Linux `sshgate-executor` + 13-tool async MCP
+    surface + OQ2 `async+reveal` rejection, E59 queue metrics, Docker async E2E,
+    and v2 journey suite. (Hosted deny-all deferred to v0.3 per owner decision.)
+  - **#22 Phase 4 Stage I & Phase 5 (complete; P5.3 deferred):** real-SSH &
+    Docker provisioning ownership locking (`~/.sshgate-provision.lock`), jail
+    pinning (`--accept-classifier-only` on Absent hosts, O1–O3), `host_capability`
+    reporting + per-command `enforcement: "unknown"` (O4 Rev 3), and Ubuntu 24.04
+    explicit-path AppArmor profile recipe (O5).
+  - **#22 Phase 6 (complete):** P6.0 4 probes + 23/23 read-safe FS closure +
+    `QUOTACTL`/`QUOTACTL_FD` seccomp denial; P6.1 full fidelity (`internal/fidelity`);
+    P6.2 all 9/9 VM matrix configurations (Ubuntu 22.04 ABI 1, Ubuntu 24.04 stock
+    Absent + AppArmor-profiled ABI 4, Debian 12 ABI 2 + `docker.io`, Rocky 9.9
+    ABI 6 SELinux Enforcing, AL2023 ABI 2 + `docker`, Fedora 41 ABI 5 SELinux
+    Enforcing, Debian 13 ABI 6, Arch ABI 11), both local phase-end unions, and
+    Gemini + Opus whole-read-path GO audits.
+  - **#22 Phase 7 & v0.2.0 cut (complete):** inverted `P-G-LABEL-SWITCH`,
+    immutable pre-network v0.1.6 legacy gate fixture (`tests/testdata/gate-legacy/`),
+    `confine.KernelLabelEnabled = true`, complete published `read-only (kernel)`
+    contract + verbatim not-covered list, `v0.2.0` version + `andrometiq/sshgate`
+    namespace + `CHANGELOG.md` `[0.2.0]`, reproducible `dist/gate` (`eefe093f...`),
+    enabled candidate local unions + AppArmor `clamp=1` + stock-absent + fidelity
+    on Arch ABI 11 & Ubuntu 24.04 ABI 4, full host `preflight` + Docker
+    `test-integration` + `smoke` + `test-srcmut` (131/131) + `mcpb` repro +
+    `test-journey` + installed-CLI real-SSH handoff + `SIGNER_SERVER_BOOTSTRAP_ADMIN`
+    cold-install + PII audit + independent release audit & delivery check.
 
-**Remaining before tagging v0.2.**
-1. **#22 Phases 6–7** (work item 1): characterization probes, 23-filesystem
-   review closure, full fidelity, distro/ABI matrix, and enabling
-   `read-only (kernel)` ([read-jail-p6-p7-plan.md](plans/v0.2/read-jail-p6-p7-plan.md)).
-2. **Release gate & Phase 5 production-artifact handoff:** run `make release-gate`
-   at the v0.2 version cut, execute the Phase 5 installed-CLI / staged-artifact
-   (`dist/gate/sshgate-gate-linux-amd64`) real-SSH compatibility handoff (not
-   claimed run until executed against the released `dist/gate/` bytes), run
-   full release verification (`make preflight`, `make e2e`, `test-journey`,
-   cold-install check, PII audit, release audit), merge locally to `main`, and
-   hold before pushing/tagging until owner sign-off.
+**Remaining before tagging v0.2.0 (owner hands / post-push):**
+1. Owner explicit sign-off to push `main`, verify remote GitHub Actions CI green
+   (`tests.yml` incl. `journey`, `verify-gate.yml`, `jail.yml`), and push tag
+   `v0.2.0` (triggering `release.yml` + `publish-mcp.yml`).
+2. Manual pre-tag operator checks (outside-tester cold install from `README` and
+   fresh Claude Code / Codex / Gemini CLI / live Telegram client smoke per
+   `docs/E2E-TEST-STRATEGY.md`) if desired before tagging.
 
 **Branches.**
-- `main`: #22 Phases 1–4 + `journey-e2e` (unpushed until release / owner word).
-- `feat/76-65-approval-lifecycle`: all of Work Item 2 + #22 Phase 4 Stage I + Phase 5 built on top of `main`.
+- `main`: local release merge target (unpushed until owner word).
+- `feat/76-65-approval-lifecycle`: completed v0.2.0 integration branch.
 - `feat/v1.2-redactor`: standing local reference branch (never merged/deleted).
 
 **Open owner decisions.**
@@ -256,12 +260,11 @@ named, or to whoever next edits that code.
   `CHANGELOG.md`: keep one.
 - On a non-zero exit, output cut off by a dropped connection after the exit status comes back
   truncated with no error.
-- ROADMAP's v0.2 bullet still lists "the host pin, labels".
-- The Makefile comment's Go version is wrong.
+- (Done in v0.2.0 cut.) ROADMAP's v0.2 status, the "no tagged releases yet" lines, and the
+  `andrometiq/sshgate` / `io.github.andrometiq/sshgate` namespace/URLs are updated.
+- The Makefile comment's Go version is outdated (minor doc nit).
 - `gofmt` from newer Go flags existing files in `src/mcp/ssh`, `src/mcp/tools/status.go` and two
   `src/signer/backend` tests; CI has no `gofmt` step yet.
-- Before a first tag: the "no tagged releases yet" lines, the release asset `server.json` names,
-  and the registry namespace (see "How to cut v0.2", below the release gate).
 
 *Cross-cutting (known risks).*
 - `pkg/signerkit/lifecycle` is slow under `-race`: up to 52 minutes on a loaded machine against
@@ -338,12 +341,11 @@ Before the first tag (v0.2's, or v0.1.6's if that is tagged first):
   asset `release.yml` attached is byte-identical, and writes the real sha256 in at publish time;
   it refuses to publish if the placeholder is missing. No tag has run this path yet, so watch the
   first run of both workflows.
-- The registry namespace: `server.json` is named `io.github.karthikeyan5/sshgate`, and it and
-  `.claude-plugin/plugin.json`, `packaging/mcpb/manifest.json` and the `verify-dist` target in the
-  `Makefile` (its expected identifier) still point at `github.com/karthikeyan5/SSHGate`, while the
-  repository is `andrometiq/sshgate`. `publish-mcp.yml` logs in to the MCP registry with GitHub
-  OIDC from the repository, so the registry may refuse a name outside the `andrometiq` namespace
-  (not yet checked against the registry). Settle the name and the URLs first.
+- (Done in v0.2.0 cut.) The registry namespace and URLs in `server.json`
+  (`io.github.andrometiq/sshgate`), `.claude-plugin/plugin.json`,
+  `packaging/mcpb/manifest.json`, and `Makefile` `verify-dist` now point at
+  `github.com/andrometiq/sshgate`. Watch the first tag-triggered `publish-mcp.yml`
+  OIDC run against the MCP Registry.
 - A darwin build check: `release.yml` builds `sshgate-mcp`, `sshgate-signer-telegram`,
   `sshgate-signer-server` and `sshgate` for macOS (amd64 and arm64); `make verify-darwin-build`
   cross-builds those four with `GOOS=darwin` and `CGO_ENABLED=0`, and must pass.
@@ -1251,7 +1253,8 @@ the result after approval; macOS and bundle installs without an executor get
 ## Release gate: the journey E2E
 
 The v0.2 release is not done until a real user's journey passes end to end, automatically, on every
-push and pull request. Status: in progress.
+push and pull request. Status: verified locally on Ubuntu 24.04 (`make test-journey` passed on
+the v0.2.0 candidate); CI runs on push.
 
 **What it is.** `make test-journey` and a required `journey` CI job drive the installed binaries
 (`sshgate`, `sshgate-mcp`, the local Telegram signer as its systemd service, the gate on two SSH

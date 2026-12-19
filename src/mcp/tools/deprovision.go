@@ -137,7 +137,7 @@ func RevokeGuide(in RevokeGuideInput) string {
 		reAddFlag = " --read-only"
 	}
 	fmt.Fprintf(&b, "To re-add later: re-paste `sshgate pubkey`'s plain line into %s, then run\n", authKeys)
-	fmt.Fprintf(&b, "`sshgate add %s %s@%s:%d%s` — full provisioning re-runs once the gate no longer answers.\n",
+	fmt.Fprintf(&b, "`sshgate add %s %s@%s:%d%s` — full provisioning re-runs once the forced key and ~/.sshgate-gate are removed.\n",
 		in.Alias, in.User, in.Host, port, reAddFlag)
 
 	return b.String()

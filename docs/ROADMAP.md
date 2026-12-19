@@ -48,22 +48,23 @@ v0.1.6 baseline:
 
 The rest of the earlier queue moves to **v0.3**: the hosted signer's policy
 authority (Tier 3), product shape and packaging (#74, including the hosted
-signer as an embeddable library and a simple reference web app), bundled DevOps
-skills (#75), friendlier gate responses (#26), multiple gate modes (#80), the
-background-job verb, the SQL service adapter (#24), transparent gated SSH (#81,
-work item 3) and the gated interactive session (#25). Items not yet in
+signer as an embeddable library and a simple reference web app), friendlier gate
+responses (#26), multiple gate modes (#80), the background-job verb, the SQL
+service adapter (#24), transparent gated SSH (#81, work item 3) and the gated
+interactive session (#25). (Curated DevOps skills #75 are already bundled in
+`skills/`.) Items not yet in
 [BUILD-PLAN.md](BUILD-PLAN.md) are described under *Next (unscheduled)*.
 
 ---
 
 ## Scheduled (see the build plan)
 
-- **Read jail (#22).** The kernel jail is the read-only wall for reads, and it
-  replaced the earlier plan to execute reads from a parsed `argv` without a
-  shell. Phase 1 is built and in v0.1.5, phase 2 in v0.1.6; phases 3–7 are
-  work item 1 of [BUILD-PLAN.md](BUILD-PLAN.md).
-- **Asynchronous approval lifecycle (#65) and LLM approval-assist (#76)** —
-  work item 2: a reason on every write, durable approval records,
+- **Read jail (#22) — shipped in v0.2.0 (Phases 1–7 complete).** The kernel jail
+  is the read-only wall for reads (`read-only (kernel)` on pinned `net=deny`
+  hosts), replacing the earlier plan to execute reads from a parsed `argv`
+  without a shell. See work item 1 of [BUILD-PLAN.md](BUILD-PLAN.md).
+- **Asynchronous approval lifecycle (#65) and LLM approval-assist (#76) —
+  shipped in v0.2.0.** A reason on every write, durable approval records,
   sign-at-approval, an advisory AI assessment of each request, async dispatch
   with `await_approvals`/`list_pending_approvals`, and operator queue controls.
   Still unscheduled: an optional local watcher that wakes an idle agent when a
@@ -156,12 +157,10 @@ they are not reopened by accident.
 
 ## Next (unscheduled)
 
-- **Bundle DevOps skills with the plugin (#75).** In real use an agent driving
-  the gate sometimes finds the problem fast and sometimes just keeps reading
-  without a method. Ship curated skills for Linux server **debugging**, server
-  **setup** and **installation** alongside the existing
-  `debugging-remote-servers` skill, so any agent using SSHGate has an efficient,
-  opinionated playbook out of the box.
+- **Bundle DevOps skills with the plugin (#75) — shipped.** Curated skills for
+  Linux server **debugging** (`skills/linux-server-debugging`), server **setup**
+  (`skills/server-setup`), and **installation** (`skills/software-installation`)
+  now ship alongside `skills/debugging-remote-servers`.
 
 - **Multiple gate enforcement modes (#80).** The gate today has one behaviour:
   allow or deny driven by the read/write classifier. Add selectable per-host

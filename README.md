@@ -153,7 +153,7 @@ attack the design, start there.
 
 ## Install
 
-There are three ways in; all of them build from a clone (there are no published releases yet).
+There are three ways in (install from the **v0.2.0** GitHub release / MCPB bundle, or build from a clone):
 
 - **Agent-guided:** paste the `follow …/INSTALL.md` line above into Claude Code.
   [INSTALL.md](INSTALL.md) is the script it follows. You will still type the `/plugin` commands

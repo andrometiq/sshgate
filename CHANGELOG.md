@@ -49,6 +49,24 @@ item 2 (#76 approval-assist and #65 asynchronous approval lifecycle).
   Rocky 9.9 ABI 6 SELinux Enforcing, Amazon Linux 2023 ABI 2 + `docker`,
   Fedora 41 actual ABI 5 SELinux Enforcing, Debian 13 actual ABI 6, Arch Linux
   ABI 11).
+- **Durable v2 approval lifecycle, review cards, and Telegram queue controls
+  (#65, Phases A–D).** Approval-gated operations (`run` writes/reveals/`network:true`
+  reads, `run_batch` with writes, `revoke_server`, `request_grant`, `update_gate`,
+  `transfer`) now create durable approval records (file-backed with single-owner
+  directory `flock` on the local signer; SQLite migrations 7–8 on the hosted
+  signer), mint short-lived signatures only at claim time (sign-at-claim), support
+  `Get` reconciliation after lost replies, and enforce dual wall-clock + monotonic
+  elapsed-time bounds. Review cards display redacted command views (`RedactSpans`,
+  hidden-byte counts, and SHA-256 digests of exact shown bytes) with fail-closed
+  `request_unrenderable` and `request_too_large` bounds (32 steps, 4 KiB per
+  command, 24 KiB total). Adds Telegram `/pending`, `/renotify`, `/cancel`, and
+  `/deny_all` commands, plus the Linux `sshgate-executor` user service and
+  `scripts/{install,uninstall}-executor.sh`.
+- **Optional AI advisory approval assist (#76).** Local Telegram signer accepts
+  optional OpenAI-compatible explainer settings (`[backend.telegram.explainer]` /
+  `--assist-*`) with a 5-second deadline and fail-closed secret redaction before
+  any provider call; the advisory assessment never changes what is signed and
+  surfaces as unavailable when disabled, slow, or failing.
 - **Queue metrics across `status` and structured logs (D3, E59).** Added
   structured queue, cap, outbox-backlog, storage/reservation, quarantine,
   orphan-temp, future-dated startup, `clock_skew` mint, owed-report,
@@ -170,6 +188,21 @@ item 2 (#76 approval-assist and #65 asynchronous approval lifecycle).
 
 ### Changed
 
+- **Mandatory `reason` input on all approval-gated MCP tools (breaking).** Every
+  approval-gated call (`run` writes/reveals/`network:true` reads including
+  allow-pinned envelopes, `run_batch` with writes, `revoke_server`,
+  `request_grant`, `update_gate`, `transfer`) now requires a non-empty one-line
+  `reason` (1–500 bytes), surfaced to the human approver as requester-supplied
+  unverified intent; omitting it fails locally (`reason_required`,
+  `network_needs_reason`, or `reveal_needs_reason`). Plain reads need no reason.
+- **Mandatory signer-first upgrade order and hosted migrations 7–8.** Upgrade
+  `sshgate-signer-telegram` (or `sshgate-signer-server`, which applies SQLite
+  migrations 7–9) **before** upgrading `sshgate-mcp`; a v0.2.0 MCP client talking
+  to a pre-v0.2 signer refuses writes with `signer_incompatible`.
+- **MCP Registry namespace and repository URLs cut to `andrometiq`.** Updated
+  `server.json` (`io.github.andrometiq/sshgate`), `.claude-plugin/plugin.json`,
+  `packaging/mcpb/manifest.json`, and `Makefile` `verify-dist` to point at
+  `https://github.com/andrometiq/sshgate`.
 - **The `systemctl`/`docker` read verbs now run in the read jail,** in a
   narrower form: Unix stream sockets to their pinned daemon only (from Landlock
   ABI 9), `EXECUTE` only on the client and its interpreter, no `memfd`, and

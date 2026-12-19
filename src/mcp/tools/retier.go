@@ -17,21 +17,21 @@ import "fmt"
 //
 //  1. On the host, over the operator's own admin access, replace SSHGate's
 //     forced command="..." line in ~/.ssh/authorized_keys with `sshgate
-//     pubkey`'s plain line (this re-opens the brief full-shell window and stops
-//     the gate answering).
+//     pubkey`'s plain line and remove ~/.sshgate-gate (Phase 5 provisioning
+//     refuses to overwrite an existing Tier-1 gate directory in place).
 //  2. Drop the stale alias from the local registry
 //     (~/.config/sshgate/servers.json) — `sshgate add` refuses an
 //     already-registered alias (provision.go), and no working revoke exists for
 //     a Tier-1 host.
-//  3. Re-run `sshgate add <alias> <user@host>` at the desired tier; because the
-//     idempotency probe no longer sees a gate, full provisioning re-runs and
-//     re-locks the key at that tier.
+//  3. Re-run `sshgate add <alias> <user@host>` at the desired tier; once the
+//     forced key and ~/.sshgate-gate are removed, full provisioning re-runs
+//     and re-locks the key at that tier.
 //
 // alias may be a concrete alias or the literal "<alias>" placeholder for
 // contexts with no specific server in hand (e.g. the generic exit-77 note).
 func retierManualPath(alias string) string {
 	return fmt.Sprintf(
-		"To change its tier, a human de-provisions it by hand and re-adds it — there is no in-place read-only→write flip (rejected for security, roadmap #17) and no signed remote revoke works on a Tier-1 gate (it has no signer pubkey): on the host, using your own admin access, replace SSHGate's forced command=\"...\" line in ~/.ssh/authorized_keys with `sshgate pubkey`'s plain line, drop the %q entry from the local registry (~/.config/sshgate/servers.json), then re-run `sshgate add %s <user@host>` at the desired tier (run /sshgate:setup first if no signer is configured yet) — full provisioning re-runs once the gate no longer answers. Run `sshgate revoke %s` for the exact copy-pasteable strip + local-forget steps (print-only; it changes nothing).",
+		"To change its tier, a human de-provisions it by hand and re-adds it — there is no in-place read-only→write flip (rejected for security, roadmap #17) and no signed remote revoke works on a Tier-1 gate (it has no signer pubkey): on the host, using your own admin access, replace SSHGate's forced command=\"...\" line in ~/.ssh/authorized_keys with `sshgate pubkey`'s plain line and remove ~/.sshgate-gate, drop the %q entry from the local registry (~/.config/sshgate/servers.json), then re-run `sshgate add %s <user@host>` at the desired tier (run /sshgate:setup first if no signer is configured yet) — full provisioning re-runs once the forced key and ~/.sshgate-gate are removed. Run `sshgate revoke %s` for the exact copy-pasteable strip + local-forget steps (print-only; it changes nothing).",
 		alias, alias, alias)
 }
 

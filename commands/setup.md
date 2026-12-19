@@ -61,7 +61,7 @@ and one concrete next step.
   signed-write.
 - **Tier 3 — Hosted server signer:** source foundation present, but the
   hosted policy authority is still open, scheduled for v0.3
-  (`docs/ROADMAP.md`); there is no tagged release of any tier yet. This local setup command does
+  (`docs/ROADMAP.md`), so Tier 3 is not release-ready in v0.2.0. This local setup command does
   not configure it; hand off to `src/signer-server/README.md` for current
   engineering/deployment requirements.
 
@@ -570,7 +570,7 @@ re-provision.
 > is a manual de-provision + re-add: a Tier-1 gate has no signer pubkey, so
 > `/sshgate:revoke` can't run on it — instead, on the host, replace SSHGate's
 > forced `command="..."` line in `~/.ssh/authorized_keys` with `sshgate
-> pubkey`'s plain line, drop the alias from the registry
+> pubkey`'s plain line and remove `~/.sshgate-gate`, drop the alias from the registry
 > (`~/.config/sshgate/servers.json`), then `sshgate add <alias> <user@host>`
 > without `--read-only` (with the signer already set up), which finds the
 > staged `gate.pub` and deploys signed-write. `sshgate revoke <alias>`

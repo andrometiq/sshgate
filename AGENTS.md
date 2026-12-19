@@ -131,9 +131,10 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
 - A write to a read-only server is **refused locally before any tap** (`server "<alias>" is
   registered read-only …`). Don't retry; the agent cannot change a tier. A human de-provisions
   by hand and re-adds: on the host, replace SSHGate's forced `command="..."` line in
-  `~/.ssh/authorized_keys` with `sshgate pubkey`'s plain line, drop the alias from
-  `servers.json`, then re-run `sshgate add` at the new tier (`/sshgate:setup` first if no signer
-  exists). `sshgate revoke <alias>` prints the exact commands and changes nothing. A Tier-1 host
+  `~/.ssh/authorized_keys` with `sshgate pubkey`'s plain line and remove `~/.sshgate-gate`, drop
+  the alias from `servers.json`, then re-run `sshgate add` at the new tier (`/sshgate:setup` first
+  if no signer exists). `sshgate revoke <alias>` prints the exact commands and changes nothing. A
+  Tier-1 host
   has no working signed revoke, so `/sshgate:revoke` and `revoke_server` refuse it before any
   tap. An in-place tier flip was rejected for security (see #17 in `docs/ROADMAP.md`).
 - Gate deny exit codes come back annotated. **77** = missing signature, or the host has no
@@ -197,9 +198,9 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
 
 - Read `docs/BUILD-PLAN.md` before starting any development work. It is the committed build
   order: work items and their steps run top to bottom, and each step has its own acceptance.
-  Its "Release v0.2" section records what is implemented and verified (Work Item 2 on
-  `feat/76-65-approval-lifecycle`), what remains open (`#22` Phases 5–7 pending owner
-  decisions O1–O5), and the ordered next steps. `docs/plans/v0.2/` holds the detailed plans.
+  Its "Release v0.2" section records what is implemented and verified (Work Item 2 and `#22`
+  Phases 1–7 on `feat/76-65-approval-lifecycle`, ready for v0.2.0 cut pending owner push/tag
+  sign-off) and the ordered next steps. `docs/plans/v0.2/` holds the detailed plans.
 - Take the first step that is not `done` and whose dependencies are done. Don't start work that
   is not in the plan; unscheduled ideas live in `docs/ROADMAP.md`.
 - When a step lands, set its status to `done` in the same commit. A change to the order or

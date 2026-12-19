@@ -83,7 +83,7 @@ distinct:
 ```
 Servers
   alias       writes       reachable   ping    host read capability
-  prod-db     signed (T2)  yes         42 ms   kernel-jailed (...) [enforcement=kernel net=false as of 2026-...]
+  prod-db     signed (T2)  yes         42 ms   read-only (kernel) [enforcement=kernel net=false as of 2026-...]
   web-1       denied (T1)  yes         38 ms   classifier-only [enforcement=classifier net=true as of 2026-...]
   staging     signed (T2)  no          —       unknown  (dial tcp: i/o timeout)
 ```

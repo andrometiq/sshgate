@@ -117,10 +117,10 @@ Gemini CLI can install it as an extension straight from the repo:
 gemini extensions install https://github.com/andrometiq/sshgate
 ```
 
-The extension launches `sshgate-mcp` with the signer-socket env. Until releases
-exist, this installs from source — the `sshgate-mcp` binary still needs to be
-built and on your `PATH` (§1); a release-archive path that bundles the binary is
-a future improvement.
+The extension launches `sshgate-mcp` with the signer-socket env. Make sure the
+`sshgate-mcp` binary from the v0.2.0 release or a source build is on your `PATH`
+(§1); a release-archive path that bundles the binary inside the extension is a
+future improvement.
 
 ## 6. What the agent gets
 

@@ -7,6 +7,7 @@ name: jail
 on:
   push:
     paths:
+      - 'src/**'
       - 'src/gate/**'
       - 'src/classify/**'
       - 'src/redact/**'
@@ -18,8 +19,10 @@ on:
       - 'src/mcp/**'
       - 'src/signer/**'
       - 'pkg/signerkit/**'
+      - 'internal/**'
       - 'internal/fidelity/**'
       - 'internal/gatecandidate/**'
+      - 'dist/gate/**'
       - 'scripts/jailmut/**'
       - 'scripts/jailmatrix/**'
       - 'scripts/srcmut/**'
@@ -30,6 +33,7 @@ on:
       - 'go.sum'
   pull_request:
     paths:
+      - 'src/**'
       - 'src/gate/**'
       - 'src/classify/**'
       - 'src/redact/**'
@@ -41,8 +45,10 @@ on:
       - 'src/mcp/**'
       - 'src/signer/**'
       - 'pkg/signerkit/**'
+      - 'internal/**'
       - 'internal/fidelity/**'
       - 'internal/gatecandidate/**'
+      - 'dist/gate/**'
       - 'scripts/jailmut/**'
       - 'scripts/jailmatrix/**'
       - 'scripts/srcmut/**'
