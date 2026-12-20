@@ -102,6 +102,7 @@ func marshalHostedPolicyResponse(t testing.TB, response policywire.Response) []b
 }
 
 func TestHostedPolicyAnchorIsInseparableAndDefensivelyCopied(t *testing.T) {
+	t.Parallel()
 	fixture := newHostedPolicyFixture(t)
 	if _, err := (&HostedServerBackend{}).BaseManifestAuthorityPublicKey(); err == nil {
 		t.Fatal("unconfigured anchor accepted")
@@ -146,6 +147,7 @@ func TestHostedPolicyAnchorIsInseparableAndDefensivelyCopied(t *testing.T) {
 }
 
 func TestHostedPolicyClientPollsOnlyCorrelatedPendingAndAcceptsMismatchTerminal(t *testing.T) {
+	t.Parallel()
 	fixture := newHostedPolicyFixture(t)
 	pending := marshalHostedPolicyResponse(t, fixture.response(t, policywire.StatusPending, ""))
 	mismatch := marshalHostedPolicyResponse(t, fixture.response(t, policywire.StatusError, policywire.ErrorSignerKeyChanged))
@@ -199,6 +201,7 @@ func TestHostedPolicyClientPollsOnlyCorrelatedPendingAndAcceptsMismatchTerminal(
 }
 
 func TestHostedPolicyClientVerificationMatrix(t *testing.T) {
+	t.Parallel()
 	fixture := newHostedPolicyFixture(t)
 	base := fixture.response(t, policywire.StatusDenied, "")
 	tests := []struct {
@@ -251,6 +254,7 @@ func TestHostedPolicyClientVerificationMatrix(t *testing.T) {
 }
 
 func TestHostedPolicyClientRejectsMissingAuthorityAndRedirectWithoutMutatingClient(t *testing.T) {
+	t.Parallel()
 	fixture := newHostedPolicyFixture(t)
 	notSupported := fixture.response(t, policywire.StatusError, policywire.ErrorPolicyNotSupported)
 	notSupported.AuthorityID = ""

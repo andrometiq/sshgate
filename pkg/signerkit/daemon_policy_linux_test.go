@@ -109,6 +109,7 @@ func (b *hostedPolicyTestBackend) RequestBaseManifest(_ context.Context, request
 }
 
 func TestLocalPolicyBackendReceivesExactSignerOwnedHead(t *testing.T) {
+	t.Parallel()
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -324,6 +325,7 @@ func runPolicyRequest(t testing.TB, service *Service, line []byte) ([]byte, erro
 }
 
 func TestDaemonPolicyLocalApprovalAndLostResponseAreIdempotent(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -385,6 +387,7 @@ func TestDaemonPolicyLocalApprovalAndLostResponseAreIdempotent(t *testing.T) {
 }
 
 func TestServicePolicyDispatchPrecedesOrdinaryAuditAndBackendGuards(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -419,6 +422,7 @@ func TestServicePolicyDispatchPrecedesOrdinaryAuditAndBackendGuards(t *testing.T
 }
 
 func TestUnsupportedPolicyAuditFailureExposesNoTypedTerminal(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -436,6 +440,7 @@ func TestUnsupportedPolicyAuditFailureExposesNoTypedTerminal(t *testing.T) {
 }
 
 func TestHostedPendingCancellationRemainsResumableAndRepostsSameID(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -475,6 +480,7 @@ func TestHostedPendingCancellationRemainsResumableAndRepostsSameID(t *testing.T)
 }
 
 func TestHostedPolicyRecoveryStagesAuthorityAndGateMismatches(t *testing.T) {
+	t.Parallel()
 	otherAuthorityID := "pauth_22222222222222222222222222222222"
 	for _, tc := range []struct {
 		name        string
@@ -564,6 +570,7 @@ func TestHostedPolicyRecoveryStagesAuthorityAndGateMismatches(t *testing.T) {
 }
 
 func TestHostedPolicyHistoricalSignatureFailureRemainsRecoverable(t *testing.T) {
+	t.Parallel()
 	_, hostedPrivate, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -597,6 +604,7 @@ func TestHostedPolicyHistoricalSignatureFailureRemainsRecoverable(t *testing.T) 
 }
 
 func TestHostedPolicyStartupRecoveryIsAsyncAndUsesPersistedPair(t *testing.T) {
+	t.Parallel()
 	for index, initialState := range []policyRequestState{policyStateNotifying, policyStatePending} {
 		t.Run(string(initialState), func(t *testing.T) {
 			publicKey, privateKey, err := ed25519.GenerateKey(nil)
@@ -661,6 +669,7 @@ func TestHostedPolicyStartupRecoveryIsAsyncAndUsesPersistedPair(t *testing.T) {
 }
 
 func TestPolicyJournalUnsafeStartupFailsBeforeServiceConstruction(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -692,6 +701,7 @@ func TestPolicyJournalUnsafeStartupFailsBeforeServiceConstruction(t *testing.T) 
 }
 
 func TestPolicyRecoveryAuditFailureDisablesOnlyPolicyPath(t *testing.T) {
+	t.Parallel()
 	publicKey, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -762,6 +772,7 @@ func TestPolicyRecoveryAuditFailureDisablesOnlyPolicyPath(t *testing.T) {
 }
 
 func TestDaemonPolicyJournalFullIsAuditedBeforeTypedRejectionAndNeverPrompts(t *testing.T) {
+	t.Parallel()
 	journal, root := testPolicyJournal(t)
 	publicKey, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -869,6 +880,7 @@ func TestDaemonPolicyJournalFullIsAuditedBeforeTypedRejectionAndNeverPrompts(t *
 }
 
 func TestDaemonPolicyAuditFailureBeforeSubmissionNeverPromptsAndRetriesSameEvent(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -903,6 +915,7 @@ func TestDaemonPolicyAuditFailureBeforeSubmissionNeverPromptsAndRetriesSameEvent
 }
 
 func TestDaemonPolicyApprovedUnexposedAuditRetryDoesNotRemint(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -938,6 +951,7 @@ func TestDaemonPolicyApprovedUnexposedAuditRetryDoesNotRemint(t *testing.T) {
 }
 
 func TestDaemonPolicyVerdictAndPreMintAuditFailuresStayUnexposed(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{policyAuditPhaseHumanVerdict, policyAuditPhaseMaterialization} {
 		t.Run(phase, func(t *testing.T) {
 			_, private, err := ed25519.GenerateKey(nil)
@@ -978,6 +992,7 @@ func TestDaemonPolicyVerdictAndPreMintAuditFailuresStayUnexposed(t *testing.T) {
 }
 
 func TestDaemonPolicyTerminalNoMintAuditFailureDoesNotExposeDenial(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1009,6 +1024,7 @@ func TestDaemonPolicyTerminalNoMintAuditFailureDoesNotExposeDenial(t *testing.T)
 }
 
 func TestPolicyAuditEventIDSeparatesPrincipalAndLengthBoundaries(t *testing.T) {
+	t.Parallel()
 	base := PolicyAuditMetadata{
 		Purpose: policywire.Purpose, Principal: "ab", RequestID: "c", TupleDigest: "d",
 		Phase: policyAuditPhaseSubmission, StateVersion: 1,
@@ -1033,6 +1049,7 @@ func TestPolicyAuditEventIDSeparatesPrincipalAndLengthBoundaries(t *testing.T) {
 }
 
 func TestPolicyApprovedExposurePinsCustodyAgainstConcurrentRotation(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -1104,6 +1121,7 @@ func TestPolicyApprovedExposurePinsCustodyAgainstConcurrentRotation(t *testing.T
 }
 
 func TestPolicyRecoveryUsesSameFlightAsActiveApproval(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1169,6 +1187,7 @@ func TestPolicyRecoveryUsesSameFlightAsActiveApproval(t *testing.T) {
 }
 
 func TestPolicyNoOpAuditBindsResultAndPinsCustodyThroughCommit(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1286,6 +1305,7 @@ func TestPolicyNoOpAuditBindsResultAndPinsCustodyThroughCommit(t *testing.T) {
 }
 
 func TestExistingPolicyNonterminalNeverGetsEphemeralUnsupportedTerminal(t *testing.T) {
+	t.Parallel()
 	publicKey, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)

@@ -69,6 +69,7 @@ func configureAssist(t *testing.T, e *Engine, a assist.Assessor) *assist.Pool {
 }
 
 func TestAssistCommitBarrierReplayAndImmutableResult(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	var calls atomic.Int32
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -136,6 +137,7 @@ func TestAssistCommitBarrierReplayAndImmutableResult(t *testing.T) {
 }
 
 func TestAssistBusyAndClosed(t *testing.T) {
+	t.Parallel()
 	for _, closed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "busy", true: "closed"}[closed], func(t *testing.T) {
 			e, clock, store, _ := engineFixture(t)
@@ -188,6 +190,7 @@ func TestAssistBusyAndClosed(t *testing.T) {
 }
 
 func TestAssistFailureRedactionAndDeadline(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"provider", "redaction", "late"} {
 		t.Run(kind, func(t *testing.T) {
 			e, clock, _, _ := engineFixture(t)
@@ -216,6 +219,7 @@ func TestAssistFailureRedactionAndDeadline(t *testing.T) {
 }
 
 func TestAssistStorageFailureReachesRun(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	configureAssist(t, e, assessorFunc(func(ctx context.Context, _ assist.Input) (ap.AssistResult, error) {
@@ -249,6 +253,7 @@ func TestAssistStorageFailureReachesRun(t *testing.T) {
 }
 
 func TestAssistWatchdogAndInterruptedRecovery(t *testing.T) {
+	t.Parallel()
 	for _, interrupt := range []bool{false, true} {
 		t.Run(map[bool]string{false: "watchdog", true: "interrupted"}[interrupt], func(t *testing.T) {
 			e, clock, _, _ := engineFixture(t)
@@ -307,6 +312,7 @@ func TestAssistWatchdogAndInterruptedRecovery(t *testing.T) {
 }
 
 func TestAssistRequiresInputBuilder(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	p := assist.NewPool(1, assist.Timers{})
 	defer p.Close()

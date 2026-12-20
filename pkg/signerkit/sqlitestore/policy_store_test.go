@@ -19,6 +19,7 @@ import (
 )
 
 func TestPolicyStoreBootstrapLifecycleAndCompaction(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	ctx := context.Background()
 	public, private, err := ed25519.GenerateKey(nil)
@@ -227,6 +228,7 @@ func TestPolicyStoreBootstrapLifecycleAndCompaction(t *testing.T) {
 }
 
 func TestPolicyStoreExactIDPrecedesAdmissionValidation(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	ctx := context.Background()
 	public, _, _ := ed25519.GenerateKey(nil)
@@ -307,6 +309,7 @@ func TestPolicyFetchResultPendingResponseVisibility(t *testing.T) {
 }
 
 func TestPolicyAuthorityMismatchAndCounterDriftFailClosed(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, config := newPolicyStoreHarness(t, 1, false)
 	ctx := context.Background()
 	other := config
@@ -368,6 +371,7 @@ func TestPolicyAuthorityMismatchAndCounterDriftFailClosed(t *testing.T) {
 }
 
 func TestPolicyServingBindingReadRequiresMigrationMarker(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	input := policyBootstrapInputNumber(t, public, keyID, authorityID("a"), "machine", 9001, 1, time.Unix(9001, 0))
 	if _, err := database.db.Exec(`DELETE FROM schema_migrations WHERE version=6`); err != nil {
@@ -379,6 +383,7 @@ func TestPolicyServingBindingReadRequiresMigrationMarker(t *testing.T) {
 }
 
 func TestPolicyConfigDigestRoundTripsFromPersistedMeta(t *testing.T) {
+	t.Parallel()
 	database, _, _, _, _, config := newPolicyStoreHarness(t, 1, false)
 	meta, err := readPolicyMeta(context.Background(), database.db)
 	if err != nil {
@@ -402,6 +407,7 @@ func TestPolicyConfigDigestRoundTripsFromPersistedMeta(t *testing.T) {
 }
 
 func TestPolicyStartupRosterRejectsInvalidIdentity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		identity string
@@ -438,6 +444,7 @@ func TestPolicyStartupRosterRejectsInvalidIdentity(t *testing.T) {
 }
 
 func TestPolicyAdmissionAndVoteRejectIdentityGrammar(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	addPolicyVoter(t, database, "voter-a")
 	request := activatePolicyBootstrap(t, store, public, keyID, 6500, time.Unix(13_500, 0).UTC())
@@ -467,6 +474,7 @@ func TestPolicyAdmissionAndVoteRejectIdentityGrammar(t *testing.T) {
 }
 
 func TestPolicyTunedRejectionCapRoundTripsThroughBinding(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	public, _, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -500,6 +508,7 @@ func TestPolicyTunedRejectionCapRoundTripsThroughBinding(t *testing.T) {
 }
 
 func TestPolicyMatrix2AReservationFloorAndAuditAcknowledgements(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	ctx := context.Background()
 	input := policyBootstrapInput(t, public, keyID, authorityID("a"), "machine", "3", 2, time.Unix(3000, 0))
@@ -593,6 +602,7 @@ func TestPolicyMatrix2AReservationFloorAndAuditAcknowledgements(t *testing.T) {
 }
 
 func TestPolicyVoteUnauditedBarrierAndConflictFencing(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	addPolicyVoter(t, database, "voter-a")
 	ctx := context.Background()
@@ -653,6 +663,7 @@ func TestPolicyVoteUnauditedBarrierAndConflictFencing(t *testing.T) {
 }
 
 func TestPolicyVoteEligibilityFailuresAreTyped(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	addPolicyVoter(t, database, "voter-a")
 	ctx := context.Background()
@@ -688,6 +699,7 @@ func TestPolicyVoteEligibilityFailuresAreTyped(t *testing.T) {
 }
 
 func TestPolicySafetyScanUsesOneRootHookAndFailsOnCounterDrift(t *testing.T) {
+	t.Parallel()
 	database, store, _, _, _, _ := newPolicyStoreHarness(t, 1, false)
 	ctx := context.Background()
 	scanner, ok := store.(policystore.SafetyScanner)
@@ -722,6 +734,7 @@ func TestPolicySafetyScanUsesOneRootHookAndFailsOnCounterDrift(t *testing.T) {
 }
 
 func TestPolicyRecoveryCompletionClearsLeaseAndOutcomeReadyPendingIsListed(t *testing.T) {
+	t.Parallel()
 	t.Run("activation to pending", func(t *testing.T) {
 		database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 		addPolicyVoter(t, database, "voter-a")
@@ -805,6 +818,7 @@ func TestPolicyRecoveryCompletionClearsLeaseAndOutcomeReadyPendingIsListed(t *te
 }
 
 func TestPolicyMatrix2BQuorumUnattainableUsesRejectionPublication(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 2, false)
 	addPolicyVoter(t, database, "voter-a")
 	addPolicyVoter(t, database, "voter-b")
@@ -858,6 +872,7 @@ func TestPolicyMatrix2BQuorumUnattainableUsesRejectionPublication(t *testing.T) 
 }
 
 func TestPolicyFrozenStepUpRejectsImpossibleElectorateWithoutRow(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, true)
 	if _, err := database.db.Exec(`INSERT INTO users(id,username,role,created_at) VALUES('webauthn-only','webauthn-only','operator',1)`); err != nil {
 		t.Fatal(err)
@@ -876,6 +891,7 @@ func TestPolicyFrozenStepUpRejectsImpossibleElectorateWithoutRow(t *testing.T) {
 }
 
 func TestPolicyFrozenAuthRejectsMethodAndFactorDowngrade(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, true)
 	addPolicyVoter(t, database, "voter-a")
 	request := activatePolicyBootstrap(t, store, public, keyID, 6800, time.Unix(13_800, 0).UTC())
@@ -898,7 +914,9 @@ func TestPolicyFrozenAuthRejectsMethodAndFactorDowngrade(t *testing.T) {
 }
 
 func TestPolicyMatrix2AAdmissionBudgets(t *testing.T) {
+	t.Parallel()
 	t.Run("first row retained bytes", func(t *testing.T) {
+		t.Parallel()
 		database := openPolicyTestDB(t)
 		public, _, err := ed25519.GenerateKey(nil)
 		if err != nil {
@@ -932,6 +950,7 @@ func TestPolicyMatrix2AAdmissionBudgets(t *testing.T) {
 	})
 
 	t.Run("rolling window", func(t *testing.T) {
+		t.Parallel()
 		_, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 		now := time.Unix(7000, 0).UTC()
 		for index := 1; index <= policystore.RejectionWindowLimit; index++ {
@@ -947,6 +966,7 @@ func TestPolicyMatrix2AAdmissionBudgets(t *testing.T) {
 	})
 
 	t.Run("retained rows", func(t *testing.T) {
+		t.Parallel()
 		_, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 		now := time.Unix(8000, 0).UTC()
 		for index := 1; index <= policystore.RejectionRetainedRowLimit; index++ {
@@ -964,6 +984,7 @@ func TestPolicyMatrix2AAdmissionBudgets(t *testing.T) {
 	})
 
 	t.Run("retained bytes", func(t *testing.T) {
+		t.Parallel()
 		database := openPolicyTestDB(t)
 		public, _, err := ed25519.GenerateKey(nil)
 		if err != nil {
@@ -1016,6 +1037,7 @@ func TestPolicyMatrix2AAdmissionBudgets(t *testing.T) {
 }
 
 func TestPolicyMatrix2BTerminalizesWithEveryRejectionBudgetSaturated(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	public, _, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -1124,6 +1146,7 @@ func TestPolicyMatrix2BTerminalizesWithEveryRejectionBudgetSaturated(t *testing.
 }
 
 func TestPolicyCrossPrincipalCollisionAndExpectedKeyPrecedence(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	addPolicyVoter(t, database, "voter-a")
 	ctx := context.Background()
@@ -1213,6 +1236,7 @@ func TestPolicyCrossPrincipalCollisionAndExpectedKeyPrecedence(t *testing.T) {
 }
 
 func TestPolicyConcurrentBootstrapAndSuccessorAdmission(t *testing.T) {
+	t.Parallel()
 	type raceResult struct {
 		begin policystore.BeginResult
 		err   error
@@ -1303,6 +1327,7 @@ func TestPolicyConcurrentBootstrapAndSuccessorAdmission(t *testing.T) {
 }
 
 func TestPolicySuccessorPredecessorAndFinalPublicationRace(t *testing.T) {
+	t.Parallel()
 	database, store, public, private, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	addPolicyVoter(t, database, "voter-a")
 	ctx := context.Background()
@@ -1483,6 +1508,7 @@ func TestPolicySuccessorPredecessorAndFinalPublicationRace(t *testing.T) {
 }
 
 func TestPolicyRecoveryLeaseTakeoverAndOwnerClearFence(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	addPolicyVoter(t, database, "voter-a")
 	ctx := context.Background()
@@ -1685,6 +1711,7 @@ func TestPolicyRecoveryLeaseTakeoverAndOwnerClearFence(t *testing.T) {
 }
 
 func TestPolicyGlobalActiveSlot(t *testing.T) {
+	t.Parallel()
 	meta := policyMeta{MaxHeads: policystore.MaxHeads, MaxRequests: policystore.MaxFullRequests,
 		MaxActiveGlobal: policystore.MaxActiveGlobal, MaxActivePerPrincipal: policystore.MaxActivePerPrincipal}
 	if err := checkPolicyAdmissionCounts(meta, 0, policystore.MaxActiveGlobal-1, 0, false, false); err != nil {
@@ -1701,6 +1728,7 @@ func TestPolicyGlobalActiveSlot(t *testing.T) {
 }
 
 func TestPolicyVoteRaces(t *testing.T) {
+	t.Parallel()
 	t.Run("duplicate and opposite", func(t *testing.T) {
 		database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 		addPolicyVoter(t, database, "voter-a")
@@ -1868,6 +1896,7 @@ func TestPolicyVoteRaces(t *testing.T) {
 }
 
 func TestPolicyVerifiedHeadNotFoundAndDefensiveView(t *testing.T) {
+	t.Parallel()
 	database, store, public, private, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	addPolicyVoter(t, database, "voter-a")
 	ctx := context.Background()
@@ -1899,6 +1928,7 @@ func TestPolicyVerifiedHeadNotFoundAndDefensiveView(t *testing.T) {
 }
 
 func TestPolicyVerifiedHeadCorruptionFailsClosed(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		update string
@@ -1937,6 +1967,7 @@ func TestPolicyVerifiedHeadCorruptionFailsClosed(t *testing.T) {
 }
 
 func TestPolicyAcceptedClassificationWithoutReviewWritesNoRow(t *testing.T) {
+	t.Parallel()
 	database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	addPolicyVoter(t, database, "voter-a")
 	input := policyBootstrapInputNumber(t, public, keyID, authorityID("a"), "machine", 3070, 1, time.Unix(12_070, 0).UTC())
@@ -1955,6 +1986,7 @@ func TestPolicyAcceptedClassificationWithoutReviewWritesNoRow(t *testing.T) {
 }
 
 func TestPolicyStaleHeadAdmissionPersistsNoReviewGroup(t *testing.T) {
+	t.Parallel()
 	database, store, public, private, keyID, _ := newPolicyStoreHarness(t, 1, false)
 	addPolicyVoter(t, database, "voter-a")
 	ctx := context.Background()

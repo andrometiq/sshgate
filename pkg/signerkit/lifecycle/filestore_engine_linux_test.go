@@ -58,6 +58,7 @@ func restartFileEngine(t *testing.T, e *Engine, s *FileStore) *Engine {
 }
 
 func TestFileStoreStartupRebuildsIndexes(t *testing.T) {
+	t.Parallel()
 	e, _, s, _ := fileEngineFixture(t)
 	submitJob(t, e, 1)
 	readyCard(t, e, 1, true)
@@ -90,6 +91,7 @@ func TestFileStoreStartupRebuildsIndexes(t *testing.T) {
 }
 
 func TestFileStoreReservationAndLateReportAfterRestart(t *testing.T) {
+	t.Parallel()
 	e, clock, store, path := fileEngineFixture(t)
 	budget := int64(ap.LocalPayloadBudget)
 	store.afterStoreUpdate = func() error { checkFileReservations(t, path, budget); return nil }
@@ -217,6 +219,7 @@ func TestFileStoreReservationAndLateReportAfterRestart(t *testing.T) {
 }
 
 func TestFileStoreDefaultLiveCaps(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := fileEngineFixture(t)
 	for id := 1; id <= 256; id++ {
 		principal := []string{st.PrincipalA, st.PrincipalB, "local-uid:1002"}[(id-1)/100]
@@ -232,6 +235,7 @@ func TestFileStoreDefaultLiveCaps(t *testing.T) {
 }
 
 func TestFileStoreQuarantineBudgetRestart(t *testing.T) {
+	t.Parallel()
 	e, _, s, path := fileEngineFixture(t)
 	key := ap.RecordKey(st.PrincipalA, st.ID(999))
 	if err := os.WriteFile(filepath.Join(path, key), make([]byte, 400<<10), 0600); err != nil {
@@ -256,6 +260,7 @@ func TestFileStoreQuarantineBudgetRestart(t *testing.T) {
 }
 
 func TestFileStoreRetentionAndDeletedReplay(t *testing.T) {
+	t.Parallel()
 	e, clock, s, _ := fileEngineFixture(t)
 	draft := st.JobDraft(st.ID(1), ap.CoordinatorExecutor, clock.Wall(), st.Write("touch /tmp/example", 60))
 	if _, err := e.Submit(context.Background(), st.PrincipalA, draft); err != nil {

@@ -195,6 +195,7 @@ type admissionRecordSpec struct {
 }
 
 func TestAdmissionMatchesFullScanReference(t *testing.T) {
+	t.Parallel()
 	run := func(t *testing.T, specs []admissionRecordSpec, limits admissionLimits, fault string, landed bool, want []admissionMutation) {
 		t.Helper()
 		fixture, clock, base, _ := engineFixture(t)

@@ -362,7 +362,9 @@ func TestAttemptTOTPInterleavingProperty(t *testing.T) {
 	t.Parallel()
 	refill := int64(lockoutRefill / time.Second)
 	for seed := int64(1); seed <= 6; seed++ {
-		random := rand.New(rand.NewSource(seed))
+		t.Run(fmt.Sprintf("seed_%d", seed), func(t *testing.T) {
+			t.Parallel()
+			random := rand.New(rand.NewSource(seed))
 		database := lockoutDB(t, ":memory:", "alice")
 		models := map[store.TOTPClass]*lockoutModel{
 			store.TOTPClassSignIn:  {tokens: 10},
@@ -452,6 +454,7 @@ func TestAttemptTOTPInterleavingProperty(t *testing.T) {
 				t.Fatalf("seed %d %s: %d counted over %d s", seed, class, n, span)
 			}
 		}
+		})
 	}
 }
 

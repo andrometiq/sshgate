@@ -11,6 +11,7 @@ import (
 )
 
 func TestStartupRebuildsProjectionsAndEpoch(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	readyCard(t, e, 1, true)
@@ -48,6 +49,7 @@ func TestStartupRebuildsProjectionsAndEpoch(t *testing.T) {
 }
 
 func TestStartupClockAndNotificationRecovery(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	submitJob(t, e, 2)
@@ -98,6 +100,7 @@ func (s startupStore) Load(key string) (ap.R1, error) {
 	return s.Store.Load(key)
 }
 func TestStartupQuarantineAndFailures(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	entries, _ := store.List()
@@ -127,6 +130,7 @@ func TestStartupQuarantineAndFailures(t *testing.T) {
 // SA-1 rule 3's Startup report counts only approved records with an open
 // window whose decided_at is more than 5 s ahead of the wall clock.
 func TestStartupFutureDatedDefinition(t *testing.T) {
+	t.Parallel()
 	wall := time.Date(2026, 10, 15, 14, 0, 0, 0, time.UTC)
 	now := ap.Now{Wall: wall}
 	approved := func(decidedAhead time.Duration) ap.R1 {

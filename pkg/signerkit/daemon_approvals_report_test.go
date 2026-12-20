@@ -20,6 +20,7 @@ import (
 )
 
 func TestApprovalSocketReportMatrix(t *testing.T) {
+	t.Parallel()
 	S, F, I, N, K, X := ap.StepSucceeded, ap.StepFailed, ap.StepIndeterminate, ap.StepNotRun, ap.StepSkipped, ap.StepExpiredUnexecuted
 	cases := []struct {
 		name     string
@@ -144,6 +145,7 @@ func TestApprovalSocketReportMatrix(t *testing.T) {
 }
 
 func TestApprovalSocketReportTerminalStates(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"pending", "denied", "canceled", "expired", "error", "closed unclaimed", "materialization error", "unreported full", "unreported shed"} {
 		t.Run(state, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

@@ -70,6 +70,7 @@ func approvalHTTPError(t *testing.T, w *httptest.ResponseRecorder, code ap.Code)
 }
 
 func TestApprovalHTTPRouting(t *testing.T) {
+	t.Parallel()
 	golden, err := os.ReadFile("../../../src/approvalwire/testdata/hosted/response-not-found.json")
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +97,7 @@ func TestApprovalHTTPRouting(t *testing.T) {
 }
 
 func TestApprovalHTTPAttachAndAuth(t *testing.T) {
+	t.Parallel()
 	s, e, db := approvalHTTPFixture(t)
 	if s.AttachApprovals(e) == nil {
 		t.Fatal("double attach accepted")
@@ -124,6 +126,7 @@ func TestApprovalHTTPAttachAndAuth(t *testing.T) {
 }
 
 func TestApprovalHTTPOwnerAndPagination(t *testing.T) {
+	t.Parallel()
 	s, _, _ := approvalHTTPFixture(t)
 	for _, sub := range []string{"", "local-uid:1", "local-uid:2"} {
 		for id := 1; id <= 2; id++ {
@@ -157,6 +160,7 @@ func TestApprovalHTTPOwnerAndPagination(t *testing.T) {
 }
 
 func TestApprovalHTTPClaimAndReport(t *testing.T) {
+	t.Parallel()
 	s, e, db := approvalHTTPFixture(t)
 	claim := approvalHTTPReady(t, e, db)
 	body := approvalHTTPBody(t, aw.HostedClaimBody{ApprovalProto: 1, ClaimToken: hex.EncodeToString(claim.Token[:]), PlanHash: claim.PlanHash})
@@ -188,6 +192,7 @@ func TestApprovalHTTPClaimAndReport(t *testing.T) {
 }
 
 func TestApprovalHTTPLimiter(t *testing.T) {
+	t.Parallel()
 	s, _, db := approvalHTTPFixture(t)
 	// Neither v1 bucket consumes the approvals budget.
 	for i := 0; i < 120; i++ {
@@ -218,6 +223,7 @@ func TestApprovalHTTPLimiter(t *testing.T) {
 }
 
 func TestApprovalHTTPValidation(t *testing.T) {
+	t.Parallel()
 	s, _, db := approvalHTTPFixture(t)
 	body := approvalHTTPBody(t, aw.HostedSubmitBody{ApprovalProto: 1, Draft: approvalDraft(1)})
 	for _, data := range [][]byte{append(append([]byte{}, body...), '\n'), []byte(`{"approval_proto":1,"client_id":"other"}`), []byte(strings.Repeat("x", aw.MaxFrameBytes+1))} {
@@ -244,6 +250,7 @@ func TestApprovalHTTPValidation(t *testing.T) {
 }
 
 func TestApprovalVoteRechecksRole(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	submitApproval(t, e, 1)
 	before := readApproval(t, db, 1).Record
@@ -272,6 +279,7 @@ func TestApprovalVoteRechecksRole(t *testing.T) {
 }
 
 func TestApprovalHTTPUnsupportedAndReserved(t *testing.T) {
+	t.Parallel()
 	for _, route := range []ap.Route{ap.RouteSignedWrite, ap.RouteSignedReveal, ap.RouteSignedAdmin, ap.RouteUnsignedRead} {
 		t.Run(string(route), func(t *testing.T) {
 			s, _, db := approvalHTTPFixture(t)
@@ -299,6 +307,7 @@ func TestApprovalHTTPUnsupportedAndReserved(t *testing.T) {
 }
 
 func TestApprovalHTTPBusyAndUncertain(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{aw.KindSubmit, aw.KindGet, aw.KindList, aw.KindWait, aw.KindClaim, aw.KindReport} {
 		t.Run(kind, func(t *testing.T) {
 			s, e, db := approvalHTTPFixture(t)
@@ -376,6 +385,7 @@ func (b *approvalCountingBody) Read(p []byte) (int, error) {
 	return n, nil
 }
 func TestApprovalHTTPBodyBound(t *testing.T) {
+	t.Parallel()
 	s, _, _ := approvalHTTPFixture(t)
 	body := &approvalCountingBody{}
 	r := httptest.NewRequest("POST", aw.HostedRoot, body)

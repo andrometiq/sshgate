@@ -37,6 +37,7 @@ func TestFileStoreConformance(t *testing.T) {
 }
 
 func TestFileStoreDurabilityAndIsolation(t *testing.T) {
+	t.Parallel()
 	s, _ := fileStore(t)
 	key, rec := record(t, 1)
 	if err := s.Commit(key, rec); err != nil {
@@ -74,6 +75,7 @@ func TestFileStoreDurabilityAndIsolation(t *testing.T) {
 }
 
 func TestFileStoreHeldInodeAndOwnership(t *testing.T) {
+	t.Parallel()
 	s, path := fileStore(t)
 	key, rec := record(t, 1)
 	if err := s.Commit(key, rec); err != nil {
@@ -106,6 +108,7 @@ func TestFileStoreHeldInodeAndOwnership(t *testing.T) {
 }
 
 func TestFileStoreQuarantine(t *testing.T) {
+	t.Parallel()
 	s, path := fileStore(t)
 	key, rec := record(t, 1)
 	body := []byte(strings.Repeat("x", 400<<10))
@@ -144,6 +147,7 @@ func TestFileStoreQuarantine(t *testing.T) {
 }
 
 func TestFileStoreUnsafeEntries(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"symlink", "fifo", "mode", "oversize", "unknown", "wrong-key"} {
 		t.Run(kind, func(t *testing.T) {
 			s, path := fileStore(t)
@@ -203,6 +207,7 @@ func TestFileStoreUnsafeEntries(t *testing.T) {
 }
 
 func TestFileStoreOrphanTempsAndCache(t *testing.T) {
+	t.Parallel()
 	s, path := fileStore(t)
 	temp := filepath.Join(path, ".tmp-"+strings.Repeat("a", 24))
 	if err := os.WriteFile(temp, []byte("interrupted"), 0600); err != nil {
@@ -236,6 +241,7 @@ func TestFileStoreOrphanTempsAndCache(t *testing.T) {
 }
 
 func TestFileStoreDirectorySafety(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"mode", "owner", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			parent := t.TempDir()
@@ -270,6 +276,7 @@ func TestFileStoreDirectorySafety(t *testing.T) {
 }
 
 func TestFileStoreRejectsInvalidCommitWithoutChangingDisk(t *testing.T) {
+	t.Parallel()
 	s, path := fileStore(t)
 	key, rec := record(t, 1)
 	if err := s.Commit(key, rec); err != nil {
@@ -301,6 +308,7 @@ func TestFileStoreRejectsInvalidCommitWithoutChangingDisk(t *testing.T) {
 }
 
 func TestFileStoreOwnershipProcess(t *testing.T) {
+	t.Parallel()
 	if path := os.Getenv("SSHGATE_FILESTORE_TEST_OWNER"); path != "" {
 		store, err := lc.OpenFileStore(path, uint32(os.Getuid()))
 		if err == nil {

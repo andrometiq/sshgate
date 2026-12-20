@@ -86,6 +86,7 @@ func retentionPass(t *testing.T, s *Service, reservation int64) {
 }
 
 func TestRetentionAgeRestartAndDeliveryRace(t *testing.T) {
+	t.Parallel()
 	local, store := retentionStore(t)
 	s, _ := waiterService(t, 0)
 	s.store = store
@@ -138,6 +139,7 @@ func TestRetentionAgeRestartAndDeliveryRace(t *testing.T) {
 }
 
 func TestRetentionProtectionAndPressure(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"undelivered", "recent_delivery", "owed", "settled", "actor", "submission", "reader", "floor"} {
 		t.Run(mode, func(t *testing.T) {
 			_, store := retentionStore(t)
@@ -192,6 +194,7 @@ func TestRetentionProtectionAndPressure(t *testing.T) {
 }
 
 func TestRetentionBudgetOldestAndStop(t *testing.T) {
+	t.Parallel()
 	_, store := retentionStore(t)
 	s, _ := waiterService(t, 0)
 	s.store = store
@@ -227,6 +230,7 @@ func TestRetentionBudgetOldestAndStop(t *testing.T) {
 }
 
 func TestRetentionKeepsLiveAndOwedAcrossAge(t *testing.T) {
+	t.Parallel()
 	_, store := retentionStore(t)
 	s, _ := waiterService(t, 0)
 	s.store = store
@@ -264,6 +268,7 @@ func TestRetentionKeepsLiveAndOwedAcrossAge(t *testing.T) {
 }
 
 func TestRetentionDuePassSkipsUnchangedBodies(t *testing.T) {
+	t.Parallel()
 	s, store := waiterService(t, 0)
 	job := retentionJob(t, 1, true, true)
 	store.jobs[job.RequestID] = job
@@ -289,6 +294,7 @@ func TestRetentionDuePassSkipsUnchangedBodies(t *testing.T) {
 }
 
 func TestRetentionPinsSubmissionThroughSnapshot(t *testing.T) {
+	t.Parallel()
 	s, store := waiterService(t, 0)
 	request := submitRequest(t, 1)
 	if _, err := s.Submit(request); err != nil {
@@ -330,6 +336,7 @@ func TestRetentionPinsSubmissionThroughSnapshot(t *testing.T) {
 }
 
 func TestRetentionAdmissionReclaimsOrRefuses(t *testing.T) {
+	t.Parallel()
 	for _, body := range []bool{false, true} {
 		t.Run(fmt.Sprint(body), func(t *testing.T) {
 			_, store := retentionStore(t)
@@ -355,6 +362,7 @@ func TestRetentionAdmissionReclaimsOrRefuses(t *testing.T) {
 }
 
 func TestRetentionStartupAppliesAge(t *testing.T) {
+	t.Parallel()
 	_, store := retentionStore(t)
 	s, _ := waiterService(t, 0)
 	s.store = store
@@ -372,6 +380,7 @@ func TestRetentionStartupAppliesAge(t *testing.T) {
 }
 
 func TestRetentionLongRunningStepUsesFinalTime(t *testing.T) {
+	t.Parallel()
 	s, mem, signer, request := commandFixture(t)
 	_, store := retentionStore(t)
 	if err := store.Commit(mem.jobs[request.Input.RequestID]); err != nil {
@@ -420,6 +429,7 @@ func TestRetentionLongRunningStepUsesFinalTime(t *testing.T) {
 }
 
 func TestRetentionTimerRemovesDueBodies(t *testing.T) {
+	t.Parallel()
 	_, store := retentionStore(t)
 	s, _ := waiterService(t, 0)
 	s.store = store
@@ -472,6 +482,7 @@ func (s retentionCommitHook) Commit(job ap.R2) error {
 }
 
 func TestRetentionRechecksTimeAfterRemovingCommit(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"bodies", "token"} {
 		t.Run(phase, func(t *testing.T) {
 			_, disk := retentionStore(t)

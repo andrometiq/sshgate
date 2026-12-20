@@ -80,6 +80,7 @@ func quarantined(t *testing.T, s *JobStore, id string) bool {
 // After a lost body the runner's budget comes from the view, so the
 // job may store the job's whole output again. The record must still decode.
 func TestLostBodyThenOutputToTheCapRestarts(t *testing.T) {
+	t.Parallel()
 	for _, lose := range []bool{false, true} {
 		t.Run(fmt.Sprintf("lose=%v", lose), func(t *testing.T) {
 			local, s, _ := jobStore(t)
@@ -131,6 +132,7 @@ func TestLostBodyThenOutputToTheCapRestarts(t *testing.T) {
 // final_at + 7 d: putting the file back heals the job. Left missing, the
 // loss is recorded at final_at + 7 d, and a file restored after that is swept.
 func TestLostBodyAtStartThenRestored(t *testing.T) {
+	t.Parallel()
 	for _, restore := range []bool{true, false} {
 		t.Run(fmt.Sprintf("restored=%v", restore), func(t *testing.T) {
 			local, store := retentionStore(t)
@@ -220,6 +222,7 @@ func startRetention(t *testing.T, s *Service) {
 // then leaves at the commit that records the loss: with or without another
 // body, and with the report still owed (nothing else is due then).
 func TestLostResultOtherFileLeaves(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		other, settled bool
@@ -280,6 +283,7 @@ func TestLostResultOtherFileLeaves(t *testing.T) {
 // Staging takes a pending name back, then the store closes during its write:
 // the refused write must not put the name back into the cleared list.
 func TestStagePutBackAfterClose(t *testing.T) {
+	t.Parallel()
 	_, s, _ := jobStore(t)
 	ok := []byte("ok\n")
 	job := recordStep(t, twoStepJob(t, 1), 1, outputResult(ok, nil))
@@ -308,6 +312,7 @@ func TestStagePutBackAfterClose(t *testing.T) {
 
 // A body equal to another step's is not its file.
 func TestCommitRefusesUnstagedDuplicateBody(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	ok := []byte("ok\n")
 	job := recordStep(t, twoStepJob(t, 1), 1, outputResult(ok, nil))
@@ -331,6 +336,7 @@ func TestCommitRefusesUnstagedDuplicateBody(t *testing.T) {
 // may unlink it, even one whose snapshot was taken before the staging. A
 // staging refused before its write leaves the name pending.
 func TestRestagedPendingNameSurvivesDrain(t *testing.T) {
+	t.Parallel()
 	for _, when := range []string{"before_drain", "during_drain", "refused"} {
 		t.Run(when, func(t *testing.T) {
 			local, s, _ := jobStore(t)
@@ -396,6 +402,7 @@ func TestRestagedPendingNameSurvivesDrain(t *testing.T) {
 // A body that does not match its result's digest is refused
 // before any file is written.
 func TestStageBodiesRefusesDigestMismatch(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	job := dispatchFixture(t, twoStepJob(t, 1), 1)
 	if err := s.Commit(job); err != nil {
@@ -411,6 +418,7 @@ func TestStageBodiesRefusesDigestMismatch(t *testing.T) {
 
 // A crash mid body write leaves a temp file; the open removes it.
 func TestOpenRemovesBodyTemps(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	s.Close()
 	temp := filepath.Join(local.bodies.Name(), ".tmp-"+hex.EncodeToString(make([]byte, 12)))
@@ -430,6 +438,7 @@ func TestOpenRemovesBodyTemps(t *testing.T) {
 // The startup sweep's definite unlink failure stays pending and is
 // retried (§6 row 11); an uncertain one refuses the open.
 func TestStartupSweepFailure(t *testing.T) {
+	t.Parallel()
 	for _, uncertain := range []bool{false, true} {
 		t.Run(fmt.Sprintf("uncertain=%v", uncertain), func(t *testing.T) {
 			local, s, _ := jobStore(t)
@@ -505,6 +514,7 @@ func (r *stopAt) RemoveNames(names []string) error {
 // A batch stopped after its first unlink keeps what it removed, fails only the
 // name it stopped at (or counts it removed when already gone), and goes on.
 func TestRemoveNamesPartialBatch(t *testing.T) {
+	t.Parallel()
 	names := []string{"a", "b", "c", "d", "e"}
 	for _, tc := range []struct {
 		err     error
@@ -528,6 +538,7 @@ func TestRemoveNamesPartialBatch(t *testing.T) {
 // A drain whose batch holds one file that cannot be unlinked removes the
 // rest, in the same transaction.
 func TestDrainSplitsAroundAStuckFile(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	var jobs []ap.R2
 	for n := 1; n <= 16; n++ {
@@ -584,6 +595,7 @@ func TestDrainSplitsAroundAStuckFile(t *testing.T) {
 // drains at once across jobs (run with -race). Afterwards the disk holds
 // exactly the files the surviving records name, and a restart finds none lost.
 func TestBodyStoreStageCommitDrainStorm(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	const jobs = 30
 	base := make([]ap.R2, jobs)
@@ -675,6 +687,7 @@ func TestBodyStoreStageCommitDrainStorm(t *testing.T) {
 // A poll that is thrown away, and a retention pass with nothing
 // due, copy no body under the service lock.
 func TestBodiesLoadedOnlyWhenUsed(t *testing.T) {
+	t.Parallel()
 	_, store := retentionStore(t)
 	s, _ := waiterService(t, 0)
 	final := retentionJob(t, 1, true, true)

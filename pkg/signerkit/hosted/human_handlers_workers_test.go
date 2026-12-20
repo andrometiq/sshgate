@@ -14,6 +14,7 @@ import (
 )
 
 func TestHumanVoteOrdinaryWorkerLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, stop := range []string{"close", "worker-exit"} {
 		t.Run(stop, func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)

@@ -75,6 +75,7 @@ func driveRegisterInternal(t *testing.T, d *Daemon, reqID, fp, label, box, id st
 // TestRegisterLabelCap_OverLongRejectedBeforePrompt: a 65-char label is rejected
 // with "invalid label" BEFORE the backend prompt is reached.
 func TestRegisterLabelCap_OverLongRejectedBeforePrompt(t *testing.T) {
+	t.Parallel()
 	spy := &registerSpy{Backend: NewMockBackend()}
 	reg, err := LoadXferRegistry(filepath.Join(t.TempDir(), "reg.json"))
 	if err != nil {
@@ -105,6 +106,7 @@ func TestRegisterLabelCap_OverLongRejectedBeforePrompt(t *testing.T) {
 // TestRegisterLabelCap_AtLimitPassesToPrompt: a 64-char label passes the cap and
 // reaches the prompt (the spy records the call and returns timeout).
 func TestRegisterLabelCap_AtLimitPassesToPrompt(t *testing.T) {
+	t.Parallel()
 	spy := &registerSpy{Backend: NewMockBackend()}
 	reg, err := LoadXferRegistry(filepath.Join(t.TempDir(), "reg.json"))
 	if err != nil {
@@ -144,6 +146,7 @@ func auditRowFor(t *testing.T, path, reqID string) (status, authMode string) {
 // TestRegisterApprovedError: an APPROVED registration whose registry write fails
 // audits "approved-error" (not the bare "error") with auth_mode still human.
 func TestRegisterApprovedError(t *testing.T) {
+	t.Parallel()
 	regDir := t.TempDir()
 	reg, err := LoadXferRegistry(filepath.Join(regDir, "reg.json"))
 	if err != nil {

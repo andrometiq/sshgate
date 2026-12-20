@@ -203,6 +203,7 @@ func (h *cancelStepUpHarness) setRole(id, role string) {
 // CANCEL-STEPUP: with step-up on, a cancel of a pending request needs a fresh
 // session-class code; a missing, wrong or reused code changes nothing.
 func TestCancelStepUpRequired(t *testing.T) {
+	t.Parallel()
 	for _, plane := range []string{"v1", "v2"} {
 		t.Run(plane, func(t *testing.T) {
 			h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "cancel.db"), lockoutStart())
@@ -248,6 +249,7 @@ func TestCancelStepUpRequired(t *testing.T) {
 
 // An empty session bucket refuses a cancel's right code with 429.
 func TestCancelSessionBucketLocked(t *testing.T) {
+	t.Parallel()
 	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "cancel.db"), lockoutStart())
 	h.admin()
 	session := h.session("root")
@@ -273,6 +275,7 @@ func TestCancelSessionBucketLocked(t *testing.T) {
 // CANCEL-ORDER: a cancel that would change nothing is refused before the
 // step-up, so neither a wrong nor a right code is counted or spent.
 func TestCancelChecksBeforeSpendingStep(t *testing.T) {
+	t.Parallel()
 	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "cancel.db"), lockoutStart())
 	h.admin()
 	aliceSecret := h.user("id-alice", "alice")
@@ -359,6 +362,7 @@ func TestCancelChecksBeforeSpendingStep(t *testing.T) {
 // CANCEL-RACE: a request that resolves between the checks and the cancel
 // answers 409; the step is spent and nothing is canceled.
 func TestCancelRowResolvesAfterStepUp(t *testing.T) {
+	t.Parallel()
 	for _, plane := range []string{"v1", "v2"} {
 		t.Run(plane, func(t *testing.T) {
 			h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "cancel.db"), lockoutStart())
@@ -404,6 +408,7 @@ func TestCancelRowResolvesAfterStepUp(t *testing.T) {
 // (v1 answers 401, as its votes do). A busy cancel after a spent step also
 // answers "busy — retry": the grace that step opened covers the retry.
 func TestCancelV2BusyAroundStepUp(t *testing.T) {
+	t.Parallel()
 	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "cancel.db"), lockoutStart())
 	h.admin()
 	session := h.session("root")
@@ -460,6 +465,7 @@ func TestCancelV2BusyAroundStepUp(t *testing.T) {
 // CANCEL-OFF: with step-up off a cancel runs as before: one engine
 // transaction for a v2 cancel, no TOTP check, step_up_totp ignored.
 func TestCancelStepUpOffIsUnchanged(t *testing.T) {
+	t.Parallel()
 	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "cancel.db"), lockoutStart())
 	h.srv.Human.Cfg.RequireStepUp = false
 	h.admin()
@@ -486,6 +492,7 @@ func TestCancelStepUpOffIsUnchanged(t *testing.T) {
 // CANCEL-GRACE: a verified code covers its session's cancels for exactly five
 // minutes from the code; a cancel inside the grace does not extend it.
 func TestCancelGraceExpiry(t *testing.T) {
+	t.Parallel()
 	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "cancel.db"), lockoutStart())
 	h.admin()
 	start := h.now
@@ -526,6 +533,7 @@ func TestCancelGraceExpiry(t *testing.T) {
 // CANCEL-GRACE: the grace belongs to one session and covers cancels only,
 // never votes or factor enrollment.
 func TestCancelGraceScope(t *testing.T) {
+	t.Parallel()
 	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "cancel.db"), lockoutStart())
 	h.admin()
 	session, other := h.session("root"), h.session("root")
@@ -557,6 +565,7 @@ func TestCancelGraceScope(t *testing.T) {
 
 // CANCEL-GRACE: the grace is held in memory only, so a restart drops it.
 func TestCancelGraceRestart(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "cancel.db")
 	h := newCancelStepUpHarness(t, path, lockoutStart())
 	h.admin()
@@ -580,6 +589,7 @@ func TestCancelGraceRestart(t *testing.T) {
 // The grace is timed on time.Now's monotonic reading, and opening one drops
 // every grace that has ended.
 func TestCancelGraceMonotonic(t *testing.T) {
+	t.Parallel()
 	var g cancelGrace
 	g.open("session")
 	if !strings.Contains(g.until["session"].String(), " m=") {

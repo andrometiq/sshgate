@@ -59,6 +59,7 @@ func b64urlBody(n int) string {
 func tgBody() string { return "AA" + b64urlBody(33) }
 
 func TestHas3Class(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want bool
@@ -81,6 +82,7 @@ func TestHas3Class(t *testing.T) {
 }
 
 func TestShannonEntropy(t *testing.T) {
+	t.Parallel()
 	if e := shannonEntropy(nil); e != 0 {
 		t.Errorf("empty entropy = %v, want 0", e)
 	}
@@ -98,6 +100,7 @@ func TestShannonEntropy(t *testing.T) {
 }
 
 func TestSSHLineContext(t *testing.T) {
+	t.Parallel()
 	// A pubkey body preceded on the same line by a key-type marker is vetoed.
 	line := "ssh-ed25519 " + mixed3(40) + " user@host"
 	buf := []byte(line)
@@ -121,6 +124,7 @@ func TestSSHLineContext(t *testing.T) {
 }
 
 func TestPassesSecretGate(t *testing.T) {
+	t.Parallel()
 	gate := func(s string) bool {
 		return passesSecretGate([]byte(s), 0, 0, len(s), genericEntropy)
 	}
@@ -145,6 +149,7 @@ func TestPassesSecretGate(t *testing.T) {
 // TestScanGenericRunsStitch pins the telegram-bot-token detector: bare and
 // glued (digit-suffix peel) positives, plus the epoch:hex negative.
 func TestScanGenericRunsStitch(t *testing.T) {
+	t.Parallel()
 	id := digitsStr(9)
 	body := tgBody()
 
@@ -188,6 +193,7 @@ func TestScanGenericRunsStitch(t *testing.T) {
 // TestScanGenericRunsGeneric pins the generic high-entropy detector: bare
 // and path-segment positives, and the full negative battery.
 func TestScanGenericRunsGeneric(t *testing.T) {
+	t.Parallel()
 	t.Run("bare-positive", func(t *testing.T) {
 		run := mixed3(40)
 		in := "value=" + run
@@ -238,6 +244,7 @@ func TestScanGenericRunsGeneric(t *testing.T) {
 // TestDedupMatchesInterplay pins how the linear pass output merges with regex
 // matches under dedupMatches (earliest-start-wins, tie -> longest).
 func TestDedupMatchesInterplay(t *testing.T) {
+	t.Parallel()
 	// Telegram stitch (starts at the digits) beats a generic hit on the body.
 	tg := match{Start: 0, End: 38, MatchStart: 0, RuleID: telegramTokenRuleID}
 	gen := match{Start: 11, End: 38, MatchStart: 11, RuleID: genericEntropyRuleID}

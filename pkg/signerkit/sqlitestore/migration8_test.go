@@ -11,6 +11,7 @@ import (
 )
 
 func TestMigration8LegacyEvidenceUpgradeAndReopen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	db, err := Open(path)
 	if err != nil {
@@ -64,6 +65,7 @@ func TestMigration8LegacyEvidenceUpgradeAndReopen(t *testing.T) {
 }
 
 func TestLegacyExpiryOutboxFailureRollsBackTerminal(t *testing.T) {
+	t.Parallel()
 	db, err := Open(":memory:")
 	if err != nil {
 		t.Fatal(err)

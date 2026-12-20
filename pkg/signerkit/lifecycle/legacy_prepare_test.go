@@ -91,6 +91,7 @@ func reservationVote(r *LegacyReservation) ap.CastVote {
 }
 
 func TestPreparedLegacyDeepCopies(t *testing.T) {
+	t.Parallel()
 	e, _ := preparedFixture(t)
 	r := reservePrepared(t, e, 101)
 	data := preparedArtifact(t, r).Data()
@@ -130,6 +131,7 @@ func TestPreparedLegacyDeepCopies(t *testing.T) {
 }
 
 func TestLegacyPreparedActivationAndAudit(t *testing.T) {
+	t.Parallel()
 	e, n := preparedFixture(t)
 	sink := &legacyAuditSink{}
 	e.legacy.config.AuditWriter = sink
@@ -177,6 +179,7 @@ func TestLegacyPreparedActivationAndAudit(t *testing.T) {
 }
 
 func TestLegacyDeliveryFailuresNeverActivate(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"part-two", "card", "missing-report", "deadline", "cancel", "close"} {
 		t.Run(mode, func(t *testing.T) {
 			e, n := preparedFixture(t)
@@ -227,6 +230,7 @@ func TestLegacyDeliveryFailuresNeverActivate(t *testing.T) {
 }
 
 func TestLegacyPreparedMismatch(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"snapshot", "metadata", "assist", "destination", "handle", "challenge", "payload", "label", "instance", "input", "nil", "error"} {
 		t.Run(field, func(t *testing.T) {
 			e, n := preparedFixture(t)
@@ -280,6 +284,7 @@ func TestLegacyPreparedMismatch(t *testing.T) {
 }
 
 func TestLegacyReservationBindingAndDuplicates(t *testing.T) {
+	t.Parallel()
 	e, n := preparedFixture(t)
 	snapshot := []byte("original")
 	instance := LegacyInstance{ID: legacyInstanceID(105), UID: 7, RequestID: "same"}
@@ -324,6 +329,7 @@ func TestLegacyReservationBindingAndDuplicates(t *testing.T) {
 }
 
 func TestLegacyAssistTerminalBeforeDelivery(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"ready", "failed", "invalid", "watchdog", "busy", "closed", "recovery"} {
 		t.Run(mode, func(t *testing.T) {
 			e, n := preparedFixture(t)
@@ -441,6 +447,7 @@ func TestLegacyAssistTerminalBeforeDelivery(t *testing.T) {
 }
 
 func TestPreparedLegacyValidation(t *testing.T) {
+	t.Parallel()
 	e, _ := preparedFixture(t)
 	r := reservePrepared(t, e, 110)
 	base := preparedArtifact(t, r)
@@ -487,6 +494,7 @@ func TestPreparedLegacyValidation(t *testing.T) {
 }
 
 func TestLegacyDeliverySingleFlightAndCopies(t *testing.T) {
+	t.Parallel()
 	e, n := preparedFixture(t)
 	r := reservePrepared(t, e, 111)
 	n.artifact = preparedArtifact(t, r)
@@ -521,6 +529,7 @@ func TestLegacyDeliverySingleFlightAndCopies(t *testing.T) {
 }
 
 func TestLegacyPreparationCancellation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"disconnect", "close", "abandon"} {
 		t.Run(mode, func(t *testing.T) {
 			e, n := preparedFixture(t)
@@ -575,6 +584,7 @@ func TestLegacyPreparationCancellation(t *testing.T) {
 }
 
 func TestLegacyDeliveryExpiryAndDisconnect(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"deadline", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			e, n := preparedFixture(t)
@@ -606,6 +616,7 @@ func TestLegacyDeliveryExpiryAndDisconnect(t *testing.T) {
 }
 
 func TestLegacyPreparationSurvivesActualV2Recovery(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	n := &preparedNotifier{destination: LegacyDestination{ChatID: 123}}
@@ -674,6 +685,7 @@ func TestLegacyPreparationSurvivesActualV2Recovery(t *testing.T) {
 }
 
 func TestLegacyBlockedDeliveryResolution(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"expiry", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			e, n := preparedFixture(t)
@@ -709,6 +721,7 @@ func TestLegacyBlockedDeliveryResolution(t *testing.T) {
 }
 
 func TestPreparedLegacyStringBackingCopies(t *testing.T) {
+	t.Parallel()
 	e, _ := preparedFixture(t)
 	data := preparedArtifact(t, reservePrepared(t, e, 204)).Data()
 	result := readyAssist()
@@ -795,6 +808,7 @@ func TestPreparedLegacyStringBackingCopies(t *testing.T) {
 }
 
 func TestLegacyRedactionFailureOutcome(t *testing.T) {
+	t.Parallel()
 	e, n := preparedFixture(t)
 	var calls atomic.Int32
 	e.legacy.config.Assessor = assessorFunc(func(context.Context, assist.Input) (ap.AssistResult, error) {
@@ -837,6 +851,7 @@ func TestLegacyRedactionFailureOutcome(t *testing.T) {
 }
 
 func TestLegacyRedactionFailureStillChecksDelivery(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"deadline", "disconnect", "failed-delivery"} {
 		t.Run(mode, func(t *testing.T) {
 			e, n := preparedFixture(t)

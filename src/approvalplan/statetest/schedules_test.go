@@ -8,6 +8,7 @@ import (
 )
 
 func TestAdmissionClockPass(t *testing.T) {
+	t.Parallel()
 	m := NewModel(0)
 	s := m.Signer
 	s.LiveCap = 1
@@ -37,6 +38,7 @@ func TestAdmissionClockPass(t *testing.T) {
 }
 
 func TestFlushBatchDeadlineOrder(t *testing.T) {
+	t.Parallel()
 	m := NewModel(0)
 	s := m.Signer
 	s.Sink.Fail = true
@@ -83,6 +85,7 @@ func TestFlushBatchDeadlineOrder(t *testing.T) {
 }
 
 func TestGrantDeletionDoesNotReviveOlder(t *testing.T) {
+	t.Parallel()
 	m := NewModel(0)
 	s := m.Signer
 	for i := 1; i <= 2; i++ {
@@ -110,6 +113,7 @@ func TestGrantDeletionDoesNotReviveOlder(t *testing.T) {
 }
 
 func TestModelDeferredAdmission(t *testing.T) {
+	t.Parallel()
 	m := NewModel(0)
 	m.Signer.Submit(PrincipalA, JobDraft(ID(1), ap.CoordinatorExecutor, m.Clock.Wall, Write("w", 60)))
 	m.Exec.Submit(JobDraft(ID(2), ap.CoordinatorExecutor, m.Clock.Wall, Write("w", 60)))
@@ -132,6 +136,7 @@ func TestModelDeferredAdmission(t *testing.T) {
 }
 
 func TestLateReportFailedSinkSchedule(t *testing.T) {
+	t.Parallel()
 	m := NewModel(0)
 	s, e := m.Signer, m.Exec
 	gid, id := ID(1), ID(2)

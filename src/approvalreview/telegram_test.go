@@ -124,6 +124,7 @@ func totalCount(texts []string, s string) int {
 // field. Text with a glyph must never come out verbatim; ASCII text may
 // appear only on quoted lines, so the renderer's own lines are unchanged.
 func TestForgingAttempts(t *testing.T) {
+	t.Parallel()
 	for site, build := range forgeSites {
 		baseline := build(t, "BENIGN")
 		telegram := func(r rendered) []string { return append(append([]string(nil), r.parts...), r.preparing, r.ready) }
@@ -154,6 +155,7 @@ func viewLines(v View) []string {
 }
 
 func TestEveryOutputLineIsSingleLineASCIIOrRendererGlyph(t *testing.T) {
+	t.Parallel()
 	r := render(t, mustSnapshot(t, withReason(t, withSteps(t, signed("a\u202Eb\u200Bc\x1b\x7f\u0430\\")), "x\u200By ⟦")), readyAssist())
 	for _, text := range r.texts() {
 		for _, bad := range []string{"\u202E", "\u200B", "\x1b", "\x7f", "\u0430", "\r"} {
@@ -165,6 +167,7 @@ func TestEveryOutputLineIsSingleLineASCIIOrRendererGlyph(t *testing.T) {
 }
 
 func TestLongCommandChunks(t *testing.T) {
+	t.Parallel()
 	cmd := strings.Repeat("\x01", approvalplan.MaxStepBytes)
 	r := render(t, mustSnapshot(t, withSteps(t, signed(cmd))), readyAssist())
 	chunkLine := regexp.MustCompile(`^↳ command 1, chunk (\d+)/(\d+) sha256=` + sha256Hex(cmd) + `$`)
@@ -190,6 +193,7 @@ func TestLongCommandChunks(t *testing.T) {
 }
 
 func TestChunkDisplayKeepsTokensWhole(t *testing.T) {
+	t.Parallel()
 	text := escapeCommand("a\\b\x01") + approvalplan.HiddenMarker(12, []string{"r"}) + NeutralizeText("\u00e9") + "z"
 	boundaries := map[int]bool{}
 	for i := 0; i < len(text); i += tokenLen(text[i:]) {
@@ -214,6 +218,7 @@ func TestChunkDisplayKeepsTokensWhole(t *testing.T) {
 }
 
 func TestDecisionCardStates(t *testing.T) {
+	t.Parallel()
 	s := mustSnapshot(t, loadPlan(t, "write"))
 	card := func(a Assist) string {
 		v, err := BuildView(s, a)
@@ -271,6 +276,7 @@ func TestDecisionCardStates(t *testing.T) {
 }
 
 func TestLegacyAlignmentIsNotAssessed(t *testing.T) {
+	t.Parallel()
 	req := legacyBase()
 	req.Commands = []LegacyCommand{{Server: "web-1", Command: "true", TTLSeconds: 60}}
 	v, err := BuildView(mustLegacy(t, req), readyAssist())
@@ -283,6 +289,7 @@ func TestLegacyAlignmentIsNotAssessed(t *testing.T) {
 }
 
 func TestGrantHeadlines(t *testing.T) {
+	t.Parallel()
 	v2, err := BuildView(mustSnapshot(t, loadPlan(t, "grant-commands")), readyAssist())
 	if err != nil {
 		t.Fatal(err)
@@ -314,6 +321,7 @@ func TestGrantHeadlines(t *testing.T) {
 }
 
 func TestPackPartsRefusesABadHandle(t *testing.T) {
+	t.Parallel()
 	v, err := BuildView(mustSnapshot(t, loadPlan(t, "write")), readyAssist())
 	if err != nil {
 		t.Fatal(err)
@@ -329,6 +337,7 @@ func TestPackPartsRefusesABadHandle(t *testing.T) {
 }
 
 func TestNeutralizeText(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"plain <a&b>":   "plain <a&b>",
 		`back\slash`:    `back\\slash`,

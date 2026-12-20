@@ -17,6 +17,7 @@ import (
 )
 
 func TestCommitPreparedRejectsStaleGeneration(t *testing.T) {
+	t.Parallel()
 	_, s, _ := jobStore(t)
 	job := storeJob(t, 1, false)
 	job.SignerAck = job.DraftHash
@@ -79,6 +80,7 @@ func (p *pauseSnapshotStore) snapshotForTransition(requestID string) (jobSnapsho
 }
 
 func TestCommandActorCommitRetriesAfterConcurrentRetention(t *testing.T) {
+	t.Parallel()
 	service, counted, clock, _ := submitService(t)
 	job := storeJob(t, 1, false)
 	job.SignerAck = job.DraftHash
@@ -145,6 +147,7 @@ func TestCommandActorCommitRetriesAfterConcurrentRetention(t *testing.T) {
 }
 
 func TestOffLockLoadAndCommitRace(t *testing.T) {
+	t.Parallel()
 	_, s, _ := jobStore(t)
 	job := storeJob(t, 1, true)
 	job.SignerAck = job.DraftHash
@@ -235,6 +238,7 @@ func (l *loadCountingStore) Load(id string) (ap.R2, error) {
 }
 
 func TestRetainLockedSkipsFullLoadForR26HeldLostBody(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	job := storeJob(t, 1, false)
 	job.SignerAck = job.DraftHash
@@ -290,6 +294,7 @@ func TestRetainLockedSkipsFullLoadForR26HeldLostBody(t *testing.T) {
 }
 
 func TestCommandActorCommitRefusesWhenStopping(t *testing.T) {
+	t.Parallel()
 	service, counted, _, _ := submitService(t)
 	request := submitRequest(t, 1)
 	if _, err := service.Submit(request); err != nil {

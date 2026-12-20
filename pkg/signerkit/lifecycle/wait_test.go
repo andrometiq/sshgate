@@ -55,6 +55,7 @@ func receiveWait(t *testing.T, done <-chan waitAnswer) waitAnswer {
 }
 
 func TestWaitManyConfirmedCommitOnly(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	first := submitGrant(t, e, 1, st.PrincipalA)
 	submitGrant(t, e, 2, st.PrincipalA)
@@ -94,6 +95,7 @@ func TestWaitManyConfirmedCommitOnly(t *testing.T) {
 }
 
 func TestWaitManyReadOnlyTimeoutAndIsolation(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	submitGrant(t, e, 1, st.PrincipalA)
 	clock.Advance(2 * time.Hour)
@@ -133,6 +135,7 @@ func TestWaitManyReadOnlyTimeoutAndIsolation(t *testing.T) {
 }
 
 func TestWaitManyCancellationAndBounds(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	submitGrant(t, e, 1, st.PrincipalA)
 	done, cancel := startWait(t, e, st.ID(1))
@@ -169,6 +172,7 @@ func TestWaitManyCancellationAndBounds(t *testing.T) {
 }
 
 func TestWaitManyBroadcastAndRemoval(t *testing.T) {
+	t.Parallel()
 	e, clock, _, _ := engineFixture(t)
 	summary := submitJob(t, e, 1)
 	first, _ := startWait(t, e, st.ID(1))
@@ -198,6 +202,7 @@ func TestWaitManyBroadcastAndRemoval(t *testing.T) {
 }
 
 func TestWaitManyDecisionBeforeWait(t *testing.T) {
+	t.Parallel()
 	for _, status := range []ap.ApprovalStatus{ap.ApprovalApproved, ap.ApprovalCanceled, ap.ApprovalExpired} {
 		for _, budget := range []time.Duration{0, ap.AwaitMaxWait} {
 			t.Run(string(status)+"/"+budget.String(), func(t *testing.T) {

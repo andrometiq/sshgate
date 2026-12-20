@@ -49,6 +49,7 @@ func deliverCard(t *testing.T, e *Engine, principal string, id int) {
 }
 
 func TestAdminResolveRefusesAmbiguousRequestID(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	for _, principal := range []string{st.PrincipalA, st.PrincipalB} {
 		if _, err := e.Submit(context.Background(), principal, st.JobDraft(st.ID(1), ap.CoordinatorExecutor, e.config.Clock.Wall(), st.Write("true", 60))); err != nil {
@@ -96,6 +97,7 @@ func TestAdminResolveRefusesAmbiguousRequestID(t *testing.T) {
 }
 
 func TestAdminRenotifyAuthorizesOneResendPerBurst(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	command(t, e, 1, ap.AssistDone{Unavailable: "test"})
@@ -136,6 +138,7 @@ func TestAdminRenotifyAuthorizesOneResendPerBurst(t *testing.T) {
 }
 
 func TestAdminRenotifyCommitsClockFirst(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	deliverCard(t, e, st.PrincipalA, 1)
@@ -151,6 +154,7 @@ func TestAdminRenotifyCommitsClockFirst(t *testing.T) {
 }
 
 func TestAdminResolutionUnavailableAfterStop(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	e.Close()

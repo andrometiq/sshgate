@@ -20,7 +20,6 @@ import (
 	lt "github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle/lifecycletest"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 type callbackRuntime struct {
@@ -154,9 +153,10 @@ func (f *callbackFixture) answers() []string {
 	return answers
 }
 func TestApprovalCallbackBindings(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	for _, mode := range []string{"approve", "deny", "malformed", "extra_field", "decision", "challenge", "handle", "user", "nil_user", "chat", "group", "message", "nil_message", "nil_chat", "closed"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				f := newCallbackFixture(t)
 				f.start(t)
@@ -228,6 +228,7 @@ func TestApprovalCallbackBindings(t *testing.T) {
 	}
 }
 func TestApprovalCallbackEarlyCardFIFO(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"success", "deny_first", "failure", "timeout", "close", "overflow"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -339,6 +340,7 @@ func (f *callbackFixture) prepareLegacy(t *testing.T, number int) (*lc.LegacyRes
 	return reservation, artifact
 }
 func TestApprovalCallbackLegacyEarlyAndBindings(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"fifo", "deny_first", "chat", "message", "instance", "failure", "recovery", "recovery_approve", "recovery_deny", "uncertain_approve", "uncertain_deny"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -441,6 +443,7 @@ func (n *blockedCallbackLegacyNotifier) Deliver(ctx context.Context, artifact *l
 }
 
 func TestApprovalCallbackGlobalQueueBound(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		release := make(chan struct{})
@@ -496,6 +499,7 @@ func TestApprovalCallbackGlobalQueueBound(t *testing.T) {
 }
 
 func TestApprovalCallbackGrammar(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		data     string
 		valid    bool
@@ -525,6 +529,7 @@ func TestApprovalCallbackGrammar(t *testing.T) {
 }
 
 func TestApprovalCallbackPreparingAndEarlyEdit(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"preparing", "edit", "edit_deny", "edit_failure", "retired", "stale"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -640,6 +645,7 @@ func TestApprovalCallbackPreparingAndEarlyEdit(t *testing.T) {
 }
 
 func TestApprovalCallbackUnknownAudit(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		for i := 0; i < 2; i++ {
@@ -665,6 +671,7 @@ func TestApprovalCallbackUnknownAudit(t *testing.T) {
 }
 
 func TestApprovalCallbackLegacyReplayAudit(t *testing.T) {
+	t.Parallel()
 	for _, expired := range []bool{false, true} {
 		t.Run(fmt.Sprint(expired), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -721,6 +728,7 @@ func TestApprovalCallbackLegacyReplayAudit(t *testing.T) {
 }
 
 func TestApprovalCallbackFailureAnswers(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"stale_revision", "retired"} {
 		if got := approvalVoteAnswer(ap.Answer{Noise: true, Reason: reason}, nil, ap.VoteApprove); got != "card updated — tap again" {
 			t.Fatalf("%s: %q", reason, got)
@@ -734,6 +742,7 @@ func TestApprovalCallbackFailureAnswers(t *testing.T) {
 }
 
 func TestApprovalCallbackUncertainRecovery(t *testing.T) {
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(fmt.Sprint(landed), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -775,6 +784,7 @@ func TestApprovalCallbackUncertainRecovery(t *testing.T) {
 }
 
 func TestApprovalCallbackReplacementDuringQueueRelease(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		var replacement *lc.Engine
@@ -832,6 +842,7 @@ func TestApprovalCallbackReplacementDuringQueueRelease(t *testing.T) {
 }
 
 func TestApprovalCallbackReplayBinding(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"valid", "challenge", "message", "chat", "user", "retired_handle"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -914,6 +925,7 @@ func (s *unavailableCallbackStore) Load(key string) (ap.R1, error) {
 }
 
 func TestApprovalCallbackUnavailableDuringQueueRelease(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"closed_engine", "runtime_error", "runtime_uncertain", "vote_load"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -978,6 +990,7 @@ func TestApprovalCallbackUnavailableDuringQueueRelease(t *testing.T) {
 }
 
 func TestApprovalCallbackAmbiguousHandle(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		f.backend.approvalCallbacks.legacy.destination = lc.LegacyDestination{ChatID: 42}
@@ -1028,6 +1041,7 @@ func TestApprovalCallbackAmbiguousHandle(t *testing.T) {
 }
 
 func TestApprovalCallbackAttachment(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"nil_runtime", "nil_legacy", "nil_snapshots", "nil_notifier", "foreign_notifier", "duplicate"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCallbackFixture(t)
@@ -1058,6 +1072,7 @@ func TestApprovalCallbackAttachment(t *testing.T) {
 }
 
 func TestApprovalCallbackReleasedBindingsBound(t *testing.T) {
+	t.Parallel()
 	notifier, _, seed := legacyNotifierFixture(t)
 	var first, last string
 	for i := 0; i < 257; i++ {
@@ -1107,6 +1122,7 @@ func TestApprovalCallbackReleasedBindingsBound(t *testing.T) {
 }
 
 func TestApprovalCallbackUnconfigured(t *testing.T) {
+	t.Parallel()
 	notifier, api, _ := legacyNotifierFixture(t)
 	backend := notifier.backend
 	backend.logger = log.New(io.Discard, "", 0)
@@ -1123,6 +1139,7 @@ func TestApprovalCallbackUnconfigured(t *testing.T) {
 }
 
 func TestApprovalCallbackLegacyReleaseOrder(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"reverse_release", "late_release"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1195,6 +1212,7 @@ func TestApprovalCallbackLegacyReleaseOrder(t *testing.T) {
 }
 
 func TestApprovalCallbackReleaseDeadline(t *testing.T) {
+	t.Parallel()
 	for _, plane := range []string{"v2", "legacy"} {
 		for _, mode := range []string{"ready_at_expiry", "delayed_release", "wall_jump"} {
 			t.Run(plane+"/"+mode, func(t *testing.T) {

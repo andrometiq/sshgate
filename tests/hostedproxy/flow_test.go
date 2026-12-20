@@ -23,6 +23,7 @@ import (
 )
 
 func TestHostedProxyEndToEnd(t *testing.T) {
+	t.Parallel()
 	h := newProxyHarness(t)
 	p := h.socket(7)
 	ctx := context.Background()
@@ -69,6 +70,7 @@ func TestHostedProxyEndToEnd(t *testing.T) {
 }
 
 func TestHostedProxyBusyResends(t *testing.T) {
+	t.Parallel()
 	h := newProxyHarness(t)
 	p := h.socket(7)
 	ctx := context.Background()
@@ -144,6 +146,7 @@ func TestHostedProxyBusyResends(t *testing.T) {
 }
 
 func TestHostedProxyLostSubmit(t *testing.T) {
+	t.Parallel()
 	h := newProxyHarness(t)
 	p := h.socket(7)
 	ctx := context.Background()
@@ -167,6 +170,7 @@ func TestHostedProxyLostSubmit(t *testing.T) {
 }
 
 func TestHostedProxyConcurrentOwnerIDs(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][]uint32{{7, 8}, {8, 7}} {
 		t.Run(fmt.Sprint(order), func(t *testing.T) {
 			h := newProxyHarness(t)
@@ -248,6 +252,7 @@ func TestHostedProxyConcurrentOwnerIDs(t *testing.T) {
 }
 
 func TestHostedProxyOwnerScopeAndRestart(t *testing.T) {
+	t.Parallel()
 	for _, shed := range []bool{false, true} {
 		t.Run(fmt.Sprint(shed), func(t *testing.T) {
 			h := newProxyHarness(t)
@@ -401,6 +406,7 @@ func (h *proxyHarness) shed(uid uint32, id string) {
 // This companion deliberately uses no listeners. It validates the same daemon,
 // HTTP, database and human-vote composition independently of socket permission.
 func TestHostedProxyInProcessContention(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, false)
 	p := h.direct(7)
 	draft := h.draft(1)

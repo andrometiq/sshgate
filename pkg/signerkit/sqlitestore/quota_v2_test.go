@@ -42,6 +42,7 @@ func checkLivePredicate(t *testing.T, db *DB, rec ap.R1, now ap.Now) {
 }
 
 func TestLiveV2PredicateMatchesClass(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	// Exercise every predicate branch, including open bytes after a final report.
 	for _, decision := range []ap.ApprovalStatus{"", ap.ApprovalApproved, ap.ApprovalDenied, ap.ApprovalExpired, ap.ApprovalCanceled, ap.ApprovalError} {
@@ -69,7 +70,6 @@ func TestLiveV2PredicateMatchesClass(t *testing.T) {
 		}
 	}
 	for _, snapshot := range generatedV2Snapshots(t) {
-		checkV2Projection(t, db, snapshot.record, snapshot.now, snapshot.settings)
-		checkV2Unflushed(t, db)
+		checkLivePredicate(t, db, snapshot.record, snapshot.now)
 	}
 }

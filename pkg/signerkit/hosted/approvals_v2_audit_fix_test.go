@@ -18,6 +18,7 @@ import (
 )
 
 func TestApprovalV2AdmissionCancellationJoins(t *testing.T) {
+	t.Parallel()
 	for _, actor := range []string{"flusher", "worker"} {
 		t.Run(actor, func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -67,6 +68,7 @@ func TestApprovalV2AdmissionCancellationJoins(t *testing.T) {
 }
 
 func TestProcessAuditSinkUnreadableFileTail(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("requires unprivileged process")
 	}
@@ -104,6 +106,7 @@ func TestProcessAuditSinkUnreadableFileTail(t *testing.T) {
 }
 
 func TestApprovalV2DiagnosticFloodDrainsOutbox(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	submitApproval(t, e, 1)
@@ -152,6 +155,7 @@ func TestApprovalV2DiagnosticFloodDrainsOutbox(t *testing.T) {
 // Ruling 31: malformed evidence is audited as evidence_malformed and flushed,
 // so it can neither pin the outbox nor disappear without a line.
 func TestApprovalV2MalformedLegacyEvidenceIsFlushedMarked(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	var logs bytes.Buffer

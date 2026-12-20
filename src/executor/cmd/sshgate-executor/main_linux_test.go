@@ -532,6 +532,7 @@ func waitSignerReportAccepted(t *testing.T, mem *lifecycle.MemStore, requestID s
 // and drives one run job and one revoke_server job to final with both reports
 // accepted by the signer (C2i acceptance).
 func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
+	t.Parallel()
 	bin := buildExecutorBinary(t)
 
 	// Short /tmp root keeps Unix socket paths well below sun_path limits.
@@ -757,6 +758,7 @@ func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
 // start if ssh/sshgate_ed25519 or known_hosts exists with mode looser than
 // 0600 (e.g. 0644), and allows a stricter owner-only mode such as 0400.
 func TestMainRefusesInsecureSSHFiles(t *testing.T) {
+	t.Parallel()
 	bin := buildExecutorBinary(t)
 
 	for _, tc := range []struct {
@@ -883,6 +885,7 @@ func TestMainRefusesInsecureSSHFiles(t *testing.T) {
 // simultaneous first-contact SSH dials to two new hosts leave a valid 0600
 // known_hosts file that knownhosts.New parses and that holds both host keys.
 func TestConcurrentTwoProcessTOFUKnownHosts(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("EXECUTOR_TEST_TOFU_DIAL") == "1" {
 		// Child process: signal ready via fd 3, wait for simultaneous release on fd 4,
 		// then make first contact with the assigned SSH server via gatessh.Client.RunPhasedTo.

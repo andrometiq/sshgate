@@ -38,6 +38,7 @@ func record(t *testing.T, id int) (string, ap.R1) {
 }
 
 func TestMemStoreRoundTrip(t *testing.T) {
+	t.Parallel()
 	var store lifecycle.MemStore
 	entries, err := store.List()
 	if err != nil || len(entries) != 0 {
@@ -91,6 +92,7 @@ func TestMemStoreRoundTrip(t *testing.T) {
 }
 
 func TestMemStoreIsolation(t *testing.T) {
+	t.Parallel()
 	var store lifecycle.MemStore
 	key, rec := record(t, 1)
 	original, _ := ap.EncodeR1(rec)
@@ -123,6 +125,7 @@ func TestMemStoreIsolation(t *testing.T) {
 }
 
 func TestMemStoreRejectsInvalidReplacement(t *testing.T) {
+	t.Parallel()
 	key, rec := record(t, 1)
 	for _, field := range []string{"version", "snapshot", "size", "key"} {
 		t.Run(field, func(t *testing.T) {
@@ -158,6 +161,7 @@ func TestMemStoreRejectsInvalidReplacement(t *testing.T) {
 }
 
 func TestMemStoreRejectsInvalidKeys(t *testing.T) {
+	t.Parallel()
 	var store lifecycle.MemStore
 	_, rec := record(t, 1)
 	for _, key := range []string{"", "../record", "r-" + strings.Repeat("!", 52)} {
@@ -174,6 +178,7 @@ func TestMemStoreRejectsInvalidKeys(t *testing.T) {
 }
 
 func TestMemStoreConcurrentSnapshots(t *testing.T) {
+	t.Parallel()
 	var store lifecycle.MemStore
 	var group sync.WaitGroup
 	for i := 0; i < 16; i++ {
@@ -212,6 +217,7 @@ func TestMemStoreConcurrentSnapshots(t *testing.T) {
 }
 
 func TestNoDirectTimeReads(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestPEMFollowedByDestructiveTailRendersTailVerbatim(t *testing.T) {
+	t.Parallel()
 	pem := pemKey()
 	cmd := "cat > /root/.ssh/id <<'EOF'\n" + pem + "EOF\nrm -rf /srv/data"
 	s := mustSnapshot(t, withSteps(t, signed(cmd)))
@@ -37,6 +38,7 @@ func TestPEMFollowedByDestructiveTailRendersTailVerbatim(t *testing.T) {
 }
 
 func TestOverlappingSecretsHideOnlyTheirUnion(t *testing.T) {
+	t.Parallel()
 	cmd := "PASSWORD=AKIA1234567890ABCDEF ./deploy"
 	s := mustSnapshot(t, withSteps(t, signed(cmd)))
 	d := s.Steps[0].Command
@@ -113,6 +115,7 @@ func TestMalformedSpansFailClosed(t *testing.T) {
 }
 
 func TestNilRulesDisplayVerbatim(t *testing.T) {
+	t.Parallel()
 	cmd := "PASSWORD=hunter2secret ./run"
 	salt := testSalt()
 	s, err := BuildSnapshot(withSteps(t, signed(cmd)), &salt, nil)
@@ -125,6 +128,7 @@ func TestNilRulesDisplayVerbatim(t *testing.T) {
 }
 
 func TestSaltNeverLeavesTheBuild(t *testing.T) {
+	t.Parallel()
 	plan := withReason(t, withSteps(t,
 		signed("PGPASSWORD=hunter2secret psql -c 'select 1'"),
 		signed("cat > /k <<'EOF'\n"+pemKey()+"EOF")), "Load PASSWORD=hunter2secret into the app")
@@ -154,6 +158,7 @@ func TestSaltNeverLeavesTheBuild(t *testing.T) {
 }
 
 func TestUpdateHashComesFromTheCommandBytes(t *testing.T) {
+	t.Parallel()
 	plan := loadPlan(t, "update")
 	step := &plan.CommandJob.Steps[0]
 	commandHash := strings.TrimPrefix(step.ExactCommand, updatePrefix)
@@ -191,6 +196,7 @@ func TestUpdateHashComesFromTheCommandBytes(t *testing.T) {
 }
 
 func TestSnapshotRoundTripAndStrictDecode(t *testing.T) {
+	t.Parallel()
 	s := mustSnapshot(t, loadPlan(t, "mixed-batch"))
 	raw, err := s.Encode()
 	if err != nil {
@@ -227,6 +233,7 @@ func TestSnapshotRoundTripAndStrictDecode(t *testing.T) {
 // approvalplan's codec must accept it (canonical JSON, under
 // ReviewSnapshotMax) and round-trip it unchanged.
 func TestSnapshotFitsTheR1Contract(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("..", "approvalplan", "testdata", "r1-write.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -251,6 +258,7 @@ func TestSnapshotFitsTheR1Contract(t *testing.T) {
 }
 
 func TestOversizedSnapshotIsTooLarge(t *testing.T) {
+	t.Parallel()
 	s := mustSnapshot(t, loadPlan(t, "write"))
 	s.Steps[0].Command.Segments = []Segment{{Text: strings.Repeat("a", approvalplan.ReviewSnapshotMax)}}
 	if _, err := s.Encode(); !isTooLarge(err) {
@@ -259,6 +267,7 @@ func TestOversizedSnapshotIsTooLarge(t *testing.T) {
 }
 
 func TestWorstCasePartCount(t *testing.T) {
+	t.Parallel()
 	r := render(t, mustSnapshot(t, worstCasePlan(t)), readyAssist())
 	// Pinned: a change in layout that moves the worst case must be deliberate.
 	const want = 32
@@ -268,6 +277,7 @@ func TestWorstCasePartCount(t *testing.T) {
 }
 
 func TestLegacyBeyondTelegramBoundsIsRefused(t *testing.T) {
+	t.Parallel()
 	req := legacyBase()
 	for range 32 {
 		req.Commands = append(req.Commands, LegacyCommand{Server: "web-1", Command: strings.Repeat("y", 4096), TTLSeconds: 60})
@@ -278,6 +288,7 @@ func TestLegacyBeyondTelegramBoundsIsRefused(t *testing.T) {
 }
 
 func TestLegacyNeedsExactlyOnePayload(t *testing.T) {
+	t.Parallel()
 	req := legacyBase()
 	if _, err := BuildLegacySnapshot(req, saltPointer(), testRules); err == nil {
 		t.Fatal("no payload accepted")
@@ -290,6 +301,7 @@ func TestLegacyNeedsExactlyOnePayload(t *testing.T) {
 }
 
 func TestK16WarningOnSignedStepsAfterEarlierWork(t *testing.T) {
+	t.Parallel()
 	s := mustSnapshot(t, withSteps(t,
 		stepSpec{approvalplan.RouteUnsignedRead, "df -h"}, signed("true"), stepSpec{approvalplan.RouteUnsignedRead, "uptime"}, signed("true")))
 	var got []bool

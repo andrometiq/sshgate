@@ -345,6 +345,7 @@ func (h *hostedProxy) busyAudits() int {
 // C-61: the real executor job path (Submit, JobNext, Claim, step, Report)
 // through the hosted proxy, with one SQLite busy answer on each signer write.
 func TestCommandJobThroughHostedProxyBusy(t *testing.T) {
+	t.Parallel()
 	id := st.ID(1)
 	submit, claim, report := "POST "+aw.HostedRoot, "POST "+aw.HostedRoot+"/"+id+"/claim", "POST "+aw.HostedRoot+"/"+id+"/report"
 	h := newHostedProxy(t, submit, claim, report)

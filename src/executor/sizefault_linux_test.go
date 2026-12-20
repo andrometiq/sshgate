@@ -17,6 +17,7 @@ import (
 // reduces only the reservation allowance; staging, Commit and EncodeR2Stored
 // are real.
 func TestCommandJobRealStoreSizeRefusal(t *testing.T) {
+	t.Parallel()
 	s, mem, _, request := commandFixture(t)
 	_, disk := retentionStore(t)
 	job := mem.jobs[request.Input.RequestID]

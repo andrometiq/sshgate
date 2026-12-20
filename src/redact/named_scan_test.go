@@ -22,6 +22,7 @@ func containsRule(ms []match, ruleID string) bool {
 // benign high-entropy blob; routing it through the generic net would
 // re-redact it and defeat `cat server.crt`.
 func TestFindNamedMatchesExcludesGenericNet(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	// A trivial named rule so neither method hits the len(rules)==0 early
 	// return; it also gives us a NAMED hit to prove named rules still fire.
@@ -55,6 +56,7 @@ func TestFindNamedMatchesExcludesGenericNet(t *testing.T) {
 // twitter-bearer veto: only a real SSH wire-format body earns the pass; an
 // `AAAAAAAA…`-style bearer body does not.
 func TestHasSSHPubkeyBodyPrefix(t *testing.T) {
+	t.Parallel()
 	positives := []string{
 		"AAAAB3NzaC1yc2EAAAADAQAB",   // ssh-rsa
 		"AAAAC3NzaC1lZDI1NTE5AAAAII", // ssh-ed25519

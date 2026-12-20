@@ -7,11 +7,10 @@ import (
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 func TestLegacyDeliveryAndAuditSurviveReplacement(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(fmt.Sprint(landed), func(t *testing.T) {
 			e, n := preparedFixture(t)
@@ -77,7 +76,7 @@ func TestLegacyDeliveryAndAuditSurviveReplacement(t *testing.T) {
 }
 
 func TestLegacyOwnerDoesNotWaitForEngineWriter(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	e, _, base, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	request, vote := legacyRequest(t, e, context.Background(), 7, "independent", true)
@@ -110,6 +109,7 @@ func TestLegacyOwnerDoesNotWaitForEngineWriter(t *testing.T) {
 }
 
 func TestLegacyV2HandleCollisionRefusesDeliveryAndTap(t *testing.T) {
+	t.Parallel()
 	e, n := preparedFixture(t)
 	r := reservePrepared(t, e, 401)
 	n.artifact = preparedArtifact(t, r)

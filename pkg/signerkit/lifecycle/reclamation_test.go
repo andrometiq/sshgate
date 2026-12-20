@@ -25,6 +25,7 @@ func (s *admissionCountingStore) List() ([]StoreEntry, error) {
 }
 
 func TestPayloadPressureStoreWorkIndependentOfShedHistory(t *testing.T) {
+	t.Parallel()
 	for _, history := range []int{0, 8192} {
 		for _, pressure := range []string{"full", "bytes"} {
 			t.Run(fmt.Sprintf("%s/history=%d", pressure, history), func(t *testing.T) {
@@ -77,6 +78,7 @@ func TestPayloadPressureStoreWorkIndependentOfShedHistory(t *testing.T) {
 }
 
 func TestAdmissionReclamationIndexRestoresSkippedAndFailedCandidates(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	e.config.Caps.FullRecords = 1
 	sum := submitJob(t, e, 1)
@@ -100,6 +102,7 @@ func TestAdmissionReclamationIndexRestoresSkippedAndFailedCandidates(t *testing.
 }
 
 func TestAdmissionReclamationDecisionTieAndCountPressure(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	e.config.Caps.FullRecords = 2
 	e.config.Caps.RecordsTotal = 2

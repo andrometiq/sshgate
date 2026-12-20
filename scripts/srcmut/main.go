@@ -13,8 +13,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -33,6 +35,9 @@ type runner struct {
 	root, temporary, wrapper string
 	timeout, grace           time.Duration
 	evidence                 *srcEvidenceStore
+	workers                  int
+	depsMu                   sync.Mutex
+	depsCache                map[string]map[string]bool
 }
 type result struct {
 	stream, stderr []byte
@@ -49,6 +54,7 @@ type testResult struct {
 
 func main() {
 	timeout := flag.Duration("timeout", 10*time.Minute, "per-run test timeout (process group killed 30s later)")
+	workers := flag.Int("workers", 0, "parallel workers for mutation entries (0 = auto)")
 	evidenceDir := flag.String("evidence-dir", "", "retain raw per-entry baseline/mutated evidence and hashes (also SRCMUT_EVIDENCE_DIR)")
 	requireEvidence := flag.Bool("require-evidence", false, "fail if nested evidence persistence is disabled")
 	flag.Parse()
@@ -56,15 +62,18 @@ func main() {
 	if evDir == "" {
 		evDir = strings.TrimSpace(os.Getenv("SRCMUT_EVIDENCE_DIR"))
 	}
-	if err := runWithEvidence(*timeout, evDir, *requireEvidence); err != nil {
+	if err := runWithOptions(*timeout, *workers, evDir, *requireEvidence); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 func run(timeout time.Duration) error {
-	return runWithEvidence(timeout, "", false)
+	return runWithOptions(timeout, 1, "", false)
 }
 func runWithEvidence(timeout time.Duration, evidenceDir string, requireEvidence bool) error {
+	return runWithOptions(timeout, 1, evidenceDir, requireEvidence)
+}
+func runWithOptions(timeout time.Duration, workers int, evidenceDir string, requireEvidence bool) error {
 	root, err := moduleRoot()
 	if err != nil {
 		return err
@@ -102,21 +111,77 @@ func runWithEvidence(timeout time.Duration, evidenceDir string, requireEvidence 
 		return finalize(err)
 	}
 	r.evidence = store
+	if workers <= 0 {
+		if len(entries) > 1 {
+			workers = min(runtime.NumCPU(), 4)
+		}
+		if workers < 1 {
+			workers = 1
+		}
+	}
+	r.workers = workers
 	defer cleanup()
 	return finalize(checkEntries(r, entries, os.Stdout))
 }
 
 func checkEntries(r *runner, entries []entry, output io.Writer) error {
-	for _, e := range entries {
-		err := r.check(e)
-		if err != nil {
-			return fmt.Errorf("%s: %w", e.Name, err)
+	workers := r.workers
+	if workers <= 1 || len(entries) <= 1 {
+		for _, e := range entries {
+			err := r.check(e)
+			if err != nil {
+				return fmt.Errorf("%s: %w", e.Name, err)
+			}
+			if _, err := fmt.Fprintf(output, "%s: detected\n", e.Name); err != nil {
+				return err
+			}
 		}
-		if _, err := fmt.Fprintf(output, "%s: detected\n", e.Name); err != nil {
-			return err
-		}
+		return nil
 	}
-	return nil
+	var (
+		mu       sync.Mutex
+		firstErr error
+		wg       sync.WaitGroup
+		jobs     = make(chan entry)
+	)
+	for range min(workers, len(entries)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for e := range jobs {
+				mu.Lock()
+				failed := firstErr != nil
+				mu.Unlock()
+				if failed {
+					continue
+				}
+				err := r.check(e)
+				mu.Lock()
+				if err != nil {
+					if firstErr == nil {
+						firstErr = fmt.Errorf("%s: %w", e.Name, err)
+					}
+				} else if firstErr == nil {
+					if _, werr := fmt.Fprintf(output, "%s: detected\n", e.Name); werr != nil {
+						firstErr = werr
+					}
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, e := range entries {
+		mu.Lock()
+		failed := firstErr != nil
+		mu.Unlock()
+		if failed {
+			break
+		}
+		jobs <- e
+	}
+	close(jobs)
+	wg.Wait()
+	return firstErr
 }
 func moduleRoot() (string, error) {
 	command := exec.Command("go", "env", "GOMOD")
@@ -245,8 +310,8 @@ func newRunner(root string, timeout time.Duration) (*runner, func(), error) {
 		return nil, nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	r := &runner{root: root, temporary: dir, wrapper: filepath.Join(dir, "execwrap"), timeout: timeout, grace: 30 * time.Second}
-	command := exec.Command("go", "build", "-o", r.wrapper, "./scripts/srcmut/execwrap")
+	r := &runner{root: root, temporary: dir, wrapper: filepath.Join(dir, "execwrap"), timeout: timeout, grace: 30 * time.Second, depsCache: map[string]map[string]bool{}}
+	command := exec.Command("go", "build", "-buildvcs=false", "-o", r.wrapper, "./scripts/srcmut/execwrap")
 	command.Dir = root
 	command.Env = environment(entry{})
 	if data, err := command.CombinedOutput(); err != nil {
@@ -263,6 +328,58 @@ func environment(e entry) []string {
 	// A nonempty blank also overrides flags persisted by go env -w.
 	return append(env, "GOFLAGS= ")
 }
+func (r *runner) packageDeps(e entry) (map[string]bool, error) {
+	key := r.root + "\x00" + e.Package + "\x00" + e.Tags
+	r.depsMu.Lock()
+	if cached, ok := r.depsCache[key]; ok {
+		r.depsMu.Unlock()
+		return cached, nil
+	}
+	r.depsMu.Unlock()
+
+	args := []string{"list", "-deps", "-test", "-json"}
+	if e.Tags != "" {
+		args = append(args, "-tags", e.Tags)
+	}
+	args = append(args, e.Package)
+	command := exec.Command("go", args...)
+	command.Dir = r.root
+	command.Env = environment(e)
+	data, err := command.Output()
+	if err != nil {
+		return nil, fmt.Errorf("list dependencies: %w", err)
+	}
+	deps := map[string]bool{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	for {
+		var p struct {
+			Dir               string
+			GoFiles, CgoFiles []string
+			Module            *struct{ Dir string }
+		}
+		err := decoder.Decode(&p)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if p.Module == nil || p.Module.Dir != r.root {
+			continue
+		}
+		for _, f := range append(p.GoFiles, p.CgoFiles...) {
+			deps[filepath.Join(p.Dir, f)] = true
+		}
+	}
+	r.depsMu.Lock()
+	if r.depsCache == nil {
+		r.depsCache = map[string]map[string]bool{}
+	}
+	r.depsCache[key] = deps
+	r.depsMu.Unlock()
+	return deps, nil
+}
+
 func (r *runner) overlay(e entry) (string, error) {
 	target := e.File
 	if !filepath.IsAbs(target) {
@@ -276,50 +393,18 @@ func (r *runner) overlay(e entry) (string, error) {
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || !strings.HasSuffix(target, ".go") || strings.HasSuffix(target, "_test.go") {
 		return "", errors.New("invalid patch target")
 	}
-	args := []string{"list", "-deps", "-test", "-json"}
-	if e.Tags != "" {
-		args = append(args, "-tags", e.Tags)
-	}
-	args = append(args, e.Package)
-	command := exec.Command("go", args...)
-	command.Dir = r.root
-	command.Env = environment(e)
-	data, err := command.Output()
-	if err != nil {
-		return "", fmt.Errorf("list dependencies: %w", err)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	found := false
-	for {
-		var p struct {
-			Dir               string
-			GoFiles, CgoFiles []string
-			Module            *struct{ Dir string }
-		}
-		err := decoder.Decode(&p)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", err
-		}
-		if p.Module == nil || p.Module.Dir != r.root {
-			continue
-		}
-		for _, f := range append(p.GoFiles, p.CgoFiles...) {
-			if filepath.Join(p.Dir, f) == target {
-				found = true
-			}
-		}
-	}
-	if !found {
-		return "", errors.New("patch target not in the test binary")
-	}
-	data, err = os.ReadFile(target)
+	deps, err := r.packageDeps(e)
 	if err != nil {
 		return "", err
 	}
-	command = exec.Command("git", "show", "HEAD:"+filepath.ToSlash(relative))
+	if !deps[target] {
+		return "", errors.New("patch target not in the test binary")
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return "", err
+	}
+	command := exec.Command("git", "-c", "safe.directory=*", "show", "HEAD:"+filepath.ToSlash(relative))
 	command.Dir = r.root
 	head, err := command.Output()
 	if err != nil {

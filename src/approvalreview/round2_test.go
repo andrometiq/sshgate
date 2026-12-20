@@ -15,6 +15,7 @@ import (
 )
 
 func TestRevealIndependentOfAdminDispatch(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"SSHGATE_X=1 cat /etc/app/token", "SSHGATE_REVOKE", "SSHGATE_UPDATE " + strings.Repeat("a", 64), "SSHGATE_REVOKE extra", "SSHGATE_UPDATE", "SSHGATE_XFER_SEND invalid"} {
 		t.Run(command, func(t *testing.T) {
 			req := legacyBase()
@@ -41,6 +42,7 @@ func TestRevealIndependentOfAdminDispatch(t *testing.T) {
 }
 
 func TestRenderedRationalePersistence(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{20, 40} {
 		p := withReason(t, loadPlan(t, "write"), strings.TrimSpace(strings.Repeat("passwd=abcd ", count)))
 		s, err := BuildSnapshot(p, saltPointer(), testRules)
@@ -81,6 +83,7 @@ func TestRenderedRationalePersistence(t *testing.T) {
 }
 
 func TestGrantRegistryDigestRendered(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"grant-all", "grant-commands"} {
 		p := loadPlan(t, name)
 		s := mustSnapshot(t, p)
@@ -97,6 +100,7 @@ func TestGrantRegistryDigestRendered(t *testing.T) {
 }
 
 func TestFreezeReservesEveryAdvisoryCard(t *testing.T) {
+	t.Parallel()
 	for _, size := range []int{3000, 3178} {
 		req := legacyBase()
 		req.Commands = []LegacyCommand{{Server: strings.Repeat("a", size), HostFingerprint: fpWeb, Command: "SSHGATE_UPDATE " + strings.Repeat("b", 64), TTLSeconds: 300}}
@@ -129,6 +133,7 @@ func TestFreezeReservesEveryAdvisoryCard(t *testing.T) {
 }
 
 func TestIdentitySecretsRefusedAtFreeze(t *testing.T) {
+	t.Parallel()
 	const secret = "PASSWORD=hunter2secret"
 	for _, field := range []string{"alias", "user", "host", "requester", "grant.alias", "source.alias", "source.user", "source.host", "source.label", "destination.alias", "destination.user", "destination.host", "destination.label", "register.label"} {
 		t.Run(field, func(t *testing.T) {
@@ -229,6 +234,7 @@ func assertRefusalField(t *testing.T, err error, field string) {
 }
 
 func TestLegacyFingerprintValidation(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"commands[0].host_fingerprint", "source.fingerprint", "destination.fingerprint", "register.host_fingerprint"} {
 		req := legacyBase()
 		switch field {
@@ -320,6 +326,7 @@ func TestRegistrationPublicKeyIdentity(t *testing.T) {
 }
 
 func TestFingerprintBase64Validation(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"SHA256:PASSWORD=hunter2secret", "SHA256:YQ", "SHA256:" + strings.Repeat("A", 42) + "B", "SHA256:" + strings.Repeat("A", 43) + "="} {
 		for _, field := range []string{"step", "grant", "source", "destination", "register"} {
 			t.Run(field+"/"+bad, func(t *testing.T) {

@@ -23,6 +23,7 @@ import (
 )
 
 func TestCommandJobGetNotFoundAfterAck(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t)
 	job := store.jobs[request.Input.RequestID]
 	job.SignerAck = job.DraftHash
@@ -43,6 +44,7 @@ func TestCommandJobGetNotFoundAfterAck(t *testing.T) {
 }
 
 func TestCommandJobResubmitWindowAnswers(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"closed", "ahead"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, signer, request := commandFixture(t)
@@ -77,6 +79,7 @@ func TestCommandJobResubmitWindowAnswers(t *testing.T) {
 }
 
 func TestCommandJobClaimCorruptBeforeSecondStep(t *testing.T) {
+	t.Parallel()
 	s, _, signer, request := commandFixture(t, "touch /tmp/a", "touch /tmp/b")
 	var calls atomic.Int32
 	original := signer.claim
@@ -110,6 +113,7 @@ func TestCommandJobClaimCorruptBeforeSecondStep(t *testing.T) {
 }
 
 func TestCommandJobRegistryFailures(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"malformed", "unreadable", "insecure", "changed"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, signer, request := commandFixture(t)
@@ -157,6 +161,7 @@ func TestCommandJobRegistryFailures(t *testing.T) {
 }
 
 func TestCommandJobLastSignedStartDropsAuthority(t *testing.T) {
+	t.Parallel()
 	s, store, _, request := commandFixture(t)
 	job := store.jobs[request.Input.RequestID]
 	claim := commandClaim(t, job)
@@ -193,6 +198,7 @@ func TestCommandJobLastSignedStartDropsAuthority(t *testing.T) {
 }
 
 func TestWaiterNonPolledTick(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{}, 1)
 	client := &waitSignerFake{wait: func(c context.Context, _ []string, _ time.Duration) ([]ap.Summary, error) {
 		entered <- struct{}{}
@@ -212,6 +218,7 @@ func TestWaiterNonPolledTick(t *testing.T) {
 }
 
 func TestWaiterAckCommitWake(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{}, 1)
 	client := &waitSignerFake{wait: func(c context.Context, _ []string, _ time.Duration) ([]ap.Summary, error) {
 		entered <- struct{}{}
@@ -245,6 +252,7 @@ func TestWaiterAckCommitWake(t *testing.T) {
 }
 
 func TestWaiterBackoffReset(t *testing.T) {
+	t.Parallel()
 	entered := make(chan int, 8)
 	release := make(chan error)
 	client := &waitSignerFake{wait: func(c context.Context, _ []string, _ time.Duration) ([]ap.Summary, error) {
@@ -272,6 +280,7 @@ func TestWaiterBackoffReset(t *testing.T) {
 }
 
 func TestCommandJobWorkerCachesRecordAndWakes(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t)
 	observed := make(chan struct{}, 8)
 	signer.submit = func(context.Context, ap.ApprovalDraft) (ap.Summary, error) {
@@ -304,6 +313,7 @@ func TestCommandJobWorkerCachesRecordAndWakes(t *testing.T) {
 }
 
 func TestCommandJobArtifactsContainNoAuthority(t *testing.T) {
+	t.Parallel()
 	commandArtifacts(t, nil)
 }
 
@@ -395,6 +405,7 @@ func commandArtifacts(t *testing.T, transport commandSSHFunc) {
 }
 
 func TestCommandJobsResolveOutOfOrder(t *testing.T) {
+	t.Parallel()
 	s, store, signer, _ := commandFixture(t)
 	const count = 4
 	ids := make([]string, count)
@@ -446,6 +457,7 @@ func TestCommandJobsResolveOutOfOrder(t *testing.T) {
 }
 
 func TestCommandJobWorkerNudgeInterruptsBackoff(t *testing.T) {
+	t.Parallel()
 	s, _, signer, request := commandFixture(t)
 	calls := make(chan context.Context, 8)
 	release := make(chan struct{})

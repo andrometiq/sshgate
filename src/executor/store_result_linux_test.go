@@ -21,6 +21,7 @@ import (
 )
 
 func TestJobStoreResultConsistency(t *testing.T) {
+	t.Parallel()
 	zero, one, refusal, negative := 0, 1, 77, -1
 	for _, spec := range []st.StepSpec{st.Read("cat /tmp/job"), st.Write("touch /tmp/job", 60), st.Reveal("cat /tmp/secret")} {
 		for _, status := range []ap.StepStatus{
@@ -147,6 +148,7 @@ func (r resultRegistry) ReadCurrent(string) (ap.RouteSnapshot, string, error) {
 
 // Exercise the real runner construction, not a test copy of its exit-code logic.
 func TestStoredResultProducerDrift(t *testing.T) {
+	t.Parallel()
 	rows := []struct {
 		name   string
 		phased jobplan.PhasedResult

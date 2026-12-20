@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -40,11 +39,7 @@ func newAPICore(t *testing.T) (*signerkit.Service, *sqlitestore.DB) {
 	if err != nil {
 		t.Fatalf("signerkit.New: %v", err)
 	}
-	db, err := sqlitestore.Open(filepath.Join(t.TempDir(), "api.db"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := openHostedTestTemplateDB(t, "api.db")
 	return core, db
 }
 

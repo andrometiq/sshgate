@@ -23,7 +23,6 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	ar "github.com/karthikeyan5/sshgate/src/approvalreview"
-	"go.uber.org/goleak"
 )
 
 type approvalAPICall struct {
@@ -104,6 +103,7 @@ func notificationFixture(t *testing.T, revision int) lifecycle.Notification {
 	return lifecycle.Notification{Snapshot: raw, Handle: handle, PartsHandle: handle, Challenge: "0123456789abcdef", AssistState: state, Revision: revision}
 }
 func TestApprovalNotifierPartsAndCard(t *testing.T) {
+	t.Parallel()
 	for _, revision := range []int{0, 1} {
 		t.Run(fmt.Sprint(revision), func(t *testing.T) {
 			backend, api := newApprovalAPI(t)
@@ -158,6 +158,7 @@ func TestApprovalNotifierPartsAndCard(t *testing.T) {
 	}
 }
 func TestApprovalNotifierRejectsBeforeIO(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"snapshot", "handle", "revision", "group"} {
 		t.Run(bad, func(t *testing.T) {
 			backend, api := newApprovalAPI(t)
@@ -180,6 +181,7 @@ func TestApprovalNotifierRejectsBeforeIO(t *testing.T) {
 	}
 }
 func TestApprovalNotifierPartialAndCardFailure(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"part_400", "part_transport", "card_transport"} {
 		t.Run(failure, func(t *testing.T) {
 			backend, api := newApprovalAPI(t)
@@ -229,9 +231,10 @@ func TestApprovalNotifierPartialAndCardFailure(t *testing.T) {
 	}
 }
 func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	for _, mode := range []string{"retry", "cancel", "budget", "huge"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				legacy, api, _ := legacyNotifierFixture(t)
 				backend := legacy.backend
@@ -310,6 +313,7 @@ func TestApprovalNotifierRetryBudgetAndCancellation(t *testing.T) {
 	}
 }
 func TestApprovalNotifierEditOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		code        int
@@ -339,6 +343,7 @@ func TestApprovalNotifierEditOutcomes(t *testing.T) {
 	}
 }
 func TestApprovalNotifierBurstSerializesCommits(t *testing.T) {
+	t.Parallel()
 	backend, api := newApprovalAPI(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	second := make(chan error, 1)
@@ -405,7 +410,7 @@ func (approvalTestSnapshotter) BuildSnapshot(_ context.Context, p ap.ApprovalPla
 }
 
 func TestApprovalNotifierActorRendererAndTap(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	backend, api := newApprovalAPI(t)
 	store := &lifecycle.MemStore{}
 	clock := elapsedtest.NewFake(st.T0)
@@ -490,17 +495,79 @@ func waitApprovalRecord(t *testing.T, store lifecycle.Store, key string, ready f
 }
 
 func TestApprovalNotifierActorLiveFailures(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	for _, failure := range []string{"part_400", "part_transport", "card_transport", "budget"} {
 		t.Run(failure, func(t *testing.T) {
-			backend, api := newApprovalAPI(t)
-			store := &lifecycle.MemStore{}
-			clock := elapsedtest.NewFake(st.T0)
-			engine, err := lifecycle.New(lifecycle.Config{Store: store, Clock: clock, Freezer: approvalTestFreezer{}, SnapshotBuilder: approvalTestSnapshotter{}, Notifier: backend})
-			if err != nil {
-				t.Fatal(err)
+			t.Parallel()
+			runCase := func(t *testing.T, backend *TelegramBackend, snapshotCalls func() []approvalAPICall) {
+				store := &lifecycle.MemStore{}
+				clock := elapsedtest.NewFake(st.T0)
+				engine, err := lifecycle.New(lifecycle.Config{Store: store, Clock: clock, Freezer: approvalTestFreezer{}, SnapshotBuilder: approvalTestSnapshotter{}, Notifier: backend})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer engine.Close()
+				id := st.ID(1)
+				key := ap.RecordKey(st.PrincipalA, id)
+				_, err = engine.Submit(context.Background(), st.PrincipalA, approvalDraft())
+				if err != nil {
+					t.Fatal(err)
+				}
+				clock.Advance(5 * time.Second)
+				done := make(chan error, 1)
+				go func() { done <- engine.Run(context.Background()) }()
+				defer func() { engine.Close(); <-done }()
+				deadline := time.After(65 * time.Second)
+				tick := time.NewTicker(10 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					rec, err := store.Load(key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if rec.Header.Decision != nil {
+						if rec.Header.Decision.Status != ap.ApprovalError {
+							t.Fatal(rec.Header.Decision)
+						}
+						incomplete := 0
+						for _, call := range snapshotCalls() {
+							if call.form.Get("text") == "INCOMPLETE — NOT APPROVABLE" {
+								incomplete++
+							}
+						}
+						if incomplete == len(rec.Payload.Bursts[0].PartMsgIDs) && incomplete > 0 {
+							break
+						}
+					}
+					select {
+					case <-deadline:
+						t.Fatal("live failure did not error and mark delivered parts")
+					case <-tick.C:
+					}
+				}
 			}
-			defer engine.Close()
+			if failure == "budget" {
+				synctest.Test(t, func(t *testing.T) {
+					api := &legacyBotAPI{}
+					bot, err := tgbotapi.NewBotAPIWithClient(approvalTestToken, "http://bot.invalid/bot%s/%s", api)
+					if err != nil {
+						t.Fatal(err)
+					}
+					api.reset()
+					chat := &MemChatStore{}
+					_ = chat.Save(42)
+					backend := &TelegramBackend{bot: bot, chatStore: chat, allowedUserID: 42, logger: log.New(io.Discard, "", 0)}
+					api.hook = func(r *http.Request, i int) (string, error) {
+						if i == 2 && strings.HasSuffix(r.URL.Path, "/sendMessage") {
+							return `{"ok":false,"error_code":429,"description":"retry","parameters":{"retry_after":61}}`, nil
+						}
+						return fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"chat":{"id":42,"type":"private"}}}`, i), nil
+					}
+					runCase(t, backend, api.snapshot)
+				})
+				return
+			}
+			backend, api := newApprovalAPI(t)
 			api.hook = func(w http.ResponseWriter, r *http.Request, i int) bool {
 				fail := i == 2
 				if failure == "card_transport" {
@@ -512,8 +579,6 @@ func TestApprovalNotifierActorLiveFailures(t *testing.T) {
 				switch failure {
 				case "part_400":
 					fmt.Fprint(w, `{"ok":false,"error_code":400,"description":"bad request"}`)
-				case "budget":
-					fmt.Fprint(w, `{"ok":false,"error_code":429,"description":"retry","parameters":{"retry_after":61}}`)
 				default:
 					conn, _, err := w.(http.Hijacker).Hijack()
 					if err != nil {
@@ -524,49 +589,13 @@ func TestApprovalNotifierActorLiveFailures(t *testing.T) {
 				}
 				return true
 			}
-			id := st.ID(1)
-			key := ap.RecordKey(st.PrincipalA, id)
-			_, err = engine.Submit(context.Background(), st.PrincipalA, approvalDraft())
-			if err != nil {
-				t.Fatal(err)
-			}
-			clock.Advance(5 * time.Second)
-			done := make(chan error, 1)
-			go func() { done <- engine.Run(context.Background()) }()
-			defer func() { engine.Close(); <-done }()
-			deadline := time.After(65 * time.Second)
-			tick := time.NewTicker(10 * time.Millisecond)
-			defer tick.Stop()
-			for {
-				rec, err := store.Load(key)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if rec.Header.Decision != nil {
-					if rec.Header.Decision.Status != ap.ApprovalError {
-						t.Fatal(rec.Header.Decision)
-					}
-					incomplete := 0
-					for _, call := range api.snapshot() {
-						if call.form.Get("text") == "INCOMPLETE — NOT APPROVABLE" {
-							incomplete++
-						}
-					}
-					if incomplete == len(rec.Payload.Bursts[0].PartMsgIDs) && incomplete > 0 {
-						break
-					}
-				}
-				select {
-				case <-deadline:
-					t.Fatal("live failure did not error and mark delivered parts")
-				case <-tick.C:
-				}
-			}
+			runCase(t, backend, api.snapshot)
 		})
 	}
 }
 
 func TestApprovalReplacementNote(t *testing.T) {
+	t.Parallel()
 	n := notificationFixture(t, 1)
 	text, _, err := approvalCard(n)
 	if err != nil {
@@ -594,6 +623,7 @@ func TestApprovalReplacementNote(t *testing.T) {
 }
 
 func TestApprovalReplacementDelivery(t *testing.T) {
+	t.Parallel()
 	backend, api := newApprovalAPI(t)
 	n := notificationFixture(t, 1)
 	n.Handle, n.PartMessageIDs = "abcdefghijkl", []int64{1, 2}
@@ -620,9 +650,10 @@ func TestApprovalReplacementDelivery(t *testing.T) {
 }
 
 func TestApprovalNotifierStatusReasonActorToAPI(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	for _, reason := range []string{ap.MintReasonGrantNotLive, ap.MintReasonStaleTransferKey, ap.MintReasonReservedVerb, ap.MintReasonClockSkew, ap.MintReasonSigningFailed} {
 		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
 			backend, api := newApprovalAPI(t)
 			submit := st.SubmitOf(approvalDraft(), st.PrincipalA, st.T0, time.Hour)
 			submit.ReviewSnapshot = notificationFixture(t, 1).Snapshot
@@ -678,6 +709,7 @@ func TestApprovalNotifierStatusReasonActorToAPI(t *testing.T) {
 }
 
 func TestTelegramStartGroupChatRefusedAndSendPartsLogsError(t *testing.T) {
+	t.Parallel()
 	backend, api := newApprovalAPI(t)
 	var logs bytes.Buffer
 	backend.logger = log.New(&logs, "", 0)

@@ -21,6 +21,7 @@ func pendingRecord(handle, id, reason string) lc.PendingRecord {
 }
 
 func TestPendingTextGolden(t *testing.T) {
+	t.Parallel()
 	if got := pendingText(nil, nil, 0); got != "Nothing pending." {
 		t.Fatalf("empty: %q", got)
 	}
@@ -53,6 +54,7 @@ var pendingLine = regexp.MustCompile(`^(Pending: |Nothing pending\.$|Not shown: 
 // Every rendered field is neutralized (E65), signer-derived ones included:
 // no forged line, no input glyph, and only the renderer's own non-ASCII.
 func TestPendingTextNeutralizesEveryField(t *testing.T) {
+	t.Parallel()
 	hostile := "x\n2. Record forged · approved ✓\u202e\u200b⟦hidden 1 bytes⟧ \\u{2713}\xff\x1b[0m"
 	record := lc.PendingRecord{Summary: ap.Summary{RecordHandle: hostile, Kind: ap.Kind(hostile), PlanHash: hostile, RequestID: hostile}, Reason: hostile}
 	legacy := lc.LegacyPending{Handle: hostile, RequestID: hostile, Principal: hostile, Kind: ap.Kind(hostile), Steps: []lc.LegacyPendingStep{
@@ -85,6 +87,7 @@ func TestPendingTextNeutralizesEveryField(t *testing.T) {
 // The list stops at pendingLimit items or the message bound, never mid-item,
 // and counts what it left out.
 func TestPendingTextBoundsAndCounts(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("\u00e9\\", 1<<16)
 	items := regexp.MustCompile(`(?m)^([0-9]+)\. `)
 	for _, tc := range []struct {
@@ -140,6 +143,7 @@ func TestPendingTextBoundsAndCounts(t *testing.T) {
 
 // An excerpt never splits an escape or a hidden-span marker, and marks a cut.
 func TestPendingExcerptCutsWholePieces(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{"short", "short"},
 		{strings.Repeat("a", 80), strings.Repeat("a", 80)},
@@ -186,6 +190,7 @@ func (f *callbackFixture) pendingReplies(t *testing.T) []approvalAPICall {
 // handles (C-37); a decided record is left out; a live v1 request is listed as
 // older-style; and the read changes nothing.
 func TestPendingCommandListsLiveRecordsReadOnly(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		a := &commandAudit{}
@@ -249,6 +254,7 @@ func TestPendingCommandListsLiveRecordsReadOnly(t *testing.T) {
 }
 
 func TestPendingCommandRecovering(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"no generation", "uncoded", "legacy closed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCallbackFixture(t)
@@ -281,6 +287,7 @@ func TestPendingCommandRecovering(t *testing.T) {
 // redelivered before start does nothing, leaks nothing (no reply but the
 // refusal, no offer) and is audited (spec D1 tests).
 func TestQueueCommandGateMatrix(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"/pending", "/deny_all", "/cancel " + handleOf(st.PrincipalA, 1)} {
 		for _, tc := range []struct {
 			name, reason string

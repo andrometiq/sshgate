@@ -261,6 +261,7 @@ func assertRefusedBeforeListen(t *testing.T, p *signerProcess, socket, wantLog s
 }
 
 func TestProcessSecondSignerOnOneJournalExitsBeforeListen(t *testing.T) {
+	t.Parallel()
 	configPath, cfg := initSignerTree(t)
 	requestID := seedRecord(t, cfg.Approvals.JournalRoot, 1)
 	first := startSigner(t, configPath)
@@ -318,12 +319,14 @@ func TestProcessSecondSignerOnOneJournalExitsBeforeListen(t *testing.T) {
 }
 
 func TestProcessFlockEBADFExitsBeforeListen(t *testing.T) {
+	t.Parallel()
 	configPath, cfg := initSignerTree(t)
 	p := startSigner(t, configPath, "SSHGATE_TEST_FAULT=filestore.flock")
 	assertRefusedBeforeListen(t, p, cfg.Paths.Socket, "approval store "+cfg.Approvals.JournalRoot+" requires a local filesystem with working flock")
 }
 
 func TestProcessReopenUsesHeldDescriptorAfterRename(t *testing.T) {
+	t.Parallel()
 	configPath, cfg := initSignerTree(t)
 	root := cfg.Approvals.JournalRoot
 	requestID := seedRecord(t, root, 2)
@@ -382,6 +385,7 @@ func TestProcessReopenUsesHeldDescriptorAfterRename(t *testing.T) {
 }
 
 func TestProcessDevStoreReloadEqualsPreCrashState(t *testing.T) {
+	t.Parallel()
 	configPath, cfg := initSignerTree(t)
 	if want := filepath.Join(filepath.Dir(cfg.Paths.Key), "approvals"); cfg.Approvals.JournalRoot != want {
 		t.Fatalf("--dev journal_root %q, want under the dev key directory %q", cfg.Approvals.JournalRoot, want)

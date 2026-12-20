@@ -20,6 +20,7 @@ func freezeInputs(p ApprovalPlanV1) FreezeInputs {
 }
 
 func TestFreezeDraftGoldens(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range fixtures() {
 		if fixture.draft == nil {
 			continue
@@ -45,6 +46,7 @@ func TestFreezeDraftGoldens(t *testing.T) {
 }
 
 func TestFreezeDraftRefusals(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, fixture string
 		change        func(*ApprovalDraft, *FreezeInputs)
@@ -102,6 +104,7 @@ func TestFreezeDraftRefusals(t *testing.T) {
 }
 
 func TestFreezeDraftOwnsPayload(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range fixtures() {
 		if fixture.draft == nil {
 			continue
@@ -147,6 +150,7 @@ func TestFreezeDraftOwnsPayload(t *testing.T) {
 }
 
 func TestFreezeDraftBounds(t *testing.T) {
+	t.Parallel()
 	for _, validity := range []time.Duration{ValidityMin, ValidityMax} {
 		for _, fixture := range fixtures() {
 			if fixture.draft == nil {

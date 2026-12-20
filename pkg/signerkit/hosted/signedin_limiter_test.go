@@ -39,6 +39,7 @@ func (h *lockoutHarness) strangerLogin(i int) int {
 // Measured before the fix: after 2,047 such requests a deny answered 200,
 // after 2,048 it answered 429.
 func TestSignInFloodLeavesSignedInStepUps(t *testing.T) {
+	t.Parallel()
 	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "flood.db"), lockoutStart())
 	h.admin()
 	secret := h.user("id-alice", "alice")
@@ -101,6 +102,7 @@ func TestSignInFloodLeavesSignedInStepUps(t *testing.T) {
 // One signed-in account sending from many addresses adds one key per scope,
 // so it cannot fill the signed-in table and refuse anyone else's step-up.
 func TestSignedInLimitKeysTheAccount(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "keys.db"), lockoutStart())
 	h.user("id-mallory", "mallory")
 	secret := h.user("id-alice", "alice")
@@ -129,6 +131,7 @@ func TestSignedInLimitKeysTheAccount(t *testing.T) {
 // per-address sign-in limit by rotating interface identifiers (R-L5), while
 // wrong-code audit logs keep the full client IP address.
 func TestPublicLimiterKeysIPv6By64(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "ipv6.db"), lockoutStart())
 	h.srv.Human.Cfg.TrustProxyHeaders = true
 	h.keepLimits = true
@@ -201,6 +204,7 @@ func TestPublicLimiterKeysIPv6By64(t *testing.T) {
 // Every signed-in step-up route enforces the per-account per-minute limit:
 // 12 code-less requests answer 401 and the 13th answers 429 (ADM-L re-check P3-1).
 func TestSignedInStepUpPerRouteLimit(t *testing.T) {
+	t.Parallel()
 	routes := []struct {
 		name string
 		send func(h *cancelStepUpHarness, opSess, adminSess, v1ID string, v2Num int) *httptest.ResponseRecorder

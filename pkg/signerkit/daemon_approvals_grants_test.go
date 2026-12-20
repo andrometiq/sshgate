@@ -36,6 +36,7 @@ func (n *grantSurfaceNotifier) EditCard(_ context.Context, _ int64, card lc.Noti
 }
 
 func TestApprovalGrantSurfaces(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		n := &grantSurfaceNotifier{Notifier: lct.NewNotifier(nil), cards: make(chan lc.Notification, 10)}
 		h := newApprovalDispatchHarness(t, true, func(c *lc.Config) {

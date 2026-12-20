@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
@@ -117,12 +118,14 @@ func TestMaskUserID(t *testing.T) {
 // the caller renders commands-only + footer), and lines is nil. This is
 // the unit-level counterpart to the message-rendering fallback tests in
 // telegram_test.go.
+var cachedInternalRedactRules = sync.OnceValue(redactrules.Combined)
+
 func TestRunExplainerRecoversPanic(t *testing.T) {
 	t.Parallel()
 	tb := &TelegramBackend{
 		logger:      log.New(io.Discard, "", 0),
 		Explainer:   panicExplainer{},
-		RedactRules: redactrules.Combined(),
+		RedactRules: cachedInternalRedactRules(),
 	}
 	before := tb.PanicsTotal()
 

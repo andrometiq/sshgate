@@ -26,6 +26,7 @@ func (e *explainerCapture) Explain(_ context.Context, commands []string) ([]stri
 }
 
 func TestRunExplainerRedactionGate(t *testing.T) {
+	t.Parallel()
 	rules := []redact.Rule{redact.CompileRule("secret", "", `planted-secret`, nil, 0, 0, 0)}
 	for _, tc := range []struct {
 		name   string
@@ -60,6 +61,7 @@ func TestRunExplainerRedactionGate(t *testing.T) {
 }
 
 func TestRunExplainerProviderSafeCommands(t *testing.T) {
+	t.Parallel()
 	provider := &explainerCapture{}
 	b := &TelegramBackend{Explainer: provider, RedactRules: []redact.Rule{redact.CompileRule("secret", "", `planted-secret`, nil, 0, 0, 0)}}
 	commands := []signerkit.CommandReq{{Cmd: "echo planted-secret"}, {Cmd: "echo unmatched"}}

@@ -301,9 +301,25 @@ func checkASCIIStrings(b []byte) error {
 // builder carries the salt and rules through one snapshot build and keeps
 // its first failure.
 type builder struct {
-	salt  [32]byte
-	rules []redact.Rule
-	err   error
+	salt      [32]byte
+	rules     []redact.Rule
+	spanCache map[string]redact.SpanResult
+	err       error
+}
+
+func (b *builder) redact(s string) (redact.SpanResult, bool) {
+	if result, ok := b.spanCache[s]; ok {
+		return result, true
+	}
+	result, ok := safeRedactSpans(s, b.salt, b.rules)
+	if !ok || !spansWellFormed(s, result) {
+		return redact.SpanResult{}, false
+	}
+	if b.spanCache == nil {
+		b.spanCache = make(map[string]redact.SpanResult, 8)
+	}
+	b.spanCache[s] = result
+	return result, true
 }
 
 func (b *builder) fail(err error) {
@@ -328,10 +344,7 @@ func (b *builder) text(field, s string) Display {
 // display splits s at its proven hidden spans. When the spans cannot be
 // derived, every build fails request_unrenderable; unmatched bytes are never hidden.
 func (b *builder) display(field, s string, escape func(string) string) Display {
-	result, ok := safeRedactSpans(s, b.salt, b.rules)
-	if ok {
-		ok = spansWellFormed(s, result)
-	}
+	result, ok := b.redact(s)
 	if !ok {
 		b.fail(unrenderable(field, "no faithful display: the hidden spans could not be proven"))
 		return Display{}

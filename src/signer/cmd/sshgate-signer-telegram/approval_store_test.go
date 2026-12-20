@@ -65,6 +65,7 @@ func attachLocal(svc *signerkit.Service, audit *signerkit.AuditLog, root string)
 }
 
 func TestApprovalEngineFactoryGivesEachGenerationAFreshPool(t *testing.T) {
+	t.Parallel()
 	var pools []*assist.Pool
 	previous := newAssistPool
 	t.Cleanup(func() { newAssistPool = previous })
@@ -104,6 +105,7 @@ func TestApprovalEngineFactoryGivesEachGenerationAFreshPool(t *testing.T) {
 }
 
 func TestAttachApprovalsOwnsJournalRoot(t *testing.T) {
+	t.Parallel()
 	svc, audit := stubApprovalService(t)
 	root := filepath.Join(t.TempDir(), "approvals")
 	runtime, err := attachLocal(svc, audit, root)
@@ -148,6 +150,7 @@ func TestAttachApprovalsOwnsJournalRoot(t *testing.T) {
 }
 
 func TestAttachApprovalsRecoverableLoadFailureKeepsOwnership(t *testing.T) {
+	t.Parallel()
 	svc, audit := stubApprovalService(t)
 	root := filepath.Join(t.TempDir(), "approvals")
 	if err := os.Mkdir(root, 0o700); err != nil {
@@ -172,6 +175,7 @@ func TestAttachApprovalsRecoverableLoadFailureKeepsOwnership(t *testing.T) {
 }
 
 func TestLoadConfigJournalRootMustBeAbsolute(t *testing.T) {
+	t.Parallel()
 	_, err := loadConfig(writeTOML(t, validConfig+"\n[approvals]\njournal_root = \"relative/approvals\"\n"))
 	if err == nil || !strings.Contains(err.Error(), "approvals.journal_root") {
 		t.Fatalf("want journal_root refusal, got %v", err)
@@ -187,6 +191,7 @@ func TestLoadConfigJournalRootMustBeAbsolute(t *testing.T) {
 }
 
 func TestDoInitFlowStoreFailureWritesNoKey(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "approvals"), 0o755); err != nil {
 		t.Fatal(err)
@@ -203,6 +208,7 @@ func TestDoInitFlowStoreFailureWritesNoKey(t *testing.T) {
 }
 
 func TestDoInitFlowCreatesJournalRoot(t *testing.T) {
+	t.Parallel()
 	configPath := filepath.Join(t.TempDir(), "config.toml")
 	if err := doInitFlow(configPath, true); err != nil {
 		t.Fatal(err)

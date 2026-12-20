@@ -46,6 +46,7 @@ func legacySignInputs() []LegacySignInput {
 const legacySignInstance = "00112233445566778899aabbccddeeff"
 
 func TestNetworkCardGolden(t *testing.T) {
+	t.Parallel()
 	lines := []string{NetworkBanner("prod-db"), LabelNetworkJustification}
 	for _, tc := range legacyNetCases() {
 		err, ok := ValidateLegacyNet(tc.n, tc.i, tc.command, tc.reason).(*CodeError)
@@ -63,6 +64,7 @@ func TestNetworkCardGolden(t *testing.T) {
 }
 
 func TestNetworkBannerMatchesP43(t *testing.T) {
+	t.Parallel()
 	alias := "prod db 東京 100%"
 	want := "🌐 READ WITH NETWORK on " + alias + ": may connect anywhere, including services on " + alias + " itself that can change state."
 	if got := NetworkBanner(alias); got != want {
@@ -71,6 +73,7 @@ func TestNetworkBannerMatchesP43(t *testing.T) {
 }
 
 func TestValidateLegacyNet(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"diagnose", " 検査 ", strings.Repeat("r", MaxStepBytes+1)} {
 		if err := ValidateLegacyNet(1, 0, "cat x", reason); err != nil {
 			t.Fatal(err)
@@ -90,6 +93,7 @@ func TestValidateLegacyNet(t *testing.T) {
 }
 
 func TestLegacySignDigest(t *testing.T) {
+	t.Parallel()
 	base, ok := LegacySignDigest(legacySignInstance, legacySignInputs())
 	if !ok {
 		t.Fatal("valid inputs refused")
@@ -161,6 +165,7 @@ func TestLegacySignDigest(t *testing.T) {
 }
 
 func TestA1aGoldensUnchanged(t *testing.T) {
+	t.Parallel()
 	// Frozen before A1a-net; network.txt is the only addition allowed here.
 	expected := map[string]string{
 		"bounds.txt":                     "c51782e8645565b762e1a0b45c19f0a000d006415314b65c9da29a6a98bc321e",

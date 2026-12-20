@@ -58,6 +58,7 @@ func openLocal(t *testing.T, runtime, config string) *Local {
 }
 
 func TestLockChild(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("EXECUTOR_LOCK_CHILD") != "1" {
 		return
 	}
@@ -72,6 +73,7 @@ func TestLockChild(t *testing.T) {
 }
 
 func TestProcessLocks(t *testing.T) {
+	t.Parallel()
 	runtime, config := roots(t)
 	l := openLocal(t, runtime, config)
 	otherRuntime, otherConfig := roots(t)
@@ -99,6 +101,7 @@ func TestProcessLocks(t *testing.T) {
 }
 
 func TestOwnershipSurvivesStoreCloseAndRename(t *testing.T) {
+	t.Parallel()
 	runtime, config := roots(t)
 	l := openLocal(t, runtime, config)
 	store, err := l.OpenStore()
@@ -144,6 +147,7 @@ func TestOwnershipSurvivesStoreCloseAndRename(t *testing.T) {
 }
 
 func TestSocketPeers(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"same", "foreign", "unverifiable"} {
 		t.Run(kind, func(t *testing.T) {
 			runtime, config := roots(t)
@@ -200,6 +204,7 @@ func TestSocketPeers(t *testing.T) {
 }
 
 func TestUnsafeObjects(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"runtime-mode", "store-mode", "store-symlink", "singleton-symlink", "socket-file"} {
 		t.Run(kind, func(t *testing.T) {
 			runtime, config := roots(t)
@@ -234,6 +239,7 @@ func TestUnsafeObjects(t *testing.T) {
 }
 
 func TestLockErrorsFatal(t *testing.T) {
+	t.Parallel()
 	err := lock(-1, "jobs")
 	if !errors.Is(err, unix.EBADF) || !strings.Contains(err.Error(), "local filesystem") {
 		t.Fatalf("%v", err)
@@ -241,6 +247,7 @@ func TestLockErrorsFatal(t *testing.T) {
 }
 
 func TestStaleSocketAndFailedStartupRelease(t *testing.T) {
+	t.Parallel()
 	runtime, config := roots(t)
 	os.Mkdir(filepath.Join(runtime, "sshgate"), 0700)
 	path := filepath.Join(runtime, "sshgate", "executor.sock")
@@ -264,6 +271,7 @@ func TestStaleSocketAndFailedStartupRelease(t *testing.T) {
 }
 
 func TestSingletonPosture(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"mode", "hardlink", "fifo"} {
 		t.Run(kind, func(t *testing.T) {
 			runtime, config := roots(t)
@@ -293,6 +301,7 @@ func TestSingletonPosture(t *testing.T) {
 }
 
 func TestAbsoluteRootsRequired(t *testing.T) {
+	t.Parallel()
 	runtime, config := roots(t)
 	cwd, err := os.Getwd()
 	if err != nil {

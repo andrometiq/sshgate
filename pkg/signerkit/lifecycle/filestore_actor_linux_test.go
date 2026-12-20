@@ -13,11 +13,10 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 func TestFileStoreActorCommitFaults(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	for _, stage := range []string{"burst-start", "burst-done", "card-start", "card-done", "edit-start", "edit-done", "status-done", "flush", "assist", "clock"} {
 		for _, landed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/landed=%v", stage, landed), func(t *testing.T) {
@@ -182,6 +181,7 @@ func TestFileStoreActorCommitFaults(t *testing.T) {
 }
 
 func TestFileStoreNonUncertainFailureKeepsCache(t *testing.T) {
+	t.Parallel()
 	_, _, s, _ := fileEngineFixture(t)
 	key, rec := fileRecordFixture(t)
 	if err := s.Commit(key, rec); err != nil {

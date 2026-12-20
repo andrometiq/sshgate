@@ -12,6 +12,7 @@ var allStatuses = []StepStatus{
 }
 
 func TestStatusPartition(t *testing.T) {
+	t.Parallel()
 	executed := map[StepStatus]bool{StepSucceeded: true, StepFailed: true, StepIndeterminate: true}
 	for _, s := range allStatuses {
 		if !s.Valid() {
@@ -27,6 +28,7 @@ func TestStatusPartition(t *testing.T) {
 }
 
 func TestAggregateJobClassAndPartial(t *testing.T) {
+	t.Parallel()
 	S, F, K, N := StepSucceeded, StepFailed, StepSkipped, StepNotRun
 	FNS, EU, ST, IND := StepFailedNotStarted, StepExpiredUnexecuted, StepStaleTarget, StepIndeterminate
 	cases := []struct {
@@ -67,6 +69,7 @@ func TestAggregateJobClassAndPartial(t *testing.T) {
 }
 
 func TestAggregateProperties(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 20000 {
 		steps := make([]StepStatus, 1+rng.IntN(MaxSteps))
@@ -100,6 +103,7 @@ func TestAggregateProperties(t *testing.T) {
 }
 
 func TestWellFormedSteps(t *testing.T) {
+	t.Parallel()
 	S, F, K, N, A := StepSucceeded, StepFailed, StepSkipped, StepNotRun, StepExpiredUnexecuted
 	ok := [][]StepStatus{{S}, {F, S}, {A}, {A, N, N}, {S, StepIndeterminate}, {F, K, K}, {S, F, K}, {S, StepFailedNotStarted, N}}
 	bad := [][]StepStatus{{N}, {K}, {S, K}, {S, N}, {A, S}, {A, K}, {F, K, N}, {A, A}, {F, K, S}, {"bogus"}}

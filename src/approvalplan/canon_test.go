@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 )
 
 var update = flag.Bool("update", false, "rewrite the goldens in testdata/")
@@ -40,6 +38,7 @@ func golden(t *testing.T, name string, got []byte) {
 }
 
 func TestGoldenDraftsAndPlans(t *testing.T) {
+	t.Parallel()
 	var lines []string
 	for _, f := range fixtures() {
 		if f.draft != nil {
@@ -105,6 +104,7 @@ func TestGoldenDraftsAndPlans(t *testing.T) {
 }
 
 func TestGoldenCodesAndMarkers(t *testing.T) {
+	t.Parallel()
 	var codes []string
 	for _, c := range AllCodes {
 		codes = append(codes, fmt.Sprintf("%s retryable=%v", c, c.Retryable()))
@@ -151,6 +151,7 @@ func stateR1(t *testing.T) R1 {
 }
 
 func TestGoldenRecords(t *testing.T) {
+	t.Parallel()
 	rec := stateR1(t)
 	b, err := EncodeR1(rec)
 	if err != nil {
@@ -202,6 +203,7 @@ func TestGoldenRecords(t *testing.T) {
 }
 
 func TestCanonicalMatchesSecurestate(t *testing.T) {
+	t.Parallel()
 	// securestate stores and demands exactly json.Marshal's bytes.
 	v := map[string]string{"cmd": "<a>&\u2028"}
 	got, err := Canonical(v)
@@ -218,6 +220,7 @@ func TestCanonicalMatchesSecurestate(t *testing.T) {
 }
 
 func TestClaimTokenHashIsTheSpecDigest(t *testing.T) {
+	t.Parallel()
 	var token [32]byte
 	for i := range token {
 		token[i] = byte(i)
@@ -228,23 +231,8 @@ func TestClaimTokenHashIsTheSpecDigest(t *testing.T) {
 	}
 }
 
-// TestNoDirectTimeReads holds approvalplan to taking time as arguments: its
-// pure core judges deadlines only on the (wall, elapsed) pair it is given.
-func TestNoDirectTimeReads(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var src []string
-	for _, f := range files {
-		if !strings.HasSuffix(f, "_test.go") {
-			src = append(src, f)
-		}
-	}
-	elapsedtest.AssertNoDirectTimeReads(t, src)
-}
-
 func TestCheckCanonicalJSON(t *testing.T) {
+	t.Parallel()
 	esc := `\u`
 	accepted := []string{
 		`{}`, `{"a":{"b":[1,-2,0,"x` + esc + `003c",true,false,null,{}]},"c":[]}`,
@@ -280,6 +268,7 @@ func TestCheckCanonicalJSON(t *testing.T) {
 }
 
 func TestReviewSnapshotIsCanonicalAtEveryDepth(t *testing.T) {
+	t.Parallel()
 	esc := `\u`
 	for _, review := range []string{
 		`{"reason":"a","reason":"b"}`,

@@ -11,6 +11,7 @@ import (
 )
 
 func TestAttachPolicyRejectsInvalidMachineClientIdentity(t *testing.T) {
+	t.Parallel()
 	database, store, core, audit, input := newHostedPolicyHarness(t, 1)
 	defer database.Close()
 	engine := newTestEngine(t, store, core, audit, input.Now, nil)

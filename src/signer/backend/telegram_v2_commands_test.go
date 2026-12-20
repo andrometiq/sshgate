@@ -33,6 +33,7 @@ func commandUpdate(id int, text string) tgbotapi.Update {
 	return tgbotapi.Update{UpdateID: id, Message: &tgbotapi.Message{From: &tgbotapi.User{ID: 42}, Chat: &tgbotapi.Chat{ID: 42, Type: "private"}, Text: text, Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Offset: 0, Length: len(strings.Fields(text)[0])}}}}
 }
 func TestApprovalCommandGate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, reason string
 		change       func(*TelegramBackend, *tgbotapi.Message)
@@ -98,6 +99,7 @@ func TestApprovalCommandGate(t *testing.T) {
 	}
 }
 func TestApprovalCommandReplyAndLegacy(t *testing.T) {
+	t.Parallel()
 	for _, linked := range []int64{42, -42, 0} {
 		t.Run(strconv.FormatInt(linked, 10), func(t *testing.T) {
 			f := newCallbackFixture(t)
@@ -129,6 +131,7 @@ func TestApprovalCommandReplyAndLegacy(t *testing.T) {
 	}
 }
 func TestApprovalCommandStartupDrain(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		a := &commandAudit{}
@@ -199,6 +202,7 @@ func TestApprovalCommandStartupDrain(t *testing.T) {
 }
 
 func TestApprovalCommandForwardOrigin(t *testing.T) {
+	t.Parallel()
 	for _, origin := range []string{`{"type":"user","sender_user":{"id":99},"date":1}`, `{"type":"hidden_user","sender_user_name":"private","date":1}`, `{"type":"chat","sender_chat":{"id":99},"date":1}`, `{"type":"channel","chat":{"id":99},"message_id":3,"date":1}`} {
 		t.Run(origin, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -232,6 +236,7 @@ func TestApprovalCommandForwardOrigin(t *testing.T) {
 }
 
 func TestApprovalRegisteredCommandClockCorrection(t *testing.T) {
+	t.Parallel()
 	for _, skew := range []time.Duration{10 * time.Minute, -10 * time.Minute} {
 		t.Run(skew.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -287,6 +292,7 @@ func TestApprovalRegisteredCommandClockCorrection(t *testing.T) {
 }
 
 func TestApprovalCommandStrangerFlood(t *testing.T) {
+	t.Parallel()
 	for _, auditFails := range []bool{false, true} {
 		t.Run(strconv.FormatBool(auditFails), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -360,6 +366,7 @@ func TestApprovalCommandStrangerFlood(t *testing.T) {
 }
 
 func TestApprovalCommandAuthenticatedFlood(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"forwarded", "redelivered", "unknown_command"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newCallbackFixture(t)
@@ -396,6 +403,7 @@ func TestApprovalCommandAuthenticatedFlood(t *testing.T) {
 }
 
 func TestApprovalCommandIdlePollFlush(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		a := &commandAudit{}

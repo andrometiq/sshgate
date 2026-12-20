@@ -118,6 +118,7 @@ const (
 // SA-11's replay rows (r5.4): every command applied twice, right after
 // itself at the same instant, meets exactly its row.
 func TestReplayRows(t *testing.T) {
+	t.Parallel()
 	type setup func(r *rig) (string, ap.Command)
 	pending := func(r *rig) string { return r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60)) }
 	approved := func(r *rig) string { k := pending(r); r.approve(k); return k }

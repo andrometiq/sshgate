@@ -293,6 +293,7 @@ func decodeSignedWireCmd(t *testing.T, wire string) string {
 }
 
 func TestAdminUpdateGateDispatchesUnchangedBinary(t *testing.T) {
+	t.Parallel()
 	staged := append([]byte("ELF-STAGED-GATE-UNIQUE-SENTINEL-BYTES-"), bytes.Repeat([]byte("A"), 4096)...)
 	stagedSum := sha256.Sum256(staged)
 	wantHash := hex.EncodeToString(stagedSum[:])
@@ -375,6 +376,7 @@ func TestAdminUpdateGateDispatchesUnchangedBinary(t *testing.T) {
 }
 
 func TestAdminUpdateGateStagedChangedCommitsU7(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		mutate func(t *testing.T, path string)
@@ -486,6 +488,7 @@ func TestAdminUpdateGateStagedChangedCommitsU7(t *testing.T) {
 }
 
 func TestAdminUpdateGateAdmissionBounds(t *testing.T) {
+	t.Parallel()
 	refuseCases := []struct {
 		name  string
 		setup func(t *testing.T, path string)
@@ -601,6 +604,7 @@ func TestAdminUpdateGateAdmissionBounds(t *testing.T) {
 }
 
 func TestAdminRevokeSucceededAndMaxOutputOne(t *testing.T) {
+	t.Parallel()
 	const revokeReceipt = "SSHGATE_REVOKED lines=1 dir=removed\n"
 	for _, tc := range []struct {
 		name           string
@@ -692,6 +696,7 @@ func TestAdminRevokeSucceededAndMaxOutputOne(t *testing.T) {
 }
 
 func TestAdminLoweredRowsCommitAndReload(t *testing.T) {
+	t.Parallel()
 	staged := []byte("staged gate bytes for lowered rows")
 	stagedSum := sha256.Sum256(staged)
 	wantHash := hex.EncodeToString(stagedSum[:])
@@ -796,6 +801,7 @@ func TestAdminLoweredRowsCommitAndReload(t *testing.T) {
 }
 
 func TestAdminUpdateGateLargeBufferBound(t *testing.T) {
+	t.Parallel()
 	staged := []byte("staged gate bytes for semaphore bound")
 	stagedSum := sha256.Sum256(staged)
 	wantHash := hex.EncodeToString(stagedSum[:])

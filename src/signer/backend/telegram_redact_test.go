@@ -71,6 +71,7 @@ func assertNoTokenLeak(t *testing.T, where, captured string) {
 // and asserts the captured log NEVER contains the token and DOES contain
 // the redaction marker.
 func TestTelegram_GetUpdatesTransportErrorRedacted(t *testing.T) {
+	t.Parallel()
 	tb, buf, stop := newRedactBackend(t, nil)
 	stop() // kill the server: getUpdates will now fail at transport level.
 
@@ -99,6 +100,7 @@ func TestTelegram_GetUpdatesTransportErrorRedacted(t *testing.T) {
 // carry the token. We assert the returned error string is clean and
 // redacted.
 func TestTelegram_SendTransportErrorRedacted(t *testing.T) {
+	t.Parallel()
 	store := &backend.MemChatStore{}
 	if err := store.Save(allowedChatID); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -129,6 +131,7 @@ func TestTelegram_SendTransportErrorRedacted(t *testing.T) {
 // TestTelegram_GrantSendTransportErrorRedacted is the RequestGrant twin of
 // the send-path test (telegram.go: "telegram send: %w" at the grant site).
 func TestTelegram_GrantSendTransportErrorRedacted(t *testing.T) {
+	t.Parallel()
 	store := &backend.MemChatStore{}
 	if err := store.Save(allowedChatID); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -163,6 +166,7 @@ func TestTelegram_GrantSendTransportErrorRedacted(t *testing.T) {
 // fatal startup log in main.go. A transport-level getMe failure must not
 // embed the token.
 func TestTelegram_GetMeTransportErrorRedacted(t *testing.T) {
+	t.Parallel()
 	fake := newFakeTelegram(t)
 	endpoint := fake.URLPattern()
 	fake.server.Close() // dead before construction -> getMe transport error.

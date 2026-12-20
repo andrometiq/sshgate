@@ -12,6 +12,7 @@ import (
 // authorized and is absent from every other decision, a deny included even
 // though its decided_by names the denier.
 func TestViewAuthMode(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 
 	pending := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))

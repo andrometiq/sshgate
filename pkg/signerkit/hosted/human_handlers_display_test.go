@@ -27,6 +27,7 @@ func (c *displayAuditCore) Verdict(ctx context.Context, v signerkit.AuditVerdict
 }
 
 func TestHumanLegacyDisplayLabels(t *testing.T) {
+	t.Parallel()
 	if row := summarizeWithSalt(&store.Request{Commands: []byte("{")}, [32]byte{}); !row.DisplayFailed {
 		t.Fatal("malformed command storage was displayed as an approvable empty row")
 	}
@@ -52,6 +53,7 @@ func TestHumanLegacyDisplayLabels(t *testing.T) {
 }
 
 func TestHumanLegacyDisplayFailure(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s, ctx, _, now := voteChallengeFixture(t, false)
 	h := s.Human

@@ -7,7 +7,6 @@ import (
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/src/redact"
-	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 )
 
 // updateHashFixture is a valid 64-lowercase-hex SHA-256 (a fake, publish-safe
@@ -213,7 +212,7 @@ func TestFormatApprovalMessage_UpdateRevealUnaffected(t *testing.T) {
 func TestFormatApprovalMessage_UpdateHashRawUnderRealRuleset(t *testing.T) {
 	t.Parallel()
 	salt := [32]byte{0x5f}
-	rules := redactrules.Combined()
+	rules := cachedInternalRedactRules()
 	req := signerkit.ApprovalRequest{
 		RequestID: "r_update_realrules",
 		Commands: []signerkit.CommandReq{

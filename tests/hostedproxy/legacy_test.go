@@ -18,6 +18,7 @@ import (
 )
 
 func TestHostedV1RecordedParity(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/legacy-a8fc4d5.json")
 	if err != nil {
 		t.Fatal(err)
@@ -121,6 +122,7 @@ func TestHostedV1RecordedParity(t *testing.T) {
 }
 
 func TestHostedRefusesNet(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	backend := &sk.HostedServerBackend{BaseURL: "https://signer.example", APIKey: "key", ClientID: "client", HTTPClient: &http.Client{Transport: fixtureTransport(func(*http.Request) (*http.Response, error) { calls++; t.Error("Net reached HTTP"); return nil, io.EOF })}}
 	channel, err := backend.Request(context.Background(), sk.ApprovalRequest{RequestID: "net", Commands: []sk.CommandReq{{Server: "web", Cmd: "cat /etc/hosts", TTLSec: 60, Net: true}}})

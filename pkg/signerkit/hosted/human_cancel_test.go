@@ -103,6 +103,7 @@ func outboxRows(t *testing.T, db *sqlitestore.DB) map[string]string {
 }
 
 func TestHumanCancelRefusesNonAdmin(t *testing.T) {
+	t.Parallel()
 	f := newCancelV1Fixture(t, 1)
 	submitApproval(t, f.e, 1)
 	v2 := readApproval(t, f.db, 1)
@@ -126,6 +127,7 @@ func TestHumanCancelRefusesNonAdmin(t *testing.T) {
 // r5.8: after a route cancel, an operator's vote gets today's 409 and exactly
 // one inert vote_refused{canceled} line, and the row is unchanged.
 func TestHumanCancelV1ThenVoteIsInert(t *testing.T) {
+	t.Parallel()
 	f := newCancelV1Fixture(t, 2)
 	ctx := context.Background()
 	token, err := f.s.Human.issueVoteChallenge(alignVoteSession(f.s, ctx, f.now), legacyVoteBinding(f.row, "operator"), *f.row.ExpiresAt)
@@ -176,6 +178,7 @@ func TestHumanCancelV1ThenVoteIsInert(t *testing.T) {
 
 // E4c: a cancel does not wait for an unaudited vote, and records it as evidence.
 func TestHumanCancelV1WithUnauditedVote(t *testing.T) {
+	t.Parallel()
 	f := newCancelV1Fixture(t, 1)
 	ctx := context.Background()
 	if _, _, err := f.db.PrepareVote(ctx, &store.Vote{RequestID: "r-cancel", Operator: "operator", Decision: store.DecisionApprove, AuthnMethod: "session", TS: f.now}); err != nil {
@@ -214,6 +217,7 @@ func (c *mintRaceCore) SignApproved(cmds []signerkit.HostedSignCommand, _ time.T
 }
 
 func TestHumanCancelV1RacingMintDiscardsSignatures(t *testing.T) {
+	t.Parallel()
 	f := newCancelV1Fixture(t, 1)
 	ctx := alignVoteSession(f.s, context.Background(), f.now)
 	core := &mintRaceCore{}
@@ -238,6 +242,7 @@ func TestHumanCancelV1RacingMintDiscardsSignatures(t *testing.T) {
 
 // An operator's ordinary deny keeps its veto; it is not an admin cancel.
 func TestHumanOrdinaryDenyStillVetoes(t *testing.T) {
+	t.Parallel()
 	f := newCancelV1Fixture(t, 2)
 	f.s.Human.Cfg.ApprovalPolicy.DenyVeto = true
 	ctx := alignVoteSession(f.s, context.Background(), f.now)
@@ -279,6 +284,7 @@ func newCancelV2Fixture(t *testing.T, file bool) (*Server, *ApprovalV2Engine, *s
 }
 
 func TestHumanCancelV2(t *testing.T) {
+	t.Parallel()
 	s, e, db := newCancelV2Fixture(t, false)
 	submitApproval(t, e, 1)
 	row := readApproval(t, db, 1)
@@ -333,6 +339,7 @@ func TestHumanCancelV2(t *testing.T) {
 // r5.1: two sub_principals with one request_id are two rows; a cancel acts on
 // exactly the one its handle names.
 func TestHumanCancelV2SameRequestIDTwoPrincipals(t *testing.T) {
+	t.Parallel()
 	s, e, db := newCancelV2Fixture(t, false)
 	ctx := context.Background()
 	keys := []sqlitestore.V2Key{{ClientID: "client", SubPrincipal: "local-uid:1000", RequestID: approvalKey(1).RequestID}, {ClientID: "client", SubPrincipal: "local-uid:1001", RequestID: approvalKey(1).RequestID}}
@@ -373,6 +380,7 @@ func TestHumanCancelV2SameRequestIDTwoPrincipals(t *testing.T) {
 // E21 with A10's classifier: a held writer makes the v2 cancel answer 503 with
 // the row byte-unchanged; the resend after release succeeds.
 func TestHumanCancelV2HeldWriterLock(t *testing.T) {
+	t.Parallel()
 	s, e, db := newCancelV2Fixture(t, true)
 	submitApproval(t, e, 1)
 	row := readApproval(t, db, 1)
@@ -411,6 +419,7 @@ func (cancelGetUserBusyStore) GetUser(context.Context, string) (*store.User, err
 
 // A busy role read: v2 answers 503; v1 keeps today's 500.
 func TestHumanCancelBusyRoleRead(t *testing.T) {
+	t.Parallel()
 	s, e, db := newCancelV2Fixture(t, false)
 	submitApproval(t, e, 1)
 	row := readApproval(t, db, 1)
@@ -429,6 +438,7 @@ func TestHumanCancelBusyRoleRead(t *testing.T) {
 // A plan_hash mismatch answers "view changed" even when Clock changed the
 // record in the same call (the Clock part still commits).
 func TestHumanCancelV2StalePlanWithClockChange(t *testing.T) {
+	t.Parallel()
 	s, e, db := newCancelV2Fixture(t, false)
 	clock := e.config.Clock.(interface{ Advance(time.Duration) })
 	submitApproval(t, e, 1)
@@ -448,6 +458,7 @@ func TestHumanCancelV2StalePlanWithClockChange(t *testing.T) {
 // With no engine generation running, a v2 cancel answers the uniform
 // "approvals unavailable", not a busy retry.
 func TestHumanCancelV2NoEngine(t *testing.T) {
+	t.Parallel()
 	s, e, db := newCancelV2Fixture(t, false)
 	submitApproval(t, e, 1)
 	row := readApproval(t, db, 1)

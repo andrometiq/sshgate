@@ -19,6 +19,7 @@ import (
 )
 
 func TestFileStoreGrantBurst(t *testing.T) {
+	t.Parallel()
 	for _, report := range []bool{true, false} {
 		t.Run(map[bool]string{true: "claimed-reported", false: "unclaimed"}[report], func(t *testing.T) {
 			e, clock, _, _ := fileEngineFixture(t)
@@ -245,6 +246,7 @@ func (s *timedFileStore) Commit(key string, rec ap.R1) error {
 }
 
 func TestFileStoreGrantStress(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("one simulated hour on disk and tmpfs")
 	}

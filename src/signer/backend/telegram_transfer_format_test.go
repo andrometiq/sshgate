@@ -12,6 +12,7 @@ import (
 // src/dest LABELS carried in the request (which the daemon sources from its
 // registry, never the MCP alias), plus the paths, mode, and xferID.
 func TestFormatTransferApprovalMessage_LabelsFromRegistry(t *testing.T) {
+	t.Parallel()
 	req := signerkit.TransferApprovalRequest{
 		RequestID: "t_fmt",
 		XferID:    "AQ4bKDVCT1xpdoOQnaq3xA",
@@ -44,6 +45,7 @@ func TestFormatTransferApprovalMessage_LabelsFromRegistry(t *testing.T) {
 // embedded newline (a banner-line-forging attempt) renders as <malformed>, and
 // the forged line never appears.
 func TestFormatTransferApprovalMessage_NewlineCollapsed(t *testing.T) {
+	t.Parallel()
 	req := signerkit.TransferApprovalRequest{
 		RequestID: "t_evil",
 		XferID:    "abc",
@@ -67,6 +69,7 @@ func TestFormatTransferApprovalMessage_NewlineCollapsed(t *testing.T) {
 // TestFormatTransferApprovalMessage_MalformedFPCollapsed: a fingerprint with an
 // embedded newline collapses to <malformed>.
 func TestFormatTransferApprovalMessage_MalformedFPCollapsed(t *testing.T) {
+	t.Parallel()
 	req := signerkit.TransferApprovalRequest{
 		RequestID: "t_fp",
 		XferID:    "abc",
@@ -87,6 +90,7 @@ func TestFormatTransferApprovalMessage_MalformedFPCollapsed(t *testing.T) {
 // TestFormatRegisterApprovalMessage renders the host label, the truncated fp,
 // and the two public key lines; a newline-bearing key collapses to <malformed>.
 func TestFormatRegisterApprovalMessage(t *testing.T) {
+	t.Parallel()
 	req := signerkit.RegisterApprovalRequest{
 		RequestID: "r_fmt",
 		HostFP:    "SHA256:9Zt7Xhost-example-dest-fp-1111111111111cd",

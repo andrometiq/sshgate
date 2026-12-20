@@ -63,6 +63,7 @@ func (store *rosterCadenceStore) ReconcilePendingAttainability(context.Context, 
 }
 
 func TestRosterWorkerCompletionCadenceUsesFakeClock(t *testing.T) {
+	t.Parallel()
 	base := time.Unix(30_000, 0).UTC()
 	clock := &rosterCadenceClock{now: base}
 	const sweepDuration = 7 * time.Second
@@ -109,6 +110,7 @@ func (store *policyFetchSpy) Lookup(context.Context, policystore.Key, policystor
 }
 
 func TestPolicyGETUsesExactlyOneFetchAndNoLookup(t *testing.T) {
+	t.Parallel()
 	requestID := "pm_11111111111111111111111111111111"
 	core := newTestPolicyCore(t)
 	body, err := policywire.MarshalResponse(policywire.Response{
@@ -152,6 +154,7 @@ func TestPolicyGETUsesExactlyOneFetchAndNoLookup(t *testing.T) {
 }
 
 func TestPolicyReviewSaltIsIndependentAcrossEngineInstancesAndNotPersisted(t *testing.T) {
+	t.Parallel()
 	core := newTestPolicyCore(t)
 	rule := redact.CompileRule("review-test", "review test", `(<review>)`, []string{"<review>"}, 1, 1, 32)
 	salts := [][32]byte{{1}, {2}}
@@ -197,6 +200,7 @@ func TestPolicyReviewSaltIsIndependentAcrossEngineInstancesAndNotPersisted(t *te
 }
 
 func TestPolicyPendingAndVoteRecoveryReuseOneLeaseForEightAttempts(t *testing.T) {
+	t.Parallel()
 	for _, crashPoint := range []PolicyFaultPoint{PolicyFaultAfterVoteAcknowledged, PolicyFaultAfterVoteAudit} {
 		t.Run(string(crashPoint), func(t *testing.T) {
 			database, store, core, audit, input := newHostedPolicyHarness(t, 1)

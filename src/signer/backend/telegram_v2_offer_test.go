@@ -43,6 +43,7 @@ func liveDraft(n int) ap.ApprovalDraft {
 // message bound, every handle once and in order, the one button under the
 // last part; the confirm cancels them all and reports each (gap ruling #30).
 func TestDenyAllAtTheLiveCap(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		counts []int
@@ -116,6 +117,7 @@ func TestDenyAllAtTheLiveCap(t *testing.T) {
 // A command in an edited message or a channel post never reaches the gate:
 // nothing is sent, audited or changed.
 func TestQueueCommandsIgnoreEditsAndChannelPosts(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"/pending", "/deny_all", "/cancel " + handleOf(st.PrincipalA, 1)} {
 		for _, field := range []string{"edited_message", "channel_post", "edited_channel_post"} {
 			t.Run(command+"/"+field, func(t *testing.T) {
@@ -157,6 +159,7 @@ func TestQueueCommandsIgnoreEditsAndChannelPosts(t *testing.T) {
 // A stranger's v:x tap stops at the poller's user check: answered "not
 // authorized", nothing consumed or audited, and the owner's tap still works.
 func TestSnapshotConfirmStrangerTap(t *testing.T) {
+	t.Parallel()
 	f := newCallbackFixture(t)
 	a := &commandAudit{}
 	f.backend.CommandAudit = a
@@ -179,6 +182,7 @@ func TestSnapshotConfirmStrangerTap(t *testing.T) {
 // A forwarded /pending, /deny_all or /cancel that arrives through the poller,
 // marked only by forward_origin, is refused and audited before its handler.
 func TestQueueCommandsForwardOriginAtIntake(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"/pending", "/deny_all", "/cancel " + handleOf(st.PrincipalA, 1)} {
 		t.Run(command, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -227,6 +231,7 @@ func TestQueueCommandsForwardOriginAtIntake(t *testing.T) {
 // record's card, which its actor edits to "Approval: canceled" with the
 // buttons removed (E49).
 func TestSnapshotConfirmEditsTheCard(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		f.start(t)
@@ -254,6 +259,7 @@ func TestSnapshotConfirmEditsTheCard(t *testing.T) {
 // each waits at least retry_after, at most twice it, and never past the 60 s
 // budget, and they differ.
 func TestApprovalEditStatusSpreadsRetries(t *testing.T) {
+	t.Parallel()
 	for _, retryAfter := range []int{2, 50} {
 		t.Run(fmt.Sprint(retryAfter), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -307,6 +313,7 @@ func TestApprovalEditStatusSpreadsRetries(t *testing.T) {
 // burst instead of being lost (E50): every message is retried once and
 // arrives, in order.
 func TestSnapshotOfferAndReportWaitOutRateLimits(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		for n := 1; n <= 60; n++ {
@@ -359,6 +366,7 @@ func rateLimitedAPI(api *legacyBotAPI, until time.Time) *int {
 // budget: only that one fails; the rest wait out the chat's 429 before their
 // own budget starts and make no call inside it (R1, E50).
 func TestApprovalBurstsQueuedBehindALongRateLimit(t *testing.T) {
+	t.Parallel()
 	for _, seconds := range []int{61, 90, 300} {
 		t.Run(fmt.Sprint(seconds), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -395,6 +403,7 @@ func TestApprovalBurstsQueuedBehindALongRateLimit(t *testing.T) {
 // queued bursts wait on the chat's timer, not on the policy lock: a goroutine
 // parked on a mutex would stop synctest's clock.
 func TestApprovalRequestsQueuedBehindALongRateLimit(t *testing.T) {
+	t.Parallel()
 	for _, seconds := range []int{61, 90, 300} {
 		t.Run(fmt.Sprint(seconds), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -451,6 +460,7 @@ func TestApprovalRequestsQueuedBehindALongRateLimit(t *testing.T) {
 // The chat's not-before time only moves later, and Telegram's untrusted
 // retry_after holds bursts back for at most maxChatWait.
 func TestChatLimitWaits(t *testing.T) {
+	t.Parallel()
 	limit429 := func(seconds int) error {
 		return &tgbotapi.Error{Code: 429, Message: "retry", ResponseParameters: tgbotapi.ResponseParameters{RetryAfter: seconds}}
 	}
@@ -492,6 +502,7 @@ func TestChatLimitWaits(t *testing.T) {
 // out that 429 once it holds the lock, before its budget starts, instead of
 // calling into the window (real time: a 2 s wait).
 func TestApprovalBurstWaitsOutTheChatLimitInsideTheLock(t *testing.T) {
+	t.Parallel()
 	legacy, api, _ := legacyNotifierFixture(t)
 	backend := legacy.backend
 	backend.logger = log.New(io.Discard, "", 0)
@@ -550,6 +561,7 @@ func TestApprovalBurstWaitsOutTheChatLimitInsideTheLock(t *testing.T) {
 // A burst held back by a known chat wait while another holds the lock ends
 // when its context does, without waiting for the lock.
 func TestApprovalBurstCancelledWhileTheChatWaits(t *testing.T) {
+	t.Parallel()
 	legacy, _, _ := legacyNotifierFixture(t)
 	backend := legacy.backend
 	backend.commandRefusals.chatLimit.note(&tgbotapi.Error{Code: 429, ResponseParameters: tgbotapi.ResponseParameters{RetryAfter: 300}})
@@ -577,6 +589,7 @@ func TestApprovalBurstCancelledWhileTheChatWaits(t *testing.T) {
 // A spent offer's button is removed without the policy lock, so a tap on it
 // does not hold a notification worker behind a card burst (R2).
 func TestSnapshotRetireNeedsNoPolicyLock(t *testing.T) {
+	t.Parallel()
 	f := newCallbackFixture(t)
 	f.submit(t, st.PrincipalA, 1)
 	f.backend.dispatch(commandUpdate(1, "/cancel "+handleOf(st.PrincipalA, 1)))
@@ -611,6 +624,7 @@ func TestSnapshotRetireNeedsNoPolicyLock(t *testing.T) {
 // A failed offer or report leaves the operator one plain line, sent through
 // the same 429-aware burst path (R4).
 func TestSnapshotSendFailureTellsTheOperator(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		for n := 1; n <= 60; n++ {

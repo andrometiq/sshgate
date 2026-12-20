@@ -248,6 +248,7 @@ func TestCustody_SignerWinsOverKey(t *testing.T) {
 // custody state is guarded by custodyMu, so the race detector must find no data
 // race and nothing panics. Signers tolerate ErrLocked (an expected outcome).
 func TestCustody_ConcurrentRotateLockSign(t *testing.T) {
+	t.Parallel()
 	priv1, _ := goldenSignerKey()
 	priv2, _ := altSignerKey()
 	d := &Daemon{Key: priv1} // nil Audit ⇒ auditLifecycle is a no-op (no file contention)
@@ -318,6 +319,7 @@ func (s *blockingSigner) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts
 // while an earlier crypto.Signer.Sign call is still capable of completing. Once
 // Lock returns, all prior mints are done and every later mint sees ErrLocked.
 func TestCustody_LockLinearizesWithInFlightSign(t *testing.T) {
+	t.Parallel()
 	priv, _ := goldenSignerKey()
 	blocked := newBlockingSigner(priv)
 	d := &Daemon{Signer: blocked}
@@ -352,6 +354,7 @@ func TestCustody_LockLinearizesWithInFlightSign(t *testing.T) {
 // TestCustody_RotateLinearizesWithInFlightSign proves RotateTo waits for an old
 // signer invocation to finish. After it returns, every new mint uses next.
 func TestCustody_RotateLinearizesWithInFlightSign(t *testing.T) {
+	t.Parallel()
 	priv1, pub1 := goldenSignerKey()
 	priv2, pub2 := altSignerKey()
 	blocked := newBlockingSigner(priv1)

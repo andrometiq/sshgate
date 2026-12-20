@@ -25,6 +25,7 @@ var scrubSalt = [32]byte{
 // commands (and the load-bearing PWD= false-positive guard) must pass
 // through unchanged.
 func TestRedactStringScrubsCommandSecrets(t *testing.T) {
+	t.Parallel()
 	ruleset := rules.Combined()
 
 	cases := []struct {
@@ -73,6 +74,7 @@ func TestRedactStringScrubsCommandSecrets(t *testing.T) {
 
 // TestRedactStringEdgeCases pins the fast-path / fail-open contract.
 func TestRedactStringEdgeCases(t *testing.T) {
+	t.Parallel()
 	ruleset := rules.Combined()
 
 	// Empty string: input + ok=true, no work.
@@ -101,6 +103,7 @@ func TestRedactStringEdgeCases(t *testing.T) {
 // the only guarantee required (cross-log correlation is explicitly out of
 // scope).
 func TestRedactStringDeterministic(t *testing.T) {
+	t.Parallel()
 	ruleset := rules.Combined()
 	cmd := `export GITHUB_TOKEN=ghp_abcd1234efgh`
 
@@ -126,6 +129,7 @@ func TestRedactStringDeterministic(t *testing.T) {
 // will start failing, prompting a deliberate update) rather than being
 // silently assumed already fixed.
 func TestRedactStringMysqlFlagGapXFAIL(t *testing.T) {
+	t.Parallel()
 	ruleset := rules.Combined()
 	cmd := `mysql -psecretpassword -h db`
 

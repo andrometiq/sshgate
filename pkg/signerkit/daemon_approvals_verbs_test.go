@@ -10,6 +10,7 @@ import (
 )
 
 func TestApprovalReservedVerbDrift(t *testing.T) {
+	t.Parallel()
 	if ap.AdminVerbPrefix != "SSHGATE_" || ap.TransferVerbPrefix != xferwire.VerbPrefix {
 		t.Fatal("approvalplan reserved prefixes drifted from signer/gate prefixes")
 	}

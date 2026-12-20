@@ -14,6 +14,7 @@ import (
 )
 
 func TestFileStoreAcquisitionFatal(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"parent", "path", "symlink", "mode", "special-mode", "uid", "busy"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
@@ -69,6 +70,7 @@ func TestFileStoreAcquisitionFatal(t *testing.T) {
 }
 
 func TestFileStoreReloadRecoverable(t *testing.T) {
+	t.Parallel()
 	s, path := fileStore(t)
 	if err := unix.Mkfifo(filepath.Join(path, "unexpected"), 0600); err != nil {
 		t.Fatal(err)
@@ -94,6 +96,7 @@ func TestFileStoreReloadRecoverable(t *testing.T) {
 }
 
 func TestFileStoreInitialLoadRecoverable(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "approvals")
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)

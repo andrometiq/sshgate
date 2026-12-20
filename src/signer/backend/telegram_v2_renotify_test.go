@@ -49,6 +49,7 @@ func sentCards(calls []approvalAPICall) (parts, cards int) {
 }
 
 func TestRenotifyCommandRetiresCardAndSendsReplacement(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		a := &commandAudit{}
@@ -89,6 +90,7 @@ func TestRenotifyCommandRetiresCardAndSendsReplacement(t *testing.T) {
 }
 
 func TestRenotifyCommandGateChangesNothingAndAudits(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, reason string
 		change       func(*TelegramBackend, *tgbotapi.Message)
@@ -133,6 +135,7 @@ func TestRenotifyCommandGateChangesNothingAndAudits(t *testing.T) {
 }
 
 func TestRenotifyCommandAmbiguousRequestID(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		a := &commandAudit{}
@@ -174,6 +177,7 @@ func TestRenotifyCommandAmbiguousRequestID(t *testing.T) {
 }
 
 func TestRenotifyCommandWhileRecovering(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		a := &commandAudit{}
@@ -202,6 +206,7 @@ func TestRenotifyCommandWhileRecovering(t *testing.T) {
 // E64 without a clock: the update_id cut, not the wall clock, drops the
 // redelivered /renotify; a later one on an uncertain record is accepted.
 func TestRenotifyCommandUncertainRecordClockCorrection(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		a := &commandAudit{}

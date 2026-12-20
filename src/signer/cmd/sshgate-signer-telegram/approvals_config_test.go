@@ -8,6 +8,7 @@ import (
 )
 
 func TestApprovalsConfigDurations(t *testing.T) {
+	t.Parallel()
 	cfg, err := loadConfig(writeTOML(t, validConfig))
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +48,7 @@ func TestApprovalsConfigDurations(t *testing.T) {
 }
 
 func TestApprovalsConfigUIDs(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{`[-1]`, `[1.5]`, `["12"]`, `[4294967296]`, `12`} {
 		t.Run(value, func(t *testing.T) {
 			_, err := loadConfig(writeTOML(t, validConfig+"\n[approvals]\nallowed_uids = "+value+"\n"))
@@ -65,6 +67,7 @@ func TestApprovalsConfigUIDs(t *testing.T) {
 }
 
 func TestApprovalExplainerProviderAndWarning(t *testing.T) {
+	t.Parallel()
 	key := writeKeyFile(t, "test-key")
 	stderr, restore := captureStderr(t)
 	defer restore()

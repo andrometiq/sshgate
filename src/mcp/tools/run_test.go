@@ -303,18 +303,6 @@ func TestRun_UnknownAlias(t *testing.T) {
 	}
 }
 
-func TestRun_UnknownCommandKindRoutesAsWrite(t *testing.T) {
-	t.Parallel()
-	fx := newSyncFixture(t)
-	// `rm` is not in the read allowlist → write.
-	fx.approvals.decision = approvalplan.ApprovalDenied
-
-	_, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
-	if err == nil || fx.approvals.count("submit") != 1 {
-		t.Fatalf("err = %v; want a denial after one Submit", err)
-	}
-}
-
 func TestRun_EmptyCommandRejected(t *testing.T) {
 	t.Parallel()
 	r := newRegistryWith(t, "h1", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()})

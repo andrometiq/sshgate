@@ -17,6 +17,7 @@ import (
 )
 
 func TestStartStrangerCoalescesWithAndWithoutLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, attached := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
 			f := newCallbackFixture(t)
@@ -59,6 +60,7 @@ func TestStartStrangerCoalescesWithAndWithoutLifecycle(t *testing.T) {
 }
 
 func TestCommandRefusalCountersSaturate(t *testing.T) {
+	t.Parallel()
 	f := newCallbackFixture(t)
 	audit := &commandAudit{}
 	f.backend.CommandAudit = audit
@@ -85,6 +87,7 @@ func TestCommandRefusalCountersSaturate(t *testing.T) {
 }
 
 func TestLinkedLegacyNotifierRequiresCurrentLink(t *testing.T) {
+	t.Parallel()
 	fixed, api, artifact := legacyNotifierFixture(t)
 	n, err := NewLinkedTelegramLegacyNotifier(fixed.backend)
 	if err != nil {
@@ -130,6 +133,7 @@ type wiringBotTransport struct{ api *legacyBotAPI }
 func (t wiringBotTransport) RoundTrip(r *http.Request) (*http.Response, error) { return t.api.Do(r) }
 
 func TestTelegramConstructorWarnsForNonPrivateLink(t *testing.T) {
+	t.Parallel()
 	original := http.DefaultTransport
 	defer func() { http.DefaultTransport = original }()
 	for _, chat := range []int64{0, 42, -42, 99} {
@@ -176,6 +180,7 @@ func (failedLinkedChatStore) Load() (int64, bool, error) {
 func (failedLinkedChatStore) Save(int64) error { return errors.New("link unavailable") }
 
 func TestLinkedLegacyNotifierFailsClosedOnUnreadableLink(t *testing.T) {
+	t.Parallel()
 	if _, err := NewLinkedTelegramLegacyNotifier(nil); err == nil {
 		t.Fatal("nil backend accepted")
 	}
@@ -191,6 +196,7 @@ func TestLinkedLegacyNotifierFailsClosedOnUnreadableLink(t *testing.T) {
 }
 
 func TestStartMalformedUpdatePreservesRecovery(t *testing.T) {
+	t.Parallel()
 	for _, shape := range []string{"missing-both", "missing-chat-allowed", "missing-chat-stranger"} {
 		t.Run(shape, func(t *testing.T) {
 			f := newCallbackFixture(t)

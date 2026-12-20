@@ -11,6 +11,7 @@ import (
 // its token-safety validation: the production hook for routing the signer
 // approval bot through a reverse proxy when api.telegram.org is IP-blocked.
 func TestAPIEndpointForBase(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		base    string

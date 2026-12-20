@@ -13,6 +13,7 @@ import (
 func grants(t *testing.T, factory StoreFactory) {
 	for _, end := range []string{"revoke", "wall", "elapsed", "suspend", "restart"} {
 		t.Run(end, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t, factory)
 			n := &notifier{}
 			f.config.Notifier = n
@@ -84,6 +85,27 @@ func grants(t *testing.T, factory StoreFactory) {
 			if probe(4, st.PrincipalA).ApprovalStatus != ap.ApprovalPending {
 				t.Fatal("ended grant authorized Submit")
 			}
+			// Let any in-flight background notification settle before stepping
+			// the wall clock backwards so BurstDone cannot observe a wall time
+			// earlier than its own BurstStart (SA-11).
+			eventually(t, func() bool {
+				now := ap.Now{Wall: f.clock.Wall()}
+				for _, key := range []string{
+					ap.RecordKey(st.PrincipalA, st.ID(1)),
+					ap.RecordKey(st.PrincipalA, st.ID(2)),
+					ap.RecordKey(st.PrincipalB, st.ID(3)),
+					ap.RecordKey(st.PrincipalA, st.ID(4)),
+				} {
+					r, err := f.store.Load(key)
+					if err != nil {
+						return false
+					}
+					if ap.NotifyNext(r, now, st.Epoch(99), ap.LocalSettings).Kind != ap.NotifyNone {
+						return false
+					}
+				}
+				return true
+			})
 			f.clock.StepWall(-time.Hour)
 			if probe(5, st.PrincipalA).ApprovalStatus != ap.ApprovalPending {
 				t.Fatal("wall rollback revived grant")

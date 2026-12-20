@@ -58,6 +58,7 @@ func jobStore(t *testing.T) (*Local, *JobStore, string) {
 }
 
 func TestJobStoreRoundTrip(t *testing.T) {
+	t.Parallel()
 	local, s, dir := jobStore(t)
 	job := storeJob(t, 1, false)
 	if err := s.Commit(job); err != nil {
@@ -119,6 +120,7 @@ func TestJobStoreRoundTrip(t *testing.T) {
 }
 
 func TestJobQuarantine(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"json", "noncanonical", "version", "wrong-key", "oversize"} {
 		t.Run(kind, func(t *testing.T) {
 			local, s, dir := jobStore(t)
@@ -174,6 +176,7 @@ func TestJobQuarantine(t *testing.T) {
 }
 
 func TestJobStoreHygiene(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"unknown-name", "bad-padding", "short-key", "uppercase-key", "symlink", "directory", "fifo", "mode", "hardlink"} {
 		t.Run(kind, func(t *testing.T) {
 			local, s, dir := jobStore(t)
@@ -224,6 +227,7 @@ func TestJobStoreHygiene(t *testing.T) {
 }
 
 func TestJobOrphanTemps(t *testing.T) {
+	t.Parallel()
 	local, s, dir := jobStore(t)
 	s.Close()
 	path := filepath.Join(dir, ".tmp-"+strings.Repeat("a", 24))
@@ -250,6 +254,7 @@ func TestJobOrphanTemps(t *testing.T) {
 }
 
 func TestJobCommitRefusalAndUncertainty(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"refused", "uncertain-absent", "uncertain-landed", "remove-uncertain"} {
 		t.Run(kind, func(t *testing.T) {
 			local, s, _ := jobStore(t)
@@ -322,6 +327,7 @@ func TestJobCommitRefusalAndUncertainty(t *testing.T) {
 }
 
 func TestJobStoreMaximumBodies(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	job := storeJob(t, 1, true)
 	body := bytes.Repeat([]byte{0xff, '<', 0xfe, '>', '&', 0, 0xc3, 0x80}, ap.MaxJobOutputBytes/64/8)
@@ -366,6 +372,7 @@ func TestJobStoreMaximumBodies(t *testing.T) {
 }
 
 func TestJobStoreBodyRemoval(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	job := storeJob(t, 1, false)
 	body := bytes.Repeat([]byte("output"), 1024)
@@ -416,6 +423,7 @@ func TestJobStoreBodyRemoval(t *testing.T) {
 }
 
 func TestJobOrphanChild(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("EXECUTOR_ORPHAN_PATH")
 	if path == "" {
 		return
@@ -429,6 +437,7 @@ func TestJobOrphanChild(t *testing.T) {
 }
 
 func TestJobStoreAuthorityRestart(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"wrong_token", "missing_live_token", "missing_final_at", "live_final_at", "missing_owed_token", "missing_body_token", "settled_no_token", "never_owed_no_token"} {
 		t.Run(kind, func(t *testing.T) {
 			local, store, dir := jobStore(t)

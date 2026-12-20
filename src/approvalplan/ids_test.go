@@ -9,6 +9,7 @@ import (
 )
 
 func TestRequestIDs(t *testing.T) {
+	t.Parallel()
 	for range 1000 {
 		id, err := NewRequestID(rand.Reader)
 		if err != nil || !ValidRequestID(id) {
@@ -30,6 +31,7 @@ func TestRequestIDs(t *testing.T) {
 }
 
 func TestShortGrammars(t *testing.T) {
+	t.Parallel()
 	h, err := NewCardHandle(rand.Reader)
 	if err != nil || !ValidCardHandle(h) || len("v:a:"+h+":"+strings.Repeat("0", ChallengeLen)) > 35 {
 		t.Fatalf("card handle %q, %v", h, err)
@@ -98,6 +100,7 @@ type failingReader struct{}
 func (failingReader) Read([]byte) (int, error) { return 0, errors.New("no entropy") }
 
 func TestMintersPropagateReaderErrors(t *testing.T) {
+	t.Parallel()
 	if _, err := NewRequestID(failingReader{}); err == nil || !strings.Contains(err.Error(), "no entropy") {
 		t.Fatalf("NewRequestID error = %v", err)
 	}

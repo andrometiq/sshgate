@@ -59,6 +59,7 @@ func (m commandMinter) Mint(c context.Context, p ap.ApprovalPlanV1, at time.Time
 }
 
 func TestCommandJobRealLifecycleReports(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		mode       string
 		dispatches int
@@ -186,6 +187,7 @@ func lifecycleWireError(err error) error {
 }
 
 func TestCommandJobRealLifecycleTerminalClaims(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"grant_not_live", "execution_reported"} {
 		t.Run(mode, func(t *testing.T) {
 			s, store, _, request := commandFixture(t)

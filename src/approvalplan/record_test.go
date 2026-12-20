@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -39,10 +41,7 @@ func frozenR1(t testing.TB, plan ApprovalPlanV1, n int, rationaleRedacted string
 	return R1{Header: h, Payload: &R1Payload{Plan: plan, ReviewSnapshot: review}}
 }
 
-// maxAssist is a valid AssistResult as close to MaxAssistBytes as escaped
-// text gets it: a full summary of '<', then effects of '<', the last one cut
-// to fit.
-func maxAssist() AssistResult {
+var maxAssistCached = sync.OnceValue(func() AssistResult {
 	a := AssistResult{
 		Alignment: AlignmentMismatch, Summary: strings.Repeat("<", MaxAssistSummaryBytes),
 		Model: strings.Repeat("m", MaxAssistModelBytes), PromptVersion: strings.Repeat("p", MaxAssistPromptVersion),
@@ -59,6 +58,15 @@ func maxAssist() AssistResult {
 			}
 		}
 	}
+	return a
+})
+
+// maxAssist is a valid AssistResult as close to MaxAssistBytes as escaped
+// text gets it: a full summary of '<', then effects of '<', the last one cut
+// to fit.
+func maxAssist() AssistResult {
+	a := maxAssistCached()
+	a.Effects = slices.Clone(a.Effects)
 	return a
 }
 
@@ -193,6 +201,7 @@ func worstR1s(t testing.TB) map[string]R1 {
 }
 
 func TestR1WorstCaseWithinBound(t *testing.T) {
+	t.Parallel()
 	for name, frozen := range worstR1s(t) {
 		if _, err := EncodeR1(frozen); err != nil {
 			t.Fatalf("%s: frozen record: %v", name, err)
@@ -224,6 +233,7 @@ func TestR1WorstCaseWithinBound(t *testing.T) {
 }
 
 func TestR1ReservationCoversEveryFixture(t *testing.T) {
+	t.Parallel()
 	for _, f := range fixtures() {
 		if f.plan.Kind == KindRegisterTransferKey {
 			continue
@@ -244,6 +254,7 @@ func TestR1ReservationCoversEveryFixture(t *testing.T) {
 // 200-byte write with a 500-byte reason and checks that 256 of them, the
 // local live cap, reserve at most half the payload budget (SA-9).
 func TestR1ReservationSmallRecordBudget(t *testing.T) {
+	t.Parallel()
 	d := jobDraft(idOne, strings.Repeat("r", MaxRationaleBytes), CoordinatorExecutor,
 		step(1, RouteSignedWrite, strings.Repeat("w", 200), 60, route("web-1", fpA)))
 	frozen := frozenR1(t, freeze(d, "local-uid:1000", ""), 1, strings.Repeat("r", MaxRationaleBytes), reviewOfSize(4096))
@@ -255,6 +266,7 @@ func TestR1ReservationSmallRecordBudget(t *testing.T) {
 }
 
 func TestShedMaxCoversWorstShedRecord(t *testing.T) {
+	t.Parallel()
 	for name, frozen := range worstR1s(t) {
 		g := grown(t, frozen)
 		shed := Shed(g)
@@ -279,6 +291,7 @@ func TestShedMaxCoversWorstShedRecord(t *testing.T) {
 func (a AssistBound) ptr() *AssistBound { return &a }
 
 func TestShedKeepsTheHeader(t *testing.T) {
+	t.Parallel()
 	frozen := frozenR1(t, fixtures()[0].plan, 1, "Restart nginx [hidden]", reviewOK)
 	full := grown(t, frozen)
 	full.Header.Outbox, full.Header.AuditedThrough = nil, full.Header.OutboxSeq
@@ -324,6 +337,7 @@ func keys(m map[string]json.RawMessage) []string {
 }
 
 func TestRequiredApprovalsBounds(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{0, -1, MaxRequiredApprovals + 1} {
 		rec := frozenR1(t, fixtures()[0].plan, n, "x", reviewOK)
 		if _, err := EncodeR1(rec); codeOf(err) != CodeInvalidRequest || fieldOf(err) != "required_approvals" {
@@ -342,6 +356,7 @@ func TestRequiredApprovalsBounds(t *testing.T) {
 }
 
 func TestDecodeR1Refusals(t *testing.T) {
+	t.Parallel()
 	frozen := frozenR1(t, fixtures()[1].plan, 1, "x", reviewOK)
 	good, err := EncodeR1(frozen)
 	if err != nil {
@@ -410,6 +425,7 @@ func TestDecodeR1Refusals(t *testing.T) {
 }
 
 func TestRecordKeys(t *testing.T) {
+	t.Parallel()
 	a, b := RecordKey("local-uid:1000", idOne), RecordKey("local-uid:1001", idOne)
 	if a == b || RecordHandle(a) == RecordHandle(b) {
 		t.Fatal("two principals with one request ID share a key or handle")
@@ -434,6 +450,7 @@ func TestRecordKeys(t *testing.T) {
 }
 
 func TestOutboxMax(t *testing.T) {
+	t.Parallel()
 	rec := frozenR1(t, fixtures()[0].plan, 1, "x", reviewOK)
 	if got, want := OutboxMax(rec), 1+VoteSlack+123; got != want {
 		t.Fatalf("OutboxMax = %d, want %d", got, want)
@@ -474,6 +491,7 @@ func worstJob(t testing.TB) R2 {
 }
 
 func TestR2WorstCaseWithinBound(t *testing.T) {
+	t.Parallel()
 	job := worstJob(t)
 	nonBody := job
 	nonBody.Steps = nil
@@ -511,6 +529,7 @@ func TestR2WorstCaseWithinBound(t *testing.T) {
 }
 
 func TestR2Refusals(t *testing.T) {
+	t.Parallel()
 	base := func() R2 {
 		d := *fixtures()[0].draft
 		h, _ := DraftHash(d)
@@ -560,6 +579,7 @@ func TestR2Refusals(t *testing.T) {
 }
 
 func TestR2ReservationScalesWithOutput(t *testing.T) {
+	t.Parallel()
 	d := *fixtures()[0].draft
 	none, full := R2Reservation(d, 0), R2Reservation(d, MaxJobOutputBytes)
 	if full-none != 4*((MaxJobOutputBytes+2)/3) {
@@ -571,6 +591,7 @@ func TestR2ReservationScalesWithOutput(t *testing.T) {
 }
 
 func TestFinalReportMatchesItsSteps(t *testing.T) {
+	t.Parallel()
 	encode := func(f func(*FinalReport)) error {
 		rec := stateR1(t)
 		fr := *rec.Header.FinalReport
@@ -620,6 +641,7 @@ func TestFinalReportMatchesItsSteps(t *testing.T) {
 }
 
 func TestShedLimitsAtTheCodec(t *testing.T) {
+	t.Parallel()
 	rec := Shed(stateR1(t))
 	h := &rec.Header
 	h.Outbox = []OutboxEvent{{Seq: 7, Kind: "report"}, {Seq: 8, Kind: "invalid_report", Replay: true}, {Seq: 9, Kind: "invalid_report", Replay: true}}
@@ -644,6 +666,7 @@ func TestShedLimitsAtTheCodec(t *testing.T) {
 // across all record shapes, quorums, step counts, shed states, and invalid raw
 // JSON inputs.
 func TestR1ReservationExactEquivalence(t *testing.T) {
+	t.Parallel()
 	check := func(name string, rec R1) {
 		t.Helper()
 		b, err := json.Marshal(grownR1(rec))
@@ -690,6 +713,7 @@ func TestR1ReservationExactEquivalence(t *testing.T) {
 // checks that each such record still encodes, which the codec allows only
 // within its reservation.
 func TestR1ReservationCoversVariedFields(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(7, 11))
 	frozens := []R1{frozenR1(t, fixtures()[0].plan, 1, "x", reviewOK), frozenR1(t, fixtures()[8].plan, 3, "x", reviewOK)}
 	for name, f := range worstR1s(t) {
@@ -741,6 +765,7 @@ func TestR1ReservationCoversVariedFields(t *testing.T) {
 }
 
 func TestR2RefusesTransientCodesAsSettlement(t *testing.T) {
+	t.Parallel()
 	base := func() R2 {
 		d := *fixtures()[0].draft
 		h, _ := DraftHash(d)
@@ -809,6 +834,7 @@ func expectR2Refused(t *testing.T, name string, j R2) {
 }
 
 func TestR2OutputWithinTheDraftAndReservation(t *testing.T) {
+	t.Parallel()
 	j := smallCapJob(t, 1)
 	if got := PermittedOutputBytes(j.Draft); got != 2 {
 		t.Fatalf("PermittedOutputBytes = %d, want 2 (one step, two streams of 1 byte)", got)
@@ -844,6 +870,7 @@ func TestR2OutputWithinTheDraftAndReservation(t *testing.T) {
 // worst-escaping byte and checks the record stays within the reservation the
 // draft's floor demands, which the codec enforces on both sides.
 func TestR2FullStreamFitsTheDraftFloor(t *testing.T) {
+	t.Parallel()
 	j := smallCapJob(t, MaxStreamOutputBytes)
 	j.Steps[0].Result = retained(bytes.Repeat([]byte("<"), MaxStreamOutputBytes), bytes.Repeat([]byte{0xff}, MaxStreamOutputBytes))
 	b, err := EncodeR2(j)
@@ -859,6 +886,7 @@ func TestR2FullStreamFitsTheDraftFloor(t *testing.T) {
 }
 
 func TestR2RemovedBodiesAreGone(t *testing.T) {
+	t.Parallel()
 	j := smallCapJob(t, MaxStreamOutputBytes)
 	j.Steps[0].Result = retained([]byte("secret\n"), []byte("warn\n"))
 	if _, err := EncodeR2(j); err != nil {
@@ -902,6 +930,7 @@ func TestR2RemovedBodiesAreGone(t *testing.T) {
 }
 
 func TestR2RetainedBodiesMatchTheirMetadata(t *testing.T) {
+	t.Parallel()
 	mutate := func(f func(*StepResult)) R2 {
 		j := smallCapJob(t, MaxStreamOutputBytes)
 		r := retained([]byte("ok <\xff>\n"), nil)

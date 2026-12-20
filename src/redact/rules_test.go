@@ -8,6 +8,7 @@ import (
 )
 
 func TestSortRulesDeduplicatesByID(t *testing.T) {
+	t.Parallel()
 	dup := []redact.Rule{
 		{ID: "b", Regex: regexp.MustCompile(`b`)},
 		{ID: "a", Regex: regexp.MustCompile(`a1`)},
@@ -23,6 +24,7 @@ func TestSortRulesDeduplicatesByID(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		rules   []redact.Rule
@@ -81,6 +83,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestCompileRulePanicsOnBadRegex(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Errorf("expected panic for bad regex")

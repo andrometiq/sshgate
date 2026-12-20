@@ -18,6 +18,7 @@ func okAssist() AssistResult {
 }
 
 func TestValidateAssist(t *testing.T) {
+	t.Parallel()
 	if err := ValidateAssist(okAssist()); err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +70,7 @@ func TestValidateAssist(t *testing.T) {
 }
 
 func TestAssistDigests(t *testing.T) {
+	t.Parallel()
 	a := okAssist()
 	b := a
 	b.Summary += "."

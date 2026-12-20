@@ -21,6 +21,7 @@ type hostedWiringTransport func(*http.Request) (*http.Response, error)
 func (f hostedWiringTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestHostedApprovalsWiring(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "token")
 	if err := os.WriteFile(keyPath, []byte("test-token"), 0600); err != nil {

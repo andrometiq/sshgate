@@ -8,6 +8,7 @@ import (
 )
 
 func TestMainFailureExit(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("EXECUTOR_TEST_MAIN_FAILURE") == "1" {
 		main()
 		return

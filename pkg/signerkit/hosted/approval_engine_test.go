@@ -24,12 +24,7 @@ import (
 // engine that wires them, returning the public key for gate verification.
 func engineFixture(t *testing.T) (*hosted.ApprovalEngine, *sqlitestore.DB, ed25519.PublicKey) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "engine.db")
-	db, err := sqlitestore.Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := openHostedTestTemplateDB(t, "engine.db")
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

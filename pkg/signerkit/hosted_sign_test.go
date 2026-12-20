@@ -75,6 +75,7 @@ func TestSignApproved_LockRefuses(t *testing.T) {
 }
 
 func TestSignApproved_BatchIsAtomicAcrossRotation(t *testing.T) {
+	t.Parallel()
 	priv1, pub1 := goldenSignerKey()
 	priv2, pub2 := altSignerKey()
 	blocked := newBlockingSigner(priv1)

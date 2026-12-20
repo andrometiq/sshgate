@@ -25,6 +25,7 @@ func (r *rig) entries(key string) []ap.CardEntry { return r.rec(key).Payload.Car
 // K19: a live send failure on a part or on the card decides error; only a
 // send cut by a crash (another epoch, no outcome) is uncertain.
 func TestLiveSendFailureIsError(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	part := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.s.TG.Fail = true
@@ -55,6 +56,7 @@ func TestLiveSendFailureIsError(t *testing.T) {
 
 // Re-notify is a durable authorization (r5.4): the crash-prefix walk.
 func TestRenotifyAuthorization(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.s.Do(key, ap.BurstStart{})
@@ -98,6 +100,7 @@ func TestRenotifyAuthorization(t *testing.T) {
 // first, then exactly one replacement. (ii) A Renotify between a burst's
 // outcome and its card's append sends the new burst and then one card.
 func TestRenotifyReplacesCard(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.s.Reconcile(key)
@@ -129,6 +132,7 @@ func TestRenotifyReplacesCard(t *testing.T) {
 // never sending. (iv) After a renotified burst, before the replacement, the
 // view reads sending, not uncertain; a full card set ends in error.
 func TestRenotifyViews(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.s.Reconcile(key)
@@ -185,6 +189,7 @@ func TestRenotifyViews(t *testing.T) {
 // epoch and after a restart; an unconfirmed edit from another epoch never
 // makes the view uncertain, a replacement with no outcome does.
 func TestCardOutcome(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.s.Reconcile(key)
@@ -211,6 +216,7 @@ func TestCardOutcome(t *testing.T) {
 
 // Edit supersession (r5.2) and challenge validity across each cut.
 func TestEditSupersession(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.s.Reconcile(key)
@@ -248,6 +254,7 @@ func TestEditSupersession(t *testing.T) {
 // refused stale_revision, Deny included, until the revision-1 edit is
 // confirmed; then a tap counts and binds revision 1.
 func TestRevisionBinding(t *testing.T) {
+	t.Parallel()
 	for _, viaClock := range []bool{false, true} {
 		r := newRig(t)
 		key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
@@ -283,6 +290,7 @@ func TestRevisionBinding(t *testing.T) {
 // Duplicates (r5.1): a same-decision re-send, an opposite re-send and a tap
 // on a resolved record each append exactly one noise event, nothing else.
 func TestDuplicateTapsAreNoise(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.approve(key)
@@ -309,6 +317,7 @@ func TestDuplicateTapsAreNoise(t *testing.T) {
 }
 
 func TestRefusedNotifyPreservesOnlyClock(t *testing.T) {
+	t.Parallel()
 	t.Run("card outcome", func(t *testing.T) {
 		r := newRig(t)
 		key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
@@ -345,6 +354,7 @@ func TestRefusedNotifyPreservesOnlyClock(t *testing.T) {
 }
 
 func TestHostedTapRefusedLocally(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.s.AssistArrives(key, false)

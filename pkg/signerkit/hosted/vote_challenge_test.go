@@ -102,6 +102,7 @@ func voteChallengeFixture(t *testing.T, highLevel bool) (*Server, context.Contex
 }
 
 func TestVoteChallengeConstructionAndSession(t *testing.T) {
+	t.Parallel()
 	for _, highLevel := range []bool{false, true} {
 		s, ctx, binding, now := voteChallengeFixture(t, highLevel)
 		other := NewServer("test-key", nil, nil)
@@ -134,6 +135,7 @@ func TestVoteChallengeConstructionAndSession(t *testing.T) {
 }
 
 func TestVoteChallengeBindings(t *testing.T) {
+	t.Parallel()
 	s, ctx, binding, now := voteChallengeFixture(t, false)
 	for _, plane := range []string{ap.PlaneV1, ap.PlaneV2} {
 		t.Run(plane, func(t *testing.T) {
@@ -190,6 +192,7 @@ func TestVoteChallengeBindings(t *testing.T) {
 }
 
 func TestVoteChallengeMalformedAndMissingContext(t *testing.T) {
+	t.Parallel()
 	s, ctx, binding, now := voteChallengeFixture(t, false)
 	challenge, err := s.Human.issueVoteChallenge(ctx, binding, now.Add(time.Minute))
 	if err != nil {
@@ -228,6 +231,7 @@ func TestVoteChallengeMalformedAndMissingContext(t *testing.T) {
 }
 
 func TestVoteChallengeConcurrentNonces(t *testing.T) {
+	t.Parallel()
 	s, ctx, binding, now := voteChallengeFixture(t, false)
 	results := make(chan string, 32)
 	var wg sync.WaitGroup
@@ -270,6 +274,7 @@ type uiV2DetailResponse struct {
 
 // ServeHTTP with recorders keeps the route tests independent of socket access.
 func TestUIV2DetailByHandle(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	s, ctx, _, _ := voteChallengeFixture(t, false)
 	s.Human.Store = db
@@ -377,6 +382,7 @@ func (s uiHandleErrorStore) ByHandleV2(context.Context, string) (*sqlitestore.V2
 }
 
 func TestUIV2HandleGuards(t *testing.T) {
+	t.Parallel()
 	s, _, _, _ := voteChallengeFixture(t, false)
 	for _, tc := range []struct {
 		err     error
@@ -423,6 +429,7 @@ func (s uiHandleRowStore) ByHandleV2(context.Context, string) (*sqlitestore.V2Ro
 }
 
 func TestUIV2DetailFailureAndTerminalViews(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	submitApproval(t, e, 611)
 	row := readApproval(t, db, 611)
@@ -490,6 +497,7 @@ func TestUIV2DetailFailureAndTerminalViews(t *testing.T) {
 }
 
 func TestUIV2DetailUnderWriterLock(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, true)
 	submitApproval(t, e, 612)
 	row := readApproval(t, db, 612)

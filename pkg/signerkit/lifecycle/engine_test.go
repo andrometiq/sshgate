@@ -98,6 +98,7 @@ func approve(t *testing.T, e *Engine, id int) ap.R1 {
 	return rec
 }
 func TestSubmitSerializationReplayAndOwnerReads(t *testing.T) {
+	t.Parallel()
 	e, clock, store, f := engineFixture(t)
 	d := st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0)
 	var wg sync.WaitGroup
@@ -139,6 +140,7 @@ func TestSubmitSerializationReplayAndOwnerReads(t *testing.T) {
 	}
 }
 func TestFailedCommitPublishesNothing(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	store.fail = true
 	_, err := e.Submit(context.Background(), st.PrincipalA, st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0))
@@ -161,6 +163,7 @@ func TestFailedCommitPublishesNothing(t *testing.T) {
 	}
 }
 func TestFreezerCannotChangeOwner(t *testing.T) {
+	t.Parallel()
 	e, _, store, f := engineFixture(t)
 	f.wrongOwner = true
 	_, err := e.Submit(context.Background(), st.PrincipalA, st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0))
@@ -169,6 +172,7 @@ func TestFreezerCannotChangeOwner(t *testing.T) {
 	}
 }
 func TestProjectionIndexesCountersAndDue(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	sum := submitGrant(t, e, 1, st.PrincipalA)
 	submitGrant(t, e, 1, st.PrincipalB)
@@ -201,6 +205,7 @@ func TestProjectionIndexesCountersAndDue(t *testing.T) {
 	}
 }
 func TestGrantSupersessionDeletionAndExpiryLatch(t *testing.T) {
+	t.Parallel()
 	for _, elapsedExpiry := range []bool{false, true} {
 		t.Run(map[bool]string{false: "wall", true: "elapsed"}[elapsedExpiry], func(t *testing.T) {
 			e, clock, _, _ := engineFixture(t)
@@ -264,6 +269,7 @@ func TestGrantSupersessionDeletionAndExpiryLatch(t *testing.T) {
 }
 
 func TestNewIDWindowAndRecovery(t *testing.T) {
+	t.Parallel()
 	e, clock, store, f := engineFixture(t)
 	d := st.GrantDraft(st.ID(1), "web-1", time.Hour, clock.Wall())
 	clock.Advance(2 * time.Hour)
@@ -277,6 +283,7 @@ func TestNewIDWindowAndRecovery(t *testing.T) {
 }
 
 func TestIndexCollisionsAndRemoval(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"card", "record", "request"} {
 		t.Run(name, func(t *testing.T) {
 			i := index{}

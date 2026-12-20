@@ -47,6 +47,7 @@ func lastEntry(r ap.R1) ap.CardEntry {
 // No reattach: a delivered card stays sent and votable through itself, and
 // /renotify is the only resend.
 func TestRestartDeliveredCardStaysVotable(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.restart()
 	a, b := m.submit(1), m.submit(2)
@@ -117,6 +118,7 @@ func cardHandle(data string) string {
 // An interrupted edit, at both cuts: one commit supersedes it and exactly one
 // fresh edit follows; the old challenges answer "card updated — tap again".
 func TestRestartInterruptedEdit(t *testing.T) {
+	t.Parallel()
 	for _, cut := range []string{"before_call", "accepted_unconfirmed"} {
 		t.Run(cut, func(t *testing.T) {
 			m := newMatrix(t, matrixOptions{explainer: true})
@@ -201,6 +203,7 @@ func TestRestartInterruptedEdit(t *testing.T) {
 // Repeated crashes at the before-call cut use one card entry each; the entry
 // limit then ends the request as error{notification_limit}.
 func TestRestartRepeatedEditCrashesReachNotificationLimit(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{explainer: true})
 	m.start(fault("notify.before-edit"))
 	m.ready()
@@ -249,6 +252,7 @@ func TestRestartRepeatedEditCrashesReachNotificationLimit(t *testing.T) {
 // A restart while assist is preparing: Clock commits unavailable at the
 // deadline, the card is edited to revision 1, and the provider is not called again.
 func TestRestartWhileAssistPreparing(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{explainer: true})
 	m.restart()
 	id := m.submit(1)
@@ -303,6 +307,7 @@ func (m *matrix) uncertain(n int) string {
 // The cut after /renotify commits and before its burst is appended, with an
 // empty card set; redelivered /renotify commands are dropped by the drain.
 func TestRestartRenotifyCommitCuts(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.restart()
 	id := m.uncertain(1)
@@ -353,6 +358,7 @@ func TestRestartRenotifyCommitCuts(t *testing.T) {
 // A kill after the gen-1 burst's append leaves it uncertain again, with no
 // automatic third burst.
 func TestRestartKillAfterRenotifyBurstAppend(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.restart()
 	id := m.uncertain(1)
@@ -373,6 +379,7 @@ func TestRestartKillAfterRenotifyBurstAppend(t *testing.T) {
 // A crash after a card was sent and before its message ID committed: the
 // card's taps are refused and /renotify sends parts, then one replacement.
 func TestRestartCardSentBeforeMessageIDCommitted(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.restart()
 	held := m.hold(isCard, replyHang, nil)
@@ -412,6 +419,7 @@ func TestRestartCardSentBeforeMessageIDCommitted(t *testing.T) {
 // By contrast, a transport error on the same send while the signer keeps
 // running ends the request as error with INCOMPLETE edits.
 func TestRunningCardTransportErrorIsError(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.restart()
 	m.hold(isCard, replyReset, nil)
@@ -431,6 +439,7 @@ func TestRunningCardTransportErrorIsError(t *testing.T) {
 
 // A crash right after the Submit commit: exactly one burst after the restart.
 func TestRestartAfterSubmitCommit(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.start(fault("notify.before-burst"))
 	m.ready()
@@ -459,6 +468,7 @@ func TestRestartAfterSubmitCommit(t *testing.T) {
 // Telegram redelivery from offset 0, and a vote committed before a crash
 // that lost its callback answer.
 func TestRestartTelegramRedelivery(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.restart()
 	a, b, c := m.submit(1), m.submit(2), m.submit(3)
@@ -514,6 +524,7 @@ func TestRestartTelegramRedelivery(t *testing.T) {
 // SIGTERM while pending and idle leaves the record unchanged across the
 // restart; a standing grant is dead after any restart.
 func TestSIGTERMPendingIdleAndGrantRestart(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.restart()
 	id := m.submit(1)
@@ -569,6 +580,7 @@ var longCommands = []string{"echo " + strings.Repeat("a", 3400), "echo " + strin
 // SIGTERM is SA-8's owner stop during each kind of notification call: the
 // process exits 0, nothing commits after the latch, and no call follows.
 func TestSIGTERMDuringNotificationCall(t *testing.T) {
+	t.Parallel()
 	type stopCase struct {
 		name  string
 		match func(*matrix, string) func(botCall) bool
@@ -714,6 +726,7 @@ func TestSIGTERMDuringNotificationCall(t *testing.T) {
 // The contrast: a connection reset on part 2 with no SIGTERM gives error with
 // INCOMPLETE edits.
 func TestRunningPartResetIsError(t *testing.T) {
+	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.restart()
 	seen := 0

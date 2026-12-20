@@ -18,6 +18,7 @@ import (
 )
 
 func TestSubmitCancellationStillReportsUncertainAck(t *testing.T) {
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unlanded", true: "landed"}[landed], func(t *testing.T) {
 			service, store, _, _ := submitService(t)
@@ -138,6 +139,7 @@ func (s *restartSigner) Get(_ context.Context, id string) (ap.Summary, error) {
 }
 
 func TestSubmitNotificationDiskRestartCuts(t *testing.T) {
+	t.Parallel()
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "local_commit", true: "signer_accepted"}[accepted], func(t *testing.T) {
 			service, store, clock, _ := submitService(t)

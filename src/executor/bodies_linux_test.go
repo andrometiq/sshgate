@@ -130,6 +130,7 @@ func requireBodyFiles(t *testing.T, local *Local, want map[string][]byte) {
 }
 
 func TestBodyStoreStoredForm(t *testing.T) {
+	t.Parallel()
 	local, s, dir := jobStore(t)
 	stdout, stderr := []byte{0, 0xff, '"', '\n', '<'}, []byte("err")
 	job := twoStepJob(t, 1)
@@ -193,6 +194,7 @@ var updateGolden = flag.Bool("update", false, "rewrite testdata/stored-form")
 // The stored form of a fixed job, its record and its body files, is pinned.
 // A deliberate change: go test -run TestBodyStoreGolden -update ./src/executor/
 func TestBodyStoreGolden(t *testing.T) {
+	t.Parallel()
 	local, s, dir := jobStore(t)
 	job := twoStepJob(t, 1)
 	job = recordStep(t, job, 1, outputResult([]byte("first\n"), []byte("warning\n")))
@@ -239,6 +241,7 @@ func TestBodyStoreGolden(t *testing.T) {
 }
 
 func TestStageBodiesTakesNoExecutorLock(t *testing.T) {
+	t.Parallel()
 	_, store := retentionStore(t)
 	s, _ := waiterService(t, 0)
 	s.store = store
@@ -263,6 +266,7 @@ func TestStageBodiesTakesNoExecutorLock(t *testing.T) {
 }
 
 func TestBodyStorePrivateCopies(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	job := dispatchFixture(t, twoStepJob(t, 1), 1)
 	if err := s.Commit(job); err != nil {
@@ -295,6 +299,7 @@ func TestBodyStorePrivateCopies(t *testing.T) {
 
 // F13: each staging failure class, through AfterStep and the body-store seam.
 func TestAfterStepBodyFailureClasses(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"enospc", "edquot", "eio", "unsafe", "uncertain", "stopped", "closed"} {
 		t.Run(kind, func(t *testing.T) {
 			s, mem, _, request := commandFixture(t)
@@ -404,6 +409,7 @@ func TestAfterStepBodyFailureClasses(t *testing.T) {
 // §5 and §6 rows 5, 9 and 12: a lost body reads as bodies_unstorable; the
 // sweep keeps referenced and quarantined files and nothing else.
 func TestBodyStoreStartupLostAndSweep(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing", "oversize", "mismatch", "count"} {
 		t.Run(kind, func(t *testing.T) {
 			local, s, dir := jobStore(t)
@@ -581,6 +587,7 @@ func writeBody(t *testing.T, dir, name string, body []byte) {
 }
 
 func TestBodyStoreUnsafeEntriesRefuseStartup(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"unknown-name", "ordinal-00", "uppercase-digest", "symlink", "directory", "fifo", "mode", "hardlink"} {
 		t.Run(kind, func(t *testing.T) {
 			local, s, _ := jobStore(t)
@@ -625,6 +632,7 @@ func TestBodyStoreUnsafeEntriesRefuseStartup(t *testing.T) {
 // §7: unlinks run off Service.mu, except under admission's pressure; an
 // uncertain unlink poisons; a definite failure stays pending and is retried.
 func TestBodyDeletion(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"age", "uncertain", "definite", "restart", "pressure"} {
 		t.Run(kind, func(t *testing.T) {
 			local, store := retentionStore(t)
@@ -774,6 +782,7 @@ func oldFinalCharge(t *testing.T, job ap.R2) int64 {
 }
 
 func TestFinalChargeMatchesInlineEncoding(t *testing.T) {
+	t.Parallel()
 	local, s, _ := jobStore(t)
 	truncated := outputResult(bytes.Repeat([]byte("t"), 100), []byte("e"))
 	truncated.StdoutBytes, truncated.Truncated = 5000, true
@@ -861,6 +870,7 @@ func (c *loadCounter) check(t *testing.T, facts ...string) {
 
 // §4: every reader that needs no body uses LoadFacts.
 func TestReadersLoadFactsOnly(t *testing.T) {
+	t.Parallel()
 	t.Run("command workers", func(t *testing.T) {
 		s, mem, signer, request := commandFixture(t, "touch /tmp/one", "touch /tmp/two")
 		_, disk := retentionStore(t)

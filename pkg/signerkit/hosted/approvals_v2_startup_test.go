@@ -18,6 +18,7 @@ import (
 )
 
 func TestOrdinaryProductionWiring(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s := NewServer("secret", db, log.New(io.Discard, "", 0))
 	s.MachineClientID = "client"
@@ -75,6 +76,7 @@ func TestOrdinaryProductionWiring(t *testing.T) {
 }
 
 func TestProcessDiagnosticDrainDeadline(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	entered := make(chan struct{})
 	sink := newProcessAuditSink(startupBlockingWriter{entered, release}, false)
@@ -97,6 +99,7 @@ func (w startupBlockingWriter) Write(p []byte) (int, error) {
 }
 
 func TestOrdinaryRequestedValidity(t *testing.T) {
+	t.Parallel()
 	for _, seconds := range []int{0, 300, 604800} {
 		draft := approvalDraftAt(891, time.Now().UTC())
 		want := 24 * time.Hour
@@ -115,6 +118,7 @@ func TestOrdinaryRequestedValidity(t *testing.T) {
 }
 
 func TestOrdinaryLegacyTTLIntake(t *testing.T) {
+	t.Parallel()
 	for _, ttl := range []time.Duration{0, 2 * time.Hour} {
 		_, db, _ := approvalEngineFixture(t, false)
 		s := NewServer("secret", db, log.New(io.Discard, "", 0))

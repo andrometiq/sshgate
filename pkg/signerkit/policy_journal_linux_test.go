@@ -69,6 +69,7 @@ func testBootstrapManifest(host string) policy.BaseManifest {
 }
 
 func TestPolicyJournalStableAuthorityAndExactOwnerModes(t *testing.T) {
+	t.Parallel()
 	journal, root := testPolicyJournal(t)
 	var first string
 	if err := journal.view(func(disk *policyJournalDisk) error {
@@ -106,6 +107,7 @@ func TestPolicyJournalStableAuthorityAndExactOwnerModes(t *testing.T) {
 }
 
 func TestPolicyJournalRejectsInvalidAuthorityIDPrefix(t *testing.T) {
+	t.Parallel()
 	disk := policyJournalDisk{
 		Schema:      policyJournalSchema,
 		AuthorityID: "XAUTH_" + strings.Repeat("a", 32),
@@ -118,6 +120,7 @@ func TestPolicyJournalRejectsInvalidAuthorityIDPrefix(t *testing.T) {
 }
 
 func TestPolicyJournalReopenRejectsCorruptHostedAuthorityPair(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mutate func(*policyRequestRecord)
@@ -166,6 +169,7 @@ func TestPolicyJournalReopenRejectsCorruptHostedAuthorityPair(t *testing.T) {
 }
 
 func TestPolicyJournalLocalApprovalIsDurableAndIdempotent(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -240,6 +244,7 @@ func TestPolicyJournalLocalApprovalIsDurableAndIdempotent(t *testing.T) {
 }
 
 func TestPolicyJournalTrustedHeadEnvelopeIsExactAndLocalOnly(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -321,6 +326,7 @@ func TestPolicyJournalTrustedHeadEnvelopeIsExactAndLocalOnly(t *testing.T) {
 }
 
 func TestPolicyJournalSameIDConflictAndOneNonterminalPerHost(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -357,6 +363,7 @@ func TestPolicyJournalSameIDConflictAndOneNonterminalPerHost(t *testing.T) {
 }
 
 func TestPolicyJournalRestartInterruptsOnlyLocalPromptedStates(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -416,6 +423,7 @@ func TestPolicyJournalRestartInterruptsOnlyLocalPromptedStates(t *testing.T) {
 }
 
 func TestPolicyJournalHostedNewIDNeverTrustsLocalMirrorForNoOpOrStaleDecision(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -528,6 +536,7 @@ func TestPolicyJournalHostedNewIDNeverTrustsLocalMirrorForNoOpOrStaleDecision(t 
 }
 
 func TestPolicyJournalImportsAuthenticatedHostedInterruptedTerminal(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -566,6 +575,7 @@ func TestPolicyJournalImportsAuthenticatedHostedInterruptedTerminal(t *testing.T
 }
 
 func TestPolicyJournalRejectsCallbackCollisionWithoutMutatingSecondRequest(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -593,6 +603,7 @@ func TestPolicyJournalRejectsCallbackCollisionWithoutMutatingSecondRequest(t *te
 }
 
 func TestPolicyJournalOpenRejectsCanonicalTwoNonterminalsForOneHost(t *testing.T) {
+	t.Parallel()
 	journal, root := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -634,6 +645,7 @@ func TestPolicyJournalOpenRejectsCanonicalTwoNonterminalsForOneHost(t *testing.T
 }
 
 func TestPolicyJournalStrictStateFieldsRejectUnsafeVerdictWithoutMutation(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -697,6 +709,7 @@ func TestPolicyJournalStrictStateFieldsRejectUnsafeVerdictWithoutMutation(t *tes
 }
 
 func TestPolicyJournalReviewAndTerminalReserveBounds(t *testing.T) {
+	t.Parallel()
 	if policyTerminalReserve <= 2*policy.MaxPolicyEnvelopeBytes {
 		t.Fatalf("terminal reserve %d did not account for base64 JSON expansion", policyTerminalReserve)
 	}
@@ -733,6 +746,7 @@ func TestPolicyJournalReviewAndTerminalReserveBounds(t *testing.T) {
 }
 
 func TestPolicyCandidateBootstrapSuccessorAndTombstoneMatrix(t *testing.T) {
+	t.Parallel()
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -912,6 +926,7 @@ func TestPolicyCandidateBootstrapSuccessorAndTombstoneMatrix(t *testing.T) {
 }
 
 func TestPolicyJournalAggregateReserveAndFutureHeadSlots(t *testing.T) {
+	t.Parallel()
 	disk := policyJournalDisk{
 		Heads: make([]policyHeadRecord, maxPolicyHeads-1),
 		Requests: []policyRequestRecord{
@@ -938,6 +953,7 @@ func TestPolicyJournalAggregateReserveAndFutureHeadSlots(t *testing.T) {
 }
 
 func TestPolicyJournalRemainingReserveNeverDoubleCountsPersistedEnvelope(t *testing.T) {
+	t.Parallel()
 	received := policyRequestRecord{State: policyStateReceivedUnaudited}
 	before := policyJournalDisk{Requests: []policyRequestRecord{received}}
 	beforeJSON, err := json.Marshal(before)
@@ -987,6 +1003,7 @@ func TestPolicyJournalRemainingReserveNeverDoubleCountsPersistedEnvelope(t *test
 }
 
 func TestPolicyJournalAdmittedBudgetNeverGrowsThroughApprovalLifecycle(t *testing.T) {
+	t.Parallel()
 	journal, _ := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -1060,6 +1077,7 @@ func TestPolicyJournalAdmittedBudgetNeverGrowsThroughApprovalLifecycle(t *testin
 }
 
 func TestPolicyJournalCommitUncertaintyPoisonsUntilReopen(t *testing.T) {
+	t.Parallel()
 	journal, root := testPolicyJournal(t)
 	publicKey, privateKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -1109,6 +1127,7 @@ func TestPolicyJournalCommitUncertaintyPoisonsUntilReopen(t *testing.T) {
 }
 
 func TestPolicyJournalIndependentInstancesSerializeBegin(t *testing.T) {
+	t.Parallel()
 	first, root := testPolicyJournal(t)
 	second, err := openLocalPolicyJournal(root)
 	if err != nil {
@@ -1153,6 +1172,7 @@ func TestPolicyJournalIndependentInstancesSerializeBegin(t *testing.T) {
 }
 
 func TestValidStoredPolicyErrorCodeAcceptsQuorumUnattainable(t *testing.T) {
+	t.Parallel()
 	if !validStoredPolicyErrorCode(policywire.ErrorQuorumUnattainable) {
 		t.Fatal("local journal rejected quorum_unattainable from its independent allowlist")
 	}

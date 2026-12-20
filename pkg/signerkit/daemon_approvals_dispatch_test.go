@@ -192,6 +192,7 @@ func assertApprovalRefusal(t *testing.T, event AuditEvent, kind, id, principal s
 }
 
 func TestApprovalDispatchSixKinds(t *testing.T) {
+	t.Parallel()
 	h := newApprovalDispatchHarness(t, true)
 	for i, req := range h.requests() {
 		kind := aw.Kinds[i]
@@ -230,6 +231,7 @@ func TestApprovalDispatchSixKinds(t *testing.T) {
 }
 
 func TestApprovalDispatchRefusalsEveryKind(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"unattached", "unknown_field", "no_peer"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newApprovalDispatchHarness(t, mode != "unattached")
@@ -287,6 +289,7 @@ func (c *approvalDispatchConn) Write(b []byte) (int, error) {
 }
 
 func TestApprovalDispatchOwnerScopeAndPagination(t *testing.T) {
+	t.Parallel()
 	h := newApprovalDispatchHarness(t, true)
 	other := h.uid + 1
 	requests := h.requests()
@@ -339,6 +342,7 @@ func TestApprovalDispatchOwnerScopeAndPagination(t *testing.T) {
 }
 
 func TestApprovalDispatchSubmitRefusalAudit(t *testing.T) {
+	t.Parallel()
 	for _, code := range []ap.Code{ap.CodeConflict, ap.CodeSubmitWindowClosed, ap.CodeReservedVerb} {
 		t.Run(string(code), func(t *testing.T) {
 			h := newApprovalDispatchHarness(t, true)
@@ -366,6 +370,7 @@ func TestApprovalDispatchSubmitRefusalAudit(t *testing.T) {
 }
 
 func TestApprovalDispatchAuditFailuresAndLostResponse(t *testing.T) {
+	t.Parallel()
 	h := newApprovalDispatchHarness(t, false)
 	req := h.requests()[1]
 	frame := approvalRequestFrame(t, req)
@@ -397,6 +402,7 @@ func TestApprovalDispatchAuditFailuresAndLostResponse(t *testing.T) {
 }
 
 func TestApprovalDispatchNoiseStaysInOutbox(t *testing.T) {
+	t.Parallel()
 	h := newApprovalDispatchHarness(t, true)
 	requests := h.requests()
 	claim := requests[4].(aw.ClaimRequest)
@@ -434,6 +440,7 @@ func TestApprovalDispatchNoiseStaysInOutbox(t *testing.T) {
 }
 
 func TestApprovalDispatchQueueFullAudit(t *testing.T) {
+	t.Parallel()
 	h := newApprovalDispatchHarness(t, true, func(c *lc.Config) { c.Caps.FullRecords = 1 })
 	request := h.requests()[0]
 	approvalResponse(t, aw.KindSubmit, h.socket(t, approvalRequestFrame(t, request), nil), ap.CodeQueueFull)
@@ -445,6 +452,7 @@ func TestApprovalDispatchQueueFullAudit(t *testing.T) {
 }
 
 func TestApprovalDispatchAllowedUIDs(t *testing.T) {
+	t.Parallel()
 	h := newApprovalDispatchHarness(t, false)
 	config := runtimeConfig(t, h.store)
 	config.AllowedUIDs = []uint32{h.uid}
@@ -479,6 +487,7 @@ func TestApprovalDispatchAllowedUIDs(t *testing.T) {
 }
 
 func TestApprovalDispatchReportReplay(t *testing.T) {
+	t.Parallel()
 	h := newApprovalDispatchHarness(t, true)
 	requests := h.requests()
 	claim := requests[4].(aw.ClaimRequest)
@@ -517,6 +526,7 @@ type approvalDeadlineConn struct {
 
 func (c *approvalDeadlineConn) SetDeadline(at time.Time) error { c.deadline = at; return nil }
 func TestApprovalDispatchWriteGrace(t *testing.T) {
+	t.Parallel()
 	h := newApprovalDispatchHarness(t, false)
 	for _, request := range h.requests() {
 		conn := &approvalDeadlineConn{approvalDispatchConn: approvalDispatchConn{Reader: bytes.NewReader(approvalRequestFrame(t, request))}}
@@ -531,6 +541,7 @@ func TestApprovalDispatchWriteGrace(t *testing.T) {
 }
 
 func TestApprovalDispatchForeignAndMissingAreIdentical(t *testing.T) {
+	t.Parallel()
 	foreign := newApprovalDispatchHarness(t, true)
 	missing := newApprovalDispatchHarness(t, false)
 	runtime, err := NewApprovalRuntime(runtimeConfig(t, missing.store))
@@ -559,6 +570,7 @@ func TestApprovalDispatchForeignAndMissingAreIdentical(t *testing.T) {
 }
 
 func TestApprovalDispatchWaitReturnsDecisionAndReport(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newApprovalDispatchHarness(t, true)
 		synctest.Wait()

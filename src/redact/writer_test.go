@@ -18,6 +18,7 @@ func writerWithCombinedRules(t *testing.T, dst io.Writer, salt [32]byte) *redact
 }
 
 func TestWriterRedactsAWSKey(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i + 1)
@@ -41,6 +42,7 @@ func TestWriterRedactsAWSKey(t *testing.T) {
 }
 
 func TestWriterChunkBoundary(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i)
@@ -84,6 +86,7 @@ func TestWriterChunkBoundary(t *testing.T) {
 }
 
 func TestWriterSafePrefixBufferGrowsAndCaps(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	// 200 KB of plain text — no rules should fire, but the writer
 	// must not buffer all 200 KB before emitting anything (it'd OOM
@@ -108,6 +111,7 @@ func TestWriterSafePrefixBufferGrowsAndCaps(t *testing.T) {
 }
 
 func TestWriterPassesThroughBenignBytes(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	in := []byte("ls -la /etc/\ntotal 1.2K\nfile1\nfile2\n")
 	var out bytes.Buffer
@@ -124,6 +128,7 @@ func TestWriterPassesThroughBenignBytes(t *testing.T) {
 }
 
 func TestWriterDeterministicWithinSession(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	if _, err := rand.Read(salt[:]); err != nil {
 		t.Fatalf("rand: %v", err)
@@ -154,6 +159,7 @@ func TestWriterDeterministicWithinSession(t *testing.T) {
 }
 
 func TestWriterFreshnessAcrossSessions(t *testing.T) {
+	t.Parallel()
 	in := []byte("AKIA1234567890ABCDEF\n")
 	mk := func() string {
 		var salt [32]byte
@@ -178,6 +184,7 @@ func TestWriterFreshnessAcrossSessions(t *testing.T) {
 }
 
 func TestWriterClosed(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	w := redact.NewWriter(io.Discard, salt, nil)
 	if err := w.Close(); err != nil {
@@ -193,6 +200,7 @@ func TestWriterClosed(t *testing.T) {
 }
 
 func TestWriterRedactionCounter(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	in := []byte("AKIA1234567890ABCDEF and ghp_" + strings.Repeat("a", 40) + "\n")
 	var out bytes.Buffer
@@ -209,6 +217,7 @@ func TestWriterRedactionCounter(t *testing.T) {
 }
 
 func TestWriterSingleByteWrites(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	in := []byte("noise AKIAABCDEFGHIJKLMNOP noise\n")
 	var out bytes.Buffer

@@ -75,6 +75,7 @@ func pendingPage(t *testing.T, s *Server, cursor string) ([]map[string]json.RawM
 }
 
 func TestUIListsV2PaginationAndCursorGuards(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	s.Human.Store = db
@@ -169,6 +170,7 @@ func TestUIListsV2PaginationAndCursorGuards(t *testing.T) {
 }
 
 func TestUIListsV2AuditShedAndRendering(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	s.Human.Store = db
@@ -245,6 +247,7 @@ func TestUIListsV2AuditShedAndRendering(t *testing.T) {
 }
 
 func TestUIListsV2RolesAndV1Fields(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	s.Human.Store = db
@@ -286,6 +289,7 @@ func TestUIListsV2RolesAndV1Fields(t *testing.T) {
 }
 
 func TestUIListsV2AuditLimitAndV1Pagination(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	s.Human.Store = db
@@ -340,6 +344,7 @@ type listRoleStore struct {
 func (s listRoleStore) GetUser(context.Context, string) (*store.User, error) { return s.user, s.err }
 
 func TestUIListsV2RoleErrors(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	for _, test := range []struct {
@@ -366,6 +371,7 @@ func TestUIListsV2RoleErrors(t *testing.T) {
 }
 
 func TestUIListsV2AuthenticatedMalformedCursor(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	s.Human.Store = db
@@ -408,6 +414,7 @@ func (s listReadStore) RecentDecidedV2(context.Context, int) ([]*sqlitestore.V2R
 }
 
 func TestUIListsV2ReadFailures(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	for _, test := range []struct {
@@ -433,6 +440,7 @@ func TestUIListsV2ReadFailures(t *testing.T) {
 }
 
 func TestUIListsV2NeutralizesAuditMetadata(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	submitApproval(t, e, 1)
@@ -451,6 +459,7 @@ func TestUIListsV2NeutralizesAuditMetadata(t *testing.T) {
 }
 
 func TestUIListsV2PaginationInsertBetweenPagesAndFullFinalPage(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	s.Human.Store = db

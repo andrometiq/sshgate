@@ -32,6 +32,7 @@ func fileRecordFixture(t *testing.T) (string, ap.R1) {
 }
 
 func TestFileStoreUncertainCommit(t *testing.T) {
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before", true: "after"}[landed], func(t *testing.T) {
 			s, err := OpenFileStore(filepath.Join(t.TempDir(), "approvals"), uint32(os.Getuid()))
@@ -88,6 +89,7 @@ func TestFileStoreUncertainCommit(t *testing.T) {
 }
 
 func TestFileStoreReadersDoNotWaitForDisk(t *testing.T) {
+	t.Parallel()
 	e, _, s, _ := fileEngineFixture(t)
 	key, rec := fileRecordFixture(t)
 	steps := make([]st.StepSpec, 6)
@@ -214,6 +216,7 @@ func TestFileStoreReadersDoNotWaitForDisk(t *testing.T) {
 }
 
 func TestFileStoreUncertainRemove(t *testing.T) {
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before", true: "after"}[landed], func(t *testing.T) {
 			s, err := OpenFileStore(filepath.Join(t.TempDir(), "approvals"), uint32(os.Getuid()))
@@ -262,6 +265,7 @@ func (s *heldPoisonStore) Commit(key string, record ap.R1) error {
 }
 
 func TestFileStorePoisonPublishedBeforeMutationReturns(t *testing.T) {
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(fmt.Sprint(landed), func(t *testing.T) {
 			original, _, store, _ := fileEngineFixture(t)
@@ -333,6 +337,7 @@ func TestFileStorePoisonPublishedBeforeMutationReturns(t *testing.T) {
 }
 
 func TestFileStoreGrantPublicationIsAtomic(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := fileEngineFixture(t)
 	submitGrant(t, e, 1, st.PrincipalA)
 	voteApprove(t, e, 1)

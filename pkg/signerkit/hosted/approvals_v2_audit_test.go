@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
@@ -24,6 +25,7 @@ type auditWriterFunc func([]byte) (int, error)
 func (f auditWriterFunc) Write(p []byte) (int, error) { return f(p) }
 
 func TestProcessAuditSinkFraming(t *testing.T) {
+	t.Parallel()
 	for _, failSeparator := range []bool{false, true} {
 		t.Run(map[bool]string{false: "partial", true: "separator"}[failSeparator], func(t *testing.T) {
 			var output bytes.Buffer
@@ -61,6 +63,7 @@ func TestProcessAuditSinkFraming(t *testing.T) {
 }
 
 func TestProcessAuditSinkStartupSeparator(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"", "previous\n", "torn"} {
 		t.Run(prefix, func(t *testing.T) {
 			path := t.TempDir() + "/audit"
@@ -98,6 +101,7 @@ func TestProcessAuditSinkStartupSeparator(t *testing.T) {
 }
 
 func TestProcessAuditSinkPipeAndSocket(t *testing.T) {
+	t.Parallel()
 	for _, socket := range []bool{false, true} {
 		t.Run(map[bool]string{false: "pipe", true: "socket"}[socket], func(t *testing.T) {
 			var reader, writer *os.File
@@ -151,6 +155,7 @@ func TestProcessAuditSinkPipeAndSocket(t *testing.T) {
 }
 
 func TestProcessAuditSinkOutstandingAndDiagnostics(t *testing.T) {
+	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	var output bytes.Buffer
@@ -184,27 +189,37 @@ func TestProcessAuditSinkOutstandingAndDiagnostics(t *testing.T) {
 }
 
 func TestProcessAuditSinkFiveSecondCap(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	sink := newAuditTestSink(t, auditWriterFunc(func(p []byte) (int, error) { close(entered); <-release; return len(p), nil }))
-	done := make(chan error, 1)
-	go func() { done <- sink.Call(context.Background(), signerkit.AuditCall{}) }()
-	<-entered
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		sink := newAuditTestSink(t, auditWriterFunc(func(p []byte) (int, error) { close(entered); <-release; return len(p), nil }))
+		done := make(chan error, 1)
+		go func() { done <- sink.Call(context.Background(), signerkit.AuditCall{}) }()
+		<-entered
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+		case <-time.After(6 * time.Second):
+			t.Fatal("unbounded wait")
+		}
+		if err := sink.Call(context.Background(), signerkit.AuditCall{}); !errors.Is(err, ErrAuditBusy) {
 			t.Fatal(err)
 		}
-	case <-time.After(6 * time.Second):
-		t.Fatal("unbounded wait")
-	}
-	if err := sink.Call(context.Background(), signerkit.AuditCall{}); !errors.Is(err, ErrAuditBusy) {
-		t.Fatal(err)
-	}
-	close(release)
-	awaitApprovalState(t, func() bool { sink.mu.Lock(); defer sink.mu.Unlock(); return !sink.busy })
+		close(release)
+		synctest.Wait()
+		sink.mu.Lock()
+		busy := sink.busy
+		sink.mu.Unlock()
+		if busy {
+			t.Fatal("sink remained busy after writer release")
+		}
+	})
 }
 
 func TestApprovalV2MixedOutboxesBlockedDeliveryKeepsClockRunning(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.LegacyStore = db
@@ -314,6 +329,7 @@ func TestWireFrozen_LegacyCancelAuditAddition(t *testing.T) {
 }
 
 func TestApprovalV2BackoffStartsAfterFailure(t *testing.T) {
+	t.Parallel()
 	e, _, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	submitApproval(t, e, 1)
@@ -359,6 +375,7 @@ func TestApprovalV2BackoffStartsAfterFailure(t *testing.T) {
 }
 
 func TestProcessAuditSinkBlockedPipeLostAcknowledgement(t *testing.T) {
+	t.Parallel()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -428,6 +445,7 @@ func trackAuditTestSink(t *testing.T, sink *ProcessAuditSink) {
 }
 
 func TestApprovalV2BlockedLegacyDeliveryKeepsClockRunning(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.LegacyStore = db
@@ -483,6 +501,7 @@ func TestApprovalV2BlockedLegacyDeliveryKeepsClockRunning(t *testing.T) {
 // While a diagnostic write blocks, one audit frame may wait and goes next;
 // a second audit submit is refused at once (A10-AUDIT-MODEL amendment).
 func TestProcessAuditSinkOneAuditWaitsBehindDiagnostic(t *testing.T) {
+	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	var mu sync.Mutex

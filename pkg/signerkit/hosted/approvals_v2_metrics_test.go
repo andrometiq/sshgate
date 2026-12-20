@@ -37,6 +37,7 @@ func approvalApproveAndFlush(t *testing.T, e *ApprovalV2Engine, db *sqlitestore.
 }
 
 func TestApprovalV2MetricsAndStructuredLog(t *testing.T) {
+	t.Parallel()
 	e, db, clk := approvalEngineFixture(t, false)
 	var logBuf bytes.Buffer
 	e.config.Logger = log.New(&logBuf, "", 0)
@@ -156,6 +157,7 @@ func (b *syncLogBuffer) String() string {
 }
 
 func TestApprovalV2RunLogsMetricsAtCadenceWhenStartupFails(t *testing.T) {
+	t.Parallel()
 	e, db, clk := approvalEngineFixture(t, false)
 	var logBuf syncLogBuffer
 	e.config.Logger = log.New(&logBuf, "", 0)

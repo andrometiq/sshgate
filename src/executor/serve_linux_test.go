@@ -21,6 +21,7 @@ import (
 )
 
 func TestUncertainProcess(t *testing.T) {
+	t.Parallel()
 	mode := os.Getenv("EXECUTOR_TEST_UNCERTAIN")
 	if mode == "" {
 		return
@@ -56,6 +57,7 @@ func TestUncertainProcess(t *testing.T) {
 }
 
 func TestUncertainExitAndRestart(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"landed", "not-landed"} {
 		t.Run(mode, func(t *testing.T) {
 			_, _, _, registryPath := submitService(t)
@@ -129,6 +131,7 @@ func TestUncertainExitAndRestart(t *testing.T) {
 }
 
 func TestServeStopClosesIdleAndAwaitConnections(t *testing.T) {
+	t.Parallel()
 	s, store, _, _ := submitService(t)
 	if _, err := s.Submit(submitRequest(t, 1)); err != nil {
 		t.Fatal(err)

@@ -54,6 +54,7 @@ func adapterTransfer(t *testing.T, at time.Time) (*Service, ap.ApprovalDraft) {
 }
 
 func TestApprovalAdaptersFreezeAndDigests(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	service, draft := adapterTransfer(t, st.T0)
 	freezer := service.ApprovalFreezer(time.Hour)
@@ -142,6 +143,7 @@ func assertNotEnrolled(t *testing.T, err error, what string) {
 }
 
 func TestApprovalAdaptersMinterRefusals(t *testing.T) {
+	t.Parallel()
 	for _, route := range []ap.Route{ap.RouteSignedWrite, ap.RouteSignedReveal, ap.RouteSignedAdmin, ap.RouteUnsignedRead} {
 		t.Run(string(route), func(t *testing.T) {
 			service, _ := adapterTransfer(t, st.T0)
@@ -184,6 +186,7 @@ func TestApprovalAdaptersMinterRefusals(t *testing.T) {
 }
 
 func TestApprovalAdaptersSnapshotAndAudit(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	log, err := OpenAuditLog(path)
 	if err != nil {
@@ -230,6 +233,7 @@ func TestApprovalAdaptersSnapshotAndAudit(t *testing.T) {
 }
 
 func TestApprovalAdaptersCanceledAndUnavailable(t *testing.T) {
+	t.Parallel()
 	service, draft := adapterTransfer(t, st.T0)
 	plan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0)
 	if err != nil {
@@ -268,6 +272,7 @@ func TestApprovalAdaptersCanceledAndUnavailable(t *testing.T) {
 }
 
 func TestApprovalAdaptersRegistryDigestFields(t *testing.T) {
+	t.Parallel()
 	service, _ := adapterTransfer(t, st.T0)
 	registry := service.daemon.XferRegistry
 	fp := st.Fingerprint("web-1")
@@ -313,6 +318,7 @@ func TestApprovalAdaptersRegistryDigestFields(t *testing.T) {
 }
 
 func TestApprovalAdaptersFreezeCommandsAndGrants(t *testing.T) {
+	t.Parallel()
 	service := &Service{daemon: &Daemon{}}
 	for _, draft := range []ap.ApprovalDraft{
 		st.JobDraft(st.ID(1), ap.CoordinatorExecutor, st.T0, st.Write("touch /tmp/a", 60)),
@@ -342,6 +348,7 @@ func TestApprovalAdaptersFreezeCommandsAndGrants(t *testing.T) {
 }
 
 func TestApprovalAdaptersSnapshotRedaction(t *testing.T) {
+	t.Parallel()
 	service := &Service{daemon: &Daemon{RedactRules: []redact.Rule{redact.CompileRule("fixture", "fixture secret", `secret-value`, nil, 0, 0, 0)}}}
 	plan := adapterReviewPlan("echo secret-value > /tmp/a")
 	plan.Rationale = "Replace secret-value"
@@ -370,6 +377,7 @@ func TestApprovalAdaptersSnapshotRedaction(t *testing.T) {
 }
 
 func TestApprovalAdaptersMinterCorruptTransfer(t *testing.T) {
+	t.Parallel()
 	for _, leg := range []string{"send", "receive", "recipient-key", "sender-key", "send-id", "recv-id", "send-dest", "recv-src", "recv-dest", "send-path", "recv-path", "mode", "frozen-source-key", "frozen-dest-key"} {
 		t.Run(leg, func(t *testing.T) {
 			service, draft := adapterTransfer(t, st.T0)
@@ -499,6 +507,7 @@ func (m *staleApprovalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, 
 }
 
 func TestApprovalAdaptersClaimEnrollmentRotation(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"rotated", "canceled", "read-failure", "restored"} {
 		for _, alias := range []string{"web-1", "db-1"} {
 			t.Run(scenario+"/"+alias, func(t *testing.T) {
@@ -582,6 +591,7 @@ func TestApprovalAdaptersClaimEnrollmentRotation(t *testing.T) {
 }
 
 func TestApprovalClaimMissingTransferEnrollmentIsStale(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, scenario := range []string{"web-1", "db-1", "nil-registry"} {
 		t.Run(scenario, func(t *testing.T) {

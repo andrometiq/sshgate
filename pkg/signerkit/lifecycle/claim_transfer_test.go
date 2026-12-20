@@ -36,6 +36,7 @@ func (f digestFunc) Current(c context.Context, tr ap.Transfer) (ap.XferDigests, 
 }
 
 func TestTransferClaimChecksDigestsBeforeMint(t *testing.T) {
+	t.Parallel()
 	for _, which := range []string{"current", "stale_source", "stale_destination", "lookup_failure"} {
 		t.Run(which, func(t *testing.T) {
 			e, _, store, _ := engineFixture(t)

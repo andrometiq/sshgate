@@ -242,6 +242,7 @@ func drainNudge(s *Service, id string) {
 }
 
 func TestWaiterBatchesAndClose(t *testing.T) {
+	t.Parallel()
 	// Synthetic persisted jobs exercise batching, not admission or contention.
 	s, store := waiterService(t, 201)
 	calls := make(chan []string, 4)
@@ -298,6 +299,7 @@ func TestWaiterBatchesAndClose(t *testing.T) {
 }
 
 func TestWaiterMembershipAndNudges(t *testing.T) {
+	t.Parallel()
 	s, store := waiterService(t, 4)
 	unacked := store.jobs[st.ID(2)]
 	unacked.SignerAck = ""
@@ -355,6 +357,7 @@ func TestWaiterMembershipAndNudges(t *testing.T) {
 }
 
 func TestWaiterReplyOnlyNudgesRequestedJobs(t *testing.T) {
+	t.Parallel()
 	for _, failed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[failed], func(t *testing.T) {
 			s, store := waiterService(t, 1)
@@ -393,6 +396,7 @@ func TestWaiterReplyOnlyNudgesRequestedJobs(t *testing.T) {
 }
 
 func TestWaiterLateReplyAndStoreFailure(t *testing.T) {
+	t.Parallel()
 	s, _ := waiterService(t, 1)
 	ids, _ := s.refreshWaiter()
 	drainNudge(s, st.ID(1))
@@ -424,6 +428,7 @@ func TestWaiterLateReplyAndStoreFailure(t *testing.T) {
 }
 
 func TestWaiterFiltersAndTick(t *testing.T) {
+	t.Parallel()
 	s, store := waiterService(t, 2)
 	job := store.jobs[st.ID(2)]
 	job.Draft.CommandJob = nil
@@ -455,6 +460,7 @@ func TestWaiterFiltersAndTick(t *testing.T) {
 }
 
 func TestWaiterFailureBackoff(t *testing.T) {
+	t.Parallel()
 	s, _ := waiterService(t, 1)
 	calls := make(chan time.Time, 4)
 	*s.waitSigner.(*waitSignerFake) = waitSignerFake{wait: func(ctx context.Context, _ []string, _ time.Duration) ([]ap.Summary, error) {
@@ -475,6 +481,7 @@ func TestWaiterFailureBackoff(t *testing.T) {
 }
 
 func TestWaiterProjectionAvoidsReloadingRetainedBodies(t *testing.T) {
+	t.Parallel()
 	s, store := waiterService(t, 2)
 	settled := store.jobs[st.ID(2)]
 	settled.Outcome = &ap.JobOutcome{Kind: ap.OutcomeDenied}

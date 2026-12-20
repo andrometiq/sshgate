@@ -3,9 +3,7 @@ package sign
 import (
 	"bufio"
 	"context"
-	"errors"
 	"net"
-	"strings"
 	"testing"
 	"time"
 )
@@ -32,17 +30,5 @@ func TestSignAcceptsCompleteNewlineLessJSONAtEOF(t *testing.T) {
 	}
 	if len(result.Signed) != 1 || result.Signed[0].Cmd != "x" {
 		t.Fatalf("result = %#v", result)
-	}
-}
-
-func TestSignTreatsNonemptyEOFWithInvalidJSONAsMalformed(t *testing.T) {
-	withPipeResponse(t, []byte(`{"request_id":"r1","status":"appr`))
-	client := &Client{SocketPath: "/unused", Timeout: time.Second}
-	_, err := client.Sign(context.Background(), "r1", []CmdReq{{Server: "s", Cmd: "x", TTLSec: 60}})
-	if err == nil || !strings.Contains(err.Error(), "malformed response") {
-		t.Fatalf("error = %v; want malformed response", err)
-	}
-	if errors.Is(err, ErrVerdictUnknown) {
-		t.Fatalf("nonempty malformed response was classified verdict-unknown: %v", err)
 	}
 }

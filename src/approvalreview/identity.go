@@ -11,8 +11,8 @@ import (
 
 // Identity fields cannot be partially hidden without changing what is approved.
 func (b *builder) identity(field, value string) string {
-	result, ok := safeRedactSpans(value, b.salt, b.rules)
-	if !ok || !spansWellFormed(value, result) || len(result.Spans) > 0 {
+	result, ok := b.redact(value)
+	if !ok || len(result.Spans) > 0 {
 		b.fail(unrenderable(field, "identity cannot be displayed safely"))
 		return ""
 	}

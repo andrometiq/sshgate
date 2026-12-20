@@ -86,6 +86,7 @@ func (h *waiterSocketHandler) counts() (int, int) {
 }
 
 func TestWaiterRealClientMembershipChurnAndCancellation(t *testing.T) {
+	t.Parallel()
 	engine, err := lifecycle.New(lifecycle.Config{Store: &lifecycle.MemStore{}, Clock: elapsedtest.NewFake(st.T0), Freezer: waiterFreezer{}, SnapshotBuilder: waiterSnapshot{}})
 	if err != nil {
 		t.Fatal(err)

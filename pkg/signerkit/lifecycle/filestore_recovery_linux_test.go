@@ -26,6 +26,7 @@ func assertFileStorePoisoned(t *testing.T, s *FileStore) {
 }
 
 func TestFileStoreAcquireAndInitialFailureRetainOwnership(t *testing.T) {
+	t.Parallel()
 	for _, load := range []bool{false, true} {
 		t.Run(map[bool]string{false: "acquire", true: "open"}[load], func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "approvals")
@@ -106,6 +107,7 @@ func TestFileStoreAcquireAndInitialFailureRetainOwnership(t *testing.T) {
 }
 
 func TestFileStoreCloseWithoutSuccessfulLoad(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "approvals")
 	first, err := AcquireFileStore(path, uint32(os.Getuid()))
 	if err != nil {

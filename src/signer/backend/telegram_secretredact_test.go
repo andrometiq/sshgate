@@ -3,6 +3,7 @@ package backend_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,7 +20,10 @@ import (
 // is display-only: the daemon signs/executes the RAW command — these tests
 // assert only the rendered message body. fixtureSalt is a fixed non-zero salt
 // so the marker is deterministic across the suite.
-var fixtureSalt = [32]byte{0x5f}
+var (
+	fixtureSalt         = [32]byte{0x5f}
+	cachedCombinedRules = sync.OnceValue(redactrules.Combined)
+)
 
 // secretFixture is a fake secret in the assignment shape the Combined() ruleset
 // catches (PASSWORD=...). NOT a real credential — publish-safe.
@@ -47,7 +51,7 @@ func newSecretRedactBackend(t *testing.T, fake *fakeTelegram, rules []redact.Rul
 func TestTelegram_ApprovalMessageRedactsSecret(t *testing.T) {
 	t.Parallel()
 	fake := newFakeTelegram(t)
-	tb := newSecretRedactBackend(t, fake, redactrules.Combined())
+	tb := newSecretRedactBackend(t, fake, cachedCombinedRules())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -122,7 +126,7 @@ func TestTelegram_ApprovalMessageNilRulesVerbatim(t *testing.T) {
 func TestTelegram_GrantMessageRedactsSecret(t *testing.T) {
 	t.Parallel()
 	fake := newFakeTelegram(t)
-	tb := newSecretRedactBackend(t, fake, redactrules.Combined())
+	tb := newSecretRedactBackend(t, fake, cachedCombinedRules())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -201,7 +205,7 @@ func TestTelegram_GrantMessageNilRulesVerbatim(t *testing.T) {
 func TestTelegram_ApprovalMessageDoesNotMutateRequest(t *testing.T) {
 	t.Parallel()
 	fake := newFakeTelegram(t)
-	tb := newSecretRedactBackend(t, fake, redactrules.Combined())
+	tb := newSecretRedactBackend(t, fake, cachedCombinedRules())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -231,7 +235,7 @@ func TestTelegram_ApprovalMessageDoesNotMutateRequest(t *testing.T) {
 func TestTelegram_GrantMessageDoesNotMutateRequest(t *testing.T) {
 	t.Parallel()
 	fake := newFakeTelegram(t)
-	tb := newSecretRedactBackend(t, fake, redactrules.Combined())
+	tb := newSecretRedactBackend(t, fake, cachedCombinedRules())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

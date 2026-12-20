@@ -30,6 +30,7 @@ func newMemAudit(t *testing.T) *AuditLog {
 // TestNew_ValidationMatrix walks the C6 validation matrix: required Signer +
 // Audit, optional Backend (typed error at call time, not construction).
 func TestNew_ValidationMatrix(t *testing.T) {
+	t.Parallel()
 	priv, _ := goldenSignerKey()
 
 	tests := []struct {
@@ -187,6 +188,7 @@ func TestService_NonLocalAuditSink_MalformedAndProtoSkewStayTyped(t *testing.T) 
 }
 
 func TestFrameDeclaresPolicyKindScansTopLevelOnly(t *testing.T) {
+	t.Parallel()
 	const policyKind = "base_manifest_sign_v1"
 	tests := []struct {
 		name string
@@ -354,6 +356,7 @@ func TestService_CustodyLifecycleUsesGenericSink(t *testing.T) {
 }
 
 func TestService_CustodyLifecycleTransitionsCannotAuditOutOfOrder(t *testing.T) {
+	t.Parallel()
 	priv, _ := goldenSignerKey()
 	sink := &blockingLifecycleSink{entered: make(chan struct{}), release: make(chan struct{})}
 	svc, err := New(Config{Signer: priv, Audit: sink, NowFunc: goldenNow})

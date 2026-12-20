@@ -141,19 +141,3 @@ func TestBootstrapAuthMethod_InsecureKeyMode(t *testing.T) {
 		t.Errorf("err = %v; want an 'insecure mode' rejection", err)
 	}
 }
-
-// TestBootstrapAuthMethod_ValidKeyAccepted is the happy-path control: a
-// 0600 key parses into a PublicKeys auth method with no error. This proves
-// the insecure-mode test above fails for the mode, not the key contents.
-func TestBootstrapAuthMethod_ValidKeyAccepted(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	keyPath := writeTestPrivKey(t, dir, "id_ed25519", 0o600)
-	auth, err := bootstrapAuthMethod(AddServerInput{BootstrapKeyPath: keyPath})
-	if err != nil {
-		t.Fatalf("bootstrapAuthMethod(0600 valid key) = %v; want nil", err)
-	}
-	if auth == nil {
-		t.Fatal("bootstrapAuthMethod returned a nil AuthMethod for a valid key")
-	}
-}

@@ -13,7 +13,6 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	ar "github.com/karthikeyan5/sshgate/src/approvalreview"
-	"go.uber.org/goleak"
 )
 
 type testNotifier struct {
@@ -105,7 +104,7 @@ func receiveNotify[T any](t *testing.T, ch <-chan T) T {
 	return zero
 }
 func TestNotifierBurstCommitAndLatestAssist(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	key := ap.RecordKey(st.PrincipalA, st.ID(1))
 	partsEntered, release := make(chan struct{}), make(chan struct{})
@@ -162,7 +161,7 @@ func TestNotifierBurstCommitAndLatestAssist(t *testing.T) {
 	}
 }
 func TestNotifierEditRetryAndReplacement(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	original := ap.CardHandleFor(ap.RecordKey(st.PrincipalA, st.ID(1)), 0)
 	submitJob(t, e, 1)
@@ -213,6 +212,7 @@ func TestNotifierEditRetryAndReplacement(t *testing.T) {
 	}
 }
 func TestNotifierLiveFailureMarksOnlyCommittedParts(t *testing.T) {
+	t.Parallel()
 	for _, cardFailure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "parts", true: "card"}[cardFailure], func(t *testing.T) {
 			e, _, store, _ := engineFixture(t)
@@ -258,6 +258,7 @@ func waitNotifyRecord(t *testing.T, store Store, ready func(ap.R1) bool) ap.R1 {
 	}
 }
 func TestNotifierConfirmedEditAndStatus(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	command(t, e, 1, ap.BurstStart{})
@@ -293,6 +294,7 @@ func TestNotifierConfirmedEditAndStatus(t *testing.T) {
 }
 
 func TestNotifierCommitFailureStopsDependentIO(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	store.fail = true
@@ -316,6 +318,7 @@ func TestNotifierCommitFailureStopsDependentIO(t *testing.T) {
 }
 
 func TestNotifierRenotifyStopsEditRetry(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	command(t, e, 1, ap.BurstStart{})
@@ -344,6 +347,7 @@ func TestNotifierRenotifyStopsEditRetry(t *testing.T) {
 }
 
 func TestNotifierRecoverySupersedesEditWithoutResendingParts(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	command(t, e, 1, ap.BurstStart{})
@@ -373,7 +377,7 @@ func TestNotifierRecoverySupersedesEditWithoutResendingParts(t *testing.T) {
 }
 
 func TestNotifierDerivedHandleRecoveryAndRenotify(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	for _, cut := range []string{"burst_done", "renotify_before_card", "uncertain_burst"} {
 		t.Run(cut, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -448,7 +452,7 @@ func TestNotifierDerivedHandleRecoveryAndRenotify(t *testing.T) {
 }
 
 func TestNotifierDerivedHandleRendererAndVote(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	key := ap.RecordKey(st.PrincipalA, st.ID(1))
 	cards := make(chan Notification, 2)
@@ -514,7 +518,7 @@ func TestNotifierDerivedHandleRendererAndVote(t *testing.T) {
 }
 
 func TestNotifierRecoveredFirstCardFreshChallenge(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	command(t, e, 1, ap.BurstStart{})
@@ -548,7 +552,7 @@ func TestNotifierRecoveredFirstCardFreshChallenge(t *testing.T) {
 }
 
 func TestNotifierNotExecutableReason(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	for _, reason := range []string{ap.MintReasonGrantNotLive, ap.MintReasonStaleTransferKey, ap.MintReasonReservedVerb, ap.MintReasonClockSkew, ap.MintReasonSigningFailed} {
 		t.Run(reason, func(t *testing.T) {
 			e, _, store, _ := engineFixture(t)

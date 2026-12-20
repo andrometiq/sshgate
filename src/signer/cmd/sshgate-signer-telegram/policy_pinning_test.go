@@ -22,6 +22,7 @@ func writePolicyPublicKeyFile(t *testing.T, content []byte, mode os.FileMode) st
 }
 
 func TestReadPinnedPolicyPublicKeyAcceptsExactGrammar(t *testing.T) {
+	t.Parallel()
 	want := bytes.Repeat([]byte{0xab}, ed25519.PublicKeySize)
 	encoded := []byte(hex.EncodeToString(want))
 	for _, suffix := range []string{"", "\n"} {
@@ -44,6 +45,7 @@ func TestReadPinnedPolicyPublicKeyAcceptsExactGrammar(t *testing.T) {
 }
 
 func TestReadPinnedPolicyPublicKeyRejectsUnsafeFilePredicates(t *testing.T) {
+	t.Parallel()
 	valid := strings.Repeat("a", 64)
 	t.Run("symlink", func(t *testing.T) {
 		directory := t.TempDir()
@@ -85,6 +87,7 @@ func TestReadPinnedPolicyPublicKeyRejectsUnsafeFilePredicates(t *testing.T) {
 }
 
 func TestReadPinnedPolicyPublicKeyRejectsPostOpenPathSubstitution(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	path := filepath.Join(directory, "policy.pub")
 	replacement := filepath.Join(directory, "replacement.pub")
@@ -121,6 +124,7 @@ func TestReadPinnedPolicyPublicKeyRejectsPostOpenPathSubstitution(t *testing.T) 
 }
 
 func TestReadPinnedPolicyPublicKeyRejectsBadContentGrammar(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		content string
@@ -144,6 +148,7 @@ func TestReadPinnedPolicyPublicKeyRejectsBadContentGrammar(t *testing.T) {
 }
 
 func TestBuildHostedPolicyAnchorIsInseparableAndValidatedBeforeNetwork(t *testing.T) {
+	t.Parallel()
 	apiKey := writePolicyPublicKeyFile(t, []byte("api-token"), 0o600)
 	policyKey := writePolicyPublicKeyFile(t, []byte(strings.Repeat("1", 64)), 0o600)
 	base := hostedConfig{BaseURL: "https://hosted.example", APIKeyFile: apiKey, ClientID: "operator"}

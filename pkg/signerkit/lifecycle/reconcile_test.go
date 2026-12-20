@@ -9,10 +9,10 @@ import (
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 func TestReconcileClockAndCommitBarrier(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	key := ap.RecordKey(st.PrincipalA, st.ID(1))
@@ -64,6 +64,7 @@ func TestReconcileClockAndCommitBarrier(t *testing.T) {
 }
 
 func TestReconcileClosesUnclaimedWindow(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	voteApprove(t, e, 1)
@@ -81,6 +82,7 @@ func TestReconcileClosesUnclaimedWindow(t *testing.T) {
 }
 
 func TestReconcileGrantElapsedExpiry(t *testing.T) {
+	t.Parallel()
 	e, clock, _, _ := engineFixture(t)
 	submitGrant(t, e, 1, st.PrincipalA)
 	approve(t, e, 1)
@@ -101,7 +103,7 @@ func TestReconcileGrantElapsedExpiry(t *testing.T) {
 }
 
 func TestRunnerTicksAndJoins(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	clock.Advance(2 * time.Hour)
@@ -135,6 +137,7 @@ func TestRunnerTicksAndJoins(t *testing.T) {
 }
 
 func TestReconcileErasesBytesAndAdvancesHorizonWithoutCommit(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)

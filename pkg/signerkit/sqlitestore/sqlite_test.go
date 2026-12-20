@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -13,13 +14,44 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 )
 
-// newTestDB returns a fresh SQLite-backed Store in a per-test temp dir.
-// We use a file (not :memory:) because modernc.org/sqlite's in-memory
-// database is per-connection and our DB connection pool would defeat
-// the test if multiple goroutines re-opened the same name.
+var (
+	testDBTemplateOnce  sync.Once
+	testDBTemplateBytes []byte
+	testDBTemplateErr   error
+)
+
 func newTestDB(t *testing.T) *sqlitestore.DB {
 	t.Helper()
+	testDBTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "sshgate-sqlitetest-tpl-")
+		if err != nil {
+			testDBTemplateErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "tpl.db")
+		db, err := sqlitestore.Open(p)
+		if err != nil {
+			testDBTemplateErr = err
+			return
+		}
+		if err := db.Close(); err != nil {
+			testDBTemplateErr = err
+			return
+		}
+		if _, err := os.Stat(p + "-wal"); err == nil {
+			testDBTemplateErr = fmt.Errorf("template DB left -wal after Close")
+			return
+		}
+		testDBTemplateBytes, testDBTemplateErr = os.ReadFile(p)
+	})
+	if testDBTemplateErr != nil {
+		t.Fatalf("template DB: %v", testDBTemplateErr)
+	}
 	path := filepath.Join(t.TempDir(), "test.db")
+	if err := os.WriteFile(path, testDBTemplateBytes, 0o600); err != nil {
+		t.Fatalf("write template DB: %v", err)
+	}
 	db, err := sqlitestore.Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

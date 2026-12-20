@@ -11,6 +11,7 @@ import (
 // is the value authMode gives a v1 sign response and audit row for the same
 // decision, so the two wires never disagree on how a write was authorized.
 func TestAuthMode_V2SummaryMatchesV1(t *testing.T) {
+	t.Parallel()
 	statuses := []ap.ApprovalStatus{ap.ApprovalApproved, ap.ApprovalDenied, ap.ApprovalCanceled, ap.ApprovalExpired, ap.ApprovalError}
 	decidedBy := []string{
 		"telegram:42", "telegram:42,telegram:43", "@alice", "id:7",

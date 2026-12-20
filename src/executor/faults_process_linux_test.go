@@ -368,6 +368,7 @@ type faultCase struct {
 // executor process between two durable effects; a restart on the same files
 // and signer recovers as JobNext requires, from its files alone.
 func TestExecutorFaultCuts(t *testing.T) {
+	t.Parallel()
 	binary := buildFaultExec(t)
 	one, two := "touch /tmp/one", "touch /tmp/two"
 	cases := []faultCase{
@@ -585,6 +586,7 @@ func TestExecutorFaultCuts(t *testing.T) {
 	for _, tc := range cases {
 		covered[tc.cut] = true
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := newFaultRig(t, binary)
 			p := r.start(tc.cut)
 			r.send(p, tc.batch)

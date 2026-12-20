@@ -31,6 +31,7 @@ func dispatchFixture(t *testing.T, job ap.R2, ordinal int) ap.R2 {
 // Every fixture is canonical under the frozen schema. Both entry paths must
 // enforce lifecycle relationships without modifying quarantined evidence.
 func TestJobStoreLifecycle(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		"live_report", "live_delivery", "live_removal", "result_gap", "marker_gap",
 		"marker_after_abort", "result_after_abort", "marker_after_stop", "result_after_stop",

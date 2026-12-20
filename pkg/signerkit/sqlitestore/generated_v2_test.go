@@ -3,6 +3,7 @@ package sqlitestore
 import (
 	"fmt"
 	"math/rand/v2"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,15 +12,34 @@ import (
 )
 
 type v2Snapshot struct {
+	seed     uint64
 	record   ap.R1
 	now      ap.Now
 	settings ap.Settings
 }
 
+var (
+	generatedV2Once      sync.Once
+	generatedV2Cached    []v2Snapshot
+	generatedV2Coverage  map[string]int
+	generatedV2BuildErr  string
+)
+
 // Model.Run has no observer and deletes its store before returning. Drive its
 // signer with seeded schedules instead, saving immutable transition snapshots.
 func generatedV2Snapshots(t *testing.T) []v2Snapshot {
 	t.Helper()
+	generatedV2Once.Do(func() {
+		generatedV2Cached, generatedV2Coverage, generatedV2BuildErr = buildGeneratedV2Snapshots()
+	})
+	if generatedV2BuildErr != "" {
+		t.Fatal(generatedV2BuildErr)
+	}
+	t.Logf("checked %d generated snapshots; coverage: %v", len(generatedV2Cached), generatedV2Coverage)
+	return generatedV2Cached
+}
+
+func buildGeneratedV2Snapshots() ([]v2Snapshot, map[string]int, string) {
 	var snapshots []v2Snapshot
 	coverage := map[string]int{}
 	for seed := uint64(1); seed <= 12; seed++ {
@@ -32,24 +52,31 @@ func generatedV2Snapshots(t *testing.T) []v2Snapshot {
 		for _, path := range random.Perm(6) {
 			id := statetest.ID(int(seed)*10 + path)
 			key := ap.RecordKey(statetest.PrincipalA, id)
+			var buildErr string
 			capture := func() ap.R1 {
-				t.Helper()
+				if buildErr != "" {
+					return ap.R1{}
+				}
 				if signer.Err != nil {
-					t.Fatal(signer.Err)
+					buildErr = signer.Err.Error()
+					return ap.R1{}
 				}
 				rec, ok := signer.Store[key]
 				if !ok {
-					t.Fatalf("seed %d path %d: missing record", seed, path)
+					buildErr = fmt.Sprintf("seed %d path %d: missing record", seed, path)
+					return ap.R1{}
 				}
 				data, err := ap.EncodeR1(rec)
 				if err != nil {
-					t.Fatal(err)
+					buildErr = err.Error()
+					return ap.R1{}
 				}
 				rec, err = ap.DecodeR1(data)
 				if err != nil {
-					t.Fatal(err)
+					buildErr = err.Error()
+					return ap.R1{}
 				}
-				snapshots = append(snapshots, v2Snapshot{rec, clock.Now(), signer.Settings})
+				snapshots = append(snapshots, v2Snapshot{seed, rec, clock.Now(), signer.Settings})
 				mint := "none"
 				if rec.Header.Mint != nil {
 					mint = "error"
@@ -76,20 +103,29 @@ func generatedV2Snapshots(t *testing.T) []v2Snapshot {
 			}
 			// Capture just before, at (before Clock), and after each deadline.
 			deadline := func(name string, at time.Time, changed func(ap.R1, ap.R1) bool) {
-				t.Helper()
+				if buildErr != "" {
+					return
+				}
 				clock.Advance(at.Add(-time.Second).Sub(clock.Wall))
 				before := capture()
 				clock.Advance(time.Second)
 				capture()
 				signer.Do(key, ap.Tick{})
 				after := capture()
+				if buildErr != "" {
+					return
+				}
 				if !changed(before, after) {
-					t.Fatalf("seed %d path %d: %s transition missing", seed, path, name)
+					buildErr = fmt.Sprintf("seed %d path %d: %s transition missing", seed, path, name)
+					return
 				}
 				coverage[name]++
 			}
 			signer.Submit(statetest.PrincipalA, statetest.JobDraft(id, ap.CoordinatorExecutor, clock.Wall, statetest.Write("true", 30+random.IntN(31))))
 			rec := capture()
+			if buildErr != "" {
+				return nil, nil, buildErr
+			}
 			deadline("assist", rec.Header.AssistDeadline, func(a, b ap.R1) bool { return a.Header.Assist == nil && b.Header.Assist != nil })
 			signer.Reconcile(key)
 			capture()
@@ -119,7 +155,7 @@ func generatedV2Snapshots(t *testing.T) []v2Snapshot {
 				}
 				end, ok := ap.ClaimEnd(signer.Store[key])
 				if !ok {
-					t.Fatal("missing claim deadline")
+					return nil, nil, "missing claim deadline"
 				}
 				name := "erase"
 				if path == 2 {
@@ -144,34 +180,42 @@ func generatedV2Snapshots(t *testing.T) []v2Snapshot {
 			}
 			signer.FlushPass()
 			rec = capture()
+			if buildErr != "" {
+				return nil, nil, buildErr
+			}
 			if rec.Header.Decision == nil {
-				t.Fatal("missing decision")
+				return nil, nil, "missing decision"
 			}
 			clock.Advance(rec.Header.Decision.DecidedAt.Add(signer.Settings.Retention).Sub(clock.Wall))
 			capture()
 			signer.Do(key, ap.ShedRecord{})
 			rec = capture()
+			if buildErr != "" {
+				return nil, nil, buildErr
+			}
 			if !rec.Header.Shed {
-				t.Fatal("retention did not shed")
+				return nil, nil, "retention did not shed"
 			}
 			signer.FlushPass()
 			capture()
 			clock.Advance(30 * time.Hour)
 			capture()
+			if buildErr != "" {
+				return nil, nil, buildErr
+			}
 			if !signer.Do(key, ap.Delete{}).Removed {
-				t.Fatal("retention did not delete")
+				return nil, nil, "retention did not delete"
 			}
 			coverage["delete"]++
 		}
 		if len(snapshots) == start {
-			t.Fatalf("seed %d produced no samples", seed)
+			return nil, nil, fmt.Sprintf("seed %d produced no samples", seed)
 		}
 	}
 	for _, name := range []string{"mint/none", "mint/bytes", "mint/erased", "mint/error", "final", "shed", "unflushed", "flushed", "assist", "expiry", "window_closed", "erase", "horizon", "delete"} {
 		if coverage[name] == 0 {
-			t.Fatalf("missing generated coverage: %s", name)
+			return nil, nil, fmt.Sprintf("missing generated coverage: %s", name)
 		}
 	}
-	t.Logf("checked %d generated snapshots; coverage: %v", len(snapshots), coverage)
-	return snapshots
+	return snapshots, coverage, ""
 }

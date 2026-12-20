@@ -46,6 +46,7 @@ func waitEarlyAnswers(fake *fakeTelegram, count int) {
 }
 
 func TestTelegram_CallbackBeforeSendResponse(t *testing.T) {
+	t.Parallel()
 	for _, kind := range cardBindKinds {
 		for _, action := range []string{"approve", "deny"} {
 			t.Run(kind.name+"/"+action, func(t *testing.T) {
@@ -109,6 +110,7 @@ func TestTelegram_CallbackBeforeSendResponse(t *testing.T) {
 }
 
 func TestTelegram_EarlyCallbackExpiresBeforeBinding(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"expiry", "cancel", "failed-send"} {
 		t.Run(mode, func(t *testing.T) {
 			duration := time.Minute
@@ -160,6 +162,7 @@ func TestTelegram_EarlyCallbackExpiresBeforeBinding(t *testing.T) {
 }
 
 func TestTelegram_EarlyCallbackOverflowDenyThenApprove(t *testing.T) {
+	t.Parallel()
 	tb, fake, ctx := startCardBindBackend(t, time.Minute)
 	entered, release := make(chan struct{}), make(chan struct{})
 	releaseSend := sync.OnceFunc(func() { close(release) })
@@ -208,6 +211,7 @@ func TestTelegram_EarlyCallbackOverflowDenyThenApprove(t *testing.T) {
 }
 
 func TestTelegram_IdentifiableMismatchesDoNotExhaustEarlyBuffer(t *testing.T) {
+	t.Parallel()
 	tb, fake, ctx := startCardBindBackend(t, time.Minute)
 	entered, release := make(chan struct{}), make(chan struct{})
 	releaseSend := sync.OnceFunc(func() { close(release) })
@@ -242,6 +246,7 @@ func expectEarlyResult(t *testing.T, ch <-chan signerkit.Result, want signerkit.
 }
 
 func TestTelegram_ReplayAcknowledgementCannotBlockDecisionOrDeadline(t *testing.T) {
+	t.Parallel()
 	for _, kind := range cardBindKinds {
 		for _, first := range []string{"approve", "deny", "timeout"} {
 			t.Run(kind.name+"/"+first, func(t *testing.T) {

@@ -145,6 +145,7 @@ var abortStatuses = []ap.StepStatus{ap.StepFailedNotStarted, ap.StepExpiredUnexe
 
 // JobNext precedence: final evidence is never followed by a dispatch.
 func TestJobNextPrecedence(t *testing.T) {
+	t.Parallel()
 	for _, status := range abortStatuses {
 		for _, policy := range []ap.StopPolicy{ap.StopClassDefaultWritesOnly, ap.StopAnyNonzero, ap.StopNever} {
 			for _, last := range []bool{true, false} {
@@ -198,6 +199,7 @@ func TestJobNextPrecedence(t *testing.T) {
 // Single flight (r5.1): a current-epoch marker with no result is in flight,
 // and a second Marker answers already_marked.
 func TestJobSingleFlight(t *testing.T) {
+	t.Parallel()
 	j := newJob(t, ap.StopNever, st.Write("a", 60))
 	j.approve()
 	j.do(ap.MarkStep{Ordinal: 1})
@@ -214,6 +216,7 @@ func TestJobSingleFlight(t *testing.T) {
 
 // Unsigned steps (r5.2): no Claim and no K16 after the first dispatch.
 func TestJobUnsignedSteps(t *testing.T) {
+	t.Parallel()
 	decided := st.T0
 	for _, restart := range []bool{false, true} {
 		j := newJob(t, ap.StopNever, st.Write("w", 60), st.Read("r"))
@@ -254,6 +257,7 @@ func TestJobUnsignedSteps(t *testing.T) {
 // K16 on two clocks (S4, S5): the held pair, acquired once per process, ends
 // the next signed step whichever clock moved.
 func TestJobK16TwoClocks(t *testing.T) {
+	t.Parallel()
 	decided := st.T0
 	for _, c := range []struct {
 		name  string
@@ -312,6 +316,7 @@ func TestJobK16TwoClocks(t *testing.T) {
 // OD-3: every definitive answer ends the job with error{code}; every
 // transient answer leaves it unchanged.
 func TestJobDefinitiveTransient(t *testing.T) {
+	t.Parallel()
 	definitive := map[ap.JobActionKind][]ap.Code{
 		ap.JobActSubmit:  {ap.CodeConflict, ap.CodeInvalidRequest, ap.CodeRequestTooLarge, ap.CodeRecordCorrupt},
 		ap.JobActObserve: {ap.CodeNotFound, ap.CodeRecordCorrupt},
@@ -375,6 +380,7 @@ func TestJobDefinitiveTransient(t *testing.T) {
 // final_at is set by exactly the commit that makes the job final, and the
 // report, delivery, token and body commits never touch it.
 func TestJobFinalAt(t *testing.T) {
+	t.Parallel()
 	j := newJob(t, ap.StopNever, st.Write("a", 60))
 	j.approve()
 	j.runStep(j.signatures(j.now.Wall), ap.StepSucceeded, 8*24*time.Hour)
@@ -411,6 +417,7 @@ func TestJobFinalAt(t *testing.T) {
 
 // SA-9's one job-file deletion predicate (r5.2).
 func TestJobDeletionPredicate(t *testing.T) {
+	t.Parallel()
 	withBody := func() *jobRig {
 		j := newJob(t, ap.StopNever, st.Write("a", 60))
 		j.approve()
@@ -461,6 +468,7 @@ func TestJobDeletionPredicate(t *testing.T) {
 // exec_submit's window (r5.2): closed after submit_not_after, invalid more
 // than 3605 s ahead.
 func TestExecSubmitAdmit(t *testing.T) {
+	t.Parallel()
 	d := st.JobDraft(st.ID(1), ap.CoordinatorExecutor, st.T0, st.Write("a", 60))
 	cases := []struct {
 		snA  time.Duration
@@ -477,6 +485,7 @@ func TestExecSubmitAdmit(t *testing.T) {
 // The report split (SA-5 step 7): a definitive refusal settles the report,
 // a transient answer leaves it owed and resent with the same bytes.
 func TestJobReportSplit(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		ans     ap.SignerAnswer
 		settled bool
@@ -499,6 +508,7 @@ func TestJobReportSplit(t *testing.T) {
 }
 
 func TestRemoveBodiesRechecksCommitAge(t *testing.T) {
+	t.Parallel()
 	j := newJob(t, ap.StopNever, st.Write("w", 60))
 	j.approve()
 	j.answer(j.next(), j.signatures(j.now.Wall))
@@ -540,6 +550,7 @@ func TestRemoveBodiesRechecksCommitAge(t *testing.T) {
 }
 
 func TestMalformedSignerAnswersAreDefinitive(t *testing.T) {
+	t.Parallel()
 	j := newJob(t, ap.StopNever, st.Write("w", 60))
 	for _, kind := range []ap.JobActionKind{ap.JobActSubmit, ap.JobActObserve, ap.JobActClaim, ap.JobActReport} {
 		job := j.job

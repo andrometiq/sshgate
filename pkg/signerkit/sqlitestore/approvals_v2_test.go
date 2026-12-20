@@ -47,6 +47,7 @@ func putV2(t *testing.T, db *DB, rec ap.R1) {
 }
 
 func TestV2TransactionRoundTrip(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -115,6 +116,7 @@ func TestV2TransactionRoundTrip(t *testing.T) {
 }
 
 func TestV2PlainReadsUnderWriter(t *testing.T) {
+	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "wal.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +167,7 @@ func TestV2PlainReadsUnderWriter(t *testing.T) {
 }
 
 func TestV2ListingAndHandleCollision(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
 	for i := 1; i <= 4; i++ {
@@ -208,6 +211,7 @@ func TestV2ListingAndHandleCollision(t *testing.T) {
 }
 
 func TestV2RejectsCorruptRecords(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
 	rec := fixtureV2(t, 1, "client", "")
@@ -245,6 +249,7 @@ func TestV2RejectsCorruptRecords(t *testing.T) {
 }
 
 func TestV2ConcurrentAdmission(t *testing.T) {
+	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "ceiling.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -303,6 +308,7 @@ func TestV2ConcurrentAdmission(t *testing.T) {
 }
 
 func TestV2UnflushedOrderAndIndex(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
 	for i := 1; i <= 4; i++ {
@@ -353,6 +359,7 @@ func TestV2UnflushedOrderAndIndex(t *testing.T) {
 }
 
 func TestV2NilTransactions(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
 	rec := fixtureV2(t, 1, "client", "")
@@ -373,6 +380,7 @@ func TestV2NilTransactions(t *testing.T) {
 func v2TestSettings() ap.Settings { s := ap.LocalSettings; s.Hosted = true; return s }
 
 func TestV2RecentDecidedAndUpsert(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
 	for i := 1; i <= 3; i++ {

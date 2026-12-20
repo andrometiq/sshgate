@@ -177,6 +177,7 @@ func (store *admissionCaptureStore) Begin(_ context.Context, input policystore.B
 }
 
 func TestPolicyAdmissionRendersCompleteReviewWithFreshSalt(t *testing.T) {
+	t.Parallel()
 	core := newTestPolicyCore(t)
 	store := &admissionCaptureStore{headErr: policystore.ErrNotFound}
 	randomBytes := append(bytes.Repeat([]byte{1}, 48), bytes.Repeat([]byte{2}, 48)...)
@@ -214,6 +215,7 @@ func TestPolicyAdmissionRendersCompleteReviewWithFreshSalt(t *testing.T) {
 }
 
 func TestPolicyAdmissionUnsafeHeadMappingPassesNoReview(t *testing.T) {
+	t.Parallel()
 	core := newTestPolicyCore(t)
 	store := &admissionCaptureStore{head: policystore.VerifiedHeadView{Head: policystore.Head{BaseDigest: strings.Repeat("1", 64)}}}
 	engine := newTestEngine(t, store, core, &testPolicyAudit{}, time.Unix(20_100, 0).UTC(), nil)
@@ -406,6 +408,7 @@ func (store *rosterPolicyStore) StageQuorumUnattainable(_ context.Context, key p
 }
 
 func TestPolicyAuditMetadataCarriesDistinctFrozenEvidence(t *testing.T) {
+	t.Parallel()
 	core := newTestPolicyCore(t)
 	request := &policystore.Request{
 		Principal: "machine", RequestID: "pm_11111111111111111111111111111111", AuthorityID: testPolicyAuthority,
@@ -435,6 +438,7 @@ func TestPolicyAuditMetadataCarriesDistinctFrozenEvidence(t *testing.T) {
 }
 
 func TestPolicyFaultPointsAreCompleteAndUnique(t *testing.T) {
+	t.Parallel()
 	if len(AllPolicyFaultPoints) != 19 {
 		t.Fatalf("fault point count = %d; want 19", len(AllPolicyFaultPoints))
 	}
@@ -448,6 +452,7 @@ func TestPolicyFaultPointsAreCompleteAndUnique(t *testing.T) {
 }
 
 func TestPolicyRosterSweepStagesEveryCandidateIndependently(t *testing.T) {
+	t.Parallel()
 	core := newTestPolicyCore(t)
 	audit := &testPolicyAudit{}
 	store := &rosterPolicyStore{candidates: []policystore.AttainabilityCandidate{
@@ -474,9 +479,11 @@ func TestPolicyRosterSweepStagesEveryCandidateIndependently(t *testing.T) {
 }
 
 func TestPolicyEngineFaultMatrixRecoversEveryBoundary(t *testing.T) {
+	t.Parallel()
 	for _, point := range AllPolicyFaultPoints {
 		point := point
 		t.Run(string(point), func(t *testing.T) {
+			t.Parallel()
 			database, store, core, audit, input := newHostedPolicyHarness(t, 1)
 			defer database.Close()
 			crash := fmt.Errorf("crash at %s", point)
@@ -615,6 +622,7 @@ func TestPolicyEngineFaultMatrixRecoversEveryBoundary(t *testing.T) {
 }
 
 func TestPolicyRecoveryUsesOneLeaseEightAttemptsAndBoundedBackoff(t *testing.T) {
+	t.Parallel()
 	database, store, core, audit, input := newHostedPolicyHarness(t, 1)
 	defer database.Close()
 	clock := input.Now
@@ -702,6 +710,7 @@ func TestPolicyRecoveryUsesOneLeaseEightAttemptsAndBoundedBackoff(t *testing.T) 
 }
 
 func TestPolicyRecoveryLeasesAndPublishesMatrix2AWithExpectedIdentity(t *testing.T) {
+	t.Parallel()
 	database, store, core, audit, input := newHostedPolicyHarness(t, 1)
 	defer database.Close()
 	expected := strings.Repeat("0", 64)
@@ -745,6 +754,7 @@ func TestPolicyRecoveryLeasesAndPublishesMatrix2AWithExpectedIdentity(t *testing
 }
 
 func TestPolicyRecoveryStagesRotatedPersistedResultWithoutRemint(t *testing.T) {
+	t.Parallel()
 	database, store, core, audit, input := newHostedPolicyHarness(t, 1)
 	defer database.Close()
 	crash := errors.New("crash after persist")
@@ -796,6 +806,7 @@ func faultScenario(point PolicyFaultPoint) string {
 }
 
 func TestPolicyRoutesMountedBehindUniformReadinessAndStickyAudit(t *testing.T) {
+	t.Parallel()
 	core := newTestPolicyCore(t)
 	audit := &testPolicyAudit{}
 	engine := newTestEngine(t, &embeddedPolicyStore{}, core, audit, time.Now().UTC(), nil)
@@ -867,6 +878,7 @@ func TestPolicyRoutesMountedBehindUniformReadinessAndStickyAudit(t *testing.T) {
 }
 
 func TestPolicyServerOwnsTwoWorkersAndJoinsWithoutLeaseClear(t *testing.T) {
+	t.Parallel()
 	core := newTestPolicyCore(t)
 	audit := &testPolicyAudit{}
 	store := &workerPolicyStore{rosterSignal: make(chan struct{}, 4), recoverySignal: make(chan struct{}, 1)}
@@ -924,6 +936,7 @@ func TestPolicyServerOwnsTwoWorkersAndJoinsWithoutLeaseClear(t *testing.T) {
 }
 
 func TestPolicyStartupOrdersLeaseDatabaseArchiveAuditMountScanAndWorkers(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
@@ -1047,6 +1060,7 @@ func TestPolicyStartupOrdersLeaseDatabaseArchiveAuditMountScanAndWorkers(t *test
 }
 
 func TestPolicyCompleteStartupKeepsWorkersAliveUntilClose(t *testing.T) {
+	t.Parallel()
 	rosterTicks := make(chan time.Time, 1)
 	store := &startupWorkerPolicyStore{
 		rosterSignal:   make(chan struct{}, 2),
@@ -1140,6 +1154,7 @@ func TestPolicyCompleteStartupKeepsWorkersAliveUntilClose(t *testing.T) {
 }
 
 func TestPolicyStartupListenerServesV1AndPolicy503DuringDelayedScan(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	store := &startupPolicyStore{scanStarted: started, scanRelease: release}
@@ -1206,6 +1221,7 @@ func TestPolicyStartupListenerServesV1AndPolicy503DuringDelayedScan(t *testing.T
 }
 
 func TestPolicySignalCancellationDuringDelayedScanShutsDownPromptly(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	store := &startupPolicyStore{scanStarted: started, scanRelease: release}
@@ -1252,6 +1268,7 @@ func TestPolicySignalCancellationDuringDelayedScanShutsDownPromptly(t *testing.T
 }
 
 func TestPolicyRuntimeCloseCancelsAndJoinsCompletionBeforeResourceClose(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	canceled := make(chan struct{})
@@ -1326,6 +1343,7 @@ func TestPolicyRuntimeCloseCancelsAndJoinsCompletionBeforeResourceClose(t *testi
 }
 
 func TestPolicyStartupScanFailureKeepsV1ServingAndPolicyDark(t *testing.T) {
+	t.Parallel()
 	scanFailure := errors.New("counter drift")
 	store := &startupPolicyStore{scanErr: scanFailure}
 	config, _, _ := minimalPolicyStartup(t, store)
@@ -1373,6 +1391,7 @@ func TestPolicyStartupScanFailureKeepsV1ServingAndPolicyDark(t *testing.T) {
 }
 
 func TestPolicyRuntimeShutdownOrder(t *testing.T) {
+	t.Parallel()
 	store := &startupPolicyStore{}
 	config, databasePath, _ := minimalPolicyStartup(t, store)
 	databaseValue, err := config.OpenDatabase()
@@ -1427,6 +1446,7 @@ func TestPolicyRuntimeShutdownOrder(t *testing.T) {
 }
 
 func TestPolicyStartupRefusesEveryFailedPrerequisiteBeforeReadiness(t *testing.T) {
+	t.Parallel()
 	t.Run("incomplete configuration", func(t *testing.T) {
 		if runtime, err := StartPolicy(context.Background(), PolicyStartupConfig{}); err == nil || runtime != nil {
 			t.Fatalf("incomplete startup = %+v, %v", runtime, err)
@@ -1633,10 +1653,7 @@ func minimalPolicyStartup(t testing.TB, store policystore.Store) (PolicyStartupC
 
 func newHostedPolicyHarness(t testing.TB, approvals uint64) (*sqlitestore.DB, policystore.Store, *testPolicyCore, *testPolicyAudit, policystore.BeginInput) {
 	t.Helper()
-	database, err := sqlitestore.Open(filepath.Join(t.TempDir(), "policy.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	database := openHostedTemplateDB(t, "policy.db")
 	for _, user := range []string{"machine", "voter"} {
 		if err := database.CreateUser(context.Background(), &ordinary.User{ID: user, Username: user, Role: ordinary.Role("operator"), CreatedAt: time.Unix(1, 0).UTC()}); err != nil {
 			t.Fatal(err)

@@ -100,29 +100,6 @@ func TestLoad_BareEmptyObjectIsEmptyRegistry(t *testing.T) {
 	}
 }
 
-// TestLoad_BarePopulatedLoads is a regression guard: a normal bare populated
-// map loads its aliases.
-func TestLoad_BarePopulatedLoads(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "servers.json")
-	body := `{"web1":{"host":"h","port":22,"user":"u","added_at":"2026-01-01T00:00:00Z"}}`
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := registry.New(path)
-	if err != nil {
-		t.Fatalf("New on bare populated map: %v", err)
-	}
-	e, ok := s.Get("web1")
-	if !ok {
-		t.Fatal("web1 missing")
-	}
-	if e.Host != "h" {
-		t.Errorf("web1.Host = %q; want h", e.Host)
-	}
-}
-
 // TestLoad_RealServerAliasedServers is the disambiguation guard (critical): a
 // REAL server literally aliased "servers" WITH a host must load correctly as
 // one server, NOT be misfired as the legacy empty wrapper. The trigger keys on

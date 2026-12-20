@@ -270,6 +270,7 @@ func (s *clockSigner) claim(n int, sum ap.Summary) ap.Answer {
 // The clock 1 h behind after a restart: nothing is written or contradicted,
 // commands are accepted at once, and future decisions fail closed at Claim.
 func TestRestartClockBehind(t *testing.T) {
+	t.Parallel()
 	s := newClockSigner(t, time.Date(2026, 10, 15, 14, 0, 0, 0, time.UTC))
 	s.start()
 	if n := s.engine.FutureDatedAtStartup(); n != 0 {
@@ -331,6 +332,7 @@ func TestRestartClockBehind(t *testing.T) {
 // The clock 1 h ahead: Clock commits every due fact before anything is
 // served, and a corrected clock after another restart shows the same facts.
 func TestRestartClockAhead(t *testing.T) {
+	t.Parallel()
 	s := newClockSigner(t, time.Date(2026, 10, 15, 14, 0, 0, 0, time.UTC))
 	s.start()
 	s.submit(1, 60)
@@ -378,6 +380,7 @@ func TestRestartClockAhead(t *testing.T) {
 // S1 against the file store: a record created on a fast clock and approved
 // after the correction keeps its window open across a restart.
 func TestRestartAfterFastClockCorrectionKeepsWindow(t *testing.T) {
+	t.Parallel()
 	s := newClockSigner(t, time.Date(2026, 10, 15, 14, 0, 0, 0, time.UTC))
 	s.start()
 	sum := s.submit(1, 60)

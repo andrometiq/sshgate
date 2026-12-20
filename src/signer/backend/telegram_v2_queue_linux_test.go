@@ -119,6 +119,7 @@ func wantStatuses(t *testing.T, p *signerProcess, want map[[2]any]ap.ApprovalSta
 // /cancel <request_id> is refused as ambiguous, and /cancel <handle> and a
 // /deny_all confirmation each cancel exactly the named records (C-37, D-5).
 func TestQueueCommandsTwoPrincipalsEndToEnd(t *testing.T) {
+	t.Parallel()
 	p := startSignerProcess(t, filepath.Join(t.TempDir(), "approvals"), st.T0)
 	p.submit(t, st.PrincipalA, 1)
 	p.submit(t, st.PrincipalB, 1)
@@ -177,6 +178,7 @@ func TestQueueCommandsTwoPrincipalsEndToEnd(t *testing.T) {
 // again" and cancels nothing; what was canceled before stays canceled; the
 // command sent again works.
 func TestSnapshotConfirmAfterSignerRestart(t *testing.T) {
+	t.Parallel()
 	journal := filepath.Join(t.TempDir(), "approvals")
 	before := startSignerProcess(t, journal, st.T0)
 	before.submit(t, st.PrincipalA, 1)

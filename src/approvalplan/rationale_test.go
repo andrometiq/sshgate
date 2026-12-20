@@ -7,6 +7,7 @@ import (
 )
 
 func TestValidateRationale(t *testing.T) {
+	t.Parallel()
 	ok := map[string]string{
 		"Restart nginx":                      "Restart nginx",
 		"  padded\t":                         "padded",

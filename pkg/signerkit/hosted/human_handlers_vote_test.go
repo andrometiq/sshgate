@@ -59,6 +59,7 @@ func voteHTTP(t *testing.T, s *Server, path, token string, codes ...string) *htt
 }
 
 func TestHumanVoteV2OrderedChecks(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	s, ctx, _, _ := voteChallengeFixture(t, false)
 	h := s.Human
@@ -125,6 +126,7 @@ func TestHumanVoteV2OrderedChecks(t *testing.T) {
 }
 
 func TestHumanVoteV2BusyAndRole(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	s, ctx, _, _ := voteChallengeFixture(t, false)
 	h := s.Human
@@ -157,6 +159,7 @@ func TestHumanVoteV2BusyAndRole(t *testing.T) {
 }
 
 func TestHumanVoteV1ChallengeAndInertAudit(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s, ctx, _, now := voteChallengeFixture(t, false)
 	h := s.Human
@@ -227,6 +230,7 @@ func (s *voteTOTPStore) AttemptTOTP(ctx context.Context, user string, class stor
 }
 
 func TestHumanVoteStepUpContention(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"begin", "refusal", "attempt", "after-consume"} {
 		t.Run(stage, func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -341,6 +345,7 @@ func (s *voteBeginFault) BeginV2(ctx context.Context) (*sql.Tx, error) {
 }
 
 func TestHumanVoteV2NoiseFoldAndExpiry(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	s, ctx, _, _ := voteChallengeFixture(t, false)
 	h := s.Human
@@ -406,6 +411,7 @@ func (s *voteListHook) ListVotes(ctx context.Context, id string) ([]*store.Vote,
 }
 
 func TestHumanVoteV1RefusalAndRaces(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"expired-challenge", "expired-row", "admin", "unaudited-same", "unaudited-opposite", "resolved-race", "duplicate-resolved-race", "cancel-after-audit", "audit-failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			_, db, _ := approvalEngineFixture(t, false)
@@ -521,8 +527,10 @@ func alignVoteSession(s *Server, ctx context.Context, now time.Time) context.Con
 }
 
 func TestHumanVoteHeldWriter(t *testing.T) {
+	t.Parallel()
 	for _, stepUp := range []bool{false, true} {
 		t.Run(fmt.Sprint(stepUp), func(t *testing.T) {
+			t.Parallel()
 			e, db, clock := approvalEngineFixture(t, true)
 			s, ctx, _, _ := voteChallengeFixture(t, false)
 			h := s.Human
@@ -580,6 +588,7 @@ func TestHumanVoteHeldWriter(t *testing.T) {
 }
 
 func TestHumanVoteStorageUncertain(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	s, ctx, _, _ := voteChallengeFixture(t, false)
 	h := s.Human
@@ -603,6 +612,7 @@ func TestHumanVoteStorageUncertain(t *testing.T) {
 }
 
 func TestHumanVoteV2PendingReplay(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	e.config.RequiredApprovals = 2
 	s, ctx, _, _ := voteChallengeFixture(t, false)
@@ -646,6 +656,7 @@ func TestHumanVoteV2PendingReplay(t *testing.T) {
 }
 
 func TestHumanVoteExpiryDuringStepUp(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"expiry", "role"} {
 		t.Run(mode, func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -708,6 +719,7 @@ func TestHumanVoteExpiryDuringStepUp(t *testing.T) {
 }
 
 func TestHumanVoteV2QuorumAndVoteRoom(t *testing.T) {
+	t.Parallel()
 	for _, veto := range []bool{false, true} {
 		t.Run(fmt.Sprint(veto), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -778,6 +790,7 @@ func TestHumanVoteV2QuorumAndVoteRoom(t *testing.T) {
 }
 
 func TestHumanVoteV2SelfApprovalAndPrincipalIsolation(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	e.config.RequiredApprovals = 2
 	s, ctx, _, _ := voteChallengeFixture(t, false)
@@ -819,6 +832,7 @@ func TestHumanVoteV2SelfApprovalAndPrincipalIsolation(t *testing.T) {
 }
 
 func TestHumanVoteV1BusyAndResolvedAdmin(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s, ctx, _, now := voteChallengeFixture(t, false)
 	h := s.Human
@@ -869,6 +883,7 @@ func TestHumanVoteV1BusyAndResolvedAdmin(t *testing.T) {
 }
 
 func TestHumanVoteV1ApprovedReplay(t *testing.T) {
+	t.Parallel()
 	for _, operator := range []string{"operator", "other"} {
 		for _, action := range []string{"approve", "deny"} {
 			for _, failAudit := range []bool{false, true} {
@@ -936,6 +951,7 @@ func TestHumanVoteV1ApprovedReplay(t *testing.T) {
 }
 
 func TestHumanVoteV1RepeatedRefusals(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"expired-row", "audited-expired-row", "expired-challenge", "canceled-row", "cancel-race", "duplicate-cancel-race", "other-session", "restart"} {
 		for _, failAudit := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/fail=%v", scenario, failAudit), func(t *testing.T) {
@@ -1070,6 +1086,7 @@ func TestHumanVoteV1RepeatedRefusals(t *testing.T) {
 }
 
 func TestHumanVoteHandleReadBusy(t *testing.T) {
+	t.Parallel()
 	s, _, _, _ := voteChallengeFixture(t, false)
 	h := s.Human
 	h.Store = uiHandleErrorStore{err: approvalBusy(5)}
@@ -1092,6 +1109,7 @@ func (s voteGetUserBusyStore) GetUser(context.Context, string) (*store.User, err
 }
 
 func TestHumanVoteGetUserBusy(t *testing.T) {
+	t.Parallel()
 	for _, isV2 := range []bool{false, true} {
 		t.Run(fmt.Sprintf("v2=%v", isV2), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -1148,6 +1166,7 @@ func TestHumanVoteGetUserBusy(t *testing.T) {
 }
 
 func TestHumanVoteV1AuditResume(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s, ctx, _, now := voteChallengeFixture(t, true)
 	h := s.Human

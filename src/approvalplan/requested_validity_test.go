@@ -7,6 +7,7 @@ import (
 )
 
 func TestRequestedValidityValidation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		seconds int
@@ -45,6 +46,7 @@ func TestRequestedValidityValidation(t *testing.T) {
 }
 
 func TestRequestedValidityStrictEncoding(t *testing.T) {
+	t.Parallel()
 	d := *fixtures()[0].draft
 	seconds := 300
 	d.RequestedValiditySeconds = &seconds
@@ -59,6 +61,7 @@ func TestRequestedValidityStrictEncoding(t *testing.T) {
 }
 
 func TestRequestedValidityOmissionAndHash(t *testing.T) {
+	t.Parallel()
 	for _, f := range fixtures() {
 		if f.draft == nil {
 			continue

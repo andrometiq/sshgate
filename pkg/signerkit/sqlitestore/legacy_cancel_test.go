@@ -13,6 +13,7 @@ import (
 // Ruling 31: a hosted v1 cancel writes durable, admin-attributed evidence in
 // the same transaction as the terminal transition.
 func TestLegacyCancelWritesVersionedEvidence(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
 	for _, id := range []string{"with-vote", "no-vote"} {
@@ -73,6 +74,7 @@ func TestLegacyCancelWritesVersionedEvidence(t *testing.T) {
 }
 
 func TestLegacyCancelRequiresAdminAndRollsBackWithoutOutbox(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
 	if err := db.Insert(ctx, legacyRequest("pending")); err != nil {

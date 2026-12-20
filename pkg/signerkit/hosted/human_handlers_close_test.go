@@ -36,6 +36,7 @@ func (s *voteRevisionStore) GetUser(ctx context.Context, id string) (*store.User
 }
 
 func TestHumanVoteV2StaleRevisionSpendsNoTOTP(t *testing.T) {
+	t.Parallel()
 	for _, race := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before-post", true: "mac-valid-race"}[race], func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -98,6 +99,7 @@ func TestHumanVoteV2StaleRevisionSpendsNoTOTP(t *testing.T) {
 }
 
 func TestUIPendingCursorUsesSeparateKey(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s, ctx, _, _ := voteChallengeFixture(t, false)
 	s.Human.Store = db
@@ -150,6 +152,7 @@ func TestWireFrozen_UIV1SecretRowGolden(t *testing.T) {
 }
 
 func TestUIV1SecretJSONAndV2ID(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	s, _, _, now := voteChallengeFixture(t, false)
 	s.Human.Store = db
@@ -212,6 +215,7 @@ func (b uiSecretSnapshot) BuildSnapshot(_ context.Context, p ap.ApprovalPlanV1) 
 }
 
 func TestUIV2AllJSONOmitsSecrets(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	var salt [32]byte
 	copy(salt[:], "planted-render-salt-0123456789abcd")
@@ -263,6 +267,7 @@ func TestUIV2AllJSONOmitsSecrets(t *testing.T) {
 }
 
 func TestUIV1UnredactedCommandBytesUnchanged(t *testing.T) {
+	t.Parallel()
 	const command = "printf 'hello\\n'\n# \u202e"
 	commands, err := json.Marshal([]signRequestCmd{{Cmd: command}})
 	if err != nil {

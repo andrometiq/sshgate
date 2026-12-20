@@ -283,16 +283,18 @@ func TestClient_Run_BadHostFails(t *testing.T) {
 
 func TestClient_Run_CtxCancelled(t *testing.T) {
 	t.Parallel()
+	release := make(chan struct{})
 	keyPath, pub := generateClientKey(t)
 	srv := newTestServer(t, pub, func(cmd string) ([]byte, []byte, int) {
-		time.Sleep(2 * time.Second)
+		<-release
 		return nil, nil, 0
 	})
 	defer srv.stop()
+	defer close(release)
 
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 	c := &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: 5 * time.Second}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	_, _, _, err := c.Run(ctx, srv.host, "tester", srv.port, "sleep")
 	if err == nil {
@@ -311,18 +313,17 @@ func TestClient_Run_CtxCancelled(t *testing.T) {
 func TestRun_CommandLongerThanTimeoutCompletes(t *testing.T) {
 	t.Parallel()
 	keyPath, pub := generateClientKey(t)
-	const sleep = 3 * time.Second
+	const sleep = 450 * time.Millisecond
 	srv := newTestServer(t, pub, func(cmd string) ([]byte, []byte, int) {
-		// Simulate a command that runs well past Timeout, e.g.
-		// "sleep 3; echo done".
+		// Simulate a command that runs well past Timeout.
 		time.Sleep(sleep)
 		return []byte("done\n"), nil, 0
 	})
 	defer srv.stop()
 
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
-	// Short Timeout (1s) — far less than the 3s the command runs for.
-	c := &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: 1 * time.Second}
+	// Short Timeout (150ms) — far less than the 450ms the command runs for.
+	c := &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: 150 * time.Millisecond}
 
 	// No deadline on ctx: command execution is bounded by ctx, not by
 	// Timeout, and we want it to run to completion.

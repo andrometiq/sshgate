@@ -10,6 +10,7 @@ import (
 )
 
 func TestListGrantsPublishedOwnershipAndExpiry(t *testing.T) {
+	t.Parallel()
 	e, clock, _, _ := engineFixture(t)
 	if _, err := e.Submit(context.Background(), st.PrincipalA, st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0, "touch /tmp/example")); err != nil {
 		t.Fatal(err)

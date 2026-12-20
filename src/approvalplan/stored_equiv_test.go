@@ -143,6 +143,7 @@ func commands(rng *rand.Rand, job ap.R2) ([]ap.JobCommand, []ap.VerifiedBody) {
 // (one set at random per command). It also round-trips each record through
 // the stored codec.
 func TestApplyJobVerifiedEquivalence(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(5, 9))
 	jobs := modelJobs(t, rng)
 	compared, changed, refused, withBodies := 0, 0, 0, 0

@@ -18,6 +18,7 @@ func isTooLarge(err error) bool {
 }
 
 func TestLegacySpanBoundaryAndSalt(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{(64 << 10) - 1, 64 << 10, (64 << 10) + 1} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			req := legacyBase()
@@ -83,6 +84,7 @@ func TestLegacySpanBoundaryAndSalt(t *testing.T) {
 }
 
 func TestBuildMetadataRedactionAndTokens(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"basename", "staged", "running"} {
 		p := loadPlan(t, "update")
 		td := p.CommandJob.Steps[0].TrustedDisplay
@@ -110,6 +112,7 @@ func TestBuildMetadataRedactionAndTokens(t *testing.T) {
 }
 
 func TestDecodeRejectsInvalidContent(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(*ReviewSnapshot){
 		"short hash":   func(s *ReviewSnapshot) { s.PlanHash = "a" },
 		"bad hash":     func(s *ReviewSnapshot) { s.Steps[0].Command.SHA256 = strings.Repeat("z", 64) },
@@ -145,6 +148,7 @@ func TestDecodeRejectsInvalidContent(t *testing.T) {
 }
 
 func TestDecisionCardOmissionBudget(t *testing.T) {
+	t.Parallel()
 	v, err := BuildView(mustSnapshot(t, loadPlan(t, "write")), readyAssist())
 	if err != nil {
 		t.Fatal(err)
@@ -162,6 +166,7 @@ func TestDecisionCardOmissionBudget(t *testing.T) {
 }
 
 func TestReviewByteBoundBelowMessageBound(t *testing.T) {
+	t.Parallel()
 	v := View{RequestID: "x", PlanHash: strings.Repeat("a", 64)}
 	// 35 nearly full parts fit the message count but exceed 128 KiB.
 	for range 35 {
@@ -173,6 +178,7 @@ func TestReviewByteBoundBelowMessageBound(t *testing.T) {
 }
 
 func TestLabelsAndV2NotAssessed(t *testing.T) {
+	t.Parallel()
 	r := render(t, mustSnapshot(t, loadPlan(t, "write")), readyAssist())
 	it := r.view.Items[0]
 	if len(it.Notes) < 2 || it.Notes[0] != LabelRoute || !strings.Contains(it.Notes[1], "web") {
@@ -208,51 +214,57 @@ func maxRoutes(p *approvalplan.ApprovalPlanV1) {
 }
 
 func TestPackingSweep(t *testing.T) {
-	largestPlain, densestSecret := 0, 0
-	plainCase, secretCase := "", ""
-	for _, atom := range []string{"\x01", "é", "passwd=abcd ", "PASSWORD=Xq7vB2mK ", "<", "a"} {
-		for steps := 1; steps <= 32; steps++ {
-			maxSize := min(4096, 24576/steps)
-			for _, size := range []int{maxSize / 2, maxSize - 1, maxSize} {
-				cmd := strings.Repeat(atom, size/len(atom)) + strings.Repeat(" ", size%len(atom))
-				specs := make([]stepSpec, steps)
-				for i := range specs {
-					specs[i] = signed(cmd)
-				}
-				p := withSteps(t, specs...)
-				maxRoutes(&p)
-				salt := testSalt()
-				s, err := BuildSnapshot(p, &salt, testRules)
-				if err != nil {
-					if !isTooLarge(err) {
-						t.Fatalf("atom=%q steps=%d bytes=%d: %v", atom, steps, size, err)
+	t.Parallel()
+	atoms := []string{"\x01", "é", "passwd=abcd ", "PASSWORD=Xq7vB2mK ", "<", "a"}
+	for idx, atom := range atoms {
+		t.Run(fmt.Sprintf("atom_%d", idx), func(t *testing.T) {
+			t.Parallel()
+			largestPlain, densestSecret := 0, 0
+			plainCase, secretCase := "", ""
+			for steps := 1; steps <= 32; steps++ {
+				maxSize := min(4096, 24576/steps)
+				for _, size := range []int{maxSize / 2, maxSize - 1, maxSize} {
+					cmd := strings.Repeat(atom, size/len(atom)) + strings.Repeat(" ", size%len(atom))
+					specs := make([]stepSpec, steps)
+					for i := range specs {
+						specs[i] = signed(cmd)
 					}
-					continue
-				}
-				r := render(t, s, readyAssist())
-				checkTelegramShape(t, r)
-				total := len(r.ready)
-				for _, part := range r.parts {
-					total += len(part)
-				}
-				if s.Steps[0].Command.HiddenBytes == 0 {
-					if total > largestPlain {
-						largestPlain = total
-						plainCase = fmt.Sprintf("atom=%q steps=%d bytes_per_step=%d parts=%d", atom, steps, size, len(r.parts))
+					p := withSteps(t, specs...)
+					maxRoutes(&p)
+					salt := testSalt()
+					s, err := BuildSnapshot(p, &salt, testRules)
+					if err != nil {
+						if !isTooLarge(err) {
+							t.Fatalf("atom=%q steps=%d bytes=%d: %v", atom, steps, size, err)
+						}
+						continue
 					}
-				} else {
-					if total > densestSecret {
-						densestSecret = total
-						secretCase = fmt.Sprintf("atom=%q steps=%d bytes_per_step=%d parts=%d", atom, steps, size, len(r.parts))
+					r := render(t, s, readyAssist())
+					checkTelegramShape(t, r)
+					total := len(r.ready)
+					for _, part := range r.parts {
+						total += len(part)
+					}
+					if s.Steps[0].Command.HiddenBytes == 0 {
+						if total > largestPlain {
+							largestPlain = total
+							plainCase = fmt.Sprintf("atom=%q steps=%d bytes_per_step=%d parts=%d", atom, steps, size, len(r.parts))
+						}
+					} else {
+						if total > densestSecret {
+							densestSecret = total
+							secretCase = fmt.Sprintf("atom=%q steps=%d bytes_per_step=%d parts=%d", atom, steps, size, len(r.parts))
+						}
 					}
 				}
 			}
-		}
+			t.Logf("sweep envelope: largest hidden-span-free accepted review=%d bytes (%s); largest dense-secret accepted review=%d bytes (%s)", largestPlain, plainCase, densestSecret, secretCase)
+		})
 	}
-	t.Logf("sweep envelope: largest hidden-span-free accepted review=%d bytes (%s); largest dense-secret accepted review=%d bytes (%s)", largestPlain, plainCase, densestSecret, secretCase)
 }
 
 func TestRequiredPackingProbes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		steps, size int
 		atom        string
@@ -276,6 +288,7 @@ func TestRequiredPackingProbes(t *testing.T) {
 }
 
 func TestLegacySaltNeverLeavesSuccessfulBuild(t *testing.T) {
+	t.Parallel()
 	req := legacyBase()
 	req.Commands = []LegacyCommand{{Server: "web", Command: "PASSWORD=hunter2secret ./run", Reveal: true, Reason: "use PASSWORD=hunter2secret"}}
 	salt := testSalt()
@@ -297,6 +310,7 @@ func TestLegacySaltNeverLeavesSuccessfulBuild(t *testing.T) {
 }
 
 func TestGreedyPackingPreservesEveryDisplay(t *testing.T) {
+	t.Parallel()
 	v := View{RequestID: "x", PlanHash: strings.Repeat("a", 64)}
 	var want strings.Builder
 	for i, size := range []int{1, 3500, 200, 7000, 12, 3300} {
@@ -323,6 +337,7 @@ func TestGreedyPackingPreservesEveryDisplay(t *testing.T) {
 }
 
 func TestSummaryScopesHiddenByteCounts(t *testing.T) {
+	t.Parallel()
 	p := loadPlan(t, "update")
 	p.CommandJob.Steps[0].TrustedDisplay.StagedVersion = "PASSWORD=hunter2secret"
 	v, err := BuildView(mustSnapshot(t, p), readyAssist())

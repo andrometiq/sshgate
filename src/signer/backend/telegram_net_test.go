@@ -20,6 +20,7 @@ import (
 )
 
 func TestApprovalMessageNetBanner(t *testing.T) {
+	t.Parallel()
 	for _, alias := range []string{"test-host", "test host λ"} {
 		t.Run(alias, func(t *testing.T) {
 			commands := []signerkit.CommandReq{{Server: alias, Cmd: "curl https://example.com", Net: true, Reason: "check the public endpoint"}}
@@ -36,6 +37,7 @@ func TestApprovalMessageNetBanner(t *testing.T) {
 }
 
 func TestApprovalMessageRevealNetBanner(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		commands []signerkit.CommandReq
@@ -271,6 +273,7 @@ func checkNetworkActivationCard(t *testing.T, card sentMessage, reveal bool) {
 }
 
 func TestNetActivationTelegramCard(t *testing.T) {
+	t.Parallel()
 	for _, reveal := range []bool{false, true} {
 		for _, action := range []string{"approve", "deny"} {
 			t.Run(fmt.Sprintf("reveal=%t/%s", reveal, action), func(t *testing.T) {
@@ -295,6 +298,7 @@ func TestNetActivationTelegramCard(t *testing.T) {
 }
 
 func TestNetCardStaleOrDuplicateRefused(t *testing.T) {
+	t.Parallel()
 	for _, reveal := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reveal=%t", reveal), func(t *testing.T) {
 			d, pub, fake, ctx := startNetworkDaemon(t)

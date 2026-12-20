@@ -131,7 +131,9 @@ func oraclePublishPolicy(t *testing.T, oracle *policyCounterOracle, private ed25
 }
 
 func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
+	t.Parallel()
 	t.Run("authority binding", func(t *testing.T) {
+		t.Parallel()
 		database := openPolicyTestDB(t)
 		public, _, err := ed25519.GenerateKey(nil)
 		if err != nil {
@@ -159,6 +161,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 	})
 
 	t.Run("accepted successor no-op and compaction", func(t *testing.T) {
+		t.Parallel()
 		database, store, public, private, keyID, _ := newPolicyStoreHarness(t, 1, false)
 		oracle := &policyCounterOracle{t: t, database: database, store: store}
 		addPolicyVoter(t, database, "voter-a")
@@ -222,6 +225,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 	})
 
 	t.Run("leased admission rejection and compaction", func(t *testing.T) {
+		t.Parallel()
 		database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 		oracle := &policyCounterOracle{t: t, database: database, store: store}
 		now := time.Now().UTC().Truncate(time.Second)
@@ -289,6 +293,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 	})
 
 	t.Run("denial claim and publication", func(t *testing.T) {
+		t.Parallel()
 		database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 		addPolicyVoter(t, database, "voter-a")
 		oracle := &policyCounterOracle{t: t, database: database, store: store}
@@ -321,6 +326,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 	})
 
 	t.Run("recovery lease acquire release and clear", func(t *testing.T) {
+		t.Parallel()
 		database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 		addPolicyVoter(t, database, "voter-a")
 		oracle := &policyCounterOracle{t: t, database: database, store: store}
@@ -350,7 +356,9 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 	})
 
 	t.Run("fenced recovery lifecycle", func(t *testing.T) {
+		t.Parallel()
 		t.Run("activation clears lease", func(t *testing.T) {
+			t.Parallel()
 			database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 			addPolicyVoter(t, database, "voter-a")
 			oracle := &policyCounterOracle{t: t, database: database, store: store}
@@ -383,6 +391,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 		})
 
 		t.Run("vote audit without outcome clears lease", func(t *testing.T) {
+			t.Parallel()
 			database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 2, false)
 			addPolicyVoter(t, database, "voter-a")
 			addPolicyVoter(t, database, "voter-b")
@@ -414,6 +423,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 		})
 
 		t.Run("approval claim", func(t *testing.T) {
+			t.Parallel()
 			database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 			addPolicyVoter(t, database, "voter-a")
 			oracle := &policyCounterOracle{t: t, database: database, store: store}
@@ -451,7 +461,9 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 	})
 
 	t.Run("processing materialization and publication errors", func(t *testing.T) {
+		t.Parallel()
 		t.Run("intake", func(t *testing.T) {
+			t.Parallel()
 			database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 			addPolicyVoter(t, database, "voter-a")
 			oracle := &policyCounterOracle{t: t, database: database, store: store}
@@ -483,6 +495,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 		})
 
 		t.Run("materialization", func(t *testing.T) {
+			t.Parallel()
 			database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 1, false)
 			addPolicyVoter(t, database, "voter-a")
 			oracle := &policyCounterOracle{t: t, database: database, store: store}
@@ -505,6 +518,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 		})
 
 		t.Run("publication", func(t *testing.T) {
+			t.Parallel()
 			database, store, public, private, keyID, _ := newPolicyStoreHarness(t, 1, false)
 			addPolicyVoter(t, database, "voter-a")
 			oracle := &policyCounterOracle{t: t, database: database, store: store}
@@ -534,6 +548,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 	})
 
 	t.Run("no-op publication error", func(t *testing.T) {
+		t.Parallel()
 		database, store, public, private, keyID, _ := newPolicyStoreHarness(t, 1, false)
 		addPolicyVoter(t, database, "voter-a")
 		oracle := &policyCounterOracle{t: t, database: database, store: store}
@@ -582,6 +597,7 @@ func TestPolicyIncrementalCountersMatchRecomputeMutationMatrix(t *testing.T) {
 	})
 
 	t.Run("quorum-unattainable staging", func(t *testing.T) {
+		t.Parallel()
 		database, store, public, _, keyID, _ := newPolicyStoreHarness(t, 2, false)
 		addPolicyVoter(t, database, "voter-a")
 		addPolicyVoter(t, database, "voter-b")

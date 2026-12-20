@@ -50,6 +50,7 @@ func readWireDeadline(t *testing.T, s *Service, request any, kind string, timeou
 }
 
 func TestReadsCommittedOnly(t *testing.T) {
+	t.Parallel()
 	s, store, clock, _ := submitService(t)
 	for i := 1; i <= 3; i++ {
 		if _, err := s.Submit(submitRequest(t, i)); err != nil {
@@ -137,6 +138,7 @@ func maximumJob(t *testing.T, id int) (ap.R2, []byte) {
 }
 
 func TestAwaitBinaryBodiesAndResponseCap(t *testing.T) {
+	t.Parallel()
 	s, store, _, _ := submitService(t)
 	var expected []byte
 	for i := 1; i <= 2; i++ {
@@ -200,6 +202,7 @@ func TestAwaitBinaryBodiesAndResponseCap(t *testing.T) {
 }
 
 func TestAwaitWaitCancelAndCommittedChange(t *testing.T) {
+	t.Parallel()
 	s, store, clock, _ := submitService(t)
 	if _, err := s.Submit(submitRequest(t, 1)); err != nil {
 		t.Fatal(err)
@@ -266,6 +269,7 @@ func TestAwaitWaitCancelAndCommittedChange(t *testing.T) {
 }
 
 func TestReadQuarantine(t *testing.T) {
+	t.Parallel()
 	s, store, _, _ := submitService(t)
 	path := filepath.Join(store.local.directory.Name(), ap.JobKey(st.ID(7)))
 	if err := store.Close(); err != nil {
@@ -298,6 +302,7 @@ func TestReadQuarantine(t *testing.T) {
 }
 
 func TestReadMalformedRequestKeepsKind(t *testing.T) {
+	t.Parallel()
 	s, _, _, _ := submitService(t)
 	for _, kind := range []string{executorwire.KindGet, executorwire.KindAwait, executorwire.KindList} {
 		server, client := net.Pipe()

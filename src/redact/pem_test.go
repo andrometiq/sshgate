@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,23 +18,38 @@ import (
 	"github.com/karthikeyan5/sshgate/src/redact/rules"
 )
 
+var (
+	cachedPEMOnce sync.Once
+	cachedPEMKey  []byte
+	cachedPEMErr  error
+)
+
 // pemKey generates a real RSA-2048 PEM block — 1.7-1.9 KB depending
 // on the exact key. We use it for the small-chunk write tests so
 // the fixture is structurally identical to what we'd see in the wild.
 func pemKey(t *testing.T) []byte {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("rsa.GenerateKey: %v", err)
+	cachedPEMOnce.Do(func() {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			cachedPEMErr = err
+			return
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			cachedPEMErr = err
+			return
+		}
+		cachedPEMKey = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	})
+	if cachedPEMErr != nil {
+		t.Fatalf("pemKey: %v", cachedPEMErr)
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatalf("MarshalPKCS8PrivateKey: %v", err)
-	}
-	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	return append([]byte(nil), cachedPEMKey...)
 }
 
 func TestPEMFullBlockRedactedAsOneSpan(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i + 1)
@@ -69,6 +85,7 @@ func TestPEMFullBlockRedactedAsOneSpan(t *testing.T) {
 }
 
 func TestPEMSpanningSmallChunkWrites(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	key := pemKey(t)
 	input := []byte("warmup\n")
@@ -175,6 +192,7 @@ func synthPEM(typ, body string) string {
 }
 
 func TestPEMCertificatePassesThrough(t *testing.T) {
+	t.Parallel()
 	cert := string(selfSignedCertPEM(t))
 	out := redactString(t, "prefix-line\n"+cert+"suffix-line\n")
 
@@ -193,6 +211,7 @@ func TestPEMCertificatePassesThrough(t *testing.T) {
 }
 
 func TestPEMPublicKeyPassesThrough(t *testing.T) {
+	t.Parallel()
 	pub := string(publicKeyPEM(t))
 	out := redactString(t, pub)
 	if !strings.Contains(out, pub) {
@@ -204,6 +223,7 @@ func TestPEMPublicKeyPassesThrough(t *testing.T) {
 }
 
 func TestPEMCertificateRequestPassesThrough(t *testing.T) {
+	t.Parallel()
 	csr := string(csrPEM(t))
 	out := redactString(t, csr)
 	if !strings.Contains(out, csr) {
@@ -218,6 +238,7 @@ func TestPEMCertificateRequestPassesThrough(t *testing.T) {
 // (RSA PUBLIC KEY, DH PARAMETERS, EC PARAMETERS). A generic-net-catchable
 // 3-class body survives, proving the named-only path skips the generic net.
 func TestPEMPublicParamTypesPassThrough(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []string{"RSA PUBLIC KEY", "DH PARAMETERS", "EC PARAMETERS"} {
 		typ := typ
 		t.Run(typ, func(t *testing.T) {
@@ -238,6 +259,7 @@ func TestPEMPublicParamTypesPassThrough(t *testing.T) {
 // the NAMED ruleset (not a blind verbatim pass): an AWS key hidden in a cert
 // header comment is redacted while the cert body survives.
 func TestPEMCertificateEmbeddedSecretRedacted(t *testing.T) {
+	t.Parallel()
 	cert := string(selfSignedCertPEM(t))
 	akia := "AKIA" + strings.Repeat("Q", 16) // assembled at runtime (no token literal in source)
 	// Inject the secret as a header line right after the BEGIN line.
@@ -258,6 +280,7 @@ func TestPEMCertificateEmbeddedSecretRedacted(t *testing.T) {
 // TestPEMCertificateSmallChunkWrites pins the boundary handling for a cert
 // arriving in small chunks (mirrors TestPEMSpanningSmallChunkWrites).
 func TestPEMCertificateSmallChunkWrites(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	cert := selfSignedCertPEM(t)
 	input := []byte("warmup\n")
@@ -298,6 +321,7 @@ func TestPEMCertificateSmallChunkWrites(t *testing.T) {
 // TestPEMPrivateKeyVariantsRedactWholesale is the adversarial still-redacts
 // proof: EVERY private-key label variant still hard-redacts the whole span.
 func TestPEMPrivateKeyVariantsRedactWholesale(t *testing.T) {
+	t.Parallel()
 	variants := []string{
 		"RSA PRIVATE KEY",
 		"EC PRIVATE KEY",
@@ -333,6 +357,7 @@ func TestPEMPrivateKeyVariantsRedactWholesale(t *testing.T) {
 // UNRECOGNISED BEGIN label (neither a known public type nor "PRIVATE KEY") is
 // treated as secret and redacted wholesale.
 func TestPEMUnknownLabelRedactsWholesale(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []string{"WEIRD SECRET BLOB", "PROPRIETARY KEY MATERIAL", "MYSTERY"} {
 		typ := typ
 		t.Run(typ, func(t *testing.T) {
@@ -350,6 +375,7 @@ func TestPEMUnknownLabelRedactsWholesale(t *testing.T) {
 }
 
 func TestPEMAbortedFalseBeginPassesThrough(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 
 	// 9 KiB of bytes after a -----BEGIN line, with NO matching END.
@@ -382,6 +408,7 @@ func TestPEMAbortedFalseBeginPassesThrough(t *testing.T) {
 }
 
 func TestPEMEndWithoutBeginIsPassthrough(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	input := []byte("orphan -----END PRIVATE KEY----- in the middle of logs\n")
 	var out bytes.Buffer

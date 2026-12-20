@@ -113,6 +113,7 @@ func transitions(a *commandAudit) []string {
 }
 
 func TestSnapshotTextGolden(t *testing.T) {
+	t.Parallel()
 	items := []lc.PendingRecord{pendingRecord("abcdefghijklmnop", st.ID(1), "Rotate logs"), pendingRecord("qrstuvwxyzabcdef", st.ID(1), "")}
 	want := `Pending new-path requests: 2. Cancel all of them? Requests that arrive later are not included; older-style (v1) requests are decided on their own cards.
 
@@ -136,6 +137,7 @@ The button works once, within 5 minutes.`
 var snapshotLine = regexp.MustCompile(`^(Pending new-path requests: [0-9]+\. Cancel all|Cancel this request\?$|[0-9]+\. Record |The button works once|$)`)
 
 func TestSnapshotTextNeutralizesEveryField(t *testing.T) {
+	t.Parallel()
 	hostile := "x\n2. Record forged · approved ✓\u202e\u200b \\u{2713}\xff\x1b[0m"
 	parts, err := snapshotParts("deny_all", []lc.PendingRecord{{Summary: ap.Summary{RecordHandle: hostile, Kind: ap.Kind(hostile), RequestID: hostile}}})
 	if err != nil || len(parts) != 1 {
@@ -164,6 +166,7 @@ func TestSnapshotTextNeutralizesEveryField(t *testing.T) {
 // kind and request-ID excerpt, numbered in order across the parts; a list
 // one item past twelve full parts is refused (gap ruling #30).
 func TestSnapshotPartsHoldTheLiveCap(t *testing.T) {
+	t.Parallel()
 	kinds := []ap.Kind{ap.KindCommandJob, ap.KindStandingGrant, ap.KindTransfer, ap.KindRegisterTransferKey}
 	worst := func(n int) []lc.PendingRecord {
 		items := make([]lc.PendingRecord, n)
@@ -210,6 +213,7 @@ func TestSnapshotPartsHoldTheLiveCap(t *testing.T) {
 }
 
 func TestConfirmTextGroupsEveryOutcome(t *testing.T) {
+	t.Parallel()
 	results := []lc.ItemResult{
 		{Handle: "aaaaaaaaaaaaaaaa", Outcome: lc.ItemCanceled},
 		{Handle: "bbbbbbbbbbbbbbbb", Outcome: lc.ItemNotAttempted, Reason: lc.ItemResolved},
@@ -262,6 +266,7 @@ Outcome unknown — check /pending: cccccccccccccccc, gggggggggggggggg, hhhhhhhh
 // request_id included; a confirmation cancels exactly those, a later arrival
 // stays pending, and a replay is inert (D1 tests, D-5, C-37).
 func TestDenyAllCommandCancelsExactlyTheSnapshot(t *testing.T) {
+	t.Parallel()
 	f := newCallbackFixture(t)
 	a := &commandAudit{}
 	f.backend.CommandAudit = a
@@ -321,6 +326,7 @@ func TestDenyAllCommandCancelsExactlyTheSnapshot(t *testing.T) {
 // /cancel takes a handle, or a request_id that names exactly one record;
 // every refusal changes nothing and is audited without the argument.
 func TestCancelCommandAddressesOneRecord(t *testing.T) {
+	t.Parallel()
 	f := newCallbackFixture(t)
 	a := &commandAudit{}
 	f.backend.CommandAudit = a
@@ -384,6 +390,7 @@ func TestCancelCommandAddressesOneRecord(t *testing.T) {
 }
 
 func TestDenyAllCommandRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, reply, reason string }{
 		{"nothing pending", "Nothing pending.", "nothing_pending"},
 		{"only v1", "No new-path requests are pending. Older-style (v1) requests waiting on their own cards: 1.", "nothing_pending"},
@@ -438,6 +445,7 @@ func TestDenyAllCommandRefusals(t *testing.T) {
 // below would evict the admin's oldest snapshot (E75's per-admin bound), and
 // its confirmation would be refused.
 func TestSnapshotOfferDiscardsWhatItCannotShow(t *testing.T) {
+	t.Parallel()
 	f := newCallbackFixture(t)
 	var logged strings.Builder
 	f.backend.logger = log.New(&logged, "", 0)
@@ -492,6 +500,7 @@ func TestSnapshotOfferDiscardsWhatItCannotShow(t *testing.T) {
 // An offer whose list is past twelve parts is refused and its snapshot
 // dropped; nothing is sent but the refusal (gap ruling #30).
 func TestSnapshotOfferRefusesPastTheLastPart(t *testing.T) {
+	t.Parallel()
 	f := newCallbackFixture(t)
 	a := &commandAudit{}
 	f.backend.CommandAudit = a
@@ -519,6 +528,7 @@ func TestSnapshotOfferRefusesPastTheLastPart(t *testing.T) {
 // Every refused confirmation cancels nothing, answers one text, and is
 // audited with its reason; a refusal before Confirm consumes nothing.
 func TestSnapshotConfirmRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, reason string
 		change       func(*callbackFixture, *tgbotapi.CallbackQuery)
@@ -593,6 +603,7 @@ func TestSnapshotConfirmRefusals(t *testing.T) {
 // A record a vote decided between the snapshot and its confirmation is
 // skipped and reported, not reported as canceled (D1 tests, gap ruling #29).
 func TestSnapshotConfirmReportsVoteDecidedItem(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newCallbackFixture(t)
 		f.start(t)

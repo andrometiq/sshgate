@@ -30,6 +30,7 @@ func (r *rig) covered(n int, principal string) bool {
 }
 
 func TestGrantLiveness(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	g := r.grant(st.ID(1), st.PrincipalA, time.Hour)
 	if sum := r.view(g); sum.Class != ap.ClassLive || sum.GrantID != st.ID(1) || !sum.GrantExpiresAt.Equal(r.rec(g).Header.Decision.DecidedAt.Add(time.Hour)) {
@@ -65,6 +66,7 @@ func TestGrantLiveness(t *testing.T) {
 // Supersession through the newest-grant mark (r5.1): revoking the newest
 // grant never revives an older one, and neither does pruning it.
 func TestGrantSupersession(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.s.Submit(st.PrincipalA, st.GrantDraft(st.ID(1), "web-1", 24*time.Hour, r.clock.Wall))
 	g2 := ap.RecordKey(st.PrincipalA, st.ID(1))
@@ -91,6 +93,7 @@ func TestGrantSupersession(t *testing.T) {
 // Review 4's grant case against the held pair: a step back after the wall
 // end never revives a grant, with the tick running or paused.
 func TestGrantStepBackNeverRevives(t *testing.T) {
+	t.Parallel()
 	for _, tickPaused := range []bool{false, true} {
 		r := newRig(t)
 		r.grant(st.ID(1), st.PrincipalA, time.Hour)
@@ -114,6 +117,7 @@ func TestGrantStepBackNeverRevives(t *testing.T) {
 }
 
 func TestHeldPair(t *testing.T) {
+	t.Parallel()
 	now := ap.Now{Wall: st.T0, Elapsed: time.Hour}
 	h := ap.Acquire(now, st.T0.Add(60*time.Second), 60*time.Second)
 	at := func(wall, elapsed time.Duration) ap.Now {
@@ -145,6 +149,7 @@ func TestHeldPair(t *testing.T) {
 }
 
 func TestGrantCoverageBindings(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"matching", "fingerprint", "reveal", "admin route", "admin bytes", "outside scope", "sub principal", "principal", "shed"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)

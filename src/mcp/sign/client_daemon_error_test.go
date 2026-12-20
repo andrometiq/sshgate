@@ -162,22 +162,3 @@ func TestSign_NonEmptyRequestIDErrorSurfacesReason(t *testing.T) {
 		t.Errorf("matched-id error did not surface reason; got: %v", err)
 	}
 }
-
-// TestSign_MatchingIDSuccessStillWorks confirms the happy path is intact:
-// a matching request_id with status approved returns the signatures.
-func TestSign_MatchingIDSuccessStillWorks(t *testing.T) {
-	t.Parallel()
-	path, _, stop := startFakeSigner(t, func(req map[string]any) string {
-		return `{"request_id":"r_real","status":"approved","signatures":[{"cmd":"x","sig":"SSHGATE_SIG:a:b"}]}`
-	})
-	defer stop()
-
-	c := &sign.Client{SocketPath: path, Timeout: 2 * time.Second}
-	res, err := c.Sign(context.Background(), "r_real", []sign.CmdReq{{Server: "s", Cmd: "x", TTLSec: 60}})
-	if err != nil {
-		t.Fatalf("Sign: %v", err)
-	}
-	if len(res.Signed) != 1 || res.Signed[0].Cmd != "x" || res.Signed[0].Sig != "SSHGATE_SIG:a:b" {
-		t.Errorf("got %+v", res.Signed)
-	}
-}

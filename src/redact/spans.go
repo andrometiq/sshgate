@@ -301,6 +301,9 @@ func (k *spanKeys) at(end int) string {
 // attachRuleIDs labels each span with every rule match that intersects it.
 // A span no match explains still counts as hidden.
 func attachRuleIDs(s string, salt [32]byte, rules []Rule, spans []Span) {
+	if len(spans) == 0 {
+		return
+	}
 	matches := newScanner(salt, rules).rawMatches([]byte(s))
 	for k := range spans {
 		span := &spans[k]

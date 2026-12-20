@@ -47,6 +47,7 @@ func approvalRequestFixture(t *testing.T, name string) any {
 	return r
 }
 func TestHostedApprovalRoutes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, method, path, query, body, response string }{
 		{"submit-write", "POST", "", "", "body-submit.json", "submit-ok"},
 		{"get", "GET", "/a2_AAAAAAAAAAAAAAAAAAAAAA", "requester_sub=local-uid%3A1000", "", "get-final"},
@@ -98,6 +99,7 @@ func TestHostedApprovalRoutes(t *testing.T) {
 	}
 }
 func TestHostedApprovalRefusals(t *testing.T) {
+	t.Parallel()
 	for _, kind := range aw.Kinds {
 		for _, code := range []ap.Code{ap.CodeBusy, ap.CodeStorageUncertain, ap.CodeNotFound, ap.CodeConflict, ap.CodeQueueFull} {
 			t.Run(kind+"/"+string(code), func(t *testing.T) {
@@ -128,6 +130,7 @@ func TestHostedApprovalRefusals(t *testing.T) {
 	}
 }
 func TestHostedApprovalStrictResponses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name              string
 		status            int
@@ -165,6 +168,7 @@ func TestHostedApprovalStrictResponses(t *testing.T) {
 	}
 }
 func TestHostedApprovalInvalidInputNeverSent(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"get", "claim", "report", "wait", "submit-write", "list-first"} {
 		t.Run(name, func(t *testing.T) {
 			r := approvalRequestFixture(t, name)
@@ -213,6 +217,7 @@ func TestHostedApprovalInvalidInputNeverSent(t *testing.T) {
 	}
 }
 func TestHostedApprovalTimeoutAndRedirect(t *testing.T) {
+	t.Parallel()
 	h := approvalBackend(func(http.ResponseWriter, *http.Request) { t.Fatal("unexpected call") })
 	h.Timeout = 10 * time.Millisecond
 	h.HTTPClient.Transport = approvalRoundTrip(func(r *http.Request) (*http.Response, error) { <-r.Context().Done(); return nil, r.Context().Err() })
@@ -257,6 +262,7 @@ func (b *approvalEndlessBody) Read(p []byte) (int, error) {
 }
 func (b *approvalEndlessBody) Close() error { b.closed = true; return nil }
 func TestHostedApprovalBoundedBody(t *testing.T) {
+	t.Parallel()
 	b := &approvalEndlessBody{}
 	h := approvalBackend(nil)
 	h.HTTPClient.Transport = approvalRoundTrip(func(*http.Request) (*http.Response, error) {
@@ -268,6 +274,7 @@ func TestHostedApprovalBoundedBody(t *testing.T) {
 	}
 }
 func TestHostedApprovalConfiguration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(*HostedServerBackend)
@@ -287,6 +294,7 @@ func TestHostedApprovalConfiguration(t *testing.T) {
 	}
 }
 func TestHostedApprovalTransportErrors(t *testing.T) {
+	t.Parallel()
 	h := approvalBackend(nil)
 	h.HTTPClient.Transport = approvalRoundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("private transport details") })
 	_, err := h.RequestApproval(context.Background(), "", approvalRequestFixture(t, "claim"))
@@ -306,6 +314,7 @@ type approvalBrokenBody struct{ closed bool }
 func (*approvalBrokenBody) Read([]byte) (int, error) { return 0, errors.New("private body failure") }
 func (b *approvalBrokenBody) Close() error           { b.closed = true; return nil }
 func TestHostedApprovalReadFailure(t *testing.T) {
+	t.Parallel()
 	b := &approvalBrokenBody{}
 	h := approvalBackend(nil)
 	h.HTTPClient.Transport = approvalRoundTrip(func(*http.Request) (*http.Response, error) {
@@ -318,6 +327,7 @@ func TestHostedApprovalReadFailure(t *testing.T) {
 }
 
 func TestHostedApprovalCompatibilityEveryRoute(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"submit-write", "get", "list-first", "wait", "claim", "report"} {
 		t.Run(name, func(t *testing.T) {
 			for _, body := range []string{"404 page not found\n", `{"error":"not found"}`} {

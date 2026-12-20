@@ -42,6 +42,7 @@ func sshEd25519Line(t *testing.T) (line, body string) {
 // in scanner_generic_writer_test.go); no contiguous token literal in source.
 
 func TestAcceptanceEnvDump(t *testing.T) {
+	t.Parallel()
 	// `cat .env`: named secret values AND one UNKNOWN-named high-entropy
 	// value are redacted; comments, names, and DEBUG=true survive.
 	unknown := run3class(40) // caught by the generic net despite the benign name
@@ -71,6 +72,7 @@ func TestAcceptanceEnvDump(t *testing.T) {
 }
 
 func TestAcceptanceJSONDoc(t *testing.T) {
+	t.Parallel()
 	// jq-style JSON with botToken / api_key / nested auth.token; region is a
 	// benign value that must survive.
 	json := `{"botToken": "tgsecret12345", "api_key": "apisecret6789", ` +
@@ -90,6 +92,7 @@ func TestAcceptanceJSONDoc(t *testing.T) {
 }
 
 func TestAcceptanceNamesOnlyByteIdentical(t *testing.T) {
+	t.Parallel()
 	// `grep -oE '^[A-Za-z_]+=' .env` output: names with NO value. The
 	// [ \t]* separator fix means none of these redact the next line's name;
 	// the output is byte-identical.
@@ -104,6 +107,7 @@ func TestAcceptanceNamesOnlyByteIdentical(t *testing.T) {
 }
 
 func TestAcceptanceGitRemoteUserinfo(t *testing.T) {
+	t.Parallel()
 	// `git remote -v`: colon-less `https://<pat>@github.com/…` userinfo. The
 	// url-userinfo-password rule does NOT fire (no ':' in the userinfo); the
 	// token rules catch the PAT regardless of URL framing.
@@ -151,6 +155,7 @@ func TestAcceptanceGitRemoteUserinfo(t *testing.T) {
 // whole line is clean.) The veto is scoped: it fires only when an SSH marker
 // precedes the body AND the body carries a real SSH wire-format prefix.
 func TestTwitterBearerVetoedOnRealPubkeyLine(t *testing.T) {
+	t.Parallel()
 	line, body := sshEd25519Line(t)
 	out := redactString(t, line+"\n")
 	if !strings.Contains(out, body) {
@@ -166,6 +171,7 @@ func TestTwitterBearerVetoedOnRealPubkeyLine(t *testing.T) {
 // with NO SSH context still redacts. It also proves the veto is line-scoped,
 // not a blanket disable of the rule.
 func TestTwitterBearerStillRedactsRealBearer(t *testing.T) {
+	t.Parallel()
 	bearer := "AAAAAAAAAAAAAAAAAAAAAM" + run3class(80) // high-entropy bearer body, not a pubkey prefix
 	out := redactString(t, "authorization: Bearer "+bearer+"\n")
 	if strings.Contains(out, bearer) {
@@ -181,6 +187,7 @@ func TestTwitterBearerStillRedactsRealBearer(t *testing.T) {
 // redaction. The body does not carry an SSH wire-format prefix, so the veto's
 // body-prefix half fails and the token is still redacted.
 func TestTwitterBearerNotSpoofedBySSHPrefix(t *testing.T) {
+	t.Parallel()
 	bearer := "AAAAAAAAAAAAAAAAAAAAAM" + run3class(80)
 	out := redactString(t, "ssh-rsa "+bearer+" attacker@evil\n")
 	if strings.Contains(out, bearer) {
@@ -194,6 +201,7 @@ func TestTwitterBearerNotSpoofedBySSHPrefix(t *testing.T) {
 // TestAuthorizedKeysKnownHostsMarkerFree is the end-to-end daily-driver check:
 // `cat authorized_keys` and `cat known_hosts` emerge fully marker-free.
 func TestAuthorizedKeysKnownHostsMarkerFree(t *testing.T) {
+	t.Parallel()
 	line1, body1 := sshEd25519Line(t)
 	line2, body2 := sshEd25519Line(t)
 
@@ -212,6 +220,7 @@ func TestAuthorizedKeysKnownHostsMarkerFree(t *testing.T) {
 }
 
 func TestAcceptanceBareTokens(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, token string }{
 		{"telegram", mkTelegramToken()},
 		{"openai", "sk-" + run3class(40)},

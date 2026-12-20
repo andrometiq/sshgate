@@ -65,6 +65,7 @@ func approvalReady(t *testing.T, e *ApprovalV2Engine, db *sqlitestore.DB) ap.Cla
 }
 
 func TestApprovalV2EffectiveVotePolicy(t *testing.T) {
+	t.Parallel()
 	for _, sub := range []string{"", "local-uid:1000"} {
 		for _, self := range []bool{false, true} {
 			t.Run(fmt.Sprint(sub, self), func(t *testing.T) {
@@ -127,6 +128,7 @@ func TestApprovalV2EffectiveVotePolicy(t *testing.T) {
 }
 
 func TestApprovalV2ConcurrentClaimMintsWithoutWriterLock(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, true)
 	cl := approvalReady(t, e, db)
 	entered := make(chan struct{}, 2)
@@ -170,6 +172,7 @@ func TestApprovalV2ConcurrentClaimMintsWithoutWriterLock(t *testing.T) {
 }
 
 func TestApprovalV2ClaimRechecksClockAfterMint(t *testing.T) {
+	t.Parallel()
 	for _, back := range []bool{false, true} {
 		t.Run(fmt.Sprint(back), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -208,6 +211,7 @@ func approvalReport(cl ap.Claim) ap.Report {
 	return ap.Report{Token: cl.Token, PlanHash: cl.PlanHash, Body: ap.FinalReport{Class: ap.AggregateJobClass(states), ExecutedOrdinals: ap.ExecutedOrdinals(states), Partial: ap.Partial(states), Steps: []ap.StepReport{{Ordinal: 1, Status: ap.StepSucceeded}}, ResultDigest: strings.Repeat("a", 64)}}
 }
 func TestApprovalV2ReportAndClaimGuards(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	cl := approvalReady(t, e, db)
 	ctx := context.Background()
@@ -246,6 +250,7 @@ func TestApprovalV2ReportAndClaimGuards(t *testing.T) {
 }
 
 func TestApprovalV2MutationCommitUncertainty(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"vote", "claim", "report"} {
 		for _, lands := range []bool{false, true} {
 			t.Run(fmt.Sprint(op, lands), func(t *testing.T) {
@@ -354,6 +359,7 @@ func (c *approvalMintCore) SignApproved(cmds []signerkit.HostedSignCommand, at t
 	return out, nil
 }
 func TestApprovalV2MinterReservedVerbRecheck(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	approvalReady(t, e, db)
 	plan := readApproval(t, db, 1).Record.Payload.Plan
@@ -372,6 +378,7 @@ func TestApprovalV2MinterReservedVerbRecheck(t *testing.T) {
 }
 
 func TestApprovalV2ClaimAndReportBusy(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"claim", "report", "vote"} {
 		t.Run(op, func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)
@@ -408,6 +415,7 @@ func TestApprovalV2ClaimAndReportBusy(t *testing.T) {
 }
 
 func TestApprovalV2ClaimDoesNotMintBeforeAuditOrOnFailure(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	cl := approvalReady(t, e, db)
 	ctx := context.Background()
@@ -441,6 +449,7 @@ func TestApprovalV2ClaimDoesNotMintBeforeAuditOrOnFailure(t *testing.T) {
 }
 
 func TestApprovalV2ClaimGateRoundTrip(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	cl := approvalReady(t, e, db)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -474,6 +483,7 @@ func (s approvalCorruptRead) ReadV2(ctx context.Context, key sqlitestore.V2Key) 
 	return row, err
 }
 func TestApprovalV2CorruptClaimCommitsNothing(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	cl := approvalReady(t, e, db)
 	before := readApproval(t, db, 1).RecordJSON
@@ -506,6 +516,7 @@ func (s *approvalWaitRead) ReadV2(ctx context.Context, key sqlitestore.V2Key) (*
 }
 
 func TestApprovalV2ClaimFlushWait(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"flush", "timeout", "cancel", "writer", "registration"} {
 		t.Run(mode, func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, true)
@@ -611,6 +622,7 @@ func TestApprovalV2ClaimFlushWait(t *testing.T) {
 }
 
 func TestApprovalV2ClaimTerminalFlushWait(t *testing.T) {
+	t.Parallel()
 	for _, status := range []ap.ApprovalStatus{ap.ApprovalDenied, ap.ApprovalCanceled, ap.ApprovalExpired, ap.ApprovalError} {
 		t.Run(string(status), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -712,6 +724,7 @@ func (s *approvalDeadlineRead) ReadV2(ctx context.Context, key sqlitestore.V2Key
 }
 
 func TestApprovalV2ClaimFlushDeadline(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"blocked", "notifications"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

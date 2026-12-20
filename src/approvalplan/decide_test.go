@@ -82,6 +82,7 @@ func (h *hosted) status() ap.ApprovalStatus {
 // record, only the two flags from the caller, and sub_principal never
 // enters it.
 func TestEffectivePolicy(t *testing.T) {
+	t.Parallel()
 	for _, sub := range []string{"", "local-uid:1000"} {
 		h := newHosted(t, 2, sub)
 		h.vote("alice", ap.VoteApprove, ap.VoteFlags{})
@@ -121,6 +122,7 @@ func TestEffectivePolicy(t *testing.T) {
 // effective policy, and differs from a policy built from raw caller values
 // whenever those would decide differently.
 func TestDecisionIsEffectivePolicy(t *testing.T) {
+	t.Parallel()
 	rnd := rand.New(rand.NewPCG(7, 7))
 	differs := 0
 	for range 200 {
@@ -158,6 +160,7 @@ func ops(prefix string, n int) []string {
 
 // The vote room rule (r5.6) on the review's worked example.
 func TestVoteRoom(t *testing.T) {
+	t.Parallel()
 	off := ap.VoteFlags{}
 	h := newHosted(t, ap.MaxRequiredApprovals, "")
 	h.fast = true
@@ -244,6 +247,7 @@ func TestVoteRoom(t *testing.T) {
 
 // The room property over generated vote sequences, flags and flag changes.
 func TestVoteRoomProperty(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{1, 2, 63, 64, 65, 255, 256} {
 		rnd := rand.New(rand.NewPCG(uint64(n), 3))
 		pool := append(ops("o", n+70), requester)
@@ -285,6 +289,7 @@ func TestVoteRoomProperty(t *testing.T) {
 }
 
 func TestApprovalAttributionAfterRestart(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{1, 2, 64} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			h := newHosted(t, n, "")

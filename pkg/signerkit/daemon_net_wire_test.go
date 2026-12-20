@@ -49,6 +49,7 @@ const (
 // accepts the new client's request without network, and refuses one with
 // network rather than signing it without the grant.
 func TestOldDaemonStrictDecoder(t *testing.T) {
+	t.Parallel()
 	decodeV1 := func(line string) error {
 		dec := json.NewDecoder(strings.NewReader(line))
 		dec.DisallowUnknownFields()

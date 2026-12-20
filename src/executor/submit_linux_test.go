@@ -86,6 +86,7 @@ func requireCode(t *testing.T, err error, code string) {
 }
 
 func TestSubmitIdempotentConcurrentAndRestart(t *testing.T) {
+	t.Parallel()
 	s, store, clock, path := submitService(t)
 	request := submitRequest(t, 1)
 	var group sync.WaitGroup
@@ -148,6 +149,7 @@ func TestSubmitIdempotentConcurrentAndRestart(t *testing.T) {
 }
 
 func TestSubmitWindowAndReservation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		delta time.Duration
@@ -180,6 +182,7 @@ func TestSubmitWindowAndReservation(t *testing.T) {
 }
 
 func TestSubmitFreshRegistryAndValidation(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"missing", "malformed", "permissions", "read_only", "changed"} {
 		t.Run(failure, func(t *testing.T) {
 			s, store, _, path := submitService(t)
@@ -252,6 +255,7 @@ func TestSubmitFreshRegistryAndValidation(t *testing.T) {
 }
 
 func TestSubmitBuilders(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"run", "run_batch", "revoke_server", "update_gate", "transfer"} {
 		t.Run(tool, func(t *testing.T) {
 			s, store, _, _ := submitService(t)
@@ -304,6 +308,7 @@ func TestSubmitBuilders(t *testing.T) {
 }
 
 func TestSubmitLiveAndByteCaps(t *testing.T) {
+	t.Parallel()
 	for _, large := range []bool{false, true} {
 		t.Run(map[bool]string{false: "live", true: "bytes"}[large], func(t *testing.T) {
 			s, store, _, _ := submitService(t)
@@ -339,6 +344,7 @@ func TestSubmitLiveAndByteCaps(t *testing.T) {
 }
 
 func TestSubmitQuarantineAndCommitFailure(t *testing.T) {
+	t.Parallel()
 	s, store, _, _ := submitService(t)
 	request := submitRequest(t, 1)
 	key := ap.JobKey(request.Input.RequestID)
@@ -363,6 +369,7 @@ func TestSubmitQuarantineAndCommitFailure(t *testing.T) {
 }
 
 func TestSubmitProtocolTwoConnections(t *testing.T) {
+	t.Parallel()
 	s, store, _, _ := submitService(t)
 	request := submitRequest(t, 1)
 	for i := 0; i < 2; i++ {
@@ -402,6 +409,7 @@ func TestSubmitProtocolTwoConnections(t *testing.T) {
 }
 
 func TestSubmitAccountingFinalAndRemovedBodies(t *testing.T) {
+	t.Parallel()
 	s, store, _, _ := submitService(t)
 	request := submitRequest(t, 1)
 	if _, err := s.Submit(request); err != nil {
@@ -483,10 +491,12 @@ func TestSubmitAccountingFinalAndRemovedBodies(t *testing.T) {
 }
 
 func TestSubmitClockReads(t *testing.T) {
+	t.Parallel()
 	elapsedtest.AssertNoDirectTimeReads(t, []string{"submit_linux.go", "draft_linux.go", "submit_wire_linux.go"})
 }
 
 func TestSubmitProtocolRefusals(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"malformed", "conflict", "quarantine", "uncertain"} {
 		t.Run(kind, func(t *testing.T) {
 			s, store, _, _ := submitService(t)
@@ -545,6 +555,7 @@ func TestSubmitProtocolRefusals(t *testing.T) {
 }
 
 func TestSubmitFileCap(t *testing.T) {
+	t.Parallel()
 	s, store, _, _ := submitService(t)
 	// Populate the committed snapshot with valid final records, which consume
 	// no live slots and together remain below the byte budget.
@@ -584,6 +595,7 @@ func (s *admissionScanStore) List() ([]JobFile, error) {
 }
 
 func TestSubmitRouteAfterAdmission(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"changed", "capacity", "reservation", "invalid"} {
 		t.Run(mode, func(t *testing.T) {
 			service, store, _, path := submitService(t)
@@ -658,6 +670,7 @@ func TestSubmitRouteAfterAdmission(t *testing.T) {
 }
 
 func TestFinalChargeBudgetBoundary(t *testing.T) {
+	t.Parallel()
 	reports := []ap.ReportResult{{State: ap.ReportAcked}}
 	for _, code := range ap.AllCodes {
 		if !code.Retryable() {

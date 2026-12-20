@@ -123,6 +123,7 @@ func policyHumanRequest(t testing.TB, handler *policyHumanHandler, method, targe
 }
 
 func TestPolicyHumanR75WireShapesR76ProjectionAndR78Digests(t *testing.T) {
+	t.Parallel()
 	handler, store, row, core := newPolicyHumanHandlerFixture(t)
 
 	second := *row
@@ -180,6 +181,7 @@ func TestPolicyHumanR75WireShapesR76ProjectionAndR78Digests(t *testing.T) {
 }
 
 func TestPolicyHumanRejectionKeysDigestsAndEmptyVotes(t *testing.T) {
+	t.Parallel()
 	handler, store, row, core := newPolicyHumanHandlerFixture(t)
 	rejection := *row
 	rejection.State = policystore.StateError
@@ -203,6 +205,7 @@ func TestPolicyHumanRejectionKeysDigestsAndEmptyVotes(t *testing.T) {
 }
 
 func TestPolicyHumanRawGrammarAndClosedFailures(t *testing.T) {
+	t.Parallel()
 	handler, store, row, _ := newPolicyHumanHandlerFixture(t)
 	invalid := []string{
 		"/ui/policy/pending?x=1",
@@ -270,6 +273,7 @@ func TestPolicyHumanRawGrammarAndClosedFailures(t *testing.T) {
 }
 
 func TestPolicyHumanSubmissionEvidenceAndCollectionBounds(t *testing.T) {
+	t.Parallel()
 	handler, store, row, core := newPolicyHumanHandlerFixture(t)
 	target := "/ui/policy/requests/" + row.ReviewID
 
@@ -341,6 +345,7 @@ func TestPolicyHumanSubmissionEvidenceAndCollectionBounds(t *testing.T) {
 }
 
 func TestPolicyHumanServesVerifiedTombstoneArchive(t *testing.T) {
+	t.Parallel()
 	database, store, core, audit, input := newHostedPolicyHarness(t, 1)
 	t.Cleanup(func() { _ = database.Close() })
 	engine := newTestEngine(t, store, core, audit, input.Now, nil)
@@ -435,6 +440,7 @@ func TestPolicyHumanServesVerifiedTombstoneArchive(t *testing.T) {
 }
 
 func TestPolicyHumanSessionPlaneAndCSRF(t *testing.T) {
+	t.Parallel()
 	handler, store, row, _ := newPolicyHumanHandlerFixture(t)
 	database, err := sqlitestore.Open(filepath.Join(t.TempDir(), "human.db"))
 	if err != nil {
@@ -528,6 +534,7 @@ func TestPolicyHumanSessionPlaneAndCSRF(t *testing.T) {
 }
 
 func TestPolicyEngineRejectsRendererRulesMismatch(t *testing.T) {
+	t.Parallel()
 	core := newTestPolicyCore(t)
 	base := PolicyEngineConfig{AuthorityID: testPolicyAuthority, WorkerID: "worker", Store: &embeddedPolicyStore{}, Core: core, Audit: &testPolicyAudit{}}
 	for _, mutate := range []func(*PolicyEngineConfig){

@@ -51,6 +51,7 @@ func storeAndDecode(t *testing.T, job R2, bodies []VerifiedBody, lost []int) ([]
 }
 
 func TestStoredWorstCaseRoundTrip(t *testing.T) {
+	t.Parallel()
 	job := worstJob(t)
 	full, err := EncodeR2(job)
 	if err != nil {
@@ -90,6 +91,7 @@ func TestStoredWorstCaseRoundTrip(t *testing.T) {
 // The frozen r2-write golden is the full form; its stored form is the same
 // bytes without the one body.
 func TestStoredFormOfTheGolden(t *testing.T) {
+	t.Parallel()
 	golden, err := os.ReadFile(filepath.Join("testdata", "r2-write.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +125,7 @@ func TestStoredFormOfTheGolden(t *testing.T) {
 }
 
 func TestR2EncodedSizeIsTheEncodedLength(t *testing.T) {
+	t.Parallel()
 	for n := range 40 {
 		m := n * 7 % 13
 		job := bodiesJob(t, bytes.Repeat([]byte("<"), n), bytes.Repeat([]byte{0xff}, m), []byte("x"), nil)
@@ -153,6 +156,7 @@ func TestR2EncodedSizeIsTheEncodedLength(t *testing.T) {
 // sshgate_sizefault reservation overlay (src/executor/README.md) both refuse
 // request_too_large at exactly the same reservation.
 func TestStoredSizeRefusalMatchesEncodeR2(t *testing.T) {
+	t.Parallel()
 	tooLarge := 0
 	for _, job := range []R2{worstJob(t), bodiesJob(t, bytes.Repeat([]byte("<"), 4096), []byte("e"), nil, []byte("x"))} {
 		full := mustCanon(t, job)
@@ -174,6 +178,7 @@ func TestStoredSizeRefusalMatchesEncodeR2(t *testing.T) {
 }
 
 func TestStoredRefusals(t *testing.T) {
+	t.Parallel()
 	body := []byte("ok <\xff>\n")
 	job := bodiesJob(t, body, []byte("warn\n"))
 	bodies := verifiedOf(job)
@@ -265,6 +270,7 @@ func TestStoredRefusals(t *testing.T) {
 }
 
 func TestVerifiedBodyIsAPrivateCopy(t *testing.T) {
+	t.Parallel()
 	src := []byte("secret\n")
 	v := VerifyBody(src)
 	src[0] = 'X'
@@ -292,6 +298,7 @@ func TestVerifiedBodyIsAPrivateCopy(t *testing.T) {
 }
 
 func TestApplyJobVerifiedRefusesChangedBodies(t *testing.T) {
+	t.Parallel()
 	body := []byte("ok <\xff>\n")
 	job := bodiesJob(t, body, nil)
 	verified := []VerifiedBody{VerifyBody(body)}
@@ -332,6 +339,7 @@ func TestApplyJobVerifiedRefusesChangedBodies(t *testing.T) {
 }
 
 func TestLostView(t *testing.T) {
+	t.Parallel()
 	first, second := []byte("first\n"), []byte("second\n")
 	job := bodiesJob(t, first, []byte("err\n"), second, nil)
 	all := verifiedOf(job)
@@ -398,6 +406,7 @@ func TestLostView(t *testing.T) {
 // A lost result's counts leave the output total once the loss is
 // recorded, so later output up to the job's cap still decodes at startup.
 func TestLostBodyThenOutputToTheCap(t *testing.T) {
+	t.Parallel()
 	job := worstJob(t)
 	mib := 1 << 20
 	if PermittedOutputBytes(job.Draft) != int64(8*mib) || StreamOutputCap(job.Draft) != int64(mib) {

@@ -15,6 +15,7 @@ import (
 )
 
 func TestOrdinaryRequiredApprovalsBound(t *testing.T) {
+	t.Parallel()
 	core, db := newAPICore(t)
 	for _, human := range []bool{false, true} {
 		for _, n := range []int{-1, 0, 1, 256, 257} {
@@ -45,6 +46,7 @@ func TestOrdinaryRequiredApprovalsBound(t *testing.T) {
 }
 
 func TestOrdinarySnapshotRedactsAndPersistsWithoutSalt(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../../src/approvalplan/testdata/plans/write.json")
 	if err != nil {
 		t.Fatal(err)

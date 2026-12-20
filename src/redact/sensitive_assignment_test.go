@@ -23,6 +23,7 @@ import (
 // hand-rolled regex, so it also guards the interaction with the
 // neighbouring sshgate-password-kv rule.
 func TestSensitiveAssignmentBoundary(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		in     string

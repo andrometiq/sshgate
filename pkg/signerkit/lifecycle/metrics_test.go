@@ -10,6 +10,7 @@ import (
 )
 
 func TestQueueMetricsViewsCapsOutboxAndWallSteps(t *testing.T) {
+	t.Parallel()
 	e, clock, _, _ := engineFixture(t)
 	defer e.Close()
 
@@ -87,6 +88,7 @@ func TestQueueMetricsViewsCapsOutboxAndWallSteps(t *testing.T) {
 }
 
 func TestQueueMetricsQuarantineAndOrphanTemps(t *testing.T) {
+	t.Parallel()
 	store := &startupStore{
 		Store: &MemStore{},
 		entries: []StoreEntry{

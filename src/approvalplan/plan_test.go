@@ -144,6 +144,7 @@ func fixtures() []fixture {
 }
 
 func TestFixturesAreValid(t *testing.T) {
+	t.Parallel()
 	for _, f := range fixtures() {
 		if f.draft != nil {
 			if err := f.draft.Validate(); err != nil {
@@ -182,6 +183,7 @@ func fieldOf(err error) string {
 }
 
 func TestDecodeDraftRoundTripsEveryFixture(t *testing.T) {
+	t.Parallel()
 	for _, f := range fixtures() {
 		if f.draft == nil {
 			continue
@@ -208,6 +210,7 @@ func editDraft(t *testing.T, d ApprovalDraft, old, replacement string) []byte {
 }
 
 func TestDecodeDraftIsStrict(t *testing.T) {
+	t.Parallel()
 	write := fixtures()[0].draft
 	canon := mustCanon(t, *write)
 	grant := *fixtures()[6].draft
@@ -241,6 +244,7 @@ func TestDecodeDraftIsStrict(t *testing.T) {
 }
 
 func TestDraftValidateRefusals(t *testing.T) {
+	t.Parallel()
 	base := func() ApprovalDraft {
 		web := route("web-1", fpA)
 		return jobDraft(idOne, "Restart nginx", CoordinatorExecutor, step(1, RouteSignedWrite, "systemctl restart nginx", 60, web))
@@ -423,6 +427,7 @@ func TestDraftValidateRefusals(t *testing.T) {
 }
 
 func TestPlanValidateRefusals(t *testing.T) {
+	t.Parallel()
 	good := fixtures()[0].plan
 	transfer := fixtures()[8].plan
 	cases := map[string]func() ApprovalPlanV1{
@@ -477,6 +482,7 @@ func TestPlanValidateRefusals(t *testing.T) {
 }
 
 func TestRouteSnapshotBounds(t *testing.T) {
+	t.Parallel()
 	ok := route("web-1", fpA)
 	at := func(f func(*RouteSnapshot)) RouteSnapshot { r := ok; f(&r); return r }
 	accepted := []RouteSnapshot{
@@ -534,6 +540,7 @@ func TestRouteSnapshotBounds(t *testing.T) {
 }
 
 func TestRouteSnapshotDigestNormalizesZone(t *testing.T) {
+	t.Parallel()
 	r := route("web-1", fpA)
 	shifted := r
 	shifted.AddedAt = r.AddedAt.In(time.FixedZone("IST", 5*3600+1800))
@@ -573,6 +580,7 @@ func worstDraft() ApprovalDraft {
 }
 
 func TestWorstCaseDraftWithinMaxDraftBytes(t *testing.T) {
+	t.Parallel()
 	d := worstDraft()
 	if err := d.Validate(); err != nil {
 		t.Fatal(err)
@@ -588,6 +596,7 @@ func TestWorstCaseDraftWithinMaxDraftBytes(t *testing.T) {
 }
 
 func TestPlanJSONNamesAreSpecNames(t *testing.T) {
+	t.Parallel()
 	b := mustCanon(t, route("web-1", fpA))
 	want := `{"server_alias":"web-1","resolved_host":"web-1.example.net","resolved_port":22,"resolved_user":"deploy","trusted_host_fingerprint":"` + fpA + `","read_only":false,"added_at":"2026-09-01T08:00:00Z"}`
 	if string(b) != want {
@@ -630,6 +639,7 @@ func FuzzDecodeDraft(f *testing.F) {
 }
 
 func TestTransferPathsMustBeUTF8(t *testing.T) {
+	t.Parallel()
 	withPath := func(p string) ApprovalDraft {
 		d := *fixtures()[8].draft
 		tr := *d.Transfer

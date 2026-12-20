@@ -15,8 +15,10 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,16 +37,57 @@ import (
 // engine. It returns the httptest server, the bearer key, the store, the
 // auth manager (for seeding TOTP), and the signer's public key (for the
 // gate-valid approve-path proof).
-func humanFixture(t *testing.T) (*httptest.Server, string, *sqlitestore.DB, *hosted.AuthManager, ed25519.PublicKey) {
-	t.Helper()
-	const apiKey = "test-bearer-key"
+var (
+	hostedTestTemplateOnce  sync.Once
+	hostedTestTemplateBytes []byte
+	hostedTestTemplateErr   error
+)
 
-	path := filepath.Join(t.TempDir(), "human.db")
-	db, err := sqlitestore.Open(path)
+func openHostedTestTemplateDB(t *testing.T, name string) *sqlitestore.DB {
+	t.Helper()
+	hostedTestTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "sshgate-hostedtest-tpl-")
+		if err != nil {
+			hostedTestTemplateErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "tpl.db")
+		db, err := sqlitestore.Open(p)
+		if err != nil {
+			hostedTestTemplateErr = err
+			return
+		}
+		if err := db.Close(); err != nil {
+			hostedTestTemplateErr = err
+			return
+		}
+		if _, err := os.Stat(p + "-wal"); err == nil {
+			hostedTestTemplateErr = fmt.Errorf("template DB left -wal after Close")
+			return
+		}
+		hostedTestTemplateBytes, hostedTestTemplateErr = os.ReadFile(p)
+	})
+	if hostedTestTemplateErr != nil {
+		t.Fatalf("hosted_test template DB: %v", hostedTestTemplateErr)
+	}
+	dst := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(dst, hostedTestTemplateBytes, 0o600); err != nil {
+		t.Fatalf("write hosted_test template DB: %v", err)
+	}
+	db, err := sqlitestore.Open(dst)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func humanFixture(t *testing.T) (*httptest.Server, string, *sqlitestore.DB, *hosted.AuthManager, ed25519.PublicKey) {
+	t.Helper()
+	const apiKey = "test-bearer-key"
+
+	db := openHostedTestTemplateDB(t, "human.db")
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

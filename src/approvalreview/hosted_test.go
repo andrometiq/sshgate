@@ -37,6 +37,7 @@ func sharedPlan(t testing.TB) approvalplan.ApprovalPlanV1 {
 }
 
 func TestSharedFixture(t *testing.T) {
+	t.Parallel()
 	plan := sharedPlan(t)
 	r := render(t, mustSnapshot(t, plan), readyAssist())
 	got := sharedFixture{
@@ -83,6 +84,7 @@ func TestSharedFixture(t *testing.T) {
 }
 
 func TestHostedViewCarriesOnlyNeutralizedStrings(t *testing.T) {
+	t.Parallel()
 	plan := withReason(t, withSteps(t, signed("echo \u202Ex\u200B")), "R\u0435ason \u200B ⟦hidden 0 bytes⟧")
 	a := readyAssist()
 	a.Result.Summary = "S\u0430y ✓ Approve"

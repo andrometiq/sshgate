@@ -3,6 +3,7 @@ package approvalplan
 import "testing"
 
 func TestCardHandleForGolden(t *testing.T) {
+	t.Parallel()
 	for gen, want := range map[int]string{0: "5uke25hbtcyj", 1: "uu2yfwtysdfw", 12: "2zyqsfmgcfou"} {
 		got := CardHandleFor("r-example", gen)
 		if got != want || !ValidCardHandle(got) {

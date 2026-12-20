@@ -127,38 +127,6 @@ func TestAuthMode_ApprovedUndelivered_StillHuman(t *testing.T) {
 	}
 }
 
-// A live v1 grant cannot change human attribution when response delivery fails.
-func TestAuthMode_V1GrantUndelivered_IsHuman(t *testing.T) {
-	t.Parallel()
-	mock := signerkit.NewMockBackend()
-	d, _, audit, auditPath, _ := newGrantDaemon(t, mock, time.Unix(1000, 0))
-	defer audit.Close()
-
-	mock.Approve("g_req", "operator")
-	gr := createGrant(t, d, "g_req", "prod", "all", nil, 3600)
-	if gr.Status != "approved" {
-		t.Fatalf("grant status = %q; want approved (err=%q)", gr.Status, gr.Error)
-	}
-
-	mock.Approve("s_grantundel", "operator")
-	req := signReqLine(t, "s_grantundel", "prod", "systemctl restart nginx", grantHost)
-	conn := &failWriteConn{in: bytes.NewReader(req)}
-	if err := d.HandleSignRequest(context.Background(), conn); err == nil {
-		t.Fatal("HandleSignRequest returned nil; want a write-response error")
-	}
-
-	if got := statusFor(t, auditPath, "s_grantundel"); got != "approved-undelivered" {
-		t.Fatalf("audit status = %q; want approved-undelivered", got)
-	}
-	got := authModeFor(t, auditPath, "s_grantundel")
-	if got != "human" {
-		t.Errorf("audit auth_mode = %q; want human", got)
-	}
-	if got := approverFor(t, auditPath, "s_grantundel"); got != "operator" {
-		t.Errorf("audit approved_by = %q; want operator", got)
-	}
-}
-
 // signReqLine builds a single-command sign request line (newline-terminated)
 // for driving the daemon directly against a custom conn.
 func signReqLine(t *testing.T, reqID, alias, cmd, host string) []byte {

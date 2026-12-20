@@ -16,6 +16,7 @@ import (
 )
 
 func TestWaiterConfiguredClientIsIndependentOfSubmissionSeam(t *testing.T) {
+	t.Parallel()
 	calls := make(chan struct{}, 1)
 	configured := &waitSignerFake{wait: func(ctx context.Context, _ []string, _ time.Duration) ([]ap.Summary, error) {
 		calls <- struct{}{}
@@ -44,6 +45,7 @@ func TestWaiterConfiguredClientIsIndependentOfSubmissionSeam(t *testing.T) {
 }
 
 func TestWaiterCommitPaths(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"before_registration", "during_registration", "after_registration"} {
 		for _, failed := range []string{"none", "admission", "ack"} {
 			t.Run(phase+"/"+failed, func(t *testing.T) {
@@ -163,6 +165,7 @@ func TestWaiterCommitPaths(t *testing.T) {
 }
 
 func TestWaiterMembershipDoesNotCancelInFlightPoll(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	starts, cancellations := 0, 0
 	entered := make(chan []string, 32)

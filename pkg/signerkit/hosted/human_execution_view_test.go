@@ -24,6 +24,7 @@ func v2Execution(t *testing.T, s *Server, handle string) *uiV2Execution {
 // signer's own inferences signer-derived, on the detail view. The audit list
 // stays a time-independent decision record (TestUIV2AuditBindingAfterShedRestart).
 func TestUIV2ExecutionViewsAreLabelled(t *testing.T) {
+	t.Parallel()
 	t.Run("client-reported", func(t *testing.T) {
 		e, db, clock := approvalEngineFixture(t, false)
 		s := lifecycleUI(t, e, db)
@@ -68,6 +69,7 @@ func TestUIV2ExecutionViewsAreLabelled(t *testing.T) {
 // The detail view hints the cancel control only to an admin, only while
 // pending, and offers vote actions only to an operator ("ghost" has no row).
 func TestUIViewerCanCancelHint(t *testing.T) {
+	t.Parallel()
 	f := newCancelV1Fixture(t, 2)
 	submitApproval(t, f.e, 1)
 	alignVoteSession(f.s, context.Background(), f.e.now().Wall)

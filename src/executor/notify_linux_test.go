@@ -54,6 +54,7 @@ func (c *waitEntryContext) Done() <-chan struct{} {
 }
 
 func TestSubmitNotificationCommittedAndSingleFlight(t *testing.T) {
+	t.Parallel()
 	service, store, _, _ := submitService(t)
 	defer service.Close()
 	if service.submitTimeout != 65*time.Second {
@@ -139,6 +140,7 @@ func TestSubmitNotificationCommittedAndSingleFlight(t *testing.T) {
 }
 
 func TestSubmitNotificationBounds(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"slow_submit", "busy", "not_started", "sending"} {
 		t.Run(mode, func(t *testing.T) {
 			service, store, _, _ := submitService(t)
@@ -180,6 +182,7 @@ func TestSubmitNotificationBounds(t *testing.T) {
 }
 
 func TestSubmitNotificationRetriesAndReconciliation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"busy", "storage_uncertain", "lost_denied", "lost_absent", "incompatible"} {
 		t.Run(mode, func(t *testing.T) {
 			service, _, _, _ := submitService(t)
@@ -244,6 +247,7 @@ func TestSubmitNotificationRetriesAndReconciliation(t *testing.T) {
 }
 
 func TestSubmitNotificationStopReturnsCommittedJob(t *testing.T) {
+	t.Parallel()
 	service, store, _, _ := submitService(t)
 	defer service.Close()
 	waiting := make(chan struct{})
@@ -276,6 +280,7 @@ func TestSubmitNotificationStopReturnsCommittedJob(t *testing.T) {
 }
 
 func TestSubmitNotificationRefusalMakesNoSignerCall(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"window", "oversize", "uncertain"} {
 		t.Run(mode, func(t *testing.T) {
 			service, store, _, _ := submitService(t)
@@ -302,6 +307,7 @@ func TestSubmitNotificationRefusalMakesNoSignerCall(t *testing.T) {
 }
 
 func TestSubmitNotificationSentAfterPoll(t *testing.T) {
+	t.Parallel()
 	service, _, _, _ := submitService(t)
 	defer service.Close()
 	var summary ap.Summary
@@ -328,6 +334,7 @@ func TestSubmitNotificationSentAfterPoll(t *testing.T) {
 }
 
 func TestSubmitNotificationWireGolden(t *testing.T) {
+	t.Parallel()
 	for _, status := range []ap.NotificationStatus{ap.NotificationSent, ap.NotificationSending, ""} {
 		t.Run(string(status), func(t *testing.T) {
 			service, _, _, _ := submitService(t)
@@ -378,6 +385,7 @@ func TestSubmitNotificationWireGolden(t *testing.T) {
 }
 
 func TestSubmitNotificationCallerCancellationKeepsAttempt(t *testing.T) {
+	t.Parallel()
 	service, store, _, _ := submitService(t)
 	defer service.Close()
 	request := submitRequest(t, 1)
@@ -428,6 +436,7 @@ func TestSubmitNotificationCallerCancellationKeepsAttempt(t *testing.T) {
 }
 
 func TestSubmitNotificationStopDiscardsLateAnswer(t *testing.T) {
+	t.Parallel()
 	for _, success := range []bool{true, false} {
 		t.Run(map[bool]string{true: "success", false: "error"}[success], func(t *testing.T) {
 			service, store, _, _ := submitService(t)
@@ -460,6 +469,7 @@ func TestSubmitNotificationStopDiscardsLateAnswer(t *testing.T) {
 }
 
 func TestSubmitStopDrainsStalledConsumer(t *testing.T) {
+	t.Parallel()
 	service, store, _, _ := submitService(t)
 	peerUID := store.local.peerUID
 	store.local.peerUID = func(conn *net.UnixConn) (uint32, error) {
@@ -504,6 +514,7 @@ func TestSubmitStopDrainsStalledConsumer(t *testing.T) {
 }
 
 func TestSubmitNotificationPollAdoptsDecisionOnce(t *testing.T) {
+	t.Parallel()
 	service, store, _, _ := submitService(t)
 	defer service.Close()
 	var summary ap.Summary
@@ -529,6 +540,7 @@ func TestSubmitNotificationPollAdoptsDecisionOnce(t *testing.T) {
 }
 
 func TestSubmitNotificationReplayEvidence(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"busy", "lost", "not_started", "sending", "sent"} {
 		t.Run(mode, func(t *testing.T) {
 			service, store, clock, _ := submitService(t)
@@ -590,6 +602,7 @@ func TestSubmitNotificationReplayEvidence(t *testing.T) {
 }
 
 func TestSubmitNotificationTerminalDecisionStillPolls(t *testing.T) {
+	t.Parallel()
 	for _, deniedAtSubmit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "get", true: "submit"}[deniedAtSubmit], func(t *testing.T) {
 			service, store, _, _ := submitService(t)
@@ -627,6 +640,7 @@ func TestSubmitNotificationTerminalDecisionStillPolls(t *testing.T) {
 }
 
 func TestSubmitNotificationEarlyStopPreservesNotStarted(t *testing.T) {
+	t.Parallel()
 	service, _, _, _ := submitService(t)
 	defer service.Close()
 	waiting := make(chan struct{})

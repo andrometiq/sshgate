@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -79,7 +80,7 @@ func srcSanitize(s string) string {
 }
 
 func srcGitHead(root string) string {
-	cmd := exec.Command("git", "rev-parse", "HEAD")
+	cmd := exec.Command("git", "-c", "safe.directory=*", "rev-parse", "HEAD")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
@@ -286,6 +287,18 @@ func (s *srcEvidenceStore) finalize(runErr error) error {
 	s.mu.Lock()
 	records := append([]srcEntryEvidenceRecord(nil), s.records...)
 	s.mu.Unlock()
+	slices.SortFunc(records, func(a, b srcEntryEvidenceRecord) int {
+		if c := strings.Compare(a.EntryID, b.EntryID); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.EntryName, b.EntryName); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Phase, b.Phase); c != 0 {
+			return c
+		}
+		return a.Attempt - b.Attempt
+	})
 
 	idx := srcEvidenceIndex{
 		Schema:    "sshgate.srcmut.evidence.v1",

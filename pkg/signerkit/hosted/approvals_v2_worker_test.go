@@ -61,6 +61,7 @@ func approvalUnflushedReady(t *testing.T, e *ApprovalV2Engine, db *sqlitestore.D
 }
 
 func TestApprovalV2MintTransientNeverCommits(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"canceled", "deadline", "unavailable", "cancel-success"} {
 		t.Run(mode, func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)
@@ -103,6 +104,7 @@ func TestApprovalV2MintTransientNeverCommits(t *testing.T) {
 }
 
 func TestApprovalV2ClaimContextCodes(t *testing.T) {
+	t.Parallel()
 	for _, deadline := range []bool{false, true} {
 		t.Run(fmt.Sprint(deadline), func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)
@@ -152,6 +154,7 @@ func (s *approvalLists) UnflushedKeysV2(ctx context.Context, n int) ([]sqlitesto
 }
 
 func TestApprovalV2FlushRetryWithoutMutation(t *testing.T) {
+	t.Parallel()
 	for _, recoverAt := range []time.Duration{time.Second, 50 * time.Second} {
 		t.Run(recoverAt.String(), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -202,6 +205,7 @@ func TestApprovalV2FlushRetryWithoutMutation(t *testing.T) {
 }
 
 func TestApprovalV2WorkerDeadlineIndependentOfDeadSink(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalReady(t, e, db)
 	approvalWorkerSink(e)
@@ -234,6 +238,7 @@ func TestApprovalV2WorkerDeadlineIndependentOfDeadSink(t *testing.T) {
 }
 
 func TestApprovalV2OneFlusherConcurrentVotes(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.SnapshotBuilder = approvalCachedSnapshot{rules: redactrules.Combined()}
@@ -295,6 +300,7 @@ func TestApprovalV2OneFlusherConcurrentVotes(t *testing.T) {
 }
 
 func TestApprovalV2SinkOutsideTransactionAndJoined(t *testing.T) {
+	t.Parallel()
 	e, _, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	submitApproval(t, e, 1)
@@ -328,6 +334,7 @@ func TestApprovalV2SinkOutsideTransactionAndJoined(t *testing.T) {
 }
 
 func TestApprovalV2LifecycleAuditLines(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	var output bytes.Buffer
@@ -346,6 +353,7 @@ func TestApprovalV2LifecycleAuditLines(t *testing.T) {
 }
 
 func TestApprovalV2WorkerRetentionAndHorizon(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	claim := approvalReady(t, e, db)
@@ -398,6 +406,7 @@ func TestApprovalV2WorkerRetentionAndHorizon(t *testing.T) {
 }
 
 func TestApprovalV2PressureReclaimsAndPreservesReplay(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.MaxFullRows = 1
@@ -433,6 +442,7 @@ func TestApprovalV2PressureReclaimsAndPreservesReplay(t *testing.T) {
 }
 
 func TestApprovalV2WorkerLegacyUnauditedVote(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.LegacyStore = db
@@ -465,6 +475,7 @@ func TestApprovalV2WorkerLegacyUnauditedVote(t *testing.T) {
 }
 
 func TestApprovalV2ClockAndFlushUncertain(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"clock", "flush"} {
 		for _, landed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%v", command, landed), func(t *testing.T) {
@@ -513,6 +524,7 @@ func TestApprovalV2ClockAndFlushUncertain(t *testing.T) {
 }
 
 func TestApprovalV2AdmissionClockPass(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	approvalReady(t, e, db)
@@ -539,6 +551,7 @@ func TestApprovalV2AdmissionClockPass(t *testing.T) {
 }
 
 func TestApprovalV2NewestGrantNeverRegresses(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.Settings.MaxAge = time.Hour
@@ -586,6 +599,7 @@ func TestApprovalV2NewestGrantNeverRegresses(t *testing.T) {
 }
 
 func TestApprovalV2BackwardClock(t *testing.T) {
+	t.Parallel()
 	for _, step := range []time.Duration{10 * time.Second, time.Hour} {
 		t.Run(step.String(), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -624,6 +638,7 @@ func TestApprovalV2BackwardClock(t *testing.T) {
 }
 
 func TestApprovalV2WorkerBusySkipsUntilNextPass(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	submitApproval(t, e, 1)
@@ -645,6 +660,7 @@ func TestApprovalV2WorkerBusySkipsUntilNextPass(t *testing.T) {
 }
 
 func TestApprovalV2NudgeFlushesBeforeWorkerTick(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -659,6 +675,7 @@ func TestApprovalV2NudgeFlushesBeforeWorkerTick(t *testing.T) {
 }
 
 func TestApprovalV2DeadSinkIgnoresNudges(t *testing.T) {
+	t.Parallel()
 	e, _, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	submitApproval(t, e, 1)
@@ -728,6 +745,7 @@ func (approvalLoadSnapshot) BuildSnapshot(_ context.Context, p ap.ApprovalPlanV1
 var approvalLoadDB = flag.String("approval-load-db", "", "isolated SQLite file for segmented approval load verification")
 
 func TestApprovalV2RetentionSustainedLoad(t *testing.T) {
+	t.Parallel()
 	if *approvalLoadDB == "" {
 		t.Skip("run all batch ranges with -approval-load-db for the 20,000-record stress check")
 	}
@@ -831,6 +849,7 @@ func TestApprovalV2RetentionSustainedLoad(t *testing.T) {
 }
 
 func TestApprovalV2PressureShedStillAcceptsLateReport(t *testing.T) {
+	t.Parallel()
 	for _, late := range []bool{false, true} {
 		t.Run(fmt.Sprint(late), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -875,6 +894,7 @@ type approvalLogLines chan string
 func (c approvalLogLines) Write(p []byte) (int, error) { c <- string(p); return len(p), nil }
 
 func TestApprovalV2WorkerLogsCeilingAndClockSteps(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.MaxRows = 1
@@ -925,6 +945,7 @@ func TestApprovalV2WorkerLogsCeilingAndClockSteps(t *testing.T) {
 }
 
 func TestApprovalV2AuditFailureProtectsRetention(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.MaxRows = 1
@@ -961,6 +982,7 @@ func TestApprovalV2AuditFailureProtectsRetention(t *testing.T) {
 }
 
 func TestApprovalV2ReclamationRechecksPressure(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.Settings.MaxAge = 30 * 24 * time.Hour
@@ -988,6 +1010,7 @@ func TestApprovalV2ReclamationRechecksPressure(t *testing.T) {
 }
 
 func TestApprovalV2PressureStillClocksRemainingDueRows(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.MaxFullRows = 2
@@ -1036,6 +1059,7 @@ func TestApprovalV2PressureStillClocksRemainingDueRows(t *testing.T) {
 }
 
 func TestApprovalV2TenSecondClockSkew(t *testing.T) {
+	t.Parallel()
 	for _, after := range []time.Duration{2 * time.Second, 6 * time.Second} {
 		t.Run(after.String(), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -1059,6 +1083,7 @@ func TestApprovalV2TenSecondClockSkew(t *testing.T) {
 }
 
 func TestApprovalV2InjectedEightTwentyCeilings(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.SnapshotBuilder = approvalLoadSnapshot{}
@@ -1110,6 +1135,7 @@ func TestApprovalV2InjectedEightTwentyCeilings(t *testing.T) {
 }
 
 func TestApprovalV2FlushSkipsCorruptRow(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	var logs bytes.Buffer
 	e.config.Logger = log.New(&logs, "", 0)

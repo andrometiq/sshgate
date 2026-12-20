@@ -68,6 +68,7 @@ func newRedactingDaemon(t *testing.T, path string) *Daemon {
 // log — previously the full command text landed verbatim (audit.go documents
 // this is why the file is 0600, but 0600 is not redaction).
 func TestSignerAuditRedactsCommandString(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "audit.log")
 	d := newRedactingDaemon(t, path)
 
@@ -114,6 +115,7 @@ func TestSignerAuditRedactsCommandString(t *testing.T) {
 // (nil) records commands verbatim — RedactString fast-paths nil rules, so a
 // Daemon built without F5 wiring keeps the existing behaviour.
 func TestSignerAuditNoRulesPassThrough(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "audit.log")
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

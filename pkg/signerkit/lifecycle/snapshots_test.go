@@ -76,6 +76,7 @@ func skipped(h, reason string) ItemResult {
 }
 
 func TestSnapshotExcludesLaterArrivals(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	second := submitJobAs(t, e, st.PrincipalA, 2)
 	first := submitJobAs(t, e, st.PrincipalA, 1)
@@ -107,6 +108,7 @@ func TestSnapshotExcludesLaterArrivals(t *testing.T) {
 }
 
 func TestSnapshotConfirmIsOwnerOnlyAndSingleUse(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	sum := submitJobAs(t, e, st.PrincipalA, 1)
 	s := NewSnapshots()
@@ -146,6 +148,7 @@ func TestSnapshotConfirmIsOwnerOnlyAndSingleUse(t *testing.T) {
 // The lifetime is 5 min of elapsed time: no wall reading refuses a deny-all
 // or cancel (spec :1005, :1079), so a wall step neither ends nor stretches it.
 func TestSnapshotExpiresAfterFiveMinutesElapsed(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name    string
 		move    func(advance, step func(time.Duration))
@@ -184,6 +187,7 @@ func TestSnapshotExpiresAfterFiveMinutesElapsed(t *testing.T) {
 // A record resolved between snapshot and confirmation is skipped and reported,
 // including one Clock expires inside the confirmation's own commit.
 func TestSnapshotSkipsAndReportsResolvedOrChangedItems(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	expiring := submitJobAs(t, e, st.PrincipalA, 2)
 	clock.Advance(time.Hour - 2*time.Minute)
@@ -224,6 +228,7 @@ func TestSnapshotSkipsAndReportsResolvedOrChangedItems(t *testing.T) {
 }
 
 func TestSnapshotItemsAreRecordKeysAcrossPrincipals(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	a := submitJobAs(t, e, st.PrincipalA, 1)
 	b := submitJobAs(t, e, st.PrincipalB, 1)
@@ -262,6 +267,7 @@ func TestSnapshotItemsAreRecordKeysAcrossPrincipals(t *testing.T) {
 }
 
 func TestSnapshotRefusesRatherThanTruncates(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	s := NewSnapshots()
 	if _, err := s.DenyAll(e, st.Admin, 10); !errors.Is(err, ErrNothingPending) {
@@ -286,6 +292,7 @@ func TestSnapshotRefusesRatherThanTruncates(t *testing.T) {
 }
 
 func TestSnapshotCancelNamesOnePendingRecord(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	sum := submitJobAs(t, e, st.PrincipalA, 1)
 	s := NewSnapshots()
@@ -302,6 +309,7 @@ func TestSnapshotCancelNamesOnePendingRecord(t *testing.T) {
 }
 
 func TestSnapshotsPerAdminBoundDiscardsOldest(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	submitJobAs(t, e, st.PrincipalA, 1)
 	s := NewSnapshots()
@@ -335,6 +343,7 @@ func TestSnapshotsPerAdminBoundDiscardsOldest(t *testing.T) {
 
 // Any number of admin IDs holds at most SnapshotsTotal; the oldest of all goes.
 func TestSnapshotsTotalBoundDiscardsGloballyOldest(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	submitJobAs(t, e, st.PrincipalA, 1)
 	s := NewSnapshots()
@@ -358,6 +367,7 @@ func TestSnapshotsTotalBoundDiscardsGloballyOldest(t *testing.T) {
 
 // Discard drops only the owner's snapshot.
 func TestSnapshotDiscardIsOwnerOnly(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJobAs(t, e, st.PrincipalA, 1)
 	s := NewSnapshots()
@@ -382,6 +392,7 @@ func TestSnapshotDiscardIsOwnerOnly(t *testing.T) {
 // the runtime publishes its successor and invalidates. The late add must not
 // store a snapshot bound to the stopped generation.
 func TestSnapshotAddAfterInvalidateIsRefused(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	submitJobAs(t, e, st.PrincipalA, 1)
 	s := NewSnapshots()
@@ -401,6 +412,7 @@ func TestSnapshotAddAfterInvalidateIsRefused(t *testing.T) {
 
 // Concurrent confirmations of one snapshot: exactly one runs it, once.
 func TestSnapshotConcurrentConfirmRunsOnce(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	s := NewSnapshots()
 	const racers = 8
@@ -467,6 +479,7 @@ func (s *itemFaultStore) Commit(key string, record ap.R1) error {
 }
 
 func TestSnapshotUncertainItemIsReportedUnknown(t *testing.T) {
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("landed=%t", landed), func(t *testing.T) {
 			e, _, base, _ := engineFixture(t)
@@ -499,6 +512,7 @@ func TestSnapshotUncertainItemIsReportedUnknown(t *testing.T) {
 // The generation stops right after item 1 commits: item 1 stays canceled,
 // the rest are not attempted, and a restart (fresh memory) cannot confirm.
 func TestSnapshotGenerationStopMidConfirm(t *testing.T) {
+	t.Parallel()
 	e, _, base, _ := engineFixture(t)
 	defer e.Close()
 	sums := []ap.Summary{submitJobAs(t, e, st.PrincipalA, 1), submitJobAs(t, e, st.PrincipalA, 2), submitJobAs(t, e, st.PrincipalA, 3)}
@@ -550,6 +564,7 @@ func TestSnapshotGenerationStopMidConfirm(t *testing.T) {
 // /pending's v1 rows: delivered, undecided cards only, oldest first. Listing
 // changes nothing, and v1 requests are never deny-all items (R-Q4).
 func TestLegacyPendingListsLiveCardsOnly(t *testing.T) {
+	t.Parallel()
 	e, clock, _, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	older, _ := legacyRequest(t, e, context.Background(), 7, "older", true)
@@ -599,6 +614,7 @@ func TestLegacyPendingListsLiveCardsOnly(t *testing.T) {
 // from neither the row's JSON encoding nor its metadata, and neither is the
 // card's challenge. The row is a copy.
 func TestLegacyPendingRowCarriesOnlyTheCardsRedactedDisplay(t *testing.T) {
+	t.Parallel()
 	e, n := preparedFixture(t)
 	commandSecret := "ghp_" + strings.Repeat("A1b2C3d4E5", 3) + "f6G7h8"
 	reasonSecret := "ghp_" + strings.Repeat("Z9y8X7w6V5", 3) + "u4T3s2"

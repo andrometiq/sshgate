@@ -27,6 +27,7 @@ const policyTestCompactSQL = `
 	WHERE principal=? AND request_id=?`
 
 func TestOpenExistingDoesNotCreateOrMigrate(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	absent := filepath.Join(directory, "absent.db")
 	if _, err := OpenExisting(absent); !errors.Is(err, os.ErrNotExist) {
@@ -72,6 +73,7 @@ func TestOpenExistingDoesNotCreateOrMigrate(t *testing.T) {
 }
 
 func TestOpenExistingLeavesMigratedSchemaUnchanged(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "existing.db")
 	database, err := Open(path)
 	if err != nil {
@@ -106,6 +108,7 @@ func TestOpenExistingLeavesMigratedSchemaUnchanged(t *testing.T) {
 }
 
 func TestConcurrentFirstOpenSerializesMigrationLedger(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "concurrent.db")
 	const openers = 16
 	start := make(chan struct{})
@@ -236,6 +239,7 @@ func TestMigrationLedgerRejectsRecreatedPolicyTrigger(t *testing.T) {
 }
 
 func TestMigration6ExactColumnCensus(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	for table, want := range policySchemaColumns {
 		rows, err := database.db.Query(fmt.Sprintf("PRAGMA table_info(%q)", table))
@@ -267,6 +271,7 @@ func TestMigration6ExactColumnCensus(t *testing.T) {
 }
 
 func TestMigration6PolicyIdentityChecksAtSchema(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		identity string
@@ -313,6 +318,7 @@ func TestMigration6PolicyIdentityChecksAtSchema(t *testing.T) {
 }
 
 func TestMigration6BootstrapAllowsMoreThan32LogicalChanges(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	if err := insertPolicyMeta(database.db, "requester"); err != nil {
 		t.Fatal(err)
@@ -324,6 +330,7 @@ func TestMigration6BootstrapAllowsMoreThan32LogicalChanges(t *testing.T) {
 }
 
 func TestMigration6DirectSQLGuards(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	if err := insertPolicyMeta(database.db, "requester"); err != nil {
 		t.Fatal(err)
@@ -369,6 +376,7 @@ func TestMigration6DirectSQLGuards(t *testing.T) {
 }
 
 func TestMigration6VoteAndCompactionTriggersAreAtomic(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	if err := insertPolicyMeta(database.db, "requester"); err != nil {
 		t.Fatal(err)
@@ -486,6 +494,7 @@ func TestMigration6VoteAndCompactionTriggersAreAtomic(t *testing.T) {
 }
 
 func TestMigration6VoteHeadDigestBootstrapGrammar(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		headDigest string
@@ -522,6 +531,7 @@ func TestMigration6VoteHeadDigestBootstrapGrammar(t *testing.T) {
 }
 
 func TestMigration6ApprovedTombstoneRetainsResultDigest(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	if err := insertPolicyMeta(database.db, "requester"); err != nil {
 		t.Fatal(err)
@@ -575,6 +585,7 @@ func TestMigration6ApprovedTombstoneRetainsResultDigest(t *testing.T) {
 }
 
 func TestMigration6SuccessorNoOpKeepsClaimedPredecessorAbsent(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	if err := insertPolicyMeta(database.db, "requester"); err != nil {
 		t.Fatal(err)
@@ -662,6 +673,7 @@ func TestMigration6SuccessorNoOpKeepsClaimedPredecessorAbsent(t *testing.T) {
 }
 
 func TestMigration6ErrorPublicationPreservesStagedResult(t *testing.T) {
+	t.Parallel()
 	database := openPolicyTestDB(t)
 	if err := insertPolicyMeta(database.db, "requester"); err != nil {
 		t.Fatal(err)
@@ -697,9 +709,46 @@ func TestMigration6ErrorPublicationPreservesStagedResult(t *testing.T) {
 	}
 }
 
+var (
+	policyTemplateOnce  sync.Once
+	policyTemplateBytes []byte
+	policyTemplateErr   error
+)
+
 func openPolicyTestDB(t *testing.T) *DB {
 	t.Helper()
-	database, err := Open(filepath.Join(t.TempDir(), "policy.db"))
+	policyTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "sshgate-policy-tpl-")
+		if err != nil {
+			policyTemplateErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "policy.db")
+		tpl, err := Open(p)
+		if err != nil {
+			policyTemplateErr = err
+			return
+		}
+		if _, err := tpl.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;`); err != nil {
+			_ = tpl.Close()
+			policyTemplateErr = err
+			return
+		}
+		if err := tpl.Close(); err != nil {
+			policyTemplateErr = err
+			return
+		}
+		policyTemplateBytes, policyTemplateErr = os.ReadFile(p)
+	})
+	if policyTemplateErr != nil {
+		t.Fatalf("policy template DB: %v", policyTemplateErr)
+	}
+	dst := filepath.Join(t.TempDir(), "policy.db")
+	if err := os.WriteFile(dst, policyTemplateBytes, 0o600); err != nil {
+		t.Fatalf("write template policy DB: %v", err)
+	}
+	database, err := Open(dst)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

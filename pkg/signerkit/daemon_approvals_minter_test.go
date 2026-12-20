@@ -25,6 +25,7 @@ func (s *countingApprovalSigner) Sign(r io.Reader, b []byte, opts crypto.SignerO
 }
 
 func TestApprovalMinterRoutePayloads(t *testing.T) {
+	t.Parallel()
 	key, public := goldenSignerKey()
 	signer := &countingApprovalSigner{Signer: key}
 	at := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)

@@ -215,6 +215,7 @@ func assertSpansReproduce(t *testing.T, s string, salt [32]byte, ruleset []redac
 }
 
 func TestRedactSpansCorpus(t *testing.T) {
+	t.Parallel()
 	salt := spanSalt()
 	ruleset := rules.Combined()
 	for _, tc := range spanCorpus(t) {
@@ -230,6 +231,7 @@ func TestRedactSpansCorpus(t *testing.T) {
 }
 
 func TestRedactSpansOverlappingDuplicateIsOneSpan(t *testing.T) {
+	t.Parallel()
 	salt := spanSalt()
 	ruleset := rules.Combined()
 	s := "PASSWORD=AKIA1234567890ABCDEF\n"
@@ -249,6 +251,7 @@ func TestRedactSpansOverlappingDuplicateIsOneSpan(t *testing.T) {
 }
 
 func TestRedactSpansPEM(t *testing.T) {
+	t.Parallel()
 	salt := spanSalt()
 	ruleset := rules.Combined()
 
@@ -315,6 +318,7 @@ func TestRedactSpansPEM(t *testing.T) {
 }
 
 func TestRedactSpansUnionMergeStitch(t *testing.T) {
+	t.Parallel()
 	salt := spanSalt()
 	ruleset := rules.Combined()
 	// From TestStitchBodyNotLeakedWhenDedupedAway: a generic run whose digit
@@ -336,6 +340,7 @@ func TestRedactSpansUnionMergeStitch(t *testing.T) {
 }
 
 func TestRedactSpansForgeryIsNotASpan(t *testing.T) {
+	t.Parallel()
 	if len(redact.MarkerPrefix) != len(redact.NeutralizedMarkerPrefix) {
 		t.Fatal("span alignment assumes the neutralized prefix is as long as MarkerPrefix")
 	}
@@ -354,6 +359,7 @@ func TestRedactSpansForgeryIsNotASpan(t *testing.T) {
 }
 
 func TestRedactSpansNoRules(t *testing.T) {
+	t.Parallel()
 	s := "export GITHUB_TOKEN=ghp_abcd1234efgh"
 	for _, ruleset := range [][]redact.Rule{nil, {}} {
 		res, ok := redact.RedactSpans(s, spanSalt(), ruleset)
@@ -364,6 +370,7 @@ func TestRedactSpansNoRules(t *testing.T) {
 }
 
 func TestRedactSpansInputBound(t *testing.T) {
+	t.Parallel()
 	salt := spanSalt()
 	ruleset := rules.Combined()
 	secrets := "export GITHUB_TOKEN=ghp_abcd1234efgh\n"
@@ -387,6 +394,7 @@ func TestRedactSpansInputBound(t *testing.T) {
 // the same text, give every marker hundreds of literal-compatible ends to
 // rule out; the search stops at its budget and refuses.
 func TestRedactSpansWorkBudgetFailsClosed(t *testing.T) {
+	t.Parallel()
 	s := strings.Repeat("API_KEY=hunter2secretval and some text\n", 800)
 	if res, ok := redact.RedactSpans(s, spanSalt(), rules.Combined()); ok {
 		t.Fatalf("ok=true with %d spans, want the budget to refuse", len(res.Spans))
@@ -398,6 +406,7 @@ func TestRedactSpansWorkBudgetFailsClosed(t *testing.T) {
 // Both keys cover only their span's first 8 KiB, which is all 'A', so ending
 // the first span anywhere in [8193, 9001] aligns equally well.
 func TestRedactSpansAmbiguousFailsClosed(t *testing.T) {
+	t.Parallel()
 	salt := spanSalt()
 	ruleset := []redact.Rule{
 		redact.CompileRule("test-a-run-x", "A run ending in X", `A+X`, []string{"X"}, 0, 0, 0),

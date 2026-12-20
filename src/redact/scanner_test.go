@@ -38,6 +38,7 @@ func scanString(t *testing.T, s string) string {
 // a separate testdata file destroys. testdata fixtures (R7) cover the
 // larger E2E corpus.
 func TestRuleGoldens(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		ruleID     string
@@ -252,12 +253,14 @@ func TestRuleGoldens(t *testing.T) {
 }
 
 func TestCombinedRulesValidate(t *testing.T) {
+	t.Parallel()
 	if err := redact.Validate(rules.Combined()); err != nil {
 		t.Errorf("combined ruleset failed validation: %v", err)
 	}
 }
 
 func TestCombinedRulesNonEmpty(t *testing.T) {
+	t.Parallel()
 	if got := len(rules.Combined()); got < 10 {
 		t.Errorf("combined ruleset size = %d, want >= 10", got)
 	}

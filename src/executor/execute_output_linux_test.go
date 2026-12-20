@@ -23,6 +23,7 @@ import (
 )
 
 func TestCommandJobMaximumCaptureAndReportAfterBodyRemoval(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t, "touch /tmp/a", "touch /tmp/b", "touch /tmp/c", "touch /tmp/d", "touch /tmp/e", "touch /tmp/f")
 	job := store.jobs[request.Input.RequestID]
 	for i := range job.Draft.CommandJob.Steps {
@@ -144,6 +145,7 @@ func TestCommandJobMaximumCaptureAndReportAfterBodyRemoval(t *testing.T) {
 }
 
 func TestCommandJobTinyCaptureRetainsJailRemediationAfterRestart(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t)
 	job := store.jobs[request.Input.RequestID]
 	job.Draft.CommandJob.MaxOutputBytes = 1
@@ -189,6 +191,7 @@ func TestCommandJobTinyCaptureRetainsJailRemediationAfterRestart(t *testing.T) {
 }
 
 func TestCommandJobsStartGuard(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t)
 	delete(store.jobs, request.Input.RequestID)
 	if err := s.StartCommandJobs(nil, commandSSHFunc(successfulSSH)); err == nil {
@@ -210,6 +213,7 @@ func TestCommandJobsStartGuard(t *testing.T) {
 }
 
 func TestCommandJobChecksRouteBeforeRunner(t *testing.T) {
+	t.Parallel()
 	s, store, _, request := commandFixture(t)
 	job := store.jobs[request.Input.RequestID]
 	job.SignerAck = job.DraftHash
@@ -228,6 +232,7 @@ func TestCommandJobChecksRouteBeforeRunner(t *testing.T) {
 }
 
 func TestCommandJobRestartRunsUnsignedTailWithoutClaim(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t, "touch /tmp/a", "cat /tmp/a")
 	job := store.jobs[request.Input.RequestID]
 	job.SignerAck = job.DraftHash
@@ -263,6 +268,7 @@ func TestCommandJobRestartRunsUnsignedTailWithoutClaim(t *testing.T) {
 }
 
 func TestCommandJobClaimTerminalStatuses(t *testing.T) {
+	t.Parallel()
 	for _, status := range []ap.ClaimStatus{ap.ClaimExpired, ap.ClaimMaterializationError, ap.ClaimExecutionReported} {
 		t.Run(string(status), func(t *testing.T) {
 			s, _, signer, request := commandFixture(t)
@@ -294,6 +300,7 @@ func TestCommandJobClaimTerminalStatuses(t *testing.T) {
 }
 
 func TestCommandJobClaimNotReadyRetries(t *testing.T) {
+	t.Parallel()
 	s, _, signer, request := commandFixture(t)
 	original := signer.claim
 	tries := 0
@@ -318,6 +325,7 @@ func TestCommandJobClaimNotReadyRetries(t *testing.T) {
 }
 
 func TestCommandJobDeliveryRequiresSuccessfulResponse(t *testing.T) {
+	t.Parallel()
 	s, _, signer, request := commandFixture(t)
 	if err := s.StartCommandJobs(signer, commandSSHFunc(successfulSSH)); err != nil {
 		t.Fatal(err)

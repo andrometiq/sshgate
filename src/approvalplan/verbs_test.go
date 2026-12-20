@@ -6,6 +6,7 @@ import (
 )
 
 func TestValidateStepBytes(t *testing.T) {
+	t.Parallel()
 	update := "SSHGATE_UPDATE " + strings.Repeat("0f", 32)
 	routes := []Route{RouteUnsignedRead, RouteSignedWrite, RouteSignedReveal, RouteSignedAdmin}
 	for _, r := range routes {
@@ -49,6 +50,7 @@ func TestValidateStepBytes(t *testing.T) {
 }
 
 func TestMaxStepTTL(t *testing.T) {
+	t.Parallel()
 	update := "SSHGATE_UPDATE " + strings.Repeat("ab", 32)
 	cases := []struct {
 		route Route
@@ -71,6 +73,7 @@ func TestMaxStepTTL(t *testing.T) {
 }
 
 func TestValidateGrantEntry(t *testing.T) {
+	t.Parallel()
 	for cmd, want := range map[string]Code{
 		"systemctl restart worker": "",
 		"SSHGATE_REVOKE":           CodeReservedVerb,

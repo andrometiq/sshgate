@@ -62,7 +62,8 @@ func (n *autoApproveNotifier) SendCard(_ context.Context, card lifecycle.Notific
 	n.cards <- autoApproveCard{handle: card.Handle, challenge: card.Challenge, msgID: id}
 	return id, nil
 }
-func (n *autoApproveNotifier) EditCard(_ context.Context, _ int64, _ lifecycle.Notification) (lifecycle.EditOutcome, error) {
+func (n *autoApproveNotifier) EditCard(_ context.Context, msgID int64, card lifecycle.Notification) (lifecycle.EditOutcome, error) {
+	n.cards <- autoApproveCard{handle: card.Handle, challenge: card.Challenge, msgID: msgID}
 	return lifecycle.EditConfirmed, nil
 }
 func (n *autoApproveNotifier) EditStatus(_ context.Context, _ int64, _ lifecycle.StatusDisplay) error {
@@ -96,6 +97,8 @@ func startAutoApprover(t *testing.T, engine *lifecycle.Engine, notifier *autoApp
 					select {
 					case <-ctx.Done():
 						return
+					case next := <-notifier.cards:
+						card = next
 					case <-time.After(time.Millisecond):
 					}
 				}
@@ -275,6 +278,7 @@ func waitRecordClaimed(t *testing.T, mem *lifecycle.MemStore, key string) {
 }
 
 func TestExecutableScope(t *testing.T) {
+	t.Parallel()
 	h := newScopeHarness(t, false)
 	h.service.stagedGatePath = filepath.Join(t.TempDir(), "gate")
 	if err := os.WriteFile(h.service.stagedGatePath, []byte("staged gate bytes"), 0600); err != nil {
@@ -322,6 +326,7 @@ func TestExecutableScope(t *testing.T) {
 }
 
 func TestEveryAdmittedKindReachesFinal(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		tool      string
 		wantClass ap.JobClass
@@ -492,6 +497,7 @@ func TestEveryAdmittedKindReachesFinal(t *testing.T) {
 }
 
 func TestTransferStaleDestinationCommitsStaleTarget(t *testing.T) {
+	t.Parallel()
 	h := newScopeHarness(t, false)
 	startAutoApprover(t, h.engine, h.notifier)
 
@@ -558,6 +564,7 @@ func (a wireCommandLifecycleAdapter) Submit(c context.Context, d ap.ApprovalDraf
 }
 
 func TestTransferUnenrolledEndpointEndsInvalidRequest(t *testing.T) {
+	t.Parallel()
 	h := newScopeHarness(t, false)
 	// Add a third host in servers.json that is NOT enrolled in the signer's XferRegistry.
 	unenrolled := st.Route("unenrolled")
@@ -622,6 +629,7 @@ func (a tamperedTransferClaimAdapter) Report(c context.Context, id, h string, to
 }
 
 func TestTransferTamperedClaimLegEndsSignerIncompatible(t *testing.T) {
+	t.Parallel()
 	h := newScopeHarness(t, false)
 	startAutoApprover(t, h.engine, h.notifier)
 

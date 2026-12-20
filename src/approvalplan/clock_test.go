@@ -12,6 +12,7 @@ import (
 )
 
 func TestStaticTimeReads(t *testing.T) {
+	t.Parallel()
 	var files []string
 	for _, pattern := range []string{"*.go", "statetest/*.go"} {
 		matches, err := filepath.Glob(pattern)
@@ -33,6 +34,7 @@ func TestStaticTimeReads(t *testing.T) {
 // Clock order after downtime: one pass writes assist unavailable, then the
 // expiry, whose assist_bound is that unavailable slot.
 func TestClockOrderAfterDowntime(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.s.Validity = ap.ValidityMin
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
@@ -56,6 +58,7 @@ func TestClockOrderAfterDowntime(t *testing.T) {
 // is a pure function of the header: two passes at different instants write
 // byte-identical slots.
 func TestClockIdempotentPure(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	rec := r.rec(key)
@@ -81,6 +84,7 @@ func TestClockIdempotentPure(t *testing.T) {
 // A vote at request_expires_at + 1 s with the tick paused commits expired and
 // vote_refused in one commit and is refused.
 func TestVoteAfterExpiryTickPaused(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.s.Validity = ap.ValidityMin
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
@@ -101,6 +105,7 @@ func TestVoteAfterExpiryTickPaused(t *testing.T) {
 // X3: an idempotent re-Submit and a not_ready Claim each commit a due Clock
 // fact exactly once, and nothing when nothing is due.
 func TestDueClockCommitsOnce(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	id := st.ID(1)
 	d := st.JobDraft(id, ap.CoordinatorExecutor, r.clock.Wall, st.Write("w", 60))
@@ -126,6 +131,7 @@ func TestDueClockCommitsOnce(t *testing.T) {
 // The first window: an unclaimed record's window closes at the first signed
 // step's end; once claimed, the Erase comes at the last.
 func TestFirstWindow(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("a", 30), st.Write("b", 60))
 	decided := r.approve(key)
@@ -167,6 +173,7 @@ func TestFirstWindow(t *testing.T) {
 // Windows exist only for signed steps, end at whole seconds, and the claim
 // answer carries every step's window.
 func TestWindowsSignedStepsWholeSeconds(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Read("df"), st.Write("w", 60))
 	decided := r.approve(key)
@@ -204,6 +211,7 @@ func TestWindowsSignedStepsWholeSeconds(t *testing.T) {
 // then the report horizon, then the Shed age; the tick alone moves it out
 // of live at claim_end.
 func TestNextDueAt(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	decided := r.approve(key)
@@ -235,6 +243,7 @@ func TestNextDueAt(t *testing.T) {
 // With the flusher stopped, a Claim past claim_end answers expired (and
 // commits window_closed), never not_ready.
 func TestClaimPrecedenceFlusherStopped(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.s.Sink.Fail = true
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
@@ -253,6 +262,7 @@ func TestClaimPrecedenceFlusherStopped(t *testing.T) {
 
 // An in_process_sync record is claimable only until created_at + 310 s.
 func TestSyncClaimDeadline(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorInProcessSync, st.Write("w", 60))
 	created := r.rec(key).Header.CreatedAt
@@ -283,6 +293,7 @@ func TestSyncClaimDeadline(t *testing.T) {
 
 // SA-1 rule 3.2: no future-dated signature leaves the signer.
 func TestReleaseCheck(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.approve(key)
@@ -310,6 +321,7 @@ func TestReleaseCheck(t *testing.T) {
 // Steps back of 10 s and of 1 h change no epoch and refuse no
 // de-escalation, and a record decided after the step claims normally.
 func TestStepBackRefusesNoDeescalation(t *testing.T) {
+	t.Parallel()
 	for _, back := range []time.Duration{10 * time.Second, time.Hour} {
 		r := newRig(t)
 		epoch := r.s.Epoch
@@ -336,6 +348,7 @@ func TestStepBackRefusesNoDeescalation(t *testing.T) {
 // R-2 pinned: once both stores have deleted an ID, a step back of more than
 // a day lets its exact bytes in as a new request, which still needs a vote.
 func TestDeletedIDReplayNeedsAVote(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.s.Settings.MaxAge = time.Hour
 	id := st.ID(1)
@@ -363,6 +376,7 @@ func TestDeletedIDReplayNeedsAVote(t *testing.T) {
 // judged only by its own decided_at, at the wall clock of each evaluation:
 // a restart writes no window_closed and no Erase, and the Claim succeeds.
 func TestFastClockCorrected(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.clock.Wall = st.T0.Add(2 * time.Hour)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
@@ -384,6 +398,7 @@ func TestFastClockCorrected(t *testing.T) {
 // due at claim_end only; once the sink recovers a retry pass releases the
 // Claim before claim_end, and a sink dead for good ends it expired.
 func TestFlushRetry(t *testing.T) {
+	t.Parallel()
 	for _, recoverAfter := range []time.Duration{time.Second, 50 * time.Second, 0} {
 		r := newRig(t)
 		r.s.Sink.Fail = true
@@ -415,6 +430,7 @@ func TestFlushRetry(t *testing.T) {
 }
 
 func TestPressureDeletionHostedAgeSetting(t *testing.T) {
+	t.Parallel()
 	for _, hosted := range []bool{false, true} {
 		for _, age := range []time.Duration{0, time.Hour} {
 			r := newRig(t)

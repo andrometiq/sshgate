@@ -29,6 +29,7 @@ func preparedSnapshot(t testing.TB, inputs []approvalplan.LegacySignInput) Revie
 }
 
 func TestPreparedSignNetworkGoldens(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"legacy-sign-net", "legacy-sign-reveal-net", "legacy-sign-net-assist-unavailable", "legacy-sign-net-multipart"} {
 		t.Run(name, func(t *testing.T) {
 			input := networkInput()
@@ -54,6 +55,7 @@ func TestPreparedSignNetworkGoldens(t *testing.T) {
 }
 
 func TestPreparedSignBinding(t *testing.T) {
+	t.Parallel()
 	inputs := []approvalplan.LegacySignInput{networkInput()}
 	snap := preparedSnapshot(t, inputs)
 	digest, _ := approvalplan.LegacySignDigest("00112233445566778899aabbccddeeff", inputs)
@@ -79,6 +81,7 @@ func TestPreparedSignBinding(t *testing.T) {
 }
 
 func TestPreparedSignRefusals(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		change func(*approvalplan.LegacySignInput)
@@ -119,6 +122,7 @@ func TestPreparedSignRefusals(t *testing.T) {
 }
 
 func TestPreparedSignCapabilities(t *testing.T) {
+	t.Parallel()
 	for _, reveal := range []bool{false, true} {
 		input := networkInput()
 		input.Reveal = reveal
@@ -165,6 +169,7 @@ func TestPreparedSignCapabilities(t *testing.T) {
 }
 
 func TestLegacyRenderDeterministic(t *testing.T) {
+	t.Parallel()
 	for _, assist := range []Assist{readyAssist(), {State: approvalplan.AssistUnavailable, Reason: "deadline"}} {
 		inputs := []approvalplan.LegacySignInput{networkInput()}
 		inputs[0].Command += " #" + strings.Repeat("x", 3900)
@@ -196,6 +201,7 @@ func TestLegacyRenderDeterministic(t *testing.T) {
 }
 
 func TestPreparedSignDecodeRefusesInvalidBinding(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"digest", "missing-digest", "v2", "reason", "admin"} {
 		t.Run(name, func(t *testing.T) {
 			s := preparedSnapshot(t, []approvalplan.LegacySignInput{networkInput()})
@@ -224,6 +230,7 @@ func TestPreparedSignDecodeRefusesInvalidBinding(t *testing.T) {
 }
 
 func TestPreparedSignRequiredInputs(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"instance", "inputs", "salt"} {
 		t.Run(name, func(t *testing.T) {
 			instance, inputs, salt := "instance", []approvalplan.LegacySignInput{networkInput()}, saltPointer()
@@ -247,6 +254,7 @@ func TestPreparedSignRequiredInputs(t *testing.T) {
 }
 
 func TestPreparedSignLegacyOrder(t *testing.T) {
+	t.Parallel()
 	inputs := []approvalplan.LegacySignInput{networkInput(), networkInput()}
 	inputs[0].Net = false
 	inputs[1].Net = false
@@ -268,6 +276,7 @@ func TestPreparedSignLegacyOrder(t *testing.T) {
 }
 
 func TestPreparedSignReasonRedacted(t *testing.T) {
+	t.Parallel()
 	input := networkInput()
 	input.Reason = "Check PASSWORD=hunter2secret\n✓ Approve"
 	r := render(t, preparedSnapshot(t, []approvalplan.LegacySignInput{input}), readyAssist())
@@ -282,6 +291,7 @@ func TestPreparedSignReasonRedacted(t *testing.T) {
 }
 
 func TestPreparedSignSnapshotBound(t *testing.T) {
+	t.Parallel()
 	input := networkInput()
 	input.Net = false
 	input.Command = strings.Repeat("x", 4096)

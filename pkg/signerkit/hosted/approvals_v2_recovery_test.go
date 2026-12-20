@@ -76,6 +76,7 @@ func awaitApprovalState(t *testing.T, check func() bool) {
 }
 
 func TestApprovalV2StartupRecomputesSettings(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"delete-null-deadline", "shorten-retention", "shorten-horizon"} {
 		t.Run(mode, func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, true)
@@ -132,6 +133,7 @@ func TestApprovalV2StartupRecomputesSettings(t *testing.T) {
 }
 
 func TestApprovalV2PressureDecisionOrder(t *testing.T) {
+	t.Parallel()
 	for _, remove := range []bool{false, true} {
 		for _, tie := range []bool{false, true} {
 			name := "shed"
@@ -189,6 +191,7 @@ func TestApprovalV2PressureDecisionOrder(t *testing.T) {
 }
 
 func TestApprovalV2LegacyAuditRecovery(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		name := "retry"
 		if restart {
@@ -249,6 +252,7 @@ func TestApprovalV2LegacyAuditRecovery(t *testing.T) {
 }
 
 func TestApprovalV2AdvisoryBindingSurvivesReopen(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"ready", "deny-preparing", "unavailable"} {
 		t.Run(mode, func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, true)
@@ -337,6 +341,7 @@ func TestApprovalV2AdvisoryBindingSurvivesReopen(t *testing.T) {
 }
 
 func TestApprovalV2StartupVisitsEveryBatch(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, true)
 	approvalWorkerSink(e)
 	ctx := context.Background()
@@ -384,6 +389,7 @@ func TestApprovalV2StartupVisitsEveryBatch(t *testing.T) {
 }
 
 func TestApprovalV2StartupRejectsCorruptRecord(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"identity", "encoding"} {
 		t.Run(mode, func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)

@@ -14,7 +14,6 @@ import (
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 type mintFunc func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error)
@@ -74,6 +73,7 @@ func finalBody(status ap.StepStatus) ap.FinalReport {
 }
 
 func TestVoteGuardsReplayAndClock(t *testing.T) {
+	t.Parallel()
 	for _, which := range []string{"preparing", "stale", "expired", "replay", "deny"} {
 		t.Run(which, func(t *testing.T) {
 			e, clock, store, _ := engineFixture(t)
@@ -130,7 +130,7 @@ func TestVoteGuardsReplayAndClock(t *testing.T) {
 }
 
 func TestClaimConcurrentMintAndCommitBarrier(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	vote := readyCard(t, e, 1, true)
@@ -209,6 +209,7 @@ func TestClaimConcurrentMintAndCommitBarrier(t *testing.T) {
 }
 
 func TestClaimAndReportOwnerIsolation(t *testing.T) {
+	t.Parallel()
 	for _, shed := range []bool{false, true} {
 		t.Run(fmt.Sprint(shed), func(t *testing.T) {
 			e, _, store, _ := engineFixture(t)
@@ -244,6 +245,7 @@ func TestClaimAndReportOwnerIsolation(t *testing.T) {
 }
 
 func TestClaimExpirySkewAndSigningFailure(t *testing.T) {
+	t.Parallel()
 	for _, which := range []string{"expiry", "skew", "signing", "repeat_expiry"} {
 		t.Run(which, func(t *testing.T) {
 			e, clock, store, _ := engineFixture(t)
@@ -300,6 +302,7 @@ func TestClaimExpirySkewAndSigningFailure(t *testing.T) {
 }
 
 func TestReportCommitErasureAndDuplicates(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)
@@ -346,6 +349,7 @@ func TestReportCommitErasureAndDuplicates(t *testing.T) {
 }
 
 func TestFirstClaimCorruptStoredPlan(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)
@@ -382,6 +386,7 @@ func TestFirstClaimCorruptStoredPlan(t *testing.T) {
 }
 
 func TestGrantClaimUsesDecidingGrantAndExpiryLatch(t *testing.T) {
+	t.Parallel()
 	for _, which := range []string{"revoked", "superseded", "elapsed", "live"} {
 		t.Run(which, func(t *testing.T) {
 			e, clock, store, _ := engineFixture(t)
@@ -434,6 +439,7 @@ func TestGrantClaimUsesDecidingGrantAndExpiryLatch(t *testing.T) {
 }
 
 func TestRevokeAliasGlobalAndCancelCommitFailure(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	first := submitGrant(t, e, 1, st.PrincipalA)
 	voteApprove(t, e, 1)
@@ -496,6 +502,7 @@ func TestRevokeAliasGlobalAndCancelCommitFailure(t *testing.T) {
 }
 
 func TestVoteResolutionAndFailedCommit(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	vote := readyCard(t, e, 1, true)
@@ -532,6 +539,7 @@ func TestVoteResolutionAndFailedCommit(t *testing.T) {
 }
 
 func TestLateNegativeReportAfterShed(t *testing.T) {
+	t.Parallel()
 	e, clock, _, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)
@@ -554,6 +562,7 @@ func TestLateNegativeReportAfterShed(t *testing.T) {
 }
 
 func TestClaimMissingMinterAndInvalidSignatureCount(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)

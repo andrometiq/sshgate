@@ -131,6 +131,7 @@ func assertRefusalAudit(t *testing.T, path string, code ap.Code) {
 	}
 }
 func TestOlderHostedFixturesFrames(t *testing.T) {
+	t.Parallel()
 	for mode, answers := range olderAnswers(t) {
 		if len(answers) != len(fixtureKinds) {
 			t.Fatal("incomplete route capture")
@@ -200,6 +201,7 @@ func callFixture(t *testing.T, c *sign.ApprovalClient, kind string) error {
 	return nil
 }
 func TestOlderHostedFixturesMCP(t *testing.T) {
+	t.Parallel()
 	for mode, answers := range olderAnswers(t) {
 		for i, answer := range answers {
 			t.Run(mode+"/"+fixtureKinds[i], func(t *testing.T) {
@@ -219,6 +221,7 @@ func TestOlderHostedFixturesMCP(t *testing.T) {
 	}
 }
 func TestHostedTypedRefusalFrames(t *testing.T) {
+	t.Parallel()
 	for _, code := range []ap.Code{ap.CodeNotFound, ap.CodeConflict, ap.CodeQueueFull, ap.CodeStorageUncertain, ap.CodeBusy} {
 		for i, answer := range olderAnswers(t)["policy-absent"] {
 			t.Run(string(code)+"/"+fixtureKinds[i], func(t *testing.T) {
@@ -248,6 +251,7 @@ func TestHostedTypedRefusalFrames(t *testing.T) {
 	}
 }
 func TestHostedTypedNotFoundMCP(t *testing.T) {
+	t.Parallel()
 	for i, answer := range olderAnswers(t)["policy-absent"] {
 		t.Run(fixtureKinds[i], func(t *testing.T) {
 			body, e := json.Marshal(aw.ErrorResponse(ap.CodeNotFound, "not_found"))

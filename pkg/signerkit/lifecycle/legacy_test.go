@@ -12,7 +12,6 @@ import (
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
-	"go.uber.org/goleak"
 )
 
 type legacyAuditSink struct {
@@ -65,6 +64,7 @@ func legacyTap(t *testing.T, e *Engine, v ap.CastVote) LegacyTapResult {
 	return result
 }
 func TestLegacyDuplicatePending(t *testing.T) {
+	t.Parallel()
 	for _, live := range []bool{false, true} {
 		t.Run(fmt.Sprint(live), func(t *testing.T) {
 			e, _, _, _ := engineFixture(t)
@@ -88,6 +88,7 @@ func TestLegacyDuplicatePending(t *testing.T) {
 	}
 }
 func TestLegacyPreparingAndChallenge(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	sink := &legacyAuditSink{}
@@ -122,6 +123,7 @@ func TestLegacyPreparingAndChallenge(t *testing.T) {
 	}
 }
 func TestLegacyReplayAndAuditFailure(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
 			e, _, store, _ := engineFixture(t)
@@ -161,7 +163,7 @@ func TestLegacyReplayAndAuditFailure(t *testing.T) {
 	}
 }
 func TestLegacyConcurrentTaps(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	sink := &legacyAuditSink{}
@@ -191,6 +193,7 @@ func TestLegacyConcurrentTaps(t *testing.T) {
 	}
 }
 func TestLegacyExpiryDisconnectAndClose(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"deadline", "disconnect", "close", "context-deadline"} {
 		t.Run(mode, func(t *testing.T) {
 			e, clock, _, _ := engineFixture(t)
@@ -254,6 +257,7 @@ func TestLegacyExpiryDisconnectAndClose(t *testing.T) {
 }
 
 func TestLegacyAuditCapsAndSummary(t *testing.T) {
+	t.Parallel()
 	for _, live := range []bool{false, true} {
 		t.Run(fmt.Sprint(live), func(t *testing.T) {
 			e, clock, _, _ := engineFixture(t)
@@ -313,6 +317,7 @@ func TestLegacyAuditCapsAndSummary(t *testing.T) {
 	}
 }
 func TestLegacyTombstonesRestartUnknownAndV2(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	sink := &legacyAuditSink{}
@@ -369,6 +374,7 @@ func TestLegacyTombstonesRestartUnknownAndV2(t *testing.T) {
 }
 
 func TestLegacyDeadlineLatchesAndDenial(t *testing.T) {
+	t.Parallel()
 	e, clock, _, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	r, v := legacyRequest(t, e, context.Background(), 7, "late", true)
@@ -393,6 +399,7 @@ func TestLegacyDeadlineLatchesAndDenial(t *testing.T) {
 }
 
 func TestLegacySummaryDriver(t *testing.T) {
+	t.Parallel()
 	e, clock, _, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	sink := &legacyAuditSink{}
@@ -437,6 +444,7 @@ func (s *heldLegacyAudit) WriteApproval(ctx context.Context, _ ap.AuditMetadata)
 	return ctx.Err()
 }
 func TestLegacyCloseJoinsAudit(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	sink := &heldLegacyAudit{make(chan struct{}), make(chan struct{})}
@@ -459,6 +467,7 @@ func TestLegacyCloseJoinsAudit(t *testing.T) {
 }
 
 func TestLegacyTombstoneChallenge(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	sink := &legacyAuditSink{}
@@ -475,6 +484,7 @@ func TestLegacyTombstoneChallenge(t *testing.T) {
 }
 
 func TestLegacyInvalidTapAndReservation(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	r, v := legacyRequest(t, e, context.Background(), 7, "valid", true)
@@ -512,6 +522,7 @@ func TestLegacyInvalidTapAndReservation(t *testing.T) {
 }
 
 func TestLegacyDeadlineIgnoresWallSteps(t *testing.T) {
+	t.Parallel()
 	for _, step := range []time.Duration{-time.Hour, time.Hour} {
 		t.Run(step.String(), func(t *testing.T) {
 			e, clock, _, _ := engineFixture(t)
@@ -540,7 +551,7 @@ func TestLegacyDeadlineIgnoresWallSteps(t *testing.T) {
 }
 
 func TestLegacySurvivesV2Recovery(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	for _, ending := range []string{"tap", "deadline", "cancel", "close"} {
 		t.Run(ending, func(t *testing.T) {
 			e, clock, store, _ := engineFixture(t)
@@ -615,6 +626,7 @@ func TestLegacySurvivesV2Recovery(t *testing.T) {
 }
 
 func TestLegacyWallStepBeforeReservation(t *testing.T) {
+	t.Parallel()
 	for _, step := range []time.Duration{-time.Hour, time.Hour} {
 		t.Run(step.String(), func(t *testing.T) {
 			e, clock, _, _ := engineFixture(t)
@@ -655,7 +667,7 @@ func (s *blockedLegacySummary) WriteApproval(ctx context.Context, metadata ap.Au
 }
 
 func TestLegacyBlockedAuditDoesNotBlockV2Recovery(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	sink := &blockedLegacySummary{entered: make(chan struct{}), exited: make(chan struct{})}
@@ -698,7 +710,7 @@ func TestLegacyBlockedAuditDoesNotBlockV2Recovery(t *testing.T) {
 }
 
 func TestLegacyDroppedSummarySurvivesV2Recovery(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	defer closeLegacyFixture(e)
 	sink := &legacyAuditSink{}

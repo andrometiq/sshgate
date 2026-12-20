@@ -31,6 +31,7 @@ func leakWriter(t *testing.T, dst *bytes.Buffer) *redact.Writer {
 // secrets are still redacted.
 // ---------------------------------------------------------------------
 func TestAbortedPEMSpanIsScannedNotFlushedRaw(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	w := leakWriter(t, &out)
 
@@ -80,6 +81,7 @@ func TestAbortedPEMSpanIsScannedNotFlushedRaw(t *testing.T) {
 // redaction at EOF.
 // ---------------------------------------------------------------------
 func TestUnterminatedPEMAtEOFIsRedacted(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	w := leakWriter(t, &out)
 
@@ -139,6 +141,7 @@ func redactString(t *testing.T, s string) string {
 }
 
 func TestAssignmentShapeValuesRedacted(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		in     string
@@ -170,6 +173,7 @@ func TestAssignmentShapeValuesRedacted(t *testing.T) {
 }
 
 func TestURLEmbeddedCredentialsRedacted(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		in     string
@@ -205,6 +209,7 @@ func TestURLEmbeddedCredentialsRedacted(t *testing.T) {
 // stream, so a surviving MarkerPrefix provably came from the gate.
 // ---------------------------------------------------------------------
 func TestChildMarkerForgeryNeutralized(t *testing.T) {
+	t.Parallel()
 	// Security property: the LITERAL prefix bytes the child emitted must
 	// not pass through verbatim — they are rewritten to the sanitized
 	// NeutralizedMarkerPrefix. (A downstream reader scanning for the
@@ -231,6 +236,7 @@ func TestChildMarkerForgeryNeutralized(t *testing.T) {
 }
 
 func TestChildMarkerForgeryNoFreshMarker(t *testing.T) {
+	t.Parallel()
 	// A forged marker whose body cannot itself trip any value rule:
 	// the ONLY MarkerPrefix-shaped thing in the output must be absent —
 	// the literal prefix is fully neutralized and nothing re-forms it.
@@ -245,6 +251,7 @@ func TestChildMarkerForgeryNoFreshMarker(t *testing.T) {
 }
 
 func TestChildMarkerForgeryNeutralizedAcrossChunks(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i + 7)
@@ -283,6 +290,7 @@ func TestChildMarkerForgeryNeutralizedAcrossChunks(t *testing.T) {
 // must still come out as a real MarkerPrefix — neutralization only
 // touches CHILD bytes, never the gate's own emitted markers.
 func TestGenuineMarkerSurvivesNeutralization(t *testing.T) {
+	t.Parallel()
 	out := redactString(t, "key AKIA"+strings.Repeat("Q", 16)+" here\n")
 	if !strings.Contains(out, redact.MarkerPrefix) {
 		t.Errorf("MAJOR6: genuine gate marker was wrongly neutralized: %q", out)
@@ -301,6 +309,7 @@ func TestGenuineMarkerSurvivesNeutralization(t *testing.T) {
 // secret near the cap must still not leak.
 // ---------------------------------------------------------------------
 func TestRingMaxBoundsBuffer(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i + 7)
@@ -356,6 +365,7 @@ func TestRingMaxBoundsBuffer(t *testing.T) {
 // prefix of the secret, never emitted raw.
 // ---------------------------------------------------------------------
 func TestOversizedJWTStillRedacted(t *testing.T) {
+	t.Parallel()
 	// Build a JWT whose middle segment is > 4096 chars.
 	header := "eyJhbGciOiJIUzI1NiJ9"
 	payload := "eyJ" + strings.Repeat("A", 5000)
@@ -373,6 +383,7 @@ func TestOversizedJWTStillRedacted(t *testing.T) {
 }
 
 func TestModernProviderPrefixesRedacted(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		secret string

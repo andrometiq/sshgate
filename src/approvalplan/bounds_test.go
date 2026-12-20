@@ -6,6 +6,7 @@ import (
 )
 
 func TestCheckSubmitWindow(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		notAfter  time.Time
@@ -31,6 +32,7 @@ func TestCheckSubmitWindow(t *testing.T) {
 }
 
 func TestVoteCap(t *testing.T) {
+	t.Parallel()
 	rec := R1{Header: R1Header{RequiredApprovals: MaxRequiredApprovals}}
 	if got := VoteCap(rec); got != 320 {
 		t.Fatalf("VoteCap at N=256 = %d, want 320", got)
@@ -38,6 +40,7 @@ func TestVoteCap(t *testing.T) {
 }
 
 func TestBoundsMatchThePlan(t *testing.T) {
+	t.Parallel()
 	if MaxSteps != 32 || MaxStepBytes != 4096 || MaxTotalBytes != 24576 {
 		t.Fatal("K19 bounds")
 	}

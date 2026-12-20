@@ -14,6 +14,7 @@ import (
 // report, claim_count, window position and flush gets exactly the answer
 // SA-4 lists, in its precedence.
 func TestClaimTotality(t *testing.T) {
+	t.Parallel()
 	type state struct {
 		name  string
 		build func(r *rig, key string)
@@ -103,6 +104,7 @@ func reportOf(statuses ...ap.StepStatus) ap.FinalReport {
 
 // Report acceptance (SA-4 Report, E25, E29, E38).
 func TestReportAcceptance(t *testing.T) {
+	t.Parallel()
 	F, I, S, N, K, X := ap.StepFailed, ap.StepIndeterminate, ap.StepSucceeded, ap.StepNotRun, ap.StepSkipped, ap.StepExpiredUnexecuted
 	bad := func(edit func(*ap.FinalReport), statuses ...ap.StepStatus) ap.FinalReport {
 		r := reportOf(statuses...)
@@ -160,6 +162,7 @@ func TestReportAcceptance(t *testing.T) {
 // An exact duplicate is acked, a different body refused; a report after the
 // horizon and after a shed is accepted and replaces unreported.
 func TestReportDuplicatesHorizonShed(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.approve(key)
@@ -198,6 +201,7 @@ func TestReportDuplicatesHorizonShed(t *testing.T) {
 // and adds exactly 1 to claim_count; a stored plan corrupted to carry an XFER
 // step never reaches the minter.
 func TestRepeatClaimAndMintRecheck(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.approve(key)
@@ -239,6 +243,7 @@ func mustJSON(t *testing.T, v any) string {
 // the same not_found and writes nothing, so a foreign ID and an absent ID
 // are indistinguishable.
 func TestAbsentRecordAnswersIdentically(t *testing.T) {
+	t.Parallel()
 	cmds := []ap.Command{
 		ap.AssistDone{Unavailable: "x"}, ap.CastVote{}, ap.AdminCancel{}, ap.Revoke{}, ap.Tick{}, ap.Flush{},
 		ap.ShedRecord{}, ap.Delete{}, ap.Claim{}, ap.Report{}, ap.Renotify{}, ap.BurstStart{}, ap.BurstDone{},
@@ -253,6 +258,7 @@ func TestAbsentRecordAnswersIdentically(t *testing.T) {
 }
 
 func TestReportedClaimSurvivesRetention(t *testing.T) {
+	t.Parallel()
 	for _, claimed := range []bool{false, true} {
 		for _, expired := range []bool{false, true} {
 			for _, phase := range []string{"unflushed", "flushed", "shed"} {
@@ -299,6 +305,7 @@ func TestReportedClaimSurvivesRetention(t *testing.T) {
 }
 
 func TestLateReportWithOutstandingClockWrites(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	gid := st.ID(1)
 	if a := r.s.Submit(st.PrincipalA, st.GrantDraft(gid, "web-1", time.Hour, r.clock.Wall)); a.Code != "" {
@@ -342,6 +349,7 @@ func TestLateReportWithOutstandingClockWrites(t *testing.T) {
 }
 
 func TestReportedUnmintedWaitsForClockBeforeShed(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	id := st.ID(1)
 	key := r.submit(id, ap.CoordinatorExecutor, st.Write("w", 60))
@@ -365,6 +373,7 @@ func TestReportedUnmintedWaitsForClockBeforeShed(t *testing.T) {
 }
 
 func TestCorruptFirstClaimDiscardsDueAssist(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.grant(st.ID(1), st.PrincipalA, time.Hour)
 	key := r.submit(st.ID(2), ap.CoordinatorExecutor, st.Write("w", 60))

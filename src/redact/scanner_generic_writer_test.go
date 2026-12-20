@@ -56,6 +56,7 @@ func mkTelegramToken() string {
 // redacted. (This is the deliberate consequence documented in spec §1c — a
 // "forgery-only" Writer is no longer pure pass-through for such a run.)
 func TestGenericPassRunsInForgeryOnlyWriter(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i + 3)
@@ -87,6 +88,7 @@ func TestGenericPassRunsInForgeryOnlyWriter(t *testing.T) {
 // MatchStart (e.g. a zero default) would drive the ringMax tail path to redact
 // from offset 0 and swallow the benign prefix wholesale.
 func TestRingMaxGenericMatchStartPreservesBenignPrefix(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i + 9)
@@ -129,6 +131,7 @@ func TestRingMaxGenericMatchStartPreservesBenignPrefix(t *testing.T) {
 // discarded the stitch and left the token body raw. The fix (union-merge in
 // dedupMatches) must redact the whole span. Pinned through the real Writer.
 func TestStitchBodyNotLeakedWhenDedupedAway(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i + 13)
@@ -168,6 +171,7 @@ func TestStitchBodyNotLeakedWhenDedupedAway(t *testing.T) {
 // net, not to named rules — 3-class alone already rejects the lowercase FIDO
 // key-type markers the veto was meant for). Before the fix the sk- key leaked.
 func TestOpenAIBroadFiresOnSSHMarkerLine(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i + 17)
@@ -212,6 +216,7 @@ func TestOpenAIBroadFiresOnSSHMarkerLine(t *testing.T) {
 // once; a genuine mid-stream straddler flush is pinned by
 // TestRingMaxGenericMatchStartPreservesBenignPrefix.
 func TestGenericAndTelegramChunkSweeps(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	for i := range salt {
 		salt[i] = byte(i + 5)

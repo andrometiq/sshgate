@@ -15,6 +15,7 @@ import (
 )
 
 func TestFileStoreProcessFaults(t *testing.T) {
+	t.Parallel()
 	if path := os.Getenv("SSHGATE_FAULT_STORE"); path != "" {
 		s, err := lc.OpenFileStore(path, uint32(os.Getuid()))
 		if os.Getenv("SSHGATE_TEST_FAULT") == "filestore.flock" {

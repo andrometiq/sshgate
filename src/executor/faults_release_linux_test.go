@@ -22,6 +22,7 @@ const faultpointPath = "github.com/karthikeyan5/sshgate/internal/faultpoint"
 // Ruling 23: a cut name is a literal, so release builds keep no residue of it.
 // The production set is exactly faultCuts, and the README names each one.
 func TestFaultCutsAreLiteral(t *testing.T) {
+	t.Parallel()
 	found := map[string]bool{}
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -110,11 +111,13 @@ func isIdent(expr ast.Expr, name string) bool {
 // positive control: the cuts sit in the binary's reachable code, so their
 // absence from the release build is not vacuous. Builds are unstripped.
 func TestExecutorReleaseBuildCarriesNoCuts(t *testing.T) {
+	t.Parallel()
 	residue := append([]string{"SSHGATE_TEST_FAULT"}, faultCuts...)
 	for _, tc := range []struct {
 		name, tags string
 	}{{"release", ""}, {"tagged", "sshgate_faults"}} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			binary := filepath.Join(t.TempDir(), "sshgate-executor")
 			build := exec.Command("go", "build", "-tags="+tc.tags, "-ldflags=", "-buildvcs=false", "-o", binary, "./cmd/sshgate-executor")
 			if out, err := build.CombinedOutput(); err != nil {

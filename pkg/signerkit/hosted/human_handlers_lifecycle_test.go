@@ -60,6 +60,7 @@ func lifecycleClaim(t *testing.T, s *Server, db *sqlitestore.DB, id int) *aw.Cla
 }
 
 func TestHumanVoteV2AuditFailureAndFlushRetry(t *testing.T) {
+	t.Parallel()
 	for _, failOnce := range []bool{false, true} {
 		t.Run(map[bool]string{false: "dead-until-flush", true: "g-one-failure"}[failOnce], func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -153,6 +154,7 @@ func TestHumanVoteV2AuditFailureAndFlushRetry(t *testing.T) {
 }
 
 func TestHumanVoteV2SynchronousFlush(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	s := lifecycleUI(t, e, db)
@@ -171,6 +173,7 @@ func TestHumanVoteV2SynchronousFlush(t *testing.T) {
 }
 
 func TestHumanVoteV2ConcurrentFlush(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	approvalWorkerSink(e)
 	e.config.SnapshotBuilder = approvalCachedSnapshot{rules: redactrules.Combined()}
@@ -226,6 +229,7 @@ func TestHumanVoteV2ConcurrentFlush(t *testing.T) {
 }
 
 func TestHumanVoteV2BackwardClock(t *testing.T) {
+	t.Parallel()
 	for _, delta := range []time.Duration{10 * time.Second, time.Hour} {
 		t.Run(delta.String(), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -248,6 +252,7 @@ func TestHumanVoteV2BackwardClock(t *testing.T) {
 }
 
 func TestUIV2AssistRestartChallenge(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, true)
 	approvalWorkerSink(e)
 	started := make(chan struct{})
@@ -299,6 +304,7 @@ func TestUIV2AssistRestartChallenge(t *testing.T) {
 }
 
 func TestUIV2AuditBindingAfterShedRestart(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"ready", "deny-preparing", "unavailable"} {
 		t.Run(mode, func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, true)

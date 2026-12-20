@@ -171,6 +171,7 @@ func dbSnapshot(t *testing.T, db *sqlitestore.DB) string {
 }
 
 func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
+	t.Parallel()
 	registered := registeredMutationRoutes(t)
 	for _, pattern := range registered {
 		if _, ok := mutationRouteGuards[pattern]; !ok {

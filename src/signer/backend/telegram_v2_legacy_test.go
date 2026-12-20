@@ -22,7 +22,6 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	ar "github.com/karthikeyan5/sshgate/src/approvalreview"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
-	"go.uber.org/goleak"
 )
 
 // In-process Bot API transport: no listener, credentials or external network.
@@ -109,6 +108,7 @@ func legacyNotifierFixture(t *testing.T) (*TelegramLegacyNotifier, *legacyBotAPI
 	return n, api, artifact
 }
 func TestLegacyNotifierArtifactDelivery(t *testing.T) {
+	t.Parallel()
 	n, api, p := legacyNotifierFixture(t)
 	if n.Destination() != p.Data().Context.Destination {
 		t.Fatal("destination")
@@ -182,6 +182,7 @@ func TestLegacyNotifierArtifactDelivery(t *testing.T) {
 	}
 }
 func TestLegacyNotifierPrepareGuards(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"nil", "invalid", "destination", "count", "part", "utf8", "total", "duplicate"} {
 		t.Run(name, func(t *testing.T) {
 			n, api, p := legacyNotifierFixture(t)
@@ -235,6 +236,7 @@ func TestLegacyNotifierPrepareGuards(t *testing.T) {
 	}
 }
 func TestLegacyNotifierDeliveryGuards(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"nil", "unknown", "mismatch", "duplicate", "canceled"} {
 		t.Run(name, func(t *testing.T) {
 			n, api, p := legacyNotifierFixture(t)
@@ -269,6 +271,7 @@ func TestLegacyNotifierDeliveryGuards(t *testing.T) {
 	}
 }
 func TestLegacyNotifierPartialFailure(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"part", "card", "transport", "receipt"} {
 		t.Run(mode, func(t *testing.T) {
 			n, api, p := legacyNotifierFixture(t)
@@ -320,6 +323,7 @@ func TestLegacyNotifierPartialFailure(t *testing.T) {
 	}
 }
 func TestLegacyNotifierStatusGuards(t *testing.T) {
+	t.Parallel()
 	n, api, p := legacyNotifierFixture(t)
 	if err := n.Prepare(p); err != nil {
 		t.Fatal(err)
@@ -362,6 +366,7 @@ func TestLegacyNotifierStatusGuards(t *testing.T) {
 }
 
 func TestLegacyNotifierCancellationAndBurst(t *testing.T) {
+	t.Parallel()
 	n, api, p := legacyNotifierFixture(t)
 	if err := n.Prepare(p); err != nil {
 		t.Fatal(err)
@@ -390,6 +395,7 @@ func TestLegacyNotifierCancellationAndBurst(t *testing.T) {
 }
 
 func TestLegacyNotifierEditFailure(t *testing.T) {
+	t.Parallel()
 	n, api, p := legacyNotifierFixture(t)
 	if err := n.Prepare(p); err != nil {
 		t.Fatal(err)
@@ -406,9 +412,10 @@ func TestLegacyNotifierEditFailure(t *testing.T) {
 }
 
 func TestLegacyNotifierFailureBeforeSlowCleanup(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	for _, mode := range []string{"budget", "close"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				n, api, p := legacyNotifierFixture(t)
 				clock := elapsedtest.NewFake(time.Now())

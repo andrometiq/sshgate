@@ -16,6 +16,7 @@ import (
 )
 
 func TestServiceMetricsJobsOwedReportsOrphansAndWallSteps(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	local := &Local{}
 	t.Cleanup(func() { local.Close() })

@@ -40,6 +40,7 @@ func openDurableAuditForTest(t testing.TB, path string) *DurableFileAuditSink {
 }
 
 func TestDurableAuditReadyAppendAndStickyIdentityFailure(t *testing.T) {
+	t.Parallel()
 	path := durableAuditTestPath(t)
 	sink := openDurableAuditForTest(t, path)
 	defer sink.Close()
@@ -77,6 +78,7 @@ func TestDurableAuditReadyAppendAndStickyIdentityFailure(t *testing.T) {
 }
 
 func TestPolicyAuditEvidenceOrderedCanonicalEncoding(t *testing.T) {
+	t.Parallel()
 	_, publicKey := goldenSignerKey()
 	keyID, err := policy.SignerKeyID(publicKey)
 	if err != nil {
@@ -123,6 +125,7 @@ func TestPolicyAuditEvidenceOrderedCanonicalEncoding(t *testing.T) {
 }
 
 func TestPolicyAuditEvidencePresenceMatrix(t *testing.T) {
+	t.Parallel()
 	_, publicKey := goldenSignerKey()
 	keyID, err := policy.SignerKeyID(publicKey)
 	if err != nil {
@@ -166,6 +169,7 @@ func TestPolicyAuditEvidencePresenceMatrix(t *testing.T) {
 }
 
 func TestDurableAuditRejectsUnsafeParentAndFile(t *testing.T) {
+	t.Parallel()
 	t.Run("parent mode", func(t *testing.T) {
 		parent := t.TempDir()
 		if err := os.Chmod(parent, 0o755); err != nil {
@@ -201,6 +205,7 @@ func TestDurableAuditRejectsUnsafeParentAndFile(t *testing.T) {
 }
 
 func TestDurableAuditRecoveryFramingCases(t *testing.T) {
+	t.Parallel()
 	complete := []byte("{\"legacy\":true}\n")
 	cases := []struct {
 		name      string
@@ -250,6 +255,7 @@ func TestDurableAuditRecoveryFramingCases(t *testing.T) {
 }
 
 func TestDurableAuditCrashInjectionMatrix(t *testing.T) {
+	t.Parallel()
 	prefix := []byte("{\"acknowledged\":true}\n")
 	points := []durableAuditFaultPoint{
 		durableAuditFaultAfterIntentDurable,
@@ -309,6 +315,7 @@ func TestDurableAuditCrashInjectionMatrix(t *testing.T) {
 }
 
 func TestDurableAuditRepeatedCrashesAndPartialDuplicateAreIdempotent(t *testing.T) {
+	t.Parallel()
 	prefix := []byte("{\"acknowledged\":true}\n")
 	path := durableAuditTestPath(t)
 	if err := os.WriteFile(path, append(append([]byte(nil), prefix...), []byte("torn")...), 0o600); err != nil {
@@ -366,6 +373,7 @@ func TestDurableAuditRepeatedCrashesAndPartialDuplicateAreIdempotent(t *testing.
 }
 
 func TestRecoveryIntentStrictEncodingFailuresAreSticky(t *testing.T) {
+	t.Parallel()
 	tests := map[string]func(auditRecoveryIntent) []byte{
 		"oversize": func(intent auditRecoveryIntent) []byte {
 			return append(bytes.Repeat([]byte{'x'}, maxRecoveryIntentBytes), '\n')
@@ -424,6 +432,7 @@ func TestRecoveryIntentStrictEncodingFailuresAreSticky(t *testing.T) {
 }
 
 func TestRecoveryEventStrictEncodingFailuresAreSticky(t *testing.T) {
+	t.Parallel()
 	tests := map[string]func(AuditCall) (string, AuditCall){
 		"wrong kind":      func(event AuditCall) (string, AuditCall) { return "call", event },
 		"wrong lifecycle": func(event AuditCall) (string, AuditCall) { event.Lifecycle = "rotate"; return "lifecycle", event },
@@ -497,6 +506,7 @@ func mustJSONLine(t testing.TB, value any) []byte {
 }
 
 func TestRecoveryFieldIsByteInvisibleWhenAbsent(t *testing.T) {
+	t.Parallel()
 	type legacyAuditCall struct {
 		Time           time.Time            `json:"time"`
 		RequestID      string               `json:"request_id,omitempty"`
@@ -544,6 +554,7 @@ func TestRecoveryFieldIsByteInvisibleWhenAbsent(t *testing.T) {
 }
 
 func TestPolicyAuditMetadataAuthorityBiconditionalCodec(t *testing.T) {
+	t.Parallel()
 	authority := "pauth_0123456789abcdef0123456789abcdef"
 	valid := PolicyAuditMetadata{AuthorityID: authority}
 	body, err := json.Marshal(valid)

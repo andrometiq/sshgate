@@ -9,6 +9,7 @@ import (
 )
 
 func TestCallbackReadinessCommittedTransitions(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"sent", "send_failed", "edit_confirmed", "edit_failed", "retired", "closed"} {
 		t.Run(outcome, func(t *testing.T) {
 			e, _, _, _ := engineFixture(t)
@@ -88,6 +89,7 @@ func TestCallbackReadinessCommittedTransitions(t *testing.T) {
 }
 
 func TestLegacyCallbackReadinessDelivery(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "live", true: "failed"}[fail], func(t *testing.T) {
 			e, n := preparedFixture(t)
@@ -147,6 +149,7 @@ func (n *terminalLegacyNotifier) EditStatus(_ context.Context, _ *PreparedLegacy
 }
 
 func TestLegacyTerminalEditOnce(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"approved", "denied", "expired", "undelivered", "failed"} {
 		t.Run(status, func(t *testing.T) {
 			e, n := preparedFixture(t)
@@ -195,6 +198,7 @@ func TestLegacyTerminalEditOnce(t *testing.T) {
 }
 
 func TestCallbackReadinessDecisionBinding(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	defer e.Close()
 	submitGrant(t, e, 1, st.PrincipalA)

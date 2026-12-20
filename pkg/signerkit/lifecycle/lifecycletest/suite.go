@@ -27,19 +27,21 @@ type StoreFactory func(t *testing.T) lc.Store
 // Run exercises the real engine, including Startup, over each supplied store.
 func Run(t *testing.T, factory StoreFactory) {
 	t.Helper()
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
-	t.Run("ReplayAndIsolation", func(t *testing.T) { replay(t, factory) })
-	t.Run("ClockFacts", func(t *testing.T) { clockFacts(t, factory) })
-	t.Run("CrashPrefixes", func(t *testing.T) { crashPrefixes(t, factory) })
-	t.Run("Stop", func(t *testing.T) { stopProperty(t, factory) })
-	t.Run("Grants", func(t *testing.T) { grants(t, factory) })
-	t.Run("EditRetry", func(t *testing.T) { editRetry(t, factory) })
-	t.Run("LiveFailureContrast", func(t *testing.T) { liveFailure(t, factory) })
+	ignore := goleak.IgnoreCurrent()
+	t.Cleanup(func() { goleak.VerifyNone(t, ignore) })
+	t.Run("ReplayAndIsolation", func(t *testing.T) { t.Parallel(); replay(t, factory) })
+	t.Run("ClockFacts", func(t *testing.T) { t.Parallel(); clockFacts(t, factory) })
+	t.Run("CrashPrefixes", func(t *testing.T) { t.Parallel(); crashPrefixes(t, factory) })
+	t.Run("Stop", func(t *testing.T) { t.Parallel(); stopProperty(t, factory) })
+	t.Run("Grants", func(t *testing.T) { t.Parallel(); grants(t, factory) })
+	t.Run("EditRetry", func(t *testing.T) { t.Parallel(); editRetry(t, factory) })
+	t.Run("LiveFailureContrast", func(t *testing.T) { t.Parallel(); liveFailure(t, factory) })
 	t.Run("FlushRecovery", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) { flushRecovery(t, factory) })
 	})
-	t.Run("Schedules", func(t *testing.T) { schedules(t, factory) })
-	t.Run("ReleaseSkew", func(t *testing.T) { releaseSkew(t, factory) })
+	t.Run("Schedules", func(t *testing.T) { t.Parallel(); schedules(t, factory) })
+	t.Run("ReleaseSkew", func(t *testing.T) { t.Parallel(); releaseSkew(t, factory) })
 }
 
 type checkedStore struct {
@@ -209,7 +211,7 @@ func eventually(t *testing.T, check func() bool) {
 	t.Helper()
 	timer := time.NewTimer(effectWait)
 	defer timer.Stop()
-	ticker := time.NewTicker(time.Millisecond)
+	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		if check() {

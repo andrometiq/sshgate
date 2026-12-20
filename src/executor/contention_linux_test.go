@@ -41,6 +41,7 @@ import (
 // pure transitions stand in for SSH; every marker, body and result reaches
 // disk, and each job has one awaiter polling it, as a client would.
 func TestExecutorContention(t *testing.T) {
+	t.Parallel()
 	load, _ := os.ReadFile("/proc/loadavg")
 	service, store, _, _ := submitService(t)
 	var fs unix.Statfs_t

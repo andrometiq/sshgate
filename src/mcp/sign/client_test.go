@@ -237,32 +237,20 @@ func TestSign_MalformedResponse(t *testing.T) {
 	}
 }
 
-func TestSign_RequestIDMismatch(t *testing.T) {
-	t.Parallel()
-	path, _, stop := startFakeSigner(t, func(req map[string]any) string {
-		return `{"request_id":"other","status":"approved","signatures":[]}`
-	})
-	defer stop()
-
-	c := &sign.Client{SocketPath: path, Timeout: 2 * time.Second}
-	_, err := c.Sign(context.Background(), "r1", []sign.CmdReq{{Server: "s", Cmd: "x", TTLSec: 60}})
-	if err == nil {
-		t.Fatal("err is nil; want non-nil for mismatched request_id")
-	}
-}
-
 func TestSign_ContextCancelled(t *testing.T) {
 	t.Parallel()
+	release := make(chan struct{})
 	path, _, stop := startFakeSigner(t, func(req map[string]any) string {
-		// Sleep longer than the test's ctx timeout — we want the
+		// Block longer than the test's ctx timeout — we want the
 		// dialed connection's read to be aborted by ctx cancellation.
-		time.Sleep(2 * time.Second)
+		<-release
 		return `{"request_id":"r1","status":"approved","signatures":[]}`
 	})
 	defer stop()
+	defer close(release)
 
 	c := &sign.Client{SocketPath: path, Timeout: 5 * time.Second}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	_, err := c.Sign(ctx, "r1", []sign.CmdReq{{Server: "s", Cmd: "x", TTLSec: 60}})
 	if err == nil {

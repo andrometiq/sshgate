@@ -9,6 +9,7 @@ import (
 )
 
 func TestMarkerKey(t *testing.T) {
+	t.Parallel()
 	var salt [32]byte
 	copy(salt[:], "salt-for-deterministic-tests----")
 
@@ -68,6 +69,7 @@ func TestMarkerKey(t *testing.T) {
 }
 
 func TestFormatFileMarker(t *testing.T) {
+	t.Parallel()
 	got := redact.FormatFileMarker("/etc/shadow", 0o600, [4]byte{0xde, 0xad, 0xbe, 0xef})
 	want := "[SSHGATE_REDACTED_FILE path=/etc/shadow mode=0600 sha256=deadbeef]"
 	if got != want {

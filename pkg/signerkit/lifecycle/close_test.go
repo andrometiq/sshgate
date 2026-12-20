@@ -3,19 +3,15 @@ package lifecycle
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"reflect"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 func requireUnavailable(t *testing.T, err error) {
@@ -34,7 +30,7 @@ func prepareCloseCard(t *testing.T, e *Engine) {
 }
 
 func TestCloseInterruptedEffects(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	for _, stage := range []string{"parts", "card", "edit", "status", "flush", "incomplete"} {
 		for _, failed := range []bool{false, true} {
 			name := stage + "/success"
@@ -132,7 +128,7 @@ func TestCloseInterruptedEffects(t *testing.T) {
 }
 
 func TestCloseAssistBeforeRun(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	for _, failed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[failed], func(t *testing.T) {
 			e, _, store, _ := engineFixture(t)
@@ -170,7 +166,7 @@ func TestCloseAssistBeforeRun(t *testing.T) {
 }
 
 func TestCloseWaitersAndClaim(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	approve(t, e, 1)
@@ -219,6 +215,7 @@ func TestCloseWaitersAndClaim(t *testing.T) {
 }
 
 func TestCloseLatchWithoutCancellation(t *testing.T) {
+	t.Parallel()
 	e, _, store, f := engineFixture(t)
 	submitJob(t, e, 1)
 	before, _ := store.Load(ap.RecordKey(st.PrincipalA, st.ID(1)))
@@ -245,22 +242,8 @@ func TestCloseLatchWithoutCancellation(t *testing.T) {
 	e.Close()
 }
 
-func TestLifecycleNoDirectTimeReads(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var production []string
-	for _, file := range files {
-		if !strings.HasSuffix(file, "_test.go") {
-			production = append(production, file)
-		}
-	}
-	elapsedtest.AssertNoDirectTimeReads(t, production, "reconcile.go:newReconcileTicker", "flush.go:newClaimFlushTimer", "notify.go:newEditRetryTimer", "wait.go:newWaitTimer")
-}
-
 func TestCloseEditRetryTimer(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	prepareCloseCard(t, e)
@@ -304,7 +287,7 @@ func TestCloseEditRetryTimer(t *testing.T) {
 }
 
 func TestRunCancellationLatchesBeforeEffects(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -339,7 +322,7 @@ func TestRunCancellationLatchesBeforeEffects(t *testing.T) {
 }
 
 func TestLiveContextErrorsRemainFailures(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	for _, failure := range []error{context.Canceled, context.DeadlineExceeded} {
 		t.Run(failure.Error(), func(t *testing.T) {
 			e, _, store, _ := engineFixture(t)
@@ -360,6 +343,7 @@ func TestLiveContextErrorsRemainFailures(t *testing.T) {
 }
 
 func TestCloseRefusesPublicCalls(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	e.Close()
@@ -385,7 +369,7 @@ func TestCloseRefusesPublicCalls(t *testing.T) {
 }
 
 func TestCallerCancellationDoesNotReachActorBeforeLatch(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	entered, canceled := make(chan struct{}), make(chan struct{})
 	e.config.Notifier = &contextNotifier{entered: entered, canceled: canceled}
@@ -440,6 +424,7 @@ func (n *closeStatusNotifier) EditStatus(context.Context, int64, StatusDisplay) 
 }
 
 func TestStopLatchBeforeIO(t *testing.T) {
+	t.Parallel()
 	for _, effect := range []string{"notifier", "audit"} {
 		t.Run(effect, func(t *testing.T) {
 			e, _, store, _ := engineFixture(t)

@@ -14,6 +14,7 @@ import (
 // cancellation: Close returns only after the call does, and nothing commits
 // after the latch, so a restart sees the same uncertain burst.
 func TestNotifyOwnerStopJoinsBlockedActor(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, _, store, _ := engineFixture(t)
 		submitJob(t, e, 1)

@@ -38,6 +38,7 @@ func migration7Exec(t *testing.T, db *sql.DB, query string, args ...any) {
 }
 
 func TestMigration7UpgradeAndRepair(t *testing.T) {
+	t.Parallel()
 	raw, path := migration7Fixture(t)
 	migration7Exec(t, raw, `INSERT INTO requests(request_id,status,client_id,commands,signatures,created_at,resolved_at,approved_by) VALUES
  ('pending','pending','client','[]',NULL,123,NULL,NULL),
@@ -86,6 +87,7 @@ func TestMigration7UpgradeAndRepair(t *testing.T) {
 }
 
 func TestMigration7RoleGuards(t *testing.T) {
+	t.Parallel()
 	for _, missingUsers := range []bool{false, true} {
 		t.Run(map[bool]string{false: "existing", true: "ledger-repair"}[missingUsers], func(t *testing.T) {
 			raw, path := migration7Fixture(t)
@@ -114,6 +116,7 @@ func TestMigration7RoleGuards(t *testing.T) {
 }
 
 func TestMigration7RejectsExistingBadRoleAtomically(t *testing.T) {
+	t.Parallel()
 	raw, path := migration7Fixture(t)
 	migration7Exec(t, raw, `INSERT INTO users VALUES ('bad','bad','auditor',1)`)
 	db, err := Open(path)
@@ -145,6 +148,7 @@ const migration7InsertV2 = `INSERT INTO approvals_v2 (
 ) VALUES ('client',?,? ,?,'none',0,0,0,2,100,1,200,'pending','live','shared-handle')`
 
 func TestMigration7V2Schema(t *testing.T) {
+	t.Parallel()
 	db, err := Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -179,6 +183,7 @@ func TestMigration7V2Schema(t *testing.T) {
 }
 
 func TestMigration7SynchronousFull(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{":memory:", filepath.Join(t.TempDir(), "full.db")} {
 		db, err := Open(path)
 		if err != nil {
@@ -211,6 +216,7 @@ func TestMigration7SynchronousFull(t *testing.T) {
 }
 
 func TestMigration7PartialColumnRepair(t *testing.T) {
+	t.Parallel()
 	for _, column := range []string{"request_expires_at INTEGER", "terminal_reason TEXT CHECK (terminal_reason IS NULL OR terminal_reason IN ('expired','canceled'))"} {
 		t.Run(strings.Fields(column)[0], func(t *testing.T) {
 			raw, path := migration7Fixture(t)

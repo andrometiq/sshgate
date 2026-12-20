@@ -19,6 +19,7 @@ func admissionSubmit(e *Engine, id int, principal string) (ap.Summary, error) {
 }
 
 func TestAdmissionLiveCapsAndClockPass(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []string{"principal", "total"} {
 		t.Run(limit, func(t *testing.T) {
 			e, clock, store, _ := engineFixture(t)
@@ -83,6 +84,7 @@ func cancelAdmissionRecord(t *testing.T, e *Engine, id int) {
 }
 
 func TestAdmissionHistoryReclaimsByDecisionAge(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	e.config.Caps.FullRecords = 2
 	submitJob(t, e, 1)
@@ -108,6 +110,7 @@ func TestAdmissionHistoryReclaimsByDecisionAge(t *testing.T) {
 }
 
 func TestAdmissionReplaysAndUnauditedProtection(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	e.config.Caps.FullRecords = 1
 	d := st.JobDraft(st.ID(1), ap.CoordinatorExecutor, e.config.Clock.Wall(), st.Write("touch /tmp/example", 60))
@@ -135,6 +138,7 @@ func TestAdmissionReplaysAndUnauditedProtection(t *testing.T) {
 }
 
 func TestAdmissionConcurrentBudget(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	reservation := e.projections.total.reserved
@@ -180,6 +184,7 @@ func TestAdmissionConcurrentBudget(t *testing.T) {
 }
 
 func TestReservationSurvivesGrowthAndReleasesOnlyOnShed(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	sums := make([]ap.Summary, 8)
 	for i := 1; i <= 8; i++ {
@@ -261,6 +266,7 @@ func TestReservationSurvivesGrowthAndReleasesOnlyOnShed(t *testing.T) {
 }
 
 func TestRetentionReconcileAndFailedShed(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	e.config.Settings.Retention = time.Hour
 	e.config.Settings.MaxAge = 2 * 24 * time.Hour
@@ -293,6 +299,7 @@ func TestRetentionReconcileAndFailedShed(t *testing.T) {
 }
 
 func TestAdmissionCapsDefaultsAndValidation(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	if e.config.Caps.PayloadBytes != ap.LocalPayloadBudget || e.config.Caps.FullRecords != ap.LocalFullRecords {
 		t.Fatal("wrong defaults")
@@ -307,6 +314,7 @@ func TestAdmissionCapsDefaultsAndValidation(t *testing.T) {
 }
 
 func TestReclamationOwnerScopeAndGrantMark(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	submitGrant(t, e, 1, st.PrincipalA)
 	approve(t, e, 1)
@@ -344,6 +352,7 @@ func TestReclamationOwnerScopeAndGrantMark(t *testing.T) {
 }
 
 func TestAdmissionSettledHistoryDoesNotConsumeLiveCaps(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	for id := 1; id <= 600; id++ {
 		submitJob(t, e, id)
@@ -356,6 +365,7 @@ func TestAdmissionSettledHistoryDoesNotConsumeLiveCaps(t *testing.T) {
 }
 
 func TestAdmissionQuarantineChargesCannotBeReclaimed(t *testing.T) {
+	t.Parallel()
 	for _, cap := range []string{"live", "full", "total", "bytes"} {
 		t.Run(cap, func(t *testing.T) {
 			e, _, store, _ := engineFixture(t)
@@ -397,6 +407,7 @@ func (s *removeFailureStore) Remove(key string) error {
 }
 
 func TestDeleteFailureKeepsProjections(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	cancelAdmissionRecord(t, e, 1)
@@ -426,6 +437,7 @@ func TestDeleteFailureKeepsProjections(t *testing.T) {
 }
 
 func TestReclamationDuringNotifierStatus(t *testing.T) {
+	t.Parallel()
 	for _, remove := range []bool{false, true} {
 		t.Run(map[bool]string{false: "shed", true: "delete"}[remove], func(t *testing.T) {
 			e, clock, store, _ := engineFixture(t)
@@ -476,6 +488,7 @@ func TestReclamationDuringNotifierStatus(t *testing.T) {
 }
 
 func TestAdmissionRefusalNeverNotifies(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	e.config.Caps.PayloadBytes = 1
 	n := &testNotifier{}
@@ -497,6 +510,7 @@ func TestAdmissionRefusalNeverNotifies(t *testing.T) {
 }
 
 func TestDeleteClocksBeforeFlushGate(t *testing.T) {
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	// Resolve and audit before assist is due, then leave the tick paused.
@@ -533,6 +547,7 @@ func (s *reclaimOnLoadStore) Load(key string) (ap.R1, error) {
 }
 
 func TestNotifierRechecksDeletionBeforeSend(t *testing.T) {
+	t.Parallel()
 	for _, card := range []bool{false, true} {
 		t.Run(map[bool]string{false: "parts", true: "card"}[card], func(t *testing.T) {
 			e, clock, store, _ := engineFixture(t)

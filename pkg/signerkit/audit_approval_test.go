@@ -16,6 +16,7 @@ import (
 )
 
 func TestApprovalAuditMetadataTrailingEncoding(t *testing.T) {
+	t.Parallel()
 	metadata := &approvalplan.AuditMetadata{Transition: "submitted"}
 	for _, event := range []any{
 		AuditEvent{Approval: metadata},
@@ -33,6 +34,7 @@ func TestApprovalAuditMetadataTrailingEncoding(t *testing.T) {
 }
 
 func TestApprovalAuditNilPreservesSinkBytes(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, time.July, 20, 1, 2, 3, 0, time.UTC)
 	call := AuditCall{Time: now, RequestID: "r_frozen", HostKeyFP: "host", CommandSHA256: "digest"}
 	verdict := AuditVerdict{Time: now, RequestID: "r_frozen", CommandSHA256: "digest", Approved: true}
@@ -98,6 +100,7 @@ func TestApprovalAuditNilPreservesSinkBytes(t *testing.T) {
 }
 
 func TestApprovalAuditSinkEncodings(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, time.July, 20, 1, 2, 3, 0, time.UTC)
 	const verdictPrefix = `{"time":"2026-07-20T01:02:03Z","request_id":"request","operator":{"ID":"operator","DisplayName":"Reviewer","Verified":true,"AuthnMethod":"totp"},"command_sha256":"digest","approved":true`
 	const logPrefix = `{"ts":"2026-07-20T01:02:03Z","request_id":"request","status":"`

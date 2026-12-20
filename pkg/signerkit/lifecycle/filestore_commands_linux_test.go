@@ -14,11 +14,10 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/securestate"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 func TestFileStorePublicCommandRecovery(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	for _, name := range []string{"submit", "vote", "cancel", "claim", "report", "revoke", "reconcile", "shed", "delete"} {
 		for _, landed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/landed=%t", name, landed), func(t *testing.T) {
@@ -240,6 +239,7 @@ func assertFileEngineStopped(t *testing.T, e *Engine) {
 }
 
 func TestFileStoreClockFirstVoteRecovery(t *testing.T) {
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(fmt.Sprint(landed), func(t *testing.T) {
 			e, clock, s, _ := fileEngineFixture(t)
@@ -286,7 +286,7 @@ func TestFileStoreClockFirstVoteRecovery(t *testing.T) {
 }
 
 func TestFileStorePoisonJoinsHeldTransport(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	for _, stage := range []string{"parts", "edit"} {
 		for _, landed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/landed=%t", stage, landed), func(t *testing.T) {

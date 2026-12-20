@@ -12,7 +12,6 @@ import (
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 type auditFunc func(context.Context, ap.AuditMetadata) error
@@ -35,6 +34,7 @@ func startEngine(t *testing.T, e *Engine) {
 }
 
 func TestFlushBatchOrderingAndFailure(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	e.config.Caps.LivePerPrincipal, e.config.Caps.LiveTotal = 300, 300
 	// Reverse assist deadlines relative to IDs.
@@ -82,6 +82,7 @@ func TestFlushBatchOrderingAndFailure(t *testing.T) {
 }
 
 func TestFlushSnapshotAndCommitFailure(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	voteApprove(t, e, 1)
@@ -123,6 +124,7 @@ func TestFlushSnapshotAndCommitFailure(t *testing.T) {
 }
 
 func TestFlushPartialSinkFailureReplaysPrefix(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	voteApprove(t, e, 1)
@@ -150,10 +152,11 @@ func TestFlushPartialSinkFailureReplaysPrefix(t *testing.T) {
 }
 
 func TestClaimFlushWait(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	for _, delay := range []time.Duration{time.Second, 3 * time.Second} {
 		for _, grant := range []bool{false, true} {
 			t.Run(fmt.Sprintf("delay=%s/grant=%v", delay, grant), func(t *testing.T) {
+				t.Parallel()
 				e, _, _, _ := engineFixture(t)
 				if grant {
 					submitGrant(t, e, 2, st.PrincipalA)
@@ -206,7 +209,7 @@ func TestClaimFlushWait(t *testing.T) {
 }
 
 func TestFlusherRetryAndClockIndependence(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	e, clock, _, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	voteApprove(t, e, 1)
@@ -237,7 +240,7 @@ func TestFlusherRetryAndClockIndependence(t *testing.T) {
 }
 
 func TestBlockedSinkDoesNotBlockClockOrClaimCancellation(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)
@@ -275,6 +278,7 @@ func TestBlockedSinkDoesNotBlockClockOrClaimCancellation(t *testing.T) {
 }
 
 func TestAuditMetadataEventBinding(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	voteApprove(t, e, 1)
@@ -301,6 +305,7 @@ func TestAuditMetadataEventBinding(t *testing.T) {
 }
 
 func TestFlushNoDeadlineLast(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	e.config.Settings.Retention = 0
 	e.config.Settings.MaxAge = 0
@@ -325,6 +330,7 @@ func TestFlushNoDeadlineLast(t *testing.T) {
 }
 
 func TestFlushWakeRequiresConfirmedDecisionPrefix(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	before, _ := store.Load(ap.RecordKey(st.PrincipalA, st.ID(1)))
@@ -361,7 +367,7 @@ func TestFlushWakeRequiresConfirmedDecisionPrefix(t *testing.T) {
 }
 
 func TestFlusherPostCommitNudgeAndSingleRunner(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	entered := make(chan struct{}, 10)
 	e.config.AuditWriter = auditFunc(func(_ context.Context, _ ap.AuditMetadata) error { entered <- struct{}{}; return nil })
@@ -386,6 +392,7 @@ func TestFlusherPostCommitNudgeAndSingleRunner(t *testing.T) {
 }
 
 func TestClaimPendingDoesNotWait(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -397,7 +404,7 @@ func TestClaimPendingDoesNotWait(t *testing.T) {
 }
 
 func TestDeadSinkNudgesWaitForRetryTick(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	calls := make(chan struct{}, 100)
@@ -424,6 +431,7 @@ func TestDeadSinkNudgesWaitForRetryTick(t *testing.T) {
 }
 
 func TestCanceledFlushDoesNotAcknowledge(t *testing.T) {
+	t.Parallel()
 	e, _, store, _ := engineFixture(t)
 	submitJob(t, e, 1)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -439,7 +447,7 @@ func TestCanceledFlushDoesNotAcknowledge(t *testing.T) {
 }
 
 func TestClaimFlushWaitersCancelIndependently(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	e, _, _, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)

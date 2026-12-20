@@ -28,6 +28,7 @@ func legacyRequest(id string) *store.Request {
 }
 
 func TestLegacyInsertExpiry(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
 	custom := time.Unix(2000, 0).UTC()
@@ -73,6 +74,7 @@ func cancelAsAdmin(db *DB) func(context.Context, string, time.Time) (bool, []*st
 }
 
 func TestLegacyResolutionPreservesVotes(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"expired", "canceled"} {
 		t.Run(reason, func(t *testing.T) {
 			db := legacyDB(t)
@@ -153,6 +155,7 @@ func seedV2Quota(t *testing.T, db *DB, count int, client string) {
 }
 
 func TestLegacyMixedQuota(t *testing.T) {
+	t.Parallel()
 	for _, global := range []bool{false, true} {
 		t.Run(fmt.Sprint(global), func(t *testing.T) {
 			db := legacyDB(t)
@@ -185,6 +188,7 @@ func TestLegacyMixedQuota(t *testing.T) {
 }
 
 func TestLegacyConcurrentMixedQuota(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "store.db")
 	first, err := Open(path)
 	if err != nil {
@@ -229,6 +233,7 @@ func TestLegacyConcurrentMixedQuota(t *testing.T) {
 }
 
 func TestLegacyResolutionRace(t *testing.T) {
+	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
 	r := legacyRequest("race")

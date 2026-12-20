@@ -34,6 +34,7 @@ func readExecutorWireGolden(t *testing.T, name string) []byte {
 // revoke_server, update_gate, and transfer: exact canonical match, strict
 // decode, byte-equal re-encode, and rejection of tampered input_hash/extra fields.
 func TestQ3SubmitRequestGoldens(t *testing.T) {
+	t.Parallel()
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	cases := []struct {
 		name string
@@ -135,6 +136,7 @@ func TestQ3SubmitRequestGoldens(t *testing.T) {
 // match the C2i exec_get response goldens byte-for-byte, and verifies strict
 // decode and byte-equal re-encode (C2i / P3-4 / P3-g).
 func TestQ3GetResponseGoldens(t *testing.T) {
+	t.Parallel()
 	t.Run("get-revoke-final", func(t *testing.T) {
 		const revokeReceipt = "SSHGATE_REVOKED lines=1 dir=removed\n"
 		h := newAdminHarness(t, nil, func(wireCmd string, _ []byte) adminGateReply {

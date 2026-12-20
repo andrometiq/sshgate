@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -43,17 +44,65 @@ func (approvalTestSnapshot) BuildSnapshot(_ context.Context, p ap.ApprovalPlanV1
 	data, err := snapshot.Encode()
 	return data, view.Reason, err
 }
-func approvalEngineFixture(t *testing.T, file bool) (*ApprovalV2Engine, *sqlitestore.DB, *elapsedtest.Fake) {
+var (
+	hostedTemplateOnce  sync.Once
+	hostedTemplateBytes []byte
+	hostedTemplateErr   error
+)
+
+func openHostedTemplateDB(t testing.TB, name string) *sqlitestore.DB {
 	t.Helper()
-	name := ":memory:"
-	if file {
-		name = filepath.Join(t.TempDir(), "approvals.db")
+	hostedTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "sshgate-hosted-tpl-")
+		if err != nil {
+			hostedTemplateErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "tpl.db")
+		db, err := sqlitestore.Open(p)
+		if err != nil {
+			hostedTemplateErr = err
+			return
+		}
+		if err := db.Close(); err != nil {
+			hostedTemplateErr = err
+			return
+		}
+		if _, err := os.Stat(p + "-wal"); err == nil {
+			hostedTemplateErr = fmt.Errorf("template DB left -wal after Close")
+			return
+		}
+		hostedTemplateBytes, hostedTemplateErr = os.ReadFile(p)
+	})
+	if hostedTemplateErr != nil {
+		t.Fatalf("hosted template DB: %v", hostedTemplateErr)
 	}
-	db, err := sqlitestore.Open(name)
+	dst := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(dst, hostedTemplateBytes, 0o600); err != nil {
+		t.Fatalf("write hosted template DB: %v", err)
+	}
+	db, err := sqlitestore.Open(dst)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func approvalEngineFixture(t *testing.T, file bool) (*ApprovalV2Engine, *sqlitestore.DB, *elapsedtest.Fake) {
+	t.Helper()
+	var db *sqlitestore.DB
+	if file {
+		db = openHostedTemplateDB(t, "approvals.db")
+	} else {
+		var err error
+		db, err = sqlitestore.Open(":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+	}
 	for _, id := range []string{"operator", "client", "other", "another", "first", "third"} {
 		if err := db.CreateUser(context.Background(), &store.User{ID: id, Username: id, Role: "operator", CreatedAt: statetest.T0}); err != nil {
 			t.Fatal(err)
@@ -106,6 +155,7 @@ func readApproval(t *testing.T, db *sqlitestore.DB, id int) *sqlitestore.V2Row {
 }
 
 func TestApprovalV2SubmitReplayAndClock(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	ctx := context.Background()
 	e.config.RequiredApprovals = 2
@@ -142,6 +192,7 @@ func TestApprovalV2SubmitReplayAndClock(t *testing.T) {
 }
 
 func TestApprovalV2ReadsDoNotAdvanceClock(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	submitApproval(t, e, 1)
 	before := readApproval(t, db, 1).RecordJSON
@@ -165,6 +216,7 @@ func TestApprovalV2ReadsDoNotAdvanceClock(t *testing.T) {
 }
 
 func TestApprovalV2OwnerScope(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	ctx := context.Background()
 	for _, sub := range []string{"", "local-uid:1000", "local-uid:1001"} {
@@ -229,6 +281,7 @@ func (s approvalFaultStore) PutV2(ctx context.Context, tx *sql.Tx, key sqlitesto
 }
 
 func TestApprovalV2BusyClassification(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	submitApproval(t, e, 1)
 	ctx := context.Background()
@@ -256,6 +309,7 @@ func TestApprovalV2BusyClassification(t *testing.T) {
 }
 
 func TestApprovalV2UncertainCommitHasNoEffects(t *testing.T) {
+	t.Parallel()
 	for _, lands := range []bool{false, true} {
 		t.Run(fmt.Sprint(lands), func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)
@@ -300,6 +354,7 @@ func TestApprovalV2UncertainCommitHasNoEffects(t *testing.T) {
 }
 
 func TestApprovalV2ReadsDuringWriterContention(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, true)
 	ctx := context.Background()
 	submitApproval(t, e, 1)
@@ -345,6 +400,7 @@ func TestApprovalV2ReadsDuringWriterContention(t *testing.T) {
 }
 
 func TestApprovalV2WaitAllowsWriterAndWakesAfterCommit(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	submitApproval(t, e, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -403,6 +459,7 @@ func (s *approvalReadGate) ReadV2(ctx context.Context, key sqlitestore.V2Key) (*
 }
 
 func TestApprovalV2ConcurrentCeiling(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, true)
 	e.config.MaxRows = 3
 	var wg sync.WaitGroup
@@ -435,6 +492,7 @@ func TestApprovalV2ConcurrentCeiling(t *testing.T) {
 }
 
 func TestApprovalV2MutationAdvancesClock(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	submitApproval(t, e, 1)
 	clock.Advance(ap.ValidityMin + time.Second)
@@ -450,6 +508,7 @@ func TestApprovalV2MutationAdvancesClock(t *testing.T) {
 }
 
 func TestApprovalV2SubmitValidationAndFrozenThreshold(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{-1, 0, 256} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)
@@ -486,6 +545,7 @@ func TestApprovalV2SubmitValidationAndFrozenThreshold(t *testing.T) {
 }
 
 func TestApprovalV2MixedQuotaUsesSlots(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	ctx := context.Background()
 	tx, err := db.BeginV2(ctx)
@@ -536,6 +596,7 @@ func TestApprovalV2MixedQuotaUsesSlots(t *testing.T) {
 }
 
 func TestApprovalV2GlobalQuotaAndFullCeiling(t *testing.T) {
+	t.Parallel()
 	for _, global := range []bool{false, true} {
 		t.Run(fmt.Sprint(global), func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)
@@ -568,6 +629,7 @@ func TestApprovalV2GlobalQuotaAndFullCeiling(t *testing.T) {
 }
 
 func TestApprovalV2MissingMutation(t *testing.T) {
+	t.Parallel()
 	e, _, _ := approvalEngineFixture(t, false)
 	_, _, err := e.mutate(context.Background(), approvalKey(1), ap.Tick{}, ap.Inputs{})
 	requireApprovalCode(t, err, ap.CodeNotFound)
@@ -598,6 +660,7 @@ func (s *approvalCountingStore) DeleteV2(ctx context.Context, tx *sql.Tx, key sq
 }
 
 func TestApprovalV2NoOpRollsBackWithoutWrites(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	submitApproval(t, e, 1)
 	counting := &approvalCountingStore{ApprovalV2Store: db}
@@ -632,6 +695,7 @@ func TestApprovalV2NoOpRollsBackWithoutWrites(t *testing.T) {
 }
 
 func TestApprovalV2DeleteDoesNotAdvanceClock(t *testing.T) {
+	t.Parallel()
 	for _, settled := range []bool{false, true} {
 		t.Run(fmt.Sprint(settled), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)

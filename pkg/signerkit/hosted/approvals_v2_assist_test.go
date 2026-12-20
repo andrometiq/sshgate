@@ -51,6 +51,7 @@ func hostedAssistResult(in assist.Input) ap.AssistResult {
 }
 
 func TestApprovalV2AssistOneAttempt(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"ready", "error", "redaction", "full", "closed"} {
 		t.Run(mode, func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)
@@ -100,6 +101,7 @@ func TestApprovalV2AssistOneAttempt(t *testing.T) {
 }
 
 func TestApprovalV2AssistUncertainSubmitDoesNotDispatch(t *testing.T) {
+	t.Parallel()
 	for _, lands := range []bool{false, true} {
 		t.Run(fmt.Sprint(lands), func(t *testing.T) {
 			e, _, _ := approvalEngineFixture(t, false)
@@ -282,6 +284,7 @@ func (s *assistBusyStore) BeginV2(ctx context.Context) (*sql.Tx, error) {
 	return s.ApprovalV2Store.BeginV2(ctx)
 }
 func TestApprovalV2AssistRetriesBusyWithoutProviderReplay(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	st := &assistBusyStore{ApprovalV2Store: db, attempted: make(chan struct{})}
 	e.config.Store = st
@@ -302,6 +305,7 @@ func TestApprovalV2AssistRetriesBusyWithoutProviderReplay(t *testing.T) {
 	}
 }
 func TestApprovalV2AssistCloseDuringBackoff(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	st := &assistBusyStore{ApprovalV2Store: db, attempted: make(chan struct{}), always: true}
 	e.config.Store = st
@@ -332,6 +336,7 @@ func TestApprovalV2AssistCloseDuringBackoff(t *testing.T) {
 	}
 }
 func TestApprovalV2AssistRequestCancellationIndependent(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	release := make(chan struct{})
 	configureHostedAssist(t, e, hostedAssessorFunc(func(ctx context.Context, in assist.Input) (ap.AssistResult, error) {
@@ -354,6 +359,7 @@ func TestApprovalV2AssistRequestCancellationIndependent(t *testing.T) {
 	}
 }
 func TestApprovalV2AssistLateResultUsesClock(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	release := make(chan struct{})
 	configureHostedAssist(t, e, hostedAssessorFunc(func(_ context.Context, in assist.Input) (ap.AssistResult, error) {
@@ -373,6 +379,7 @@ func TestApprovalV2AssistLateResultUsesClock(t *testing.T) {
 	}
 }
 func TestApprovalV2OrdinaryStartAndCloseRace(t *testing.T) {
+	t.Parallel()
 	for i := 0; i < 20; i++ {
 		e, db, _ := approvalEngineFixture(t, false)
 		approvalWorkerSink(e)
@@ -389,6 +396,7 @@ func TestApprovalV2OrdinaryStartAndCloseRace(t *testing.T) {
 	}
 }
 func TestHostedAssistBuilderRedacts(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	config := e.config
 	config.AssistPool = assist.NewPool(1, assist.Timers{Now: clock.Wall})
@@ -424,6 +432,7 @@ func TestHostedAssistBuilderRedacts(t *testing.T) {
 }
 
 func TestApprovalV2AssistCommitUncertainNeverRetries(t *testing.T) {
+	t.Parallel()
 	for _, lands := range []bool{false, true} {
 		t.Run(fmt.Sprint(lands), func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)
@@ -464,6 +473,7 @@ func TestApprovalV2AssistCommitUncertainNeverRetries(t *testing.T) {
 }
 
 func TestApprovalV2AssistSQLiteLockPastDeadline(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, true)
 	started, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
@@ -516,6 +526,7 @@ func approvalShutdownFixture(t *testing.T) (*ApprovalV2Engine, *sqlitestore.DB, 
 // Test-only HTTP glue exercises the shutdown boundary without adding v2 routes
 // ahead of commit 6. Both handlers have entered before Shutdown stops intake.
 func TestApprovalV2SubmitAfterHTTPShutdownCut(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalShutdownFixture(t)
 	approvalWorkerSink(e)
 	var calls atomic.Int32
@@ -626,6 +637,7 @@ func TestApprovalV2SubmitAfterHTTPShutdownCut(t *testing.T) {
 }
 
 func TestApprovalV2CloseJoinsProviderAndConcurrentClosers(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
@@ -700,6 +712,7 @@ func (s *ordinaryJoinStore) UnflushedKeysV2(ctx context.Context, limit int) ([]s
 	return s.ApprovalV2Store.UnflushedKeysV2(ctx, limit)
 }
 func TestApprovalV2CloseJoinsWorkerAndFlusher(t *testing.T) {
+	t.Parallel()
 	for _, flusher := range []bool{false, true} {
 		t.Run(fmt.Sprintf("flusher=%t", flusher), func(t *testing.T) {
 			e, db, _ := approvalEngineFixture(t, false)
@@ -741,6 +754,7 @@ func TestApprovalV2CloseJoinsWorkerAndFlusher(t *testing.T) {
 }
 
 func TestApprovalV2AssistReplayWhileProviderInFlight(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -781,6 +795,7 @@ func (s *fullAssistJoinStore) BeginV2(ctx context.Context) (*sql.Tx, error) {
 	return s.ApprovalV2Store.BeginV2(ctx)
 }
 func TestApprovalV2CloseJoinsFullPoolCompletion(t *testing.T) {
+	t.Parallel()
 	e, db, _ := approvalEngineFixture(t, false)
 	configureHostedAssist(t, e, nil)
 	e.config.AssistPool.TrySubmit(context.Background(), hostedAssessorFunc(func(ctx context.Context, _ assist.Input) (ap.AssistResult, error) {
@@ -836,6 +851,7 @@ func TestApprovalV2CloseJoinsFullPoolCompletion(t *testing.T) {
 }
 
 func TestApprovalV2CloseJoinsHeldPolicyWorkerForEveryCaller(t *testing.T) {
+	t.Parallel()
 	_, db, _ := approvalEngineFixture(t, false)
 	s := NewServer("secret", db, log.New(io.Discard, "", 0))
 	defer s.Close()
@@ -914,6 +930,7 @@ func (s *assistStartupStore) DueV2(ctx context.Context, now time.Time, limit int
 }
 
 func TestApprovalV2AssistRestartBeforeDeadline(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, true)
 	approvalWorkerSink(e)
 	started := make(chan struct{})
@@ -987,6 +1004,7 @@ func TestApprovalV2AssistRestartBeforeDeadline(t *testing.T) {
 }
 
 func TestApprovalV2AssistBusyRetriesStopAtDeadline(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	st := &assistBusyStore{ApprovalV2Store: db, attempted: make(chan struct{}), always: true}
 	e.config.Store = st
@@ -1060,6 +1078,7 @@ func (s *shutdownTransactionStore) BeginV2(ctx context.Context) (*sql.Tx, error)
 }
 
 func TestApprovalV2SubmitAfterCanceledStartupTransaction(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalShutdownFixture(t)
 	submitApproval(t, e, 1)
 	before := append([]byte(nil), readApproval(t, db, 1).RecordJSON...)

@@ -45,6 +45,7 @@ var approvalStatusGoldens = []struct {
 }
 
 func TestApprovalStatusTextGoldenPerE49State(t *testing.T) {
+	t.Parallel()
 	states := map[string]bool{}
 	for _, golden := range approvalStatusGoldens {
 		states[golden.state] = true
@@ -60,6 +61,7 @@ func TestApprovalStatusTextGoldenPerE49State(t *testing.T) {
 
 // An execution state is never shown unlabelled, nor a terminal with a label.
 func TestApprovalStatusTextRefusesBrokenPairs(t *testing.T) {
+	t.Parallel()
 	for _, display := range []lifecycle.StatusDisplay{
 		{State: "pending"}, {State: "final", Label: lifecycle.LabelClientReported}, {State: "none", Label: lifecycle.LabelSignerDerived},
 		{State: "completed", Label: lifecycle.LabelClientReported}, {State: "Succeeded", Label: lifecycle.LabelClientReported},
@@ -87,6 +89,7 @@ func TestApprovalStatusTextRefusesBrokenPairs(t *testing.T) {
 }
 
 func TestApprovalEditStatusGoldensReachTheAPI(t *testing.T) {
+	t.Parallel()
 	backend, api := newApprovalAPI(t)
 	var logged bytes.Buffer
 	backend.logger = log.New(&logged, "", 0)
@@ -121,6 +124,7 @@ func TestApprovalEditStatusGoldensReachTheAPI(t *testing.T) {
 // once on cancellation (the owner's stop), retries nothing else, and logs a
 // failure without the bot token.
 func TestApprovalEditStatusRateLimitAndFailures(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"retry", "cancel", "budget", "huge", "server", "transport", "unchanged"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

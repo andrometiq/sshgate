@@ -16,6 +16,7 @@ import (
 )
 
 func TestOpenRefusesGroupOrWorldReadableDatabase(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -58,6 +59,7 @@ func request(id string) *store.Request {
 // one coherent database under concurrent use, while two independent Open calls
 // do not accidentally share rows.
 func TestMemoryOpenConcurrentAndIsolated(t *testing.T) {
+	t.Parallel()
 	db1, err := sqlitestore.Open(":memory:")
 	if err != nil {
 		t.Fatalf("Open db1: %v", err)
@@ -106,6 +108,7 @@ func TestMemoryOpenConcurrentAndIsolated(t *testing.T) {
 // may either finish or observe database/sql's closed-handle error, but Close is
 // idempotent, no caller panics, and the race detector sees no mutable db pointer.
 func TestCloseConcurrentWithOperations(t *testing.T) {
+	t.Parallel()
 	db, err := sqlitestore.Open(filepath.Join(t.TempDir(), "close.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -158,6 +161,7 @@ func TestCloseConcurrentWithOperations(t *testing.T) {
 // must conditionally skip the already-present column, re-run the idempotent
 // table DDL, and restore the ledger entry instead of failing duplicate-column.
 func TestMigration2ReapplyWithMissingLedgerRow(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "migration2-reapply.db")
 	db, err := sqlitestore.Open(path)
 	if err != nil {

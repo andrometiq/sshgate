@@ -6,6 +6,7 @@ import (
 )
 
 func TestCodesClosedSet(t *testing.T) {
+	t.Parallel()
 	retryable := map[Code]bool{
 		CodeStorageUncertain: true, CodeBusy: true, CodeLifecycleUnavailable: true,
 		CodeQueueFull: true, CodeSubmitWindowAhead: true,
@@ -34,6 +35,7 @@ func TestCodesClosedSet(t *testing.T) {
 }
 
 func TestCodeErrorWrapsAField(t *testing.T) {
+	t.Parallel()
 	err := within("command_job", within("steps[2]", invalid("route", "bad")))
 	var ce *CodeError
 	if !errors.As(err, &ce) || ce.Field != "command_job.steps[2].route" || ce.Code != CodeInvalidRequest {

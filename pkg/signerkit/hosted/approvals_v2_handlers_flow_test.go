@@ -19,6 +19,7 @@ import (
 )
 
 func TestApprovalHTTPFullAndShedOwnerScope(t *testing.T) {
+	t.Parallel()
 	for _, shed := range []bool{false, true} {
 		t.Run(fmt.Sprint(shed), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
@@ -82,6 +83,7 @@ func TestApprovalHTTPFullAndShedOwnerScope(t *testing.T) {
 }
 
 func TestApprovalHTTPReportMatrixWithWorker(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"valid", "token", "plan", "class", "mask", "partial", "ordinal", "digest-replay"} {
 		t.Run(mode, func(t *testing.T) {
 			s, e, db := approvalHTTPFixture(t)
@@ -143,6 +145,7 @@ func TestApprovalHTTPReportMatrixWithWorker(t *testing.T) {
 }
 
 func TestApprovalHTTPImmediateClaimAndFlushRetry(t *testing.T) {
+	t.Parallel()
 	for _, failFirst := range []bool{false, true} {
 		t.Run(fmt.Sprint(failFirst), func(t *testing.T) {
 			s, e, db := approvalHTTPFixture(t)
@@ -181,8 +184,10 @@ func TestApprovalHTTPImmediateClaimAndFlushRetry(t *testing.T) {
 }
 
 func TestApprovalHTTPWALReadsAndWriteContention(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{aw.KindSubmit, aw.KindClaim, aw.KindReport} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			e, db, _ := approvalEngineFixture(t, true)
 			s := NewServer("secret", db, log.New(io.Discard, "", 0))
 			s.MachineClientID = "client"

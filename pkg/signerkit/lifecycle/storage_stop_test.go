@@ -12,7 +12,6 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 // This store deliberately continues accepting operations after the fault: the
@@ -106,7 +105,7 @@ func assertStoppedConcurrent(t *testing.T, e *Engine, store *uncertainStore) {
 }
 
 func TestStorageUncertaintyPublicCommands(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	for _, name := range []string{"submit", "vote", "cancel", "claim", "report", "revoke", "reconcile", "shed", "delete"} {
 		for _, landed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/landed=%t", name, landed), func(t *testing.T) {
@@ -202,7 +201,7 @@ func TestStorageUncertaintyPublicCommands(t *testing.T) {
 }
 
 func TestStorageUncertaintyActorCommands(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	commands := []ap.Command{
 		ap.BurstStart{}, ap.BurstDone{PartMsgIDs: []int64{1}},
 		ap.CardStart{Handle: "abcdefghijkl", ChalHash: ap.ChallengeHash("0123456789abcdef")},
@@ -261,7 +260,7 @@ func TestStorageUncertaintyActorCommands(t *testing.T) {
 }
 
 func TestStorageUncertaintyJoinsInterruptedEffects(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	for _, stage := range []string{"parts", "card", "edit", "status", "audit"} {
 		for _, landed := range []bool{false, true} {
 			for _, failed := range []bool{false, true} {
@@ -338,7 +337,7 @@ func TestStorageUncertaintyJoinsInterruptedEffects(t *testing.T) {
 }
 
 func TestStorageUncertaintyAssistCallbackDoesNotSelfJoin(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(fmt.Sprint(landed), func(t *testing.T) {
 			e, _, base, _ := engineFixture(t)
@@ -367,7 +366,7 @@ func TestStorageUncertaintyAssistCallbackDoesNotSelfJoin(t *testing.T) {
 }
 
 func TestStorageUncertaintyDriverDoesNotSelfJoin(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	for _, actor := range []string{"notifier", "flusher"} {
 		for _, landed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/landed=%t", actor, landed), func(t *testing.T) {
@@ -404,6 +403,7 @@ func (s uncertainReadStore) Load(string) (ap.R1, error) {
 }
 
 func TestStorageUncertaintyReadLatchesAcrossStoreRecovery(t *testing.T) {
+	t.Parallel()
 	e, _, base, _ := engineFixture(t)
 	defer e.Close()
 	submitJob(t, e, 1)
@@ -424,7 +424,7 @@ func TestStorageUncertaintyReadLatchesAcrossStoreRecovery(t *testing.T) {
 }
 
 func TestStorageUncertaintyWakesWaitAndClaim(t *testing.T) {
-	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Parallel()
 	for _, landed := range []bool{false, true} {
 		t.Run(fmt.Sprint(landed), func(t *testing.T) {
 			e, _, base, _ := engineFixture(t)

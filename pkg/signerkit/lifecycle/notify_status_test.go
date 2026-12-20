@@ -9,7 +9,6 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
-	"go.uber.org/goleak"
 )
 
 func claimRecord(t *testing.T, e *Engine, sum ap.Summary) {
@@ -62,7 +61,7 @@ func statusNotifier(displays chan<- StatusDisplay) *testNotifier {
 // "client-reported" for executing and the final classes, "signer-derived" for
 // the signer's own inferences, none for an approval terminal.
 func TestNotifierStatusLabelPerE49State(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	type fixture struct {
 		e     *Engine
 		clock *elapsedtest.Fake
@@ -155,7 +154,7 @@ func TestNotifierStatusLabelPerE49State(t *testing.T) {
 // E49: an unreported card later replaced by a client report gets the
 // report's edit as a new display state, labelled client-reported, once.
 func TestNotifierUnreportedThenReportGetsClientReportedEdit(t *testing.T) {
-	t.Cleanup(func() { goleak.VerifyNone(t) })
+	t.Parallel()
 	e, clock, store, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)

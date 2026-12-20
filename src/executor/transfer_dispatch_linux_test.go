@@ -345,6 +345,7 @@ func TestTransferSucceededAndZeroEnvelopeLeak(t *testing.T) {
 }
 
 func TestTransferAndUpdateShareLargeBufferBound(t *testing.T) {
+	t.Parallel()
 	staged := []byte("staged gate bytes for mixed semaphore test")
 	stagedSum := sha256.Sum256(staged)
 	wantHash := hex.EncodeToString(stagedSum[:])
@@ -486,6 +487,7 @@ func TestTransferAndUpdateShareLargeBufferBound(t *testing.T) {
 }
 
 func TestTransferRecvWindowExpiry(t *testing.T) {
+	t.Parallel()
 	t.Run("recv_window_expired_after_send", func(t *testing.T) {
 		var h *transferHarness
 		h = newTransferHarness(t, nil,
@@ -723,6 +725,7 @@ func (s tamperedClaimSigner) Claim(ctx context.Context, id, planHash string, tok
 }
 
 func TestTransferTamperedRecvDestPathSignerIncompatible(t *testing.T) {
+	t.Parallel()
 	h := newTransferHarness(t, nil,
 		func(string, []byte) adminGateReply { return adminGateReply{exit: 0} },
 		func(string, []byte) adminGateReply { return adminGateReply{exit: 0} },
@@ -791,6 +794,7 @@ func TestTransferTamperedRecvDestPathSignerIncompatible(t *testing.T) {
 }
 
 func TestTransferT13MissingReceiptCommitReloadAndReport(t *testing.T) {
+	t.Parallel()
 	envelope := []byte("SEALED-ENVELOPE-FOR-T13")
 	h := newTransferHarness(t, nil,
 		func(wireCmd string, _ []byte) adminGateReply {
@@ -866,6 +870,7 @@ func TestTransferT13MissingReceiptCommitReloadAndReport(t *testing.T) {
 }
 
 func TestTransferOnReleaseClearsAuthorityBeforeRecvExec(t *testing.T) {
+	t.Parallel()
 	h := newTransferHarness(t, nil,
 		func(string, []byte) adminGateReply { return adminGateReply{} },
 		func(string, []byte) adminGateReply { return adminGateReply{} },
@@ -993,6 +998,7 @@ func (*recoverableMemStore) Reopen() error { return nil }
 func (*recoverableMemStore) Close() error  { return nil }
 
 func TestTransferFaultDuringSend(t *testing.T) {
+	t.Parallel()
 	binary := buildFaultExec(t)
 
 	// Set up a real Unix-socket local signer daemon with XferRegistry + real A6 lifecycle.

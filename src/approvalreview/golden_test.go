@@ -104,6 +104,7 @@ func goldenCases(t *testing.T) []goldenCase {
 }
 
 func TestGoldens(t *testing.T) {
+	t.Parallel()
 	for _, c := range goldenCases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			r := render(t, c.snap, readyAssist())

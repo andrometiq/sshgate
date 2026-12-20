@@ -754,7 +754,7 @@ test-fidelity:
 # Source overlays affect only code compiled into the selected test binary.
 .PHONY: test-srcmut selftest-srcmut
 test-srcmut:
-	SRCMUT='$(SRCMUT)' SRCMUT_EVIDENCE_DIR='$(SRCMUT_EVIDENCE_DIR)' go run ./scripts/srcmut -timeout 30m
+	SRCMUT='$(SRCMUT)' SRCMUT_EVIDENCE_DIR='$(SRCMUT_EVIDENCE_DIR)' go run ./scripts/srcmut -timeout 30m -workers "$${SRCMUT_WORKERS:-0}"
 
 selftest-srcmut:
 	go test -count=1 -timeout 30m ./scripts/srcmut ./scripts/srcmut/execwrap ./internal/srcmut

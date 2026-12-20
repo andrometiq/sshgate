@@ -3,6 +3,7 @@ package approvalplan
 import "testing"
 
 func TestHiddenMarker(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		n     int
 		rules []string

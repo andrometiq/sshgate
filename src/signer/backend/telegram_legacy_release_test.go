@@ -12,7 +12,6 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	lc "github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
-	"go.uber.org/goleak"
 )
 
 func releaseVote(t *testing.T, f *callbackFixture, artifact *lc.PreparedLegacyApproval) {
@@ -34,9 +33,10 @@ func releaseCounts(t *testing.T, n *TelegramLegacyNotifier, entries int) {
 }
 
 func TestLegacyOwnerRelease(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	for _, mode := range []string{"completed", "cancelled", "abandoned", "late_prepare", "shutdown", "caller_cancel"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				f := newCallbackFixture(t)
 				n := f.backend.approvalCallbacks.legacy
@@ -116,9 +116,10 @@ func TestLegacyOwnerRelease(t *testing.T) {
 }
 
 func TestLegacyOwnerReleaseWaitsForIO(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	t.Parallel()
 	for _, mode := range []string{"delivery", "edit", "edit_error"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				f := newCallbackFixture(t)
 				n := f.backend.approvalCallbacks.legacy

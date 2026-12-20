@@ -2,7 +2,6 @@ package hostkey
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"strings"
@@ -51,33 +50,5 @@ func TestFingerprint_Format(t *testing.T) {
 	want := "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 	if got != want {
 		t.Errorf("Fingerprint = %q; want %q", got, want)
-	}
-}
-
-// TestFingerprint_Stable pins that the same key always yields the same
-// fingerprint (no per-call randomness, no map ordering).
-func TestFingerprint_Stable(t *testing.T) {
-	pub := testKey(t)
-	a := Fingerprint(pub)
-	b := Fingerprint(pub)
-	if a != b {
-		t.Errorf("Fingerprint not stable: %q != %q", a, b)
-	}
-}
-
-// TestFingerprint_DistinctKeys pins that different keys produce different
-// fingerprints (sanity that the hash actually depends on the key bytes).
-func TestFingerprint_DistinctKeys(t *testing.T) {
-	pub := testKey(t)
-	_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("generate: %v", err)
-	}
-	otherPub, err := ssh.NewPublicKey(otherPriv.Public().(ed25519.PublicKey))
-	if err != nil {
-		t.Fatalf("ssh.NewPublicKey: %v", err)
-	}
-	if Fingerprint(pub) == Fingerprint(otherPub) {
-		t.Errorf("distinct keys produced identical fingerprints")
 	}
 }

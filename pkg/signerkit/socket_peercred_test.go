@@ -84,6 +84,7 @@ func runPeerTestConnection(t *testing.T, server *Server, accepted, client net.Co
 }
 
 func TestSocketPeerCredentials(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"kernel", "injected", "root", "unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			accepted, client := peerTestConnections(t)
@@ -126,6 +127,7 @@ func TestSocketPeerCredentials(t *testing.T) {
 }
 
 func TestSocketPeerCredentialsNonUnix(t *testing.T) {
+	t.Parallel()
 	accepted, client := net.Pipe()
 	defer client.Close()
 	handler := &peerRecordingHandler{}
@@ -137,6 +139,7 @@ func TestSocketPeerCredentialsNonUnix(t *testing.T) {
 }
 
 func TestSocketLegacyHandlerSkipsPeerResolution(t *testing.T) {
+	t.Parallel()
 	accepted, client := peerTestConnections(t)
 	handler := &legacyPeerTestHandler{}
 	server := &Server{Handler: handler, peerCredentials: func(*net.UnixConn) (uint32, error) {
@@ -152,6 +155,7 @@ func TestSocketLegacyHandlerSkipsPeerResolution(t *testing.T) {
 }
 
 func TestSocketPeerCredentialsClosedConnection(t *testing.T) {
+	t.Parallel()
 	accepted, _ := peerTestConnections(t)
 	accepted.Close()
 	if _, err := socketPeerUID(accepted); err == nil {

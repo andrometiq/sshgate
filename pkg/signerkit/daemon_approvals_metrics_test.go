@@ -10,6 +10,7 @@ import (
 )
 
 func TestApprovalRuntimeMetricsStorageUncertainAndReopenAttempts(t *testing.T) {
+	t.Parallel()
 	h := newRecoveryHarness(t, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

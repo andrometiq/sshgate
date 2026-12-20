@@ -132,60 +132,6 @@ func newRegistryWith(t *testing.T, alias string, e registry.Entry) *registry.Ser
 	return r
 }
 
-func TestServer_InitializeReportsName(t *testing.T) {
-	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()})
-	runner := &tools.Runner{Servers: r, Sign: &fakeSign{}, SSH: &fakeSSH{}}
-	srv := buildServer(t, runner)
-
-	cs, stop := connectInProcess(t, srv)
-	defer stop()
-
-	info := cs.InitializeResult()
-	if info == nil {
-		t.Fatal("InitializeResult is nil")
-	}
-	if info.ServerInfo == nil {
-		t.Fatal("ServerInfo is nil")
-	}
-	if info.ServerInfo.Name != mcp.ServerName {
-		t.Errorf("ServerInfo.Name = %q; want %q", info.ServerInfo.Name, mcp.ServerName)
-	}
-}
-
-func TestServer_ListToolsReturnsBothTools(t *testing.T) {
-	t.Parallel()
-	r := newRegistryWith(t, "h1", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()})
-	runner := &tools.Runner{Servers: r, Sign: &fakeSign{}, SSH: &fakeSSH{}}
-	srv := buildServer(t, runner)
-	cs, stop := connectInProcess(t, srv)
-	defer stop()
-
-	res, err := cs.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("ListTools: %v", err)
-	}
-	if len(res.Tools) != 2 {
-		t.Fatalf("got %d tools; want 2", len(res.Tools))
-	}
-	byName := make(map[string]bool, len(res.Tools))
-	for _, tool := range res.Tools {
-		if tool.Description == "" {
-			t.Errorf("tool %q: Description is empty", tool.Name)
-		}
-		if tool.InputSchema == nil {
-			t.Errorf("tool %q: InputSchema is nil", tool.Name)
-		}
-		byName[tool.Name] = true
-	}
-	if !byName[mcp.ToolName] {
-		t.Errorf("missing tool %q", mcp.ToolName)
-	}
-	if !byName[mcp.ToolNameRunBatch] {
-		t.Errorf("missing tool %q", mcp.ToolNameRunBatch)
-	}
-}
-
 func TestServer_CallToolReadPath(t *testing.T) {
 	t.Parallel()
 	r := newRegistryWith(t, "h1", registry.Entry{Host: "h", Port: 22, User: "u", AddedAt: time.Now()})

@@ -66,6 +66,7 @@ func hostedFrame(t *testing.T, svc *Service, peer *PeerCredentials, data []byte)
 }
 
 func TestHostedForwarderConfiguration(t *testing.T) {
+	t.Parallel()
 	f := forwardFunc(func(context.Context, string, any) (HostedApprovalResponse, error) {
 		return HostedApprovalResponse{}, nil
 	})
@@ -100,6 +101,7 @@ func TestHostedForwarderConfiguration(t *testing.T) {
 }
 
 func TestHostedForwarderShutdown(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		r := hostedRuntime(t, forwardFunc(func(ctx context.Context, _ string, _ any) (HostedApprovalResponse, error) {
@@ -143,6 +145,7 @@ func TestHostedForwarderShutdown(t *testing.T) {
 }
 
 func TestHostedForwarderLocalGuards(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, fixture string
 		edit          func([]byte) []byte
@@ -199,6 +202,7 @@ func TestHostedForwarderLocalGuards(t *testing.T) {
 }
 
 func TestHostedForwarderRoutesAndRefusals(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"submit-write", "get", "list-first", "wait", "claim", "report"} {
 		for _, code := range []ap.Code{ap.CodeSignerIncompatible, ap.CodeBusy, ap.CodeStorageUncertain, ap.CodeConflict, ap.CodeQueueFull, ap.CodeNotFound} {
 			t.Run(name+"/"+string(code), func(t *testing.T) {
@@ -258,6 +262,7 @@ func TestHostedForwarderRoutesAndRefusals(t *testing.T) {
 }
 
 func TestHostedForwarderLegacyGrantsAndNet(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	h := approvalBackend(func(http.ResponseWriter, *http.Request) { calls++ })
 	r := hostedRuntime(t, h)
@@ -287,6 +292,7 @@ func TestHostedForwarderLegacyGrantsAndNet(t *testing.T) {
 }
 
 func TestHostedForwarderSuccess(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, response string }{{"submit-write", "submit-ok"}, {"get", "get-final"}, {"list-first", "list-empty"}, {"wait", "wait-ok"}, {"claim", "claim-signatures"}, {"report", "report-ok"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -310,6 +316,7 @@ func TestHostedForwarderSuccess(t *testing.T) {
 }
 
 func TestHostedForwarderTransportRefusal(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []error{context.DeadlineExceeded, aw.ErrResponseLost, aw.ErrTransport} {
 		t.Run(failure.Error(), func(t *testing.T) {
 			calls := 0
@@ -332,6 +339,7 @@ func TestHostedForwarderTransportRefusal(t *testing.T) {
 }
 
 func TestHostedForwarderCloseFirstCancelsAndJoins(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		r := hostedRuntime(t, forwardFunc(func(ctx context.Context, _ string, _ any) (HostedApprovalResponse, error) {
@@ -368,6 +376,7 @@ func TestHostedForwarderCloseFirstCancelsAndJoins(t *testing.T) {
 }
 
 func TestHostedForwarderConcurrentAdmissionAndClose(t *testing.T) {
+	t.Parallel()
 	for round := 0; round < 200; round++ {
 		var active atomic.Int32
 		var closeReturned atomic.Bool
@@ -417,6 +426,7 @@ func TestHostedForwarderConcurrentAdmissionAndClose(t *testing.T) {
 }
 
 func TestHostedForwarderBusyAuditFailureIsFailOpen(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	h := approvalBackend(func(w http.ResponseWriter, _ *http.Request) {
 		calls++

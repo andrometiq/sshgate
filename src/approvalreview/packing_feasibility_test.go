@@ -8,6 +8,7 @@ import (
 // This lower bound excludes all headers, routes, labels and the decision card.
 // No packing algorithm can fit the mandatory command displays within K19.
 func TestPackingEnvelopeFeasibility(t *testing.T) {
+	t.Parallel()
 	const atom = "passwd=abcd "
 	command := strings.Repeat(atom, 4096/len(atom))
 	command += strings.Repeat(" ", 4096-len(command))

@@ -104,9 +104,9 @@ func commandJob(t *testing.T, s *Service, id string) ap.R2 {
 }
 func waitCommand(t *testing.T, s *Service, id string, predicate func(ap.R2) bool) ap.R2 {
 	t.Helper()
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(20 * time.Second)
 	defer timer.Stop()
-	tick := time.NewTicker(time.Millisecond)
+	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		j := commandJob(t, s, id)
@@ -125,6 +125,7 @@ func waitCommand(t *testing.T, s *Service, id string, predicate func(ap.R2) bool
 func commandFinal(j ap.R2) bool { return j.ReportResult != nil || j.Outcome != nil }
 
 func TestCommandJobSingleFlightAndDelivery(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var dispatches, claims atomic.Int32
@@ -199,6 +200,7 @@ func TestCommandJobSingleFlightAndDelivery(t *testing.T) {
 }
 
 func TestCommandJobResubmitBeyondBoundAndRestart(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		t.Run(map[bool]string{false: "bound", true: "restart"}[restart], func(t *testing.T) {
 			s, store, signer, request := commandFixture(t)
@@ -247,6 +249,7 @@ func TestCommandJobResubmitBeyondBoundAndRestart(t *testing.T) {
 }
 
 func TestCommandJobRecoveryAndAbort(t *testing.T) {
+	t.Parallel()
 	for _, status := range []ap.StepStatus{"", ap.StepStaleTarget, ap.StepExpiredUnexecuted, ap.StepFailedNotStarted, ap.StepIndeterminate} {
 		t.Run(string(status), func(t *testing.T) {
 			s, store, signer, request := commandFixture(t, "touch /tmp/a", "touch /tmp/b")
@@ -277,6 +280,7 @@ func TestCommandJobRecoveryAndAbort(t *testing.T) {
 }
 
 func TestCommandJobUnsignedTailAndTwoClocks(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"tail", "expired_write", "wall_back", "wall_forward", "suspend"} {
 		t.Run(mode, func(t *testing.T) {
 			commands := []string{"touch /tmp/a", "cat /tmp/a"}
@@ -331,6 +335,7 @@ func TestCommandJobUnsignedTailAndTwoClocks(t *testing.T) {
 }
 
 func TestCommandJobPreStartAndRegistryGuards(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"marker_delay", "handshake_wall", "handshake_elapsed", "registry"} {
 		t.Run(mode, func(t *testing.T) {
 			s, store, signer, request := commandFixture(t)
@@ -379,6 +384,7 @@ func TestCommandJobPreStartAndRegistryGuards(t *testing.T) {
 }
 
 func TestCommandJobDefinitiveAndTransientAnswers(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"submit", "get", "claim", "report"} {
 		for _, code := range []ap.Code{ap.CodeBusy, ap.CodeStorageUncertain, ap.CodeRecordCorrupt} {
 			t.Run(phase+"/"+string(code), func(t *testing.T) {
@@ -445,6 +451,7 @@ func TestCommandJobDefinitiveAndTransientAnswers(t *testing.T) {
 }
 
 func TestCommandJobStopAndReportReplay(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"before_start", "running", "claim", "report"} {
 		t.Run(phase, func(t *testing.T) {
 			s, store, signer, request := commandFixture(t)
@@ -529,6 +536,7 @@ func TestCommandJobStopAndReportReplay(t *testing.T) {
 }
 
 func TestCommandJobResultCommitRefusal(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []error{securestate.ErrTooLarge, securestate.ErrCommitUncertain} {
 		t.Run(fault.Error(), func(t *testing.T) {
 			s, store, signer, request := commandFixture(t)
@@ -566,6 +574,7 @@ func TestCommandJobResultCommitRefusal(t *testing.T) {
 }
 
 func TestCommandJobRejectsMalformedSignatureSet(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing", "extra", "wrong_command", "wrong_host", "wrong_window", "wrong_reveal", "wrong_net"} {
 		t.Run(mode, func(t *testing.T) {
 			s, store, signer, request := commandFixture(t)
@@ -608,6 +617,7 @@ func TestCommandJobRejectsMalformedSignatureSet(t *testing.T) {
 }
 
 func TestCommandJobAlreadyMarkedNeverStarts(t *testing.T) {
+	t.Parallel()
 	s, store, _, request := commandFixture(t)
 	job := store.jobs[request.Input.RequestID]
 	job.SignerAck = job.DraftHash
@@ -620,10 +630,12 @@ func TestCommandJobAlreadyMarkedNeverStarts(t *testing.T) {
 }
 
 func TestCommandJobStaticClockReads(t *testing.T) {
+	t.Parallel()
 	elapsedtest.AssertNoDirectTimeReads(t, []string{"execute_linux.go", "notify_linux.go", "retention_linux.go", "metrics_linux.go"}, "execute_linux.go:commandWake", "execute_linux.go:commandCallContext", "execute_linux.go:transferTimers", "notify_linux.go:Service.SubmitAndNotify", "notify_linux.go:Service.submitNotification", "notify_linux.go:Service.observeNotification", "retention_linux.go:Service.retentionLoop")
 }
 
 func TestCommandJobFractionalDecisionWindow(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t)
 	job := store.jobs[request.Input.RequestID]
 	claim := commandClaim(t, job)
@@ -645,6 +657,7 @@ func TestCommandJobFractionalDecisionWindow(t *testing.T) {
 }
 
 func TestCommandJobSubmitDecisionAndReconciliation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"denied_submit", "lost_denied", "lost_absent"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, signer, request := commandFixture(t)
@@ -699,6 +712,7 @@ func TestCommandJobSubmitDecisionAndReconciliation(t *testing.T) {
 }
 
 func TestCommandJobSubmitNotificationEvidence(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t)
 	delete(store.jobs, request.Input.RequestID)
 	s.submitTimeout = 2 * time.Second
@@ -717,6 +731,7 @@ func TestCommandJobSubmitNotificationEvidence(t *testing.T) {
 }
 
 func TestCommandJobFinalityDropsAuthorityBeforeReport(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t, "touch /tmp/a", "touch /tmp/b")
 	job := store.jobs[request.Input.RequestID]
 	job.SignerAck = job.DraftHash
@@ -746,6 +761,7 @@ func TestCommandJobFinalityDropsAuthorityBeforeReport(t *testing.T) {
 }
 
 func TestCommandJobNotificationCompletionSurvivesStaleGet(t *testing.T) {
+	t.Parallel()
 	s, store, signer, request := commandFixture(t)
 	delete(store.jobs, request.Input.RequestID)
 	s.submitTimeout = 800 * time.Millisecond

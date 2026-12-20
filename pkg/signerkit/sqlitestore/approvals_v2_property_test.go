@@ -3,6 +3,7 @@ package sqlitestore
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -122,12 +123,26 @@ func checkV2Projection(t *testing.T, db *DB, rec ap.R1, now ap.Now, settings ap.
 }
 
 func TestV2StatetestProjectionProperties(t *testing.T) {
-	db := legacyDB(t)
+	t.Parallel()
+	bySeed := map[uint64][]v2Snapshot{}
+	var seeds []uint64
 	for _, snapshot := range generatedV2Snapshots(t) {
-		checkV2Projection(t, db, snapshot.record, snapshot.now, snapshot.settings)
-		checkV2Unflushed(t, db)
+		if _, ok := bySeed[snapshot.seed]; !ok {
+			seeds = append(seeds, snapshot.seed)
+		}
+		bySeed[snapshot.seed] = append(bySeed[snapshot.seed], snapshot)
 	}
-	checkV2Unflushed(t, db)
+	for _, seed := range seeds {
+		seedSnapshots := bySeed[seed]
+		t.Run(fmt.Sprintf("seed_%02d", seed), func(t *testing.T) {
+			t.Parallel()
+			db := legacyDB(t)
+			for _, snapshot := range seedSnapshots {
+				checkV2Projection(t, db, snapshot.record, snapshot.now, snapshot.settings)
+				checkV2Unflushed(t, db)
+			}
+		})
+	}
 }
 
 func checkV2Unflushed(t *testing.T, db *DB) {

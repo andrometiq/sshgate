@@ -10,6 +10,7 @@ import (
 // socket is the fixed runtime path. No filesystem, no root needed — this
 // is a pure function. Audit B4/B5/B6.
 func TestResolveInitPaths_NonDev(t *testing.T) {
+	t.Parallel()
 	got, err := resolveInitPaths("/var/lib/sshgatesigner/config/config.toml", false /* dev */)
 	if err != nil {
 		t.Fatalf("resolveInitPaths: %v", err)
@@ -34,6 +35,7 @@ func TestResolveInitPaths_NonDev(t *testing.T) {
 // dev layout is FLAT (gate.key/gate.pub/approvals.log/sock under root),
 // matching the existing dev branch — do not change that behavior.
 func TestResolveInitPaths_Dev(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	configPath := filepath.Join(tmp, "config.toml")
 	got, err := resolveInitPaths(configPath, true /* dev */)
@@ -58,12 +60,14 @@ func TestResolveInitPaths_Dev(t *testing.T) {
 // path is rejected (production safety — the derivation is path-relative
 // and a relative path would silently mis-root the state dir).
 func TestResolveInitPaths_NonAbsoluteErrors(t *testing.T) {
+	t.Parallel()
 	if _, err := resolveInitPaths("config/config.toml", false /* dev */); err == nil {
 		t.Error("resolveInitPaths(relative path) = nil error; want non-nil")
 	}
 }
 
 func TestResolvePolicyJournalRootConfiguredAndSafeDefault(t *testing.T) {
+	t.Parallel()
 	var cfg tomlConfig
 	cfg.Paths.Key = "/var/lib/sshgatesigner/keys/gate.key"
 	got, usedDefault := resolvePolicyJournalRoot(cfg)

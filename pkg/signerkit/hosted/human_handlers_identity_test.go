@@ -12,6 +12,7 @@ import (
 )
 
 func TestUIV2DetailBindsEachOperatorAndSession(t *testing.T) {
+	t.Parallel()
 	e, db, clock := approvalEngineFixture(t, false)
 	s, _, _, _ := voteChallengeFixture(t, false)
 	s.Human.Store = db

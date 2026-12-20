@@ -288,6 +288,7 @@ func (h *lockoutHarness) emptySignin(name, secret string) {
 }
 
 func TestVerifyTOTPLockedRefusesRightCode(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
 	secret := h.user("id-alice", "alice")
 	am, ctx := h.srv.Human.Auth, context.Background()
@@ -334,6 +335,7 @@ func (s uncertainAttemptStore) AttemptTOTP(ctx context.Context, userID string, c
 }
 
 func TestVerifyTOTPAttemptErrorFailsClosed(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
 	secret := h.user("id-alice", "alice")
 	am, err := NewAuthManager(uncertainAttemptStore{Store: h.db}, AuthConfig{RPID: lockoutRPID, RPOrigins: []string{lockoutOrigin}, SessionTTL: time.Hour})
@@ -354,6 +356,7 @@ func TestVerifyTOTPAttemptErrorFailsClosed(t *testing.T) {
 }
 
 func TestStepUpEmptyCodeDoesNotLock(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
 	secret := h.user("id-alice", "alice")
 	session := h.session("id-alice")
@@ -396,6 +399,7 @@ func TestStepUpEmptyCodeDoesNotLock(t *testing.T) {
 }
 
 func TestTOTPClassPerRoute(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
 	secret := h.user("id-alice", "alice")
 	for i := 1; i <= 10; i++ {
@@ -476,6 +480,7 @@ func TestTOTPClassPerRoute(t *testing.T) {
 }
 
 func TestLoginLockedAnswers429(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
 	secret := h.user("id-alice", "alice")
 	start := h.now
@@ -508,6 +513,7 @@ func TestLoginLockedAnswers429(t *testing.T) {
 }
 
 func TestTOTPWrongCodeLogged(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
 	const forged = "id-mallory\nauth: totp wrong code account=\"admin\""
 	secret := h.user(forged, "mallory")
@@ -562,6 +568,7 @@ func TestTOTPWrongCodeLogged(t *testing.T) {
 }
 
 func TestPasskeyLoginWhileSigninLocked(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
 	secret := h.user("id-alice", "alice")
 	am, ctx := h.srv.Human.Auth, context.Background()
@@ -620,6 +627,7 @@ func TestPasskeyLoginWhileSigninLocked(t *testing.T) {
 }
 
 func TestTOTPLockSurvivesServerRestart(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "lockout.db")
 	start := lockoutStart()
 	h := newLockoutHarness(t, path, start)
@@ -649,6 +657,7 @@ func TestTOTPLockSurvivesServerRestart(t *testing.T) {
 // Every step is compared, even after a match, so a locked account's answer
 // time does not tell a right code from a wrong one (recheck N4).
 func TestMatchTOTPStepComparesEveryStep(t *testing.T) {
+	t.Parallel()
 	const secret = "JBSWY3DPEHPK3PXP"
 	now := time.Unix(1_800_000_015, 0).UTC()
 	step := now.Unix() / 30
@@ -681,6 +690,7 @@ func TestMatchTOTPStepComparesEveryStep(t *testing.T) {
 // Retry-After rounds up to the lock's end, and is never 0, even when the
 // clock passes that end while the store answers.
 func TestTOTPRetryAfterRoundsUp(t *testing.T) {
+	t.Parallel()
 	h := newLockoutHarness(t, filepath.Join(t.TempDir(), "lockout.db"), lockoutStart())
 	secret := h.user("id-alice", "alice")
 	until := h.now.Add(totpBucketRefill)
