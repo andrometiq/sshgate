@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -199,6 +200,95 @@ func validStamp(t time.Time, zeroOK bool) bool {
 	return t.Location() == time.UTC && t.Year() >= 1 && t.Year() <= 9999
 }
 
+type r1HeaderGrowthKey struct {
+	requiredApprovals int
+	stepCount         int
+}
+
+var (
+	r1HeaderGrowthCache sync.Map // r1HeaderGrowthKey -> int
+	r1PayloadFixedOnce  sync.Once
+	r1PayloadFixedDelta int
+	minUnshedR1Once     sync.Once
+	minUnshedR1Value    int
+)
+
+func stripR1MutableHeader(h R1Header) R1Header {
+	h.Assist = nil
+	h.Decision = nil
+	h.Mint = nil
+	h.FinalReport = nil
+	h.RevokedAt = nil
+	h.Votes = nil
+	h.ClaimCount = 0
+	h.RenotifyGen = 0
+	h.OutboxSeq = 0
+	h.AuditedThrough = 0
+	h.NoiseDropped = 0
+	h.Outbox = nil
+	h.Shed = false
+	return h
+}
+
+func r1HeaderGrowthDelta(requiredApprovals, stepCount int) (int, bool) {
+	if requiredApprovals < 0 || requiredApprovals > MaxRequiredApprovals || stepCount < 0 || stepCount > MaxSteps {
+		return 0, false
+	}
+	key := r1HeaderGrowthKey{requiredApprovals: requiredApprovals, stepCount: stepCount}
+	if v, ok := r1HeaderGrowthCache.Load(key); ok {
+		return v.(int), true
+	}
+	base := R1{Header: R1Header{RequiredApprovals: requiredApprovals, StepCount: stepCount}}
+	strippedBytes, err1 := json.Marshal(stripR1MutableHeader(base.Header))
+	grownBytes, err2 := json.Marshal(grownR1(base).Header)
+	if err1 != nil || err2 != nil {
+		return 0, false
+	}
+	delta := len(grownBytes) - len(strippedBytes)
+	r1HeaderGrowthCache.Store(key, delta)
+	return delta, true
+}
+
+func r1PayloadFixedGrowthDelta() int {
+	r1PayloadFixedOnce.Do(func() {
+		base := R1Payload{ReviewSnapshot: json.RawMessage("{}")}
+		grown := R1Payload{
+			ReviewSnapshot: json.RawMessage("{}"),
+			AssistResult:   &AssistResult{Summary: plain(MaxAssistBytes)},
+			CardEntries:    worstCards(),
+			Bursts:         worstBursts(),
+			StatusEdits:    worstStatusEdits(),
+		}
+		sb, err1 := json.Marshal(base)
+		gb, err2 := json.Marshal(grown)
+		if err1 != nil || err2 != nil {
+			panic("approvalplan: failed to compute payload fixed growth delta")
+		}
+		r1PayloadFixedDelta = len(gb) - len(sb)
+	})
+	return r1PayloadFixedDelta
+}
+
+func worstSignaturesJSONDelta(p ApprovalPlanV1) int {
+	legs := signedLegs(p)
+	if len(legs) == 0 {
+		return 0
+	}
+	// ,"signatures":["AAA...","AAA..."]
+	n := len(`,"signatures":[]`) + (len(legs) - 1)
+	for _, leg := range legs {
+		n += 2 + maxSignatureLen(leg.command, leg.host)
+	}
+	return n
+}
+
+func minUnshedR1Reservation() int {
+	minUnshedR1Once.Do(func() {
+		minUnshedR1Value = R1Reservation(R1{})
+	})
+	return minUnshedR1Value
+}
+
 // R1Reservation is rec's whole-life encoded worst case (SA-9): the record with
 // every slot filled, every set and the outbox at its bound, and every value at
 // the longest encoding its validator admits. It reads only the frozen header
@@ -206,11 +296,28 @@ func validStamp(t time.Time, zeroOK bool) bool {
 // every unshed state of one record. Local payload admission charges each
 // full-payload record this much from Submit until Shed or Delete.
 func R1Reservation(rec R1) int {
-	b, err := json.Marshal(grownR1(rec))
+	headerDelta, ok := r1HeaderGrowthDelta(rec.Header.RequiredApprovals, rec.Header.StepCount)
+	if !ok {
+		b, err := json.Marshal(grownR1(rec))
+		if err != nil {
+			return R1Max
+		}
+		return len(b)
+	}
+	stripped := R1{Header: stripR1MutableHeader(rec.Header)}
+	payloadDelta := 0
+	if p := rec.Payload; p != nil {
+		stripped.Payload = &R1Payload{
+			Plan:           p.Plan,
+			ReviewSnapshot: p.ReviewSnapshot,
+		}
+		payloadDelta = r1PayloadFixedGrowthDelta() + worstSignaturesJSONDelta(p.Plan)
+	}
+	b, err := json.Marshal(stripped)
 	if err != nil {
 		return R1Max
 	}
-	return len(b)
+	return len(b) + headerDelta + payloadDelta
 }
 
 // R2Reservation is a job's encoded worst case for executor admission (SA-9):

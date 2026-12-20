@@ -360,6 +360,9 @@ func EncodeR1(rec R1) ([]byte, error) {
 // for a shed record, and for a full record its own R1Reservation, so a record
 // can never hold more bytes than the payload budget charged for it.
 func checkR1Size(rec R1, n int) *CodeError {
+	if !rec.Header.Shed && n <= minUnshedR1Reservation() && rec.Header.RequiredApprovals >= 0 && rec.Header.StepCount >= 0 {
+		return nil
+	}
 	limit, name := R1Max, "R1Max"
 	switch {
 	case rec.Header.Shed:

@@ -18,8 +18,8 @@ import (
 )
 
 type fileRecord struct {
-	entry  StoreEntry
-	record ap.R1
+	entry StoreEntry
+	raw   []byte
 }
 
 // FileStore owns a journal directory until Close, including across Reopen.
@@ -174,10 +174,11 @@ func (s *FileStore) Reopen() error {
 			rec, decodeErr := ap.DecodeR1(data)
 			entry := StoreEntry{Key: name, EncodedSize: int64(len(data))}
 			entry.Quarantined = decodeErr != nil || ap.RecordKey(rec.Header.Principal, rec.Header.RequestID) != name
-			if entry.Quarantined {
-				rec = ap.R1{}
+			var raw []byte
+			if !entry.Quarantined {
+				raw = slices.Clone(data)
 			}
-			records[name] = fileRecord{entry, rec}
+			records[name] = fileRecord{entry, raw}
 		}
 		return nil
 	})
@@ -228,12 +229,8 @@ func (s *FileStore) Load(key string) (ap.R1, error) {
 	if cached.entry.Quarantined {
 		return ap.R1{}, keyError()
 	}
-	data, err := ap.EncodeR1(cached.record)
-	if err != nil {
-		return ap.R1{}, err
-	}
 	var record ap.R1
-	if err := json.Unmarshal(data, &record); err != nil {
+	if err := json.Unmarshal(cached.raw, &record); err != nil {
 		return ap.R1{}, err
 	}
 	return record, nil
@@ -319,22 +316,17 @@ func (s *FileStore) Commit(key string, record ap.R1) error {
 	if err != nil {
 		return err
 	}
-	var owned ap.R1
-	if err := json.Unmarshal(data, &owned); err != nil {
-		return err
-	}
 	if !exists && count >= ap.LocalRecordsTotal {
 		return &ap.CodeError{Code: ap.CodeQueueFull}
 	}
 	err = s.update(func(tx *securestate.Transaction) error {
-		_, err := tx.WriteCanonicalJSON(key, owned, ap.R1Max)
-		return err
+		return tx.WriteFile(key, data, ap.R1Max)
 	})
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.records[key] = fileRecord{StoreEntry{Key: key, EncodedSize: int64(len(data))}, owned}
+	s.records[key] = fileRecord{StoreEntry{Key: key, EncodedSize: int64(len(data))}, data}
 	s.mu.Unlock()
 	return nil
 }

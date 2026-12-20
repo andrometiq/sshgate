@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/internal/elapsed"
@@ -15,6 +16,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalreview"
+	"github.com/karthikeyan5/sshgate/src/redact"
 	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 )
 
@@ -170,6 +172,18 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
+var (
+	hostedRedactRulesOnce sync.Once
+	hostedRedactRules     []redact.Rule
+)
+
+func cachedRedactRules() []redact.Rule {
+	hostedRedactRulesOnce.Do(func() {
+		hostedRedactRules = redactrules.Combined()
+	})
+	return hostedRedactRules
+}
+
 // BuildApprovalSnapshot redacts a request with the full ruleset and a fresh,
 // ephemeral salt. Only the returned snapshot is suitable for persistence.
 func BuildApprovalSnapshot(plan approvalplan.ApprovalPlanV1) (approvalreview.ReviewSnapshot, error) {
@@ -178,7 +192,7 @@ func BuildApprovalSnapshot(plan approvalplan.ApprovalPlanV1) (approvalreview.Rev
 	if _, err := rand.Read(salt[:]); err != nil {
 		return approvalreview.ReviewSnapshot{}, fmt.Errorf("hosted: generate review salt: %w", err)
 	}
-	return approvalreview.BuildSnapshot(plan, &salt, redactrules.Combined())
+	return approvalreview.BuildSnapshot(plan, &salt, cachedRedactRules())
 }
 
 // The provider receives its own redacted copy, never the stored display snapshot.
@@ -190,7 +204,7 @@ func (hostedAssistInputBuilder) BuildAssistInput(plan approvalplan.ApprovalPlanV
 	if _, err := rand.Read(salt[:]); err != nil {
 		return assist.Input{}, err
 	}
-	return assist.RedactForProvider(plan, salt, redactrules.Combined())
+	return assist.RedactForProvider(plan, salt, cachedRedactRules())
 }
 
 // OrdinaryConfig configures the hosted approval lifecycle independently of policy.

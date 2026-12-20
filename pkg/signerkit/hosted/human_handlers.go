@@ -32,7 +32,6 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalreview"
 	"github.com/karthikeyan5/sshgate/src/redact"
-	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 )
 
 // human_handlers.go is Phase E: the HUMAN-PLANE HTTP surface — the
@@ -634,7 +633,7 @@ func summarizeWithRedactor(r *store.Request, salt [32]byte, redactor func(string
 	cmds := make([]string, len(cmdObjs))
 	details := make([]uiCommand, len(cmdObjs))
 	for i, c := range cmdObjs {
-		display, ok := redactor(c.Cmd, salt, redactrules.Combined())
+		display, ok := redactor(c.Cmd, salt, cachedRedactRules())
 		if !ok {
 			display = "[command unavailable]"
 			displayFailed = true

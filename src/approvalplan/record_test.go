@@ -639,6 +639,52 @@ func TestShedLimitsAtTheCodec(t *testing.T) {
 	}
 }
 
+// TestR1ReservationExactEquivalence proves that the cached-delta R1Reservation
+// implementation matches len(json.Marshal(grownR1(rec))) to the exact byte
+// across all record shapes, quorums, step counts, shed states, and invalid raw
+// JSON inputs.
+func TestR1ReservationExactEquivalence(t *testing.T) {
+	check := func(name string, rec R1) {
+		t.Helper()
+		b, err := json.Marshal(grownR1(rec))
+		want := R1Max
+		if err == nil {
+			want = len(b)
+		}
+		if got := R1Reservation(rec); got != want {
+			t.Errorf("%s: R1Reservation = %d, want %d (len(json.Marshal(grownR1)))", name, got, want)
+		}
+		if !rec.Header.Shed && rec.Header.RequiredApprovals >= 0 && rec.Header.StepCount >= 0 && want < minUnshedR1Reservation() {
+			t.Errorf("%s: reservation %d < minUnshedR1Reservation %d", name, want, minUnshedR1Reservation())
+		}
+	}
+
+	check("zero", R1{})
+	for _, fx := range fixtures() {
+		for _, req := range []int{1, 3, MaxRequiredApprovals} {
+			rec := frozenR1(t, fx.plan, req, "x", reviewOK)
+			check(fmt.Sprintf("fixture-%s-req%d", fx.name, req), rec)
+			shed := rec
+			shed.Header.Shed = true
+			shed.Payload = nil
+			check(fmt.Sprintf("fixture-%s-req%d-shed", fx.name, req), shed)
+		}
+	}
+	for name, rec := range worstR1s(t) {
+		check("worst-"+name, rec)
+	}
+	badJSON := frozenR1(t, fixtures()[0].plan, 1, "x", reviewOK)
+	badJSON.Payload.ReviewSnapshot = json.RawMessage("{not-json")
+	check("invalid-review-snapshot", badJSON)
+
+	nilSnapshot := frozenR1(t, fixtures()[0].plan, 1, "x", reviewOK)
+	nilSnapshot.Payload.ReviewSnapshot = nil
+	check("nil-review-snapshot", nilSnapshot)
+
+	outOfRange := R1{Header: R1Header{RequiredApprovals: MaxRequiredApprovals + 1, StepCount: 1}}
+	check("out-of-range-quorum", outOfRange)
+}
+
 // TestR1ReservationCoversVariedFields varies every event and set field the
 // validators admit independently (present at its bound or absent), and
 // checks that each such record still encodes, which the codec allows only
