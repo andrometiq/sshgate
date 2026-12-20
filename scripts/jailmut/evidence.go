@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -84,7 +85,7 @@ func sanitizeSegment(s string) string {
 }
 
 func currentSourceSHA() string {
-	out, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	out, err := exec.Command("git", "-c", "safe.directory=*", "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "unknown"
 	}
@@ -300,6 +301,21 @@ func (s *evidenceStore) finalize(runErr error) error {
 	s.mu.Lock()
 	records := append([]legEvidenceRecord(nil), s.records...)
 	s.mu.Unlock()
+	slices.SortFunc(records, func(a, b legEvidenceRecord) int {
+		if c := strings.Compare(a.Set, b.Set); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.ABI, b.ABI); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Privilege, b.Privilege); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Leg, b.Leg); c != 0 {
+			return c
+		}
+		return a.Attempt - b.Attempt
+	})
 
 	idx := evidenceIndex{
 		Schema:    "sshgate.jailmut.evidence.v1",

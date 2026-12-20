@@ -243,20 +243,28 @@ define jail-runner
 	trap 'rm -rf "$$tmp"' 0; \
 	log="$$tmp/log"; json="$$tmp/baseline.json"; : > "$$json"; fail=0; invocation=0; \
 	go mod download || { echo "test-jail: go mod download failed" >&2; exit 1; }; \
-	run_jail() { \
-		invocation=$$((invocation + 1)); st="$$tmp/status-$$invocation"; invlog="$$tmp/log-$$invocation"; invjson="$$tmp/json-$$invocation"; inverr="$$tmp/stderr-$$invocation"; \
-		{ "$$@"; echo $$? > "$$st"; } 2>"$$inverr" | tee "$$invjson" >/dev/null; tee_st=$$?; \
-		[ -f "$$st" ] && [ "$$(cat "$$st")" = 0 ] && [ "$$tee_st" = 0 ] || fail=1; \
+	run_jail_start() { \
+		idx=$$1; shift; \
+		st="$$tmp/status-$$idx"; invjson="$$tmp/json-$$idx"; inverr="$$tmp/stderr-$$idx"; teest="$$tmp/tee-$$idx"; \
+		{ "$$@"; echo $$? > "$$st"; } 2>"$$inverr" | tee "$$invjson" >/dev/null; echo $$? > "$$teest"; \
+	}; \
+	run_jail_collect() { \
+		idx=$$1; \
+		st="$$tmp/status-$$idx"; invlog="$$tmp/log-$$idx"; invjson="$$tmp/json-$$idx"; inverr="$$tmp/stderr-$$idx"; teest="$$tmp/tee-$$idx"; \
+		[ -f "$$st" ] && [ "$$(cat "$$st")" = 0 ] && [ -f "$$teest" ] && [ "$$(cat "$$teest")" = 0 ] || fail=1; \
 		go run ./scripts/jailmut -render-json "$$invjson" > "$$invlog" || fail=1; \
 		cat "$$inverr" >> "$$invlog" || fail=1; \
 		[ ! -s "$$inverr" ] || fail=1; \
 		tee -a "$$log" < "$$invlog" || fail=1; \
 		cat "$$invjson" >> "$$json" || fail=1; \
 	}; \
-	run_jail go test -json -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/confine/ -v -run 'TestJailMatrix|TestPhase1Tables|TestJailAttemptUsernsCountUsedUpIsFailed|TestFilterTables|TestHostPIDFilters|TestSyscallRowDecisions|TestStrictSpecDecode|TestStatusMutation|TestCatalogueControls|TestCatalogueRouting|TestLane2WorkerJail'; \
-	run_jail go test -json -race -count=1 -timeout=30m -v -run 'TestExecWithRedactionConfine' ./src/gate/; \
-	run_jail go test -json -race -count=1 -timeout=30m -tags=jail_e2e -v -run 'TestRunReadJailedRealEffect|TestGateBinaryJailedRead|TestRunReadJailSetupFailureDenies|TestRunReadJailAbsentFallsBack|TestPhase2Tables|TestJailMatrixPhase2|TestPhase3Tables|TestJailMatrixPhase3|TestPhase4Tables|TestJailMatrixPhase4|TestGateBinaryNetworkPin|TestGateBinaryNetGrant|TestInProcessReadLeavesDumpable|TestGateBinaryJailVerb|TestDoctorRehearsalRealHost|TestSealResidualJailedCommandReachable|TestGateBinaryLane2|TestLane2HeldFDsClosedJailed|TestLane2DockerHostContact|TestGateBinaryEnabledLabelContract|TestReleaseGateLabelContract' ./src/gate/cmd/sshgate-gate/; \
-	run_jail go test -json -race -count=1 -timeout=30m -tags=jail_e2e -v -run 'TestJailMatrixM|TestRunNetworkRealCapability|TestRunNetworkInterleavings|TestMDriversAgree' ./src/mcp/tools/; \
+	run_jail_start 1 go test -json -race -count=1 -timeout=30m -tags=jail_e2e ./src/gate/confine/ -v -run 'TestJailMatrix|TestPhase1Tables|TestJailAttemptUsernsCountUsedUpIsFailed|TestFilterTables|TestHostPIDFilters|TestSyscallRowDecisions|TestStrictSpecDecode|TestStatusMutation|TestCatalogueControls|TestCatalogueRouting|TestLane2WorkerJail'; \
+	run_jail_collect 1; \
+	run_jail_start 2 go test -json -race -count=1 -timeout=30m -v -run 'TestExecWithRedactionConfine' ./src/gate/ & pid2=$$!; \
+	run_jail_start 3 go test -json -race -count=1 -timeout=30m -tags=jail_e2e -v -run 'TestRunReadJailedRealEffect|TestGateBinaryJailedRead|TestRunReadJailSetupFailureDenies|TestRunReadJailAbsentFallsBack|TestPhase2Tables|TestJailMatrixPhase2|TestPhase3Tables|TestJailMatrixPhase3|TestPhase4Tables|TestJailMatrixPhase4|TestGateBinaryNetworkPin|TestGateBinaryNetGrant|TestInProcessReadLeavesDumpable|TestGateBinaryJailVerb|TestDoctorRehearsalRealHost|TestSealResidualJailedCommandReachable|TestGateBinaryLane2|TestLane2HeldFDsClosedJailed|TestLane2DockerHostContact|TestGateBinaryEnabledLabelContract|TestReleaseGateLabelContract' ./src/gate/cmd/sshgate-gate/ & pid3=$$!; \
+	run_jail_start 4 go test -json -race -count=1 -timeout=30m -tags=jail_e2e -v -run 'TestJailMatrixM|TestRunNetworkRealCapability|TestRunNetworkInterleavings|TestMDriversAgree' ./src/mcp/tools/ & pid4=$$!; \
+	wait $$pid2 || fail=1; wait $$pid3 || fail=1; wait $$pid4 || fail=1; \
+	run_jail_collect 2; run_jail_collect 3; run_jail_collect 4; \
 	grep -qE '^FAIL' "$$log" && fail=1; \
 	grep -qE -- '--- SKIP|SKIP jail|no tests to run' "$$log" && fail=1; \
 	if [ "$${SSHGATE_JAIL_CI:-}" = 1 ]; then grep -q 'CONTROL-SKIPPED' "$$log" && fail=1; fi; \
@@ -294,11 +302,12 @@ test-jail-root:
 	@$(jail-runner)
 
 # MUTATION_REPORT captures a lane; MUTATION_UNION checks two CI lane reports.
+# Optional: JAILMUT_WORKERS (0=auto), JAILMUT_SHARD (K/N), JAILMUT_MERGE_SHARDS (p1,p2,...).
 test-jail-mutate:
 	@tmp=$$(mktemp -d) || { echo "test-jail-mutate: mktemp failed" >&2; exit 1; }; \
 	[ -n "$$tmp" ] && [ -d "$$tmp" ] || exit 1; \
 	trap 'rm -rf "$$tmp"' 0; st="$$tmp/status"; \
-	{ go run ./scripts/jailmut -mutate "$(MUTATE)" -report "$(MUTATION_REPORT)" -union "$(MUTATION_UNION)" -proof-log "$(JAIL_PROOF_LOG)" -evidence-dir "$(JAILMUT_EVIDENCE_DIR)"; echo $$? > "$$st"; } 2>&1 | tee "$$tmp/log"; tee_st=$$?; \
+	{ go run ./scripts/jailmut -mutate "$(MUTATE)" -report "$(MUTATION_REPORT)" -union "$(MUTATION_UNION)" -merge-shards "$(JAILMUT_MERGE_SHARDS)" -shard "$(JAILMUT_SHARD)" -workers "$${JAILMUT_WORKERS:-0}" -proof-log "$(JAIL_PROOF_LOG)" -evidence-dir "$(JAILMUT_EVIDENCE_DIR)"; echo $$? > "$$st"; } 2>&1 | tee "$$tmp/log"; tee_st=$$?; \
 	[ -f "$$st" ] && [ "$$(cat "$$st")" = 0 ] && [ "$$tee_st" = 0 ]
 
 selftest-testjail:

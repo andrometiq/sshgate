@@ -8,10 +8,13 @@ import (
 // Report is a lane's completed, checked outcomes. A report is written only after
 // every invocation in that lane has passed Judge.
 type Report struct {
-	Root     bool
-	CI       bool
-	Outcomes []Outcome
-	Proofs   []ProofRecord
+	Root       bool
+	CI         bool
+	SourceSHA  string `json:",omitempty"`
+	ShardIndex int    `json:",omitempty"`
+	ShardTotal int    `json:",omitempty"`
+	Outcomes   []Outcome
+	Proofs     []ProofRecord
 }
 type Outcome struct {
 	Set, ABI, Leg string

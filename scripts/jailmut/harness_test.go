@@ -476,3 +476,81 @@ func TestHarnessEvidencePersistenceFailure(t *testing.T) {
 		t.Fatal("accepted regular file as evidence directory")
 	}
 }
+
+func TestHarnessShardPartitionAndMerge(t *testing.T) {
+	var sets []harness.MutationSet
+	for i := 0; i < 11; i++ {
+		name := fmt.Sprintf("P-%02d", i)
+		leg := harness.Leg{
+			Name:    fmt.Sprintf("L-%02d", i),
+			Package: "./src/gate/confine",
+			Names:   map[string]string{"native": fmt.Sprintf("TestX/native/L-%02d", i), "abi1": fmt.Sprintf("TestX/abi1/L-%02d", i)},
+		}
+		sets = append(sets, harness.MutationSet{IDs: []string{name}, Legs: []harness.Leg{leg}})
+	}
+	seen := map[string]bool{}
+	for k := 1; k <= 3; k++ {
+		part := selectShardSets(sets, k, 3)
+		if len(part) == 0 {
+			t.Fatalf("shard %d/3 empty", k)
+		}
+		for _, s := range part {
+			if seen[s.Name()] {
+				t.Fatalf("set %s appeared in multiple shards", s.Name())
+			}
+			seen[s.Name()] = true
+		}
+	}
+	if len(seen) != len(sets) {
+		t.Fatalf("shards covered %d of %d sets", len(seen), len(sets))
+	}
+
+	s1 := harness.Report{
+		Root: false, CI: true, SourceSHA: "deadbeef", ShardIndex: 1, ShardTotal: 2,
+		Outcomes: []harness.Outcome{{Set: "P-A", ABI: "native", Leg: "L-A", Red: true}},
+	}
+	s2 := harness.Report{
+		Root: false, CI: true, SourceSHA: "deadbeef", ShardIndex: 2, ShardTotal: 2,
+		Outcomes: []harness.Outcome{{Set: "P-B", ABI: "native", Leg: "L-B", Red: true}},
+	}
+	merged, err := combineShardReports([]harness.Report{s2, s1})
+	if err != nil {
+		t.Fatalf("valid shard merge failed: %v", err)
+	}
+	if len(merged.Outcomes) != 2 || merged.Outcomes[0].Set != "P-A" || merged.Outcomes[1].Set != "P-B" {
+		t.Fatalf("unexpected merged outcomes: %+v", merged.Outcomes)
+	}
+
+	// Fail-closed checks: missing shard, duplicate shard, SHA/Root/CI mismatch, duplicate outcome.
+	badCases := map[string][]harness.Report{
+		"missing-shard":     {s1},
+		"duplicate-shard":   {s1, s1},
+		"wrong-shard-total": {s1, {Root: false, CI: true, SourceSHA: "deadbeef", ShardIndex: 2, ShardTotal: 3}},
+		"sha-mismatch":      {s1, {Root: false, CI: true, SourceSHA: "cafebabe", ShardIndex: 2, ShardTotal: 2}},
+		"unknown-sha":       {{Root: false, CI: true, SourceSHA: "unknown", ShardIndex: 1, ShardTotal: 1}},
+		"root-mismatch":     {s1, {Root: true, CI: true, SourceSHA: "deadbeef", ShardIndex: 2, ShardTotal: 2}},
+		"ci-mismatch":       {s1, {Root: false, CI: false, SourceSHA: "deadbeef", ShardIndex: 2, ShardTotal: 2}},
+		"duplicate-outcome": {s1, {Root: false, CI: true, SourceSHA: "deadbeef", ShardIndex: 2, ShardTotal: 2, Outcomes: s1.Outcomes}},
+	}
+	for name, reps := range badCases {
+		if _, err := combineShardReports(reps); err == nil {
+			t.Errorf("%s: combineShardReports unexpectedly succeeded", name)
+		}
+	}
+
+	// Build-failure capture in compiled path must fail closed and retain evidence.
+	evDir := filepath.Join(t.TempDir(), "build-fail-ev")
+	store, err := newEvidenceStore(evDir, false, true, "P-BUILDFAIL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leg := fixtureLeg()
+	set := harness.MutationSet{IDs: []string{"P-BUILDFAIL"}, Legs: []harness.Leg{leg}}
+	cp := &compiledPkg{buildOut: []byte("compile error"), buildExit: 2, buildErr: fmt.Errorf("exit status 2")}
+	if _, err := runLegProofCompiled(store, set, leg, "native", "non-root", cp, nil); err == nil || !strings.Contains(err.Error(), "precompile") {
+		t.Fatalf("expected precompile failure, got %v", err)
+	}
+	if err := store.finalize(fmt.Errorf("precompile failed")); err != nil {
+		t.Fatalf("finalize build-fail evidence: %v", err)
+	}
+}

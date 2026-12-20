@@ -406,9 +406,20 @@ func TestProcessDevStoreReloadEqualsPreCrashState(t *testing.T) {
 		t.Fatalf("submit was not committed: %s", response)
 	}
 	const committedID = "a2_AAAAAAAAAAAAAAAAAAAAAA"
-	before := listApprovals(t, cfg.Paths.Socket)
-	if !strings.Contains(before, committedID) {
-		t.Fatalf("committed submit not listed: %s", before)
+	// Wait for the newly submitted record's background assist worker to settle
+	// before capturing the pre-crash snapshot so the test cannot race between
+	// "preparing" (before crash) and "unavailable" (committed before SIGKILL).
+	var before string
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		before = listApprovals(t, cfg.Paths.Socket)
+		if strings.Contains(before, committedID) && strings.Contains(before, `"assist_state":"unavailable"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("committed submit did not settle assist before crash: %s", before)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if err := first.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
