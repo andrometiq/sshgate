@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,10 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "TestMain: user cache dir:", err)
 		os.Exit(2)
 	}
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, "TestMain: create user cache dir:", err)
+		os.Exit(2)
+	}
 	tmp, err := os.MkdirTemp(base, "sshgate-mcp-e2e-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "TestMain: temp dir:", err)
@@ -95,51 +100,76 @@ func stageIBinaries(t *testing.T) (gateBin, oldBin, probeDir string) {
 		}
 		stageIBinRoot = root
 
-		// Build the gate package test binary with the exact same jailmut hooks
-		// active in this test binary. Merge -tags= into a single flag so
-		// jail_e2e is never overwritten by jail_mutation.
-		stageIGateBin = filepath.Join(root, "sshgate-gate.test")
-		tags := []string{"jail_e2e"}
-		var extra []string
-		for _, fl := range jailmut.BuildFlags() {
-			if rest, ok := strings.CutPrefix(fl, "-tags="); ok {
-				for _, tag := range strings.Split(rest, ",") {
-					if tag != "" && !slices.Contains(tags, tag) {
-						tags = append(tags, tag)
-					}
-				}
-				continue
+		// Reuse a precompiled sshgate-gate.test from jailmut when its buildinfo
+		// tags/ldflags match this test binary's jailmut.BuildFlags() verbatim.
+		if preGate := os.Getenv("SSHGATE_JAIL_STAGEI_GATE_BIN"); preGate != "" {
+			if err := verifyPrebuiltStageIGate(preGate, jailmut.BuildFlags()); err != nil {
+				stageIBuildErr = fmt.Errorf("verify prebuilt gate test binary %s: %w", preGate, err)
+				return
 			}
-			extra = append(extra, fl)
-		}
-		args := []string{"test", "-c", "-tags=" + strings.Join(tags, ",")}
-		args = append(args, extra...)
-		args = append(args, "-o", stageIGateBin, "../../gate/cmd/sshgate-gate")
-		cmd := exec.Command("go", args...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			stageIBuildErr = fmt.Errorf("build gate test binary: %w\n%s", err, out)
-			return
+			stageIGateBin = preGate
+		} else {
+			// Build the gate package test binary with the exact same jailmut hooks
+			// active in this test binary. Merge -tags= into a single flag so
+			// jail_e2e is never overwritten by jail_mutation.
+			stageIGateBin = filepath.Join(root, "sshgate-gate.test")
+			tags := []string{"jail_e2e"}
+			var extra []string
+			for _, fl := range jailmut.BuildFlags() {
+				if rest, ok := strings.CutPrefix(fl, "-tags="); ok {
+					for _, tag := range strings.Split(rest, ",") {
+						if tag != "" && !slices.Contains(tags, tag) {
+							tags = append(tags, tag)
+						}
+					}
+					continue
+				}
+				extra = append(extra, fl)
+			}
+			args := []string{"test", "-c", "-tags=" + strings.Join(tags, ",")}
+			args = append(args, extra...)
+			args = append(args, "-o", stageIGateBin, "../../gate/cmd/sshgate-gate")
+			cmd := exec.Command("go", args...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				stageIBuildErr = fmt.Errorf("build gate test binary: %w\n%s", err, out)
+				return
+			}
 		}
 
-		// Build the genuine pre-P4.2 legacy gate fixture (v0.1.6 semantics).
+		// Build (or reuse from prebuilt tools dir) the pre-P4.2 legacy gate fixture.
 		stageIOldBin = filepath.Join(root, "oldgate")
-		cmd = exec.Command("go", "build", "-o", stageIOldBin, "./testdata/oldgate")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			stageIBuildErr = fmt.Errorf("build oldgate fixture: %w\n%s", err, out)
-			return
+		toolsDir := os.Getenv("SSHGATE_JAIL_TEST_TOOLS_DIR")
+		if pre := filepath.Join(toolsDir, "oldgate"); toolsDir != "" && regularFileExists(pre) {
+			if err := copyStageITool(pre, stageIOldBin); err != nil {
+				stageIBuildErr = fmt.Errorf("copy prebuilt oldgate fixture: %w", err)
+				return
+			}
+		} else {
+			cmd := exec.Command("go", "build", "-o", stageIOldBin, "./testdata/oldgate")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				stageIBuildErr = fmt.Errorf("build oldgate fixture: %w\n%s", err, out)
+				return
+			}
 		}
 
-		// Build netprobe and install it under read-classified names cat and stat.
+		// Build (or reuse) netprobe and install it under read-classified names cat and stat.
 		stageIProbeDir = filepath.Join(root, "probes")
 		if err := os.MkdirAll(stageIProbeDir, 0o755); err != nil {
 			stageIBuildErr = err
 			return
 		}
 		catBin := filepath.Join(stageIProbeDir, "cat")
-		cmd = exec.Command("go", "build", "-o", catBin, "./testdata/netprobe")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			stageIBuildErr = fmt.Errorf("build netprobe fixture: %w\n%s", err, out)
-			return
+		if pre := filepath.Join(toolsDir, "netprobe"); toolsDir != "" && regularFileExists(pre) {
+			if err := copyStageITool(pre, catBin); err != nil {
+				stageIBuildErr = fmt.Errorf("copy prebuilt netprobe fixture: %w", err)
+				return
+			}
+		} else {
+			cmd := exec.Command("go", "build", "-o", catBin, "./testdata/netprobe")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				stageIBuildErr = fmt.Errorf("build netprobe fixture: %w\n%s", err, out)
+				return
+			}
 		}
 		if err := os.Chmod(catBin, 0o755); err != nil {
 			stageIBuildErr = err
@@ -162,6 +192,61 @@ func stageIBinaries(t *testing.T) (gateBin, oldBin, probeDir string) {
 		t.Fatalf("stage I fixtures: %v", stageIBuildErr)
 	}
 	return stageIGateBin, stageIOldBin, stageIProbeDir
+}
+
+func regularFileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func copyStageITool(src, dst string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(dst, data, 0o755); err != nil {
+		return err
+	}
+	return os.Chmod(dst, 0o755)
+}
+
+func verifyPrebuiltStageIGate(binPath string, wantFlags []string) error {
+	info, err := buildinfo.ReadFile(binPath)
+	if err != nil {
+		return err
+	}
+	var gotTags, gotLdflags string
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "-tags":
+			gotTags = s.Value
+		case "-ldflags":
+			gotLdflags = s.Value
+		}
+	}
+	tagsList := strings.Split(gotTags, ",")
+	if !slices.Contains(tagsList, "jail_e2e") {
+		return fmt.Errorf("prebuilt binary missing jail_e2e tag (%q)", gotTags)
+	}
+	wantMut := false
+	wantLd := ""
+	for _, fl := range wantFlags {
+		if rest, ok := strings.CutPrefix(fl, "-tags="); ok {
+			if slices.Contains(strings.Split(rest, ","), "jail_mutation") {
+				wantMut = true
+			}
+		}
+		if rest, ok := strings.CutPrefix(fl, "-ldflags="); ok {
+			wantLd = rest
+		}
+	}
+	if slices.Contains(tagsList, "jail_mutation") != wantMut {
+		return fmt.Errorf("prebuilt binary jail_mutation=%v, want %v", slices.Contains(tagsList, "jail_mutation"), wantMut)
+	}
+	if wantLd != "" && !strings.Contains(gotLdflags, wantLd) {
+		return fmt.Errorf("prebuilt binary ldflags=%q missing %q", gotLdflags, wantLd)
+	}
+	return nil
 }
 
 type stageILane2Config struct {
@@ -821,7 +906,7 @@ func observeMLane2Absent(t *testing.T, abi string, twin bool) mObservation {
 	}
 	gateOut, gateErr := r.execNetwork(context.Background(), entry, sigRes.Signed[0].Sig+" docker ps", DefaultOutputCapBytes, RunOutput{Kind: "write", Approved: true})
 	clearPSConnect()
-	received, healthy := stageIUnixReceived(ln, 200*time.Millisecond)
+	received, healthy := stageIUnixReceived(ln, 25*time.Millisecond)
 	ran := received == "SG-PS "+legNonce
 	if ran {
 		obs.addEffect("lane2-ran")

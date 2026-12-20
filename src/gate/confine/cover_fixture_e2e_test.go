@@ -50,12 +50,18 @@ func coverNamespace(t *testing.T, nonroot bool) bool {
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	probe := filepath.Join(directory, "probe")
 	server := filepath.Join(directory, "fuseioctl")
-	for _, item := range []struct{ output, source string }{{probe, "./testdata/probe"}, {server, "./testdata/fuseioctl"}} {
-		command := exec.Command("go", "build", "-o", item.output, item.source)
-		command.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("SETUP: helper build: %v\n%s", err, output)
-		}
+	for _, item := range []struct{ name, output, source string }{
+		{"probe", probe, "./testdata/probe"},
+		{"fuseioctl", server, "./testdata/fuseioctl"},
+	} {
+		installCachedJailTool(t, item.name, item.output, func(dst string) error {
+			command := exec.Command("go", "build", "-o", dst, item.source)
+			command.Env = append(os.Environ(), "CGO_ENABLED=0")
+			if output, err := command.CombinedOutput(); err != nil {
+				return formatBuildErr("helper build", output, err)
+			}
+			return nil
+		})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()

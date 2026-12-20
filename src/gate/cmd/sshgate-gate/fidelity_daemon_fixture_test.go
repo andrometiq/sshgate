@@ -92,12 +92,18 @@ func setupDaemonFidelityFixture(t *testing.T, needBigLog bool) *daemonFidelityFi
 	}
 	stageDir := t.TempDir()
 	staged, err := gatecandidate.ResolveOrBuild(cfg, filepath.Join(stageDir, "sshgate-gate"), func(outPath string) error {
-		build := exec.Command("go", "build", "-trimpath", "-o", outPath, ".")
-		build.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if out, err := build.CombinedOutput(); err != nil {
-			return fmt.Errorf("build native gate: %v\n%s", err, out)
+		src, err := cachedGateTool("sshgate-gate", func(cacheDst string) error {
+			build := exec.Command("go", "build", "-trimpath", "-o", cacheDst, ".")
+			build.Env = append(os.Environ(), "CGO_ENABLED=0")
+			if out, err := build.CombinedOutput(); err != nil {
+				return fmt.Errorf("build native gate: %v\n%s", err, out)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
-		return nil
+		return copyGateToolFile(src, outPath)
 	})
 	if err != nil {
 		t.Fatalf("SETUP: gatecandidate.ResolveOrBuild: %v", err)

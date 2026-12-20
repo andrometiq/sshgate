@@ -152,7 +152,7 @@ func legLane2AdmitEndpoint(t *testing.T, abi string) {
 	// received is the line the next connection sends, or "" when none arrives.
 	healthy := true
 	received := func() string {
-		if err := listener.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		if err := listener.SetDeadline(time.Now().Add(25 * time.Millisecond)); err != nil {
 			healthy = false
 			return ""
 		}

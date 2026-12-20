@@ -80,6 +80,10 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "TestMain: user cache dir:", err)
 		os.Exit(2)
 	}
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, "TestMain: create user cache dir:", err)
+		os.Exit(2)
+	}
 	tmp, err := os.MkdirTemp(base, "sshgate-gate-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "TestMain: temp dir:", err)
@@ -87,6 +91,7 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("TMPDIR", tmp)
 	code := m.Run()
+	cleanupCachedGateTools()
 	_ = os.RemoveAll(tmp)
 	os.Exit(code)
 }

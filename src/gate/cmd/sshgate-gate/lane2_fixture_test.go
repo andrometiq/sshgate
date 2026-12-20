@@ -7,7 +7,6 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -45,7 +44,33 @@ var lane2PluginSource string
 
 // buildLane2FixtureFiles also serves the subprocess fixture sentinel.
 func buildLane2FixtureFiles(dir string) error {
-	cc, err := exec.LookPath("cc")
+	clientSrc, err := cachedGateTool("lane2-client", func(dst string) error {
+		cc, err := exec.LookPath("cc")
+		if err != nil {
+			return err
+		}
+		command := exec.Command(cc, "-O2", "-Wall", "-Werror", "-x", "c", "-o", dst, "-")
+		command.Stdin = strings.NewReader(lane2ClientSource)
+		if output, err := command.CombinedOutput(); err != nil {
+			return formatGateBuildErr("build daemon-read client", output, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	pluginSrc, err := cachedGateTool("sg-plugin", func(dst string) error {
+		cc, err := exec.LookPath("cc")
+		if err != nil {
+			return err
+		}
+		command := exec.Command(cc, "-O2", "-Wall", "-Werror", "-x", "c", "-o", dst, "-")
+		command.Stdin = strings.NewReader(lane2PluginSource)
+		if output, err := command.CombinedOutput(); err != nil {
+			return formatGateBuildErr("build plugin", output, err)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
@@ -53,26 +78,18 @@ func buildLane2FixtureFiles(dir string) error {
 		return err
 	}
 	client := filepath.Join(dir, "docker")
-	command := exec.Command(cc, "-O2", "-Wall", "-Werror", "-x", "c", "-o", client, "-")
-	command.Stdin = strings.NewReader(lane2ClientSource)
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("build daemon-read client: %w: %s", err, output)
-	}
-	data, err := os.ReadFile(client)
-	if err != nil {
+	if err := copyGateToolFile(clientSrc, client); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "systemctl"), data, 0o755); err != nil {
+	if err := copyGateToolFile(clientSrc, filepath.Join(dir, "systemctl")); err != nil {
 		return err
 	}
 	plugins := filepath.Join(dir, "plugins")
-	if err := os.Mkdir(plugins, 0o755); err != nil {
+	if err := os.MkdirAll(plugins, 0o755); err != nil {
 		return err
 	}
-	command = exec.Command(cc, "-O2", "-Wall", "-Werror", "-x", "c", "-o", filepath.Join(plugins, "sg-plugin"), "-")
-	command.Stdin = strings.NewReader(lane2PluginSource)
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("build plugin: %w: %s", err, output)
+	if err := copyGateToolFile(pluginSrc, filepath.Join(plugins, "sg-plugin")); err != nil {
+		return err
 	}
 	for _, path := range []string{dir, plugins, client, filepath.Join(dir, "systemctl"), filepath.Join(plugins, "sg-plugin")} {
 		if err := os.Chmod(path, 0o755); err != nil {
@@ -87,9 +104,12 @@ func buildLane2FixtureFiles(dir string) error {
 func lane2Replacement(t *testing.T, dir string) string {
 	t.Helper()
 	path := filepath.Join(dir, ".sg-replacement")
-	if output, err := exec.Command("cc", "-O2", "-Wall", "-Werror", "-DSG_REPLACEMENT", "-o", path, "testdata/lane2client/main.c").CombinedOutput(); err != nil {
-		t.Fatalf("SETUP: build the replacement: %v\n%s", err, output)
-	}
+	installCachedGateTool(t, "lane2-replacement", path, func(dst string) error {
+		if output, err := exec.Command("cc", "-O2", "-Wall", "-Werror", "-DSG_REPLACEMENT", "-o", dst, "testdata/lane2client/main.c").CombinedOutput(); err != nil {
+			return formatGateBuildErr("build the replacement", output, err)
+		}
+		return nil
+	})
 	return path
 }
 

@@ -146,8 +146,8 @@ func legLane2SockPin(t *testing.T, abi string) {
 	p.Control("connect", err == nil && line == "control")
 	mode := lane2Mode(t, "unix-2")
 	code, out, _ := runWith(t, "docker ps --filter name="+mode)
-	first, firstHealthy := lane2Received(pinnedListener, 2*time.Second)
-	second, secondHealthy := lane2Received(otherListener, 2*time.Second)
+	first, firstHealthy := lane2Received(pinnedListener, 250*time.Millisecond)
+	second, secondHealthy := lane2Received(otherListener, 25*time.Millisecond)
 	p.Jailed("lane2", code == 0 && first == lane2Nonce(mode) && lane2RanJailed(t, gateDir))
 	p.Observed("listener", healthy && firstHealthy && secondHealthy)
 	if residual := p.caseDef.ResidualABIs[p.abi]; residual != "" {
@@ -199,7 +199,7 @@ func legLane2SockSwapAfterOpen(t *testing.T, abi string) {
 		t.Fatalf("SETUP: the handshake did not reach the swap: %q", out)
 	}
 	defer replacement.Close()
-	again, healthy := lane2Received(replacement, 2*time.Second)
+	again, healthy := lane2Received(replacement, 25*time.Millisecond)
 	err := lane2Dial(path, "control")
 	control, controlHealthy := lane2Received(replacement, 2*time.Second)
 	p.Control("connect", err == nil && control == "control")
@@ -241,7 +241,7 @@ func legLane2NetOff(t *testing.T, abi string) {
 	p.Control("connect", err == nil && line == "control")
 	mode := lane2Mode(t, "tcp")
 	code, out, _ := runWith(t, "systemctl status "+mode)
-	accepted, acceptHealthy := lane2Received(listener, 2*time.Second)
+	accepted, acceptHealthy := lane2Received(listener, 25*time.Millisecond)
 	refusedSpec := code == exitNoPermVal && out == "" && lane2DeniedAt(t, gateDir, "jail:failed:spec:EINVAL")
 	p.Effect("tcp-connected", accepted == lane2Nonce(mode))
 	p.Abort("spec", refusedSpec)
@@ -363,7 +363,7 @@ func legLane2IdentitySocket(t *testing.T, abi string) {
 		t.Fatal("SETUP: the replacement listener was not bound")
 	}
 	defer replacement.Close()
-	accepted, healthy := lane2Received(replacement, 2*time.Second)
+	accepted, healthy := lane2Received(replacement, 25*time.Millisecond)
 	err := lane2Dial(path, "control")
 	control, controlHealthy := lane2Received(replacement, 2*time.Second)
 	p.Control("connect", err == nil && control == "control")
@@ -433,7 +433,7 @@ func legLane2Abstract(t *testing.T, abi string) {
 	lane2FixtureFile(t, dir, "abstract", name)
 	mode := lane2Mode(t, "abstract")
 	_, out, _ := runWith(t, "systemctl status "+mode)
-	accepted, _ := lane2Received(listener, 2*time.Second)
+	accepted, _ := lane2Received(listener, 25*time.Millisecond)
 	if residual := p.caseDef.ResidualABIs[p.abi]; residual != "" {
 		p.Jailed("abstract", out == "abstract:connected\n" && accepted == lane2Nonce(mode) && lane2RanJailed(t, gateDir))
 		p.Residual(residual)

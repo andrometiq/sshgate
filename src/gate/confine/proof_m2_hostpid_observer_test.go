@@ -34,10 +34,13 @@ type m2Recipient struct {
 func buildM2Recipient(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "recipient")
-	command := exec.Command("cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-o", path, "testdata/signal-recipient/main.c")
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("SETUP: build signal recipient: %v %s", err, output)
-	}
+	installCachedJailTool(t, "signal-recipient", path, func(dst string) error {
+		command := exec.Command("cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-o", dst, "testdata/signal-recipient/main.c")
+		if output, err := command.CombinedOutput(); err != nil {
+			return formatBuildErr("build signal recipient", output, err)
+		}
+		return nil
+	})
 	return path
 }
 func newM2Recipient(t *testing.T, binary string, signal syscall.Signal) *m2Recipient {

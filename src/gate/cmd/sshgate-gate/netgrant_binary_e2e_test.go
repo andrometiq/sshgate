@@ -63,7 +63,11 @@ func TestGateBinaryNetGrant(t *testing.T) {
 			defer listener.Close()
 			accept := func(wantConnection bool) {
 				t.Helper()
-				if err := listener.SetDeadline(time.Now().Add(time.Second)); err != nil {
+				wait := 25 * time.Millisecond
+				if wantConnection {
+					wait = time.Second
+				}
+				if err := listener.SetDeadline(time.Now().Add(wait)); err != nil {
 					t.Fatal(err)
 				}
 				connection, err := listener.Accept()

@@ -317,18 +317,22 @@ func legFaultAbsent(t *testing.T, abi string) {
 func buildInetProbe(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(dir, "cat"), "../../confine/testdata/probe")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("SETUP: build INET probe: %v\n%s", err, out)
-	}
+	installCachedGateTool(t, "probe", filepath.Join(dir, "cat"), func(dst string) error {
+		build := exec.Command("go", "build", "-trimpath", "-o", dst, "../../confine/testdata/probe")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := build.CombinedOutput(); err != nil {
+			return formatGateBuildErr("build INET probe", out, err)
+		}
+		return nil
+	})
 	return dir
 }
 
-// accepted reports whether the listener accepts a connection within a second.
+// accepted reports whether the listener has a connection queued after the
+// synchronous child run returned.
 func accepted(t *testing.T, listener *net.TCPListener) bool {
 	t.Helper()
-	if err := listener.SetDeadline(time.Now().Add(time.Second)); err != nil {
+	if err := listener.SetDeadline(time.Now().Add(25 * time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	connection, err := listener.Accept()

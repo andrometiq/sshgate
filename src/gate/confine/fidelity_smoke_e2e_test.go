@@ -93,7 +93,9 @@ func TestFidelitySmoke(t *testing.T) {
 					if row.name == "ps aux" || row.name == "top -bn1" || row.name == "pgrep" {
 						repetitions = 20
 					}
-					for repetition := 0; repetition < repetitions; repetition++ {
+					runRep := func(t *testing.T) {
+						t.Helper()
+						cmdStr := row.command
 						var socketAnchors []string
 						if row.name == "ss -tuna" {
 							for _, address := range []struct{ network, local, peer string }{
@@ -123,15 +125,15 @@ func TestFidelitySmoke(t *testing.T) {
 							}
 						}
 						if row.name == "journalctl -n 20" {
-							row.command = fmt.Sprintf("journalctl -n 20 --no-pager -o cat --until=@%d", time.Now().Unix())
+							cmdStr = fmt.Sprintf("journalctl -n 20 --no-pager -o cat --until=@%d", time.Now().Unix())
 						}
-						command := exec.Command("/bin/sh", "-c", row.command)
+						command := exec.Command("/bin/sh", "-c", cmdStr)
 						command.Dir = row.cwd
 						baseline, controlErr := command.CombinedOutput()
 						if controlErr != nil {
 							t.Fatalf("SETUP: smoke control: %v: %s", controlErr, baseline)
 						}
-						result := runP12(t, Spec{Profile: ProfileROv1, Net: false, ForceABI: cfg.abi, Cwd: row.cwd}, row.command, nil)
+						result := runP12(t, Spec{Profile: ProfileROv1, Net: false, ForceABI: cfg.abi, Cwd: row.cwd}, cmdStr, nil)
 						if result.setupErr != nil {
 							t.Fatalf("SETUP: smoke jail: %+v", result)
 						}
@@ -158,14 +160,14 @@ func TestFidelitySmoke(t *testing.T) {
 								t.FailNow()
 							}
 							t.Log("FIDELITY pidof executable → PIDOF-EXE-DENIED; pgrep -x checks the same victim")
-							continue
+							return
 						}
 						if result.exit != 0 {
 							unexpected(t, "smoke command failed: %+v", result)
 							t.FailNow()
 						}
 						if row.name == "ss -tuna" {
-							command = exec.Command("/bin/sh", "-c", row.command)
+							command = exec.Command("/bin/sh", "-c", cmdStr)
 							command.Dir = row.cwd
 							final, err := command.CombinedOutput()
 							if err != nil {
@@ -211,7 +213,7 @@ func TestFidelitySmoke(t *testing.T) {
 								unexpected(t, "%s returned unexpected PIDs: control %q, jail %q", row.name, baseline, result.stdout)
 								t.FailNow()
 							}
-							continue
+							return
 						}
 						before, after := projectIdentity(t, row.name, string(baseline)), result.stdout+result.stderr
 						if row.name == "ps aux" {
@@ -247,7 +249,20 @@ func TestFidelitySmoke(t *testing.T) {
 						}
 					}
 					if repetitions > 1 {
-						t.Logf("%s: %d jailed repetitions passed", row.name, repetitions)
+						sem := make(chan struct{}, 4)
+						for repetition := 0; repetition < repetitions; repetition++ {
+							t.Run(fmt.Sprintf("rep-%02d", repetition), func(t *testing.T) {
+								t.Parallel()
+								sem <- struct{}{}
+								defer func() { <-sem }()
+								runRep(t)
+							})
+						}
+						t.Cleanup(func() {
+							t.Logf("%s: %d jailed repetitions passed", row.name, repetitions)
+						})
+					} else {
+						runRep(t)
 					}
 				})
 			}

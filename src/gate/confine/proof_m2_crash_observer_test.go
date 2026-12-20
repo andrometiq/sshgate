@@ -40,12 +40,14 @@ func (o *m2CoreObserver) install(t *testing.T) {
 	mutationSetup(t, err)
 	t.Cleanup(func() { mutationSetup(t, os.RemoveAll(directory)) })
 	helper := filepath.Join(directory, "collector")
-	command := exec.Command("go", "build", "-o", helper, "./testdata/corecollector")
-	command.Env = append(os.Environ(), "CGO_ENABLED=0")
-	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("SETUP: core helper build: %v: %s", err, output)
-	}
+	installCachedJailTool(t, "corecollector", helper, func(dst string) error {
+		command := exec.Command("go", "build", "-o", dst, "./testdata/corecollector")
+		command.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if output, err := command.CombinedOutput(); err != nil {
+			return formatBuildErr("core helper build", output, err)
+		}
+		return nil
+	})
 	o.records = filepath.Join(directory, "records")
 	mutationSetup(t, os.WriteFile(o.records, nil, 0600))
 	mutationSetup(t, os.WriteFile(filepath.Join(directory, "failed"), make([]byte, 4096), 0600))

@@ -63,12 +63,18 @@ func gateFuseNamespace(t *testing.T, name string) *gateFuseTools {
 	}
 	bin := filepath.Join(tools, "bin")
 	server := filepath.Join(tools, "fuseioctl")
-	for _, item := range []struct{ output, source string }{{filepath.Join(bin, "cat"), "../../confine/testdata/probe"}, {server, "../../confine/testdata/fuseioctl"}} {
-		build := exec.Command("go", "build", "-o", item.output, item.source)
-		build.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("SETUP: helper build: %v\n%s", err, out)
-		}
+	for _, item := range []struct{ name, output, source string }{
+		{"probe", filepath.Join(bin, "cat"), "../../confine/testdata/probe"},
+		{"fuseioctl", server, "../../confine/testdata/fuseioctl"},
+	} {
+		installCachedGateTool(t, item.name, item.output, func(dst string) error {
+			build := exec.Command("go", "build", "-o", dst, item.source)
+			build.Env = append(os.Environ(), "CGO_ENABLED=0")
+			if out, err := build.CombinedOutput(); err != nil {
+				return formatGateBuildErr("helper build", out, err)
+			}
+			return nil
+		})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()

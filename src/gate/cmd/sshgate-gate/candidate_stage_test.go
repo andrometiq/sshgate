@@ -22,12 +22,18 @@ func stageNativeGateBinary(t *testing.T, outPath string) gatecandidate.Staged {
 		t.Fatalf("SETUP: gatecandidate.ConfigFromEnv: %v", err)
 	}
 	staged, err := gatecandidate.ResolveOrBuild(cfg, outPath, func(dst string) error {
-		build := exec.Command("go", "build", "-trimpath", "-o", dst, ".")
-		build.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if out, err := build.CombinedOutput(); err != nil {
-			return fmt.Errorf("build native gate: %v\n%s", err, out)
+		src, err := cachedGateTool("sshgate-gate", func(cacheDst string) error {
+			build := exec.Command("go", "build", "-trimpath", "-o", cacheDst, ".")
+			build.Env = append(os.Environ(), "CGO_ENABLED=0")
+			if out, err := build.CombinedOutput(); err != nil {
+				return fmt.Errorf("build native gate: %v\n%s", err, out)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
-		return nil
+		return copyGateToolFile(src, dst)
 	})
 	if err != nil {
 		t.Fatalf("SETUP: stageNativeGateBinary: %v", err)

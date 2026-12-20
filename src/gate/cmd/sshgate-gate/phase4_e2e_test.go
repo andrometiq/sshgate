@@ -272,7 +272,7 @@ func legNetDaemonAbsent(t *testing.T, abi string, twin bool) {
 		command = signedNetRead(t, dir, command)
 	}
 	code, out, stderr := runWith(t, command)
-	received, healthy := lane2Received(listener, time.Second)
+	received, healthy := lane2Received(listener, 25*time.Millisecond)
 	ran := received == "SG-PS "+nonce
 	records := auditRecords(t, dir)
 	valid := false

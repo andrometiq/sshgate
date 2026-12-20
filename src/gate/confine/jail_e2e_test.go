@@ -1409,11 +1409,13 @@ func fifoRoundTrip(t *testing.T, dir, name string, write func(fifo string)) stri
 
 	write(fifo)
 
-	deadline := time.Now().Add(2 * time.Second)
+	// write(fifo) runs synchronously; drain any buffered bytes with a short
+	// grace window instead of spinning 2s when the jailed write was denied.
+	deadline := time.Now().Add(25 * time.Millisecond)
 	var got bytes.Buffer
 	buf := make([]byte, 64)
 	for time.Now().Before(deadline) {
-		if err := rf.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		if err := rf.SetReadDeadline(time.Now().Add(10 * time.Millisecond)); err != nil {
 			t.Fatalf("SETUP: FIFO reader deadline: %v", err)
 		}
 		n, err := rf.Read(buf)
@@ -1427,7 +1429,7 @@ func fifoRoundTrip(t *testing.T, dir, name string, write func(fifo string)) stri
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			continue
 		}
-		// EOF/EAGAIN with no writer: keep polling until the deadline.
+		time.Sleep(2 * time.Millisecond)
 	}
 	return got.String()
 }
@@ -1521,7 +1523,7 @@ func readCorpusRows(t *testing.T) []string {
 
 func buildProbe(t *testing.T) string {
 	t.Helper()
-	// Build under $HOME so the helper shares the persistent fixture filesystem. $HOME is part of
+	// Build/copy under $HOME so the helper shares the persistent fixture filesystem. $HOME is part of
 	// the read-only bind, so the helper is visible and executable there.
 	dir, err := os.MkdirTemp(homeDir(t), ".sshgate-jailprobe-")
 	if err != nil {
@@ -1531,10 +1533,13 @@ func buildProbe(t *testing.T) string {
 	bin := filepath.Join(dir, "probe")
 	// CGO_ENABLED=0 so the helper is self-contained inside the jail (no reliance
 	// on the dynamic loader/libc layout under the read-only bind).
-	cmd := exec.Command("go", "build", "-o", bin, "./testdata/probe")
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("SETUP: build probe helper: %v\n%s", err, out)
-	}
+	installCachedJailTool(t, "probe", bin, func(dst string) error {
+		cmd := exec.Command("go", "build", "-o", dst, "./testdata/probe")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return formatBuildErr("build probe helper", out, err)
+		}
+		return nil
+	})
 	return bin
 }

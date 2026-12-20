@@ -121,7 +121,7 @@ func TestGateBinaryJailedRead(t *testing.T) {
 				unexpected(t, "unjailed connect: %v, output=%q", err, control)
 				t.FailNow()
 			}
-			if err := tcpListener.SetDeadline(time.Now().Add(time.Second)); err != nil {
+			if err := tcpListener.SetDeadline(time.Now().Add(25 * time.Millisecond)); err != nil {
 				unexpected(t, "%v", err)
 				t.FailNow()
 			}
@@ -147,7 +147,7 @@ func TestGateBinaryJailedRead(t *testing.T) {
 			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || stdout.String() != "socket=1\n" {
 				unexpected(t, "jailed connect: %v, stdout=%q stderr=%q; want socket EPERM and exit 1", err, stdout.String(), stderr.String())
 			}
-			if err := tcpListener.SetDeadline(time.Now().Add(time.Second)); err != nil {
+			if err := tcpListener.SetDeadline(time.Now().Add(25 * time.Millisecond)); err != nil {
 				unexpected(t, "%v", err)
 				t.FailNow()
 			}
@@ -168,13 +168,15 @@ func TestGateBinaryNetworkPin(t *testing.T) {
 	bin := filepath.Join(dir, "gate")
 	tools := filepath.Join(dir, "tools")
 	stageNativeGateBinary(t, bin)
-	for _, item := range []struct{ output, source string }{{filepath.Join(tools, "cat"), "../../confine/testdata/probe"}, {filepath.Join(tools, "curl"), "../../confine/testdata/probe"}} {
-		build := exec.Command("go", "build", "-trimpath", "-o", item.output, item.source)
-		build.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if out, err := build.CombinedOutput(); err != nil {
-			unexpected(t, "build %s: %v\n%s", item.source, err, out)
-			t.FailNow()
-		}
+	for _, name := range []string{"cat", "curl"} {
+		installCachedGateTool(t, "probe", filepath.Join(tools, name), func(dst string) error {
+			build := exec.Command("go", "build", "-trimpath", "-o", dst, "../../confine/testdata/probe")
+			build.Env = append(os.Environ(), "CGO_ENABLED=0")
+			if out, err := build.CombinedOutput(); err != nil {
+				return formatGateBuildErr("build probe", out, err)
+			}
+			return nil
+		})
 	}
 	runGate := func(t *testing.T, command string) (int, string, string) {
 		t.Helper()
@@ -211,7 +213,7 @@ func TestGateBinaryNetworkPin(t *testing.T) {
 				tcp := listener.(*net.TCPListener)
 				port := strconv.Itoa(tcp.Addr().(*net.TCPAddr).Port)
 				code, out, stderr := runGate(t, "cat "+operation+" "+port)
-				_ = tcp.SetDeadline(time.Now().Add(time.Second))
+				_ = tcp.SetDeadline(time.Now().Add(25 * time.Millisecond))
 				connection, acceptErr := listener.Accept()
 				if acceptErr == nil {
 					connection.Close()
