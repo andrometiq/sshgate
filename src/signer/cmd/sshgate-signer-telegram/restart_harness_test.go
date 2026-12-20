@@ -503,7 +503,7 @@ func (m *matrix) settled(id string) []byte {
 func (m *matrix) delivered(id string) (botCall, botCall) {
 	m.t.Helper()
 	m.waitRecord(id, "a delivered card", func(r ap.R1) bool {
-		if r.Payload == nil || len(r.Payload.CardEntries) == 0 {
+		if r.Header.Assist == nil || r.Payload == nil || len(r.Payload.CardEntries) == 0 {
 			return false
 		}
 		last := r.Payload.CardEntries[len(r.Payload.CardEntries)-1]

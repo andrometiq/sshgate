@@ -10,6 +10,7 @@ import (
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	tool "github.com/karthikeyan5/sshgate/src/mcp/tools"
+	"github.com/karthikeyan5/sshgate/src/redact"
 )
 
 // testJourneyExtendedE2E exercises critical MCP features end-to-end against the
@@ -92,7 +93,7 @@ func testJourneyExtendedE2E(t *testing.T, r *journeyRig, client *journeyMCP, evi
 		if res.IsError || normalOut.ExitCode != 0 || normalOut.Revealed || normalOut.Denial != nil {
 			t.Fatalf("normal secret read failed: %+v", normalOut)
 		}
-		if strings.Contains(normalOut.Stdout, synthVal) || !strings.Contains(normalOut.Stdout, "[REDACTED:") {
+		if strings.Contains(normalOut.Stdout, synthVal) || !strings.Contains(normalOut.Stdout, redact.MarkerPrefix) {
 			t.Fatalf("gate failed to redact normal read stdout=%q", normalOut.Stdout)
 		}
 
@@ -133,7 +134,7 @@ func testJourneyExtendedE2E(t *testing.T, r *journeyRig, client *journeyMCP, evi
 			"async":  true,
 			"reason": "journey async run_batch + list_pending_approvals E2E test",
 		}), &sub, false)
-		if !sub.Async || sub.RequestID == "" || sub.ApprovalStatus != "pending" {
+		if !sub.Async || sub.RequestID == "" || sub.ExecutionStatus != string(ap.JobAcknowledged) || sub.Denial != nil {
 			t.Fatalf("async run_batch submit: %+v", sub)
 		}
 		batchCard := r.nextCard(t, beforeBatch)

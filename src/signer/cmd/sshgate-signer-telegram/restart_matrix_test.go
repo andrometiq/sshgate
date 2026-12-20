@@ -294,6 +294,9 @@ func (m *matrix) uncertain(n int) string {
 	held := m.hold(isPart, replyHang, nil)
 	id := m.submit(n)
 	receive(m.t, held)
+	// Ensure disabled-assist has settled before SIGKILL so restarts do not stay
+	// in AssistPreparing until the 5s AssistDeadline while testing renotify cuts.
+	m.waitRecord(id, "assist settled before kill", func(r ap.R1) bool { return r.Header.Assist != nil })
 	m.kill()
 	m.bot.setIntercept(nil)
 	m.restart()
@@ -634,6 +637,11 @@ func TestSIGTERMDuringNotificationCall(t *testing.T) {
 				id = m.submitCommands(1, longCommands...)
 			}
 			heldCall := receive(t, held)
+			if kind != "assist_edit" && kind != "status_edit" {
+				// Ensure disabled-assist has settled before SIGTERM so post-restart
+				// /renotify renders a votable card rather than waiting on AssistDeadline.
+				m.waitRecord(id, "assist settled before SIGTERM", func(r ap.R1) bool { return r.Header.Assist != nil })
+			}
 			if tc.reply == reply429 {
 				time.Sleep(200 * time.Millisecond) // the client is now in its retry wait
 			}

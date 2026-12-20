@@ -1,0 +1,5 @@
+{
+  "name": "ci-ubuntu-24.04-docker-absent",
+  "declared_capability": "absent",
+  "host_notes": "Unprivileged linuxserver/openssh-server container on Ubuntu 24.04 (AppArmor userns restriction + Docker default seccomp); genuinely unpinned Absent."
+}

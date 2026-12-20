@@ -13,8 +13,8 @@ name: tests
 #     every package not in the other four shards so new packages can never be
 #     silently dropped), plus `-tags=sshgate_faults` in unit-lifecycle.
 #   - tests: lightweight aggregator job (`needs: [checks, unit-*]`).
-#   - integration: Docker-backed real-sshd integration + redteam suite
-#     (`SSHGATE_INTEGRATION_STRICT=1 make test-integration`).
+#   - integration: strict Docker-backed real-sshd integration + redteam suite
+#     (`make test-integration-strict INTEGRATION_FIXTURE=tests/integration/fixtures/ci-ubuntu-24.04-absent.json`).
 #   - journey: installed user journey on disposable Ubuntu 24.04.
 #
 # DELIBERATELY EXCLUDED (kept out of tests.yml on purpose):
@@ -236,7 +236,7 @@ jobs:
 
   integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -255,19 +255,19 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Run Docker-backed integration and redteam suite
-        env:
-          SSHGATE_INTEGRATION_STRICT: "1"
-        timeout-minutes: 10
+      - name: Run strict Docker-backed integration and redteam suite
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           docker info >/dev/null
-          make test-integration
+          make test-integration-strict INTEGRATION_FIXTURE=tests/integration/fixtures/ci-ubuntu-24.04-absent.json
 
       - name: Tear down integration containers
         if: always()
         timeout-minutes: 2
-        run: docker compose -f tests/integration/docker-compose.yml down --volumes --remove-orphans --timeout 10 || true
+        run: |
+          docker compose -f tests/integration/docker-compose.yml down --volumes --remove-orphans --timeout 10 || true
+          docker compose -p sshgate-redteam-2222 -f tests/integration/docker-compose.yml down --volumes --remove-orphans --timeout 10 || true
 
   journey:
     runs-on: ubuntu-24.04
