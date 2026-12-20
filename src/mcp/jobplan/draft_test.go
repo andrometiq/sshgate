@@ -141,6 +141,7 @@ func TestDraftGrantAndTransfer(t *testing.T) {
 	}
 	destination := target
 	destination.ServerAlias = "destination"
+	destination.TrustedHostFingerprint = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
 	d, err := BuildTransfer(options, target, "/source", destination, "/destination", "")
 	if err != nil {
 		t.Fatal(err)

@@ -52,6 +52,9 @@ func submitService(t *testing.T) (*Service, *countingStore, *elapsedtest.Fake, s
 	if err := servers.Add("server", registry.Entry{Host: target.ResolvedHost, Port: target.ResolvedPort, User: target.ResolvedUser, Fingerprint: target.TrustedHostFingerprint, AddedAt: target.AddedAt}); err != nil {
 		t.Fatal(err)
 	}
+	if err := servers.Add("dest", registry.Entry{Host: "192.0.2.11", Port: target.ResolvedPort, User: target.ResolvedUser, Fingerprint: "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", AddedAt: target.AddedAt}); err != nil {
+		t.Fatal(err)
+	}
 	clock := elapsedtest.NewFake(st.T0)
 	counted := &countingStore{JobStore: store, local: local}
 	service, err := NewService(Config{Store: counted, Servers: servers, Clock: clock})
@@ -274,7 +277,7 @@ func TestSubmitBuilders(t *testing.T) {
 			case "transfer":
 				in.Command = ""
 				in.Server = ""
-				in.Transfer = &executorwire.TransferInput{SourceAlias: "server", DestinationAlias: "server", SourcePath: "/a", DestinationPath: "/b", Mode: ap.TransferMode}
+				in.Transfer = &executorwire.TransferInput{SourceAlias: "server", DestinationAlias: "dest", SourcePath: "/a", DestinationPath: "/b", Mode: ap.TransferMode}
 			}
 			request := requestWith(t, in)
 			if _, err := s.Submit(request); err != nil {
