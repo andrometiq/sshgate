@@ -85,7 +85,12 @@ type DB struct {
 	// db is immutable after Open. database/sql permits Close concurrently with
 	// queries; keeping the pointer stable avoids the data race/nil panic caused
 	// by clearing it while another method was loading it.
-	db        *sql.DB
+	db *sql.DB
+	// keepAlive holds one idle connection open on shared-cache :memory: stores
+	// so database/sql dropping db's sole pooled connection after a canceled
+	// query never drops SQLite's shared-cache refcount to zero and destroys the
+	// in-memory database mid-test. Nil for file-backed stores.
+	keepAlive *sql.DB
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -206,23 +211,44 @@ func openSQLite(path string, create, migrate, setWAL bool) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
+	var keepAlive *sql.DB
 	if memory {
 		// A single durable pooled connection makes :memory: semantics honest:
 		// every method sees the same database for this DB's lifetime.
 		d.SetMaxOpenConns(1)
 		d.SetMaxIdleConns(1)
+		// Pin one idle handle to the same shared-cache memory DB so a canceled
+		// query discarding d's connection never destroys the database.
+		keepAlive, err = sql.Open("sqlite", dsn)
+		if err != nil {
+			_ = d.Close()
+			return nil, fmt.Errorf("open %s keepalive: %w", path, err)
+		}
+		keepAlive.SetMaxOpenConns(1)
+		keepAlive.SetMaxIdleConns(1)
+		if err := pingSQLite(keepAlive); err != nil {
+			_ = keepAlive.Close()
+			_ = d.Close()
+			return nil, fmt.Errorf("ping %s keepalive: %w", path, err)
+		}
 	}
 	if err := pingSQLite(d); err != nil {
+		if keepAlive != nil {
+			_ = keepAlive.Close()
+		}
 		_ = d.Close()
 		return nil, fmt.Errorf("ping %s: %w", path, err)
 	}
 	if migrate {
 		if err := runMigrations(d); err != nil {
+			if keepAlive != nil {
+				_ = keepAlive.Close()
+			}
 			_ = d.Close()
 			return nil, fmt.Errorf("apply migrations: %w", err)
 		}
 	}
-	return &DB{db: d}, nil
+	return &DB{db: d, keepAlive: keepAlive}, nil
 }
 
 func pingSQLite(database *sql.DB) error {
@@ -253,7 +279,11 @@ func (s *DB) Close() error {
 		return nil
 	}
 	s.closeOnce.Do(func() {
-		s.closeErr = s.db.Close()
+		err := s.db.Close()
+		if s.keepAlive != nil {
+			err = errors.Join(err, s.keepAlive.Close())
+		}
+		s.closeErr = err
 	})
 	return s.closeErr
 }

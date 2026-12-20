@@ -322,6 +322,7 @@ test-jail-expect-absent:
 	tmp=$$(mktemp -d) || exit 1; \
 	trap 'rm -rf "$$tmp"' 0; \
 	st="$$tmp/status"; json="$$tmp/raw.jsonl"; errlog="$$tmp/stderr"; log="$$tmp/rendered.log"; fail=0; \
+	go mod download || { echo "test-jail-expect-absent: go mod download failed" >&2; exit 1; }; \
 	{ MATRIX_CONFIG="$$cfg" go test -json -race -count=1 -timeout=10m -tags=jail_e2e ./src/gate/cmd/sshgate-gate -v -run '^TestJailExpectAbsent$$'; echo $$? > "$$st"; } 2>"$$errlog" | tee "$$json" >/dev/null; tee_st=$$?; \
 	[ -f "$$st" ] && [ "$$(cat "$$st")" = 0 ] && [ "$$tee_st" = 0 ] || fail=1; \
 	go run ./scripts/jailmut -render-json "$$json" > "$$log" || fail=1; \
@@ -712,6 +713,7 @@ test-fidelity:
 	tmp=$$(mktemp -d) || exit 1; \
 	trap 'rm -rf "$$tmp"' 0; \
 	log="$$tmp/log"; json="$$tmp/events.jsonl"; : > "$$json"; fail=0; inv=0; \
+	go mod download || { echo "test-fidelity: go mod download failed" >&2; exit 1; }; \
 	run_fid() { \
 		inv=$$((inv + 1)); st="$$tmp/status-$$inv"; ij="$$tmp/json-$$inv"; ie="$$tmp/stderr-$$inv"; il="$$tmp/log-$$inv"; \
 		{ "$$@"; echo $$? > "$$st"; } 2>"$$ie" | tee "$$ij" >/dev/null; tee_st=$$?; \

@@ -64,7 +64,7 @@ permissions:
 jobs:
   selftests:
     name: jail-selftests-and-sdk
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -91,7 +91,7 @@ jobs:
 
   expect-absent:
     name: jail-expect-absent-ubuntu-stock
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -123,7 +123,7 @@ jobs:
 
   jail-capable-and-union:
     name: jail-nonroot-root-and-local-union
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       SSHGATE_JAIL_CI: "1"
     steps:
@@ -205,7 +205,7 @@ jobs:
 
   fidelity:
     name: jail-fidelity-nonroot-and-root
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       SSHGATE_JAIL_CI: "1"
     steps:
