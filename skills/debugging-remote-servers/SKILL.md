@@ -224,7 +224,8 @@ failures. A stopped batch can leave earlier steps applied (here, the edited
 file), so say how to roll back (`cp …app.conf.bak …app.conf`).
 
 Show the per-step output when it comes back, then run one more read
-(`systemctl status nginx`, `curl -sI http://localhost`) to confirm the fix.
+(`systemctl status nginx`, or `curl -sI http://localhost` with `network:true`
+and a one-line `reason` on default `--net=deny` pinned hosts) to confirm the fix.
 
 **Multi-line file content.** To write a file, send the content inline in the
 command (a heredoc or `printf`), never as a reference to a file you assume is
@@ -293,12 +294,13 @@ metadata (`xfer_id`, byte count) and `execution_status`.
   it needs the local Telegram signer (the hosted signer refuses transfers).
 - `the signer refused this transfer request (invalid_request)` means either a
   hosted signer is configured (no transfers) or one of the servers has no
-  transfer key on the local signer yet. The user runs
-  `sshgate xfer-register <alias>` on their machine (`sshgate xfer-status`
-  shows which servers hold transfer keys); then retry.
+  transfer key on the local signer yet. The user enrolls keys with
+  `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'` (or
+  `sshgate xfer-rotate <alias>` on an already-provisioned host;
+  `sshgate xfer-status` shows which servers hold transfer keys); then retry.
 - **Outcome rules:** a refused send means nothing was transferred (`failed_not_started`).
   If `execution_status` is `indeterminate`, the write may have landed — do not
-  re-run; ask a human to check the destination host (`sshgate status`).
+  re-run; ask a human to check the destination host (`sshgate.status`).
 
 Prefer `transfer` to `cat`-with-reveal plus a write: it keeps the value out of
 your context and the logs.
@@ -314,7 +316,7 @@ mismatch, a wrong-architecture binary or a read-only server (exit 65 is a
 deterministic binary-check refusal — do not retry). It onboards no
 new server and is never covered by a grant. The result carries `execution_status`:
 if `indeterminate`, the update may have been applied — do not re-run; ask a human
-to check the host (`sshgate status`).
+to check the host (`sshgate.status`).
 
 ## Removing a server: `revoke_server`
 
@@ -327,7 +329,7 @@ reach the server at all, and only a human can re-add it. A read-only (Tier-1)
 server is refused before any tap; a human removes it by hand
 (`sshgate revoke <alias>` prints the steps). The result carries
 `execution_status`: if `indeterminate`, the revoke may have run — do not re-run,
-and ask a human to check the host (`sshgate status`) and the registry; a revoke
+and ask a human to check the host (`sshgate.status`) and the registry; a revoke
 that failed partway may have left the server unreachable.
 
 ## Long-running tasks: launch detached, then poll
@@ -387,7 +389,7 @@ When a command does not run, `run` and `run_batch` return a structured
 | `approval_pending` | Sync wait budget ended while the approval is still pending (or busy) | Don't blindly resubmit; check `sshgate.status` and the approval thread with the user. |
 | `verdict_unknown` | Approval outcome could not be confirmed (v2 reconcile lost or v1 `run(network:true)` / reveal+network undelivered) | Don't auto-retry. Check `sshgate.status` and ask the user what they tapped. |
 | `expired_unexecuted` | Step's signature window closed before dispatch | Don't re-run blindly (`stop_do_not_retry`); check `executed_ordinals` first so earlier writes aren't duplicated. |
-| `execution_indeterminate` | Action may have run (`indeterminate`) | Don't re-run. Ask a human to check the host (`sshgate status`, and for revoke the registry). |
+| `execution_indeterminate` | Action may have run (`indeterminate`) | Don't re-run. Ask a human to check the host (`sshgate.status`, and for revoke the registry). |
 | `bad_signature` | Exit 65: signature expired or invalid (clock skew, stale approval) | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. |
 | `missing_signature` | Exit 77 on a write: the host has no signer key, or the signature was missing | Don't retry. Check `sshgate.status`; a human fixes the tier. |
 | `read_only_server` | Write to a Tier-1 server | See the read-only section above. |
@@ -395,8 +397,20 @@ When a command does not run, `run` and `run_batch` return a structured
 | `no_signer_configured` | No signer installed yet | The user runs `/sshgate:setup`. |
 | `signer_permission` | The signer runs, but this session isn't in the `sshgatesigner` group yet (normal right after the first setup) | Stop. The user logs out and back in, restarts Claude Code fully and runs `/mcp`. The daemon is not dead. |
 | `signer_unreachable` | The signer socket exists but doesn't answer | Stop. The user checks `systemctl status sshgate-signer-telegram` and `journalctl -u sshgate-signer-telegram -n 50`. |
+| `signer_incompatible` | Signer answered in an incompatible format (older pre-v0.2 signer or mismatched signed legs) | Don't retry. Check `sshgate.status`; a human upgrades the signer before the MCP. |
 | `reason_required` | Approval-gated call missing a valid one-line `reason` (1–500 bytes) | Resend with a clear one-line `reason`. |
 | `reveal_needs_reason` | `reveal=true` without a reason | Resend with a real reason. |
+| `network_needs_reason` | `network=true` without a valid one-line `reason` | Resend `run` with `network=true` and a one-line `reason`. |
+| `network_not_permitted` | Host policy does not permit this network read | Escalate: a human pins `--net=allow` via `gate doctor` or provisions Tier-2 for signed network reads. |
+| `network_unsupported_signer` | Signer does not support signed network reads (older signer or hosted signer) | Escalate: upgrade the local Telegram signer (hosted signer refuses network grants). |
+| `network_unsupported_gate` | Remote gate binary does not support this network read | Escalate: a human upgrades the remote gate (`update_gate`). |
+| `network_grant_read_only` | `network=true` aimed at a write or `systemctl`/`docker` daemon-read verb | Rephrase as a plain read without `systemctl`/`docker`; network cannot authorize a write. |
+| `network_requires_confinement` | Network read requires a working kernel read jail | Escalate: a human runs `~/.sshgate-gate/gate doctor` and restores confinement. |
+| `request_too_large` | Too many steps or command/request bytes exceed approval display limits | Split the work into smaller requests and submit one at a time. |
+| `request_unrenderable` | Command cannot be displayed safely for approval | Restructure the command (e.g. use `transfer` for key material) and resubmit. |
+| `approval_canceled` | Operator canceled the pending request (`/cancel` or `/deny_all`) | Don't resubmit; ask the user why it was canceled. |
+| `stale_target` | Registry entry changed or became unreadable after the request was built | Check `sshgate.list_servers` (and `executed_ordinals`); confirm with a human before submitting a fresh request. |
+| `executor_unavailable` | Local `sshgate-executor` unavailable, untrusted, unsupported OS, or full | Run synchronously (omit `async`), collect finished jobs via `await_approvals` if full, or ask a human to check `sshgate.status` / `scripts/install-executor.sh`. |
 
 In `run_batch`, a denied or timed-out approval returns `denied: true`, no
 results and the `denial` object; nothing ran. A gate refusal of one write

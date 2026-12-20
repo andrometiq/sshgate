@@ -130,7 +130,10 @@ An approved batch is not a landed install. Confirm with reads:
 - **Port listening** — `ss -tlnp | grep :<port>`.
 - **Logs clean** — `journalctl -u <unit> -n 40 --no-pager` — no crash loop.
 - **Health endpoint** (if the app has one) — `curl -s http://localhost:<port>/health`.
-  A plain GET `curl` is a read; a `-X POST` is a write.
+  A plain GET `curl` is classified as a read (a `-X POST` is a write), but on
+  default `--net=deny` pinned hosts ordinary jailed reads have no network — pass
+  `network:true` and a one-line `reason` on `sshgate.run` (or verify on a host
+  pinned `net=allow`).
 
 Report what each check showed. If a check fails, go to failure handling below —
 don't paper over it.

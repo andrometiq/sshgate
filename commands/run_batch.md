@@ -55,11 +55,15 @@ Pass `stop_on_error=true` to stop at ANY command's non-zero exit, or
 `stop_on_error=false` to run every command regardless; do either only if
 the user asks. Commands after the stop are marked `skipped: true`.
 
-The tool also accepts `max_output_bytes`: a cap applied to each command's
-stdout and stderr separately (default 262144; `0` = no cap). A capped
-stream ends with `[...truncated <dropped> of <total> bytes]`. `run_batch`
-never reveals secrets; a reveal is single-command only (see
-`/sshgate:run`).
+The tool also accepts `max_output_bytes` (a cap applied to each command's
+stdout and stderr separately; default 262144, `0` = no cap, refused with
+`async:true`; a capped stream ends with
+`[...truncated <dropped> of <total> bytes]`) and `async` (Linux-only via
+`sshgate-executor`: when `true` on a write batch, submits asynchronously and
+returns a `request_id` immediately for `await_approvals`; ignored on all-read
+batches; refused with `max_output_bytes:0`). `run_batch` never reveals secrets
+and refuses `network:true` — reveals and network reads are single-command only
+(see `/sshgate:run`).
 
 The tool classifies each command:
 - Read → executes immediately, no approval (inside the kernel read jail on
@@ -161,8 +165,10 @@ them out per command instead of treating them as a generic command failure:
   to the user. (On a signed step, stderr is not execution evidence, so exit 77
   with this line still counts as executed with `read_jail_unavailable`
   remediation and no retry advice.) The result's stderr contains
-  `gate: read jail unavailable`. (Inside a batch there is no per-command
-  `denial` object for this; the stderr line is the signal.) Do NOT retry and
+  `gate: read jail unavailable`, and the batch-level `denial` is populated with
+  `verdict_class: "read_jail_unavailable"` and `denial.diagnostic` (preserving
+  any `"may have started"` warning independent of output caps) when no earlier
+  refusal was already recorded. Do NOT retry and
   do NOT tell the user to add a signer: reads on that host are refused the
   same way until the host is fixed. Ask a human to run
   `~/.sshgate-gate/gate doctor` on the host from their own shell; it

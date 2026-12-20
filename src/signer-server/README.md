@@ -215,7 +215,7 @@ fingerprint, validity, tally, voters, and final audit rows.
 - TLS termination, DNS, backups, and log shipping remain operator responsibilities.
 - `SIGNER_SERVER_REQUIRED_APPROVALS` sets the positive N copied into each new request. The installer rejects a fresh roster that cannot satisfy N after self-approval policy is applied. There is no operator-facing policy-management screen yet.
 - The machine plane uses one shared bearer token. Per-client keys and cryptographic client-to-operator binding are follow-up work.
-- Hosted standing grants, secret reveal, box-to-box transfer, and transfer-key registration fail closed; use the local Telegram signer for those features. In practice the agent's `request_grant`, `transfer` and `run` with `reveal=true` are refused under the hosted backend, and so is `sshgate xfer-register`.
+- Hosted standing grants, secret reveal, signed network reads (`run` with `network=true`), box-to-box transfer, and transfer-key registration fail closed; use the local Telegram signer for those features. In practice the agent's `request_grant`, `transfer`, `run` with `reveal=true`, and signed `run` with `network=true` are refused under the hosted backend, and so is `sshgate xfer-register`.
 - WebAuthn registration is supported by the authenticated API, while the minimal reference UI focuses on login and approval. TOTP bootstrap is the complete default path.
 - `/healthz` is liveness, not dependency readiness; production monitoring should also exercise an authenticated workflow.
 

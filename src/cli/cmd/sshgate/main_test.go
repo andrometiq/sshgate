@@ -3,6 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
@@ -142,5 +146,66 @@ func TestRunAddProvisionBusyExit75(t *testing.T) {
 	}
 	if code := run([]string{"add", "srv", "u@10.0.0.1"}); code != 75 {
 		t.Fatalf("run(add) with ErrProvisionBusy = %d; want 75", code)
+	}
+}
+
+// TestDocsCLISubcommandsExist prevents docs, slash commands, and skills from
+// prescribing nonexistent `sshgate <subcommand>` invocations (e.g. `sshgate status`
+// when only MCP `sshgate.status` / `/sshgate:status` exists).
+func TestDocsCLISubcommandsExist(t *testing.T) {
+	t.Parallel()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// src/cli/cmd/sshgate -> repo root is ../../../..
+	root := filepath.Clean(filepath.Join(wd, "..", "..", "..", ".."))
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatalf("cannot locate repo root from %s: %v", wd, err)
+	}
+
+	known := map[string]bool{
+		"pubkey":        true,
+		"add":           true,
+		"revoke":        true,
+		"xfer-register": true,
+		"xfer-rotate":   true,
+		"xfer-status":   true,
+		"help":          true,
+		"-h":            true,
+		"--help":        true,
+	}
+
+	var files []string
+	for _, rel := range []string{"README.md", "AGENTS.md"} {
+		files = append(files, filepath.Join(root, rel))
+	}
+	for _, pat := range []string{
+		filepath.Join(root, "commands", "*.md"),
+		filepath.Join(root, "skills", "*", "SKILL.md"),
+	} {
+		matches, err := filepath.Glob(pat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, matches...)
+	}
+
+	re := regexp.MustCompile("`sshgate[\\s]+([A-Za-z0-9_-]+)")
+	for _, p := range files {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+			sub := m[1]
+			if strings.HasPrefix(sub, "<") {
+				continue
+			}
+			if !known[sub] {
+				rel, _ := filepath.Rel(root, p)
+				t.Errorf("%s references unknown CLI subcommand `sshgate %s` (valid: pubkey, add, revoke, xfer-register, xfer-rotate, xfer-status, help)", rel, sub)
+			}
+		}
 	}
 }

@@ -50,13 +50,15 @@ item 2 (#76 approval-assist and #65 asynchronous approval lifecycle).
   Fedora 41 actual ABI 5 SELinux Enforcing, Debian 13 actual ABI 6, Arch Linux
   ABI 11).
 - **Durable v2 approval lifecycle, review cards, and Telegram queue controls
-  (#65, Phases A–D).** Approval-gated operations (`run` writes/reveals/`network:true`
-  reads, `run_batch` with writes, `revoke_server`, `request_grant`, `update_gate`,
+  (#65, Phases A–D).** Approval-gated operations (`run` writes/reveals,
+  `run_batch` with writes, `revoke_server`, `request_grant`, `update_gate`,
   `transfer`) now create durable approval records (file-backed with single-owner
-  directory `flock` on the local signer; SQLite migrations 7–8 on the hosted
+  directory `flock` on the local signer; SQLite migrations 7–9 on the hosted
   signer), mint short-lived signatures only at claim time (sign-at-claim), support
   `Get` reconciliation after lost replies, and enforce dual wall-clock + monotonic
-  elapsed-time bounds. Review cards display redacted command views (`RedactSpans`,
+  elapsed-time bounds. Signed `run(network:true)` reads stay on the volatile v1
+  `Sign` route (local Telegram signer only; refused on hosted). Review cards
+  display redacted command views (`RedactSpans`,
   hidden-byte counts, and SHA-256 digests of the exact original command bytes)
   with fail-closed `request_unrenderable` and `request_too_large` bounds (32
   steps, 4 KiB per command, 24 KiB total). Adds Telegram `/pending`, `/renotify`,
@@ -80,7 +82,7 @@ item 2 (#76 approval-assist and #65 asynchronous approval lifecycle).
   on `run` and `run_batch`, backed by an authenticated `src/mcp/execclient`
   client (`SO_PEERCRED` + `0700` same-user socket dir check before any byte is
   sent; configured via optional `SSHGATE_EXECUTOR_SOCK`, Linux-only). Added
-  `executor_unavailable` denial (21 pinned verdict classes, including
+  `executor_unavailable` denial (27 pinned verdict classes, including
   `executor_full` remedy), executor probing in `status`, and OQ2 rejection of
   `async:true` with `reveal:true`.
 - **Gate support for per-read signed network grants** (read jail #22 P4.2). A
@@ -194,12 +196,24 @@ item 2 (#76 approval-assist and #65 asynchronous approval lifecycle).
   allow-pinned envelopes, `run_batch` with writes, `revoke_server`,
   `request_grant`, `update_gate`, `transfer`) now requires a non-empty one-line
   `reason` (1–500 bytes), surfaced to the human approver as requester-supplied
-  unverified intent; omitting it fails locally (`reason_required`,
+  unverified intent (on an allow-pinned host without `reveal`, `network:true`
+  still validates `reason` locally even though it runs via the unsigned envelope
+  and reaches no approver); omitting it fails locally (`reason_required`,
   `network_needs_reason`, or `reveal_needs_reason`). Plain reads need no reason.
-- **Mandatory signer-first upgrade order and hosted migrations 7–8.** Upgrade
-  `sshgate-signer-telegram` (or `sshgate-signer-server`, which applies SQLite
-  migrations 7–9) **before** upgrading `sshgate-mcp`; a v0.2.0 MCP client talking
-  to a pre-v0.2 signer refuses writes with `signer_incompatible`.
+- **Mandatory signer-first upgrade order, private-DM Telegram requirement, and
+  hosted migrations 7–9 (breaking).** Back up the hosted SQLite database before
+  upgrading, and upgrade `sshgate-signer-telegram` (or `sshgate-signer-server`,
+  which applies SQLite migrations 7–9) **before** upgrading `sshgate-mcp`; a
+  v0.2.0 MCP client talking to a pre-v0.2 signer refuses writes with
+  `signer_incompatible`, and during the brief window where a pre-v0.2 MCP talks
+  to a v0.2 signer a legacy v1 `request_grant` will not auto-sign legacy v1
+  `sign` calls. On the local Telegram signer, v2 approvals require the allowed
+  user's private DM chat — operators who linked a group chat in 0.1.x must send
+  `/start` to the bot in a private DM. See `docs/install-step-by-step.md`
+  ("Upgrading from 0.1.x") for the full upgrade sequence.
+- **Minimum Go toolchain bumped to Go 1.26 (`go1.26.12`) and
+  `golang.org/x/crypto v0.56.0`.** Clears all Go stdlib and `x/crypto/ssh`
+  `govulncheck` advisories and updates the reproducible `dist/gate` toolchain.
 - **MCP Registry namespace and repository URLs cut to `andrometiq`.** Updated
   `server.json` (`io.github.andrometiq/sshgate`), `.claude-plugin/plugin.json`,
   `packaging/mcpb/manifest.json`, and `Makefile` `verify-dist` to point at
@@ -228,11 +242,11 @@ item 2 (#76 approval-assist and #65 asynchronous approval lifecycle).
     argument; `systemctl` `--type`, `--state`, `--lines` or `--property` on a
     verb that does not use them, and list values such as `--type=service,socket`
     or `--state=a,b`.
-- **Hosted signer: schema version 9 (`totp_lockout`)**, applied at the first
-  start. An older binary refuses a version-9 database. To go back, stop the
-  service, run `DROP TABLE totp_lockout; DELETE FROM schema_migrations WHERE
-  version = 9;` against the database, then install the older binary; every
-  lock is lost.
+- **Hosted signer: schema versions 7–9 (`approvals_v2` and `totp_lockout`)**,
+  applied at the first start. An older binary refuses a v0.2.0 database. Take a
+  SQLite backup before upgrading; to roll back to 0.1.x, stop the service,
+  restore the pre-upgrade database backup, and install the older binary (every
+  v2 approval record and TOTP lockout state created after the upgrade is lost).
 - **Integrator note for embedders of `pkg/signerkit` (E23).** Custom
   `AuditSink` implementations consuming approval-lifecycle events must check
   the optional `Approval` (`*approvalplan.AuditMetadata`) field:

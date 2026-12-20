@@ -35,8 +35,21 @@ reads, or `reveal_needs_reason` for `reveal:true`).
 The tool also accepts optional inputs this slash command does not set on
 its own. Use them only when the user asks:
 - `max_output_bytes` — per-call cap on each of stdout and stderr. The
-  default is 262144 (256 KiB); `0` means no cap. A capped stream ends with
+  default is 262144 (256 KiB); `0` means no cap (`0` is refused when
+  `async:true`). A capped stream ends with
   `[...truncated <dropped> of <total> bytes]`.
+- `network` + `reason` — allow network access for one read on a jailed host
+  (ordinary jailed reads have no network by default). On a capable host pinned
+  `net=allow` (without `reveal`), this uses the pin-authorized confined-network
+  envelope without signing; otherwise it requests a per-read signed network
+  grant (local Telegram signer only, never covered by a standing grant). Always
+  requires a non-empty one-line `reason` (1–500 bytes). Refused for writes and
+  `systemctl`/`docker` daemon-read verbs.
+- `async` — Linux-only (`sshgate-executor` user service). When `true` on a
+  write, submits the approval asynchronously and returns a `request_id`
+  immediately (collect results with `await_approvals` or inspect with
+  `list_pending_approvals`). Ignored on plain reads; refused with
+  `reveal:true`, `network:true`, or `max_output_bytes:0`.
 - `reveal` + `reason` — run this one command with output redaction turned
   off, so raw secret values reach the agent. It always needs its own
   Telegram approval (even for a read) and `reason` must be non-empty; the

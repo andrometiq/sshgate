@@ -807,6 +807,50 @@ summary.
 
 ---
 
+## Upgrading from 0.1.x
+
+v0.2.0 introduces durable v2 approvals and requires a **signer-first** upgrade
+order: a v0.2.0 `sshgate-mcp` talking to a 0.1.x signer refuses writes with
+`signer_incompatible`.
+
+1. **Pull and rebuild locally** (stages the verified `dist/gate` binary alongside
+   the updated `sshgate`, `sshgate-mcp`, `sshgate-signer-telegram`, and Linux
+   `sshgate-executor` binaries):
+
+   ```bash
+   cd ~/src/SSHGate   # your clone path
+   git pull
+   make install-local
+   ```
+
+2. **Upgrade and restart the signer first** (idempotent; preserves your existing
+   master signing key, config, and Telegram token):
+
+   ```bash
+   sudo ./scripts/install.sh
+   ```
+
+   *(If you run the engineering hosted `sshgate-signer-server`, take a SQLite
+   backup first — v0.2.0 applies migrations 7–9, and rolling back requires
+   restoring the pre-upgrade database backup.)*
+
+3. **Private DM required for Telegram v2 approvals:** if your 0.1.x install was
+   linked to a Telegram group chat, open a **private DM** with your bot and send
+   `/start` (v2 approvals and `/pending`/`/cancel`/`/deny_all`/`/renotify` refuse
+   non-private chats).
+4. **Relaunch your MCP client** (fully quit and restart Claude Code / Codex /
+   Gemini CLI / Antigravity) so it spawns the updated `sshgate-mcp`, then run
+   `/sshgate:status` (or `sshgate.status`) to confirm signer health.
+5. **Update each Tier-2 remote gate** via `sshgate.update_gate(alias, reason)`
+   (approve the SHA-256 on Telegram after verifying against
+   `dist/gate/sshgate-gate-linux-amd64.sha256`). On any host that carried a
+   0.1.x `jail-floor` file with no `jail` pin, run `~/.sshgate-gate/gate doctor --pin --net=deny`
+   (or remove `jail-floor`) so reads resume cleanly.
+6. *(Optional, Linux only)* Install or upgrade the async executor service as
+   your login user: `scripts/install-executor.sh`.
+
+---
+
 ## Troubleshooting
 
 **`systemctl status sshgate-signer-telegram` shows `failed`.**

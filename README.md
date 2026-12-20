@@ -247,7 +247,7 @@ marked as unverified); plain reads need none.
 
 Admin (`revoke_server`, `update_gate`) and `transfer` results carry `execution_status`:
 `indeterminate` means the action may have run — do not re-run it; ask a human to check the host
-(`sshgate status`, and for revoke the registry). A refused `transfer` send means nothing was
+(`sshgate.status`, and for revoke the registry). A refused `transfer` send means nothing was
 transferred, and a `revoke_server` that failed partway may have left the server unreachable.
 
 Adding a server is **not** an agent tool. Provisioning uses the human-only `sshgate` CLI
@@ -268,15 +268,31 @@ phone notification is sent.
 `run(alias="prod-db", command="systemctl restart nginx", reason="Restart nginx after config update")` and your phone shows:
 
 ```
-🔐 SSHGate approval — prod-db
+🔐 SSHGate approval review — PART 1/1
+Request: <id> · Card: <handle> · Plan: <hash-prefix>
+Record: <record-handle>
+Requester: local:<user>
+Submitted: <timestamp>
+Expires: <timestamp>
+Contents: 1 signed write(s)
+Agent-stated reason (unverified):
+│ Restart nginx after config update
 
-1 command queued:
-1. systemctl restart nginx
+1. prod-db (write) — sha256=<digest>
+Exact command (no hidden bytes):
+│ systemctl restart nginx
+```
 
-Request ID: …
-Expires in …
+Followed by the decision card (carrying the full plan hash, optional AI advisory when enabled, and buttons):
 
-[✓ Approve all]   [✗ Deny]
+```
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
+Request: <id> · Card: <handle>
+Plan hash: <sha256>
+Expires: <timestamp>
+
+[✓ Approve all displayed commands]   [✗ Deny]
 ```
 
 **Several writes, one tap.** *"Update the nginx config and reload it."* The agent sends the config
@@ -411,7 +427,7 @@ never approve a mismatch.
 - `make test-jail`: the read jail's acceptance matrix. It needs a host with unprivileged user
   namespaces and Landlock, and fails rather than skips when they are missing. CI runs it as the
   `jail` workflow.
-- `make test-jail-mutate MUTATE=<ids>`: removes one jail protection at a time (195 in total) and
+- `make test-jail-mutate MUTATE=<ids>`: removes one jail protection at a time (222 in total) and
   requires a named test to catch each removal, proving each protection is load-bearing.
 - `verify-gate` (CI) and `make verify-dist`: check that the committed gate binary is exactly what
   the source builds.

@@ -54,12 +54,12 @@ If the tool returns an error or non-succeeded `execution_status`, surface it
 verbatim. Common failure modes — surface but do not invent fixes:
 
 - **`indeterminate` (`execution_indeterminate`)** → the revoke may have run.
-  **Do NOT re-run.** Ask a human to check the host (`sshgate status`) and the
+  **Do NOT re-run.** Ask a human to check the host (`/sshgate:status`) and the
   local registry (`~/.config/sshgate/servers.json`).
 - **Failed partway** → a revoke that failed after dispatch may have left the
   server unreachable (for example, `authorized_keys` modified before cleanup
-  finished). Do not blindly re-run; ask a human to check the host (`sshgate
-  status`) and the registry.
+  finished). Do not blindly re-run; ask a human to check the host
+  (`/sshgate:status`) and the registry.
 - **Read-only (Tier 1) server** → refused before any tap. A Tier-1 gate
   has no signer pubkey, so it could never verify a signed revoke. A human
   removes it by hand; `sshgate revoke <alias>` (the human CLI) prints the

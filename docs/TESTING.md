@@ -60,6 +60,11 @@ All the make targets that run tests or checks:
 | `make test-jail-mutate MUTATE=<IDs>` | the mutation proof: removes protections and checks a named test catches each (§12) | as `test-jail` (root lane: run it as root) | when you add or touch a jail protection |
 | `make test-srcmut SRCMUT=<IDs>`, `make selftest-srcmut` | overlay-based source-mutation runner and self-tests (`scripts/srcmut/sets/`) | clean HEAD | when adding/changing guarded rules (§13.3) |
 | `make test-fidelity-smoke` | compares jailed and unjailed output of `ps`, `top`, `pgrep`, `ss` | as `test-jail`, plus a reachable Docker daemon and the `sqlite3` and `git` CLIs (a missing tool fails as `SETUP:`) | jail changes |
+| `make test-fidelity`, `selftest-fidelity` | full read-jail fidelity suite (`internal/fidelity`) covering core tools, daemons, Go CLIs, and 50 MiB streams; `selftest-fidelity` validates the runner/judge | as `test-jail` plus full fidelity tooling (`kubectl`, `docker`, `sqlite3`, `git`, `dig`, etc.) | jail / matrix changes |
+| `make test-jail-expect-absent` | proves stock Absent hosts (e.g. Ubuntu 24.04 with AppArmor `clamp=1` and no profile) run classifier-only unpinned and fail closed pinned/networked across all 7 leaves | Absent Linux host | matrix / Absent changes |
+| `make test-jail-matrix`, `selftest-jailmatrix` | orchestrated distro-matrix jail runner (`scripts/jailmatrix`) and its contract self-tests | target distro VM/host | release / matrix verification |
+| `make check-readsafe-closure` | verifies the 23-filesystem positive no-delegation read-safe inventory closure against `src/gate/confine` | — | read-safe FS changes |
+| `make test-install-smoke` | headless cold-install smoke for installer scripts | — | installer changes |
 | `make selftest-testjail`, `make selftest-jailmut` | self-tests of the jail test runner and the mutation harness | — | when you change the jail test tooling |
 
 The standing gates are also listed in `docs/E2E-TEST-STRATEGY.md`. The rule of
@@ -756,8 +761,7 @@ protections are in `phase4_registry_test.go`, both in `src/gate/confine`. The re
 they now use real signed grants. `TestGateBinaryNetGrant` uses the production gate and
 host-key loader: unjailed controls can change a file and connect to loopback; jailed grant
 and envelope reads cannot change the file, and only the grant connects on an unpinned host.
-The runner requires PASS lines for both Phase-4 roots and this binary test. Root and FUSE
-legs remain owed at the Phase-4 phase-end; the non-root results do not complete that gate.
+The runner requires PASS lines for both Phase-4 roots and this binary test. Both non-root and root Phase-4/6/7 lanes and FUSE legs are verified across the VM matrix.
 
 Some fast checks need no jail at all:
 
@@ -775,7 +779,7 @@ explicitly when you change them.
 
 Every protection in the jail (a mount flag, a Landlock right, a seccomp rule, a
 self-check, a cleanup step) has an ID such as `P-LL-FS` in the registry
-(`src/gate/confine/protections_test.go`; 195 protections today) and a hook,
+(`src/gate/confine/protections_test.go`; 222 protections today) and a hook,
 `jailmut.On("P-LL-FS")`, at the exact line that applies it. In a normal build the
 hook is a constant `false` and does nothing. `make test-jail-mutate
 MUTATE=P-LL-FS` rebuilds the tests with the `jail_mutation` build tag and that ID

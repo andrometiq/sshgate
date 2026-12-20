@@ -32,26 +32,32 @@ The current target requires all of these checks:
    fake-secret test fixtures on other branches from failing an unrelated push.
    Install gitleaks before pushing; the target warns loudly if it is absent.
 5. `make build` — a clean `go build` of every binary.
-6. `make verify-dist` — the fast verified-release-channel checks: the committed
+6. `make verify-darwin-build` — cross-compiles the laptop binaries and
+   `sshgate-signer-server` for `darwin/amd64` and `darwin/arm64` so Linux-only
+   symbols cannot silently break macOS installs.
+7. `make verify-dist` — the fast verified-release-channel checks: the committed
    `dist/gate` binary still matches its published `.sha256`, and `VERSION` is a
    single clean line. (The reproducible source↔binary rebuild is CI's job —
    `verify-gate.yml`.)
-7. `make verify-versions` — builds the MCP, local Telegram signer, and hosted
+8. `make verify-versions` — builds the MCP, local Telegram signer, and hosted
    signer (plus the Linux executor) with their release stamps and confirms each
    `--version` equals `VERSION`.
-8. `make verify-repro` — builds the gate twice with the shared flag set into
+9. `make verify-repro` — builds the gate twice with the shared flag set into
    throwaway paths and fails if the two hashes differ, catching flag-set
    nondeterminism regressions before push.
-9. `make verify-no-sqlite-local` — confirms the local Telegram signer does not
-   link the hosted SQLite implementation.
-10. `make verify-no-humanauth-local` — confirms the local Telegram signer does
-    not link the hosted WebAuthn/TOTP stack.
+10. `make verify-no-sqlite-local` and `make verify-no-humanauth-local` — confirm
+    the local Telegram signer does not link the hosted SQLite or WebAuthn/TOTP
+    stacks.
+11. `make verify-gate-closure`, `make verify-mcp-closure`,
+    `make verify-lifecycle-closure`, and `make verify-executor-closure` — TCB
+    import-graph checks keeping approval lifecycle, `signerkit`, SQLite, and
+    human-auth packages out of binaries that must not link them.
 
 ## `make e2e` — after a large build / before a release (needs Docker)
 
 Runs everything in `preflight`, then:
 
-11. `make test-integration` — `go test -count=1 -p=1 -race -tags=integration
+12. `make test-integration` — `go test -count=1 -p=1 -race -tags=integration
     ./internal/redteam ./tests/integration/... -timeout=300s -v`. It runs
     uncached and serially because both package groups own host port 2222; they
     cannot safely run in parallel. It boots a real `linuxserver/openssh-server`
@@ -63,12 +69,12 @@ Runs everything in `preflight`, then:
     It does **not** prove the kernel read jail: the container is not set up to
     give the gate unprivileged user namespaces, so reads there may run
     unconfined. The jail has its own checks, below.
-12. `make smoke` — `scripts/smoke-fresh-install.sh`. The headless fresh-user
+13. `make smoke` — `scripts/smoke-fresh-install.sh`. The headless fresh-user
     regression: spawns `sshgate-mcp` with an empty `HOME` (no config, no key)
     and asserts it reaches `ready` instead of hard-exiting. Guards the
     chicken-and-egg bug where the server refused to start before `/sshgate:setup`
     created the key, leaving a fresh read-only user with a dead tool surface.
-13. `make test-journey` — `scripts/test-journey.sh`, the installed user journey
+14. `make test-journey` — `scripts/test-journey.sh`, the installed user journey
     described below. Missing infrastructure or a scheduled scenario is a failure.
 
 ## Installed user journey (disposable runner only)
@@ -138,7 +144,7 @@ features reports failure, not a false green.
 - `make test-jail-root` — the same matrix run as root (run it with `sudo`),
   for a server whose SSH user is root.
 - `make test-jail-mutate MUTATE=<ids>` — mutation proof: each ID removes one
-  jail protection (195 in all) and a named test must catch the change. Run
+  jail protection (222 in all) and a named test must catch the change. Run
   the IDs a change touches.
 - `make test-fidelity-smoke` — runs common read commands (`ps`, `ss`, `df`,
   `git`, `journalctl`, …) inside the jail and checks each one either behaves

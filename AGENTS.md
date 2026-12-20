@@ -82,7 +82,7 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
 - **Admin and transfer `execution_status`:** `revoke_server`, `update_gate` and `transfer`
   results carry `execution_status`.
   - `indeterminate` means **may have run**: do not re-run; ask a human to check the host
-    (`sshgate status`, and for revoke the registry).
+    (`sshgate.status`, and for revoke the registry).
   - A refused `transfer` send means nothing was transferred.
   - A `revoke_server` that failed partway may have left the server unreachable.
 - **Phantom-live grant.** If `request_grant` errors or times out, the grant may still be live.
@@ -118,8 +118,8 @@ the `sshgate` CLI (installed to `~/go/bin/sshgate` by `make install-local`):
    materials. If an attempt hits an active lock (exit 75) or uncertain remote outcome, do NOT retry
    automatically — inspect `~/.sshgate-provision.lock/owner.json` on the host.
 
-Transfer keys are enrolled the same way: `sshgate xfer-register <alias>` (`xfer-rotate` to
-re-key, `xfer-status` for tier, on-host keys and fingerprint). If asked to add a server or enrol
+Transfer keys are enrolled the same way: `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'`
+(`xfer-rotate <alias>` to re-key an existing host, `xfer-status` for tier, on-host keys and fingerprint). If asked to add a server or enrol
 a transfer key, don't try; give the user these CLI steps. If `sshgate add` fails on their side,
 have them check the host's `/var/log/auth.log` and that the key line was pasted first.
 
@@ -181,7 +181,8 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
     `gate doctor --pin --net=deny` (or `--net=allow`). Details: `docs/THREAT-MODEL.md`.
 - `transfer` failing with `the signer refused this transfer request (invalid_request)`: on a local
   signer that endpoint has no transfer key yet (hosted signers serve no transfers). The user runs
-  `sshgate xfer-register <alias>` (`sshgate xfer-status` checks), then you retry.
+  `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'` (or `sshgate xfer-rotate <alias>`
+  on an existing host; `sshgate xfer-status` checks), then you retry.
 
 ## Signer problems: when to stop
 
@@ -199,8 +200,8 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
 - Read `docs/BUILD-PLAN.md` before starting any development work. It is the committed build
   order: work items and their steps run top to bottom, and each step has its own acceptance.
   Its "Release v0.2" section records what is implemented and verified (Work Item 2 and `#22`
-  Phases 1–7 on `feat/76-65-approval-lifecycle`, ready for v0.2.0 cut pending owner push/tag
-  sign-off) and the ordered next steps. `docs/plans/v0.2/` holds the detailed plans.
+  Phases 1–7, merged on `main` and ready for v0.2.0 push/tag pending owner sign-off) and the
+  ordered next steps. `docs/plans/v0.2/` holds the detailed plans.
 - Take the first step that is not `done` and whose dependencies are done. Don't start work that
   is not in the plan; unscheduled ideas live in `docs/ROADMAP.md`.
 - When a step lands, set its status to `done` in the same commit. A change to the order or
@@ -235,7 +236,7 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
 
 ## Layout
 
-- `src/`: Go packages: `gate`, `mcp`, `signer`, `signer-server`, `cli/cmd/sshgate` (the CLI),
+- `src/`: Go packages: `gate`, `mcp`, `executor`, `signer`, `signer-server`, `cli/cmd/sshgate` (the CLI),
   plus the policy*, *wire, classify, redact, xfer, hostkey and gatever packages.
 - `pkg/signerkit/`: shared signer core. `internal/`: internal libraries. `cmd/gate-redteam/`:
   the gate red-team tool.

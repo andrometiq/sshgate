@@ -41,20 +41,16 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 
 ### Release v0.2: status 2026-12-20
 
-This section tracks the current status of v0.2 across `main` and the v0.2
-integration branch `feat/76-65-approval-lifecycle`. All planned v0.2 code,
-verification, and release-cut prep on `feat/76-65-approval-lifecycle` are
-complete and ready for local merge to `main` (unpushed and untagged until owner
-sign-off).
+This section tracks the current status of v0.2 on `main`. All planned v0.2
+code, verification, release-cut prep, and cross-model release-readiness audit
+fixes are merged on `main` (unpushed and untagged until owner sign-off).
 
-**What is built and verified.**
-- **`main`** holds v0.1.6 plus the merged and VM-verified #22 Phases 3 and 4
-  (admitted daemon reads, per-read signed network grants, `SSHGATE_READ1`
-  envelope) and the `feat/journey-e2e` test infrastructure. `main` has not been
-  pushed or tagged yet (`pub:wait` — publishes with the v0.2 cut).
-- **`feat/76-65-approval-lifecycle`** has `main` merged in and completes **all
-  of Work Item 2** (#76 approval-assist and #65 async approval lifecycle) and
-  **all of Work Item 1 (#22 Read Jail Phases 1–7)**:
+**What is built and verified on `main`.**
+- **`main`** holds the complete v0.2.0 release candidate — **all of Work Item 1
+  (#22 Read Jail Phases 1–7)** and **all of Work Item 2 (#76 approval-assist and
+  #65 async approval lifecycle)** plus `feat/journey-e2e` and the cross-model
+  release-readiness audit fixes (`go1.26.12`, `x/crypto v0.56.0`, runtime/CI/doc
+  hardening):
   - **Phase A–D (Work Item 2 complete):** `approvalplan`, `approvalwire`,
     `approvalreview`, `assist`, local `lifecycle` + durable `securestate` store
     with single-owner `flock`, `/renotify`/`/pending`/`/cancel`/`/deny_all`,
@@ -79,24 +75,26 @@ sign-off).
     immutable pre-network v0.1.6 legacy gate fixture (`tests/testdata/gate-legacy/`),
     `confine.KernelLabelEnabled = true`, complete published `read-only (kernel)`
     contract + verbatim not-covered list, `v0.2.0` version + `andrometiq/sshgate`
-    namespace + `CHANGELOG.md` `[0.2.0]`, reproducible `dist/gate` (`eefe093f...`),
+    namespace + `CHANGELOG.md` `[0.2.0]`, reproducible `dist/gate` (`fe8272cd...`
+    on `go1.26.12` + `x/crypto v0.56.0`, 0 `govulncheck` advisories),
     enabled candidate local unions + AppArmor `clamp=1` + stock-absent + fidelity
     on Arch ABI 11 & Ubuntu 24.04 ABI 4, full host `preflight` + Docker
     `test-integration` + `smoke` + `test-srcmut` (131/131) + `mcpb` repro +
     `test-journey` + installed-CLI real-SSH handoff + `SIGNER_SERVER_BOOTSTRAP_ADMIN`
-    cold-install + PII audit + independent release audit & delivery check.
+    cold-install + PII audit + 3-model release readiness audit & fixes.
 
 **Remaining before tagging v0.2.0 (owner hands / post-push):**
 1. Owner explicit sign-off to push `main`, verify remote GitHub Actions CI green
    (`tests.yml` incl. `journey`, `verify-gate.yml`, `jail.yml`), and push tag
    `v0.2.0` (triggering `release.yml` + `publish-mcp.yml`).
-2. Manual pre-tag operator checks (outside-tester cold install from `README` and
-   fresh Claude Code / Codex / Gemini CLI / live Telegram client smoke per
-   `docs/E2E-TEST-STRATEGY.md`) if desired before tagging.
+2. Operator/outside-tester cold install from `README.md` (with fresh Claude Code /
+   Codex / Gemini CLI / live Telegram smoke per `docs/E2E-TEST-STRATEGY.md`) —
+   not yet run by an external tester; owner calls whether to run pre-tag or
+   accept automated journey + container cold-install evidence for v0.2.0.
 
 **Branches.**
-- `main`: local release merge target (unpushed until owner word).
-- `feat/76-65-approval-lifecycle`: completed v0.2.0 integration branch.
+- `main`: release candidate branch holding all merged v0.2.0 work (unpushed until owner word).
+- `feat/76-65-approval-lifecycle`: historical v0.2 integration branch (merged into `main`).
 - `feat/v1.2-redactor`: standing local reference branch (never merged/deleted).
 
 **Open owner decisions.**
@@ -150,8 +148,7 @@ named, or to whoever next edits that code.
   class.
 - A Claim that answers an unexpected status reads as `signer_unreachable` with a stray-space
   message.
-- `update_gate` reads the staged binary with no size cap and sends one unsigned version probe
-  before Submit.
+- (Resolved.) `update_gate` enforces a 64 MiB staged-binary size cap (`maxStagedGateBytes`). Still sends one unsigned version probe before Submit.
 - `Runner.SyncWaitBudget`, `SSHStdin` and `Xfer` are unused in production (D55); remove them.
 - `runHandler` drops the structured output when a v2 `run` ends with an error and no Denial.
 - A definitive code on Wait (`record_corrupt`, `not_found`) maps to `signer_unreachable` while
@@ -276,9 +273,8 @@ named, or to whoever next edits that code.
   under the temp dir.
 - Hosted `claimOnce` mints before its transaction, so a busy Claim discards one signature set. It
   is never returned.
-- `Servers.Remove` persists the process's cached registry without reloading, so a concurrent add
-  can be lost (Q3 port design §6.3; planned for Phase 5 B1).
-- CI `verify-gate` fails on this branch by design until `make release-gate` at the v0.2 cut.
+- (Resolved in Phase 5 B1.) `Servers.Remove` now holds the registry lock and reloads before persisting.
+- (Resolved at v0.2.0 cut.) `dist/gate/` regenerated with `make release-gate`; `verify-gate` passes on `main`.
 - (Done.) `.gitleaks.toml` carries narrow path- and value-scoped allowlists for committed test
   fixtures so plain `make gitleaks` passes across `origin/main..HEAD`.
 - `TestHumanVoteOrdinaryWorkerLifecycle` can flake (401) under full `make test` load.
@@ -307,9 +303,9 @@ named, or to whoever next edits that code.
 - `make test-jail` on Debian 12 with an empty `GOMODCACHE`, and `sudo make test-jail-root`.
 - The journey job green on CI.
 - The phase-end reviews for Phases A–D.
-- A cold install by an outside tester. It also sets `SIGNER_SERVER_BOOTSTRAP_ADMIN`, signs in as
-  the admin, cancels one request, and finds the `account roster:` line in
-  `journalctl -u sshgate-signer-server`.
+- A cold install by an outside tester (or owner sign-off accepting the automated
+  `test-journey` + `SIGNER_SERVER_BOOTSTRAP_ADMIN` cold-install receipts above,
+  which already verify admin sign-in, cancel, and the `account roster:` journal line).
 - A final independent review of the full diff.
 - The "before the first tag" items in "How to cut v0.2" below.
 - Tag only on the owner's word.
@@ -351,9 +347,7 @@ Before the first tag (v0.2's, or v0.1.6's if that is tagged first):
   cross-builds those four with `GOOS=darwin` and `CGO_ENABLED=0`, and must pass.
 
 **How to resume.**
-1. `git checkout feat/76-65-approval-lifecycle` (or a worktree of it). Read this section, then
-   `wave3-lanes.md` §2–§3 and its closing rulings, `wave3-gap-rulings.md` (above all its last
-   section) and the design of the lane you take.
+1. `git checkout main`. Read this section and "Remaining before tagging v0.2.0" above.
 2. `make vet && make test` to confirm the tip is green. Run nothing else heavy at the same time
    (see the lifecycle risk above).
 3. Follow [TESTING.md §13](TESTING.md#13-working-in-parallel-worktrees): one shared test lock,
@@ -365,13 +359,15 @@ Before the first tag (v0.2's, or v0.1.6's if that is tagged first):
 
 ### Shipped baseline
 
-The eleven-tool MCP surface (`run`, `run_batch`, `list_servers`, `status`, `ping`,
-`revoke_server`, `request_grant`, `revoke_grant`, `list_grants`, `update_gate`, `transfer`),
+The thirteen-tool MCP surface (`run`, `run_batch`, `list_servers`, `status`, `ping`,
+`revoke_server`, `request_grant`, `revoke_grant`, `list_grants`, `update_gate`, `transfer`,
+`await_approvals`, `list_pending_approvals`),
 human-only provisioning through the `sshgate` CLI, read-only (Tier-1) and signed-write (Tier-2)
-servers, the local Telegram signer, standing grants, secret reveal, inline output redaction,
-the verified gate-update channel, encrypted box-to-box transfer, and the hosted signer
-foundation (Tier-3), whose remaining release gates are tracked in [ROADMAP.md](ROADMAP.md). See
-[README.md](../README.md) and [design.md](design.md).
+servers, the local Telegram signer, optional Linux `sshgate-executor` async execution, durable v2
+approvals with optional AI advisory assist, standing grants, secret reveal, inline output
+redaction, the verified gate-update channel, encrypted box-to-box transfer, the `read-only (kernel)`
+read jail, and the hosted signer foundation (Tier-3), whose remaining release gates are tracked in
+[ROADMAP.md](ROADMAP.md). See [README.md](../README.md) and [design.md](design.md).
 
 ### The read jail (#22), Phase 1
 
@@ -1062,7 +1058,7 @@ Status: done.
 
 ### Phase 7: turn the label on
 
-**P7.1 — Enable `read-only (kernel)`.** Status: done (2026-12-20; `confine.KernelLabelEnabled = true`, immutable pre-network v0.1.6 gate fixture preserved under `tests/testdata/gate-legacy/`, inverted `P-G-LABEL-SWITCH` verified across both lanes, published contract + full not-covered list in `README.md`/`docs/THREAT-MODEL.md`/MCP `serverInstructions`/`packaging/mcpb/manifest.json`, `v0.2.0` `dist/gate/sshgate-gate-linux-amd64` rebuilt reproducibly on `go1.26.4` at `eefe093fda869949bc179ee10a34d8654cc1848b50f4ebcdf367939594652da8`, and enabled candidate-mode matrix + both local phase-end unions + non-root/root fidelity green on Arch ABI 11 and Ubuntu 24.04 ABI 4 incl. stock-absent and AppArmor `clamp=1`).
+**P7.1 — Enable `read-only (kernel)`.** Status: done (2026-12-20; `confine.KernelLabelEnabled = true`, immutable pre-network v0.1.6 gate fixture preserved under `tests/testdata/gate-legacy/`, inverted `P-G-LABEL-SWITCH` verified across both lanes, published contract + full not-covered list in `README.md`/`docs/THREAT-MODEL.md`/MCP `serverInstructions`/`packaging/mcpb/manifest.json`, `v0.2.0` `dist/gate/sshgate-gate-linux-amd64` rebuilt reproducibly on `go1.26.12` + `x/crypto v0.56.0` at `fe8272cd30f70631f5beeae5e075f8d39bd99cef16dc4eb711b90dec2844207c`, and enabled candidate-mode matrix + both local phase-end unions + non-root/root fidelity green on Arch ABI 11 and Ubuntu 24.04 ABI 4 incl. stock-absent and AppArmor `clamp=1`).
 
 - *Preconditions:* P6.2 green on every matrix configuration; the full mutation union green at
   native ABI and ABI 1, non-root and root; the review of every retained read-safe filesystem
