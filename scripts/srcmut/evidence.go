@@ -24,18 +24,18 @@ type srcArtifactDigest struct {
 }
 
 type srcEntryEvidenceRecord struct {
-	EntryID     string              `json:"entry_id"`
-	EntryName   string              `json:"entry_name"`
-	Phase       string              `json:"phase"` // "baseline", "mutated", or "overlay"
-	Attempt     int                 `json:"attempt"`
-	Dir         string              `json:"dir"`
-	LauncherExit int                `json:"launcher_exit"`
-	TimedOut    bool                `json:"timed_out"`
-	ChildMissing bool               `json:"child_missing"`
-	SkippedReason string            `json:"skipped_reason,omitempty"`
-	JudgmentOK  bool                `json:"judgment_ok"`
-	JudgmentErr string              `json:"judgment_err,omitempty"`
-	Artifacts   []srcArtifactDigest `json:"artifacts"`
+	EntryID       string              `json:"entry_id"`
+	EntryName     string              `json:"entry_name"`
+	Phase         string              `json:"phase"` // "baseline", "mutated", or "overlay"
+	Attempt       int                 `json:"attempt"`
+	Dir           string              `json:"dir"`
+	LauncherExit  int                 `json:"launcher_exit"`
+	TimedOut      bool                `json:"timed_out"`
+	ChildMissing  bool                `json:"child_missing"`
+	SkippedReason string              `json:"skipped_reason,omitempty"`
+	JudgmentOK    bool                `json:"judgment_ok"`
+	JudgmentErr   string              `json:"judgment_err,omitempty"`
+	Artifacts     []srcArtifactDigest `json:"artifacts"`
 }
 
 type srcEvidenceIndex struct {

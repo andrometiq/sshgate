@@ -243,8 +243,8 @@ func verifyPrebuiltStageIGate(binPath string, wantFlags []string) error {
 	if slices.Contains(tagsList, "jail_mutation") != wantMut {
 		return fmt.Errorf("prebuilt binary jail_mutation=%v, want %v", slices.Contains(tagsList, "jail_mutation"), wantMut)
 	}
-	if wantLd != "" && !strings.Contains(gotLdflags, wantLd) {
-		return fmt.Errorf("prebuilt binary ldflags=%q missing %q", gotLdflags, wantLd)
+	if strings.TrimSpace(gotLdflags) != strings.TrimSpace(wantLd) {
+		return fmt.Errorf("prebuilt binary ldflags=%q, want %q", gotLdflags, wantLd)
 	}
 	return nil
 }

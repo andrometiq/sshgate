@@ -329,7 +329,26 @@ func environment(e entry) []string {
 	return append(env, "GOFLAGS= ")
 }
 func (r *runner) packageDeps(e entry) (map[string]bool, error) {
-	key := r.root + "\x00" + e.Package + "\x00" + e.Tags
+	var keyBuf strings.Builder
+	keyBuf.WriteString(r.root)
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(e.Package)
+	keyBuf.WriteByte(0)
+	keyBuf.WriteString(e.Tags)
+	if len(e.Env) > 0 {
+		envKeys := make([]string, 0, len(e.Env))
+		for k := range e.Env {
+			envKeys = append(envKeys, k)
+		}
+		slices.Sort(envKeys)
+		for _, k := range envKeys {
+			keyBuf.WriteByte(0)
+			keyBuf.WriteString(k)
+			keyBuf.WriteByte('=')
+			keyBuf.WriteString(e.Env[k])
+		}
+	}
+	key := keyBuf.String()
 	r.depsMu.Lock()
 	if cached, ok := r.depsCache[key]; ok {
 		r.depsMu.Unlock()

@@ -8,6 +8,8 @@ name: jail
 on:
   push:
     paths:
+      - 'src/**'
+      - 'internal/**'
       - 'src/gate/**'
       - 'src/classify/**'
       - 'src/redact/**'
@@ -32,6 +34,8 @@ on:
       - 'go.sum'
   pull_request:
     paths:
+      - 'src/**'
+      - 'internal/**'
       - 'src/gate/**'
       - 'src/classify/**'
       - 'src/redact/**'

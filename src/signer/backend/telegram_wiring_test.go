@@ -133,7 +133,6 @@ type wiringBotTransport struct{ api *legacyBotAPI }
 func (t wiringBotTransport) RoundTrip(r *http.Request) (*http.Response, error) { return t.api.Do(r) }
 
 func TestTelegramConstructorWarnsForNonPrivateLink(t *testing.T) {
-	t.Parallel()
 	original := http.DefaultTransport
 	defer func() { http.DefaultTransport = original }()
 	for _, chat := range []int64{0, 42, -42, 99} {

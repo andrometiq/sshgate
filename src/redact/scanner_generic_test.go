@@ -66,12 +66,12 @@ func TestHas3Class(t *testing.T) {
 	}{
 		{mixed3(40), true},
 		{"Abc123", true},
-		{"abc", false},          // lower only
-		{"ABC", false},          // upper only
-		{"123", false},          // digit only
+		{"abc", false},           // lower only
+		{"ABC", false},           // upper only
+		{"123", false},           // digit only
 		{hexLowerStr(40), false}, // digit+lower = 2-class
-		{"AbCdEf", false},       // upper+lower, no digit
-		{"Ab1", true},           // minimal 3-class
+		{"AbCdEf", false},        // upper+lower, no digit
+		{"Ab1", true},            // minimal 3-class
 		{"", false},
 	}
 	for _, tc := range cases {

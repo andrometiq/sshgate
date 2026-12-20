@@ -538,6 +538,23 @@ func TestHarnessShardPartitionAndMerge(t *testing.T) {
 		}
 	}
 
+	// Union SHA consistency: matching or all-empty pass; mismatch, partial, or unknown fail.
+	if err := checkUnionSourceSHAs([]harness.Report{{SourceSHA: "deadbeef"}, {SourceSHA: "deadbeef"}}); err != nil {
+		t.Fatalf("matching union SHAs failed: %v", err)
+	}
+	if err := checkUnionSourceSHAs([]harness.Report{{}, {}}); err != nil {
+		t.Fatalf("legacy empty union SHAs failed: %v", err)
+	}
+	for name, reps := range map[string][]harness.Report{
+		"mismatch": {{SourceSHA: "deadbeef"}, {SourceSHA: "cafebabe"}},
+		"partial":  {{SourceSHA: "deadbeef"}, {}},
+		"unknown":  {{SourceSHA: "unknown"}, {SourceSHA: "unknown"}},
+	} {
+		if err := checkUnionSourceSHAs(reps); err == nil {
+			t.Errorf("union %s: checkUnionSourceSHAs unexpectedly succeeded", name)
+		}
+	}
+
 	// Build-failure capture in compiled path must fail closed and retain evidence.
 	evDir := filepath.Join(t.TempDir(), "build-fail-ev")
 	store, err := newEvidenceStore(evDir, false, true, "P-BUILDFAIL")

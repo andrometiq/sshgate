@@ -44,6 +44,7 @@ func (approvalTestSnapshot) BuildSnapshot(_ context.Context, p ap.ApprovalPlanV1
 	data, err := snapshot.Encode()
 	return data, view.Reason, err
 }
+
 var (
 	hostedTemplateOnce  sync.Once
 	hostedTemplateBytes []byte

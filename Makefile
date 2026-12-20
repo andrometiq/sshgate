@@ -241,7 +241,7 @@ define jail-runner
 	tmp=$$(mktemp -d) || { echo "test-jail: mktemp failed" >&2; exit 1; }; \
 	[ -n "$$tmp" ] && [ -d "$$tmp" ] || { echo "test-jail: invalid mktemp directory" >&2; exit 1; }; \
 	trap 'rm -rf "$$tmp"' 0; \
-	log="$$tmp/log"; json="$$tmp/baseline.json"; : > "$$json"; fail=0; invocation=0; \
+	log="$$tmp/log"; json="$$tmp/baseline.json"; : > "$$json"; fail=0; \
 	go mod download || { echo "test-jail: go mod download failed" >&2; exit 1; }; \
 	run_jail_start() { \
 		idx=$$1; shift; \

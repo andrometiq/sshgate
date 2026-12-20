@@ -40,14 +40,14 @@ type legEvidenceRecord struct {
 }
 
 type evidenceIndex struct {
-	Schema     string              `json:"schema"`
-	Runner     string              `json:"runner"`
-	SourceSHA  string              `json:"source_sha"`
-	Root       bool                `json:"root"`
-	CI         bool                `json:"ci"`
-	Mutate     string              `json:"mutate,omitempty"`
-	CreatedAt  string              `json:"created_at"`
-	Records    []legEvidenceRecord `json:"records"`
+	Schema    string              `json:"schema"`
+	Runner    string              `json:"runner"`
+	SourceSHA string              `json:"source_sha"`
+	Root      bool                `json:"root"`
+	CI        bool                `json:"ci"`
+	Mutate    string              `json:"mutate,omitempty"`
+	CreatedAt string              `json:"created_at"`
+	Records   []legEvidenceRecord `json:"records"`
 }
 
 type finalStatus struct {
@@ -269,9 +269,9 @@ func (s *evidenceStore) persistJudgment(rec *legEvidenceRecord, absDir string, j
 		rec.JudgmentErr = judgeErr.Error()
 	}
 	jBytes, err := json.MarshalIndent(struct {
-		OK        bool   `json:"ok"`
-		Error     string `json:"error,omitempty"`
-		JudgedAt  string `json:"judged_at"`
+		OK       bool   `json:"ok"`
+		Error    string `json:"error,omitempty"`
+		JudgedAt string `json:"judged_at"`
 	}{
 		OK:       rec.JudgmentOK,
 		Error:    rec.JudgmentErr,

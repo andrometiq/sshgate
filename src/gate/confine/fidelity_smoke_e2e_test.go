@@ -259,7 +259,9 @@ func TestFidelitySmoke(t *testing.T) {
 							})
 						}
 						t.Cleanup(func() {
-							t.Logf("%s: %d jailed repetitions passed", row.name, repetitions)
+							if !t.Failed() {
+								t.Logf("%s: %d jailed repetitions passed", row.name, repetitions)
+							}
 						})
 					} else {
 						runRep(t)

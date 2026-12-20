@@ -384,7 +384,7 @@ func hostLifecycle(t *testing.T, abi int) {
 			start := time.Now()
 			var result JailedResult
 			report := func(stdout, _ string, _ int) error { return validateM2LifecycleReport(stdout, mode) }
-			// Surviving descendants hold the output pipe; bound the join past their 8s sleep.
+			// WaitDelay bounds joining the shim after cancel/term if a descendant survives and holds the output pipe.
 			holdOutput := func(j *Jailed) { j.Cmd.WaitDelay = 9 * time.Second }
 			switch mode {
 			case "cancel":

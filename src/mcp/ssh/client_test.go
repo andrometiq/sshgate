@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	sshlib "golang.org/x/crypto/ssh"
 	"go.uber.org/goleak"
+	sshlib "golang.org/x/crypto/ssh"
 
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 )

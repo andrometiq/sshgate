@@ -103,6 +103,7 @@ func (r *journeyRig) events(t *testing.T) []faketg.Event {
 	}
 	return response.Result.Events
 }
+
 // parseCardRequestID extracts the v2 request ID from the decision card line
 // "Request: <request_id> · Card: <handle>" (approvalreview/telegram.go:227).
 func parseCardRequestID(text string) string {
@@ -422,6 +423,7 @@ func (r *journeyRig) audit(t *testing.T, host string) []map[string]any {
 	}
 	return rows
 }
+
 // auditCount counts gate audit entries for command on a target host.
 // Controller v2 approval assertions use v2Decision instead.
 func (r *journeyRig) auditCount(t *testing.T, host, command, status string, want int) {
@@ -719,7 +721,11 @@ test "$code" = 77`)
 		return
 	}
 	t.Run("async_late_approval_and_mcp_restart", func(t *testing.T) { finishJourneyAsyncLate(t, r, asyncClient, evidence, asyncLate) })
-	t.Run("extended_e2e", func(t *testing.T) { testJourneyExtendedE2E(t, r, asyncClient, evidence) })
+	t.Run("extended_e2e", func(t *testing.T) {
+		extClient := r.mcp(t)
+		defer extClient.close(t)
+		testJourneyExtendedE2E(t, r, extClient, evidence)
+	})
 }
 
 func testJourneyWindow(t *testing.T, r *journeyRig, client *journeyMCP, evidence *journeyEvidence, asyncLate *journeyAsyncLate) {

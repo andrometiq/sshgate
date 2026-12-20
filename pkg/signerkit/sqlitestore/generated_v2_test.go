@@ -19,10 +19,10 @@ type v2Snapshot struct {
 }
 
 var (
-	generatedV2Once      sync.Once
-	generatedV2Cached    []v2Snapshot
-	generatedV2Coverage  map[string]int
-	generatedV2BuildErr  string
+	generatedV2Once     sync.Once
+	generatedV2Cached   []v2Snapshot
+	generatedV2Coverage map[string]int
+	generatedV2BuildErr string
 )
 
 // Model.Run has no observer and deletes its store before returning. Drive its

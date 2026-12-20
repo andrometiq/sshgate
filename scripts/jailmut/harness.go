@@ -102,6 +102,9 @@ func run() error {
 			}
 			reports = append(reports, report)
 		}
+		if err := checkUnionSourceSHAs(reports); err != nil {
+			return err
+		}
 		if err := harness.CheckUnion(registry, reports); err != nil {
 			return err
 		}
@@ -434,6 +437,32 @@ func combineShardReports(shards []harness.Report) (harness.Report, error) {
 	}
 	sortReport(&merged)
 	return merged, nil
+}
+
+// checkUnionSourceSHAs enforces that when any union input report carries a
+// SourceSHA, all input reports carry the same non-"unknown" SourceSHA so lanes
+// from different commits cannot be combined.
+func checkUnionSourceSHAs(reports []harness.Report) error {
+	var want string
+	for _, r := range reports {
+		sha := strings.TrimSpace(r.SourceSHA)
+		if sha == "unknown" {
+			return errors.New("union: report has unknown source_sha")
+		}
+		if sha != "" && want == "" {
+			want = sha
+		}
+	}
+	if want == "" {
+		return nil
+	}
+	for _, r := range reports {
+		sha := strings.TrimSpace(r.SourceSHA)
+		if sha != want {
+			return fmt.Errorf("union: mismatched source_sha %q != %q", sha, want)
+		}
+	}
+	return nil
 }
 
 func sortReport(r *harness.Report) {

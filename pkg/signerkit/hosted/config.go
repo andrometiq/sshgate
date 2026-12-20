@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
@@ -177,9 +178,11 @@ var (
 	hostedRedactRules     []redact.Rule
 )
 
+// cachedRedactRules returns a shared, capacity-clipped read-only slice of the
+// combined redaction rules; callers must never mutate its elements.
 func cachedRedactRules() []redact.Rule {
 	hostedRedactRulesOnce.Do(func() {
-		hostedRedactRules = redactrules.Combined()
+		hostedRedactRules = slices.Clip(redactrules.Combined())
 	})
 	return hostedRedactRules
 }

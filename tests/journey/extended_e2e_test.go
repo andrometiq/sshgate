@@ -3,10 +3,12 @@
 package journey
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	tool "github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
@@ -87,7 +89,6 @@ func testJourneyExtendedE2E(t *testing.T, r *journeyRig, client *journeyMCP, evi
 		// 1. Normal read MUST redact the synthetic secret via the real deployed gate.
 		var normalOut tool.RunOutput
 		res := client.call(t, "run", runArgs("cat /home/user/journey-secret.env"), &normalOut)
-		evidence.record(t, res)
 		if res.IsError || normalOut.ExitCode != 0 || normalOut.Revealed || normalOut.Denial != nil {
 			t.Fatalf("normal secret read failed: %+v", normalOut)
 		}
@@ -156,7 +157,10 @@ func testJourneyExtendedE2E(t *testing.T, r *journeyRig, client *journeyMCP, evi
 		// Approve and verify executor completes both steps.
 		r.tap(t, batchCard, "approve", false)
 		item := awaitJourneyFinal(t, client, evidence, sub.RequestID, 45*time.Second)
-		if item.Class != "succeeded" || len(item.Results) != 2 {
+		if item.Class != string(ap.ClassSucceeded) || len(item.Results) != 2 ||
+			!slices.Equal(item.ExecutedOrdinals, []int{1, 2}) ||
+			item.Results[0].ExitCode == nil || *item.Results[0].ExitCode != 0 || item.Results[0].Stdout != "b1\n" || item.Results[0].Stderr != "" ||
+			item.Results[1].ExitCode == nil || *item.Results[1].ExitCode != 0 || item.Results[1].Stdout != "b2\n" || item.Results[1].Stderr != "" {
 			t.Fatalf("async batch final item: %+v", item)
 		}
 		if r.exec(t, "target-a", "cat", "/home/user/async-batch-1") != "b1\n" || r.exec(t, "target-a", "cat", "/home/user/async-batch-2") != "b2\n" {
@@ -185,16 +189,21 @@ func testJourneyExtendedE2E(t *testing.T, r *journeyRig, client *journeyMCP, evi
 		}
 		r.revokedHosts["target-b"] = true
 		r.absent(t, "target-b", "/home/user/.sshgate-gate")
-		var listed map[string]any
+		var listed tool.ListServersOutput
 		if res := client.call(t, "list_servers", map[string]any{}, &listed); res.IsError {
 			t.Fatal("list_servers after revoke_server failed")
 		}
-		if servers, ok := listed["servers"].([]any); ok {
-			for _, raw := range servers {
-				if m, ok := raw.(map[string]any); ok && m["alias"] == "web2" {
-					t.Fatalf("web2 still present in list_servers after revoke_server: %+v", listed)
-				}
+		var sawWeb1, sawWeb2 bool
+		for _, srv := range listed.Servers {
+			switch srv.Alias {
+			case "web1":
+				sawWeb1 = true
+			case "web2":
+				sawWeb2 = true
 			}
+		}
+		if !sawWeb1 || sawWeb2 {
+			t.Fatalf("list_servers after revoke_server: sawWeb1=%v sawWeb2=%v servers=%+v", sawWeb1, sawWeb2, listed.Servers)
 		}
 	})
 }
