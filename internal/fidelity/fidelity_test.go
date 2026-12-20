@@ -314,6 +314,39 @@ func TestFidelityComparatorRejectsCorruption(t *testing.T) {
 			t.Fatal("NET-DENIED-NO-PIN accepted gate exit 77 refusal as confined client denial")
 		}
 	})
+
+	t.Run("bind9-unix-probe-warn-valid", func(t *testing.T) {
+		err := Compare(
+			ChannelResult{Exit: 0, Stdout: "127.0.0.42\n", Stderr: ""},
+			ChannelResult{Exit: 0, Stdout: "127.0.0.42\n", Stderr: "net.c:137:try_proto(): socket(): Operation not permitted (1)\n"},
+			CompareOptions{RowID: "dig", Comparator: "net_allow", ExpectedDiff: "BIND9-UNIX-PROBE-WARN", WitnessTokens: []string{"127.0.0.42"}},
+		)
+		if err != nil {
+			t.Fatalf("BIND9-UNIX-PROBE-WARN rejected valid BIND 9.18 try_proto warning: %v", err)
+		}
+	})
+
+	t.Run("bind9-unix-probe-warn-rejects-extra-stderr", func(t *testing.T) {
+		err := Compare(
+			ChannelResult{Exit: 0, Stdout: "127.0.0.42\n", Stderr: ""},
+			ChannelResult{Exit: 0, Stdout: "127.0.0.42\n", Stderr: "net.c:137:try_proto(): socket(): Operation not permitted (1)\nunexpected crash\n"},
+			CompareOptions{RowID: "dig", Comparator: "net_allow", ExpectedDiff: "BIND9-UNIX-PROBE-WARN", WitnessTokens: []string{"127.0.0.42"}},
+		)
+		if err == nil {
+			t.Fatal("BIND9-UNIX-PROBE-WARN accepted unrelated stderr line")
+		}
+	})
+
+	t.Run("bind9-unix-probe-warn-rejects-stdout-mismatch", func(t *testing.T) {
+		err := Compare(
+			ChannelResult{Exit: 0, Stdout: "127.0.0.42\n", Stderr: ""},
+			ChannelResult{Exit: 0, Stdout: "127.0.0.42\nextra\n", Stderr: "net.c:137:try_proto(): socket(): Operation not permitted (1)\n"},
+			CompareOptions{RowID: "dig", Comparator: "net_allow", ExpectedDiff: "BIND9-UNIX-PROBE-WARN", WitnessTokens: []string{"127.0.0.42"}},
+		)
+		if err == nil {
+			t.Fatal("BIND9-UNIX-PROBE-WARN accepted mismatched stdout")
+		}
+	})
 }
 
 func TestFidelityExpectedDifferenceDisappeared(t *testing.T) {
@@ -372,6 +405,14 @@ func TestFidelityExpectedDifferenceDisappeared(t *testing.T) {
 			ctrl: ChannelResult{Exit: 0, Stdout: "enabled\n"},
 			jail: ChannelResult{Exit: 0, Stdout: "enabled\n"},
 			wit:  []string{"enabled"},
+		},
+		{
+			name: "BIND9-UNIX-PROBE-WARN",
+			cat:  "BIND9-UNIX-PROBE-WARN",
+			comp: "net_allow",
+			ctrl: ChannelResult{Exit: 0, Stdout: "127.0.0.42\n"},
+			jail: ChannelResult{Exit: 0, Stdout: "127.0.0.42\n"},
+			wit:  []string{"127.0.0.42"},
 		},
 	}
 	for _, tc := range cases {

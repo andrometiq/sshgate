@@ -58,6 +58,7 @@ func ValidComparator(name string) bool { return validComparators[name] }
 
 var ipLifetimesRE = regexp.MustCompile(`valid_lft \S+ preferred_lft \S+`)
 var procMemNumRE = regexp.MustCompile(`\d+`)
+var bind9UnixProbeWarnRE = regexp.MustCompile(`^(.*/)?net\.c:[0-9]+:try_proto\(\): socket\(\): Operation not permitted \(1\)$`)
 
 // Compare validates control & jailed ChannelResults separately on exit, stdout,
 // and stderr, enforcing witnesses and narrow expected-difference categories.
@@ -282,6 +283,43 @@ func Compare(control, jailed ChannelResult, opts CompareOptions) error {
 		}
 		if !strings.Contains(jailed.Stderr, "kill: Operation not permitted") {
 			return fmt.Errorf("%s: ABI-LT6-SELF-SIGNAL missing expected kill EPERM diagnostic in stderr %q", opts.RowID, jailed.Stderr)
+		}
+		if opts.ExtraDiffCheck != nil {
+			if err := opts.ExtraDiffCheck(ctrl, jailed); err != nil {
+				return fmt.Errorf("%s: %w", opts.RowID, err)
+			}
+		}
+		return nil
+
+	case "BIND9-UNIX-PROBE-WARN":
+		if ctrl.Exit != 0 {
+			return fmt.Errorf("%s: BIND9-UNIX-PROBE-WARN control must succeed unjailed, got exit=%d stderr=%q", opts.RowID, ctrl.Exit, ctrl.Stderr)
+		}
+		if jailed.Exit == 77 || strings.Contains(jailed.Stderr, "read jail unavailable") {
+			return fmt.Errorf("%s: BIND9-UNIX-PROBE-WARN received gate refusal (exit=%d stderr=%q)", opts.RowID, jailed.Exit, jailed.Stderr)
+		}
+		if jailed.Exit != ctrl.Exit {
+			return fmt.Errorf("%s: BIND9-UNIX-PROBE-WARN exit mismatch: control=%d jailed=%d (stderr=%q)", opts.RowID, ctrl.Exit, jailed.Exit, truncate(jailed.Stderr, 160))
+		}
+		if normalizeStderr(opts.Comparator, ctrl.Stderr) != "" {
+			return fmt.Errorf("%s: BIND9-UNIX-PROBE-WARN expects empty control stderr, got %q", opts.RowID, truncate(ctrl.Stderr, 160))
+		}
+		normJailedErr := normalizeStderr(opts.Comparator, jailed.Stderr)
+		if normJailedErr == "" {
+			return fmt.Errorf("%s: declared expected difference BIND9-UNIX-PROBE-WARN disappeared (empty jailed stderr)", opts.RowID)
+		}
+		for _, line := range strings.Split(normJailedErr, "\n") {
+			if !bind9UnixProbeWarnRE.MatchString(line) {
+				return fmt.Errorf("%s: BIND9-UNIX-PROBE-WARN unexpected stderr line %q", opts.RowID, line)
+			}
+		}
+		for _, tok := range opts.WitnessTokens {
+			if !strings.Contains(jailed.Stdout, tok) {
+				return fmt.Errorf("%s: BIND9-UNIX-PROBE-WARN jailed stdout missing required witness %q (stdout=%q)", opts.RowID, tok, truncate(jailed.Stdout, 240))
+			}
+		}
+		if jailed.Stdout != ctrl.Stdout {
+			return fmt.Errorf("%s: BIND9-UNIX-PROBE-WARN stdout mismatch:\ncontrol: %q\njailed:  %q", opts.RowID, truncate(ctrl.Stdout, 300), truncate(jailed.Stdout, 300))
 		}
 		if opts.ExtraDiffCheck != nil {
 			if err := opts.ExtraDiffCheck(ctrl, jailed); err != nil {

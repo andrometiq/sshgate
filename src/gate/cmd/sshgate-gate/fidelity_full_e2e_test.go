@@ -311,6 +311,18 @@ func TestFidelityFull(t *testing.T) {
 									}
 									return nil
 								}
+							} else if (head == "dig" || head == "nslookup") && strings.Contains(jailedAllow.Stderr, "try_proto(): socket(): Operation not permitted") {
+								// BIND 9.18 lib/isc/unix/net.c probes PF_UNIX via socket(AF_UNIX, SOCK_STREAM, 0)
+								// at startup; ordinary jailed reads intentionally deny AF_UNIX sockets in
+								// seccomp (P-SC-SOCK-FAM), so BIND 9.18 logs a non-fatal try_proto() EPERM
+								// warning on stderr while returning exit 0 and the exact DNS answer on stdout.
+								expNetDiff = "BIND9-UNIX-PROBE-WARN"
+								extraCheck = func(_, _ fidelity.ChannelResult) error {
+									if f.DNSHits.Load() <= dnsBefore {
+										return fmt.Errorf("net-allow DNS command never contacted local DNS server (%d -> %d)", dnsBefore, f.DNSHits.Load())
+									}
+									return nil
+								}
 							}
 							opts := fidelity.CompareOptions{
 								RowID:          row.id + "/net-allow",

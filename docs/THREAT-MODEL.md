@@ -500,7 +500,10 @@ Detailed per-layer residuals:
   explicit PID at shutdown (such as BIND 9.18 `dig`/`nslookup` in
   `isc_app_ctxshutdown`) abort with `kill: Operation not permitted` even after
   receiving their DNS answer under `net=allow` (Landlock ABI 6+ scopes signals
-  in-kernel and runs them cleanly).
+  in-kernel and runs them cleanly, though BIND 9.18 `dig`/`nslookup` still log
+  a non-fatal `net.c:try_proto(): socket(): Operation not permitted` warning on
+  stderr because ordinary-route seccomp intentionally denies its startup
+  `AF_UNIX` probe while returning exit 0 and the DNS answer on stdout).
 - **SELinux context display (`STAT-SELINUX-RO-MOUNT`).** On SELinux-enforcing
   hosts, remounting `/sys/fs/selinux` read-only inside the jail causes
   `libselinux` (`is_selinux_enabled()`) to report disabled, so `stat` omits the
