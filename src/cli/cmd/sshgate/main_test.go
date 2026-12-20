@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
@@ -149,6 +148,18 @@ func TestRunAddProvisionBusyExit75(t *testing.T) {
 	}
 }
 
+func TestRunXferRotateProvisionBusyExit75(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	orig := rotateXferKeysFn
+	t.Cleanup(func() { rotateXferKeysFn = orig })
+	rotateXferKeysFn = func(_ context.Context, _ tools.ProvisionConfig, _ tools.RotateInput) (tools.RotateOutput, error) {
+		return tools.RotateOutput{}, fmt.Errorf("%w: lock exists", tools.ErrProvisionBusy)
+	}
+	if code := run([]string{"xfer-rotate", "srv"}); code != 75 {
+		t.Fatalf("run(xfer-rotate) with ErrProvisionBusy = %d; want 75", code)
+	}
+}
+
 // TestDocsCLISubcommandsExist prevents docs, slash commands, and skills from
 // prescribing nonexistent `sshgate <subcommand>` invocations (e.g. `sshgate status`
 // when only MCP `sshgate.status` / `/sshgate:status` exists).
@@ -199,9 +210,6 @@ func TestDocsCLISubcommandsExist(t *testing.T) {
 		}
 		for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
 			sub := m[1]
-			if strings.HasPrefix(sub, "<") {
-				continue
-			}
 			if !known[sub] {
 				rel, _ := filepath.Rel(root, p)
 				t.Errorf("%s references unknown CLI subcommand `sshgate %s` (valid: pubkey, add, revoke, xfer-register, xfer-rotate, xfer-status, help)", rel, sub)

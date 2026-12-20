@@ -1154,4 +1154,12 @@ func TestApprovalV2FlushSkipsCorruptRow(t *testing.T) {
 	if !strings.Contains(logs.String(), "quarantined") {
 		t.Fatalf("expected quarantine log for corrupt row; logs=%q", logs.String())
 	}
+	// A second flushPass skips the already-quarantined row without re-logging.
+	logs.Reset()
+	if failed := e.flushPass(ctx); failed {
+		t.Fatal("second flushPass failed")
+	}
+	if strings.Contains(logs.String(), "quarantined") {
+		t.Fatalf("corrupt row was re-logged instead of staying quarantined; logs=%q", logs.String())
+	}
 }

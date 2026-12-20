@@ -75,7 +75,9 @@ type ApprovalV2Engine struct {
 	grants            map[sqlitestore.V2Key]ap.Held
 	runMu             sync.Mutex
 	running           bool
-	legacyAuditCursor string
+	legacyAuditCursor    string
+	flushQuarantineMu    sync.Mutex
+	flushQuarantined     map[sqlitestore.V2Key]struct{}
 	assistContext        context.Context
 	assistCancel         context.CancelFunc
 	assistMu             sync.Mutex     // serializes effect registration with cancellation
@@ -136,6 +138,7 @@ func NewApprovalV2Engine(c ApprovalV2Config) (*ApprovalV2Engine, error) {
 		assistContext: assistContext, assistCancel: assistCancel,
 		config: c, epoch: epoch, epochStart: c.Clock.Wall().UTC().Round(0), writerAdmission: make(chan struct{}, 1), commit: func(tx *sql.Tx) error { return tx.Commit() },
 		waiters: make(map[sqlitestore.V2Key]map[chan struct{}]struct{}), flushNudge: make(chan struct{}, 1),
+		flushQuarantined: make(map[sqlitestore.V2Key]struct{}),
 		newest: make(map[approvalGrantOwner]sqlitestore.V2Key), grants: make(map[sqlitestore.V2Key]ap.Held),
 	}, nil
 }

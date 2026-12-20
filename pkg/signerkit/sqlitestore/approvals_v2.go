@@ -255,9 +255,17 @@ func (s *DB) UnflushedV2(ctx context.Context, limit int) ([]*V2Row, error) {
 
 // UnflushedKeysV2 returns the keys of rows with pending audit outbox entries
 // without decoding record_json, so one corrupt row cannot stall flushing the
-// remaining rows in the batch.
+// remaining rows in the batch. Unlike full-row queries, it permits limits
+// above 256 (up to 4096) so quarantined corrupt rows at the head of the order
+// cannot starve valid unflushed rows behind them.
 func (s *DB) UnflushedKeysV2(ctx context.Context, limit int) ([]V2Key, error) {
-	rows, err := s.db.QueryContext(ctx, unflushedKeysV2Query, limitV2(limit))
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 4096 {
+		limit = 4096
+	}
+	rows, err := s.db.QueryContext(ctx, unflushedKeysV2Query, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -16,12 +16,15 @@ The tool returns:
   - `permission` is true when the socket exists but this session was
     refused access to it (not yet in the `sshgatesigner` group).
   - `error` is the dial error, if any.
-- `executor_socket` (optional, Linux): `{ path, configured, reachable, permission, error }`
+- `executor_socket` (optional, Linux): `{ path, configured, reachable, error }`
   — health of the optional local `sshgate-executor` user service (`async:true`).
-- `approval_queue` (optional): live v2 signer queue metrics summary when the
-  local signer is reachable (pending counts, caps, outbox/storage health).
+- `approval_queue` (optional): live v2 signer queue summary when the local
+  signer is reachable (`pending`, `approved`, `denied`, `canceled`, `expired`,
+  `error`, `awaiting_report`, `total`, `oldest_pending_seconds`, `truncated`,
+  `probe_error`).
 - `executor_queue` (optional): live `sshgate-executor` job queue summary when
-  the executor is reachable.
+  the executor is reachable (`submitted`, `acknowledged`, `approved`,
+  `executing`, `final`, `total`, `truncated`, `probe_error`).
 - `servers`: array of
   `{ alias, reachable, ping_ms, error, read_only, host_capability, capability_error }`,
   sorted by alias.

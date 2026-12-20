@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/internal/lineframe"
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/classify"
 	"github.com/karthikeyan5/sshgate/src/policywire"
 	"github.com/karthikeyan5/sshgate/src/redact"
@@ -552,6 +553,11 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 			if strings.TrimSpace(c.Reason) == "" {
 				return d.respondError(conn, req.RequestID, "network requires a non-empty reason")
 			}
+			trimmedReason, err := ap.ValidateRationale(c.Reason)
+			if err != nil {
+				return d.respondError(conn, req.RequestID, fmt.Sprintf("invalid network reason: %v", err))
+			}
+			c.Reason = trimmedReason
 			if isAdminVerb(c.Cmd) {
 				return d.respondError(conn, req.RequestID, "network is not available for admin verbs")
 			}

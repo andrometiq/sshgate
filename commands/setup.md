@@ -38,7 +38,7 @@ and one concrete next step.
 - **The user denies any approval-related step (token paste, sudo
   prompt, Telegram link).** Stop. Do not re-prompt — ask why and
   offer to skip the tier or roll back.
-- **A required external dependency is missing (Go < 1.25 — a newer Go is
+- **A required external dependency is missing (Go < 1.26 — a newer Go is
   fine; `go.mod` pins toolchain go1.26.12, which Go downloads on the first
   build if needed, so the first build needs network access — `jq`
   missing for the registry-enumeration step, `systemctl` absent

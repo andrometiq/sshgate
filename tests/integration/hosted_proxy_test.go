@@ -62,7 +62,10 @@ import (
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
-const hostedFingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+const (
+	hostedFingerprint  = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	hostedFingerprint2 = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+)
 
 // --- the backend=hosted daemon ------------------------------------------------
 
@@ -211,8 +214,16 @@ func hostedRunner(t *testing.T, socket string, approvals tools.ApprovalClient) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, alias := range []string{"h1", "h2"} {
-		if err := servers.Add(alias, registry.Entry{Host: "192.0.2.10", Port: 22, User: "deploy", Fingerprint: hostedFingerprint, AddedAt: time.Now()}); err != nil {
+	hosts := []struct {
+		alias string
+		host  string
+		fp    string
+	}{
+		{"h1", "192.0.2.10", hostedFingerprint},
+		{"h2", "192.0.2.11", hostedFingerprint2},
+	}
+	for _, h := range hosts {
+		if err := servers.Add(h.alias, registry.Entry{Host: h.host, Port: 22, User: "deploy", Fingerprint: h.fp, AddedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}

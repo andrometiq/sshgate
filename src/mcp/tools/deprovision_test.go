@@ -101,4 +101,39 @@ func TestRevokeGuide_RepeatStripPreservesLiveKeys(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 {
 		t.Errorf("authorized_keys mode = %o; want 0600", fi.Mode().Perm())
 	}
+
+	// Run 3: only SSHGate's key present (grep exits 1 -> empty file succeeds with mode 0600).
+	onlySG := `restrict,command="~/.sshgate-gate/gate" ssh-ed25519 ` + sgKey + " sshgate\n"
+	if err := os.WriteFile(authPath, []byte(onlySG), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runStrip()
+	emptyBytes, err := os.ReadFile(authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(emptyBytes) != 0 {
+		t.Fatalf("expected empty authorized_keys after removing sole key; got %q", string(emptyBytes))
+	}
+
+	// Run 4: grep exit 2 (I/O or read error) MUST abort without clobbering live authorized_keys.
+	adminOnly := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAdminOne admin1\n"
+	if err := os.WriteFile(authPath, []byte(adminOnly), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Replace only grep's input operand with a missing path so cp succeeds, grep exits 2.
+	brokenScript := strings.Replace(script, "'"+sgKey+"' "+authPath, "'"+sgKey+"' "+filepath.Join(tmp, "nonexistent-file"), 1)
+	if brokenScript == script {
+		t.Fatalf("failed to inject missing grep operand into script:\n%s", script)
+	}
+	if out, err := exec.Command("sh", "-c", brokenScript).CombinedOutput(); err == nil {
+		t.Fatalf("expected grep exit-2 error to fail script; output=%s", out)
+	}
+	afterErr, err := os.ReadFile(authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterErr) != adminOnly {
+		t.Fatalf("grep exit-2 clobbered authorized_keys! got=%q want=%q", string(afterErr), adminOnly)
+	}
 }

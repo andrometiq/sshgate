@@ -296,13 +296,39 @@ func (e *ApprovalV2Engine) runFlusher(ctx context.Context) {
 	}
 }
 
+func (e *ApprovalV2Engine) isFlushQuarantined(key sqlitestore.V2Key) bool {
+	e.flushQuarantineMu.Lock()
+	defer e.flushQuarantineMu.Unlock()
+	_, ok := e.flushQuarantined[key]
+	return ok
+}
+
+func (e *ApprovalV2Engine) quarantineFlushKey(key sqlitestore.V2Key) bool {
+	e.flushQuarantineMu.Lock()
+	defer e.flushQuarantineMu.Unlock()
+	if e.flushQuarantined == nil {
+		e.flushQuarantined = make(map[sqlitestore.V2Key]struct{})
+	}
+	if _, exists := e.flushQuarantined[key]; exists {
+		return false
+	}
+	e.flushQuarantined[key] = struct{}{}
+	return true
+}
+
+func (e *ApprovalV2Engine) flushQuarantineCount() int {
+	e.flushQuarantineMu.Lock()
+	defer e.flushQuarantineMu.Unlock()
+	return len(e.flushQuarantined)
+}
+
 // Only runFlusher calls this in production. Sink I/O never holds a transaction.
 // A failed pass waits a full second; nudges cannot shorten that backoff.
 func (e *ApprovalV2Engine) flushPass(ctx context.Context) bool {
 	if e.config.AuditSink == nil {
 		return true
 	}
-	keys, err := e.config.Store.UnflushedKeysV2(ctx, ap.FlushBatch)
+	keys, err := e.config.Store.UnflushedKeysV2(ctx, ap.FlushBatch+e.flushQuarantineCount())
 	if err != nil {
 		e.config.Logger.Printf("approval flush list: %v", approvalReadError(err))
 		return true
@@ -311,9 +337,19 @@ func (e *ApprovalV2Engine) flushPass(ctx context.Context) bool {
 		if ctx.Err() != nil {
 			return true
 		}
+		if e.isFlushQuarantined(key) {
+			continue
+		}
 		row, err := e.config.Store.ReadV2(ctx, key)
 		if err != nil {
-			if !errors.Is(err, store.ErrNotFound) {
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || IsApprovalBusy(err) {
+				e.config.Logger.Printf("approval flush read: %v", approvalReadError(err))
+				return true
+			}
+			if e.quarantineFlushKey(key) {
 				e.config.Logger.Printf("approval flush read (quarantined key=%s/%s): %v", key.ClientID, key.RequestID, approvalReadError(err))
 			}
 			continue

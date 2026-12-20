@@ -293,6 +293,33 @@ func TestLegacyNetRefusalsBeforePreparation(t *testing.T) {
 			})
 		})
 	}
+	for _, bad := range []struct {
+		name, reason string
+	}{
+		{"newline", "line1\nline2"},
+		{"oversize", strings.Repeat("a", ap.MaxRationaleBytes+1)},
+		{"bidi", "check \u202e endpoint"},
+	} {
+		t.Run("reason_"+bad.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newLegacyHarness(t)
+				r := legacySignFrame(true)
+				r.Commands[0].Reason = bad.reason
+				response, done := h.begin(t, r)
+				synctest.Wait()
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(response.String(), `"status":"error"`) || !strings.Contains(response.String(), "invalid network reason") {
+					t.Fatalf("expected invalid network reason error; got %s", response.String())
+				}
+				if len(h.assessor.inputs) != 0 || len(h.notifier.artifacts) != 0 {
+					t.Fatal("invalid network reason reached preparation")
+				}
+				h.isolated(t, 0)
+			})
+		})
+	}
 }
 
 func TestPreparedLegacySendsArtifact(t *testing.T) {
