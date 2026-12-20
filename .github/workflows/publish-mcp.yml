@@ -20,6 +20,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.2.0)"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -28,10 +34,12 @@ permissions:
 jobs:
   publish-mcp:
     runs-on: ubuntu-latest
+    timeout-minutes: 95
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
       - name: Set up Go (pinned toolchain from go.mod)
@@ -41,9 +49,11 @@ jobs:
           check-latest: false
 
       - name: Tag ↔ server.json consistency
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"                 # e.g. v0.1.4
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"    # e.g. v0.2.0
           VER="$(jq -r '.version' server.json)"
           if [ "$TAG" != "v$VER" ]; then
             echo "::error::tag $TAG != v+server.json version (v$VER) — bump server.json 'version' AND the packages[].identifier release URL before tagging"
@@ -90,13 +100,12 @@ jobs:
           URL="$(jq -r '.packages[0].identifier' server.json)"
           WANT="$(jq -r '.packages[0].fileSha256' server.json)"
           echo "expecting release asset $URL to hash to $WANT"
-          # release.yml fires on the same tag but must finish its full test
-          # suite + 16 standalone cross-builds before the Release (and this asset) exists,
-          # so it typically lands MINUTES after this job reaches here. Poll for
-          # up to ~20 minutes rather than failing while release.yml is still
-          # building.
+          # release.yml fires on the same tag but must finish its full -race test
+          # suite + 18 standalone cross-builds before the Release (and this asset)
+          # exists, which can take up to ~60 minutes under load. Poll for up to
+          # ~80 minutes rather than failing while release.yml is still building.
           ASSET_READY=false
-          for i in $(seq 1 60); do
+          for i in $(seq 1 240); do
             if curl --fail --silent --show-error --location --remove-on-error \
               --proto '=https' --proto-redir '=https' --tlsv1.2 \
               --output published.mcpb "$URL" &&
@@ -104,10 +113,10 @@ jobs:
               ASSET_READY=true
               break
             fi
-            echo "asset not up yet (attempt $i/60) — waiting 20s"; sleep 20
+            echo "asset not up yet (attempt $i/240) — waiting 20s"; sleep 20
           done
           if [ "$ASSET_READY" != true ]; then
-            echo "::error::release asset $URL is not reachable as a nonempty file after 60 attempts (~20 minutes) — did release.yml finish? re-run this job after the Release assets are attached"
+            echo "::error::release asset $URL is not reachable as a nonempty file after 240 attempts (~80 minutes) — did release.yml finish? re-run this workflow via workflow_dispatch with the tag once Release assets are attached"
             exit 1
           fi
           GOT="$(sha256sum published.mcpb | awk '{print $1}')"

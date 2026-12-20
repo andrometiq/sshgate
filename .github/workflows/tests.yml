@@ -10,6 +10,9 @@ name: tests
 #                builds in `make install-local` (and release.yml publishes for
 #                darwin) for darwin/amd64 and darwin/arm64, so a Linux-only
 #                symbol cannot silently break every macOS install again.
+#   - make verify-dist / verify-versions / verify-*-closure /
+#     test-refapp-js / gitleaks / govulncheck — fast hermetic release-hygiene,
+#     TCB boundary, reference-UI JS, secret-scan, and vulnerability gates.
 #   - make test  (go test -race ./...)   — canonical Makefile target; this is
 #                what pins the classifier regression corpus
 #                (tests/testdata/classifier-corpus.txt).
@@ -24,15 +27,8 @@ name: tests
 #   - make e2e               — includes preflight, integration, smoke and journey;
 #                              not part of the hermetic unit job.
 #   - make smoke             — keyless MCP startup check; retained in local e2e.
-#   - make preflight in full — beyond vet + test (+ verify-darwin-build), it
-#                              additionally runs test-refapp-js, gitleaks,
-#                              build, verify-dist,
-#                              verify-versions, verify-repro,
-#                              verify-no-sqlite-local, and
-#                              verify-no-humanauth-local. The reproducible-build /
-#                              dist checks are the separate verify-gate.yml
-#                              workflow's job (spec §11.4), so we do NOT
-#                              duplicate them here.
+#   - make verify-repro      — the cross-machine reproducible source↔binary
+#                              check is verify-gate.yml's job (spec §11.4).
 #   - a `gofmt -l` gate       — deliberately NOT added yet: the tree is not
 #                              currently gofmt-clean (import ordering + comment
 #                              alignment across several files, some under src/).
@@ -77,6 +73,28 @@ jobs:
 
       - name: macOS cross-build (darwin/amd64 + darwin/arm64)
         run: make verify-darwin-build
+
+      - name: Verify dist, version stamps, TCB closures, and reference UI JS
+        run: make verify-dist verify-versions verify-no-sqlite-local verify-no-humanauth-local verify-gate-closure verify-mcp-closure verify-lifecycle-closure verify-executor-closure test-refapp-js
+
+      - name: Secret scan (gitleaks)
+        run: |
+          set -euo pipefail
+          GITLEAKS_VER="8.30.0"
+          GITLEAKS_ARCHIVE="gitleaks_${GITLEAKS_VER}_linux_x64.tar.gz"
+          GITLEAKS_SHA256="79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl --fail --silent --show-error --location \
+            --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --output "$tmp/$GITLEAKS_ARCHIVE" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VER}/${GITLEAKS_ARCHIVE}"
+          printf '%s  %s\n' "$GITLEAKS_SHA256" "$tmp/$GITLEAKS_ARCHIVE" | sha256sum --check --strict -
+          tar -xzf "$tmp/$GITLEAKS_ARCHIVE" -C "$tmp" gitleaks
+          "$tmp/gitleaks" detect --no-banner -c .gitleaks.toml --no-git
+
+      - name: Vulnerability scan (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
 
       - name: go test (race)
         run: make test

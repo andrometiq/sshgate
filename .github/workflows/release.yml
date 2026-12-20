@@ -24,6 +24,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -48,6 +49,9 @@ jobs:
 
       - name: Run the test suite (must pass before building)
         run: make test
+
+      - name: Verify dist, version stamps, and TCB closures
+        run: make verify-dist verify-versions verify-no-sqlite-local verify-no-humanauth-local verify-gate-closure verify-mcp-closure verify-lifecycle-closure verify-executor-closure
 
       - name: Build release artifacts (reproducible, cross-platform)
         run: |

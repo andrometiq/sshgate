@@ -631,10 +631,10 @@ mcpb:
 	@if [ -z "$(VERSION)" ]; then echo "mcpb: VERSION is empty" >&2; exit 1; fi
 	rm -rf "$(MCPB_STAGE)"
 	mkdir -p "$(MCPB_STAGE)/server/bin"
-	CGO_ENABLED=0 GOOS=linux  GOARCH=amd64 go build $(MCPB_MCP_BUILD_FLAGS) -o "$(MCPB_STAGE)/server/bin/sshgate-mcp-linux-amd64"  ./src/mcp/cmd/sshgate-mcp
-	CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 go build $(MCPB_MCP_BUILD_FLAGS) -o "$(MCPB_STAGE)/server/bin/sshgate-mcp-linux-arm64"  ./src/mcp/cmd/sshgate-mcp
-	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build $(MCPB_MCP_BUILD_FLAGS) -o "$(MCPB_STAGE)/server/bin/sshgate-mcp-darwin-amd64" ./src/mcp/cmd/sshgate-mcp
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build $(MCPB_MCP_BUILD_FLAGS) -o "$(MCPB_STAGE)/server/bin/sshgate-mcp-darwin-arm64" ./src/mcp/cmd/sshgate-mcp
+	CGO_ENABLED=0 GOOS=linux  GOARCH=amd64 GOAMD64= GOEXPERIMENT= go build $(MCPB_MCP_BUILD_FLAGS) -o "$(MCPB_STAGE)/server/bin/sshgate-mcp-linux-amd64"  ./src/mcp/cmd/sshgate-mcp
+	CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 GOAMD64= GOEXPERIMENT= go build $(MCPB_MCP_BUILD_FLAGS) -o "$(MCPB_STAGE)/server/bin/sshgate-mcp-linux-arm64"  ./src/mcp/cmd/sshgate-mcp
+	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 GOAMD64= GOEXPERIMENT= go build $(MCPB_MCP_BUILD_FLAGS) -o "$(MCPB_STAGE)/server/bin/sshgate-mcp-darwin-amd64" ./src/mcp/cmd/sshgate-mcp
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOAMD64= GOEXPERIMENT= go build $(MCPB_MCP_BUILD_FLAGS) -o "$(MCPB_STAGE)/server/bin/sshgate-mcp-darwin-arm64" ./src/mcp/cmd/sshgate-mcp
 	install -m 0755 "$(MCPB_DIR)/server/sshgate-mcp-launch.sh" "$(MCPB_STAGE)/server/sshgate-mcp-launch.sh"
 	@# manifest.json at the archive ROOT, version stamped from VERSION (sans 'v')
 	@# so the bundle can never disagree with the repo.

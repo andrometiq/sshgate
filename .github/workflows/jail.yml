@@ -228,9 +228,11 @@ jobs:
           # Verify kubectl is on PATH (preinstalled on ubuntu-latest, else install checksum-verified release).
           if ! command -v kubectl >/dev/null 2>&1; then
             KVER="v1.31.4"
-            curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/${KVER}/bin/linux/amd64/kubectl"
-            curl -fsSL -o /tmp/kubectl.sha256 "https://dl.k8s.io/release/${KVER}/bin/linux/amd64/kubectl.sha256"
-            printf '%s  /tmp/kubectl\n' "$(cat /tmp/kubectl.sha256)" | sha256sum -c -
+            KSHA="298e19e9c6c17199011404278f0ff8168a7eca4217edad9097af577023a5620f"
+            curl --fail --silent --show-error --location \
+              --proto '=https' --proto-redir '=https' --tlsv1.2 \
+              -o /tmp/kubectl "https://dl.k8s.io/release/${KVER}/bin/linux/amd64/kubectl"
+            printf '%s  /tmp/kubectl\n' "${KSHA}" | sha256sum --check --strict -
             sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
           fi
           kubectl version --client
