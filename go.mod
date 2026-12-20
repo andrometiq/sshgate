@@ -1,8 +1,8 @@
 module github.com/karthikeyan5/sshgate
 
-go 1.25.0
+go 1.26.0
 
-toolchain go1.26.4
+toolchain go1.26.12
 
 require (
 	github.com/BurntSushi/toml v1.6.0
@@ -13,7 +13,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.6.0
 	github.com/pquerna/otp v1.5.0
 	go.uber.org/goleak v1.3.0
-	golang.org/x/crypto v0.55.0
+	golang.org/x/crypto v0.56.0
 	golang.org/x/sys v0.47.0
 	modernc.org/sqlite v1.50.1
 )

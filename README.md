@@ -42,7 +42,7 @@ Start read-only: no phone, no sudo, about two minutes. Add phone approvals when 
 
 ## Try it: read-only in about two minutes
 
-You need Go 1.25 or newer, Claude Code, and a Linux (x86-64) server you can already SSH into.
+You need Go 1.26 or newer, Claude Code, and a Linux (x86-64) server you can already SSH into.
 
 ```sh
 git clone https://github.com/andrometiq/sshgate ~/src/SSHGate
@@ -191,7 +191,7 @@ tier. It is safe to re-run.
 
 **Requirements**
 
-- Laptop: Go 1.25 or newer (the build may download the pinned Go toolchain on first run), on
+- Laptop: Go 1.26 or newer (the build may download the pinned Go toolchain on first run), on
   Linux or macOS. On both, `make install-local` builds `sshgate-mcp`, `sshgate` and
   `sshgate-signer-telegram` and stages the committed gate, which is all Tier 1 needs; on macOS it
   skips the native builds of the Linux-only gate and executor. CI checks that these compile for macOS

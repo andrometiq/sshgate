@@ -72,7 +72,7 @@ can check each server after adding it (step 7).
 
 ### What you need
 
-- **Tier 1 (read-only):** Go 1.25 or newer on a Linux or macOS laptop, and a Linux (x86-64)
+- **Tier 1 (read-only):** Go 1.26 or newer on a Linux or macOS laptop, and a Linux (x86-64)
   server you can already SSH into. No sudo, no Telegram. About 2 minutes.
 - **Tier 2 (phone approvals):** also a systemd-based Linux machine (not macOS) where you have
   sudo, `jq` on your `PATH`, and a Telegram account. About 10 minutes. You can create the bot
@@ -96,10 +96,10 @@ exists as source code but is not release-ready, and this installer does not set 
 go version
 ```
 
-If the command is not found, tell the user to install Go 1.25 or newer from https://go.dev/dl/
+If the command is not found, tell the user to install Go 1.26 or newer from https://go.dev/dl/
 and re-run this install. Stop.
 
-If the version is older than 1.25, tell the user to upgrade Go and re-run. Stop. (Go 1.25 will
+If the version is older than 1.26, tell the user to upgrade Go and re-run. Stop. (Go 1.26 will
 download the toolchain version pinned in `go.mod` on the first build; that needs network access.)
 
 Tier 2 also needs sudo on this machine and a Telegram account. Don't check those yet; the user

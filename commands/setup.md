@@ -38,7 +38,7 @@ and one concrete next step.
   prompt, Telegram link).** Stop. Do not re-prompt — ask why and
   offer to skip the tier or roll back.
 - **A required external dependency is missing (Go < 1.25 — a newer Go is
-  fine; `go.mod` pins toolchain go1.26.4, which Go downloads on the first
+  fine; `go.mod` pins toolchain go1.26.12, which Go downloads on the first
   build if needed, so the first build needs network access — `jq`
   missing for the registry-enumeration step, `systemctl` absent
   because the user is on macOS or a non-systemd distro).** Tell the
@@ -254,7 +254,7 @@ by hand. Stop.
 go version
 ```
 
-If not 1.25 or newer, tell the user to install Go from
+If not 1.26 or newer, tell the user to install Go from
 https://go.dev/dl/ and stop.
 
 ### T1.2 — Build binaries (in the user's clone, NOT the plugin cache)

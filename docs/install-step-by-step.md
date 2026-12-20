@@ -96,8 +96,8 @@ release status and trust boundary match your needs.
 
 **Tier 1 (read-only) needs only:**
 
-- Go 1.25 or newer on `$PATH` (https://go.dev/dl/) — to build the
-  binaries. The repo pins toolchain go1.26.4 in `go.mod`, so an older Go
+- Go 1.26 or newer on `$PATH` (https://go.dev/dl/) — to build the
+  binaries. The repo pins toolchain go1.26.12 in `go.mod`, so an older Go
   downloads it on the first build (this needs network access). The local
   side is plain Go; no sudo, no systemd, no Telegram.
 - One or more remote **Linux** servers (x86-64) reachable over SSH; you
@@ -171,7 +171,7 @@ Four steps, plus an optional check of each server. No sudo.
 go version
 ```
 
-You need 1.25 or newer. If missing, install from https://go.dev/dl/.
+You need 1.26 or newer. If missing, install from https://go.dev/dl/.
 
 ### 2. Build the binaries onto your PATH
 

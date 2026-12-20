@@ -158,7 +158,7 @@ flow, the binaries, or the MCP startup,
 do one real fresh-user pass on a clean machine (or a throwaway user / container)
 and confirm the **Tier-1 read-only** path end-to-end:
 
-1. `go version` ≥ 1.25 (the first build downloads the go1.26.4 toolchain
+1. `go version` ≥ 1.26 (the first build downloads the go1.26.12 toolchain
    pinned in `go.mod` if needed); `git clone`; `make install-local`; confirm
    `command -v sshgate-mcp` resolves on `$PATH`.
 2. `/plugin marketplace add <clone>`, `/plugin install sshgate@sshgate`, then
