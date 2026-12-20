@@ -78,7 +78,16 @@ func awaitJourneyFinal(t *testing.T, client *journeyMCP, evidence *journeyEviden
 	return item
 }
 
-func testJourneyAsync(t *testing.T, r *journeyRig, evidence *journeyEvidence) {
+type journeyAsyncLate struct {
+	requestID   string
+	card        journeyCard
+	auditBefore int
+	counter     string
+	marker      string
+	cmd         string
+}
+
+func prepareJourneyAsync(t *testing.T, r *journeyRig, evidence *journeyEvidence) (*journeyMCP, bool) {
 	r.installExecutor(t)
 	client := r.mcp(t)
 
@@ -174,7 +183,7 @@ func testJourneyAsync(t *testing.T, r *journeyRig, evidence *journeyEvidence) {
 			t.Fatal("run_batch with reveal created an approval card")
 		}
 	}) {
-		return
+		return nil, false
 	}
 
 	if !t.Run("async_signer_restart_durable", func(t *testing.T) {
@@ -230,78 +239,94 @@ func testJourneyAsync(t *testing.T, r *journeyRig, evidence *journeyEvidence) {
 			t.Fatal("async restart created a duplicate approval card")
 		}
 	}) {
-		return
+		return nil, false
 	}
 
-	t.Run("async_late_approval_and_mcp_restart", func(t *testing.T) {
-		r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
-		before := cards(r.events(t))
-		auditBefore := len(r.audit(t, "controller"))
-		counter := "/home/user/async-late-counter"
-		marker := "/home/user/async-late"
-		cmd := fmt.Sprintf("printf 'once\\n' >> %s; printf 'late-payload\\n' > %s; printf 'async-late-out\\n'; printf 'async-late-err\\n' >&2", counter, marker)
+	return client, true
+}
 
-		submitStart := time.Now()
-		var sub tool.RunOutput
-		finishCall(t, evidence, startCall(client, "run", map[string]any{
-			"alias":   "web1",
-			"command": cmd,
-			"reason":  "journey async late approval beyond 300s test",
-			"async":   true,
-		}), &sub, false)
-		if !sub.Async || sub.RequestID == "" {
-			t.Fatalf("async late submit = %+v; want async request_id", sub)
-		}
-		if time.Since(submitStart) > 30*time.Second {
-			t.Fatalf("async submit took %s; want prompt return before tap", time.Since(submitStart))
-		}
-		card := r.nextCard(t, before)
-		if card.requestID != sub.RequestID {
-			t.Fatalf("card request_id %q != submit request_id %q", card.requestID, sub.RequestID)
-		}
+func startJourneyAsyncLate(t *testing.T, r *journeyRig, client *journeyMCP, evidence *journeyEvidence) *journeyAsyncLate {
+	t.Helper()
+	r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
+	before := cards(r.events(t))
+	auditBefore := len(r.audit(t, "controller"))
+	counter := "/home/user/async-late-counter"
+	marker := "/home/user/async-late"
+	cmd := fmt.Sprintf("printf 'once\\n' >> %s; printf 'late-payload\\n' > %s; printf 'async-late-out\\n'; printf 'async-late-err\\n' >&2", counter, marker)
 
-		// Keep pending beyond 300 seconds (the sync window cap) while proving
-		// nothing executes before approval.
-		pollJourneyEvery(t, "305 seconds after async card delivery", 320*time.Second, 3*time.Second, func() bool {
-			r.absent(t, "target-a", marker)
-			r.absent(t, "target-a", counter)
-			return time.Since(card.at) >= 305*time.Second
-		})
+	submitStart := time.Now()
+	var sub tool.RunOutput
+	finishCall(t, evidence, startCall(client, "run", map[string]any{
+		"alias":   "web1",
+		"command": cmd,
+		"reason":  "journey async late approval beyond 300s test",
+		"async":   true,
+	}), &sub, false)
+	if !sub.Async || sub.RequestID == "" {
+		t.Fatalf("async late submit = %+v; want async request_id", sub)
+	}
+	if time.Since(submitStart) > 30*time.Second {
+		t.Fatalf("async submit took %s; want prompt return before tap", time.Since(submitStart))
+	}
+	card := r.nextCard(t, before)
+	if card.requestID != sub.RequestID {
+		t.Fatalf("card request_id %q != submit request_id %q", card.requestID, sub.RequestID)
+	}
+	r.absent(t, "target-a", marker)
+	r.absent(t, "target-a", counter)
+	return &journeyAsyncLate{
+		requestID:   sub.RequestID,
+		card:        card,
+		auditBefore: auditBefore,
+		counter:     counter,
+		marker:      marker,
+		cmd:         cmd,
+	}
+}
 
-		r.tap(t, card, "approve", false)
-		item := awaitJourneyFinal(t, client, evidence, sub.RequestID, 60*time.Second)
-		if item.Class != string(ap.ClassSucceeded) || len(item.Results) != 1 ||
-			item.Results[0].ExitCode == nil || *item.Results[0].ExitCode != 0 ||
-			item.Results[0].Stdout != "async-late-out\n" || item.Results[0].Stderr != "async-late-err\n" ||
-			!slices.Equal(item.ExecutedOrdinals, []int{1}) {
-			t.Fatalf("async late item = %+v; want succeeded with exact stdout/stderr", item)
-		}
-		if r.exec(t, "target-a", "cat", marker) != "late-payload\n" {
-			t.Fatal("async late target bytes differ")
-		}
-		if r.exec(t, "target-a", "cat", counter) != "once\n" {
-			t.Fatal("async late counter != 1 line")
-		}
-
-		// Restart MCP process and collect again: result bytes must be identical
-		// and execution counter must remain exactly one line.
-		client.close(t)
-		client = r.mcp(t)
-		again := awaitJourneyFinal(t, client, evidence, sub.RequestID, 30*time.Second)
-		if again.Class != item.Class || len(again.Results) != 1 ||
-			again.Results[0].ExitCode == nil || *again.Results[0].ExitCode != 0 ||
-			again.Results[0].Stdout != item.Results[0].Stdout ||
-			again.Results[0].Stderr != item.Results[0].Stderr ||
-			!slices.Equal(again.ExecutedOrdinals, item.ExecutedOrdinals) {
-			t.Fatalf("await after MCP restart differed:\nfirst=%+v\nagain=%+v", item, again)
-		}
-		if r.exec(t, "target-a", "cat", counter) != "once\n" {
-			t.Fatal("MCP restart caused re-execution")
-		}
-
-		r.v2Decision(t, auditBefore, card, "command_job", "approved")
-		r.auditCount(t, "target-a", cmd, "signed", 1)
-		// Final card identifies the client-reported execution outcome (E49, C5b).
-		r.cardEdit(t, card, "client-reported: succeeded")
+func finishJourneyAsyncLate(t *testing.T, r *journeyRig, client *journeyMCP, evidence *journeyEvidence, pending *journeyAsyncLate) {
+	// Keep pending beyond 300 seconds (the sync window cap) while proving
+	// nothing executes before approval. Because testJourneyWindow ran while
+	// this request aged, this completes immediately once >=305s have elapsed.
+	pollJourneyEvery(t, "305 seconds after async card delivery", 320*time.Second, 3*time.Second, func() bool {
+		r.absent(t, "target-a", pending.marker)
+		r.absent(t, "target-a", pending.counter)
+		return time.Since(pending.card.at) >= 305*time.Second
 	})
+
+	r.tap(t, pending.card, "approve", false)
+	item := awaitJourneyFinal(t, client, evidence, pending.requestID, 60*time.Second)
+	if item.Class != string(ap.ClassSucceeded) || len(item.Results) != 1 ||
+		item.Results[0].ExitCode == nil || *item.Results[0].ExitCode != 0 ||
+		item.Results[0].Stdout != "async-late-out\n" || item.Results[0].Stderr != "async-late-err\n" ||
+		!slices.Equal(item.ExecutedOrdinals, []int{1}) {
+		t.Fatalf("async late item = %+v; want succeeded with exact stdout/stderr", item)
+	}
+	if r.exec(t, "target-a", "cat", pending.marker) != "late-payload\n" {
+		t.Fatal("async late target bytes differ")
+	}
+	if r.exec(t, "target-a", "cat", pending.counter) != "once\n" {
+		t.Fatal("async late counter != 1 line")
+	}
+
+	// Restart MCP process and collect again: result bytes must be identical
+	// and execution counter must remain exactly one line.
+	client.close(t)
+	client = r.mcp(t)
+	again := awaitJourneyFinal(t, client, evidence, pending.requestID, 30*time.Second)
+	if again.Class != item.Class || len(again.Results) != 1 ||
+		again.Results[0].ExitCode == nil || *again.Results[0].ExitCode != 0 ||
+		again.Results[0].Stdout != item.Results[0].Stdout ||
+		again.Results[0].Stderr != item.Results[0].Stderr ||
+		!slices.Equal(again.ExecutedOrdinals, item.ExecutedOrdinals) {
+		t.Fatalf("await after MCP restart differed:\nfirst=%+v\nagain=%+v", item, again)
+	}
+	if r.exec(t, "target-a", "cat", pending.counter) != "once\n" {
+		t.Fatal("MCP restart caused re-execution")
+	}
+
+	r.v2Decision(t, pending.auditBefore, pending.card, "command_job", "approved")
+	r.auditCount(t, "target-a", pending.cmd, "signed", 1)
+	// Final card identifies the client-reported execution outcome (E49, C5b).
+	r.cardEdit(t, pending.card, "client-reported: succeeded")
 }

@@ -70,4 +70,11 @@ export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
 # The shared lock also serializes this lane with the project's other Go test processes.
 test_lock="${JOURNEY_TEST_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/sshgate-lanes/test.lock}"
 mkdir -p "$(dirname "$test_lock")"
-flock "$test_lock" go test -race -timeout 20m -tags journey -count=1 ./tests/journey/... "$@"
+if [[ $# -eq 0 ]]; then
+    # TestJourneyMain covers every TestJourneyRig assertion (keyless list_servers,
+    # tool surface, signed ping); skip the duplicate container boot by default while
+    # keeping explicit `-run TestJourneyRig` invocations intact.
+    flock "$test_lock" go test -race -timeout 20m -tags journey -count=1 -skip '^TestJourneyRig$' ./tests/journey/...
+else
+    flock "$test_lock" go test -race -timeout 20m -tags journey -count=1 ./tests/journey/... "$@"
+fi

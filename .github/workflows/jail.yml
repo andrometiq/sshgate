@@ -8,20 +8,8 @@ on:
   push:
     paths:
       - 'src/**'
-      - 'src/gate/**'
-      - 'src/classify/**'
-      - 'src/redact/**'
-      - 'src/sigwire/**'
-      - 'src/gatever/**'
-      - 'src/hostkey/**'
-      - 'src/xfer/**'
-      - 'src/xferwire/**'
-      - 'src/mcp/**'
-      - 'src/signer/**'
       - 'pkg/signerkit/**'
       - 'internal/**'
-      - 'internal/fidelity/**'
-      - 'internal/gatecandidate/**'
       - 'dist/gate/**'
       - 'scripts/jailmut/**'
       - 'scripts/jailmatrix/**'
@@ -34,20 +22,8 @@ on:
   pull_request:
     paths:
       - 'src/**'
-      - 'src/gate/**'
-      - 'src/classify/**'
-      - 'src/redact/**'
-      - 'src/sigwire/**'
-      - 'src/gatever/**'
-      - 'src/hostkey/**'
-      - 'src/xfer/**'
-      - 'src/xferwire/**'
-      - 'src/mcp/**'
-      - 'src/signer/**'
       - 'pkg/signerkit/**'
       - 'internal/**'
-      - 'internal/fidelity/**'
-      - 'internal/gatecandidate/**'
       - 'dist/gate/**'
       - 'scripts/jailmut/**'
       - 'scripts/jailmatrix/**'
@@ -67,12 +43,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go (pinned toolchain from go.mod)
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           check-latest: false
@@ -94,12 +70,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go (pinned toolchain from go.mod)
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           check-latest: false
@@ -115,7 +91,7 @@ jobs:
 
       - name: Upload expected-Absent evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: expect-absent-evidence
           path: /tmp/ci-absent-ev
@@ -128,12 +104,12 @@ jobs:
       SSHGATE_JAIL_CI: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go (pinned toolchain from go.mod)
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           check-latest: false
@@ -169,8 +145,13 @@ jobs:
       - name: Root test-jail-root + test-jail-mutate + privileged local MUTATION_UNION
         run: |
           GO_BIN="$(dirname "$(which go)")"
+          GO_MODCACHE="$(go env GOMODCACHE)"
+          GO_BUILDCACHE="$(go env GOCACHE)"
+          rm -rf /tmp/ci-root-gocache
+          cp -a "$GO_BUILDCACHE" /tmp/ci-root-gocache
           sudo env PATH="$GO_BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-            HOME=/root SSHGATE_JAIL_CI=1 sh -c '
+            HOME=/root GOMODCACHE="$GO_MODCACHE" GOCACHE=/tmp/ci-root-gocache GOTOOLCHAIN=local \
+            SSHGATE_JAIL_CI=1 sh -c '
               set -e
               ulimit -c unlimited
               make test-jail-root \
@@ -196,7 +177,7 @@ jobs:
         if: always()
         run: |
           sudo chmod -R a+rX /tmp/ci-union-ev || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: jail-union-evidence
@@ -204,27 +185,42 @@ jobs:
           if-no-files-found: ignore
 
   fidelity:
-    name: jail-fidelity-nonroot-and-root
+    name: jail-fidelity-${{ matrix.lane }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [nonroot, root]
     env:
       SSHGATE_JAIL_CI: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go (pinned toolchain from go.mod)
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           check-latest: false
 
       - name: Provision full fidelity tooling
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
+          # plocate.postinst runs a full-runner updatedb scan (~155s) for /var/lib/plocate/plocate.db,
+          # which fidelity never reads (it builds a fixture DB via `updatedb -l 0 -U <fixture> -o <db>`).
+          # Temporarily divert updatedb.plocate during apt install and restore the real binary immediately after.
+          sudo dpkg-divert --local --rename --add /usr/sbin/updatedb.plocate
+          sudo ln -sf /bin/true /usr/sbin/updatedb.plocate
+          trap 'sudo rm -f /usr/sbin/updatedb.plocate; sudo dpkg-divert --local --rename --remove /usr/sbin/updatedb.plocate' EXIT
           sudo apt-get install -y -qq \
             sqlite3 git lsof net-tools dnsutils iputils-ping traceroute wget plocate file less
+          sudo rm -f /usr/sbin/updatedb.plocate
+          sudo dpkg-divert --local --rename --remove /usr/sbin/updatedb.plocate
+          trap - EXIT
+          test -x /usr/sbin/updatedb.plocate && test ! -L /usr/sbin/updatedb.plocate
           # Verify kubectl is on PATH (preinstalled on ubuntu-latest, else install checksum-verified release).
           if ! command -v kubectl >/dev/null 2>&1; then
             KVER="v1.31.4"
@@ -240,21 +236,30 @@ jobs:
           sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
           sudo systemctl start docker || true
 
-      - name: Non-root and root make test-fidelity
+      - name: Run ${{ matrix.lane }} make test-fidelity
         run: |
+          set -euo pipefail
           mkdir -p /tmp/ci-fid-ev
-          make test-fidelity FIDELITY_EVIDENCE_DIR=/tmp/ci-fid-ev/nonroot
-          GO_BIN="$(dirname "$(which go)")"
-          sudo env PATH="$GO_BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-            HOME=/root SSHGATE_JAIL_CI=1 \
-            make test-fidelity FIDELITY_EVIDENCE_DIR=/tmp/ci-fid-ev/root
+          if [ "${{ matrix.lane }}" = "nonroot" ]; then
+            make test-fidelity FIDELITY_EVIDENCE_DIR=/tmp/ci-fid-ev/nonroot
+          else
+            GO_BIN="$(dirname "$(which go)")"
+            GO_MODCACHE="$(go env GOMODCACHE)"
+            GO_BUILDCACHE="$(go env GOCACHE)"
+            rm -rf /tmp/ci-root-gocache
+            cp -a "$GO_BUILDCACHE" /tmp/ci-root-gocache
+            sudo env PATH="$GO_BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+              HOME=/root GOMODCACHE="$GO_MODCACHE" GOCACHE=/tmp/ci-root-gocache GOTOOLCHAIN=local \
+              SSHGATE_JAIL_CI=1 \
+              make test-fidelity FIDELITY_EVIDENCE_DIR=/tmp/ci-fid-ev/root
+          fi
 
       - name: Upload fidelity evidence
         if: always()
         run: sudo chmod -R a+rX /tmp/ci-fid-ev || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: jail-fidelity-evidence
+          name: jail-fidelity-evidence-${{ matrix.lane }}
           path: /tmp/ci-fid-ev
           if-no-files-found: ignore

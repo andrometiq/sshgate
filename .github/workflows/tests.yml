@@ -1,50 +1,26 @@
 name: tests
 
 # Unit test suite — the hermetic half of the verification strategy
-# (docs/E2E-TEST-STRATEGY.md). This runs the checks that need nothing but a Go
-# toolchain, so the repo page can show that the test gate is actually green:
+# (docs/E2E-TEST-STRATEGY.md). Split into parallel fast checks + 3 unit shards,
+# joined by the required `tests` aggregator job so branch protection stays intact:
 #
-#   - make vet   (go vet ./...)          — canonical Makefile target; also
-#                confirms the whole module still compiles.
-#   - make verify-darwin-build           — cross-compiles the binaries a Mac
-#                builds in `make install-local` (and release.yml publishes for
-#                darwin) for darwin/amd64 and darwin/arm64, so a Linux-only
-#                symbol cannot silently break every macOS install again.
-#   - make verify-dist / verify-versions / verify-*-closure /
-#     test-refapp-js / gitleaks / govulncheck — fast hermetic release-hygiene,
-#     TCB boundary, reference-UI JS, secret-scan, and vulnerability gates.
-#   - make test  (go test -race ./...)   — canonical Makefile target; this is
-#                what pins the classifier regression corpus
-#                (tests/testdata/classifier-corpus.txt).
+#   - checks: make vet + tagged vets, macOS cross-builds, dist/version/TCB
+#     closures, reference UI JS, keyless MCP smoke, journey runner check,
+#     gitleaks, govulncheck, and stock Ubuntu AppArmor clamp-host verification.
+#   - unit-lifecycle / unit-hosted / unit-core: complete partition of
+#     `go test -race ./...` (unit-core dynamically runs every package not in the
+#     other two shards so new packages can never be silently dropped).
+#   - tests: lightweight aggregator job (`needs: [checks, unit-*]`).
+#   - journey: installed user journey on disposable Ubuntu 24.04.
 #
-# DELIBERATELY EXCLUDED (not hermetic — kept out of this job on purpose):
-#   - make test-integration  — Docker-backed, real sshd, build-tagged
-#                              (-tags=integration); `go test ./...` already
-#                              skips the tagged files, so nothing here selects
-#                              them.
-#   - make test-journey      — privileged Docker installation and user journey;
-#                              runs in the separate journey job below.
-#   - make e2e               — includes preflight, integration, smoke and journey;
-#                              not part of the hermetic unit job.
-#   - make smoke             — keyless MCP startup check; retained in local e2e.
-#   - make verify-repro      — the cross-machine reproducible source↔binary
-#                              check is verify-gate.yml's job (spec §11.4).
-#   - a `gofmt -l` gate       — deliberately NOT added yet: the tree is not
-#                              currently gofmt-clean (import ordering + comment
-#                              alignment across several files, some under src/).
-#                              A gofmt gate must follow a one-time `gofmt -w`
-#                              sweep, or it would ship red. Tracked as a
-#                              follow-up; add the step below once the tree is
-#                              clean:
-#                                gofmt -l $(git ls-files '*.go')   # must be empty
+# DELIBERATELY EXCLUDED (kept out of the hermetic unit gate on purpose):
+#   - make test-integration  — Docker-backed, real sshd (-tags=integration)
+#   - make e2e               — local preflight + integration + smoke + journey
+#   - make verify-repro      — cross-machine reproducible check is verify-gate.yml
 #
-# Go toolchain: pinned from go.mod via setup-go's go-version-file (same pattern
-# as verify-gate.yml) so CI matches the repo's declared toolchain with no
-# hardcoded version. The race detector needs cgo/gcc, which ubuntu-latest ships.
-
-# Journey runs on disposable Ubuntu 24.04 with synthetic credentials and a
-# loopback fake Telegram API, no secrets. Both jobs run on every PR and push,
-# without path filters. Require journey in branch protection alongside tests.
+# Go toolchain: pinned from go.mod via setup-go v7+ (parses `toolchain` first
+# and exports GOTOOLCHAIN=local so cache restore never collides with downloaded
+# toolchains in GOMODCACHE).
 
 on:
   push:
@@ -54,28 +30,39 @@ permissions:
   contents: read
 
 jobs:
-  tests:
+  checks:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go (pinned toolchain from go.mod)
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           check-latest: false
 
-      - name: go vet
-        run: make vet
+      - name: go vet (default + build-tagged packages)
+        run: |
+          set -euo pipefail
+          make vet
+          go vet -tags=integration ./...
+          go vet -tags=journey ./tests/journey/...
+          go vet -tags=sshgate_faults ./...
+          go vet -tags=provision_jail ./tests/provision_jail/...
 
       - name: macOS cross-build (darwin/amd64 + darwin/arm64)
         run: make verify-darwin-build
 
-      - name: Verify dist, version stamps, TCB closures, and reference UI JS
-        run: make verify-dist verify-versions verify-no-sqlite-local verify-no-humanauth-local verify-gate-closure verify-mcp-closure verify-lifecycle-closure verify-executor-closure test-refapp-js
+      - name: Verify dist, version stamps, TCB closures, refapp JS, smoke, and journey runner
+        run: |
+          set -euo pipefail
+          make verify-dist verify-versions verify-no-sqlite-local verify-no-humanauth-local \
+            verify-gate-closure verify-mcp-closure verify-lifecycle-closure verify-executor-closure \
+            test-refapp-js smoke
+          python3 tests/journey/fixtures/check-runner.py
 
       - name: Secret scan (gitleaks)
         run: |
@@ -96,9 +83,6 @@ jobs:
       - name: Vulnerability scan (govulncheck)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
 
-      - name: go test (race)
-        run: make test
-
       - name: Unsigned reads on a stock Ubuntu clamp host run classifier-only
         run: |
           # ubuntu-latest keeps Ubuntu's AppArmor userns restriction on, so the
@@ -112,9 +96,91 @@ jobs:
           grep -q -- '^--- PASS: TestGateBinaryClampHostClassifierOnly' clamp.log
           if grep -q -- '--- SKIP' clamp.log; then exit 1; fi
 
+  unit-lifecycle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (pinned toolchain from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          check-latest: false
+
+      - name: go test -race (lifecycle shard)
+        run: go test -race -timeout 30m ./pkg/signerkit/lifecycle/...
+
+  unit-hosted:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (pinned toolchain from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          check-latest: false
+
+      - name: go test -race (hosted + sqlitestore shard)
+        run: |
+          go test -race -timeout 30m \
+            ./pkg/signerkit/hosted/... \
+            ./pkg/signerkit/sqlitestore/... \
+            ./tests/hostedproxy/... \
+            ./src/signer-server/...
+
+  unit-core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (pinned toolchain from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          check-latest: false
+
+      - name: go test -race (core shard — all remaining packages)
+        run: |
+          set -euo pipefail
+          all="$(go list ./... | sort)"
+          other="$(go list ./pkg/signerkit/lifecycle/... ./pkg/signerkit/hosted/... ./pkg/signerkit/sqlitestore/... ./tests/hostedproxy/... ./src/signer-server/... | sort)"
+          core="$(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$other"))"
+          test -n "$core"
+          go test -race -timeout 30m $core
+
+  tests:
+    runs-on: ubuntu-latest
+    needs: [checks, unit-lifecycle, unit-hosted, unit-core]
+    if: always()
+    steps:
+      - name: Verify all required unit shards and checks succeeded
+        run: |
+          set -euo pipefail
+          for res in \
+            "checks=${{ needs.checks.result }}" \
+            "unit-lifecycle=${{ needs.unit-lifecycle.result }}" \
+            "unit-hosted=${{ needs.unit-hosted.result }}" \
+            "unit-core=${{ needs.unit-core.result }}"; do
+            echo "$res"
+            if [ "${res#*=}" != "success" ]; then
+              echo "::error::required job $res did not succeed"
+              exit 1
+            fi
+          done
+
   journey:
     runs-on: ubuntu-24.04
-    # Preparation (image build, ~5 min) + the suite's own 20-minute go test
+    # Preparation (image build, ~1 min) + the suite's own 20-minute go test
     # timeout + teardown and upload.
     timeout-minutes: 40
     permissions:
@@ -124,7 +190,7 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 2
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # The rig clones a git bundle of HEAD; a shallow checkout's bundle lacks parents.
@@ -132,7 +198,7 @@ jobs:
 
       - name: Set up Go (pinned toolchain from go.mod)
         timeout-minutes: 3
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           check-latest: false
@@ -141,8 +207,6 @@ jobs:
           cache-dependency-path: go.sum
 
       # Script preparation and tests share temporary state and one cleanup trap.
-      # Budget: checkout 1 + Go 3 + preparation/tests 20 + teardown 3 + upload 1
-      # = 28 minutes, leaving 2 minutes for runner overhead and action post steps.
       - name: Prepare image and run installed user journey
         env:
           JOURNEY_ARTIFACT_DIR: ${{ runner.temp }}/journey-artifacts
@@ -179,7 +243,7 @@ jobs:
       - name: Upload bounded failure evidence
         timeout-minutes: 1
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: journey-failure
           # Allowlist only the collector's redacted, size-capped evidence. Never

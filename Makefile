@@ -173,13 +173,14 @@ DARWIN_BUILD_PKGS := ./src/mcp/cmd/sshgate-mcp ./src/signer/cmd/sshgate-signer-t
 	./src/signer-server/cmd/sshgate-signer-server ./src/cli/cmd/sshgate
 
 verify-darwin-build:
-	@for arch in amd64 arm64; do \
-		for pkg in $(DARWIN_BUILD_PKGS); do \
-			CGO_ENABLED=0 GOOS=darwin GOARCH=$$arch go build -o /dev/null $$pkg || { \
-				echo "verify-darwin-build: FAIL — $$pkg does not build for darwin/$$arch (make install-local would fail on a Mac)" >&2; exit 1; }; \
-		done; \
-	done
-	@echo "verify-darwin-build: OK — the laptop binaries and sshgate-signer-server build for darwin/amd64 and darwin/arm64"
+	@tmpdir=$$(mktemp -d) || exit 1; \
+	trap 'rm -rf "$$tmpdir"' EXIT; \
+	for arch in amd64 arm64; do \
+		mkdir -p "$$tmpdir/$$arch"; \
+		CGO_ENABLED=0 GOOS=darwin GOARCH=$$arch go build -o "$$tmpdir/$$arch/" $(DARWIN_BUILD_PKGS) || { \
+			echo "verify-darwin-build: FAIL — darwin/$$arch build failed (make install-local would fail on a Mac)" >&2; exit 1; }; \
+	done; \
+	echo "verify-darwin-build: OK — the laptop binaries and sshgate-signer-server build for darwin/amd64 and darwin/arm64"
 
 # install-local is the fresh-clone laptop install used by /sshgate:setup
 # and INSTALL.md. It depends on `build`, so ONE `make install-local`

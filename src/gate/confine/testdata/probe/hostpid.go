@@ -179,7 +179,7 @@ func hostPIDProbe(op string, args []string) bool {
 		}
 		fmt.Printf("CHILD=%d\n", os.Getpid())
 		ready := os.NewFile(3, "ready")
-		child := exec.Command("sh", "-c", "sleep 8 & echo CHILD=$!; echo ready >&3")
+		child := exec.Command("sh", "-c", "sleep 8 >/dev/null 2>&1 & echo CHILD=$!; echo ready >&3")
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
 		child.ExtraFiles = []*os.File{ready}
 		if err := child.Run(); err != nil {
@@ -189,7 +189,6 @@ func hostPIDProbe(op string, args []string) bool {
 			// Finite, nonrecursive creation continues after the worker exits.
 			for i := 0; i < 32; i++ {
 				child := exec.Command("sleep", "8")
-				child.Stdout, child.Stderr = os.Stdout, os.Stderr
 				if err := child.Start(); err != nil {
 					panic(err)
 				}
@@ -201,6 +200,11 @@ func hostPIDProbe(op string, args []string) bool {
 			}
 		} else {
 			fmt.Fprintln(ready, "ready")
+		}
+		if devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
+			_ = unix.Dup2(int(devNull.Fd()), int(os.Stdout.Fd()))
+			_ = unix.Dup2(int(devNull.Fd()), int(os.Stderr.Fd()))
+			devNull.Close()
 		}
 		time.Sleep(8 * time.Second)
 	case "session":

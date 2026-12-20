@@ -365,7 +365,7 @@ func hostLifecycle(t *testing.T, abi int) {
 	var results []JailedResult
 	for index, spec := range hostPIDSpecs(abi) {
 		for _, mode := range []string{"normal", "cancel", "term", "nested", "forking"} {
-			command := "p=/dev/shm/lifecycle-$$; mkfifo $p; exec 3<>$p; rm $p; setsid sh -c 'echo CHILD=$$; echo ready >&3; sleep 8' & sh -c \"setsid sh -c 'echo CHILD=\\$\\$; echo ready >&3; sleep 8' &\"; read ready <&3; read ready <&3; "
+			command := "p=/dev/shm/lifecycle-$$; mkfifo $p; exec 3<>$p; rm $p; setsid sh -c 'echo CHILD=$$; echo ready >&3; exec >/dev/null 2>&1; sleep 8' & sh -c \"setsid sh -c 'echo CHILD=\\$\\$; echo ready >&3; exec >/dev/null 2>&1; sleep 8' &\"; read ready <&3; read ready <&3; "
 			if mode == "nested" || mode == "forking" {
 				command = "p=/dev/shm/lifecycle-$$; mkfifo $p; exec 3<>$p; rm $p; " + buildProbe(t) + " lifecycle-" + mode + " 0 & read ready <&3; read ready <&3; "
 			}
@@ -403,11 +403,7 @@ func hostLifecycle(t *testing.T, abi int) {
 			}
 			observer.addReport(t, result.stdout)
 			m2Seal(t, observer, mark)
-			if mode == "forking" {
-				alive = alive || time.Since(start) > 6*time.Second
-			} else {
-				alive = alive || observer.remained || time.Since(start) > 2*time.Second
-			}
+			alive = alive || observer.remained || time.Since(start) > 2*time.Second
 		}
 	}
 	p.Control("facility", ControlResult{Valid: true, Detail: "unjailed descendants survive their exited parent"})

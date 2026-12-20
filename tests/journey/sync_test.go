@@ -517,9 +517,19 @@ func TestJourneyMain(t *testing.T) {
 	t.Cleanup(func() { evidence.summary(t) })
 	r := newJourneyRig(t)
 	r.evidence = evidence
+	// Keyless startup & tool-surface checks (folded from TestJourneyRig so
+	// default `make test-journey` covers them in a single rig boot).
+	r.operator(t, "test ! -e ~/.config/sshgate/ssh/sshgate_ed25519")
+	client := r.mcp(t)
+	client.assertTools(t)
+	if result := client.call(t, "list_servers", map[string]any{}, nil); result.IsError {
+		t.Fatal("list_servers returned a tool error")
+	}
+	client.close(t)
+	r.operator(t, "test ! -e ~/.config/sshgate/ssh/sshgate_ed25519")
 	r.addReadOnly(t)
 	r.candidateReadOnly(t)
-	client := r.mcp(t)
+	client = r.mcp(t)
 	if !t.Run("useful_diagnosis", func(t *testing.T) {
 		r.exec(t, "controller", "test", "!", "-e", "/etc/systemd/system/sshgate-signer-telegram.service")
 		var status tool.StatusOutput
@@ -554,6 +564,19 @@ test "$code" = 77`)
 	}
 	client.close(t)
 	r.installSigner(t)
+	// Signed-tier tool surface and reachability checks (folded from TestJourneyRig).
+	client = r.mcp(t)
+	client.assertTools(t)
+	for _, alias := range []string{"web1", "web2"} {
+		var pingRes map[string]any
+		if response := client.call(t, "ping", map[string]any{"alias": alias}, &pingRes); response.IsError {
+			t.Fatalf("ping %s returned a tool error", alias)
+		}
+		if fmt.Sprint(pingRes["reachable"]) != "true" {
+			t.Fatalf("%s unreachable: %v", alias, pingRes)
+		}
+	}
+	client.close(t)
 	t.Cleanup(func() {
 		r.events(t)
 		for _, host := range []string{"target-a", "target-b", "controller"} {
@@ -639,9 +662,6 @@ test "$code" = 77`)
 	}) {
 		return
 	}
-	if !t.Run("concurrent_approval_window", func(t *testing.T) { testJourneyWindow(t, r, client, evidence) }) {
-		return
-	}
 	if !t.Run("restart_pending", func(t *testing.T) {
 		// WI2 Phase B: pending v2 records and delivered card identity survive
 		// a signer restart, so tapping the original card after restart approves
@@ -685,10 +705,20 @@ test "$code" = 77`)
 	if !t.Run("secret_transfer", func(t *testing.T) { testJourneyTransfer(t, r, client, evidence) }) {
 		return
 	}
-	t.Run("async_executor", func(t *testing.T) { testJourneyAsync(t, r, evidence) })
+	// Install the executor and run its pre-window scenarios before overlapping
+	// the real 305s async-late wait with the real 300s sync approval window.
+	asyncClient, ok := prepareJourneyAsync(t, r, evidence)
+	if !ok {
+		return
+	}
+	asyncLate := startJourneyAsyncLate(t, r, asyncClient, evidence)
+	if !t.Run("concurrent_approval_window", func(t *testing.T) { testJourneyWindow(t, r, asyncClient, evidence, asyncLate) }) {
+		return
+	}
+	t.Run("async_late_approval_and_mcp_restart", func(t *testing.T) { finishJourneyAsyncLate(t, r, asyncClient, evidence, asyncLate) })
 }
 
-func testJourneyWindow(t *testing.T, r *journeyRig, client *journeyMCP, evidence *journeyEvidence) {
+func testJourneyWindow(t *testing.T, r *journeyRig, client *journeyMCP, evidence *journeyEvidence, asyncLate *journeyAsyncLate) {
 	r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
 	before := cards(r.events(t))
 	auditBefore := len(r.audit(t, "controller"))
@@ -714,6 +744,10 @@ func testJourneyWindow(t *testing.T, r *journeyRig, client *journeyMCP, evidence
 		r.absent(t, "target-a", "/home/user/fix-counter")
 		r.absent(t, "target-a", "/home/user/never-marker")
 		r.absent(t, "target-a", "/home/user/expired-marker")
+		if asyncLate != nil {
+			r.absent(t, "target-a", asyncLate.marker)
+			r.absent(t, "target-a", asyncLate.counter)
+		}
 		return time.Since(lateCard.at) >= 240*time.Second
 	})
 	r.tap(t, lateCard, "approve", false)
