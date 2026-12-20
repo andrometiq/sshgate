@@ -110,8 +110,12 @@ jobs:
           go-version-file: go.mod
           check-latest: false
 
-      - name: go test -race (lifecycle shard)
-        run: go test -race -timeout 30m ./pkg/signerkit/lifecycle/...
+      - name: go test -race (lifecycle shard + sshgate_faults)
+        run: |
+          set -euo pipefail
+          go test -race -timeout 30m ./pkg/signerkit/lifecycle/...
+          go test -race -count=1 -tags=sshgate_faults ./internal/faultpoint
+          go test -race -count=1 -tags=sshgate_faults ./pkg/signerkit/lifecycle -run '^TestFileStoreProcess'
 
   unit-hosted:
     runs-on: ubuntu-latest

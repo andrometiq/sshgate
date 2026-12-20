@@ -79,12 +79,13 @@ jobs:
           make selftest-testjail SHELL=/bin/dash
           make selftest-testjail SHELL=/bin/bash
 
-      - name: Run jailmut, srcmut, fidelity, and jailmatrix selftests
+      - name: Run jailmut, srcmut, fidelity, jailmatrix, and confine testdata selftests
         run: |
           make selftest-jailmut
           make selftest-srcmut
           make selftest-fidelity
           make selftest-jailmatrix
+          go test -race -count=1 ./src/gate/confine/testdata/fuseioctl ./src/gate/confine/testdata/probe ./src/gate/confine/testdata/corecollector
 
   expect-absent:
     name: jail-expect-absent-ubuntu-stock

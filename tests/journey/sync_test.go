@@ -580,6 +580,9 @@ test "$code" = 77`)
 	t.Cleanup(func() {
 		r.events(t)
 		for _, host := range []string{"target-a", "target-b", "controller"} {
+			if r.revokedHosts[host] {
+				continue
+			}
 			r.audit(t, host)
 		}
 	})
@@ -716,6 +719,7 @@ test "$code" = 77`)
 		return
 	}
 	t.Run("async_late_approval_and_mcp_restart", func(t *testing.T) { finishJourneyAsyncLate(t, r, asyncClient, evidence, asyncLate) })
+	t.Run("extended_e2e", func(t *testing.T) { testJourneyExtendedE2E(t, r, asyncClient, evidence) })
 }
 
 func testJourneyWindow(t *testing.T, r *journeyRig, client *journeyMCP, evidence *journeyEvidence, asyncLate *journeyAsyncLate) {

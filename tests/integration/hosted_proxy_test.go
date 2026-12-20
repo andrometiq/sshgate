@@ -1,5 +1,3 @@
-//go:build integration
-
 // The MCP tools through a backend=hosted daemon (spec A12 Tests, S:1933-1934;
 // A12 contract, L:335; C-61).
 //

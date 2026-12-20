@@ -17,6 +17,7 @@ type journeyRig struct {
 	evidence       *journeyEvidence
 	eventSequence  int
 	auditSnapshots map[string]string
+	revokedHosts   map[string]bool
 	project        string
 	composeFile    string
 	controller     string

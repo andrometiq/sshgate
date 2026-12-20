@@ -1,5 +1,3 @@
-//go:build integration
-
 // Setup-script syntax test (task 2.4; updated in v1.1 Task A — the
 // install/user-provisioning scripts collapsed into a single install.sh).
 //
