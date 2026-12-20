@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -713,7 +714,7 @@ func (s *Servers) persist(m map[string]Entry) ([sha256.Size]byte, InsertOutcome,
 		if syncErr != nil {
 			// Best-effort fsync on some filesystems (e.g. certain virtual FS) may
 			// return EINVAL; ignore EINVAL while surfacing genuine I/O errors.
-			if !errors.Is(syncErr, fs.ErrInvalid) {
+			if !errors.Is(syncErr, syscall.EINVAL) && !errors.Is(syncErr, fs.ErrInvalid) {
 				return bodyHash, InsertOutcome{Uncertain: true}, fmt.Errorf("fsync parent dir: %w", syncErr)
 			}
 		}

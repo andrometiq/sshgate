@@ -76,6 +76,9 @@ func (r *Runner) Transfer(ctx context.Context, in TransferInput) (TransferOutput
 	if !ok {
 		return TransferOutput{}, fmt.Errorf("tools: unknown destination server alias %q (check sshgate.list_servers)", in.DestAlias)
 	}
+	if srcEntry.Fingerprint != "" && srcEntry.Fingerprint == destEntry.Fingerprint {
+		return TransferOutput{}, fmt.Errorf("tools: source %q and destination %q resolve to the same host fingerprint (no self-transfer)", in.SrcAlias, in.DestAlias)
+	}
 	mode := in.Mode
 	if mode == "" {
 		mode = approvalplan.TransferMode

@@ -246,7 +246,7 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 		return ProvisionOutput{}, fmt.Errorf("registry: %w", err)
 	}
 	if _, exists := servers.Get(in.Alias); exists {
-		return ProvisionOutput{}, fmt.Errorf("alias %q already registered — de-provision it first: for a signed-write (Tier-2) server the agent can tear it down with /sshgate:revoke %s; a read-only (Tier-1) gate has no signer pubkey so a signed remote revoke cannot run — remove its entry from the local registry (%s) by hand (and strip SSHGate's forced command=\"...\" line from the host's ~/.ssh/authorized_keys) before re-adding. Run `sshgate revoke %s` for the exact copy-pasteable strip + local-forget steps (print-only; it changes nothing)", in.Alias, in.Alias, cfg.ServersPath, in.Alias)
+		return ProvisionOutput{}, fmt.Errorf("alias %q already registered — de-provision it first: for a signed-write (Tier-2) server the agent can tear it down with /sshgate:revoke %s; a read-only (Tier-1) gate has no signer pubkey so a signed remote revoke cannot run — remove its entry from the local registry (%s) by hand, strip SSHGate's forced command=\"...\" line from the host's ~/.ssh/authorized_keys, and remove ~/.sshgate-gate on the host before re-adding. Run `sshgate revoke %s` for the exact copy-pasteable strip + local-forget steps (print-only; it changes nothing)", in.Alias, in.Alias, cfg.ServersPath, in.Alias)
 	}
 
 	// Step 2: Load ONLY connection credentials and SSHGate's own public key
@@ -297,7 +297,7 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 	probe := probeGateVersionTyped(ctx, bootSess)
 	switch probe.kind {
 	case versionProbeBusy:
-		return ProvisionOutput{}, fmt.Errorf("provisioning or rotation is in progress or incomplete on %s@%s (%s); refusing without staging or recovery", in.User, in.Host, probe.stderr)
+		return ProvisionOutput{}, fmt.Errorf("%w: provisioning or rotation is in progress or incomplete on %s@%s (%s); refusing without staging or recovery", ErrProvisionBusy, in.User, in.Host, probe.stderr)
 	case versionProbeUncertain:
 		return ProvisionOutput{}, fmt.Errorf("initial SSHGATE_VERSION probe uncertain on %s@%s: %w", in.User, in.Host, probe.err)
 	}
@@ -350,7 +350,7 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 		freshProbe := probeGateVersionTyped(ctx, freshSess)
 		switch freshProbe.kind {
 		case versionProbeBusy:
-			return ProvisionOutput{}, fmt.Errorf("provisioning busy on %s@%s after redial (%s)", in.User, in.Host, freshProbe.stderr)
+			return ProvisionOutput{}, fmt.Errorf("%w: provisioning busy on %s@%s after redial (%s)", ErrProvisionBusy, in.User, in.Host, freshProbe.stderr)
 		case versionProbeLiveGate:
 			return completeLiveGateRecovery(ctx, servers, in, port, bootCfg, freshFP, freshProbe)
 		default:
@@ -368,8 +368,8 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 	// state — refuse without overwriting or deleting existing installation.
 	if st.gateDirState != "absent" {
 		relErr := releaseRemoteOwnership(ctx, bootSess, own, true)
-		cause := fmt.Errorf("existing %s on %s@%s is not in a validated admissible state (dir=%s bin=%s pub=%s); refusing without overwrite or deletion",
-			remoteGateDir, in.User, in.Host, st.gateDirState, st.gateBinState, st.gatePubState)
+		cause := fmt.Errorf("existing %s on %s@%s is not in a validated admissible state (dir=%s bin=%s pub=%s); refusing without overwrite or deletion — if you are re-adding or re-tiering this server, remove it with `rm -rf %s` on the host, then retry",
+			remoteGateDir, in.User, in.Host, st.gateDirState, st.gateBinState, st.gatePubState, remoteGateDir)
 		if relErr != nil {
 			return ProvisionOutput{}, fmt.Errorf("%w (also failed to release unused lock: %v)", cause, relErr)
 		}
@@ -956,7 +956,7 @@ func RotateXferKeys(ctx context.Context, cfg provisionCfg, in RotateInput) (Rota
 	probe := probeGateVersionTyped(ctx, bootSess)
 	switch probe.kind {
 	case versionProbeBusy:
-		return RotateOutput{}, fmt.Errorf("server %q has provisioning or rotation already in progress or incomplete (%s)", in.Alias, probe.stderr)
+		return RotateOutput{}, fmt.Errorf("%w: server %q has provisioning or rotation already in progress or incomplete (%s)", ErrProvisionBusy, in.Alias, probe.stderr)
 	case versionProbeUncertain:
 		return RotateOutput{}, fmt.Errorf("initial SSHGATE_VERSION probe uncertain for %q: %w", in.Alias, probe.err)
 	case versionProbeLiveGate:

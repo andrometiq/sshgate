@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -60,11 +61,19 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		return 0, &PhasedError{"failed_not_started", "pre_dial", "key load failed"}
 	}
 
+	var hostKeyChanged atomic.Bool
+	tofu := TOFU(c.KnownHostsPath)
 	cfg := &ssh.ClientConfig{
-		User:            user,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		HostKeyCallback: TOFU(c.KnownHostsPath),
-		Timeout:         timeout,
+		User: user,
+		Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			err := tofu(hostname, remote, key)
+			if errors.Is(err, ErrHostKeyChanged) {
+				hostKeyChanged.Store(true)
+			}
+			return err
+		},
+		Timeout: timeout,
 	}
 
 	dialCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -84,6 +93,9 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		_ = conn.Close()
+		if hostKeyChanged.Load() || errors.Is(err, ErrHostKeyChanged) {
+			return 0, &PhasedError{"failed_not_started", "handshake", "host key mismatch (possible MITM)"}
+		}
 		return 0, &PhasedError{"failed_not_started", "handshake", "handshake failed"}
 	}
 	client := ssh.NewClient(sshConn, chans, reqs)

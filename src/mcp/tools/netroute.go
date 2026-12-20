@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/classify"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
@@ -25,9 +26,11 @@ func (r *Runner) runNetwork(ctx context.Context, in RunInput, entry registry.Ent
 			r.invalidateCap(in.Alias)
 		}
 	}()
-	if strings.TrimSpace(in.Reason) == "" {
+	reason, err := approvalplan.ValidateRationale(in.Reason)
+	if err != nil {
 		return networkRefusal(VerdictNetworkNeedsReason)
 	}
+	in.Reason = reason
 	if classify.Classify(in.Command) != classify.KindRead || networkDaemonRead(in.Command) {
 		return networkRefusal(VerdictNetworkGrantReadOnly)
 	}
@@ -132,6 +135,8 @@ func commandFreeSSHError(err error, wire string) error {
 	switch {
 	case strings.HasPrefix(msg, "ssh: dial "):
 		return phased("failed_not_started", "dial", "dial failed")
+	case errors.Is(err, sshpkg.ErrHostKeyChanged):
+		return phased("failed_not_started", "handshake", "host key mismatch (possible MITM)")
 	case strings.HasPrefix(msg, "ssh: handshake: "):
 		return phased("failed_not_started", "handshake", "handshake failed")
 	case strings.HasPrefix(msg, "ssh: new session: "):

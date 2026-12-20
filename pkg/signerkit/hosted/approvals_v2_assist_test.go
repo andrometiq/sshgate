@@ -693,6 +693,12 @@ func (s *ordinaryJoinStore) UnflushedV2(ctx context.Context, limit int) ([]*sqli
 	}
 	return s.ApprovalV2Store.UnflushedV2(ctx, limit)
 }
+func (s *ordinaryJoinStore) UnflushedKeysV2(ctx context.Context, limit int) ([]sqlitestore.V2Key, error) {
+	if s.flusher {
+		s.hold(ctx)
+	}
+	return s.ApprovalV2Store.UnflushedKeysV2(ctx, limit)
+}
 func TestApprovalV2CloseJoinsWorkerAndFlusher(t *testing.T) {
 	for _, flusher := range []bool{false, true} {
 		t.Run(fmt.Sprintf("flusher=%t", flusher), func(t *testing.T) {

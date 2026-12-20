@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	sk "github.com/karthikeyan5/sshgate/pkg/signerkit"
@@ -59,13 +60,14 @@ func olderAnswers(t *testing.T) map[string][]capturedAnswer {
 
 var fixtureKinds = []string{"submit-write", "get", "list-first", "wait", "claim", "report"}
 
-func replayAnswer(t *testing.T, answer capturedAnswer, calls *int) http.RoundTripper {
+func replayAnswer(t *testing.T, answer capturedAnswer, calls *atomic.Int32) http.RoundTripper {
+	t.Helper()
+	want, err := url.Parse(answer.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return fixtureTransport(func(r *http.Request) (*http.Response, error) {
-		*calls++
-		want, e := url.Parse(answer.Target)
-		if e != nil {
-			t.Fatal(e)
-		}
+		calls.Add(1)
 		if r.Method != answer.Method || r.URL.Path != want.Path {
 			t.Errorf("route = %s %s; want %s %s", r.Method, r.URL.Path, answer.Method, want.Path)
 		}
@@ -135,12 +137,12 @@ func TestOlderHostedFixturesFrames(t *testing.T) {
 		}
 		for i, answer := range answers {
 			t.Run(mode+"/"+fixtureKinds[i], func(t *testing.T) {
-				calls := 0
+				var calls atomic.Int32
 				svc, path := fixtureService(t, replayAnswer(t, answer, &calls))
 				got := directFrame(t, svc, wireFixture(t, "request-"+fixtureKinds[i]))
 				want := wireFixture(t, "response-signer-incompatible")
-				if !bytes.Equal(got, want) || calls != 1 {
-					t.Fatalf("frame %s want %s calls %d", got, want, calls)
+				if !bytes.Equal(got, want) || calls.Load() != 1 {
+					t.Fatalf("frame %s want %s calls %d", got, want, calls.Load())
 				}
 				assertRefusalAudit(t, path, ap.CodeSignerIncompatible)
 			})
@@ -201,15 +203,15 @@ func TestOlderHostedFixturesMCP(t *testing.T) {
 	for mode, answers := range olderAnswers(t) {
 		for i, answer := range answers {
 			t.Run(mode+"/"+fixtureKinds[i], func(t *testing.T) {
-				calls := 0
+				var calls atomic.Int32
 				h := &proxyHarness{t: t, http: &httptest.Server{URL: "https://signer.example"}, transport: &recordingTransport{next: replayAnswer(t, answer, &calls), bodies: make(map[string][][]byte)}}
 				p := h.socket(7)
 				if err := callFixture(t, p.client, fixtureKinds[i]); !errors.Is(err, aw.ErrSignerIncompatible) {
 					t.Fatalf("error = %v", err)
 				}
 				p.close()
-				if calls != 1 {
-					t.Fatalf("HTTP calls %d", calls)
+				if calls.Load() != 1 {
+					t.Fatalf("HTTP calls %d", calls.Load())
 				}
 				assertRefusalAudit(t, p.audit, ap.CodeSignerIncompatible)
 			})
@@ -230,15 +232,15 @@ func TestHostedTypedRefusalFrames(t *testing.T) {
 				if code == ap.CodeBusy {
 					answer.Header.Set("Retry-After", "1")
 				}
-				calls := 0
+				var calls atomic.Int32
 				svc, path := fixtureService(t, replayAnswer(t, answer, &calls))
 				got := directFrame(t, svc, wireFixture(t, "request-"+fixtureKinds[i]))
 				var response aw.Response
 				if e = json.Unmarshal(got, &response); e != nil {
 					t.Fatal(e)
 				}
-				if response.Error == nil || response.Error.Code != code || calls != 1 {
-					t.Fatalf("frame = %s calls %d", got, calls)
+				if response.Error == nil || response.Error.Code != code || calls.Load() != 1 {
+					t.Fatalf("frame = %s calls %d", got, calls.Load())
 				}
 				assertRefusalAudit(t, path, code)
 			})
@@ -254,7 +256,7 @@ func TestHostedTypedNotFoundMCP(t *testing.T) {
 			}
 			answer.Body = string(body)
 			answer.Header = http.Header{"Content-Type": {"application/json"}}
-			calls := 0
+			var calls atomic.Int32
 			h := &proxyHarness{t: t, http: &httptest.Server{URL: "https://signer.example"}, transport: &recordingTransport{next: replayAnswer(t, answer, &calls), bodies: make(map[string][][]byte)}}
 			p := h.socket(7)
 			err := callFixture(t, p.client, fixtureKinds[i])
@@ -263,8 +265,8 @@ func TestHostedTypedNotFoundMCP(t *testing.T) {
 				t.Fatalf("error = %v", err)
 			}
 			p.close()
-			if calls != 1 {
-				t.Fatalf("HTTP calls %d", calls)
+			if calls.Load() != 1 {
+				t.Fatalf("HTTP calls %d", calls.Load())
 			}
 			assertRefusalAudit(t, p.audit, ap.CodeNotFound)
 		})

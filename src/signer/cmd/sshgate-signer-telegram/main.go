@@ -562,6 +562,8 @@ func runContext(parent context.Context, args []string) int {
 	<-hupDone
 	if listenErr != nil {
 		logf("listen returned: %v", listenErr)
+		logf("stopped")
+		return 1
 	}
 	logf("stopped")
 	return 0

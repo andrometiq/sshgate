@@ -247,9 +247,33 @@ func (s *DB) DueV2(ctx context.Context, now time.Time, limit int) ([]*V2Row, err
 }
 
 const unflushedV2Query = selectV2 + ` WHERE audited_complete=0 ORDER BY next_due_at ASC NULLS LAST,` + orderV2 + ` LIMIT ?`
+const unflushedKeysV2Query = `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE audited_complete=0 ORDER BY next_due_at ASC NULLS LAST,` + orderV2 + ` LIMIT ?`
 
 func (s *DB) UnflushedV2(ctx context.Context, limit int) ([]*V2Row, error) {
 	return s.queryV2(ctx, unflushedV2Query, limitV2(limit))
+}
+
+// UnflushedKeysV2 returns the keys of rows with pending audit outbox entries
+// without decoding record_json, so one corrupt row cannot stall flushing the
+// remaining rows in the batch.
+func (s *DB) UnflushedKeysV2(ctx context.Context, limit int) ([]V2Key, error) {
+	rows, err := s.db.QueryContext(ctx, unflushedKeysV2Query, limitV2(limit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := make([]V2Key, 0)
+	for rows.Next() {
+		var k V2Key
+		if err := rows.Scan(&k.ClientID, &k.SubPrincipal, &k.RequestID); err != nil {
+			return nil, fmt.Errorf("read approval key: %w", err)
+		}
+		keys = append(keys, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
 func limitV2(limit int) int {

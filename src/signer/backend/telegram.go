@@ -20,6 +20,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	ar "github.com/karthikeyan5/sshgate/src/approvalreview"
 	"github.com/karthikeyan5/sshgate/src/redact"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
@@ -605,6 +606,16 @@ func (t *TelegramBackend) handleStart(m *tgbotapi.Message) {
 			fromID = m.From.ID
 		}
 		t.logger.Printf("/start from unauthorized user_id=%d ignored", fromID)
+		return
+	}
+
+	chatID := m.Chat.ID // intentionally dereferences m.Chat so malformed nil-Chat updates hit dispatch's panic recovery
+	if m.Chat.Type != "private" || chatID < 0 || (t.approvalCallbacks != nil && chatID != t.allowedUserID) {
+		reply := tgbotapi.NewMessage(chatID, "SSHGate v2 approvals require your private chat with this bot — open a direct message (DM) with me and send /start there.")
+		if _, err := t.bot.Send(reply); err != nil {
+			t.logf("send private-chat notice: %s", redactToken(err))
+		}
+		t.logf("/start from allowed user_id=%d in non-private chat_id=%d (type=%q) refused (v2 approvals require private chat)", m.From.ID, chatID, m.Chat.Type)
 		return
 	}
 
@@ -1355,7 +1366,7 @@ func formatApprovalMessage(req signerkit.ApprovalRequest, timeout time.Duration,
 		// Show capability reasons before the commands.
 		for _, c := range req.Commands {
 			if (c.Reveal || c.Net) && c.Reason != "" {
-				fmt.Fprintf(&b, "Reason: %s\n", c.Reason)
+				fmt.Fprintf(&b, "Reason: %s\n", ar.NeutralizeText(c.Reason))
 			}
 		}
 		b.WriteString("\n")

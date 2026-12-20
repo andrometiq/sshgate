@@ -24,6 +24,11 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 )
 
+// ErrProvisionBusy indicates that remote provisioning or transfer-key rotation
+// is already in progress or left an unrecovered ~/.sshgate-provision.lock
+// (CLI exit code 75, EX_TEMPFAIL).
+var ErrProvisionBusy = errors.New("provisioning busy")
+
 const (
 	remoteProvisionBusyMsg  = "gate: provisioning in progress or incomplete"
 	remoteOwnershipLostExit = 76
@@ -603,7 +608,7 @@ func acquireRemoteOwnership(ctx context.Context, sess bootstrapSession, op strin
 			return nil, fmt.Errorf("acquiring remote provisioning lock had uncertain outcome (%w); inspect ~/.sshgate-provision.lock on the host before retrying", err)
 		}
 		if code == 75 {
-			return nil, fmt.Errorf("provisioning busy or incomplete: ~/.sshgate-provision.lock already exists on the host (never steal an active lock; inspect ~/.sshgate-provision.lock/owner.json manually if a prior attempt crashed)")
+			return nil, fmt.Errorf("%w: provisioning busy or incomplete: ~/.sshgate-provision.lock already exists on the host (never steal an active lock; inspect ~/.sshgate-provision.lock/owner.json manually if a prior attempt crashed)", ErrProvisionBusy)
 		}
 		detail := strings.TrimSpace(string(stderr))
 		if reStderr != "" {

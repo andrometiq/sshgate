@@ -896,3 +896,21 @@ func TestTransfer_BusyOnEveryCallRunsOnce(t *testing.T) {
 		t.Errorf("execs %d/%d, reports %d; want one run and one report", w.src.execs.Load(), w.dst.execs.Load(), len(w.approvals.reportsSnapshot()))
 	}
 }
+
+func TestTransfer_SelfTransferTwoAliasesSameFingerprintRefused(t *testing.T) {
+	t.Parallel()
+	w := newXferWorld(t)
+	sameFP := xferSrcFP
+	if err := w.servers.Add("src-alias-2", registry.Entry{Host: "127.0.0.1", Port: w.src.port, User: "u", Fingerprint: sameFP}); err != nil {
+		t.Fatal(err)
+	}
+	req := xferRequest()
+	req.DestAlias = "src-alias-2"
+	_, err := w.runner.Transfer(context.Background(), req)
+	if err == nil || !strings.Contains(err.Error(), "self-transfer") {
+		t.Fatalf("same-fingerprint transfer err = %v; want self-transfer refusal", err)
+	}
+	if w.approvals.count("submit") != 0 {
+		t.Fatalf("self-transfer reached signer submit (%d calls)", w.approvals.count("submit"))
+	}
+}

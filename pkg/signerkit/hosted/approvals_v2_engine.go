@@ -30,6 +30,7 @@ type ApprovalV2Store interface {
 	ListV2(context.Context, string, string, *sqlitestore.V2Cursor, int) ([]*sqlitestore.V2Row, error)
 	DueV2(context.Context, time.Time, int) ([]*sqlitestore.V2Row, error)
 	UnflushedV2(context.Context, int) ([]*sqlitestore.V2Row, error)
+	UnflushedKeysV2(context.Context, int) ([]sqlitestore.V2Key, error)
 }
 
 // ApprovalV2Config contains only signer-owned inputs. Freezer and SnapshotBuilder

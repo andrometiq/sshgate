@@ -182,7 +182,7 @@ const (
 	MintReasonGrantNotLive     = "grant_not_live"
 	MintReasonClockSkew        = "clock_skew"
 	MintReasonStaleTransferKey = "stale_transfer_key"
-	MintReasonReservedVerb     = "reserved_verb"
+	MintReasonReservedVerb     = "reserved_verb" // kept for closed-enum decoding compatibility
 	MintReasonSigningFailed    = "signing_failed"
 )
 

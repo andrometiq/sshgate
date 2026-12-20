@@ -277,6 +277,9 @@ func runXferRotate(args []string) int {
 	out, err := tools.RotateXferKeys(context.Background(), cfg, in)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sshgate xfer-rotate: %v\n", err)
+		if errors.Is(err, tools.ErrProvisionBusy) {
+			return 75
+		}
 		return 1
 	}
 	if out.CleanupPending != "" {
@@ -370,7 +373,7 @@ func runXferStatus(args []string) int {
 		fmt.Fprintf(os.Stdout, "%-14s %-8s %-14s %s\n", alias, tier, keys, e.Fingerprint)
 	}
 	fmt.Fprintln(os.Stdout, "")
-	fmt.Fprintln(os.Stdout, "registered: confirmed at registration time — re-run `sshgate xfer-register <alias>`")
+	fmt.Fprintln(os.Stdout, "registered: confirmed at registration time — re-run `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'` (or `sshgate xfer-rotate <alias>` if the public lines were not saved)")
 	fmt.Fprintln(os.Stdout, "            (or `sshgate xfer-rotate <alias>`) to re-confirm; overwrite is safe.")
 	return 0
 }

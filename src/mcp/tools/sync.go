@@ -305,7 +305,7 @@ func (j *syncJob) refused(err error, call string) syncResult {
 		// transfer the same way (E32, A12). The code cannot tell them apart,
 		// so the text names the remedy for the local case and the hosted one.
 		src, dst := j.draft.Transfer.Source.Target.ServerAlias, j.draft.Transfer.Destination.Target.ServerAlias
-		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user re-runs `sshgate xfer-register <alias>` on their machine for each of them (`sshgate xfer-status` shows whether a server holds transfer keys), then you retry. A hosted signer serves no transfers", id, we.Code, src, dst)
+		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user re-runs `sshgate xfer-register <alias>` on their machine for each of them (with `--box-pub '<line>' --id-pub '<line>'` from `sshgate add`, or `sshgate xfer-rotate <alias>` if those lines were not saved; `sshgate xfer-status` shows whether a server holds transfer keys), then you retry. A hosted signer serves no transfers", id, we.Code, src, dst)
 	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind != approvalplan.KindCommandJob:
 		// The draft passed the signer's own validation here, so this signer
 		// does not serve the kind: the hosted proxy refuses transfers and

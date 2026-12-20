@@ -145,6 +145,11 @@ func (s *approvalLists) UnflushedV2(ctx context.Context, n int) ([]*sqlitestore.
 	s.unflushed.Add(int64(len(rows)))
 	return rows, err
 }
+func (s *approvalLists) UnflushedKeysV2(ctx context.Context, n int) ([]sqlitestore.V2Key, error) {
+	keys, err := s.ApprovalV2Store.UnflushedKeysV2(ctx, n)
+	s.unflushed.Add(int64(len(keys)))
+	return keys, err
+}
 
 func TestApprovalV2FlushRetryWithoutMutation(t *testing.T) {
 	for _, recoverAt := range []time.Duration{time.Second, 50 * time.Second} {
@@ -1101,5 +1106,52 @@ func TestApprovalV2InjectedEightTwentyCeilings(t *testing.T) {
 	}
 	if _, err := e.Submit(ctx, "client", "", approvalDraftAt(21, clock.Wall())); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestApprovalV2FlushSkipsCorruptRow(t *testing.T) {
+	e, db, clock := approvalEngineFixture(t, false)
+	var logs bytes.Buffer
+	e.config.Logger = log.New(&logs, "", 0)
+	var flushed []string
+	e.config.AuditSink = approvalSinkFunc(func(_ context.Context, c signerkit.AuditCall) error {
+		if c.Approval != nil {
+			flushed = append(flushed, c.Approval.RequestID)
+		}
+		return nil
+	})
+	ctx := context.Background()
+	if _, err := e.Submit(ctx, "client", "", approvalDraftAt(1, clock.Wall())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Submit(ctx, "client", "", approvalDraftAt(2, clock.Wall())); err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt row 1's stored record_json while keeping audited_complete = 0.
+	tx, err := db.BeginV2(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE approvals_v2 SET record_json = '{corrupt' WHERE request_id = ?`, statetest.ID(1)); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if failed := e.flushPass(ctx); failed {
+		t.Fatal("flushPass failed instead of skipping corrupt row")
+	}
+	found2 := false
+	for _, id := range flushed {
+		if id == statetest.ID(2) {
+			found2 = true
+		}
+	}
+	if !found2 {
+		t.Fatalf("good row %s was not flushed; flushed=%v", statetest.ID(2), flushed)
+	}
+	if !strings.Contains(logs.String(), "quarantined") {
+		t.Fatalf("expected quarantine log for corrupt row; logs=%q", logs.String())
 	}
 }

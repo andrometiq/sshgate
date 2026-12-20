@@ -14,6 +14,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -510,4 +511,28 @@ func TestRunNetworkCappedDiagnostic(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunNetworkRationaleValidationAndMITM(t *testing.T) {
+	t.Run("oversized and multiline reasons refused", func(t *testing.T) {
+		r, s, ssh := networkRunner(t, false, networkCap(false, true))
+		for _, bad := range []string{strings.Repeat("a", 501), "line1\nline2", "ok\x00bad"} {
+			in := networkInput()
+			in.Reason = bad
+			out, err := r.Run(context.Background(), in)
+			if err == nil || networkVerdict(out) != VerdictNetworkNeedsReason {
+				t.Fatalf("reason %q: got out=%+v err=%v; want VerdictNetworkNeedsReason", bad, out, err)
+			}
+		}
+		if len(s.calls) != 0 || len(ssh.calls) != 0 {
+			t.Fatalf("refused reason reached signer/ssh: signs=%d ssh=%d", len(s.calls), len(ssh.calls))
+		}
+	})
+	t.Run("ErrHostKeyChanged preserves MITM detail on signed network route", func(t *testing.T) {
+		got := commandFreeSSHError(fmt.Errorf("ssh: handshake: %w", sshpkg.ErrHostKeyChanged), "SSHGATE_SIG:x:y cat /etc/hostname")
+		var pe *sshpkg.PhasedError
+		if !errors.As(got, &pe) || pe.Phase != "handshake" || !strings.Contains(pe.Detail, "host key mismatch") {
+			t.Fatalf("commandFreeSSHError(ErrHostKeyChanged) = %v; want host key mismatch detail", got)
+		}
+	})
 }

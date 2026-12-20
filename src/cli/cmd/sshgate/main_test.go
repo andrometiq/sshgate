@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
@@ -129,5 +130,17 @@ func TestRunAddJailFlags(t *testing.T) {
 		if got.Alias != "" {
 			t.Errorf("run(%v) invoked Provision despite invalid flag", bad)
 		}
+	}
+}
+
+func TestRunAddProvisionBusyExit75(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	orig := provisionAddFn
+	t.Cleanup(func() { provisionAddFn = orig })
+	provisionAddFn = func(_ context.Context, _ tools.ProvisionConfig, _ tools.ProvisionInput) (tools.ProvisionOutput, error) {
+		return tools.ProvisionOutput{}, fmt.Errorf("%w: lock exists", tools.ErrProvisionBusy)
+	}
+	if code := run([]string{"add", "srv", "u@10.0.0.1"}); code != 75 {
+		t.Fatalf("run(add) with ErrProvisionBusy = %d; want 75", code)
 	}
 }

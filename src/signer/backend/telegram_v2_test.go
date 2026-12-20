@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -672,5 +674,44 @@ func TestApprovalNotifierStatusReasonActorToAPI(t *testing.T) {
 				t.Fatal("changed durable status-edit key")
 			}
 		})
+	}
+}
+
+func TestTelegramStartGroupChatRefusedAndSendPartsLogsError(t *testing.T) {
+	backend, api := newApprovalAPI(t)
+	var logs bytes.Buffer
+	backend.logger = log.New(&logs, "", 0)
+
+	// /start from the allowed user in a group chat must NOT overwrite chatStore
+	// and must tell the operator v2 approvals require a private DM.
+	backend.handleStart(&tgbotapi.Message{
+		Chat: &tgbotapi.Chat{ID: -100999, Type: "supergroup"},
+		From: &tgbotapi.User{ID: 42},
+		Text: "/start",
+	})
+	chatID, ok, err := backend.chatStore.Load()
+	if err != nil || !ok || chatID != 42 {
+		t.Fatalf("chatStore overwritten by group /start: chatID=%d ok=%v err=%v", chatID, ok, err)
+	}
+	calls := api.snapshot()
+	if len(calls) != 1 || calls[0].method != "sendMessage" || !strings.Contains(calls[0].form.Get("text"), "private chat") {
+		t.Fatalf("group /start reply = %+v; want private chat notice", calls)
+	}
+
+	// If chatStore holds an old group chat ID from 0.1.x, SendParts must log the refusal cause.
+	if err := backend.chatStore.Save(-100999); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
+	n := notificationFixture(t, 0)
+	sendErr := backend.Burst(context.Background(), func(session lifecycle.BurstSession) error {
+		_, err := session.SendParts(context.Background(), n)
+		return err
+	})
+	if sendErr == nil {
+		t.Fatal("expected SendParts to fail for group-linked chat")
+	}
+	if !strings.Contains(logs.String(), "private chat") {
+		t.Fatalf("SendParts failure was not logged with cause; logs=%q", logs.String())
 	}
 }

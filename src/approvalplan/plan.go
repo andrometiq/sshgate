@@ -463,6 +463,9 @@ func (t *Transfer) validate(frozen bool) error {
 	if err := within("destination", t.Destination.validate(frozen)); err != nil {
 		return err
 	}
+	if t.Source.Target.TrustedHostFingerprint == t.Destination.Target.TrustedHostFingerprint {
+		return invalid("destination.target.trusted_host_fingerprint", "must differ from source (no self-transfer)")
+	}
 	if t.Mode != TransferMode {
 		return invalid("mode", "must be %q", TransferMode)
 	}

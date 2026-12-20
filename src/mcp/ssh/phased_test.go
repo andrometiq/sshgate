@@ -457,6 +457,16 @@ func TestRunPhasedPreDispatchFailures(t *testing.T) {
 	}
 	_, _, _, err = s.client.RunPhased(context.Background(), "127.0.0.1", "tester", s.port, phasedWire, nil, func() error { return nil })
 	checkPhasedError(t, err, "failed_not_started", "handshake", "handshake failed")
+
+	// A changed host key surfaces a distinct, command-free MITM detail.
+	s2 := newPhasedServer(t, nil, nil, "ok", nil)
+	_, otherPub := generateClientKey(t)
+	entry := fmt.Sprintf("[127.0.0.1]:%d %s", s2.port, string(sshlib.MarshalAuthorizedKey(otherPub)))
+	if err := os.WriteFile(s2.client.KnownHostsPath, []byte(entry), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = s2.client.RunPhased(context.Background(), "127.0.0.1", "tester", s2.port, phasedWire, nil, func() error { return nil })
+	checkPhasedError(t, err, "failed_not_started", "handshake", "host key mismatch (possible MITM)")
 }
 
 func FuzzRunPhasedMissingGuard(f *testing.F) {

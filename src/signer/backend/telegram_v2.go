@@ -131,23 +131,33 @@ func approvalView(n lifecycle.Notification) (ar.View, error) {
 	return view, nil
 }
 
+func (t *TelegramBackend) logf(format string, args ...any) {
+	if t != nil && t.logger != nil {
+		t.logger.Printf(format, args...)
+	}
+}
+
 func (b *approvalBurst) SendParts(ctx context.Context, n lifecycle.Notification) ([]int64, error) {
 	view, err := approvalView(n)
 	if err != nil {
+		b.backend.logf("v2 approval parts (%s): %v", n.Handle, err)
 		return nil, err
 	}
 	parts, err := ar.PackParts(view, n.Handle)
 	if err != nil {
+		b.backend.logf("v2 approval parts (%s): %v", n.Handle, err)
 		return nil, err
 	}
 	chat, err := b.backend.approvalChat()
 	if err != nil {
+		b.backend.logf("v2 approval parts (%s): %v", n.Handle, err)
 		return nil, err
 	}
 	ids := make([]int64, 0, len(parts))
 	for _, part := range parts {
 		id, err := b.send(ctx, tgbotapi.NewMessage(chat, part))
 		if err != nil {
+			b.backend.logf("v2 approval parts (%s): %v", n.Handle, err)
 			return ids, err
 		}
 		ids = append(ids, id)
@@ -178,15 +188,22 @@ func approvalCard(n lifecycle.Notification) (string, tgbotapi.InlineKeyboardMark
 func (b *approvalBurst) SendCard(ctx context.Context, n lifecycle.Notification) (int64, error) {
 	text, keyboard, err := approvalCard(n)
 	if err != nil {
+		b.backend.logf("v2 approval card (%s): %v", n.Handle, err)
 		return 0, err
 	}
 	chat, err := b.backend.approvalChat()
 	if err != nil {
+		b.backend.logf("v2 approval card (%s): %v", n.Handle, err)
 		return 0, err
 	}
 	msg := tgbotapi.NewMessage(chat, text)
 	msg.ReplyMarkup = keyboard
-	return b.send(ctx, msg)
+	id, err := b.send(ctx, msg)
+	if err != nil {
+		b.backend.logf("v2 approval card (%s): %v", n.Handle, err)
+		return 0, err
+	}
+	return id, nil
 }
 
 // send sends one message without a link preview: a review or list carries

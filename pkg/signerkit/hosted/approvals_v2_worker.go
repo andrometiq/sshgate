@@ -302,19 +302,19 @@ func (e *ApprovalV2Engine) flushPass(ctx context.Context) bool {
 	if e.config.AuditSink == nil {
 		return true
 	}
-	rows, err := e.config.Store.UnflushedV2(ctx, ap.FlushBatch)
+	keys, err := e.config.Store.UnflushedKeysV2(ctx, ap.FlushBatch)
 	if err != nil {
 		e.config.Logger.Printf("approval flush list: %v", approvalReadError(err))
 		return true
 	}
-	for _, listed := range rows {
+	for _, key := range keys {
 		if ctx.Err() != nil {
 			return true
 		}
-		row, err := e.config.Store.ReadV2(ctx, listed.Key)
+		row, err := e.config.Store.ReadV2(ctx, key)
 		if err != nil {
 			if !errors.Is(err, store.ErrNotFound) {
-				e.config.Logger.Printf("approval flush read: %v", approvalReadError(err))
+				e.config.Logger.Printf("approval flush read (quarantined key=%s/%s): %v", key.ClientID, key.RequestID, approvalReadError(err))
 			}
 			continue
 		}
@@ -323,7 +323,7 @@ func (e *ApprovalV2Engine) flushPass(ctx context.Context) bool {
 			if ctx.Err() != nil {
 				return true
 			}
-			metadata := hostedApprovalMetadata(listed.Key, h, event)
+			metadata := hostedApprovalMetadata(key, h, event)
 			if err := e.config.AuditSink.Call(ctx, signerkit.AuditCall{Time: e.now().Wall, Lifecycle: "approval-" + metadata.Transition, Approval: &metadata}); err != nil {
 				e.config.Logger.Print("approval audit sink unavailable")
 				return true
@@ -332,7 +332,7 @@ func (e *ApprovalV2Engine) flushPass(ctx context.Context) bool {
 		if len(h.Outbox) == 0 {
 			continue
 		}
-		if _, _, err := e.mutate(ctx, listed.Key, ap.Flush{Through: h.OutboxSeq}, ap.Inputs{}); err != nil {
+		if _, _, err := e.mutate(ctx, key, ap.Flush{Through: h.OutboxSeq}, ap.Inputs{}); err != nil {
 			e.config.Logger.Printf("approval Flush: %v", err)
 			return true
 		}

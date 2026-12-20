@@ -30,6 +30,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -238,6 +239,9 @@ func runAdd(args []string) int {
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sshgate add: %v\n", err)
+		if errors.Is(err, tools.ErrProvisionBusy) {
+			return 75
+		}
 		return 1
 	}
 

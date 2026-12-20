@@ -1,6 +1,12 @@
 package tools
 
-import "testing"
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strings"
+	"testing"
+)
 
 // TestNewDenial_ShapePinned pins the closed verdict_class + required_action
 // enums and the retryable flag for every #26-core Denial class. It is a
@@ -14,6 +20,13 @@ func TestNewDenial_ShapePinned(t *testing.T) {
 		wantAction string
 		wantRetry  bool
 	}{
+		{VerdictNetworkNeedsReason, ActionProvideReason, false},
+		{VerdictNetworkNotPermitted, ActionEscalateToHuman, false},
+		{VerdictNetworkUnsupportedSigner, ActionEscalateToHuman, false},
+		{VerdictNetworkUnsupportedGate, ActionEscalateToHuman, false},
+		{VerdictNetworkGrantReadOnly, ActionRephraseAsRead, false},
+		{VerdictNetworkRequiresConfinement, ActionEscalateToHuman, false},
+
 		{VerdictReadOnlyServer, ActionRephraseAsRead, false},
 		{VerdictNoSignerConfigured, ActionEscalateToHuman, false},
 		{VerdictApprovalDenied, ActionStopDoNotRetry, false},
@@ -35,13 +48,15 @@ func TestNewDenial_ShapePinned(t *testing.T) {
 		{VerdictExecutionIndeterminate, ActionStopDoNotRetry, false},
 		{VerdictSignerIncompatible, ActionEscalateToHuman, false},
 		{VerdictApprovalPending, ActionStopDoNotRetry, false},
-		// C3's executor_unavailable class (E11; named bump 20 -> 21).
+		// C3's executor_unavailable class (E11; named bump 20 -> 21, plus 6 network classes -> 27).
 		{VerdictExecutorUnavailable, ActionEscalateToHuman, false},
 	}
-	if len(cases) != 21 {
-		t.Fatalf("expected 21 verdict classes pinned; got %d", len(cases))
+	if len(cases) != 27 {
+		t.Fatalf("expected 27 verdict classes pinned; got %d", len(cases))
 	}
+	pinned := make(map[string]bool, len(cases))
 	for _, tc := range cases {
+		pinned[tc.class] = true
 		tc := tc
 		t.Run(tc.class, func(t *testing.T) {
 			t.Parallel()
@@ -71,6 +86,37 @@ func TestNewDenial_ShapePinned(t *testing.T) {
 				t.Error("HowTo is empty; want at least one concrete step")
 			}
 		})
+	}
+	// AST exhaustiveness guard: every Verdict* constant in denial.go must be pinned above.
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "denial.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse denial.go: %v", err)
+	}
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "Verdict") || i >= len(vs.Values) {
+					continue
+				}
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok {
+					continue
+				}
+				val := strings.Trim(lit.Value, `"`)
+				if !pinned[val] {
+					t.Errorf("denial.go constant %s (%q) is not pinned in TestNewDenial_ShapePinned", name.Name, val)
+				}
+			}
+		}
 	}
 }
 
