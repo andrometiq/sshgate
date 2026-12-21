@@ -39,62 +39,34 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 
 ## Current state
 
-### Release v0.2: status 2026-12-20
+### Release v0.3: Tier 3 (`sshgate-signer-server`) release readiness — status 2026-12-21
 
-This section tracks the current status of v0.2 on `main`. All planned v0.2
-code, verification, release-cut prep, and cross-model release-readiness audit
-fixes are merged on `main` (unpushed and untagged until owner sign-off).
+**`v0.2.0` shipped** on `1947980` (GitHub Release + Official MCP Registry `io.github.andrometiq/sshgate` v0.2.0), followed by the CI/test parallelization overhaul (`ee41ef8` / `2a3d823`) on `main`.
 
-**What is built and verified on `main`.**
-- **`main`** holds the complete v0.2.0 release candidate — **all of Work Item 1
-  (#22 Read Jail Phases 1–7)** and **all of Work Item 2 (#76 approval-assist and
-  #65 async approval lifecycle)** plus `feat/journey-e2e` and the cross-model
-  release-readiness audit fixes (`go1.26.12`, `x/crypto v0.56.0`, runtime/CI/doc
-  hardening):
-  - **Phase A–D (Work Item 2 complete):** `approvalplan`, `approvalwire`,
-    `approvalreview`, `assist`, local `lifecycle` + durable `securestate` store
-    with single-owner `flock`, `/renotify`/`/pending`/`/cancel`/`/deny_all`,
-    hosted `sqlitestore` (migrations 7–9) and `hosted` v2 engine/UI/admin
-    bootstrap/TOTP lockout, hosted proxy, `jobplan`, all six approval-using MCP
-    tools on v2, `executorwire` + Linux `sshgate-executor` + 13-tool async MCP
-    surface + OQ2 `async+reveal` rejection, E59 queue metrics, Docker async E2E,
-    and v2 journey suite. (Hosted deny-all deferred to v0.3 per owner decision.)
-  - **#22 Phase 4 Stage I & Phase 5 (complete; P5.3 deferred):** real-SSH &
-    Docker provisioning ownership locking (`~/.sshgate-provision.lock`), jail
-    pinning (`--accept-classifier-only` on Absent hosts, O1–O3), `host_capability`
-    reporting + per-command `enforcement: "unknown"` (O4 Rev 3), and Ubuntu 24.04
-    explicit-path AppArmor profile recipe (O5).
-  - **#22 Phase 6 (complete):** P6.0 4 probes + 23/23 read-safe FS closure +
-    `QUOTACTL`/`QUOTACTL_FD` seccomp denial; P6.1 full fidelity (`internal/fidelity`);
-    P6.2 all 9/9 VM matrix configurations (Ubuntu 22.04 ABI 1, Ubuntu 24.04 stock
-    Absent + AppArmor-profiled ABI 4, Debian 12 ABI 2 + `docker.io`, Rocky 9.9
-    ABI 6 SELinux Enforcing, AL2023 ABI 2 + `docker`, Fedora 41 ABI 5 SELinux
-    Enforcing, Debian 13 ABI 6, Arch ABI 11), both local phase-end unions, and
-    Gemini + Opus whole-read-path GO audits.
-  - **#22 Phase 7 & v0.2.0 cut (complete):** inverted `P-G-LABEL-SWITCH`,
-    immutable pre-network v0.1.6 legacy gate fixture (`tests/testdata/gate-legacy/`),
-    `confine.KernelLabelEnabled = true`, complete published `read-only (kernel)`
-    contract + verbatim not-covered list, `v0.2.0` version + `andrometiq/sshgate`
-    namespace + `CHANGELOG.md` `[0.2.0]`, reproducible `dist/gate` (`fe8272cd...`
-    on `go1.26.12` + `x/crypto v0.56.0`, 0 `govulncheck` advisories),
-    enabled candidate local unions + AppArmor `clamp=1` + stock-absent + fidelity
-    on Arch ABI 11 & Ubuntu 24.04 ABI 4, full host `preflight` + Docker
-    `test-integration` + `smoke` + `test-srcmut` (131/131) + `mcpb` repro +
-    `test-journey` + installed-CLI real-SSH handoff + `SIGNER_SERVER_BOOTSTRAP_ADMIN`
-    cold-install + PII audit + 3-model release readiness audit & fixes.
+Active focus is **`v0.3.0`** — graduating the pure hosted signer (`sshgate-signer-server`, Tier 3 — signing key + approvals + policy authority + web UI, zero SSH keys) to release-ready with **zero release caveats**, tracked in [`docs/plans/v0.3/tier3-release-plan.md`](plans/v0.3/tier3-release-plan.md):
+- **V3-1** (`in progress`): SQLite Migration 10 (`idx_approvals_v2_pending`), `scanPolicyLedgerMode` single-conn cursor fix, stale `p44.json` `net-reason-omitted` mutant fix, `readOwnerSecretFile` hardening, and `telegram_concurrency_test.go` `t.Parallel()` fix.
+- **V3-2** (`open`): Hosted `deny-all` (admin bulk cancel pending, v2, snapshot-bound, fresh step-up, refapp UI — deferred from v0.2 per `R-Q4`).
+- **V3-3** (`open`): WebAuthn passkey enrollment & management UI (`account.html`) + passkey step-up (`R-L3`, `UV=true`, strict ceremony/session separation, atomic last-factor-safe credential deletion).
+- **V3-4** (`open`): Full-process Tier-3 E2E test (`tests/integration/hosted_e2e_test.go`, enforced via `strictint` in CI).
+- **V3-5** (`open`): Cross-model security audit, maintainer live HTTPS Tier-3 smoke (`docs/E2E-TEST-STRATEGY.md` row 5), caveat removal across `.github/workflows/release.yml` + docs, and `v0.3.0` release cut.
 
-**Remaining before tagging v0.2.0 (owner hands / post-push):**
-1. Owner explicit sign-off to push `main`, verify remote GitHub Actions CI green
-   (`tests.yml` incl. `journey`, `verify-gate.yml`, `jail.yml`), and push tag
-   `v0.2.0` (triggering `release.yml` + `publish-mcp.yml`).
-2. Operator/outside-tester cold install from `README.md` (with fresh Claude Code /
-   Codex / Gemini CLI / live Telegram smoke per `docs/E2E-TEST-STRATEGY.md`) —
-   not yet run by an external tester; owner calls whether to run pre-tag or
-   accept automated journey + container cold-install evidence for v0.2.0.
+Any remote SSH relay / hosted HTTP MCP service for key-less web chats remains strictly separate from `sshgate-signer-server` (Work Item 4).
+
+<details>
+<summary>Release v0.2 shipped summary (1947980, 2026-12-21)</summary>
+
+- **`v0.2.0`** shipped **all of Work Item 1 (#22 Read Jail Phases 1–7)** and
+  **all of Work Item 2 (#76 approval-assist and #65 async approval lifecycle)**
+  plus `feat/journey-e2e` and cross-model release-readiness audit fixes
+  (`go1.26.12`, `x/crypto v0.56.0`, reproducible `dist/gate` `fe8272cd...`).
+- Published to GitHub Releases (20 assets incl. `sshgate-mcp.mcpb` and
+  `SHA256SUMS`) and the Official MCP Registry (`io.github.andrometiq/sshgate`).
+
+</details>
 
 **Branches.**
-- `main`: release candidate branch holding all merged v0.2.0 work (unpushed until owner word).
-- `feat/76-65-approval-lifecycle`: historical v0.2 integration branch (merged into `main`).
+- `main`: post-v0.2.0 trunk (`2a3d823`, including CI/test parallelization).
+- `feat/v0.3-tier3-release`: active v0.3.0 Tier-3 release-readiness branch.
 - `feat/v1.2-redactor`: standing local reference branch (never merged/deleted).
 
 **Open owner decisions.**
