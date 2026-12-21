@@ -107,8 +107,10 @@ func (h *HumanAPI) requireAdmin(w http.ResponseWriter, ctx context.Context, user
 // cancelStepUp is a cancel's step-up under RequireStepUp. A live grace for
 // this session stands in for the proof; otherwise the vote's signed-in limit
 // and a fresh TOTP or passkey proof apply, and a verified proof opens the
-// grace. A busy attempt spent no step: v2 answers 503 "busy — retry", v1
-// answers 401 as its votes do. It reports whether the cancel may go on.
+// grace. A busy TOTP attempt spent no step (v2 answers 503 "busy — retry");
+// a busy passkey attempt already popped its single-use challenge (v2 answers
+// 503 "busy — retry with a fresh passkey check"). v1 answers 401 as its votes
+// do. It reports whether the cancel may go on.
 func (h *HumanAPI) cancelStepUp(w http.ResponseWriter, r *http.Request, userID, code string, webauthn *webAuthnStepUpPayload, busyIs503 bool) bool {
 	session, _ := r.Context().Value(voteSessionContextKey{}).(voteSession)
 	if h.cancelGrace.live(session.ID) {
@@ -120,7 +122,7 @@ func (h *HumanAPI) cancelStepUp(w http.ResponseWriter, r *http.Request, userID, 
 	if webauthn != nil {
 		if err := h.verifyWebAuthnStepUp(r.Context(), userID, webauthn); err != nil {
 			if busyIs503 && IsApprovalBusy(err) {
-				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry with a fresh passkey check")
 			} else {
 				writeJSONError(w, http.StatusUnauthorized, "step-up required")
 			}

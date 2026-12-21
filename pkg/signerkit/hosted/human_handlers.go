@@ -229,7 +229,7 @@ func (h *HumanAPI) registerHumanRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /auth/totp/enroll", h.withSessionAuthLimit(h.handleTOTPEnroll))
 	mux.Handle("POST /auth/webauthn/register/begin", h.withSessionAuthLimit(h.handleWebAuthnRegisterBegin))
 	mux.Handle("POST /auth/webauthn/register/finish", h.withSessionAuthLimit(h.handleWebAuthnRegisterFinish))
-	mux.Handle("POST /auth/webauthn/stepup/begin", h.withSessionAuthLimit(h.handleWebAuthnStepUpBegin))
+	mux.Handle("POST /auth/webauthn/stepup/begin", h.withSessionMutation(h.handleWebAuthnStepUpBegin))
 	mux.Handle("GET /auth/webauthn/credentials", h.withSession(h.handleWebAuthnCredentialsList))
 	mux.Handle("POST /auth/webauthn/credentials/{id}/delete", h.withSessionAuthLimit(h.handleWebAuthnCredentialDelete))
 	mux.Handle("POST /auth/logout", h.withSessionMutation(h.handleLogout))
@@ -337,7 +337,11 @@ func (h *HumanAPI) requireFactorStepUp(w http.ResponseWriter, r *http.Request, u
 	}
 	if webauthn != nil {
 		if err := h.verifyWebAuthnStepUp(r.Context(), userID, webauthn); err != nil {
-			writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
+			if IsApprovalBusy(err) {
+				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry with a fresh passkey check")
+			} else {
+				writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
+			}
 			return false
 		}
 		return true
@@ -488,6 +492,9 @@ func (h *HumanAPI) handleWebAuthnRegisterFinish(w http.ResponseWriter, r *http.R
 // WebAuthn step-up assertion ceremony (ceremonyStepUp) for inline step-up on
 // approve, deny, cancel, deny-all, or factor changes.
 func (h *HumanAPI) handleWebAuthnStepUpBegin(w http.ResponseWriter, r *http.Request, userID string) {
+	if !h.allowSignedIn(w, userID, "stepup_begin") {
+		return
+	}
 	var body struct{}
 	if r.ContentLength != 0 && !decodeJSON(w, r, &body) {
 		return
@@ -1370,7 +1377,7 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 		if req.StepUpWebAuthn != nil {
 			if err := h.verifyWebAuthnStepUp(ctx, userID, req.StepUpWebAuthn); err != nil {
 				if isV2 && IsApprovalBusy(err) {
-					writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+					writeJSONError(w, http.StatusServiceUnavailable, "busy — retry with a fresh passkey check")
 				} else {
 					writeJSONError(w, http.StatusUnauthorized, "step-up required")
 				}

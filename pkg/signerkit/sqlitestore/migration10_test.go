@@ -88,11 +88,10 @@ func TestMigration10PendingIndexAndClearLockout(t *testing.T) {
 
 func TestScanPolicyLedgerModeSingleConnMemory(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := context.Background()
 
 	// :memory: enforces SetMaxOpenConns(1); nested QueryRowContext while rows or
-	// headRows is still open deadlocks until ctx expires.
+	// headRows is still open deadlocks until verifyCtx expires.
 	database, err := Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +212,9 @@ func TestScanPolicyLedgerModeSingleConnMemory(t *testing.T) {
 
 	// Both policy_requests and policy_heads are now populated; VerifyAuthorityBinding
 	// exercises scanPolicyLedgerMode on the single-connection :memory: DB.
-	if _, err := pstore.VerifyAuthorityBinding(ctx); err != nil {
+	verifyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := pstore.VerifyAuthorityBinding(verifyCtx); err != nil {
 		t.Fatalf("VerifyAuthorityBinding on single-conn :memory: DB failed: %v", err)
 	}
 }

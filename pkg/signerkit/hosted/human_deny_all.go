@@ -27,6 +27,7 @@ const (
 	maxHostedDenyAllScanRows   = 4096
 	hostedDenyAllPageSize      = 256
 	hostedDenyAllTTL           = 5 * time.Minute
+	hostedDenyAllLoopBudget    = 60 * time.Second
 	hostedDenyAllMaxSnapshots  = 64
 	hostedDenyAllMaxPerSession = 8
 )
@@ -54,10 +55,18 @@ type denyAllSnapshot struct {
 // and fail closed when full (expired entries are swept; another admin's live
 // snapshot is never evicted).
 type hostedDenyAllStore struct {
-	mu       sync.Mutex
-	snaps    map[string]*denyAllSnapshot
-	now      func() time.Time
-	randRead func([]byte) (int, error)
+	mu         sync.Mutex
+	snaps      map[string]*denyAllSnapshot
+	now        func() time.Time
+	randRead   func([]byte) (int, error)
+	loopBudget time.Duration
+}
+
+func (s *hostedDenyAllStore) budget() time.Duration {
+	if s.loopBudget > 0 {
+		return s.loopBudget
+	}
+	return hostedDenyAllLoopBudget
 }
 
 func (s *hostedDenyAllStore) clock() time.Time {
@@ -416,7 +425,7 @@ func (h *HumanAPI) handleUIDenyAllConfirm(w http.ResponseWriter, r *http.Request
 		if req.StepUpWebAuthn != nil {
 			if err := h.verifyWebAuthnStepUp(ctx, userID, req.StepUpWebAuthn); err != nil {
 				if IsApprovalBusy(err) {
-					writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+					writeJSONError(w, http.StatusServiceUnavailable, "busy — retry with a fresh passkey check")
 				} else {
 					writeJSONError(w, http.StatusUnauthorized, "step-up required")
 				}
@@ -454,8 +463,13 @@ func (h *HumanAPI) handleUIDenyAllConfirm(w http.ResponseWriter, r *http.Request
 			notAttempted++
 		}
 	}
+	// Bound the confirm loop well below http.Server.WriteTimeout (90s) so the
+	// handler always finishes writing the accurate per-item breakdown instead
+	// of letting WriteTimeout drop the connection mid-batch.
+	loopCtx, cancelLoop := context.WithTimeout(ctx, h.denyAll.budget())
+	defer cancelLoop()
 	for i, item := range snap.items {
-		if ctx.Err() != nil {
+		if loopCtx.Err() != nil {
 			markRemainingUnavailable(i)
 			break
 		}

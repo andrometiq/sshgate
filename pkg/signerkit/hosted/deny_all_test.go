@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -361,6 +362,9 @@ func TestHostedDenyAllSnapshotBindingExpiryRateBucketAndNoEviction(t *testing.T)
 
 	// Snapshot rate limit (deny_all_snapshot) does not starve vote step-up.
 	h3 := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "deny-all-rl.db"), lockoutStart())
+	h3.keepLimits = true
+	h3.srv.Human.limitOnce.Do(func() {})
+	h3.srv.Human.initLimits()
 	h3.admin()
 	h3.submitV2()
 	admin3 := h3.session("root")
@@ -369,13 +373,13 @@ func TestHostedDenyAllSnapshotBindingExpiryRateBucketAndNoEviction(t *testing.T)
 		w := h3.denyAllSnapshot(admin3)
 		if i < hostedDenyAllMaxPerSession {
 			lastSnap = decodeDenyAllSnapshot(t, w)
-		} else if w.Code != 429 {
+		} else if w.Code != 429 || !strings.Contains(w.Body.String(), "too many pending snapshots") {
 			t.Fatalf("per-session cap %d = %d %s", i, w.Code, w.Body)
 		}
 	}
 	// 13th snapshot hits the deny_all_snapshot rate limiter (429).
-	if w := h3.denyAllSnapshot(admin3); w.Code != 429 {
-		t.Fatalf("rate-limited snapshot = %d %s, want 429", w.Code, w.Body)
+	if w := h3.denyAllSnapshot(admin3); w.Code != 429 || !strings.Contains(w.Body.String(), "too many authentication attempts") {
+		t.Fatalf("rate-limited snapshot = %d %s, want 429 rate-limit", w.Code, w.Body)
 	}
 	// Confirm still uses the independent "vote" bucket and succeeds!
 	res := decodeDenyAllConfirm(t, h3.denyAllConfirm(admin3, lastSnap.SnapshotID, lastSnap.Challenge, h3.code()))
@@ -521,5 +525,43 @@ func TestHostedDenyAllPerItemOutcomesAndRoleRevocationBreak(t *testing.T) {
 	res4 := decodeDenyAllConfirm(t, w4)
 	if res4.Canceled != 1 || res4.NotAttempted != 1 || res4.Unknown != 0 || res4.Results[0].Outcome != "canceled" || res4.Results[1].Reason != "unavailable" {
 		t.Fatalf("canceled-ctx confirm = %+v", res4)
+	}
+
+	// Internal confirm loop budget stops starting further items well before
+	// http.Server.WriteTimeout (90s) and returns HTTP 200 with remaining items
+	// marked not_attempted/unavailable without starting their transactions.
+	n8 := h.submitV2()
+	snap5 := decodeDenyAllSnapshot(t, h.denyAllSnapshot(adminSess)) // n7, n8
+	if len(snap5.Items) != 2 {
+		t.Fatalf("snap5 len = %d, want 2", len(snap5.Items))
+	}
+	origBudget := h.srv.Human.denyAll.loopBudget
+	h.srv.Human.denyAll.loopBudget = 20 * time.Millisecond
+	t.Cleanup(func() { h.srv.Human.denyAll.loopBudget = origBudget })
+	var budgetBegins atomic.Int32
+	h.e.config.Store = &denyAllFaultStore{
+		ApprovalV2Store: h.db,
+		onBegin: func(_ int32) error {
+			budgetBegins.Add(1)
+			return nil
+		},
+	}
+	h.e.commit = func(tx *sql.Tx) error {
+		err := origCommit(tx)
+		time.Sleep(30 * time.Millisecond)
+		return err
+	}
+	res5 := decodeDenyAllConfirm(t, h.denyAllConfirm(adminSess, snap5.SnapshotID, snap5.Challenge, ""))
+	h.e.config.Store = origStore
+	h.e.commit = origCommit
+	h.srv.Human.denyAll.loopBudget = origBudget
+	if res5.Canceled != 1 || res5.NotAttempted != 1 || res5.Unknown != 0 || res5.Results[0].Outcome != "canceled" || res5.Results[1].Outcome != "not_attempted" || res5.Results[1].Reason != "unavailable" {
+		t.Fatalf("loop-budget confirm = %+v", res5)
+	}
+	if got := budgetBegins.Load(); got != 1 {
+		t.Fatalf("loop-budget transactions attempted = %d, want 1", got)
+	}
+	if h.v2Status(n8) != "pending" {
+		t.Fatalf("item 2 after loop-budget cutoff = %s, want pending", h.v2Status(n8))
 	}
 }

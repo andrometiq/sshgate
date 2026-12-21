@@ -123,7 +123,9 @@ async function confirmDenyAll(stepUpWebAuthn) {
     if (result.status === 401 && result.data && result.data.error === 'step-up required') {
       const stepUp = document.getElementById('deny-all-step-up');
       if (stepUp) stepUp.hidden = false;
-      setStatus('Step-up required: enter your 6-digit code and press Confirm deny all.', 'error');
+      setStatus(viewerHasPasskey
+        ? 'Step-up required: enter your 6-digit code or verify with a passkey, then press Confirm deny all.'
+        : 'Step-up required: enter your 6-digit code and press Confirm deny all.', 'error');
       return;
     }
     if (result.status === 401) { gotoLogin(); return; }
@@ -134,7 +136,12 @@ async function confirmDenyAll(stepUpWebAuthn) {
       return;
     }
     if (result.status === 503 && result.data && typeof result.data.error === 'string' && result.data.error.startsWith('busy')) {
-      setStatus('The signer is busy — tap again.', 'error');
+      const freshPasskey = result.data.error === 'busy — retry with a fresh passkey check';
+      if (freshPasskey) {
+        const stepUp = document.getElementById('deny-all-step-up');
+        if (stepUp) stepUp.hidden = false;
+      }
+      setStatus('The signer is busy — tap again.' + (freshPasskey ? ' Verify with your passkey again.' : ''), 'error');
       return;
     }
     if (!result.ok || !result.data) {

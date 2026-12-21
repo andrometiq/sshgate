@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/descope/virtualwebauthn"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -265,6 +266,8 @@ func TestWebAuthnCeremonySessionReplayCloneWarningAndSubCap(t *testing.T) {
 
 	// Concurrent assertions with advancing counters preserve monotonic SignCount.
 	var wg sync.WaitGroup
+	var maxMu sync.Mutex
+	var maxSucceeded uint32
 	for i := uint32(10); i < 14; i++ {
 		cCopy := cred
 		cCopy.Counter = i
@@ -278,12 +281,32 @@ func TestWebAuthnCeremonySessionReplayCloneWarningAndSubCap(t *testing.T) {
 		po, _ := virtualwebauthn.ParseAssertionOptions(string(ro))
 		resp := []byte(virtualwebauthn.CreateAssertionResponse(rp, aCopy, cCopy, *po))
 		wg.Add(1)
-		go func(id string, body []byte) {
+		go func(counter uint32, id string, body []byte) {
 			defer wg.Done()
-			_, _ = am.FinishStepUp(ctx, "id-alice", sessA, id, body)
-		}(cid, resp)
+			if _, err := am.FinishStepUp(ctx, "id-alice", sessA, id, body); err == nil {
+				maxMu.Lock()
+				if counter > maxSucceeded {
+					maxSucceeded = counter
+				}
+				maxMu.Unlock()
+			}
+		}(i, cid, resp)
 	}
 	wg.Wait()
+	if maxSucceeded < 10 {
+		t.Fatalf("expected at least one concurrent FinishStepUp with counter >= 10 to succeed, maxSucceeded=%d", maxSucceeded)
+	}
+	rows, err := h.db.ListCredentials(ctx, "id-alice")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("ListCredentials after concurrent assertions = (%d rows, %v)", len(rows), err)
+	}
+	var stored webauthn.Credential
+	if err := json.Unmarshal(rows[0].Blob, &stored); err != nil {
+		t.Fatalf("unmarshal stored credential: %v", err)
+	}
+	if stored.Authenticator.SignCount != maxSucceeded {
+		t.Fatalf("stored SignCount = %d, want maxSucceeded=%d (monotonic persistence)", stored.Authenticator.SignCount, maxSucceeded)
+	}
 }
 
 func TestPasskeyStepUpVotesCancelDenyAllAndRL3LockoutBypass(t *testing.T) {
@@ -616,5 +639,136 @@ func TestPasskeyCredentialsListAndDeleteEndpoints(t *testing.T) {
 	// Admin deletes their sole passkey via TOTP (admin has TOTP enrolled -> allowed!).
 	if w := h.do("POST", fmt.Sprintf("/auth/webauthn/credentials/%d/delete", adminCredID), adminSess, map[string]string{"step_up_totp": h.code()}); w.Code != 200 {
 		t.Fatalf("admin delete with TOTP = %d %s", w.Code, w.Body)
+	}
+}
+
+type busyUpdateCredentialStore struct{ store.Store }
+
+func (busyUpdateCredentialStore) UpdateCredential(context.Context, int64, []byte) error {
+	return approvalBusy(5)
+}
+
+func TestPasskeyStepUpBusyRequiresFreshCheckAndDedicatedBeginBucket(t *testing.T) {
+	t.Parallel()
+	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "passkey-busy.db"), lockoutStart())
+	h.srv.Human.Engine.Core = &passkeySignCore{}
+	h.admin()
+	opSecret := h.user("id-op", "op")
+	noPKSecret := h.user("id-nopk", "nopk")
+	adminSess := h.session("root")
+	opSess := h.session("id-op")
+	noPKSess := h.session("id-nopk")
+
+	rp, opAuth, opCred, _ := testWA(t, h, "id-op", opSess)
+	_, adminAuth, adminCred, adminCredID := testWA(t, h, "root", adminSess)
+
+	// Prepare v2 rows + challenges + deny-all snapshot while the store is healthy.
+	nVote := h.submitV2()
+	if _, _, err := h.e.mutate(context.Background(), approvalKey(nVote), ap.AssistDone{Unavailable: "test"}, ap.Inputs{}); err != nil {
+		t.Fatal(err)
+	}
+	voteRow := readApproval(t, h.db, nVote)
+	wGet := h.do("GET", "/ui/v2/request/"+voteRow.RecordHandle, opSess, nil)
+	if wGet.Code != 200 {
+		t.Fatalf("GET v2 detail = %d %s", wGet.Code, wGet.Body)
+	}
+	var detail struct {
+		VoteChallenge struct {
+			Challenge string `json:"challenge"`
+		} `json:"vote_challenge"`
+	}
+	if err := json.Unmarshal(wGet.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	nCancel := h.submitV2()
+	cancelRow := readApproval(t, h.db, nCancel)
+	snap := decodeDenyAllSnapshot(t, h.denyAllSnapshot(adminSess))
+
+	// Mint 4 real single-use passkey assertions before injecting SQLite BUSY on UpdateCredential.
+	votePayload := makeStepUpPayload(t, h, opSess, rp, opAuth, opCred)
+	cancelPayload := makeStepUpPayload(t, h, adminSess, rp, adminAuth, adminCred)
+	denyAllPayload := makeStepUpPayload(t, h, adminSess, rp, adminAuth, adminCred)
+	delPayload := makeStepUpPayload(t, h, adminSess, rp, adminAuth, adminCred)
+
+	const wantFreshPasskeyBusy = "{\"error\":\"busy — retry with a fresh passkey check\"}\n"
+	origStore := h.srv.Human.Auth.store
+	h.srv.Human.Auth.store = busyUpdateCredentialStore{Store: h.db}
+
+	// 1. v2 vote passkey busy -> 503 requiring fresh passkey check.
+	if w := h.do("POST", "/ui/v2/request/"+voteRow.RecordHandle+"/approve", opSess, map[string]any{
+		"challenge":        detail.VoteChallenge.Challenge,
+		"step_up_webauthn": votePayload,
+	}); w.Code != 503 || w.Body.String() != wantFreshPasskeyBusy {
+		t.Fatalf("v2 vote passkey busy = %d %s, want 503 %s", w.Code, w.Body, wantFreshPasskeyBusy)
+	}
+
+	// 2. v2 cancel passkey busy -> 503 requiring fresh passkey check (grace NOT opened).
+	if w := h.do("POST", "/ui/v2/request/"+cancelRow.RecordHandle+"/cancel", adminSess, map[string]any{
+		"plan_hash":        cancelRow.Record.Header.PlanHash,
+		"step_up_webauthn": cancelPayload,
+	}); w.Code != 503 || w.Body.String() != wantFreshPasskeyBusy {
+		t.Fatalf("v2 cancel passkey busy = %d %s, want 503 %s", w.Code, w.Body, wantFreshPasskeyBusy)
+	}
+
+	// 3. v2 deny-all confirm passkey busy -> 503 requiring fresh passkey check (snapshot preserved).
+	if w := h.do("POST", "/ui/v2/deny-all/confirm", adminSess, map[string]any{
+		"snapshot_id":      snap.SnapshotID,
+		"challenge":        snap.Challenge,
+		"step_up_webauthn": denyAllPayload,
+	}); w.Code != 503 || w.Body.String() != wantFreshPasskeyBusy {
+		t.Fatalf("deny-all passkey busy = %d %s, want 503 %s", w.Code, w.Body, wantFreshPasskeyBusy)
+	}
+
+	// 4. credential delete (requireFactorStepUp) passkey busy -> 503 requiring fresh passkey check.
+	if w := h.do("POST", fmt.Sprintf("/auth/webauthn/credentials/%d/delete", adminCredID), adminSess, map[string]any{
+		"step_up_webauthn": delPayload,
+	}); w.Code != 503 || w.Body.String() != wantFreshPasskeyBusy {
+		t.Fatalf("credential delete passkey busy = %d %s, want 503 %s", w.Code, w.Body, wantFreshPasskeyBusy)
+	}
+
+	// Restore normal store: the popped challenges MUST NOT replay (401), proving
+	// why "busy — retry with a fresh passkey check" is required!
+	h.srv.Human.Auth.store = origStore
+	if w := h.do("POST", "/ui/v2/request/"+voteRow.RecordHandle+"/approve", opSess, map[string]any{
+		"challenge":        detail.VoteChallenge.Challenge,
+		"step_up_webauthn": votePayload,
+	}); w.Code != 401 || w.Body.String() != stepUpBody {
+		t.Fatalf("replayed popped vote passkey challenge = %d %s, want 401 step-up required", w.Code, w.Body)
+	}
+	if w := h.do("POST", fmt.Sprintf("/auth/webauthn/credentials/%d/delete", adminCredID), adminSess, map[string]any{
+		"step_up_webauthn": delPayload,
+	}); w.Code != 401 || w.Body.String() != "{\"error\":\"factor step-up required\"}\n" {
+		t.Fatalf("replayed popped delete passkey challenge = %d %s, want 401 factor step-up required", w.Code, w.Body)
+	}
+	// Snapshot survived busy confirm and confirms cleanly with a fresh passkey assertion.
+	freshDenyAll := makeStepUpPayload(t, h, adminSess, rp, adminAuth, adminCred)
+	res := decodeDenyAllConfirm(t, h.do("POST", "/ui/v2/deny-all/confirm", adminSess, map[string]any{
+		"snapshot_id":      snap.SnapshotID,
+		"challenge":        snap.Challenge,
+		"step_up_webauthn": freshDenyAll,
+	}))
+	if res.Canceled != 2 {
+		t.Fatalf("deny-all confirm after passkey busy = %+v, want Canceled=2", res)
+	}
+
+	// Dedicated "stepup_begin" rate-limit bucket: keep rate-limit tables across
+	// requests, exhaust authRateMax (12) calls on POST /auth/webauthn/stepup/begin
+	// (using noPKSess so all 12 reach the handler cleanly with 400 before call 13
+	// hits 429 "too many authentication attempts"), then prove POST /auth/totp/enroll
+	// (the "session" bucket) is NOT starved and returns 200!
+	_ = opSecret
+	h.keepLimits = true
+	h.srv.Human.limitOnce.Do(func() {})
+	h.srv.Human.initLimits()
+	for i := 0; i < authRateMax; i++ {
+		if w := h.do("POST", "/auth/webauthn/stepup/begin", noPKSess, map[string]string{}); w.Code != 400 {
+			t.Fatalf("stepup/begin %d = %d %s, want 400", i+1, w.Code, w.Body)
+		}
+	}
+	if w := h.do("POST", "/auth/webauthn/stepup/begin", noPKSess, map[string]string{}); w.Code != 429 || !bytes.Contains(w.Body.Bytes(), []byte("too many authentication attempts")) {
+		t.Fatalf("stepup/begin %d = %d %s, want 429 rate-limit", authRateMax+1, w.Code, w.Body)
+	}
+	if w := h.do("POST", "/auth/totp/enroll", noPKSess, map[string]string{"current_totp": lockoutCode(t, noPKSecret, h.now)}); w.Code != 200 {
+		t.Fatalf("totp/enroll after exhausting stepup_begin = %d %s, want 200 (separate bucket)", w.Code, w.Body)
 	}
 }

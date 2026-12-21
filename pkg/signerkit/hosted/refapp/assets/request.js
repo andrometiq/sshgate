@@ -94,7 +94,9 @@ async function vote(decision, stepUpWebAuthn) {
     if (result.status === 401 && result.data && result.data.error === 'step-up required') {
       pendingStepUpAction = {kind: 'vote', decision};
       document.getElementById('step-up').hidden = false;
-      setStatus('Step-up required: enter your 6-digit code and submit again.', 'error');
+      setStatus(viewerHasPasskey
+        ? 'Step-up required: enter your 6-digit code or verify with a passkey, then submit again.'
+        : 'Step-up required: enter your 6-digit code and submit again.', 'error');
       return;
     }
     if (result.status === 401) { gotoLogin(); return; }
@@ -153,12 +155,20 @@ async function cancelRequest(stepUpWebAuthn) {
       pendingStepUpAction = {kind: 'cancel'};
       document.getElementById('step-up').hidden = false;
       cancelArmed = true;
-      setStatus('Step-up required: enter your 6-digit code and press Confirm cancel.', 'error');
+      setStatus(viewerHasPasskey
+        ? 'Step-up required: enter your 6-digit code or verify with a passkey, then press Confirm cancel.'
+        : 'Step-up required: enter your 6-digit code and press Confirm cancel.', 'error');
       return;
     }
     if (result.status === 401) { gotoLogin(); return; }
     if (result.status === 503 && result.data && typeof result.data.error === 'string' && result.data.error.startsWith('busy')) {
-      setStatus('The signer is busy — tap again.', 'error');
+      const freshPasskey = result.data.error === 'busy — retry with a fresh passkey check';
+      if (freshPasskey) {
+        pendingStepUpAction = {kind: 'cancel'};
+        document.getElementById('step-up').hidden = false;
+        cancelArmed = true;
+      }
+      setStatus('The signer is busy — tap again.' + (freshPasskey ? ' Verify with your passkey again.' : ''), 'error');
       return;
     }
     if (result.status === 409) {

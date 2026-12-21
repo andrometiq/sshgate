@@ -917,7 +917,15 @@ func readOwnerSecretFile(path string) ([]byte, error) {
 	if stat.Uid != uint32(expectedOwnerUID()) {
 		return nil, fmt.Errorf("secret file is owned by uid %d, not the effective uid %d", stat.Uid, expectedOwnerUID())
 	}
-	return io.ReadAll(f)
+	const maxOwnerSecretBytes = 64 * 1024
+	data, err := io.ReadAll(io.LimitReader(f, maxOwnerSecretBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxOwnerSecretBytes {
+		return nil, fmt.Errorf("secret file exceeds %d-byte limit", maxOwnerSecretBytes)
+	}
+	return data, nil
 }
 
 // defaultConfigPath returns the value of $SSHGATE_SIGNER_CONFIG if set,

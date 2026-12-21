@@ -86,9 +86,10 @@ async function loadAccount() {
   const result = await apiGet('/auth/webauthn/credentials');
   if (!result.ok || !result.data) {
     setStatus('Could not load passkey details.', 'error');
-    return;
+    return false;
   }
   renderAccount(result.data);
+  return true;
 }
 
 async function registerWithCode() {
@@ -103,8 +104,7 @@ async function registerWithCode() {
     await webauthnRegister({current_totp: code});
     if (input) input.value = '';
     clearDeleteSelection();
-    await loadAccount();
-    setStatus('Passkey registered.', 'ok');
+    if (await loadAccount()) setStatus('Passkey registered.', 'ok');
   } catch (error) {
     if (input) input.value = '';
     setStatus((error && error.message) || 'Could not register passkey.', 'error');
@@ -124,8 +124,7 @@ async function registerWithPasskey() {
     setStatus('Follow your browser prompt to register the new passkey…', '');
     await webauthnRegister({step_up_webauthn: stepUp});
     clearDeleteSelection();
-    await loadAccount();
-    setStatus('Passkey registered.', 'ok');
+    if (await loadAccount()) setStatus('Passkey registered.', 'ok');
   } catch (error) {
     setStatus((error && error.message) || 'Could not register passkey.', 'error');
   } finally {
@@ -163,8 +162,7 @@ async function deleteSelected(usePasskey) {
       return;
     }
     clearDeleteSelection();
-    await loadAccount();
-    setStatus('Passkey #' + String(targetID) + ' removed.', 'ok');
+    if (await loadAccount()) setStatus('Passkey #' + String(targetID) + ' removed.', 'ok');
   } catch (error) {
     if (input) input.value = '';
     setStatus((error && error.message) || 'Could not remove passkey.', 'error');

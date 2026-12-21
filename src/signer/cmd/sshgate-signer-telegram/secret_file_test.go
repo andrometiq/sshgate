@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,6 +81,16 @@ func TestReadOwnerSecretFileHardening(t *testing.T) {
 		t.Cleanup(func() { expectedOwnerUID = orig })
 		if _, err := readOwnerSecretFile(p); err == nil || !strings.Contains(err.Error(), "owned by uid") {
 			t.Fatalf("expected wrong-owner error, got %v", err)
+		}
+	})
+
+	t.Run("oversize_refused", func(t *testing.T) {
+		p := filepath.Join(dir, "huge.key")
+		if err := os.WriteFile(p, bytes.Repeat([]byte("a"), 64*1024+1), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readOwnerSecretFile(p); err == nil || !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("expected oversize error, got %v", err)
 		}
 	})
 }

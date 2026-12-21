@@ -580,6 +580,10 @@ func scanPolicyLedgerMode(ctx context.Context, queryer policyQueryer, meta polic
 		requests[request.Key()] = &requestCopy
 		requestOrder = append(requestOrder, &requestCopy)
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return counters, fmt.Errorf("scan policy requests: %w", err)
+	}
 	if err := rows.Close(); err != nil {
 		return counters, err
 	}
@@ -628,6 +632,10 @@ func scanPolicyLedgerMode(ctx context.Context, queryer policyQueryer, meta polic
 			voteRows.Close()
 			return counters, fmt.Errorf("%w: more than 256 votes", policystore.ErrCorrupt)
 		}
+	}
+	if err := voteRows.Err(); err != nil {
+		voteRows.Close()
+		return counters, fmt.Errorf("scan policy votes: %w", err)
 	}
 	if err := voteRows.Close(); err != nil {
 		return counters, err
@@ -682,6 +690,10 @@ func scanPolicyLedgerMode(ctx context.Context, queryer policyQueryer, meta polic
 			return counters, err
 		}
 		counters.Heads++
+	}
+	if err := headRows.Err(); err != nil {
+		headRows.Close()
+		return counters, fmt.Errorf("scan policy heads: %w", err)
 	}
 	if err := headRows.Close(); err != nil {
 		return counters, err

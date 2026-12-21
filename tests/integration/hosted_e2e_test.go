@@ -2,12 +2,13 @@
 
 // Full-process Tier-3 hosted signer end-to-end integration test (v0.3 V3-4).
 //
-// Exercises the real compiled binaries (sshgate-signer-server,
-// sshgate-signer-telegram in backend=hosted mode, and sshgate-mcp) plus a real
-// HTTPS reverse proxy (with a localhost + 127.0.0.1 SAN cert trusted via
-// SSL_CERT_FILE) and the real Docker sshd + gate target provisioned with
-// sshgate-signer-server's Ed25519 public key (distinct from the local daemon's
-// dummy key). Covers all 8 Tier-3 release-readiness journeys:
+// Exercises the real compiled sshgate-signer-server and sshgate-signer-telegram
+// (in backend=hosted mode) binaries — and builds + --version-checks sshgate-mcp
+// while exercising tools.Runner directly over sshgate-signer-telegram's real
+// Unix socket — plus a real HTTPS reverse proxy (with a localhost + 127.0.0.1
+// SAN cert trusted via SSL_CERT_FILE) and the real Docker sshd + gate target
+// provisioned with sshgate-signer-server's Ed25519 public key (distinct from
+// the local daemon's dummy key). Covers all 8 Tier-3 release-readiness journeys:
 //
 //  1. Offline init/bootstrap + plane separation (machine bearer vs human cookie)
 //  2. TOTP login + passkey enroll/list/login via virtualwebauthn over HTTPS
@@ -534,7 +535,9 @@ policy_authority_id = %q
 		return c
 	}
 
-	// Login op1, op2, op3, admin with T-1 step so T step is immediately available for factor/policy step-up.
+	// Login op1, op2, admin with T-1 step so T step is immediately available for
+	// passkey enrollment. (op3 signs in fresh right before Journey 8 so its TOTP
+	// window cannot drift on slow CI runners.)
 	for _, acct := range []struct {
 		name   string
 		b      *tier3Browser
@@ -542,7 +545,6 @@ policy_authority_id = %q
 	}{
 		{"op1", op1, op1Secret},
 		{"op2", op2, op2Secret},
-		{"op3", op3, op3Secret},
 		{"admin1", admin, adminSecret},
 	} {
 		code, data := acct.b.doJSON("POST", "/auth/login", map[string]string{
@@ -897,8 +899,8 @@ policy_authority_id = %q
 			RegistryEntryDigest:    target.Digest(),
 		},
 	}
-	if _, err := apClient.Submit(ctx, grantDraft); err == nil {
-		t.Fatal("hosted standing grant submit succeeded; want fail-closed refusal")
+	if _, err := apClient.Submit(ctx, grantDraft); err == nil || !strings.Contains(err.Error(), "invalid_request") {
+		t.Fatalf("hosted standing grant submit err = %v; want invalid_request refusal", err)
 	}
 	const revealCmd = "cat /etc/hostname"
 	revealDraft := ap.ApprovalDraft{
@@ -923,11 +925,28 @@ policy_authority_id = %q
 			}},
 		},
 	}
-	if _, err := apClient.Submit(ctx, revealDraft); err == nil {
-		t.Fatal("hosted signed reveal submit succeeded; want fail-closed refusal")
+	if _, err := apClient.Submit(ctx, revealDraft); err == nil || !strings.Contains(err.Error(), "invalid_request") {
+		t.Fatalf("hosted signed reveal submit err = %v; want invalid_request refusal", err)
 	}
 
 	// --- Journey 8: Policy-authority bootstrap over sshgate-signer-telegram Unix socket ---
+	// Sign op3 in right before Journey 8 with a fresh TOTP window (T-1 login, T
+	// policy approve) so elapsed time across Journeys 1-7 cannot expire op3's code.
+	op3Now := waitAwayFromTOTPEdge()
+	op3LoginCode, err := totp.GenerateCode(op3Secret, op3Now.Add(-30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	op3VoteCode, err := totp.GenerateCode(op3Secret, op3Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, data := op3.doJSON("POST", "/auth/login", map[string]string{
+		"username":  "op3",
+		"totp_code": op3LoginCode,
+	}); code != http.StatusOK {
+		t.Fatalf("op3 login = %d %s", code, data)
+	}
 	expectedKeyID, err := policy.SignerKeyID(serverPubKey)
 	if err != nil {
 		t.Fatal(err)
@@ -1016,9 +1035,9 @@ policy_authority_id = %q
 		t.Fatalf("policy passkey vote = %d %s, want 400", code, data)
 	}
 
-	// Approve policy bootstrap with op3's T step TOTP.
+	// Approve policy bootstrap with op3's fresh T step TOTP.
 	if code, data := op3.doJSON("POST", "/ui/policy/requests/"+reviewID+"/approve", map[string]string{
-		"step_up_totp": totpAt(op3Secret, 0),
+		"step_up_totp": op3VoteCode,
 	}); code != http.StatusOK {
 		t.Fatalf("policy TOTP approve = %d %s", code, data)
 	}
