@@ -386,7 +386,9 @@ func (s *Snapshots) Confirm(admin, id, challenge string) ([]ItemResult, error) {
 // ConfirmRevoke consumes one item of the admin's multi-use revoke snapshot and
 // commits Revoke{By: admin} on the snapshot's generation (v0.4 §3.4, R11).
 // Other items in the snapshot remain valid until consumed or the snapshot
-// expires; a refusal consumes nothing.
+// expires. A refused confirm (unknown, expired, wrong admin or challenge,
+// used item) consumes nothing; once the revoke is attempted the item is used
+// even if the engine refuses it, so a retry needs a fresh /live (fails safe).
 func (s *Snapshots) ConfirmRevoke(admin, id, handle, challenge string) (RevokeResult, error) {
 	s.mu.Lock()
 	snap := s.open[id]
