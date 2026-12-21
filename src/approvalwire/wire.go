@@ -136,17 +136,21 @@ func FixedMessage(code approvalplan.Code) (string, bool) {
 	return "", false
 }
 
-// ClaimAnswer is a Claim's answer (SA-4 Claim). Reason is set only for
-// materialization_error (a mint error other than window_closed, which answers
-// expired), Class only for execution_reported, and DecidedAt and Signatures
-// only for signatures: one envelope per signed leg in plan order, valid from
-// DecidedAt for each leg's TTL.
+// ClaimAnswer is a Claim's answer (SA-4 Claim, v0.4 SLC-7). Reason is set only
+// for materialization_error (a mint error other than window_closed, which
+// answers expired), Class only for execution_reported, and DecidedAt and
+// Signatures only for signatures: one envelope per signed leg in plan order.
+// SignedAt is present only for pickup records with status signatures, and
+// ValidityCapSeconds carries the approver cap from
+// approvalplan.ValidityCapPresetsExec when the decision was capped.
 type ClaimAnswer struct {
-	Status     approvalplan.ClaimStatus `json:"status"`
-	Reason     string                   `json:"reason,omitempty"`
-	Class      approvalplan.JobClass    `json:"class,omitempty"`
-	DecidedAt  *time.Time               `json:"decided_at,omitempty"`
-	Signatures []string                 `json:"signatures,omitempty"`
+	Status             approvalplan.ClaimStatus `json:"status"`
+	Reason             string                   `json:"reason,omitempty"`
+	Class              approvalplan.JobClass    `json:"class,omitempty"`
+	DecidedAt          *time.Time               `json:"decided_at,omitempty"`
+	Signatures         []string                 `json:"signatures,omitempty"`
+	SignedAt           *time.Time               `json:"signed_at,omitempty"`
+	ValidityCapSeconds int                      `json:"validity_cap_seconds,omitempty"`
 }
 
 // ReportSequence is the only report sequence: one final report, no progress
@@ -342,6 +346,12 @@ func validateClaimAnswer(c ClaimAnswer) error {
 		(len(c.Signatures) > 0) != (c.Status == approvalplan.ClaimSignatures) {
 		return errors.New("decided_at and signatures are carried by signatures only, and always")
 	}
+	if c.SignedAt != nil && c.Status != approvalplan.ClaimSignatures {
+		return errors.New("signed_at is carried by signatures only")
+	}
+	if c.ValidityCapSeconds != 0 && c.Status != approvalplan.ClaimSignatures {
+		return errors.New("validity_cap_seconds is carried by signatures only")
+	}
 	switch c.Status {
 	case approvalplan.ClaimMaterializationError:
 		if !validMintReason(c.Reason) {
@@ -352,14 +362,25 @@ func validateClaimAnswer(c ClaimAnswer) error {
 			return fmt.Errorf("execution_reported class %q is unknown", c.Class)
 		}
 	case approvalplan.ClaimSignatures:
-		return validateSignatures(*c.DecidedAt, c.Signatures)
+		return validateSignatures(*c.DecidedAt, c.SignedAt, c.ValidityCapSeconds, c.Signatures)
 	}
 	return nil
 }
 
-func validateSignatures(decidedAt time.Time, sigs []string) error {
+func validateSignatures(decidedAt time.Time, signedAt *time.Time, capSeconds int, sigs []string) error {
 	if !validStamp(decidedAt) {
 		return errors.New("claim decided_at must be a non-zero UTC time")
+	}
+	if signedAt != nil && !validStamp(*signedAt) {
+		return errors.New("claim signed_at must be a non-zero UTC time")
+	}
+	if capSeconds != 0 {
+		if signedAt == nil {
+			return errors.New("claim validity_cap_seconds requires signed_at")
+		}
+		if !slices.Contains(approvalplan.ValidityCapPresetsExec, capSeconds) {
+			return fmt.Errorf("claim validity_cap_seconds %d is not a valid execution preset", capSeconds)
+		}
 	}
 	if len(sigs) < 1 || len(sigs) > approvalplan.MaxSteps {
 		return fmt.Errorf("claim carries %d signatures; want 1..%d", len(sigs), approvalplan.MaxSteps)
@@ -406,7 +427,7 @@ func validRecordClass(c approvalplan.RecordClass) bool {
 func validMintReason(reason string) bool {
 	switch reason {
 	case approvalplan.MintReasonGrantNotLive, approvalplan.MintReasonClockSkew, approvalplan.MintReasonStaleTransferKey,
-		approvalplan.MintReasonReservedVerb, approvalplan.MintReasonSigningFailed:
+		approvalplan.MintReasonReservedVerb, approvalplan.MintReasonSigningFailed, approvalplan.MintReasonRevoked:
 		return true
 	}
 	return false

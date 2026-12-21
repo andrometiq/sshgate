@@ -1046,3 +1046,14 @@ None open. r1's pickup-window question is ruled as C2.
   also returns `not_live` for shed records and prior-epoch grants (`c.epoch != ""` and
   `Decision.Epoch != c.epoch`), and refuses a non-empty `Revoke.By` that fails
   `ValidOperatorID` with `invalid_request`.
+- **S5 — `ClaimAnswer` validation and fixture filenames:** `ClaimAnswer` appends `SignedAt`
+  (`json:"signed_at,omitempty"`) and `ValidityCapSeconds` (`json:"validity_cap_seconds,omitempty"`)
+  after `Signatures` so all legacy responses encode byte-identically. `validateClaimAnswer` /
+  `validateSignatures` refuse `signed_at` and `validity_cap_seconds` on non-`signatures`
+  statuses, require `signed_at` to be a non-zero UTC time when present, and require
+  `validity_cap_seconds` (when non-zero) to be in `approvalplan.ValidityCapPresetsExec` and
+  paired with `signed_at != nil` (since execution caps exist only on pickup records, §3.1/§3.2).
+  The six new fixtures follow the existing `testdata/{local,hosted}` prefix convention:
+  `local/{response-claim-signatures-pickup,response-claim-materialization-revoked,request-submit-draft-pickup}.json`
+  and `hosted/{response-claim-signatures-pickup,response-claim-materialization-revoked,body-submit-draft-pickup}.json`,
+  with `claim-signatures-pickup` carrying both `signed_at` and `validity_cap_seconds: 15`.
