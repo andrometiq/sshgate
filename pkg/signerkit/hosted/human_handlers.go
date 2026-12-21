@@ -235,10 +235,12 @@ func (h *HumanAPI) registerHumanRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /auth/logout", h.withSessionMutation(h.handleLogout))
 
 	// --- ui: all session-gated ---
+	mux.Handle("GET /ui/live", h.withSession(h.handleUILive))
 	mux.Handle("GET /ui/v2/request/{handle}", h.withSession(h.handleUIV2Request))
 	mux.Handle("POST /ui/v2/request/{handle}/approve", h.withSessionMutation(h.handleUIV2Vote))
 	mux.Handle("POST /ui/v2/request/{handle}/deny", h.withSessionMutation(h.handleUIV2Vote))
 	mux.Handle("POST /ui/v2/request/{handle}/cancel", h.withSessionMutation(h.handleUIV2Cancel))
+	mux.Handle("POST /ui/v2/request/{handle}/revoke", h.withSessionMutation(h.handleUIV2Revoke))
 	mux.Handle("POST /ui/v2/deny-all/snapshot", h.withSessionMutation(h.handleUIDenyAllSnapshot))
 	mux.Handle("POST /ui/v2/deny-all/confirm", h.withSessionMutation(h.handleUIDenyAllConfirm))
 	mux.Handle("GET /ui/pending", h.withSession(h.handleUIPending))
@@ -1054,22 +1056,26 @@ func (h *HumanAPI) handleUIV2Vote(w http.ResponseWriter, r *http.Request, userID
 }
 
 type uiV2Request struct {
-	RecordHandle      string               `json:"record_handle"`
-	SubPrincipal      string               `json:"sub_principal"`
-	RequestID         string               `json:"request_id"`
-	PlanHash          string               `json:"plan_hash"`
-	ApprovalStatus    ap.ApprovalStatus    `json:"approval_status"`
-	RequestExpiresAt  time.Time            `json:"request_expires_at"`
-	RequiredApprovals int                  `json:"required_approvals"`
-	Reason            string               `json:"rationale_redacted"`
-	Votes             []ap.Vote            `json:"votes"`
-	Pruned            bool                 `json:"pruned"`
-	Details           string               `json:"details,omitempty"`
-	Review            *approvalreview.View `json:"review,omitempty"`
-	Execution         *uiV2Execution       `json:"execution,omitempty"`
-	VoteChallenge     *voteChallenge       `json:"vote_challenge,omitempty"`
-	ViewerCanCancel   bool                 `json:"viewer_can_cancel,omitempty"`
-	ViewerHasPasskey  bool                 `json:"viewer_has_passkey,omitempty"`
+	RecordHandle       string               `json:"record_handle"`
+	SubPrincipal       string               `json:"sub_principal"`
+	RequestID          string               `json:"request_id"`
+	PlanHash           string               `json:"plan_hash"`
+	ApprovalStatus     ap.ApprovalStatus    `json:"approval_status"`
+	RequestExpiresAt   time.Time            `json:"request_expires_at"`
+	RequiredApprovals  int                  `json:"required_approvals"`
+	Reason             string               `json:"rationale_redacted"`
+	Votes              []ap.Vote            `json:"votes"`
+	Pruned             bool                 `json:"pruned"`
+	Details            string               `json:"details,omitempty"`
+	Review             *approvalreview.View `json:"review,omitempty"`
+	Execution          *uiV2Execution       `json:"execution,omitempty"`
+	VoteChallenge      *voteChallenge       `json:"vote_challenge,omitempty"`
+	ViewerCanCancel    bool                 `json:"viewer_can_cancel,omitempty"`
+	ViewerHasPasskey   bool                 `json:"viewer_has_passkey,omitempty"`
+	PickupSeconds      int                  `json:"pickup_seconds,omitempty"`
+	ValidityCapSeconds int                  `json:"validity_cap_seconds,omitempty"`
+	MintedAt           *time.Time           `json:"minted_at,omitempty"`
+	RevokedAt          *time.Time           `json:"revoked_at,omitempty"`
 }
 
 // uiV2Execution is the E49 execution view. Label says where it came from:
@@ -1169,9 +1175,19 @@ func renderUIV2(row *sqlitestore.V2Row) (uiV2Request, error) {
 		RequestID: header.RequestID, PlanHash: header.PlanHash, ApprovalStatus: ap.ApprovalPending,
 		RequestExpiresAt: header.RequestExpiresAt, RequiredApprovals: header.RequiredApprovals,
 		Reason: header.RationaleRedacted, Pruned: header.Shed,
+		PickupSeconds: header.PickupSeconds,
 	}
 	if header.Decision != nil {
 		out.ApprovalStatus = header.Decision.Status
+		out.ValidityCapSeconds = header.Decision.ValidityCapSeconds
+	}
+	if header.Mint != nil && header.Mint.At != nil {
+		at := *header.Mint.At
+		out.MintedAt = &at
+	}
+	if header.RevokedAt != nil {
+		at := *header.RevokedAt
+		out.RevokedAt = &at
 	}
 	for _, vote := range header.Votes {
 		vote.Operator = approvalreview.NeutralizeText(vote.Operator)
@@ -1197,9 +1213,10 @@ func renderUIV2(row *sqlitestore.V2Row) (uiV2Request, error) {
 // carries an optional fresh step-up proof; when HumanAPIConfig.RequireStepUp
 // is set, a missing/invalid proof is a 401 BEFORE the vote is cast.
 type voteRequest struct {
-	Challenge      string                 `json:"challenge"`
-	StepUpTOTP     string                 `json:"step_up_totp,omitempty"`
-	StepUpWebAuthn *webAuthnStepUpPayload `json:"step_up_webauthn,omitempty"`
+	Challenge          string                 `json:"challenge"`
+	StepUpTOTP         string                 `json:"step_up_totp,omitempty"`
+	StepUpWebAuthn     *webAuthnStepUpPayload `json:"step_up_webauthn,omitempty"`
+	ValidityCapSeconds int                    `json:"validity_cap_seconds,omitempty"`
 }
 
 // handleUIApprove records an APPROVE vote from the session operator,
@@ -1324,12 +1341,16 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 		writeJSONError(w, http.StatusBadRequest, "challenge is required")
 		return
 	}
+	if !isV2 && req.ValidityCapSeconds != 0 {
+		writeJSONError(w, http.StatusBadRequest, "validity_cap_seconds is not supported on legacy requests")
+		return
+	}
 	now := h.Auth.now()
 	if isV2 {
 		now = engine.now().Wall
 	}
 	refusal := h.verifyVoteChallenge(ctx, binding, req.Challenge, now)
-	vote := ap.CastVote{Operator: userID, Decision: string(decision), Authn: authn,
+	vote := ap.CastVote{Operator: userID, Decision: string(decision), Authn: authn, ValidityCap: req.ValidityCapSeconds,
 		Flags:  ap.VoteFlags{DenyVeto: h.Cfg.ApprovalPolicy.DenyVeto, AllowSelfApprove: h.Cfg.ApprovalPolicy.AllowSelfApprove},
 		Hosted: &ap.HostedTap{Refusal: refusal, PlanHash: binding.PlanHash, Revision: binding.AssistRevision, Digest: binding.AssistDigest, Actions: binding.AllowedActions}}
 	if isV2 {
@@ -1344,7 +1365,7 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 			probe.Hosted = &ap.HostedTap{Refusal: h.verifyVoteChallenge(ctx, binding, req.Challenge, now.Wall), PlanHash: binding.PlanHash, Revision: binding.AssistRevision, Digest: binding.AssistDigest, Actions: binding.AllowedActions}
 			_, answer := ap.Apply(before, probe, now, inputs)
 			after, _ := ap.Apply(before, ap.Tick{}, now, inputs)
-			if after.Header.Decision != nil || (answer.Noise && answer.Reason != "" && answer.Reason != "set_full") {
+			if after.Header.Decision != nil || answer.Code != "" || (answer.Noise && answer.Reason != "" && answer.Reason != "set_full") {
 				return probe, ap.Inputs{}, nil
 			}
 			return ap.Tick{}, ap.Inputs{}, nil
@@ -1564,6 +1585,8 @@ func (h *HumanAPI) voteV2Error(w http.ResponseWriter, err error, spentAuthn stri
 		writeJSONError(w, http.StatusServiceUnavailable, "storage uncertain — retry")
 	} else if errors.As(err, &coded) && coded.Code == ap.CodeNotFound {
 		writeJSONError(w, http.StatusNotFound, "unknown handle")
+	} else if errors.As(err, &coded) && coded.Code == ap.CodeInvalidRequest {
+		writeJSONError(w, http.StatusBadRequest, "invalid vote request")
 	} else {
 		writeJSONError(w, http.StatusInternalServerError, "submit vote")
 	}
@@ -1909,16 +1932,203 @@ func (h *HumanAPI) authorizeUIList(ctx context.Context, userID string) error {
 }
 
 func writeUIListError(w http.ResponseWriter, err error) {
+	var coded *ap.CodeError
 	switch {
 	case errors.Is(err, errUIListCursor):
 		writeJSONError(w, http.StatusBadRequest, errUIListCursor.Error())
 	case errors.Is(err, errUIListRole):
 		writeJSONError(w, http.StatusForbidden, errUIListRole.Error())
-	case IsApprovalBusy(err):
+	case IsApprovalBusy(err) || (errors.As(err, &coded) && coded.Code == ap.CodeBusy):
 		writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
 	default:
 		writeJSONError(w, http.StatusInternalServerError, "list approvals")
 	}
+}
+
+var errRevokeRole = errors.New("hosted: operator or admin role required")
+
+type revokeV2Request struct {
+	StepUpTOTP     string                 `json:"step_up_totp,omitempty"`
+	StepUpWebAuthn *webAuthnStepUpPayload `json:"step_up_webauthn,omitempty"`
+}
+
+type revokeV2Response struct {
+	RecordHandle string     `json:"record_handle"`
+	Revoked      bool       `json:"revoked"`
+	Effect       string     `json:"effect"`
+	SignedAt     *time.Time `json:"signed_at,omitempty"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+}
+
+// checkRevokeRoleTx verifies inside the transaction that userID still exists
+// and holds the operator or admin role (v0.4 SLC-6, SLC-9). Any lookup error
+// fails closed: SQLite BUSY maps to CodeBusy (503) and every other error maps
+// to errRevokeRole (403). Never uses display-only viewerRole.
+func checkRevokeRoleTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	var role string
+	err := tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id = ?", userID).Scan(&role)
+	if err != nil {
+		if IsApprovalBusy(err) {
+			return &ap.CodeError{Code: ap.CodeBusy}
+		}
+		return errRevokeRole
+	}
+	if role != "operator" && role != "admin" {
+		return errRevokeRole
+	}
+	return nil
+}
+
+// handleUILive is GET /ui/live: returns approved v2 records that are still live
+// at the engine clock after applying pure Clock in memory without committing.
+func (h *HumanAPI) handleUILive(w http.ResponseWriter, r *http.Request, userID string) {
+	if err := h.authorizeUIList(r.Context(), userID); err != nil {
+		writeUIListError(w, err)
+		return
+	}
+	var engine *ApprovalV2Engine
+	if h.ordinaryEngine != nil {
+		engine = h.ordinaryEngine()
+	}
+	if engine == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "approvals unavailable")
+		return
+	}
+	items, err := engine.ListLive(r.Context(), 256)
+	if err != nil {
+		writeUIListError(w, err)
+		return
+	}
+	for i := range items {
+		items[i].DecidedBy = approvalreview.NeutralizeText(items[i].DecidedBy)
+		if len(items[i].Aliases) > 0 {
+			aliases := make([]string, len(items[i].Aliases))
+			for j, alias := range items[i].Aliases {
+				aliases[j] = approvalreview.NeutralizeText(alias)
+			}
+			items[i].Aliases = aliases
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"live": items})
+}
+
+// handleUIV2Revoke is POST /ui/v2/request/{handle}/revoke: ends one live
+// approved v2 record with an in-transaction fail-closed role check (operator
+// or admin) and, under RequireStepUp, Cancel's step-up and 5-minute grace
+// (v0.4 §3.4, C3, SLC-6).
+func (h *HumanAPI) handleUIV2Revoke(w http.ResponseWriter, r *http.Request, userID string) {
+	ctx := r.Context()
+	var req revokeV2Request
+	if r.ContentLength != 0 && !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.StepUpTOTP != "" && req.StepUpWebAuthn != nil {
+		writeJSONError(w, http.StatusBadRequest, "supply only one step-up method")
+		return
+	}
+	row := h.resolveUIV2(w, r)
+	if row == nil {
+		return
+	}
+	var engine *ApprovalV2Engine
+	if h.ordinaryEngine != nil {
+		engine = h.ordinaryEngine()
+	}
+	if engine == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "approvals unavailable")
+		return
+	}
+	if h.Cfg.RequireStepUp {
+		if !h.revokeV2Preflight(w, ctx, engine, row, userID) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn, true) {
+			return
+		}
+	}
+	after, answer, err := engine.transact(ctx, row.Key, func(tx *sql.Tx, before *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
+		if err := checkRevokeRoleTx(ctx, tx, userID); err != nil {
+			return nil, ap.Inputs{}, err
+		}
+		if before == nil {
+			return nil, ap.Inputs{}, &ap.CodeError{Code: ap.CodeNotFound}
+		}
+		return ap.Revoke{By: userID}, ap.Inputs{}, nil
+	})
+	switch {
+	case revokeV2Error(w, err):
+	case answer.Reason == "not_live":
+		writeJSONError(w, http.StatusConflict, "not_live")
+	default:
+		resp := revokeV2Response{
+			RecordHandle: row.RecordHandle,
+			Revoked:      true,
+			Effect:       "nothing_signed",
+		}
+		if after.Header.Mint != nil && after.Header.Mint.State == ap.MintSignatures {
+			resp.Effect = "signer_copy_erased"
+			var signedAt time.Time
+			if after.Header.PickupSeconds > 0 && after.Header.Mint.At != nil {
+				signedAt = *after.Header.Mint.At
+			} else if after.Header.Decision != nil {
+				signedAt = after.Header.Decision.DecidedAt
+			}
+			if !signedAt.IsZero() {
+				resp.SignedAt = &signedAt
+			}
+			if last, ok := ap.LastEnd(after); ok {
+				resp.ExpiresAt = &last
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}
+}
+
+// revokeV2Preflight checks role and liveness in a transaction before step-up
+// so a revoke that would change nothing spends no code (v0.4 §3.4, C3).
+func (h *HumanAPI) revokeV2Preflight(w http.ResponseWriter, ctx context.Context, engine *ApprovalV2Engine, row *sqlitestore.V2Row, userID string) bool {
+	var live bool
+	_, _, err := engine.transact(ctx, row.Key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
+		if err := checkRevokeRoleTx(ctx, tx, userID); err != nil {
+			return nil, ap.Inputs{}, err
+		}
+		if before == nil {
+			return nil, ap.Inputs{}, &ap.CodeError{Code: ap.CodeNotFound}
+		}
+		inputs := ap.Inputs{Epoch: engine.epoch, Settings: engine.config.Settings, GrantLive: engine.grantLive(*before)}
+		_, probe := ap.Apply(before, ap.Revoke{By: userID}, now, inputs)
+		if probe.Code != "" {
+			return nil, ap.Inputs{}, approvalAnswerError(probe)
+		}
+		live = probe.Reason != "not_live"
+		return ap.Tick{}, ap.Inputs{}, nil
+	})
+	if revokeV2Error(w, err) {
+		return false
+	}
+	if !live {
+		writeJSONError(w, http.StatusConflict, "not_live")
+		return false
+	}
+	return true
+}
+
+func revokeV2Error(w http.ResponseWriter, err error) bool {
+	var coded *ap.CodeError
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, errRevokeRole):
+		writeJSONError(w, http.StatusForbidden, "operator or admin role required")
+	case errors.As(err, &coded) && coded.Code == ap.CodeBusy:
+		writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+	case errors.As(err, &coded) && coded.Code == ap.CodeStorageUncertain:
+		writeJSONError(w, http.StatusServiceUnavailable, "storage uncertain — retry")
+	case errors.As(err, &coded) && coded.Code == ap.CodeNotFound:
+		writeJSONError(w, http.StatusNotFound, "unknown handle")
+	case errors.As(err, &coded) && coded.Code == ap.CodeInvalidRequest:
+		writeJSONError(w, http.StatusBadRequest, "invalid revoke request")
+	default:
+		writeJSONError(w, http.StatusInternalServerError, "revoke request")
+	}
+	return true
 }
 
 // Domain and session binding keep cursors separate from vote tokens and other logins.

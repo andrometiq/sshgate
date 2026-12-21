@@ -91,7 +91,11 @@ func hostedFutureDated(rec ap.R1, now ap.Now, settings ap.Settings) bool {
 	if !isApproved || !now.Wall.Before(end) || ap.Class(rec, now, settings, false) != ap.ClassLive {
 		return false
 	}
-	return rec.Header.Decision.DecidedAt.After(now.Wall.Add(ap.ReleaseSkew))
+	limit := now.Wall.Add(ap.ReleaseSkew)
+	if rec.Header.Decision.DecidedAt.After(limit) {
+		return true
+	}
+	return rec.Header.PickupSeconds > 0 && rec.Header.Mint != nil && rec.Header.Mint.At != nil && rec.Header.Mint.At.After(limit)
 }
 
 // Metrics reads E59 queue metrics using plain SQLite reads (never a write tx).

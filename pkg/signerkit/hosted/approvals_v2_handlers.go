@@ -161,6 +161,13 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 		response.Claim = &aw.ClaimAnswer{Status: answer.Claim, Reason: answer.Reason, Class: answer.Class, Signatures: answer.Signatures}
 		if answer.Claim == ap.ClaimSignatures {
 			response.Claim.DecidedAt = &answer.DecidedAt
+			if !answer.SignedAt.IsZero() {
+				signedAt := answer.SignedAt
+				response.Claim.SignedAt = &signedAt
+			}
+			if answer.ValidityCap > 0 {
+				response.Claim.ValidityCapSeconds = answer.ValidityCap
+			}
 		}
 		err = claimErr
 	case aw.HostedReportBody:

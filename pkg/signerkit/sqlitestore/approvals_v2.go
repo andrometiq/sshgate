@@ -48,22 +48,22 @@ type V2Counts struct{ Full, All int64 }
 // V2MetricsSummary is the plain WAL read snapshot of approvals_v2 for E59
 // hosted structured queue metrics (never takes a write transaction).
 type V2MetricsSummary struct {
-	Pending               int64
-	Approved              int64
-	Denied                int64
-	Canceled              int64
-	Expired               int64
-	Error                 int64
-	OldestPendingAt       *time.Time
-	Live                  int64
-	AwaitingReport        int64
-	Settled               int64
-	Shed                  int64
-	Full                  int64
-	Total                 int64
-	ClockSkewMints        int64
-	OutboxBacklog         int64
-	OldestOutboxAnchorAt  *time.Time
+	Pending              int64
+	Approved             int64
+	Denied               int64
+	Canceled             int64
+	Expired              int64
+	Error                int64
+	OldestPendingAt      *time.Time
+	Live                 int64
+	AwaitingReport       int64
+	Settled              int64
+	Shed                 int64
+	Full                 int64
+	Total                int64
+	ClockSkewMints       int64
+	OutboxBacklog        int64
+	OldestOutboxAnchorAt *time.Time
 }
 
 var ErrV2AmbiguousHandle = errors.New("sqlitestore: ambiguous approval handle")
@@ -229,6 +229,12 @@ func (s *DB) ByHandleV2(ctx context.Context, handle string) (*V2Row, error) {
 
 func (s *DB) RecentDecidedV2(ctx context.Context, limit int) ([]*V2Row, error) {
 	return s.queryV2(ctx, selectV2+` WHERE decided_at IS NOT NULL ORDER BY decided_at DESC,`+orderV2+` LIMIT ?`, limitV2(limit))
+}
+
+// ListLiveV2 reads committed approved rows whose cached class is live, ordered
+// by last_window_end ascending without advancing Clock (v0.4 SLC-9).
+func (s *DB) ListLiveV2(ctx context.Context, limit int) ([]*V2Row, error) {
+	return s.queryV2(ctx, selectV2+` WHERE decision_status='approved' AND class='live' ORDER BY last_window_end LIMIT ?`, limitV2(limit))
 }
 
 func (s *DB) ListV2(ctx context.Context, client, sub string, cursor *V2Cursor, limit int) ([]*V2Row, error) {

@@ -208,6 +208,8 @@ CREATE INDEX IF NOT EXISTS idx_approvals_v2_pending
  ON approvals_v2(created_at, client_id, sub_principal, request_id)
  WHERE decision_status IS NULL;
 `},
+	// Partial index for ListLiveV2 without table scans or temp B-tree sorting.
+	{Version: 11, Name: "approvals_v2_live_index", SQL: approvalMigration11SQL},
 }
 
 // applyMigration2 makes the one non-idempotent part of migration 2 safe to

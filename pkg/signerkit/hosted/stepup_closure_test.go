@@ -56,6 +56,7 @@ var mutationRouteGuards = map[string]routeGuard{
 	"POST /ui/v2/request/{handle}/approve":         guardStepUp,
 	"POST /ui/v2/request/{handle}/deny":            guardStepUp,
 	"POST /ui/v2/request/{handle}/cancel":          guardStepUp,
+	"POST /ui/v2/request/{handle}/revoke":          guardStepUp,
 	"POST /ui/v2/deny-all/snapshot":                guardChallenge,
 	"POST /ui/v2/deny-all/confirm":                 guardStepUp,
 	"POST /ui/policy/requests/{review_id}/approve": guardStepUp,
@@ -212,6 +213,19 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	record := readApproval(t, h.db, n)
+	// A second v2 record that is approved and live so revoke reaches its step-up gate.
+	nLive := h.submitV2()
+	if _, _, err := h.e.mutate(context.Background(), approvalKey(nLive), ap.AssistDone{Unavailable: "test"}, ap.Inputs{}); err != nil {
+		t.Fatal(err)
+	}
+	liveRow := readApproval(t, h.db, nLive)
+	if _, err := h.e.Vote(context.Background(), approvalKey(nLive), ap.CastVote{
+		Operator: "operator", Decision: ap.VoteApprove, Authn: "webauthn",
+		Hosted: &ap.HostedTap{PlanHash: liveRow.Record.Header.PlanHash, Revision: 1, Digest: liveRow.Record.Header.Assist.Digest, Actions: ap.ActionsAt(1)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	liveRecord := readApproval(t, h.db, nLive)
 	legacy := h.legacyRow(store.StatusPending, h.now.Add(time.Hour))
 	challenge := func(path string) string {
 		w := h.do("GET", path, operator, nil)
@@ -274,6 +288,7 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 		"POST /ui/v2/request/{handle}/approve":        post(operator, v2Path+"/approve", v2Vote),
 		"POST /ui/v2/request/{handle}/deny":           post(operator, v2Path+"/deny", v2Vote),
 		"POST /ui/v2/request/{handle}/cancel":         post(admin, v2Path+"/cancel", map[string]string{"plan_hash": record.Record.Header.PlanHash}),
+		"POST /ui/v2/request/{handle}/revoke":         post(operator, "/ui/v2/request/"+liveRecord.RecordHandle+"/revoke", map[string]string{}),
 		"POST /ui/v2/deny-all/confirm":                post(admin, "/ui/v2/deny-all/confirm", map[string]string{"snapshot_id": denyAllSnap.SnapshotID, "challenge": denyAllSnap.Challenge}),
 	}
 	for _, decision := range []string{"approve", "deny"} {

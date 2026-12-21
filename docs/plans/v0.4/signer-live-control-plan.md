@@ -1084,3 +1084,25 @@ None open. r1's pickup-window question is ruled as C2.
   (`RefusedItemUsed = "item_used"`, wrapping `ErrSnapshotExpired`), sharing `SnapshotTTL`,
   `SnapshotsPerAdmin`, `SnapshotsTotal`, `Discard`, and `Invalidate` with strict cross-kind
   isolation from deny-all/cancel snapshots.
+- **S7 — hosted Claim wire, audit metadata, UI JSON shapes, and migration9 step-down:**
+  - `dispatchApprovalHTTP` (`pkg/signerkit/hosted/approvals_v2_handlers.go`) now populates
+    `ClaimAnswer.SignedAt` and `ClaimAnswer.ValidityCapSeconds` on `ClaimSignatures` answers
+    when set (matching S6's local `dispatchApproval`; legacy responses stay byte-identical).
+  - `hostedApprovalMetadata` (`pkg/signerkit/hosted/approvals_v2_worker.go:383-407`) already
+    appends `{operator:<id>}` to `Transition` (and `AuditCall.Lifecycle`) for any outbox event
+    with `event.Operator != ""`, including `EventRevoked`, matching `lifecycle/flush.go`; no
+    edit to `approvals_v2_worker.go` was needed, and S7 verifies the flushed
+    `approval-revoked{operator:<id>}` audit lines in `slc_hosted_test.go`.
+  - `GET /ui/live` returns `200 {"live": [...]}` (array of `ap.Live` with `decided_by` and
+    `aliases` neutralized via `approvalreview.NeutralizeText`). `POST /ui/v2/request/{handle}/revoke`
+    returns `200 {record_handle, revoked: true, effect: "nothing_signed" | "signer_copy_erased",
+    signed_at?, expires_at?}` (`signed_at` and `expires_at` omitempty, populated only for
+    `signer_copy_erased` so S10 can render both §6 wordings without an extra fetch), and is
+    registered as `guardStepUp` in `stepup_closure_test.go`.
+  - `handleVote` probes `ap.Apply` for `answer.Code != ""` before step-up and maps
+    `ap.CodeInvalidRequest` to HTTP 400 in `voteV2Error` so invalid `validity_cap_seconds`
+    refuses cleanly without spending a step-up code.
+  - Alongside the three C5 named future-version bumps (`11 -> 12`),
+    `TestMigration9UpgradeCascadeWayBack` (`pkg/signerkit/sqlitestore/migration9_test.go`)
+    steps down v11 (`idx_approvals_v2_live`) before v10 and v9's way-back, following
+    Migration 10's precedent (`0f12857`).

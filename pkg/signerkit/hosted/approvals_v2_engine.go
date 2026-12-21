@@ -1,11 +1,14 @@
 package hosted
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
 	"log"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -223,7 +226,11 @@ func (e *ApprovalV2Engine) transact(ctx context.Context, key sqlitestore.V2Key, 
 	}
 	// Approval or its audit flush may have landed after Claim's plain read.
 	// No mint input means the caller retries; custody never runs under tx.
+	// A stale pickup pre-mint passes through so claimOnce can discard and re-mint once.
 	if answer.MintRequired {
+		if answer.MintStale {
+			return after, answer, nil
+		}
 		return after, ap.Answer{Claim: ap.ClaimNotReady}, nil
 	}
 	// Settings can invalidate projections without changing an R1 slot.
@@ -385,6 +392,40 @@ func (e *ApprovalV2Engine) List(ctx context.Context, client, sub string, cursor 
 	return result, nil
 }
 
+type approvalV2LiveStore interface {
+	ListLiveV2(context.Context, int) ([]*sqlitestore.V2Row, error)
+}
+
+// ListLive reads approved rows whose cached class is live, applies pure Clock
+// and LiveEntry in memory at e.now() without committing (SA-1 rule 3, SA-6.7,
+// R12), and drops any row no longer live.
+func (e *ApprovalV2Engine) ListLive(ctx context.Context, limit int) ([]ap.Live, error) {
+	ls, ok := e.config.Store.(approvalV2LiveStore)
+	if !ok {
+		return []ap.Live{}, nil
+	}
+	rows, err := ls.ListLiveV2(ctx, limit)
+	if err != nil {
+		return nil, approvalReadError(err)
+	}
+	now := e.now()
+	out := make([]ap.Live, 0, len(rows))
+	for _, row := range rows {
+		rec, _ := ap.Clock(row.Record, now, e.epoch)
+		if live, ok := ap.LiveEntry(rec, now, e.config.Settings, e.grantLive(rec)); ok {
+			out = append(out, live)
+		}
+	}
+	slices.SortFunc(out, func(a, b ap.Live) int {
+		return cmp.Or(
+			cmp.Compare(a.TimeLeft, b.TimeLeft),
+			a.ExpiresAt.Compare(b.ExpiresAt),
+			strings.Compare(a.RecordHandle, b.RecordHandle),
+		)
+	})
+	return out, nil
+}
+
 func (e *ApprovalV2Engine) registerWaiter(keys []sqlitestore.V2Key) (<-chan struct{}, func()) {
 	ready := make(chan struct{}, 1)
 	e.mu.Lock()
@@ -543,48 +584,61 @@ func (e *ApprovalV2Engine) Claim(ctx context.Context, key sqlitestore.V2Key, cla
 }
 
 func (e *ApprovalV2Engine) claimOnce(ctx context.Context, key sqlitestore.V2Key, claim ap.Claim) (ap.Answer, error) {
-	row, err := e.config.Store.ReadV2(ctx, key)
-	if err != nil {
-		return ap.Answer{}, approvalReadError(err)
-	}
-	inputs := ap.Inputs{Epoch: e.epoch, Settings: e.config.Settings}
-	_, probe := ap.Apply(&row.Record, claim, e.now(), inputs)
-	if probe.Code == ap.CodeRecordCorrupt {
-		return ap.Answer{}, approvalAnswerError(probe)
-	}
-	if probe.MintRequired {
-		if e.config.Minter == nil {
-			return ap.Answer{}, &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
-		}
-		spec := ap.MintSpec{At: row.Record.Header.Decision.DecidedAt}
-		if probe.MintSpec != nil {
-			spec = *probe.MintSpec
-		}
-		inputs.Minted, err = e.config.Minter.Mint(ctx, row.Record.Payload.Plan, spec)
-		if ctx.Err() != nil {
-			return ap.Answer{}, approvalReadError(ctx.Err())
-		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	for attempt := 0; attempt < 2; attempt++ {
+		row, err := e.config.Store.ReadV2(ctx, key)
+		if err != nil {
 			return ap.Answer{}, approvalReadError(err)
 		}
-		var coded *ap.CodeError
-		if errors.As(err, &coded) && (coded.Code == ap.CodeRecordCorrupt || coded.Code == ap.CodeLifecycleUnavailable) {
-			return ap.Answer{}, err
+		inputs := ap.Inputs{Epoch: e.epoch, Settings: e.config.Settings}
+		_, probe := ap.Apply(&row.Record, claim, e.now(), inputs)
+		if probe.Code == ap.CodeRecordCorrupt {
+			return ap.Answer{}, approvalAnswerError(probe)
 		}
-		inputs.MintFailed = err != nil
-		if inputs.Minted == nil && !inputs.MintFailed {
-			inputs.Minted = []string{}
+		if probe.MintRequired {
+			if e.config.Minter == nil {
+				return ap.Answer{}, &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
+			}
+			spec := ap.MintSpec{At: row.Record.Header.Decision.DecidedAt}
+			if probe.MintSpec != nil {
+				spec = *probe.MintSpec
+			}
+			inputs.Minted, err = e.config.Minter.Mint(ctx, row.Record.Payload.Plan, spec)
+			if ctx.Err() != nil {
+				return ap.Answer{}, approvalReadError(ctx.Err())
+			}
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return ap.Answer{}, approvalReadError(err)
+			}
+			var coded *ap.CodeError
+			if errors.As(err, &coded) && (coded.Code == ap.CodeRecordCorrupt || coded.Code == ap.CodeLifecycleUnavailable) {
+				return ap.Answer{}, err
+			}
+			inputs.MintFailed = err != nil
+			if !inputs.MintFailed {
+				specCopy := spec
+				inputs.MintSpec = &specCopy
+				if inputs.Minted == nil {
+					inputs.Minted = []string{}
+				}
+			}
 		}
+		_, answer, err := e.transact(ctx, key, func(_ *sql.Tx, current *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
+			// Never apply material from a replaced record to a different approval.
+			if probe.MintRequired && current != nil && (current.Header.PlanHash != row.Record.Header.PlanHash ||
+				current.Header.Decision == nil || *current.Header.Decision != *row.Record.Header.Decision) {
+				return claim, ap.Inputs{}, nil
+			}
+			return claim, inputs, nil
+		})
+		if err == nil && answer.MintRequired && answer.MintStale {
+			if attempt == 0 {
+				continue
+			}
+			return ap.Answer{}, &ap.CodeError{Code: ap.CodeBusy}
+		}
+		return answer, err
 	}
-	_, answer, err := e.transact(ctx, key, func(_ *sql.Tx, current *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
-		// Never apply material from a replaced record to a different approval.
-		if probe.MintRequired && current != nil && (current.Header.PlanHash != row.Record.Header.PlanHash ||
-			current.Header.Decision == nil || *current.Header.Decision != *row.Record.Header.Decision) {
-			return claim, ap.Inputs{}, nil
-		}
-		return claim, inputs, nil
-	})
-	return answer, err
+	return ap.Answer{}, &ap.CodeError{Code: ap.CodeBusy}
 }
 
 // ApprovalV2Minter adapts the hosted custody choke point without altering v1.
@@ -595,19 +649,34 @@ func (m ApprovalV2Minter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec
 	if err := plan.Validate(); err != nil {
 		return nil, &ap.CodeError{Code: ap.CodeRecordCorrupt}
 	}
+	if spec.At.IsZero() {
+		return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
+	}
 	if plan.CommandJob == nil {
 		return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 	}
 	commands := make([]signerkit.HostedSignCommand, 0, len(plan.CommandJob.Steps))
+	ttlIdx := 0
 	for _, step := range plan.CommandJob.Steps {
 		switch step.Route {
 		case ap.RouteUnsignedRead:
 			continue
 		case ap.RouteSignedWrite, ap.RouteSignedAdmin:
-			commands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, TTLSeconds: int64(step.SignatureTTLSeconds)})
+			if ttlIdx >= len(spec.TTLs) {
+				return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
+			}
+			ttl := spec.TTLs[ttlIdx]
+			if ttl <= 0 || ttl > step.SignatureTTLSeconds {
+				return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
+			}
+			ttlIdx++
+			commands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, TTLSeconds: int64(ttl)})
 		default:
 			return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 		}
+	}
+	if ttlIdx != len(spec.TTLs) {
+		return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
