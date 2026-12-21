@@ -521,6 +521,7 @@ func scanPolicyLedgerMode(ctx context.Context, queryer policyQueryer, meta polic
 	rejectionBytes := make(map[string]uint64)
 	recentRejections := make(map[string][]int64)
 	requests := make(map[policystore.Key]*policystore.Request)
+	var requestOrder []*policystore.Request
 
 	rows, err := queryer.QueryContext(ctx, `SELECT `+policyColumnNames(policystore.RequestColumns[:])+` FROM policy_requests ORDER BY principal,request_id`)
 	if err != nil {
@@ -538,10 +539,6 @@ func scanPolicyLedgerMode(ctx context.Context, queryer policyQueryer, meta polic
 			return counters, err
 		}
 		if err := validatePolicyRequestRecord(&request, meta); err != nil {
-			rows.Close()
-			return counters, err
-		}
-		if err := verifyRequestPolicyKeys(ctx, queryer, &request, meta.AuthorityID); err != nil {
 			rows.Close()
 			return counters, err
 		}
@@ -581,9 +578,15 @@ func scanPolicyLedgerMode(ctx context.Context, queryer policyQueryer, meta polic
 		}
 		requestCopy := request
 		requests[request.Key()] = &requestCopy
+		requestOrder = append(requestOrder, &requestCopy)
 	}
 	if err := rows.Close(); err != nil {
 		return counters, err
+	}
+	for _, request := range requestOrder {
+		if err := verifyRequestPolicyKeys(ctx, queryer, request, meta.AuthorityID); err != nil {
+			return counters, err
+		}
 	}
 
 	voteRows, err := queryer.QueryContext(ctx, `SELECT `+policyColumnNames(policystore.VoteColumns[:])+` FROM policy_votes ORDER BY principal,request_id,operator`)
@@ -644,6 +647,11 @@ func scanPolicyLedgerMode(ctx context.Context, queryer policyQueryer, meta polic
 	if err != nil {
 		return counters, fmt.Errorf("scan policy heads: %w", err)
 	}
+	type headKeyRef struct {
+		keyID  string
+		pubKey []byte
+	}
+	var headKeys []headKeyRef
 	for headRows.Next() {
 		fields, err := scanPolicyFields(headRows, policystore.HeadColumns[:])
 		if err != nil {
@@ -659,10 +667,7 @@ func scanPolicyLedgerMode(ctx context.Context, queryer policyQueryer, meta polic
 			headRows.Close()
 			return counters, err
 		}
-		if err := requireBoundPolicyKey(ctx, queryer, head.SignerKeyID, head.SignerPublicKey, meta.AuthorityID); err != nil {
-			headRows.Close()
-			return counters, err
-		}
+		headKeys = append(headKeys, headKeyRef{keyID: head.SignerKeyID, pubKey: head.SignerPublicKey})
 		charge, err := policystore.HeadLogicalCharge(fields)
 		if err != nil {
 			headRows.Close()
@@ -680,6 +685,11 @@ func scanPolicyLedgerMode(ctx context.Context, queryer policyQueryer, meta polic
 	}
 	if err := headRows.Close(); err != nil {
 		return counters, err
+	}
+	for _, hk := range headKeys {
+		if err := requireBoundPolicyKey(ctx, queryer, hk.keyID, hk.pubKey, meta.AuthorityID); err != nil {
+			return counters, err
+		}
 	}
 
 	if counters.Full > meta.MaxRequests || counters.Heads > meta.MaxHeads || counters.Active > meta.MaxActiveGlobal || counters.Used > meta.MaxLogicalBytes || counters.Reserved > meta.MaxLogicalBytes-counters.Used {

@@ -652,7 +652,7 @@ func TestClearTOTPLockoutRefusesNewerSchema(t *testing.T) {
 	t.Parallel()
 	database := lockoutDB(t, ":memory:", "alice")
 	emptyBucket(t, database, "alice", store.TOTPClassSignIn, lockoutT0)
-	if _, err := database.db.Exec(`INSERT INTO schema_migrations(version,name,applied_at) VALUES(10,'future',1)`); err != nil {
+	if _, err := database.db.Exec(`INSERT INTO schema_migrations(version,name,applied_at) VALUES(11,'future',1)`); err != nil {
 		t.Fatal(err)
 	}
 	cleared, err := database.ClearTOTPLockout(context.Background(), "alice")
@@ -660,7 +660,7 @@ func TestClearTOTPLockoutRefusesNewerSchema(t *testing.T) {
 		t.Logf("clear on a newer schema: %d rows, %v", cleared, err)
 		t.Fatal("MUTATION-EFFECT clear-newer-schema")
 	}
-	if !strings.Contains(err.Error(), "does not know the database's schema") || !strings.Contains(err.Error(), "unsupported version 10") {
+	if !strings.Contains(err.Error(), "does not know the database's schema") || !strings.Contains(err.Error(), "unsupported version 11") {
 		t.Fatalf("clear on a newer schema: %v", err)
 	}
 }

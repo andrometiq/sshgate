@@ -201,6 +201,13 @@ CREATE TABLE IF NOT EXISTS totp_lockout (
  PRIMARY KEY (user_id, class)
 );
 `},
+	// Partial covering index for ListPendingV2 keyset pagination without full
+	// table scans or temp B-tree sorting.
+	{Version: 10, Name: "approvals_v2_pending_index", SQL: `
+CREATE INDEX IF NOT EXISTS idx_approvals_v2_pending
+ ON approvals_v2(created_at, client_id, sub_principal, request_id)
+ WHERE decision_status IS NULL;
+`},
 }
 
 // applyMigration2 makes the one non-idempotent part of migration 2 safe to

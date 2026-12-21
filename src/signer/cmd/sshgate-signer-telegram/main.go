@@ -874,6 +874,10 @@ func buildExplainer(c explainerConfig) (assist.Assessor, error) {
 	return provider, nil
 }
 
+// expectedOwnerUID is the uid an owner-only secret file must belong to. Tests
+// substitute it to present a foreign-owned file without root.
+var expectedOwnerUID = os.Geteuid
+
 func readOwnerSecretFile(path string) ([]byte, error) {
 	before, err := os.Lstat(path)
 	if err != nil {
@@ -882,7 +886,9 @@ func readOwnerSecretFile(path string) ([]byte, error) {
 	if before.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("secret file is a symbolic link")
 	}
-	f, err := os.Open(path)
+	// O_NOFOLLOW refuses a symlink swapped in after Lstat; O_NONBLOCK keeps a
+	// planted FIFO from blocking the open before IsRegular() rejects it.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -903,6 +909,13 @@ func readOwnerSecretFile(path string) ([]byte, error) {
 	}
 	if mode := info.Mode().Perm(); mode&0o077 != 0 {
 		return nil, fmt.Errorf("secret file has insecure mode %#o (group/world bits must be off)", mode)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil, fmt.Errorf("secret file owner is unavailable")
+	}
+	if stat.Uid != uint32(expectedOwnerUID()) {
+		return nil, fmt.Errorf("secret file is owned by uid %d, not the effective uid %d", stat.Uid, expectedOwnerUID())
 	}
 	return io.ReadAll(f)
 }

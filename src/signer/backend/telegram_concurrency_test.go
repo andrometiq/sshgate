@@ -110,7 +110,7 @@ func (transport *notificationTransport) Do(req *http.Request) (*http.Response, e
 }
 
 func TestTelegram_NotificationBurstBoundedWhileAcknowledgementsBlocked(t *testing.T) {
-	t.Parallel()
+	// Not parallel: measures process-wide runtime.NumGoroutine().
 	ctx, cancel := context.WithCancel(context.Background())
 	transport := &notificationTransport{ctx: ctx, updates: make(chan string, 1), polling: make(chan struct{}, 2), answering: make(chan struct{}, 4096), release: make(chan struct{})}
 	var logs bytes.Buffer

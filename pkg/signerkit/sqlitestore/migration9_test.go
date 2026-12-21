@@ -18,7 +18,11 @@ func TestMigration9UpgradeCascadeWayBack(t *testing.T) {
 	database := lockoutDB(t, path, "alice")
 	mustAttempt(t, database, "alice", store.TOTPClassSignIn, -1, lockoutT0)
 
-	// The way back leaves a version-8 database: ledger max 8, no table.
+	// Step down from version 10 to version 9, then apply migration 9's way
+	// back to leave a version-8 database: ledger max 8, no table.
+	if _, err := database.db.Exec(`DROP INDEX IF EXISTS idx_approvals_v2_pending; DELETE FROM schema_migrations WHERE version = 10;`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := database.db.Exec(migration9WayBack); err != nil {
 		t.Fatal(err)
 	}

@@ -80,8 +80,8 @@
     "name": "net-reason-omitted",
     "package": "./src/mcp/tools",
     "file": "src/mcp/tools/netroute.go",
-    "old": "if strings.TrimSpace(in.Reason) == \"\" {",
-    "new": "if false {",
+    "old": "reason, err := approvalplan.ValidateRationale(in.Reason)\n\tif err != nil {\n\t\treturn networkRefusal(VerdictNetworkNeedsReason)\n\t}",
+    "new": "reason, _ := approvalplan.ValidateRationale(in.Reason)\n\tif false {\n\t\treturn networkRefusal(VerdictNetworkNeedsReason)\n\t}",
     "red": [
       {
         "test": "TestRunNetworkProtection/reason",
