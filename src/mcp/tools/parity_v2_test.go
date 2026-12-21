@@ -408,7 +408,12 @@ func (f *fakeApprovals) Claim(_ context.Context, requestID, planHash string, tok
 	}
 	f.claims++
 	decided := f.summary.DecidedAt.Add(f.claimShift)
-	return approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &decided, Signatures: slices.Clone(f.signatures)}, f.done("claim")
+	ans := approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &decided, Signatures: slices.Clone(f.signatures)}
+	if f.plan.MintAtPickup {
+		signed := decided
+		ans.SignedAt = &signed
+	}
+	return ans, f.done("claim")
 }
 
 // mint signs each signed step of the command job, in order, or a transfer's

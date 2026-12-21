@@ -176,6 +176,8 @@ func TestVerifyTransferLegsWithCap_PickupAndCaps(t *testing.T) {
 	r := newTransferRig(t, defaultRig())
 	pickupDraft := r.draft
 	pickupDraft.MintAtPickup = true
+	legacyDraft := r.draft
+	legacyDraft.MintAtPickup = false
 	decidedAt := r.decidedAt
 	signedAt := decidedAt.Add(50 * time.Second)
 
@@ -228,7 +230,7 @@ func TestVerifyTransferLegsWithCap_PickupAndCaps(t *testing.T) {
 		{"pickup exp+300 with cap 15", pickupDraft, signedAt, 15, sigsUncapped, "send.exp"},
 		{"pickup non-preset cap", pickupDraft, signedAt, 45, signAt(signedAt, 45), "validity_cap_seconds"},
 		{"pickup negative cap", pickupDraft, signedAt, -15, sigsCap15, "validity_cap_seconds"},
-		{"legacy draft with cap 15", r.draft, decidedAt, 15, signAt(decidedAt, 15), "validity_cap_seconds"},
+		{"legacy draft with cap 15", legacyDraft, decidedAt, 15, signAt(decidedAt, 15), "validity_cap_seconds"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := VerifyTransferLegsWithCap(tc.draft, tc.base, tc.capSec, tc.sigs)

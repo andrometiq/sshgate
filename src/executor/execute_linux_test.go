@@ -80,6 +80,10 @@ func commandClaim(t *testing.T, job ap.R2) approvalwire.ClaimAnswer {
 	t.Helper()
 	at := st.T0
 	answer := approvalwire.ClaimAnswer{Status: ap.ClaimSignatures, DecidedAt: &at}
+	if job.Draft.MintAtPickup {
+		signed := at
+		answer.SignedAt = &signed
+	}
 	for _, step := range job.Draft.CommandJob.Steps {
 		if !step.Route.Signed() {
 			continue

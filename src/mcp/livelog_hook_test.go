@@ -72,7 +72,12 @@ func (a *hookApprovals) Claim(context.Context, string, string, [32]byte) (approv
 			sigs = append(sigs, wire)
 		}
 	}
-	return approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &a.decided, Signatures: sigs}, nil
+	ans := approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &a.decided, Signatures: sigs}
+	if a.draft.MintAtPickup {
+		signed := a.decided
+		ans.SignedAt = &signed
+	}
+	return ans, nil
 }
 
 func (a *hookApprovals) Report(context.Context, string, string, [32]byte, approvalwire.Report) error {

@@ -1160,3 +1160,22 @@ None open. r1's pickup-window question is ruled as C2.
     browser clock skew can never understate the gate admission window.
   - Extended `approvals.test.js`'s `page()` fetch stub to route `GET /ui/live` to `liveResult` /
     `liveGets` so every existing pending pagination assertion remains untouched and unweakened.
+- **S11 — `newDraft` site, pre-v0.4 test fake updates, and untagged E2E placement:**
+  - Setting `MintAtPickup: kind.ExecutionApplicable()` in `newDraft` (`src/mcp/jobplan/draft.go`)
+    enables pickup for every execution-applicable draft (`BuildRun`, `BuildBatch`, `BuildRevoke`,
+    `BuildUpdate`, `BuildTransfer`) while keeping `BuildGrant` (`standing_grant`) non-pickup.
+  - Pre-v0.4 unit-test fakes that emulate a v2 signer (`hookApprovals.Claim` in
+    `src/mcp/livelog_hook_test.go`, `fakeApprovals.Claim` in `src/mcp/tools/parity_v2_test.go`,
+    `commandClaim` in `src/executor/execute_linux_test.go`, and
+    `commandLifecycleAdapter.Claim` / `commandMinter.Mint` in
+    `src/executor/execute_lifecycle_linux_test.go`) were updated to return `SignedAt` (and
+    forward `ValidityCapSeconds` / sign at `spec.At` and `spec.TTLs`) for pickup drafts; two S8
+    legacy refusal subtests (`src/mcp/jobplan/slc_clients_test.go` and
+    `src/executor/slc_clients_linux_test.go`) now explicitly clear `MintAtPickup = false` on
+    their legacy fixtures instead of relying on the old builder default. No frozen test or golden
+    changed.
+  - `tests/integration/slc_pickup_test.go` is placed untagged (matching `hosted_proxy_test.go`,
+    no Docker required) so `TestSLCPickupEndToEnd` and `TestSLCLocalLifecycleGrantStaysNonPickup`
+    run in `go test ./tests/integration/...`, `make test`, `make test-integration`, and
+    `scripts/srcmut` (S12), alongside `TestDraftBuilderSetsMintAtPickupByKind` in
+    `src/mcp/jobplan/slc_pickup_flag_test.go`.

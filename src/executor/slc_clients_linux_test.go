@@ -236,6 +236,8 @@ func TestExecutorPickupCommandAcceptAndRefuse(t *testing.T) {
 			if tc.pickup {
 				job = setJobPickup(t, store, req.Input.RequestID, nil)
 				s.clock.(*elapsedtest.Fake).Advance(50 * time.Second)
+			} else {
+				job = setJobPickup(t, store, req.Input.RequestID, func(d *ap.ApprovalDraft) { d.MintAtPickup = false })
 			}
 			signer.claim = func(context.Context, string, string, [32]byte) (approvalwire.ClaimAnswer, error) {
 				return tc.claim(t, job), nil

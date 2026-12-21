@@ -17,6 +17,7 @@ import (
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 type commandLifecycleAdapter struct{ engine *lifecycle.Engine }
@@ -29,9 +30,19 @@ func (a commandLifecycleAdapter) Get(c context.Context, id string) (ap.Summary, 
 }
 func (a commandLifecycleAdapter) Claim(c context.Context, id, h string, token [32]byte) (approvalwire.ClaimAnswer, error) {
 	answer, err := a.engine.Claim(c, st.PrincipalA, id, ap.Claim{Token: token, PlanHash: h})
-	result := approvalwire.ClaimAnswer{Status: answer.Claim, Class: answer.Class, Signatures: answer.Signatures}
+	result := approvalwire.ClaimAnswer{
+		Status:             answer.Claim,
+		Class:              answer.Class,
+		Signatures:         answer.Signatures,
+		ValidityCapSeconds: answer.ValidityCap,
+	}
 	if !answer.DecidedAt.IsZero() {
-		result.DecidedAt = &answer.DecidedAt
+		decided := answer.DecidedAt
+		result.DecidedAt = &decided
+	}
+	if !answer.SignedAt.IsZero() {
+		signed := answer.SignedAt
+		result.SignedAt = &signed
 	}
 	return result, lifecycleWireError(err)
 }
@@ -55,7 +66,35 @@ type commandMinter struct {
 }
 
 func (m commandMinter) Mint(c context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
-	return commandClaim(m.t, m.job).Signatures, nil
+	at := spec.At
+	if at.IsZero() {
+		at = st.T0
+	}
+	var sigs []string
+	idx := 0
+	for _, step := range m.job.Draft.CommandJob.Steps {
+		if !step.Route.Signed() {
+			continue
+		}
+		ttl := step.SignatureTTLSeconds
+		if idx < len(spec.TTLs) {
+			ttl = spec.TTLs[idx]
+		}
+		idx++
+		wire, err := sigwire.EncodeSigned(make([]byte, 64), sigwire.SigPayload{
+			Cmd:    step.ExactCommand,
+			Host:   step.Target.TrustedHostFingerprint,
+			Reveal: step.Route == ap.RouteSignedReveal,
+			TS:     at.Unix(),
+			Exp:    at.Add(time.Duration(ttl) * time.Second).Unix(),
+			Nonce:  "test-nonce",
+		})
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		sigs = append(sigs, wire)
+	}
+	return sigs, nil
 }
 
 func TestCommandJobRealLifecycleReports(t *testing.T) {

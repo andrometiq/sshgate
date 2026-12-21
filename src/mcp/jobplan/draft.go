@@ -148,7 +148,8 @@ func newDraft(options DraftOptions, kind approvalplan.Kind) approvalplan.Approva
 	return approvalplan.ApprovalDraft{Version: approvalplan.DraftVersion, Kind: kind,
 		RequestID: options.RequestID, Rationale: options.Reason, ExecutorClaimTokenHash: options.ClaimTokenHash,
 		SubmitNotAfter: options.SubmitNotAfter, Coordinator: options.Coordinator,
-		RequestedValiditySeconds: options.RequestedValiditySeconds}
+		RequestedValiditySeconds: options.RequestedValiditySeconds,
+		MintAtPickup:             kind.ExecutionApplicable()}
 }
 
 func validateDraft(draft approvalplan.ApprovalDraft) (approvalplan.ApprovalDraft, error) {
