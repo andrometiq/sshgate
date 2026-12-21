@@ -29,11 +29,12 @@ import (
 type routeGuard string
 
 const (
-	guardMachine routeGuard = "machine"         // the bearer key
-	guardSignIn  routeGuard = "signin"          // a signin-class code; makes a session
-	guardPasskey routeGuard = "passkey sign-in" // a passkey assertion; makes a session
-	guardStepUp  routeGuard = "session step-up" // a session and a session-class code
-	guardSession routeGuard = "session alone"
+	guardMachine   routeGuard = "machine"                       // the bearer key
+	guardSignIn    routeGuard = "signin"                        // a signin-class code; makes a session
+	guardPasskey   routeGuard = "passkey sign-in"               // a passkey assertion; makes a session
+	guardStepUp    routeGuard = "session step-up"               // a session and a session-class code
+	guardChallenge routeGuard = "session challenge (read-only)" // a session only; writes zero DB state
+	guardSession   routeGuard = "session alone"
 )
 
 var mutationRouteGuards = map[string]routeGuard{
@@ -52,6 +53,8 @@ var mutationRouteGuards = map[string]routeGuard{
 	"POST /ui/v2/request/{handle}/approve":         guardStepUp,
 	"POST /ui/v2/request/{handle}/deny":            guardStepUp,
 	"POST /ui/v2/request/{handle}/cancel":          guardStepUp,
+	"POST /ui/v2/deny-all/snapshot":                guardChallenge,
+	"POST /ui/v2/deny-all/confirm":                 guardStepUp,
 	"POST /ui/policy/requests/{review_id}/approve": guardStepUp,
 	"POST /ui/policy/requests/{review_id}/deny":    guardStepUp,
 }
@@ -219,6 +222,37 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 	post := func(session, path string, body any) func() *httptest.ResponseRecorder {
 		return func() *httptest.ResponseRecorder { return h.do("POST", path, session, body) }
 	}
+	// Challenge-only POST routes must return 200 without mutating the database.
+	challengeProbes := map[string]func() *httptest.ResponseRecorder{
+		"POST /ui/v2/deny-all/snapshot": post(admin, "/ui/v2/deny-all/snapshot", map[string]string{}),
+	}
+	var denyAllSnap struct {
+		SnapshotID string `json:"snapshot_id"`
+		Challenge  string `json:"challenge"`
+	}
+	for pattern, guard := range mutationRouteGuards {
+		if guard != guardChallenge {
+			continue
+		}
+		probe, ok := challengeProbes[pattern]
+		if !ok {
+			t.Errorf("no probe for challenge route %q", pattern)
+			continue
+		}
+		before := dbSnapshot(t, h.db)
+		w := probe()
+		if w.Code != 200 {
+			t.Errorf("%s = %d %s, want 200", pattern, w.Code, w.Body)
+		}
+		if dbSnapshot(t, h.db) != before {
+			t.Errorf("%s mutated the database", pattern)
+		}
+		if pattern == "POST /ui/v2/deny-all/snapshot" {
+			if err := json.Unmarshal(w.Body.Bytes(), &denyAllSnap); err != nil || denyAllSnap.SnapshotID == "" || denyAllSnap.Challenge == "" {
+				t.Fatalf("deny-all snapshot response: %d %s", w.Code, w.Body)
+			}
+		}
+	}
 	// A code-less vote spends nothing, so one challenge per plane serves both
 	// decisions; fetching them first keeps every probe's snapshot exact.
 	v1Path, v2Path := "/ui/request/"+legacy, "/ui/v2/request/"+record.RecordHandle
@@ -232,6 +266,7 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 		"POST /ui/v2/request/{handle}/approve": post(operator, v2Path+"/approve", v2Vote),
 		"POST /ui/v2/request/{handle}/deny":    post(operator, v2Path+"/deny", v2Vote),
 		"POST /ui/v2/request/{handle}/cancel":  post(admin, v2Path+"/cancel", map[string]string{"plan_hash": record.Record.Header.PlanHash}),
+		"POST /ui/v2/deny-all/confirm":         post(admin, "/ui/v2/deny-all/confirm", map[string]string{"snapshot_id": denyAllSnap.SnapshotID, "challenge": denyAllSnap.Challenge}),
 	}
 	for _, decision := range []string{"approve", "deny"} {
 		probes["POST /ui/policy/requests/{review_id}/"+decision] = func() *httptest.ResponseRecorder {

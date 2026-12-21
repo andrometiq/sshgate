@@ -15,6 +15,24 @@
     <h1>Pending requests</h1>
     <p class="sub">Cross-check the server, host-key fingerprint, exact command and SHA-256 before approving. <button id="refresh" type="button">Refresh</button></p>
     <p class="status" id="status" aria-live="polite"></p>
+    <div class="actions" id="deny-all-actions" hidden>
+      <button class="danger" id="deny-all-open" type="button">Deny all pending…</button>
+    </div>
+    <section class="card" id="deny-all-panel" hidden>
+      <h2>Deny all pending v2 approvals</h2>
+      <p id="deny-all-summary"></p>
+      <p class="status error" id="deny-all-v1-warning" hidden></p>
+      <div id="deny-all-items"></div>
+      <section id="deny-all-step-up" hidden>
+        <label for="deny-all-step-up-code">Step-up confirmation code</label>
+        <input id="deny-all-step-up-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+        <p class="sub">Bulk cancel always requires fresh step-up verification.</p>
+      </section>
+      <div class="actions">
+        <button class="danger" id="deny-all-confirm" type="button">Confirm deny all</button>
+        <button id="deny-all-cancel" type="button">Dismiss</button>
+      </div>
+    </section>
     <div id="list"></div>
     <p><button id="load-more" type="button" hidden>Load more</button></p>
   </main>

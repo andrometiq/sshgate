@@ -359,3 +359,47 @@ test('execution views carry their client-reported or signer-derived label as tex
   assert.ok(!none.nodes.get('integrity').textContent.includes('Execution:'));
   assert.ok(!none.nodes.get('integrity').textContent.includes('Legacy v1 request'));
 });
+
+test('hosted deny-all is admin-only, previews snapshot as text, handles step-up and code clearing', async () => {
+  const op = await page('pending.js', {pending: [], v2_pending: [detail()], viewer_can_cancel: false});
+  assert.equal(op.nodes.get('deny-all-actions').hidden, true);
+  await op.run('openDenyAll()');
+  assert.equal(op.posts.length, 0);
+
+  const p = await page('pending.js', {pending: [], v2_pending: [detail()], viewer_can_cancel: true});
+  assert.equal(p.nodes.get('deny-all-actions').hidden, false);
+  p.context.postResult = ok({
+    snapshot_id: 'snap-1',
+    challenge: 'chal-1',
+    expires_at: '2026-01-01T00:05:00Z',
+    v1_pending_count: 2,
+    items: [{handle: 'HANDLE', request_id: 'req-1', plan_hash: 'PLAN', kind: 'command_job', requester: 'client\\u{202e}', created_at: '2026-01-01T00:00:00Z', expires_at: '2026-01-01T00:10:00Z', commands: ['<script>rm -rf /</script>']}],
+  });
+  await p.run('openDenyAll()');
+  assert.deepEqual(p.posts[0], {url: '/ui/v2/deny-all/snapshot', body: {}});
+  assert.equal(p.nodes.get('deny-all-panel').hidden, false);
+  assert.equal(p.nodes.get('deny-all-v1-warning').hidden, false);
+  assert.match(p.nodes.get('deny-all-v1-warning').textContent, /2 legacy v1 requests/);
+  assert.match(p.nodes.get('deny-all-items').textContent, /<script>rm -rf \/<\/script>/);
+
+  // 401 step-up required keeps snapshot armed and shows step-up box without redirecting.
+  p.context.postResult = {status: 401, data: {error: 'step-up required'}};
+  await p.run('confirmDenyAll()');
+  assert.equal(p.context.location.href, '');
+  assert.equal(p.nodes.get('deny-all-step-up').hidden, false);
+  assert.equal(p.nodes.get('deny-all-panel').hidden, false);
+
+  // 503 busy — retry preserves code; any other answer clears it.
+  p.context.document.getElementById('deny-all-step-up-code').value = '654321';
+  p.context.postResult = {status: 503, data: {error: 'busy — retry'}};
+  await p.run('confirmDenyAll()');
+  assert.equal(p.nodes.get('deny-all-step-up-code').value, '654321');
+
+  p.context.postResult = ok({canceled: 1, not_attempted: 0, unknown: 0, results: [{handle: 'HANDLE', request_id: 'req-1', outcome: 'canceled'}]});
+  p.context.getResult = ok({pending: [], v2_pending: [], viewer_can_cancel: true});
+  await p.run('confirmDenyAll()');
+  assert.deepEqual(p.posts[3], {url: '/ui/v2/deny-all/confirm', body: {snapshot_id: 'snap-1', challenge: 'chal-1', step_up_totp: '654321'}});
+  assert.equal(p.nodes.get('deny-all-step-up-code').value, '');
+  assert.equal(p.nodes.get('deny-all-panel').hidden, true);
+  assert.match(p.nodes.get('status').textContent, /Canceled 1/);
+});

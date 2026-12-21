@@ -87,6 +87,7 @@ type HumanAPI struct {
 	limits         *authRateLimiter // public: keys any request can add (addresses, typed names)
 	signedInLimits *authRateLimiter // signed in: one key per account and scope, added only behind a session
 	cancelGrace    cancelGrace
+	denyAll        hostedDenyAllStore
 }
 
 // HumanAPIConfig is the per-deploy POLICY the human plane applies. Every
@@ -235,6 +236,8 @@ func (h *HumanAPI) registerHumanRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /ui/v2/request/{handle}/approve", h.withSessionMutation(h.handleUIV2Vote))
 	mux.Handle("POST /ui/v2/request/{handle}/deny", h.withSessionMutation(h.handleUIV2Vote))
 	mux.Handle("POST /ui/v2/request/{handle}/cancel", h.withSessionMutation(h.handleUIV2Cancel))
+	mux.Handle("POST /ui/v2/deny-all/snapshot", h.withSessionMutation(h.handleUIDenyAllSnapshot))
+	mux.Handle("POST /ui/v2/deny-all/confirm", h.withSessionMutation(h.handleUIDenyAllConfirm))
 	mux.Handle("GET /ui/pending", h.withSession(h.handleUIPending))
 	mux.Handle("GET /ui/request/{id}", h.withSession(h.handleUIRequest))
 	mux.Handle("POST /ui/request/{id}/approve", h.withSessionMutation(h.handleUIApprove))
@@ -765,7 +768,14 @@ func (h *HumanAPI) handleUIPending(w http.ResponseWriter, r *http.Request, userI
 		sum.Tally = h.buildTally(r.Context(), row.RequestID, row.RequiredApprovals, false)
 		out = append(out, sum)
 	}
-	response := map[string]interface{}{"pending": out, "has_more": hasMore, "v2_pending": v2, "v2_has_more": more}
+	_, isAdmin := h.viewerRole(r.Context(), userID)
+	response := map[string]interface{}{
+		"pending":           out,
+		"has_more":          hasMore,
+		"v2_pending":        v2,
+		"v2_has_more":       more,
+		"viewer_can_cancel": isAdmin,
+	}
 	if more {
 		response["v2_next_cursor"] = cursor
 	}

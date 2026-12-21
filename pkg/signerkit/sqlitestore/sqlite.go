@@ -484,6 +484,18 @@ func (s *DB) ListPendingPage(ctx context.Context, limit, offset int) ([]*store.R
 	return scanRequests(rows)
 }
 
+// CountPendingV1 returns the number of legacy v1 requests currently in pending
+// status using a plain read. Hosted deny-all uses this to warn admins when
+// legacy v1 items remain for individual cancel.
+func (s *DB) CountPendingV1(ctx context.Context) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM requests WHERE status = ?`, string(store.StatusPending)).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count pending v1: %w", err)
+	}
+	return count, nil
+}
+
 // RecentAudit implements Store.RecentAudit.
 func (s *DB) RecentAudit(ctx context.Context, limit int) ([]*store.Request, error) {
 	if limit <= 0 {
