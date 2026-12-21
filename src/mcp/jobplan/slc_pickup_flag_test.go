@@ -94,7 +94,8 @@ func TestDraftBuilderSetsMintAtPickupByKind(t *testing.T) {
 				t.Fatalf("build %s: %v", tc.name, err)
 			}
 			if d.MintAtPickup != tc.wantPickup {
-				t.Fatalf("mint_at_pickup: %s built MintAtPickup=%v, want %v", tc.name, d.MintAtPickup, tc.wantPickup)
+				t.Logf("mint_at_pickup: %s built MintAtPickup=%v, want %v", tc.name, d.MintAtPickup, tc.wantPickup)
+				t.Fatal("MUTATION-EFFECT draft-builder-never-sets-flag")
 			}
 		})
 	}

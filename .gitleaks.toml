@@ -102,3 +102,13 @@ paths = [
 regexes = [
   '''^FIOSETOWN/SIOCSPGRP/TIOCSPGRP$''',
 ]
+
+[[allowlists]]
+description = "Synthetic erase-verification sentinel in pkg/signerkit/lifecycle/slc_local_linux_test.go:20 (not a secret; trips generic-api-key entropy rule because the constant is named sigToken). Anchored and path-scoped."
+condition = "AND"
+paths = [
+  '''^pkg/signerkit/lifecycle/slc_local_linux_test\.go$''',
+]
+regexes = [
+  '''^SSHGATE_SIG_v1_unique_erase_probe_bytes_9f8e7d6c5b4a$''',
+]

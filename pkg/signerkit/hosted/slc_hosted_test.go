@@ -146,121 +146,138 @@ func (f *slcHostedFixture) revokeHTTP(t *testing.T, user, handle string, body an
 func TestHostedPickupClaimFixedClockAndCap(t *testing.T) {
 	t.Parallel()
 	f := newSLCHostedFixture(t, false)
+	var rec2 ap.R1
+	var claimAt2 time.Time
 
-	// Record 1: uncapped pickup record.
-	r1 := f.submitAndAssist(t, 1, true)
-	d1 := f.getDetail(t, r1.RecordHandle)
-	if string(d1["pickup_seconds"]) != "60" {
-		t.Fatalf("pickup detail missing pickup_seconds=60: %s", d1["pickup_seconds"])
-	}
-	for _, absent := range []string{"validity_cap_seconds", "minted_at", "revoked_at"} {
-		if _, ok := d1[absent]; ok {
-			t.Fatalf("unexpected field %q before approve/claim: %s", absent, d1[absent])
+	t.Run("pickup_claim_and_cap_15", func(t *testing.T) {
+		// Record 1: uncapped pickup record.
+		r1 := f.submitAndAssist(t, 1, true)
+		d1 := f.getDetail(t, r1.RecordHandle)
+		if string(d1["pickup_seconds"]) != "60" {
+			t.Fatalf("pickup detail missing pickup_seconds=60: %s", d1["pickup_seconds"])
 		}
-	}
-	if w := f.voteWithCap(t, r1.RecordHandle, "approve", 0); w.Code != 200 {
-		t.Fatalf("approve pickup 1: %d %s", w.Code, w.Body)
-	}
-	decided1 := readApproval(t, f.db, 1).Record.Header.Decision.DecidedAt
-	f.flushRecord(t, 1)
-
-	// Advance 50s inside the 60s pickup window, then Claim via HTTP.
-	f.clock.Advance(50 * time.Second)
-	claimAt1 := f.clock.Wall().Truncate(time.Second)
-	w1 := f.claimHTTP(t, 1)
-	resp1 := approvalHTTPResponse(t, aw.KindClaim, w1)
-	if resp1.Claim == nil || resp1.Claim.Status != ap.ClaimSignatures {
-		t.Fatalf("claim 1: %+v", resp1.Claim)
-	}
-	if resp1.Claim.DecidedAt == nil || !resp1.Claim.DecidedAt.Equal(decided1) {
-		t.Fatalf("claim 1 decided_at = %v, want %v", resp1.Claim.DecidedAt, decided1)
-	}
-	if resp1.Claim.SignedAt == nil || !resp1.Claim.SignedAt.Equal(claimAt1) {
-		t.Fatalf("claim 1 signed_at = %v, want %v", resp1.Claim.SignedAt, claimAt1)
-	}
-	if resp1.Claim.ValidityCapSeconds != 0 {
-		t.Fatalf("claim 1 validity_cap_seconds = %d, want 0", resp1.Claim.ValidityCapSeconds)
-	}
-	_, payload1, err := sigwire.DecodeSigned(resp1.Claim.Signatures[0])
-	if err != nil {
-		t.Fatalf("decode sig 1: %v", err)
-	}
-	if payload1.TS != claimAt1.Unix() || payload1.Exp != claimAt1.Unix()+60 {
-		t.Fatalf("sig 1 ts/exp = (%d, %d), want (%d, %d)", payload1.TS, payload1.Exp, claimAt1.Unix(), claimAt1.Unix()+60)
-	}
-	step1 := readApproval(t, f.db, 1).Record.Payload.Plan.CommandJob.Steps[0]
-	if cmd, _, err := gate.VerifySigned(resp1.Claim.Signatures[0], f.pub, claimAt1.Add(30*time.Second), []string{step1.Target.TrustedHostFingerprint}); err != nil || cmd != step1.ExactCommand {
-		t.Fatalf("gate verify 1: %q %v", cmd, err)
-	}
-	// Detail JSON now carries minted_at.
-	d1After := f.getDetail(t, r1.RecordHandle)
-	var minted1 time.Time
-	if err := json.Unmarshal(d1After["minted_at"], &minted1); err != nil || !minted1.Equal(claimAt1) {
-		t.Fatalf("detail minted_at = %s (%v), want %v", d1After["minted_at"], err, claimAt1)
-	}
-
-	// Record 2: pickup record approved with validity_cap_seconds=15.
-	r2 := f.submitAndAssist(t, 2, true)
-	// Invalid caps are refused with 400 and leave the row pending.
-	if w := f.voteWithCap(t, r2.RecordHandle, "approve", 45); w.Code != 400 {
-		t.Fatalf("non-preset cap = %d %s, want 400", w.Code, w.Body)
-	}
-	if w := f.voteWithCap(t, r2.RecordHandle, "deny", 15); w.Code != 400 {
-		t.Fatalf("capped deny = %d %s, want 400", w.Code, w.Body)
-	}
-	if readApproval(t, f.db, 2).Record.Header.Decision != nil {
-		t.Fatal("invalid cap vote decided record")
-	}
-	// Valid cap 15 reaches the decision and the minted signature.
-	if w := f.voteWithCap(t, r2.RecordHandle, "approve", 15); w.Code != 200 {
-		t.Fatalf("approve capped 2: %d %s", w.Code, w.Body)
-	}
-	rec2 := readApproval(t, f.db, 2).Record
-	if rec2.Header.Decision == nil || rec2.Header.Decision.ValidityCapSeconds != 15 {
-		t.Fatalf("decision cap = %+v, want 15", rec2.Header.Decision)
-	}
-	d2 := f.getDetail(t, r2.RecordHandle)
-	if string(d2["validity_cap_seconds"]) != "15" {
-		t.Fatalf("detail validity_cap_seconds = %s, want 15", d2["validity_cap_seconds"])
-	}
-	f.flushRecord(t, 2)
-	f.clock.Advance(25 * time.Second)
-	claimAt2 := f.clock.Wall().Truncate(time.Second)
-	resp2 := approvalHTTPResponse(t, aw.KindClaim, f.claimHTTP(t, 2))
-	if resp2.Claim == nil || resp2.Claim.Status != ap.ClaimSignatures || resp2.Claim.ValidityCapSeconds != 15 {
-		t.Fatalf("claim 2: %+v", resp2.Claim)
-	}
-	if resp2.Claim.SignedAt == nil || !resp2.Claim.SignedAt.Equal(claimAt2) {
-		t.Fatalf("claim 2 signed_at = %v, want %v", resp2.Claim.SignedAt, claimAt2)
-	}
-	_, payload2, err := sigwire.DecodeSigned(resp2.Claim.Signatures[0])
-	if err != nil {
-		t.Fatalf("decode sig 2: %v", err)
-	}
-	if payload2.TS != claimAt2.Unix() || payload2.Exp-payload2.TS != 15 {
-		t.Fatalf("capped sig ts=%d ttl=%d, want ts=%d ttl=15", payload2.TS, payload2.Exp-payload2.TS, claimAt2.Unix())
-	}
-	step2 := rec2.Payload.Plan.CommandJob.Steps[0]
-	if _, _, err := gate.VerifySigned(resp2.Claim.Signatures[0], f.pub, claimAt2.Add(10*time.Second), []string{step2.Target.TrustedHostFingerprint}); err != nil {
-		t.Fatalf("gate verify capped within 15s: %v", err)
-	}
-	if _, _, err := gate.VerifySigned(resp2.Claim.Signatures[0], f.pub, claimAt2.Add(15*time.Second), []string{step2.Target.TrustedHostFingerprint}); err == nil {
-		t.Fatal("gate accepted capped signature at exp")
-	}
-
-	// Record 3: legacy record omits all four v0.4 detail fields and refuses a cap.
-	r3 := f.submitAndAssist(t, 3, false)
-	d3 := f.getDetail(t, r3.RecordHandle)
-	for _, absent := range []string{"pickup_seconds", "validity_cap_seconds", "minted_at", "revoked_at"} {
-		if _, ok := d3[absent]; ok {
-			t.Fatalf("legacy detail included v0.4 field %q: %s", absent, d3[absent])
+		for _, absent := range []string{"validity_cap_seconds", "minted_at", "revoked_at"} {
+			if _, ok := d1[absent]; ok {
+				t.Fatalf("unexpected field %q before approve/claim: %s", absent, d1[absent])
+			}
 		}
-	}
-	if w := f.voteWithCap(t, r3.RecordHandle, "approve", 15); w.Code != 400 {
-		t.Fatalf("cap on legacy v2 record = %d %s, want 400", w.Code, w.Body)
-	}
+		if w := f.voteWithCap(t, r1.RecordHandle, "approve", 0); w.Code != 200 {
+			t.Fatalf("approve pickup 1: %d %s", w.Code, w.Body)
+		}
+		decided1 := readApproval(t, f.db, 1).Record.Header.Decision.DecidedAt
+		f.flushRecord(t, 1)
+
+		// Advance 50s inside the 60s pickup window, then Claim via HTTP.
+		f.clock.Advance(50 * time.Second)
+		claimAt1 := f.clock.Wall().Truncate(time.Second)
+		w1 := f.claimHTTP(t, 1)
+		resp1 := approvalHTTPResponse(t, aw.KindClaim, w1)
+		if resp1.Claim == nil || resp1.Claim.Status != ap.ClaimSignatures {
+			t.Fatalf("claim 1: %+v", resp1.Claim)
+		}
+		if resp1.Claim.DecidedAt == nil || !resp1.Claim.DecidedAt.Equal(decided1) {
+			t.Fatalf("claim 1 decided_at = %v, want %v", resp1.Claim.DecidedAt, decided1)
+		}
+		if resp1.Claim.SignedAt == nil || !resp1.Claim.SignedAt.Equal(claimAt1) {
+			t.Fatalf("claim 1 signed_at = %v, want %v", resp1.Claim.SignedAt, claimAt1)
+		}
+		if resp1.Claim.ValidityCapSeconds != 0 {
+			t.Fatalf("claim 1 validity_cap_seconds = %d, want 0", resp1.Claim.ValidityCapSeconds)
+		}
+		_, payload1, err := sigwire.DecodeSigned(resp1.Claim.Signatures[0])
+		if err != nil {
+			t.Fatalf("decode sig 1: %v", err)
+		}
+		if payload1.TS != claimAt1.Unix() || payload1.Exp != claimAt1.Unix()+60 {
+			t.Fatalf("sig 1 ts/exp = (%d, %d), want (%d, %d)", payload1.TS, payload1.Exp, claimAt1.Unix(), claimAt1.Unix()+60)
+		}
+		step1 := readApproval(t, f.db, 1).Record.Payload.Plan.CommandJob.Steps[0]
+		if cmd, _, err := gate.VerifySigned(resp1.Claim.Signatures[0], f.pub, claimAt1.Add(30*time.Second), []string{step1.Target.TrustedHostFingerprint}); err != nil || cmd != step1.ExactCommand {
+			t.Fatalf("gate verify 1: %q %v", cmd, err)
+		}
+		// Detail JSON now carries minted_at.
+		d1After := f.getDetail(t, r1.RecordHandle)
+		var minted1 time.Time
+		if err := json.Unmarshal(d1After["minted_at"], &minted1); err != nil || !minted1.Equal(claimAt1) {
+			t.Fatalf("detail minted_at = %s (%v), want %v", d1After["minted_at"], err, claimAt1)
+		}
+
+		// Record 2: pickup record approved with validity_cap_seconds=15.
+		r2 := f.submitAndAssist(t, 2, true)
+		// Invalid caps are refused with 400 and leave the row pending.
+		if w := f.voteWithCap(t, r2.RecordHandle, "approve", 45); w.Code != 400 {
+			t.Fatalf("non-preset cap = %d %s, want 400", w.Code, w.Body)
+		}
+		if w := f.voteWithCap(t, r2.RecordHandle, "deny", 15); w.Code != 400 {
+			t.Fatalf("capped deny = %d %s, want 400", w.Code, w.Body)
+		}
+		if readApproval(t, f.db, 2).Record.Header.Decision != nil {
+			t.Fatal("invalid cap vote decided record")
+		}
+		// Valid cap 15 reaches the decision and the minted signature.
+		if w := f.voteWithCap(t, r2.RecordHandle, "approve", 15); w.Code != 200 {
+			t.Fatalf("approve capped 2: %d %s", w.Code, w.Body)
+		}
+		rec2 = readApproval(t, f.db, 2).Record
+		if rec2.Header.Decision == nil || rec2.Header.Decision.ValidityCapSeconds != 15 {
+			t.Fatalf("decision cap = %+v, want 15", rec2.Header.Decision)
+		}
+		d2 := f.getDetail(t, r2.RecordHandle)
+		if string(d2["validity_cap_seconds"]) != "15" {
+			t.Fatalf("detail validity_cap_seconds = %s, want 15", d2["validity_cap_seconds"])
+		}
+		f.flushRecord(t, 2)
+		f.clock.Advance(25 * time.Second)
+		claimAt2 = f.clock.Wall().Truncate(time.Second)
+		resp2 := approvalHTTPResponse(t, aw.KindClaim, f.claimHTTP(t, 2))
+		if resp2.Claim == nil || resp2.Claim.Status != ap.ClaimSignatures || resp2.Claim.ValidityCapSeconds != 15 {
+			t.Fatalf("claim 2: %+v", resp2.Claim)
+		}
+		if resp2.Claim.SignedAt == nil || !resp2.Claim.SignedAt.Equal(claimAt2) {
+			t.Fatalf("claim 2 signed_at = %v, want %v", resp2.Claim.SignedAt, claimAt2)
+		}
+		_, payload2, err := sigwire.DecodeSigned(resp2.Claim.Signatures[0])
+		if err != nil {
+			t.Fatalf("decode sig 2: %v", err)
+		}
+		if payload2.Exp-payload2.TS != 15 {
+			t.Logf("capped sig ts=%d ttl=%d, want ts=%d ttl=15", payload2.TS, payload2.Exp-payload2.TS, claimAt2.Unix())
+			t.Fatal("MUTATION-EFFECT hosted-minter-ignores-cap")
+		}
+		if payload2.TS != claimAt2.Unix() {
+			t.Fatalf("capped sig ts=%d, want %d", payload2.TS, claimAt2.Unix())
+		}
+		step2 := rec2.Payload.Plan.CommandJob.Steps[0]
+		if _, _, err := gate.VerifySigned(resp2.Claim.Signatures[0], f.pub, claimAt2.Add(10*time.Second), []string{step2.Target.TrustedHostFingerprint}); err != nil {
+			t.Fatalf("gate verify capped within 15s: %v", err)
+		}
+		if _, _, err := gate.VerifySigned(resp2.Claim.Signatures[0], f.pub, claimAt2.Add(15*time.Second), []string{step2.Target.TrustedHostFingerprint}); err == nil {
+			t.Fatal("gate accepted capped signature at exp")
+		}
+
+		// Record 3: legacy record omits all four v0.4 detail fields and refuses a cap.
+		r3 := f.submitAndAssist(t, 3, false)
+		d3 := f.getDetail(t, r3.RecordHandle)
+		for _, absent := range []string{"pickup_seconds", "validity_cap_seconds", "minted_at", "revoked_at"} {
+			if _, ok := d3[absent]; ok {
+				t.Fatalf("legacy detail included v0.4 field %q: %s", absent, d3[absent])
+			}
+		}
+		if w := f.voteWithCap(t, r3.RecordHandle, "approve", 15); w.Code != 400 {
+			t.Fatalf("cap on legacy v2 record = %d %s, want 400", w.Code, w.Body)
+		}
+	})
 
 	// ApprovalV2Minter fail-closed validation on MintSpec.
+	if rec2.Payload == nil {
+		// Allow running minter_* subtests directly without pickup_claim_and_cap_15.
+		r2 := f.submitAndAssist(t, 2, true)
+		if w := f.voteWithCap(t, r2.RecordHandle, "approve", 15); w.Code != 200 {
+			t.Fatalf("approve capped 2: %d %s", w.Code, w.Body)
+		}
+		rec2 = readApproval(t, f.db, 2).Record
+		claimAt2 = f.clock.Wall().Truncate(time.Second)
+	}
 	plan2 := rec2.Payload.Plan
 	minter := ApprovalV2Minter{Core: f.core}
 	for _, bad := range []struct {
@@ -321,7 +338,8 @@ func TestHostedPickupStalePreMintRemintOnceAndTwiceBusy(t *testing.T) {
 			t.Fatalf("claimOnce: %v", err)
 		}
 		if ans.Claim != ap.ClaimSignatures {
-			t.Fatalf("claimOnce status = %q, want signatures (transact masked MintStale?)", ans.Claim)
+			t.Logf("claimOnce status = %q, want signatures (transact masked MintStale?)", ans.Claim)
+			t.Fatal("MUTATION-EFFECT hosted-transact-masks-stale-spec")
 		}
 		if calls.Load() != 2 {
 			t.Fatalf("mint calls = %d, want 2", calls.Load())
@@ -423,7 +441,8 @@ func TestHostedRevokeAuthorizationOriginAndEffects(t *testing.T) {
 			}
 			w := f.revokeHTTP(t, uid, r1.RecordHandle, map[string]any{})
 			if w.Code != http.StatusForbidden {
-				t.Fatalf("deleted %s revoke = %d %s, want 403", uid, w.Code, w.Body)
+				t.Logf("deleted %s revoke = %d %s, want 403", uid, w.Code, w.Body)
+				t.Fatal("MUTATION-EFFECT hosted-revoke-skips-role-check")
 			}
 		}
 		if !bytes.Equal(before, readApproval(t, f.db, 1).RecordJSON) {
@@ -457,7 +476,8 @@ func TestHostedRevokeAuthorizationOriginAndEffects(t *testing.T) {
 		}
 		w := f.revokeHTTP(t, "operator", r1.RecordHandle, map[string]any{})
 		if w.Code != http.StatusForbidden {
-			t.Fatalf("lookup error revoke = %d %s, want 403", w.Code, w.Body)
+			t.Logf("lookup error revoke = %d %s, want 403", w.Code, w.Body)
+			t.Fatal("MUTATION-EFFECT hosted-revoke-lookup-error-allowed")
 		}
 		if !bytes.Equal(before, readApproval(t, f.db, 1).RecordJSON) {
 			t.Fatal("lookup error revoke modified row")
@@ -667,7 +687,10 @@ func TestHostedRevokeStepUpAndGrace(t *testing.T) {
 
 	// 1. No code on live record -> 401 and row unchanged.
 	beforeR1 := r1.RecordJSON
-	if w := revoke(r1.RecordHandle, ""); w.Code != http.StatusUnauthorized || w.Body.String() != stepUpBody {
+	if w := revoke(r1.RecordHandle, ""); w.Code == http.StatusOK {
+		t.Logf("revoke without code succeeded: %d %s", w.Code, w.Body)
+		t.Fatal("MUTATION-EFFECT hosted-revoke-skips-stepup")
+	} else if w.Code != http.StatusUnauthorized || w.Body.String() != stepUpBody {
 		t.Fatalf("revoke without code = %d %s, want 401 step-up required", w.Code, w.Body)
 	}
 	if !bytes.Equal(beforeR1, readApproval(t, h.db, 1).RecordJSON) {

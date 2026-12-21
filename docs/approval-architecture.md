@@ -48,6 +48,21 @@ Tier 1 alias into a writable remote: those aliases remain read-only until the
 human manually de-provisions and re-adds them with the staged public key.
 Re-running setup is safe.
 
+On v0.4 clients, Tier 2 supports **signer live control** from the private
+allowlisted Telegram DM:
+- **Sign at pickup:** nothing is signed at tap time; the first Claim mints
+  within a 60 s pickup window and counts signature validity from pickup.
+- **Shorter validity:** pickup execution cards and v2 standing-grant cards offer
+  preset rows to approve with a shorter signature TTL (`15` / `30` / `60` /
+  `120` s below the request's largest step TTL) or shorter grant duration
+  (`15 min` / `1 h` / `4 h` below the requested duration); caps never widen.
+- **List live & revoke:** `/live` lists still-usable approvals and standing
+  grants across principals with time remaining and one-tap per-item Revoke
+  buttons; `/revoke <record handle>` revokes a live record by handle. Revoking
+  before pickup prevents any signature from being minted; revoking after
+  delivery erases the signer's copy, while already-delivered envelopes stay
+  admissible at the offline gate until `exp` + 30 s skew.
+
 ## Tier 3 — hosted signer server
 
 The Tier 3 design runs `sshgate-signer-server` on a separate system the
@@ -69,7 +84,13 @@ The local and hosted signers use the same signer core. The hosted signer is the
 approval surface for the current Tier 3 foundation; its policy-authority
 corrections are release blockers, while hosted Telegram, per-client
 credentials, grants, secret reveal, and transfer are intentionally deferred or
-fail closed as documented in the [roadmap](ROADMAP.md) and hosted guide.
+fail closed as documented in the [roadmap](ROADMAP.md) and hosted guide. For
+command approvals, Tier 3 also provides v0.4 signer live control: sign-at-pickup
+within the 60 s pickup window (with bounded pre-minting), a shorter-validity
+selector on pickup review pages (`15` / `30` / `60` / `120` s presets; deciding
+quorum minimum), `/ui/live` listing live approved requests, and
+`POST /ui/v2/request/{handle}/revoke` behind fail-closed in-transaction
+operator/admin role checks and Cancel's `--require-step-up` + 5-minute grace.
 
 ## Why the local signer owns its Telegram channel
 
@@ -91,3 +112,9 @@ approval to a separate system after that deployment's release gates close.
   authenticated multi-operator policy.
 - A denial, timeout, unsupported hosted capability, or absent signing key
   fails closed.
+- Signers upgrade before clients: v0.4 clients require a v0.4 signer (failing
+  closed against older signers with no fallback), and signers must not be
+  downgraded while v0.4-shaped records are live.
+- Revocation is complete before pickup/claim (nothing signed) and for live
+  grants' future auto-signs; envelopes already signed and delivered stay subject
+  to the offline gate's expiry window ([THREAT-MODEL.md](THREAT-MODEL.md)).

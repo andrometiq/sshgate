@@ -807,6 +807,38 @@ summary.
 
 ---
 
+## Upgrading to v0.4: signer first
+
+v0.4 adds sign-at-pickup, shorter approver validity caps, live approval listing,
+and live approval revocation. Like v0.2.0, it requires a **signer-first**
+upgrade order, with **no client fallback**:
+
+1. **Upgrade the signer binary first:**
+   - **Local (Tier 2):** rebuild/install and upgrade `sshgate-signer-telegram`
+     (for example via `git pull && make install-local` followed by
+     `sudo ./scripts/install.sh`).
+   - **Hosted (Tier 3):** back up `/var/lib/sshgate-signer-server/state.db`
+     first (v0.4 applies SQLite Migration 11, `approvals_v2_live_index`), then
+     upgrade `sshgate-signer-server`.
+2. **Restart the signer** (`sudo systemctl restart sshgate-signer-telegram` or
+   `sudo systemctl restart sshgate-signer-server`) and verify it is healthy.
+3. **Then upgrade `sshgate-mcp` and `sshgate-executor`** (on Linux, re-run
+   `scripts/install-executor.sh` if you use the async executor service), and
+   fully restart your MCP client so it spawns the v0.4 `sshgate-mcp`.
+4. **v0.4 MCP against an older signer fails closed:** a v0.4 `sshgate-mcp`
+   submits execution drafts with `mint_at_pickup: true`, which a v0.3 signer
+   refuses with `invalid_request`. There is no automatic fallback — upgrade and
+   restart the signer first. (v0.3 clients talking to a v0.4 signer continue to
+   work unchanged using legacy `decided_at` timing.)
+5. **Do not downgrade a signer while v0.4 approvals are live:** a v0.3 signer
+   cannot load records carrying `pickup_seconds`, `minted_at`,
+   `validity_cap_seconds`, `revoked_at` on execution kinds, `mint_at_pickup`, or
+   mint reason `revoked` (nor a hosted SQLite database after Migration 11). Wait
+   until all v0.4 records have retired (or restore a pre-upgrade hosted database
+   backup) before rolling back a signer binary.
+
+---
+
 ## Upgrading from 0.1.x
 
 v0.2.0 introduces durable v2 approvals and requires a **signer-first** upgrade

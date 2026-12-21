@@ -179,7 +179,7 @@ func (h *slcHarness) seedApprovedRecord(t *testing.T, draft ap.ApprovalDraft, ca
 	return sum
 }
 
-func (h *slcHarness) claimSocket(t *testing.T, reqID, planHash string) ([]byte, aw.Response) {
+func (h *slcHarness) claimSocketRaw(t *testing.T, reqID, planHash string) ([]byte, aw.Response) {
 	t.Helper()
 	token := st.Token(reqID)
 	req := aw.ClaimRequest{
@@ -196,7 +196,19 @@ func (h *slcHarness) claimSocket(t *testing.T, reqID, planHash string) ([]byte, 
 		t.Fatal(err)
 	}
 	raw := []byte(runPeerTestConnection(t, server, accepted, client))
-	resp := approvalResponse(t, aw.KindClaim, raw, "")
+	resp, err := aw.DecodeLocalResponse(aw.KindClaim, raw)
+	if err != nil && resp.Error == nil {
+		t.Fatalf("DecodeLocalResponse: %v", err)
+	}
+	return raw, resp
+}
+
+func (h *slcHarness) claimSocket(t *testing.T, reqID, planHash string) ([]byte, aw.Response) {
+	t.Helper()
+	raw, resp := h.claimSocketRaw(t, reqID, planHash)
+	if resp.Error != nil {
+		t.Fatalf("unexpected claim error response: %+v", resp.Error)
+	}
 	return raw, resp
 }
 
@@ -227,9 +239,13 @@ func TestSLCPickupClaimEnvelopeAt50sAndCappedAt15s(t *testing.T) {
 		h.clock.Advance(50 * time.Second)
 		wantAt := st.T0.Add(50 * time.Second)
 
-		_, resp := h.claimSocket(t, st.ID(1), sum.PlanHash)
-		if resp.Claim == nil || resp.Claim.Status != ap.ClaimSignatures || len(resp.Claim.Signatures) != 1 {
-			t.Fatalf("claim response = %+v", resp.Claim)
+		_, resp := h.claimSocketRaw(t, st.ID(1), sum.PlanHash)
+		if resp.Error != nil && resp.Error.Code == ap.CodeLifecycleUnavailable {
+			t.Logf("claim returned lifecycle_unavailable (Apply dropped MintSpec): %+v", resp.Error)
+			t.Fatal("MUTATION-EFFECT apply-drops-mintspec")
+		}
+		if resp.Error != nil || resp.Claim == nil || resp.Claim.Status != ap.ClaimSignatures || len(resp.Claim.Signatures) != 1 {
+			t.Fatalf("claim response = %+v", resp)
 		}
 		if resp.Claim.DecidedAt == nil || !resp.Claim.DecidedAt.Equal(st.T0) {
 			t.Fatalf("DecidedAt = %v, want %v", resp.Claim.DecidedAt, st.T0)
@@ -241,8 +257,12 @@ func TestSLCPickupClaimEnvelopeAt50sAndCappedAt15s(t *testing.T) {
 			t.Fatalf("ValidityCapSeconds = %d, want 0", resp.Claim.ValidityCapSeconds)
 		}
 		payload := verifySignedEnvelope(t, h.pub, resp.Claim.Signatures[0])
-		if payload.TS != wantAt.Unix() || payload.Exp != wantAt.Unix()+60 {
-			t.Fatalf("envelope timestamps = {TS:%d Exp:%d}, want {TS:%d Exp:%d}", payload.TS, payload.Exp, wantAt.Unix(), wantAt.Unix()+60)
+		if payload.TS != wantAt.Unix() {
+			t.Logf("envelope TS = %d, want %d (decided_at=%d)", payload.TS, wantAt.Unix(), st.T0.Unix())
+			t.Fatal("MUTATION-EFFECT local-minter-signs-at-decided-at")
+		}
+		if payload.Exp != wantAt.Unix()+60 {
+			t.Fatalf("envelope Exp = %d, want %d", payload.Exp, wantAt.Unix()+60)
 		}
 		if payload.Cmd != "touch /tmp/pickup" {
 			t.Fatalf("payload.Cmd = %q", payload.Cmd)
@@ -267,8 +287,12 @@ func TestSLCPickupClaimEnvelopeAt50sAndCappedAt15s(t *testing.T) {
 			t.Fatalf("SignedAt=%v Cap=%d, want %v / 15", resp.Claim.SignedAt, resp.Claim.ValidityCapSeconds, wantAt)
 		}
 		payload := verifySignedEnvelope(t, h.pub, resp.Claim.Signatures[0])
-		if payload.TS != wantAt.Unix() || payload.Exp != wantAt.Unix()+15 {
-			t.Fatalf("capped envelope = {TS:%d Exp:%d}, want {TS:%d Exp:%d}", payload.TS, payload.Exp, wantAt.Unix(), wantAt.Unix()+15)
+		if payload.Exp != wantAt.Unix()+15 {
+			t.Logf("capped envelope = {TS:%d Exp:%d}, want {TS:%d Exp:%d}", payload.TS, payload.Exp, wantAt.Unix(), wantAt.Unix()+15)
+			t.Fatal("MUTATION-EFFECT local-minter-uses-plan-ttls")
+		}
+		if payload.TS != wantAt.Unix() {
+			t.Fatalf("capped envelope TS = %d, want %d", payload.TS, wantAt.Unix())
 		}
 	})
 

@@ -104,7 +104,8 @@ func TestExecutorPickupCommandAcceptAndRefuse(t *testing.T) {
 		}
 		final := waitCommand(t, s, job.RequestID, commandFinal)
 		if calls.Load() != 1 || final.Outcome != nil || ap.JobView(final, s.epoch).Class != ap.ClassSucceeded {
-			t.Fatalf("pickup command failed: calls=%d outcome=%+v view=%+v", calls.Load(), final.Outcome, ap.JobView(final, s.epoch))
+			t.Logf("pickup command failed: calls=%d outcome=%+v view=%+v", calls.Load(), final.Outcome, ap.JobView(final, s.epoch))
+			t.Fatal("MUTATION-EFFECT executor-compares-ts-to-decided-at")
 		}
 	})
 

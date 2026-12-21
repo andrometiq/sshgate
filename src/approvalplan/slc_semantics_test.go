@@ -159,7 +159,7 @@ func TestPickupClaim50sAfterDecision(t *testing.T) {
 		t.Fatalf("probe = %+v, want MintRequired=true MintStale=false", probe)
 	}
 	if probe.MintSpec == nil {
-		t.Fatal("Apply dropped MintSpec on MintRequired")
+		t.Fatal("MUTATION-EFFECT apply-drops-mintspec")
 	}
 	if !probe.MintSpec.At.Equal(wantSignedAt) || !slices.Equal(probe.MintSpec.TTLs, []int{60}) {
 		t.Fatalf("probe.MintSpec = %+v, want At=%v TTLs=[60]", probe.MintSpec, wantSignedAt)
@@ -179,6 +179,10 @@ func TestPickupClaim50sAfterDecision(t *testing.T) {
 	if ans.Code != "" || ans.Claim != ap.ClaimSignatures || !ans.Changed {
 		t.Fatalf("first claim = %+v", ans)
 	}
+	if len(ans.Windows) != 2 || !ans.Windows[0].IsZero() || !ans.Windows[1].Equal(wantWindow) {
+		t.Logf("ans.Windows = %v, want [zero, %v]", ans.Windows, wantWindow)
+		t.Fatal("MUTATION-EFFECT pickup-window-uses-decided-at")
+	}
 	if err := st.CheckTransition(&rec, after, r.now()); err != nil {
 		t.Fatalf("CheckTransition: %v", err)
 	}
@@ -193,9 +197,6 @@ func TestPickupClaim50sAfterDecision(t *testing.T) {
 	}
 	if ans.ValidityCap != 0 {
 		t.Fatalf("ans.ValidityCap = %d, want 0", ans.ValidityCap)
-	}
-	if len(ans.Windows) != 2 || !ans.Windows[0].IsZero() || !ans.Windows[1].Equal(wantWindow) {
-		t.Fatalf("ans.Windows = %v, want [zero, %v]", ans.Windows, wantWindow)
 	}
 	if after.Header.Mint == nil || after.Header.Mint.At == nil || !after.Header.Mint.At.Equal(wantSignedAt) {
 		t.Fatalf("MintSlot = %+v, want minted_at=%v", after.Header.Mint, wantSignedAt)
@@ -252,7 +253,8 @@ func TestPickupUnclaimedWindowClosedAt60s(t *testing.T) {
 			wantEnd := time.Unix(decidedAt.Unix()+ap.PickupWindowSeconds, 0).UTC()
 
 			if end, ok := ap.ClaimEnd(r.rec(key)); !ok || !end.Equal(wantEnd) {
-				t.Fatalf("ClaimEnd = (%v, %v), want %v", end, ok, wantEnd)
+				t.Logf("ClaimEnd = (%v, %v), want %v", end, ok, wantEnd)
+				t.Fatal("MUTATION-EFFECT pickup-claim-end-uses-ttl")
 			}
 
 			// At +30 s (for write_30s, already past TTL) and +59 s, still open.
@@ -473,7 +475,8 @@ func TestValidityCapEffectiveTTLs(t *testing.T) {
 		in := ap.Inputs{Epoch: r.s.Epoch, Settings: r.s.Settings}
 		_, probe := ap.Apply(&rec, claimCmd, r.now(), in)
 		if !probe.MintRequired || probe.MintSpec == nil || !slices.Equal(probe.MintSpec.TTLs, []int{15}) {
-			t.Fatalf("probe = %+v, want TTLs=[15]", probe)
+			t.Logf("probe = %+v, want TTLs=[15]", probe)
+			t.Fatal("MUTATION-EFFECT cap-effttl-max")
 		}
 		in.Minted = []string{st.Sig(id, 0, 1)}
 		in.MintSpec = probe.MintSpec
@@ -675,7 +678,8 @@ func TestValidityCapQuorumMinimum(t *testing.T) {
 			}
 			d := h.rec.Header.Decision
 			if d == nil || d.Status != ap.ApprovalApproved || d.ValidityCapSeconds != tc.wantDecCap {
-				t.Fatalf("decision = %+v, want ValidityCapSeconds=%d", d, tc.wantDecCap)
+				t.Logf("decision = %+v, want ValidityCapSeconds=%d", d, tc.wantDecCap)
+				t.Fatal("MUTATION-EFFECT cap-quorum-max")
 			}
 			var voteDetails []string
 			var decDetail string
@@ -828,7 +832,8 @@ func TestGrantValidityCapLivenessAndHeld(t *testing.T) {
 		t.Fatalf("Decision.ValidityCapSeconds = %d, want 3600", rec.Header.Decision.ValidityCapSeconds)
 	}
 	if got := ap.GrantExpiresAt(rec.Header); !got.Equal(wantExpiry) {
-		t.Fatalf("GrantExpiresAt = %v, want %v", got, wantExpiry)
+		t.Logf("GrantExpiresAt = %v, want %v", got, wantExpiry)
+		t.Fatal("MUTATION-EFFECT grant-expires-ignores-cap")
 	}
 	if sum := r.view(key); sum.GrantExpiresAt == nil || !sum.GrantExpiresAt.Equal(wantExpiry) {
 		t.Fatalf("View.GrantExpiresAt = %v, want %v", sum.GrantExpiresAt, wantExpiry)
@@ -916,7 +921,8 @@ func TestPickupPreMintAcceptanceBand(t *testing.T) {
 		}
 		after, ans := ap.Apply(&rec, cmd, now, in)
 		if !ans.MintRequired || !ans.MintStale || ans.Changed || ans.Code != "" {
-			t.Fatalf("6 s old pre-mint = %+v, want MintRequired=true MintStale=true Changed=false", ans)
+			t.Logf("6 s old pre-mint = %+v, want MintRequired=true MintStale=true Changed=false", ans)
+			t.Fatal("MUTATION-EFFECT premint-lag-bound-dropped")
 		}
 		if ans.MintSpec == nil || !ans.MintSpec.At.Equal(now.Wall.Truncate(time.Second)) {
 			t.Fatalf("fresh MintSpec = %+v, want At=%v", ans.MintSpec, now.Wall.Truncate(time.Second))
@@ -1007,46 +1013,49 @@ func TestPickupPreMintAcceptanceBand(t *testing.T) {
 // now commits Erase and answers expired, even when decided_at is in the past.
 func TestPickupRepeatClaimFutureMintedAt(t *testing.T) {
 	t.Parallel()
-	r := newRig(t)
-	id := st.ID(90)
-	key := submitPickupJob(t, r, id, ap.CoordinatorExecutor, st.Write("systemctl restart app", 60))
-	decidedAt := r.approve(key)
+	t.Run("repeat_claim_future_minted_at", func(t *testing.T) {
+		r := newRig(t)
+		id := st.ID(90)
+		key := submitPickupJob(t, r, id, ap.CoordinatorExecutor, st.Write("systemctl restart app", 60))
+		decidedAt := r.approve(key)
 
-	// First Claim 30 s after approval: decided_at = T0, minted_at = T0 + 30 s.
-	r.clock.Advance(30 * time.Second)
-	first := r.claim(key, id)
-	mintedAt := decidedAt.Add(30 * time.Second).Truncate(time.Second)
-	if first.Claim != ap.ClaimSignatures || !first.SignedAt.Equal(mintedAt) {
-		t.Fatalf("first claim = %+v, want SignedAt=%v", first, mintedAt)
-	}
+		// First Claim 30 s after approval: decided_at = T0, minted_at = T0 + 30 s.
+		r.clock.Advance(30 * time.Second)
+		first := r.claim(key, id)
+		mintedAt := decidedAt.Add(30 * time.Second).Truncate(time.Second)
+		if first.Claim != ap.ClaimSignatures || !first.SignedAt.Equal(mintedAt) {
+			t.Fatalf("first claim = %+v, want SignedAt=%v", first, mintedAt)
+		}
 
-	// Step wall back 4 s (minted_at <= now + 5 s): repeat Claim succeeds.
-	r.clock.StepWall(-4 * time.Second)
-	if ans := r.claim(key, id); ans.Claim != ap.ClaimSignatures || r.rec(key).Header.ClaimCount != 2 {
-		t.Fatalf("repeat claim at -4 s = %+v", ans)
-	}
+		// Step wall back 4 s (minted_at <= now + 5 s): repeat Claim succeeds.
+		r.clock.StepWall(-4 * time.Second)
+		if ans := r.claim(key, id); ans.Claim != ap.ClaimSignatures || r.rec(key).Header.ClaimCount != 2 {
+			t.Fatalf("repeat claim at -4 s = %+v", ans)
+		}
 
-	// Step wall back another 2 s (now = T0 + 24 s):
-	// decided_at (T0) is well behind now + 5 s (T0 + 29 s),
-	// while minted_at (T0 + 30 s) > now + 5 s (T0 + 29 s).
-	// Repeat Claim must erase signatures and answer expired (kills reads-DecidedAt mutant).
-	r.clock.StepWall(-2 * time.Second)
-	seqBefore := r.rec(key).Header.OutboxSeq
-	ans := r.claim(key, id)
-	if ans.Claim != ap.ClaimExpired || !ans.Changed {
-		t.Fatalf("repeat claim with minted_at > now+5s: ans=%+v, want ClaimExpired Changed=true", ans)
-	}
-	rec := r.rec(key)
-	if len(rec.Payload.Signatures) != 0 {
-		t.Fatal("repeat claim did not erase signature bytes")
-	}
-	if got := eventKinds(rec, seqBefore); !slices.Contains(got, ap.EventErase) {
-		t.Fatalf("events after repeat claim = %v, want %s", got, ap.EventErase)
-	}
-	// A later Claim stays expired.
-	if again := r.claim(key, id); again.Claim != ap.ClaimExpired {
-		t.Fatalf("claim after erase = %+v, want expired", again)
-	}
+		// Step wall back another 2 s (now = T0 + 24 s):
+		// decided_at (T0) is well behind now + 5 s (T0 + 29 s),
+		// while minted_at (T0 + 30 s) > now + 5 s (T0 + 29 s).
+		// Repeat Claim must erase signatures and answer expired (kills reads-DecidedAt mutant).
+		r.clock.StepWall(-2 * time.Second)
+		seqBefore := r.rec(key).Header.OutboxSeq
+		ans := r.claim(key, id)
+		if ans.Claim != ap.ClaimExpired || !ans.Changed {
+			t.Logf("repeat claim with minted_at > now+5s: ans=%+v, want ClaimExpired Changed=true", ans)
+			t.Fatal("MUTATION-EFFECT repeat-claim-reads-decided-at")
+		}
+		rec := r.rec(key)
+		if len(rec.Payload.Signatures) != 0 {
+			t.Fatal("repeat claim did not erase signature bytes")
+		}
+		if got := eventKinds(rec, seqBefore); !slices.Contains(got, ap.EventErase) {
+			t.Fatalf("events after repeat claim = %v, want %s", got, ap.EventErase)
+		}
+		// A later Claim stays expired.
+		if again := r.claim(key, id); again.Claim != ap.ClaimExpired {
+			t.Fatalf("claim after erase = %+v, want expired", again)
+		}
+	})
 
 	// First Claim on a pickup record still checks decided_at <= now + 5 s (rule 3.2).
 	t.Run("first_claim_still_checks_decided_at", func(t *testing.T) {
@@ -1117,7 +1126,8 @@ func TestJobNextHeldNominalCapped(t *testing.T) {
 		}
 		wantElapsed := j.now.Elapsed + 15*time.Second
 		if held.ElapsedEnd != wantElapsed {
-			t.Fatalf("Held.ElapsedEnd = %v, want %v (nominal 15 s, not uncapped 60 s)", held.ElapsedEnd, wantElapsed)
+			t.Logf("Held.ElapsedEnd = %v, want %v (nominal 15 s, not uncapped 60 s)", held.ElapsedEnd, wantElapsed)
+			t.Fatal("MUTATION-EFFECT stepttl-ignores-cap")
 		}
 		// K16 margin (2 s) fails at +13 s elapsed even though WallEnd is still 32 s away.
 		if !j.mem.Guard(j.job, 1, ap.Now{Wall: j.now.Wall.Add(12 * time.Second), Elapsed: j.now.Elapsed + 12*time.Second}) {

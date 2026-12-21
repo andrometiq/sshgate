@@ -149,7 +149,8 @@ func TestMigration11LiveIndexAndListLiveV2(t *testing.T) {
 		t.Fatalf("ListLiveV2: %v", err)
 	}
 	if len(live) != 2 {
-		t.Fatalf("ListLiveV2 returned %d rows, want 2 (only approved live): %+v", len(live), live)
+		t.Logf("ListLiveV2 returned %d rows, want 2 (only approved live): %+v", len(live), live)
+		t.Fatal("MUTATION-EFFECT listlivev2-drops-approved-filter")
 	}
 	if live[0].Key != kEarlier || live[1].Key != kLater {
 		t.Fatalf("ListLiveV2 order = [%+v, %+v], want [%+v, %+v]", live[0].Key, live[1].Key, kEarlier, kLater)

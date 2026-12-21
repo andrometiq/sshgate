@@ -292,7 +292,8 @@ func TestSyncPickupCommandAcceptAndRefuse(t *testing.T) {
 		}
 		windows, _, ok := j.acceptSignatures(claim)
 		if !ok || len(windows) != 1 || !windows[0].Equal(signedAt.Add(15*time.Second)) {
-			t.Fatalf("acceptSignatures(cap=15) = (%v, ok=%v); want [%v], true", windows, ok, signedAt.Add(15*time.Second))
+			t.Logf("acceptSignatures(cap=15) = (%v, ok=%v); want [%v], true", windows, ok, signedAt.Add(15*time.Second))
+			t.Fatal("MUTATION-EFFECT sync-drops-cap-from-end")
 		}
 		res := j.dispatch(context.Background(), j.now(), claim)
 		if res.err != nil || res.denial != nil || phased.execs != 1 || len(approvals.reports) != 1 || approvals.reports[0].Class != approvalplan.ClassSucceeded {

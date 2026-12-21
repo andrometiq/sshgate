@@ -53,7 +53,8 @@ func TestRunnerHoldWindowsWithCap_AcquiresEffTTLNominal(t *testing.T) {
 	// NOT wallEnd - sentAt.Wall (45 s).
 	wantElapsed := sentAt.Elapsed + 15*time.Second
 	if h.ElapsedEnd != wantElapsed {
-		t.Fatalf("held.ElapsedEnd = %v; want %v (nominal effTTL 15 s, not uncapped 45 s)", h.ElapsedEnd, wantElapsed)
+		t.Logf("held.ElapsedEnd = %v; want %v (nominal effTTL 15 s, not uncapped 45 s)", h.ElapsedEnd, wantElapsed)
+		t.Fatal("MUTATION-EFFECT runner-acquire-uncapped-ttl")
 	}
 
 	// Repeat HoldWindowsWithCap must not renew an already-acquired window.
@@ -294,7 +295,8 @@ func TestTransferRunnerHoldWindowsWithCap_AcquiresEffTTLNominal(t *testing.T) {
 		t.Fatalf("held = %+v; want WallEnd=%v", tr.held, windowEnd)
 	}
 	if want := sentAt.Elapsed + 15*time.Second; tr.held.ElapsedEnd != want {
-		t.Fatalf("held.ElapsedEnd = %v; want %v (nominal effTTL 15 s)", tr.held.ElapsedEnd, want)
+		t.Logf("held.ElapsedEnd = %v; want %v (nominal effTTL 15 s)", tr.held.ElapsedEnd, want)
+		t.Fatal("MUTATION-EFFECT transfer-runner-acquire-uncapped-ttl")
 	}
 	clock.Advance(14 * time.Second)
 	exec, err := tr.Run(deadlineCtx{context.Background()}, legs, nil)

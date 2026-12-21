@@ -1179,3 +1179,39 @@ None open. r1's pickup-window question is ruled as C2.
     run in `go test ./tests/integration/...`, `make test`, `make test-integration`, and
     `scripts/srcmut` (S12), alongside `TestDraftBuilderSetsMintAtPickupByKind` in
     `src/mcp/jobplan/slc_pickup_flag_test.go`.
+- **S12 — `scripts/srcmut` marker instrumentation, leaf subtests, and S10 JS mutant scope:**
+  - `scripts/srcmut` requires every declared `red` entry to be a leaf test (no child `t.Run`
+    subtests) emitting exact `MUTATION-EFFECT <marker>` failure lines on the mutated run and
+    zero markers on baseline. Because S2–S11 SLC Go tests had assertions without
+    `MUTATION-EFFECT` markers (and three tests checked assertions in a parent body alongside
+    sibling `t.Run` subtests), S12 adds `MUTATION-EFFECT` failure lines to the non-frozen
+    S2–S11 SLC tests only (`slc*_test.go`, `statetest/pickup_test.go`, `migration11_test.go`)
+    and wraps the parent bodies of `TestPickupRepeatClaimFutureMintedAt`,
+    `TestRevokeSnapshotMultiUsePerItemAndExpiry`, and `TestHostedPickupClaimFixedClockAndCap`
+    into leaf subtests without removing or weakening any assertion or touching any frozen test
+    or golden.
+  - `scripts/srcmut/sets/v04-slc.json` carries 39 Go mutant entries across 12 `P-SLC-*` IDs
+    covering every Go mutant in S2–S9 and S11 (including dual-site splits for `min`→`max` in
+    `EffectiveTTL` and `minValidityCap`, `Apply` drops `MintSpec` in `approvalplan` and
+    `signerkit`, pickup window `DecidedAt` in `approvalplan` and `statetest`, `Acquire`
+    uncapped TTL in `Runner` and `TransferRunner`, Telegram legacy pickup line and cap rows,
+    and draft-builder `MintAtPickup` in `jobplan` and `tests/integration`). The S2
+    `grownR1`-omits-vote-caps mutant targets `worst-command_job` (`VoteCap = 320`), where
+    omitting vote caps breaks `R1Reservation`, whereas `n = 1` (`VoteCap = 64`) stays within
+    the reservation's fixed slack. The S6 local-minter-signs-at-`decided_at` mutant targets
+    `pkg/signerkit/lifecycle/mutations.go` (where `before.Header.Decision.DecidedAt` sits
+    beside `spec.At`) and is killed end-to-end by `pkg/signerkit`'s envelope verification test.
+  - S10's JS mutant (`renderV2Review` never shows pickup text in `app.js`) cannot live in
+    `scripts/srcmut/sets/v04-slc.json` because `scripts/srcmut` strictly enforces `.go` files
+    in a Go test binary's dependency closure (matching `adml.json`, which omits refapp JS
+    mutants); it is verified out-of-place via a temporary `REFAPP_ASSETS` copy with
+    `node --test pkg/signerkit/hosted/refapp/test/approvals.test.js` failing solely with
+    `MUTATION-EFFECT ui-pickup-text-missing`.
+  - `.gitleaks.toml` adds one anchored, path-scoped allowlist entry for the synthetic erase
+    sentinel `SSHGATE_SIG_v1_unique_erase_probe_bytes_9f8e7d6c5b4a` in
+    `pkg/signerkit/lifecycle/slc_local_linux_test.go:20` (introduced in S6 `8c38f69`), which
+    otherwise tripped `generic-api-key` during `make gitleaks` / `make preflight`.
+  - Updated the pre-v0.4 `e2eSigner.Claim` test double in
+    `src/gate/cmd/sshgate-gate/xfer_e2e_test.go` (missed in S11 when `BuildTransfer` enabled
+    `MintAtPickup: true`) to populate `ClaimAnswer.SignedAt` when `s.plan.MintAtPickup` is set,
+    restoring `TestXferE2E_GrepTheLogs` in `make preflight`.

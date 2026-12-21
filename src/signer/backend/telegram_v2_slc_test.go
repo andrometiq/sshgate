@@ -201,7 +201,11 @@ func TestSLCCallbackParsers(t *testing.T) {
 				t.Fatalf("parseApprovalVoteCallback(%q) ok=%v, want %v", tc.data, ok, tc.wantOK)
 			}
 			if ok {
-				if dec != tc.decision || preset != tc.preset || handle != card12 || chal != chal16 {
+				if preset != tc.preset {
+					t.Logf("parsed (%q, %d, %q, %q), want (%q, %d, %q, %q)", dec, preset, handle, chal, tc.decision, tc.preset, card12, chal16)
+					t.Fatal("MUTATION-EFFECT telegram-parser-a1-to-preset0")
+				}
+				if dec != tc.decision || handle != card12 || chal != chal16 {
 					t.Fatalf("parsed (%q, %d, %q, %q), want (%q, %d, %q, %q)", dec, preset, handle, chal, tc.decision, tc.preset, card12, chal16)
 				}
 			}
@@ -298,14 +302,16 @@ func TestSLCLegacyCardByteIdenticalAndPickupCardContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(gotLegacyText, "picks it up") {
+		t.Logf("legacy card must not contain pickup text:\n%s", gotLegacyText)
+		t.Fatal("MUTATION-EFFECT telegram-legacy-pickup-line")
+	}
 	if gotLegacyText != wantLegacyText {
 		t.Fatalf("legacy card text drifted from golden fixture:\ngot:\n%s\nwant:\n%s", gotLegacyText, wantLegacyText)
 	}
 	if len(legacyKB.InlineKeyboard) != 1 || len(legacyKB.InlineKeyboard[0]) != 2 {
-		t.Fatalf("legacy card has unexpected keyboard rows (want 1 row [Approve, Deny], no cap rows): %+v", legacyKB.InlineKeyboard)
-	}
-	if strings.Contains(gotLegacyText, "picks it up") {
-		t.Fatalf("legacy card must not contain pickup text:\n%s", gotLegacyText)
+		t.Logf("legacy card has unexpected keyboard rows (want 1 row [Approve, Deny], no cap rows): %+v", legacyKB.InlineKeyboard)
+		t.Fatal("MUTATION-EFFECT telegram-legacy-cap-rows")
 	}
 
 	// Legacy transfer also gets no pickup line and no cap rows.
@@ -1015,7 +1021,8 @@ func TestSLCLiveAndRevokeRefuseUnauthorizedAndGroupChat(t *testing.T) {
 			tc.mutate(u.Message)
 			f.backend.dispatch(u)
 			if calls := f.sent(t); len(calls) != 0 {
-				t.Fatalf("%s leaked reply: %+v", tc.name, calls)
+				t.Logf("%s leaked reply: %+v", tc.name, calls)
+				t.Fatal("MUTATION-EFFECT telegram-live-skips-allowlist")
 			}
 		}
 

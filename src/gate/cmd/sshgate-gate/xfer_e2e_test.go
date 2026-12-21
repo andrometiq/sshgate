@@ -351,7 +351,12 @@ func (s *e2eSigner) Claim(_ context.Context, id, planHash string, _ [32]byte) (a
 	appendFile(s.t, s.auditPath, "transfer src="+x.Source.Target.TrustedHostFingerprint+" dest="+x.Destination.Target.TrustedHostFingerprint+
 		" xfer="+x.TransferID+" mode="+x.Mode+"\n")
 	decided := *s.summary.DecidedAt
-	return approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &decided, Signatures: sigs}, nil
+	ans := approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &decided, Signatures: sigs}
+	if s.plan.MintAtPickup {
+		signedAt := time.Unix(at, 0).UTC()
+		ans.SignedAt = &signedAt
+	}
+	return ans, nil
 }
 
 func (s *e2eSigner) Report(_ context.Context, id, planHash string, _ [32]byte, rep approvalwire.Report) error {

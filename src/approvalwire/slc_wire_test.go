@@ -378,6 +378,10 @@ func TestSLCClaimSignedAtRefusedOnNonSignatures(t *testing.T) {
 			resp := ok()
 			c := tc.claim
 			resp.Claim = &c
+			if _, err := approvalwire.MarshalLocalResponse(approvalwire.KindClaim, resp); err == nil {
+				t.Logf("MarshalLocalResponse accepted signed_at on %s", tc.name)
+				t.Fatal("MUTATION-EFFECT wire-signed-at-non-signatures")
+			}
 			assertInvalidClaimAnswer(t, resp)
 		})
 	}

@@ -1,0 +1,743 @@
+[
+  {
+    "id": "P-SLC-TYPES",
+    "name": "slc-pickup-seconds-no-omitempty",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/record.go",
+    "old": "PickupSeconds     int             `json:\"pickup_seconds,omitempty\"`",
+    "new": "PickupSeconds     int             `json:\"pickup_seconds\"`",
+    "red": [
+      {
+        "test": "TestLegacyRecordBytesUnchanged/testdata/r1-write.json",
+        "markers": [
+          "pickup-seconds-no-omitempty"
+        ]
+      }
+    ],
+    "green": [
+      "TestSubmitNewPickupSeconds/flagged_command_job_sets_60"
+    ]
+  },
+  {
+    "id": "P-SLC-TYPES",
+    "name": "slc-submitnew-ignores-flag",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "\tif p.MintAtPickup && p.Kind.ExecutionApplicable() {\n\t\th.PickupSeconds = PickupWindowSeconds\n\t}",
+    "new": "\tif false && p.MintAtPickup && p.Kind.ExecutionApplicable() {\n\t\th.PickupSeconds = PickupWindowSeconds\n\t}",
+    "red": [
+      {
+        "test": "TestSubmitNewPickupSeconds/flagged_command_job_sets_60",
+        "markers": [
+          "submitnew-ignores-flag"
+        ]
+      }
+    ],
+    "green": [
+      "TestSubmitNewPickupSeconds/unflagged_command_job_sets_0"
+    ]
+  },
+  {
+    "id": "P-SLC-TYPES",
+    "name": "slc-grown-omits-vote-caps",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/bounds.go",
+    "old": "\t\th.Votes[i] = Vote{\n\t\t\tOperator: plain(MaxOperatorIDBytes), Decision: VoteApprove, TS: worstTime,\n\t\t\tAuthn: plain(MaxAuthnBytes), ValidityCapSeconds: worstValidityCap,\n\t\t}",
+    "new": "\t\th.Votes[i] = Vote{\n\t\t\tOperator: plain(MaxOperatorIDBytes), Decision: VoteApprove, TS: worstTime,\n\t\t\tAuthn: plain(MaxAuthnBytes),\n\t\t}",
+    "red": [
+      {
+        "test": "TestFullyGrownRecordWithinR1Reservation/worst-command_job",
+        "markers": [
+          "grown-omits-vote-caps"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCBoundsConstants"
+    ]
+  },
+  {
+    "id": "P-SLC-TYPES",
+    "name": "slc-revoked-at-allowed-on-pending",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/record.go",
+    "old": "\t\tif h.Decision == nil || h.Decision.Status != ApprovalApproved {\n\t\t\treturn invalid(\"revoked_at\", \"revoked_at is allowed only on an approved record\")\n\t\t}",
+    "new": "\t\tif h.Decision != nil && h.Decision.Status != ApprovalApproved {\n\t\t\treturn invalid(\"revoked_at\", \"revoked_at is allowed only on an approved record\")\n\t\t}",
+    "red": [
+      {
+        "test": "TestSLCRecordFieldsRoundTripAndValidation/revoked_at_valid_on_approved_execution_kinds_and_refused_on_non-approved",
+        "markers": [
+          "revoked-at-allowed-on-pending"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCBoundsConstants"
+    ]
+  },
+  {
+    "id": "P-SLC-WINDOW",
+    "name": "slc-pickup-window-uses-decided-at",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/clock.go",
+    "old": "\t\tbase := *rec.Header.Mint.At",
+    "new": "\t\tbase := d.DecidedAt",
+    "red": [
+      {
+        "test": "TestPickupClaim50sAfterDecision",
+        "markers": [
+          "pickup-window-uses-decided-at"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCBoundsConstants"
+    ]
+  },
+  {
+    "id": "P-SLC-WINDOW",
+    "name": "slc-pickup-window-uses-decided-at-statetest",
+    "package": "./src/approvalplan/statetest",
+    "file": "src/approvalplan/clock.go",
+    "old": "\t\tbase := *rec.Header.Mint.At",
+    "new": "\t\tbase := d.DecidedAt",
+    "red": [
+      {
+        "test": "TestPickupClaimEndProperty/seed_00",
+        "markers": [
+          "pickup-window-uses-decided-at"
+        ]
+      }
+    ],
+    "green": [
+      "TestAdmissionClockPass"
+    ]
+  },
+  {
+    "id": "P-SLC-CAP",
+    "name": "slc-cap-effttl-max",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/clock.go",
+    "old": "\tif capSeconds > 0 {\n\t\treturn min(ttl, capSeconds)\n\t}",
+    "new": "\tif capSeconds > 0 {\n\t\treturn max(ttl, capSeconds)\n\t}",
+    "red": [
+      {
+        "test": "TestValidityCapEffectiveTTLs/cap15_on_write60",
+        "markers": [
+          "cap-effttl-max"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCBoundsConstants"
+    ]
+  },
+  {
+    "id": "P-SLC-CAP",
+    "name": "slc-cap-quorum-max",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "\t\t\tcapSec = min(capSec, v.ValidityCapSeconds)",
+    "new": "\t\t\tcapSec = max(capSec, v.ValidityCapSeconds)",
+    "red": [
+      {
+        "test": "TestValidityCapQuorumMinimum/30_and_15",
+        "markers": [
+          "cap-quorum-max"
+        ]
+      }
+    ],
+    "green": [
+      "TestValidityCapQuorumMinimum/none_and_none"
+    ]
+  },
+  {
+    "id": "P-SLC-CAP",
+    "name": "slc-grant-expires-ignores-cap",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/view.go",
+    "old": "\treturn h.Decision.DecidedAt.Add(time.Duration(effectiveGrantDurationSeconds(h)) * time.Second)",
+    "new": "\treturn h.Decision.DecidedAt.Add(time.Duration(h.DurationSeconds) * time.Second)",
+    "red": [
+      {
+        "test": "TestGrantValidityCapLivenessAndHeld",
+        "markers": [
+          "grant-expires-ignores-cap"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCBoundsConstants"
+    ]
+  },
+  {
+    "id": "P-SLC-WINDOW",
+    "name": "slc-pickup-claim-end-uses-ttl",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/clock.go",
+    "old": "\t\t\tend := windowEnd(d.DecidedAt, rec.Header.PickupSeconds)",
+    "new": "\t\t\tend := windowEnd(d.DecidedAt, rec.Header.StepTTLs[0])",
+    "red": [
+      {
+        "test": "TestPickupUnclaimedWindowClosedAt60s/update_300s",
+        "markers": [
+          "pickup-claim-end-uses-ttl"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCBoundsConstants"
+    ]
+  },
+  {
+    "id": "P-SLC-CLAIM",
+    "name": "slc-premint-lag-bound-dropped",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/claim.go",
+    "old": "\t\tif !ok || specAt.Before(minAt) || specAt.After(maxAt) || !specAt.Before(claimEnd) {",
+    "new": "\t\tif !ok || (false && specAt.Before(minAt)) || specAt.After(maxAt) || !specAt.Before(claimEnd) {",
+    "red": [
+      {
+        "test": "TestPickupPreMintAcceptanceBand/6s_old_stale",
+        "markers": [
+          "premint-lag-bound-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickupPreMintAcceptanceBand/4s_old_accepted"
+    ]
+  },
+  {
+    "id": "P-SLC-CLAIM",
+    "name": "slc-repeat-claim-reads-decided-at",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/claim.go",
+    "old": "\tif h.PickupSeconds > 0 && h.Mint != nil && h.Mint.At != nil {\n\t\tstamp = *h.Mint.At\n\t}",
+    "new": "\tif false && h.PickupSeconds > 0 && h.Mint != nil && h.Mint.At != nil {\n\t\tstamp = *h.Mint.At\n\t}",
+    "red": [
+      {
+        "test": "TestPickupRepeatClaimFutureMintedAt/repeat_claim_future_minted_at",
+        "markers": [
+          "repeat-claim-reads-decided-at"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickupRepeatClaimFutureMintedAt/first_claim_still_checks_decided_at"
+    ]
+  },
+  {
+    "id": "P-SLC-CAP",
+    "name": "slc-stepttl-ignores-cap",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/jobview.go",
+    "old": "\treturn EffectiveTTL(ttl, capSeconds)",
+    "new": "\treturn ttl",
+    "red": [
+      {
+        "test": "TestJobNextHeldNominalCapped/write60_cap15_trailing_clock",
+        "markers": [
+          "stepttl-ignores-cap"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCBoundsConstants"
+    ]
+  },
+  {
+    "id": "P-SLC-CLAIM",
+    "name": "slc-apply-drops-mintspec",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "\t\treturn *rec, Answer{MintRequired: true, MintSpec: ans.MintSpec, MintStale: ans.MintStale}",
+    "new": "\t\treturn *rec, Answer{MintRequired: true, MintStale: ans.MintStale}",
+    "red": [
+      {
+        "test": "TestPickupClaim50sAfterDecision",
+        "markers": [
+          "apply-drops-mintspec"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCBoundsConstants"
+    ]
+  },
+  {
+    "id": "P-SLC-CLAIM",
+    "name": "slc-apply-drops-mintspec-local",
+    "package": "./pkg/signerkit",
+    "file": "src/approvalplan/apply.go",
+    "old": "\t\treturn *rec, Answer{MintRequired: true, MintSpec: ans.MintSpec, MintStale: ans.MintStale}",
+    "new": "\t\treturn *rec, Answer{MintRequired: true, MintStale: ans.MintStale}",
+    "red": [
+      {
+        "test": "TestSLCPickupClaimEnvelopeAt50sAndCappedAt15s/pickup-uncapped-50s",
+        "markers": [
+          "apply-drops-mintspec"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCRevokeRecordBeforeClaimRecordsZeroSignCalls/pickup"
+    ]
+  },
+  {
+    "id": "P-SLC-REVOKE",
+    "name": "slc-revoke-unclaimed-no-mint-error",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "\t\t\th.RevokedAt = &at\n\t\t\th.Mint = &MintSlot{State: MintError, Reason: MintReasonRevoked}",
+    "new": "\t\t\th.RevokedAt = &at",
+    "red": [
+      {
+        "test": "TestRevokeApprovedExecutionUnclaimed/pickup_command_job_with_operator",
+        "markers": [
+          "revoke-unclaimed-no-mint-error"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevokeGrantLiveAndEventBytes/empty_By_produces_byte-identical_revoked_event"
+    ]
+  },
+  {
+    "id": "P-SLC-REVOKE",
+    "name": "slc-revoke-claimed-no-erase",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "\t\t\tc.emit(OutboxEvent{Kind: EventRevoked, Operator: op})\n\t\t\tc.erase()",
+    "new": "\t\t\tc.emit(OutboxEvent{Kind: EventRevoked, Operator: op})",
+    "red": [
+      {
+        "test": "TestRevokeApprovedExecutionClaimedBytesHeld/pickup_command_job_claimed",
+        "markers": [
+          "revoke-claimed-no-erase"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevokeGrantLiveAndEventBytes/empty_By_produces_byte-identical_revoked_event"
+    ]
+  },
+  {
+    "id": "P-SLC-LIVE",
+    "name": "slc-liveentry-lists-pending",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/live.go",
+    "old": "\tif d == nil || d.Status != ApprovalApproved || h.RevokedAt != nil {\n\t\treturn Live{}, false\n\t}",
+    "new": "\tif d == nil {\n\t\treturn Live{RecordHandle: RecordHandle(RecordKeyOf(h, s.Hosted)), Kind: h.Kind, State: LiveAwaitingPickup}, true\n\t}\n\tif d.Status != ApprovalApproved || h.RevokedAt != nil {\n\t\treturn Live{}, false\n\t}",
+    "red": [
+      {
+        "test": "TestLiveEntryExclusions/pending_job",
+        "markers": [
+          "liveentry-lists-pending"
+        ]
+      }
+    ],
+    "green": [
+      "TestLiveEntryExclusions/denied"
+    ]
+  },
+  {
+    "id": "P-SLC-REVOKE",
+    "name": "slc-revoke-sets-operator-when-empty",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "\top := r.By",
+    "new": "\top := r.By\n\tif op == \"\" {\n\t\top = \"system\"\n\t}",
+    "red": [
+      {
+        "test": "TestRevokeGrantLiveAndEventBytes/empty_By_produces_byte-identical_revoked_event",
+        "markers": [
+          "revoke-sets-operator-when-empty"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevokeApprovedExecutionUnclaimed/pickup_command_job_with_operator"
+    ]
+  },
+  {
+    "id": "P-SLC-WIRE",
+    "name": "slc-wire-signed-at-non-signatures",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/wire.go",
+    "old": "\tif c.SignedAt != nil && c.Status != approvalplan.ClaimSignatures {\n\t\treturn errors.New(\"signed_at is carried by signatures only\")\n\t}",
+    "new": "\tif false && c.SignedAt != nil && c.Status != approvalplan.ClaimSignatures {\n\t\treturn errors.New(\"signed_at is carried by signatures only\")\n\t}",
+    "red": [
+      {
+        "test": "TestSLCClaimSignedAtRefusedOnNonSignatures/not_ready",
+        "markers": [
+          "wire-signed-at-non-signatures"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCPickupClaimSignaturesRoundTrip"
+    ]
+  },
+  {
+    "id": "P-SLC-LOCAL",
+    "name": "slc-local-minter-uses-plan-ttls",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon_approvals.go",
+    "old": "\t\t\t\tTTLSec: int64(ttl), Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == ap.RouteSignedReveal})",
+    "new": "\t\t\t\tTTLSec: int64(step.SignatureTTLSeconds), Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == ap.RouteSignedReveal})",
+    "red": [
+      {
+        "test": "TestSLCPickupClaimEnvelopeAt50sAndCappedAt15s/pickup-capped-15s",
+        "markers": [
+          "local-minter-uses-plan-ttls"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCLegacyClaimGoldenUnchanged"
+    ]
+  },
+  {
+    "id": "P-SLC-LOCAL",
+    "name": "slc-local-minter-signs-at-decided-at",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/mutations.go",
+    "old": "\tin.Minted, err = e.config.Minter.Mint(ctx, before.Payload.Plan, ap.MintSpec{At: spec.At, TTLs: slices.Clone(spec.TTLs)})",
+    "new": "\tin.Minted, err = e.config.Minter.Mint(ctx, before.Payload.Plan, ap.MintSpec{At: before.Header.Decision.DecidedAt, TTLs: slices.Clone(spec.TTLs)})",
+    "red": [
+      {
+        "test": "TestSLCPickupClaimEnvelopeAt50sAndCappedAt15s/pickup-uncapped-50s",
+        "markers": [
+          "local-minter-signs-at-decided-at"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCLegacyClaimGoldenUnchanged"
+    ]
+  },
+  {
+    "id": "P-SLC-LOCAL",
+    "name": "slc-revoke-snapshot-reusable",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/snapshots.go",
+    "old": "\titem.consumed = true",
+    "new": "\titem.consumed = false",
+    "red": [
+      {
+        "test": "TestRevokeSnapshotMultiUsePerItemAndExpiry/per_item_multi_use",
+        "markers": [
+          "revoke-snapshot-reusable"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevokeSnapshotCountsAsOneTowardSnapshotsPerAdminAndIsolatesCancel"
+    ]
+  },
+  {
+    "id": "P-SLC-HOSTED",
+    "name": "slc-hosted-revoke-skips-role-check",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "func checkRevokeRoleTx(ctx context.Context, tx *sql.Tx, userID string) error {\n\tvar role string\n\terr := tx.QueryRowContext(ctx, \"SELECT role FROM users WHERE id = ?\", userID).Scan(&role)",
+    "new": "func checkRevokeRoleTx(ctx context.Context, tx *sql.Tx, userID string) error {\n\tif true {\n\t\treturn nil\n\t}\n\tvar role string\n\terr := tx.QueryRowContext(ctx, \"SELECT role FROM users WHERE id = ?\", userID).Scan(&role)",
+    "red": [
+      {
+        "test": "TestHostedRevokeAuthorizationOriginAndEffects/deleted_user_403",
+        "markers": [
+          "hosted-revoke-skips-role-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedRevokeAuthorizationOriginAndEffects/pending_record_409"
+    ]
+  },
+  {
+    "id": "P-SLC-HOSTED",
+    "name": "slc-hosted-revoke-lookup-error-allowed",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "\tif err != nil {\n\t\tif IsApprovalBusy(err) {\n\t\t\treturn &ap.CodeError{Code: ap.CodeBusy}\n\t\t}\n\t\treturn errRevokeRole\n\t}",
+    "new": "\tif err != nil {\n\t\tif IsApprovalBusy(err) {\n\t\t\treturn &ap.CodeError{Code: ap.CodeBusy}\n\t\t}\n\t\tif errors.Is(err, sql.ErrNoRows) {\n\t\t\treturn errRevokeRole\n\t\t}\n\t\treturn nil\n\t}",
+    "red": [
+      {
+        "test": "TestHostedRevokeAuthorizationOriginAndEffects/lookup_error_fails_closed_403",
+        "markers": [
+          "hosted-revoke-lookup-error-allowed"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedRevokeAuthorizationOriginAndEffects/deleted_user_403"
+    ]
+  },
+  {
+    "id": "P-SLC-HOSTED",
+    "name": "slc-hosted-revoke-skips-stepup",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "\t\tif !h.revokeV2Preflight(w, ctx, engine, row, userID) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn, true) {",
+    "new": "\t\tif !h.revokeV2Preflight(w, ctx, engine, row, userID) {",
+    "red": [
+      {
+        "test": "TestHostedRevokeStepUpAndGrace",
+        "markers": [
+          "hosted-revoke-skips-stepup"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedRevokeAuthorizationOriginAndEffects/pending_record_409"
+    ]
+  },
+  {
+    "id": "P-SLC-HOSTED",
+    "name": "slc-listlivev2-drops-approved-filter",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/approvals_v2.go",
+    "old": "\treturn s.queryV2(ctx, selectV2+` WHERE decision_status='approved' AND class='live' ORDER BY last_window_end LIMIT ?`, limitV2(limit))",
+    "new": "\treturn s.queryV2(ctx, selectV2+` WHERE class='live' ORDER BY last_window_end LIMIT ?`, limitV2(limit))",
+    "red": [
+      {
+        "test": "TestMigration11LiveIndexAndListLiveV2",
+        "markers": [
+          "listlivev2-drops-approved-filter"
+        ]
+      }
+    ],
+    "green": [
+      "TestTOTPBucketSlackBoundary"
+    ]
+  },
+  {
+    "id": "P-SLC-HOSTED",
+    "name": "slc-hosted-minter-ignores-cap",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "\t\t\tcommands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, TTLSeconds: int64(ttl)})",
+    "new": "\t\t\tcommands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, TTLSeconds: int64(step.SignatureTTLSeconds)})",
+    "red": [
+      {
+        "test": "TestHostedPickupClaimFixedClockAndCap/pickup_claim_and_cap_15",
+        "markers": [
+          "hosted-minter-ignores-cap"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedRevokeAuthorizationOriginAndEffects/pending_record_409"
+    ]
+  },
+  {
+    "id": "P-SLC-HOSTED",
+    "name": "slc-hosted-transact-masks-stale-spec",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "\tif answer.MintRequired {\n\t\tif answer.MintStale {\n\t\t\treturn after, answer, nil\n\t\t}\n\t\treturn after, ap.Answer{Claim: ap.ClaimNotReady}, nil\n\t}",
+    "new": "\tif answer.MintRequired {\n\t\treturn after, ap.Answer{Claim: ap.ClaimNotReady}, nil\n\t}",
+    "red": [
+      {
+        "test": "TestHostedPickupStalePreMintRemintOnceAndTwiceBusy/once_remints_single_set",
+        "markers": [
+          "hosted-transact-masks-stale-spec"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedRevokeAuthorizationOriginAndEffects/pending_record_409"
+    ]
+  },
+  {
+    "id": "P-SLC-CLIENTS",
+    "name": "slc-executor-compares-ts-to-decided-at",
+    "package": "./src/executor",
+    "file": "src/executor/execute_linux.go",
+    "old": "\t\tbase = *claim.SignedAt",
+    "new": "\t\tbase = *claim.DecidedAt",
+    "red": [
+      {
+        "test": "TestExecutorPickupCommandAcceptAndRefuse/pickup_accepts_ts_equals_signed_at",
+        "markers": [
+          "executor-compares-ts-to-decided-at"
+        ]
+      }
+    ],
+    "green": [
+      "TestExecutorPickupCommandAcceptAndRefuse/legacy_refuses_signed_at"
+    ]
+  },
+  {
+    "id": "P-SLC-CLIENTS",
+    "name": "slc-sync-drops-cap-from-end",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/sync.go",
+    "old": "\t\teffTTL := approvalplan.EffectiveTTL(step.SignatureTTLSeconds, claim.ValidityCapSeconds)",
+    "new": "\t\teffTTL := step.SignatureTTLSeconds",
+    "red": [
+      {
+        "test": "TestSyncPickupCommandAcceptAndRefuse/pickup_accepts_exp=ts+15_with_cap_15",
+        "markers": [
+          "sync-drops-cap-from-end"
+        ]
+      }
+    ],
+    "green": [
+      "TestSyncPickupCommandAcceptAndRefuse/pickup_accepts_ts_equals_signed_at"
+    ]
+  },
+  {
+    "id": "P-SLC-CLIENTS",
+    "name": "slc-runner-acquire-uncapped-ttl",
+    "package": "./src/mcp/jobplan",
+    "file": "src/mcp/jobplan/runner.go",
+    "old": "\t\t\teffTTL := approvalplan.EffectiveTTL(s.SignatureTTLSeconds, capSeconds)",
+    "new": "\t\t\teffTTL := s.SignatureTTLSeconds",
+    "red": [
+      {
+        "test": "TestRunnerHoldWindowsWithCap_AcquiresEffTTLNominal",
+        "markers": [
+          "runner-acquire-uncapped-ttl"
+        ]
+      }
+    ],
+    "green": [
+      "TestDraftBuilderSetsMintAtPickupByKind/run_write"
+    ]
+  },
+  {
+    "id": "P-SLC-CLIENTS",
+    "name": "slc-transfer-runner-acquire-uncapped-ttl",
+    "package": "./src/mcp/jobplan",
+    "file": "src/mcp/jobplan/transfer.go",
+    "old": "\t\teffTTL := approvalplan.EffectiveTTL(t.draft.Transfer.SignatureTTLSeconds, capSeconds)",
+    "new": "\t\teffTTL := t.draft.Transfer.SignatureTTLSeconds",
+    "red": [
+      {
+        "test": "TestTransferRunnerHoldWindowsWithCap_AcquiresEffTTLNominal",
+        "markers": [
+          "transfer-runner-acquire-uncapped-ttl"
+        ]
+      }
+    ],
+    "green": [
+      "TestDraftBuilderSetsMintAtPickupByKind/transfer"
+    ]
+  },
+  {
+    "id": "P-SLC-TELEGRAM",
+    "name": "slc-telegram-parser-a1-to-preset0",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram_v2_callback.go",
+    "old": "\tcase \"a1\":\n\t\treturn ap.VoteApprove, 1, fields[2], fields[3], true",
+    "new": "\tcase \"a1\":\n\t\treturn ap.VoteApprove, 0, fields[2], fields[3], true",
+    "red": [
+      {
+        "test": "TestSLCCallbackParsers/vote/approve_cap_preset_1",
+        "markers": [
+          "telegram-parser-a1-to-preset0"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCCallbackParsers/vote/approve_cap_preset_0"
+    ]
+  },
+  {
+    "id": "P-SLC-TELEGRAM",
+    "name": "slc-telegram-legacy-pickup-line",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram_v2.go",
+    "old": "\tif n.PickupSeconds > 0 && snapshot.Kind.ExecutionApplicable() {\n\t\tview.Headlines = append(view.Headlines, pickupLine(n, snapshot))\n\t}",
+    "new": "\tif snapshot.Kind.ExecutionApplicable() {\n\t\tview.Headlines = append(view.Headlines, pickupLine(n, snapshot))\n\t}",
+    "red": [
+      {
+        "test": "TestSLCLegacyCardByteIdenticalAndPickupCardContent",
+        "markers": [
+          "telegram-legacy-pickup-line"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCCallbackParsers/vote/approve_uncapped"
+    ]
+  },
+  {
+    "id": "P-SLC-TELEGRAM",
+    "name": "slc-telegram-legacy-cap-rows",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram_v2.go",
+    "old": "\tcase n.PickupSeconds > 0 && snapshot.Kind.ExecutionApplicable():",
+    "new": "\tcase snapshot.Kind.ExecutionApplicable():",
+    "red": [
+      {
+        "test": "TestSLCLegacyCardByteIdenticalAndPickupCardContent",
+        "markers": [
+          "telegram-legacy-cap-rows"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCCallbackParsers/vote/approve_uncapped"
+    ]
+  },
+  {
+    "id": "P-SLC-TELEGRAM",
+    "name": "slc-telegram-live-skips-allowlist",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram_v2_commands.go",
+    "old": "\tcase m.From == nil || m.From.ID != t.allowedUserID:\n\t\treason = \"wrong_user\"",
+    "new": "\tcase (m.From == nil || m.From.ID != t.allowedUserID) && m.Command() != \"live\":\n\t\treason = \"wrong_user\"",
+    "red": [
+      {
+        "test": "TestSLCLiveAndRevokeRefuseUnauthorizedAndGroupChat",
+        "markers": [
+          "telegram-live-skips-allowlist"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCLiveShowsRightTimeLeftWithFakeClock"
+    ]
+  },
+  {
+    "id": "P-SLC-FLAG",
+    "name": "slc-draft-builder-never-sets-flag",
+    "package": "./src/mcp/jobplan",
+    "file": "src/mcp/jobplan/draft.go",
+    "old": "\t\tMintAtPickup:             kind.ExecutionApplicable()}",
+    "new": "\t\tMintAtPickup:             false}",
+    "red": [
+      {
+        "test": "TestDraftBuilderSetsMintAtPickupByKind/run_write",
+        "markers": [
+          "draft-builder-never-sets-flag"
+        ]
+      }
+    ],
+    "green": [
+      "TestDraftBuilderSetsMintAtPickupByKind/grant_all"
+    ]
+  },
+  {
+    "id": "P-SLC-FLAG",
+    "name": "slc-draft-builder-never-sets-flag-e2e",
+    "package": "./tests/integration",
+    "file": "src/mcp/jobplan/draft.go",
+    "old": "\t\tMintAtPickup:             kind.ExecutionApplicable()}",
+    "new": "\t\tMintAtPickup:             false}",
+    "red": [
+      {
+        "test": "TestSLCPickupEndToEnd/approve_wait_50s_run_and_gate_verify",
+        "markers": [
+          "draft-builder-never-sets-flag"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCLocalLifecycleGrantStaysNonPickup"
+    ]
+  }
+]

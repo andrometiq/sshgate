@@ -10,6 +10,63 @@ lines omit dates; tagged releases carry ISO dates.
 
 ## [Unreleased]
 
+### Added
+
+- **Signer live control (v0.4 slice 1, SLC-1–SLC-10):**
+  - **Sign at pickup for v0.4 clients:** `jobplan` sets `mint_at_pickup` on
+    execution-applicable drafts (`run`, `run_batch`, `revoke_server`,
+    `update_gate`, `transfer`; bound into `plan_hash` and approver challenges,
+    while standing grants stay non-pickup). Signers record `pickup_seconds: 60`
+    and mint nothing at approval: the first Claim mints at `TS = minted_at`
+    (truncated to the second, write-once; returned as `ClaimAnswer.signed_at`)
+    within the 60 s pickup window. Hosted pre-mints outside the transaction are
+    bounded to `[trunc(now) − 5 s, now + 5 s]` and `< claim_end`, re-minting
+    once on staleness and returning retryable 503 `busy` on a second stale spec.
+    Legacy v0.3 clients omit `mint_at_pickup` and keep byte-identical legacy
+    records, cards, and `decided_at` minting.
+  - **Shorter validity caps:** approvers can shorten validity on pickup
+    execution approvals (`{15, 30, 60, 120}` s presets strictly below the
+    request's largest step TTL) via one-button Telegram rows (`v:a0`–`v:a3`) and
+    the hosted `request.html` "Valid for" selector, and on v2 standing grants
+    (`{15 min, 1 h, 4 h}` presets on Telegram). The decision records the minimum
+    cap across deciding approvals (never widens), clients verify `exp == base +
+    effTTL` and acquire `Held` deadlines with nominal `effTTL`, and audit outbox
+    events carry `validity_cap_seconds=<N>` only when capped.
+  - **List live approvals and grants:** pure `approvalplan.LiveEntry` view over
+    in-memory `Clock`-evaluated records (never writes) exposes `awaiting_pickup`,
+    `awaiting_claim`, `signed` (with `+30 s gate skew` note), and `grant`
+    entries with time remaining. Added Telegram `/live` (up to 20 items across
+    principals with per-row Revoke buttons) and hosted `GET /ui/live` + the
+    text-node-only "Live approvals" section in `pending.html`, backed by SQLite
+    Migration 11 (`approvals_v2_live_index` / `idx_approvals_v2_live`).
+  - **Instant revoke of live approvals and grants:** extended core `Revoke{By}`
+    to live approved execution records in addition to standing grants: revoking
+    an unclaimed record sets `revoked_at` and `mint {error: revoked}` (`settled`;
+    Claim returns `materialization_error{revoked}` with a dedicated MCP denial);
+    revoking a claimed bytes-held record sets `revoked_at` and erases held bytes
+    (`awaiting_report`; repeat Claim returns `expired`). Added Telegram
+    multi-use per-item revoke snapshots (`v:k:<snap12>:<rec16>:<chal16>`) and
+    `/revoke <handle>`, and hosted `POST /ui/v2/request/{handle}/revoke` behind
+    fail-closed in-transaction operator/admin role checks and Cancel's
+    `--require-step-up` + 5-minute grace. UI results explicitly distinguish
+    complete pre-pickup revocation from the offline-gate post-delivery residual
+    (`≤ effTTL` from pickup + 30 s skew).
+  - **Source mutation suite (`scripts/srcmut/sets/v04-slc.json`):** durable Go
+    mutation checks covering every S2–S11 guard alongside refapp JS pickup-text
+    mutation verification.
+
+### Upgrade & Compatibility
+
+- **Signer-first upgrade required for v0.4:** upgrade and restart
+  `sshgate-signer-telegram` (or `sshgate-signer-server` on hosted, after taking
+  a SQLite backup for Migration 11) *before* upgrading `sshgate-mcp` and
+  `sshgate-executor`. A v0.4 MCP refuses to submit against a v0.3 signer (fails
+  closed with `invalid_request` and signer-first upgrade guidance; no fallback).
+  See `docs/install-step-by-step.md` §"Upgrading to v0.4: signer first".
+- **No signer downgrade while v0.4 records are live:** v0.3 signers cannot load
+  records carrying `pickup_seconds`, `minted_at`, `validity_cap_seconds`,
+  `revoked_at` on execution kinds, `mint_at_pickup`, or mint reason `revoked`.
+
 ## [0.2.0] - 2026-12-19
 
 First tagged release and the "daily-usable" v0.2 milestone, shipping work item 1

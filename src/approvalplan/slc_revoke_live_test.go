@@ -34,14 +34,15 @@ func TestRevokeGrantLiveAndEventBytes(t *testing.T) {
 			t.Fatalf("outbox len = %d, want 1 (%+v)", len(rec.Header.Outbox), rec.Header.Outbox)
 		}
 		gotEvt := rec.Header.Outbox[0]
+		if gotEvt.Operator != "" {
+			t.Logf("Revoke{} set operator %q, want empty", gotEvt.Operator)
+			t.Fatal("MUTATION-EFFECT revoke-sets-operator-when-empty")
+		}
 		wantEvt := ap.OutboxEvent{Seq: beforeSeq + 1, Kind: ap.EventRevoked}
 		gotJSON := mustJSON(t, gotEvt)
 		wantJSON := mustJSON(t, wantEvt)
 		if gotJSON != wantJSON {
 			t.Fatalf("Revoke{} event JSON = %s, want byte-identical %s", gotJSON, wantJSON)
-		}
-		if gotEvt.Operator != "" {
-			t.Fatalf("Revoke{} set operator %q, want empty", gotEvt.Operator)
 		}
 
 		// Class of revoked grant is settled even if grantLive were stale-true.
@@ -122,7 +123,8 @@ func TestRevokeApprovedExecutionUnclaimed(t *testing.T) {
 				t.Fatalf("revoked_at = %v, want %v", rec.Header.RevokedAt, r.clock.Wall)
 			}
 			if rec.Header.Mint == nil || rec.Header.Mint.State != ap.MintError || rec.Header.Mint.Reason != ap.MintReasonRevoked {
-				t.Fatalf("mint = %+v, want {State:error Reason:revoked}", rec.Header.Mint)
+				t.Logf("mint = %+v, want {State:error Reason:revoked}", rec.Header.Mint)
+				t.Fatal("MUTATION-EFFECT revoke-unclaimed-no-mint-error")
 			}
 			if len(rec.Header.Outbox) != 2 {
 				t.Fatalf("outbox len = %d, want 2 (%+v)", len(rec.Header.Outbox), rec.Header.Outbox)
@@ -246,7 +248,8 @@ func TestRevokeApprovedExecutionClaimedBytesHeld(t *testing.T) {
 				t.Fatalf("mint slot overwritten: %+v", rec.Header.Mint)
 			}
 			if len(rec.Payload.Signatures) != 0 {
-				t.Fatalf("signatures not erased: %v", rec.Payload.Signatures)
+				t.Logf("signatures not erased: %v", rec.Payload.Signatures)
+				t.Fatal("MUTATION-EFFECT revoke-claimed-no-erase")
 			}
 			if len(rec.Header.Outbox) != 2 {
 				t.Fatalf("outbox len = %d, want 2 (%+v)", len(rec.Header.Outbox), rec.Header.Outbox)
@@ -789,7 +792,11 @@ func TestLiveEntryExclusions(t *testing.T) {
 	for _, tc := range excluded {
 		t.Run(tc.name, func(t *testing.T) {
 			if live, ok := ap.LiveEntry(r.rec(tc.key), r.now(), r.s.Settings, tc.grantLive); ok {
-				t.Fatalf("LiveEntry listed %s record: %+v", tc.name, live)
+				t.Logf("LiveEntry listed %s record: %+v", tc.name, live)
+				if tc.name == "pending_job" || tc.name == "pending_grant" {
+					t.Fatal("MUTATION-EFFECT liveentry-lists-pending")
+				}
+				t.FailNow()
 			}
 		})
 	}

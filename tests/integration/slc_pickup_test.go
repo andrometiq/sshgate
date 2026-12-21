@@ -493,7 +493,8 @@ func TestSLCPickupEndToEnd(t *testing.T) {
 		if !slices.ContainsFunc(cards, func(c lifecycle.Notification) bool {
 			return c.Revision == 1 && c.PickupSeconds == ap.PickupWindowSeconds
 		}) {
-			t.Errorf("pickup_seconds: no revision-1 card carried PickupSeconds=%d", ap.PickupWindowSeconds)
+			t.Logf("pickup_seconds: no revision-1 card carried PickupSeconds=%d", ap.PickupWindowSeconds)
+			t.Fatal("MUTATION-EFFECT draft-builder-never-sets-flag")
 		}
 
 		// Persisted R1 record carries pickup_seconds: 60 and minted_at = t0 + 50s.

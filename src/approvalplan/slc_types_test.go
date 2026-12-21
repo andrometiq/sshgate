@@ -48,19 +48,30 @@ func TestLegacyRecordBytesUnchanged(t *testing.T) {
 			}
 			rec, err := DecodeR1(raw)
 			if err != nil {
+				var probe R1
+				if json.Unmarshal(raw, &probe) == nil {
+					if enc, encErr := Canonical(probe); encErr == nil && bytes.Contains(enc, []byte(`"pickup_seconds"`)) {
+						t.Logf("DecodeR1(%s): %v (re-encoded contains pickup_seconds)", path, err)
+						t.Fatal("MUTATION-EFFECT pickup-seconds-no-omitempty")
+					}
+				}
 				t.Fatalf("DecodeR1(%s): %v", path, err)
 			}
 			again, err := EncodeR1(rec)
 			if err != nil {
 				t.Fatalf("EncodeR1(%s): %v", path, err)
 			}
-			if !bytes.Equal(again, raw) {
-				t.Fatalf("%s re-encoded bytes differ from legacy golden", path)
-			}
 			for _, absent := range []string{`"pickup_seconds"`, `"mint_at_pickup"`, `"minted_at"`, `"validity_cap_seconds"`} {
 				if bytes.Contains(again, []byte(absent)) {
-					t.Errorf("%s unexpectedly contains %s", path, absent)
+					t.Logf("%s unexpectedly contains %s", path, absent)
+					if absent == `"pickup_seconds"` {
+						t.Fatal("MUTATION-EFFECT pickup-seconds-no-omitempty")
+					}
+					t.FailNow()
 				}
+			}
+			if !bytes.Equal(again, raw) {
+				t.Fatalf("%s re-encoded bytes differ from legacy golden", path)
 			}
 		})
 	}
@@ -288,11 +299,9 @@ func TestSubmitNewPickupSeconds(t *testing.T) {
 	t.Run("flagged command job sets 60", func(t *testing.T) {
 		sub, _, _ := makeSubmit(t, "write", true)
 		rec, ans := Apply(nil, sub, now, in)
-		if ans.Code != "" || !ans.Changed {
-			t.Fatalf("Apply submit: %+v", ans)
-		}
-		if rec.Header.PickupSeconds != PickupWindowSeconds {
-			t.Fatalf("PickupSeconds = %d, want %d", rec.Header.PickupSeconds, PickupWindowSeconds)
+		if ans.Code != "" || !ans.Changed || rec.Header.PickupSeconds != PickupWindowSeconds {
+			t.Logf("Apply submit: ans=%+v PickupSeconds=%d, want %d", ans, rec.Header.PickupSeconds, PickupWindowSeconds)
+			t.Fatal("MUTATION-EFFECT submitnew-ignores-flag")
 		}
 		if !rec.Payload.Plan.MintAtPickup {
 			t.Fatal("stored plan lost MintAtPickup")
@@ -306,7 +315,8 @@ func TestSubmitNewPickupSeconds(t *testing.T) {
 			t.Fatalf("Apply submit: %+v", ans)
 		}
 		if rec.Header.PickupSeconds != PickupWindowSeconds {
-			t.Fatalf("PickupSeconds = %d, want %d", rec.Header.PickupSeconds, PickupWindowSeconds)
+			t.Logf("PickupSeconds = %d, want %d", rec.Header.PickupSeconds, PickupWindowSeconds)
+			t.Fatal("MUTATION-EFFECT submitnew-ignores-flag")
 		}
 	})
 
@@ -620,7 +630,18 @@ func TestSLCRecordFieldsRoundTripAndValidation(t *testing.T) {
 		} {
 			pending := makePickupR1(t, tc.name, tc.pickup)
 			pending.Header.RevokedAt = &revokedAt
-			assertR1Refused(t, fmt.Sprintf("pending %s pickup=%v revoked_at", tc.name, tc.pickup), pending)
+			if _, err := EncodeR1(pending); codeOf(err) != CodeInvalidRequest {
+				t.Logf("pending %s pickup=%v revoked_at: EncodeR1 = %v, want invalid_request", tc.name, tc.pickup, err)
+				t.Fatal("MUTATION-EFFECT revoked-at-allowed-on-pending")
+			}
+			rawPending, err := json.Marshal(pending)
+			if err != nil {
+				t.Fatalf("pending %s pickup=%v marshal: %v", tc.name, tc.pickup, err)
+			}
+			if _, err := DecodeR1(rawPending); codeOf(err) != CodeRecordCorrupt {
+				t.Logf("pending %s pickup=%v revoked_at: DecodeR1 = %v, want record_corrupt", tc.name, tc.pickup, err)
+				t.Fatal("MUTATION-EFFECT revoked-at-allowed-on-pending")
+			}
 		}
 
 		// Non-approved terminal decisions with revoked_at MUST be refused.
@@ -690,10 +711,15 @@ func TestFullyGrownRecordWithinR1Reservation(t *testing.T) {
 
 			b, err := EncodeR1(g)
 			if err != nil {
-				t.Fatalf("EncodeR1(grown): %v", err)
+				t.Logf("EncodeR1(grown): %v", err)
+				if codeOf(err) == CodeRequestTooLarge || strings.Contains(err.Error(), "R1Reservation") {
+					t.Fatal("MUTATION-EFFECT grown-omits-vote-caps")
+				}
+				t.FailNow()
 			}
 			if len(b) > reservation {
-				t.Fatalf("grown record encoded to %d bytes, exceeding R1Reservation %d", len(b), reservation)
+				t.Logf("grown record encoded to %d bytes, exceeding R1Reservation %d", len(b), reservation)
+				t.Fatal("MUTATION-EFFECT grown-omits-vote-caps")
 			}
 			if got := R1Reservation(g); got != reservation {
 				t.Fatalf("R1Reservation drifted from %d at freeze to %d grown", reservation, got)

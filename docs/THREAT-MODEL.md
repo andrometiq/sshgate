@@ -607,9 +607,10 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   plane, `sub_principal` (`requester_sub`) partitions local uids behind a shared
   bearer credential / proxy; it is a **partition inside one hosted client, not
   an authentication boundary**. Because a bare `request_id` is unique only per
-  principal, operator surfaces (`/pending`, cards, `/cancel`, `/renotify`, and
-  hosted `/ui/v2/request/{handle}`) address v2 records by derived record handle
-  and refuse ambiguous matches.
+  principal, operator surfaces (`/pending`, `/live`, `/revoke`, cards,
+  `/cancel`, `/renotify`, and hosted `/ui/live`, `/ui/v2/request/{handle}`, and
+  `POST /ui/v2/request/{handle}/revoke`) address v2 records by derived record
+  handle and refuse ambiguous matches.
 - **No async secret-reveal (OQ2).** `run` with `async:true` and `reveal:true` is
   refused at the MCP input boundary (`oq2:reject`), and `run_batch` has no
   `reveal` input field at all (unknown `reveal` is rejected at schema
@@ -668,10 +669,20 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     A gate-side revocation check (the gate verifies offline with no channel to
     the signer) and a cooperative per-step client stop (which only helps an
     honest client) are deliberately out of scope.
+  - On Telegram, `/live` and `/revoke` sit behind the allowlisted private-DM
+    command gate (E64), and `/live` issues a multi-use per-item revoke snapshot
+    (up to 20 items, 5-minute TTL, each item consumable once, bound to a
+    server-side challenge).
   - On hosted, revoke checks the session user row's role (`operator` or
     `admin`) fail-closed inside the transaction, and under `--require-step-up`
     requires a step-up code or live 5-minute cancel grace (`cancelStepUp`,
     ADM-L D2), closing stolen-cookie DoS revokes under step-up.
+  - **Signer-first upgrade and no downgrade (C1).** Signers must upgrade before
+    v0.4 clients (`sshgate-mcp` and `sshgate-executor`), which fail closed
+    against older signers with no fallback; never downgrade a signer while
+    v0.4-shaped records (`pickup_seconds`, `minted_at`, `validity_cap_seconds`,
+    `revoked_at` on execution kinds, `mint_at_pickup`, or mint reason `revoked`)
+    are live.
 - **Signature confidentiality (E28, SA-3).** Signature bytes are never written
   to SSH or MCP error messages, executor job records, output body files,
   reports, or logs. The executor re-claims signatures from the signer while the
@@ -803,11 +814,11 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   table of their own that only a session can add to, so the flood does not
   reach people already signed in.
 - **A session thief locking its victim's approvals (Tier 3).** The second
-  bucket, for codes a signed-in person enters (approve, deny, cancel, factor
-  changes, policy votes), is closed to strangers but not to whoever holds a
-  stolen session: ten wrong step-ups empty it, and the real person cannot
-  approve, deny or cancel until 2.4 hours after the thief stops. The person's
-  own typos do the same.
+  bucket, for codes a signed-in person enters (approve, deny, cancel, revoke,
+  factor changes, policy votes), is closed to strangers but not to whoever holds
+  a stolen session: ten wrong step-ups empty it, and the real person cannot
+  approve, deny, cancel or revoke until 2.4 hours after the thief stops. The
+  person's own typos do the same.
 - **Post-delivery revoke residual (v0.4 SLC-10).** Revoking a live approval
   after signatures have already been minted and delivered to the MCP or
   executor cannot recall them: the gate verifies offline with no revocation

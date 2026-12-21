@@ -45,6 +45,10 @@ func TestPickupClaimEndProperty(t *testing.T) {
 			verifyAll := func(step string) {
 				t.Helper()
 				if s.Err != nil {
+					if strings.Contains(s.Err.Error(), "claimed non-sync pickup claim_end") {
+						t.Logf("seed %d (%s): %v", seed, step, s.Err)
+						t.Fatal("MUTATION-EFFECT pickup-window-uses-decided-at")
+					}
 					t.Fatalf("seed %d (%s): signer invariant error: %v", seed, step, s.Err)
 				}
 				for _, key := range s.keys() {
@@ -81,8 +85,9 @@ func TestPickupClaimEndProperty(t *testing.T) {
 						}
 					}
 					if !claimEnd.Equal(lastGateExp) {
-						t.Fatalf("seed %d (%s) %s: ClaimEnd %v != last leg gate Exp %v (decided_at=%v minted_at=%v)",
+						t.Logf("seed %d (%s) %s: ClaimEnd %v != last leg gate Exp %v (decided_at=%v minted_at=%v)",
 							seed, step, key, claimEnd, lastGateExp, h.Decision.DecidedAt, *h.Mint.At)
+						t.Fatal("MUTATION-EFFECT pickup-window-uses-decided-at")
 					}
 					checkedNonSync++
 					if !h.Mint.At.Equal(h.Decision.DecidedAt.Truncate(time.Second)) {

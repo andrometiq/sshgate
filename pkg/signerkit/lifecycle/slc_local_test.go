@@ -371,104 +371,111 @@ func TestListLiveAcrossTwoPrincipalsAndPureClock(t *testing.T) {
 
 func TestRevokeSnapshotMultiUsePerItemAndExpiry(t *testing.T) {
 	t.Parallel()
-	e, clock, store, _ := engineFixture(t)
-	e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ ap.MintSpec) ([]string, error) {
-		return []string{st.Sig(p.RequestID, 1, 1)}, nil
+	t.Run("per_item_multi_use", func(t *testing.T) {
+		e, clock, store, _ := engineFixture(t)
+		e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ ap.MintSpec) ([]string, error) {
+			return []string{st.Sig(p.RequestID, 1, 1)}, nil
+		})
+		s := NewSnapshots()
+		if _, err := s.Revoke(e, st.Admin, 20); !errors.Is(err, ErrNothingLive) {
+			t.Fatalf("empty Revoke snapshot = %v, want ErrNothingLive", err)
+		}
+		if len(s.open) != 0 {
+			t.Fatal("empty Revoke stored a snapshot")
+		}
+
+		// Three live items: unclaimed pickup, claimed pickup, and a standing grant.
+		first := submitPickupJobAs(t, e, st.PrincipalA, 1)
+		voteApproveFor(t, e, st.PrincipalA, 1, 0)
+
+		second := submitPickupJobAs(t, e, st.PrincipalA, 2)
+		voteApproveFor(t, e, st.PrincipalA, 2, 0)
+		flushKey(t, e, st.PrincipalA, 2)
+		if ans, err := e.Claim(context.Background(), st.PrincipalA, st.ID(2), claimOf(2, second)); err != nil || ans.Claim != ap.ClaimSignatures {
+			t.Fatalf("claim second: %+v %v", ans, err)
+		}
+
+		third := submitGrant(t, e, 3, st.PrincipalB)
+		voteApproveFor(t, e, st.PrincipalB, 3, 0)
+
+		snap, err := s.Revoke(e, st.Admin, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Items) != 3 || snap.Total != 3 {
+			t.Fatalf("revoke snapshot items=%d total=%d, want 3/3", len(snap.Items), snap.Total)
+		}
+		if cb := fmt.Sprintf("v:k:%s:%s:%s", snap.ID, snap.Items[0].RecordHandle, snap.Challenge); len(cb) != 50 {
+			t.Fatalf("revoke callback length = %d (%q), want 50", len(cb), cb)
+		}
+
+		// Wrong admin, wrong challenge, unknown handle, and cross-kind Confirm refuse without consuming.
+		wrongChal := "0000000000000000"
+		if wrongChal == snap.Challenge {
+			wrongChal = "1111111111111111"
+		}
+		commitsBefore := store.commits
+		for reason, fn := range map[string]func() error{
+			RefusedWrongAdmin: func() error {
+				_, err := s.ConfirmRevoke(otherAdmin, snap.ID, first.RecordHandle, snap.Challenge)
+				return err
+			},
+			RefusedWrongChallenge: func() error {
+				_, err := s.ConfirmRevoke(st.Admin, snap.ID, first.RecordHandle, wrongChal)
+				return err
+			},
+			RefusedUnknown: func() error {
+				_, err := s.ConfirmRevoke(st.Admin, snap.ID, "0000000000000000", snap.Challenge)
+				return err
+			},
+		} {
+			refused(t, fn(), reason)
+		}
+		if _, err := s.Confirm(st.Admin, snap.ID, snap.Challenge); err == nil {
+			t.Fatal("cancel Confirm accepted a revoke snapshot")
+		} else {
+			refused(t, err, RefusedUnknown)
+		}
+		if store.commits != commitsBefore {
+			t.Fatal("refused revoke tap wrote")
+		}
+
+		// Tap item 1: succeeds.
+		res1, err := s.ConfirmRevoke(st.Admin, snap.ID, first.RecordHandle, snap.Challenge)
+		if err != nil || !res1.Revoked || res1.Effect != RevokeEffectNothingSigned {
+			t.Fatalf("tap 1 = %+v %v", res1, err)
+		}
+		// Reused item 1 is refused and writes nothing.
+		commitsBefore = store.commits
+		_, err = s.ConfirmRevoke(st.Admin, snap.ID, first.RecordHandle, snap.Challenge)
+		if err == nil {
+			t.Log("reused revoke snapshot item was accepted instead of RefusedItemUsed")
+			t.Fatal("MUTATION-EFFECT revoke-snapshot-reusable")
+		}
+		refused(t, err, RefusedItemUsed)
+		if store.commits != commitsBefore {
+			t.Fatal("reused item wrote")
+		}
+
+		// Tap item 2: succeeds and erases signatures.
+		res2, err := s.ConfirmRevoke(st.Admin, snap.ID, second.RecordHandle, snap.Challenge)
+		if err != nil || !res2.Revoked || res2.Effect != RevokeEffectSignerCopyErased {
+			t.Fatalf("tap 2 = %+v %v", res2, err)
+		}
+		// Reused item 2 is refused.
+		_, err = s.ConfirmRevoke(st.Admin, snap.ID, second.RecordHandle, snap.Challenge)
+		refused(t, err, RefusedItemUsed)
+
+		// Item 3 still works after two earlier items were consumed!
+		res3, err := s.ConfirmRevoke(st.Admin, snap.ID, third.RecordHandle, snap.Challenge)
+		if err != nil || !res3.Revoked || res3.Effect != RevokeEffectNothingSigned {
+			t.Fatalf("tap 3 = %+v %v", res3, err)
+		}
+		// Reused item 3 is also refused.
+		_, err = s.ConfirmRevoke(st.Admin, snap.ID, third.RecordHandle, snap.Challenge)
+		refused(t, err, RefusedItemUsed)
+		_ = clock
 	})
-	s := NewSnapshots()
-	if _, err := s.Revoke(e, st.Admin, 20); !errors.Is(err, ErrNothingLive) {
-		t.Fatalf("empty Revoke snapshot = %v, want ErrNothingLive", err)
-	}
-	if len(s.open) != 0 {
-		t.Fatal("empty Revoke stored a snapshot")
-	}
-
-	// Three live items: unclaimed pickup, claimed pickup, and a standing grant.
-	first := submitPickupJobAs(t, e, st.PrincipalA, 1)
-	voteApproveFor(t, e, st.PrincipalA, 1, 0)
-
-	second := submitPickupJobAs(t, e, st.PrincipalA, 2)
-	voteApproveFor(t, e, st.PrincipalA, 2, 0)
-	flushKey(t, e, st.PrincipalA, 2)
-	if ans, err := e.Claim(context.Background(), st.PrincipalA, st.ID(2), claimOf(2, second)); err != nil || ans.Claim != ap.ClaimSignatures {
-		t.Fatalf("claim second: %+v %v", ans, err)
-	}
-
-	third := submitGrant(t, e, 3, st.PrincipalB)
-	voteApproveFor(t, e, st.PrincipalB, 3, 0)
-
-	snap, err := s.Revoke(e, st.Admin, 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(snap.Items) != 3 || snap.Total != 3 {
-		t.Fatalf("revoke snapshot items=%d total=%d, want 3/3", len(snap.Items), snap.Total)
-	}
-	if cb := fmt.Sprintf("v:k:%s:%s:%s", snap.ID, snap.Items[0].RecordHandle, snap.Challenge); len(cb) != 50 {
-		t.Fatalf("revoke callback length = %d (%q), want 50", len(cb), cb)
-	}
-
-	// Wrong admin, wrong challenge, unknown handle, and cross-kind Confirm refuse without consuming.
-	wrongChal := "0000000000000000"
-	if wrongChal == snap.Challenge {
-		wrongChal = "1111111111111111"
-	}
-	commitsBefore := store.commits
-	for reason, fn := range map[string]func() error{
-		RefusedWrongAdmin: func() error {
-			_, err := s.ConfirmRevoke(otherAdmin, snap.ID, first.RecordHandle, snap.Challenge)
-			return err
-		},
-		RefusedWrongChallenge: func() error {
-			_, err := s.ConfirmRevoke(st.Admin, snap.ID, first.RecordHandle, wrongChal)
-			return err
-		},
-		RefusedUnknown: func() error {
-			_, err := s.ConfirmRevoke(st.Admin, snap.ID, "0000000000000000", snap.Challenge)
-			return err
-		},
-	} {
-		refused(t, fn(), reason)
-	}
-	if _, err := s.Confirm(st.Admin, snap.ID, snap.Challenge); err == nil {
-		t.Fatal("cancel Confirm accepted a revoke snapshot")
-	} else {
-		refused(t, err, RefusedUnknown)
-	}
-	if store.commits != commitsBefore {
-		t.Fatal("refused revoke tap wrote")
-	}
-
-	// Tap item 1: succeeds.
-	res1, err := s.ConfirmRevoke(st.Admin, snap.ID, first.RecordHandle, snap.Challenge)
-	if err != nil || !res1.Revoked || res1.Effect != RevokeEffectNothingSigned {
-		t.Fatalf("tap 1 = %+v %v", res1, err)
-	}
-	// Reused item 1 is refused and writes nothing.
-	commitsBefore = store.commits
-	_, err = s.ConfirmRevoke(st.Admin, snap.ID, first.RecordHandle, snap.Challenge)
-	refused(t, err, RefusedItemUsed)
-	if store.commits != commitsBefore {
-		t.Fatal("reused item wrote")
-	}
-
-	// Tap item 2: succeeds and erases signatures.
-	res2, err := s.ConfirmRevoke(st.Admin, snap.ID, second.RecordHandle, snap.Challenge)
-	if err != nil || !res2.Revoked || res2.Effect != RevokeEffectSignerCopyErased {
-		t.Fatalf("tap 2 = %+v %v", res2, err)
-	}
-	// Reused item 2 is refused.
-	_, err = s.ConfirmRevoke(st.Admin, snap.ID, second.RecordHandle, snap.Challenge)
-	refused(t, err, RefusedItemUsed)
-
-	// Item 3 still works after two earlier items were consumed!
-	res3, err := s.ConfirmRevoke(st.Admin, snap.ID, third.RecordHandle, snap.Challenge)
-	if err != nil || !res3.Revoked || res3.Effect != RevokeEffectNothingSigned {
-		t.Fatalf("tap 3 = %+v %v", res3, err)
-	}
-	// Reused item 3 is also refused.
-	_, err = s.ConfirmRevoke(st.Admin, snap.ID, third.RecordHandle, snap.Challenge)
-	refused(t, err, RefusedItemUsed)
 
 	// Expiry after 5 min elapsed refuses every item; wall steps do not change the 5 min TTL.
 	for _, row := range []struct {
@@ -510,7 +517,6 @@ func TestRevokeSnapshotMultiUsePerItemAndExpiry(t *testing.T) {
 			refused(t, err, RefusedUnknown)
 		})
 	}
-	_ = clock
 }
 
 func TestRevokeSnapshotCountsAsOneTowardSnapshotsPerAdminAndIsolatesCancel(t *testing.T) {

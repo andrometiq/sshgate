@@ -89,7 +89,7 @@ Factor changes after bootstrap require an authenticated session plus a fresh cur
 
 ## Sign-in lockout
 
-Each account has two buckets of ten wrong TOTP codes, and each bucket gets one try back every 2.4 hours. `signin` covers code sign-in (`/auth/login`, `/auth/totp/verify`); `session` covers every code a signed-in person enters (approve, deny, cancel, policy votes, factor changes, passkey registration). A wrong code spends a try; a right code spends none. An empty bucket refuses every code for that account and purpose, right or wrong, with 429 and a `Retry-After`, until a try returns. The buckets are in the database, so a restart does not reset them. Each counted wrong code logs one line (`auth: totp wrong code account="<id>" class=<bucket> count=<n>/10 ip=<address> path="<route>" server_time=<time>`), with `locked_until=` on the code that empties the bucket.
+Each account has two buckets of ten wrong TOTP codes, and each bucket gets one try back every 2.4 hours. `signin` covers code sign-in (`/auth/login`, `/auth/totp/verify`); `session` covers every code a signed-in person enters (approve, deny, cancel, revoke, policy votes, factor changes, passkey registration). A wrong code spends a try; a right code spends none. An empty bucket refuses every code for that account and purpose, right or wrong, with 429 and a `Retry-After`, until a try returns. The buckets are in the database, so a restart does not reset them. Each counted wrong code logs one line (`auth: totp wrong code account="<id>" class=<bucket> count=<n>/10 ip=<address> path="<route>" server_time=<time>`), with `locked_until=` on the code that empties the bucket.
 
 The reference UI has no control to register a passkey in this release, so nobody escapes a sign-in lock except through `--clear-totp-lock`. Anyone who knows an account name can keep it from signing in by code with ten requests a day; a person already signed in keeps approving, denying and cancelling until the session ends. A flood of about 2,048 sign-in requests a minute, each from its own address, blocks new sign-ins for everyone while it lasts; it does not reach people already signed in, whose step-ups are limited per account. To end a lock, run as the service account:
 
@@ -229,9 +229,21 @@ runs with or without the policy plane. It expires requests, sheds settled
 payloads, flushes durable audit events, logs E59 structured queue metrics
 (`approval queue metrics: ...`) on startup and every 5 minutes (no new HTTP
 endpoint is added), and deletes eligible rows only when maximum age is enabled.
-Shutdown stops and joins it and the advisory pool before closing SQLite. With
-`--ui`, operators and admins view and act on v2 records via handle-addressed
-`/ui/v2/request/{handle}` routes (hosted deny-all is deferred to v0.3).
+Shutdown stops and joins it and the advisory pool before closing SQLite. With `--ui`, operators and admins view and act on v2 records via
+handle-addressed `/ui/v2/request/{handle}` routes, inspect live approved
+requests on `GET /ui/live` (shown in the "Live approvals" section of
+`pending.html`, backed by SQLite Migration 11 `idx_approvals_v2_live` and
+filtered in memory with pure `Clock`), and revoke live approvals via
+`POST /ui/v2/request/{handle}/revoke`. For v0.4 clients that set
+`mint_at_pickup`, nothing is signed at approval: the first Claim pre-mints
+outside the transaction within `[trunc(now) − 5 s, now + 5 s]` inside the 60 s
+pickup window (re-minting once on a stale spec, then returning retryable 503
+`busy`), and `request.html` offers shorter execution validity presets (`15`,
+`30`, `60`, `120` s strictly below the request's largest step TTL; deciding
+approvals take the minimum cap and never widen). Legacy v0.3 clients continue to
+receive legacy `decided_at` minting and unchanged review views. Hosted standing
+grants remain fail-closed, so hosted live controls apply to command approvals
+only.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -272,22 +284,34 @@ is at least once: deduplicate by `event_key`. The installer uses journald;
 configure collection and retention on the host. The separate permanent-policy
 audit file remains required for the policy plane.
 
-Starting this version migrates SQLite forward, including approval records and
-the legacy-expiry outbox. Back up the database before upgrade; do not run an older
-binary against the migrated database. Upgrade the signer before its clients.
+Starting this version migrates SQLite forward, including approval records,
+the legacy-expiry outbox, and Migration 11 (`approvals_v2_live_index`). Back up
+the database before upgrade; do not run an older binary against the migrated
+database or downgrade while v0.4-shaped approvals are live. Upgrade the signer
+before its clients (`docs/install-step-by-step.md` §"Upgrading to v0.4: signer
+first").
 
 ## Roles
 
 Operators approve and deny, and count toward N. Admins can sign in, read the
 approval views and cancel a pending request, one at a time; they never approve,
-deny or count toward N. With `--require-step-up` (the installer's default) a
-cancel needs a fresh TOTP code, as a vote does, and one code covers that
-session's cancels for the next five minutes; a restart ends that window. A
-cancel then depends on the server clock and on the admin's code bucket: with
-the clock off by more than about 90 seconds, or the bucket empty, no cancel
-from the UI is possible until the clock is fixed, 2.4 hours pass or
-`--clear-totp-lock` runs, and pending requests end only by expiry. On request
-pages the UI disables their vote buttons;
+deny or count toward N. Both operators and admins can revoke a live approved v2
+request (`POST /ui/v2/request/{handle}/revoke`); the role check runs fail-closed
+inside the SQLite transaction, and revoking an unclaimed record prevents any
+signature from being minted (`nothing_signed`), while revoking an already-claimed
+record erases the signer's copy (`signer_copy_erased`; delivered envelopes
+remain admissible at the offline gate until `exp` + 30 s skew). With
+`--require-step-up` (the installer's default) both cancel and revoke need a
+fresh TOTP or passkey proof, as a vote does, and one proof covers that session's
+cancels and revokes for the next five minutes (no-op checks for unknown or
+already-not-live records run first so they spend no code); a restart ends that
+window. A
+cancel or revoke then depends on the server clock and on the account's code
+bucket: with
+the clock off by more than about 90 seconds, or the bucket empty, no cancel or
+revoke from the UI is possible until the clock is fixed, 2.4 hours pass or
+`--clear-totp-lock` runs, and pending or live requests end only by expiry. On request
+pages the UI disables an admin's vote buttons;
 the policy review page still shows them, and the server refuses an admin's
 policy vote. Accounts are created only offline (`--bootstrap-operator`,
 `--bootstrap-admin`). Each start with the UI logs one `account roster:` line

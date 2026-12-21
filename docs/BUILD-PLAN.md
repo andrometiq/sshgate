@@ -39,6 +39,14 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 
 ## Current state
 
+### Release v0.4, slice 1: Signer live control — status 2026-12-22
+
+Implemented on `feat/v0.4-signer-live-control` per [`docs/plans/v0.4/signer-live-control-plan.md`](plans/v0.4/signer-live-control-plan.md) (steps **S1–S12 `done`**):
+- **Sign at pickup (SLC-1–SLC-4, SLC-7):** `jobplan` sets `mint_at_pickup` on execution-applicable drafts (`plan_hash`-bound); signers enforce a 60 s pickup window (`pickup_seconds: 60`), mint at first Claim (`minted_at` / `ClaimAnswer.signed_at`), and bound hosted pre-mints to `[trunc(now) − 5 s, now + 5 s]` (re-mint once, then `busy`). Legacy v0.3 clients stay byte-identical.
+- **Shorter validity caps (SLC-5):** approver preset caps (`{15, 30, 60, 120}` s for pickup execution kinds; `{900, 3600, 14400}` s for grants on Telegram), deciding-quorum minimum, `Held` nominal `effTTL`, Telegram `v:a0`–`v:a3` cap rows, and hosted `request.html` "Valid for" select.
+- **List live and instant revoke (SLC-6, SLC-9, SLC-10):** pure `approvalplan.LiveEntry` after in-memory `Clock`, Telegram `/live` (multi-use per-item `v:k` revoke snapshot) and `/revoke`, hosted SQLite Migration 11 (`idx_approvals_v2_live`), `GET /ui/live`, and `POST /ui/v2/request/{handle}/revoke` (in-transaction fail-closed role check + Cancel's `--require-step-up` and 5-minute grace).
+- **Phase-end gates & docs (S12):** durable Go mutation set `scripts/srcmut/sets/v04-slc.json`, signer-first v0.4 upgrade guide in `docs/install-step-by-step.md`, updated threat model, architecture, hosted README, `CHANGELOG.md`, and `AGENTS.md`. Signers upgrade before clients; no signer downgrade while v0.4 records are live.
+
 ### Release v0.3: Tier 3 (`sshgate-signer-server`) release readiness — status 2026-12-21
 
 **`v0.2.0` shipped** on `1947980` (GitHub Release + Official MCP Registry `io.github.andrometiq/sshgate` v0.2.0), followed by the CI/test parallelization overhaul (`ee41ef8` / `2a3d823`) on `main`.
@@ -67,6 +75,7 @@ Any remote SSH relay / hosted HTTP MCP service for key-less web chats remains st
 **Branches.**
 - `main`: post-v0.2.0 trunk (`2a3d823`, including CI/test parallelization).
 - `feat/v0.3-tier3-release`: active v0.3.0 Tier-3 release-readiness branch.
+- `feat/v0.4-signer-live-control`: v0.4 slice 1 (signer live control, S1–S12 complete).
 - `feat/v1.2-redactor`: standing local reference branch (never merged/deleted).
 
 **Open owner decisions.**
