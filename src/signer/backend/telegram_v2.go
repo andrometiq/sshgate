@@ -240,6 +240,7 @@ func approvalCard(n lifecycle.Notification) (string, tgbotapi.InlineKeyboardMark
 }
 
 func approvalCapRows(n lifecycle.Notification, snapshot ar.ReviewSnapshot) [][]tgbotapi.InlineKeyboardButton {
+	suffix := ar.ApproveSuffix(snapshot)
 	var rows [][]tgbotapi.InlineKeyboardButton
 	switch {
 	case n.PickupSeconds > 0 && snapshot.Kind.ExecutionApplicable():
@@ -249,7 +250,7 @@ func approvalCapRows(n lifecycle.Notification, snapshot ar.ReviewSnapshot) [][]t
 			if sec >= maxTTL {
 				continue
 			}
-			label := fmt.Sprintf("Approve · valid %d s", sec)
+			label := fmt.Sprintf("Approve · valid %d s", sec) + suffix
 			data := fmt.Sprintf("v:a%d:%s:%s", i, n.Handle, n.Challenge)
 			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(label, data)))
 		}
@@ -260,7 +261,7 @@ func approvalCapRows(n lifecycle.Notification, snapshot ar.ReviewSnapshot) [][]t
 			if int64(sec) >= dur {
 				continue
 			}
-			label := "Approve · " + formatGrantCapDuration(sec)
+			label := "Approve · " + formatGrantCapDuration(sec) + suffix
 			data := fmt.Sprintf("v:a%d:%s:%s", i, n.Handle, n.Challenge)
 			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(label, data)))
 		}

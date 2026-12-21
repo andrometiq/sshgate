@@ -192,9 +192,10 @@ func headlines(s ReviewSnapshot) []string {
 	return out
 }
 
-// approveLabel is E46's: a kind-specific variant of "Approve all displayed
-// commands", so the operator cannot tap through on muscle memory.
-func approveLabel(s ReviewSnapshot) string {
+// ApproveSuffix returns E46's capability suffix for a snapshot's Approve
+// button (for example " (SECRET-REVEAL)", " (GATE UPDATE)", or
+// " (STANDING GRANT)"), or "" when no capability suffix applies.
+func ApproveSuffix(s ReviewSnapshot) string {
 	var capabilities []string
 	for _, step := range s.Steps {
 		if (step.Reveal || step.Route == approvalplan.RouteSignedReveal) && !slices.Contains(capabilities, "SECRET-REVEAL") {
@@ -214,17 +215,23 @@ func approveLabel(s ReviewSnapshot) string {
 		}
 	}
 	if len(capabilities) > 0 {
-		return ApproveBase + " (" + strings.Join(capabilities, " + ") + ")"
+		return " (" + strings.Join(capabilities, " + ") + ")"
 	}
 	switch {
 	case s.Grant != nil:
-		return ApproveBase + " (STANDING GRANT)"
+		return " (STANDING GRANT)"
 	case s.Transfer != nil:
-		return ApproveBase + " (SECRET TRANSFER)"
+		return " (SECRET TRANSFER)"
 	case s.Register != nil:
-		return ApproveBase + " (XFER-KEY REGISTER)"
+		return " (XFER-KEY REGISTER)"
 	}
-	return ApproveBase
+	return ""
+}
+
+// approveLabel is E46's: a kind-specific variant of "Approve all displayed
+// commands", so the operator cannot tap through on muscle memory.
+func approveLabel(s ReviewSnapshot) string {
+	return ApproveBase + ApproveSuffix(s)
 }
 
 func summary(s ReviewSnapshot, items []Item) string {

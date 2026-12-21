@@ -17,9 +17,16 @@ class Node {
 const ok = data => ({ok: true, status: 200, data});
 const challenge = {challenge: 'opaque-token', allowed_actions: ['approve', 'deny']};
 const detail = (extra = {}) => ({record_handle: 'HANDLE', sub_principal: 'principal', approval_status: 'pending', required_approvals: 2, votes: [], vote_challenge: challenge, review: {requester: 'client sub=principal', submitted_at: '2026-01-01', reason_label: 'Agent reason', reason: '<script>reason</script>', summary: 'summary', items: [{text_label: 'Display-redacted command', text: '[hidden]', sha256: 'abc', notes: ['route']}], assist: {state: 'ready', summary: '<img onerror=bad>', concerns: ['concern'], effects: ['effect']}, approve_label: 'Approve displayed commands'}, ...extra});
-async function page(script, data, search = '?h=HANDLE', liveData = null) {
+async function page(script, data, search = '?h=HANDLE', liveData = null, storageMap = null) {
   const nodes = new Map(); const gets = []; const liveGets = []; const posts = [];
-  const context = {URLSearchParams, console, location: {search, pathname: '/' + script, href: ''}, document: {
+  const store = storageMap || new Map();
+  const sessionStorage = {
+    getItem: k => (store.has(String(k)) ? store.get(String(k)) : null),
+    setItem: (k, v) => { store.set(String(k), String(v)); },
+    removeItem: k => { store.delete(String(k)); },
+    clear: () => { store.clear(); },
+  };
+  const context = {URLSearchParams, console, sessionStorage, location: {search, pathname: '/' + script, href: ''}, document: {
     getElementById(id) {
       if (!nodes.has(id)) {
         const node = new Node();
@@ -45,7 +52,7 @@ async function page(script, data, search = '?h=HANDLE', liveData = null) {
   };
   vm.runInContext(fs.readFileSync(path.join(assets, script), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
-  return {context, nodes, gets, liveGets, posts, run: code => vm.runInContext(code, context)};
+  return {context, nodes, gets, liveGets, posts, storage: store, run: code => vm.runInContext(code, context)};
 }
 test('v2 detail renders stored review as text and votes with its challenge', async () => {
   const p = await page('request.js', detail());
@@ -895,4 +902,86 @@ test('live revoke handles both section-6 wordings, 401 step-up box, code clearin
   p3.context.postResult = {status: 401, data: {error: 'unauthorized'}};
   await p3.run("revokeLive('2222222222222222')");
   assert.equal(p3.context.location.href, 'login.html');
+});
+
+test('validity cap selection survives 409 view-changed reload, validates option, and clears on decision', async () => {
+  // 1. Choosing 15 s before a 409 "view changed" reload keeps 15 s selected on reload,
+  // re-tap posts validity_cap_seconds: 15 with the refreshed challenge, and success clears sessionStorage.
+  const p = await page('request.js', pickupDetail([60]));
+  const select = p.nodes.get('validity-cap');
+  select.value = '15';
+  if (select.listeners.change) select.listeners.change();
+  assert.equal(p.storage.get('sshgate:validity-cap:HANDLE'), '15');
+
+  p.context.postResult = {status: 409, data: {error: 'view changed'}};
+  p.context.getResult = ok(pickupDetail([60], {vote_challenge: {...challenge, challenge: 'replacement'}}));
+  await p.run("vote('approve')");
+  assert.deepEqual(p.posts[0], {
+    url: '/ui/v2/request/HANDLE/approve',
+    body: {challenge: 'opaque-token', validity_cap_seconds: 15},
+  });
+  assert.equal(select.value, '15');
+  assert.equal(p.storage.get('sshgate:validity-cap:HANDLE'), '15');
+
+  p.context.postResult = ok({decision: 'approved'});
+  p.context.getResult = ok(pickupDetail([60], {approval_status: 'approved', viewer_vote: 'approve'}));
+  await p.run("vote('approve')");
+  assert.deepEqual(p.posts[1], {
+    url: '/ui/v2/request/HANDLE/approve',
+    body: {challenge: 'replacement', validity_cap_seconds: 15},
+  });
+  assert.equal(p.storage.has('sshgate:validity-cap:HANDLE'), false);
+
+  // 2. Works even when the caller sets select.value without firing change before tapping Approve.
+  const pDirect = await page('request.js', pickupDetail([60]));
+  pDirect.nodes.get('validity-cap').value = '30';
+  pDirect.context.postResult = {status: 409, data: {error: 'view changed'}};
+  pDirect.context.getResult = ok(pickupDetail([60], {vote_challenge: {...challenge, challenge: 'refreshed-2'}}));
+  await pDirect.run("vote('approve')");
+  assert.equal(pDirect.nodes.get('validity-cap').value, '30');
+  pDirect.context.postResult = ok({decision: 'pending'});
+  await pDirect.run("vote('approve')");
+  assert.deepEqual(pDirect.posts[1], {
+    url: '/ui/v2/request/HANDLE/approve',
+    body: {challenge: 'refreshed-2', validity_cap_seconds: 30},
+  });
+  assert.equal(pDirect.storage.has('sshgate:validity-cap:HANDLE'), false);
+
+  // 3. Only restore if the saved option still exists after reload.
+  const pMissing = await page('request.js', pickupDetail([300]));
+  pMissing.nodes.get('validity-cap').value = '120';
+  pMissing.context.postResult = {status: 409, data: {error: 'view changed'}};
+  pMissing.context.getResult = ok(pickupDetail([60], {vote_challenge: {...challenge, challenge: 'narrower'}}));
+  await pMissing.run("vote('approve')");
+  assert.equal(pMissing.nodes.get('validity-cap').value, '');
+  assert.equal(pMissing.storage.has('sshgate:validity-cap:HANDLE'), false);
+  pMissing.context.postResult = ok({decision: 'approved'});
+  await pMissing.run("vote('approve')");
+  assert.deepEqual(pMissing.posts[1], {
+    url: '/ui/v2/request/HANDLE/approve',
+    body: {challenge: 'narrower'},
+  });
+
+  // 4. Saved cap is keyed by request id so another request does not inherit it.
+  const shared = new Map();
+  const pA = await page('request.js', pickupDetail([60], {record_handle: 'REQ_A'}), '?h=REQ_A', null, shared);
+  pA.nodes.get('validity-cap').value = '15';
+  if (pA.nodes.get('validity-cap').listeners.change) pA.nodes.get('validity-cap').listeners.change();
+  const pB = await page('request.js', pickupDetail([60], {record_handle: 'REQ_B'}), '?h=REQ_B', null, shared);
+  assert.equal(pB.nodes.get('validity-cap').value, '');
+  assert.equal(shared.get('sshgate:validity-cap:REQ_A'), '15');
+
+  // 5. Resetting to Default clears storage; successful Deny also clears storage.
+  pA.nodes.get('validity-cap').value = '';
+  if (pA.nodes.get('validity-cap').listeners.change) pA.nodes.get('validity-cap').listeners.change();
+  assert.equal(shared.has('sshgate:validity-cap:REQ_A'), false);
+
+  const pDeny = await page('request.js', pickupDetail([60]));
+  pDeny.nodes.get('validity-cap').value = '15';
+  if (pDeny.nodes.get('validity-cap').listeners.change) pDeny.nodes.get('validity-cap').listeners.change();
+  assert.equal(pDeny.storage.get('sshgate:validity-cap:HANDLE'), '15');
+  pDeny.context.postResult = ok({decision: 'denied'});
+  pDeny.context.getResult = ok(pickupDetail([60], {approval_status: 'denied', viewer_vote: 'deny'}));
+  await pDeny.run("vote('deny')");
+  assert.equal(pDeny.storage.has('sshgate:validity-cap:HANDLE'), false);
 });

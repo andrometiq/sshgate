@@ -16,26 +16,59 @@ let viewerHasPasskey = false;
 let pendingStepUpAction = null;
 let pickupSeconds = 0;
 let maxStepTTL = 0;
+const validityCapStorageKey = isV2 && requestID ? 'sshgate:validity-cap:' + requestID : '';
 document.getElementById('request-id').textContent = requestID ? 'Request ' + neutralize(requestID) : 'No request id given';
+
+function readSavedValidityCap() {
+  if (!validityCapStorageKey || typeof sessionStorage === 'undefined') return '';
+  try {
+    return String(sessionStorage.getItem(validityCapStorageKey) || '');
+  } catch (_) {
+    return '';
+  }
+}
+
+function writeSavedValidityCap(value) {
+  if (!validityCapStorageKey || typeof sessionStorage === 'undefined') return;
+  try {
+    const trimmed = String(value || '').trim();
+    if (trimmed === '') sessionStorage.removeItem(validityCapStorageKey);
+    else sessionStorage.setItem(validityCapStorageKey, trimmed);
+  } catch (_) {}
+}
+
+function clearSavedValidityCap() {
+  writeSavedValidityCap('');
+}
 
 function terminal(status) {
   return ['approved', 'denied', 'timeout', 'error', 'expired', 'canceled'].includes(status);
 }
 
-function populateValidityCap() {
+function populateValidityCap(restore) {
   const select = document.getElementById('validity-cap');
   if (!select) return;
   select.textContent = '';
   const presets = isV2 && pickupSeconds > 0 ? v2CapPresets(maxStepTTL) : [];
   if (!presets.length) {
     select.value = '';
+    if (restore) clearSavedValidityCap();
     return;
   }
   select.appendChild(el('option', {value: '', text: 'Default (' + String(maxStepTTL) + ' s)'}));
+  const validValues = new Set(['']);
   for (const sec of presets) {
-    select.appendChild(el('option', {value: String(sec), text: String(sec) + ' s'}));
+    const value = String(sec);
+    validValues.add(value);
+    select.appendChild(el('option', {value, text: value + ' s'}));
   }
-  select.value = '';
+  const saved = restore ? readSavedValidityCap() : '';
+  if (saved && validValues.has(saved)) {
+    select.value = saved;
+  } else {
+    select.value = '';
+    if (restore && saved) clearSavedValidityCap();
+  }
 }
 
 function updateVoteControls() {
@@ -67,7 +100,7 @@ async function load() {
   pendingStepUpAction = null;
   pickupSeconds = 0;
   maxStepTTL = 0;
-  populateValidityCap();
+  populateValidityCap(false);
   updateVoteControls();
   if (!requestID) { setStatus('No request id in the URL.', 'error'); return; }
   const result = await apiGet(requestPath);
@@ -101,7 +134,8 @@ async function load() {
   viewerHasPasskey = Boolean(request.viewer_has_passkey);
   planHash = typeof request.plan_hash === 'string' ? request.plan_hash : '';
   document.getElementById('approve').textContent = isV2 && request.review ? request.review.approve_label : 'Approve';
-  populateValidityCap();
+  if (resolved || voted) clearSavedValidityCap();
+  populateValidityCap(!resolved && !voted);
   updateVoteControls();
   if (resolved) setStatus('This request is already ' + neutralize(request.terminal_reason || request.approval_status || request.status) + '.', '');
   else if (voted) setStatus(request.viewer_vote ? 'Your ' + neutralize(request.viewer_vote) + ' vote is recorded.' : 'Your vote is recorded.', '');
@@ -115,6 +149,7 @@ async function vote(decision, stepUpWebAuthn) {
   if (decision === 'approve' && isV2 && pickupSeconds > 0) {
     const capEl = document.getElementById('validity-cap');
     const rawCap = capEl ? String(capEl.value || '').trim() : '';
+    writeSavedValidityCap(rawCap);
     if (rawCap !== '') {
       const capVal = Number(rawCap);
       if (Number.isInteger(capVal) && v2CapPresets(maxStepTTL).includes(capVal)) {
@@ -160,6 +195,7 @@ async function vote(decision, stepUpWebAuthn) {
     }
     if (result.status === 404) { setStatus('Unknown request.', 'error'); return; }
     if (!result.ok) { setStatus((result.data && result.data.error) || 'Could not record your vote.', 'error'); return; }
+    clearSavedValidityCap();
     pendingStepUpAction = null;
     voted = true;
     const decisionState = result.data.decision;
@@ -227,6 +263,7 @@ async function cancelRequest(stepUpWebAuthn) {
     if (result.status === 403) { setStatus('Only an admin can cancel a request.', 'error'); return; }
     if (result.status === 404) { setStatus('Unknown request.', 'error'); return; }
     if (!result.ok) { setStatus((result.data && result.data.error) || 'Could not cancel the request.', 'error'); return; }
+    clearSavedValidityCap();
     pendingStepUpAction = null;
     await load();
     setStatus('Canceled.', 'ok');
@@ -257,6 +294,8 @@ async function stepUpWithPasskey() {
   else if (action.kind === 'cancel') await cancelRequest(proof);
 }
 
+const validityCapSelect = document.getElementById('validity-cap');
+if (validityCapSelect) validityCapSelect.addEventListener('change', function () { writeSavedValidityCap(validityCapSelect.value); });
 document.getElementById('step-up-passkey').addEventListener('click', function () { stepUpWithPasskey(); });
 document.getElementById('cancel').addEventListener('click', function () { cancelRequest(); });
 document.getElementById('approve').addEventListener('click', function () { vote('approve'); });

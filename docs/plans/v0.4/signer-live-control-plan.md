@@ -1215,3 +1215,10 @@ None open. r1's pickup-window question is ruled as C2.
     `src/gate/cmd/sshgate-gate/xfer_e2e_test.go` (missed in S11 when `BuildTransfer` enabled
     `MintAtPickup: true`) to populate `ClaimAnswer.SignedAt` when `s.plan.MintAtPickup` is set,
     restoring `TestXferE2E_GrepTheLogs` in `make preflight`.
+- **Review round 1 — F2 local `ListLive` ordering ruling:** local `Engine.ListLive()` /
+  `listLive()` (`pkg/signerkit/lifecycle/live.go`) sorts live standing grants
+  (`KindStandingGrant`) ahead of execution-applicable records, preserving the existing
+  shortest-time-left (`TimeLeft`, `ExpiresAt`, `key`) order within each group. Because Telegram
+  `/live` shows at most 20 items (`RevokeSnapshotLimit`), sorting grants first prevents an agent
+  from burying a live standing grant behind 20+ short-lived records. The hosted engine is
+  unchanged because hosted signers serve no standing grants (R8).

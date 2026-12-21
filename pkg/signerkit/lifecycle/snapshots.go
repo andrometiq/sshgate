@@ -387,8 +387,8 @@ func (s *Snapshots) Confirm(admin, id, challenge string) ([]ItemResult, error) {
 // commits Revoke{By: admin} on the snapshot's generation (v0.4 §3.4, R11).
 // Other items in the snapshot remain valid until consumed or the snapshot
 // expires. A refused confirm (unknown, expired, wrong admin or challenge,
-// used item) consumes nothing; once the revoke is attempted the item is used
-// even if the engine refuses it, so a retry needs a fresh /live (fails safe).
+// used item) or a failed revoke consumes nothing; a completed revoke
+// (including a not_live answer) consumes the item.
 func (s *Snapshots) ConfirmRevoke(admin, id, handle, challenge string) (RevokeResult, error) {
 	s.mu.Lock()
 	snap := s.open[id]
@@ -419,7 +419,16 @@ func (s *Snapshots) ConfirmRevoke(admin, id, handle, challenge string) (RevokeRe
 	item.consumed = true
 	engine, key := snap.engine, item.key
 	s.mu.Unlock()
-	return engine.revokeKey(key, admin)
+	res, err := engine.revokeKey(key, admin)
+	if err != nil {
+		s.mu.Lock()
+		if s.open[id] == snap {
+			item.consumed = false
+		}
+		s.mu.Unlock()
+		return RevokeResult{}, err
+	}
+	return res, nil
 }
 
 // cancelItem judges one item under the writer lock, so availability cannot

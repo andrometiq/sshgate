@@ -115,6 +115,7 @@ const (
 // revoke-snapshot tap (v0.4 §3.4, §6).
 type RevokeResult struct {
 	Handle    string
+	Kind      ap.Kind
 	Revoked   bool
 	NotLive   bool
 	Effect    RevokeEffect
@@ -169,7 +170,7 @@ func (e *Engine) revokeKeyLocked(key, by string) (RevokeResult, error) {
 	if err := answerError(answer); err != nil {
 		return RevokeResult{}, err
 	}
-	res := RevokeResult{Handle: ap.RecordHandle(key), At: now.Wall}
+	res := RevokeResult{Handle: ap.RecordHandle(key), Kind: before.Header.Kind, At: now.Wall}
 	if answer.Reason == "not_live" {
 		res.NotLive = true
 		return res, nil

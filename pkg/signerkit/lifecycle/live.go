@@ -21,9 +21,10 @@ type publishedLiveCandidate struct {
 }
 
 // ListLive lists every principal's approved records that are still live at
-// e.now(), sorted by shortest time left first (v0.4 §3.3, R12). It applies
-// pure Clock in memory without mutating records or committing, reads the
-// published cut without taking Engine.mu, and is bounded by the live caps.
+// e.now(), sorted with standing grants first and then shortest time left first
+// (v0.4 §3.3, R12). It applies pure Clock in memory without mutating records or
+// committing, reads the published cut without taking Engine.mu, and is bounded
+// by the live caps.
 func (e *Engine) ListLive() ([]ap.Live, error) {
 	items, err := e.listLive()
 	if err != nil {
@@ -72,6 +73,14 @@ func (e *Engine) listLive() ([]liveEntryWithKey, error) {
 		}
 	}
 	slices.SortFunc(entries, func(a, b liveEntryWithKey) int {
+		aGrant := a.live.Kind == ap.KindStandingGrant
+		bGrant := b.live.Kind == ap.KindStandingGrant
+		if aGrant != bGrant {
+			if aGrant {
+				return -1
+			}
+			return 1
+		}
 		return cmp.Or(
 			cmp.Compare(a.live.TimeLeft, b.live.TimeLeft),
 			a.live.ExpiresAt.Compare(b.live.ExpiresAt),

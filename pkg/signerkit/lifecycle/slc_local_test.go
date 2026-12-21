@@ -336,11 +336,11 @@ func TestListLiveAcrossTwoPrincipalsAndPureClock(t *testing.T) {
 		capSec   int
 		skew     bool
 	}{
+		{bGrant.RecordHandle, ap.LiveGrant, 14*time.Minute + 45*time.Second, 900, false},
+		{aGrant.RecordHandle, ap.LiveGrant, 59*time.Minute + 45*time.Second, 0, false},
 		{aSigned.RecordHandle, ap.LiveSigned, 10 * time.Second, 15, true},
 		{bLegacy.RecordHandle, ap.LiveAwaitingClaim, 25 * time.Second, 0, false},
 		{aPickup.RecordHandle, ap.LiveAwaitingPickup, 45 * time.Second, 0, false},
-		{bGrant.RecordHandle, ap.LiveGrant, 14*time.Minute + 45*time.Second, 900, false},
-		{aGrant.RecordHandle, ap.LiveGrant, 59*time.Minute + 45*time.Second, 0, false},
 	}
 	if len(live) != len(wantOrder) {
 		t.Fatalf("ListLive returned %d items (%+v), want %d", len(live), live, len(wantOrder))
@@ -706,5 +706,164 @@ func TestStartupFutureDatedFlagsFutureMintedAt(t *testing.T) {
 	defer restarted.Close()
 	if got := restarted.FutureDatedAtStartup(); got != 1 {
 		t.Fatalf("FutureDatedAtStartup() = %d, want 1", got)
+	}
+}
+
+type commitHookStore struct {
+	Store
+	mu     sync.Mutex
+	onSave func(key string, rec ap.R1) error
+}
+
+func (s *commitHookStore) Commit(key string, rec ap.R1) error {
+	s.mu.Lock()
+	hook := s.onSave
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(key, rec); err != nil {
+			return err
+		}
+	}
+	return s.Store.Commit(key, rec)
+}
+
+func TestConfirmRevokeRetryAfterStorageFault(t *testing.T) {
+	t.Parallel()
+	base, clock, backing, _ := engineFixture(t)
+	hookStore := &commitHookStore{Store: backing}
+	cfg := base.config
+	cfg.Store = hookStore
+	e, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	_ = clock
+
+	job := submitPickupJobAs(t, e, st.PrincipalA, 1)
+	voteApproveFor(t, e, st.PrincipalA, 1, 0)
+	alreadyRevoked := submitPickupJobAs(t, e, st.PrincipalA, 2)
+	voteApproveFor(t, e, st.PrincipalA, 2, 0)
+	discardedJob := submitPickupJobAs(t, e, st.PrincipalA, 3)
+	voteApproveFor(t, e, st.PrincipalA, 3, 0)
+
+	s := NewSnapshots()
+	snap, err := s.Revoke(e, st.Admin, RevokeSnapshotLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Storage fault on first revoke commit leaves item unconsumed so retry revokes.
+	injected := errors.New("transient storage fault")
+	var faultOnce atomic.Bool
+	faultOnce.Store(true)
+	hookStore.mu.Lock()
+	hookStore.onSave = func(_ string, _ ap.R1) error {
+		if faultOnce.CompareAndSwap(true, false) {
+			return injected
+		}
+		return nil
+	}
+	hookStore.mu.Unlock()
+
+	if _, err := s.ConfirmRevoke(st.Admin, snap.ID, job.RecordHandle, snap.Challenge); !errors.Is(err, injected) {
+		t.Fatalf("first ConfirmRevoke err = %v, want %v", err, injected)
+	}
+	rec, err := backing.Load(ap.RecordKey(st.PrincipalA, st.ID(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Header.RevokedAt != nil {
+		t.Fatalf("record was revoked despite storage fault: %+v", rec.Header.RevokedAt)
+	}
+
+	// Second attempt succeeds and sets revoked_at.
+	res, err := s.ConfirmRevoke(st.Admin, snap.ID, job.RecordHandle, snap.Challenge)
+	if err != nil || !res.Revoked || res.NotLive || res.Kind != ap.KindCommandJob {
+		t.Fatalf("retry ConfirmRevoke = %+v, %v", res, err)
+	}
+	rec, err = backing.Load(ap.RecordKey(st.PrincipalA, st.ID(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Header.RevokedAt == nil {
+		t.Fatal("retry ConfirmRevoke did not persist revoked_at")
+	}
+	// Third attempt is now consumed.
+	_, err = s.ConfirmRevoke(st.Admin, snap.ID, job.RecordHandle, snap.Challenge)
+	refused(t, err, RefusedItemUsed)
+
+	// 2. Completed revoke returning not_live DOES consume the item.
+	if res, err := e.RevokeRecord(alreadyRevoked.RecordHandle, st.Admin); err != nil || !res.Revoked {
+		t.Fatalf("out-of-band RevokeRecord = %+v, %v", res, err)
+	}
+	notLiveRes, err := s.ConfirmRevoke(st.Admin, snap.ID, alreadyRevoked.RecordHandle, snap.Challenge)
+	if err != nil || !notLiveRes.NotLive || notLiveRes.Revoked {
+		t.Fatalf("ConfirmRevoke not_live = %+v, %v", notLiveRes, err)
+	}
+	_, err = s.ConfirmRevoke(st.Admin, snap.ID, alreadyRevoked.RecordHandle, snap.Challenge)
+	refused(t, err, RefusedItemUsed)
+
+	// 3. If the snapshot is discarded while revokeKey fails, ConfirmRevoke does not reopen it.
+	hookStore.mu.Lock()
+	hookStore.onSave = func(_ string, _ ap.R1) error {
+		s.Discard(st.Admin, snap.ID)
+		return injected
+	}
+	hookStore.mu.Unlock()
+	if _, err := s.ConfirmRevoke(st.Admin, snap.ID, discardedJob.RecordHandle, snap.Challenge); !errors.Is(err, injected) {
+		t.Fatalf("ConfirmRevoke during discard err = %v, want %v", err, injected)
+	}
+	_, err = s.ConfirmRevoke(st.Admin, snap.ID, discardedJob.RecordHandle, snap.Challenge)
+	refused(t, err, RefusedUnknown)
+}
+
+func TestListLiveGrantsFirstAboveRevokeSnapshotLimit(t *testing.T) {
+	t.Parallel()
+	e, _, _, _ := engineFixture(t)
+
+	// One 4 h standing grant plus 25 short 60 s pickup jobs auto-approved by it.
+	grant := submitGrant(t, e, 100, st.PrincipalA)
+	voteApproveFor(t, e, st.PrincipalA, 100, 0)
+	for id := 1; id <= 25; id++ {
+		sum := submitPickupJobAs(t, e, st.PrincipalA, id, st.Write(fmt.Sprintf("touch /tmp/job-%d", id), 60))
+		if sum.ApprovalStatus != ap.ApprovalApproved {
+			t.Fatalf("job %d approval_status = %s, want approved", id, sum.ApprovalStatus)
+		}
+	}
+
+	live, err := e.ListLive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live) != 26 {
+		t.Fatalf("ListLive len = %d, want 26", len(live))
+	}
+	if live[0].Kind != ap.KindStandingGrant || live[0].RecordHandle != grant.RecordHandle {
+		t.Fatalf("live[0] = %+v, want standing grant %s first", live[0], grant.RecordHandle)
+	}
+	for i := 1; i < len(live); i++ {
+		if live[i].Kind == ap.KindStandingGrant {
+			t.Fatalf("unexpected standing grant at index %d", i)
+		}
+		if i > 1 && live[i].TimeLeft < live[i-1].TimeLeft {
+			t.Fatalf("non-grant items out of time-left order at %d: %v < %v", i, live[i].TimeLeft, live[i-1].TimeLeft)
+		}
+	}
+
+	s := NewSnapshots()
+	snap, err := s.Revoke(e, st.Admin, RevokeSnapshotLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Items) != RevokeSnapshotLimit || snap.Total != 26 {
+		t.Fatalf("Revoke snapshot items=%d total=%d, want %d/26", len(snap.Items), snap.Total, RevokeSnapshotLimit)
+	}
+	if snap.Items[0].RecordHandle != grant.RecordHandle || snap.Items[0].Kind != ap.KindStandingGrant {
+		t.Fatalf("snapshot item 0 = %+v, want standing grant %s", snap.Items[0], grant.RecordHandle)
+	}
+	res, err := s.ConfirmRevoke(st.Admin, snap.ID, grant.RecordHandle, snap.Challenge)
+	if err != nil || !res.Revoked || res.Kind != ap.KindStandingGrant {
+		t.Fatalf("ConfirmRevoke grant = %+v, %v", res, err)
 	}
 }

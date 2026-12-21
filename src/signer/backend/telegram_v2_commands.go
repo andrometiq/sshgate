@@ -768,7 +768,7 @@ func buildLiveOffer(snap lifecycle.RevokeSnapshot) *liveOfferState {
 	header := fmt.Sprintf("Live approvals: %d.", len(snap.Items))
 	footer := fmt.Sprintf("Tap a button to revoke immediately (valid for %d minutes).", lifecycle.SnapshotTTL/time.Minute)
 	if snap.Total > len(snap.Items) {
-		header = fmt.Sprintf("Live approvals: %d (showing %d, shortest time left first).", snap.Total, len(snap.Items))
+		header = fmt.Sprintf("Live approvals: %d (showing %d, grants first, then shortest time left).", snap.Total, len(snap.Items))
 		footer = fmt.Sprintf("Not shown: %d. Tap a button to revoke immediately (valid for %d minutes).", snap.Total-len(snap.Items), lifecycle.SnapshotTTL/time.Minute)
 	}
 	items := make([]liveOfferItem, len(snap.Items))
@@ -861,6 +861,9 @@ func formatLiveCap(sec int) string {
 }
 
 func revokeResultText(res lifecycle.RevokeResult) string {
+	if res.Kind == ap.KindStandingGrant {
+		return "Revoked. No new commands will be signed under this grant; any already signed stay valid until they expire."
+	}
 	if res.Effect == lifecycle.RevokeEffectSignerCopyErased && !res.SignedAt.IsZero() && !res.ExpiresAt.IsZero() {
 		signedAt := res.SignedAt.UTC()
 		stopBy := res.ExpiresAt.Add(sigwire.MaxClockSkew).UTC()
