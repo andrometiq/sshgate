@@ -1106,3 +1106,21 @@ None open. r1's pickup-window question is ruled as C2.
     `TestMigration9UpgradeCascadeWayBack` (`pkg/signerkit/sqlitestore/migration9_test.go`)
     steps down v11 (`idx_approvals_v2_live`) before v10 and v9's way-back, following
     Migration 10's precedent (`0f12857`).
+- **S8 — additive `jobplan` cap APIs, denial mapping location, and strict legacy/pickup checks:**
+  - To leave every existing K16 and legacy `jobplan`/`executor` test untouched, `Runner` and
+    `TransferRunner` add `HoldWindowsWithCap(sentAt, windows, capSeconds)` and `jobplan` adds
+    `VerifyTransferLegsWithCap(draft, base, capSeconds, sigs)`; `HoldWindows` and
+    `VerifyTransferLegs` delegate with `capSeconds = 0`. `TransferLegs` adds `capSeconds int`
+    (zero-valued for legacy legs so `TestVerifyTransferLegs` struct equality is unchanged) and
+    `TransferRunner.Run` re-verifies with `VerifyTransferLegsWithCap`.
+  - `TestNewDenial_ShapePinned` pins denial class/action/retryable shape (not text) while
+    `TestNewDenial_A13bTextsPinned` pins static `newDenial` strings, so `denial.go` stays
+    untouched. Both S8 denial mappings live in `src/mcp/tools/sync.go`: `ClaimMaterializationError`
+    with `MintReasonRevoked` calls the existing `j.end(VerdictSignerUnreachable, ...)` constructor
+    with the S8 revoked sentence, and Submit `CodeInvalidRequest` appends `"If the signer is older
+    than this client (v0.4), upgrade the signer first."` across command, transfer, and grant
+    submit refusal branches without changing denial classes or shapes.
+  - Both clients (`execute_linux.go` and `sync.go`) refuse non-nil `signed_at` or non-zero
+    `validity_cap_seconds` on legacy drafts (`!MintAtPickup`) as `signer_incompatible`, and
+    executor `acceptSignatures` sets `answer.ValidityCap` so `JobOnAnswer`/`JobNext` and
+    `Runner`/`TransferRunner` all acquire `Held` with nominal `effTTL`.

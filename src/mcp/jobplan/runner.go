@@ -98,8 +98,20 @@ func NewRunner(draft approvalplan.ApprovalDraft, ssh PhasedRunner, registry Curr
 }
 
 func (r *Runner) HoldWindows(sentAt approvalplan.Now, windows []time.Time) error {
+	return r.HoldWindowsWithCap(sentAt, windows, 0)
+}
+
+// HoldWindowsWithCap holds each signed step's window with nominal effTTL =
+// EffectiveTTL(step.SignatureTTLSeconds, capSeconds) (v0.4 SLC-5, SLC-7).
+// A non-zero cap is valid only on pickup drafts and must be in
+// approvalplan.ValidityCapPresetsExec. Repeat calls never renew an acquired
+// window.
+func (r *Runner) HoldWindowsWithCap(sentAt approvalplan.Now, windows []time.Time, capSeconds int) error {
 	if r.released {
 		return errors.New("jobplan: signature set released")
+	}
+	if capSeconds < 0 || (capSeconds > 0 && (!r.draft.MintAtPickup || !slices.Contains(approvalplan.ValidityCapPresetsExec, capSeconds))) {
+		return errors.New("jobplan: invalid validity cap")
 	}
 	if len(windows) != len(r.draft.CommandJob.Steps) {
 		return errors.New("jobplan: invalid signature windows")
@@ -111,7 +123,8 @@ func (r *Runner) HoldWindows(sentAt approvalplan.Now, windows []time.Time) error
 	}
 	for i, s := range r.draft.CommandJob.Steps {
 		if _, exists := r.held[i+1]; s.Route.Signed() && !exists {
-			r.held[i+1] = approvalplan.Acquire(sentAt, windows[i], time.Duration(s.SignatureTTLSeconds)*time.Second)
+			effTTL := approvalplan.EffectiveTTL(s.SignatureTTLSeconds, capSeconds)
+			r.held[i+1] = approvalplan.Acquire(sentAt, windows[i], time.Duration(effTTL)*time.Second)
 		}
 	}
 	return nil

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -386,7 +387,7 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 				a.releaseAuthority()
 				return false, false, err
 			}
-			if err := a.transferRunner.HoldWindows(answer.SentAt, answer.Windows); err != nil {
+			if err := a.transferRunner.HoldWindowsWithCap(answer.SentAt, answer.Windows, answer.ValidityCap); err != nil {
 				a.closeRunners()
 				return false, false, err
 			}
@@ -395,7 +396,7 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 				a.releaseAuthority()
 				return false, false, err
 			}
-			if err := a.runner.HoldWindows(answer.SentAt, answer.Windows); err != nil {
+			if err := a.runner.HoldWindowsWithCap(answer.SentAt, answer.Windows, answer.ValidityCap); err != nil {
 				a.closeRunners()
 				return false, false, err
 			}
@@ -411,21 +412,38 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 // Match every envelope to its frozen step, including its authority window.
 // The remote gate owns cryptographic verification.
 func (a *commandActor) acceptSignatures(job ap.R2, claim approvalwire.ClaimAnswer, answer *ap.SignerAnswer) bool {
-	if claim.DecidedAt == nil {
+	if claim.DecidedAt == nil || claim.DecidedAt.IsZero() {
 		return false
 	}
+	var base time.Time
+	if job.Draft.MintAtPickup {
+		if claim.SignedAt == nil || claim.SignedAt.IsZero() {
+			return false
+		}
+		if claim.ValidityCapSeconds != 0 && !slices.Contains(ap.ValidityCapPresetsExec, claim.ValidityCapSeconds) {
+			return false
+		}
+		base = *claim.SignedAt
+	} else {
+		if claim.SignedAt != nil || claim.ValidityCapSeconds != 0 {
+			return false
+		}
+		base = *claim.DecidedAt
+	}
 	answer.DecidedAt = *claim.DecidedAt
+	answer.ValidityCap = claim.ValidityCapSeconds
 	answer.Windows = make([]time.Time, len(job.Steps))
 	if job.Draft.Transfer != nil {
 		if len(job.Steps) != 1 {
 			return false
 		}
-		legs, err := jobplan.VerifyTransferLegs(job.Draft, *claim.DecidedAt, claim.Signatures)
+		legs, err := jobplan.VerifyTransferLegsWithCap(job.Draft, base, claim.ValidityCapSeconds, claim.Signatures)
 		if err != nil {
 			a.transferLegs = nil
 			return false
 		}
-		answer.Windows[0] = time.Unix(claim.DecidedAt.Unix()+int64(job.Draft.Transfer.SignatureTTLSeconds), 0).UTC()
+		effTTL := ap.EffectiveTTL(job.Draft.Transfer.SignatureTTLSeconds, claim.ValidityCapSeconds)
+		answer.Windows[0] = time.Unix(base.Unix()+int64(effTTL), 0).UTC()
 		clear(a.signatures)
 		a.transferLegs = &legs
 		return true
@@ -444,8 +462,9 @@ func (a *commandActor) acceptSignatures(job ap.R2, claim approvalwire.ClaimAnswe
 		}
 		wire := claim.Signatures[i]
 		signature, payload, err := sigwire.DecodeSigned(wire)
-		end := time.Unix(claim.DecidedAt.Unix()+int64(step.SignatureTTLSeconds), 0).UTC()
-		if err != nil || len(signature) != 64 || payload.Net || payload.Cmd != step.ExactCommand || payload.Host != step.Target.TrustedHostFingerprint || payload.Reveal != (step.Route == ap.RouteSignedReveal) || payload.TS != claim.DecidedAt.Unix() || payload.Exp != end.Unix() {
+		effTTL := ap.EffectiveTTL(step.SignatureTTLSeconds, claim.ValidityCapSeconds)
+		end := time.Unix(base.Unix()+int64(effTTL), 0).UTC()
+		if err != nil || len(signature) != 64 || payload.Net || payload.Cmd != step.ExactCommand || payload.Host != step.Target.TrustedHostFingerprint || payload.Reveal != (step.Route == ap.RouteSignedReveal) || payload.TS != base.Unix() || payload.Exp != end.Unix() {
 			return false
 		}
 		signatures[step.Ordinal] = wire

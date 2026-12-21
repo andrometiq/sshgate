@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,7 +50,8 @@ func boundedStderrHead(stderr []byte) string {
 type TransferLegs struct {
 	sendWire, recvWire, xferID string
 	requestID                  string
-	decidedAt                  time.Time
+	decidedAt                  time.Time // base timestamp: signed_at for pickup drafts, decided_at for legacy drafts
+	capSeconds                 int       // approver validity cap in seconds (0 = uncapped)
 }
 
 // LegMismatch is VerifyTransferLegs' error. Field names the check that failed.
@@ -59,19 +61,38 @@ func (e *LegMismatch) Error() string {
 	return "jobplan: transfer legs disagree with the draft: " + e.Field
 }
 
-// VerifyTransferLegs checks a transfer Claim's envelopes against the draft,
-// in design §3.3's order. Any failure is row T1: the job ends with the
+// VerifyTransferLegs checks a legacy transfer Claim's envelopes against the
+// draft, in design §3.3's order. Any failure is row T1: the job ends with the
 // signer_incompatible outcome before any dial. The gate still verifies the
 // signatures; this only refuses legs that disagree with the draft (O9).
 func VerifyTransferLegs(draft approvalplan.ApprovalDraft, decidedAt time.Time, sigs []string) (TransferLegs, error) {
+	return VerifyTransferLegsWithCap(draft, decidedAt, 0, sigs)
+}
+
+// VerifyTransferLegsWithCap checks a transfer Claim's envelopes against the
+// draft using base (signed_at for a pickup draft, decided_at for a legacy
+// draft) and effTTL = EffectiveTTL(SignatureTTLSeconds, capSeconds) (v0.4
+// SLC-5, SLC-7). A non-zero cap is allowed only on pickup drafts and must be
+// in approvalplan.ValidityCapPresetsExec.
+func VerifyTransferLegsWithCap(draft approvalplan.ApprovalDraft, base time.Time, capSeconds int, sigs []string) (TransferLegs, error) {
 	mismatch := func(field string) (TransferLegs, error) { return TransferLegs{}, &LegMismatch{Field: field} }
 	x := draft.Transfer
 	if draft.Kind != approvalplan.KindTransfer || x == nil {
 		return mismatch("draft")
 	}
+	if base.IsZero() {
+		if draft.MintAtPickup {
+			return mismatch("signed_at")
+		}
+		return mismatch("decided_at")
+	}
+	if capSeconds < 0 || (capSeconds > 0 && (!draft.MintAtPickup || !slices.Contains(approvalplan.ValidityCapPresetsExec, capSeconds))) {
+		return mismatch("validity_cap_seconds")
+	}
 	if len(sigs) != 2 {
 		return mismatch("signatures")
 	}
+	effTTL := approvalplan.EffectiveTTL(x.SignatureTTLSeconds, capSeconds)
 	var payloads [2]sigwire.SigPayload
 	var wires [2]string // re-encoded: no unchecked byte reaches a host
 	for i, leg := range []string{"send", "recv"} {
@@ -88,9 +109,9 @@ func VerifyTransferLegs(draft approvalplan.ApprovalDraft, decidedAt time.Time, s
 			return mismatch(leg + ".net")
 		case p.Reveal:
 			return mismatch(leg + ".reveal")
-		case p.TS != decidedAt.Unix():
+		case p.TS != base.Unix():
 			return mismatch(leg + ".ts")
-		case p.Exp != decidedAt.Unix()+int64(x.SignatureTTLSeconds):
+		case p.Exp != base.Unix()+int64(effTTL):
 			return mismatch(leg + ".exp")
 		}
 		payloads[i] = p
@@ -124,7 +145,7 @@ func VerifyTransferLegs(draft approvalplan.ApprovalDraft, decidedAt time.Time, s
 	case payloads[1].Host != destination:
 		return mismatch("recv.host")
 	}
-	return TransferLegs{sendWire: wires[0], recvWire: wires[1], xferID: recv.XferID, requestID: draft.RequestID, decidedAt: decidedAt}, nil
+	return TransferLegs{sendWire: wires[0], recvWire: wires[1], xferID: recv.XferID, requestID: draft.RequestID, decidedAt: base, capSeconds: capSeconds}, nil
 }
 
 // TransferStepOutcome composes a transfer's two legs into its one step
@@ -244,14 +265,26 @@ func NewTransferRunner(draft approvalplan.ApprovalDraft, ssh PhasedRunner, regis
 // HoldWindows holds the Claim's one window, which both legs share, with both
 // clocks sampled before sending that Claim. A repeat never renews it.
 func (t *TransferRunner) HoldWindows(sentAt approvalplan.Now, windows []time.Time) error {
+	return t.HoldWindowsWithCap(sentAt, windows, 0)
+}
+
+// HoldWindowsWithCap holds the Claim's one window with nominal effTTL =
+// EffectiveTTL(Transfer.SignatureTTLSeconds, capSeconds) (v0.4 SLC-5, SLC-7).
+// A non-zero cap is valid only on pickup drafts and must be in
+// approvalplan.ValidityCapPresetsExec. A repeat never renews it.
+func (t *TransferRunner) HoldWindowsWithCap(sentAt approvalplan.Now, windows []time.Time, capSeconds int) error {
 	if t.released {
 		return errors.New("jobplan: signature set released")
+	}
+	if capSeconds < 0 || (capSeconds > 0 && (!t.draft.MintAtPickup || !slices.Contains(approvalplan.ValidityCapPresetsExec, capSeconds))) {
+		return errors.New("jobplan: invalid validity cap")
 	}
 	if len(windows) != 1 || windows[0].IsZero() {
 		return errors.New("jobplan: invalid signature windows")
 	}
 	if t.held == nil {
-		h := approvalplan.Acquire(sentAt, windows[0], time.Duration(t.draft.Transfer.SignatureTTLSeconds)*time.Second)
+		effTTL := approvalplan.EffectiveTTL(t.draft.Transfer.SignatureTTLSeconds, capSeconds)
+		h := approvalplan.Acquire(sentAt, windows[0], time.Duration(effTTL)*time.Second)
 		t.held = &h
 	}
 	return nil
@@ -301,7 +334,7 @@ func (t *TransferRunner) Run(ctx context.Context, legs TransferLegs, journal Ste
 	if legs.requestID != t.draft.RequestID {
 		return StepExecution{}, &LegMismatch{Field: "request_id"}
 	}
-	if _, err := VerifyTransferLegs(t.draft, legs.decidedAt, []string{legs.sendWire, legs.recvWire}); err != nil {
+	if _, err := VerifyTransferLegsWithCap(t.draft, legs.decidedAt, legs.capSeconds, []string{legs.sendWire, legs.recvWire}); err != nil {
 		return StepExecution{}, err
 	}
 	finish := func(out StepExecution) (StepExecution, error) {

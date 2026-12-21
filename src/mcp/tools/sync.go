@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -305,12 +306,14 @@ func (j *syncJob) refused(err error, call string) syncResult {
 		// transfer the same way (E32, A12). The code cannot tell them apart,
 		// so the text names the remedy for the local case and the hosted one.
 		src, dst := j.draft.Transfer.Source.Target.ServerAlias, j.draft.Transfer.Destination.Target.ServerAlias
-		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user re-runs `sshgate xfer-register <alias>` on their machine for each of them (with `--box-pub '<line>' --id-pub '<line>'` from `sshgate add`, or `sshgate xfer-rotate <alias>` if those lines were not saved; `sshgate xfer-status` shows whether a server holds transfer keys), then you retry. A hosted signer serves no transfers", id, we.Code, src, dst)
+		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user re-runs `sshgate xfer-register <alias>` on their machine for each of them (with `--box-pub '<line>' --id-pub '<line>'` from `sshgate add`, or `sshgate xfer-rotate <alias>` if those lines were not saved; `sshgate xfer-status` shows whether a server holds transfer keys), then you retry. A hosted signer serves no transfers. If the signer is older than this client (v0.4), upgrade the signer first.", id, we.Code, src, dst)
 	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind != approvalplan.KindCommandJob:
 		// The draft passed the signer's own validation here, so this signer
 		// does not serve the kind: the hosted proxy refuses transfers and
 		// grants (E32, A12).
-		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this %s request (%s); nothing ran. A hosted signer serves no transfers or standing grants, and a local signer serves a transfer only between servers registered with it for transfer", id, j.draft.Kind, we.Code)
+		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this %s request (%s); nothing ran. A hosted signer serves no transfers or standing grants, and a local signer serves a transfer only between servers registered with it for transfer. If the signer is older than this client (v0.4), upgrade the signer first.", id, j.draft.Kind, we.Code)
+	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit":
+		return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: the signer refused the %s (%s); nothing ran: %w. If the signer is older than this client (v0.4), upgrade the signer first.", id, call, we.Code, err)}
 	case errors.As(err, &we):
 		class := ""
 		switch we.Code {
@@ -488,6 +491,8 @@ func (j *syncJob) claim(ctx context.Context, end, toW approvalplan.Held) (approv
 		case answer.Status == approvalplan.ClaimExpired:
 			res := j.end(VerdictExpiredUnexecuted, "Approval request %s was approved, but its signatures expired before the signer released them (its audit record was not written in time). Nothing ran. Do not resubmit automatically: ask the user to check the signer, then submit a fresh request, which needs a new approval.", id)
 			return sentAt, answer, j.notDispatched(ctx, res, approvalplan.StepExpiredUnexecuted, "signatures expired before the signer released them"), false
+		case answer.Status == approvalplan.ClaimMaterializationError && answer.Reason == approvalplan.MintReasonRevoked:
+			return sentAt, answer, stop(j.end(VerdictSignerUnreachable, "The approver revoked approval request %s before it ran. Nothing ran. Do not resubmit; ask the user.", id)), false
 		default:
 			return sentAt, answer, stop(j.end(VerdictSignerUnreachable, "approval request %s was approved, but the signer did not release its signatures (claim answered %s %s%s); nothing ran", id, answer.Status, answer.Reason, answer.Class)), false
 		}
@@ -549,7 +554,7 @@ func (j *syncJob) dispatch(ctx context.Context, sentAt approvalplan.Now, claim a
 	}
 	runner, err := jobplan.NewRunner(j.draft, j.r.Phased, j.r.Servers, j.clock, 0)
 	if err == nil {
-		err = runner.HoldWindows(sentAt, windows)
+		err = runner.HoldWindowsWithCap(sentAt, windows, claim.ValidityCapSeconds)
 	}
 	if err != nil {
 		return refused(syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w; nothing ran", id, err)}, "not dispatched")
@@ -583,7 +588,7 @@ func (j *syncJob) dispatchTransfer(ctx context.Context, sentAt approvalplan.Now,
 	refused := func(res syncResult, annotation string) syncResult {
 		return j.notDispatched(ctx, res, approvalplan.StepFailedNotStarted, annotation)
 	}
-	legs, err := j.claimedLegs(claim)
+	legs, windowEnd, err := j.claimedLegs(claim)
 	if err != nil {
 		field := "legs"
 		if lm := (*jobplan.LegMismatch)(nil); errors.As(err, &lm) {
@@ -596,8 +601,7 @@ func (j *syncJob) dispatchTransfer(ctx context.Context, sentAt approvalplan.Now,
 	defer cancel()
 	runner, err := jobplan.NewTransferRunner(j.draft, j.r.Phased, j.r.Servers, j.clock, wake)
 	if err == nil {
-		ttl := time.Duration(j.draft.Transfer.SignatureTTLSeconds) * time.Second
-		err = runner.HoldWindows(sentAt, []time.Time{claim.DecidedAt.Add(ttl)})
+		err = runner.HoldWindowsWithCap(sentAt, []time.Time{windowEnd}, claim.ValidityCapSeconds)
 	}
 	var step jobplan.StepExecution
 	if err == nil {
@@ -613,18 +617,58 @@ func (j *syncJob) dispatchTransfer(ctx context.Context, sentAt approvalplan.Now,
 	return syncResult{summary: j.summary, run: &jobplan.RunResult{Summary: view, Steps: steps}}
 }
 
+// claimTiming resolves the signature timestamp base and validates the validity
+// cap for a ClaimAnswer against draft (v0.4 SLC-5, SLC-7): pickup drafts
+// require a non-zero signed_at and accept an optional preset cap; legacy drafts
+// refuse signed_at and any cap and use decided_at.
+func claimTiming(draft approvalplan.ApprovalDraft, claim approvalwire.ClaimAnswer) (time.Time, bool) {
+	if claim.DecidedAt == nil || claim.DecidedAt.IsZero() {
+		return time.Time{}, false
+	}
+	if draft.MintAtPickup {
+		if claim.SignedAt == nil || claim.SignedAt.IsZero() {
+			return time.Time{}, false
+		}
+		if claim.ValidityCapSeconds != 0 && !slices.Contains(approvalplan.ValidityCapPresetsExec, claim.ValidityCapSeconds) {
+			return time.Time{}, false
+		}
+		return *claim.SignedAt, true
+	}
+	if claim.SignedAt != nil || claim.ValidityCapSeconds != 0 {
+		return time.Time{}, false
+	}
+	return *claim.DecidedAt, true
+}
+
 // claimedLegs accepts a transfer Claim's legs only for the request this call
-// claimed (A13c N1): the Summary it claimed with is its own request's, and
-// the answer's decided_at is that request's decision. The legs and the
-// runner then both come from this call's draft.
-func (j *syncJob) claimedLegs(claim approvalwire.ClaimAnswer) (jobplan.TransferLegs, error) {
+// claimed (A13c N1, v0.4 SLC-7): the Summary it claimed with is its own
+// request's, and the answer's decided_at is that request's decision. The legs
+// and the runner then both come from this call's draft.
+func (j *syncJob) claimedLegs(claim approvalwire.ClaimAnswer) (jobplan.TransferLegs, time.Time, error) {
 	switch {
 	case j.summary.RequestID != j.draft.RequestID:
-		return jobplan.TransferLegs{}, &jobplan.LegMismatch{Field: "request_id"}
+		return jobplan.TransferLegs{}, time.Time{}, &jobplan.LegMismatch{Field: "request_id"}
 	case claim.DecidedAt == nil || j.summary.DecidedAt == nil || !claim.DecidedAt.Equal(*j.summary.DecidedAt):
-		return jobplan.TransferLegs{}, &jobplan.LegMismatch{Field: "decided_at"}
+		return jobplan.TransferLegs{}, time.Time{}, &jobplan.LegMismatch{Field: "decided_at"}
 	}
-	return jobplan.VerifyTransferLegs(j.draft, *claim.DecidedAt, claim.Signatures)
+	var base time.Time
+	if j.draft.MintAtPickup {
+		if claim.SignedAt == nil || claim.SignedAt.IsZero() {
+			return jobplan.TransferLegs{}, time.Time{}, &jobplan.LegMismatch{Field: "signed_at"}
+		}
+		base = *claim.SignedAt
+	} else {
+		if claim.SignedAt != nil {
+			return jobplan.TransferLegs{}, time.Time{}, &jobplan.LegMismatch{Field: "signed_at"}
+		}
+		base = *claim.DecidedAt
+	}
+	legs, err := jobplan.VerifyTransferLegsWithCap(j.draft, base, claim.ValidityCapSeconds, claim.Signatures)
+	if err != nil {
+		return jobplan.TransferLegs{}, time.Time{}, err
+	}
+	effTTL := approvalplan.EffectiveTTL(j.draft.Transfer.SignatureTTLSeconds, claim.ValidityCapSeconds)
+	return legs, time.Unix(base.Unix()+int64(effTTL), 0).UTC(), nil
 }
 
 // transferTimers is a transfer's wake-up site (SA-1 rule 3.4, A13c D11):
@@ -636,15 +680,19 @@ func transferTimers(ctx context.Context) (context.Context, context.CancelFunc, f
 }
 
 // acceptSignatures matches every envelope to its frozen signed step,
-// including its window (the executor's acceptSignatures precedent). The gate
-// verifies the signature itself.
+// including its window (the executor's acceptSignatures precedent, v0.4 SLC-7).
+// The gate verifies the signature itself.
 func (j *syncJob) acceptSignatures(claim approvalwire.ClaimAnswer) ([]time.Time, []string, bool) {
 	steps := j.draft.CommandJob.Steps
 	windows, wires := make([]time.Time, len(steps)), make([]string, len(steps))
 	if j.summary.RequestID != j.draft.RequestID || claim.DecidedAt == nil || j.summary.DecidedAt == nil || !claim.DecidedAt.Equal(*j.summary.DecidedAt) {
 		return nil, nil, false
 	}
-	at := claim.DecidedAt.Unix()
+	base, ok := claimTiming(j.draft, claim)
+	if !ok {
+		return nil, nil, false
+	}
+	at := base.Unix()
 	next := 0
 	for i, step := range steps {
 		if !step.Route.Signed() {
@@ -656,7 +704,8 @@ func (j *syncJob) acceptSignatures(claim approvalwire.ClaimAnswer) ([]time.Time,
 		wire := claim.Signatures[next]
 		next++
 		sig, p, err := sigwire.DecodeSigned(wire)
-		end := at + int64(step.SignatureTTLSeconds)
+		effTTL := approvalplan.EffectiveTTL(step.SignatureTTLSeconds, claim.ValidityCapSeconds)
+		end := at + int64(effTTL)
 		if err != nil || strings.ContainsRune(wire, ' ') || len(sig) != ed25519.SignatureSize || p.Net || p.Cmd != step.ExactCommand ||
 			p.Host != step.Target.TrustedHostFingerprint || p.Reveal != (step.Route == approvalplan.RouteSignedReveal) || p.TS != at || p.Exp != end {
 			return nil, nil, false
