@@ -668,7 +668,8 @@ func (j *syncJob) claimedLegs(claim approvalwire.ClaimAnswer) (jobplan.TransferL
 		return jobplan.TransferLegs{}, time.Time{}, err
 	}
 	effTTL := approvalplan.EffectiveTTL(j.draft.Transfer.SignatureTTLSeconds, claim.ValidityCapSeconds)
-	return legs, time.Unix(base.Unix()+int64(effTTL), 0).UTC(), nil
+	// base keeps its sub-second precision, as the legacy window did (decided_at + ttl).
+	return legs, base.Add(time.Duration(effTTL) * time.Second), nil
 }
 
 // transferTimers is a transfer's wake-up site (SA-1 rule 3.4, A13c D11):
