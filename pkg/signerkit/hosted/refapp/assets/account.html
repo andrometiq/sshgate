@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Passkeys · SSHGate Signer</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <span class="brand">SSHGate Signer</span>
+    <nav><a href="pending.html">Pending</a><a href="audit.html">Audit</a><a class="active" href="account.html">Passkeys</a><a href="#" id="logout">Log out</a></nav>
+  </header>
+  <main>
+    <h1>Passkeys &amp; factors</h1>
+    <p class="sub">Register passkeys for passwordless sign-in and per-action step-up. Policy votes always require TOTP.</p>
+    <p class="status" id="status" aria-live="polite"></p>
+    <section class="card" id="account-info" hidden>
+      <div class="row"><span class="k">operator</span><span id="account-username"></span></div>
+      <div class="row"><span class="k">role</span><span id="account-role"></span></div>
+      <div class="row"><span class="k">TOTP enrolled</span><span id="account-totp"></span></div>
+    </section>
+    <section class="card">
+      <h2>Registered passkeys</h2>
+      <div id="passkey-list"></div>
+    </section>
+    <section class="card" id="delete-panel" hidden>
+      <h2>Remove passkey</h2>
+      <p id="delete-summary"></p>
+      <label for="delete-totp">Step-up confirmation code</label>
+      <input id="delete-totp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+      <div class="actions">
+        <button class="danger" id="delete-with-code" type="button">Confirm remove with code</button>
+        <button class="danger" id="delete-with-passkey" type="button" hidden>Confirm remove with passkey</button>
+        <button id="delete-cancel" type="button">Cancel</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Add a passkey</h2>
+      <p class="sub">Adding a passkey requires fresh step-up verification with your authenticator code or an existing passkey.</p>
+      <label for="enroll-totp">Current 6-digit TOTP code</label>
+      <input id="enroll-totp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+      <div class="actions">
+        <button class="primary" id="enroll-with-code" type="button">Add passkey with code</button>
+        <button id="enroll-with-passkey" type="button" hidden>Add passkey with existing passkey</button>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+  <script src="account.js"></script>
+</body>
+</html>

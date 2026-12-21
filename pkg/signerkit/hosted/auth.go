@@ -113,6 +113,10 @@ type AuthManager struct {
 	// randRead is the entropy source for session/challenge IDs,
 	// overridable in tests; production uses crypto/rand.
 	randRead func([]byte) (int, error)
+
+	// credMu serializes assertion validation and monotonic SignCount updates
+	// so concurrent assertions cannot regress a stored counter.
+	credMu sync.Mutex
 }
 
 // allowsOrigin reports whether origin exactly matches one of the configured
@@ -165,6 +169,9 @@ func NewAuthManager(st store.Store, cfg AuthConfig) (*AuthManager, error) {
 		RPID:          cfg.RPID,
 		RPDisplayName: display,
 		RPOrigins:     cfg.RPOrigins,
+		AuthenticatorSelection: protocol.AuthenticatorSelection{
+			UserVerification: protocol.VerificationRequired,
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("hosted: NewAuthManager: webauthn config: %w", err)
@@ -267,6 +274,10 @@ var ErrAuthFailed = errors.New("hosted: authentication failed")
 // ErrAuthRateLimited is returned when the bounded WebAuthn challenge store
 // refuses another live ceremony. Routes map it to 429.
 var ErrAuthRateLimited = errors.New("hosted: authentication rate limited")
+
+// ErrNoPasskeys is returned by BeginStepUp when the account has no registered
+// WebAuthn credentials.
+var ErrNoPasskeys = errors.New("hosted: no passkeys registered")
 
 // ErrTOTPLocked means the account's wrong-code bucket for the class is empty:
 // every code, right or wrong, is refused until a try returns. Routes map it
@@ -431,12 +442,15 @@ func (m *AuthManager) loadWAUser(ctx context.Context, userID string) (*waUser, e
 	return &waUser{id: u.ID, name: u.Username, creds: creds}, nil
 }
 
-// BeginRegistration starts a passkey registration ceremony for userID.
-// It returns the credential-creation options to hand the browser
+// BeginRegistration starts a passkey registration ceremony for userID bound
+// to sessionID. It returns the credential-creation options to hand the browser
 // (json-encodable) plus an opaque challengeID the client MUST return on
 // FinishRegistration so the server can pair the response with the right
 // challenge. The challenge is held in the short-lived in-memory store.
-func (m *AuthManager) BeginRegistration(ctx context.Context, userID string) (*protocol.CredentialCreation, string, error) {
+func (m *AuthManager) BeginRegistration(ctx context.Context, userID, sessionID string) (*protocol.CredentialCreation, string, error) {
+	if sessionID == "" {
+		return nil, "", errors.New("hosted: BeginRegistration: empty session_id")
+	}
 	user, err := m.loadWAUser(ctx, userID)
 	if err != nil {
 		return nil, "", err
@@ -446,7 +460,7 @@ func (m *AuthManager) BeginRegistration(ctx context.Context, userID string) (*pr
 		return nil, "", fmt.Errorf("hosted: BeginRegistration: %w", err)
 	}
 	now := m.now()
-	id, err := m.challenges.put(session, ceremonyRegister, userID, now, now.Add(m.cfg.ChallengeTTL), m.newID)
+	id, err := m.challenges.put(session, ceremonyRegister, userID, sessionID, now, now.Add(m.cfg.ChallengeTTL), m.newID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -455,13 +469,13 @@ func (m *AuthManager) BeginRegistration(ctx context.Context, userID string) (*pr
 
 // FinishRegistration completes a passkey registration: it parses the
 // authenticator response from body, validates it against the stored
-// challenge, and on success persists the resulting credential via
-// AddCredential. challengeID is the handle returned by BeginRegistration.
-// The credential is stored as an opaque JSON blob (the lib's
-// webauthn.Credential), with credential_id as the lookup key.
-func (m *AuthManager) FinishRegistration(ctx context.Context, userID, challengeID string, body []byte) (*store.Credential, error) {
+// challenge (and matching sessionID), and on success persists the resulting
+// credential via AddCredential. challengeID is the handle returned by
+// BeginRegistration. The credential is stored as an opaque JSON blob (the
+// lib's webauthn.Credential), with credential_id as the lookup key.
+func (m *AuthManager) FinishRegistration(ctx context.Context, userID, sessionID, challengeID string, body []byte) (*store.Credential, error) {
 	entry, ok := m.challenges.take(challengeID, m.now())
-	if !ok || entry.ceremony != ceremonyRegister || entry.userID != userID {
+	if !ok || entry.ceremony != ceremonyRegister || entry.userID != userID || sessionID == "" || entry.sessionID != sessionID {
 		return nil, ErrAuthFailed
 	}
 	user, err := m.loadWAUser(ctx, userID)
@@ -470,6 +484,9 @@ func (m *AuthManager) FinishRegistration(ctx context.Context, userID, challengeI
 	}
 	parsed, err := protocol.ParseCredentialCreationResponseBody(bytes.NewReader(body))
 	if err != nil {
+		return nil, ErrAuthFailed
+	}
+	if !parsed.Response.AttestationObject.AuthData.Flags.UserVerified() {
 		return nil, ErrAuthFailed
 	}
 	cred, err := m.wa.CreateCredential(user, *entry.session, parsed)
@@ -500,48 +517,100 @@ func (m *AuthManager) BeginLogin(ctx context.Context, userID string) (*protocol.
 	if err != nil {
 		return nil, "", err
 	}
-	options, session, err := m.wa.BeginLogin(user)
+	options, session, err := m.wa.BeginLogin(user, webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		return nil, "", fmt.Errorf("hosted: BeginLogin: %w", err)
 	}
 	now := m.now()
-	id, err := m.challenges.put(session, ceremonyLogin, userID, now, now.Add(m.cfg.ChallengeTTL), m.newID)
+	id, err := m.challenges.put(session, ceremonyLogin, userID, "", now, now.Add(m.cfg.ChallengeTTL), m.newID)
 	if err != nil {
 		return nil, "", err
 	}
 	return options, id, nil
 }
 
-// FinishLogin completes a passkey assertion: it parses the response,
-// validates it against the stored challenge + the user's registered
-// credentials, and on success returns the matched credential. It does
-// NOT issue a session — that is the route's call (a login route issues
-// one; a step-up route just wants the boolean success). challengeID is
-// the handle from BeginLogin.
-//
-// On a successful assertion the credential's signature counter may have
-// advanced; we persist the updated credential blob so a future assertion
-// sees the new counter (clone/replay detection). A persistence failure
-// after a valid assertion is surfaced as an error, not swallowed.
+// FinishLogin completes a passkey login assertion: it parses the response,
+// validates it against the stored login challenge + the user's registered
+// credentials, enforces UV=true and rejects CloneWarning, and updates the
+// stored signature counter monotonically.
 func (m *AuthManager) FinishLogin(ctx context.Context, userID, challengeID string, body []byte) (*webauthn.Credential, error) {
-	entry, ok := m.challenges.take(challengeID, m.now())
-	if !ok || entry.ceremony != ceremonyLogin || entry.userID != userID {
-		return nil, ErrAuthFailed
+	return m.finishAssertion(ctx, ceremonyLogin, userID, "", challengeID, body)
+}
+
+// BeginStepUp starts a session-bound passkey step-up assertion ceremony
+// (ceremonyStepUp) for an already-authenticated operator. Returns ErrNoPasskeys
+// if the account has no registered passkeys.
+func (m *AuthManager) BeginStepUp(ctx context.Context, userID, sessionID string) (*protocol.CredentialAssertion, string, error) {
+	if sessionID == "" {
+		return nil, "", errors.New("hosted: BeginStepUp: empty session_id")
 	}
 	user, err := m.loadWAUser(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	if len(user.creds) == 0 {
+		return nil, "", ErrNoPasskeys
+	}
+	options, session, err := m.wa.BeginLogin(user, webauthn.WithUserVerification(protocol.VerificationRequired))
+	if err != nil {
+		return nil, "", fmt.Errorf("hosted: BeginStepUp: %w", err)
+	}
+	ttl := m.cfg.ChallengeTTL
+	if ttl > 2*time.Minute {
+		ttl = 2 * time.Minute
+	}
+	now := m.now()
+	id, err := m.challenges.put(session, ceremonyStepUp, userID, sessionID, now, now.Add(ttl), m.newID)
+	if err != nil {
+		return nil, "", err
+	}
+	return options, id, nil
+}
+
+// FinishStepUp completes a session-bound passkey step-up assertion. It rejects
+// login and registration challenges, cross-session challenges, UP-only
+// responses without UV, and cloned authenticators. It never consults or mutates
+// totp_lockout (ruling R-L3).
+func (m *AuthManager) FinishStepUp(ctx context.Context, userID, sessionID, challengeID string, body []byte) (*webauthn.Credential, error) {
+	return m.finishAssertion(ctx, ceremonyStepUp, userID, sessionID, challengeID, body)
+}
+
+// DeleteCredential removes one registered passkey owned by userID via the
+// store's atomic last-factor-preserving deletion.
+func (m *AuthManager) DeleteCredential(ctx context.Context, userID string, id int64) error {
+	return m.store.DeleteCredential(ctx, userID, id)
+}
+
+func (m *AuthManager) finishAssertion(ctx context.Context, kind ceremonyKind, userID, sessionID, challengeID string, body []byte) (*webauthn.Credential, error) {
+	entry, ok := m.challenges.take(challengeID, m.now())
+	if !ok || entry.ceremony != kind || entry.userID != userID {
+		return nil, ErrAuthFailed
+	}
+	if kind == ceremonyStepUp && (sessionID == "" || entry.sessionID != sessionID) {
+		return nil, ErrAuthFailed
 	}
 	parsed, err := protocol.ParseCredentialRequestResponseBody(bytes.NewReader(body))
 	if err != nil {
 		return nil, ErrAuthFailed
 	}
+	if !parsed.Response.AuthenticatorData.Flags.UserVerified() {
+		return nil, ErrAuthFailed
+	}
+	m.credMu.Lock()
+	defer m.credMu.Unlock()
+	user, err := m.loadWAUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	cred, err := m.wa.ValidateLogin(user, *entry.session, parsed)
 	if err != nil {
 		return nil, ErrAuthFailed
 	}
-	// Persist the (possibly counter-advanced) credential so replay /
-	// clone detection works across assertions.
+	if cred.Authenticator.CloneWarning {
+		return nil, ErrAuthFailed
+	}
+	// Persist the (possibly counter-advanced) credential monotonically so
+	// replay / clone detection works across assertions.
 	if err := m.updateCredential(ctx, userID, cred); err != nil {
 		return nil, err
 	}
@@ -549,26 +618,31 @@ func (m *AuthManager) FinishLogin(ctx context.Context, userID, challengeID strin
 }
 
 // updateCredential rewrites the stored blob for the credential the
-// assertion matched, preserving the advanced signature counter. It
-// matches by raw credential_id. A missing match is a no-op (the
-// credential was just validated against the loaded set, so it should
-// exist; we do not fabricate a row).
+// assertion matched, preserving the advanced signature counter monotonically.
+// Caller holds m.credMu.
 func (m *AuthManager) updateCredential(ctx context.Context, userID string, cred *webauthn.Credential) error {
 	rows, err := m.store.ListCredentials(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("hosted: updateCredential: list: %w", err)
 	}
-	blob, err := json.Marshal(cred)
-	if err != nil {
-		return fmt.Errorf("hosted: updateCredential: marshal: %w", err)
-	}
 	for _, row := range rows {
-		if bytes.Equal(row.CredentialID, cred.ID) {
-			if err := m.store.UpdateCredential(ctx, row.ID, blob); err != nil {
-				return fmt.Errorf("hosted: updateCredential: store: %w", err)
-			}
-			return nil
+		if !bytes.Equal(row.CredentialID, cred.ID) {
+			continue
 		}
+		var stored webauthn.Credential
+		if err := json.Unmarshal(row.Blob, &stored); err == nil {
+			if cred.Authenticator.SignCount < stored.Authenticator.SignCount {
+				cred.Authenticator.SignCount = stored.Authenticator.SignCount
+			}
+		}
+		blob, err := json.Marshal(cred)
+		if err != nil {
+			return fmt.Errorf("hosted: updateCredential: marshal: %w", err)
+		}
+		if err := m.store.UpdateCredential(ctx, row.ID, blob); err != nil {
+			return fmt.Errorf("hosted: updateCredential: store: %w", err)
+		}
+		return nil
 	}
 	return nil
 }
@@ -693,29 +767,31 @@ func (m *AuthManager) newID() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
-// ceremonyKind distinguishes a registration challenge from a login
-// challenge so a register response cannot be replayed against a login
-// challenge slot (or vice versa).
+// ceremonyKind distinguishes registration, login, and step-up challenges so a
+// response from one ceremony can never be replayed against another.
 type ceremonyKind int
 
 const (
 	ceremonyRegister ceremonyKind = iota
 	ceremonyLogin
+	ceremonyStepUp
 )
 
 // challengeEntry is one in-flight ceremony's server-side state.
 type challengeEntry struct {
-	session  *webauthn.SessionData
-	ceremony ceremonyKind
-	userID   string
-	expires  time.Time
+	session   *webauthn.SessionData
+	ceremony  ceremonyKind
+	userID    string
+	sessionID string
+	expires   time.Time
 }
 
 // challengeStore is a tiny, mutex-guarded, in-memory map of in-flight
 // WebAuthn challenges. It is deliberately ephemeral: a server restart
 // drops in-flight ceremonies (the client just re-begins), and entries are
-// single-use (take removes them) and time-bounded. v2.1 may move this to
-// the DB for multi-instance deploys; the interface stays the same.
+// single-use (take removes them) and time-bounded. Step-up challenges hold
+// their own global and per-user sub-caps so they can never starve login or
+// registration ceremonies.
 type challengeStore struct {
 	mu sync.Mutex
 	m  map[string]challengeEntry
@@ -723,6 +799,7 @@ type challengeStore struct {
 
 const (
 	maxActiveChallenges        = 4096
+	maxStepUpChallenges        = 1024
 	maxActiveChallengesPerUser = 8
 )
 
@@ -734,7 +811,7 @@ func newChallengeStore() *challengeStore {
 // handle. now is the wall clock; expiresAt is when the entry lapses. It
 // opportunistically sweeps already-expired entries so the map does not
 // grow unbounded under abandoned ceremonies.
-func (c *challengeStore) put(session *webauthn.SessionData, kind ceremonyKind, userID string, now, expiresAt time.Time, mintID func() (string, error)) (string, error) {
+func (c *challengeStore) put(session *webauthn.SessionData, kind ceremonyKind, userID, sessionID string, now, expiresAt time.Time, mintID func() (string, error)) (string, error) {
 	id, err := mintID()
 	if err != nil {
 		return "", err
@@ -742,19 +819,26 @@ func (c *challengeStore) put(session *webauthn.SessionData, kind ceremonyKind, u
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sweepLocked(now)
-	if len(c.m) >= maxActiveChallenges {
-		return "", ErrAuthRateLimited
-	}
-	perUser := 0
+	isStepUp := kind == ceremonyStepUp
+	groupTotal := 0
+	groupPerUser := 0
 	for _, e := range c.m {
+		if (e.ceremony == ceremonyStepUp) != isStepUp {
+			continue
+		}
+		groupTotal++
 		if e.userID == userID {
-			perUser++
+			groupPerUser++
 		}
 	}
-	if perUser >= maxActiveChallengesPerUser {
+	globalCap := maxActiveChallenges
+	if isStepUp {
+		globalCap = maxStepUpChallenges
+	}
+	if groupTotal >= globalCap || groupPerUser >= maxActiveChallengesPerUser {
 		return "", ErrAuthRateLimited
 	}
-	c.m[id] = challengeEntry{session: session, ceremony: kind, userID: userID, expires: expiresAt}
+	c.m[id] = challengeEntry{session: session, ceremony: kind, userID: userID, sessionID: sessionID, expires: expiresAt}
 	return id, nil
 }
 

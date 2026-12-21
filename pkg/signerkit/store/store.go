@@ -282,6 +282,12 @@ type Store interface {
 	// no row has that id.
 	UpdateCredential(ctx context.Context, id int64, blob []byte) error
 
+	// DeleteCredential atomically removes the passkey with rowid id owned by
+	// userID, refusing with ErrLastFactor when deleting it would leave the
+	// user with neither a TOTP secret nor any remaining passkey. Returns
+	// ErrNotFound when no matching credential exists for userID.
+	DeleteCredential(ctx context.Context, userID string, id int64) error
+
 	// --- TOTP ---
 
 	// SetTOTP sets (or replaces) the user's TOTP secret. At most one
@@ -377,6 +383,10 @@ var ErrVoteConflict = errors.New("store: conflicting duplicate vote")
 // ErrRequestResolved means a vote claim raced with or followed a terminal
 // transition. No vote row was inserted.
 var ErrRequestResolved = errors.New("store: request already resolved")
+
+// ErrLastFactor means removing a credential would leave the account with no
+// remaining authentication factor (neither TOTP nor another passkey).
+var ErrLastFactor = errors.New("store: cannot remove last authentication factor")
 
 // LegacyResolver is an optional extension for hosted v1 expiry and admin cancel.
 // Both methods return whether the pending-only CAS won and all preserved votes

@@ -225,10 +225,13 @@ func (h *HumanAPI) registerHumanRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /auth/webauthn/login/begin", h.withPublicAuthLimit(h.handleWebAuthnLoginBegin))
 	mux.HandleFunc("POST /auth/webauthn/login/finish", h.withPublicAuthLimit(h.handleWebAuthnLoginFinish))
 
-	// --- auth: session-gated (enroll a factor / log out while logged in) ---
+	// --- auth: session-gated (enroll/manage a factor / step-up / log out) ---
 	mux.Handle("POST /auth/totp/enroll", h.withSessionAuthLimit(h.handleTOTPEnroll))
 	mux.Handle("POST /auth/webauthn/register/begin", h.withSessionAuthLimit(h.handleWebAuthnRegisterBegin))
 	mux.Handle("POST /auth/webauthn/register/finish", h.withSessionAuthLimit(h.handleWebAuthnRegisterFinish))
+	mux.Handle("POST /auth/webauthn/stepup/begin", h.withSessionAuthLimit(h.handleWebAuthnStepUpBegin))
+	mux.Handle("GET /auth/webauthn/credentials", h.withSession(h.handleWebAuthnCredentialsList))
+	mux.Handle("POST /auth/webauthn/credentials/{id}/delete", h.withSessionAuthLimit(h.handleWebAuthnCredentialDelete))
 	mux.Handle("POST /auth/logout", h.withSessionMutation(h.handleLogout))
 
 	// --- ui: all session-gated ---
@@ -292,33 +295,78 @@ func (h *HumanAPI) handleLogin(w http.ResponseWriter, r *http.Request) {
 	h.issueSessionCookie(w, r, user.ID)
 }
 
-// enrollmentAuthRequest carries a fresh proof of an EXISTING factor. HTTP
-// self-bootstrap is deliberately absent: the first factor is provisioned
-// out-of-band by the operator/deployer, after which factor additions and
-// rotations require this step-up.
-type enrollmentAuthRequest struct {
-	CurrentTOTP string `json:"current_totp"`
+// webAuthnStepUpPayload carries a completed browser passkey assertion from
+// POST /auth/webauthn/stepup/begin for inline per-action step-up.
+type webAuthnStepUpPayload struct {
+	ChallengeID string          `json:"challenge_id"`
+	Response    json.RawMessage `json:"response"`
 }
 
-// handleTOTPEnroll rotates a TOTP secret only after a fresh proof of the
-// existing TOTP factor. A session alone is insufficient: a stolen long-lived
-// cookie must not be able to replace every factor. Users with no factor must
-// be bootstrapped out-of-band; the reference app intentionally has no
-// self-enrollment flow.
+// enrollmentAuthRequest carries a fresh proof of an EXISTING factor (TOTP or
+// passkey). HTTP self-bootstrap is deliberately absent: the first factor is
+// provisioned out-of-band by the operator/deployer, after which factor
+// additions and rotations require this step-up.
+type enrollmentAuthRequest struct {
+	CurrentTOTP    string                 `json:"current_totp,omitempty"`
+	StepUpWebAuthn *webAuthnStepUpPayload `json:"step_up_webauthn,omitempty"`
+}
+
+// deleteCredentialRequest carries fresh step-up proof (TOTP or passkey) for
+// removing a registered passkey.
+type deleteCredentialRequest struct {
+	StepUpTOTP     string                 `json:"step_up_totp,omitempty"`
+	StepUpWebAuthn *webAuthnStepUpPayload `json:"step_up_webauthn,omitempty"`
+}
+
+func (h *HumanAPI) verifyWebAuthnStepUp(ctx context.Context, userID string, payload *webAuthnStepUpPayload) error {
+	if payload == nil || payload.ChallengeID == "" || len(payload.Response) == 0 {
+		return ErrAuthFailed
+	}
+	session, _ := ctx.Value(voteSessionContextKey{}).(voteSession)
+	_, err := h.Auth.FinishStepUp(ctx, userID, session.ID, payload.ChallengeID, payload.Response)
+	return err
+}
+
+// requireFactorStepUp verifies a fresh factor proof (TOTP or passkey) for
+// factor-management routes (totp/enroll, webauthn/register/begin,
+// webauthn/credentials/{id}/delete). Cancel grace NEVER covers factor changes.
+func (h *HumanAPI) requireFactorStepUp(w http.ResponseWriter, r *http.Request, userID, totpCode string, webauthn *webAuthnStepUpPayload) bool {
+	if totpCode != "" && webauthn != nil {
+		writeJSONError(w, http.StatusBadRequest, "supply only one step-up method")
+		return false
+	}
+	if webauthn != nil {
+		if err := h.verifyWebAuthnStepUp(r.Context(), userID, webauthn); err != nil {
+			writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
+			return false
+		}
+		return true
+	}
+	if totpCode == "" {
+		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
+		return false
+	}
+	if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, totpCode); err != nil {
+		if h.totpRefused(w, r, userID, err) {
+			return false
+		}
+		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
+		return false
+	}
+	return true
+}
+
+// handleTOTPEnroll rotates a TOTP secret only after a fresh proof of an
+// existing factor (TOTP or passkey). A session alone is insufficient: a stolen
+// long-lived cookie must not be able to replace every factor. Users with no
+// factor must be bootstrapped out-of-band; the reference app intentionally has
+// no self-enrollment flow.
 func (h *HumanAPI) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, userID string) {
 	var auth enrollmentAuthRequest
 	if !decodeJSON(w, r, &auth) {
 		return
 	}
-	if auth.CurrentTOTP == "" {
-		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
-		return
-	}
-	if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {
-		if h.totpRefused(w, r, userID, err) {
-			return
-		}
-		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
+	if !h.requireFactorStepUp(w, r, userID, auth.CurrentTOTP, auth.StepUpWebAuthn) {
 		return
 	}
 	user, err := h.Store.GetUser(r.Context(), userID)
@@ -384,18 +432,11 @@ func (h *HumanAPI) handleWebAuthnRegisterBegin(w http.ResponseWriter, r *http.Re
 	if !decodeJSON(w, r, &auth) {
 		return
 	}
-	if auth.CurrentTOTP == "" {
-		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
+	if !h.requireFactorStepUp(w, r, userID, auth.CurrentTOTP, auth.StepUpWebAuthn) {
 		return
 	}
-	if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {
-		if h.totpRefused(w, r, userID, err) {
-			return
-		}
-		writeJSONError(w, http.StatusUnauthorized, "factor step-up required")
-		return
-	}
-	options, challengeID, err := h.Auth.BeginRegistration(r.Context(), userID)
+	session, _ := r.Context().Value(voteSessionContextKey{}).(voteSession)
+	options, challengeID, err := h.Auth.BeginRegistration(r.Context(), userID, session.ID)
 	if err != nil {
 		if errors.Is(err, ErrAuthRateLimited) {
 			writeRateLimited(w)
@@ -420,8 +461,8 @@ type webauthnFinishRequest struct {
 }
 
 // handleWebAuthnRegisterFinish (session-gated) completes registration:
-// validates the authenticator response against the stored challenge and
-// persists the credential for the logged-in operator.
+// validates the authenticator response against the stored session-bound
+// challenge and persists the credential for the logged-in operator.
 func (h *HumanAPI) handleWebAuthnRegisterFinish(w http.ResponseWriter, r *http.Request, userID string) {
 	var req webauthnFinishRequest
 	if !decodeJSON(w, r, &req) {
@@ -431,7 +472,8 @@ func (h *HumanAPI) handleWebAuthnRegisterFinish(w http.ResponseWriter, r *http.R
 		writeJSONError(w, http.StatusBadRequest, "challenge_id and response are required")
 		return
 	}
-	if _, err := h.Auth.FinishRegistration(r.Context(), userID, req.ChallengeID, req.Response); err != nil {
+	session, _ := r.Context().Value(voteSessionContextKey{}).(voteSession)
+	if _, err := h.Auth.FinishRegistration(r.Context(), userID, session.ID, req.ChallengeID, req.Response); err != nil {
 		if errors.Is(err, ErrAuthFailed) {
 			writeJSONError(w, http.StatusUnauthorized, "registration failed")
 			return
@@ -440,6 +482,142 @@ func (h *HumanAPI) handleWebAuthnRegisterFinish(w http.ResponseWriter, r *http.R
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"registered": true})
+}
+
+// handleWebAuthnStepUpBegin (session-gated, read-only) starts a session-bound
+// WebAuthn step-up assertion ceremony (ceremonyStepUp) for inline step-up on
+// approve, deny, cancel, deny-all, or factor changes.
+func (h *HumanAPI) handleWebAuthnStepUpBegin(w http.ResponseWriter, r *http.Request, userID string) {
+	var body struct{}
+	if r.ContentLength != 0 && !decodeJSON(w, r, &body) {
+		return
+	}
+	session, _ := r.Context().Value(voteSessionContextKey{}).(voteSession)
+	options, challengeID, err := h.Auth.BeginStepUp(r.Context(), userID, session.ID)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrNoPasskeys):
+			writeJSONError(w, http.StatusBadRequest, "no passkeys registered")
+		case errors.Is(err, ErrAuthRateLimited):
+			writeRateLimited(w)
+		default:
+			writeJSONError(w, http.StatusInternalServerError, "begin step-up")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"challenge_id": challengeID,
+		"options":      options,
+	})
+}
+
+type uiCredentialItem struct {
+	ID                 int64     `json:"id"`
+	CredentialIDPrefix string    `json:"credential_id_prefix"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
+// handleWebAuthnCredentialsList (session-gated, read-only) lists the signed-in
+// operator's registered passkeys without exposing raw credential blobs.
+func (h *HumanAPI) handleWebAuthnCredentialsList(w http.ResponseWriter, r *http.Request, userID string) {
+	ctx := r.Context()
+	user, err := h.Store.GetUser(ctx, userID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "load user")
+		return
+	}
+	_, totpErr := h.Store.GetTOTP(ctx, userID)
+	if totpErr != nil && !errors.Is(totpErr, store.ErrNotFound) {
+		writeJSONError(w, http.StatusInternalServerError, "load totp")
+		return
+	}
+	creds, err := h.Store.ListCredentials(ctx, userID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "list credentials")
+		return
+	}
+	items := make([]uiCredentialItem, 0, len(creds))
+	for _, c := range creds {
+		n := len(c.CredentialID)
+		if n > 4 {
+			n = 4
+		}
+		items = append(items, uiCredentialItem{
+			ID:                 c.ID,
+			CredentialIDPrefix: hex.EncodeToString(c.CredentialID[:n]),
+			CreatedAt:          c.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"username":    user.Username,
+		"role":        string(user.Role),
+		"has_totp":    totpErr == nil,
+		"credentials": items,
+	})
+}
+
+// handleWebAuthnCredentialDelete (session-gated) removes one registered
+// passkey after verifying existence, last-factor safety, and fresh factor
+// step-up (TOTP or passkey; always required regardless of RequireStepUp).
+func (h *HumanAPI) handleWebAuthnCredentialDelete(w http.ResponseWriter, r *http.Request, userID string) {
+	ctx := r.Context()
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid credential id")
+		return
+	}
+	var req deleteCredentialRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.StepUpTOTP != "" && req.StepUpWebAuthn != nil {
+		writeJSONError(w, http.StatusBadRequest, "supply only one step-up method")
+		return
+	}
+	// Pre-check ownership and factor count before spending step-up.
+	creds, err := h.Store.ListCredentials(ctx, userID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "list credentials")
+		return
+	}
+	found := false
+	for _, c := range creds {
+		if c.ID == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		writeJSONError(w, http.StatusNotFound, "unknown credential")
+		return
+	}
+	_, totpErr := h.Store.GetTOTP(ctx, userID)
+	if totpErr != nil && !errors.Is(totpErr, store.ErrNotFound) {
+		writeJSONError(w, http.StatusInternalServerError, "load totp")
+		return
+	}
+	if errors.Is(totpErr, store.ErrNotFound) && len(creds) <= 1 {
+		writeJSONError(w, http.StatusConflict, "cannot remove last authentication factor")
+		return
+	}
+	if !h.requireFactorStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn) {
+		return
+	}
+	if err := h.Auth.DeleteCredential(ctx, userID, id); err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeJSONError(w, http.StatusNotFound, "unknown credential")
+		case errors.Is(err, store.ErrLastFactor):
+			writeJSONError(w, http.StatusConflict, "cannot remove last authentication factor")
+		default:
+			writeJSONError(w, http.StatusInternalServerError, "delete credential")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"deleted": true,
+		"id":      id,
+	})
 }
 
 // webauthnLoginBeginRequest is the POST /auth/webauthn/login/begin body:
@@ -575,6 +753,9 @@ type uiRequestSummary struct {
 	// ViewerCanCancel is the detail view's hint that the viewer is an admin and
 	// the row is pending; the cancel route enforces the role itself.
 	ViewerCanCancel bool `json:"viewer_can_cancel,omitempty"`
+	// ViewerHasPasskey is set only by the HTTP handler wrapper (never inside
+	// summarizeWithSalt) so the UI knows whether to offer passkey step-up.
+	ViewerHasPasskey bool `json:"viewer_has_passkey,omitempty"`
 }
 
 // uiCommand is the per-command render-integrity view. It surfaces the
@@ -770,11 +951,12 @@ func (h *HumanAPI) handleUIPending(w http.ResponseWriter, r *http.Request, userI
 	}
 	_, isAdmin := h.viewerRole(r.Context(), userID)
 	response := map[string]interface{}{
-		"pending":           out,
-		"has_more":          hasMore,
-		"v2_pending":        v2,
-		"v2_has_more":       more,
-		"viewer_can_cancel": isAdmin,
+		"pending":            out,
+		"has_more":           hasMore,
+		"v2_pending":         v2,
+		"v2_has_more":        more,
+		"viewer_can_cancel":  isAdmin,
+		"viewer_has_passkey": h.viewerHasPasskey(r.Context(), userID),
 	}
 	if more {
 		response["v2_next_cursor"] = cursor
@@ -824,6 +1006,9 @@ func (h *HumanAPI) handleUIRequest(w http.ResponseWriter, r *http.Request, userI
 	}
 	sum.VoteChallenge = &challenge
 	sum.ViewerCanCancel = row.Status == store.StatusPending && isAdmin
+	if row.Status == store.StatusPending {
+		sum.ViewerHasPasskey = h.viewerHasPasskey(r.Context(), userID)
+	}
 	writeJSON(w, http.StatusOK, sum)
 }
 
@@ -877,6 +1062,7 @@ type uiV2Request struct {
 	Execution         *uiV2Execution       `json:"execution,omitempty"`
 	VoteChallenge     *voteChallenge       `json:"vote_challenge,omitempty"`
 	ViewerCanCancel   bool                 `json:"viewer_can_cancel,omitempty"`
+	ViewerHasPasskey  bool                 `json:"viewer_has_passkey,omitempty"`
 }
 
 // uiV2Execution is the E49 execution view. Label says where it came from:
@@ -938,7 +1124,15 @@ func (h *HumanAPI) handleUIV2Request(w http.ResponseWriter, r *http.Request, use
 	out.VoteChallenge = &challenge
 	out.Execution = h.executionV2(row)
 	out.ViewerCanCancel = isAdmin
+	if row.Record.Header.Decision == nil {
+		out.ViewerHasPasskey = h.viewerHasPasskey(r.Context(), userID)
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *HumanAPI) viewerHasPasskey(ctx context.Context, userID string) bool {
+	creds, err := h.Store.ListCredentials(ctx, userID)
+	return err == nil && len(creds) > 0
 }
 
 // viewerRole is display only: vote actions go to operators, the cancel hint to
@@ -992,15 +1186,13 @@ func renderUIV2(row *sqlitestore.V2Row) (uiV2Request, error) {
 	return out, nil
 }
 
-// voteRequest is the body of approve/deny. step_up carries an optional
-// fresh TOTP code for a per-action step-up; when HumanAPIConfig.
-// RequireStepUp is set, a missing/invalid code is a 401 BEFORE the vote
-// is cast. (A passkey step-up is performed via the login ceremony and
-// then referenced — out of scope for the single POST; v2.1 ties an
-// asserted-recently token here.)
+// voteRequest is the body of approve/deny. step_up_totp or step_up_webauthn
+// carries an optional fresh step-up proof; when HumanAPIConfig.RequireStepUp
+// is set, a missing/invalid proof is a 401 BEFORE the vote is cast.
 type voteRequest struct {
-	Challenge  string `json:"challenge"`
-	StepUpTOTP string `json:"step_up_totp,omitempty"`
+	Challenge      string                 `json:"challenge"`
+	StepUpTOTP     string                 `json:"step_up_totp,omitempty"`
+	StepUpWebAuthn *webAuthnStepUpPayload `json:"step_up_webauthn,omitempty"`
 }
 
 // handleUIApprove records an APPROVE vote from the session operator,
@@ -1054,7 +1246,7 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 			}
 			return ap.Tick{}, ap.Inputs{}, nil
 		})
-		if h.voteV2Error(w, err, false) {
+		if h.voteV2Error(w, err, "") {
 			return
 		}
 		if answer.Noise || rec.Header.Decision != nil {
@@ -1117,6 +1309,10 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 	if r.ContentLength != 0 && !decodeJSON(w, r, &req) {
 		return
 	}
+	if req.StepUpTOTP != "" && req.StepUpWebAuthn != nil {
+		writeJSONError(w, http.StatusBadRequest, "supply only one step-up method")
+		return
+	}
 	if req.Challenge == "" {
 		writeJSONError(w, http.StatusBadRequest, "challenge is required")
 		return
@@ -1146,7 +1342,7 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 			}
 			return ap.Tick{}, ap.Inputs{}, nil
 		})
-		if h.voteV2Error(w, err, false) {
+		if h.voteV2Error(w, err, "") {
 			return
 		}
 		if checked.Header.Decision != nil {
@@ -1171,19 +1367,31 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 		if !h.allowSignedIn(w, userID, "vote") {
 			return
 		}
-		if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {
-			if h.totpRefused(w, r, userID, err) {
+		if req.StepUpWebAuthn != nil {
+			if err := h.verifyWebAuthnStepUp(ctx, userID, req.StepUpWebAuthn); err != nil {
+				if isV2 && IsApprovalBusy(err) {
+					writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+				} else {
+					writeJSONError(w, http.StatusUnauthorized, "step-up required")
+				}
 				return
 			}
-			// A busy code survives only from before COMMIT, so no step was spent.
-			if isV2 && IsApprovalBusy(err) {
-				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
-			} else {
-				writeJSONError(w, http.StatusUnauthorized, "step-up required")
+			authn = string(StepUpWebAuthn)
+		} else {
+			if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {
+				if h.totpRefused(w, r, userID, err) {
+					return
+				}
+				// A busy code survives only from before COMMIT, so no step was spent.
+				if isV2 && IsApprovalBusy(err) {
+					writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+				} else {
+					writeJSONError(w, http.StatusUnauthorized, "step-up required")
+				}
+				return
 			}
-			return
+			authn = string(StepUpTOTP)
 		}
-		authn = string(StepUpTOTP)
 	}
 	if isV2 {
 		vote.Authn = authn
@@ -1199,7 +1407,11 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 			vote.Hosted.Refusal = h.verifyVoteChallenge(ctx, binding, req.Challenge, now.Wall)
 			return vote, ap.Inputs{}, nil
 		})
-		if h.voteV2Error(w, err, h.Cfg.RequireStepUp) {
+		spentAuthn := ""
+		if h.Cfg.RequireStepUp {
+			spentAuthn = authn
+		}
+		if h.voteV2Error(w, err, spentAuthn) {
 			return
 		}
 		if answer.Noise {
@@ -1324,7 +1536,7 @@ func (h *HumanAPI) auditLegacyResolved(ctx context.Context, row *store.Request, 
 	h.auditLegacyVote(ctx, row, operator, decision, authn, "vote_refused{"+reason+"}")
 }
 
-func (h *HumanAPI) voteV2Error(w http.ResponseWriter, err error, spent bool) bool {
+func (h *HumanAPI) voteV2Error(w http.ResponseWriter, err error, spentAuthn string) bool {
 	if err == nil {
 		return false
 	}
@@ -1333,7 +1545,11 @@ func (h *HumanAPI) voteV2Error(w http.ResponseWriter, err error, spent bool) boo
 		writeJSONError(w, http.StatusForbidden, "operator role required")
 	} else if errors.As(err, &coded) && coded.Code == ap.CodeBusy {
 		message := "busy — retry"
-		if spent {
+		switch spentAuthn {
+		case string(StepUpWebAuthn):
+			message = "busy — retry with a fresh passkey check"
+		case "":
+		default:
 			message = "busy — retry with a fresh code"
 		}
 		writeJSONError(w, http.StatusServiceUnavailable, message)

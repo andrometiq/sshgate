@@ -305,6 +305,84 @@ func TestCredentials_CRUD(t *testing.T) {
 	}
 }
 
+func TestDeleteCredentialLastFactorAndConcurrency(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	mustUser(t, db, "u1", "alice")
+	mustUser(t, db, "u2", "bob")
+
+	// Missing or invalid id returns ErrNotFound.
+	if err := db.DeleteCredential(ctx, "u1", 999); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("delete missing = %v, want ErrNotFound", err)
+	}
+
+	// Single passkey without TOTP cannot be deleted (ErrLastFactor).
+	c1 := &store.Credential{UserID: "u1", CredentialID: []byte("cred-only"), Blob: []byte("blob-1")}
+	if err := db.AddCredential(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteCredential(ctx, "u1", c1.ID); !errors.Is(err, store.ErrLastFactor) {
+		t.Fatalf("delete last passkey without TOTP = %v, want ErrLastFactor", err)
+	}
+	// Wrong owner gets ErrNotFound, never ErrLastFactor.
+	if err := db.DeleteCredential(ctx, "u2", c1.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("delete other user's cred = %v, want ErrNotFound", err)
+	}
+
+	// With TOTP enrolled, deleting the sole passkey succeeds.
+	if err := db.SetTOTP(ctx, "u1", "JBSWY3DPEHPK3PXP"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteCredential(ctx, "u1", c1.ID); err != nil {
+		t.Fatalf("delete passkey with TOTP = %v", err)
+	}
+	if creds, err := db.ListCredentials(ctx, "u1"); err != nil || len(creds) != 0 {
+		t.Fatalf("remaining creds = %d, err=%v", len(creds), err)
+	}
+
+	// Concurrent deletes of a factorless-if-both-removed pair (2 passkeys, no TOTP):
+	// atomic IMMEDIATE tx guarantees exactly 1 succeeds and 1 gets ErrLastFactor.
+	p1 := &store.Credential{UserID: "u2", CredentialID: []byte("bob-1"), Blob: []byte("b1")}
+	p2 := &store.Credential{UserID: "u2", CredentialID: []byte("bob-2"), Blob: []byte("b2")}
+	if err := db.AddCredential(ctx, p1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddCredential(ctx, p2); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		wg        sync.WaitGroup
+		deleted   atomic.Int32
+		lastFact  atomic.Int32
+		startGate = make(chan struct{})
+	)
+	for _, id := range []int64{p1.ID, p2.ID} {
+		wg.Add(1)
+		go func(credID int64) {
+			defer wg.Done()
+			<-startGate
+			err := db.DeleteCredential(ctx, "u2", credID)
+			switch {
+			case err == nil:
+				deleted.Add(1)
+			case errors.Is(err, store.ErrLastFactor):
+				lastFact.Add(1)
+			default:
+				t.Errorf("unexpected error deleting %d: %v", credID, err)
+			}
+		}(id)
+	}
+	close(startGate)
+	wg.Wait()
+	if deleted.Load() != 1 || lastFact.Load() != 1 {
+		t.Fatalf("concurrent delete counts: deleted=%d lastFactor=%d, want 1, 1", deleted.Load(), lastFact.Load())
+	}
+	if creds, err := db.ListCredentials(ctx, "u2"); err != nil || len(creds) != 1 {
+		t.Fatalf("u2 creds after concurrent delete = %d, err=%v; want 1", len(creds), err)
+	}
+}
+
 // --- totp ---
 
 func TestTOTP_SetGetReplace(t *testing.T) {

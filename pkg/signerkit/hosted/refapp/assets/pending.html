@@ -9,7 +9,7 @@
 <body>
   <header>
     <span class="brand">SSHGate Signer</span>
-    <nav><a class="active" href="pending.html">Pending</a><a href="audit.html">Audit</a><a href="#" id="logout">Log out</a></nav>
+    <nav><a class="active" href="pending.html">Pending</a><a href="audit.html">Audit</a><a href="account.html">Passkeys</a><a href="#" id="logout">Log out</a></nav>
   </header>
   <main>
     <h1>Pending requests</h1>
@@ -26,6 +26,9 @@
       <section id="deny-all-step-up" hidden>
         <label for="deny-all-step-up-code">Step-up confirmation code</label>
         <input id="deny-all-step-up-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+        <div class="actions" id="deny-all-passkey-row" hidden>
+          <button id="deny-all-passkey" type="button">Verify with passkey</button>
+        </div>
         <p class="sub">Bulk cancel always requires fresh step-up verification.</p>
       </section>
       <div class="actions">

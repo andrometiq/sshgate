@@ -6,6 +6,7 @@ let moreV1 = true;
 let moreV2 = true;
 let loading = false;
 let viewerCanCancel = false;
+let viewerHasPasskey = false;
 let hasV2Pending = false;
 let denyAllSnapshot = null;
 let denyAllBusy = false;
@@ -16,11 +17,15 @@ function updateDenyAllControls() {
   const panel = document.getElementById('deny-all-panel');
   const confirmBtn = document.getElementById('deny-all-confirm');
   const cancelBtn = document.getElementById('deny-all-cancel');
+  const pkRow = document.getElementById('deny-all-passkey-row');
+  const pkBtn = document.getElementById('deny-all-passkey');
   if (actions) actions.hidden = !viewerCanCancel || !hasV2Pending || Boolean(denyAllSnapshot);
   if (openBtn) openBtn.disabled = denyAllBusy;
   if (panel) panel.hidden = !denyAllSnapshot;
   if (confirmBtn) confirmBtn.disabled = denyAllBusy || !denyAllSnapshot;
   if (cancelBtn) cancelBtn.disabled = denyAllBusy;
+  if (pkRow) pkRow.hidden = !viewerHasPasskey;
+  if (pkBtn) pkBtn.disabled = denyAllBusy || !denyAllSnapshot || !viewerHasPasskey;
 }
 
 function resetDenyAll() {
@@ -102,12 +107,13 @@ async function openDenyAll() {
   }
 }
 
-async function confirmDenyAll() {
+async function confirmDenyAll(stepUpWebAuthn) {
   if (denyAllBusy || !denyAllSnapshot) return;
   const codeEl = document.getElementById('deny-all-step-up-code');
   const code = codeEl ? codeEl.value.trim() : '';
   const body = {snapshot_id: denyAllSnapshot.snapshot_id, challenge: denyAllSnapshot.challenge};
-  if (code) body.step_up_totp = code;
+  if (stepUpWebAuthn) body.step_up_webauthn = stepUpWebAuthn;
+  else if (code) body.step_up_totp = code;
   denyAllBusy = true;
   updateDenyAllControls();
   setStatus('Canceling pending approvals…', '');
@@ -167,7 +173,10 @@ async function load(reset) {
     if (reset) list.textContent = '';
     const rows = includeV1 && result.data && Array.isArray(result.data.pending) ? result.data.pending : [];
     const v2Rows = includeV2 && result.data && Array.isArray(result.data.v2_pending) ? result.data.v2_pending : [];
-    if (reset) viewerCanCancel = Boolean(result.data && result.data.viewer_can_cancel);
+    if (reset) {
+      viewerCanCancel = Boolean(result.data && result.data.viewer_can_cancel);
+      viewerHasPasskey = Boolean(result.data && result.data.viewer_has_passkey);
+    }
     if (v2Rows.length) hasV2Pending = true;
     if (reset && !rows.length && !v2Rows.length) list.appendChild(el('div', {class: 'empty', text: 'No pending requests.'}));
     for (const row of rows) {
@@ -205,10 +214,30 @@ async function load(reset) {
   } finally { loading = false; }
 }
 
+async function confirmDenyAllWithPasskey() {
+  if (denyAllBusy || !denyAllSnapshot || !viewerHasPasskey) return;
+  denyAllBusy = true;
+  updateDenyAllControls();
+  setStatus('Waiting for your passkey…', '');
+  let proof;
+  try {
+    proof = await webauthnStepUp();
+  } catch (error) {
+    setStatus((error && error.message) || 'Passkey verification failed.', 'error');
+    denyAllBusy = false;
+    updateDenyAllControls();
+    return;
+  }
+  denyAllBusy = false;
+  updateDenyAllControls();
+  await confirmDenyAll(proof);
+}
+
 document.getElementById('refresh').addEventListener('click', function () { load(true); });
 document.getElementById('load-more').addEventListener('click', function () { load(false); });
 document.getElementById('deny-all-open').addEventListener('click', function () { openDenyAll(); });
 document.getElementById('deny-all-confirm').addEventListener('click', function () { confirmDenyAll(); });
+document.getElementById('deny-all-passkey').addEventListener('click', function () { confirmDenyAllWithPasskey(); });
 document.getElementById('deny-all-cancel').addEventListener('click', function () { resetDenyAll(); setStatus('', ''); });
 document.getElementById('logout').addEventListener('click', function (event) { event.preventDefault(); logout(); });
 load(true);

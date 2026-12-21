@@ -674,8 +674,8 @@
     "name": "adml-stepup-busy-fresh",
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/hosted/human_handlers.go",
-    "old": "if isV2 && IsApprovalBusy(err) {\n\t\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry\")",
-    "new": "if isV2 && IsApprovalBusy(err) {\n\t\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry with a fresh code\")",
+    "old": "// A busy code survives only from before COMMIT, so no step was spent.\n\t\t\t\tif isV2 && IsApprovalBusy(err) {\n\t\t\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry\")",
+    "new": "// A busy code survives only from before COMMIT, so no step was spent.\n\t\t\t\tif isV2 && IsApprovalBusy(err) {\n\t\t\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry with a fresh code\")",
     "red": [
       {
         "test": "TestHumanVoteStepUpContention/attempt",
@@ -792,8 +792,8 @@
     "name": "adml-lock-map-vote",
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/hosted/human_handlers.go",
-    "old": "if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {\n\t\t\tif h.totpRefused(w, r, userID, err) {",
-    "new": "if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {\n\t\t\tif false && h.totpRefused(w, r, userID, err) {",
+    "old": "if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {\n\t\t\t\tif h.totpRefused(w, r, userID, err) {",
+    "new": "if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {\n\t\t\t\tif false && h.totpRefused(w, r, userID, err) {",
     "red": [
       {
         "test": "TestTOTPClassPerRoute",
@@ -926,8 +926,8 @@
     "name": "adml-cancel-v1-no-stepup",
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/hosted/human_cancel.go",
-    "old": "if h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, body.StepUpTOTP, false) {",
-    "new": "if false && h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, body.StepUpTOTP, false) {",
+    "old": "if h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, body.StepUpTOTP, body.StepUpWebAuthn, false) {",
+    "new": "if false && h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, body.StepUpTOTP, body.StepUpWebAuthn, false) {",
     "red": [
       {
         "test": "TestCancelStepUpRequired/v1",
@@ -945,7 +945,7 @@
     "name": "adml-cancel-v2-no-stepup",
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/hosted/human_cancel.go",
-    "old": "if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, true) {",
+    "old": "if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn, true) {",
     "new": "if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) {",
     "red": [
       {
@@ -1021,8 +1021,8 @@
     "name": "adml-cancel-busy-message",
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/hosted/human_cancel.go",
-    "old": "if busyIs503 && IsApprovalBusy(err) {\n\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry\")",
-    "new": "if false && busyIs503 && IsApprovalBusy(err) {\n\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry\")",
+    "old": "// A busy code survives only from before COMMIT, so no step was spent.\n\t\t\tif busyIs503 && IsApprovalBusy(err) {\n\t\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry\")",
+    "new": "// A busy code survives only from before COMMIT, so no step was spent.\n\t\t\tif false && busyIs503 && IsApprovalBusy(err) {\n\t\t\t\twriteJSONError(w, http.StatusServiceUnavailable, \"busy — retry\")",
     "red": [
       {
         "test": "TestCancelV2BusyAroundStepUp",
@@ -1116,8 +1116,8 @@
     "name": "adml-cancel-probe-always",
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/hosted/human_cancel.go",
-    "old": "if h.Cfg.RequireStepUp {\n\t\tif !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, true) {\n\t\t\treturn\n\t\t}\n\t}",
-    "new": "if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) {\n\t\treturn\n\t}\n\tif h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, req.StepUpTOTP, true) {\n\t\treturn\n\t}",
+    "old": "if h.Cfg.RequireStepUp {\n\t\tif !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn, true) {\n\t\t\treturn\n\t\t}\n\t}",
+    "new": "if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) {\n\t\treturn\n\t}\n\tif h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn, true) {\n\t\treturn\n\t}",
     "red": [
       {
         "test": "TestCancelStepUpOffIsUnchanged",
@@ -1173,8 +1173,8 @@
     "name": "adml-grace-covers-enroll",
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/hosted/human_handlers.go",
-    "old": "func (h *HumanAPI) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, userID string) {\n\tvar auth enrollmentAuthRequest\n\tif !decodeJSON(w, r, &auth) {\n\t\treturn\n\t}\n\tif auth.CurrentTOTP == \"\" {\n\t\twriteJSONError(w, http.StatusUnauthorized, \"factor step-up required\")\n\t\treturn\n\t}\n\tif _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {\n\t\tif h.totpRefused(w, r, userID, err) {\n\t\t\treturn\n\t\t}\n\t\twriteJSONError(w, http.StatusUnauthorized, \"factor step-up required\")\n\t\treturn\n\t}",
-    "new": "func (h *HumanAPI) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, userID string) {\n\tvar auth enrollmentAuthRequest\n\tif !decodeJSON(w, r, &auth) {\n\t\treturn\n\t}\n\tif sess, _ := r.Context().Value(voteSessionContextKey{}).(voteSession); !h.cancelGrace.live(sess.ID) {\n\t\tif auth.CurrentTOTP == \"\" {\n\t\t\twriteJSONError(w, http.StatusUnauthorized, \"factor step-up required\")\n\t\t\treturn\n\t\t}\n\t\tif _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, auth.CurrentTOTP); err != nil {\n\t\t\tif h.totpRefused(w, r, userID, err) {\n\t\t\t\treturn\n\t\t\t}\n\t\t\twriteJSONError(w, http.StatusUnauthorized, \"factor step-up required\")\n\t\t\treturn\n\t\t}\n\t}",
+    "old": "func (h *HumanAPI) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, userID string) {\n\tvar auth enrollmentAuthRequest\n\tif !decodeJSON(w, r, &auth) {\n\t\treturn\n\t}\n\tif !h.requireFactorStepUp(w, r, userID, auth.CurrentTOTP, auth.StepUpWebAuthn) {\n\t\treturn\n\t}",
+    "new": "func (h *HumanAPI) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, userID string) {\n\tvar auth enrollmentAuthRequest\n\tif !decodeJSON(w, r, &auth) {\n\t\treturn\n\t}\n\tif sess, _ := r.Context().Value(voteSessionContextKey{}).(voteSession); !h.cancelGrace.live(sess.ID) {\n\t\tif !h.requireFactorStepUp(w, r, userID, auth.CurrentTOTP, auth.StepUpWebAuthn) {\n\t\t\treturn\n\t\t}\n\t}",
     "red": [
       {
         "test": "TestCancelGraceScope",

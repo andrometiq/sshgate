@@ -12,6 +12,8 @@ let submitting = false;
 let canCancel = false;
 let cancelArmed = false;
 let planHash = '';
+let viewerHasPasskey = false;
+let pendingStepUpAction = null;
 document.getElementById('request-id').textContent = requestID ? 'Request ' + neutralize(requestID) : 'No request id given';
 
 function terminal(status) {
@@ -28,12 +30,18 @@ function updateVoteControls() {
   const cancel = document.getElementById('cancel');
   cancel.disabled = submitting;
   cancel.textContent = cancelArmed ? 'Confirm cancel' : 'Cancel request';
+  const pkRow = document.getElementById('step-up-passkey-row');
+  if (pkRow) pkRow.hidden = !viewerHasPasskey;
+  const pkBtn = document.getElementById('step-up-passkey');
+  if (pkBtn) pkBtn.disabled = submitting || !viewerHasPasskey || !pendingStepUpAction;
 }
 
 async function load() {
   voteChallenge = null;
   canCancel = false;
   cancelArmed = false;
+  viewerHasPasskey = false;
+  pendingStepUpAction = null;
   updateVoteControls();
   if (!requestID) { setStatus('No request id in the URL.', 'error'); return; }
   const result = await apiGet(requestPath);
@@ -61,6 +69,7 @@ async function load() {
   voted = voted || Boolean(request.viewer_vote);
   voteChallenge = request.vote_challenge || null;
   canCancel = Boolean(request.viewer_can_cancel);
+  viewerHasPasskey = Boolean(request.viewer_has_passkey);
   planHash = typeof request.plan_hash === 'string' ? request.plan_hash : '';
   document.getElementById('approve').textContent = isV2 && request.review ? request.review.approve_label : 'Approve';
   updateVoteControls();
@@ -68,11 +77,12 @@ async function load() {
   else if (voted) setStatus(request.viewer_vote ? 'Your ' + neutralize(request.viewer_vote) + ' vote is recorded.' : 'Your vote is recorded.', '');
 }
 
-async function vote(decision) {
+async function vote(decision, stepUpWebAuthn) {
   if ((decision === 'approve' && displayFailed) || resolved || voted || submitting || !voteChallenge || !voteChallenge.allowed_actions.includes(decision)) return;
   const code = document.getElementById('step-up-code').value.trim();
   const body = {challenge: voteChallenge.challenge};
-  if (code) body.step_up_totp = code;
+  if (stepUpWebAuthn) body.step_up_webauthn = stepUpWebAuthn;
+  else if (code) body.step_up_totp = code;
   submitting = true;
   updateVoteControls();
   setStatus('Submitting…', '');
@@ -82,24 +92,32 @@ async function vote(decision) {
     // would be resent stale and count as a wrong one.
     if (!(result.status === 503 && result.data && result.data.error === 'busy — retry')) document.getElementById('step-up-code').value = '';
     if (result.status === 401 && result.data && result.data.error === 'step-up required') {
+      pendingStepUpAction = {kind: 'vote', decision};
       document.getElementById('step-up').hidden = false;
       setStatus('Step-up required: enter your 6-digit code and submit again.', 'error');
       return;
     }
     if (result.status === 401) { gotoLogin(); return; }
     if (result.status === 409) {
+      pendingStepUpAction = null;
       setStatus((result.data && result.data.error) || 'This request was already resolved.', 'error');
       await load();
       return;
     }
     if (result.status === 503 && result.data && typeof result.data.error === 'string' && result.data.error.startsWith('busy')) {
-      const fresh = result.data.error === 'busy — retry with a fresh code';
-      if (fresh) document.getElementById('step-up').hidden = false;
-      setStatus('The signer is busy — tap again.' + (fresh ? ' Wait for the next authenticator code.' : ''), 'error');
+      const freshCode = result.data.error === 'busy — retry with a fresh code';
+      const freshPasskey = result.data.error === 'busy — retry with a fresh passkey check';
+      if (freshCode || freshPasskey) {
+        pendingStepUpAction = {kind: 'vote', decision};
+        document.getElementById('step-up').hidden = false;
+      }
+      const suffix = freshPasskey ? ' Verify with your passkey again.' : (freshCode ? ' Wait for the next authenticator code.' : '');
+      setStatus('The signer is busy — tap again.' + suffix, 'error');
       return;
     }
     if (result.status === 404) { setStatus('Unknown request.', 'error'); return; }
     if (!result.ok) { setStatus((result.data && result.data.error) || 'Could not record your vote.', 'error'); return; }
+    pendingStepUpAction = null;
     voted = true;
     const decisionState = result.data.decision;
     await load();
@@ -114,15 +132,16 @@ async function vote(decision) {
 
 // Admin cancel: the first click arms, the second sends. The server enforces
 // the admin role; the hint only shows the control. With step-up on, a cancel
-// needs a code unless one was verified in this session in the last five
-// minutes; a 401 shows the code box and keeps the control armed.
-async function cancelRequest() {
+// needs a proof unless one was verified in this session in the last five
+// minutes; a 401 shows the step-up box and keeps the control armed.
+async function cancelRequest(stepUpWebAuthn) {
   if (resolved || submitting || !canCancel) return;
-  if (!cancelArmed) { cancelArmed = true; updateVoteControls(); return; }
+  if (!cancelArmed && !stepUpWebAuthn) { cancelArmed = true; updateVoteControls(); return; }
   cancelArmed = false;
   const code = document.getElementById('step-up-code').value.trim();
   const body = isV2 ? {plan_hash: planHash} : {};
-  if (code) body.step_up_totp = code;
+  if (stepUpWebAuthn) body.step_up_webauthn = stepUpWebAuthn;
+  else if (code) body.step_up_totp = code;
   submitting = true;
   updateVoteControls();
   setStatus('Canceling…', '');
@@ -131,6 +150,7 @@ async function cancelRequest() {
     // As for votes, only "busy — retry" leaves the code unspent.
     if (!(result.status === 503 && result.data && result.data.error === 'busy — retry')) document.getElementById('step-up-code').value = '';
     if (result.status === 401 && result.data && result.data.error === 'step-up required') {
+      pendingStepUpAction = {kind: 'cancel'};
       document.getElementById('step-up').hidden = false;
       cancelArmed = true;
       setStatus('Step-up required: enter your 6-digit code and press Confirm cancel.', 'error');
@@ -142,6 +162,7 @@ async function cancelRequest() {
       return;
     }
     if (result.status === 409) {
+      pendingStepUpAction = null;
       setStatus((result.data && result.data.error) || 'This request was already resolved.', 'error');
       await load();
       return;
@@ -149,6 +170,7 @@ async function cancelRequest() {
     if (result.status === 403) { setStatus('Only an admin can cancel a request.', 'error'); return; }
     if (result.status === 404) { setStatus('Unknown request.', 'error'); return; }
     if (!result.ok) { setStatus((result.data && result.data.error) || 'Could not cancel the request.', 'error'); return; }
+    pendingStepUpAction = null;
     await load();
     setStatus('Canceled.', 'ok');
   } finally {
@@ -157,6 +179,28 @@ async function cancelRequest() {
   }
 }
 
+async function stepUpWithPasskey() {
+  if (submitting || !viewerHasPasskey || !pendingStepUpAction) return;
+  const action = pendingStepUpAction;
+  submitting = true;
+  updateVoteControls();
+  setStatus('Waiting for your passkey…', '');
+  let proof;
+  try {
+    proof = await webauthnStepUp();
+  } catch (error) {
+    setStatus((error && error.message) || 'Passkey verification failed.', 'error');
+    submitting = false;
+    updateVoteControls();
+    return;
+  }
+  submitting = false;
+  updateVoteControls();
+  if (action.kind === 'vote') await vote(action.decision, proof);
+  else if (action.kind === 'cancel') await cancelRequest(proof);
+}
+
+document.getElementById('step-up-passkey').addEventListener('click', function () { stepUpWithPasskey(); });
 document.getElementById('cancel').addEventListener('click', function () { cancelRequest(); });
 document.getElementById('approve').addEventListener('click', function () { vote('approve'); });
 document.getElementById('deny').addEventListener('click', function () { vote('deny'); });

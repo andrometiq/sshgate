@@ -233,6 +233,56 @@ func (s *DB) UpdateCredential(ctx context.Context, id int64, blob []byte) error 
 	return nil
 }
 
+// DeleteCredential implements Store.DeleteCredential. Existence, last-factor
+// preservation, and deletion run in one IMMEDIATE transaction so concurrent
+// deletes of a user's last two passkeys can never leave an account factorless.
+func (s *DB) DeleteCredential(ctx context.Context, userID string, id int64) error {
+	if userID == "" || id <= 0 {
+		return store.ErrNotFound
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("delete credential %d: begin: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var exists int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT 1 FROM webauthn_credentials WHERE id = ? AND user_id = ?
+	`, id, userID).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		return fmt.Errorf("delete credential %d: lookup: %w", id, err)
+	}
+	var hasOther int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT CASE
+			WHEN EXISTS (SELECT 1 FROM totp_secrets WHERE user_id = ?)
+			  OR (SELECT COUNT(*) FROM webauthn_credentials WHERE user_id = ?) > 1
+			THEN 1 ELSE 0
+		END
+	`, userID, userID).Scan(&hasOther); err != nil {
+		return fmt.Errorf("delete credential %d: check factors: %w", id, err)
+	}
+	if hasOther == 0 {
+		return store.ErrLastFactor
+	}
+	res, err := tx.ExecContext(ctx, `
+		DELETE FROM webauthn_credentials WHERE id = ? AND user_id = ?
+	`, id, userID)
+	if err != nil {
+		return fmt.Errorf("delete credential %d: %w", id, err)
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return store.ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("delete credential %d: commit: %w", id, err)
+	}
+	return nil
+}
+
 // SetTOTP implements Store.SetTOTP. Replacing a factor and clearing its replay
 // watermark happen in one transaction, so an old factor cannot race a reset.
 func (s *DB) SetTOTP(ctx context.Context, userID, secret string) error {

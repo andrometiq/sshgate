@@ -181,7 +181,7 @@ func registerPasskey(t *testing.T, am *hosted.AuthManager, userID string) (virtu
 	t.Helper()
 	ctx := context.Background()
 
-	options, challengeID, err := am.BeginRegistration(ctx, userID)
+	options, challengeID, err := am.BeginRegistration(ctx, userID, "sess-test")
 	if err != nil {
 		t.Fatalf("BeginRegistration: %v", err)
 	}
@@ -199,7 +199,7 @@ func registerPasskey(t *testing.T, am *hosted.AuthManager, userID string) (virtu
 	attestationResponse := virtualwebauthn.CreateAttestationResponse(waRP(), authenticator, cred, *attOpts)
 
 	// FinishRegistration consumes the raw authenticator response bytes.
-	if _, err := am.FinishRegistration(ctx, userID, challengeID, []byte(attestationResponse)); err != nil {
+	if _, err := am.FinishRegistration(ctx, userID, "sess-test", challengeID, []byte(attestationResponse)); err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
 
@@ -260,13 +260,13 @@ func TestWebAuthn_ChallengeMisuseRejected(t *testing.T) {
 	ctx := context.Background()
 
 	// A finish with a never-issued challenge id fails closed.
-	if _, err := am.FinishRegistration(ctx, userID, "bogus-handle", []byte(`{}`)); !errors.Is(err, hosted.ErrAuthFailed) {
+	if _, err := am.FinishRegistration(ctx, userID, "sess-test", "bogus-handle", []byte(`{}`)); !errors.Is(err, hosted.ErrAuthFailed) {
 		t.Fatalf("FinishRegistration(bogus) = %v; want ErrAuthFailed", err)
 	}
 
 	// Register a passkey, then attempt to REPLAY the same registration
 	// challenge a second time — single-use means it is gone.
-	options, challengeID, err := am.BeginRegistration(ctx, userID)
+	options, challengeID, err := am.BeginRegistration(ctx, userID, "sess-test")
 	if err != nil {
 		t.Fatalf("BeginRegistration: %v", err)
 	}
@@ -275,11 +275,11 @@ func TestWebAuthn_ChallengeMisuseRejected(t *testing.T) {
 	authenticator := virtualwebauthn.NewAuthenticator()
 	cred := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
 	resp := virtualwebauthn.CreateAttestationResponse(waRP(), authenticator, cred, *attOpts)
-	if _, err := am.FinishRegistration(ctx, userID, challengeID, []byte(resp)); err != nil {
+	if _, err := am.FinishRegistration(ctx, userID, "sess-test", challengeID, []byte(resp)); err != nil {
 		t.Fatalf("FinishRegistration(first): %v", err)
 	}
 	// Second use of the same handle: rejected.
-	if _, err := am.FinishRegistration(ctx, userID, challengeID, []byte(resp)); !errors.Is(err, hosted.ErrAuthFailed) {
+	if _, err := am.FinishRegistration(ctx, userID, "sess-test", challengeID, []byte(resp)); !errors.Is(err, hosted.ErrAuthFailed) {
 		t.Fatalf("FinishRegistration(replay) = %v; want ErrAuthFailed", err)
 	}
 }
@@ -388,11 +388,11 @@ func TestWebAuthn_PerUserChallengeCap(t *testing.T) {
 	am, _, userID := authFixture(t)
 	ctx := context.Background()
 	for i := 0; i < 8; i++ {
-		if _, _, err := am.BeginRegistration(ctx, userID); err != nil {
+		if _, _, err := am.BeginRegistration(ctx, userID, "sess-test"); err != nil {
 			t.Fatalf("BeginRegistration(%d): %v", i+1, err)
 		}
 	}
-	if _, _, err := am.BeginRegistration(ctx, userID); !errors.Is(err, hosted.ErrAuthRateLimited) {
+	if _, _, err := am.BeginRegistration(ctx, userID, "sess-test"); !errors.Is(err, hosted.ErrAuthRateLimited) {
 		t.Fatalf("ninth live challenge = %v; want ErrAuthRateLimited", err)
 	}
 }

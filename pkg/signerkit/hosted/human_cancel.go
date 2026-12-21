@@ -75,13 +75,15 @@ func (g *cancelGrace) open(session string) {
 
 // cancelV1Request is the body of a v1 cancel; an empty body is allowed.
 type cancelV1Request struct {
-	StepUpTOTP string `json:"step_up_totp,omitempty"`
+	StepUpTOTP     string                 `json:"step_up_totp,omitempty"`
+	StepUpWebAuthn *webAuthnStepUpPayload `json:"step_up_webauthn,omitempty"`
 }
 
 // cancelV2Request binds a v2 cancel to the plan the admin reviewed.
 type cancelV2Request struct {
-	PlanHash   string `json:"plan_hash"`
-	StepUpTOTP string `json:"step_up_totp,omitempty"`
+	PlanHash       string                 `json:"plan_hash"`
+	StepUpTOTP     string                 `json:"step_up_totp,omitempty"`
+	StepUpWebAuthn *webAuthnStepUpPayload `json:"step_up_webauthn,omitempty"`
 }
 
 // requireAdmin answers 403 unless userID holds the admin role. busyIs503
@@ -103,11 +105,11 @@ func (h *HumanAPI) requireAdmin(w http.ResponseWriter, ctx context.Context, user
 }
 
 // cancelStepUp is a cancel's step-up under RequireStepUp. A live grace for
-// this session stands in for the code; otherwise the vote's signed-in limit
-// and a session-class code apply, and a verified code opens the grace. A busy
-// attempt spent no step: v2 answers 503 "busy — retry", v1 answers 401 as its
-// votes do. It reports whether the cancel may go on.
-func (h *HumanAPI) cancelStepUp(w http.ResponseWriter, r *http.Request, userID, code string, busyIs503 bool) bool {
+// this session stands in for the proof; otherwise the vote's signed-in limit
+// and a fresh TOTP or passkey proof apply, and a verified proof opens the
+// grace. A busy attempt spent no step: v2 answers 503 "busy — retry", v1
+// answers 401 as its votes do. It reports whether the cancel may go on.
+func (h *HumanAPI) cancelStepUp(w http.ResponseWriter, r *http.Request, userID, code string, webauthn *webAuthnStepUpPayload, busyIs503 bool) bool {
 	session, _ := r.Context().Value(voteSessionContextKey{}).(voteSession)
 	if h.cancelGrace.live(session.ID) {
 		return true
@@ -115,16 +117,28 @@ func (h *HumanAPI) cancelStepUp(w http.ResponseWriter, r *http.Request, userID, 
 	if !h.allowSignedIn(w, userID, "vote") {
 		return false
 	}
-	if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, code); err != nil {
-		if h.totpRefused(w, r, userID, err) {
+	if webauthn != nil {
+		if err := h.verifyWebAuthnStepUp(r.Context(), userID, webauthn); err != nil {
+			if busyIs503 && IsApprovalBusy(err) {
+				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+			} else {
+				writeJSONError(w, http.StatusUnauthorized, "step-up required")
+			}
 			return false
 		}
-		if busyIs503 && IsApprovalBusy(err) {
-			writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
-		} else {
-			writeJSONError(w, http.StatusUnauthorized, "step-up required")
+	} else {
+		if _, err := h.Auth.StepUp(r.Context(), userID, StepUpTOTP, code); err != nil {
+			if h.totpRefused(w, r, userID, err) {
+				return false
+			}
+			// A busy code survives only from before COMMIT, so no step was spent.
+			if busyIs503 && IsApprovalBusy(err) {
+				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+			} else {
+				writeJSONError(w, http.StatusUnauthorized, "step-up required")
+			}
+			return false
 		}
-		return false
 	}
 	h.cancelGrace.open(session.ID)
 	return true
@@ -141,6 +155,10 @@ func (h *HumanAPI) handleUICancel(w http.ResponseWriter, r *http.Request, userID
 	}
 	var body cancelV1Request
 	if r.ContentLength != 0 && !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.StepUpTOTP != "" && body.StepUpWebAuthn != nil {
+		writeJSONError(w, http.StatusBadRequest, "supply only one step-up method")
 		return
 	}
 	resolver, ok := h.Store.(store.LegacyResolver)
@@ -164,7 +182,7 @@ func (h *HumanAPI) handleUICancel(w http.ResponseWriter, r *http.Request, userID
 		// An overdue row is expired, not canceled, as on the vote route.
 		_, _, err = resolver.ExpireLegacy(ctx, id, now)
 	} else if row.Status == store.StatusPending {
-		if h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, body.StepUpTOTP, false) {
+		if h.Cfg.RequireStepUp && !h.cancelStepUp(w, r, userID, body.StepUpTOTP, body.StepUpWebAuthn, false) {
 			return
 		}
 		changed, _, err = resolver.CancelLegacy(ctx, id, now, userID)
@@ -193,6 +211,10 @@ func (h *HumanAPI) handleUIV2Cancel(w http.ResponseWriter, r *http.Request, user
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if req.StepUpTOTP != "" && req.StepUpWebAuthn != nil {
+		writeJSONError(w, http.StatusBadRequest, "supply only one step-up method")
+		return
+	}
 	if req.PlanHash == "" {
 		writeJSONError(w, http.StatusBadRequest, "plan_hash is required")
 		return
@@ -211,7 +233,7 @@ func (h *HumanAPI) handleUIV2Cancel(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	if h.Cfg.RequireStepUp {
-		if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, true) {
+		if !h.cancelV2Pending(w, ctx, engine, row, req.PlanHash) || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn, true) {
 			return
 		}
 	}

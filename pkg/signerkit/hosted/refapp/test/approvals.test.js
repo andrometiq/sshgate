@@ -403,3 +403,35 @@ test('hosted deny-all is admin-only, previews snapshot as text, handles step-up 
   assert.equal(p.nodes.get('deny-all-panel').hidden, true);
   assert.match(p.nodes.get('status').textContent, /Canceled 1/);
 });
+
+test('request and deny-all support passkey step-up when viewer_has_passkey is true', async () => {
+  const p = await page('request.js', detail({viewer_has_passkey: true}));
+  assert.equal(p.nodes.get('step-up-passkey-row').hidden, false);
+  p.context.postResult = {status: 401, data: {error: 'step-up required'}};
+  await p.run("vote('approve')");
+  assert.equal(p.nodes.get('step-up').hidden, false);
+  assert.equal(p.nodes.get('step-up-passkey').disabled, false);
+
+  const proof = {challenge_id: 'pk-chal', response: {id: 'c1'}};
+  p.context.webauthnStepUp = async () => proof;
+  p.context.postResult = {status: 503, data: {error: 'busy — retry with a fresh passkey check'}};
+  await p.run('stepUpWithPasskey()');
+  assert.deepEqual(p.posts[1], {url: '/ui/v2/request/HANDLE/approve', body: {challenge: 'opaque-token', step_up_webauthn: proof}});
+  assert.match(p.nodes.get('status').textContent, /Verify with your passkey again/);
+
+  p.context.postResult = ok({decision: 'approved'});
+  await p.run('stepUpWithPasskey()');
+  assert.equal(p.posts[2].body.step_up_webauthn.challenge_id, 'pk-chal');
+  assert.equal(p.posts[2].body.step_up_totp, undefined);
+
+  // Deny-all passkey step-up on pending.js.
+  const q = await page('pending.js', {pending: [], v2_pending: [detail()], viewer_can_cancel: true, viewer_has_passkey: true});
+  assert.equal(q.nodes.get('deny-all-passkey-row').hidden, false);
+  q.context.postResult = ok({snapshot_id: 's2', challenge: 'c2', items: [], v1_pending_count: 0});
+  await q.run('openDenyAll()');
+  q.context.webauthnStepUp = async () => proof;
+  q.context.postResult = ok({canceled: 1, not_attempted: 0, unknown: 0, results: []});
+  q.context.getResult = ok({pending: [], v2_pending: [], viewer_can_cancel: true, viewer_has_passkey: true});
+  await q.run('confirmDenyAllWithPasskey()');
+  assert.deepEqual(q.posts[1], {url: '/ui/v2/deny-all/confirm', body: {snapshot_id: 's2', challenge: 'c2', step_up_webauthn: proof}});
+});

@@ -22,7 +22,7 @@ function loadApp(overrides) {
   context.window = context;
   vm.createContext(context);
   const source = fs.readFileSync(path.join(assets, 'app.js'), 'utf8');
-  vm.runInContext(source + '\n;globalThis.__test = {b64urlToBuf, bufToB64url, neutralize, webauthnLogin};', context);
+  vm.runInContext(source + '\n;globalThis.__test = {b64urlToBuf, bufToB64url, neutralize, webauthnLogin, webauthnStepUp, webauthnRegister};', context);
   return context;
 }
 
@@ -136,4 +136,83 @@ test('code sign-in shows the 429 text and clears its box after any refusal', asy
   }
   const signedIn = await loginPage({status: 200, data: {}});
   assert.equal(signedIn.context.location.href, 'pending.html');
+});
+
+test('webauthnStepUp and webauthnRegister map creation/assertion buffers cleanly', async () => {
+  const calls = [];
+  let createSeen;
+  let getSeen;
+  const context = loadApp({
+    location: {pathname: '/account.html', href: ''},
+    PublicKeyCredential: function PublicKeyCredential() {},
+    navigator: {
+      credentials: {
+        get: async ({publicKey}) => {
+          getSeen = publicKey;
+          return {
+            id: 'assert-id',
+            rawId: new Uint8Array([1, 2]).buffer,
+            type: 'public-key',
+            response: {
+              clientDataJSON: new Uint8Array([3]).buffer,
+              authenticatorData: new Uint8Array([4]).buffer,
+              signature: new Uint8Array([5]).buffer,
+              userHandle: null,
+            },
+            getClientExtensionResults: () => ({}),
+          };
+        },
+        create: async ({publicKey}) => {
+          createSeen = publicKey;
+          return {
+            id: 'new-cred-id',
+            rawId: new Uint8Array([9, 10]).buffer,
+            type: 'public-key',
+            response: {
+              clientDataJSON: new Uint8Array([11]).buffer,
+              attestationObject: new Uint8Array([12]).buffer,
+            },
+            getClientExtensionResults: () => ({credProps: {rk: true}}),
+          };
+        },
+      },
+    },
+    fetch: async (url, options) => {
+      calls.push({url, body: JSON.parse(options.body)});
+      if (url === '/auth/webauthn/stepup/begin') {
+        return {ok: true, status: 200, text: async () => JSON.stringify({
+          challenge_id: 'step-chal-1',
+          options: {publicKey: {challenge: 'AQI', rpId: 'localhost', userVerification: 'required', allowCredentials: [{type: 'public-key', id: 'AwQ'}]}},
+        })};
+      }
+      if (url === '/auth/webauthn/register/begin') {
+        return {ok: true, status: 200, text: async () => JSON.stringify({
+          challenge_id: 'reg-chal-1',
+          options: {publicKey: {
+            challenge: 'BQU',
+            rp: {id: 'localhost', name: 'SSHGate'},
+            user: {id: 'Bgc', name: 'alice', displayName: 'alice'},
+            pubKeyCredParams: [{type: 'public-key', alg: -7}],
+            excludeCredentials: [{type: 'public-key', id: 'CAk'}],
+          }},
+        })};
+      }
+      return {ok: true, status: 200, text: async () => JSON.stringify({registered: true})};
+    },
+  });
+
+  const proof = await context.__test.webauthnStepUp();
+  assert.equal(proof.challenge_id, 'step-chal-1');
+  assert.equal(proof.response.rawId, 'AQI');
+  assert.deepEqual(Array.from(new Uint8Array(getSeen.challenge)), [1, 2]);
+
+  const reg = await context.__test.webauthnRegister({step_up_webauthn: proof});
+  assert.equal(reg.registered, true);
+  assert.deepEqual(Array.from(new Uint8Array(createSeen.challenge)), [5, 5]);
+  assert.deepEqual(Array.from(new Uint8Array(createSeen.user.id)), [6, 7]);
+  assert.deepEqual(Array.from(new Uint8Array(createSeen.excludeCredentials[0].id)), [8, 9]);
+  assert.equal(calls[1].url, '/auth/webauthn/register/begin');
+  assert.equal(calls[2].url, '/auth/webauthn/register/finish');
+  assert.equal(calls[2].body.challenge_id, 'reg-chal-1');
+  assert.equal(calls[2].body.response.response.attestationObject, 'DA');
 });

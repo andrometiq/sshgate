@@ -573,7 +573,7 @@ func TestPasskeyLoginWhileSigninLocked(t *testing.T) {
 	secret := h.user("id-alice", "alice")
 	am, ctx := h.srv.Human.Auth, context.Background()
 	rp := virtualwebauthn.RelyingParty{ID: lockoutRPID, Name: "SSHGate", Origin: lockoutOrigin}
-	options, challengeID, err := am.BeginRegistration(ctx, "id-alice")
+	options, challengeID, err := am.BeginRegistration(ctx, "id-alice", "sess-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +584,7 @@ func TestPasskeyLoginWhileSigninLocked(t *testing.T) {
 	}
 	authenticator := virtualwebauthn.NewAuthenticator()
 	credential := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
-	if _, err := am.FinishRegistration(ctx, "id-alice", challengeID, []byte(virtualwebauthn.CreateAttestationResponse(rp, authenticator, credential, *attestation))); err != nil {
+	if _, err := am.FinishRegistration(ctx, "id-alice", "sess-test", challengeID, []byte(virtualwebauthn.CreateAttestationResponse(rp, authenticator, credential, *attestation))); err != nil {
 		t.Fatal(err)
 	}
 	authenticator.AddCredential(credential)

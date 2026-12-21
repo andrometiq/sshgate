@@ -9,7 +9,7 @@
 <body>
   <header>
     <span class="brand">SSHGate Signer</span>
-    <nav><a href="pending.html">Pending</a><a href="audit.html">Audit</a><a href="#" id="logout">Log out</a></nav>
+    <nav><a href="pending.html">Pending</a><a href="audit.html">Audit</a><a href="account.html">Passkeys</a><a href="#" id="logout">Log out</a></nav>
   </header>
   <main>
     <h1>Review request</h1>
@@ -25,7 +25,10 @@
     <section id="step-up" hidden>
       <label for="step-up-code">Step-up confirmation code</label>
       <input id="step-up-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
-      <p class="sub">Use a new authenticator code. A code already used to sign in, vote or cancel cannot be reused; wait for it to rotate if needed. After a code, your cancels need none for five minutes.</p>
+      <div class="actions" id="step-up-passkey-row" hidden>
+        <button id="step-up-passkey" type="button">Verify with passkey</button>
+      </div>
+      <p class="sub">Use a new authenticator code or verify with a passkey. A code already used to sign in, vote or cancel cannot be reused; wait for it to rotate if needed. After a step-up, your cancels need none for five minutes.</p>
     </section>
     <div class="actions" id="actions" hidden>
       <button class="primary" id="approve" type="button">Approve</button>

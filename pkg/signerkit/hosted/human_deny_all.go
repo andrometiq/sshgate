@@ -192,9 +192,10 @@ type denyAllSnapshotResponse struct {
 }
 
 type denyAllConfirmRequest struct {
-	SnapshotID string `json:"snapshot_id"`
-	Challenge  string `json:"challenge"`
-	StepUpTOTP string `json:"step_up_totp,omitempty"`
+	SnapshotID     string                 `json:"snapshot_id"`
+	Challenge      string                 `json:"challenge"`
+	StepUpTOTP     string                 `json:"step_up_totp,omitempty"`
+	StepUpWebAuthn *webAuthnStepUpPayload `json:"step_up_webauthn,omitempty"`
 }
 
 type denyAllItemResult struct {
@@ -395,6 +396,10 @@ func (h *HumanAPI) handleUIDenyAllConfirm(w http.ResponseWriter, r *http.Request
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if req.StepUpTOTP != "" && req.StepUpWebAuthn != nil {
+		writeJSONError(w, http.StatusBadRequest, "supply only one step-up method")
+		return
+	}
 	if req.SnapshotID == "" || req.Challenge == "" {
 		writeJSONError(w, http.StatusBadRequest, "snapshot_id and challenge are required")
 		return
@@ -408,16 +413,27 @@ func (h *HumanAPI) handleUIDenyAllConfirm(w http.ResponseWriter, r *http.Request
 		if !h.allowSignedIn(w, userID, "vote") {
 			return
 		}
-		if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {
-			if h.totpRefused(w, r, userID, err) {
+		if req.StepUpWebAuthn != nil {
+			if err := h.verifyWebAuthnStepUp(ctx, userID, req.StepUpWebAuthn); err != nil {
+				if IsApprovalBusy(err) {
+					writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+				} else {
+					writeJSONError(w, http.StatusUnauthorized, "step-up required")
+				}
 				return
 			}
-			if IsApprovalBusy(err) {
-				writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
-			} else {
-				writeJSONError(w, http.StatusUnauthorized, "step-up required")
+		} else {
+			if _, err := h.Auth.StepUp(ctx, userID, StepUpTOTP, req.StepUpTOTP); err != nil {
+				if h.totpRefused(w, r, userID, err) {
+					return
+				}
+				if IsApprovalBusy(err) {
+					writeJSONError(w, http.StatusServiceUnavailable, "busy — retry")
+				} else {
+					writeJSONError(w, http.StatusUnauthorized, "step-up required")
+				}
+				return
 			}
-			return
 		}
 	}
 	snap, ok := h.denyAll.pop(req.SnapshotID, session.ID, userID, engine, req.Challenge)

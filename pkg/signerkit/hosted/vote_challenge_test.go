@@ -424,6 +424,10 @@ func (uiHandleRowStore) GetUser(context.Context, string) (*store.User, error) {
 	return nil, store.ErrNotFound
 }
 
+func (uiHandleRowStore) ListCredentials(context.Context, string) ([]*store.Credential, error) {
+	return nil, nil
+}
+
 func (s uiHandleRowStore) ByHandleV2(context.Context, string) (*sqlitestore.V2Row, error) {
 	return s.row, nil
 }

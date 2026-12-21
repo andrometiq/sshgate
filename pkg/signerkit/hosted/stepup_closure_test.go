@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/descope/virtualwebauthn"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -46,6 +47,8 @@ var mutationRouteGuards = map[string]routeGuard{
 	"POST /auth/totp/enroll":                       guardStepUp,
 	"POST /auth/webauthn/register/begin":           guardStepUp,
 	"POST /auth/webauthn/register/finish":          guardSession,
+	"POST /auth/webauthn/stepup/begin":             guardChallenge,
+	"POST /auth/webauthn/credentials/{id}/delete":  guardStepUp,
 	"POST /auth/logout":                            guardSession,
 	"POST /ui/request/{id}/approve":                guardStepUp,
 	"POST /ui/request/{id}/deny":                   guardStepUp,
@@ -200,6 +203,9 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 	h.admin()
 	h.user("id-op", "op")
 	operator, admin := h.session("id-op"), h.session("root")
+	// Register a real passkey for operator so stepup/begin returns 200 and
+	// credentials/{id}/delete reaches its step-up gate on a real credential.
+	opCredID := seedPasskeyForClosure(t, h, "id-op", operator)
 	// A v2 record whose assist is settled, so its challenge allows approve too.
 	n := h.submitV2()
 	if _, _, err := h.e.mutate(context.Background(), approvalKey(n), ap.AssistDone{Unavailable: "test"}, ap.Inputs{}); err != nil {
@@ -224,7 +230,8 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 	}
 	// Challenge-only POST routes must return 200 without mutating the database.
 	challengeProbes := map[string]func() *httptest.ResponseRecorder{
-		"POST /ui/v2/deny-all/snapshot": post(admin, "/ui/v2/deny-all/snapshot", map[string]string{}),
+		"POST /auth/webauthn/stepup/begin": post(operator, "/auth/webauthn/stepup/begin", map[string]string{}),
+		"POST /ui/v2/deny-all/snapshot":    post(admin, "/ui/v2/deny-all/snapshot", map[string]string{}),
 	}
 	var denyAllSnap struct {
 		SnapshotID string `json:"snapshot_id"`
@@ -258,15 +265,16 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 	v1Path, v2Path := "/ui/request/"+legacy, "/ui/v2/request/"+record.RecordHandle
 	v1Vote, v2Vote := map[string]string{"challenge": challenge(v1Path)}, map[string]string{"challenge": challenge(v2Path)}
 	probes := map[string]func() *httptest.ResponseRecorder{
-		"POST /auth/totp/enroll":               post(operator, "/auth/totp/enroll", map[string]string{"current_totp": ""}),
-		"POST /auth/webauthn/register/begin":   post(operator, "/auth/webauthn/register/begin", map[string]string{"current_totp": ""}),
-		"POST /ui/request/{id}/approve":        post(operator, v1Path+"/approve", v1Vote),
-		"POST /ui/request/{id}/deny":           post(operator, v1Path+"/deny", v1Vote),
-		"POST /ui/request/{id}/cancel":         post(admin, v1Path+"/cancel", map[string]string{}),
-		"POST /ui/v2/request/{handle}/approve": post(operator, v2Path+"/approve", v2Vote),
-		"POST /ui/v2/request/{handle}/deny":    post(operator, v2Path+"/deny", v2Vote),
-		"POST /ui/v2/request/{handle}/cancel":  post(admin, v2Path+"/cancel", map[string]string{"plan_hash": record.Record.Header.PlanHash}),
-		"POST /ui/v2/deny-all/confirm":         post(admin, "/ui/v2/deny-all/confirm", map[string]string{"snapshot_id": denyAllSnap.SnapshotID, "challenge": denyAllSnap.Challenge}),
+		"POST /auth/totp/enroll":                      post(operator, "/auth/totp/enroll", map[string]string{"current_totp": ""}),
+		"POST /auth/webauthn/register/begin":          post(operator, "/auth/webauthn/register/begin", map[string]string{"current_totp": ""}),
+		"POST /auth/webauthn/credentials/{id}/delete": post(operator, fmt.Sprintf("/auth/webauthn/credentials/%d/delete", opCredID), map[string]string{}),
+		"POST /ui/request/{id}/approve":               post(operator, v1Path+"/approve", v1Vote),
+		"POST /ui/request/{id}/deny":                  post(operator, v1Path+"/deny", v1Vote),
+		"POST /ui/request/{id}/cancel":                post(admin, v1Path+"/cancel", map[string]string{}),
+		"POST /ui/v2/request/{handle}/approve":        post(operator, v2Path+"/approve", v2Vote),
+		"POST /ui/v2/request/{handle}/deny":           post(operator, v2Path+"/deny", v2Vote),
+		"POST /ui/v2/request/{handle}/cancel":         post(admin, v2Path+"/cancel", map[string]string{"plan_hash": record.Record.Header.PlanHash}),
+		"POST /ui/v2/deny-all/confirm":                post(admin, "/ui/v2/deny-all/confirm", map[string]string{"snapshot_id": denyAllSnap.SnapshotID, "challenge": denyAllSnap.Challenge}),
 	}
 	for _, decision := range []string{"approve", "deny"} {
 		probes["POST /ui/policy/requests/{review_id}/"+decision] = func() *httptest.ResponseRecorder {
@@ -303,4 +311,26 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 			t.Errorf("%s without a code changed the database", pattern)
 		}
 	}
+}
+
+func seedPasskeyForClosure(t *testing.T, h *cancelStepUpHarness, userID, sessionID string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	rp := virtualwebauthn.RelyingParty{ID: lockoutRPID, Name: "SSHGate", Origin: lockoutOrigin}
+	options, chalID, err := h.srv.Human.Auth.BeginRegistration(ctx, userID, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(options)
+	att, err := virtualwebauthn.ParseAttestationOptions(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := virtualwebauthn.NewAuthenticator()
+	cred := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
+	row, err := h.srv.Human.Auth.FinishRegistration(ctx, userID, sessionID, chalID, []byte(virtualwebauthn.CreateAttestationResponse(rp, auth, cred, *att)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row.ID
 }

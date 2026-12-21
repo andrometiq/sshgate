@@ -142,15 +142,7 @@ function renderTally(tally, showVoters) {
   return wrapper;
 }
 
-async function webauthnLogin(username) {
-  if (!window.PublicKeyCredential || !navigator.credentials) {
-    throw new Error('this browser does not support passkeys');
-  }
-  const begin = await apiPost('/auth/webauthn/login/begin', {username}, {keep401: true});
-  if (!begin.ok || !begin.data || !begin.data.options) {
-    throw new Error((begin.data && begin.data.error) || 'could not start passkey sign-in');
-  }
-  const source = begin.data.options.publicKey;
+async function webauthnAssert(source) {
   const publicKey = {
     challenge: b64urlToBuf(source.challenge),
     rpId: source.rpId,
@@ -165,7 +157,7 @@ async function webauthnLogin(username) {
     }));
   }
   const assertion = await navigator.credentials.get({publicKey});
-  const credential = {
+  return {
     id: assertion.id,
     rawId: bufToB64url(assertion.rawId),
     type: assertion.type,
@@ -177,12 +169,100 @@ async function webauthnLogin(username) {
     },
     clientExtensionResults: assertion.getClientExtensionResults(),
   };
+}
+
+async function webauthnLogin(username) {
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    throw new Error('this browser does not support passkeys');
+  }
+  const begin = await apiPost('/auth/webauthn/login/begin', {username}, {keep401: true});
+  if (!begin.ok || !begin.data || !begin.data.options) {
+    throw new Error((begin.data && begin.data.error) || 'could not start passkey sign-in');
+  }
+  const credential = await webauthnAssert(begin.data.options.publicKey);
   const finish = await apiPost('/auth/webauthn/login/finish', {
     username,
     challenge_id: begin.data.challenge_id,
     response: credential,
   }, {keep401: true});
   if (!finish.ok) throw new Error((finish.data && finish.data.error) || 'passkey sign-in failed');
+}
+
+async function webauthnStepUp() {
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    throw new Error('this browser does not support passkeys');
+  }
+  const begin = await apiPost('/auth/webauthn/stepup/begin', {}, {keep401: true});
+  if (begin.status === 401) {
+    gotoLogin();
+    throw new Error('session expired');
+  }
+  if (!begin.ok || !begin.data || !begin.data.options) {
+    throw new Error((begin.data && begin.data.error) || 'could not start passkey verification');
+  }
+  const credential = await webauthnAssert(begin.data.options.publicKey);
+  return {challenge_id: begin.data.challenge_id, response: credential};
+}
+
+async function webauthnRegister(stepUpPayload) {
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    throw new Error('this browser does not support passkeys');
+  }
+  const begin = await apiPost('/auth/webauthn/register/begin', stepUpPayload || {}, {keep401: true});
+  if (begin.status === 401 && begin.data && begin.data.error === 'factor step-up required') {
+    const err = new Error('factor step-up required');
+    err.stepUpRequired = true;
+    throw err;
+  }
+  if (begin.status === 401) {
+    gotoLogin();
+    throw new Error('session expired');
+  }
+  if (!begin.ok || !begin.data || !begin.data.options) {
+    throw new Error((begin.data && begin.data.error) || 'could not start passkey registration');
+  }
+  const source = begin.data.options.publicKey;
+  const publicKey = {
+    challenge: b64urlToBuf(source.challenge),
+    rp: source.rp,
+    user: {
+      id: b64urlToBuf(source.user.id),
+      name: source.user.name,
+      displayName: source.user.displayName,
+    },
+    pubKeyCredParams: source.pubKeyCredParams,
+    timeout: source.timeout,
+    authenticatorSelection: source.authenticatorSelection,
+    attestation: source.attestation,
+  };
+  if (Array.isArray(source.excludeCredentials)) {
+    publicKey.excludeCredentials = source.excludeCredentials.map((credential) => ({
+      type: credential.type,
+      id: b64urlToBuf(credential.id),
+      transports: credential.transports,
+    }));
+  }
+  const created = await navigator.credentials.create({publicKey});
+  const credential = {
+    id: created.id,
+    rawId: bufToB64url(created.rawId),
+    type: created.type,
+    response: {
+      clientDataJSON: bufToB64url(created.response.clientDataJSON),
+      attestationObject: bufToB64url(created.response.attestationObject),
+    },
+    clientExtensionResults: created.getClientExtensionResults(),
+  };
+  const finish = await apiPost('/auth/webauthn/register/finish', {
+    challenge_id: begin.data.challenge_id,
+    response: credential,
+  }, {keep401: true});
+  if (finish.status === 401 && (!finish.data || finish.data.error === 'unauthorized')) {
+    gotoLogin();
+    throw new Error('session expired');
+  }
+  if (!finish.ok) throw new Error((finish.data && finish.data.error) || 'passkey registration failed');
+  return finish.data;
 }
 
 async function logout() {

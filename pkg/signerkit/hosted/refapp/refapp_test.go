@@ -11,8 +11,8 @@ import (
 )
 
 var wantAssets = []string{
-	"index.html", "login.html", "pending.html", "request.html", "audit.html",
-	"app.js", "index.js", "login.js", "pending.js", "request.js", "audit.js", "app.css",
+	"index.html", "login.html", "pending.html", "request.html", "audit.html", "account.html",
+	"app.js", "index.js", "login.js", "pending.js", "request.js", "audit.js", "account.js", "app.css",
 	"policy-pending.html", "policy-request.html", "policy-audit.html",
 	"policy-common.js", "policy-pending.js", "policy-request.js", "policy-audit.js",
 }
@@ -112,7 +112,7 @@ func TestAssetsSelfContained(t *testing.T) {
 }
 
 func TestHTMLHasNoInlineScript(t *testing.T) {
-	for _, name := range []string{"index.html", "login.html", "pending.html", "request.html", "audit.html", "policy-pending.html", "policy-request.html", "policy-audit.html"} {
+	for _, name := range []string{"index.html", "login.html", "pending.html", "request.html", "audit.html", "account.html", "policy-pending.html", "policy-request.html", "policy-audit.html"} {
 		b, err := fs.ReadFile(refapp.Assets, "assets/"+name)
 		if err != nil {
 			t.Fatal(err)

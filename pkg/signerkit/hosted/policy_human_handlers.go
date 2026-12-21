@@ -298,6 +298,10 @@ func (handler *policyHumanHandler) vote(writer http.ResponseWriter, request *htt
 			return
 		}
 	}
+	if voteBody.StepUpWebAuthn != nil {
+		writeJSONError(writer, http.StatusBadRequest, "policy votes require TOTP step-up")
+		return
+	}
 	row, err := handler.store.GetByReviewID(request.Context(), request.PathValue("review_id"))
 	if err != nil {
 		writePolicyHumanLookupError(writer, err)

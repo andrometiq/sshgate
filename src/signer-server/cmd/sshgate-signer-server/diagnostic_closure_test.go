@@ -219,18 +219,19 @@ var accountWriterCallers = map[string][]string{
 	"CreateUser":         {signerServerCmd + "bootstrapAccount"},
 	"SetTOTP":            {signerServerCmd + "bootstrapAccount", hostedPkg + "AuthManager.EnrollTOTP"},
 	"AddCredential":      {hostedPkg + "AuthManager.FinishRegistration"},
-	"UpdateCredential":   {hostedPkg + "AuthManager.updateCredential"}, // FinishLogin's sign-count update
+	"UpdateCredential":   {hostedPkg + "AuthManager.updateCredential"}, // FinishLogin/FinishStepUp sign-count update
+	"DeleteCredential":   {hostedPkg + "AuthManager.DeleteCredential", hostedPkg + "HumanAPI.handleWebAuthnCredentialDelete"},
 	"EnrollTOTP":         {hostedPkg + "HumanAPI.handleTOTPEnroll"},
 	"FinishRegistration": {hostedPkg + "HumanAPI.handleWebAuthnRegisterFinish"},
 }
 
-// SQL that writes the account tables may appear only in the four store
+// SQL that writes the account tables may appear only in the five store
 // writers. The table may be quoted or schema-qualified.
 var accountWriteSQL = regexp.MustCompile("(?i)\\b(insert\\s+(or\\s+\\w+\\s+)?into|replace\\s+into|update(\\s+or\\s+\\w+)?|delete\\s+from)\\s+" +
 	"([\"`\\[]?\\w+[\"`\\]]?\\s*\\.\\s*)?[\"`\\[]?(users|totp_secrets|webauthn_credentials)\\b")
 
 var accountWriteSQLFuncs = []string{
-	storePkg + "DB.CreateUser", storePkg + "DB.AddCredential", storePkg + "DB.UpdateCredential", storePkg + "DB.SetTOTP",
+	storePkg + "DB.CreateUser", storePkg + "DB.AddCredential", storePkg + "DB.UpdateCredential", storePkg + "DB.DeleteCredential", storePkg + "DB.SetTOTP",
 }
 
 // funcOwner names a declaration as <import path>.[<receiver type>.]<name>.
@@ -339,7 +340,7 @@ func TestAccountWriterCheckFlagsFixtures(t *testing.T) {
 		{hostedPath, "func EnrollTOTP() { store.SetTOTP(nil, \"\", \"\") }", 1, 0},
 		{hostedPath, "func (h *HumanAPI) handleTOTPEnroll() { h.Auth.EnrollTOTP(nil, \"\", \"\") }", 0, 0},
 		{hostedPath, "func (h *HumanAPI) handleSignup() { h.Auth.EnrollTOTP(nil, \"\", \"\") }", 1, 0},
-		{hostedPath, "func (h *HumanAPI) handleSignup() { h.Auth.FinishRegistration(nil, \"\", \"\", nil) }", 1, 0},
+		{hostedPath, "func (h *HumanAPI) handleSignup() { h.Auth.FinishRegistration(nil, \"\", \"\", \"\", nil) }", 1, 0},
 		{storePath, "func (s *DB) Promote() { s.db.Exec(`update USERS set role = 'admin'`) }", 0, 1},
 		{storePath, "func (s *DB) Purge() { s.db.Exec(\"DELETE FROM webauthn_credentials\") }", 0, 1},
 		{storePath, "func (s *DB) Seed() { s.db.Exec(\"INSERT OR REPLACE INTO totp_secrets VALUES (1)\") }", 0, 1},

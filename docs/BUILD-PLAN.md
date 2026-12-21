@@ -46,8 +46,8 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 Active focus is **`v0.3.0`** — graduating the pure hosted signer (`sshgate-signer-server`, Tier 3 — signing key + approvals + policy authority + web UI, zero SSH keys) to release-ready with **zero release caveats**, tracked in [`docs/plans/v0.3/tier3-release-plan.md`](plans/v0.3/tier3-release-plan.md):
 - **V3-1** (`done`): SQLite Migration 10 (`idx_approvals_v2_pending`), `scanPolicyLedgerMode` single-conn cursor fix, stale `p44.json` `net-reason-omitted` mutant fix, `readOwnerSecretFile` hardening, and `telegram_concurrency_test.go` `t.Parallel()` fix.
 - **V3-2** (`done`): Hosted `deny-all` (admin bulk cancel pending, v2, snapshot-bound, fresh step-up, refapp UI — deferred from v0.2 per `R-Q4`).
-- **V3-3** (`in progress`): WebAuthn passkey enrollment & management UI (`account.html`) + passkey step-up (`R-L3`, `UV=true`, strict ceremony/session separation, atomic last-factor-safe credential deletion).
-- **V3-4** (`open`): Full-process Tier-3 E2E test (`tests/integration/hosted_e2e_test.go`, enforced via `strictint` in CI).
+- **V3-3** (`done`): WebAuthn passkey enrollment & management UI (`account.html`) + passkey step-up (`R-L3`, `UV=true`, strict ceremony/session separation, atomic last-factor-safe credential deletion).
+- **V3-4** (`in progress`): Full-process Tier-3 E2E test (`tests/integration/hosted_e2e_test.go`, enforced via `strictint` in CI).
 - **V3-5** (`open`): Cross-model security audit, maintainer live HTTPS Tier-3 smoke (`docs/E2E-TEST-STRATEGY.md` row 5), caveat removal across `.github/workflows/release.yml` + docs, and `v0.3.0` release cut.
 
 Any remote SSH relay / hosted HTTP MCP service for key-less web chats remains strictly separate from `sshgate-signer-server` (Work Item 4).
