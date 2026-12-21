@@ -54,7 +54,7 @@ type commandMinter struct {
 	job ap.R2
 }
 
-func (m commandMinter) Mint(c context.Context, p ap.ApprovalPlanV1, at time.Time) ([]string, error) {
+func (m commandMinter) Mint(c context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
 	return commandClaim(m.t, m.job).Signatures, nil
 }
 

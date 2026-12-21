@@ -150,9 +150,9 @@ type countingMinter struct {
 	count atomic.Int32
 }
 
-func (m *countingMinter) Mint(ctx context.Context, p ap.ApprovalPlanV1, at time.Time) ([]string, error) {
+func (m *countingMinter) Mint(ctx context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
 	m.count.Add(1)
-	return m.Minter.Mint(ctx, p, at)
+	return m.Minter.Mint(ctx, p, spec)
 }
 
 type peerHandler struct {

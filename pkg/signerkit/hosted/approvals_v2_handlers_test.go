@@ -403,7 +403,7 @@ var approvalHTTPSignature = "SSHGATE_SIG:" + strings.Repeat("Ab-_", 21) + "Q0:ey
 func approvalHTTPReady(t *testing.T, e *ApprovalV2Engine, db *sqlitestore.DB) ap.Claim {
 	t.Helper()
 	claim := approvalReady(t, e, db)
-	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		return []string{approvalHTTPSignature}, nil
 	})
 	return claim

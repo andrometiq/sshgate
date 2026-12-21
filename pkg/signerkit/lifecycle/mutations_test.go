@@ -16,10 +16,10 @@ import (
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 )
 
-type mintFunc func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error)
+type mintFunc func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error)
 
-func (f mintFunc) Mint(ctx context.Context, p ap.ApprovalPlanV1, at time.Time) ([]string, error) {
-	return f(ctx, p, at)
+func (f mintFunc) Mint(ctx context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
+	return f(ctx, p, spec)
 }
 
 func submitJob(t *testing.T, e *Engine, id int) ap.Summary {
@@ -146,13 +146,13 @@ func TestClaimConcurrentMintAndCommitBarrier(t *testing.T) {
 	}
 	wg.Wait()
 	calls := 0
-	e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, at time.Time) ([]string, error) {
+	e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
 		calls++
 		if e.mu.TryLock() {
 			e.mu.Unlock()
 			t.Error("mint outside critical section")
 		}
-		if !at.Equal(st.T0) || p.RequestID != st.ID(1) {
+		if !spec.At.Equal(st.T0) || p.RequestID != st.ID(1) {
 			t.Error("wrong mint input")
 		}
 		return []string{st.Sig(p.RequestID, 1, calls)}, nil
@@ -253,7 +253,7 @@ func TestClaimExpirySkewAndSigningFailure(t *testing.T) {
 			voteApprove(t, e, 1)
 			flushRecord(t, e, 1)
 			calls := 0
-			e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				calls++
 				if which == "signing" {
 					return nil, errors.New("private signing failure")
@@ -307,7 +307,7 @@ func TestReportCommitErasureAndDuplicates(t *testing.T) {
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)
 	flushRecord(t, e, 1)
-	e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		return []string{"signature"}, nil
 	})
 	report := ap.Report{Token: st.Token(st.ID(1)), PlanHash: sum.PlanHash, Body: finalBody(ap.StepSucceeded)}
@@ -354,7 +354,7 @@ func TestFirstClaimCorruptStoredPlan(t *testing.T) {
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)
 	flushRecord(t, e, 1)
-	e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		t.Fatal("corrupt plan reached minter")
 		return nil, nil
 	})
@@ -410,7 +410,7 @@ func TestGrantClaimUsesDecidingGrantAndExpiryLatch(t *testing.T) {
 				clock.StepWall(-time.Hour)
 			}
 			calls := 0
-			e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				calls++
 				return []string{"signature"}, nil
 			})
@@ -573,7 +573,7 @@ func TestClaimMissingMinterAndInvalidSignatureCount(t *testing.T) {
 	if store.commits != before {
 		t.Fatal("missing adapter wrote mint slot")
 	}
-	e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) { return nil, nil })
+	e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) { return nil, nil })
 	_, err = e.Claim(context.Background(), st.PrincipalA, st.ID(1), claimOf(1, sum))
 	checkCode(t, err, ap.CodeInvalidRequest)
 	if store.commits != before {

@@ -36,7 +36,7 @@ func (clockSnapshots) BuildSnapshot(_ context.Context, p ap.ApprovalPlanV1) ([]b
 
 type clockMinter struct{}
 
-func (clockMinter) Mint(_ context.Context, p ap.ApprovalPlanV1, _ time.Time) ([]string, error) {
+func (clockMinter) Mint(_ context.Context, p ap.ApprovalPlanV1, _ ap.MintSpec) ([]string, error) {
 	signatures := make([]string, len(p.CommandJob.Steps))
 	for i := range signatures {
 		signatures[i] = "signature"

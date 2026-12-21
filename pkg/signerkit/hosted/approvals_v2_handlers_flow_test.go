@@ -150,7 +150,7 @@ func TestApprovalHTTPImmediateClaimAndFlushRetry(t *testing.T) {
 		t.Run(fmt.Sprint(failFirst), func(t *testing.T) {
 			s, e, db := approvalHTTPFixture(t)
 			claim := approvalUnflushedReady(t, e, db)
-			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				return []string{approvalHTTPSignature}, nil
 			})
 			var attempts atomic.Int32

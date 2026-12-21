@@ -41,7 +41,7 @@ func TestApprovalV2MetricsAndStructuredLog(t *testing.T) {
 	e, db, clk := approvalEngineFixture(t, false)
 	var logBuf bytes.Buffer
 	e.config.Logger = log.New(&logBuf, "", 0)
-	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		return []string{"signature"}, nil
 	})
 

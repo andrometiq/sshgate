@@ -287,7 +287,7 @@ func TestApprovalMinterCustodyAndDecisionTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, now)
+	signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, planMintSpec(plan, now))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,19 +304,19 @@ func TestApprovalMinterCustodyAndDecisionTime(t *testing.T) {
 	if err := service.Lock("test", Operator{}); err != nil {
 		t.Fatal(err)
 	}
-	if signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, now); err == nil || len(signatures) != 0 {
+	if signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, planMintSpec(plan, now)); err == nil || len(signatures) != 0 {
 		t.Fatal("locked custody signed")
 	}
 	if err := service.Unlock(Operator{}); err != nil {
 		t.Fatal(err)
 	}
 	plan.CommandJob.Steps[0].ExactCommand = "SSHGATE_XFER_SEND forbidden"
-	if signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, now); err == nil || len(signatures) != 0 {
+	if signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, planMintSpec(plan, now)); err == nil || len(signatures) != 0 {
 		t.Fatal("corrupt plan signed")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := service.ApprovalMinter().Mint(ctx, plan, now); !errors.Is(err, context.Canceled) {
+	if _, err := service.ApprovalMinter().Mint(ctx, plan, planMintSpec(plan, now)); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

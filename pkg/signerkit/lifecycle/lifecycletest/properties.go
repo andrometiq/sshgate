@@ -18,8 +18,8 @@ func replay(t *testing.T, factory StoreFactory) {
 	var mints atomic.Int32
 	f.config.Notifier = n
 	f.config.AuditWriter = auditFunc(func(context.Context, ap.AuditMetadata) error { return nil })
-	f.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, at time.Time) ([]string, error) {
-		if !at.Equal(f.record().Header.Decision.DecidedAt) {
+	f.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
+		if !spec.At.Equal(f.record().Header.Decision.DecidedAt) {
 			t.Error("mint did not use persisted decision")
 		}
 		return []string{st.Sig(p.RequestID, 1, int(mints.Add(1)))}, nil
@@ -200,7 +200,7 @@ func releaseSkew(t *testing.T, factory StoreFactory) {
 			if err := f.store.Store.Commit(ap.RecordKey(st.PrincipalA, st.ID(1)), rec); err != nil {
 				t.Fatal(err)
 			}
-			f.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			f.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				t.Error("mint despite clock skew")
 				return nil, nil
 			})

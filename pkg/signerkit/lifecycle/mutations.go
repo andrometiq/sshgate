@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 )
@@ -99,6 +100,95 @@ func (e *Engine) Revoke(alias string) error {
 		}
 	}
 	return nil
+}
+
+// RevokeEffect distinguishes whether a successful revoke prevented any signing
+// or erased the signer's copy of signatures already handed out (v0.4 §6).
+type RevokeEffect string
+
+const (
+	RevokeEffectNothingSigned    RevokeEffect = "nothing_signed"
+	RevokeEffectSignerCopyErased RevokeEffect = "signer_copy_erased"
+)
+
+// RevokeResult reports the committed outcome of Engine.RevokeRecord or a
+// revoke-snapshot tap (v0.4 §3.4, §6).
+type RevokeResult struct {
+	Handle    string
+	Revoked   bool
+	NotLive   bool
+	Effect    RevokeEffect
+	SignedAt  time.Time
+	ExpiresAt time.Time
+	At        time.Time
+}
+
+// RevokeRecord ends one live grant or approved execution-applicable record
+// identified by a 16-char record handle or unambiguous request_id (v0.4 §3.4).
+func (e *Engine) RevokeRecord(handle, by string) (RevokeResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.availabilityLocked(); err != nil {
+		return RevokeResult{}, err
+	}
+	if by != "" && !ap.ValidOperatorID(by) {
+		return RevokeResult{}, &ap.CodeError{Code: ap.CodeInvalidRequest, Field: "by", Msg: "is not an operator ID"}
+	}
+	key, err := e.resolveAdminLocked(handle)
+	if err != nil {
+		return RevokeResult{}, err
+	}
+	return e.revokeKeyLocked(key, by)
+}
+
+func (e *Engine) revokeKey(key, by string) (RevokeResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.revokeKeyLocked(key, by)
+}
+
+func (e *Engine) revokeKeyLocked(key, by string) (RevokeResult, error) {
+	if err := e.availabilityLocked(); err != nil {
+		return RevokeResult{}, err
+	}
+	if by != "" && !ap.ValidOperatorID(by) {
+		return RevokeResult{}, &ap.CodeError{Code: ap.CodeInvalidRequest, Field: "by", Msg: "is not an operator ID"}
+	}
+	before, err := e.load(key)
+	if err != nil {
+		return RevokeResult{}, err
+	}
+	if before == nil {
+		return RevokeResult{}, &ap.CodeError{Code: ap.CodeNotFound}
+	}
+	now := e.now()
+	after, answer, err := e.commitLocked(key, before, ap.Revoke{By: by}, now, ap.Inputs{})
+	if err != nil {
+		return RevokeResult{}, err
+	}
+	if err := answerError(answer); err != nil {
+		return RevokeResult{}, err
+	}
+	res := RevokeResult{Handle: ap.RecordHandle(key), At: now.Wall}
+	if answer.Reason == "not_live" {
+		res.NotLive = true
+		return res, nil
+	}
+	res.Revoked = true
+	if after.Header.Kind.ExecutionApplicable() && after.Header.Mint != nil && after.Header.Mint.State == ap.MintSignatures {
+		res.Effect = RevokeEffectSignerCopyErased
+		if after.Header.PickupSeconds > 0 && after.Header.Mint.At != nil {
+			res.SignedAt = *after.Header.Mint.At
+		} else if after.Header.Decision != nil {
+			res.SignedAt = after.Header.Decision.DecidedAt
+		}
+		if last, ok := ap.LastEnd(after); ok {
+			res.ExpiresAt = last
+		}
+	} else {
+		res.Effect = RevokeEffectNothingSigned
+	}
+	return res, nil
 }
 
 // StaleEnrollmentError carries the digests observed at the custody boundary.
@@ -210,10 +300,12 @@ func (e *Engine) claimLocked(ctx context.Context, principal, key string, claim a
 	if !answer.MintRequired {
 		return answer, answerError(answer)
 	}
-	if e.config.Minter == nil {
+	if e.config.Minter == nil || answer.MintSpec == nil {
 		return ap.Answer{}, &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
 	}
-	in.Minted, err = e.config.Minter.Mint(ctx, before.Payload.Plan, before.Header.Decision.DecidedAt)
+	spec := *answer.MintSpec
+	in.MintSpec = &spec
+	in.Minted, err = e.config.Minter.Mint(ctx, before.Payload.Plan, ap.MintSpec{At: spec.At, TTLs: slices.Clone(spec.TTLs)})
 	in.MintFailed = err != nil
 	var stale *StaleEnrollmentError
 	if errors.As(err, &stale) && before.Payload.Plan.Transfer != nil {

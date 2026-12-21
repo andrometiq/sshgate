@@ -167,7 +167,7 @@ func TestClaimFlushWait(t *testing.T) {
 				if !grant {
 					voteApprove(t, e, 1)
 				}
-				e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ time.Time) ([]string, error) {
+				e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ ap.MintSpec) ([]string, error) {
 					return []string{st.Sig(p.RequestID, 1, 1)}, nil
 				})
 				first := true
@@ -451,7 +451,7 @@ func TestClaimFlushWaitersCancelIndependently(t *testing.T) {
 	e, _, _, _ := engineFixture(t)
 	sum := submitJob(t, e, 1)
 	voteApprove(t, e, 1)
-	e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ time.Time) ([]string, error) {
+	e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ ap.MintSpec) ([]string, error) {
 		return []string{st.Sig(p.RequestID, 1, 1)}, nil
 	})
 	ctx, cancel := context.WithCancel(context.Background())

@@ -63,18 +63,18 @@ type ApprovalV2Config struct {
 // ApprovalV2Engine has no record cache or local-engine recovery latch. After an
 // uncertain commit, the next request re-reads SQLite's committed state.
 type ApprovalV2Engine struct {
-	config            ApprovalV2Config
-	epoch             string
-	commit            func(*sql.Tx) error
-	mu                sync.Mutex // waiter registration only; never held during database I/O
-	waiters           map[sqlitestore.V2Key]map[chan struct{}]struct{}
-	flushNudge        chan struct{}
-	writerAdmission   chan struct{}
-	grantsMu          sync.Mutex
-	newest            map[approvalGrantOwner]sqlitestore.V2Key
-	grants            map[sqlitestore.V2Key]ap.Held
-	runMu             sync.Mutex
-	running           bool
+	config               ApprovalV2Config
+	epoch                string
+	commit               func(*sql.Tx) error
+	mu                   sync.Mutex // waiter registration only; never held during database I/O
+	waiters              map[sqlitestore.V2Key]map[chan struct{}]struct{}
+	flushNudge           chan struct{}
+	writerAdmission      chan struct{}
+	grantsMu             sync.Mutex
+	newest               map[approvalGrantOwner]sqlitestore.V2Key
+	grants               map[sqlitestore.V2Key]ap.Held
+	runMu                sync.Mutex
+	running              bool
 	legacyAuditCursor    string
 	flushQuarantineMu    sync.Mutex
 	flushQuarantined     map[sqlitestore.V2Key]struct{}
@@ -139,7 +139,7 @@ func NewApprovalV2Engine(c ApprovalV2Config) (*ApprovalV2Engine, error) {
 		config: c, epoch: epoch, epochStart: c.Clock.Wall().UTC().Round(0), writerAdmission: make(chan struct{}, 1), commit: func(tx *sql.Tx) error { return tx.Commit() },
 		waiters: make(map[sqlitestore.V2Key]map[chan struct{}]struct{}), flushNudge: make(chan struct{}, 1),
 		flushQuarantined: make(map[sqlitestore.V2Key]struct{}),
-		newest: make(map[approvalGrantOwner]sqlitestore.V2Key), grants: make(map[sqlitestore.V2Key]ap.Held),
+		newest:           make(map[approvalGrantOwner]sqlitestore.V2Key), grants: make(map[sqlitestore.V2Key]ap.Held),
 	}, nil
 }
 
@@ -556,7 +556,11 @@ func (e *ApprovalV2Engine) claimOnce(ctx context.Context, key sqlitestore.V2Key,
 		if e.config.Minter == nil {
 			return ap.Answer{}, &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
 		}
-		inputs.Minted, err = e.config.Minter.Mint(ctx, row.Record.Payload.Plan, row.Record.Header.Decision.DecidedAt)
+		spec := ap.MintSpec{At: row.Record.Header.Decision.DecidedAt}
+		if probe.MintSpec != nil {
+			spec = *probe.MintSpec
+		}
+		inputs.Minted, err = e.config.Minter.Mint(ctx, row.Record.Payload.Plan, spec)
 		if ctx.Err() != nil {
 			return ap.Answer{}, approvalReadError(ctx.Err())
 		}
@@ -587,7 +591,7 @@ func (e *ApprovalV2Engine) claimOnce(ctx context.Context, key sqlitestore.V2Key,
 // Validate the entire plan before signing any leg, including E71's byte checks.
 type ApprovalV2Minter struct{ Core HostedCore }
 
-func (m ApprovalV2Minter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, decidedAt time.Time) ([]string, error) {
+func (m ApprovalV2Minter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
 	if err := plan.Validate(); err != nil {
 		return nil, &ap.CodeError{Code: ap.CodeRecordCorrupt}
 	}
@@ -614,7 +618,7 @@ func (m ApprovalV2Minter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, deci
 	if len(commands) == 0 {
 		return []string{}, nil
 	}
-	results, err := m.Core.SignApproved(commands, decidedAt)
+	results, err := m.Core.SignApproved(commands, spec.At)
 	if err != nil {
 		return nil, err
 	}

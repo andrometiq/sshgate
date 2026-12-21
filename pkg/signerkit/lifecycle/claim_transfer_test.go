@@ -67,9 +67,9 @@ func TestTransferClaimChecksDigestsBeforeMint(t *testing.T) {
 				}
 				return got, nil
 			})
-			e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, at time.Time) ([]string, error) {
+			e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
 				mints++
-				if reads != 1 || !at.Equal(st.T0) || p.Transfer == nil {
+				if reads != 1 || !spec.At.Equal(st.T0) || p.Transfer == nil {
 					t.Fatal("mint before digest check")
 				}
 				return []string{"send-signature", "receive-signature"}, nil

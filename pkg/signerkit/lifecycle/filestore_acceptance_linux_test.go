@@ -26,7 +26,7 @@ func TestFileStoreGrantBurst(t *testing.T) {
 			submitGrant(t, e, 1000, st.PrincipalA)
 			approve(t, e, 1000)
 			flushRecord(t, e, 1000)
-			e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				return []string{"signature"}, nil
 			})
 			for id := 1; id <= 150; id++ {
@@ -287,7 +287,7 @@ func TestFileStoreGrantStress(t *testing.T) {
 			}
 			approve(t, e, 10000)
 			flushRecord(t, e, 10000)
-			e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				return []string{"signature"}, nil
 			})
 			timed := &timedFileStore{FileStore: s}

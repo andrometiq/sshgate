@@ -371,13 +371,16 @@ func (s *Service) ApprovalMinter() lifecycle.Minter { return approvalMinter{s.da
 
 type approvalMinter struct{ daemon *Daemon }
 
-func (m approvalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, at time.Time) ([]string, error) {
+func (m approvalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	// Recheck the stored plan, including E71, before any custody call.
 	if err := plan.Validate(); err != nil {
 		return nil, &ap.CodeError{Code: ap.CodeRecordCorrupt}
+	}
+	if spec.At.IsZero() {
+		return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 	}
 	if plan.Transfer != nil {
 		transfer := plan.Transfer
@@ -395,8 +398,11 @@ func (m approvalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, at tim
 		if !validFrozenTransferLegs(*transfer, source, destination) {
 			return nil, &ap.CodeError{Code: ap.CodeRecordCorrupt}
 		}
+		if len(spec.TTLs) != 2 || spec.TTLs[0] <= 0 || spec.TTLs[0] != spec.TTLs[1] || spec.TTLs[0] > transfer.SignatureTTLSeconds {
+			return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
+		}
 		send, recv, err := m.daemon.signTransferLegsAt(transfer.SendCommand, transfer.Source.Target.TrustedHostFingerprint,
-			transfer.RecvCommand, transfer.Destination.Target.TrustedHostFingerprint, int64(transfer.SignatureTTLSeconds), at.Unix())
+			transfer.RecvCommand, transfer.Destination.Target.TrustedHostFingerprint, int64(spec.TTLs[0]), spec.At.Unix())
 		if err != nil {
 			return nil, err
 		}
@@ -409,13 +415,25 @@ func (m approvalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, at tim
 		return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 	}
 	commands := make([]signRequestCmd, 0, len(plan.CommandJob.Steps))
+	ttlIdx := 0
 	for _, step := range plan.CommandJob.Steps {
 		if step.Route.Signed() {
+			if ttlIdx >= len(spec.TTLs) {
+				return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
+			}
+			ttl := spec.TTLs[ttlIdx]
+			if ttl <= 0 || ttl > step.SignatureTTLSeconds {
+				return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
+			}
+			ttlIdx++
 			commands = append(commands, signRequestCmd{Server: step.Target.ServerAlias, Cmd: step.ExactCommand,
-				TTLSec: int64(step.SignatureTTLSeconds), Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == ap.RouteSignedReveal})
+				TTLSec: int64(ttl), Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == ap.RouteSignedReveal})
 		}
 	}
-	signatures, err := m.daemon.signAt(commands, at.Unix())
+	if ttlIdx != len(spec.TTLs) {
+		return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
+	}
+	signatures, err := m.daemon.signAt(commands, spec.At.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -717,6 +735,13 @@ func dispatchApproval(ctx context.Context, engine *lifecycle.Engine, principal s
 		response.Claim = &aw.ClaimAnswer{Status: answer.Claim, Reason: answer.Reason, Class: answer.Class, Signatures: answer.Signatures}
 		if answer.Claim == ap.ClaimSignatures {
 			response.Claim.DecidedAt = &answer.DecidedAt
+			if !answer.SignedAt.IsZero() {
+				signedAt := answer.SignedAt
+				response.Claim.SignedAt = &signedAt
+			}
+			if answer.ValidityCap > 0 {
+				response.Claim.ValidityCapSeconds = answer.ValidityCap
+			}
 		}
 	case aw.ReportRequest:
 		token, _ := hex.DecodeString(request.ClaimToken)

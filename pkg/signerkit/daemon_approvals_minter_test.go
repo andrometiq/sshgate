@@ -24,6 +24,21 @@ func (s *countingApprovalSigner) Sign(r io.Reader, b []byte, opts crypto.SignerO
 	return s.Signer.Sign(r, b, opts)
 }
 
+func planMintSpec(plan ap.ApprovalPlanV1, at time.Time) ap.MintSpec {
+	var ttls []int
+	switch {
+	case plan.CommandJob != nil:
+		for _, step := range plan.CommandJob.Steps {
+			if step.Route.Signed() {
+				ttls = append(ttls, step.SignatureTTLSeconds)
+			}
+		}
+	case plan.Transfer != nil:
+		ttls = []int{plan.Transfer.SignatureTTLSeconds, plan.Transfer.SignatureTTLSeconds}
+	}
+	return ap.MintSpec{At: at, TTLs: ttls}
+}
+
 func TestApprovalMinterRoutePayloads(t *testing.T) {
 	t.Parallel()
 	key, public := goldenSignerKey()
@@ -38,7 +53,7 @@ func TestApprovalMinterRoutePayloads(t *testing.T) {
 	check := func(plan ap.ApprovalPlanV1, want []sigwire.SigPayload) {
 		t.Helper()
 		before := signer.calls
-		signatures, err := mint.Mint(context.Background(), plan, at)
+		signatures, err := mint.Mint(context.Background(), plan, planMintSpec(plan, at))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +92,7 @@ func TestApprovalMinterRoutePayloads(t *testing.T) {
 	check(admin, []sigwire.SigPayload{{Cmd: "SSHGATE_REVOKE", Host: st.Fingerprint("web-1"), TS: at.Unix(), Exp: at.Unix() + 60}})
 	before := signer.calls
 	unsigned := st.Freeze(st.JobDraft(st.ID(2), ap.CoordinatorExecutor, at, st.Read("uptime")), st.PrincipalA, at, time.Hour)
-	if signatures, err := mint.Mint(context.Background(), unsigned, at); err == nil || len(signatures) != 0 || signer.calls != before {
+	if signatures, err := mint.Mint(context.Background(), unsigned, planMintSpec(unsigned, at)); err == nil || len(signatures) != 0 || signer.calls != before {
 		t.Fatal("invalid unsigned-only plan reached signing")
 	}
 

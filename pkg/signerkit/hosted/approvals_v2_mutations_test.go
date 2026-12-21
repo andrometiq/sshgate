@@ -23,10 +23,10 @@ import (
 	"github.com/karthikeyan5/sshgate/src/gate"
 )
 
-type approvalMintFunc func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error)
+type approvalMintFunc func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error)
 
-func (f approvalMintFunc) Mint(c context.Context, p ap.ApprovalPlanV1, at time.Time) ([]string, error) {
-	return f(c, p, at)
+func (f approvalMintFunc) Mint(c context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
+	return f(c, p, spec)
 }
 
 func approvalVote(t *testing.T, e *ApprovalV2Engine, db *sqlitestore.DB, operator, decision string, flags ap.VoteFlags) ap.Answer {
@@ -58,7 +58,7 @@ func approvalReady(t *testing.T, e *ApprovalV2Engine, db *sqlitestore.DB) ap.Cla
 	if _, _, err := e.mutate(context.Background(), approvalKey(1), ap.Flush{Through: r.Header.OutboxSeq}, ap.Inputs{}); err != nil {
 		t.Fatal(err)
 	}
-	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		return []string{"signature"}, nil
 	})
 	return ap.Claim{Token: statetest.Token(statetest.ID(1)), PlanHash: r.Header.PlanHash}
@@ -134,7 +134,7 @@ func TestApprovalV2ConcurrentClaimMintsWithoutWriterLock(t *testing.T) {
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
 	var calls atomic.Int32
-	e.config.Minter = approvalMintFunc(func(_ context.Context, p ap.ApprovalPlanV1, at time.Time) ([]string, error) {
+	e.config.Minter = approvalMintFunc(func(_ context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
 		n := calls.Add(1)
 		entered <- struct{}{}
 		<-release
@@ -177,8 +177,8 @@ func TestApprovalV2ClaimRechecksClockAfterMint(t *testing.T) {
 		t.Run(fmt.Sprint(back), func(t *testing.T) {
 			e, db, clock := approvalEngineFixture(t, false)
 			cl := approvalReady(t, e, db)
-			e.config.Minter = approvalMintFunc(func(_ context.Context, _ ap.ApprovalPlanV1, at time.Time) ([]string, error) {
-				if !at.Equal(readApproval(t, db, 1).Record.Header.Decision.DecidedAt) {
+			e.config.Minter = approvalMintFunc(func(_ context.Context, _ ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
+				if !spec.At.Equal(readApproval(t, db, 1).Record.Header.Decision.DecidedAt) {
 					t.Fatal("mint timestamp")
 				}
 				if back {
@@ -365,12 +365,12 @@ func TestApprovalV2MinterReservedVerbRecheck(t *testing.T) {
 	plan := readApproval(t, db, 1).Record.Payload.Plan
 	core := &approvalMintCore{}
 	m := ApprovalV2Minter{Core: core}
-	sigs, err := m.Mint(context.Background(), plan, statetest.T0)
+	sigs, err := m.Mint(context.Background(), plan, ap.MintSpec{At: statetest.T0, TTLs: []int{60}})
 	if err != nil || len(sigs) != 1 || core.calls != 1 || !core.at.Equal(statetest.T0) || core.commands[0].HostKeyFP != plan.CommandJob.Steps[0].Target.TrustedHostFingerprint {
 		t.Fatalf("mint: %v %v", sigs, err)
 	}
 	plan.CommandJob.Steps[0].ExactCommand = "SSHGATE_XFER_SEND forged"
-	_, err = m.Mint(context.Background(), plan, statetest.T0)
+	_, err = m.Mint(context.Background(), plan, ap.MintSpec{At: statetest.T0, TTLs: []int{60}})
 	requireApprovalCode(t, err, ap.CodeRecordCorrupt)
 	if core.calls != 1 {
 		t.Fatal("corrupt plan reached custody")
@@ -420,7 +420,7 @@ func TestApprovalV2ClaimDoesNotMintBeforeAuditOrOnFailure(t *testing.T) {
 	cl := approvalReady(t, e, db)
 	ctx := context.Background()
 	calls := 0
-	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		calls++
 		return nil, errors.New("custody offline")
 	})
@@ -438,7 +438,7 @@ func TestApprovalV2ClaimDoesNotMintBeforeAuditOrOnFailure(t *testing.T) {
 	}
 	approvalVote(t, e, db, "operator", ap.VoteApprove, ap.VoteFlags{})
 	r := readApproval(t, db, 1).Record
-	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		t.Error("unaudited mint")
 		return nil, nil
 	})
@@ -488,7 +488,7 @@ func TestApprovalV2CorruptClaimCommitsNothing(t *testing.T) {
 	cl := approvalReady(t, e, db)
 	before := readApproval(t, db, 1).RecordJSON
 	e.config.Store = approvalCorruptRead{db}
-	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		t.Error("corrupt mint")
 		return nil, nil
 	})
@@ -528,7 +528,7 @@ func TestApprovalV2ClaimFlushWait(t *testing.T) {
 			r := readApproval(t, db, 1).Record
 			cl := ap.Claim{Token: statetest.Token(statetest.ID(1)), PlanHash: r.Header.PlanHash}
 			var mints atomic.Int32
-			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				mints.Add(1)
 				return []string{"signature"}, nil
 			})
@@ -652,7 +652,7 @@ func TestApprovalV2ClaimTerminalFlushWait(t *testing.T) {
 			if r.Header.Decision == nil || r.Header.Decision.Status != status {
 				t.Fatalf("decision: %+v", r.Header.Decision)
 			}
-			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				t.Error("terminal decision minted")
 				return nil, nil
 			})

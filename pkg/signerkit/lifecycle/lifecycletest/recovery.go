@@ -107,7 +107,7 @@ func crashPrefixes(t *testing.T, factory StoreFactory) {
 			before = f.record()
 			n := &notifier{}
 			var mints atomic.Int32
-			f.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ time.Time) ([]string, error) {
+			f.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ ap.MintSpec) ([]string, error) {
 				mints.Add(1)
 				return []string{st.Sig(p.RequestID, 1, 2)}, nil
 			})

@@ -14,7 +14,7 @@ import (
 func claimRecord(t *testing.T, e *Engine, sum ap.Summary) {
 	t.Helper()
 	flushRecord(t, e, 1)
-	e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ time.Time) ([]string, error) {
+	e.config.Minter = mintFunc(func(_ context.Context, p ap.ApprovalPlanV1, _ ap.MintSpec) ([]string, error) {
 		return []string{st.Sig(p.RequestID, 1, 1)}, nil
 	})
 	if ans, err := e.Claim(context.Background(), st.PrincipalA, st.ID(1), claimOf(1, sum)); err != nil || len(ans.Signatures) != 1 {

@@ -1057,3 +1057,30 @@ None open. r1's pickup-window question is ruled as C2.
   `local/{response-claim-signatures-pickup,response-claim-materialization-revoked,request-submit-draft-pickup}.json`
   and `hosted/{response-claim-signatures-pickup,response-claim-materialization-revoked,body-submit-draft-pickup}.json`,
   with `claim-signatures-pickup` carrying both `signed_at` and `validity_cap_seconds: 15`.
+- **S6 — `lifecycle.Minter` signature across dependents & local Claim wire wiring:**
+  `hosted.ApprovalV2Config.Minter` uses `lifecycle.Minter`, so changing `Minter.Mint` from
+  `time.Time` to `approvalplan.MintSpec` in S6 also updated the method signatures in
+  `pkg/signerkit/hosted/approvals_v2_engine.go` (forwarding `probe.MintSpec` and `spec.At` while
+  leaving hosted `effTTL`, `inputs.MintSpec`, and stale-spec re-minting for S7) and test
+  adapters across `lifecycle`, `signerkit`, `hosted`, `src/signer`, `src/executor`, and `tests/`.
+  `dispatchApproval` in `pkg/signerkit/daemon_approvals.go` now populates `ClaimAnswer.SignedAt`
+  and `ValidityCapSeconds` on local socket `Claim` responses when set (legacy responses stay
+  byte-identical). `approvalMinter.Mint` validates `spec.At` and per-leg `spec.TTLs` fail-closed
+  (non-zero, exact count, never widening past plan TTLs, equal transfer leg TTLs) and passes
+  `spec.TTLs[0]` into `signTransferLegsAt` without changing `signTransferLegsAt`'s signature or
+  `daemon_sign_at_test.go`.
+- **S6 — `Engine.ListLive`, `Engine.RevokeRecord`, and revoke-snapshot API:**
+  `Engine.ListLive() ([]ap.Live, error)` takes no clock argument and reads `e.now()` internally
+  (matching `Engine.Pending()`, `Get`, and `List`, since `TelegramBackend` does not hold the
+  engine clock), applies pure `ap.Clock` in memory without committing, and tracks
+  `publishedState.grantHeld` so grants whose `Held` deadline has passed before a tick are
+  excluded without writing. `Engine.RevokeRecord(handle, by string) (RevokeResult, error)`
+  resolves via `resolveAdminLocked` (`admin.go:11`) and returns
+  `RevokeResult{Handle, Revoked, NotLive, Effect, SignedAt, ExpiresAt, At}`
+  (`RevokeEffectNothingSigned` / `RevokeEffectSignerCopyErased`) so S9 has all §6 formatting
+  inputs. Multi-use revoke snapshots are added on `Snapshots` via `Revoke(e, admin, limit)`
+  (`RevokeSnapshotLimit = 20`, `ErrNothingLive`, `RevokeSnapshot{ID, Challenge, Items, Total}`)
+  and `ConfirmRevoke(admin, id, handle, challenge) (RevokeResult, error)`
+  (`RefusedItemUsed = "item_used"`, wrapping `ErrSnapshotExpired`), sharing `SnapshotTTL`,
+  `SnapshotsPerAdmin`, `SnapshotsTotal`, `Discard`, and `Invalidate` with strict cross-kind
+  isolation from deny-all/cancel snapshots.

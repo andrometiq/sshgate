@@ -117,7 +117,22 @@ func (a *notifyActor) commit(ctx context.Context, cmd ap.Command) (ap.R1, ap.Ans
 }
 
 func notification(rec ap.R1) Notification {
-	n := Notification{Snapshot: rec.Payload.ReviewSnapshot, Assist: rec.Payload.AssistResult, AssistState: ap.AssistPreparing}
+	n := Notification{
+		Snapshot:      rec.Payload.ReviewSnapshot,
+		Assist:        rec.Payload.AssistResult,
+		AssistState:   ap.AssistPreparing,
+		PickupSeconds: rec.Header.PickupSeconds,
+	}
+	capSec := 0
+	if rec.Header.Decision != nil {
+		capSec = rec.Header.Decision.ValidityCapSeconds
+	}
+	for _, ttl := range rec.Header.StepTTLs {
+		eff := ap.EffectiveTTL(ttl, capSec)
+		if eff > 0 && (n.MinEffTTL == 0 || eff < n.MinEffTTL) {
+			n.MinEffTTL = eff
+		}
+	}
 	gen := rec.Header.RenotifyGen
 	if rec.Header.Assist != nil {
 		n.AssistState, n.Revision = rec.Header.Assist.State, 1

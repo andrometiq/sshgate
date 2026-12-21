@@ -54,7 +54,7 @@ func approvalUnflushedReady(t *testing.T, e *ApprovalV2Engine, db *sqlitestore.D
 		t.Fatal(err)
 	}
 	approvalVote(t, e, db, "operator", ap.VoteApprove, ap.VoteFlags{})
-	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		return []string{"signature"}, nil
 	})
 	return ap.Claim{Token: statetest.Token(statetest.ID(1)), PlanHash: readApproval(t, db, 1).Record.Header.PlanHash}
@@ -69,7 +69,7 @@ func TestApprovalV2MintTransientNeverCommits(t *testing.T) {
 			before := readApproval(t, db, 1).RecordJSON
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				switch mode {
 				case "canceled":
 					cancel()
@@ -92,7 +92,7 @@ func TestApprovalV2MintTransientNeverCommits(t *testing.T) {
 			if !bytes.Equal(before, readApproval(t, db, 1).RecordJSON) {
 				t.Fatal("transient mint changed record")
 			}
-			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				return []string{"retry-signature"}, nil
 			})
 			a, err := e.Claim(context.Background(), approvalKey(1), claim)
@@ -615,7 +615,7 @@ func TestApprovalV2BackwardClock(t *testing.T) {
 			if e.flushPass(context.Background()) {
 				t.Fatal("flush")
 			}
-			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				return []string{"signature"}, nil
 			})
 			r := readApproval(t, db, 1).Record

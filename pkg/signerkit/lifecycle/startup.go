@@ -65,21 +65,27 @@ func (e *Engine) startup() error {
 	return nil
 }
 
-// futureDated is SA-1 rule 3's Startup report: an approved record with an
-// open window (live by the retention class: mint slot empty or still holding
-// bytes, before claim_end) whose decided_at is more than ReleaseSkew (3.2's
-// threshold) ahead of the wall clock.
+// futureDated is SA-1 rule 3's Startup report (v0.4 SLC-3): an approved record
+// with an open window (live by the retention class: mint slot empty or still
+// holding bytes, before claim_end) whose decided_at — or, for a claimed pickup
+// record, minted_at — is more than ReleaseSkew (3.2's threshold) ahead of the
+// wall clock.
 func futureDated(rec ap.R1, now ap.Now, settings ap.Settings) bool {
 	end, isApproved := ap.ClaimEnd(rec)
 	if !isApproved || !now.Wall.Before(end) || ap.Class(rec, now, settings, false) != ap.ClassLive {
 		return false
 	}
-	return rec.Header.Decision.DecidedAt.After(now.Wall.Add(ap.ReleaseSkew))
+	limit := now.Wall.Add(ap.ReleaseSkew)
+	if rec.Header.Decision.DecidedAt.After(limit) {
+		return true
+	}
+	return rec.Header.PickupSeconds > 0 && rec.Header.Mint != nil && rec.Header.Mint.At != nil && rec.Header.Mint.At.After(limit)
 }
 
 // FutureDatedAtStartup is E59's "future-dated stamps found at Startup": the
 // approved records with an open window this generation loaded with decided_at
-// more than 5 s ahead. It is reported only; Startup changes nothing because of it.
+// (or minted_at on a claimed pickup record) more than 5 s ahead. It is
+// reported only; Startup changes nothing because of it.
 func (e *Engine) FutureDatedAtStartup() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -17,9 +17,10 @@ import (
 // confirm, expiry, Discard or a new generation. The lifetime is on the elapsed
 // clock only: no wall reading refuses a deny-all or cancel (spec :1005, :1079).
 const (
-	SnapshotTTL       = 5 * time.Minute
-	SnapshotsPerAdmin = 16
-	SnapshotsTotal    = 64
+	SnapshotTTL         = 5 * time.Minute
+	SnapshotsPerAdmin   = 16
+	SnapshotsTotal      = 64
+	RevokeSnapshotLimit = 20
 )
 
 var (
@@ -36,6 +37,8 @@ var (
 	// ErrAlreadyResolved: /cancel named a record that is no longer pending
 	// (spec :1011, :1187); no snapshot is kept.
 	ErrAlreadyResolved = errors.New("already resolved")
+	// ErrNothingLive: no approved v2 record is live; no revoke snapshot is kept.
+	ErrNothingLive = errors.New("nothing live")
 )
 
 // Why a confirmation was refused. The user is answered ErrSnapshotExpired in
@@ -45,6 +48,7 @@ const (
 	RefusedExpired        = "expired"
 	RefusedWrongAdmin     = "wrong_admin"
 	RefusedWrongChallenge = "wrong_challenge"
+	RefusedItemUsed       = "item_used"
 )
 
 // RefusedConfirm is a refused confirmation. Its text is ErrSnapshotExpired's,
@@ -107,12 +111,27 @@ type Snapshots struct {
 	open map[string]*snapshot
 }
 
+type snapshotKind uint8
+
+const (
+	snapshotKindCancel snapshotKind = iota
+	snapshotKindRevoke
+)
+
+type revokeItem struct {
+	key      string
+	handle   string
+	consumed bool
+}
+
 type snapshot struct {
+	kind            snapshotKind
 	admin, chalHash string
 	engine          *Engine       // items run only on the generation they came from
 	deadline        time.Duration // on the engine's elapsed clock
 	seq             uint64
 	items           []PendingRecord
+	revokeItems     map[string]*revokeItem
 }
 
 func (snap *snapshot) expired() bool { return snap.engine.now().Elapsed >= snap.deadline }
@@ -122,6 +141,15 @@ func (snap *snapshot) expired() bool { return snap.engine.now().Elapsed >= snap.
 type Snapshot struct {
 	ID, Challenge string
 	Items         []PendingRecord
+}
+
+// RevokeSnapshot is what /live renders (v0.4 §3.4): up to limit live records
+// (at most RevokeSnapshotLimit) under one multi-use challenge, where each item
+// can be consumed once via v:k:<ID>:<RecordHandle>:<Challenge>.
+type RevokeSnapshot struct {
+	ID, Challenge string
+	Items         []ap.Live
+	Total         int
 }
 
 func NewSnapshots() *Snapshots { return &Snapshots{open: make(map[string]*snapshot)} }
@@ -166,17 +194,75 @@ func (s *Snapshots) Cancel(e *Engine, admin, handle string) (Snapshot, error) {
 	return s.add(e, admin, items[i:i+1])
 }
 
+// Revoke snapshots up to limit (capped at RevokeSnapshotLimit) currently live
+// approved records of e's generation for multi-use, per-item revocation
+// (v0.4 §3.4, R11). It returns ErrNothingLive without storing a snapshot when
+// nothing is live, and counts as one snapshot toward SnapshotsPerAdmin.
+func (s *Snapshots) Revoke(e *Engine, admin string, limit int) (RevokeSnapshot, error) {
+	if !ap.ValidOperatorID(admin) {
+		return RevokeSnapshot{}, &ap.CodeError{Code: ap.CodeInvalidRequest, Field: "admin", Msg: "is not an operator ID"}
+	}
+	if limit <= 0 {
+		return RevokeSnapshot{}, &ap.CodeError{Code: ap.CodeInvalidRequest, Field: "limit", Msg: "must be positive"}
+	}
+	if limit > RevokeSnapshotLimit {
+		limit = RevokeSnapshotLimit
+	}
+	all, err := e.listLive()
+	if err != nil {
+		return RevokeSnapshot{}, err
+	}
+	if len(all) == 0 {
+		return RevokeSnapshot{}, ErrNothingLive
+	}
+	shown := all
+	if len(shown) > limit {
+		shown = shown[:limit]
+	}
+	items := make([]ap.Live, len(shown))
+	revokeItems := make(map[string]*revokeItem, len(shown))
+	for i, entry := range shown {
+		items[i] = entry.live
+		h := entry.live.RecordHandle
+		if _, dup := revokeItems[h]; dup {
+			revokeItems[h] = nil // fail closed on ambiguous handle collision
+		} else {
+			revokeItems[h] = &revokeItem{key: entry.key, handle: h}
+		}
+	}
+	id, challenge, err := s.insert(e, admin, &snapshot{
+		kind:        snapshotKindRevoke,
+		revokeItems: revokeItems,
+	})
+	if err != nil {
+		return RevokeSnapshot{}, err
+	}
+	return RevokeSnapshot{ID: id, Challenge: challenge, Items: items, Total: len(all)}, nil
+}
+
 func (s *Snapshots) add(e *Engine, admin string, items []PendingRecord) (Snapshot, error) {
 	if !ap.ValidOperatorID(admin) {
 		return Snapshot{}, &ap.CodeError{Code: ap.CodeInvalidRequest, Field: "admin", Msg: "is not an operator ID"}
 	}
-	id, err := ap.NewCardHandle(rand.Reader)
+	cloned := slices.Clone(items)
+	id, challenge, err := s.insert(e, admin, &snapshot{
+		kind:  snapshotKindCancel,
+		items: cloned,
+	})
 	if err != nil {
 		return Snapshot{}, err
 	}
+	return Snapshot{ID: id, Challenge: challenge, Items: slices.Clone(cloned)}, nil
+}
+
+func (s *Snapshots) insert(e *Engine, admin string, entry *snapshot) (string, string, error) {
+	id, err := ap.NewCardHandle(rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
 	challenge, err := ap.NewChallenge(rand.Reader)
 	if err != nil {
-		return Snapshot{}, err
+		return "", "", err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -184,10 +270,10 @@ func (s *Snapshots) add(e *Engine, admin string, items []PendingRecord) (Snapsho
 	// runs, so checking here, under s.mu, keeps a snapshot taken from a stopped
 	// generation from being stored after the Invalidate.
 	if err := e.Availability(); err != nil {
-		return Snapshot{}, err
+		return "", "", err
 	}
 	if s.open[id] != nil {
-		return Snapshot{}, errors.New("lifecycle: snapshot ID collision")
+		return "", "", errors.New("lifecycle: snapshot ID collision")
 	}
 	// Expired snapshots go first; a full set then loses the admin's oldest,
 	// and a full map the oldest of all.
@@ -215,9 +301,13 @@ func (s *Snapshots) add(e *Engine, admin string, items []PendingRecord) (Snapsho
 		delete(s.open, oldest)
 	}
 	s.seq++
-	items = slices.Clone(items)
-	s.open[id] = &snapshot{admin, ap.ChallengeHash(challenge), e, e.now().Elapsed + SnapshotTTL, s.seq, items}
-	return Snapshot{ID: id, Challenge: challenge, Items: slices.Clone(items)}, nil
+	entry.admin = admin
+	entry.chalHash = ap.ChallengeHash(challenge)
+	entry.engine = e
+	entry.deadline = e.now().Elapsed + SnapshotTTL
+	entry.seq = s.seq
+	s.open[id] = entry
+	return id, challenge, nil
 }
 
 // Discard drops the admin's snapshot, for one the adapter does not show.
@@ -270,7 +360,7 @@ func (s *Snapshots) Confirm(admin, id, challenge string) ([]ItemResult, error) {
 	s.mu.Lock()
 	snap := s.open[id]
 	switch {
-	case snap == nil:
+	case snap == nil || snap.kind != snapshotKindCancel:
 		s.mu.Unlock()
 		return nil, &RefusedConfirm{RefusedUnknown}
 	case snap.expired():
@@ -291,6 +381,43 @@ func (s *Snapshots) Confirm(admin, id, challenge string) ([]ItemResult, error) {
 		results = append(results, snap.engine.cancelItem(admin, item))
 	}
 	return results, nil
+}
+
+// ConfirmRevoke consumes one item of the admin's multi-use revoke snapshot and
+// commits Revoke{By: admin} on the snapshot's generation (v0.4 §3.4, R11).
+// Other items in the snapshot remain valid until consumed or the snapshot
+// expires; a refusal consumes nothing.
+func (s *Snapshots) ConfirmRevoke(admin, id, handle, challenge string) (RevokeResult, error) {
+	s.mu.Lock()
+	snap := s.open[id]
+	switch {
+	case snap == nil || snap.kind != snapshotKindRevoke:
+		s.mu.Unlock()
+		return RevokeResult{}, &RefusedConfirm{RefusedUnknown}
+	case snap.expired():
+		delete(s.open, id)
+		s.mu.Unlock()
+		return RevokeResult{}, &RefusedConfirm{RefusedExpired}
+	case snap.admin != admin:
+		s.mu.Unlock()
+		return RevokeResult{}, &RefusedConfirm{RefusedWrongAdmin}
+	case subtle.ConstantTimeCompare([]byte(ap.ChallengeHash(challenge)), []byte(snap.chalHash)) != 1:
+		s.mu.Unlock()
+		return RevokeResult{}, &RefusedConfirm{RefusedWrongChallenge}
+	}
+	item, ok := snap.revokeItems[handle]
+	if !ok || item == nil {
+		s.mu.Unlock()
+		return RevokeResult{}, &RefusedConfirm{RefusedUnknown}
+	}
+	if item.consumed {
+		s.mu.Unlock()
+		return RevokeResult{}, &RefusedConfirm{RefusedItemUsed}
+	}
+	item.consumed = true
+	engine, key := snap.engine, item.key
+	s.mu.Unlock()
+	return engine.revokeKey(key, admin)
 }
 
 // cancelItem judges one item under the writer lock, so availability cannot

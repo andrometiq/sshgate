@@ -92,7 +92,7 @@ func (*legacyTestNotifier) EditStatus(context.Context, *lc.PreparedLegacyApprova
 
 type legacyTestMinter struct{ calls int }
 
-func (m *legacyTestMinter) Mint(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+func (m *legacyTestMinter) Mint(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 	m.calls++
 	return nil, errors.New("must not mint")
 }

@@ -156,7 +156,7 @@ func TestApprovalAdaptersMinterRefusals(t *testing.T) {
 			if route == ap.RouteUnsignedRead {
 				step.SignatureTTLSeconds = 0
 			}
-			signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, st.T0)
+			signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, planMintSpec(plan, st.T0))
 			var coded *ap.CodeError
 			if !errors.As(err, &coded) || coded.Code != ap.CodeRecordCorrupt || len(signatures) != 0 || service.daemon.Signer.(*countingApprovalSigner).calls != 0 {
 				t.Fatalf("reserved command reached custody: %v", err)
@@ -176,7 +176,7 @@ func TestApprovalAdaptersMinterRefusals(t *testing.T) {
 			entry.label += "-rotated"
 			registry.servers[st.Fingerprint(alias)] = entry
 			registry.mu.Unlock()
-			signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, st.T0)
+			signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, planMintSpec(plan, st.T0))
 			var stale *lc.StaleEnrollmentError
 			if !errors.As(err, &stale) || err.Error() != ap.MintReasonStaleTransferKey || len(signatures) != 0 || service.daemon.Signer.(*countingApprovalSigner).calls != 0 {
 				t.Fatalf("stale key reached custody: %v", err)
@@ -244,7 +244,7 @@ func TestApprovalAdaptersCanceledAndUnavailable(t *testing.T) {
 	if _, err := service.ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalA, "", st.T0); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if _, err := service.ApprovalMinter().Mint(ctx, plan, st.T0); !errors.Is(err, context.Canceled) {
+	if _, err := service.ApprovalMinter().Mint(ctx, plan, planMintSpec(plan, st.T0)); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if _, err := service.ApprovalXferDigests().Current(ctx, *plan.Transfer); !errors.Is(err, context.Canceled) {
@@ -263,7 +263,7 @@ func TestApprovalAdaptersCanceledAndUnavailable(t *testing.T) {
 	if _, err := service.ApprovalXferDigests().Current(context.Background(), *plan.Transfer); err == nil {
 		t.Fatal("nil registry read")
 	}
-	if _, err := service.ApprovalMinter().Mint(context.Background(), plan, st.T0); err == nil {
+	if _, err := service.ApprovalMinter().Mint(context.Background(), plan, planMintSpec(plan, st.T0)); err == nil {
 		t.Fatal("nil registry signed")
 	}
 	if service.daemon.Signer.(*countingApprovalSigner).calls != 0 {
@@ -441,7 +441,7 @@ func TestApprovalAdaptersMinterCorruptTransfer(t *testing.T) {
 			if err := plan.Validate(); err != nil {
 				t.Fatalf("fixture must pass hash validation: %v", err)
 			}
-			signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, st.T0)
+			signatures, err := service.ApprovalMinter().Mint(context.Background(), plan, planMintSpec(plan, st.T0))
 			var coded *ap.CodeError
 			if !errors.As(err, &coded) || coded.Code != ap.CodeRecordCorrupt || len(signatures) != 0 || service.daemon.Signer.(*countingApprovalSigner).calls != 0 {
 				t.Fatalf("corrupt leg reached custody: %v", err)
@@ -496,9 +496,9 @@ type staleApprovalMinter struct {
 	calls      int
 }
 
-func (m *staleApprovalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, at time.Time) ([]string, error) {
+func (m *staleApprovalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
 	m.calls++
-	signatures, err := m.Minter.Mint(ctx, plan, at)
+	signatures, err := m.Minter.Mint(ctx, plan, spec)
 	var stale *lc.StaleEnrollmentError
 	if errors.As(err, &stale) {
 		m.afterStale(stale)

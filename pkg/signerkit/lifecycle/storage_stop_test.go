@@ -132,7 +132,7 @@ func TestStorageUncertaintyPublicCommands(t *testing.T) {
 					case "claim", "report":
 						voteApprove(t, e, 1)
 						flushRecord(t, e, 1)
-						e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+						e.config.Minter = mintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 							return []string{"signature"}, nil
 						})
 						claim := claimOf(1, summary)

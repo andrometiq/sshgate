@@ -89,6 +89,7 @@ func New(c Config) (*Engine, error) {
 	e.effectContext, e.cancelEffects = context.WithCancel(context.Background())
 	e.published.records = make(map[string]*ap.R1)
 	e.published.grants = make(map[string]bool)
+	e.published.grantHeld = make(map[string]ap.Held)
 	e.published.quarantined = make(map[string]bool)
 	e.published.epoch, e.published.settings = "", c.Settings
 	e.published.cancel = e.cancelEffects

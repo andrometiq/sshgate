@@ -185,10 +185,10 @@ type auditFunc func(context.Context, ap.AuditMetadata) error
 
 func (fn auditFunc) WriteApproval(ctx context.Context, m ap.AuditMetadata) error { return fn(ctx, m) }
 
-type mintFunc func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error)
+type mintFunc func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error)
 
-func (fn mintFunc) Mint(ctx context.Context, p ap.ApprovalPlanV1, at time.Time) ([]string, error) {
-	return fn(ctx, p, at)
+func (fn mintFunc) Mint(ctx context.Context, p ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
+	return fn(ctx, p, spec)
 }
 
 // effectWait bounds every wait for an engine effect. Effects have no real-time

@@ -588,7 +588,7 @@ func TestApprovalRuntimeCommandFaultMatrix(t *testing.T) {
 					}
 					var mints atomic.Int32
 					h := newRecoveryHarness(t, seedPtr, func(c *lc.Config, _ int) {
-						c.Minter = lt.MintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+						c.Minter = lt.MintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 							return []string{st.Sig(st.ID(1), 1, int(mints.Add(1)))}, nil
 						})
 					})

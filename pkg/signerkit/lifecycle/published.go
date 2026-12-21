@@ -18,6 +18,7 @@ type publishedState struct {
 	records     map[string]*ap.R1
 	quarantined map[string]bool
 	grants      map[string]bool
+	grantHeld   map[string]ap.Held
 	epoch       string
 	settings    ap.Settings
 	stopping    bool
@@ -38,7 +39,7 @@ func (p *publishedState) availabilityLocked() error {
 
 func (p *publishedState) poisonLocked(err error) {
 	p.stopCause, p.stopping = err, true
-	p.records, p.grants, p.quarantined = nil, nil, nil
+	p.records, p.grants, p.grantHeld, p.quarantined = nil, nil, nil, nil
 	for key := range p.waiters {
 		p.wakeLocked(key)
 	}
@@ -106,12 +107,14 @@ func (e *Engine) publishGrantsLocked() {
 	for key := range p.grants {
 		if e.projections.grants[key] == nil {
 			delete(p.grants, key)
+			delete(p.grantHeld, key)
 			p.wakeLocked(key)
 		}
 	}
-	for key := range e.projections.grants {
+	for key, grant := range e.projections.grants {
 		if !p.grants[key] {
 			p.grants[key] = true
+			p.grantHeld[key] = grant.held
 			p.wakeLocked(key)
 		}
 	}

@@ -32,7 +32,7 @@ func lifecycleUI(t *testing.T, e *ApprovalV2Engine, db *sqlitestore.DB) *Server 
 	if err := s.AttachApprovals(e); err != nil {
 		t.Fatal(err)
 	}
-	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+	e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		return []string{approvalHTTPSignature}, nil
 	})
 	return s
@@ -77,7 +77,7 @@ func TestHumanVoteV2AuditFailureAndFlushRetry(t *testing.T) {
 			lists := &approvalLists{ApprovalV2Store: db}
 			e.config.Store = lists
 			var mintPasses atomic.Int64
-			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, time.Time) ([]string, error) {
+			e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 				mintPasses.Store(lists.unflushed.Load())
 				return []string{approvalHTTPSignature}, nil
 			})

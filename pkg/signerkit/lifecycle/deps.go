@@ -14,10 +14,12 @@ type AuditWriter interface {
 	WriteApproval(context.Context, approvalplan.AuditMetadata) error
 }
 
-// Minter signs in plan order at the persisted decision time. The adapter must
-// revalidate the plan (including reserved verbs) before signing anything.
+// Minter signs in plan order according to the core's MintSpec (at decided_at
+// for legacy records and at the first Claim's truncated wall reading for
+// pickup records, using each leg's effective TTL). The adapter must revalidate
+// the plan (including reserved verbs) before signing anything.
 type Minter interface {
-	Mint(context.Context, approvalplan.ApprovalPlanV1, time.Time) ([]string, error)
+	Mint(context.Context, approvalplan.ApprovalPlanV1, approvalplan.MintSpec) ([]string, error)
 }
 
 // Freezer supplies authoritative identity and registry facts. now is the same
@@ -49,6 +51,8 @@ type Notification struct {
 	PartsHandle    string // First card handle printed on this generation's review parts.
 	Challenge      string
 	PartMessageIDs []int64
+	PickupSeconds  int
+	MinEffTTL      int
 }
 
 // EditOutcome distinguishes an uncertain edit (retry the same challenge) from
