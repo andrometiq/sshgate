@@ -67,7 +67,7 @@ func TestApprovalsConfigUIDs(t *testing.T) {
 }
 
 func TestApprovalExplainerProviderAndWarning(t *testing.T) {
-	t.Parallel()
+	// Not parallel: captureStderr redirects package-global os.Stderr.
 	key := writeKeyFile(t, "test-key")
 	stderr, restore := captureStderr(t)
 	defer restore()

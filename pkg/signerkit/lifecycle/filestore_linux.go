@@ -371,5 +371,9 @@ func (s *FileStore) Close() error {
 	if s.disk != nil {
 		err = s.disk.Close()
 	}
+	// Explicitly release flock before closing the FD so a concurrent fork()
+	// (before execve closes O_CLOEXEC FDs) cannot transiently hold the lock
+	// past Close().
+	_ = unix.Flock(s.holderFD, unix.LOCK_UN)
 	return errors.Join(err, unix.Close(s.holderFD))
 }
