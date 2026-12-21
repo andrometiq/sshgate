@@ -434,6 +434,7 @@ func (e *Engine) CallbackReadiness(handle, challenge string) (CallbackReadiness,
 	if rec == nil || rec.Payload == nil {
 		return state, nil
 	}
+	state.Kind = rec.Header.Kind
 
 	for i := len(rec.Payload.CardEntries) - 1; i >= 0; i-- {
 		entry := rec.Payload.CardEntries[i]

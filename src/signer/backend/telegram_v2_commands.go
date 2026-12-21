@@ -17,6 +17,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	ar "github.com/karthikeyan5/sshgate/src/approvalreview"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 const approvalUpdateLimit = 100
@@ -726,4 +727,365 @@ func (t *TelegramBackend) fetchApprovalUpdates(config tgbotapi.UpdateConfig) ([]
 	var updates []approvalTelegramUpdate
 	err = json.Unmarshal(response.Result, &updates)
 	return updates, err
+}
+
+// /live shows at most this many items, each with its own Revoke button row.
+const liveLimit = lifecycle.RevokeSnapshotLimit
+
+type liveOfferItem struct {
+	handle  string
+	line    string
+	button  tgbotapi.InlineKeyboardButton
+	revoked bool
+}
+
+type liveOfferState struct {
+	seq    uint64
+	header string
+	footer string
+	items  []liveOfferItem
+}
+
+func (o *liveOfferState) render() (string, tgbotapi.InlineKeyboardMarkup) {
+	lines := make([]string, 0, len(o.items)+4)
+	lines = append(lines, o.header, "")
+	rows := make([][]tgbotapi.InlineKeyboardButton, 0, len(o.items))
+	for _, item := range o.items {
+		lines = append(lines, item.line)
+		if !item.revoked {
+			rows = append(rows, tgbotapi.NewInlineKeyboardRow(item.button))
+		}
+	}
+	lines = append(lines, "", o.footer)
+	kb := noButtons()
+	if len(rows) > 0 {
+		kb = tgbotapi.NewInlineKeyboardMarkup(rows...)
+	}
+	return strings.Join(lines, "\n"), kb
+}
+
+func buildLiveOffer(snap lifecycle.RevokeSnapshot) *liveOfferState {
+	header := fmt.Sprintf("Live approvals: %d.", len(snap.Items))
+	footer := fmt.Sprintf("Tap a button to revoke immediately (valid for %d minutes).", lifecycle.SnapshotTTL/time.Minute)
+	if snap.Total > len(snap.Items) {
+		header = fmt.Sprintf("Live approvals: %d (showing %d, shortest time left first).", snap.Total, len(snap.Items))
+		footer = fmt.Sprintf("Not shown: %d. Tap a button to revoke immediately (valid for %d minutes).", snap.Total-len(snap.Items), lifecycle.SnapshotTTL/time.Minute)
+	}
+	items := make([]liveOfferItem, len(snap.Items))
+	for i, item := range snap.Items {
+		handle := ar.NeutralizeText(item.RecordHandle)
+		data := fmt.Sprintf("v:k:%s:%s:%s", snap.ID, item.RecordHandle, snap.Challenge)
+		label := fmt.Sprintf("Revoke %d · %s", i+1, handle)
+		items[i] = liveOfferItem{
+			handle: item.RecordHandle,
+			line:   liveItemLine(i+1, item),
+			button: tgbotapi.NewInlineKeyboardButtonData(label, data),
+		}
+	}
+	return &liveOfferState{header: header, footer: footer, items: items}
+}
+
+func liveItemLine(index int, item ap.Live) string {
+	handle := ar.NeutralizeText(item.RecordHandle)
+	left := formatLiveTimeLeft(item.TimeLeftSeconds) + " left"
+	if item.GateSkewNote {
+		left += " (+30 s gate skew)"
+	}
+	parts := []string{
+		fmt.Sprintf("%d. Record %s", index, handle),
+		liveStateLabel(item.State),
+		left,
+	}
+	if item.ValidityCapSeconds > 0 {
+		parts = append(parts, "cap "+formatLiveCap(item.ValidityCapSeconds))
+	}
+	if len(item.Aliases) > 0 {
+		parts = append(parts, excerptText(strings.Join(item.Aliases, ","), 20))
+	}
+	if item.Headline != "" {
+		parts = append(parts, excerptText(item.Headline, 36))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func liveStateLabel(state ap.LiveState) string {
+	switch state {
+	case ap.LiveAwaitingPickup:
+		return "awaiting pickup"
+	case ap.LiveAwaitingClaim:
+		return "awaiting claim"
+	case ap.LiveSigned:
+		return "signed"
+	case ap.LiveGrant:
+		return "grant"
+	default:
+		return ar.NeutralizeText(string(state))
+	}
+}
+
+func formatLiveTimeLeft(secs int64) string {
+	if secs < 0 {
+		secs = 0
+	}
+	switch {
+	case secs < 60:
+		return fmt.Sprintf("%d s", secs)
+	case secs < 3600:
+		m, s := secs/60, secs%60
+		if s == 0 {
+			return fmt.Sprintf("%d m", m)
+		}
+		return fmt.Sprintf("%d m %d s", m, s)
+	default:
+		h, m, s := secs/3600, (secs%3600)/60, secs%60
+		switch {
+		case m == 0 && s == 0:
+			return fmt.Sprintf("%d h", h)
+		case s == 0:
+			return fmt.Sprintf("%d h %d m", h, m)
+		default:
+			return fmt.Sprintf("%d h %d m %d s", h, m, s)
+		}
+	}
+}
+
+func formatLiveCap(sec int) string {
+	switch {
+	case sec >= 3600 && sec%3600 == 0:
+		return fmt.Sprintf("%d h", sec/3600)
+	case sec >= 900 && sec%60 == 0:
+		return fmt.Sprintf("%d min", sec/60)
+	default:
+		return fmt.Sprintf("%d s", sec)
+	}
+}
+
+func revokeResultText(res lifecycle.RevokeResult) string {
+	if res.Effect == lifecycle.RevokeEffectSignerCopyErased && !res.SignedAt.IsZero() && !res.ExpiresAt.IsZero() {
+		signedAt := res.SignedAt.UTC()
+		stopBy := res.ExpiresAt.Add(sigwire.MaxClockSkew).UTC()
+		var secs int64
+		if !res.At.IsZero() {
+			if rem := stopBy.Sub(res.At); rem > 0 {
+				secs = int64((rem + time.Second - 1) / time.Second)
+			}
+		} else if rem := stopBy.Sub(signedAt); rem > 0 {
+			secs = int64((rem + time.Second - 1) / time.Second)
+		}
+		return fmt.Sprintf(
+			"Revoked. Already signed and handed to the agent at %s; those signatures stop working by %s (at most %d s).",
+			signedAt.Format("15:04:05"),
+			stopBy.Format("15:04:05"),
+			secs,
+		)
+	}
+	return "Revoked. Nothing had been signed — it can no longer run."
+}
+
+func (t *TelegramBackend) storeLiveOffer(id string, offer *liveOfferState) {
+	c := t.approvalCallbacks
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.liveOffers == nil {
+		c.liveOffers = make(map[string]*liveOfferState)
+	}
+	if len(c.liveOffers) >= lifecycle.SnapshotsTotal {
+		var oldest string
+		for k, v := range c.liveOffers {
+			if oldest == "" || v.seq < c.liveOffers[oldest].seq {
+				oldest = k
+			}
+		}
+		if oldest != "" {
+			delete(c.liveOffers, oldest)
+		}
+	}
+	c.liveOfferSeq++
+	offer.seq = c.liveOfferSeq
+	c.liveOffers[id] = offer
+}
+
+func (t *TelegramBackend) dropLiveOffer(id string) {
+	c := t.approvalCallbacks
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	delete(c.liveOffers, id)
+	c.mu.Unlock()
+}
+
+func (t *TelegramBackend) applyLiveOfferRevoke(snapID, handle, resultText string) (string, tgbotapi.InlineKeyboardMarkup, bool) {
+	c := t.approvalCallbacks
+	if c == nil {
+		return "", tgbotapi.InlineKeyboardMarkup{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	offer := c.liveOffers[snapID]
+	if offer == nil {
+		return "", tgbotapi.InlineKeyboardMarkup{}, false
+	}
+	remaining := 0
+	found := false
+	for i := range offer.items {
+		if offer.items[i].handle == handle {
+			offer.items[i].line = fmt.Sprintf("%d. Record %s — %s", i+1, ar.NeutralizeText(handle), resultText)
+			offer.items[i].revoked = true
+			found = true
+		}
+		if !offer.items[i].revoked {
+			remaining++
+		}
+	}
+	if !found {
+		return "", tgbotapi.InlineKeyboardMarkup{}, false
+	}
+	text, kb := offer.render()
+	if remaining == 0 {
+		delete(c.liveOffers, snapID)
+	}
+	return text, kb, true
+}
+
+// handleLive runs only after the E64 gate. It takes a multi-use revoke
+// snapshot of up to liveLimit currently live approved records and sends one
+// message with a Revoke button on its own row for each item (v0.4 §3.3, §3.4).
+func (t *TelegramBackend) handleLive(*tgbotapi.Message) {
+	runtime := t.approvalCallbacks.runtime
+	admin := t.approvalOperator()
+	engine, err := runtime.Current()
+	var snap lifecycle.RevokeSnapshot
+	if err == nil {
+		snap, err = runtime.Snapshots().Revoke(engine, admin, liveLimit)
+	} else {
+		err = &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, lifecycle.ErrNothingLive):
+			t.replyToLinkedDM("Nothing live.", "send live reply")
+		case callbackUnavailable(err):
+			t.refuseCommand("live", "signer recovering — try again", "recovering")
+		default:
+			t.refuseCommand("live", "live failed — try again", "error")
+		}
+		return
+	}
+	offer := buildLiveOffer(snap)
+	text, keyboard := offer.render()
+	t.storeLiveOffer(snap.ID, offer)
+	notice := "Could not send the /live list — send /live again."
+	t.queueBurst("send live list", notice, func(ctx context.Context, b *approvalBurst, chat int64) error {
+		msg := tgbotapi.NewMessage(chat, text)
+		msg.ReplyMarkup = keyboard
+		_, err := b.send(ctx, msg)
+		return err
+	}, func() {
+		t.dropLiveOffer(snap.ID)
+		runtime.Snapshots().Discard(admin, snap.ID)
+	})
+}
+
+// handleRevoke runs only after the E64 gate. It revokes one live record named
+// by its 16-char record handle or unambiguous request_id (v0.4 §3.4).
+func (t *TelegramBackend) handleRevoke(m *tgbotapi.Message) {
+	reply, refusal := t.revokeCommand(strings.TrimSpace(m.CommandArguments()))
+	if refusal != "" {
+		t.auditCommandRefusal("revoke", refusal)
+	}
+	t.replyToLinkedDM(reply, "send revoke reply")
+}
+
+func (t *TelegramBackend) revokeCommand(id string) (string, string) {
+	const usage = "usage: /revoke <handle from /live>"
+	if id == "" || strings.ContainsAny(id, " \t\n") {
+		return usage, "usage"
+	}
+	engine, handle, err := t.approvalCallbacks.runtime.ResolveAdmin(id)
+	var res lifecycle.RevokeResult
+	if err == nil {
+		res, err = engine.RevokeRecord(handle, t.approvalOperator())
+	}
+	if reply, reason, ok := resolveRefusal(err, usage); ok {
+		return reply, reason
+	}
+	if err != nil {
+		return "revoke failed — try again", "error"
+	}
+	if res.NotLive || !res.Revoked {
+		return "already not live", "not_live"
+	}
+	return revokeResultText(res), ""
+}
+
+// handleRevokeConfirm applies one per-item v:k revoke tap from a /live
+// message (v0.4 §3.4): no second confirmation step, edits only the tapped
+// line, removes only its button, and leaves the other buttons valid.
+func (t *TelegramBackend) handleRevokeConfirm(cb *tgbotapi.CallbackQuery) {
+	snapID, handle, challenge, ok := parseRevokeCallback(cb.Data)
+	if !ok {
+		t.answerApprovalCallback(cb, "invalid request")
+		return
+	}
+	var res lifecycle.RevokeResult
+	var callErr error
+	reason, spent := "", false
+	_, chatErr := t.approvalChat()
+	switch {
+	case t.approvalCallbacks == nil:
+		reason = lifecycle.RefusedUnknown
+	case cb.From == nil || cb.From.ID != t.allowedUserID:
+		reason = "wrong_user"
+	case cb.Message == nil || cb.Message.Chat == nil || cb.Message.Chat.ID != t.allowedUserID || !cb.Message.Chat.IsPrivate():
+		reason = "not_private"
+	case chatErr != nil:
+		t.logger.Print("telegram revoke confirm refused: no linked private chat")
+		reason = "no_private_chat"
+	default:
+		res, callErr = t.approvalCallbacks.runtime.Snapshots().ConfirmRevoke(t.approvalOperator(), snapID, handle, challenge)
+		if callErr != nil {
+			var refused *lifecycle.RefusedConfirm
+			switch {
+			case errors.As(callErr, &refused):
+				reason = refused.Reason
+				spent = reason == lifecycle.RefusedUnknown || reason == lifecycle.RefusedExpired
+			case callbackUnavailable(callErr):
+				t.auditCommandRefusal("revoke", "recovering")
+				t.answerApprovalCallback(cb, "signer recovering — try again")
+				return
+			default:
+				t.auditCommandRefusal("revoke", "error")
+				t.answerApprovalCallback(cb, "revoke failed — try again")
+				return
+			}
+		}
+	}
+	if reason != "" {
+		t.auditCommandRefusal("revoke", reason)
+		if reason == lifecycle.RefusedItemUsed {
+			t.answerApprovalCallback(cb, "already not live")
+			return
+		}
+		t.answerApprovalCallback(cb, lifecycle.ErrSnapshotExpired.Error())
+		if spent {
+			t.dropLiveOffer(snapID)
+			if cb.Message != nil && cb.Message.MessageID > 0 {
+				t.retireOffer(cb.Message.MessageID)
+			}
+		}
+		return
+	}
+	resultText := "already not live"
+	if res.Revoked && !res.NotLive {
+		resultText = revokeResultText(res)
+	}
+	t.answerApprovalCallback(cb, resultText)
+	if text, kb, found := t.applyLiveOfferRevoke(snapID, handle, resultText); found {
+		t.queueOfferEdit("edit live revoke", func(chat int64) tgbotapi.Chattable {
+			edit := tgbotapi.NewEditMessageTextAndMarkup(chat, cb.Message.MessageID, text, kb)
+			edit.DisableWebPagePreview = true
+			return edit
+		})
+	}
 }

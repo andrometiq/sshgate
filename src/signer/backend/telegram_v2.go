@@ -113,22 +113,72 @@ func (t *TelegramBackend) approvalChat() (int64, error) {
 }
 
 func approvalView(n lifecycle.Notification) (ar.View, error) {
+	view, _, err := approvalViewWithSnapshot(n)
+	return view, err
+}
+
+func approvalViewWithSnapshot(n lifecycle.Notification) (ar.View, ar.ReviewSnapshot, error) {
 	snapshot, err := ar.DecodeSnapshot(n.Snapshot)
 	if err != nil {
-		return ar.View{}, err
+		return ar.View{}, ar.ReviewSnapshot{}, err
 	}
 	if (n.Revision == 0 && n.AssistState != ap.AssistPreparing) || (n.Revision == 1 && n.AssistState != ap.AssistReady && n.AssistState != ap.AssistUnavailable) || n.Revision < 0 || n.Revision > 1 {
-		return ar.View{}, errors.New("telegram: inconsistent assist revision")
+		return ar.View{}, ar.ReviewSnapshot{}, errors.New("telegram: inconsistent assist revision")
 	}
 	view, err := ar.BuildView(snapshot, ar.Assist{State: n.AssistState, Result: n.Assist})
 	if err != nil {
-		return ar.View{}, err
+		return ar.View{}, ar.ReviewSnapshot{}, err
 	}
 	if !ap.ValidRequesterSub(snapshot.Requester) {
-		return ar.View{}, errors.New("telegram: invalid local snapshot principal")
+		return ar.View{}, ar.ReviewSnapshot{}, errors.New("telegram: invalid local snapshot principal")
 	}
 	view.Headlines = append(view.Headlines, "Record: "+ap.RecordHandle(ap.RecordKey(snapshot.Requester, snapshot.RequestID)))
-	return view, nil
+	if n.PickupSeconds > 0 && snapshot.Kind.ExecutionApplicable() {
+		view.Headlines = append(view.Headlines, pickupLine(n, snapshot))
+	}
+	return view, snapshot, nil
+}
+
+func snapshotTTLRange(n lifecycle.Notification, snapshot ar.ReviewSnapshot) (minTTL, maxTTL int) {
+	switch snapshot.Kind {
+	case ap.KindCommandJob:
+		for _, step := range snapshot.Steps {
+			if step.TTLSeconds <= 0 {
+				continue
+			}
+			if minTTL == 0 || step.TTLSeconds < minTTL {
+				minTTL = step.TTLSeconds
+			}
+			if step.TTLSeconds > maxTTL {
+				maxTTL = step.TTLSeconds
+			}
+		}
+	case ap.KindTransfer:
+		if snapshot.Transfer != nil && snapshot.Transfer.TTLSeconds > 0 {
+			minTTL, maxTTL = snapshot.Transfer.TTLSeconds, snapshot.Transfer.TTLSeconds
+		}
+	}
+	if n.MinEffTTL > 0 {
+		if minTTL == 0 || n.MinEffTTL < minTTL {
+			minTTL = n.MinEffTTL
+		}
+		if maxTTL == 0 {
+			maxTTL = n.MinEffTTL
+		}
+	}
+	return minTTL, maxTTL
+}
+
+func pickupLine(n lifecycle.Notification, snapshot ar.ReviewSnapshot) string {
+	minTTL, maxTTL := snapshotTTLRange(n, snapshot)
+	if minTTL <= 0 {
+		return fmt.Sprintf("After you approve, nothing is signed until the agent picks it up (within %d s).", n.PickupSeconds)
+	}
+	validity := fmt.Sprintf("%d s", minTTL)
+	if maxTTL > minTTL {
+		validity = fmt.Sprintf("%d–%d s", minTTL, maxTTL)
+	}
+	return fmt.Sprintf("After you approve, nothing is signed until the agent picks it up (within %d s). Each command's signature is then valid for %s.", n.PickupSeconds, validity)
 }
 
 func (t *TelegramBackend) logf(format string, args ...any) {
@@ -169,7 +219,7 @@ func approvalCard(n lifecycle.Notification) (string, tgbotapi.InlineKeyboardMark
 	if !ap.ValidCardHandle(n.Handle) || !ap.ValidChallenge(n.Challenge) {
 		return "", tgbotapi.InlineKeyboardMarkup{}, errors.New("telegram: invalid card identity")
 	}
-	view, err := approvalView(n)
+	view, snapshot, err := approvalViewWithSnapshot(n)
 	if err != nil {
 		return "", tgbotapi.InlineKeyboardMarkup{}, err
 	}
@@ -182,7 +232,51 @@ func approvalCard(n lifecycle.Notification) (string, tgbotapi.InlineKeyboardMark
 		buttons = append(buttons, tgbotapi.NewInlineKeyboardButtonData(view.ApproveLabel, "v:a:"+n.Handle+":"+n.Challenge))
 	}
 	buttons = append(buttons, tgbotapi.NewInlineKeyboardButtonData(view.DenyLabel, "v:d:"+n.Handle+":"+n.Challenge))
-	return text, tgbotapi.NewInlineKeyboardMarkup(buttons), nil
+	rows := [][]tgbotapi.InlineKeyboardButton{buttons}
+	if n.Revision == 1 {
+		rows = append(rows, approvalCapRows(n, snapshot)...)
+	}
+	return text, tgbotapi.NewInlineKeyboardMarkup(rows...), nil
+}
+
+func approvalCapRows(n lifecycle.Notification, snapshot ar.ReviewSnapshot) [][]tgbotapi.InlineKeyboardButton {
+	var rows [][]tgbotapi.InlineKeyboardButton
+	switch {
+	case n.PickupSeconds > 0 && snapshot.Kind.ExecutionApplicable():
+		_, maxTTL := snapshotTTLRange(n, snapshot)
+		for i := len(ap.ValidityCapPresetsExec) - 1; i >= 0; i-- {
+			sec := ap.ValidityCapPresetsExec[i]
+			if sec >= maxTTL {
+				continue
+			}
+			label := fmt.Sprintf("Approve · valid %d s", sec)
+			data := fmt.Sprintf("v:a%d:%s:%s", i, n.Handle, n.Challenge)
+			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(label, data)))
+		}
+	case snapshot.Kind == ap.KindStandingGrant && !snapshot.Legacy && snapshot.Grant != nil:
+		dur := snapshot.Grant.DurationSeconds
+		for i := len(ap.ValidityCapPresetsGrant) - 1; i >= 0; i-- {
+			sec := ap.ValidityCapPresetsGrant[i]
+			if int64(sec) >= dur {
+				continue
+			}
+			label := "Approve · " + formatGrantCapDuration(sec)
+			data := fmt.Sprintf("v:a%d:%s:%s", i, n.Handle, n.Challenge)
+			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(label, data)))
+		}
+	}
+	return rows
+}
+
+func formatGrantCapDuration(sec int) string {
+	switch {
+	case sec%3600 == 0:
+		return fmt.Sprintf("%d h", sec/3600)
+	case sec%60 == 0:
+		return fmt.Sprintf("%d min", sec/60)
+	default:
+		return fmt.Sprintf("%d s", sec)
+	}
 }
 
 func (b *approvalBurst) SendCard(ctx context.Context, n lifecycle.Notification) (int64, error) {
@@ -447,6 +541,8 @@ func approvalStatusText(display lifecycle.StatusDisplay) (string, error) {
 		switch display.Reason {
 		case ap.MintReasonGrantNotLive:
 			text = "not_executable: grant_not_live — approved by a standing grant that was revoked, replaced or lost before execution"
+		case ap.MintReasonRevoked:
+			text = "approved — revoked before it ran"
 		case ap.MintReasonStaleTransferKey, ap.MintReasonReservedVerb, ap.MintReasonClockSkew, ap.MintReasonSigningFailed:
 			text = "not_executable: " + display.Reason
 		default:

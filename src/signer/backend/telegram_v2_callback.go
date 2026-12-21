@@ -26,15 +26,17 @@ type ApprovalCallbackRuntime interface {
 }
 
 type telegramApprovalCallbacks struct {
-	runtime ApprovalCallbackRuntime
-	legacy  *TelegramLegacyNotifier
-	mu      sync.Mutex
-	queues  map[string][]*tgbotapi.CallbackQuery
-	count   int
-	ctx     context.Context
-	cancel  context.CancelFunc
-	joined  sync.WaitGroup
-	closed  bool
+	runtime      ApprovalCallbackRuntime
+	legacy       *TelegramLegacyNotifier
+	mu           sync.Mutex
+	queues       map[string][]*tgbotapi.CallbackQuery
+	count        int
+	liveOffers   map[string]*liveOfferState
+	liveOfferSeq uint64
+	ctx          context.Context
+	cancel       context.CancelFunc
+	joined       sync.WaitGroup
+	closed       bool
 }
 
 func (t *TelegramBackend) AttachApprovalCallbacks(runtime ApprovalCallbackRuntime, legacy *TelegramLegacyNotifier) error {
@@ -42,8 +44,22 @@ func (t *TelegramBackend) AttachApprovalCallbacks(runtime ApprovalCallbackRuntim
 		return errors.New("telegram: invalid callback runtime")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.approvalCallbacks = &telegramApprovalCallbacks{runtime: runtime, legacy: legacy, queues: make(map[string][]*tgbotapi.CallbackQuery), ctx: ctx, cancel: cancel}
-	t.approvalCommands = map[string]func(*tgbotapi.Message){"renotify": t.handleRenotify, "pending": t.handlePending, "deny_all": t.handleDenyAll, "cancel": t.handleCancel}
+	t.approvalCallbacks = &telegramApprovalCallbacks{
+		runtime:    runtime,
+		legacy:     legacy,
+		queues:     make(map[string][]*tgbotapi.CallbackQuery),
+		liveOffers: make(map[string]*liveOfferState),
+		ctx:        ctx,
+		cancel:     cancel,
+	}
+	t.approvalCommands = map[string]func(*tgbotapi.Message){
+		"renotify": t.handleRenotify,
+		"pending":  t.handlePending,
+		"deny_all": t.handleDenyAll,
+		"cancel":   t.handleCancel,
+		"live":     t.handleLive,
+		"revoke":   t.handleRevoke,
+	}
 	return nil
 }
 
@@ -56,24 +72,73 @@ func (t *TelegramBackend) CloseApprovalCallbacks() {
 	}
 	c.mu.Lock()
 	c.closed = true
+	clear(c.liveOffers)
 	c.cancel()
 	c.mu.Unlock()
 	c.joined.Wait()
 }
 
+const maxTelegramCallbackBytes = 64
+
 func parseApprovalCallback(data string) (string, string, string, bool) {
+	decision, _, handle, challenge, ok := parseApprovalVoteCallback(data)
+	return decision, handle, challenge, ok
+}
+
+// parseApprovalVoteCallback parses v:a:<card12>:<chal16>, v:d:<card12>:<chal16>,
+// and capped approve callbacks v:a<i>:<card12>:<chal16> for i in 0..3.
+// capPreset is -1 when no validity-cap preset is encoded.
+func parseApprovalVoteCallback(data string) (decision string, capPreset int, handle, challenge string, ok bool) {
+	if len(data) > maxTelegramCallbackBytes {
+		return "", -1, "", "", false
+	}
 	fields := strings.Split(data, ":")
 	if len(fields) != 4 || fields[0] != "v" || !ap.ValidCardHandle(fields[2]) || !ap.ValidChallenge(fields[3]) {
-		return "", "", "", false
+		return "", -1, "", "", false
 	}
 	switch fields[1] {
 	case "a":
-		return ap.VoteApprove, fields[2], fields[3], true
+		return ap.VoteApprove, -1, fields[2], fields[3], true
 	case "d":
-		return ap.VoteDeny, fields[2], fields[3], true
+		return ap.VoteDeny, -1, fields[2], fields[3], true
+	case "a0":
+		return ap.VoteApprove, 0, fields[2], fields[3], true
+	case "a1":
+		return ap.VoteApprove, 1, fields[2], fields[3], true
+	case "a2":
+		return ap.VoteApprove, 2, fields[2], fields[3], true
+	case "a3":
+		return ap.VoteApprove, 3, fields[2], fields[3], true
 	default:
+		return "", -1, "", "", false
+	}
+}
+
+// parseRevokeCallback parses v:k:<snapshot ID 12>:<record handle 16>:<challenge 16> (50 bytes).
+func parseRevokeCallback(data string) (snapshotID, recordHandle, challenge string, ok bool) {
+	if len(data) > maxTelegramCallbackBytes {
 		return "", "", "", false
 	}
+	fields := strings.Split(data, ":")
+	if len(fields) != 5 || fields[0] != "v" || fields[1] != "k" ||
+		!ap.ValidCardHandle(fields[2]) || !ap.ValidRecordHandle(fields[3]) || !ap.ValidChallenge(fields[4]) {
+		return "", "", "", false
+	}
+	return fields[2], fields[3], fields[4], true
+}
+
+func capSecondsForKind(kind ap.Kind, preset int) (int, bool) {
+	switch kind {
+	case ap.KindStandingGrant:
+		if preset >= 0 && preset < len(ap.ValidityCapPresetsGrant) {
+			return ap.ValidityCapPresetsGrant[preset], true
+		}
+	case ap.KindCommandJob, ap.KindTransfer:
+		if preset >= 0 && preset < len(ap.ValidityCapPresetsExec) {
+			return ap.ValidityCapPresetsExec[preset], true
+		}
+	}
+	return 0, false
 }
 
 func (t *TelegramBackend) answerApprovalCallback(cb *tgbotapi.CallbackQuery, text string) {
@@ -89,7 +154,11 @@ func (t *TelegramBackend) handleApprovalCallback(cb *tgbotapi.CallbackQuery) {
 		t.handleSnapshotConfirm(cb)
 		return
 	}
-	_, handle, challenge, ok := parseApprovalCallback(cb.Data)
+	if strings.HasPrefix(cb.Data, "v:k:") {
+		t.handleRevokeConfirm(cb)
+		return
+	}
+	_, _, handle, challenge, ok := parseApprovalVoteCallback(cb.Data)
 	if !ok {
 		t.answerApprovalCallback(cb, "invalid request")
 		return
@@ -208,7 +277,7 @@ func (t *TelegramBackend) waitApprovalCallbacks(handle, challenge string, ready 
 // transport binding is submitted with an invalid challenge solely for its audit.
 func (t *TelegramBackend) castApprovalCallback(cb *tgbotapi.CallbackQuery, refuse bool, generation <-chan struct{}, deadline *time.Duration) {
 	c := t.approvalCallbacks
-	decision, handle, challenge, _ := parseApprovalCallback(cb.Data)
+	decision, capPreset, handle, challenge, _ := parseApprovalVoteCallback(cb.Data)
 	vote := ap.CastVote{Operator: "telegram:" + strconv.FormatInt(t.allowedUserID, 10), Decision: decision, Authn: "telegram", Card: &ap.CardTap{Handle: handle, Challenge: challenge}}
 	if cb.Message != nil {
 		vote.Card.MsgID = int64(cb.Message.MessageID)
@@ -219,9 +288,9 @@ func (t *TelegramBackend) castApprovalCallback(cb *tgbotapi.CallbackQuery, refus
 		refuse = true
 	}
 	knownV2 := false
+	var readiness lifecycle.CallbackReadiness
 	var lookupErr error
 	if engineErr == nil {
-		var readiness lifecycle.CallbackReadiness
 		readiness, lookupErr = engine.CallbackReadiness(handle, challenge)
 		knownV2 = lookupErr == nil
 		if generation != nil && readiness.Closed != generation && !legacy.HasHandle(handle) {
@@ -243,7 +312,7 @@ func (t *TelegramBackend) castApprovalCallback(cb *tgbotapi.CallbackQuery, refus
 		return
 	}
 	if !knownV2 && (legacy.HasHandle(handle) || engineErr == nil || refuse) {
-		if !c.legacy.matchesCallback(handle, cb) {
+		if capPreset >= 0 || !c.legacy.matchesCallback(handle, cb) {
 			refuse = true
 		}
 		if refuse || (deadline != nil && legacy.CallbackElapsed() >= *deadline) {
@@ -267,6 +336,13 @@ func (t *TelegramBackend) castApprovalCallback(cb *tgbotapi.CallbackQuery, refus
 	}
 	if refuse {
 		vote.Card.Challenge = ""
+	} else if capPreset >= 0 {
+		capSec, ok := capSecondsForKind(readiness.Kind, capPreset)
+		if !ok {
+			t.answerApprovalCallback(cb, "invalid request")
+			return
+		}
+		vote.ValidityCap = capSec
 	}
 	answer, err := engine.Vote(vote)
 	var voteCode *ap.CodeError

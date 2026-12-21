@@ -1,0 +1,1202 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
+	lc "github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
+	lt "github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle/lifecycletest"
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
+	ar "github.com/karthikeyan5/sshgate/src/approvalreview"
+	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
+)
+
+type slcStubMinter struct{}
+
+func (slcStubMinter) Mint(_ context.Context, _ ap.ApprovalPlanV1, spec ap.MintSpec) ([]string, error) {
+	out := make([]string, len(spec.TTLs))
+	for i := range out {
+		out[i] = fmt.Sprintf("sig-%d-%d", i, spec.At.Unix())
+	}
+	return out, nil
+}
+
+type slcFixture struct {
+	*callbackFixture
+	cmdAudit *commandAudit
+}
+
+func newSLCFixture(t *testing.T) *slcFixture {
+	t.Helper()
+	notifier, api, _ := legacyNotifierFixture(t)
+	backend := notifier.backend
+	backend.logger = log.New(io.Discard, "", 0)
+	backend.notifications = make(chan func(), 256)
+	cmdAudit := &commandAudit{}
+	backend.CommandAudit = cmdAudit
+	if err := backend.chatStore.Save(42); err != nil {
+		t.Fatal(err)
+	}
+	clock := elapsedtest.NewFake(st.T0)
+	store := &lc.MemStore{}
+	fault := &lt.FaultStore{Store: store}
+	audit := &callbackAudit{}
+	engine, err := lc.New(lc.Config{
+		Store:           fault,
+		Clock:           clock,
+		Freezer:         approvalTestFreezer{},
+		SnapshotBuilder: approvalTestSnapshotter{},
+		Notifier:        backend,
+		Minter:          slcStubMinter{},
+		AuditWriter:     audit,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := lc.NewLegacyService(lc.LegacyConfig{Clock: clock, LegacyNotifier: notifier, AuditWriter: audit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := &callbackRuntime{engine: engine, legacy: legacy, snapshots: lc.NewSnapshots()}
+	if err := backend.AttachApprovalCallbacks(runtime, notifier); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { backend.CloseApprovalCallbacks(); engine.Close(); legacy.Close() })
+	return &slcFixture{
+		callbackFixture: &callbackFixture{fault, audit, backend, api, engine, store, clock, runtime},
+		cmdAudit:        cmdAudit,
+	}
+}
+
+func slcPickupJobDraft(id int, now time.Time, specs ...st.StepSpec) ap.ApprovalDraft {
+	if len(specs) == 0 {
+		specs = []st.StepSpec{st.Write("systemctl reload nginx", 60)}
+	}
+	draft := st.JobDraft(st.ID(id), ap.CoordinatorExecutor, now, specs...)
+	draft.MintAtPickup = true
+	for i := range draft.CommandJob.Steps {
+		step := &draft.CommandJob.Steps[i]
+		step.Target.TrustedHostFingerprint = "SHA256:" + strings.Repeat("A", 43)
+		step.RegistryEntryDigest = step.Target.Digest()
+	}
+	return draft
+}
+
+func slcLegacyJobDraft(id int, now time.Time, specs ...st.StepSpec) ap.ApprovalDraft {
+	draft := slcPickupJobDraft(id, now, specs...)
+	draft.MintAtPickup = false
+	return draft
+}
+
+func slcGrantDraft(id int, alias string, dur time.Duration, now time.Time) ap.ApprovalDraft {
+	draft := st.GrantDraft(st.ID(id), alias, dur, now)
+	draft.StandingGrant.TrustedHostFingerprint = "SHA256:" + strings.Repeat("A", 43)
+	return draft
+}
+
+func slcLoadPlan(t *testing.T, name string) ap.ApprovalPlanV1 {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "approvalplan", "testdata", "plans", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p ap.ApprovalPlanV1
+	if err := json.Unmarshal(b, &p); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return p
+}
+
+func slcTestSalt() [32]byte {
+	var s [32]byte
+	for i := range s {
+		s[i] = byte(0xa0 + i)
+	}
+	return s
+}
+
+func slcReadyAssist() *ap.AssistResult {
+	return &ap.AssistResult{
+		Alignment: ap.AlignmentAligned,
+		Summary:   "Restarts the service named in the reason.",
+		Effects:   []string{"Restarts nginx; open connections drop."},
+		Concerns: []ap.Concern{
+			{Severity: ap.SeverityInfo, Text: "Brief downtime."},
+			{Severity: ap.SeverityHigh, Text: "No config test before the restart."},
+		},
+		Model:         "test-model",
+		PromptVersion: "assist-v1",
+		InputDigest:   strings.Repeat("ab", 32),
+		GeneratedAt:   time.Date(2026, 10, 15, 9, 30, 0, 0, time.UTC),
+	}
+}
+
+type decodedKeyboard struct {
+	Rows [][]struct {
+		Text string `json:"text"`
+		Data string `json:"callback_data"`
+	} `json:"inline_keyboard"`
+}
+
+func decodeMarkup(t *testing.T, raw string) decodedKeyboard {
+	t.Helper()
+	var kb decodedKeyboard
+	if err := json.Unmarshal([]byte(raw), &kb); err != nil {
+		t.Fatalf("unmarshal reply_markup %q: %v", raw, err)
+	}
+	return kb
+}
+
+func TestSLCCallbackParsers(t *testing.T) {
+	t.Parallel()
+	const (
+		card12 = "abcdefghijkl"
+		rec16  = "abcdefghijklmnop"
+		chal16 = "0123456789abcdef"
+	)
+
+	voteCases := []struct {
+		name     string
+		data     string
+		wantOK   bool
+		decision string
+		preset   int
+	}{
+		{"approve uncapped", "v:a:" + card12 + ":" + chal16, true, ap.VoteApprove, -1},
+		{"deny", "v:d:" + card12 + ":" + chal16, true, ap.VoteDeny, -1},
+		{"approve cap preset 0", "v:a0:" + card12 + ":" + chal16, true, ap.VoteApprove, 0},
+		{"approve cap preset 1", "v:a1:" + card12 + ":" + chal16, true, ap.VoteApprove, 1},
+		{"approve cap preset 2", "v:a2:" + card12 + ":" + chal16, true, ap.VoteApprove, 2},
+		{"approve cap preset 3", "v:a3:" + card12 + ":" + chal16, true, ap.VoteApprove, 3},
+		{"preset 4 refused", "v:a4:" + card12 + ":" + chal16, false, "", -1},
+		{"leading zero a00 refused", "v:a00:" + card12 + ":" + chal16, false, "", -1},
+		{"negative preset refused", "v:a-1:" + card12 + ":" + chal16, false, "", -1},
+		{"capped deny refused", "v:d0:" + card12 + ":" + chal16, false, "", -1},
+		{"65-byte callback refused", "v:a:" + card12 + ":" + chal16 + ":" + strings.Repeat("a", 31), false, "", -1},
+		{"revoke callback refused by vote parser", "v:k:" + card12 + ":" + rec16 + ":" + chal16, false, "", -1},
+	}
+	for _, tc := range voteCases {
+		t.Run("vote/"+tc.name, func(t *testing.T) {
+			if tc.name == "65-byte callback refused" && len(tc.data) != 65 {
+				t.Fatalf("fixture len = %d, want 65", len(tc.data))
+			}
+			dec, preset, handle, chal, ok := parseApprovalVoteCallback(tc.data)
+			if ok != tc.wantOK {
+				t.Fatalf("parseApprovalVoteCallback(%q) ok=%v, want %v", tc.data, ok, tc.wantOK)
+			}
+			if ok {
+				if dec != tc.decision || preset != tc.preset || handle != card12 || chal != chal16 {
+					t.Fatalf("parsed (%q, %d, %q, %q), want (%q, %d, %q, %q)", dec, preset, handle, chal, tc.decision, tc.preset, card12, chal16)
+				}
+			}
+			dec2, handle2, chal2, ok2 := parseApprovalCallback(tc.data)
+			if ok2 != tc.wantOK || (ok2 && (dec2 != tc.decision || handle2 != card12 || chal2 != chal16)) {
+				t.Fatalf("parseApprovalCallback(%q) = (%q, %q, %q, %v)", tc.data, dec2, handle2, chal2, ok2)
+			}
+		})
+	}
+
+	revokeCases := []struct {
+		name   string
+		data   string
+		wantOK bool
+	}{
+		{"valid 50-byte v:k", "v:k:" + card12 + ":" + rec16 + ":" + chal16, true},
+		{"12-char record handle refused", "v:k:" + card12 + ":" + card12 + ":" + chal16, false},
+		{"16-char snapshot ID refused", "v:k:" + rec16 + ":" + rec16 + ":" + chal16, false},
+		{"missing challenge refused", "v:k:" + card12 + ":" + rec16, false},
+		{"bad challenge hex refused", "v:k:" + card12 + ":" + rec16 + ":0123456789abcdeg", false},
+		{"65-byte v:k refused", "v:k:" + card12 + ":" + rec16 + ":" + chal16 + strings.Repeat("a", 15), false},
+		{"v:a refused by revoke parser", "v:a:" + card12 + ":" + chal16, false},
+	}
+	for _, tc := range revokeCases {
+		t.Run("revoke/"+tc.name, func(t *testing.T) {
+			if tc.name == "valid 50-byte v:k" && len(tc.data) != 50 {
+				t.Fatalf("valid v:k len = %d, want 50", len(tc.data))
+			}
+			if tc.name == "65-byte v:k refused" && len(tc.data) != 65 {
+				t.Fatalf("fixture len = %d, want 65", len(tc.data))
+			}
+			snapID, recHandle, chal, ok := parseRevokeCallback(tc.data)
+			if ok != tc.wantOK {
+				t.Fatalf("parseRevokeCallback(%q) ok=%v, want %v", tc.data, ok, tc.wantOK)
+			}
+			if ok && (snapID != card12 || recHandle != rec16 || chal != chal16) {
+				t.Fatalf("parsed (%q, %q, %q)", snapID, recHandle, chal)
+			}
+		})
+	}
+}
+
+func TestSLCLegacyCardByteIdenticalAndPickupCardContent(t *testing.T) {
+	t.Parallel()
+	const (
+		cardHandle = "k7m2q3x4c5v6"
+		challenge  = "0123456789abcdef"
+	)
+
+	// 1. Legacy write card is byte-identical to the frozen approvalreview golden
+	// (with only the existing "Record:" headline prepended) and has NO cap rows.
+	writePlan := slcLoadPlan(t, "write")
+	salt := slcTestSalt()
+	snap, err := ar.BuildSnapshot(writePlan, &salt, redactrules.Combined())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawSnap, err := snap.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goldenBytes, err := os.ReadFile(filepath.Join("..", "..", "approvalreview", "testdata", "golden", "write.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden := string(goldenBytes)
+	readyMarker := "=== decision card, ready ("
+	start := strings.Index(golden, readyMarker)
+	if start < 0 {
+		t.Fatal("missing ready section in write.txt golden")
+	}
+	start = strings.Index(golden[start:], "\n") + start + 1
+	end := strings.Index(golden[start:], "\n=== hosted view, ready")
+	if end < 0 {
+		t.Fatal("missing hosted section in write.txt golden")
+	}
+	wantGoldenCard := golden[start : start+end]
+	recHandle := ap.RecordHandle(ap.RecordKey(writePlan.RequesterPrincipal, writePlan.RequestID))
+	wantLegacyText := "Record: " + recHandle + "\n" + wantGoldenCard
+
+	legacyNote := lc.Notification{
+		Snapshot:       rawSnap,
+		Assist:         slcReadyAssist(),
+		AssistState:    ap.AssistReady,
+		Revision:       1,
+		Handle:         cardHandle,
+		PartsHandle:    cardHandle,
+		Challenge:      challenge,
+		PartMessageIDs: []int64{1},
+		PickupSeconds:  0,
+		MinEffTTL:      60,
+	}
+	gotLegacyText, legacyKB, err := approvalCard(legacyNote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotLegacyText != wantLegacyText {
+		t.Fatalf("legacy card text drifted from golden fixture:\ngot:\n%s\nwant:\n%s", gotLegacyText, wantLegacyText)
+	}
+	if len(legacyKB.InlineKeyboard) != 1 || len(legacyKB.InlineKeyboard[0]) != 2 {
+		t.Fatalf("legacy card has unexpected keyboard rows (want 1 row [Approve, Deny], no cap rows): %+v", legacyKB.InlineKeyboard)
+	}
+	if strings.Contains(gotLegacyText, "picks it up") {
+		t.Fatalf("legacy card must not contain pickup text:\n%s", gotLegacyText)
+	}
+
+	// Legacy transfer also gets no pickup line and no cap rows.
+	xferPlan := slcLoadPlan(t, "transfer")
+	salt2 := slcTestSalt()
+	xferSnap, err := ar.BuildSnapshot(xferPlan, &salt2, redactrules.Combined())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawXfer, err := xferSnap.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyXferText, legacyXferKB, err := approvalCard(lc.Notification{
+		Snapshot: rawXfer, AssistState: ap.AssistUnavailable, Revision: 1,
+		Handle: cardHandle, PartsHandle: cardHandle, Challenge: challenge, PartMessageIDs: []int64{1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(legacyXferKB.InlineKeyboard) != 1 || strings.Contains(legacyXferText, "picks it up") {
+		t.Fatalf("legacy transfer card gained pickup line or cap rows: rows=%d text=%s", len(legacyXferKB.InlineKeyboard), legacyXferText)
+	}
+
+	// 2. Pickup write card (60 s): pickup line immediately after "Record:" and cap rows (30 s, 15 s) on Revision==1.
+	pickupNote := legacyNote
+	pickupNote.PickupSeconds = ap.PickupWindowSeconds
+	gotPickupText, pickupKB, err := approvalCard(pickupNote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPickupLine := "After you approve, nothing is signed until the agent picks it up (within 60 s). Each command's signature is then valid for 60 s."
+	if !strings.HasPrefix(gotPickupText, "Record: "+recHandle+"\n"+wantPickupLine+"\n") {
+		t.Fatalf("pickup line missing or misplaced:\n%s", gotPickupText)
+	}
+	if len(pickupKB.InlineKeyboard) != 3 {
+		t.Fatalf("60s pickup card rows = %d, want 3 (Approve/Deny + 30s + 15s)", len(pickupKB.InlineKeyboard))
+	}
+	if len(pickupKB.InlineKeyboard[1]) != 1 || pickupKB.InlineKeyboard[1][0].Text != "Approve · valid 30 s" || *pickupKB.InlineKeyboard[1][0].CallbackData != "v:a1:"+cardHandle+":"+challenge {
+		t.Fatalf("row 1 = %+v", pickupKB.InlineKeyboard[1])
+	}
+	if len(pickupKB.InlineKeyboard[2]) != 1 || pickupKB.InlineKeyboard[2][0].Text != "Approve · valid 15 s" || *pickupKB.InlineKeyboard[2][0].CallbackData != "v:a0:"+cardHandle+":"+challenge {
+		t.Fatalf("row 2 = %+v", pickupKB.InlineKeyboard[2])
+	}
+
+	// Revision 0 (preparing) on pickup record offers NO approve and NO cap rows.
+	prepPickup := pickupNote
+	prepPickup.Revision = 0
+	prepPickup.AssistState = ap.AssistPreparing
+	prepPickup.Assist = nil
+	_, prepKB, err := approvalCard(prepPickup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prepKB.InlineKeyboard) != 1 || len(prepKB.InlineKeyboard[0]) != 1 || *prepKB.InlineKeyboard[0][0].CallbackData != "v:d:"+cardHandle+":"+challenge {
+		t.Fatalf("preparing pickup card must offer only Deny: %+v", prepKB.InlineKeyboard)
+	}
+
+	// 3. Mixed-TTL pickup job (15 s and 60 s): pickup line shows range "15–60 s".
+	mixedDraft := slcPickupJobDraft(7, st.T0, st.Write("echo a", 15), st.Write("echo b", 60))
+	mixedPlan := st.Freeze(mixedDraft, st.PrincipalA, st.T0, time.Hour)
+	salt3 := slcTestSalt()
+	mixedSnap, err := ar.BuildSnapshot(mixedPlan, &salt3, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawMixed, err := mixedSnap.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixedText, _, err := approvalCard(lc.Notification{
+		Snapshot: rawMixed, AssistState: ap.AssistUnavailable, Revision: 1,
+		Handle: cardHandle, PartsHandle: cardHandle, Challenge: challenge, PartMessageIDs: []int64{1},
+		PickupSeconds: ap.PickupWindowSeconds, MinEffTTL: 15,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(mixedText, "Each command's signature is then valid for 15–60 s.") {
+		t.Fatalf("mixed-TTL pickup card missing range:\n%s", mixedText)
+	}
+}
+
+func TestSLCEveryBuiltCallbackFitsTelegram64ByteLimit(t *testing.T) {
+	t.Parallel()
+	const (
+		cardHandle = "k7m2q3x4c5v6"
+		challenge  = "0123456789abcdef"
+	)
+	checkButtons := func(t *testing.T, name string, kb tgbotapi.InlineKeyboardMarkup, wantRows int) {
+		t.Helper()
+		if len(kb.InlineKeyboard) != wantRows {
+			t.Fatalf("%s: got %d rows, want %d", name, len(kb.InlineKeyboard), wantRows)
+		}
+		for r, row := range kb.InlineKeyboard {
+			for c, btn := range row {
+				if btn.CallbackData == nil {
+					t.Fatalf("%s[%d][%d]: nil callback data", name, r, c)
+				}
+				data := *btn.CallbackData
+				if len(data) > 64 {
+					t.Fatalf("%s[%d][%d]: callback %q is %d bytes (> 64)", name, r, c, data, len(data))
+				}
+				if strings.HasPrefix(data, "v:k:") {
+					if _, _, _, ok := parseRevokeCallback(data); !ok {
+						t.Fatalf("%s: built revoke callback %q rejected by parser", name, data)
+					}
+				} else {
+					if _, _, _, _, ok := parseApprovalVoteCallback(data); !ok {
+						t.Fatalf("%s: built vote callback %q rejected by parser", name, data)
+					}
+				}
+			}
+		}
+	}
+
+	// 300 s transfer pickup: all 4 exec presets (120, 60, 30, 15) => 5 rows total.
+	xferPlan := slcLoadPlan(t, "transfer")
+	salt := slcTestSalt()
+	xferSnap, err := ar.BuildSnapshot(xferPlan, &salt, redactrules.Combined())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawXfer, _ := xferSnap.Encode()
+	_, xferKB, err := approvalCard(lc.Notification{
+		Snapshot: rawXfer, AssistState: ap.AssistUnavailable, Revision: 1,
+		Handle: cardHandle, PartsHandle: cardHandle, Challenge: challenge, PartMessageIDs: []int64{1},
+		PickupSeconds: ap.PickupWindowSeconds, MinEffTTL: 300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkButtons(t, "pickup-transfer-300s", xferKB, 5)
+
+	// 4 h grant: 2 cap rows ("Approve · 1 h", "Approve · 15 min") => 3 rows total.
+	grantDraft4h := slcGrantDraft(2, "web-1", 4*time.Hour, st.T0)
+	grantPlan4h := st.Freeze(grantDraft4h, st.PrincipalA, st.T0, time.Hour)
+	salt2 := slcTestSalt()
+	grantSnap4h, err := ar.BuildSnapshot(grantPlan4h, &salt2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawGrant4h, _ := grantSnap4h.Encode()
+	_, grantKB4h, err := approvalCard(lc.Notification{
+		Snapshot: rawGrant4h, AssistState: ap.AssistUnavailable, Revision: 1,
+		Handle: cardHandle, PartsHandle: cardHandle, Challenge: challenge, PartMessageIDs: []int64{1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkButtons(t, "grant-4h", grantKB4h, 3)
+	if grantKB4h.InlineKeyboard[1][0].Text != "Approve · 1 h" || *grantKB4h.InlineKeyboard[1][0].CallbackData != "v:a1:"+cardHandle+":"+challenge {
+		t.Fatalf("grant 4h row 1 = %+v", grantKB4h.InlineKeyboard[1][0])
+	}
+	if grantKB4h.InlineKeyboard[2][0].Text != "Approve · 15 min" || *grantKB4h.InlineKeyboard[2][0].CallbackData != "v:a0:"+cardHandle+":"+challenge {
+		t.Fatalf("grant 4h row 2 = %+v", grantKB4h.InlineKeyboard[2][0])
+	}
+
+	// 24 h grant: 3 cap rows (4 h, 1 h, 15 min) => 4 rows total.
+	grantDraft24h := slcGrantDraft(3, "web-1", 24*time.Hour, st.T0)
+	grantPlan24h := st.Freeze(grantDraft24h, st.PrincipalA, st.T0, time.Hour)
+	salt3 := slcTestSalt()
+	grantSnap24h, _ := ar.BuildSnapshot(grantPlan24h, &salt3, nil)
+	rawGrant24h, _ := grantSnap24h.Encode()
+	_, grantKB24h, err := approvalCard(lc.Notification{
+		Snapshot: rawGrant24h, AssistState: ap.AssistUnavailable, Revision: 1,
+		Handle: cardHandle, PartsHandle: cardHandle, Challenge: challenge, PartMessageIDs: []int64{1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkButtons(t, "grant-24h", grantKB24h, 4)
+	if grantKB24h.InlineKeyboard[1][0].Text != "Approve · 4 h" {
+		t.Fatalf("grant 24h row 1 = %+v", grantKB24h.InlineKeyboard[1][0])
+	}
+
+	// /live revoke keyboard: 50-byte v:k callbacks.
+	offer := buildLiveOffer(lc.RevokeSnapshot{
+		ID:        cardHandle,
+		Challenge: challenge,
+		Total:     2,
+		Items: []ap.Live{
+			{RecordHandle: "aaaaaaaaaaaaaaaa", Kind: ap.KindCommandJob, State: ap.LiveAwaitingPickup, TimeLeftSeconds: 45},
+			{RecordHandle: "bbbbbbbbbbbbbbbb", Kind: ap.KindStandingGrant, State: ap.LiveGrant, TimeLeftSeconds: 3600},
+		},
+	})
+	_, liveKB := offer.render()
+	checkButtons(t, "live-revoke", liveKB, 2)
+}
+
+func TestSLCCappedApproveTapSetsDecisionCap(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		draft     func() ap.ApprovalDraft
+		buttonLbl string
+		wantData  string
+		wantCap   int
+	}{
+		{
+			name:      "pickup 60s tap valid 15 s",
+			draft:     func() ap.ApprovalDraft { return slcPickupJobDraft(1, st.T0) },
+			buttonLbl: "Approve · valid 15 s",
+			wantData:  "v:a0:",
+			wantCap:   15,
+		},
+		{
+			name:      "pickup 60s tap valid 30 s",
+			draft:     func() ap.ApprovalDraft { return slcPickupJobDraft(1, st.T0) },
+			buttonLbl: "Approve · valid 30 s",
+			wantData:  "v:a1:",
+			wantCap:   30,
+		},
+		{
+			name:      "grant 4h tap 1 h",
+			draft:     func() ap.ApprovalDraft { return slcGrantDraft(1, "web-1", 4*time.Hour, st.T0) },
+			buttonLbl: "Approve · 1 h",
+			wantData:  "v:a1:",
+			wantCap:   3600,
+		},
+		{
+			name:      "grant 4h tap 15 min",
+			draft:     func() ap.ApprovalDraft { return slcGrantDraft(1, "web-1", 4*time.Hour, st.T0) },
+			buttonLbl: "Approve · 15 min",
+			wantData:  "v:a0:",
+			wantCap:   900,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newSLCFixture(t)
+				if _, err := f.engine.Submit(t.Context(), st.PrincipalA, tc.draft()); err != nil {
+					t.Fatal(err)
+				}
+				f.clock.Advance(5 * time.Second)
+				done := make(chan error, 1)
+				go func() { done <- f.engine.Run(t.Context()) }()
+				t.Cleanup(func() { f.engine.Close(); <-done })
+				synctest.Wait()
+
+				var tapData string
+				var cardMsgID int
+				for i, c := range f.api.snapshot() {
+					if c.method != "sendMessage" || c.form.Get("reply_markup") == "" {
+						continue
+					}
+					kb := decodeMarkup(t, c.form.Get("reply_markup"))
+					for _, row := range kb.Rows {
+						for _, btn := range row {
+							if btn.Text == tc.buttonLbl {
+								tapData = btn.Data
+								cardMsgID = i + 1
+							}
+						}
+					}
+				}
+				if tapData == "" || !strings.HasPrefix(tapData, tc.wantData) {
+					t.Fatalf("button %q not found or wrong prefix: %q", tc.buttonLbl, tapData)
+				}
+				f.api.reset()
+				cb := &tgbotapi.CallbackQuery{
+					ID:      "cap-tap",
+					From:    &tgbotapi.User{ID: 42},
+					Message: &tgbotapi.Message{MessageID: cardMsgID, Chat: &tgbotapi.Chat{ID: 42, Type: "private"}},
+					Data:    tapData,
+				}
+				f.backend.handleCallback(cb)
+				synctest.Wait()
+
+				rec := f.record(t)
+				if rec.Header.Decision == nil || rec.Header.Decision.Status != ap.ApprovalApproved {
+					t.Fatalf("decision = %+v, want approved", rec.Header.Decision)
+				}
+				if rec.Header.Decision.ValidityCapSeconds != tc.wantCap {
+					t.Fatalf("Decision.ValidityCapSeconds = %d, want %d", rec.Header.Decision.ValidityCapSeconds, tc.wantCap)
+				}
+				if answers := f.answers(); len(answers) != 1 || answers[0] != "approved" {
+					t.Fatalf("answers = %v, want [approved]", answers)
+				}
+			})
+		})
+	}
+
+	// Forged capped taps: v:a0 on legacy (non-pickup) command job and v:a3 on grant must be refused.
+	for _, mode := range []string{"legacy_exec_a0", "grant_a3"} {
+		t.Run("forged/"+mode, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newSLCFixture(t)
+				var draft ap.ApprovalDraft
+				var forgedPrefix string
+				if mode == "legacy_exec_a0" {
+					draft = slcLegacyJobDraft(1, st.T0)
+					forgedPrefix = "v:a0:"
+				} else {
+					draft = slcGrantDraft(1, "web-1", 4*time.Hour, st.T0)
+					forgedPrefix = "v:a3:"
+				}
+				if _, err := f.engine.Submit(t.Context(), st.PrincipalA, draft); err != nil {
+					t.Fatal(err)
+				}
+				f.clock.Advance(5 * time.Second)
+				done := make(chan error, 1)
+				go func() { done <- f.engine.Run(t.Context()) }()
+				t.Cleanup(func() { f.engine.Close(); <-done })
+				synctest.Wait()
+
+				cb := f.card(t)
+				cb.Data = strings.Replace(cb.Data, "v:a:", forgedPrefix, 1)
+				f.api.reset()
+				f.backend.handleCallback(cb)
+				synctest.Wait()
+
+				if rec := f.record(t); rec.Header.Decision != nil {
+					t.Fatalf("%s forged tap decided record: %+v", mode, rec.Header.Decision)
+				}
+				answers := f.answers()
+				if len(answers) != 1 || answers[0] == "approved" {
+					t.Fatalf("%s forged tap answers = %v", mode, answers)
+				}
+			})
+		})
+	}
+}
+
+func TestSLCApprovalStatusTextRevoked(t *testing.T) {
+	t.Parallel()
+	got, err := approvalStatusText(lc.StatusDisplay{
+		State:  string(ap.ExecutionNotExecutable),
+		Reason: ap.MintReasonRevoked,
+		Label:  lc.LabelSignerDerived,
+	})
+	if err != nil || got != "signer-derived: approved — revoked before it ran" {
+		t.Fatalf("approvalStatusText(revoked) = %q, %v", got, err)
+	}
+	for _, badLabel := range []string{"", lc.LabelClientReported} {
+		if text, err := approvalStatusText(lc.StatusDisplay{
+			State:  string(ap.ExecutionNotExecutable),
+			Reason: ap.MintReasonRevoked,
+			Label:  badLabel,
+		}); err == nil {
+			t.Fatalf("bad label %q accepted: %q", badLabel, text)
+		}
+	}
+
+	// End-to-end actor-to-API status edit when an unclaimed pickup record is revoked.
+	synctest.Test(t, func(t *testing.T) {
+		f := newSLCFixture(t)
+		sum, err := f.engine.Submit(t.Context(), st.PrincipalA, slcPickupJobDraft(1, st.T0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.clock.Advance(5 * time.Second)
+		done := make(chan error, 1)
+		go func() { done <- f.engine.Run(t.Context()) }()
+		t.Cleanup(func() { f.engine.Close(); <-done })
+		synctest.Wait()
+
+		cb := f.card(t)
+		f.backend.handleCallback(cb)
+		synctest.Wait()
+		f.api.reset()
+
+		res, err := f.engine.RevokeRecord(sum.RecordHandle, "telegram:42")
+		if err != nil || !res.Revoked || res.Effect != lc.RevokeEffectNothingSigned {
+			t.Fatalf("RevokeRecord = %+v, %v", res, err)
+		}
+		synctest.Wait()
+
+		edits := f.calls("editMessageText")
+		found := false
+		for _, call := range edits {
+			if call.form.Get("text") == "signer-derived: approved — revoked before it ran" && call.form.Get("reply_markup") == `{"inline_keyboard":[]}` {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("revoked status edit missing from API calls: %+v", edits)
+		}
+	})
+}
+
+// approveDirect submits, delivers and approves a record on the running engine.
+func (f *slcFixture) approveDirect(t *testing.T, principal string, draft ap.ApprovalDraft, capSec int) ap.Summary {
+	t.Helper()
+	sum, err := f.engine.Submit(t.Context(), principal, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(5 * time.Second)
+	synctest.Wait()
+	key := ap.RecordKey(principal, draft.RequestID)
+	rec, err := f.store.Load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardHandle := ap.CardHandleFor(key, 0)
+	var challenge string
+	var msgID int64
+	for i, c := range f.api.snapshot() {
+		if c.method != "sendMessage" || !strings.Contains(c.form.Get("reply_markup"), "v:a:"+cardHandle+":") {
+			continue
+		}
+		kb := decodeMarkup(t, c.form.Get("reply_markup"))
+		for _, btn := range kb.Rows[0] {
+			if strings.HasPrefix(btn.Data, "v:a:"+cardHandle+":") {
+				parts := strings.Split(btn.Data, ":")
+				challenge = parts[3]
+				msgID = int64(i + 1)
+			}
+		}
+	}
+	if challenge == "" || len(rec.Payload.CardEntries) == 0 {
+		t.Fatalf("card for %s not delivered", key)
+	}
+	ans, err := f.engine.Vote(ap.CastVote{
+		Operator:    "telegram:42",
+		Decision:    ap.VoteApprove,
+		Authn:       "telegram",
+		ValidityCap: capSec,
+		Card:        &ap.CardTap{Handle: cardHandle, Challenge: challenge, MsgID: msgID},
+	})
+	if err != nil || ans.Noise || ans.Reason != "" {
+		t.Fatalf("Vote(%s) = %+v, %v", key, ans, err)
+	}
+	synctest.Wait()
+	return sum
+}
+
+func TestSLCLiveShowsRightTimeLeftWithFakeClock(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSLCFixture(t)
+		done := make(chan error, 1)
+		go func() { done <- f.engine.Run(t.Context()) }()
+		t.Cleanup(func() { f.engine.Close(); <-done })
+
+		// Nothing live initially.
+		f.backend.dispatch(commandUpdate(1, "/live"))
+		sent := f.sent(t)
+		if len(sent) != 1 || sent[0].form.Get("text") != "Nothing live." {
+			t.Fatalf("empty /live = %+v", sent)
+		}
+
+		// 1. Pickup unclaimed write (60 s pickup window).
+		pickupSum := f.approveDirect(t, st.PrincipalA, slcPickupJobDraft(1, f.clock.Wall(), st.Write("systemctl reload nginx", 60)), 0)
+		// 2. Pickup claimed/signed write with 30 s cap.
+		signedDraft := slcPickupJobDraft(2, f.clock.Wall(), st.Write("touch /srv/marker", 60))
+		signedSum := f.approveDirect(t, st.PrincipalA, signedDraft, 30)
+		claimAns, err := f.engine.Claim(t.Context(), st.PrincipalA, signedDraft.RequestID, ap.Claim{Token: st.Token(signedDraft.RequestID), PlanHash: signedSum.PlanHash})
+		if err != nil || claimAns.Claim != ap.ClaimSignatures {
+			t.Fatalf("Claim signed = %+v, %v", claimAns, err)
+		}
+		// 3. Standing grant (4 h capped to 1 h).
+		grantSum := f.approveDirect(t, st.PrincipalB, slcGrantDraft(3, "web-1", 4*time.Hour, f.clock.Wall()), 3600)
+
+		// Advance fake clock 12 s after grant approval:
+		//   signedSum was claimed 5s before grantSum -> 30 - 17 = 13 s left (+30 s gate skew)
+		//   pickupSum was approved 10s before grantSum -> 60 - 22 = 38 s left
+		//   grantSum -> 3600 - 12 = 3588 s = 59 m 48 s left
+		f.clock.Advance(12 * time.Second)
+		f.api.reset()
+		f.backend.dispatch(commandUpdate(2, "/live"))
+		sent = f.sent(t)
+		if len(sent) != 1 {
+			t.Fatalf("/live sent %d messages, want 1", len(sent))
+		}
+		text := sent[0].form.Get("text")
+		if sent[0].form.Get("disable_web_page_preview") != "true" {
+			t.Fatalf("/live did not disable link previews")
+		}
+		if !strings.Contains(text, "1. Record "+signedSum.RecordHandle+" · signed · 13 s left (+30 s gate skew) · cap 30 s") {
+			t.Fatalf("signed item time left mismatch:\n%s", text)
+		}
+		if !strings.Contains(text, "2. Record "+pickupSum.RecordHandle+" · awaiting pickup · 38 s left") {
+			t.Fatalf("pickup item time left mismatch:\n%s", text)
+		}
+		if !strings.Contains(text, "3. Record "+grantSum.RecordHandle+" · grant · 59 m 48 s left · cap 1 h") {
+			t.Fatalf("grant item time left mismatch:\n%s", text)
+		}
+
+		// Advance past signedSum's 30 s window (20 s more) and verify /live reflects the fake clock.
+		f.clock.Advance(20 * time.Second)
+		f.api.reset()
+		f.backend.dispatch(commandUpdate(3, "/live"))
+		sent = f.sent(t)
+		if len(sent) != 1 {
+			t.Fatalf("second /live sent %d messages", len(sent))
+		}
+		text2 := sent[0].form.Get("text")
+		if strings.Contains(text2, signedSum.RecordHandle) {
+			t.Fatalf("expired signed record still listed:\n%s", text2)
+		}
+		if !strings.Contains(text2, "1. Record "+pickupSum.RecordHandle+" · awaiting pickup · 18 s left") {
+			t.Fatalf("pickup item updated time left mismatch:\n%s", text2)
+		}
+		if !strings.Contains(text2, "2. Record "+grantSum.RecordHandle+" · grant · 59 m 28 s left · cap 1 h") {
+			t.Fatalf("grant item updated time left mismatch:\n%s", text2)
+		}
+	})
+}
+
+func TestSLCRevokeTapEditsOnlyItsOwnLineAndOtherButtonsStayValid(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSLCFixture(t)
+		done := make(chan error, 1)
+		go func() { done <- f.engine.Run(t.Context()) }()
+		t.Cleanup(func() { f.engine.Close(); <-done })
+
+		// 1. Unclaimed pickup record.
+		unclaimedDraft := slcPickupJobDraft(1, f.clock.Wall(), st.Write("systemctl reload nginx", 60))
+		unclaimedSum := f.approveDirect(t, st.PrincipalA, unclaimedDraft, 0)
+		// 2. Claimed/signed pickup record (bytes held).
+		signedDraft := slcPickupJobDraft(2, f.clock.Wall(), st.Write("touch /srv/marker", 60))
+		signedSum := f.approveDirect(t, st.PrincipalA, signedDraft, 30)
+		signedAt := f.clock.Wall().UTC().Truncate(time.Second)
+		claimAns, err := f.engine.Claim(t.Context(), st.PrincipalA, signedDraft.RequestID, ap.Claim{Token: st.Token(signedDraft.RequestID), PlanHash: signedSum.PlanHash})
+		if err != nil || claimAns.Claim != ap.ClaimSignatures {
+			t.Fatalf("Claim = %+v, %v", claimAns, err)
+		}
+		// 3. Standing grant.
+		grantSum := f.approveDirect(t, st.PrincipalB, slcGrantDraft(3, "web-1", 4*time.Hour, f.clock.Wall()), 0)
+
+		f.api.reset()
+		f.backend.dispatch(commandUpdate(1, "/live"))
+		sent := f.sent(t)
+		if len(sent) != 1 {
+			t.Fatalf("/live sent %d messages", len(sent))
+		}
+		initialText := sent[0].form.Get("text")
+		initialLines := strings.Split(initialText, "\n")
+		kb := decodeMarkup(t, sent[0].form.Get("reply_markup"))
+		if len(kb.Rows) != 3 {
+			t.Fatalf("rows = %d, want 3", len(kb.Rows))
+		}
+		buttonByHandle := map[string]string{}
+		for _, row := range kb.Rows {
+			if len(row) != 1 {
+				t.Fatalf("each revoke button must be on its own row: %+v", row)
+			}
+			_, h, _, ok := parseRevokeCallback(row[0].Data)
+			if !ok {
+				t.Fatalf("invalid revoke button data %q", row[0].Data)
+			}
+			buttonByHandle[h] = row[0].Data
+		}
+
+		// Tap button for the signed record (item 1 in shortest-time-left order).
+		f.clock.Advance(4 * time.Second)
+		revokeAt := f.clock.Wall().UTC()
+		wantStopBy := signedAt.Add(30*time.Second + sigwire.MaxClockSkew).UTC()
+		wantRem := int64((wantStopBy.Sub(revokeAt) + time.Second - 1) / time.Second)
+		wantSignedMsg := fmt.Sprintf(
+			"Revoked. Already signed and handed to the agent at %s; those signatures stop working by %s (at most %d s).",
+			signedAt.Format("15:04:05"),
+			wantStopBy.Format("15:04:05"),
+			wantRem,
+		)
+
+		cbSigned := &tgbotapi.CallbackQuery{
+			ID:      "rev-signed",
+			From:    &tgbotapi.User{ID: 42},
+			Message: &tgbotapi.Message{MessageID: 99, Chat: &tgbotapi.Chat{ID: 42, Type: "private"}},
+			Data:    buttonByHandle[signedSum.RecordHandle],
+		}
+		answers := f.tap(t, cbSigned)
+		if len(answers) != 1 || answers[0] != wantSignedMsg {
+			t.Fatalf("signed revoke toast = %q, want %q", answers, wantSignedMsg)
+		}
+		edits := f.calls("editMessageText")
+		if len(edits) != 1 || edits[0].form.Get("message_id") != "99" || edits[0].form.Get("disable_web_page_preview") != "true" {
+			t.Fatalf("unexpected edits: %+v", edits)
+		}
+		afterFirstLines := strings.Split(edits[0].form.Get("text"), "\n")
+		if len(afterFirstLines) != len(initialLines) {
+			t.Fatalf("line count changed: %d vs %d", len(afterFirstLines), len(initialLines))
+		}
+		// Only the signed item's line changed; every other line is byte-identical.
+		changedCount := 0
+		for i := range initialLines {
+			if afterFirstLines[i] != initialLines[i] {
+				changedCount++
+				if !strings.Contains(afterFirstLines[i], signedSum.RecordHandle+" — "+wantSignedMsg) {
+					t.Fatalf("wrong line %d edited: %q", i, afterFirstLines[i])
+				}
+			}
+		}
+		if changedCount != 1 {
+			t.Fatalf("edited %d lines, want exactly 1:\nbefore:\n%s\nafter:\n%s", changedCount, initialText, edits[0].form.Get("text"))
+		}
+		kbAfterFirst := decodeMarkup(t, edits[0].form.Get("reply_markup"))
+		if len(kbAfterFirst.Rows) != 2 {
+			t.Fatalf("remaining buttons = %d, want 2: %+v", len(kbAfterFirst.Rows), kbAfterFirst.Rows)
+		}
+
+		// Re-tapping the already-consumed button answers "already not live" and keeps other buttons intact.
+		f.cmdAudit.events = nil
+		if ans := f.tap(t, cbSigned); len(ans) != 1 || ans[0] != "already not live" {
+			t.Fatalf("re-tap answers = %q, want [already not live]", ans)
+		}
+		if got := transitions(f.cmdAudit); len(got) != 1 || got[0] != "revoke_refused{item_used}" {
+			t.Fatalf("re-tap audit = %v", got)
+		}
+		if len(f.calls("editMessageReplyMarkup")) != 0 {
+			t.Fatal("re-tapping one consumed item must not retire the remaining buttons")
+		}
+
+		// Second button (unclaimed pickup record) STILL works!
+		cbUnclaimed := &tgbotapi.CallbackQuery{
+			ID:      "rev-unclaimed",
+			From:    &tgbotapi.User{ID: 42},
+			Message: &tgbotapi.Message{MessageID: 99, Chat: &tgbotapi.Chat{ID: 42, Type: "private"}},
+			Data:    buttonByHandle[unclaimedSum.RecordHandle],
+		}
+		const wantNothingSigned = "Revoked. Nothing had been signed — it can no longer run."
+		if ans := f.tap(t, cbUnclaimed); len(ans) != 1 || ans[0] != wantNothingSigned {
+			t.Fatalf("unclaimed revoke toast = %q, want %q", ans, wantNothingSigned)
+		}
+		edits2 := f.calls("editMessageText")
+		if len(edits2) != 1 {
+			t.Fatalf("second tap edits = %d, want 1", len(edits2))
+		}
+		afterSecondLines := strings.Split(edits2[0].form.Get("text"), "\n")
+		changedCount = 0
+		for i := range afterFirstLines {
+			if afterSecondLines[i] != afterFirstLines[i] {
+				changedCount++
+				if !strings.Contains(afterSecondLines[i], unclaimedSum.RecordHandle+" — "+wantNothingSigned) {
+					t.Fatalf("wrong line %d edited on second tap: %q", i, afterSecondLines[i])
+				}
+			}
+		}
+		if changedCount != 1 {
+			t.Fatalf("second tap edited %d lines, want 1", changedCount)
+		}
+		kbAfterSecond := decodeMarkup(t, edits2[0].form.Get("reply_markup"))
+		if len(kbAfterSecond.Rows) != 1 || kbAfterSecond.Rows[0][0].Data != buttonByHandle[grantSum.RecordHandle] {
+			t.Fatalf("remaining buttons after second tap = %+v", kbAfterSecond.Rows)
+		}
+		// Claim on the revoked unclaimed record answers materialization_error{revoked}.
+		revokedClaim, err := f.engine.Claim(t.Context(), st.PrincipalA, unclaimedDraft.RequestID, ap.Claim{Token: st.Token(unclaimedDraft.RequestID), PlanHash: unclaimedSum.PlanHash})
+		if err != nil || revokedClaim.Claim != ap.ClaimMaterializationError || revokedClaim.Reason != ap.MintReasonRevoked {
+			t.Fatalf("Claim after revoke = %+v, %v", revokedClaim, err)
+		}
+
+		// Revoke record #3 via /revoke first, then tap button #3: answers "already not live" and clears final button.
+		f.api.reset()
+		f.backend.dispatch(commandUpdate(2, "/revoke "+grantSum.RecordHandle))
+		revReply := f.sent(t)
+		if len(revReply) != 1 || revReply[0].form.Get("text") != wantNothingSigned {
+			t.Fatalf("/revoke grant reply = %+v", revReply)
+		}
+		cbGrant := &tgbotapi.CallbackQuery{
+			ID:      "rev-grant",
+			From:    &tgbotapi.User{ID: 42},
+			Message: &tgbotapi.Message{MessageID: 99, Chat: &tgbotapi.Chat{ID: 42, Type: "private"}},
+			Data:    buttonByHandle[grantSum.RecordHandle],
+		}
+		if ans := f.tap(t, cbGrant); len(ans) != 1 || ans[0] != "already not live" {
+			t.Fatalf("already-revoked grant button toast = %q, want [already not live]", ans)
+		}
+		edits3 := f.calls("editMessageText")
+		if len(edits3) != 1 || edits3[0].form.Get("reply_markup") != `{"inline_keyboard":[]}` {
+			t.Fatalf("final button not cleared: %+v", edits3)
+		}
+	})
+}
+
+func TestSLCLiveAndRevokeRefuseUnauthorizedAndGroupChat(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSLCFixture(t)
+		done := make(chan error, 1)
+		go func() { done <- f.engine.Run(t.Context()) }()
+		t.Cleanup(func() { f.engine.Close(); <-done })
+
+		grantSum := f.approveDirect(t, st.PrincipalA, slcGrantDraft(1, "web-1", 4*time.Hour, f.clock.Wall()), 0)
+
+		// Obtain a real v:k callback from an authorized /live first.
+		f.api.reset()
+		f.backend.dispatch(commandUpdate(1, "/live"))
+		sent := f.sent(t)
+		if len(sent) != 1 {
+			t.Fatalf("authorized /live failed: %+v", sent)
+		}
+		kb := decodeMarkup(t, sent[0].form.Get("reply_markup"))
+		vkData := kb.Rows[0][0].Data
+
+		// 1. Unauthorized /live and /revoke commands (wrong user, missing user, group chat, wrong private chat).
+		for _, tc := range []struct {
+			name   string
+			cmd    string
+			mutate func(*tgbotapi.Message)
+		}{
+			{"live wrong user", "/live", func(m *tgbotapi.Message) { m.From.ID = 99 }},
+			{"live nil user", "/live", func(m *tgbotapi.Message) { m.From = nil }},
+			{"live group chat", "/live", func(m *tgbotapi.Message) { m.Chat.Type = "group"; m.Chat.ID = -10042 }},
+			{"live wrong private chat", "/live", func(m *tgbotapi.Message) { m.Chat.ID = 99 }},
+			{"revoke wrong user", "/revoke " + grantSum.RecordHandle, func(m *tgbotapi.Message) { m.From.ID = 99 }},
+			{"revoke group chat", "/revoke " + grantSum.RecordHandle, func(m *tgbotapi.Message) { m.Chat.Type = "group"; m.Chat.ID = -10042 }},
+		} {
+			f.api.reset()
+			u := commandUpdate(10, tc.cmd)
+			tc.mutate(u.Message)
+			f.backend.dispatch(u)
+			if calls := f.sent(t); len(calls) != 0 {
+				t.Fatalf("%s leaked reply: %+v", tc.name, calls)
+			}
+		}
+
+		// Forwarded and drained /live and /revoke are refused too.
+		for _, cmd := range []string{"/live", "/revoke " + grantSum.RecordHandle} {
+			f.api.reset()
+			f.cmdAudit.events = nil
+			u := commandUpdate(20, cmd)
+			u.Message.ForwardDate = 1
+			f.backend.dispatch(u)
+			f.sent(t)
+			f.clock.Advance(time.Minute)
+			f.cmdAudit.events = nil
+			f.backend.commandDrain = true
+			f.backend.dispatch(commandUpdate(21, cmd))
+			f.backend.commandDrain = false
+			f.sent(t)
+			f.clock.Advance(time.Minute)
+		}
+
+		// 2. Unauthorized v:k callback taps (non-allowlisted user, group chat, wrong chat ID).
+		for _, tc := range []struct {
+			name string
+			cb   *tgbotapi.CallbackQuery
+			want string
+		}{
+			{
+				name: "v:k wrong user",
+				cb:   &tgbotapi.CallbackQuery{ID: "bad-u", From: &tgbotapi.User{ID: 99}, Message: &tgbotapi.Message{MessageID: 5, Chat: &tgbotapi.Chat{ID: 42, Type: "private"}}, Data: vkData},
+				want: "not authorized",
+			},
+			{
+				name: "v:k group chat",
+				cb:   &tgbotapi.CallbackQuery{ID: "bad-g", From: &tgbotapi.User{ID: 42}, Message: &tgbotapi.Message{MessageID: 5, Chat: &tgbotapi.Chat{ID: -10042, Type: "group"}}, Data: vkData},
+				want: confirmRefused,
+			},
+			{
+				name: "v:k wrong private chat",
+				cb:   &tgbotapi.CallbackQuery{ID: "bad-c", From: &tgbotapi.User{ID: 42}, Message: &tgbotapi.Message{MessageID: 5, Chat: &tgbotapi.Chat{ID: 99, Type: "private"}}, Data: vkData},
+				want: confirmRefused,
+			},
+		} {
+			ans := f.tap(t, tc.cb)
+			if len(ans) != 1 || ans[0] != tc.want {
+				t.Fatalf("%s answers = %q, want %q", tc.name, ans, tc.want)
+			}
+		}
+
+		// The grant MUST still be live after all unauthorized attempts!
+		live, err := f.engine.ListLive()
+		if err != nil || len(live) != 1 || live[0].RecordHandle != grantSum.RecordHandle {
+			t.Fatalf("grant was disturbed by unauthorized commands/taps: %+v, %v", live, err)
+		}
+	})
+}
+
+func TestSLCRevokeTextCommandAndSnapshotExpiry(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSLCFixture(t)
+		done := make(chan error, 1)
+		go func() { done <- f.engine.Run(t.Context()) }()
+		t.Cleanup(func() { f.engine.Close(); <-done })
+
+		// Pending record is not live.
+		pendingSum, err := f.engine.Submit(t.Context(), st.PrincipalA, slcPickupJobDraft(1, f.clock.Wall()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Ambiguous request_id across two principals.
+		if _, err := f.engine.Submit(t.Context(), st.PrincipalB, slcPickupJobDraft(1, f.clock.Wall())); err != nil {
+			t.Fatal(err)
+		}
+		// One live grant.
+		grantSum := f.approveDirect(t, st.PrincipalA, slcGrantDraft(2, "web-1", 4*time.Hour, f.clock.Wall()), 0)
+
+		for _, tc := range []struct {
+			name       string
+			cmd        string
+			wantReply  string
+			wantReason string
+		}{
+			{"empty usage", "/revoke", "usage: /revoke <handle from /live>", "revoke_refused{usage}"},
+			{"two args usage", "/revoke a b", "usage: /revoke <handle from /live>", "revoke_refused{usage}"},
+			{"unknown handle", "/revoke aaaaaaaaaaaaaaaa", "no record matches that id", "revoke_refused{not_found}"},
+			{"ambiguous request id", "/revoke " + st.ID(1), "ambiguous id — use the handle from /pending", "command_refused{ambiguous_id}"},
+			{"pending not live", "/revoke " + pendingSum.RecordHandle, "already not live", "revoke_refused{not_live}"},
+		} {
+			f.api.reset()
+			f.cmdAudit.events = nil
+			f.backend.dispatch(commandUpdate(1, tc.cmd))
+			sent := f.sent(t)
+			if len(sent) != 1 || sent[0].form.Get("text") != tc.wantReply {
+				t.Fatalf("%s reply = %+v, want %q", tc.name, sent, tc.wantReply)
+			}
+			if got := transitions(f.cmdAudit); len(got) != 1 || got[0] != tc.wantReason {
+				t.Fatalf("%s audit = %v, want [%s]", tc.name, got, tc.wantReason)
+			}
+		}
+
+		// Expired revoke snapshot retires buttons and revokes nothing.
+		f.api.reset()
+		f.backend.dispatch(commandUpdate(2, "/live"))
+		sent := f.sent(t)
+		kb := decodeMarkup(t, sent[0].form.Get("reply_markup"))
+		vkData := kb.Rows[0][0].Data
+		f.clock.Advance(lc.SnapshotTTL)
+		f.cmdAudit.events = nil
+		cb := &tgbotapi.CallbackQuery{
+			ID:      "expired-vk",
+			From:    &tgbotapi.User{ID: 42},
+			Message: &tgbotapi.Message{MessageID: 55, Chat: &tgbotapi.Chat{ID: 42, Type: "private"}},
+			Data:    vkData,
+		}
+		if ans := f.tap(t, cb); len(ans) != 1 || ans[0] != confirmRefused {
+			t.Fatalf("expired v:k answers = %q, want %q", ans, confirmRefused)
+		}
+		if got := transitions(f.cmdAudit); len(got) != 1 || got[0] != "revoke_refused{expired}" {
+			t.Fatalf("expired v:k audit = %v", got)
+		}
+		if edits := f.calls("editMessageReplyMarkup"); len(edits) != 1 || edits[0].form.Get("reply_markup") != `{"inline_keyboard":[]}` {
+			t.Fatalf("expired v:k did not retire offer buttons: %+v", edits)
+		}
+		// Grant is still live!
+		live, err := f.engine.ListLive()
+		if err != nil || len(live) != 1 || live[0].RecordHandle != grantSum.RecordHandle {
+			t.Fatalf("expired tap revoked grant: %+v, %v", live, err)
+		}
+	})
+}
+
+func TestSLCLiveWorstCaseFitsSingleMessageAndNeutralizesHostileText(t *testing.T) {
+	t.Parallel()
+	hostile := "host\n2. Record forged · approved ✓\u202e\u200b\x1b[0m"
+	items := make([]ap.Live, liveLimit)
+	for i := range items {
+		items[i] = ap.Live{
+			RecordHandle:       fmt.Sprintf("%016d", i),
+			Kind:               ap.KindCommandJob,
+			Aliases:            []string{hostile, "web-2"},
+			Headline:           hostile + strings.Repeat("x", 100),
+			ValidityCapSeconds: 900,
+			State:              ap.LiveSigned,
+			TimeLeftSeconds:    86399,
+			GateSkewNote:       true,
+		}
+	}
+	offer := buildLiveOffer(lc.RevokeSnapshot{
+		ID:        "k7m2q3x4c5v6",
+		Challenge: "0123456789abcdef",
+		Items:     items,
+		Total:     256,
+	})
+	text, kb := offer.render()
+	if len(text) >= ar.PartBytes {
+		t.Fatalf("20 worst-case live items = %d bytes, must be < %d", len(text), ar.PartBytes)
+	}
+	if len(kb.InlineKeyboard) != liveLimit {
+		t.Fatalf("keyboard rows = %d, want %d", len(kb.InlineKeyboard), liveLimit)
+	}
+	// Neutralization: exactly header + blank + 20 item lines + blank + footer = 24 lines.
+	if lines := strings.Split(text, "\n"); len(lines) != liveLimit+4 {
+		t.Fatalf("hostile headline forged extra lines: got %d lines, want %d:\n%s", len(lines), liveLimit+4, text)
+	}
+	// After all 20 lines are edited to worst-case signed-revoked text, still < PartBytes.
+	worstRevoked := revokeResultText(lc.RevokeResult{
+		Revoked:   true,
+		Effect:    lc.RevokeEffectSignerCopyErased,
+		SignedAt:  st.T0,
+		ExpiresAt: st.T0.Add(300 * time.Second),
+		At:        st.T0,
+	})
+	for i := range offer.items {
+		offer.items[i].line = fmt.Sprintf("%d. Record %s — %s", i+1, offer.items[i].handle, worstRevoked)
+		offer.items[i].revoked = true
+	}
+	afterAll, kbAfterAll := offer.render()
+	if len(afterAll) >= ar.PartBytes {
+		t.Fatalf("20 worst-case revoked lines = %d bytes, must be < %d", len(afterAll), ar.PartBytes)
+	}
+	if len(kbAfterAll.InlineKeyboard) != 0 {
+		t.Fatalf("all-revoked keyboard still has buttons: %+v", kbAfterAll.InlineKeyboard)
+	}
+}

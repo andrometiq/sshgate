@@ -397,6 +397,7 @@ func (e *LegacyService) legacyVoteLocked(vote ap.CastVote, now ap.Now) (LegacyTa
 type CallbackReadiness struct {
 	MessageID   int64
 	Decision    string
+	Kind        ap.Kind
 	Pending     bool
 	Changed     <-chan struct{}
 	Closed      <-chan struct{}

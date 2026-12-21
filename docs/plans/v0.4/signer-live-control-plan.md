@@ -1124,3 +1124,23 @@ None open. r1's pickup-window question is ruled as C2.
     `validity_cap_seconds` on legacy drafts (`!MintAtPickup`) as `signer_incompatible`, and
     executor `acceptSignatures` sets `answer.ValidityCap` so `JobOnAnswer`/`JobNext` and
     `Runner`/`TransferRunner` all acquire `Held` with nominal `effTTL`.
+- **S9 — `CallbackReadiness.Kind`, parser compatibility, daemon wiring, and `/live` line edits:**
+  - Added `Kind ap.Kind` to `lifecycle.CallbackReadiness` (`pkg/signerkit/lifecycle/legacy.go`,
+    populated in `Engine.CallbackReadiness` at `notify.go`) so `castApprovalCallback` resolves
+    preset indices `v:a0`..`v:a3` against `ValidityCapPresetsExec` vs `ValidityCapPresetsGrant`
+    from the record's persisted kind (restart-safe, without altering `Engine`'s external API or
+    any `CallbackReadiness` test). Forged out-of-range presets (e.g. `v:a3` on a grant) refuse as
+    `"invalid request"`, and forged `v:a<i>` on legacy v1 requests force refusal.
+  - Kept `parseApprovalCallback`'s 4-return signature (delegating to `parseApprovalVoteCallback`)
+    so `TestApprovalCallbackGrammar` stays untouched while `parseApprovalCallback` also accepts
+    `v:a0`..`v:a3`; `parseRevokeCallback` validates 50-byte `v:k:<snap12>:<rec16>:<chal16>` and
+    both parsers enforce the 64-byte Telegram callback limit.
+  - No edit to `pkg/signerkit/daemon.go` was needed: `ApprovalRuntime` already satisfies
+    `ApprovalCallbackRuntime` (`Current`, `ResolveAdmin`, `Snapshots`, `Legacy`) and
+    `AttachApprovalCallbacks` registers `/live` and `/revoke` automatically behind the E64 gate.
+  - `/live` tracks its per-snapshot rendered lines and button rows in a bounded map on
+    `telegramApprovalCallbacks` (capped at `lifecycle.SnapshotsTotal`) so each `v:k` tap
+    deterministically edits only the tapped line in place with the §6 wording (computing the
+    signed-copy stop-by time as `ExpiresAt + sigwire.MaxClockSkew` in UTC and ceiling remaining
+    seconds) and removes only that row's button while keeping all other lines and buttons valid;
+    a `RefusedItemUsed` re-tap answers `"already not live"` without retiring other buttons.
