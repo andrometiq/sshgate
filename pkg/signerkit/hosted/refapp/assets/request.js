@@ -14,10 +14,28 @@ let cancelArmed = false;
 let planHash = '';
 let viewerHasPasskey = false;
 let pendingStepUpAction = null;
+let pickupSeconds = 0;
+let maxStepTTL = 0;
 document.getElementById('request-id').textContent = requestID ? 'Request ' + neutralize(requestID) : 'No request id given';
 
 function terminal(status) {
   return ['approved', 'denied', 'timeout', 'error', 'expired', 'canceled'].includes(status);
+}
+
+function populateValidityCap() {
+  const select = document.getElementById('validity-cap');
+  if (!select) return;
+  select.textContent = '';
+  const presets = isV2 && pickupSeconds > 0 ? v2CapPresets(maxStepTTL) : [];
+  if (!presets.length) {
+    select.value = '';
+    return;
+  }
+  select.appendChild(el('option', {value: '', text: 'Default (' + String(maxStepTTL) + ' s)'}));
+  for (const sec of presets) {
+    select.appendChild(el('option', {value: String(sec), text: String(sec) + ' s'}));
+  }
+  select.value = '';
 }
 
 function updateVoteControls() {
@@ -26,6 +44,11 @@ function updateVoteControls() {
   document.getElementById('approve').disabled = disabled || displayFailed || !actions.includes('approve');
   document.getElementById('deny').disabled = disabled || !actions.includes('deny');
   document.getElementById('actions').hidden = resolved || voted;
+  const hasCapPresets = isV2 && pickupSeconds > 0 && v2CapPresets(maxStepTTL).length > 0;
+  const capRow = document.getElementById('validity-cap-row');
+  if (capRow) capRow.hidden = resolved || voted || !hasCapPresets || !actions.includes('approve');
+  const capSelect = document.getElementById('validity-cap');
+  if (capSelect) capSelect.disabled = document.getElementById('approve').disabled || !hasCapPresets;
   document.getElementById('admin-actions').hidden = resolved || !canCancel;
   const cancel = document.getElementById('cancel');
   cancel.disabled = submitting;
@@ -42,6 +65,9 @@ async function load() {
   cancelArmed = false;
   viewerHasPasskey = false;
   pendingStepUpAction = null;
+  pickupSeconds = 0;
+  maxStepTTL = 0;
+  populateValidityCap();
   updateVoteControls();
   if (!requestID) { setStatus('No request id in the URL.', 'error'); return; }
   const result = await apiGet(requestPath);
@@ -49,10 +75,13 @@ async function load() {
   if (!result.ok) { setStatus('Could not load the request.', 'error'); return; }
   const request = result.data;
   displayFailed = !isV2 && Boolean(request.display_failed);
+  pickupSeconds = isV2 && Number.isInteger(request.pickup_seconds) && request.pickup_seconds > 0 ? request.pickup_seconds : 0;
+  maxStepTTL = pickupSeconds > 0 ? v2MaxTTL(request) : 0;
   const integrity = document.getElementById('integrity');
   integrity.textContent = '';
   if (isV2) {
     integrity.appendChild(renderV2Review(request));
+    if (request.revoked_at) integrity.appendChild(el('p', {text: 'Revoked: ' + fmtTime(request.revoked_at)}));
     if (request.execution) integrity.appendChild(renderExecution(request.execution));
   } else integrity.appendChild(el('p', {text: neutralize(request.legacy_label || 'Legacy v1 request')}));
   if (displayFailed) integrity.appendChild(el('p', {text: 'Command display unavailable; approval refused.'}));
@@ -72,6 +101,7 @@ async function load() {
   viewerHasPasskey = Boolean(request.viewer_has_passkey);
   planHash = typeof request.plan_hash === 'string' ? request.plan_hash : '';
   document.getElementById('approve').textContent = isV2 && request.review ? request.review.approve_label : 'Approve';
+  populateValidityCap();
   updateVoteControls();
   if (resolved) setStatus('This request is already ' + neutralize(request.terminal_reason || request.approval_status || request.status) + '.', '');
   else if (voted) setStatus(request.viewer_vote ? 'Your ' + neutralize(request.viewer_vote) + ' vote is recorded.' : 'Your vote is recorded.', '');
@@ -79,8 +109,19 @@ async function load() {
 
 async function vote(decision, stepUpWebAuthn) {
   if ((decision === 'approve' && displayFailed) || resolved || voted || submitting || !voteChallenge || !voteChallenge.allowed_actions.includes(decision)) return;
+  const approvedPickupSeconds = pickupSeconds;
   const code = document.getElementById('step-up-code').value.trim();
   const body = {challenge: voteChallenge.challenge};
+  if (decision === 'approve' && isV2 && pickupSeconds > 0) {
+    const capEl = document.getElementById('validity-cap');
+    const rawCap = capEl ? String(capEl.value || '').trim() : '';
+    if (rawCap !== '') {
+      const capVal = Number(rawCap);
+      if (Number.isInteger(capVal) && v2CapPresets(maxStepTTL).includes(capVal)) {
+        body.validity_cap_seconds = capVal;
+      }
+    }
+  }
   if (stepUpWebAuthn) body.step_up_webauthn = stepUpWebAuthn;
   else if (code) body.step_up_totp = code;
   submitting = true;
@@ -123,8 +164,14 @@ async function vote(decision, stepUpWebAuthn) {
     voted = true;
     const decisionState = result.data.decision;
     await load();
-    if (decisionState === 'approved') setStatus(isV2 ? 'Approved — awaiting execution.' : 'Approved — signatures minted.', 'ok');
-    else if (decisionState === 'denied') setStatus('Denied.', '');
+    const effPickup = pickupSeconds || approvedPickupSeconds;
+    if (decisionState === 'approved') {
+      setStatus(isV2
+        ? (effPickup > 0
+          ? 'Approved — will be signed when the agent picks it up (within ' + String(effPickup) + ' s).'
+          : 'Approved — awaiting execution.')
+        : 'Approved — signatures minted.', 'ok');
+    } else if (decisionState === 'denied') setStatus('Denied.', '');
     else setStatus('Recorded — awaiting more approvals.', '');
   } finally {
     submitting = false;

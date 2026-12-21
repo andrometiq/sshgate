@@ -270,11 +270,98 @@ async function logout() {
   location.href = 'login.html';
 }
 
+// v0.4 execution validity-cap presets (seconds) and gate clock skew (seconds).
+const VALIDITY_CAP_PRESETS_EXEC = [15, 30, 60, 120];
+const GATE_SKEW_SECONDS = 30;
+const V2_STEP_TTL_RE = /^Command \d+\/\d+ \[[^\]]+\] ttl=(\d+)s sha256=[0-9a-fA-F]+$/;
+const V2_TRANSFER_TTL_RE = /^Signed (?:SEND|RECV) leg sha256=[0-9a-fA-F]+ ttl=(\d+)s \(signer-built\)$/;
+
+function v2SignedTTLs(row) {
+  const ttls = [];
+  const items = row && row.review && Array.isArray(row.review.items) ? row.review.items : [];
+  for (const item of items) {
+    if (item && typeof item.heading === 'string') {
+      const match = V2_STEP_TTL_RE.exec(item.heading);
+      if (match) {
+        const seconds = Number(match[1]);
+        if (Number.isInteger(seconds) && seconds > 0) ttls.push(seconds);
+      }
+    }
+    if (item && Array.isArray(item.notes)) {
+      for (const note of item.notes) {
+        if (typeof note !== 'string') continue;
+        const match = V2_TRANSFER_TTL_RE.exec(note);
+        if (match) {
+          const seconds = Number(match[1]);
+          if (Number.isInteger(seconds) && seconds > 0) ttls.push(seconds);
+        }
+      }
+    }
+  }
+  return ttls;
+}
+
+function v2MaxTTL(row) {
+  let maxTTL = 0;
+  for (const ttl of v2SignedTTLs(row)) {
+    if (ttl > maxTTL) maxTTL = ttl;
+  }
+  return maxTTL;
+}
+
+function v2CapPresets(maxTTL) {
+  if (!Number.isInteger(maxTTL) || maxTTL <= 0) return [];
+  return VALIDITY_CAP_PRESETS_EXEC.filter((sec) => sec < maxTTL).reverse();
+}
+
+function v2PickupText(row) {
+  if (!row || !Number.isInteger(row.pickup_seconds) || row.pickup_seconds <= 0) return '';
+  const cap = Number.isInteger(row.validity_cap_seconds) && row.validity_cap_seconds > 0 ? row.validity_cap_seconds : 0;
+  let minTTL = 0;
+  let maxTTL = 0;
+  for (const ttl of v2SignedTTLs(row)) {
+    const eff = cap > 0 ? Math.min(ttl, cap) : ttl;
+    if (minTTL === 0 || eff < minTTL) minTTL = eff;
+    if (eff > maxTTL) maxTTL = eff;
+  }
+  if (minTTL === 0 && cap > 0) {
+    minTTL = cap;
+    maxTTL = cap;
+  }
+  const base = 'Signed when the agent picks it up (within ' + String(row.pickup_seconds) + ' s of approval)';
+  if (minTTL <= 0) return base + '.';
+  const validity = maxTTL > minTTL ? (String(minTTL) + '–' + String(maxTTL) + ' s') : (String(minTTL) + ' s');
+  return base + ', then valid ' + validity + '.';
+}
+
+function fmtUTCHMS(date) {
+  return date.toISOString().slice(11, 19);
+}
+
+function formatRevokeResult(data) {
+  if (data && data.effect === 'signer_copy_erased') {
+    const signed = data.signed_at ? new Date(data.signed_at) : null;
+    const expires = data.expires_at ? new Date(data.expires_at) : null;
+    if (signed && expires && !Number.isNaN(signed.getTime()) && !Number.isNaN(expires.getTime())) {
+      const stopByMs = expires.getTime() + GATE_SKEW_SECONDS * 1000;
+      const stopBy = new Date(stopByMs);
+      const maxSecs = Math.max(0, Math.ceil((stopByMs - signed.getTime()) / 1000));
+      return 'Revoked. Already signed and handed to the agent at ' +
+        fmtUTCHMS(signed) + '; those signatures stop working by ' +
+        fmtUTCHMS(stopBy) + ' (at most ' + String(maxSecs) + ' s).';
+    }
+    return 'Revoked. Already signed and handed to the agent; the signer copy was erased.';
+  }
+  return 'Revoked. Nothing had been signed — it can no longer run.';
+}
+
 // Review strings are already neutralized by approvalreview; preserve its display bytes.
 function renderV2Review(row) {
   const block = el('section', {class: 'card'});
   block.appendChild(el('p', {text: 'Plan SHA-256: ' + (row.plan_hash || '—')}));
   block.appendChild(el('p', {text: 'Expires: ' + fmtTime(row.request_expires_at)}));
+  const pickupText = v2PickupText(row);
+  if (pickupText) block.appendChild(el('p', {text: pickupText}));
   if (row.pruned) {
     block.appendChild(el('p', {text: row.details || 'details pruned'}));
     block.appendChild(el('p', {text: row.rationale_redacted || ''}));

@@ -1144,3 +1144,19 @@ None open. r1's pickup-window question is ruled as C2.
     signed-copy stop-by time as `ExpiresAt + sigwire.MaxClockSkew` in UTC and ceiling remaining
     seconds) and removes only that row's button while keeping all other lines and buttons valid;
     a `RefusedItemUsed` re-tap answers `"already not live"` without retiring other buttons.
+- **S10 — `pending.html`/`app.css` additions, TTL extraction, §6 upper bound, and `page()` stub:**
+  - Added the `#live-section` markup (`<h2>Live approvals</h2>`, `#live-status`, `#live-step-up`
+    with TOTP + passkey controls, `#live-list`) to `pkg/signerkit/hosted/refapp/assets/pending.html`
+    and styled `<select>` alongside `input[type=text]` in `app.css` so the live-approvals panel
+    and `request.html`'s "Valid for" select render cleanly in the embedded UI.
+  - Because `uiV2Request` carries `pickup_seconds` and `validity_cap_seconds` without a separate
+    TTL array, `app.js` (`v2SignedTTLs`/`v2MaxTTL`/`v2PickupText`) reads signed step TTLs from
+    the renderer-authored `approvalreview.View` headings (`Command N/M [...] ttl=<N>s sha256=...`)
+    and transfer leg notes (`Signed SEND/RECV leg ... ttl=<N>s (signer-built)`), offering only
+    `ValidityCapPresetsExec` entries strictly below the largest `TTL_k` and keeping legacy v2 and
+    v1 `renderCommand` output byte-identical (C4).
+  - `formatRevokeResult` formats UTC `hh:mm:ss` timestamps and computes `(at most N s)` from
+    `expires_at + 30 s - signed_at` (matching S9's server-clock-absent upper bound) so client
+    browser clock skew can never understate the gate admission window.
+  - Extended `approvals.test.js`'s `page()` fetch stub to route `GET /ui/live` to `liveResult` /
+    `liveGets` so every existing pending pagination assertion remains untouched and unweakened.

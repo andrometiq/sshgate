@@ -100,7 +100,7 @@ h2 { margin: 0 0 .75rem; font-size: 1.05rem; }
 .voters { margin: .5rem 0 0; padding: 0; list-style: none; }
 .voters li { padding: .15rem 0; color: var(--muted); font-size: .84rem; }
 label { display: block; margin: .75rem 0 .25rem; color: var(--muted); font-size: .85rem; }
-input[type=text] {
+input[type=text], select {
   width: 100%;
   padding: .55rem .65rem;
   background: var(--surface);
@@ -109,7 +109,7 @@ input[type=text] {
   border-radius: 6px;
   font-size: .95rem;
 }
-input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button {
   padding: .55rem 1rem;
   background: var(--surface);

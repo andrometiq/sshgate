@@ -38,6 +38,25 @@
     </section>
     <div id="list"></div>
     <p><button id="load-more" type="button" hidden>Load more</button></p>
+    <hr class="divider">
+    <section id="live-section">
+      <h2>Live approvals</h2>
+      <p class="status" id="live-status" aria-live="polite"></p>
+      <section class="card" id="live-step-up" hidden>
+        <p id="live-step-up-target"></p>
+        <label for="live-step-up-code">Step-up confirmation code</label>
+        <input id="live-step-up-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+        <div class="actions" id="live-step-up-passkey-row" hidden>
+          <button id="live-step-up-passkey" type="button">Verify with passkey</button>
+        </div>
+        <p class="sub">Use a new authenticator code or verify with a passkey. After a step-up, your cancels and revokes need none for five minutes.</p>
+        <div class="actions">
+          <button class="danger" id="live-step-up-confirm" type="button">Confirm revoke</button>
+          <button id="live-step-up-cancel" type="button">Dismiss</button>
+        </div>
+      </section>
+      <div id="live-list"></div>
+    </section>
   </main>
   <script src="app.js"></script>
   <script src="pending.js"></script>

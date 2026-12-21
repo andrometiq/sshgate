@@ -10,6 +10,10 @@ let viewerHasPasskey = false;
 let hasV2Pending = false;
 let denyAllSnapshot = null;
 let denyAllBusy = false;
+let liveLoading = false;
+let revokeBusy = false;
+let pendingRevokeHandle = null;
+let liveRevokeButtons = [];
 
 function updateDenyAllControls() {
   const actions = document.getElementById('deny-all-actions');
@@ -169,6 +173,7 @@ async function load(reset) {
     if (reset) {
       hasV2Pending = false;
       resetDenyAll();
+      resetLiveRevoke();
     }
     const includeV1 = reset || moreV1;
     const includeV2 = reset || moreV2;
@@ -217,8 +222,220 @@ async function load(reset) {
     if (includeV2) nextCursor = result.data && result.data.v2_next_cursor;
     document.getElementById('load-more').hidden = !moreV1 && !moreV2;
     updateDenyAllControls();
+    updateLiveControls();
+    if (reset) await loadLive();
     setStatus('', '');
   } finally { loading = false; }
+}
+
+function setLiveStatus(message, kind) {
+  const node = document.getElementById('live-status');
+  if (!node) return;
+  node.textContent = message || '';
+  node.className = 'status' + (kind ? ' ' + kind : '');
+}
+
+function updateLiveControls() {
+  const stepUp = document.getElementById('live-step-up');
+  const target = document.getElementById('live-step-up-target');
+  const confirmBtn = document.getElementById('live-step-up-confirm');
+  const cancelBtn = document.getElementById('live-step-up-cancel');
+  const pkRow = document.getElementById('live-step-up-passkey-row');
+  const pkBtn = document.getElementById('live-step-up-passkey');
+  if (stepUp) stepUp.hidden = !pendingRevokeHandle;
+  if (target) target.textContent = pendingRevokeHandle ? ('Confirming revoke for record ' + neutralize(pendingRevokeHandle) + '.') : '';
+  if (confirmBtn) confirmBtn.disabled = revokeBusy || !pendingRevokeHandle;
+  if (cancelBtn) cancelBtn.disabled = revokeBusy;
+  if (pkRow) pkRow.hidden = !viewerHasPasskey;
+  if (pkBtn) pkBtn.disabled = revokeBusy || !pendingRevokeHandle || !viewerHasPasskey;
+  for (const btn of liveRevokeButtons) btn.disabled = revokeBusy;
+}
+
+function resetLiveRevoke() {
+  pendingRevokeHandle = null;
+  const code = document.getElementById('live-step-up-code');
+  if (code) code.value = '';
+  updateLiveControls();
+}
+
+function liveStateLabel(state) {
+  if (state === 'awaiting_pickup') return 'awaiting pickup';
+  if (state === 'awaiting_claim') return 'awaiting claim';
+  if (state === 'signed') return 'signed';
+  if (state === 'grant') return 'grant';
+  return neutralize(state || '—');
+}
+
+function formatTimeLeft(seconds) {
+  const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  if (total < 60) return String(total) + ' s';
+  if (total < 3600) {
+    const minutes = Math.floor(total / 60);
+    const rem = total % 60;
+    return rem === 0 ? (String(minutes) + ' m') : (String(minutes) + ' m ' + String(rem) + ' s');
+  }
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rem = total % 60;
+  if (minutes === 0 && rem === 0) return String(hours) + ' h';
+  if (rem === 0) return String(hours) + ' h ' + String(minutes) + ' m';
+  return String(hours) + ' h ' + String(minutes) + ' m ' + String(rem) + ' s';
+}
+
+function formatLiveCap(seconds) {
+  if (seconds >= 3600 && seconds % 3600 === 0) return String(seconds / 3600) + ' h';
+  if (seconds >= 900 && seconds % 60 === 0) return String(seconds / 60) + ' min';
+  return String(seconds) + ' s';
+}
+
+function renderLiveList(items) {
+  const container = document.getElementById('live-list');
+  if (!container) return;
+  container.textContent = '';
+  liveRevokeButtons = [];
+  if (!Array.isArray(items) || !items.length) {
+    container.appendChild(el('div', {class: 'empty', text: 'No live approvals.'}));
+    updateLiveControls();
+    return;
+  }
+  for (const item of items) {
+    const handle = typeof item.record_handle === 'string' ? item.record_handle : '';
+    const card = el('article', {class: 'card'});
+    card.appendChild(el('a', {
+      class: 'rid',
+      href: 'request.html?h=' + encodeURIComponent(handle),
+      text: neutralize(handle),
+    }));
+    let left = formatTimeLeft(item.time_left_seconds) + ' left';
+    if (item.gate_skew_note) left += ' (+30 s gate skew)';
+    const parts = [liveStateLabel(item.state), left];
+    if (Number.isInteger(item.validity_cap_seconds) && item.validity_cap_seconds > 0) {
+      parts.push('cap ' + formatLiveCap(item.validity_cap_seconds));
+    }
+    if (Array.isArray(item.aliases) && item.aliases.length) {
+      parts.push(item.aliases.map((alias) => String(alias)).join(', '));
+    }
+    card.appendChild(el('div', {class: 'meta', text: parts.join(' · ')}));
+    card.appendChild(el('div', {
+      class: 'meta',
+      text: 'approved by ' + String(item.decided_by || '—') + ' · ' + fmtTime(item.decided_at),
+    }));
+    if (item.headline) {
+      card.appendChild(el('div', {class: 'mono', text: String(item.headline)}));
+    }
+    const actions = el('div', {class: 'actions'});
+    const revokeBtn = el('button', {class: 'danger', type: 'button', text: 'Revoke'});
+    revokeBtn.addEventListener('click', function () { return revokeLive(handle); });
+    liveRevokeButtons.push(revokeBtn);
+    actions.appendChild(revokeBtn);
+    card.appendChild(actions);
+    container.appendChild(card);
+  }
+  updateLiveControls();
+}
+
+async function loadLive() {
+  if (liveLoading) return;
+  liveLoading = true;
+  try {
+    const result = await apiGet('/ui/live');
+    if (!result.ok) {
+      setLiveStatus('Could not load live approvals.', 'error');
+      return;
+    }
+    const items = result.data && Array.isArray(result.data.live) ? result.data.live : [];
+    renderLiveList(items);
+    setLiveStatus('', '');
+  } finally {
+    liveLoading = false;
+  }
+}
+
+async function revokeLive(handle, stepUpWebAuthn) {
+  if (revokeBusy || !handle) return;
+  const codeEl = document.getElementById('live-step-up-code');
+  const code = codeEl ? codeEl.value.trim() : '';
+  const body = {};
+  if (stepUpWebAuthn) body.step_up_webauthn = stepUpWebAuthn;
+  else if (code) body.step_up_totp = code;
+  revokeBusy = true;
+  updateLiveControls();
+  setStatus('Revoking…', '');
+  try {
+    const result = await apiPost('/ui/v2/request/' + encodeURIComponent(handle) + '/revoke', body, {keep401: true});
+    // Only "busy — retry" spent nothing; after any other answer a kept code
+    // would be resent stale and count as a wrong one.
+    if (codeEl && !(result.status === 503 && result.data && result.data.error === 'busy — retry')) codeEl.value = '';
+    if (result.status === 401 && result.data && result.data.error === 'step-up required') {
+      pendingRevokeHandle = handle;
+      updateLiveControls();
+      setStatus(viewerHasPasskey
+        ? 'Step-up required: enter your 6-digit code or verify with a passkey, then press Confirm revoke.'
+        : 'Step-up required: enter your 6-digit code and press Confirm revoke.', 'error');
+      return;
+    }
+    if (result.status === 401) { gotoLogin(); return; }
+    if (result.status === 409) {
+      resetLiveRevoke();
+      const message = result.data && result.data.error === 'not_live'
+        ? 'This approval is no longer live.'
+        : ((result.data && result.data.error) || 'This approval is no longer live.');
+      await loadLive();
+      setStatus(message, 'error');
+      return;
+    }
+    if (result.status === 503 && result.data && typeof result.data.error === 'string' && result.data.error.startsWith('busy')) {
+      const freshPasskey = result.data.error === 'busy — retry with a fresh passkey check';
+      if (freshPasskey) {
+        pendingRevokeHandle = handle;
+        updateLiveControls();
+      }
+      setStatus('The signer is busy — tap again.' + (freshPasskey ? ' Verify with your passkey again.' : ''), 'error');
+      return;
+    }
+    if (result.status === 403) {
+      resetLiveRevoke();
+      setStatus((result.data && result.data.error) || 'Only an operator or admin can revoke an approval.', 'error');
+      return;
+    }
+    if (result.status === 404) {
+      resetLiveRevoke();
+      await loadLive();
+      setStatus('Unknown approval.', 'error');
+      return;
+    }
+    if (!result.ok || !result.data) {
+      setStatus((result.data && result.data.error) || 'Could not revoke the approval.', 'error');
+      return;
+    }
+    const revokeData = result.data;
+    resetLiveRevoke();
+    await loadLive();
+    setStatus(formatRevokeResult(revokeData), 'ok');
+  } finally {
+    revokeBusy = false;
+    updateLiveControls();
+  }
+}
+
+async function revokeLiveWithPasskey() {
+  if (revokeBusy || !pendingRevokeHandle || !viewerHasPasskey) return;
+  const handle = pendingRevokeHandle;
+  revokeBusy = true;
+  updateLiveControls();
+  setStatus('Waiting for your passkey…', '');
+  let proof;
+  try {
+    proof = await webauthnStepUp();
+  } catch (error) {
+    setStatus((error && error.message) || 'Passkey verification failed.', 'error');
+    revokeBusy = false;
+    updateLiveControls();
+    return;
+  }
+  revokeBusy = false;
+  updateLiveControls();
+  await revokeLive(handle, proof);
 }
 
 async function confirmDenyAllWithPasskey() {
@@ -246,5 +463,8 @@ document.getElementById('deny-all-open').addEventListener('click', function () {
 document.getElementById('deny-all-confirm').addEventListener('click', function () { confirmDenyAll(); });
 document.getElementById('deny-all-passkey').addEventListener('click', function () { confirmDenyAllWithPasskey(); });
 document.getElementById('deny-all-cancel').addEventListener('click', function () { resetDenyAll(); setStatus('', ''); });
+document.getElementById('live-step-up-confirm').addEventListener('click', function () { return revokeLive(pendingRevokeHandle); });
+document.getElementById('live-step-up-passkey').addEventListener('click', function () { return revokeLiveWithPasskey(); });
+document.getElementById('live-step-up-cancel').addEventListener('click', function () { resetLiveRevoke(); setStatus('', ''); });
 document.getElementById('logout').addEventListener('click', function (event) { event.preventDefault(); logout(); });
 load(true);
