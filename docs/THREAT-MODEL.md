@@ -626,8 +626,52 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   capping admissibility at 330 s of gate time). Older deployed gates without the
   `ErrNotYetValid` future-TS check accept signatures minted by a fast signer
   clock until `exp`; updating those hosts via `update_gate` closes that gap, and
-  the signer's own release check (`decided_at ≤ now + 5 s`) prevents v2 from
-  releasing future-dated signatures after a clock correction.
+  the signer's own release check (`decided_at ≤ now + 5 s`, or `minted_at ≤
+  now + 5 s` on repeat Claims of a pickup record) prevents v2 from releasing
+  future-dated signatures after a clock correction.
+- **Sign at pickup and pickup-window exposure (v0.4 SLC-10).** For v0.4 clients
+  that set `mint_at_pickup` (bound into `plan_hash` and the approver challenge),
+  nothing is signed at approval: the first Claim mints at `TS = minted_at` (its
+  wall reading truncated to the second, write-once; hosted pre-mint bounded to
+  `[trunc(now) − 5 s, now + 5 s]` and `< claim_end`), within a signer-fixed
+  60 s pickup window (`PickupWindowSeconds = 60`). Approvers may shorten
+  validity via presets (`{15, 30, 60, 120}` s for pickup execution approvals;
+  `{900, 3600, 14400}` s for standing grants; minimum across deciding
+  approvals; never widens; `Held` nominal = `effTTL_k`). **Pickup exposure
+  (T1):** an attacker controlling the agent's MCP cannot approve, set or raise
+  a cap, lengthen `PickupSeconds`, or list/revoke live approvals (no new agent
+  tool beyond `revoke_grant`), **but** it gains the choice of when the
+  signature clock starts inside the 60 s pickup window. Worst-case wall time from
+  human tap to last gate admission therefore rises from **90 s** to **150 s**
+  for an uncapped write (`60 s pickup + 60 s TTL + 30 s gate skew`, or 105 s
+  with a 15 s cap) and from **330 s** to **390 s** for an uncapped update or
+  transfer (`60 + 300 + 30`). In return, nothing is signed before pickup (so
+  revoking before pickup is complete), signature bytes remain absent from the
+  signer store during that window, and a slow honest executor does not receive
+  sets that are already stale. Omitting `mint_at_pickup` keeps stricter legacy
+  timing (`TS = decided_at`).
+- **Revoking live approvals and residual after revoke (v0.4 SLC-10).**
+  Approvers can list and revoke live approvals and grants (Telegram `/live` and
+  `/revoke`; hosted `/ui/live` and `POST /ui/v2/request/{handle}/revoke`).
+  - **Immediate and complete:** an approved pickup record not yet picked up
+    (nothing was ever signed; Claim answers `materialization_error{revoked}`),
+    an unclaimed legacy record, a live standing grant (blocks future auto-signs
+    and unclaimed grant-decided records), and a signed record whose Claim
+    answer was lost in transit (the signer erases its copy and repeat Claims
+    answer `expired`).
+  - **Residual — already signed and delivered** to the MCP (sync) or executor
+    (async): **the signer cannot stop it.** Delivered envelopes stay admissible
+    at the offline stateless gate until `exp`, bounded by **`≤ effTTL_k` from
+    pickup + 30 s gate skew** — at most **90 s** for an uncapped write
+    (**45 s** with a 15 s cap) and **330 s** for an uncapped update or
+    transfer. A command already started on the remote host is never stopped.
+    A gate-side revocation check (the gate verifies offline with no channel to
+    the signer) and a cooperative per-step client stop (which only helps an
+    honest client) are deliberately out of scope.
+  - On hosted, revoke checks the session user row's role (`operator` or
+    `admin`) fail-closed inside the transaction, and under `--require-step-up`
+    requires a step-up code or live 5-minute cancel grace (`cancelStepUp`,
+    ADM-L D2), closing stolen-cookie DoS revokes under step-up.
 - **Signature confidentiality (E28, SA-3).** Signature bytes are never written
   to SSH or MCP error messages, executor job records, output body files,
   reports, or logs. The executor re-claims signatures from the signer while the
@@ -764,17 +808,30 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   stolen session: ten wrong step-ups empty it, and the real person cannot
   approve, deny or cancel until 2.4 hours after the thief stops. The person's
   own typos do the same.
-- **Hosted cancel depends on the clock (Tier 3, step-up on).** A cancel's code
-  is a clock reading checked against the admin's `session` bucket. With the
-  server clock off by more than 90 seconds, or that bucket empty, no hosted
-  cancel is possible until the clock is fixed, 2.4 hours pass, or someone runs
-  `--clear-totp-lock`; pending requests then end only by expiry. One verified
-  code covers its session's cancels for five minutes of monotonic time, held in
-  memory only, so a stolen session inside that window can cancel without a
-  code. Because monotonic time pauses if the host suspends, a suspend can
-  stretch the five-minute grace in wall time up to the session's wall-clock
-  expiry (which still ends the session). A cancel only ends requests; it never
-  approves one.
+- **Post-delivery revoke residual (v0.4 SLC-10).** Revoking a live approval
+  after signatures have already been minted and delivered to the MCP or
+  executor cannot recall them: the gate verifies offline with no revocation
+  channel to the signer, so delivered envelopes remain admissible until `exp`
+  (`≤ effTTL_k` from pickup + 30 s gate skew: up to 90 s for an uncapped write,
+  45 s with a 15 s cap, 330 s for an uncapped update or transfer), and a
+  command already started on the remote host is never stopped. Revocation is
+  complete only before pickup/claim (nothing signed), for live grants' future
+  auto-signs and unclaimed grant-decided records, or when the Claim response
+  was lost in transit (signer copy erased).
+- **Hosted cancel and revoke depend on the clock (Tier 3, step-up on).** A
+  cancel's code is a clock reading checked against the admin's `session` bucket.
+  With the server clock off by more than 90 seconds, or that bucket empty, no
+  hosted cancel is possible until the clock is fixed, 2.4 hours pass, or someone
+  runs `--clear-totp-lock`; pending requests then end only by expiry. One
+  verified code covers its session's cancels for five minutes of monotonic time,
+  held in memory only, so a stolen session inside that window can cancel
+  without a code. Because monotonic time pauses if the host suspends, a suspend
+  can stretch the five-minute grace in wall time up to the session's wall-clock
+  expiry (which still ends the session). **(v0.4 SLC-10)** Hosted revoke
+  (`POST /ui/v2/request/{handle}/revoke`) under `--require-step-up` shares this
+  exact step-up bucket and five-minute monotonic cancel grace (no-op checks run
+  first so they spend no code). Cancel and revoke only end requests or live
+  authority; neither ever approves one.
 
 ## The trust the operator machine holds
 
