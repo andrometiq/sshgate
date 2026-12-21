@@ -4,7 +4,17 @@ import (
 	"crypto/subtle"
 	"slices"
 	"strings"
+	"time"
 )
+
+// MintSpec tells the minter what timestamp and per-leg TTLs to sign with
+// (v0.4 SLC-1, SLC-5). For a pickup record, At is the first Claim's truncated
+// wall reading and TTLs has one effective TTL per signed leg. For a legacy
+// record, At is decided_at and TTLs are the plan's signed-leg TTLs.
+type MintSpec struct {
+	At   time.Time
+	TTLs []int
+}
 
 // Claim is the only command that returns signature material (E25). Token is
 // the coordinator's raw claim token; the record holds only its hash.
@@ -61,13 +71,40 @@ func (c *change) claim(cl Claim, in Inputs) Answer {
 
 func (c *change) repeatClaim() Answer {
 	h := &c.rec.Header
-	if h.Decision.DecidedAt.After(c.now.Wall.Add(ReleaseSkew)) {
+	stamp := h.Decision.DecidedAt
+	if h.PickupSeconds > 0 && h.Mint != nil && h.Mint.At != nil {
+		stamp = *h.Mint.At
+	}
+	if stamp.After(c.now.Wall.Add(ReleaseSkew)) {
 		c.erase()
 		return Answer{Claim: ClaimExpired}
 	}
 	h.ClaimCount++
 	c.changed = true
 	return c.signaturesAnswer()
+}
+
+func (c *change) mintSpec() *MintSpec {
+	h := c.rec.Header
+	p := c.rec.Payload.Plan
+	capSec := h.Decision.ValidityCapSeconds
+	at := h.Decision.DecidedAt
+	if h.PickupSeconds > 0 {
+		at = c.now.Wall.Truncate(time.Second)
+	}
+	var ttls []int
+	switch {
+	case p.CommandJob != nil:
+		for _, s := range p.CommandJob.Steps {
+			if s.Route.Signed() {
+				ttls = append(ttls, EffectiveTTL(s.SignatureTTLSeconds, capSec))
+			}
+		}
+	case p.Transfer != nil:
+		t := EffectiveTTL(p.Transfer.SignatureTTLSeconds, capSec)
+		ttls = []int{t, t}
+	}
+	return &MintSpec{At: at, TTLs: ttls}
 }
 
 func (c *change) firstClaim(in Inputs) Answer {
@@ -85,7 +122,7 @@ func (c *change) firstClaim(in Inputs) Answer {
 	if grantDecided(*h) {
 		g := in.Grant
 		if g == nil {
-			return Answer{MintRequired: true}
+			return Answer{MintRequired: true, MintSpec: c.mintSpec()}
 		}
 		id := strings.TrimPrefix(h.Decision.DecidedBy, GrantDecidedPrefix)
 		if !g.Live || g.Record.Header.RequestID != id || !GrantLive(g.Record, c.now, c.epoch, true) || !GrantCovers(g.Record, c.rec) {
@@ -94,7 +131,7 @@ func (c *change) firstClaim(in Inputs) Answer {
 	}
 	if t := p.Plan.Transfer; t != nil {
 		if in.XferDigests == nil {
-			return Answer{MintRequired: true}
+			return Answer{MintRequired: true, MintSpec: c.mintSpec()}
 		}
 		if in.XferDigests.Source != t.Source.KeyEntryDigest || in.XferDigests.Destination != t.Destination.KeyEntryDigest {
 			return c.mintError(MintReasonStaleTransferKey)
@@ -104,12 +141,41 @@ func (c *change) firstClaim(in Inputs) Answer {
 	case in.MintFailed:
 		return c.mintError(MintReasonSigningFailed)
 	case in.Minted == nil:
-		return Answer{MintRequired: true}
+		return Answer{MintRequired: true, MintSpec: c.mintSpec()}
 	case len(in.Minted) != len(signedLegs(p.Plan)):
 		return Answer{Code: CodeInvalidRequest, Reason: "minted: one signature per signed leg is required"}
 	}
+	want := c.mintSpec()
+	var mintedAt *time.Time
+	if h.PickupSeconds > 0 {
+		if in.MintSpec == nil {
+			return Answer{Code: CodeInvalidRequest, Reason: "mint_spec: required for a pickup record"}
+		}
+		if in.MintSpec.At.IsZero() {
+			return Answer{Code: CodeInvalidRequest, Reason: "mint_spec: at is required"}
+		}
+		if !slices.Equal(in.MintSpec.TTLs, want.TTLs) {
+			return Answer{Code: CodeInvalidRequest, Reason: "mint_spec: TTLs do not match the record's effective TTLs"}
+		}
+		specAt := in.MintSpec.At.UTC().Truncate(time.Second)
+		claimEnd, ok := ClaimEnd(c.rec)
+		minAt := c.now.Wall.Truncate(time.Second).Add(-MaxPreMintLag)
+		maxAt := c.now.Wall.Add(ReleaseSkew)
+		if !ok || specAt.Before(minAt) || specAt.After(maxAt) || !specAt.Before(claimEnd) {
+			return Answer{MintRequired: true, MintStale: true, MintSpec: want}
+		}
+		at := specAt
+		mintedAt = &at
+	} else if in.MintSpec != nil {
+		if !in.MintSpec.At.IsZero() && in.MintSpec.At.Unix() != h.Decision.DecidedAt.Unix() {
+			return Answer{Code: CodeInvalidRequest, Reason: "mint_spec: at must equal decided_at for a legacy record"}
+		}
+		if len(in.MintSpec.TTLs) > 0 && !slices.Equal(in.MintSpec.TTLs, want.TTLs) {
+			return Answer{Code: CodeInvalidRequest, Reason: "mint_spec: TTLs do not match the plan TTLs"}
+		}
+	}
 	p.Signatures = slices.Clone(in.Minted)
-	h.Mint = &MintSlot{State: MintSignatures, Digest: SignatureSetDigest(p.Signatures)}
+	h.Mint = &MintSlot{State: MintSignatures, Digest: SignatureSetDigest(p.Signatures), At: mintedAt}
 	h.ClaimCount = 1
 	c.emit(OutboxEvent{Kind: EventMint, Detail: MintSignatures})
 	return c.signaturesAnswer()
@@ -122,10 +188,18 @@ func (c *change) mintError(reason string) Answer {
 }
 
 func (c *change) signaturesAnswer() Answer {
-	return Answer{
-		Claim: ClaimSignatures, Signatures: slices.Clone(c.rec.Payload.Signatures),
-		DecidedAt: c.rec.Header.Decision.DecidedAt, Windows: StepWindows(c.rec),
+	h := c.rec.Header
+	ans := Answer{
+		Claim:       ClaimSignatures,
+		Signatures:  slices.Clone(c.rec.Payload.Signatures),
+		DecidedAt:   h.Decision.DecidedAt,
+		ValidityCap: h.Decision.ValidityCapSeconds,
+		Windows:     StepWindows(c.rec),
 	}
+	if h.PickupSeconds > 0 && h.Mint != nil && h.Mint.At != nil {
+		ans.SignedAt = *h.Mint.At
+	}
+	return ans
 }
 
 // SignatureSetDigest is the mint slot's digest of a minted set:

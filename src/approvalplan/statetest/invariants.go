@@ -30,6 +30,38 @@ func CheckRecord(rec ap.R1) error {
 			return errors.New("approved vote attribution does not name exactly required_approvals operators")
 		}
 	}
+	if rec.Header.PickupSeconds > 0 && rec.Header.Decision != nil && rec.Header.Decision.Status == ap.ApprovalApproved {
+		claimEnd, ok := ap.ClaimEnd(rec)
+		if !ok {
+			return errors.New("approved pickup record has no claim_end")
+		}
+		if rec.Header.Coordinator == ap.CoordinatorInProcessSync {
+			if claimEnd.After(rec.Header.CreatedAt.Add(ap.SyncClaimWindow)) {
+				return fmt.Errorf("sync pickup claim_end %s exceeds created_at + 310 s (%s)", claimEnd, rec.Header.CreatedAt.Add(ap.SyncClaimWindow))
+			}
+		}
+		if rec.Header.ClaimCount > 0 && rec.Header.Mint != nil && rec.Header.Mint.At != nil {
+			var lastExp time.Time
+			ts := rec.Header.Mint.At.Unix()
+			capSec := rec.Header.Decision.ValidityCapSeconds
+			for _, ttl := range rec.Header.StepTTLs {
+				if ttl <= 0 {
+					continue
+				}
+				eff := ttl
+				if capSec > 0 && capSec < eff {
+					eff = capSec
+				}
+				exp := time.Unix(ts+int64(eff), 0).UTC()
+				if lastExp.IsZero() || exp.After(lastExp) {
+					lastExp = exp
+				}
+			}
+			if rec.Header.Coordinator != ap.CoordinatorInProcessSync && !claimEnd.Equal(lastExp) {
+				return fmt.Errorf("claimed non-sync pickup claim_end %s != last leg gate Exp %s", claimEnd, lastExp)
+			}
+		}
+	}
 	b, err := ap.EncodeR1(rec)
 	if err != nil {
 		return fmt.Errorf("record does not encode: %w", err)
@@ -175,6 +207,9 @@ func checkStamps(before, after ap.R1, wall time.Time) error {
 	if b.RevokedAt == nil && a.RevokedAt != nil && late(*a.RevokedAt) {
 		return errors.New("revoked_at is after the commit's wall clock")
 	}
+	if b.Mint == nil && a.Mint != nil && a.Mint.At != nil && a.Mint.At.After(wall.Add(ap.ReleaseSkew)) {
+		return errors.New("minted_at is more than ReleaseSkew after the commit's wall clock")
+	}
 	if before.Payload != nil && after.Payload != nil {
 		for _, burst := range after.Payload.Bursts[len(before.Payload.Bursts):] {
 			if late(burst.StartedAt) {
@@ -209,13 +244,26 @@ func checkClockFacts(before *ap.R1, after ap.R1, wall time.Time) error {
 
 // CheckRecordAnswer checks what an answer may release: signature bytes leave
 // only with a Claim on a record holding exactly that set, and never while
-// decided_at is more than ReleaseSkew ahead of the wall clock (SA-1 rule 3.2).
+// decided_at (or minted_at on a pickup record) is more than ReleaseSkew ahead
+// of the wall clock (SA-1 rule 3.2, v0.4 SLC-3).
 func CheckRecordAnswer(after ap.R1, ans ap.Answer, now ap.Now) error {
 	if len(ans.Signatures) == 0 {
 		return nil
 	}
 	if ans.Claim != ap.ClaimSignatures || after.Payload == nil || !slices.Equal(ans.Signatures, after.Payload.Signatures) {
 		return errors.New("signatures left without being the record's held set")
+	}
+	if after.Header.PickupSeconds > 0 {
+		if after.Header.Mint == nil || after.Header.Mint.At == nil {
+			return errors.New("pickup signatures left without minted_at")
+		}
+		if after.Header.Mint.At.After(now.Wall.Add(ap.ReleaseSkew)) {
+			return errors.New("signatures left while minted_at is more than 5 s ahead of the wall clock")
+		}
+		if after.Header.ClaimCount == 1 && after.Header.Decision.DecidedAt.After(now.Wall.Add(ap.ReleaseSkew)) {
+			return errors.New("first-claim pickup signatures left while decided_at is more than 5 s ahead of the wall clock")
+		}
+		return nil
 	}
 	if after.Header.Decision.DecidedAt.After(now.Wall.Add(ap.ReleaseSkew)) {
 		return errors.New("signatures left while decided_at is more than 5 s ahead of the wall clock")

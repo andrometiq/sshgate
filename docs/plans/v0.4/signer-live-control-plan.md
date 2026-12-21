@@ -1009,3 +1009,21 @@ None open. r1's pickup-window question is ruled as C2.
 - **F4.** Hosted standing grants, with caps and revoke.
 - **F5.** A gate-side revocation check, from the key-custody research.
 - **F6.** Show `pickup_ends_at` in `list_pending_approvals` (FROZEN-MCP review).
+
+## 12. Builder notes
+
+- **S3 — `MintRequired{Stale: true}` representation and exported fields:** `Answer.MintRequired`
+  is an existing `bool` checked across `approvalplan`, `lifecycle`, `hosted`, and `statetest`,
+  so it stays `bool`. `MintSpec` is `{At time.Time, TTLs []int}` (with `Inputs.MintSpec *MintSpec`
+  and `Answer.MintSpec *MintSpec`), and stale pre-mint specs are signalled via `Answer.MintStale
+  bool` (preserved alongside `MintSpec` in `Apply`). `Answer` also gains `SignedAt time.Time`
+  and `ValidityCap int`, `CastVote` gains `ValidityCap int`, `SignerAnswer` gains `ValidityCap
+  int`, and `EffectiveTTL(ttl, capSeconds int) int` is exported for S6/S7/S8 reuse.
+- **S3 — `stepTTL` file location:** `stepTTL` is defined in `src/approvalplan/jobview.go` and
+  called from `src/approvalplan/jobnext.go`, so both files were updated to pass `ans.ValidityCap`.
+- **S3 — mixed 60/300 job in test (d):** `CommandJob.validate` (`src/approvalplan/plan.go`)
+  enforces that a `signed_admin` step (the only 300 s `command_job` route) must be its job's
+  only step, so no valid multi-step `command_job` mixes 60 s and 300 s steps. Test (d) covers
+  full `Apply` on a valid mixed `[read, write(20), write(60)]` job with cap 30 (`[20, 30]`),
+  single-step 300 s update (`[120]`), and 300 s transfer (`[120, 120]`), plus `StepWindows` /
+  `ClaimEnd` directly on `StepTTLs: [60, 300]` with cap 120 (`[60, 120]`).

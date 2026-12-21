@@ -153,7 +153,16 @@ func outcomeStatus(o string) NotificationStatus {
 	return NotificationError
 }
 
-// GrantExpiresAt is decided_at + duration_seconds (E9).
+func effectiveGrantDurationSeconds(h R1Header) int {
+	if h.Decision != nil && h.Decision.ValidityCapSeconds > 0 {
+		return min(h.DurationSeconds, h.Decision.ValidityCapSeconds)
+	}
+	return h.DurationSeconds
+}
+
+// GrantExpiresAt is decided_at + effective duration (E9, v0.4 SLC-5), where
+// effective duration is min(duration_seconds, decision.validity_cap_seconds)
+// when a validity cap was applied and duration_seconds otherwise.
 func GrantExpiresAt(h R1Header) time.Time {
-	return h.Decision.DecidedAt.Add(time.Duration(h.DurationSeconds) * time.Second)
+	return h.Decision.DecidedAt.Add(time.Duration(effectiveGrantDurationSeconds(h)) * time.Second)
 }

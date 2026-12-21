@@ -19,9 +19,9 @@ func GrantLive(rec R1, now Now, epoch string, newestForAlias bool) bool {
 }
 
 // AcquireGrant is the grant's held deadline, acquired when the commit that
-// approved it in this epoch is confirmed (SA-1 rule 3.4).
+// approved it in this epoch is confirmed (SA-1 rule 3.4, v0.4 SLC-5).
 func AcquireGrant(rec R1, now Now) Held {
-	return Acquire(now.norm(), GrantExpiresAt(rec.Header), time.Duration(rec.Header.DurationSeconds)*time.Second)
+	return Acquire(now.norm(), GrantExpiresAt(rec.Header), time.Duration(effectiveGrantDurationSeconds(rec.Header))*time.Second)
 }
 
 // GrantCovers reports whether grant covers every signed step of rec, a

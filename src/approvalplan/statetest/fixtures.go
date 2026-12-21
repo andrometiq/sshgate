@@ -113,7 +113,8 @@ func Freeze(d ap.ApprovalDraft, principal string, now time.Time, validity time.D
 		Version: ap.PlanVersion, Kind: d.Kind, RequestID: d.RequestID, RequesterPrincipal: principal,
 		SubmittedAt: now, RequestExpiresAt: now.Add(validity), Rationale: d.Rationale, RationaleOrigin: ap.OriginAgent,
 		ExecutorClaimTokenHash: d.ExecutorClaimTokenHash, SubmitNotAfter: d.SubmitNotAfter, Coordinator: d.Coordinator,
-		CommandJob: d.CommandJob, StandingGrant: d.StandingGrant,
+		MintAtPickup: d.MintAtPickup,
+		CommandJob:   d.CommandJob, StandingGrant: d.StandingGrant,
 	}
 }
 

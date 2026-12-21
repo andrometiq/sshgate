@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -80,12 +81,13 @@ type AssistDone struct {
 // step-up; Card or Hosted carries the challenge the core judges against the
 // view after Clock (SA-6.1).
 type CastVote struct {
-	Operator string
-	Decision string
-	Authn    string
-	Flags    VoteFlags
-	Card     *CardTap
-	Hosted   *HostedTap
+	Operator    string
+	Decision    string
+	Authn       string
+	Flags       VoteFlags
+	ValidityCap int
+	Card        *CardTap
+	Hosted      *HostedTap
 }
 
 // CardTap is a local Telegram callback: the card handle, the raw challenge it
@@ -161,10 +163,12 @@ type Inputs struct {
 	// Grant is the live grant a Submit's freeze or a grant-decided first
 	// Claim is judged against.
 	Grant *GrantRef
-	// Minted is the signature set for a first Claim, signed at decided_at;
-	// MintFailed reports that the minter failed.
+	// Minted is the signature set for a first Claim; MintFailed reports that
+	// the minter failed. MintSpec carries the timestamp and per-leg TTLs the
+	// minter signed with (required for pickup records, optional for legacy).
 	Minted     []string
 	MintFailed bool
+	MintSpec   *MintSpec
 	// XferDigests are the transfer registry's current entry digests.
 	XferDigests *XferDigests
 }
@@ -191,14 +195,20 @@ type Answer struct {
 	// Noise says the command was recorded only as a noise event.
 	Noise bool
 	// Claim answers.
-	Claim      ClaimStatus
-	Signatures []string
-	DecidedAt  time.Time
-	Windows    []time.Time
-	Class      JobClass
+	Claim       ClaimStatus
+	Signatures  []string
+	DecidedAt   time.Time
+	SignedAt    time.Time
+	ValidityCap int
+	Windows     []time.Time
+	Class       JobClass
 	// MintRequired asks the caller to supply the mint inputs and apply the
-	// same Claim again; nothing is to be committed.
+	// same Claim again; nothing is to be committed. MintSpec describes what
+	// the minter should sign; MintStale is true when a pre-minted MintSpec
+	// fell outside the acceptance band and must be re-minted.
 	MintRequired bool
+	MintSpec     *MintSpec
+	MintStale    bool
 	Changed      bool
 	// Removed says Delete's record is to be removed from the store.
 	Removed bool
@@ -272,17 +282,48 @@ func (c *change) noise(kind, operator, decision, reason string) Answer {
 	return Answer{Noise: true, Reason: reason}
 }
 
+func validityCapDetail(capSeconds int) string {
+	if capSeconds <= 0 {
+		return ""
+	}
+	return "validity_cap_seconds=" + strconv.Itoa(capSeconds)
+}
+
+func minValidityCap(deciding []string, votes []Vote) int {
+	capSec := 0
+	for _, v := range votes {
+		if v.Decision != VoteApprove || v.ValidityCapSeconds <= 0 || !slices.Contains(deciding, v.Operator) {
+			continue
+		}
+		if capSec == 0 {
+			capSec = v.ValidityCapSeconds
+		} else {
+			capSec = min(capSec, v.ValidityCapSeconds)
+		}
+	}
+	return capSec
+}
+
 // decide writes the decision slot with the assist the view shows at this
-// commit (K8), and its event.
+// commit (K8), and its event. For a vote-approved decision it records the
+// minimum validity cap across the deciding approving votes (v0.4 SLC-5).
 func (c *change) decide(status ApprovalStatus, at time.Time, by, reason string) {
 	bound := assistBound(c.rec)
+	capSec := 0
 	if strings.HasPrefix(by, GrantDecidedPrefix) {
 		bound = AssistBound{State: AssistNotApplicable}
+	} else if status == ApprovalApproved {
+		capSec = minValidityCap(strings.Split(by, ","), c.rec.Header.Votes)
+	}
+	detail := reason
+	if detail == "" && capSec > 0 {
+		detail = validityCapDetail(capSec)
 	}
 	c.rec.Header.Decision = &Decision{
 		Status: status, DecidedAt: at, DecidedBy: by, TerminalReason: reason, Epoch: c.epoch, AssistBound: bound,
+		ValidityCapSeconds: capSec,
 	}
-	c.emit(OutboxEvent{Kind: EventDecision, Decision: string(status), DecidedBy: by, Assist: &bound, Detail: reason})
+	c.emit(OutboxEvent{Kind: EventDecision, Decision: string(status), DecidedBy: by, Assist: &bound, Detail: detail})
 }
 
 // Apply is the one commit function (SA-1 rule 4): cmd applied to Clock(rec,
@@ -314,7 +355,7 @@ func Apply(rec *R1, cmd Command, now Now, in Inputs) (R1, Answer) {
 		c = clocked
 	}
 	if ans.MintRequired {
-		return *rec, Answer{MintRequired: true}
+		return *rec, Answer{MintRequired: true, MintSpec: ans.MintSpec, MintStale: ans.MintStale}
 	}
 	if c.changed {
 		if err := c.rec.validate(); err != nil {
@@ -498,6 +539,11 @@ func (c *change) vote(v CastVote, hosted bool) Answer {
 		return Answer{Code: CodeInvalidRequest, Reason: "vote: operator, decision, authn and exactly one challenge are required"}
 	}
 	h := &c.rec.Header
+	if v.ValidityCap != 0 {
+		if v.Decision != VoteApprove || !validCapPreset(h.Kind, h.PickupSeconds == PickupWindowSeconds, v.ValidityCap) {
+			return Answer{Code: CodeInvalidRequest, Reason: "validity_cap_seconds: not allowed for this vote"}
+		}
+	}
 	voted := slices.ContainsFunc(h.Votes, func(x Vote) bool { return x.Operator == v.Operator })
 	if h.Decision != nil {
 		if voted {
@@ -511,12 +557,12 @@ func (c *change) vote(v CastVote, hosted bool) Answer {
 	if voted {
 		return c.noise(EventVoteReplay, v.Operator, v.Decision, "")
 	}
-	vote := Vote{Operator: v.Operator, Decision: v.Decision, TS: c.now.Wall, Authn: v.Authn}
+	vote := Vote{Operator: v.Operator, Decision: v.Decision, TS: c.now.Wall, Authn: v.Authn, ValidityCapSeconds: v.ValidityCap}
 	if !VoteRoom(c.rec, v.Flags, vote) {
 		return c.noise(EventVoteRefused, v.Operator, v.Decision, "set_full")
 	}
 	h.Votes = append(h.Votes, vote)
-	c.emit(OutboxEvent{Kind: EventVote, Operator: v.Operator, Decision: v.Decision})
+	c.emit(OutboxEvent{Kind: EventVote, Operator: v.Operator, Decision: v.Decision, Detail: validityCapDetail(v.ValidityCap)})
 	p := EffectivePolicy(c.rec, v.Flags)
 	switch Decide(p, h.Votes) {
 	case ApprovalApproved:

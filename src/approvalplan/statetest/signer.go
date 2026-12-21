@@ -306,6 +306,7 @@ func (s *Signer) Claim(key string, token [32]byte) ap.Answer {
 	ans := s.apply(key, cmd, in)
 	if ans.MintRequired {
 		in.Minted = s.mint(rec)
+		in.MintSpec = ans.MintSpec
 		if d := rec.Header.Decision; d != nil && strings.HasPrefix(d.DecidedBy, ap.GrantDecidedPrefix) {
 			gk := ap.RecordKey(rec.Header.Principal, strings.TrimPrefix(d.DecidedBy, ap.GrantDecidedPrefix))
 			in.Grant = &ap.GrantRef{Record: s.Store[gk], Live: s.grantLive(gk)}
@@ -346,6 +347,11 @@ func (s *Signer) Report(key string, token [32]byte, body ap.FinalReport) ap.Answ
 // Tap votes on the record's latest card entry, with its real challenge when
 // valid, else with a stale one.
 func (s *Signer) Tap(key, decision, operator string, valid bool) ap.Answer {
+	return s.TapWithCap(key, decision, operator, 0, valid)
+}
+
+// TapWithCap is Tap with an optional approver validity cap in seconds.
+func (s *Signer) TapWithCap(key, decision, operator string, capSeconds int, valid bool) ap.Answer {
 	rec, ok := s.Store[key]
 	tap := &ap.CardTap{Handle: "aaaaaaaaaaaa", Challenge: "0000000000000000", MsgID: 1}
 	if ok && rec.Payload != nil {
@@ -356,7 +362,7 @@ func (s *Signer) Tap(key, decision, operator string, valid bool) ap.Answer {
 			}
 		}
 	}
-	return s.apply(key, ap.CastVote{Operator: operator, Decision: decision, Authn: "telegram", Flags: s.Flags, Card: tap}, s.inputs(key))
+	return s.apply(key, ap.CastVote{Operator: operator, Decision: decision, Authn: "telegram", Flags: s.Flags, ValidityCap: capSeconds, Card: tap}, s.inputs(key))
 }
 
 // Cancel is an admin cancel of the record's current plan.

@@ -127,11 +127,12 @@ type SignerAnswer struct {
 	Decision ApprovalStatus
 	// PlanHash is Submit's answer.
 	PlanHash string
-	// Claim, Class, DecidedAt and Windows are a Claim's answer.
-	Claim     ClaimStatus
-	Class     JobClass
-	DecidedAt time.Time
-	Windows   []time.Time
+	// Claim, Class, DecidedAt, Windows and ValidityCap are a Claim's answer.
+	Claim       ClaimStatus
+	Class       JobClass
+	DecidedAt   time.Time
+	Windows     []time.Time
+	ValidityCap int
 	// SentAt is both clocks read just before the call was sent: a Claim
 	// answer's windows are acquired at it.
 	SentAt Now
@@ -195,6 +196,9 @@ func validSignerSuccess(job R2, act JobAction, ans SignerAnswer) bool {
 			if ans.DecidedAt.IsZero() || len(ans.Windows) != len(job.Steps) {
 				return false
 			}
+			if ans.ValidityCap != 0 && !slices.Contains(ValidityCapPresetsExec, ans.ValidityCap) {
+				return false
+			}
 			for i, end := range ans.Windows {
 				if stepSigned(job, i+1) && end.IsZero() {
 					return false
@@ -231,7 +235,7 @@ func claimAnswer(job R2, mem JobMemory, k int, ans SignerAnswer) (JobCommand, Jo
 		mem.Held = maps(mem.Held)
 		for i, end := range ans.Windows {
 			if _, held := mem.Held[i+1]; !held && !end.IsZero() && i < len(job.Steps) {
-				mem.Held[i+1] = Acquire(ans.SentAt.norm(), end, time.Duration(stepTTL(job, i+1))*time.Second)
+				mem.Held[i+1] = Acquire(ans.SentAt.norm(), end, time.Duration(stepTTL(job, i+1, ans.ValidityCap))*time.Second)
 			}
 		}
 		return nil, mem

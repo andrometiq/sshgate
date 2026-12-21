@@ -50,14 +50,40 @@ func windowEnd(decidedAt time.Time, ttl int) time.Time {
 	return time.Unix(decidedAt.Unix()+int64(ttl), 0).UTC()
 }
 
+// EffectiveTTL returns the effective signature TTL in seconds for a signed
+// step or leg (v0.4 SLC-5): min(ttl, capSeconds) when capSeconds > 0, else
+// ttl. Unsigned steps (ttl <= 0) always return 0.
+func EffectiveTTL(ttl, capSeconds int) int {
+	if ttl <= 0 {
+		return 0
+	}
+	if capSeconds > 0 {
+		return min(ttl, capSeconds)
+	}
+	return ttl
+}
+
 // StepWindows returns each step's window end for an approved record: one per
-// step, zero for an unsigned step. A transfer's one step covers both legs.
+// step, zero for an unsigned step or an unclaimed pickup record (v0.4 SLC-4).
+// A transfer's one step covers both legs.
 func StepWindows(rec R1) []time.Time {
 	d := rec.Header.Decision
 	if d == nil || d.Status != ApprovalApproved || !rec.Header.Kind.ExecutionApplicable() {
 		return nil
 	}
 	out := make([]time.Time, len(rec.Header.StepTTLs))
+	if rec.Header.PickupSeconds > 0 {
+		if rec.Header.Mint == nil || rec.Header.Mint.At == nil {
+			return out
+		}
+		base := *rec.Header.Mint.At
+		for i, ttl := range rec.Header.StepTTLs {
+			if ttl > 0 {
+				out[i] = windowEnd(base, EffectiveTTL(ttl, d.ValidityCapSeconds))
+			}
+		}
+		return out
+	}
 	for i, ttl := range rec.Header.StepTTLs {
 		if ttl > 0 {
 			out[i] = windowEnd(d.DecidedAt, ttl)
@@ -66,8 +92,20 @@ func StepWindows(rec R1) []time.Time {
 	return out
 }
 
-// windows returns first_end and last_end over the signed steps.
+// windows returns first_end and last_end over the signed steps. For an
+// unclaimed pickup record, both are pickup_end = decided_at + PickupSeconds
+// (v0.4 SLC-4).
 func windows(rec R1) (first, last time.Time, ok bool) {
+	if rec.Header.PickupSeconds > 0 {
+		d := rec.Header.Decision
+		if d == nil || d.Status != ApprovalApproved || !rec.Header.Kind.ExecutionApplicable() {
+			return time.Time{}, time.Time{}, false
+		}
+		if rec.Header.Mint == nil || rec.Header.Mint.At == nil {
+			end := windowEnd(d.DecidedAt, rec.Header.PickupSeconds)
+			return end, end, true
+		}
+	}
 	for _, end := range StepWindows(rec) {
 		if end.IsZero() {
 			continue

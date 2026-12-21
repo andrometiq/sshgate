@@ -163,11 +163,14 @@ func stepSigned(job R2, k int) bool {
 	return true
 }
 
-func stepTTL(job R2, k int) int {
+func stepTTL(job R2, k, capSeconds int) int {
+	ttl := 0
 	if j := job.Draft.CommandJob; j != nil {
-		return j.Steps[k-1].SignatureTTLSeconds
+		ttl = j.Steps[k-1].SignatureTTLSeconds
+	} else {
+		ttl = job.Draft.Transfer.SignatureTTLSeconds
 	}
-	return job.Draft.Transfer.SignatureTTLSeconds
+	return EffectiveTTL(ttl, capSeconds)
 }
 
 // JobCommand is one commit on an executor job record (SA-3 R2). ApplyJob is

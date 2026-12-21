@@ -183,7 +183,7 @@ func (e *Executor) call(skey string, job ap.R2, act ap.JobAction, tok [32]byte) 
 		ans.Decision = sum.ApprovalStatus
 	case ap.JobActClaim:
 		a := s.Claim(skey, tok)
-		ans.Code, ans.Claim, ans.Class, ans.DecidedAt, ans.Windows = a.Code, a.Claim, a.Class, a.DecidedAt, a.Windows
+		ans.Code, ans.Claim, ans.Class, ans.DecidedAt, ans.Windows, ans.ValidityCap = a.Code, a.Claim, a.Class, a.DecidedAt, a.Windows, a.ValidityCap
 	case ap.JobActReport:
 		ans.Code = s.Report(skey, tok, act.Report).Code
 	}
