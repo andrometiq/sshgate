@@ -50,6 +50,7 @@ func FreezeDraft(d ApprovalDraft, f FreezeInputs) (ApprovalPlanV1, error) {
 		Rationale: d.Rationale, RationaleOrigin: OriginAgent,
 		ExecutorClaimTokenHash: d.ExecutorClaimTokenHash,
 		SubmitNotAfter:         d.SubmitNotAfter, Coordinator: d.Coordinator,
+		MintAtPickup: d.MintAtPickup,
 	}
 	if d.CommandJob != nil {
 		job := *d.CommandJob

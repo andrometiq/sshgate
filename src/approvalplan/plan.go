@@ -147,6 +147,7 @@ type ApprovalDraft struct {
 	StandingGrant            *StandingGrant `json:"standing_grant,omitempty"`
 	Transfer                 *Transfer      `json:"transfer,omitempty"`
 	RequestedValiditySeconds *int           `json:"requested_validity_seconds,omitempty"`
+	MintAtPickup             bool           `json:"mint_at_pickup,omitempty"`
 }
 
 // ApprovalPlanV1 is the frozen plan: the draft plus what the signer resolves
@@ -169,6 +170,7 @@ type ApprovalPlanV1 struct {
 	StandingGrant          *StandingGrant       `json:"standing_grant,omitempty"`
 	Transfer               *Transfer            `json:"transfer,omitempty"`
 	RegisterTransferKey    *RegisterTransferKey `json:"register_transfer_key,omitempty"`
+	MintAtPickup           bool                 `json:"mint_at_pickup,omitempty"`
 }
 
 // DecodeDraft strictly decodes one draft and validates it. Unknown fields,

@@ -51,7 +51,7 @@ func freeze(d ApprovalDraft, principal, sub string) ApprovalPlanV1 {
 		Version: PlanVersion, Kind: d.Kind, RequestID: d.RequestID, RequesterPrincipal: principal, RequesterSub: sub,
 		SubmittedAt: t0, RequestExpiresAt: t0.Add(ValidityDefault), Rationale: d.Rationale, RationaleOrigin: OriginAgent,
 		ExecutorClaimTokenHash: d.ExecutorClaimTokenHash, SubmitNotAfter: d.SubmitNotAfter, Coordinator: d.Coordinator,
-		CommandJob: d.CommandJob, StandingGrant: d.StandingGrant,
+		CommandJob: d.CommandJob, StandingGrant: d.StandingGrant, MintAtPickup: d.MintAtPickup,
 	}
 	if d.Transfer != nil {
 		tr := *d.Transfer

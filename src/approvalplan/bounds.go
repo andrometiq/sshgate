@@ -3,6 +3,7 @@ package approvalplan
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +69,33 @@ const (
 // MaxGrantDurationSeconds mirrors signerkit.MaxGrantDuration
 // (pkg/signerkit/daemon.go:31).
 const MaxGrantDurationSeconds = 86400
+
+// Pickup signing and approver validity-cap constants (v0.4 SLC-3, SLC-4, SLC-5).
+const (
+	// PickupWindowSeconds is how long after approval a pickup record waits for
+	// its first Claim before Clock closes it (C2).
+	PickupWindowSeconds = 60
+	// MaxPreMintLag is how far behind the transaction's truncated wall clock a
+	// hosted pre-mint timestamp may sit before the core requests a re-mint.
+	MaxPreMintLag = 5 * time.Second
+)
+
+// ValidityCapPresetsExec and ValidityCapPresetsGrant are the closed preset
+// sets for approver validity caps in seconds (v0.4 SLC-5).
+var (
+	ValidityCapPresetsExec  = []int{15, 30, 60, 120}
+	ValidityCapPresetsGrant = []int{900, 3600, 14400}
+)
+
+func validCapPreset(kind Kind, pickup bool, capSeconds int) bool {
+	switch kind {
+	case KindStandingGrant:
+		return slices.Contains(ValidityCapPresetsGrant, capSeconds)
+	case KindCommandJob, KindTransfer:
+		return pickup && slices.Contains(ValidityCapPresetsExec, capSeconds)
+	}
+	return false
+}
 
 // Output capture (E56): raw bytes per stream per step, and per job.
 const (
@@ -307,8 +335,10 @@ func R1Reservation(rec R1) int {
 	stripped := R1{Header: stripR1MutableHeader(rec.Header)}
 	payloadDelta := 0
 	if p := rec.Payload; p != nil {
+		plan := p.Plan
+		plan.MintAtPickup = true
 		stripped.Payload = &R1Payload{
-			Plan:           p.Plan,
+			Plan:           plan,
 			ReviewSnapshot: p.ReviewSnapshot,
 		}
 		payloadDelta = r1PayloadFixedGrowthDelta() + worstSignaturesJSONDelta(p.Plan)
@@ -338,15 +368,16 @@ func R2Reservation(d ApprovalDraft, maxOutputBytes int64) int {
 
 // Longest admitted values, for the reservations.
 var (
-	worstTime   = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
-	worstHex64  = strings.Repeat("f", 64)
-	worstEpoch  = strings.Repeat("f", EpochLen)
-	worstBound  = AssistBound{State: AssistNotApplicable, Revision: 1, Digest: worstHex64}
-	worstInt32  = math.MinInt32
-	worstInt64  = int64(math.MaxInt64)
-	worstTrue   = true
-	worstCode   = CodeLifecycleUnavailable
-	worstStatus = StepExpiredUnexecuted
+	worstTime        = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
+	worstHex64       = strings.Repeat("f", 64)
+	worstEpoch       = strings.Repeat("f", EpochLen)
+	worstBound       = AssistBound{State: AssistNotApplicable, Revision: 1, Digest: worstHex64}
+	worstInt32       = math.MinInt32
+	worstInt64       = int64(math.MaxInt64)
+	worstTrue        = true
+	worstCode        = CodeLifecycleUnavailable
+	worstStatus      = StepExpiredUnexecuted
+	worstValidityCap = 999999
 )
 
 func plain(n int) string { return strings.Repeat("a", n) }
@@ -360,13 +391,17 @@ func grownR1(rec R1) R1 {
 	h.Decision = &Decision{
 		Status: ApprovalCanceled, DecidedAt: worstTime, DecidedBy: plain(maxDecidedBy(h.RequiredApprovals)),
 		TerminalReason: plain(MaxReasonTokenBytes), Epoch: worstEpoch, AssistBound: worstBound,
+		ValidityCapSeconds: worstValidityCap,
 	}
-	h.Mint = &MintSlot{State: MintSignatures, Digest: worstHex64, Reason: MintReasonStaleTransferKey}
+	h.Mint = &MintSlot{State: MintSignatures, Digest: worstHex64, Reason: MintReasonStaleTransferKey, At: &worstTime}
 	h.FinalReport = worstFinalReport(h.StepCount)
 	h.RevokedAt = &worstTime
 	h.Votes = make([]Vote, voteCap)
 	for i := range h.Votes {
-		h.Votes[i] = Vote{Operator: plain(MaxOperatorIDBytes), Decision: VoteApprove, TS: worstTime, Authn: plain(MaxAuthnBytes)}
+		h.Votes[i] = Vote{
+			Operator: plain(MaxOperatorIDBytes), Decision: VoteApprove, TS: worstTime,
+			Authn: plain(MaxAuthnBytes), ValidityCapSeconds: worstValidityCap,
+		}
 	}
 	h.ClaimCount = worstInt64
 	h.RenotifyGen = MaxBursts + 1
@@ -375,8 +410,10 @@ func grownR1(rec R1) R1 {
 	h.Shed = false
 	grown := R1{Header: h}
 	if p := rec.Payload; p != nil {
+		plan := p.Plan
+		plan.MintAtPickup = true
 		grown.Payload = &R1Payload{
-			Plan:           p.Plan,
+			Plan:           plan,
 			ReviewSnapshot: p.ReviewSnapshot,
 			// Over MaxAssistBytes on its own, so above any valid result.
 			AssistResult: &AssistResult{Summary: plain(MaxAssistBytes)},

@@ -102,6 +102,7 @@ type R1Header struct {
 	GrantAlias        string          `json:"grant_alias,omitempty"`
 	DurationSeconds   int             `json:"duration_seconds,omitempty"`
 	GrantHostFP       string          `json:"trusted_host_fingerprint,omitempty"`
+	PickupSeconds     int             `json:"pickup_seconds,omitempty"`
 
 	Assist      *AssistSlot  `json:"assist,omitempty"`
 	Decision    *Decision    `json:"decision,omitempty"`
@@ -140,10 +141,11 @@ const (
 
 // Vote is one operator's vote. Authn names how the operator authenticated.
 type Vote struct {
-	Operator string    `json:"operator"`
-	Decision string    `json:"decision"`
-	TS       time.Time `json:"ts"`
-	Authn    string    `json:"authn"`
+	Operator           string    `json:"operator"`
+	Decision           string    `json:"decision"`
+	TS                 time.Time `json:"ts"`
+	Authn              string    `json:"authn"`
+	ValidityCapSeconds int       `json:"validity_cap_seconds,omitempty"`
 }
 
 // AssistBound is the assist a view showed when a decision committed (K8).
@@ -165,12 +167,13 @@ type AssistSlot struct {
 // Decision is the write-once decision slot. DecidedBy is the approving
 // operators comma-joined, "grant:<id>", "clock", or the deciding admin.
 type Decision struct {
-	Status         ApprovalStatus `json:"status"`
-	DecidedAt      time.Time      `json:"decided_at"`
-	DecidedBy      string         `json:"decided_by"`
-	TerminalReason string         `json:"terminal_reason,omitempty"`
-	Epoch          string         `json:"epoch"`
-	AssistBound    AssistBound    `json:"assist_bound"`
+	Status             ApprovalStatus `json:"status"`
+	DecidedAt          time.Time      `json:"decided_at"`
+	DecidedBy          string         `json:"decided_by"`
+	TerminalReason     string         `json:"terminal_reason,omitempty"`
+	Epoch              string         `json:"epoch"`
+	AssistBound        AssistBound    `json:"assist_bound"`
+	ValidityCapSeconds int            `json:"validity_cap_seconds,omitempty"`
 }
 
 // Mint slot states and its closed error reasons.
@@ -190,9 +193,10 @@ const (
 // error that stops any set from being minted. The bytes are in the payload
 // until the Erase.
 type MintSlot struct {
-	State  string `json:"state"`
-	Digest string `json:"digest,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	State  string     `json:"state"`
+	Digest string     `json:"digest,omitempty"`
+	Reason string     `json:"reason,omitempty"`
+	At     *time.Time `json:"minted_at,omitempty"`
 }
 
 // FinalReport is the write-once final-report slot (E25, E38).
@@ -574,6 +578,9 @@ func (h R1Header) validateShape() error {
 		if h.StepCount != 0 || len(h.StepTTLs) != 0 {
 			return invalid("step_count", "a grant has no steps")
 		}
+		if h.PickupSeconds != 0 {
+			return invalid("pickup_seconds", "a grant cannot have pickup_seconds")
+		}
 		if !isRouteToken(h.GrantAlias, MaxAliasBytes) || !ValidFingerprint(h.GrantHostFP) {
 			return invalid("grant_alias", "a grant needs its alias and host fingerprint")
 		}
@@ -582,8 +589,11 @@ func (h R1Header) validateShape() error {
 		}
 		return nil
 	}
-	if h.GrantAlias != "" || h.DurationSeconds != 0 || h.GrantHostFP != "" || h.RevokedAt != nil {
+	if h.GrantAlias != "" || h.DurationSeconds != 0 || h.GrantHostFP != "" {
 		return invalid("grant_alias", "grant fields are only for standing_grant")
+	}
+	if h.PickupSeconds != 0 && h.PickupSeconds != PickupWindowSeconds {
+		return invalid("pickup_seconds", "must be 0 or %d", PickupWindowSeconds)
 	}
 	if h.StepCount < 1 || h.StepCount > MaxSteps || len(h.StepTTLs) != h.StepCount {
 		return invalid("step_count", "must be 1..%d with one TTL per step", MaxSteps)
@@ -597,18 +607,19 @@ func (h R1Header) validateShape() error {
 }
 
 func (h R1Header) validateSlots() error {
+	pickup := h.PickupSeconds == PickupWindowSeconds
 	if h.Assist != nil {
 		if err := within("assist", h.Assist.validate()); err != nil {
 			return err
 		}
 	}
 	if h.Decision != nil {
-		if err := within("decision", h.Decision.validate(maxDecidedBy(h.RequiredApprovals))); err != nil {
+		if err := within("decision", h.Decision.validate(maxDecidedBy(h.RequiredApprovals), h.Kind, pickup)); err != nil {
 			return err
 		}
 	}
 	if h.Mint != nil {
-		if err := within("mint", h.Mint.validate()); err != nil {
+		if err := within("mint", h.Mint.validate(pickup)); err != nil {
 			return err
 		}
 	}
@@ -618,6 +629,9 @@ func (h R1Header) validateSlots() error {
 		}
 	}
 	if h.RevokedAt != nil {
+		if h.Decision == nil || h.Decision.Status != ApprovalApproved {
+			return invalid("revoked_at", "revoked_at is allowed only on an approved record")
+		}
 		if err := validRecordStamp("revoked_at", *h.RevokedAt); err != nil {
 			return err
 		}
@@ -627,7 +641,7 @@ func (h R1Header) validateSlots() error {
 	}
 	seen := make(map[string]bool, len(h.Votes))
 	for i, v := range h.Votes {
-		if err := v.validate(); err != nil {
+		if err := v.validate(h.Kind, pickup); err != nil {
 			return within(fmt.Sprintf("votes[%d]", i), err)
 		}
 		if seen[v.Operator] {
@@ -669,7 +683,7 @@ func (h R1Header) validateOutbox(voteCap int) error {
 	return nil
 }
 
-func (v Vote) validate() error {
+func (v Vote) validate(kind Kind, pickup bool) error {
 	if !ValidOperatorID(v.Operator) {
 		return invalid("operator", "is not an operator ID")
 	}
@@ -678,6 +692,11 @@ func (v Vote) validate() error {
 	}
 	if !isEventToken(v.Authn, MaxAuthnBytes) {
 		return invalid("authn", "must be 1..%d of [a-z0-9_]", MaxAuthnBytes)
+	}
+	if v.ValidityCapSeconds != 0 {
+		if v.Decision != VoteApprove || !validCapPreset(kind, pickup, v.ValidityCapSeconds) {
+			return invalid("validity_cap_seconds", "is not an allowed validity cap preset for this vote")
+		}
 	}
 	return validRecordStamp("ts", v.TS)
 }
@@ -714,7 +733,7 @@ func (s AssistSlot) validate() error {
 	return validRecordStamp("generated_at", s.GeneratedAt)
 }
 
-func (d Decision) validate(maxBy int) error {
+func (d Decision) validate(maxBy int, kind Kind, pickup bool) error {
 	if !d.Status.Valid() || d.Status == ApprovalPending {
 		return invalid("status", "must be a terminal status")
 	}
@@ -730,14 +749,27 @@ func (d Decision) validate(maxBy int) error {
 	if !ValidEpoch(d.Epoch) {
 		return invalid("epoch", "is not an epoch")
 	}
+	if d.ValidityCapSeconds != 0 {
+		if d.Status != ApprovalApproved || !validCapPreset(kind, pickup, d.ValidityCapSeconds) {
+			return invalid("validity_cap_seconds", "is not an allowed validity cap preset for this decision")
+		}
+	}
 	return within("assist_bound", d.AssistBound.validate())
 }
 
-func (m MintSlot) validate() error {
+func (m MintSlot) validate(pickup bool) error {
 	switch m.State {
 	case MintSignatures:
 		if !ValidSHA256Hex(m.Digest) || m.Reason != "" {
 			return invalid("digest", "a minted set records its digest and no reason")
+		}
+		if m.At != nil {
+			if !pickup {
+				return invalid("minted_at", "minted_at is allowed only on pickup records")
+			}
+			if err := validRecordStamp("minted_at", *m.At); err != nil {
+				return err
+			}
 		}
 	case MintError:
 		switch m.Reason {
@@ -748,6 +780,9 @@ func (m MintSlot) validate() error {
 		}
 		if m.Digest != "" {
 			return invalid("digest", "a mint error has no digest")
+		}
+		if m.At != nil {
+			return invalid("minted_at", "a mint error has no minted_at")
 		}
 	default:
 		return invalid("state", "must be signatures or error")
@@ -802,6 +837,13 @@ func (p *R1Payload) validate(h R1Header) error {
 	}
 	if g := plan.StandingGrant; g != nil && (g.Alias != h.GrantAlias || g.DurationSeconds != h.DurationSeconds || g.TrustedHostFingerprint != h.GrantHostFP) {
 		return invalid("plan", "grant fields disagree with the header")
+	}
+	wantPickup := 0
+	if plan.MintAtPickup && plan.Kind.ExecutionApplicable() {
+		wantPickup = PickupWindowSeconds
+	}
+	if h.PickupSeconds != wantPickup {
+		return invalid("plan", "mint_at_pickup disagrees with header pickup_seconds")
 	}
 	if sum, err := PlanHash(plan); err != nil || sum != h.PlanHash {
 		return invalid("plan", "does not hash to the header's plan_hash")

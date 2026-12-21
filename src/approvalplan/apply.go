@@ -402,6 +402,9 @@ func submitNew(s Submit, now Now, in Inputs) (R1, Answer) {
 	if g := p.StandingGrant; g != nil {
 		h.GrantAlias, h.DurationSeconds, h.GrantHostFP = g.Alias, g.DurationSeconds, g.TrustedHostFingerprint
 	}
+	if p.MintAtPickup && p.Kind.ExecutionApplicable() {
+		h.PickupSeconds = PickupWindowSeconds
+	}
 	c := &change{rec: R1{Header: h, Payload: &R1Payload{Plan: p, ReviewSnapshot: s.ReviewSnapshot}}, now: now, epoch: in.Epoch}
 	c.emit(OutboxEvent{Kind: EventSubmitted})
 	if g := in.Grant; g != nil && g.Live && GrantLive(g.Record, now, in.Epoch, true) && GrantCovers(g.Record, c.rec) {
@@ -425,6 +428,7 @@ func planMatchesDraft(p ApprovalPlanV1, d ApprovalDraft, now time.Time) error {
 	}
 	if p.Kind != d.Kind || p.RequestID != d.RequestID || p.Rationale != d.Rationale ||
 		p.ExecutorClaimTokenHash != d.ExecutorClaimTokenHash || p.Coordinator != d.Coordinator ||
+		p.MintAtPickup != d.MintAtPickup ||
 		!p.SubmitNotAfter.Equal(d.SubmitNotAfter) || !p.SubmittedAt.Equal(now) {
 		return invalid("plan", "does not freeze this draft at this evaluation")
 	}

@@ -38,6 +38,9 @@ func frozenR1(t testing.TB, plan ApprovalPlanV1, n int, rationaleRedacted string
 	if g := plan.StandingGrant; g != nil {
 		h.GrantAlias, h.DurationSeconds, h.GrantHostFP = g.Alias, g.DurationSeconds, g.TrustedHostFingerprint
 	}
+	if plan.MintAtPickup && plan.Kind.ExecutionApplicable() {
+		h.PickupSeconds = PickupWindowSeconds
+	}
 	return R1{Header: h, Payload: &R1Payload{Plan: plan, ReviewSnapshot: review}}
 }
 
@@ -82,10 +85,20 @@ func grown(t testing.TB, frozen R1) R1 {
 	n := h.RequiredApprovals
 	voteCap := VoteCap(rec)
 	ts := t0.Add(999999999)
+	capSec := 0
+	switch {
+	case h.Kind == KindStandingGrant:
+		capSec = ValidityCapPresetsGrant[len(ValidityCapPresetsGrant)-1]
+	case h.Kind.ExecutionApplicable() && h.PickupSeconds > 0:
+		capSec = ValidityCapPresetsExec[len(ValidityCapPresetsExec)-1]
+	}
 	ops := make([]string, voteCap)
 	for i := range ops {
 		ops[i] = fmt.Sprintf("%0128d", i)
-		h.Votes = append(h.Votes, Vote{Operator: ops[i], Decision: VoteApprove, TS: ts, Authn: strings.Repeat("w", MaxAuthnBytes)})
+		h.Votes = append(h.Votes, Vote{
+			Operator: ops[i], Decision: VoteApprove, TS: ts,
+			Authn: strings.Repeat("w", MaxAuthnBytes), ValidityCapSeconds: capSec,
+		})
 	}
 	assist := maxAssist()
 	payload.AssistResult = &assist
@@ -94,9 +107,17 @@ func grown(t testing.TB, frozen R1) R1 {
 	h.Decision = &Decision{
 		Status: ApprovalApproved, DecidedAt: ts, DecidedBy: strings.Join(ops[:n], ","),
 		TerminalReason: strings.Repeat("r", MaxReasonTokenBytes), Epoch: epochA, AssistBound: bound,
+		ValidityCapSeconds: capSec,
 	}
+	revoked := ts
+	h.RevokedAt = &revoked
 	if rec.Header.Kind.ExecutionApplicable() {
-		h.Mint = &MintSlot{State: MintSignatures, Digest: digestA}
+		mint := &MintSlot{State: MintSignatures, Digest: digestA}
+		if h.PickupSeconds > 0 {
+			mintedAt := ts
+			mint.At = &mintedAt
+		}
+		h.Mint = mint
 		for _, leg := range signedLegs(payload.Plan) {
 			payload.Signatures = append(payload.Signatures, strings.Repeat("A", maxSignatureLen(leg.command, leg.host)))
 		}
@@ -112,9 +133,6 @@ func grown(t testing.TB, frozen R1) R1 {
 			h.FinalReport.Steps = append(h.FinalReport.Steps, StepReport{Ordinal: i, Status: status, ExitCode: &exit, StdoutBytes: &out, StderrBytes: &out, Truncated: &trunc})
 			h.FinalReport.ExecutedOrdinals = append(h.FinalReport.ExecutedOrdinals, i)
 		}
-	} else {
-		revoked := ts
-		h.RevokedAt = &revoked
 	}
 	h.ClaimCount, h.RenotifyGen, h.NoiseDropped = math.MaxInt64, MaxBursts+1, math.MaxUint64
 	total := OutboxMax(rec) + NoiseFold
@@ -173,8 +191,10 @@ func worstR1s(t testing.TB) map[string]R1 {
 	t.Helper()
 	review := reviewOfSize(ReviewSnapshotMax)
 	redacted := strings.Repeat("<", MaxRationaleRedactedBytes)
+	worstJob := worstDraft()
+	worstJob.MintAtPickup = true
 	out := map[string]R1{
-		"command_job": frozenR1(t, hostedWorst(freeze(worstDraft(), "x", "")), MaxRequiredApprovals, redacted, review),
+		"command_job": frozenR1(t, hostedWorst(freeze(worstJob, "x", "")), MaxRequiredApprovals, redacted, review),
 	}
 	grant := *fixtures()[6].draft
 	g := *grant.StandingGrant
@@ -187,7 +207,9 @@ func worstR1s(t testing.TB) map[string]R1 {
 	grant.StandingGrant = &g
 	grant.Rationale = strings.Repeat("<", MaxRationaleBytes)
 	out["standing_grant"] = frozenR1(t, hostedWorst(freeze(grant, "x", "")), MaxRequiredApprovals, redacted, review)
-	tr := freeze(*fixtures()[8].draft, "x", "")
+	trDraft := *fixtures()[8].draft
+	trDraft.MintAtPickup = true
+	tr := freeze(trDraft, "x", "")
 	transfer := *tr.Transfer
 	wire := strings.Repeat("A", MaxTransferLegBytes-len("SSHGATE_XFER_RECV "))
 	transfer.SendCommand, transfer.RecvCommand = "SSHGATE_XFER_SEND "+wire, "SSHGATE_XFER_RECV "+wire
