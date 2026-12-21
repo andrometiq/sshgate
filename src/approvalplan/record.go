@@ -187,6 +187,7 @@ const (
 	MintReasonStaleTransferKey = "stale_transfer_key"
 	MintReasonReservedVerb     = "reserved_verb" // kept for closed-enum decoding compatibility
 	MintReasonSigningFailed    = "signing_failed"
+	MintReasonRevoked          = "revoked"
 )
 
 // MintSlot is the write-once mint summary: the minted set's digest, or the
@@ -774,7 +775,8 @@ func (m MintSlot) validate(pickup bool) error {
 	case MintError:
 		switch m.Reason {
 		case MintReasonWindowClosed, MintReasonGrantNotLive, MintReasonClockSkew,
-			MintReasonStaleTransferKey, MintReasonReservedVerb, MintReasonSigningFailed:
+			MintReasonStaleTransferKey, MintReasonReservedVerb, MintReasonSigningFailed,
+			MintReasonRevoked:
 		default:
 			return invalid("reason", "unknown mint error %q", m.Reason)
 		}

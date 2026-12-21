@@ -116,8 +116,12 @@ type AdminCancel struct {
 	Admin    string
 }
 
-// Revoke ends an approved grant record.
-type Revoke struct{}
+// Revoke ends a live grant or approved execution-applicable record (SA-4,
+// v0.4 SLC-6). When By is non-empty, the revoked outbox event carries
+// Operator: By; MCP revoke_grant leaves By empty.
+type Revoke struct {
+	By string
+}
 
 // Tick applies Clock alone.
 type Tick struct{}
@@ -377,7 +381,7 @@ func (c *change) apply(cmd Command, in Inputs) Answer {
 	case AdminCancel:
 		return c.adminCancel(cmd)
 	case Revoke:
-		return c.revoke()
+		return c.revoke(cmd)
 	case Tick:
 		return Answer{}
 	case Flush:
@@ -658,18 +662,48 @@ func (c *change) adminCancel(a AdminCancel) Answer {
 	return Answer{}
 }
 
-func (c *change) revoke() Answer {
-	h := &c.rec.Header
-	if h.Kind != KindStandingGrant {
-		return Answer{Code: CodeInvalidRequest, Reason: "kind: only a grant is revoked"}
+func (c *change) revoke(r Revoke) Answer {
+	if r.By != "" && !ValidOperatorID(r.By) {
+		return Answer{Code: CodeInvalidRequest, Reason: "by: is not an operator ID"}
 	}
-	if h.Decision == nil || h.Decision.Status != ApprovalApproved || h.RevokedAt != nil {
+	h := &c.rec.Header
+	if h.Decision == nil || h.Decision.Status != ApprovalApproved || h.RevokedAt != nil || h.Shed {
 		return Answer{Reason: "not_live"}
 	}
-	at := c.now.Wall
-	h.RevokedAt = &at
-	c.emit(OutboxEvent{Kind: EventRevoked})
-	return Answer{}
+	op := r.By
+	switch {
+	case h.Kind == KindStandingGrant:
+		if c.epoch != "" && h.Decision.Epoch != c.epoch {
+			return Answer{Reason: "not_live"}
+		}
+		at := c.now.Wall
+		h.RevokedAt = &at
+		c.emit(OutboxEvent{Kind: EventRevoked, Operator: op})
+		return Answer{}
+	case h.Kind.ExecutionApplicable():
+		if h.FinalReport != nil {
+			return Answer{Reason: "not_live"}
+		}
+		switch {
+		case h.Mint == nil:
+			at := c.now.Wall
+			h.RevokedAt = &at
+			h.Mint = &MintSlot{State: MintError, Reason: MintReasonRevoked}
+			c.emit(OutboxEvent{Kind: EventRevoked, Operator: op})
+			c.emit(OutboxEvent{Kind: EventMint, Detail: MintReasonRevoked})
+			return Answer{}
+		case bytesHeld(c.rec):
+			at := c.now.Wall
+			h.RevokedAt = &at
+			c.emit(OutboxEvent{Kind: EventRevoked, Operator: op})
+			c.erase()
+			return Answer{}
+		default:
+			return Answer{Reason: "not_live"}
+		}
+	default:
+		return Answer{Reason: "not_live"}
+	}
 }
 
 func (c *change) flush(f Flush) Answer {

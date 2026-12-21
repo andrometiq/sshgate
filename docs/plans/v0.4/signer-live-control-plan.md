@@ -1027,3 +1027,22 @@ None open. r1's pickup-window question is ruled as C2.
   full `Apply` on a valid mixed `[read, write(20), write(60)]` job with cap 30 (`[20, 30]`),
   single-step 300 s update (`[120]`), and 300 s transfer (`[120, 120]`), plus `StepWindows` /
   `ClaimEnd` directly on `StepTTLs: [60, 300]` with cap 120 (`[60, 120]`).
+- **S4 — `MintReasonRevoked` location:** the `MintReason*` constants and `MintSlot.validate`'s
+  closed-reason switch live in `src/approvalplan/record.go`, so `MintReasonRevoked = "revoked"`
+  was added there alongside the existing reasons (in addition to `apply.go` and `live.go`).
+- **S4 — `LiveEntry` signature, `Live` fields, and `Headline` redaction:** `LiveEntry` takes
+  `s Settings` (`LiveEntry(rec R1, now Now, s Settings, grantLive bool) (Live, bool)`), matching
+  `Class` and `View` so `RecordHandle(RecordKeyOf(h, s.Hosted))` derives the right 16-char
+  handle on both local and hosted planes. `Live` carries `RecordHandle`, `Kind`, `Aliases`,
+  `Headline`, `ValidityCapSeconds`, `DecidedBy`, `DecidedAt`, `State` (`LiveState`:
+  `awaiting_pickup`, `awaiting_claim`, `signed`, `grant`), `ExpiresAt`, `TimeLeft`
+  (`time.Duration`, `json:"-"`), `TimeLeftSeconds` (`int64`), and `GateSkewNote` (`bool`, true
+  for `signed`). `liveHeadline` prefers pre-redacted `ReviewSnapshot` segments (using
+  `HiddenMarker` so secrets in `Plan` never leak into `/live` or `/ui/live`) and falls back to
+  printable-ASCII neutralized `Plan` fields when a snapshot omits them, bounded to
+  `MaxLiveHeadlineBytes` (120 bytes) without splitting escapes or markers.
+- **S4 — `Revoke` non-clock guards:** `change.revoke` keeps non-clock grant semantics (SA-1
+  rule 3.1; does not require `Inputs.GrantLive` so existing `Apply` callers remain unchanged),
+  also returns `not_live` for shed records and prior-epoch grants (`c.epoch != ""` and
+  `Decision.Epoch != c.epoch`), and refuses a non-empty `Revoke.By` that fails
+  `ValidOperatorID` with `invalid_request`.
