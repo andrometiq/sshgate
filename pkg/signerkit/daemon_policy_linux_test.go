@@ -483,9 +483,8 @@ func TestHostedPolicyRecoveryStagesAuthorityAndGateMismatches(t *testing.T) {
 	t.Parallel()
 	otherAuthorityID := "pauth_22222222222222222222222222222222"
 	for _, tc := range []struct {
-		name        string
-		configure   func(*hostedPolicyTestBackend)
-		gatePrivate func(ed25519.PrivateKey) ed25519.PrivateKey
+		name      string
+		configure func(*hostedPolicyTestBackend)
 	}{
 		{
 			name: "response authority",
@@ -509,19 +508,13 @@ func TestHostedPolicyRecoveryStagesAuthorityAndGateMismatches(t *testing.T) {
 				backend.privateAfterResult = other
 			},
 		},
-		{
-			name: "gate public key",
-			gatePrivate: func(ed25519.PrivateKey) ed25519.PrivateKey {
-				_, other, err := ed25519.GenerateKey(nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return other
-			},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, hostedPrivate, err := ed25519.GenerateKey(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, localDaemonPrivate, err := ed25519.GenerateKey(nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -529,12 +522,8 @@ func TestHostedPolicyRecoveryStagesAuthorityAndGateMismatches(t *testing.T) {
 			if tc.configure != nil {
 				tc.configure(backend)
 			}
-			gatePrivate := hostedPrivate
-			if tc.gatePrivate != nil {
-				gatePrivate = tc.gatePrivate(hostedPrivate)
-			}
 			service, err := New(Config{
-				Signer: gatePrivate, Backend: backend, Audit: &policyTestAuditSink{},
+				Signer: localDaemonPrivate, Backend: backend, Audit: &policyTestAuditSink{},
 				PolicyJournalRoot: t.TempDir() + "/policy-requests",
 			})
 			if err != nil {
@@ -566,6 +555,44 @@ func TestHostedPolicyRecoveryStagesAuthorityAndGateMismatches(t *testing.T) {
 				t.Fatalf("local response authority = %q, local=%q hosted=%q", response.Wire.AuthorityID, localAuthorityID, record.HostedAuthorityID)
 			}
 		})
+	}
+}
+
+// In Tier 3 hosted mode the laptop daemon never possesses the hosted server's
+// private signing key: its local paths.key is unrelated to policy_pubkey_file.
+// Hosted policy signing must verify against the pinned hosted authority pair
+// without comparing against the unused local private key.
+func TestHostedPolicySucceedsWithUnrelatedLocalDaemonKey(t *testing.T) {
+	t.Parallel()
+	hostedPublic, hostedPrivate, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, localDaemonPrivate, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &hostedPolicyTestBackend{private: hostedPrivate}
+	service, err := New(Config{
+		Signer: localDaemonPrivate, Backend: backend, Audit: &policyTestAuditSink{},
+		PolicyJournalRoot: t.TempDir() + "/policy-requests",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	requestID := "pm_56000000000000000000000000000009"
+	line := policyRequestLineForTest(t, hostedPrivate, requestID)
+	responseLine, err := runPolicyRequest(t, service, line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := policywire.DecodeResponseLine(responseLine)
+	if err != nil || decoded.Wire.Status != policywire.StatusApproved || len(decoded.ManifestEnvelope) == 0 {
+		t.Fatalf("hosted response with unrelated local key = %#v, %v", decoded, err)
+	}
+	if _, err := policy.VerifyBaseManifest(decoded.ManifestEnvelope, hostedPublic); err != nil {
+		t.Fatalf("VerifyBaseManifest: %v", err)
 	}
 }
 

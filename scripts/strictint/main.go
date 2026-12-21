@@ -64,6 +64,7 @@ var defaultIntegrationManifest = StrictManifest{
 			"TestPhase3Provision_ReadOnly",
 			"TestPhase3Provision_NoGoroutineLeaks",
 			"TestPhase3SignedWrite_Executes",
+			"TestHostedTier3EndToEnd",
 		},
 	},
 }

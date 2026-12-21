@@ -544,13 +544,6 @@ func (d *Daemon) hostedPolicyAnchorsCurrent(record policyRequestRecord, backend 
 	if currentAuthorityID != record.HostedAuthorityID || currentKeyID != record.ExpectedSignerKeyID || !bytes.Equal(currentRaw, frozenRaw) {
 		return false, nil
 	}
-	gatePublicKey, gateKeyID, err := d.SnapshotBaseManifestSigner()
-	if err != nil {
-		return false, err
-	}
-	if gateKeyID != record.ExpectedSignerKeyID || !bytes.Equal(gatePublicKey, frozenRaw) {
-		return false, nil
-	}
 	return true, nil
 }
 
