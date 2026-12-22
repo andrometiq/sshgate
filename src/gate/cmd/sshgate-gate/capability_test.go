@@ -48,7 +48,7 @@ func kernelRun(facts confine.Facts) gate.ExecResult {
 	return gate.ExecResult{ExitCode: 0, Jail: &facts}
 }
 
-// decodeVerbLine requires exactly one line holding exactly the verb's twelve
+// decodeVerbLine requires exactly one line holding exactly the verb's thirteen
 // keys, in order, with no null list, and decodes it.
 func decodeVerbLine(t *testing.T, out string) jailVerbReport {
 	t.Helper()
@@ -64,7 +64,7 @@ func decodeVerbLine(t *testing.T, out string) jailVerbReport {
 	// Re-encoding gives back the line only if every key is present, in order.
 	again, err := json.Marshal(report)
 	if err != nil || string(again)+"\n" != out || report.Unmet == nil || report.AcceptFS == nil {
-		t.Fatalf("verb line %q is not the fixed twelve-key form", out)
+		t.Fatalf("verb line %q is not the fixed thirteen-key form", out)
 	}
 	return report
 }
@@ -129,7 +129,7 @@ func setUpVerbState(t *testing.T, s verbState) (string, *[]verbCall) {
 }
 
 // TestJailVerbOneJSONLine: in every host state the verb prints exactly one
-// line with the twelve keys, adds nothing to stderr (a failed jail's worker
+// line with the thirteen keys, adds nothing to stderr (a failed jail's worker
 // line comes from the worker), and writes no audit record.
 func TestJailVerbOneJSONLine(t *testing.T) {
 	for _, s := range verbStates() {
@@ -142,7 +142,7 @@ func TestJailVerbOneJSONLine(t *testing.T) {
 			got := decodeVerbLine(t, out)
 			want := jailVerbReport{V: 1, Profile: confine.ProfileROv1, Enforcement: s.enforcement, Pinned: s.pinned, Net: s.net,
 				LandlockABI: s.abi, Label: s.label, Reason: s.reason, Unmet: append([]string{}, s.unmet...),
-				AcceptFS: append([]string{}, s.acceptFS...), CorePattern: readCorePattern(), NetGrants: true}
+				AcceptFS: append([]string{}, s.acceptFS...), CorePattern: readCorePattern(), NetGrants: true, SigV2: true}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("verb\n got %+v\nwant %+v", got, want)
 			}

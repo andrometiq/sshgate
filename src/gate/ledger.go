@@ -45,6 +45,8 @@ const (
 	// ledgerFloorAllowance is how far a signature's ts may be ahead of the
 	// clock that admitted it, in seconds.
 	ledgerFloorAllowance = int64(sigwire.MaxClockSkew / time.Second)
+	// ledgerFloorSeconds is how long a floor refuses any admissible signature.
+	ledgerFloorSeconds = ledgerFloorAllowance + int64(sigwire.MaxSigValidity/time.Second)
 
 	ledgerLockWait    = 5 * time.Second
 	ledgerLockPoll    = 5 * time.Millisecond
@@ -366,6 +368,148 @@ func (l *Ledger) removeTemps(path string, isDead func(temp os.FileInfo) bool) {
 	}
 }
 
+// LedgerStatus is the ledger part of the SSHGATE_KEYSET_STATUS answer.
+type LedgerStatus struct {
+	Home        string `json:"home"`     // ok, absent, read-only, unlockable, damaged, not-ours or corrupt
+	Fallback    string `json:"fallback"` // none, ok, damaged or not-ours
+	LiveRecords int    `json:"live_records"`
+	// Floor is the latest floor that still refuses signatures, or nil.
+	Floor *int64 `json:"floor"`
+}
+
+const (
+	ledgerFoundDamaged = "damaged"
+	ledgerFoundCorrupt = "corrupt"
+)
+
+// Status reports what the next admission would find. It changes nothing: it
+// creates, repairs and removes no file, and waits for no lock.
+func (l *Ledger) Status() LedgerStatus {
+	home, homeFound := l.inspect(l.homePath(), nil)
+	fallback, fallbackFound := l.inspect(l.fallbackPath(), home)
+	switch fallbackFound {
+	case "absent":
+		fallbackFound = "none"
+	case "ok", "not-ours":
+	default: // sound or not, it cannot take a record as it is
+		fallbackFound = ledgerFoundDamaged
+	}
+	status := LedgerStatus{Home: homeFound, Fallback: fallbackFound}
+
+	now := l.Now().Unix()
+	for _, file := range []*ledgerFile{home, fallback} {
+		for i := range len(file.slots) / ledgerSlotSize {
+			if isLiveSlot(file.slot(i), now) {
+				status.LiveRecords++
+			}
+		}
+	}
+
+	var floor int64
+	if boot, err := l.BootTime(); err == nil {
+		floor = boot.Unix()
+	}
+	// As in an admission, a file that cannot keep its own floor lends it to the
+	// other one, which may already hold it.
+	if home.state == ledgerDamaged || home.state == ledgerNotOurs || home.hasStuckFloor {
+		floor = max(floor, fallback.headerWithFloorOf(home).floor)
+	} else {
+		floor = max(floor, home.header.floor)
+	}
+	if fallback.state == ledgerDamaged || fallback.hasStuckFloor {
+		floor = max(floor, home.headerWithFloorOf(fallback).floor)
+	} else {
+		floor = max(floor, fallback.header.floor)
+	}
+	if now < floor+ledgerFloorSeconds {
+		status.Floor = &floor
+	}
+	return status
+}
+
+// inspect examines path for Status and closes it. It holds no lock, so it can
+// meet a write in progress: a bad finding counts only if it lasts.
+func (l *Ledger) inspect(path string, home *ledgerFile) (*ledgerFile, string) {
+	for try := 0; ; try++ {
+		file := &ledgerFile{ledger: l, path: path, fd: -1}
+		found := file.examine(home)
+		file.close()
+		if try == ledgerRetries || found != ledgerFoundDamaged && found != ledgerFoundCorrupt {
+			return file, found
+		}
+		time.Sleep(ledgerLockPoll)
+	}
+}
+
+// examine is openAndLock and load without their waits and repairs. It leaves
+// the header that a repair would write.
+func (f *ledgerFile) examine(home *ledgerFile) string {
+	sys := &f.ledger.sys
+	writable, err := f.openUnlocked(home)
+	f.changed = f.stat.Ctim
+	switch {
+	case err != nil:
+		f.state = ledgerDamaged
+		return ledgerFoundDamaged
+	case f.state == ledgerAbsent:
+		return "absent"
+	case f.state == ledgerNotOurs:
+		return "not-ours"
+	case f.state == ledgerDamaged:
+		return ledgerFoundDamaged
+	}
+
+	// Only ask whether the file can be locked. Holding the lock while reading
+	// would let a stream of probes keep admissions out.
+	lockErr := sys.flock(f.fd, unix.LOCK_SH|unix.LOCK_NB)
+	if lockErr == nil {
+		_ = sys.flock(f.fd, unix.LOCK_UN)
+	}
+	isLockable := lockErr == nil || isErrno(lockErr, unix.EWOULDBLOCK)
+	if !writable || !isLockable {
+		f.state = ledgerReadOnly
+	}
+
+	image := make([]byte, ledgerFileSize)
+	isSound := f.stat.Mode&0o7777 == ledgerPermissions && f.stat.Size == ledgerFileSize &&
+		(f.stat.Nlink == 1 || f.stat.Nlink == 2 && f.hasTempName())
+	if isSound {
+		n, err := sys.pread(f.fd, image, 0)
+		isSound = err == nil && n == len(image)
+	}
+	now := f.ledger.Now().Unix()
+	if !isSound || !f.decode(image) {
+		f.header, f.slots = ledgerHeader{}, nil
+		if isSound && f.state == ledgerUsable {
+			f.header.floor = now // the next admission rebuilds the file
+			return ledgerFoundCorrupt
+		}
+		f.state = ledgerDamaged
+		return ledgerFoundDamaged
+	}
+	if f.header.floor > now {
+		f.header.floor = now
+		f.hasStuckFloor = f.state == ledgerReadOnly
+	}
+	switch {
+	case !writable:
+		return "read-only"
+	case !isLockable:
+		return "unlockable"
+	}
+	return "ok"
+}
+
+// hasTempName reports whether the file still has its creator's temp name, which
+// the creator or the next admission removes.
+func (f *ledgerFile) hasTempName() bool {
+	temps, _ := filepath.Glob(ledgerTempPrefix(f.path) + "*.tmp")
+	return slices.ContainsFunc(temps, func(temp string) bool {
+		var stat unix.Stat_t
+		return f.ledger.sys.lstat(temp, &stat) == nil && sameInode(&stat, &f.stat)
+	})
+}
+
 type ledgerState int
 
 const (
@@ -429,9 +573,11 @@ func (l *Ledger) open(path string, home *ledgerFile) (*ledgerFile, error) {
 	}
 }
 
-func (f *ledgerFile) openAndLock(home *ledgerFile) error {
+// openUnlocked opens the file and gives it the state that needs no lock to
+// decide. A usable file has yet to be locked and checked.
+func (f *ledgerFile) openUnlocked(home *ledgerFile) (writable bool, err error) {
 	sys := &f.ledger.sys
-	writable := true
+	writable = true
 	fd, err := sys.open(f.path, unix.O_RDWR|ledgerOpenFlags, 0)
 	if isErrno(err, unix.EROFS, unix.EPERM, unix.EACCES) {
 		writable = false
@@ -445,17 +591,17 @@ func (f *ledgerFile) openAndLock(home *ledgerFile) error {
 		err = sys.lstat(f.path, &f.stat)
 	}
 	if isErrno(err, unix.ENOENT) {
-		return nil
+		return writable, nil
 	}
 	// A fallback that this user cannot reach holds no records of this user, and
 	// one with a filesystem mounted on it is not the file the gate made there.
 	if err != nil && home != nil && f.fd < 0 &&
 		(isErrno(err, unix.EACCES, unix.EPERM, unix.ENOTDIR) || f.ledger.isMountPoint(f.path)) {
 		f.state = ledgerNotOurs
-		return nil
+		return writable, nil
 	}
 	if err != nil {
-		return err
+		return writable, err
 	}
 	// Decide these before waiting for a lock: another user may hold the lock of
 	// a file that is not ours, and we hold home's own. Another user can also move
@@ -464,14 +610,22 @@ func (f *ledgerFile) openAndLock(home *ledgerFile) error {
 	isPrivate := f.stat.Mode&0o7777 == ledgerPermissions
 	if f.stat.Mode&unix.S_IFMT != unix.S_IFREG || f.stat.Uid != uint32(os.Geteuid()) || home != nil && !isPrivate {
 		f.state = ledgerNotOurs
-		return nil
+		return writable, nil
 	}
 	if f.fd < 0 || home != nil && sameInode(&f.stat, &home.stat) {
 		f.state = ledgerDamaged
-		return nil
+		return writable, nil
 	}
-
 	f.state = ledgerUsable
+	return writable, nil
+}
+
+func (f *ledgerFile) openAndLock(home *ledgerFile) error {
+	sys := &f.ledger.sys
+	writable, err := f.openUnlocked(home)
+	if err != nil || f.state != ledgerUsable {
+		return err
+	}
 	// NFS returns ENOLCK without a lock manager, and EBADF for an exclusive lock
 	// on a file opened read-only.
 	if err := f.ledger.lock(f.fd); isErrno(err, unix.ENOLCK) || !writable && isErrno(err, unix.EBADF) {
@@ -616,6 +770,16 @@ func (f *ledgerFile) rebuild() error {
 // ctime of a damaged file, which covers its records, or a stuck floor. It does
 // so once per state of that file.
 func (f *ledgerFile) absorbFloor(other *ledgerFile) error {
+	header := f.headerWithFloorOf(other)
+	other.header.floor = 0
+	if header == f.header {
+		return nil
+	}
+	f.header = header
+	return f.writeHeader()
+}
+
+func (f *ledgerFile) headerWithFloorOf(other *ledgerFile) ledgerHeader {
 	header := f.header
 	ctime := other.stat.Ctim
 	if header.damagedInode != other.stat.Ino || header.damagedCtime != other.stamp(ctime) {
@@ -630,15 +794,10 @@ func (f *ledgerFile) absorbFloor(other *ledgerFile) error {
 		}
 		header.floor = max(header.floor, floor)
 	}
-	other.header.floor = 0
 	// Our own refused write may have moved the ctime. Counting that as a new
 	// state would raise the floor on every admission, and so refuse for ever.
 	header.damagedInode, header.damagedCtime = other.stat.Ino, other.stamp(other.changed)
-	if header == f.header {
-		return nil
-	}
-	f.header = header
-	return f.writeHeader()
+	return header
 }
 
 // stamp encodes ctime for the header that absorbs this file's floor. A stuck
@@ -675,9 +834,7 @@ func refuseKnown(ts int64, digest [32]byte, files ...*ledgerFile) error {
 func (f *ledgerFile) record(digest [32]byte) error {
 	now := f.ledger.Now().Unix()
 	for i := range ledgerSlotCount {
-		slot := f.slot(i)
-		age := now - int64(binary.BigEndian.Uint64(slot[32:]))
-		if !isEmptySlot(slot) && -ledgerRecordSeconds < age && age < ledgerRecordSeconds {
+		if isLiveSlot(f.slot(i), now) {
 			continue
 		}
 		record := encodeLedgerSlot(i, digest, now)
@@ -760,6 +917,11 @@ func ledgerChecksum(domain, body []byte) []byte {
 
 func isEmptySlot(slot []byte) bool {
 	return [ledgerSlotSize]byte(slot) == [ledgerSlotSize]byte{}
+}
+
+func isLiveSlot(slot []byte, now int64) bool {
+	age := now - int64(binary.BigEndian.Uint64(slot[32:]))
+	return !isEmptySlot(slot) && -ledgerRecordSeconds < age && age < ledgerRecordSeconds
 }
 
 // isUnwritable reports whether a filesystem refused a write for good, as

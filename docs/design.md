@@ -210,13 +210,15 @@ None of these locations can be overridden from the environment.
   main key load (like `SSHGATE_JAIL`). It prints one JSON line reporting
   `format` (`absent|legacy|keyset`), `seq`, `digest`, `keys` (`[{kid, role}]`),
   and `ledger` (`home`, `fallback`, `live_records`, `floor`), or `{"error":"…"}`
-  with exit 70 on a load error.
+  with exit 70 on a load error. The ledger part is what the next admission would
+  find. Reading it repairs nothing, waits for no lock and holds none. The error
+  names no path.
 - **Gate downgrade guard (`SSHGATE_GATE_CAPS{keyset1}`):** v0.4+ gate binaries
   embed the capability marker `SSHGATE_GATE_CAPS{keyset1}` (scanned using
   `gatever`'s safe-scan rules). While `gate.pub` is in keyset format,
   `SSHGATE_UPDATE` refuses any binary lacking the marker (exit 65, leaving the
   existing gate intact); on a legacy `gate.pub`, any approved binary still
-  installs.
+  installs. `gate.pub` is read again after the binary has arrived.
 
 ### Signed-write wire format
 

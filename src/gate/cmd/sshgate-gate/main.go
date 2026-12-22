@@ -8,8 +8,9 @@
 //	0  — success (also: empty SSH_ORIGINAL_COMMAND, the post-install
 //	     verification probe, prints SSHGATE_OK; the unsigned SSHGATE_VERSION
 //	     probe, prints the running gate's build revision; the unsigned
-//	     SSHGATE_JAIL verb, prints exactly one JSON line; and a completed
-//	     SSHGATE_UPDATE, prints SSHGATE_UPDATED)
+//	     SSHGATE_JAIL and SSHGATE_KEYSET_STATUS verbs, print exactly one
+//	     JSON line; a completed SSHGATE_UPDATE, prints SSHGATE_UPDATED; and a
+//	     completed SSHGATE_KEYSET, prints SSHGATE_KEYSET_OK)
 //	1  — generic runtime failure or non-zero from /bin/sh -c on the
 //	     non-pass-through paths
 //	65 — EX_DATAERR: bad signature, bad signed-envelope format, expired sig,
@@ -18,15 +19,20 @@
 //	     grant this build cannot honour; a signature the nonce ledger refuses
 //	     (already used, or older than a ledger floor), which may have run
 //	     before; also a SSHGATE_UPDATE refusal (malformed hash,
-//	     empty/oversized/undersized stdin, hash mismatch, or a
-//	     non-ELF/wrong-arch binary — nothing is written)
+//	     empty/oversized/undersized stdin, hash mismatch, a
+//	     non-ELF/wrong-arch binary, or one that cannot read this host's key
+//	     set — nothing is written), and a SSHGATE_KEYSET update that is
+//	     malformed, unauthorised or stale (gate.pub is unchanged)
 //	70 — EX_SOFTWARE: key set file unreadable, invalid, or has insecure
-//	     mode; the nonce ledger is full or unavailable, so a signed command
-//	     did not run; also a SSHGATE_UPDATE filesystem/replace failure (old gate
-//	     left intact), and SSHGATE_JAIL could not open or write its output
+//	     mode (SSHGATE_KEYSET_STATUS then prints {"error":…}); the nonce ledger
+//	     is full or unavailable, so a signed command did not run; also a
+//	     SSHGATE_UPDATE or SSHGATE_KEYSET filesystem/replace failure (old file
+//	     left intact), and SSHGATE_JAIL or SSHGATE_KEYSET_STATUS could not open
+//	     or write its output
 //	75 — EX_TEMPFAIL: SSHGATE_VERSION refused because ~/.sshgate-provision.lock
 //	     is present or ambiguous (provisioning in progress or incomplete)
 //	77 — EX_NOPERM: write command without a verified SSHGATE_SIG prefix;
+//	     also a SSHGATE_KEYSET update on a read-only install (no gate.pub);
 //	     also a read refused by the read jail, with "gate: read jail
 //	     unavailable" on stderr: the jail pin is damaged (or a jail-floor
 //	     from an earlier release is left with no jail pin), the read must run
@@ -35,8 +41,8 @@
 //	     also a bad read envelope, a signed envelope, a non-read in an
 //	     envelope or network grant, a network request on a daemon-read verb,
 //	     or an envelope net flag on a host not pinned net=allow
-//	143 — a signed admin verb, a read whose jail never started, or
-//	     SSHGATE_JAIL, cancelled before it ran
+//	143 — a signed admin verb, SSHGATE_KEYSET, a read whose jail never
+//	     started, or SSHGATE_JAIL, cancelled before it ran
 //
 // Exit codes of the argv subcommands, reached only from a plain shell:
 //
@@ -207,6 +213,12 @@ func run() (code int) {
 		return runJailVerb(command)
 	}
 
+	if raw == keyset.StatusVerb {
+		// Unsigned probe of the key set and the nonce ledger. Not audited, and
+		// recognised before the pubkey load, so a Tier-1 gate answers it too.
+		return runKeysetStatus()
+	}
+
 	// Tier 6a — resolve the gate-side authoritative audit logger from the
 	// gate dir. The level/path config files live there (owner/admin-edited
 	// only; the agent cannot reach them), and resolution NEVER fails the
@@ -230,6 +242,15 @@ func run() (code int) {
 
 	if strings.HasPrefix(raw, sigwire.EnvelopePrefix) {
 		return runEnvelope(audit, raw)
+	}
+
+	if strings.HasPrefix(raw, keyset.UpdateVerbPrefix) {
+		// Carries its own signatures, not a SSHGATE_SIG envelope. It reloads
+		// gate.pub under its lock and never uses the keys loaded above.
+		if restoreDefaultTermination(ctx) {
+			return exitCancelled
+		}
+		return handleKeysetUpdate(audit, pubPath, raw)
 	}
 
 	// Decide whether the inbound line is signed.

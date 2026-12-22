@@ -21,6 +21,10 @@ const jailProbeCommand = ":"
 // network grants.
 const netGrantsSupported = true
 
+// sigV2Supported reports whether this gate accepts v2 signed envelopes. It has
+// nothing to do with the jail.
+const sigV2Supported = true
+
 // maxCorePattern caps the core_pattern the verb reports.
 const maxCorePattern = 128
 
@@ -142,6 +146,7 @@ type jailVerbReport struct {
 	LandlockABI int      `json:"landlock_abi"`
 	Label       string   `json:"label"`
 	NetGrants   bool     `json:"net_grants"`
+	SigV2       bool     `json:"sig_v2"`
 	Reason      string   `json:"reason"`
 	Unmet       []string `json:"unmet"`
 	AcceptFS    []string `json:"accept_fs"`
@@ -151,7 +156,7 @@ type jailVerbReport struct {
 func (c capability) verbReport() jailVerbReport {
 	r := jailVerbReport{
 		V: 1, Profile: confine.ProfileROv1, Enforcement: c.enforcement(), Pinned: c.pin.valid,
-		LandlockABI: max(hostFactsFn().LandlockABI, 0), Label: c.label(), NetGrants: netGrantsSupported,
+		LandlockABI: max(hostFactsFn().LandlockABI, 0), Label: c.label(), NetGrants: netGrantsSupported, SigV2: sigV2Supported,
 		Reason: c.route.reason, Unmet: []string{}, AcceptFS: append([]string{}, c.spec.AcceptFS...),
 		CorePattern: readCorePattern(),
 	}

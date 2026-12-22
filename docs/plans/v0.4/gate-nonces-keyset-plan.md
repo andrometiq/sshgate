@@ -1682,3 +1682,40 @@ None.
     expiry found by the verifier. The record stays.
   - **Audit rows hold the outer line as the log redacts it,** as they already do for a signature
     that does not verify.
+- **G8 — the probe, the update verb and the guard:**
+  - **`(*gate.Ledger).Status()`** returns the `ledger` part of the probe. It shares the opening step
+    with an admission (`openUnlocked`, split out of `openAndLock` unchanged) and none of the repairs.
+    It only asks whether a file can be locked and holds no lock while it reads, so a stream of probes
+    cannot keep an admission out. A damaged or corrupt finding must last through three more looks, 5 ms
+    apart, because an unlocked read can meet a write in progress.
+  - **What the probe says is what the next admission would find:**
+    - `corrupt` is a home ledger that an admission would rebuild, and its floor is `now`. One that is
+      also read-only or unlockable is `damaged`, as in §3.2.
+    - A file that cannot be examined (`EIO` at the open, say) is `damaged`. The probe does not fail for
+      it: a caller must still learn `seq` and `digest`.
+    - `fallback` has no word for corrupt, read-only or unlockable, so these are `damaged` too. Their
+      floor and live records still count.
+    - `floor` is null once every floor is 330 s old.
+  - **The probe creates no ledger, but the `run()` around it does:** like every exit 0, it creates an
+    absent H afterwards (§3.2, early creation). The line printed is the state before that.
+  - **The error line has one fixed text,** `gate.pub cannot be loaded`, and nothing goes to stderr,
+    because the cause names host paths.
+  - **The Tier-1 check runs twice in the update verb,** before the lock too, so that an unsigned line
+    creates no `gate.pub.lock` on a read-only host.
+  - **`lockFile` waits without a limit.** The holder does only a few file operations, and the verb has
+    the default SIGTERM disposition, like the other admin verbs. A home whose locks do not work (NFS
+    without a lock manager) refuses key set updates with exit 70.
+  - **A failed write is audited as signed with exit 70,** like a failed `SSHGATE_UPDATE`. Every other
+    refusal is audited as denied, with the outer line.
+  - **The marker scan looks for the whole marker,** `SSHGATE_GATE_CAPS{keyset1}`, anywhere in the
+    bytes. That is `gatever`'s rule set without a separate prefix: the only copy in the binary is the
+    marker itself. So a later gate must keep these exact bytes and give a new capability its own
+    marker.
+  - **The guard reads `gate.pub` again once the binary has arrived,** since a rotation can land during
+    the upload. If it cannot be read, the update exits 70.
+  - **Residual, not closed here:** an approved pre-v0.4 binary and an approved first key set update
+    that run within the same few milliseconds can both pass (the guard saw a legacy key, the update
+    started on the old gate). The host is then in the state of T5. Slice 2b must not send both to one
+    host at once.
+  - **Tests.** The read-only and unlockable rows run the gate in its own process under a seccomp filter
+    that answers `EROFS` or `ENOLCK`, so they need no root.

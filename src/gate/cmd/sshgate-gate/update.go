@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/karthikeyan5/sshgate/src/gate"
@@ -82,7 +83,8 @@ var archMachine = map[string]elf.Machine{
 // It ALWAYS returns an exit code and never falls through to classify/exec:
 //
 //	65 (EX_DATAERR)  — malformed hash, empty/oversized/undersized stdin,
-//	                   hash mismatch, non-ELF, or wrong-arch ELF. Writes nothing.
+//	                   hash mismatch, non-ELF, wrong-arch ELF, or a gate that
+//	                   cannot read this host's key set. Writes nothing.
 //	70 (EX_SOFTWARE) — could not locate or replace the binary. Old gate intact.
 //	0                — replaced; prints "SSHGATE_UPDATED sha256=… size=… rev=…".
 func handleUpdate(audit *gate.AuditLogger, innerCmd string) int {
@@ -147,11 +149,26 @@ func handleUpdate(audit *gate.AuditLogger, innerCmd string) int {
 
 	// 5. Locate THIS gate's own path (os.Executable via gateDirFn — not an env
 	//    var, so it cannot be redirected).
-	_, binPath, err := gateDirFn()
+	gateDir, binPath, err := gateDirFn()
 	if err != nil {
 		logf("update: locate gate: %v", err)
 		auditNoExec(audit, innerCmd, "write", "signed", exitSoftware)
 		return exitSoftware
+	}
+
+	//    Downgrade guard: a gate that cannot read a key set would refuse every
+	//    command on this host. gate.pub is read again because it may have become
+	//    a key set while the binary was arriving.
+	_, format, err := keyset.Load(filepath.Join(gateDir, "gate.pub"))
+	if err != nil {
+		logf("update: load pubkey: %v", err)
+		auditNoExec(audit, innerCmd, "write", "signed", exitSoftware)
+		return exitSoftware
+	}
+	if format == keyset.FormatKeyset && !readsKeyset(body) {
+		logf("update: gate.pub is a versioned key set, which this binary cannot read — refusing")
+		auditNoExec(audit, innerCmd, "write", "signed", exitDataErr)
+		return exitDataErr
 	}
 
 	// 6. Best-effort backup of the current binary to gate.bak. This is an
