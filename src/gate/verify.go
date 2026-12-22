@@ -61,6 +61,10 @@ func Verify(line string, pubkey ed25519.PublicKey, now time.Time, selfHostFPs []
 	if err != nil {
 		return Verified{}, fmt.Errorf("%w: %v", ErrBadFormat, err)
 	}
+	// Verify is v1-only; refuse non-v1 envelopes before any crypto.
+	if payload.V != sigwire.EnvelopeV1 {
+		return Verified{}, fmt.Errorf("%w: envelope version %d requires VerifyKeyset", ErrBadFormat, payload.V)
+	}
 	// DecodeSigned already enforces non-empty cmd at the wire layer;
 	// this second check is defensive in case the contract ever loosens.
 	if payload.Cmd == "" {

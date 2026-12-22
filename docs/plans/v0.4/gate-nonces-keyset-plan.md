@@ -1592,3 +1592,19 @@ None.
   - `BuildUpdatePayload(p)` defaults `V == 0` to `UpdatePayloadVersion` (`1`) and validates all
     fields (including `seq == prev_seq+1` and `exp - ts <= 300`); `EncodeUpdateLine(rawPayload,
     sigs)` validates both payload and signatures before emitting the `SSHGATE_KEYSET` line.
+- **G5 — `VerifyKeyset` error sentinels, `Verified` shape, and v2 check order:**
+  - `Verified` remains `{Cmd, Reveal, Net}` unchanged (keeping `TestVerifyReturnsNet` and
+    `verify.go` untouched aside from the `V != 0` guard); G7 can decode the verified line's
+    `sigwire.SigPayload` directly for `Ledger.Admit`.
+  - All six new errors in `src/gate/errors.go` (`ErrUnknownKid`, `ErrContext`, `ErrReplay`,
+    `ErrLedgerFloor`, `ErrLedgerFull`, `ErrLedgerUnavailable`) are exported sentinel `var`s
+    (`ErrReplay` uses `sigwire.GateDenyReplay`, `ErrLedgerFloor` uses `sigwire.GateDenyFloor`,
+    and `ErrLedgerFull`/`ErrLedgerUnavailable` use `"nonce ledger full"` / `"nonce ledger
+    unavailable"`), so G6 can wrap `ErrLedgerFloor` with `(boot|ledger)` and timestamp detail
+    while callers match with `errors.Is(err, gate.ErrLedgerFloor)`.
+  - `VerifyKeyset` defensively refuses an in-memory `*keyset.Keyset` exceeding `keyset.MaxKeys`
+    or carrying a mismatched `Kid`/`Pub` as `ErrBadFormat`, checks v2 in order
+    `DecodeSigned` → `ks.Lookup(kid)` (`ErrUnknownKid`) → key role & allowed `SSHGATE_SIG`
+    context (`ErrContext`) → `sigwire.ContextFor(cmd)` match (`ErrContext`) →
+    `ed25519.Verify` over `sigwire.SigningBytes(payload)` (`ErrBadSig`) → time bounds →
+    host-key binding last (`ErrHostMismatch`), and returns zero `Verified` on every failure.
