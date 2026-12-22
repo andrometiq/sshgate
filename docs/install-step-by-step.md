@@ -839,7 +839,10 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
    Older clients and older gates keep working with a v0.4 signer.
 3. **Then upgrade `sshgate-mcp` and `sshgate-executor` together** (on Linux,
    re-run `scripts/install-executor.sh` if you use the async executor service),
-   and fully restart your MCP client so it spawns the v0.4 `sshgate-mcp`.
+   and fully restart every open MCP client, so that each spawns the v0.4
+   `sshgate-mcp`. One left running with a v0.4 executor doesn't check the gate
+   before it asks for an async approval, and a gate not yet updated then refuses
+   the approved write.
 4. **Check the gate you are about to send.** `update_gate` sends the file that
    `make install-local` staged:
 
@@ -863,9 +866,9 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
 
 - **v0.4 `sshgate-mcp`, older signer:** every request for approval is refused
   with `invalid_request`. There is no fallback; upgrade and restart the signer.
-- **v0.4 `sshgate-mcp`, older gate:** writes, reveals and transfers are refused
-  with `gate_update_required` before anyone is asked to approve, also under a
-  standing grant. Plain reads, `network: true` reads, `update_gate` and
+- **v0.4 `sshgate-mcp`, older gate:** writes, reveals, transfers and new standing
+  grants are refused with `gate_update_required` before anyone is asked to
+  approve, also under an existing grant. Plain reads, `network: true` reads, `update_gate` and
   `revoke_server` still work.
 - **Older clients** keep working with a v0.4 signer and a v0.4 gate. The gate
   runs their signatures once too.

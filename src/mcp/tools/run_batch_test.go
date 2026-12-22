@@ -165,6 +165,9 @@ func TestRunBatch_AllReads_NoSignCall(t *testing.T) {
 	if sign.calls != 0 {
 		t.Errorf("sign called %d times for all-reads batch; want 0", sign.calls)
 	}
+	if ssh.probes != 0 {
+		t.Errorf("%d gate checks; want 0", ssh.probes)
+	}
 	if len(ssh.calls) != 3 {
 		t.Fatalf("ssh.calls=%d; want 3", len(ssh.calls))
 	}
@@ -222,6 +225,9 @@ func TestRunBatch_AllWrites_OneSignCall(t *testing.T) {
 	}
 	if a.drafts[0].RequestID == "" || out.RequestID != a.drafts[0].RequestID {
 		t.Errorf("request ID = %q; want the draft's %q", out.RequestID, a.drafts[0].RequestID)
+	}
+	if ssh.probes != 1 {
+		t.Errorf("%d gate checks; want 1", ssh.probes)
 	}
 	if len(ssh.calls) != 3 {
 		t.Fatalf("ssh.calls=%d; want 3", len(ssh.calls))
@@ -311,6 +317,9 @@ func TestRunBatch_MixedReadWriteRead_SignsOnlyTheWrite(t *testing.T) {
 	if strings.Join(got, "|") != strings.Join(cmds, "|") || routes[0] != approvalplan.RouteUnsignedRead ||
 		routes[1] != approvalplan.RouteSignedWrite || routes[2] != approvalplan.RouteUnsignedRead || len(a.signatures) != 1 {
 		t.Errorf("plan = %q %v, %d signatures; want the reads unsigned in place and only the write signed", got, routes, len(a.signatures))
+	}
+	if ssh.probes != 1 {
+		t.Errorf("%d gate checks; want 1", ssh.probes)
 	}
 	if len(ssh.calls) != 3 {
 		t.Fatalf("ssh.calls=%d; want 3", len(ssh.calls))

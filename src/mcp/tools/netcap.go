@@ -73,19 +73,13 @@ func (r *Runner) probeCap(ctx context.Context, alias string, entry registry.Entr
 const sigV2ProbeTimeout = 30 * time.Second
 
 // requireSigV2 refuses, before any human is asked, a request whose v2
-// signatures alias's gate is too old to accept (v0.4 §3.5). Only a fresh
-// answer refuses: the gate may have been updated since a cached one. When the
-// probe could not run the request goes on, and an old gate still refuses it.
+// signatures alias's gate is too old to accept (v0.4 §3.5). It asks the gate
+// every time: another process, or a human, may have replaced the gate since an
+// earlier answer. When the probe could not run the request goes on, and an old
+// gate still refuses it.
 func (r *Runner) requireSigV2(ctx context.Context, alias string, entry registry.Entry) (*Denial, error) {
 	if r.SSH == nil {
 		return nil, nil
-	}
-	cap, cached := r.cachedCap(alias)
-	if cap != nil && cap.SigV2 {
-		return nil, nil
-	}
-	if cached {
-		r.invalidateCap(alias)
 	}
 	ctx, cancel := context.WithTimeout(ctx, sigV2ProbeTimeout)
 	defer cancel()

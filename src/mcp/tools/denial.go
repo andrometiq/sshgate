@@ -182,6 +182,7 @@ func newDenial(class string) *Denial {
 			HowTo: []string{
 				"Resubmit the run/run_batch call ONCE to obtain a fresh signature.",
 				"If it fails again, check the host clock and sshgate.status.",
+				"If the gate's stderr says `unknown field \"v\"`, the gate is older than v0.4: ask the user to approve `sshgate.update_gate(alias, reason)` first.",
 			},
 		}
 	case VerdictMissingSignature:

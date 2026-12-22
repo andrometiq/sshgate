@@ -188,43 +188,40 @@ func TestGateProbeFailureLetsSubmitProceed(t *testing.T) {
 	}
 }
 
-// A remembered old answer is checked once more before it refuses: another
-// process, or a human, may have updated the gate since.
-func TestCachedOldGateIsProbedOnceMoreBeforeRefusing(t *testing.T) {
+// Another process, or a human, may replace the gate at any time, with a newer
+// or an older one, so no earlier answer decides about a write.
+func TestGateIsAskedBeforeEverySubmit(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		now     string
-		submits int
+		before, now string
+		submits     int
 	}{
-		"updated since": {newGateReply, 1},
-		"still old":     {oldGateReply, 0},
+		"updated since":    {oldGateReply, newGateReply, 1},
+		"still old":        {oldGateReply, oldGateReply, 0},
+		"older gate since": {newGateReply, oldGateReply, 0},
+		"still new enough": {newGateReply, newGateReply, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fx := newSyncFixture(t)
 			ssh := &jailSSH{}
-			ssh.set(2222, jailReply{out: oldGateReply}, jailReply{out: tc.now})
+			ssh.set(2222, jailReply{out: tc.before}, jailReply{out: tc.now})
 			fx.runner.SSH = ssh
 			out, err := fx.runner.Run(context.Background(), syncWrite())
-			assertGateUpdateRequired(t, out.Denial, err)
-			if ssh.probeCount() != 1 {
-				t.Fatalf("%d probes before the answer was cached; want 1", ssh.probeCount())
+			if tc.before == oldGateReply {
+				assertGateUpdateRequired(t, out.Denial, err)
+			} else if err != nil || out.Denial != nil {
+				t.Fatalf("first write = %+v, %v", out, err)
 			}
+			dispatched, signer := fx.phased.count(), freshSigner(t, fx)
 			out, err = fx.runner.Run(context.Background(), syncWrite())
-			if ssh.probeCount() != 2 || fx.approvals.count("submit") != tc.submits || fx.phased.count() != tc.submits {
-				t.Fatalf("MUTATION-EFFECT cached-old-gate-trusted\nsecond write: %d probes, %d Submit calls, %d dispatches; want 2, %d, %d (err %v)",
-					ssh.probeCount(), fx.approvals.count("submit"), fx.phased.count(), tc.submits, tc.submits, err)
+			if n := fx.phased.count() - dispatched; ssh.probeCount() != 2 || signer.count("submit") != tc.submits || n != tc.submits {
+				t.Fatalf("MUTATION-EFFECT cached-gate-answer-trusted\nsecond write: %d probes in all, %d Submit calls, %d dispatches; want 2, %d, %d (err %v)",
+					ssh.probeCount(), signer.count("submit"), n, tc.submits, tc.submits, err)
 			}
 			if tc.submits == 0 {
 				assertGateUpdateRequired(t, out.Denial, err)
-				return
-			}
-			if err != nil || out.Denial != nil {
-				t.Fatalf("write after the update = %+v, %v", out, err)
-			}
-			// The new answer is remembered.
-			freshSigner(t, fx)
-			if _, err := fx.runner.Run(context.Background(), syncWrite()); err != nil || ssh.probeCount() != 2 {
-				t.Fatalf("third write: %v, %d probes; want 2", err, ssh.probeCount())
+			} else if err != nil || out.Denial != nil {
+				t.Fatalf("second write = %+v, %v", out, err)
 			}
 		})
 	}

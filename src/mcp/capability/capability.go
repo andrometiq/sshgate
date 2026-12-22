@@ -43,7 +43,6 @@ type Routing struct {
 	Enforcement            string
 	Pinned, Net, NetGrants bool
 	Label, Reason          string
-	SigV2                  bool // the gate accepts v2 envelopes; absent means false
 }
 
 // Snapshot is a complete, timestamped host capability observation persisted in
@@ -362,9 +361,7 @@ func ParseRouting(stdout []byte) *Routing {
 	if !validProducerEnforcement(*wire.Enforcement) {
 		return nil
 	}
-	sigV2, _ := ParseSigV2(stdout)
 	return &Routing{
-		SigV2:       sigV2,
 		V:           *wire.V,
 		Enforcement: *wire.Enforcement,
 		Pinned:      *wire.Pinned,

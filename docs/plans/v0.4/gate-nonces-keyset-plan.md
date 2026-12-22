@@ -1765,8 +1765,10 @@ None.
   - **What counts as an answered probe:** exit 77, or exit 0 with one line of JSON. Anything
     else (SSH error, another exit, other text) means the probe could not run. That failure is not
     cached, so a later network read asks again. The check waits at most 30 s.
-  - **Any cached answer other than true is asked again,** not only a cached false: a pre-v0.4 reply
-    without the routing fields is cached as nil.
+  - **The gate is asked before every Submit; no cached answer counts** (final review; replaces §3.5's
+    one re-probe of a cached false). A remembered true let a gate that was replaced by an older one
+    cost a tap for each write, answered as a retryable `bad_signature`. `request_grant` asks too:
+    every write under a grant needs v2.
   - **Two more places use the new denial:** signed network reads, whose replay the ledger refuses too,
     and `await_approvals`, which recognises the durable annotations.
   - **The kid's form is checked by `DecodeSigned`,** which every client calls first, so no client repeats

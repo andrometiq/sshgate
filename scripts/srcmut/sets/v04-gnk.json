@@ -1613,27 +1613,46 @@
   },
   {
     "id": "P-GNK-CLIENT",
-    "name": "gnk-cached-old-gate-not-reprobed",
+    "name": "gnk-cached-gate-answer-trusted",
     "package": "./src/mcp/tools",
     "file": "src/mcp/tools/netcap.go",
-    "old": "\tif cached {\n\t\tr.invalidateCap(alias)\n\t}",
-    "new": "\tif cached {\n\t\treturn newDenial(VerdictGateUpdateRequired), fmt.Errorf(\"cached answer\")\n\t}",
+    "old": "\tctx, cancel := context.WithTimeout(ctx, sigV2ProbeTimeout)\n",
+    "new": "\tif cap, _ := r.cachedCap(alias); cap != nil {\n\t\treturn nil, nil\n\t}\n\tctx, cancel := context.WithTimeout(ctx, sigV2ProbeTimeout)\n",
     "red": [
       {
-        "test": "TestCachedOldGateIsProbedOnceMoreBeforeRefusing/updated_since",
+        "test": "TestGateIsAskedBeforeEverySubmit/older_gate_since",
         "markers": [
-          "cached-old-gate-trusted"
+          "cached-gate-answer-trusted"
         ]
       },
       {
-        "test": "TestCachedOldGateIsProbedOnceMoreBeforeRefusing/still_old",
+        "test": "TestGateIsAskedBeforeEverySubmit/still_old",
         "markers": [
-          "cached-old-gate-trusted"
+          "cached-gate-answer-trusted"
         ]
       }
     ],
     "green": [
       "TestOldGateRefusedBeforeSubmit/run_write/sig_v2_false"
+    ]
+  },
+  {
+    "id": "P-GNK-CLIENT",
+    "name": "gnk-grant-on-old-gate",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/request_grant.go",
+    "old": "\tif denial, err := r.requireSigV2(ctx, in.Alias, entry); err != nil {\n",
+    "new": "\tif denial, err := r.requireSigV2(ctx, in.Alias, entry); false && err != nil {\n",
+    "red": [
+      {
+        "test": "TestRequestGrant_OldGateRefusedBeforeSubmit",
+        "markers": [
+          "old-gate-granted"
+        ]
+      }
+    ],
+    "green": [
+      "TestRequestGrant_StandingGrantPayload"
     ]
   },
   {

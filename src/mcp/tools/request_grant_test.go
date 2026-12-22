@@ -140,6 +140,27 @@ func TestRequestGrant_LocalRefusalsBeforeAnySignerCall(t *testing.T) {
 	}
 }
 
+// Every write under a grant needs a v2 signature, so a grant for a gate that
+// cannot take one would waste the tap.
+func TestRequestGrant_OldGateRefusedBeforeSubmit(t *testing.T) {
+	t.Parallel()
+	for reply, submits := range map[string]int{oldGateReply: 0, newGateReply: 1} {
+		f := newGrantFixture(t)
+		ssh := &jailSSH{}
+		ssh.set(22, jailReply{out: reply})
+		f.runner.SSH = ssh
+		out, err := f.runner.RequestGrant(context.Background(), grantInput())
+		if n := f.approvals.count("submit"); n != submits || ssh.probeCount() != 1 || len(ssh.others) != 0 {
+			t.Fatalf("MUTATION-EFFECT old-gate-granted\n%s: %d Submit calls, %d probes, other SSH %q; want %d, 1, none", reply, n, ssh.probeCount(), ssh.others, submits)
+		}
+		if submits == 0 {
+			assertGateUpdateRequired(t, out.Denial, err)
+		} else if err != nil || out.GrantID == "" {
+			t.Fatalf("grant on a v0.4 gate = %+v, %v", out, err)
+		}
+	}
+}
+
 // TestRequestGrant_Endings: no grant escapes a denial, an expiry, a wait that
 // ends while pending, or a signer that refuses the kind; each carries its
 // Denial and the agent never holds a grant itself.

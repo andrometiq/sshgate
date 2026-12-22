@@ -344,12 +344,13 @@ func TestHostedProxyOlderServerThroughMCPTools(t *testing.T) {
 				}
 				// Gate reads before the Submit: update_gate's unsigned
 				// SSHGATE_VERSION probe (the running revision, update_gate.go), and
-				// for v2-signed requests one SSHGATE_JAIL probe per host (v0.4 §3.5).
+				// for requests that need v2 signatures one SSHGATE_JAIL probe per
+				// host (v0.4 §3.5).
 				probes := []string{}
 				switch c.tool {
 				case "update_gate":
 					probes = []string{"SSHGATE_VERSION"}
-				case "run", "run_batch":
+				case "run", "run_batch", "request_grant":
 					probes = []string{"SSHGATE_JAIL"}
 				case "transfer":
 					probes = []string{"SSHGATE_JAIL", "SSHGATE_JAIL"}

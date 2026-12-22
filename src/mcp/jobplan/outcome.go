@@ -65,7 +65,7 @@ const ClassSignatureReused = "signature_already_used"
 const AnnSignatureReused = "the gate refused a reused signature; the command may already have run; check the host before anything else"
 
 // RebootWaitAdvice follows a refusal whose floor is the host's boot time.
-const RebootWaitAdvice = "The gate says the host rebooted less than 30 s before the signature: wait until the host has been up 30 s, then resubmit. That is a new approval, never an automatic retry."
+const RebootWaitAdvice = "The gate says the host rebooted less than 30 s before the signature. Once the host check shows that nothing ran and the user agrees, wait until the host has been up 30 s and submit again. That is a new approval, never an automatic retry."
 
 // gateBootFloor is the start of a floor refusal whose floor is the host's boot.
 const gateBootFloor = sigwire.GateDenyFloor + " (boot)"

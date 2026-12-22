@@ -72,8 +72,8 @@ lines omit dates; tagged releases carry ISO dates.
     transfers now name their key and what they are for, so one made for one
     purpose is refused for another. Gate updates and revokes keep the older form, which
     older gates accept.
-  - **Two MCP denials:** `gate_update_required` refuses a write, reveal or
-    transfer to a gate older than v0.4 before anyone is asked to approve;
+  - **Two MCP denials:** `gate_update_required` refuses a write, reveal,
+    transfer or standing grant for a gate older than v0.4 before anyone is asked to approve;
     `signature_already_used` reports a refused reuse as "may already have run",
     never as retryable.
   - **No downgrade under a key set:** a server that holds a key set refuses an

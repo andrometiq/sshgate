@@ -96,6 +96,12 @@ func (r *Runner) RequestGrant(ctx context.Context, in RequestGrantInput) (Reques
 		return out, err
 	}
 
+	// The grant itself is not sent to the gate, but every write under it is.
+	if denial, err := r.requireSigV2(ctx, in.Alias, entry); err != nil {
+		out.Denial = denial
+		return out, err
+	}
+
 	// A grant has no executor, so it carries no claim token or coordinator.
 	job, denial, err := r.newSyncJob(in.Reason, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
 		o.ClaimTokenHash, o.Coordinator = "", ""
