@@ -618,7 +618,7 @@ func (f *ledgerFile) rebuild() error {
 func (f *ledgerFile) absorbFloor(other *ledgerFile) error {
 	header := f.header
 	ctime := other.stat.Ctim
-	if header.damagedInode != other.stat.Ino || header.damagedCtime != ctime.Nano() {
+	if header.damagedInode != other.stat.Ino || header.damagedCtime != other.stamp(ctime) {
 		floor := other.header.floor
 		if !other.hasStuckFloor {
 			// Round up: the kernel's file clock may lag the one that dated the records.
@@ -633,12 +633,22 @@ func (f *ledgerFile) absorbFloor(other *ledgerFile) error {
 	other.header.floor = 0
 	// Our own refused write may have moved the ctime. Counting that as a new
 	// state would raise the floor on every admission, and so refuse for ever.
-	header.damagedInode, header.damagedCtime = other.stat.Ino, other.changed.Nano()
+	header.damagedInode, header.damagedCtime = other.stat.Ino, other.stamp(other.changed)
 	if header == f.header {
 		return nil
 	}
 	f.header = header
 	return f.writeHeader()
+}
+
+// stamp encodes ctime for the header that absorbs this file's floor. A stuck
+// floor is stored as the complement, so that it never passes for the floor of
+// the same file once its records can no longer be read.
+func (f *ledgerFile) stamp(ctime unix.Timespec) int64 {
+	if f.hasStuckFloor {
+		return ^ctime.Nano()
+	}
+	return ctime.Nano()
 }
 
 // refuseKnown refuses a message that a floor or a record in files covers. An
@@ -700,7 +710,8 @@ func (l *Ledger) write(fd int, p []byte, offset int64) error {
 }
 
 // ledgerHeader is the mutable part of a file's header. damagedInode and
-// damagedCtime name the state of the other file whose floor was stored last.
+// damagedCtime name the state of the other file whose floor was stored last, as
+// ledgerFile.stamp encodes it.
 type ledgerHeader struct {
 	floor        int64
 	damagedInode uint64

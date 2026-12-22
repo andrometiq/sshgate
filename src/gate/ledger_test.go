@@ -647,6 +647,34 @@ func TestLedgerBackwardClockStep(t *testing.T) {
 			}
 		})
 	}
+	t.Run("floor that cannot be lowered, then an unreadable file", func(t *testing.T) {
+		p := newLedgerProcess(t)
+		start := p.clock
+		p.mustAdmit("kept", start+31)
+		header := ledgerHeader{floor: start + 7200}.encode()
+		writeLedger(t, p.homePath(), 0, header[:])
+		p.hooks.open = failOpen(p.homePath(), unix.EROFS, true)
+		p.hooks.stat = func(path string, stat *unix.Stat_t) {
+			if path == p.homePath() {
+				stat.Ctim = unix.Timespec{Sec: start + 7200}
+			}
+		}
+		p.mustRefuse(ErrReplay, "kept", start+31)
+
+		// The ctime has not moved, but home's records are gone.
+		p.clock = start + 100
+		p.hooks.pread = func(path string) error {
+			if path == p.homePath() {
+				return unix.EIO
+			}
+			return nil
+		}
+		if err := p.admit("kept", start+31); !errors.Is(err, ErrLedgerFloor) {
+			failEffect(t, "ledger-stuck-stamp-hides-damage", "Admit = %v, want ErrLedgerFloor", err)
+		}
+		p.clock = start + 100 + 330
+		p.mustAdmit("oldest", p.clock-299)
+	})
 	t.Run("damaged file's ctime ahead of now", func(t *testing.T) {
 		p := newLedgerProcess(t)
 		p.ensureHome()
