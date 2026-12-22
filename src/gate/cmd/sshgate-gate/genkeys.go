@@ -58,7 +58,11 @@ func runLocalSubcommand(args []string) int {
 	case "genkeys":
 		return runGenKeys(args[1:])
 	case "doctor":
-		return runDoctor(args[1:])
+		code := runDoctor(args[1:])
+		if code == exitOK {
+			ensureHomeLedger()
+		}
+		return code
 	default:
 		logf("unknown subcommand")
 		return exitDataErr

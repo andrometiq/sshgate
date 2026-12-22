@@ -13,12 +13,16 @@
 //	1  — generic runtime failure or non-zero from /bin/sh -c on the
 //	     non-pass-through paths
 //	65 — EX_DATAERR: bad signature, bad signed-envelope format, expired sig,
-//	     not yet valid, validity window too long, or a signed network grant
-//	     this build cannot honour; also a SSHGATE_UPDATE refusal (malformed
-//	     hash, empty/oversized/undersized stdin, hash mismatch, or a
+//	     not yet valid, validity window too long, unknown signing key id, a
+//	     signing context that does not fit the command, or a signed network
+//	     grant this build cannot honour; a signature the nonce ledger refuses
+//	     (already used, or older than a ledger floor), which may have run
+//	     before; also a SSHGATE_UPDATE refusal (malformed hash,
+//	     empty/oversized/undersized stdin, hash mismatch, or a
 //	     non-ELF/wrong-arch binary — nothing is written)
-//	70 — EX_SOFTWARE: pubkey file unreadable, corrupt, or has insecure
-//	     mode; also a SSHGATE_UPDATE filesystem/replace failure (old gate
+//	70 — EX_SOFTWARE: key set file unreadable, invalid, or has insecure
+//	     mode; the nonce ledger is full or unavailable, so a signed command
+//	     did not run; also a SSHGATE_UPDATE filesystem/replace failure (old gate
 //	     left intact), and SSHGATE_JAIL could not open or write its output
 //	75 — EX_TEMPFAIL: SSHGATE_VERSION refused because ~/.sshgate-provision.lock
 //	     is present or ambiguous (provisioning in progress or incomplete)
@@ -58,6 +62,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -72,6 +77,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/gate"
 	"github.com/karthikeyan5/sshgate/src/gate/confine"
 	"github.com/karthikeyan5/sshgate/src/hostkey"
+	"github.com/karthikeyan5/sshgate/src/keyset"
 	"github.com/karthikeyan5/sshgate/src/redact"
 	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
@@ -139,11 +145,19 @@ func main() {
 }
 
 // run is the testable entry point; main exits on its return value.
-func run() int {
+func run() (code int) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	stopPipe := gate.CatchSIGPIPE()
 	defer stopPipe()
+	// Deferred before the client sink's Finish, so it runs after the output is
+	// flushed. A revoke has removed the gate dir.
+	isRevoke := false
+	defer func() {
+		if code == exitOK && !isRevoke {
+			ensureHomeLedger()
+		}
+	}()
 	sessionContext = ctx
 	sessionDestination, sessionDeliveryError = "", ""
 	var destinationErr error
@@ -208,7 +222,7 @@ func run() int {
 		logf("locate pubkey: %v", err)
 		return exitSoftware
 	}
-	pubkey, err := gate.LoadPubKey(pubPath)
+	keys, _, err := keyset.Load(pubPath)
 	if err != nil {
 		logf("load pubkey: %v", err)
 		return exitSoftware
@@ -221,13 +235,13 @@ func run() int {
 	// Decide whether the inbound line is signed.
 	signed := sigwire.IsSigned(raw)
 
-	// Tier-1 read-only mode: pubkey is nil when gate.pub is absent.
+	// Tier-1 read-only mode: keys is nil when gate.pub is absent.
 	// Reads still execute (no signature check required); writes and
 	// signed commands are denied — there is no anchor to verify them
 	// against, and silently exec'ing them would be a privilege
 	// escalation against the operator's expectation that "no signer
 	// means no writes."
-	if pubkey == nil {
+	if keys == nil {
 		if signed {
 			logf("no signing key configured; signed commands cannot be verified")
 			// A signed command on a read-only host is a denial: classify it
@@ -256,21 +270,20 @@ func run() int {
 	reveal := false
 	netGrant := false
 	if signed {
-		// Self-derive THIS gate's host-key fingerprints so Verify can
+		// Self-derive THIS gate's host-key fingerprints so VerifyKeyset can
 		// enforce the per-server binding: a signature approved for server X
 		// must name X's pinned host key, so it cannot be replayed on server Y.
 		// Reading the world-readable static /etc/ssh/ssh_host_*.pub files at
-		// process start is identity, not decision state — the gate stays
-		// stateless. An empty set fails closed inside Verify
-		// (ErrHostMismatch), which is the correct outcome when the gate cannot
-		// identify itself; we surface a clearer error here when the glob itself
-		// errored.
+		// process start is identity, not decision state. An empty set fails
+		// closed inside VerifyKeyset (ErrHostMismatch), which is the correct
+		// outcome when the gate cannot identify itself; we surface a clearer
+		// error here when the glob itself errored.
 		selfHostFPs, herr := hostKeyFPsFn()
 		if herr != nil {
 			logf("derive host-key fingerprints: %v", herr)
 			return exitSoftware
 		}
-		verified, err := gate.Verify(raw, pubkey, time.Now(), selfHostFPs)
+		verified, err := gate.VerifyKeyset(raw, keys, time.Now(), selfHostFPs)
 		if err != nil {
 			logf("%v", err)
 			// A signature that failed to verify (bad/expired/wrong-host) is a
@@ -292,11 +305,18 @@ func run() int {
 			auditNoExecReason(audit, innerCmd, "write", "denied", exitNoPermVal, "net:not-a-read", readFlags{netGrant: true})
 			return exitNoPermVal
 		}
+		// The refusals above depend only on the command, so they burn no
+		// signature. Every signed command that can run is admitted here first.
+		if refusal := admitSigned(filepath.Dir(pubPath), raw); refusal != exitOK {
+			auditNoExec(audit, raw, "write", "denied", refusal)
+			return refusal
+		}
 	}
 
 	// Administrative commands. Only valid when signed.
 	if signed {
 		if innerCmd == "SSHGATE_REVOKE" {
+			isRevoke = true
 			if restoreDefaultTermination(ctx) {
 				return exitCancelled
 			}
@@ -372,6 +392,66 @@ func restoreDefaultTermination(ctx context.Context) bool {
 	}
 	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	return true
+}
+
+// admitSigned records the verified envelope raw in the nonce ledger, once per
+// signed message, and returns exitOK. On any other result it has logged the
+// refusal and nothing may run.
+func admitSigned(gateDir, raw string) int {
+	_, payload, err := sigwire.DecodeSigned(raw)
+	if err == nil {
+		err = newLedger(gateDir).Admit(payload)
+	}
+	switch {
+	case err == nil:
+		return exitOK
+	case errors.Is(err, gate.ErrLedgerUnavailable):
+		// The error also carries its cause, which names paths on this host.
+		logf("%v", gate.ErrLedgerUnavailable)
+		return exitSoftware
+	case errors.Is(err, gate.ErrLedgerFull):
+		logf("%v", err)
+		return exitSoftware
+	default:
+		logf("%v", err)
+		return exitDataErr
+	}
+}
+
+// Test seams for the nonce ledger; the first two are nil in production, which
+// keeps gate.NewLedger's own values. Like gateDirFn they are never driven by
+// the environment: a movable ledger would let a signature run twice.
+var (
+	fallbackRootFn   func() string
+	ledgerBootTimeFn func() (time.Time, error)
+	createHomeLedger = (*gate.Ledger).EnsureHome
+)
+
+func newLedger(gateDir string) *gate.Ledger {
+	ledger := gate.NewLedger(gateDir)
+	if fallbackRootFn != nil {
+		ledger.FallbackRoot = fallbackRootFn()
+	}
+	if ledgerBootTimeFn != nil {
+		ledger.BootTime = ledgerBootTimeFn
+	}
+	return ledger
+}
+
+// ensureHomeLedger creates an absent home ledger after a successful run, so
+// that it is allocated before the disk can fill. A failure is ignored: the
+// first signed command tries again. Another user's gate dir is left alone:
+// a ledger made by `sudo gate doctor` would shut out the gate's own user.
+func ensureHomeLedger() {
+	gateDir, _, err := gateDirFn()
+	if err != nil {
+		return
+	}
+	var dir syscall.Stat_t
+	if syscall.Stat(gateDir, &dir) != nil || dir.Uid != uint32(pinUIDFn()) {
+		return
+	}
+	_ = createHomeLedger(newLedger(gateDir))
 }
 
 var executeCommand = gate.ExecWithRedaction

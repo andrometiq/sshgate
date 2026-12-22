@@ -12,6 +12,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/src/gate"
 	"github.com/karthikeyan5/sshgate/src/gatever"
+	"github.com/karthikeyan5/sshgate/src/keyset"
 )
 
 // versionMarker is the build-injected gate version, set at link time by
@@ -64,8 +65,8 @@ var archMachine = map[string]elf.Machine{
 
 // handleUpdate implements the signed SSHGATE_UPDATE verb: replace THIS gate's
 // own binary in place with operator-approved bytes. It is reached only on the
-// signed path after VerifySigned succeeded (authentic, unexpired, host-bound)
-// and only on a Tier-2 gate (pubkey != nil) — a Tier-1 gate denies the signed
+// signed path after VerifyKeyset succeeded (authentic, unexpired, host-bound)
+// and only on a Tier-2 gate (gate.pub present) — a Tier-1 gate denies the signed
 // line upstream at exit 77, so this code never runs there.
 //
 // SECURITY. The human's approval commits to the SHA-256 of the exact new binary
@@ -243,7 +244,7 @@ func runningGateVersion() string {
 
 // gateTier reports THIS gate's enforcement tier from gate.pub presence, for the
 // tier= token appended to the SSHGATE_VERSION reply: "rw" iff a valid signer
-// pubkey is loadable (signed-write / Tier-2), else "ro" (read-only / Tier-1).
+// pubkey or key set is loadable (signed-write / Tier-2), else "ro" (read-only / Tier-1).
 //
 // It is FAIL-SAFE — any resolution/load error (gate dir unresolvable, gate.pub
 // absent, corrupt, or insecure-mode) reports the conservative "ro". So tier
@@ -259,8 +260,8 @@ func gateTier() string {
 	if err != nil {
 		return "ro"
 	}
-	pubkey, err := gate.LoadPubKey(pubPath)
-	if err != nil || pubkey == nil {
+	keys, _, err := keyset.Load(pubPath)
+	if err != nil || keys == nil {
 		return "ro"
 	}
 	return "rw"

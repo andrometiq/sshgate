@@ -1663,3 +1663,22 @@ None.
     a FIFO blocks.
   - **The floor property** is tested from `F₀ + 330`, as the §3.2 proof says; §7's `F₀ + 300` is a
     slip (`ts = F₀ + 1` is still admissible then, and under the floor).
+- **G7 — wiring choices and test seams:**
+  - **Seams.** `fallbackRootFn` and `ledgerBootTimeFn` are nil in production, which keeps
+    `NewLedger`'s own values. `createHomeLedger` is `(*gate.Ledger).EnsureHome`; tests replace it
+    for the `ENOSPC` case and for the run without creation. There is no seam for `Now`: no test
+    needs one.
+  - **Tests cannot reach the real fallback.** `ledger_run_test.go` sets `fallbackRootFn` in an
+    `init` to a path that cannot exist. That also covers the tests that call `run()` without
+    `runWith`, and the re-exec'd test gates. A test that needs a working fallback names its own.
+  - **`freshPayload` has no `t`,** so its nonce is a process-wide counter without the test name.
+  - **Added: no early creation in another user's gate dir.** `sudo gate doctor` exits 0 and would
+    leave a root-owned `nonces.ledger` that the gate's own user can neither open nor replace: H
+    would be "not ours" for good, and every signed command would depend on F. So early creation is
+    skipped unless the gate dir belongs to the running uid. `Admit` still creates H on first use.
+  - **The revoke replay row uses a revoke that fails.** One that succeeds removes `gate.pub` and H
+    with the gate dir, so its replay meets a Tier-1 gate (exit 77) and never reaches the ledger.
+  - **An `ErrExpired` from `Admit` (§3.2 step 8)** exits 65 with `gate: signature expired`, like an
+    expiry found by the verifier. The record stays.
+  - **Audit rows hold the outer line as the log redacts it,** as they already do for a signature
+    that does not verify.

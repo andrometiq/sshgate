@@ -141,7 +141,9 @@ access, an approved signed write, or — for `gate.pub` — a signed
     just before returning exit 0 (after flushing output, excluding
     `SSHGATE_REVOKE`) and on exit-0 `doctor` / `doctor --pin` runs, so the file
     is already preallocated before the filesystem can fill; creation errors are
-    ignored and never affect reads or non-zero exits.
+    ignored and never affect reads or non-zero exits. It is skipped when the
+    gate dir belongs to another uid, so `sudo gate doctor` never leaves a ledger
+    that the gate's own user cannot open.
   - **Fallback ledger:** `/tmp/.sshgate-ledger-<uid>` (fixed path, never read
     from `TMPDIR`) keeps signed commands working when the home ledger is
     read-only, unwritable (`EROFS`/`ENOSPC`/`EDQUOT`/`EPERM`), unlockable

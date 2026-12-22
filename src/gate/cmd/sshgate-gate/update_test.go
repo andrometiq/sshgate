@@ -17,6 +17,7 @@ import (
 func runWithStdin(t *testing.T, cmd string, stdin []byte) (int, string, string) {
 	t.Helper()
 	withHostFPs(t, testGateHostFP)
+	withFallbackRoot(t, t.TempDir())
 	withEnv(t, "SSH_ORIGINAL_COMMAND", cmd)
 
 	r, w, err := os.Pipe()

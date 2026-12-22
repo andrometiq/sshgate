@@ -5,10 +5,12 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,16 +88,27 @@ const testGateHostFP = "SHA256:testGateHostKeyFingerprintAAAAAAAAAAAAAAAAAA"
 // freshPayload returns a payload that is valid against the real wall
 // clock for the next 5 minutes (ts a second in the past, exp inside the
 // MaxSigValidity window) and bound to the test gate's host key. run() reads
-// time.Now(), so the window must cover actual test execution time.
+// time.Now(), so the window must cover actual test execution time. Each call
+// gets its own nonce, so two payloads never make the same signed message.
 func freshPayload(cmd string) sigwire.SigPayload {
 	now := time.Now()
 	return sigwire.SigPayload{
 		Cmd:   cmd,
 		TS:    now.Add(-1 * time.Second).Unix(),
 		Exp:   now.Add(4 * time.Minute).Unix(),
-		Nonce: "nonce-run-test",
+		Nonce: fmt.Sprintf("nonce-run-test-%d", freshNonces.Add(1)),
 		Host:  testGateHostFP,
 	}
+}
+
+var freshNonces atomic.Int64
+
+// withFallbackRoot keeps the fallback nonce ledger in dir, never in /tmp.
+func withFallbackRoot(t *testing.T, dir string) {
+	t.Helper()
+	previous := fallbackRootFn
+	fallbackRootFn = func() string { return dir }
+	t.Cleanup(func() { fallbackRootFn = previous })
 }
 
 // withHostFPs points the hostKeyFPsFn seam at a fixed fingerprint set for the
@@ -166,6 +179,7 @@ func runWith(t *testing.T, cmd string) (int, string, string) {
 	// /etc/ssh on the build box. Tests that assert cross-host rejection install
 	// their own narrower set AFTER calling this (Cleanup restores in reverse).
 	withHostFPs(t, testGateHostFP)
+	withFallbackRoot(t, t.TempDir())
 	withEnv(t, "SSH_ORIGINAL_COMMAND", cmd)
 	var code int
 	var out string
@@ -670,14 +684,9 @@ func TestRunAdminCommands(t *testing.T) {
 	}
 }
 
-// TestRunReplayWithinWindow pins the INTENDED behavior that there is no
-// server-side nonce cache: the same valid envelope replayed twice within
-// its validity window succeeds BOTH times. This is by design — the
-// defense against replay is the short (<=5m) validity window plus the
-// human Telegram approval that gates issuance of any signature, not a
-// per-nonce ledger on the gate. If a nonce cache is ever added, this
-// test should be updated deliberately (not silently weakened).
-func TestRunReplayWithinWindow(t *testing.T) {
+// TestRunReplayRefused: a signed envelope runs once. A second presentation
+// inside its validity window is refused before anything runs.
+func TestRunReplayRefused(t *testing.T) {
 	dir := t.TempDir()
 	pub, priv := genKey(t)
 	seedPub(t, dir, pub, 0o644)
@@ -689,14 +698,13 @@ func TestRunReplayWithinWindow(t *testing.T) {
 	}
 	line := signedLine(t, priv, freshPayload("cat "+f))
 
-	for i := 0; i < 2; i++ {
-		code, out, _ := runWith(t, line)
-		if code != exitOK {
-			t.Errorf("replay %d: exit = %d, want %d (no nonce cache: replay succeeds)", i, code, exitOK)
-		}
-		if !strings.Contains(out, "ok") {
-			t.Errorf("replay %d: stdout = %q, want child output", i, out)
-		}
+	code, out, stderr := runWith(t, line)
+	if code != exitOK || out != "ok\n" {
+		t.Fatalf("first run: exit = %d, stdout = %q, stderr = %q; want 0 and the child output", code, out, stderr)
+	}
+	code, out, stderr = runWith(t, line)
+	if code != exitDataErr || out != "" || stderr != "gate: "+sigwire.GateDenyReplay+"\n" {
+		t.Fatalf("replay: exit = %d, stdout = %q, stderr = %q; want 65, no output and the replay line", code, out, stderr)
 	}
 }
 
