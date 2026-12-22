@@ -117,7 +117,7 @@ func treeGateBytes(t *testing.T) []byte {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gate")
 	stageNativeGateBinary(t, path)
-	return readFile(t, path)
+	return mustRead(t, path)
 }
 
 type installedGate struct{ dir, binary, home string }
@@ -245,7 +245,7 @@ func TestOldGatesAcceptTheSignersUpdateEnvelope(t *testing.T) {
 			if code != 65 || stdout != "" || stderr != want {
 				t.Fatalf("wrong binary: exit %d stdout %q stderr %q; want 65 and %q", code, stdout, stderr, want)
 			}
-			if !bytes.Equal(readFile(t, gate.binary), old.binary) {
+			if !bytes.Equal(mustRead(t, gate.binary), old.binary) {
 				t.Fatal("the refused update changed the installed gate")
 			}
 

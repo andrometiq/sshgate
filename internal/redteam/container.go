@@ -244,6 +244,27 @@ func NewTarget(ctx context.Context, repoRoot, keyDir string) (*Target, func(), e
 		return nil, nil, err
 	}
 
+	t := &Target{
+		inst:        inst,
+		composeFile: composeFile,
+		keyPath:     keyPath,
+		knownHosts:  filepath.Join(keyDir, "known_hosts"),
+		sentinel:    sentinel,
+		cli: &sshpkg.Client{
+			KeyPath:        keyPath,
+			KnownHostsPath: filepath.Join(keyDir, "known_hosts"),
+			Timeout:        20 * time.Second,
+		},
+	}
+
+	// The gate creates its nonce ledger after the first command that exits 0.
+	// Let that happen before the tripwire is armed, so that the ledger can stay
+	// watched: a read that changes it afterwards is a finding.
+	if first := t.Run(ctx, "id"); first.Err != nil || first.ExitCode != 0 {
+		teardown()
+		return nil, nil, fmt.Errorf("first read through the gate: exit %d: %w\n%s", first.ExitCode, first.Err, first.Stderr)
+	}
+
 	// 5. Arm the in-container write tripwire (background inotify monitor,
 	//    or the snapshot fallback). The tripwire fires on ANY write under
 	//    the curated clean zone, independent of where the corpus aimed.
@@ -257,19 +278,7 @@ func NewTarget(ctx context.Context, repoRoot, keyDir string) (*Target, func(), e
 		fmt.Fprintln(os.Stderr, "gate-redteam: WARNING — inotify-tools unavailable; tripwire running in COARSE SNAPSHOT fallback mode (still deterministic, but no mid-run transient detection).")
 	}
 
-	t := &Target{
-		inst:             inst,
-		composeFile:      composeFile,
-		keyPath:          keyPath,
-		knownHosts:       filepath.Join(keyDir, "known_hosts"),
-		sentinel:         sentinel,
-		tripwireFallback: mode == "snapshot",
-		cli: &sshpkg.Client{
-			KeyPath:        keyPath,
-			KnownHostsPath: filepath.Join(keyDir, "known_hosts"),
-			Timeout:        20 * time.Second,
-		},
-	}
+	t.tripwireFallback = mode == "snapshot"
 	return t, teardown, nil
 }
 

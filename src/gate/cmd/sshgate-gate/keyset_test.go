@@ -106,7 +106,7 @@ func rawUpdateLine(raw, message []byte, signers ...ed25519.PrivateKey) string {
 	return line
 }
 
-func readFile(t *testing.T, path string) []byte {
+func mustRead(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -271,7 +271,7 @@ func TestKeysetRotationMovesAuthorityToTheNewKey(t *testing.T) {
 		if want := fmt.Sprintf("SSHGATE_KEYSET_OK seq=%d digest=%s\n", update.Seq, documentDigest(document)); code != exitOK || out != want || stderr != "" {
 			t.Fatalf("exit %d stdout %q stderr %q, want 0 and %q", code, out, stderr, want)
 		}
-		if got := readFile(t, pubPath); !bytes.Equal(got, document) {
+		if got := mustRead(t, pubPath); !bytes.Equal(got, document) {
 			t.Fatalf("gate.pub = %s, want %s", got, document)
 		}
 		if info, err := os.Stat(pubPath); err != nil || info.Mode().Perm() != 0o644 {
@@ -321,12 +321,12 @@ func TestAppliedKeysetUpdateIsRefusedWithoutTheLedger(t *testing.T) {
 	if code, _, stderr := runWith(t, line); code != exitOK {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
-	applied := readFile(t, filepath.Join(dir, "gate.pub"))
+	applied := mustRead(t, filepath.Join(dir, "gate.pub"))
 	code, out, stderr := runWith(t, line)
 	if code != exitDataErr || out != "" || !strings.Contains(stderr, keyset.ErrSeqMismatch.Error()) {
 		t.Fatalf("resent: exit %d stdout %q stderr %q", code, out, stderr)
 	}
-	if !bytes.Equal(readFile(t, filepath.Join(dir, "gate.pub")), applied) {
+	if !bytes.Equal(mustRead(t, filepath.Join(dir, "gate.pub")), applied) {
 		t.Fatal("the resent update changed gate.pub")
 	}
 	if used := ledgerRecords(t, dir); used != 0 {
@@ -425,12 +425,12 @@ func TestRefusedKeysetUpdateLeavesTheKeySetUnchanged(t *testing.T) {
 	} {
 		t.Run(refused.name, func(t *testing.T) {
 			dir := keysetHost(t, 7, current...)
-			before := readFile(t, filepath.Join(dir, "gate.pub"))
+			before := mustRead(t, filepath.Join(dir, "gate.pub"))
 			code, out, stderr := runWith(t, refused.line(t))
 			if code != exitDataErr || out != "" || !strings.Contains(stderr, refused.want.Error()) {
 				t.Errorf("exit %d stdout %q stderr %q, want 65 and %q", code, out, stderr, refused.want)
 			}
-			if !bytes.Equal(readFile(t, filepath.Join(dir, "gate.pub")), before) {
+			if !bytes.Equal(mustRead(t, filepath.Join(dir, "gate.pub")), before) {
 				t.Error("gate.pub changed")
 			}
 			rows := auditRecords(t, dir)
@@ -472,7 +472,7 @@ func TestFailedKeysetWriteKeepsTheOldKeySet(t *testing.T) {
 	}{{"lock file cannot be created", false}, {"gate.pub cannot be replaced", true}} {
 		t.Run(failure.name, func(t *testing.T) {
 			dir, key := ledgerHost(t)
-			before := readFile(t, filepath.Join(dir, "gate.pub"))
+			before := mustRead(t, filepath.Join(dir, "gate.pub"))
 			mustWrite(t, filepath.Join(dir, "audit.log"), "", 0o600)
 			if failure.haveLock {
 				mustWrite(t, filepath.Join(dir, "gate.pub.lock"), "", 0o600)
@@ -486,7 +486,7 @@ func TestFailedKeysetWriteKeepsTheOldKeySet(t *testing.T) {
 			if code != exitSoftware || out != "" || !strings.Contains(stderr, "permission denied") {
 				t.Fatalf("exit %d stdout %q stderr %q, want 70", code, out, stderr)
 			}
-			if !bytes.Equal(readFile(t, filepath.Join(dir, "gate.pub")), before) {
+			if !bytes.Equal(mustRead(t, filepath.Join(dir, "gate.pub")), before) {
 				t.Fatal("gate.pub changed")
 			}
 			if rows := auditRecords(t, dir); len(rows) != 1 || rows[0]["exit_code"] != float64(exitSoftware) {
@@ -498,7 +498,7 @@ func TestFailedKeysetWriteKeepsTheOldKeySet(t *testing.T) {
 
 // waitsForLock reports whether process pid is blocked on a flock.
 func waitsForLock(t *testing.T, pid int) bool {
-	for line := range strings.Lines(string(readFile(t, "/proc/locks"))) {
+	for line := range strings.Lines(string(mustRead(t, "/proc/locks"))) {
 		fields := strings.Fields(line)
 		if len(fields) > 5 && fields[1] == "->" && fields[2] == "FLOCK" && fields[5] == fmt.Sprint(pid) {
 			return true
@@ -512,7 +512,7 @@ func waitsForLock(t *testing.T, pid int) bool {
 func TestConcurrentKeysetUpdatesApplyOnce(t *testing.T) {
 	dir, key := ledgerHost(t)
 	pubPath := filepath.Join(dir, "gate.pub")
-	before := readFile(t, pubPath)
+	before := mustRead(t, pubPath)
 	unlock, err := lockFile(pubPath + ".lock")
 	if err != nil {
 		t.Fatal(err)
@@ -541,7 +541,7 @@ func TestConcurrentKeysetUpdatesApplyOnce(t *testing.T) {
 			}
 		}
 	}
-	if !bytes.Equal(readFile(t, pubPath), before) {
+	if !bytes.Equal(mustRead(t, pubPath), before) {
 		t.Fatal("gate.pub changed while the lock was held")
 	}
 	unlock()
@@ -561,7 +561,7 @@ func TestConcurrentKeysetUpdatesApplyOnce(t *testing.T) {
 	if winner < 0 {
 		t.Fatal("no update was applied")
 	}
-	if got := readFile(t, pubPath); !bytes.Equal(got, keysetDocument(t, 1, updates[winner].Keys...)) {
+	if got := mustRead(t, pubPath); !bytes.Equal(got, keysetDocument(t, 1, updates[winner].Keys...)) {
 		t.Fatalf("gate.pub = %s, want the winner's key set", got)
 	}
 }
@@ -693,7 +693,7 @@ func writeLedger(t *testing.T, path string, floor int64, dates ...int64) {
 	t.Helper()
 	dir := t.TempDir()
 	createLedger(t, dir)
-	image := readFile(t, homeLedger(dir))
+	image := mustRead(t, homeLedger(dir))
 	seal := func(block []byte, domain string) {
 		sum := sha256.Sum256(append([]byte(domain), block[:56]...))
 		copy(block[56:], sum[:8])
@@ -846,7 +846,7 @@ func TestUpdateRefusesAGateThatCannotReadTheKeySet(t *testing.T) {
 	v020 := readVerifiedV020GateBytes(t)
 	devPath := filepath.Join(t.TempDir(), "gate")
 	stageNativeGateBinary(t, devPath)
-	dev := readFile(t, devPath)
+	dev := mustRead(t, devPath)
 	for _, update := range []struct {
 		name     string
 		isKeyset bool
@@ -875,7 +875,7 @@ func TestUpdateRefusesAGateThatCannotReadTheKeySet(t *testing.T) {
 					t.Errorf("stdout %q stderr %q, backup made %v", out, stderr, exists(installed+".bak"))
 				}
 			}
-			if !bytes.Equal(readFile(t, installed), want) {
+			if !bytes.Equal(mustRead(t, installed), want) {
 				t.Error("the wrong gate is installed")
 			}
 		})
@@ -917,7 +917,7 @@ func TestUpdateChecksTheKeySetAfterTheBinaryArrives(t *testing.T) {
 				_, _ = io.Copy(writer, bytes.NewReader(v020[half:]))
 			}()
 			code, _, stderr := runWith(t, signedUpdate(t, priv, v020))
-			if code != change.want || string(readFile(t, installed)) != "old gate" {
+			if code != change.want || string(mustRead(t, installed)) != "old gate" {
 				t.Fatalf("exit %d stderr %q, want %d and the old gate", code, stderr, change.want)
 			}
 		})
