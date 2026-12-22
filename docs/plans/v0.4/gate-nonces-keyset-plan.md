@@ -1719,3 +1719,23 @@ None.
     host at once.
   - **Tests.** The read-only and unlockable rows run the gate in its own process under a seccomp filter
     that answers `EROFS` or `ENOLCK`, so they need no root.
+- **G9 — where the envelope is chosen, and what the signer does not check:**
+  - **One function sets `v`, `ctx` and `kid`:** `(*Daemon).signEnvelopeLocked`, called with custody held
+    and the resolved signer, for local and hosted alike. The v1 envelopes of the local paths still go
+    through `signBytes`, as before.
+  - **The lock scope of each path is unchanged.** A hosted approval is signed under one hold of the
+    lock. A local approval takes it per signature, so a `RotateTo` between two steps gives them
+    different kids; each kid still names the key that signed.
+  - **`HostedCore` does not grow.** `ApprovalV2Minter` asks the core for `SignApprovedV` only for a
+    pickup record. A core without it fails closed with `lifecycle_unavailable`, and is never asked to
+    sign that record as v1. A legacy record still calls `SignApproved`.
+  - **A signer whose `Public()` is not an Ed25519 key** cannot mint v2 (`ErrInvalidSignerPublicKey`,
+    nothing signed). It still mints v1, which never needed the public key.
+  - **`KeysetSig` is an alias of `keyset.UpdateSig`,** so the result goes straight into
+    `keyset.EncodeUpdateLine`. The authority comes first, then the added keys in order.
+  - **`SignKeysetUpdate` does not know the host's current set,** so it signs any well-formed payload:
+    also one that drops the authority's own key, or whose `seq` or time window the gate will refuse. The
+    gate checks these (`VerifyUpdate`). Nothing calls it yet. The approval that must stand in front of
+    it is slice 2b's.
+  - **The hosted matrix** has no v2 reveal or transfer row, because the hosted signer mints neither. The
+    test pins that a pickup reveal and a pickup transfer are refused unsigned.

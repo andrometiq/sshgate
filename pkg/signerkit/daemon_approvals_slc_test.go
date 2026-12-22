@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -218,8 +217,8 @@ func verifySignedEnvelope(t *testing.T, pub ed25519.PublicKey, encoded string) s
 	if err != nil {
 		t.Fatalf("decode envelope: %v", err)
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil || !ed25519.Verify(pub, raw, sig) {
+	message, err := sigwire.SigningBytes(payload)
+	if err != nil || !ed25519.Verify(pub, message, sig) {
 		t.Fatalf("signature does not verify for payload %+v", payload)
 	}
 	return payload

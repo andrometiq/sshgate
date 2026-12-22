@@ -401,8 +401,8 @@ func (m approvalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec a
 		if len(spec.TTLs) != 2 || spec.TTLs[0] <= 0 || spec.TTLs[0] != spec.TTLs[1] || spec.TTLs[0] > transfer.SignatureTTLSeconds {
 			return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 		}
-		send, recv, err := m.daemon.signTransferLegsAt(transfer.SendCommand, transfer.Source.Target.TrustedHostFingerprint,
-			transfer.RecvCommand, transfer.Destination.Target.TrustedHostFingerprint, int64(spec.TTLs[0]), spec.At.Unix())
+		send, recv, err := m.daemon.signTransferLegsAtV(transfer.SendCommand, transfer.Source.Target.TrustedHostFingerprint,
+			transfer.RecvCommand, transfer.Destination.Target.TrustedHostFingerprint, int64(spec.TTLs[0]), spec.At.Unix(), plan.MintAtPickup)
 		if err != nil {
 			return nil, err
 		}
@@ -433,7 +433,7 @@ func (m approvalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec a
 	if ttlIdx != len(spec.TTLs) {
 		return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 	}
-	signatures, err := m.daemon.signAt(commands, spec.At.Unix())
+	signatures, err := m.daemon.signAtV(commands, spec.At.Unix(), plan.MintAtPickup)
 	if err != nil {
 		return nil, err
 	}

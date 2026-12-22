@@ -29,6 +29,7 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/gate"
+	"github.com/karthikeyan5/sshgate/src/keyset"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
@@ -287,6 +288,15 @@ type slcLocalRig struct {
 	principal string
 }
 
+func (r *slcLocalRig) keys(t *testing.T) *keyset.Keyset {
+	t.Helper()
+	keys, err := keyset.FromLegacyPubKey(r.pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys
+}
+
 func newSLCLocalRig(t *testing.T, t0 time.Time, capSeconds int, waitAfterApprove time.Duration, onVoteErr func()) *slcLocalRig {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -537,7 +547,7 @@ func TestSLCPickupEndToEnd(t *testing.T) {
 			t.Errorf("envelope timestamps = {TS:%d Exp:%d}, want {TS:%d Exp:%d}", payload.TS, payload.Exp, wantPickupAt.Unix(), wantPickupAt.Unix()+60)
 		}
 		for _, checkNow := range []time.Time{t0.Add(55 * time.Second), t0.Add(95 * time.Second)} {
-			verified, err := gate.Verify(wires[0], rig.pub, checkNow, []string{rig.hostFP})
+			verified, err := gate.VerifyKeyset(wires[0], rig.keys(t), checkNow, []string{rig.hostFP})
 			if err != nil {
 				t.Errorf("gate.Verify at %v refused pickup envelope: %v", checkNow, err)
 				continue
@@ -546,7 +556,7 @@ func TestSLCPickupEndToEnd(t *testing.T) {
 				t.Errorf("gate.Verify at %v = %+v; want cmd=%q reveal=false net=false", checkNow, verified, cmd)
 			}
 		}
-		if _, err := gate.Verify(wires[0], rig.pub, t0.Add(110*time.Second), []string{rig.hostFP}); !errors.Is(err, gate.ErrExpired) {
+		if _, err := gate.VerifyKeyset(wires[0], rig.keys(t), t0.Add(110*time.Second), []string{rig.hostFP}); !errors.Is(err, gate.ErrExpired) {
 			t.Errorf("gate.Verify at exp (t0+110s) = %v; want ErrExpired", err)
 		}
 	})
@@ -601,14 +611,14 @@ func TestSLCPickupEndToEnd(t *testing.T) {
 		if payload.TS != wantPickupAt.Unix() || payload.Exp-payload.TS != 15 {
 			t.Fatalf("capped envelope = {TS:%d Exp:%d diff:%d}, want TS=%d exp-ts=15", payload.TS, payload.Exp, payload.Exp-payload.TS, wantPickupAt.Unix())
 		}
-		verified, err := gate.Verify(wires[0], rig.pub, t0.Add(60*time.Second), []string{rig.hostFP})
+		verified, err := gate.VerifyKeyset(wires[0], rig.keys(t), t0.Add(60*time.Second), []string{rig.hostFP})
 		if err != nil {
 			t.Fatalf("gate.Verify at t0+60s refused capped envelope: %v", err)
 		}
 		if verified.Cmd != cmd || verified.Reveal || verified.Net {
 			t.Fatalf("gate.Verify at t0+60s = %+v; want cmd=%q reveal=false net=false", verified, cmd)
 		}
-		if _, err := gate.Verify(wires[0], rig.pub, t0.Add(65*time.Second), []string{rig.hostFP}); !errors.Is(err, gate.ErrExpired) {
+		if _, err := gate.VerifyKeyset(wires[0], rig.keys(t), t0.Add(65*time.Second), []string{rig.hostFP}); !errors.Is(err, gate.ErrExpired) {
 			t.Fatalf("gate.Verify at exp (t0+65s) = %v; want ErrExpired", err)
 		}
 	})

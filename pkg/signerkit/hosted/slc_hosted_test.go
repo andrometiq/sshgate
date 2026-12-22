@@ -25,6 +25,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/gate"
+	"github.com/karthikeyan5/sshgate/src/keyset"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -146,6 +147,10 @@ func (f *slcHostedFixture) revokeHTTP(t *testing.T, user, handle string, body an
 func TestHostedPickupClaimFixedClockAndCap(t *testing.T) {
 	t.Parallel()
 	f := newSLCHostedFixture(t, false)
+	keys, err := keyset.FromLegacyPubKey(f.pub)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var rec2 ap.R1
 	var claimAt2 time.Time
 
@@ -192,8 +197,8 @@ func TestHostedPickupClaimFixedClockAndCap(t *testing.T) {
 			t.Fatalf("sig 1 ts/exp = (%d, %d), want (%d, %d)", payload1.TS, payload1.Exp, claimAt1.Unix(), claimAt1.Unix()+60)
 		}
 		step1 := readApproval(t, f.db, 1).Record.Payload.Plan.CommandJob.Steps[0]
-		if cmd, _, err := gate.VerifySigned(resp1.Claim.Signatures[0], f.pub, claimAt1.Add(30*time.Second), []string{step1.Target.TrustedHostFingerprint}); err != nil || cmd != step1.ExactCommand {
-			t.Fatalf("gate verify 1: %q %v", cmd, err)
+		if verified, err := gate.VerifyKeyset(resp1.Claim.Signatures[0], keys, claimAt1.Add(30*time.Second), []string{step1.Target.TrustedHostFingerprint}); err != nil || verified.Cmd != step1.ExactCommand {
+			t.Fatalf("gate verify 1: %q %v", verified.Cmd, err)
 		}
 		// Detail JSON now carries minted_at.
 		d1After := f.getDetail(t, r1.RecordHandle)
@@ -248,10 +253,10 @@ func TestHostedPickupClaimFixedClockAndCap(t *testing.T) {
 			t.Fatalf("capped sig ts=%d, want %d", payload2.TS, claimAt2.Unix())
 		}
 		step2 := rec2.Payload.Plan.CommandJob.Steps[0]
-		if _, _, err := gate.VerifySigned(resp2.Claim.Signatures[0], f.pub, claimAt2.Add(10*time.Second), []string{step2.Target.TrustedHostFingerprint}); err != nil {
+		if _, err := gate.VerifyKeyset(resp2.Claim.Signatures[0], keys, claimAt2.Add(10*time.Second), []string{step2.Target.TrustedHostFingerprint}); err != nil {
 			t.Fatalf("gate verify capped within 15s: %v", err)
 		}
-		if _, _, err := gate.VerifySigned(resp2.Claim.Signatures[0], f.pub, claimAt2.Add(15*time.Second), []string{step2.Target.TrustedHostFingerprint}); err == nil {
+		if _, err := gate.VerifyKeyset(resp2.Claim.Signatures[0], keys, claimAt2.Add(15*time.Second), []string{step2.Target.TrustedHostFingerprint}); err == nil {
 			t.Fatal("gate accepted capped signature at exp")
 		}
 

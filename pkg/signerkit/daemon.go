@@ -61,11 +61,12 @@ type grant struct {
 //
 //   - Key / Signer are read-only after construction.
 //   - The mutable custody state (Lock/Unlock/RotateTo — see custody.go) is
-//     guarded by custodyMu and only ever read through signBytes.
+//     guarded by custodyMu and only ever read through signBytes and signEnvelope.
 //   - Backend.Request is documented as concurrency-safe.
 //   - AuditLog.Write is mutex-protected.
 //
-// Signing identity (resolved per-signature inside signBytes, see custody.go):
+// Signing identity (resolved per-signature in custody.go, by signBytes for v1
+// and signEnvelope for v2):
 // a RotateTo target wins, else the exported Signer (crypto.Signer — a
 // KMS/HSM/agent-backed key never held in process memory), else the exported
 // Key (the legacy raw Ed25519 key); all three nil ⇒ ErrNoSigner. Pinning
@@ -1272,8 +1273,14 @@ func (d *Daemon) signTransferLegs(sendCmd, sendFP, recvCmd, recvFP string, ttl i
 	return d.signTransferLegsAt(sendCmd, sendFP, recvCmd, recvFP, ttl, d.now().Unix())
 }
 
-// signTransferLegsAt signs both legs at the supplied Unix timestamp.
+// signTransferLegsAt signs both legs as v1 at the supplied Unix timestamp.
 func (d *Daemon) signTransferLegsAt(sendCmd, sendFP, recvCmd, recvFP string, ttl, now int64) (send, recv *transferLeg, err error) {
+	return d.signTransferLegsAtV(sendCmd, sendFP, recvCmd, recvFP, ttl, now, false)
+}
+
+// signTransferLegsAtV is signTransferLegsAt with the envelope version chosen by
+// sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup.
+func (d *Daemon) signTransferLegsAtV(sendCmd, sendFP, recvCmd, recvFP string, ttl, now int64, pickup bool) (send, recv *transferLeg, err error) {
 	signOne := func(cmd, host string) (*transferLeg, error) {
 		nonce, err := newNonce()
 		if err != nil {
@@ -1286,20 +1293,10 @@ func (d *Daemon) signTransferLegsAt(sendCmd, sendFP, recvCmd, recvFP string, ttl
 			Nonce: nonce,
 			Host:  host,
 		}
-		signedBytes, err := jsonMarshal(payload)
-		if err != nil {
-			return nil, fmt.Errorf("marshal payload: %w", err)
-		}
-		// Route through the single custody choke point (C1/C3/C7): Lock
-		// refuses the leg here, and the crypto.Signer seam (crypto.Hash(0))
-		// keeps the file-key bytes identical to the old ed25519.Sign call.
-		sig, err := d.signBytes(signedBytes)
+		// Route through custody (C1/C3/C7), which refuses the leg under Lock.
+		wire, err := d.signEnvelope(payload, pickup)
 		if err != nil {
 			return nil, err
-		}
-		wire, err := sigwire.EncodeSigned(sig, payload)
-		if err != nil {
-			return nil, fmt.Errorf("encode: %w", err)
 		}
 		return &transferLeg{Cmd: cmd, Sig: wire}, nil
 	}
@@ -1500,8 +1497,15 @@ func (d *Daemon) signAll(cmds []signRequestCmd) ([]signResponseSig, error) {
 	return d.signAt(cmds, d.now().Unix())
 }
 
-// signAt signs each command at the supplied Unix timestamp, with its own nonce.
+// signAt signs each command as v1 at the supplied Unix timestamp, with its own
+// nonce.
 func (d *Daemon) signAt(cmds []signRequestCmd, now int64) ([]signResponseSig, error) {
+	return d.signAtV(cmds, now, false)
+}
+
+// signAtV is signAt with each envelope version chosen by
+// sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup.
+func (d *Daemon) signAtV(cmds []signRequestCmd, now int64, pickup bool) ([]signResponseSig, error) {
 	out := make([]signResponseSig, len(cmds))
 	for i, c := range cmds {
 		nonce, err := newNonce()
@@ -1524,25 +1528,11 @@ func (d *Daemon) signAt(cmds []signRequestCmd, now int64) ([]signResponseSig, er
 			Reveal: c.Reveal,
 			Net:    c.Net,
 		}
-		// Sign the exact bytes that DecodeSigned will reconstruct on
-		// the verifier side; sigwire.EncodeSigned + verify.go both go
-		// through json.Marshal of SigPayload, so the byte sequence is
-		// stable.
-		signedBytes, err := jsonMarshal(payload)
-		if err != nil {
-			return nil, fmt.Errorf("marshal payload: %w", err)
-		}
-		// Route through the single custody choke point (C1/C3/C7): Lock
-		// refuses the signature here, and the crypto.Signer seam
-		// (crypto.Hash(0)) keeps the file-key bytes byte-identical to the
-		// old ed25519.Sign call (the phase-0 envelope goldens prove it).
-		sig, err := d.signBytes(signedBytes)
+		// Route through custody (C1/C3/C7), which refuses the signature under
+		// Lock.
+		wire, err := d.signEnvelope(payload, pickup)
 		if err != nil {
 			return nil, err
-		}
-		wire, err := sigwire.EncodeSigned(sig, payload)
-		if err != nil {
-			return nil, fmt.Errorf("encode: %w", err)
 		}
 		out[i] = signResponseSig{Cmd: c.Cmd, Sig: wire}
 	}

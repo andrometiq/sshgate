@@ -16,8 +16,8 @@ import (
 // Instead sign-at-approval routes through the SAME custody choke point
 // (signBytes, custody.go) as the local socket path — so Lock, RotateTo, and
 // the crypto.Signer seam govern hosted signing FOR FREE, and every hosted
-// envelope is byte-identical to a local one and verifies under the same
-// gate.VerifySigned. One signing core, one maintenance surface.
+// envelope is byte-identical to a local one and verifies under the same gate.
+// One signing core, one maintenance surface.
 
 // HostedSignCommand is one approved command the hosted approval engine asks
 // the core to sign. HostKeyFP binds the minted SigPayload.Host to the
@@ -54,17 +54,22 @@ type HostedSignResult struct {
 // SignApproved returns nil and the error — never a partially-filled slice, so a
 // caller cannot ship a subset.
 func (s *Service) SignApproved(cmds []HostedSignCommand, approvedAt time.Time) ([]HostedSignResult, error) {
-	return s.daemon.signApproved(cmds, approvedAt)
+	return s.daemon.signApproved(cmds, approvedAt, false)
 }
 
-func (d *Daemon) signApproved(cmds []HostedSignCommand, approvedAt time.Time) ([]HostedSignResult, error) {
+// SignApprovedV is SignApproved with each envelope version chosen by
+// sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup.
+func (s *Service) SignApprovedV(cmds []HostedSignCommand, at time.Time, pickup bool) ([]HostedSignResult, error) {
+	return s.daemon.signApproved(cmds, at, pickup)
+}
+
+func (d *Daemon) signApproved(cmds []HostedSignCommand, approvedAt time.Time, pickup bool) ([]HostedSignResult, error) {
 	if len(cmds) == 0 {
 		return nil, errors.New("signerkit: no commands to sign")
 	}
 	ts := approvedAt.Unix()
 	maxSecs := int64(sigwire.MaxSigValidity / time.Second)
 	payloads := make([]sigwire.SigPayload, len(cmds))
-	signedPayloads := make([][]byte, len(cmds))
 	for i, c := range cmds {
 		if c.Cmd == "" {
 			return nil, fmt.Errorf("signerkit: commands[%d].cmd is empty", i)
@@ -88,13 +93,6 @@ func (d *Daemon) signApproved(cmds []HostedSignCommand, approvedAt time.Time) ([
 			// left zero — hosted stays fail-closed.
 			Host: c.HostKeyFP,
 		}
-		// Sign the exact bytes the gate reconstructs on verify (both sides go
-		// through the same json.Marshal of SigPayload, so the bytes are stable).
-		signedBytes, err := jsonMarshal(payloads[i])
-		if err != nil {
-			return nil, fmt.Errorf("signerkit: marshal payload for commands[%d]: %w", i, err)
-		}
-		signedPayloads[i] = signedBytes
 	}
 
 	// Resolve custody once and hold it across the whole batch. Lock/RotateTo
@@ -109,13 +107,9 @@ func (d *Daemon) signApproved(cmds []HostedSignCommand, approvedAt time.Time) ([
 
 	out := make([]HostedSignResult, len(cmds))
 	for i, c := range cmds {
-		sig, err := signWithResolved(signer, signedPayloads[i])
+		wire, err := d.signEnvelopeLocked(signer, payloads[i], pickup)
 		if err != nil {
 			return nil, err
-		}
-		wire, err := sigwire.EncodeSigned(sig, payloads[i])
-		if err != nil {
-			return nil, fmt.Errorf("signerkit: encode envelope for commands[%d]: %w", i, err)
 		}
 		out[i] = HostedSignResult{Cmd: c.Cmd, Sig: wire}
 	}

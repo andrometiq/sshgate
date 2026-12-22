@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -36,7 +35,9 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	"github.com/karthikeyan5/sshgate/src/executorwire"
+	"github.com/karthikeyan5/sshgate/src/gate"
 	"github.com/karthikeyan5/sshgate/src/hostkey"
+	"github.com/karthikeyan5/sshgate/src/keyset"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
@@ -555,6 +556,10 @@ func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
 	clientPub := writeTestEd25519Key(t, keyPath, 0o600)
 
 	signerSock, signerPub, mem := startTestSignerSocket(t, base)
+	signerKeys, err := keyset.FromLegacyPubKey(signerPub)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	const (
 		runCmd        = "touch /tmp/c2i-main-test"
@@ -568,20 +573,13 @@ func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
 			t.Errorf("SSH server received unsigned command: %q", wireCmd)
 			return mainGateReply{exit: 65}
 		}
-		sig, payload, err := sigwire.DecodeSigned(wireCmd)
+		_, payload, err := sigwire.DecodeSigned(wireCmd)
 		if err != nil {
 			t.Errorf("decode signed envelope: %v", err)
 			return mainGateReply{exit: 65}
 		}
-		rest := strings.TrimPrefix(wireCmd, "SSHGATE_SIG:")
-		sep := strings.IndexByte(rest, ':')
-		payloadB64 := rest[sep+1:]
-		if sp := strings.IndexByte(payloadB64, ' '); sp >= 0 {
-			payloadB64 = payloadB64[:sp]
-		}
-		rawPayload, err := base64.RawURLEncoding.DecodeString(payloadB64)
-		if err != nil || !ed25519.Verify(signerPub, rawPayload, sig) {
-			t.Errorf("verify signed envelope failed (decode err=%v)", err)
+		if _, err := gate.VerifyKeyset(wireCmd, signerKeys, time.Now(), []string{payload.Host}); err != nil {
+			t.Errorf("verify signed envelope failed: %v", err)
 			return mainGateReply{exit: 77}
 		}
 		switch payload.Cmd {

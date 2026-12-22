@@ -641,6 +641,15 @@ func (e *ApprovalV2Engine) claimOnce(ctx context.Context, key sqlitestore.V2Key,
 	return ap.Answer{}, &ap.CodeError{Code: ap.CodeBusy}
 }
 
+// pickupSigner is what a pickup record needs of the core beyond HostedCore. It
+// is separate so that a v1-only core still serves legacy records; a pickup
+// record on such a core fails closed.
+type pickupSigner interface {
+	SignApprovedV(cmds []signerkit.HostedSignCommand, at time.Time, pickup bool) ([]signerkit.HostedSignResult, error)
+}
+
+var _ pickupSigner = (*signerkit.Service)(nil)
+
 // ApprovalV2Minter adapts the hosted custody choke point without altering v1.
 // Validate the entire plan before signing any leg, including E71's byte checks.
 type ApprovalV2Minter struct{ Core HostedCore }
@@ -687,7 +696,17 @@ func (m ApprovalV2Minter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec
 	if len(commands) == 0 {
 		return []string{}, nil
 	}
-	results, err := m.Core.SignApproved(commands, spec.At)
+	var results []signerkit.HostedSignResult
+	var err error
+	if plan.MintAtPickup {
+		core, ok := m.Core.(pickupSigner)
+		if !ok {
+			return nil, &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
+		}
+		results, err = core.SignApprovedV(commands, spec.At, plan.MintAtPickup)
+	} else {
+		results, err = m.Core.SignApproved(commands, spec.At)
+	}
 	if err != nil {
 		return nil, err
 	}

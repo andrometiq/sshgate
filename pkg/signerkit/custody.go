@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/karthikeyan5/sshgate/src/policy"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // Typed sentinels for the custody + construction surface (C12). They are the
@@ -91,8 +92,9 @@ func (d *Daemon) resolveSignerLocked() (crypto.Signer, error) {
 }
 
 // signBytes mints one Ed25519 signature over msg through the resolved custody
-// identity. It is the SINGLE choke point both local sign sites route through
-// (signAll, signTransferLegs) — so Lock (C1), rotation (C2), the concurrency
+// identity. It is the SINGLE choke point both local sign sites route their v1
+// envelopes through (signAtV, signTransferLegsAtV; for v2 see signEnvelope) —
+// so Lock (C1), rotation (C2), the concurrency
 // guard (C3), and the crypto.Signer seam (C7) apply to every minted signature
 // at once, in one place, rather than being scattered per caller. The remote
 // pass-through path in respond (the carried-verdict branch, len(Signatures)>0)
@@ -119,6 +121,53 @@ func (d *Daemon) signBytes(msg []byte) ([]byte, error) {
 		return nil, err
 	}
 	return signWithResolved(s, msg)
+}
+
+// signEnvelope mints the envelope sigwire.ExpectedEnvelope gives for payload's
+// command. v1 goes through signBytes. v2 names its key, so the key is resolved
+// before the signed bytes exist, under the same read lock (see signBytes).
+func (d *Daemon) signEnvelope(payload sigwire.SigPayload, pickup bool) (string, error) {
+	if version, _ := sigwire.ExpectedEnvelope(payload.Cmd, pickup); version == sigwire.EnvelopeV1 {
+		message, err := sigwire.SigningBytes(payload)
+		if err != nil {
+			return "", fmt.Errorf("signing bytes: %w", err)
+		}
+		signature, err := d.signBytes(message)
+		if err != nil {
+			return "", err
+		}
+		return sigwire.EncodeSigned(signature, payload)
+	}
+	d.custodyMu.RLock()
+	defer d.custodyMu.RUnlock()
+
+	signer, err := d.resolveSignerLocked()
+	if err != nil {
+		return "", err
+	}
+	return d.signEnvelopeLocked(signer, payload, pickup)
+}
+
+// signEnvelopeLocked is signEnvelope for a caller that already holds custodyMu
+// and the signer it resolved, so a v2 kid always names the key that signs.
+func (d *Daemon) signEnvelopeLocked(signer crypto.Signer, payload sigwire.SigPayload, pickup bool) (string, error) {
+	version, signingContext := sigwire.ExpectedEnvelope(payload.Cmd, pickup)
+	if version == sigwire.EnvelopeV2 {
+		publicKey, err := exactEd25519PublicKey(signer)
+		if err != nil {
+			return "", err
+		}
+		payload.V, payload.Ctx, payload.Kid = version, string(signingContext), sigwire.KeyID(publicKey)
+	}
+	message, err := sigwire.SigningBytes(payload)
+	if err != nil {
+		return "", fmt.Errorf("signing bytes: %w", err)
+	}
+	signature, err := signWithResolved(signer, message)
+	if err != nil {
+		return "", err
+	}
+	return sigwire.EncodeSigned(signature, payload)
 }
 
 // SnapshotBaseManifestSigner freezes the current exact Ed25519 public key and
