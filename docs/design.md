@@ -214,8 +214,8 @@ None of these locations can be overridden from the environment.
   find. Reading it repairs nothing, waits for no lock and holds none. The error
   names no path.
 - **Gate downgrade guard (`SSHGATE_GATE_CAPS{keyset1}`):** v0.4+ gate binaries
-  embed the capability marker `SSHGATE_GATE_CAPS{keyset1}` (scanned using
-  `gatever`'s safe-scan rules). While `gate.pub` is in keyset format,
+  embed the capability marker `SSHGATE_GATE_CAPS{keyset1}`, which the gate
+  searches for as those exact bytes anywhere in the binary. While `gate.pub` is in keyset format,
   `SSHGATE_UPDATE` refuses any binary lacking the marker (exit 65, leaving the
   existing gate intact); on a legacy `gate.pub`, any approved binary still
   installs. `gate.pub` is read again after the binary has arrived.
