@@ -301,6 +301,13 @@ test-jail-root:
 	@[ "$$(id -u)" = 0 ] || { echo "test-jail-root: run as root" >&2; exit 1; }
 	@$(jail-runner)
 
+# test-ledger-root runs the nonce ledger on full and read-only ext4, xfs and
+# btrfs images, in a mount namespace of its own so that no mount outlives it.
+.PHONY: test-ledger-root
+test-ledger-root:
+	@[ "$$(id -u)" = 0 ] || { echo "test-ledger-root: run as root" >&2; exit 1; }
+	unshare --mount --propagation private go test -count=1 -timeout=30m -tags=ledgerroot -v -run '^TestLedgerFilesystem' ./src/gate
+
 # MUTATION_REPORT captures a lane; MUTATION_UNION checks two CI lane reports.
 # Optional: JAILMUT_WORKERS (0=auto), JAILMUT_SHARD (K/N), JAILMUT_MERGE_SHARDS (p1,p2,...).
 test-jail-mutate:

@@ -1608,3 +1608,35 @@ None.
     context (`ErrContext`) → `sigwire.ContextFor(cmd)` match (`ErrContext`) →
     `ed25519.Verify` over `sigwire.SigningBytes(payload)` (`ErrBadSig`) → time bounds →
     host-key binding last (`ErrHostMismatch`), and returns zero `Verified` on every failure.
+- **G6 — ledger API, additions to §3.2, and readings of it:**
+  - **API.** `NewLedger(gateDir)` returns a `Ledger` with exported `FallbackRoot` (fixed to
+    `/tmp`), `Now` and `BootTime`, so G7's `fallbackRootFn` and clock seams in package `main` set
+    fields instead of package variables. `Admit(payload)` and `EnsureHome()` (early creation) are
+    the only methods. A floor refusal's `Error()` is already the stderr text after `gate: `.
+    `ErrLedgerUnavailable` carries its cause, so G7 prints the sentinel, not the error.
+  - **For G8:** no status function exists yet. The probe must not use `load`, which rebuilds; and
+    the library folds "unlockable" into its read-only state, so the probe needs its own check.
+  - **Added: a second look at an absent F.** The §3.2 row "home vs unlockable fallback" says both
+    reach F's lock. That is false while F does not exist: the home process ignores the absent F,
+    the unlockable one creates it, and both admit. `TestLedgerInterleavings` finds this at once.
+    So a home admission that found F absent checks F again after its record is durable.
+  - **Added: the creator holds the new file's lock from `link` to `unlink`,** and the mode, link
+    count and size are judged after the lock. Otherwise an opener sees `nlink == 2` for a moment,
+    calls H damaged and refuses for up to 330 s. If a creator is killed exactly there, the next
+    admission that finds the file damaged removes the temp link once it is an hour old.
+  - **Added: a refused rebuild does not raise its own floor.** A full copy-on-write filesystem can
+    move the ctime before it refuses the write, so every attempt would be new damage and nothing
+    would heal. The floor is the ctime before the attempt; the stamp is the ctime after it.
+  - **Any rebuild error means damaged,** `EIO` included. The ctime floor covers the records, and a
+    permanent media error would otherwise exit 70 for ever.
+  - **A ctime with a fraction rounds up** to the next second (still capped at `now`). The kernel's
+    file clock can lag the clock that dated the records by a tick.
+  - **`EBADF` from `flock` on a read-only descriptor counts as `ENOLCK`:** NFS returns it for an
+    exclusive lock on a file opened read-only.
+  - **An F that is read-only or unlockable** is still scanned in home mode; it only cannot be the
+    fallback.
+  - **The magic** is 23 bytes with its NUL; the 24-byte field is padded with a second NUL.
+  - **The FIFO case** makes the `O_RDWR` open fail `EACCES`: on Linux only the `O_RDONLY` reopen of
+    a FIFO blocks.
+  - **The floor property** is tested from `F₀ + 330`, as the §3.2 proof says; §7's `F₀ + 300` is a
+    slip (`ts = F₀ + 1` is still admissible then, and under the floor).

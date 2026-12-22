@@ -57,6 +57,7 @@ All the make targets that run tests or checks:
 | `make e2e` | `preflight test-integration smoke test-journey` | same disposable host as journey | after a large build / before release |
 | `make test-jail` | the read jail's acceptance matrix, non-root lane (§12) | Linux with unprivileged user namespaces that can mount, Landlock, FUSE | any change to the jail or the gate's read path |
 | `make test-jail-root` | the same matrix as root | root on a **disposable** machine | same |
+| `make test-ledger-root` | the nonce ledger (§4.4) on loop-mounted ext4, xfs and btrfs images filled until a 4 KiB write fails, on btrfs where an overwrite needs space (NOCOW refused, and a snapshot), and on a read-only remount | root on a **disposable** machine with loop devices, `mkfs.ext4`, `mkfs.xfs`, `mkfs.btrfs` and `btrfs` (a missing tool fails) | any change to `src/gate/ledger.go` |
 | `make test-jail-mutate MUTATE=<IDs>` | the mutation proof: removes protections and checks a named test catches each (§12) | as `test-jail` (root lane: run it as root) | when you add or touch a jail protection |
 | `make test-srcmut SRCMUT=<IDs>`, `make selftest-srcmut` | overlay-based source-mutation runner and self-tests (`scripts/srcmut/sets/`) | clean HEAD | when adding/changing guarded rules (§13.3) |
 | `make test-fidelity-smoke` | compares jailed and unjailed output of `ps`, `top`, `pgrep`, `ss` | as `test-jail`, plus a reachable Docker daemon and the `sqlite3` and `git` CLIs (a missing tool fails as `SETUP:`) | jail changes |
