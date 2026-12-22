@@ -1,0 +1,8 @@
+{
+  "schema": "sshgate.gate-legacy-fixture.v1",
+  "version": "v0.2.0",
+  "origin_commit": "f09a7ecd89a9b59e17e6c44cf2be22505e27317e",
+  "file": "sshgate-gate-linux-amd64",
+  "sha256": "fe8272cd30f70631f5beeae5e075f8d39bd99cef16dc4eb711b90dec2844207c",
+  "note": "Immutable v0.2.0 release gate binary preserved before v0.4 dist/gate refresh; predates envelope v2, nonce ledger, and versioned key sets."
+}

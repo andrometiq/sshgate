@@ -35,35 +35,47 @@ func legacyGateFixtureDir(t *testing.T) string {
 
 func loadLegacyGateMetadata(t *testing.T) (legacyGateMetadata, string) {
 	t.Helper()
-	dir := legacyGateFixtureDir(t)
+	return loadGateFixtureMetadata(t, legacyGateFixtureDir(t))
+}
+
+func loadGateFixtureMetadata(t *testing.T, dir string) (legacyGateMetadata, string) {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(dir, "metadata.json"))
 	if err != nil {
-		t.Fatalf("read legacy gate metadata.json: %v", err)
+		t.Fatalf("read gate fixture metadata.json in %s: %v", dir, err)
 	}
 	var meta legacyGateMetadata
 	if err := json.Unmarshal(raw, &meta); err != nil {
-		t.Fatalf("parse legacy gate metadata.json: %v", err)
+		t.Fatalf("parse gate fixture metadata.json in %s: %v", dir, err)
 	}
 	if meta.Schema != "sshgate.gate-legacy-fixture.v1" {
-		t.Fatalf("unexpected legacy gate schema %q", meta.Schema)
+		t.Fatalf("unexpected gate fixture schema %q", meta.Schema)
 	}
-	if len(meta.OriginCommit) != 40 || len(meta.SHA256) != 64 || meta.File == "" {
-		t.Fatalf("incomplete legacy gate metadata: %+v", meta)
+	if len(meta.OriginCommit) != 40 || !isLowerHex(meta.OriginCommit) {
+		t.Fatalf("gate fixture origin_commit %q is not 40 lowercase hex characters", meta.OriginCommit)
+	}
+	if len(meta.SHA256) != 64 || !isLowerHex(meta.SHA256) || meta.File == "" {
+		t.Fatalf("incomplete gate fixture metadata: %+v", meta)
 	}
 	return meta, filepath.Join(dir, meta.File)
 }
 
 func readVerifiedLegacyGateBytes(t *testing.T) []byte {
 	t.Helper()
-	meta, binPath := loadLegacyGateMetadata(t)
+	return readVerifiedGateFixtureBytes(t, legacyGateFixtureDir(t))
+}
+
+func readVerifiedGateFixtureBytes(t *testing.T, dir string) []byte {
+	t.Helper()
+	meta, binPath := loadGateFixtureMetadata(t, dir)
 	data, err := os.ReadFile(binPath)
 	if err != nil {
-		t.Fatalf("read legacy gate fixture %s: %v", binPath, err)
+		t.Fatalf("read gate fixture %s: %v", binPath, err)
 	}
 	sum := sha256.Sum256(data)
 	got := hex.EncodeToString(sum[:])
 	if got != meta.SHA256 {
-		t.Fatalf("legacy gate fixture digest mismatch: got %s, metadata wants %s", got, meta.SHA256)
+		t.Fatalf("gate fixture digest mismatch: got %s, metadata wants %s", got, meta.SHA256)
 	}
 	return data
 }

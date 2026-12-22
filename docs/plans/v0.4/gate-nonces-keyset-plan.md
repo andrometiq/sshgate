@@ -1548,4 +1548,12 @@ None.
 
 ## 12. Builder notes
 
-(Filled in by the builder, one entry per step, as in slice 1.)
+- **G2 — shared fixture metadata loader & v0.2.0 helpers:** Parameterized
+  `loadLegacyGateMetadata` and `readVerifiedLegacyGateBytes` in
+  `src/gate/cmd/sshgate-gate/legacy_gate_fixture_test.go` via shared
+  `loadGateFixtureMetadata(t, dir)` and `readVerifiedGateFixtureBytes(t, dir)` helpers
+  (adding 40-char lowercase hex validation on `origin_commit` and 64-char lowercase hex
+  validation on `sha256`), leaving the two pinned legacy tests (`TestLegacyGateFixtureDigest`
+  and `TestLegacyGateFixtureRejectsNetworkWire`) byte-unchanged. Placed
+  `TestV020GateFixtureDigest` alongside `loadV020GateMetadata` and `readVerifiedV020GateBytes`
+  (reusable by G8 and G11) in sibling `src/gate/cmd/sshgate-gate/v020_gate_fixture_test.go`.
