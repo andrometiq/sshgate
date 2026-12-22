@@ -146,8 +146,9 @@ access, an approved signed write, or — for `gate.pub` — a signed
     from `TMPDIR`) keeps signed commands working when the home ledger is
     read-only, unwritable (`EROFS`/`ENOSPC`/`EDQUOT`/`EPERM`), unlockable
     (`ENOLCK`), damaged, or absent and uncreatable. A foreign, non-regular
-    or unreachable fallback file, or a mount at its path, is ignored in home mode
-    so another local user cannot block signed commands.
+    or unreachable fallback file, one whose mode is not `0600`, or a mount at its
+    path, is ignored in home mode so another local user cannot block signed
+    commands.
   - **Replay floors:** three floors protect records lost to restarts, damage, or
     corruption (each refuses `ts ≤ floor + 30 s` and heals within 330 s):
     - **boot floor** (`time.Now() − CLOCK_BOOTTIME`), covering records lost to a
@@ -157,7 +158,8 @@ access, an approved signed write, or — for `gate.pub` — a signed
     - **header floor** (stored in a ledger header — written and `fsync`ed with
       `floor = now` *before* any slot is zeroed during an in-place rebuild of a
       corrupt file, or carrying a persisted damage floor; rewritten to `now` and
-      synced if ahead of `now` after a backward clock step).
+      synced if ahead of `now` after a backward clock step, or stored once in the
+      other ledger if this file cannot be written).
 - `jail` (optional, created automatically on fresh `sshgate add` unless
   `--accept-classifier-only` is passed on a genuine Absent host) — the jail
   pin: reads never run outside the jail, and it sets whether ordinary jailed

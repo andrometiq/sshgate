@@ -1083,6 +1083,18 @@ func TestLedgerForeignFallback(t *testing.T) {
 		{"FUSE file", fuseMount(unix.EACCES, unix.EACCES)},
 		{"broken FUSE directory", fuseMount(unix.EISDIR, unix.EIO)},
 		{"broken FUSE file", fuseMount(unix.EIO, unix.EIO)},
+		// A file of ours that another user moved here, whose lock that user holds.
+		{"ours but not private", func(p *ledgerProcess, path string) error {
+			if err := errors.Join(p.ensure(path), os.Chmod(path, 0o644)); err != nil {
+				return err
+			}
+			held, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			p.t.Cleanup(func() { held.Close() })
+			return unix.Flock(int(held.Fd()), unix.LOCK_EX)
+		}},
 		{"unsearchable root", func(p *ledgerProcess, path string) error {
 			p.hooks.open = failOpen(path, unix.EACCES, false)
 			p.hooks.lstat = failLstat(path, unix.EACCES)
@@ -1122,7 +1134,6 @@ func TestLedgerDamagedFallback(t *testing.T) {
 		damage func(p *ledgerProcess, path string, stat *unix.Stat_t)
 	}{
 		{"wrong size", func(_ *ledgerProcess, _ string, stat *unix.Stat_t) { stat.Size-- }},
-		{"mode 0644", func(_ *ledgerProcess, _ string, stat *unix.Stat_t) { stat.Mode |= 0o044 }},
 		{"two links", func(_ *ledgerProcess, _ string, stat *unix.Stat_t) { stat.Nlink = 2 }},
 		{"home's inode", func(p *ledgerProcess, _ string, stat *unix.Stat_t) {
 			var home unix.Stat_t

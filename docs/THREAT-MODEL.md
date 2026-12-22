@@ -599,7 +599,8 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     unlockable, or damaged (the new fallback starts empty, and a re-persisted
     home damage floor covers only the home file's records). Examples: a manual
     `/tmp` cleaner, an sshd `PrivateTmp` restart, or a container recreated with
-    a persistent home.
+    a persistent home. Changing the fallback file's mode from `0600`, which takes
+    root or the account itself, has the same effect.
   - **(d) Host or disk restored from a snapshot.**
   - **(e) No ledger can be written:** signed commands exit 70 while unsigned
     reads keep working. This requires one of: home ledger absent or damaged with
@@ -614,7 +615,7 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
   - **(f) Another local user pre-creates `/tmp/.sshgate-ledger-<uid>`:** that
     user can cause signed commands to exit 70, **only** while the home ledger is
     unwritable, damaged, or uncreatable. In home mode a foreign or non-regular
-    fallback file is ignored. This is denial of service, not replay.
+    fallback file, or one of ours that is not `0600`, is ignored. This is denial of service, not replay.
   - **(g) More than 4,096 admissions in 360 s:** excess admissions exit 70
     (`nonce ledger full`) until slots expire — a rate limit of 11.3 admissions/s
     sustained per host, not a lockout.

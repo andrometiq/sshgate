@@ -593,6 +593,60 @@ func TestLedgerBackwardClockStep(t *testing.T) {
 		p.mustRefuse(ErrLedgerFloor, "n", p.clock+30)
 		p.mustAdmit("m", p.clock+31)
 	})
+	for _, tc := range []struct {
+		name  string
+		stuck func(p *ledgerProcess) string
+		block func(p *ledgerProcess, path string)
+	}{
+		{"read-only home", (*ledgerProcess).homePath, func(p *ledgerProcess, path string) {
+			p.hooks.open = failOpen(path, unix.EROFS, true)
+		}},
+		{"full home", (*ledgerProcess).homePath, func(p *ledgerProcess, path string) {
+			// Each refused write moves the ctime, as a copy-on-write disk may.
+			ctime := unix.Timespec{Sec: p.clock + 7200}
+			p.hooks.pwrite = func(written string, _ int64, _ []byte) error {
+				if written != path {
+					return nil
+				}
+				ctime.Nsec++
+				return unix.ENOSPC
+			}
+			p.hooks.stat = func(asked string, stat *unix.Stat_t) {
+				if asked == path {
+					stat.Ctim = ctime
+				}
+			}
+		}},
+		{"read-only fallback", (*ledgerProcess).fallbackPath, func(p *ledgerProcess, path string) {
+			p.hooks.open = failOpen(path, unix.EROFS, true)
+		}},
+	} {
+		t.Run("floor that cannot be lowered, "+tc.name, func(t *testing.T) {
+			p := newLedgerProcess(t)
+			path := tc.stuck(p)
+			start := p.clock
+			if path == p.fallbackPath() {
+				p.hooks.open = failCreate(p.GateDir, unix.ENOSPC)
+			}
+			p.mustAdmit("kept", start+31)
+			p.hooks.open = nil
+			p.ensureHome()
+			header := ledgerHeader{floor: start + 7200}.encode()
+			writeLedger(t, path, 0, header[:])
+			tc.block(p, path)
+
+			p.mustRefuse(ErrLedgerFloor, "n", start+30)
+			p.mustRefuse(ErrReplay, "kept", start+31)
+			for _, wait := range []int64{100, 200, 330} {
+				p.clock = start + wait
+				if err := p.admit(fmt.Sprintf("w%d", wait), start+31); err != nil {
+					failEffect(t, "ledger-stuck-floor-follows-now", "Admit %d s later = %v, want admitted", wait, err)
+				}
+				p.mustRefuse(ErrLedgerFloor, "n", start+30)
+				p.mustRefuse(ErrReplay, "kept", start+31)
+			}
+		})
+	}
 	t.Run("damaged file's ctime ahead of now", func(t *testing.T) {
 		p := newLedgerProcess(t)
 		p.ensureHome()

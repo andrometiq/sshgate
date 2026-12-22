@@ -368,6 +368,9 @@ keeps a FIFO from blocking the gate. The object is then exactly one of:
 - **Not ours:** owned by another uid, a symlink (`ELOOP`), a directory, a FIFO, a socket or a
   device. It cannot hold our records. At F's path it is ignored. At H's path it counts as
   damaged, because only the account can place it there (T2b).
+  - At F's path, a file of ours whose mode is not 0600 is also not ours, decided before the
+    lock. The gate never creates such an F, but another local user can move one of our files
+    there and hold its lock (§12, G6).
 - **Absent.**
 
 **Persisting a damage floor.** When a file is damaged, the other file's header records:
@@ -411,7 +414,9 @@ older than one hour.
 
 **Floor rewrite.** On every header read under the lock, a header floor greater than `now` is
 rewritten to `now`, then the header is synced. That only shortens a refusal that a backward
-clock step would otherwise stretch. A failed rewrite still uses `now` for this admission.
+clock step would otherwise stretch. A failed rewrite still uses `now` for this admission. If the
+file cannot be written at all (read-only, unlockable, or refused as in step 5), `now` is stored
+once in the other file, like a damage floor, so the refusal still ends within 330 s.
 
 **`Admit(payload)`** runs after verification (placement in G7). Every `now` it uses is sampled
 under the lock, except the boot floor's.
@@ -1033,12 +1038,13 @@ report it: that is a plan defect.
     `nlink 2`, or a foreign owner via the seam):
     - the admit goes to F, and F's header floor becomes `min(ctime(H), now)` once, with H's stamp;
     - `ts ≤ ctime(H) + 30` is refused and `ts > ctime(H) + 30` is admitted.
-  - **F not ours.** An F with a foreign owner, a symlink, a directory or a FIFO:
+  - **F not ours.** An F with a foreign owner, a mode other than 0600, a symlink, a directory or
+    a FIFO:
     - is ignored in home mode, so a write to a healthy H succeeds, and a FIFO never blocks the
       open;
     - gives `ErrLedgerUnavailable` only when F is needed;
     - F never comes from `TMPDIR`.
-  - **F ours but damaged** (wrong size, mode 0644, `nlink 2`, H's inode, or corrupt with its
+  - **F ours but damaged** (wrong size, `nlink 2`, H's inode, or corrupt with its
     rebuild refused), holding a record of message M:
     - in home mode, F's damage floor is persisted into H once, so M is refused (floor), and a
       second admit does not rewrite H's header again;
@@ -1637,6 +1643,15 @@ None.
     gives `EACCES`, and `EIO` once that user breaks the mount's root inode; `statfs` still tells
     it from our own F with a media error, which refuses. If root closes `/tmp` within 360 s of a
     fallback admission, that is F removed (T2c).
+  - **Ruled after the G6 review: an F of ours that is not 0600 is ignored in home mode.** Before,
+    it was damaged. Another local user who can write to a directory holding a file of ours could
+    move that file to F's path and hold its lock, or keep changing its ctime, and so refuse every
+    signed command while H was healthy. They cannot open a 0600 file. The cost: if root or the
+    account itself changes our F's mode within 360 s of a fallback admission, that is F removed
+    (T2c).
+  - **Ruled after the G6 review: a floor ahead of `now` in a file that cannot be written moves to
+    the other file once.** Using `now` for each admission, as §3.2 said, refused for as long as
+    the clock step.
   - **A ctime with a fraction rounds up** to the next second (still capped at `now`). The kernel's
     file clock can lag the clock that dated the records by a tick.
   - **`EBADF` from `flock` on a read-only descriptor counts as `ENOLCK`:** NFS returns it for an

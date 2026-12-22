@@ -186,12 +186,12 @@ func (l *Ledger) admitOnce(ts int64, digest [32]byte) error {
 }
 
 // admitHome records in the locked home ledger. It returns errUseFallback, with
-// home still locked, when home turns out damaged or refuses the record.
+// home still locked, when home turns out damaged or refuses a write.
 func (l *Ledger) admitHome(home *ledgerFile, ts int64, digest [32]byte) error {
 	if err := home.load(); err != nil {
 		return err
 	}
-	if home.state == ledgerDamaged {
+	if home.state == ledgerDamaged || home.hasStuckFloor {
 		return errUseFallback
 	}
 	fallback, err := l.checkBoth(home, ts, digest)
@@ -200,7 +200,7 @@ func (l *Ledger) admitHome(home *ledgerFile, ts int64, digest [32]byte) error {
 		return err
 	}
 	if err := home.record(digest); err != nil {
-		if isErrno(err, unix.EROFS, unix.ENOSPC, unix.EDQUOT, unix.EPERM) {
+		if isUnwritable(err) {
 			return errUseFallback
 		}
 		return err
@@ -228,8 +228,8 @@ func (l *Ledger) checkBoth(home *ledgerFile, ts int64, digest [32]byte) (*ledger
 	if err := fallback.load(); err != nil {
 		return fallback, err
 	}
-	if fallback.state == ledgerDamaged {
-		if err := home.absorbDamage(fallback); err != nil {
+	if fallback.state == ledgerDamaged || fallback.hasStuckFloor {
+		if err := home.absorbFloor(fallback); err != nil {
 			return fallback, err
 		}
 	}
@@ -238,7 +238,7 @@ func (l *Ledger) checkBoth(home *ledgerFile, ts int64, digest [32]byte) (*ledger
 
 // admitFallback records in the fallback ledger, which must be usable. home is
 // absent, read-only, damaged, not ours, or usable but unwritable; in the last
-// case admitHome has already checked it under the lock still held.
+// case admitHome has already loaded it under the lock still held.
 func (l *Ledger) admitFallback(home *ledgerFile, ts int64, digest [32]byte) error {
 	fallback, err := l.openOrCreate(l.fallbackPath(), home)
 	if err != nil {
@@ -266,8 +266,8 @@ func (l *Ledger) admitFallback(home *ledgerFile, ts int64, digest [32]byte) erro
 			return err
 		}
 	}
-	if home.state == ledgerDamaged || home.state == ledgerNotOurs {
-		if err := fallback.absorbDamage(home); err != nil {
+	if home.state == ledgerDamaged || home.state == ledgerNotOurs || home.hasStuckFloor {
+		if err := fallback.absorbFloor(home); err != nil {
 			return err
 		}
 	}
@@ -384,10 +384,13 @@ type ledgerFile struct {
 	fd     int
 	state  ledgerState
 	stat   unix.Stat_t
-	// changed is the ctime after a failed rebuild, which may itself have moved it.
+	// changed is the ctime after a refused write, which may itself have moved it.
 	changed unix.Timespec
-	header  ledgerHeader
-	slots   []byte
+	// hasStuckFloor means the stored floor is ahead of now and cannot be lowered
+	// in this file.
+	hasStuckFloor bool
+	header        ledgerHeader
+	slots         []byte
 }
 
 func (f *ledgerFile) close() {
@@ -455,8 +458,11 @@ func (f *ledgerFile) openAndLock(home *ledgerFile) error {
 		return err
 	}
 	// Decide these before waiting for a lock: another user may hold the lock of
-	// a file that is not ours, and we hold home's own.
-	if f.stat.Mode&unix.S_IFMT != unix.S_IFREG || f.stat.Uid != uint32(os.Geteuid()) {
+	// a file that is not ours, and we hold home's own. Another user can also move
+	// a file of this user to the fallback path, but can open only one that is not
+	// private, and the gate never creates such a fallback.
+	isPrivate := f.stat.Mode&0o7777 == ledgerPermissions
+	if f.stat.Mode&unix.S_IFMT != unix.S_IFREG || f.stat.Uid != uint32(os.Geteuid()) || home != nil && !isPrivate {
 		f.state = ledgerNotOurs
 		return nil
 	}
@@ -563,8 +569,15 @@ func (f *ledgerFile) load() error {
 	// refuse for as long as the step.
 	if now := f.ledger.Now().Unix(); f.header.floor > now {
 		f.header.floor = now
-		if f.state == ledgerUsable {
-			_ = f.writeHeader()
+		if f.state == ledgerReadOnly {
+			f.hasStuckFloor = true
+		} else if isUnwritable(f.writeHeader()) {
+			f.hasStuckFloor = true
+			var after unix.Stat_t
+			if err := f.ledger.sys.fstat(f.fd, &after); err != nil {
+				return err
+			}
+			f.changed = after.Ctim
 		}
 	}
 	return nil
@@ -599,22 +612,28 @@ func (f *ledgerFile) rebuild() error {
 	return f.ledger.sys.fsync(f.fd)
 }
 
-// absorbDamage stores the floor that covers a damaged file's records in f's
-// header, once per state of that file.
-func (f *ledgerFile) absorbDamage(damaged *ledgerFile) error {
+// absorbFloor stores in f's header the floor of a file that cannot keep it: the
+// ctime of a damaged file, which covers its records, or a stuck floor. It does
+// so once per state of that file.
+func (f *ledgerFile) absorbFloor(other *ledgerFile) error {
 	header := f.header
-	ctime := damaged.stat.Ctim
-	if header.damagedInode != damaged.stat.Ino || header.damagedCtime != ctime.Nano() {
-		// Round up: the kernel's file clock may lag the one that dated the records.
-		seconds := int64(ctime.Sec)
-		if ctime.Nsec > 0 {
-			seconds++
+	ctime := other.stat.Ctim
+	if header.damagedInode != other.stat.Ino || header.damagedCtime != ctime.Nano() {
+		floor := other.header.floor
+		if !other.hasStuckFloor {
+			// Round up: the kernel's file clock may lag the one that dated the records.
+			floor = int64(ctime.Sec)
+			if ctime.Nsec > 0 {
+				floor++
+			}
+			floor = min(floor, f.ledger.Now().Unix())
 		}
-		header.floor = max(header.floor, min(seconds, f.ledger.Now().Unix()))
+		header.floor = max(header.floor, floor)
 	}
-	// Our own failed rebuild may have moved the ctime. Counting that as new
-	// damage would raise the floor on every admission, and so refuse for ever.
-	header.damagedInode, header.damagedCtime = damaged.stat.Ino, damaged.changed.Nano()
+	other.header.floor = 0
+	// Our own refused write may have moved the ctime. Counting that as a new
+	// state would raise the floor on every admission, and so refuse for ever.
+	header.damagedInode, header.damagedCtime = other.stat.Ino, other.changed.Nano()
 	if header == f.header {
 		return nil
 	}
@@ -730,6 +749,12 @@ func ledgerChecksum(domain, body []byte) []byte {
 
 func isEmptySlot(slot []byte) bool {
 	return [ledgerSlotSize]byte(slot) == [ledgerSlotSize]byte{}
+}
+
+// isUnwritable reports whether a filesystem refused a write for good, as
+// opposed to failing it.
+func isUnwritable(err error) bool {
+	return isErrno(err, unix.EROFS, unix.ENOSPC, unix.EDQUOT, unix.EPERM)
 }
 
 func isErrno(err error, wanted ...unix.Errno) bool {
