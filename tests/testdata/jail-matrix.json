@@ -64,6 +64,7 @@
     "src/sigwire/**",
     "src/gatever/**",
     "src/hostkey/**",
+    "src/keyset/**",
     "src/xfer/**",
     "src/xferwire/**",
     "src/mcp/**",
