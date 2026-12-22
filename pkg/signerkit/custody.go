@@ -350,16 +350,13 @@ func (d *Daemon) Unlock(op Operator) error {
 // immediately for every subsequent signature. next must be non-nil (use Lock to
 // disable signing entirely).
 //
-// This is an ATOMIC CUT-OVER, not a dual-accept window (C2): the gate loads
-// exactly ONE public key (gate.LoadPubKey) and VerifySigned takes one, so the
-// signer cannot make gates accept two keys and the library will not fake it.
-// Operational cost: each gate is re-provisioned with the new public key
-// individually, so there is an unavoidable per-gate rejection window (the
-// gate's exit 65/77 class) between the cut-over and re-provisioning during
-// which envelopes minted by the new signer do not yet verify. Zero-downtime
-// rotation would require future gate-side dual-key acceptance — an explicit
-// roadmap deferral, not implemented here. An approval that resolves after the
-// cut-over mints with next; gates not yet re-provisioned reject it. Rotation is
+// This is an ATOMIC CUT-OVER of the signer (C2); it changes no gate. A gate
+// accepts next only once its gate.pub lists that key: a v0.4 gate can hold both
+// keys after a key set update (see SignKeysetUpdate), while a gate with a single
+// legacy key, or an older gate, must be re-provisioned. A gate that does not
+// list next refuses its envelopes with exit 65, so add the key to every gate
+// before cutting over. An approval that resolves after the cut-over mints with
+// next. Rotation is
 // process-memory only and is NOT persisted — the constructed Signer/Key is the
 // durable source, so after cutting over the integrator updates their
 // wiring/config. A held Lock is independent: RotateTo does not clear it, and a
