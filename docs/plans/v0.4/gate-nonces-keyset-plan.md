@@ -1571,3 +1571,24 @@ None.
   - `ValidNonce` requires exactly 22 bytes from `[A-Za-z0-9_-]` (always 16 bytes under
     `RawURLEncoding`) without enforcing zero unused trailing bits, because nonces are signed and
     ledgered as JSON strings rather than decoded to raw bytes (unlike `keyset` `pub` in §3.3).
+- **G4 — `src/keyset` exported API shapes and validation boundary:**
+  - Exported `Format` (`FormatAbsent`, `FormatLegacy`, `FormatKeyset`), `Role` (`RoleSign`,
+    `RoleLease`), `Key{Kid, Role, Pub}` (constructor `NewKey(role, pub)`), and `Keyset{Seq, Keys}`
+    (constructor `FromLegacyPubKey(pub)`). `Load(path)` returns `(nil, FormatAbsent, nil)` on
+    `os.ErrNotExist`, checks regular-file + `0o022` permissions on stat and fstat (preventing
+    FIFO hangs and TOCTOU), and delegates to `Parse(data) (*Keyset, Format, error)`.
+  - `Canonical() ([]byte, error)` and `Digest(ks *Keyset) (string, error)` (plus method
+    `(ks *Keyset) Digest() (string, error)`) validate `ks` and fail closed on nil/invalid sets;
+    `Lookup(kid) (Key, bool)` and `SignKeys() []Key` return defensive copies of key entries.
+  - `ParseUpdatePayload(raw []byte)` enforces strict JSON (no unknown, duplicate, or
+    case-folded keys; no trailing data) and structural/range validity (`v == 1`, non-empty `host`,
+    `prev_seq <= MaxSeq`, 64 lowercase hex `prev_digest`, `1 <= seq <= MaxSeq`, positive `ts`/`exp`,
+    valid v2 `nonce`, valid `keys`), leaving state-relative checks (`prev_seq == cur.Seq`,
+    `prev_digest == Digest(cur)`, `seq == prev_seq+1`, time window, fixed roles, signatures, and
+    host binding) to `VerifyUpdate`. `VerifyUpdate` re-parses `u.RawPayload` and checks it matches
+    `u.Payload`, verifies all signatures over `sigwire.KeysetSigningBytes(u.RawPayload)` against
+    `cur ∪ new`, checks fixed roles, retained-`sign` authority, added-key possession, state/window
+    bounds, and host binding last.
+  - `BuildUpdatePayload(p)` defaults `V == 0` to `UpdatePayloadVersion` (`1`) and validates all
+    fields (including `seq == prev_seq+1` and `exp - ts <= 300`); `EncodeUpdateLine(rawPayload,
+    sigs)` validates both payload and signatures before emitting the `SSHGATE_KEYSET` line.
