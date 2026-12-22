@@ -843,7 +843,8 @@ New tests may be added to these packages. Existing ones keep their bytes.
 - **B7. `TestJailVerbOneJSONLine`, at G8** (`capability_test.go:51-67,143-146`). The verb line
   gains `sig_v2`, so `decodeVerbLine`'s "twelve keys" becomes thirteen (comment and failure
   text), and the `want` report gains `SigV2: true`. The one-line, fixed-order, no-audit
-  assertions stay.
+  assertions stay. `TestReleaseGateLabelContract` (`make test-jail`) reads the same line from
+  `dist/gate`, so until G13 it accepts a gate without the capability marker only without `sig_v2`.
 
 No other golden, fixture or frozen test changes. If a builder finds one that must, stop and
 report it: that is a plan defect.

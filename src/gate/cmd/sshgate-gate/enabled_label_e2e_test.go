@@ -27,6 +27,12 @@ func verifyEnabledGateLabelContract(t *testing.T, dir, bin string) {
 		t.Fatalf("enabled label contract requires intended_enabled=true and confine.KernelLabelEnabled=true (got %t / %t)",
 			loadIntendedKernelLabelEnabled(t), confine.KernelLabelEnabled)
 	}
+	body, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Until the v0.4 release cut, dist/gate is the v0.2.0 gate.
+	isPreV04 := !readsKeyset(body)
 
 	runDoctor := func(args ...string) (int, doctorReport) {
 		t.Helper()
@@ -60,7 +66,14 @@ func verifyEnabledGateLabelContract(t *testing.T, dir, bin string) {
 		} else if err != nil {
 			t.Fatalf("verb: %v", err)
 		}
-		return code, decodeVerbLine(t, stdout.String())
+		line := stdout.String()
+		if isPreV04 {
+			if strings.Contains(line, "sig_v2") {
+				t.Fatalf("a gate without %s offers v2 signatures: %q", capsMarker, line)
+			}
+			line = strings.Replace(line, `,"reason":`, `,"sig_v2":false,"reason":`, 1)
+		}
+		return code, decodeVerbLine(t, line)
 	}
 
 	runCmd := func(orig string) (int, string, string) {
