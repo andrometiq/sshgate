@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -153,16 +154,23 @@ func (g *xferGate) serve(tcp net.Conn, host sshlib.Signer) {
 	}
 }
 
-// closedPort is a loopback port nothing listens on: a dial is refused.
+// closedPort is a loopback port nothing listens on: a dial is refused. The port
+// stays bound, so that no gate of a parallel test can get it.
 func closedPort(t *testing.T) int {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	_ = listener.Close()
-	return port
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	address, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return address.(*syscall.SockaddrInet4).Port
 }
 
 // gateClient is the MCP's SSH client: a fresh key and a TOFU known_hosts.
@@ -537,7 +545,8 @@ func TestTransfer_RowsT1ToT16(t *testing.T) {
 		}, status: expired, annotation: jobplan.AnnXferRecvWindowClosed, executed: []int{}, verdict: tools.VerdictExpiredUnexecuted,
 			text: []string{jobplan.AnnXferRecvWindowClosed}, conns: sent, execs: sent},
 		{name: "T9 window ends a hung SEND", setup: func(w *xferWorld) {
-			claimHook(w, func() { w.clock.Advance(300*time.Second - approvalplan.K16Margin - 300*time.Millisecond) })
+			// What is left runs in real time and must cover SEND's connection.
+			claimHook(w, func() { w.clock.Advance(300*time.Second - approvalplan.K16Margin - 3*time.Second) })
 			w.src.set(func(string, []byte) gateReply { return gateReply{hang: true} })
 		}, status: expired, annotation: jobplan.AnnXferRecvWindowClosed, executed: []int{}, verdict: tools.VerdictExpiredUnexecuted,
 			text: []string{jobplan.AnnXferRecvWindowClosed}, conns: sent, execs: sent},
