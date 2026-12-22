@@ -1622,13 +1622,21 @@ None.
     So a home admission that found F absent checks F again after its record is durable.
   - **Added: the creator holds the new file's lock from `link` to `unlink`,** and the mode, link
     count and size are judged after the lock. Otherwise an opener sees `nlink == 2` for a moment,
-    calls H damaged and refuses for up to 330 s. If a creator is killed exactly there, the next
-    admission that finds the file damaged removes the temp link once it is an hour old.
+    calls H damaged and refuses for up to 330 s. So whoever gets the lock and still sees two links
+    knows the creator is dead, and removes the temp name with the same inode at once.
   - **Added: a refused rebuild does not raise its own floor.** A full copy-on-write filesystem can
     move the ctime before it refuses the write, so every attempt would be new damage and nothing
     would heal. The floor is the ctime before the attempt; the stamp is the ctime after it.
   - **Any rebuild error means damaged,** `EIO` included. The ctime floor covers the records, and a
     permanent media error would otherwise exit 70 for ever.
+  - **A failed or short read means damaged too,** for the same reason, and the file is not rebuilt.
+    Only `ENOMEM` and `EINTR` stay transient: they say nothing about the file. When H was read
+    without its lock, the floor is its ctime after the read, not at the open.
+  - **An F that can be neither opened nor examined** (§3.2 does not name it) is not ours when the
+    error is `EACCES`, `EPERM` or `ENOTDIR`, or when F is a mount point. Another user's FUSE mount
+    gives `EACCES`, and `EIO` once that user breaks the mount's root inode; `statfs` still tells
+    it from our own F with a media error, which refuses. If root closes `/tmp` within 360 s of a
+    fallback admission, that is F removed (T2c).
   - **A ctime with a fraction rounds up** to the next second (still capped at `now`). The kernel's
     file clock can lag the clock that dated the records by a tick.
   - **`EBADF` from `flock` on a read-only descriptor counts as `ENOLCK`:** NFS returns it for an

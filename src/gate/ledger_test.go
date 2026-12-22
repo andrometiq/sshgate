@@ -26,7 +26,9 @@ import (
 type ledgerHooks struct {
 	open   func(path string, flags int) error
 	stat   func(path string, stat *unix.Stat_t)
+	lstat  func(path string) error
 	flock  func(path string) error
+	pread  func(path string) error
 	pwrite func(path string, offset int64, p []byte) error
 	sync   func(path string) error
 	link   func(temp, path string) error
@@ -92,6 +94,11 @@ func (p *ledgerProcess) wire() {
 		return err
 	}
 	p.sys.lstat = func(path string, stat *unix.Stat_t) error {
+		if p.hooks.lstat != nil {
+			if err := p.hooks.lstat(path); err != nil {
+				return err
+			}
+		}
 		err := real.lstat(path, stat)
 		if err == nil && p.hooks.stat != nil {
 			p.hooks.stat(path, stat)
@@ -105,6 +112,14 @@ func (p *ledgerProcess) wire() {
 			}
 		}
 		return real.flock(fd, how)
+	}
+	p.sys.pread = func(fd int, b []byte, offset int64) (int, error) {
+		if p.hooks.pread != nil {
+			if err := p.hooks.pread(fdPath(fd)); err != nil {
+				return -1, err
+			}
+		}
+		return real.pread(fd, b, offset)
 	}
 	p.sys.pwrite = func(fd int, b []byte, offset int64) (int, error) {
 		if p.hooks.pwrite != nil {

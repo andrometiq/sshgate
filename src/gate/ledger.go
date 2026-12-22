@@ -79,7 +79,9 @@ type ledgerSyscalls struct {
 	close     func(fd int) error
 	fstat     func(fd int, stat *unix.Stat_t) error
 	lstat     func(path string, stat *unix.Stat_t) error
+	statfs    func(path string, stat *unix.Statfs_t) error
 	flock     func(fd int, how int) error
+	pread     func(fd int, p []byte, offset int64) (int, error)
 	pwrite    func(fd int, p []byte, offset int64) (int, error)
 	fsync     func(fd int) error
 	fdatasync func(fd int) error
@@ -100,7 +102,9 @@ func NewLedger(gateDir string) *Ledger {
 			close:     unix.Close,
 			fstat:     unix.Fstat,
 			lstat:     unix.Lstat,
+			statfs:    unix.Statfs,
 			flock:     unix.Flock,
+			pread:     unix.Pread,
 			pwrite:    unix.Pwrite,
 			fsync:     unix.Fsync,
 			fdatasync: unix.Fdatasync,
@@ -297,7 +301,9 @@ func (l *Ledger) ensure(path string) error {
 	if err := l.sys.lstat(path, &existing); !isErrno(err, unix.ENOENT) {
 		return err
 	}
-	l.removeStaleTemps(path)
+	l.removeTemps(path, func(temp os.FileInfo) bool {
+		return l.Now().Sub(temp.ModTime()) > ledgerStaleTemp
+	})
 	temp := ledgerTempPrefix(path) + rand.Text() + ".tmp"
 	fd, err := l.sys.open(temp, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|ledgerOpenFlags, ledgerPermissions)
 	if err != nil {
@@ -313,9 +319,9 @@ func (l *Ledger) ensure(path string) error {
 		return err
 	}
 	// A link lost to a power cut is an empty ledger, which the boot floor covers.
-	if dir, err := os.Open(filepath.Dir(path)); err == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
+	if dir, err := l.sys.open(filepath.Dir(path), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0); err == nil {
+		_ = l.sys.fsync(dir)
+		_ = l.sys.close(dir)
 	}
 	return nil
 }
@@ -345,8 +351,8 @@ func ledgerTempPrefix(path string) string {
 	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".")
 }
 
-// removeStaleTemps removes what creators killed over an hour ago left behind.
-func (l *Ledger) removeStaleTemps(path string) {
+// removeTemps removes the temp names of path whose creator isDead reports.
+func (l *Ledger) removeTemps(path string, isDead func(temp os.FileInfo) bool) {
 	dir := filepath.Dir(path)
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
@@ -354,7 +360,7 @@ func (l *Ledger) removeStaleTemps(path string) {
 		if !strings.HasPrefix(name, ledgerTempPrefix(path)) || !strings.HasSuffix(name, ".tmp") {
 			continue
 		}
-		if info, err := entry.Info(); err == nil && l.Now().Sub(info.ModTime()) > ledgerStaleTemp {
+		if info, err := entry.Info(); err == nil && isDead(info) {
 			_ = unix.Unlink(name)
 		}
 	}
@@ -397,14 +403,8 @@ func (l *Ledger) openOrCreate(path string, home *ledgerFile) (*ledgerFile, error
 	if err != nil {
 		return nil, err
 	}
-	switch file.state {
-	case ledgerAbsent:
-		if l.ensure(path) == nil {
-			return l.open(path, home)
-		}
-	case ledgerDamaged:
-		// A creator killed between link and unlink left a second link.
-		l.removeStaleTemps(path)
+	if file.state == ledgerAbsent && l.ensure(path) == nil {
+		return l.open(path, home)
 	}
 	return file, nil
 }
@@ -444,6 +444,13 @@ func (f *ledgerFile) openAndLock(home *ledgerFile) error {
 	if isErrno(err, unix.ENOENT) {
 		return nil
 	}
+	// A fallback that this user cannot reach holds no records of this user, and
+	// one with a filesystem mounted on it is not the file the gate made there.
+	if err != nil && home != nil && f.fd < 0 &&
+		(isErrno(err, unix.EACCES, unix.EPERM, unix.ENOTDIR) || f.ledger.isMountPoint(f.path)) {
+		f.state = ledgerNotOurs
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -480,10 +487,29 @@ func (f *ledgerFile) openAndLock(home *ledgerFile) error {
 	if !sameInode(&f.stat, &current) {
 		return errPathReplaced
 	}
+	if f.stat.Nlink == 2 {
+		// A creator holds the lock from link to unlink, so this one was killed
+		// between them, and its temp name is the second link. Where locks do not
+		// work it may be alive, but then it only finds the name already gone.
+		if linked, err := os.Lstat(f.path); err == nil {
+			f.ledger.removeTemps(f.path, func(temp os.FileInfo) bool { return os.SameFile(temp, linked) })
+		}
+		if err := sys.fstat(f.fd, &f.stat); err != nil {
+			return err
+		}
+	}
 	if f.stat.Mode&0o7777 != ledgerPermissions || f.stat.Nlink != 1 || f.stat.Size != ledgerFileSize {
 		f.state = ledgerDamaged
 	}
 	return nil
+}
+
+// isMountPoint reports whether path is on another filesystem than its directory.
+// The kernel answers this even for a FUSE mount that shuts this user out.
+func (l *Ledger) isMountPoint(path string) bool {
+	var file, dir unix.Statfs_t
+	return l.sys.statfs(path, &file) == nil && l.sys.statfs(filepath.Dir(path), &dir) == nil &&
+		(file.Type != dir.Type || file.Fsid != dir.Fsid)
 }
 
 func sameInode(a, b *unix.Stat_t) bool {
@@ -505,25 +531,31 @@ func (l *Ledger) lock(fd int) error {
 }
 
 // load reads a usable or read-only file. A corrupt one is rebuilt in place, or
-// becomes damaged if it cannot be; other states are left alone.
+// becomes damaged if it cannot be; so does an unreadable one, which a rebuild
+// might not make readable. Other states are left alone.
 func (f *ledgerFile) load() error {
 	if f.state != ledgerUsable && f.state != ledgerReadOnly {
 		return nil
 	}
 	image := make([]byte, ledgerFileSize)
-	if n, err := unix.Pread(f.fd, image, 0); err != nil {
-		return err
-	} else if n != len(image) {
-		return io.ErrUnexpectedEOF
+	n, err := f.ledger.sys.pread(f.fd, image, 0)
+	if isErrno(err, unix.EINTR, unix.ENOMEM) {
+		return err // says nothing about the file
 	}
-	if !f.decode(image) {
-		if f.state == ledgerReadOnly || f.rebuild() != nil {
+	isReadable := err == nil && n == len(image)
+	if !isReadable || !f.decode(image) {
+		canRebuild := isReadable && f.state == ledgerUsable
+		if !canRebuild || f.rebuild() != nil {
 			f.state, f.header, f.slots = ledgerDamaged, ledgerHeader{}, nil
 			var after unix.Stat_t
 			if err := f.ledger.sys.fstat(f.fd, &after); err != nil {
 				return err
 			}
 			f.changed = after.Ctim
+			if !canRebuild {
+				// An unlocked file may have gained records since it was opened.
+				f.stat = after
+			}
 			return nil
 		}
 	}

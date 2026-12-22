@@ -222,6 +222,11 @@ func TestLedgerCreationNeverReplaces(t *testing.T) {
 // While a creator is between link and unlink, the file has two links.
 func TestLedgerOpenerWaitsOutTheSecondLink(t *testing.T) {
 	p := newLedgerProcess(t)
+	// An opener that cannot list the directory cannot remove the temp name.
+	if err := os.Chmod(p.GateDir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p.GateDir, 0o700) })
 	opener := p.sibling()
 	waiting, done := make(chan struct{}), make(chan error, 1)
 	opener.hooks.flock = func(string) error {
@@ -254,22 +259,81 @@ func TestLedgerOpenerWaitsOutTheSecondLink(t *testing.T) {
 }
 
 func TestLedgerRecoversFromCreatorKilledBeforeUnlink(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		path  func(p *ledgerProcess) string
+		fault func(p *ledgerProcess)
+	}{
+		{"home", (*ledgerProcess).homePath, func(*ledgerProcess) {}},
+		{"fallback", (*ledgerProcess).fallbackPath, func(p *ledgerProcess) {
+			p.hooks.open = failOpen(p.homePath(), unix.EROFS, true)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newLedgerProcess(t)
+			path := tc.path(p)
+			if path == p.fallbackPath() {
+				p.ensureHome()
+			}
+			creator := p.sibling()
+			tc.fault(creator)
+			var dead string
+			creator.hooks.link = func(temp, linked string) error {
+				dead = temp
+				if err := os.Link(temp, linked); err != nil {
+					t.Error(err)
+				}
+				panic(killed{})
+			}
+			creator.admitKilled("m", p.clock)
+			live := ledgerTempPrefix(path) + "live.tmp"
+			if err := os.WriteFile(live, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			tc.fault(p)
+			if err := p.admit("m", p.clock); err != nil {
+				failEffect(t, "ledger-dead-link-kept", "Admit = %v, want admitted at once", err)
+			}
+			if !ledgerHolds(t, path, "m", p.clock) {
+				t.Fatal("the record is not in the dead creator's file")
+			}
+			if !absent(dead) || absent(live) {
+				t.Fatalf("dead temp kept = %v, live temp removed = %v", !absent(dead), absent(live))
+			}
+			p.mustRefuse(ErrReplay, "m", p.clock)
+		})
+	}
+}
+
+// A new file is durable before it has its name, and the name before it is used.
+func TestLedgerCreationIsSynced(t *testing.T) {
 	p := newLedgerProcess(t)
+	var steps []string
+	step := func(what, path string) {
+		if strings.HasSuffix(path, ".tmp") {
+			path = "temp"
+		} else if path == p.GateDir {
+			path = "directory"
+		}
+		steps = append(steps, what+" "+path)
+	}
+	p.hooks.pwrite = func(path string, _ int64, _ []byte) error {
+		step("write", path)
+		return nil
+	}
+	p.hooks.sync = func(path string) error {
+		step("sync", path)
+		return nil
+	}
+	p.hooks.link = func(temp, _ string) error {
+		step("link", temp)
+		return nil
+	}
 	p.ensureHome()
-	temp := filepath.Join(p.GateDir, ".nonces.ledger.dead.tmp")
-	if err := os.Link(p.homePath(), temp); err != nil {
-		t.Fatal(err)
+	if want := []string{"write temp", "sync temp", "link temp", "sync directory"}; !slices.Equal(steps, want) {
+		failEffect(t, "ledger-creation-not-synced", "steps = %q, want %q", steps, want)
 	}
-	p.clock += 3700
-	p.mustAdmit("first", p.clock)
-	if !ledgerHolds(t, p.fallbackPath(), "first", p.clock) || !absent(temp) {
-		t.Fatal("want the first message in the fallback and the stale link removed")
-	}
-	p.mustAdmit("second", p.clock)
-	if !ledgerHolds(t, p.homePath(), "second", p.clock) {
-		t.Fatal("home is still treated as damaged")
-	}
-	p.mustRefuse(ErrReplay, "first", p.clock)
 }
 
 func TestLedgerReplacedWhileLocking(t *testing.T) {
@@ -698,6 +762,108 @@ func TestLedgerDamagedHome(t *testing.T) {
 	})
 }
 
+func TestLedgerUnreadableFile(t *testing.T) {
+	failRead := func(path string, errno unix.Errno) func(string) error {
+		return func(read string) error {
+			if read == path {
+				return errno
+			}
+			return nil
+		}
+	}
+	for _, errno := range []unix.Errno{unix.EIO, unix.EBADMSG, unix.EUCLEAN} {
+		t.Run("home "+unix.ErrnoName(errno), func(t *testing.T) {
+			p := newLedgerProcess(t)
+			ctime := p.clock - 100
+			p.mustAdmit("in home", ctime)
+			before := ledgerImage(t, p.homePath())
+			p.setCtime(p.homePath(), ctime)
+			p.hooks.pread = failRead(p.homePath(), errno)
+			if err := p.admit("m", ctime+31); err != nil {
+				failEffect(t, "ledger-unreadable-home-fatal", "Admit = %v, want admitted in the fallback", err)
+			}
+			p.mustRefuse(ErrLedgerFloor, "in home", ctime)
+			p.mustRefuse(ErrLedgerFloor, "n", ctime+30)
+			if !bytes.Equal(ledgerImage(t, p.homePath()), before) {
+				t.Fatal("an unreadable home ledger was written")
+			}
+			p.hooks.pread = nil
+			p.mustRefuse(ErrReplay, "m", ctime+31)
+		})
+	}
+	t.Run("fallback", func(t *testing.T) {
+		p := newLedgerProcess(t)
+		ctime := p.clock - 100
+		p.hooks.open = failCreate(p.GateDir, unix.ENOSPC)
+		p.mustAdmit("in fallback", ctime)
+		p.hooks.open = nil
+		p.setCtime(p.fallbackPath(), ctime)
+		p.hooks.pread = failRead(p.fallbackPath(), unix.EIO)
+		if err := p.admit("m", ctime+31); err != nil {
+			failEffect(t, "ledger-unreadable-fallback-fatal", "Admit = %v, want admitted in home", err)
+		}
+		if !ledgerHolds(t, p.homePath(), "m", ctime+31) {
+			t.Fatal("the record is not in home")
+		}
+		p.mustRefuse(ErrLedgerFloor, "in fallback", ctime)
+	})
+	t.Run("shorter than its size", func(t *testing.T) {
+		p := newLedgerProcess(t)
+		p.ensureHome()
+		pread := p.sys.pread
+		p.sys.pread = func(fd int, b []byte, offset int64) (int, error) {
+			if fdPath(fd) == p.homePath() {
+				b = b[:4096]
+			}
+			return pread(fd, b, offset)
+		}
+		p.setCtime(p.homePath(), p.clock-100)
+		p.mustAdmit("m", p.clock-69)
+		if !ledgerHolds(t, p.fallbackPath(), "m", p.clock-69) {
+			t.Fatal("the record is not in the fallback")
+		}
+	})
+	for _, errno := range []unix.Errno{unix.ENOMEM, unix.EINTR} {
+		t.Run("transient "+unix.ErrnoName(errno), func(t *testing.T) {
+			p := newLedgerProcess(t)
+			p.ensureHome()
+			p.hooks.pread = failRead(p.homePath(), errno)
+			if err := p.admit("m", p.clock); !errors.Is(err, ErrLedgerUnavailable) || !absent(p.fallbackPath()) {
+				failEffect(t, "ledger-transient-read-falls-back", "Admit = %v, want ErrLedgerUnavailable and no fallback", err)
+			}
+		})
+	}
+	// Another process may record in home after this one opened it unlocked.
+	t.Run("unlocked and written since it was opened", func(t *testing.T) {
+		p := newLedgerProcess(t)
+		p.ensureHome()
+		if err := p.ensure(p.fallbackPath()); err != nil {
+			t.Fatal(err)
+		}
+		ts := p.clock - 60
+		ctime := p.clock - 100
+		p.hooks.stat = func(path string, stat *unix.Stat_t) {
+			if path == p.homePath() {
+				stat.Ctim = unix.Timespec{Sec: ctime}
+			}
+		}
+		p.hooks.flock = func(path string) error {
+			if path == p.homePath() {
+				return unix.ENOLCK
+			}
+			if ctime != p.clock {
+				p.sibling().mustAdmit("m", ts)
+				ctime = p.clock
+			}
+			return nil
+		}
+		p.hooks.pread = failRead(p.homePath(), unix.EIO)
+		if err := p.admit("m", ts); !errors.Is(err, ErrLedgerFloor) {
+			failEffect(t, "ledger-unlocked-stale-ctime", "Admit = %v, want ErrLedgerFloor", err)
+		}
+	})
+}
+
 // The process that held the lock may have recorded a message while this one
 // waited, so the damage floor is the ctime after the wait.
 func TestLedgerLockWaitSeesLaterCtime(t *testing.T) {
@@ -850,6 +1016,44 @@ func within(t *testing.T, marker string, f func()) {
 	}
 }
 
+// fuseMount makes the fallback path answer like a FUSE mount that shuts this
+// user out.
+func fuseMount(open, lstat unix.Errno) func(p *ledgerProcess, path string) error {
+	return func(p *ledgerProcess, path string) error {
+		p.hooks.open = failOpen(path, open, false)
+		p.hooks.lstat = failLstat(path, lstat)
+		statfs := p.sys.statfs
+		p.sys.statfs = func(asked string, stat *unix.Statfs_t) error {
+			if asked == path {
+				*stat = unix.Statfs_t{Type: unix.FUSE_SUPER_MAGIC}
+				return nil
+			}
+			return statfs(asked, stat)
+		}
+		return nil
+	}
+}
+
+func failLstat(path string, errno unix.Errno) func(string) error {
+	return func(asked string) error {
+		if asked == path {
+			return errno
+		}
+		return nil
+	}
+}
+
+// Our own fallback may hold the message even when it cannot be opened now.
+func TestLedgerUnopenableFallbackOfOurs(t *testing.T) {
+	p := newLedgerProcess(t)
+	p.hooks.open = failCreate(p.GateDir, unix.ENOSPC)
+	p.mustAdmit("m", p.clock)
+	p.hooks.open = failOpen(p.fallbackPath(), unix.EIO, false)
+	if err := p.admit("m", p.clock); !errors.Is(err, ErrLedgerUnavailable) {
+		failEffect(t, "ledger-own-fallback-ignored", "Admit = %v, want ErrLedgerUnavailable", err)
+	}
+}
+
 func TestLedgerForeignFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -871,6 +1075,21 @@ func TestLedgerForeignFallback(t *testing.T) {
 			// Opening a FIFO for reading alone is what waits for a writer.
 			p.hooks.open = failOpen(path, unix.EACCES, true)
 			return unix.Mkfifo(path, 0o600)
+		}},
+		{"socket", func(_ *ledgerProcess, path string) error { return unix.Mknod(path, unix.S_IFSOCK|0o600, 0) }},
+		// What the kernel answers for another user's FUSE mount: first EACCES,
+		// then EIO once that user makes the mount's root change its type.
+		{"FUSE directory", fuseMount(unix.EISDIR, unix.EACCES)},
+		{"FUSE file", fuseMount(unix.EACCES, unix.EACCES)},
+		{"broken FUSE directory", fuseMount(unix.EISDIR, unix.EIO)},
+		{"broken FUSE file", fuseMount(unix.EIO, unix.EIO)},
+		{"unsearchable root", func(p *ledgerProcess, path string) error {
+			p.hooks.open = failOpen(path, unix.EACCES, false)
+			p.hooks.lstat = failLstat(path, unix.EACCES)
+			return nil
+		}},
+		{"root is not a directory", func(p *ledgerProcess, path string) error {
+			return errors.Join(os.Remove(p.FallbackRoot), os.WriteFile(p.FallbackRoot, nil, 0o600))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -998,10 +1217,20 @@ func TestLedgerTransientErrors(t *testing.T) {
 			}
 		}},
 		{"EIO on write", func(p *ledgerProcess) {
-			p.hooks.pwrite = func(string, int64, []byte) error { return unix.EIO }
+			p.hooks.pwrite = func(path string, _ int64, _ []byte) error {
+				if path == p.homePath() {
+					return unix.EIO
+				}
+				return nil
+			}
 		}},
 		{"EIO on sync", func(p *ledgerProcess) {
-			p.hooks.sync = func(string) error { return unix.EIO }
+			p.hooks.sync = func(path string) error {
+				if path == p.homePath() {
+					return unix.EIO
+				}
+				return nil
+			}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
