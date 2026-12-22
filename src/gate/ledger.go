@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -82,7 +83,8 @@ type ledgerSyscalls struct {
 	fstat     func(fd int, stat *unix.Stat_t) error
 	lstat     func(path string, stat *unix.Stat_t) error
 	openat2   func(dirfd int, name string, how *unix.OpenHow) (int, error)
-	mountinfo func() ([]byte, error)
+	openat    func(dirfd int, name string, flags int, perm uint32) (int, error)
+	fdinfo    func(fd int) ([]byte, error)
 	flock     func(fd int, how int) error
 	pread     func(fd int, p []byte, offset int64) (int, error)
 	pwrite    func(fd int, p []byte, offset int64) (int, error)
@@ -106,7 +108,8 @@ func NewLedger(gateDir string) *Ledger {
 			fstat:     unix.Fstat,
 			lstat:     unix.Lstat,
 			openat2:   unix.Openat2,
-			mountinfo: func() ([]byte, error) { return os.ReadFile("/proc/self/mountinfo") },
+			openat:    unix.Openat,
+			fdinfo:    func(fd int) ([]byte, error) { return os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", fd)) },
 			flock:     unix.Flock,
 			pread:     unix.Pread,
 			pwrite:    unix.Pwrite,
@@ -301,12 +304,14 @@ func (l *Ledger) EnsureHome() error {
 // ensure creates a complete, empty ledger at path unless something is already
 // there. It never replaces an existing file.
 func (l *Ledger) ensure(path string) error {
-	var existing unix.Stat_t
-	if err := l.sys.lstat(path, &existing); !isErrno(err, unix.ENOENT) {
+	var stat unix.Stat_t
+	if err := l.statUnopened(path, &stat); isErrno(err, unix.EXDEV) {
+		return nil
+	} else if !isErrno(err, unix.ENOENT) {
 		return err
 	}
-	l.removeTemps(path, func(temp os.FileInfo) bool {
-		return l.Now().Sub(temp.ModTime()) > ledgerStaleTemp
+	l.removeTemps(path, func(temp *unix.Stat_t) bool {
+		return l.Now().Sub(time.Unix(temp.Mtim.Unix())) > ledgerStaleTemp
 	})
 	temp := ledgerTempPrefix(path) + rand.Text() + ".tmp"
 	fd, err := l.sys.open(temp, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|ledgerOpenFlags, ledgerPermissions)
@@ -314,7 +319,10 @@ func (l *Ledger) ensure(path string) error {
 		return err
 	}
 	defer l.sys.close(fd)
-	err = l.publish(fd, temp, path)
+	// A fallback that could not be examined would refuse every later command.
+	if err = l.statUnopened(temp, &stat); err == nil {
+		err = l.publish(fd, temp, path)
+	}
 	_ = unix.Unlink(temp)
 	if isErrno(err, unix.EEXIST) {
 		return nil
@@ -355,16 +363,30 @@ func ledgerTempPrefix(path string) string {
 	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".")
 }
 
-// removeTemps removes the temp names of path whose creator isDead reports.
-func (l *Ledger) removeTemps(path string, isDead func(temp os.FileInfo) bool) {
-	dir := filepath.Dir(path)
-	entries, _ := os.ReadDir(dir)
-	for _, entry := range entries {
-		name := filepath.Join(dir, entry.Name())
-		if !strings.HasPrefix(name, ledgerTempPrefix(path)) || !strings.HasSuffix(name, ".tmp") {
-			continue
+// tempNames lists the temp names of path. It asks nothing about them: another
+// user can mount a filesystem that never answers at such a name in /tmp.
+func tempNames(path string) []string {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil
+	}
+	defer dir.Close()
+	names, _ := dir.Readdirnames(-1)
+	var temps []string
+	for _, name := range names {
+		temp := filepath.Join(filepath.Dir(path), name)
+		if strings.HasPrefix(temp, ledgerTempPrefix(path)) && strings.HasSuffix(temp, ".tmp") {
+			temps = append(temps, temp)
 		}
-		if info, err := entry.Info(); err == nil && isDead(info) {
+	}
+	return temps
+}
+
+// removeTemps removes the temp names of path whose creator isDead reports.
+func (l *Ledger) removeTemps(path string, isDead func(temp *unix.Stat_t) bool) {
+	for _, name := range tempNames(path) {
+		var temp unix.Stat_t
+		if l.statUnopened(name, &temp) == nil && isDead(&temp) {
 			_ = unix.Unlink(name)
 		}
 	}
@@ -505,10 +527,9 @@ func (f *ledgerFile) examine(home *ledgerFile) string {
 // hasTempName reports whether the file still has its creator's temp name, which
 // the creator or the next admission removes.
 func (f *ledgerFile) hasTempName() bool {
-	temps, _ := filepath.Glob(ledgerTempPrefix(f.path) + "*.tmp")
-	return slices.ContainsFunc(temps, func(temp string) bool {
+	return slices.ContainsFunc(tempNames(f.path), func(temp string) bool {
 		var stat unix.Stat_t
-		return f.ledger.sys.lstat(temp, &stat) == nil && sameInode(&stat, &f.stat)
+		return f.ledger.statUnopened(temp, &stat) == nil && sameInode(&stat, &f.stat)
 	})
 }
 
@@ -650,46 +671,66 @@ func (l *Ledger) statUnopened(path string, stat *unix.Stat_t) error {
 	}
 	defer l.sys.close(dir)
 	const flags = unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	fd, err := l.sys.openat2(dir, filepath.Base(path), &unix.OpenHow{Flags: flags, Resolve: unix.RESOLVE_NO_XDEV})
-	if isErrno(err, unix.ENOSYS, unix.EPERM) {
-		// Linux before 5.6, or an old container profile that refuses new calls.
-		if fd, err = l.sys.open(path, flags, 0); err == nil {
-			if err = l.checkNotMounted(path); err != nil {
-				_ = l.sys.close(fd)
-			}
-		}
+	name := filepath.Base(path)
+	fd, err := l.sys.openat2(dir, name, &unix.OpenHow{Flags: flags, Resolve: unix.RESOLVE_NO_XDEV})
+	hasOpenat2 := !isErrno(err, unix.ENOSYS, unix.EPERM, unix.EACCES)
+	if !hasOpenat2 {
+		// Linux before 5.6, or a container profile that refuses the call. A file
+		// that is really out of reach fails here again.
+		fd, err = l.sys.openat(dir, name, flags, 0)
 	}
 	if err != nil {
 		return err
 	}
 	defer l.sys.close(fd)
+	if !hasOpenat2 {
+		// Only this account can mount anything in the gate directory, so there an
+		// unknown mount is no reason to refuse.
+		isHome := filepath.Dir(path) == filepath.Dir(l.homePath())
+		if err := l.checkSameMount(dir, fd); isErrno(err, unix.EXDEV) || err != nil && !isHome {
+			return err
+		}
+	}
 	return l.sys.fstat(fd, stat)
 }
 
-// checkNotMounted returns EXDEV if the mount table has a mount at path. If the
-// table cannot be read, ignoring the file could forget a record and asking it
-// could hang, so that error refuses the command. It hides its errno: an ENOENT
-// from /proc must not pass for an absent file.
-func (l *Ledger) checkNotMounted(path string) error {
-	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+// checkSameMount returns EXDEV if fd is on another mount than dir. A descriptor
+// keeps the mount it was opened on, so one that comes or goes meanwhile is not
+// missed, and the answer is the kernel's, not the mounted filesystem's. If it is
+// not known, ignoring the file could forget a record and asking it could hang,
+// so that error refuses the command.
+func (l *Ledger) checkSameMount(dir, fd int) error {
+	dirMount, err := l.mountID(dir)
 	if err != nil {
-		return fmt.Errorf("mount check: %v", err)
+		return err
 	}
-	table, err := l.sys.mountinfo()
-	if err == nil && len(table) == 0 {
-		err = errors.New("empty mount table")
-	}
+	fileMount, err := l.mountID(fd)
 	if err != nil {
-		return fmt.Errorf("mount check: %v", err)
+		return err
 	}
-	mountPoint := strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`).
-		Replace(filepath.Join(dir, filepath.Base(path)))
-	for line := range strings.Lines(string(table)) {
-		if fields := strings.Split(line, " "); len(fields) > 4 && fields[4] == mountPoint {
-			return unix.EXDEV
-		}
+	if dirMount != fileMount {
+		return unix.EXDEV
 	}
 	return nil
+}
+
+// mountID reads the mnt_id line of fd's fdinfo. Its error hides the errno: an
+// ENOENT from /proc must not pass for an absent file.
+func (l *Ledger) mountID(fd int) (int, error) {
+	info, err := l.sys.fdinfo(fd)
+	if err != nil {
+		return 0, fmt.Errorf("mount check: %v", err)
+	}
+	for line := range strings.Lines(string(info)) {
+		if value, ok := strings.CutPrefix(line, "mnt_id:"); ok && strings.HasSuffix(line, "\n") {
+			id, err := strconv.Atoi(strings.TrimSpace(value))
+			if err != nil {
+				return 0, fmt.Errorf("mount check: %v", err)
+			}
+			return id, nil
+		}
+	}
+	return 0, errors.New("mount check: no mnt_id")
 }
 
 func (f *ledgerFile) openAndLock(home *ledgerFile) error {
@@ -723,9 +764,7 @@ func (f *ledgerFile) openAndLock(home *ledgerFile) error {
 		// A creator holds the lock from link to unlink, so this one was killed
 		// between them, and its temp name is the second link. Where locks do not
 		// work it may be alive, but then it only finds the name already gone.
-		if linked, err := os.Lstat(f.path); err == nil {
-			f.ledger.removeTemps(f.path, func(temp os.FileInfo) bool { return os.SameFile(temp, linked) })
-		}
+		f.ledger.removeTemps(f.path, func(temp *unix.Stat_t) bool { return sameInode(temp, &f.stat) })
 		if err := sys.fstat(f.fd, &f.stat); err != nil {
 			return err
 		}

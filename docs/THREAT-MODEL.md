@@ -609,10 +609,11 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     unlockable, or damaged (the new fallback starts empty, and a re-persisted
     home damage floor covers only the home file's records). Examples: a manual
     `/tmp` cleaner, an sshd `PrivateTmp` restart, or a container recreated with
-    a persistent home. Changing the fallback file's mode from `0600` or mounting
-    something on it, which takes root or the account itself, has the same effect:
-    a fallback file that is not `0600` and a mount are ignored, and the records
-    in the file with them.
+    a persistent home. Changing the fallback file's mode from `0600`, mounting
+    something on it or on `/tmp`, or closing `/tmp` to the account has the same
+    effect: the file is then ignored or out of sight, and the records in it with
+    it. Each takes root or the account itself. Another user's mount under the same
+    name in a `/tmp` that the gate does not see changes nothing.
   - **(d) Host or disk restored from a snapshot.**
   - **(e) No ledger can be written:** signed commands exit 70 while unsigned
     reads keep working. This requires one of: home ledger absent, damaged,
@@ -625,6 +626,9 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     fails `ENOSPC` and if `/tmp` shares that filesystem, fallback does too); or a
     write or sync error (`EIO`) on the home ledger. The fallback does not stand in
     for that error, so one that persists refuses signed commands until it is gone.
+    Where the gate cannot tell a mount from a file (T2(f), last case), it creates
+    no fallback, so there any failure of the home ledger refuses signed commands
+    until the home ledger works again.
     An early-created home ledger keeps working on a full ext4, xfs, or NOCOW btrfs
     filesystem.
   - **(f) Another local user pre-creates `/tmp/.sshgate-ledger-<uid>`:** that
@@ -637,19 +641,20 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     filesystem can answer falsely or never. The mode counts because another user
     can move a file of this account to that path and hold its lock, but can open
     only one that is not private, and the gate never creates such a file. This is
-    denial of service, not replay, except for a missed mount (last case). The two
-    cases that also reach a working home ledger:
+    denial of service, not replay. The two cases that also reach a working home
+    ledger:
     - **A private (`0600`) file of the account that another user moves to that
       path** counts as a damaged ledger of ours. Fresh signatures are refused for
       about 30 s, longer while something keeps changing that file, and there is
-      no usable fallback until it is removed.
+      no usable fallback until it is removed. The other user can be the one who
+      keeps changing it: if the file has a second name in a directory which that
+      user can write, renaming that name is enough.
     - **A host where the gate has no `openat2`** (Linux before 5.6, or a container
-      profile that refuses it). The gate then looks for the mount in
-      `/proc/self/mountinfo`. If that cannot be read, any file at the path refuses
-      signed commands until it is removed; an absent one does not. A mount that
-      comes or goes during the look can be missed. If it is a FUSE mount with
-      `allow_other`, it can then block that admission or pass for our ledger, and
-      so allow a replay while the home ledger is unusable.
+      profile that refuses it) **and cannot read `mnt_id`** in
+      `/proc/self/fdinfo`, where it looks instead. It then cannot tell a mount
+      from a file of ours, so any file at the path, another user's included,
+      refuses signed commands until it is removed. An absent one does not, and
+      the gate does not create one there.
   - **(g) More than 4,096 admissions in 360 s:** excess admissions exit 70
     (`nonce ledger full`) until slots expire — a rate limit of 11.3 admissions/s
     sustained per host, not a lockout.

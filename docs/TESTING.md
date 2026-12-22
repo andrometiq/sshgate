@@ -360,8 +360,9 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   360 s, full-ledger exit 70, corrupt-file rebuild ordering (floor synced before
   zeroing), read-only/unwritable/unlockable/absent/damaged home fallbacks,
   fallback files that are foreign or not mode `0600`, fallback files that cannot be
-  opened (leased, or a running program) and mounts at the fallback path (in a user
-  namespace, skipped where the kernel gives none), each with and without `openat2`,
+  opened (leased, or a running program), mounts at the fallback path and at its temp
+  names (in a user namespace, skipped where the kernel gives none), each with and
+  without `openat2`, `/proc/self/fdinfo` without a usable `mnt_id`,
   backward clock steps, boot floor, transient errors, stall past expiry, early best-effort creation, single-use admission
   across every signed kind, and the read-only `SSHGATE_KEYSET_STATUS` report.
 - `make test-ledger-root` (§0) adds real full and read-only filesystems.

@@ -95,6 +95,18 @@ func (p *ledgerProcess) wire() {
 		}
 		return fd, err
 	}
+	p.sys.openat = func(dirfd int, name string, flags int, perm uint32) (int, error) {
+		if p.hooks.open != nil {
+			if err := p.hooks.open(filepath.Join(fdPath(dirfd), name), flags); err != nil {
+				return -1, err
+			}
+		}
+		fd, err := real.openat(dirfd, name, flags, perm)
+		if err == nil {
+			p.files[fd] = true
+		}
+		return fd, err
+	}
 	p.sys.close = func(fd int) error {
 		delete(p.files, fd)
 		return real.close(fd)

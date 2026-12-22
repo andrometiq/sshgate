@@ -152,9 +152,11 @@ access, an approved signed write, or — for `gate.pub` — a signed
     whose mode is not `0600`, or a mount at its path, is ignored in home mode so
     another local user cannot block signed commands. The gate decides this
     before it opens the file, from an `O_PATH` descriptor: `openat2` with
-    `RESOLVE_NO_XDEV`, or `/proc/self/mountinfo` where `openat2` is missing. The
+    `RESOLVE_NO_XDEV`, or, where `openat2` is missing, the `mnt_id` of the file and
+    of its directory in `/proc/self/fdinfo`. Temp names are examined in the same
+    way, and a fallback that could not be examined later is not created. The
     exceptions (a private file of the account moved there, an unreadable
-    `mountinfo`) are in `THREAT-MODEL.md`, T2(f).
+    `fdinfo`) are in `THREAT-MODEL.md`, T2(f).
   - **Replay floors:** three floors protect records lost to restarts, damage, or
     corruption (each refuses `ts ≤ floor + 30 s` and heals within 330 s):
     - **boot floor** (`time.Now() − CLOCK_BOOTTIME`), covering records lost to a

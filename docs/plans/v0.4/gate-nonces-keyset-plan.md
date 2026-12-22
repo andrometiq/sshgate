@@ -1830,16 +1830,29 @@ None.
     can be neither opened nor examined.
   - **The file that is opened must be the one that was examined.** Otherwise the open starts again, at
     most 3 times, like a file replaced while it was being locked.
-  - **Without `openat2`** (`ENOSYS`, or `EPERM` from an old container profile) F is opened with plain
-    `O_PATH|O_NOFOLLOW`, which asks a mounted filesystem nothing. Then `/proc/self/mountinfo` is
-    searched for the path, and only then is the descriptor examined. Examining the descriptor, not the
-    path, means that a mount made after the search is not asked.
-  - **If `mountinfo` cannot be read,** an absent F stays absent and H works as usual. Any file at the
+  - **Without `openat2`** (`ENOSYS`, or `EPERM` or `EACCES` from a container profile) F is opened with
+    `openat` and `O_PATH|O_NOFOLLOW`, which asks a mounted filesystem nothing. Then the `mnt_id` of
+    F's and of its directory's descriptor are read from `/proc/self/fdinfo`, and only if they are equal
+    is F examined. A real `EACCES` comes back from `openat` and still means not ours.
+    - Both descriptors stay open during both reads, so neither the descriptor numbers nor the mount
+      ids can be reused in between. The ids are compared as numbers from complete lines.
+    - This replaces a search of `/proc/self/mountinfo`, which was wrong in both directions. It missed
+      a mount that was renamed away in time, and the blocked gate then kept H's lock. It also found a
+      mount hidden under a private `/tmp`, so our own F was ignored and a used signature ran again.
+  - **If a `mnt_id` cannot be read,** an absent F stays absent and H works as usual. Any file at the
     path refuses the command with exit 70: it may be our F with the message in it, so ignoring it could
     admit twice, and it may be a mount, so examining it could hang. This lasts until the file is
     removed. A host without `/proc` loses nothing by it: there the gate cannot find its own directory
     either.
-  - **Accepted:** without `openat2`, a mount that comes or goes during that look can be missed (T2f).
+  - **The gate creates no F that it could not examine.** Before the temp file gets F's name, it is
+    examined in the same way. Otherwise one `ENOSPC` on H would leave an F that refuses every later
+    command. The command that needed F exits 70, and H works again as soon as it can be written.
+  - **Temp names are examined in the same way,** and so is the path before a creation: a mount that
+    never answers can sit there too. The names are only listed, never looked up one by one by the
+    directory reader, which does that on filesystems without file types.
+  - **In the gate directory an unknown `mnt_id` does not refuse.** Only the account can mount anything
+    there, so a missing `fdinfo` stops neither the creation of H nor the recovery from a killed
+    creator. A mount that is known to be there counts as an existing file.
   - **The second look at F also happens when F was not ours at the first look.** Then too there was no
     shared lock: the other user can remove the file, and an admission that cannot lock H creates F.
   - **Named in T2, not changed in code:** floors without a clock allowance (a), a lasting `EIO` on H

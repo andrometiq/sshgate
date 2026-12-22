@@ -1043,69 +1043,6 @@
   },
   {
     "id": "P-GNK-LEDGER",
-    "name": "gnk-ledger-mount-table-ignored",
-    "package": "./src/gate",
-    "file": "src/gate/ledger.go",
-    "old": "fields[4] == mountPoint {",
-    "new": "fields[4] == mountPoint && false {",
-    "red": [
-      {
-        "test": "TestLedgerMountAtFallbackPath/readable,_no_openat2",
-        "markers": [
-          "ledger-fallback-mount-trusted"
-        ]
-      },
-      {
-        "test": "TestLedgerMountAtFallbackPath/never_answers,_no_openat2",
-        "markers": [
-          "ledger-fallback-mount-asked"
-        ]
-      }
-    ],
-    "green": [
-      "TestLedgerMountAtFallbackPath/readable,_openat2"
-    ]
-  },
-  {
-    "id": "P-GNK-LEDGER",
-    "name": "gnk-ledger-mount-root-not-resolved",
-    "package": "./src/gate",
-    "file": "src/gate/ledger.go",
-    "old": "dir, err := filepath.EvalSymlinks(filepath.Dir(path))",
-    "new": "dir, err := filepath.Dir(path), error(nil)",
-    "red": [
-      {
-        "test": "TestLedgerMountAtFallbackPath/readable,_no_openat2",
-        "markers": [
-          "ledger-fallback-mount-trusted"
-        ]
-      }
-    ],
-    "green": [
-      "TestLedgerMountAtFallbackPath/readable,_openat2"
-    ]
-  },
-  {
-    "id": "P-GNK-LEDGER",
-    "name": "gnk-ledger-mount-point-not-escaped",
-    "package": "./src/gate",
-    "file": "src/gate/ledger.go",
-    "old": "Replace(filepath.Join(dir, filepath.Base(path)))",
-    "new": "Replace(\"\") + filepath.Join(dir, filepath.Base(path))",
-    "red": [
-      {
-        "test": "TestLedgerMountAtFallbackPath/readable,_no_openat2",
-        "markers": [
-          "ledger-fallback-mount-trusted"
-        ]
-      }
-    ],
-    "green": [
-      "TestLedgerMountAtFallbackPath/readable,_openat2"
-    ]
-  },
-  {
-    "id": "P-GNK-LEDGER",
     "name": "gnk-ledger-fallback-replaced-after-the-look",
     "package": "./src/gate",
     "file": "src/gate/ledger.go",
@@ -1131,11 +1068,137 @@
   },
   {
     "id": "P-GNK-LEDGER",
-    "name": "gnk-ledger-refused-openat2-is-not-ours",
+    "name": "gnk-ledger-mount-id-ignored",
     "package": "./src/gate",
     "file": "src/gate/ledger.go",
-    "old": "if isErrno(err, unix.ENOSYS, unix.EPERM) {",
-    "new": "if isErrno(err, unix.ENOSYS) {",
+    "old": "if dirMount != fileMount {",
+    "new": "if dirMount != fileMount && false {",
+    "red": [
+      {
+        "test": "TestLedgerMountAtFallbackPath/readable,_no_openat2",
+        "markers": [
+          "ledger-fallback-mount-trusted"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/never_answers,_no_openat2",
+        "markers": [
+          "ledger-fallback-mount-asked"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/gone_once_opened,_no_openat2",
+        "markers": [
+          "ledger-fallback-mount-asked"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/readable,_openat2",
+      "TestLedgerMountAtFallbackPath/another_mount_under_the_root,_no_openat2"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-mount-id-compared-in-part",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "strconv.Atoi(strings.TrimSpace(value))",
+    "new": "strconv.Atoi(strings.TrimSpace(value)[:1])",
+    "red": [
+      {
+        "test": "TestLedgerWithoutOpenat2/mounts_2_and_24_differ",
+        "markers": [
+          "ledger-fallback-mount-trusted"
+        ]
+      },
+      {
+        "test": "TestLedgerWithoutOpenat2/mounts_24_and_2_differ",
+        "markers": [
+          "ledger-fallback-mount-trusted"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerWithoutOpenat2/mounts_24_and_42_differ"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-mount-id-cut-short",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "ok && strings.HasSuffix(line, \"\\n\") {",
+    "new": "ok {",
+    "red": [
+      {
+        "test": "TestLedgerWithoutOpenat2/mount_id_cut_short",
+        "markers": [
+          "ledger-unknown-mount-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerWithoutOpenat2/mount_id_absent"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-unknown-mount-errno-escapes",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "return 0, fmt.Errorf(\"mount check: %v\", err)\n\t}\n\tfor line",
+    "new": "return 0, fmt.Errorf(\"mount check: %w\", err)\n\t}\n\tfor line",
+    "red": [
+      {
+        "test": "TestLedgerWithoutOpenat2/mount_id_missing",
+        "markers": [
+          "ledger-unknown-mount-ignored"
+        ]
+      },
+      {
+        "test": "TestLedgerWithoutOpenat2/mount_id_forbidden",
+        "markers": [
+          "ledger-unknown-mount-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerWithoutOpenat2/mount_id_absent"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-unknown-mount-is-none",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "return 0, errors.New(\"mount check: no mnt_id\")",
+    "new": "return 0, nil",
+    "red": [
+      {
+        "test": "TestLedgerWithoutOpenat2/mount_id_absent",
+        "markers": [
+          "ledger-unknown-mount-ignored"
+        ]
+      },
+      {
+        "test": "TestLedgerWithoutOpenat2/mount_id_cut_short",
+        "markers": [
+          "ledger-unknown-mount-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerWithoutOpenat2/mount_id_missing"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-openat2-eperm-is-not-ours",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "isErrno(err, unix.ENOSYS, unix.EPERM, unix.EACCES)",
+    "new": "isErrno(err, unix.ENOSYS, unix.EACCES)",
     "red": [
       {
         "test": "TestLedgerWithoutOpenat2/our_own_file_counts,_EPERM",
@@ -1150,46 +1213,146 @@
   },
   {
     "id": "P-GNK-LEDGER",
-    "name": "gnk-ledger-unknown-mount-errno-escapes",
+    "name": "gnk-ledger-openat2-eacces-is-not-ours",
     "package": "./src/gate",
     "file": "src/gate/ledger.go",
-    "old": "err = errors.New(\"empty mount table\")\n\t}\n\tif err != nil {\n\t\treturn fmt.Errorf(\"mount check: %v\", err)",
-    "new": "err = errors.New(\"empty mount table\")\n\t}\n\tif err != nil {\n\t\treturn fmt.Errorf(\"mount check: %w\", err)",
+    "old": "isErrno(err, unix.ENOSYS, unix.EPERM, unix.EACCES)",
+    "new": "isErrno(err, unix.ENOSYS, unix.EPERM)",
     "red": [
       {
-        "test": "TestLedgerWithoutOpenat2/mount_table_missing",
+        "test": "TestLedgerWithoutOpenat2/our_own_file_counts,_EACCES",
         "markers": [
-          "ledger-unknown-mount-ignored"
-        ]
-      },
-      {
-        "test": "TestLedgerWithoutOpenat2/mount_table_forbidden",
-        "markers": [
-          "ledger-unknown-mount-ignored"
+          "ledger-own-fallback-ignored"
         ]
       }
     ],
     "green": [
-      "TestLedgerWithoutOpenat2/mount_table_empty"
+      "TestLedgerWithoutOpenat2/our_own_file_counts,_ENOSYS"
     ]
   },
   {
     "id": "P-GNK-LEDGER",
-    "name": "gnk-ledger-unknown-mount-is-none",
+    "name": "gnk-ledger-home-needs-mount-id",
     "package": "./src/gate",
     "file": "src/gate/ledger.go",
-    "old": "if err == nil && len(table) == 0 {",
-    "new": "if err == nil && len(table) == 0 && false {",
+    "old": "|| err != nil && !isHome {",
+    "new": "|| err != nil && (!isHome || true) {",
     "red": [
       {
-        "test": "TestLedgerWithoutOpenat2/mount_table_empty",
+        "test": "TestLedgerHomeNeedsNoMountID",
         "markers": [
-          "ledger-unknown-mount-ignored"
+          "ledger-home-needs-mount-id"
         ]
       }
     ],
     "green": [
-      "TestLedgerWithoutOpenat2/mount_table_missing"
+      "TestLedgerWithoutOpenat2/our_own_file_counts,_ENOSYS"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-unexaminable-fallback-created",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if err = l.statUnopened(temp, &stat); err == nil {",
+    "new": "if true {",
+    "red": [
+      {
+        "test": "TestLedgerCreatesNoFallbackItCannotExamine",
+        "markers": [
+          "ledger-unexaminable-fallback-created"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerHomeNeedsNoMountID"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-creation-asks-a-mount",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if err := l.statUnopened(path, &stat); isErrno",
+    "new": "if err := l.sys.lstat(path, &stat); isErrno",
+    "red": [
+      {
+        "test": "TestLedgerMountAtFallbackPath/mounted_before_the_creation,_openat2",
+        "markers": [
+          "ledger-fallback-mount-asked"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/mounted_before_the_creation,_no_openat2",
+        "markers": [
+          "ledger-fallback-mount-asked"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/never_answers,_openat2"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-temp-cleanup-asks-a-mount",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "l.statUnopened(name, &temp) == nil",
+    "new": "l.sys.lstat(name, &temp) == nil",
+    "red": [
+      {
+        "test": "TestLedgerMountAtFallbackPath/temp_name_never_answers,_openat2",
+        "markers": [
+          "ledger-temp-mount-asked"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/temp_name_never_answers,_no_openat2",
+        "markers": [
+          "ledger-temp-mount-asked"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/temp_name_of_a_moved_file_never_answers,_openat2",
+        "markers": [
+          "ledger-temp-mount-asked"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/temp_name_of_a_moved_file_never_answers,_no_openat2",
+        "markers": [
+          "ledger-temp-mount-asked"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/never_answers,_openat2"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-status-asks-a-mount",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "f.ledger.statUnopened(temp, &stat) == nil",
+    "new": "f.ledger.sys.lstat(temp, &stat) == nil",
+    "red": [
+      {
+        "test": "TestLedgerMountAtFallbackPath/temp_name_of_a_moved_file_never_answers,_openat2",
+        "markers": [
+          "ledger-temp-mount-asked"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/temp_name_of_a_moved_file_never_answers,_no_openat2",
+        "markers": [
+          "ledger-temp-mount-asked"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/temp_name_never_answers,_openat2"
     ]
   },
   {
