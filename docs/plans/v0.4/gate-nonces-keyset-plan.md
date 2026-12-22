@@ -1843,7 +1843,8 @@ None.
     path refuses the command with exit 70: it may be our F with the message in it, so ignoring it could
     admit twice, and it may be a mount, so examining it could hang. This lasts until the file is
     removed. A host without `/proc` loses nothing by it: there the gate cannot find its own directory
-    either.
+    either. Linux before 3.15 does lose by it: `fdinfo` has no `mnt_id` there, so any local user can
+    refuse signed commands with a file at the path (T2f).
   - **The gate creates no F that it could not examine.** Before the temp file gets F's name, it is
     examined in the same way. Otherwise one `ENOSPC` on H would leave an F that refuses every later
     command. The command that needed F exits 70, and H works again as soon as it can be written.

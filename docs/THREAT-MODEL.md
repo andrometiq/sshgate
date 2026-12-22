@@ -651,7 +651,8 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
       user can write, renaming that name is enough.
     - **A host where the gate has no `openat2`** (Linux before 5.6, or a container
       profile that refuses it) **and cannot read `mnt_id`** in
-      `/proc/self/fdinfo`, where it looks instead. It then cannot tell a mount
+      `/proc/self/fdinfo`, where it looks instead (Linux before 3.15 has no
+      `mnt_id`, and a sandbox can hide it). It then cannot tell a mount
       from a file of ours, so any file at the path, another user's included,
       refuses signed commands until it is removed. An absent one does not, and
       the gate does not create one there.
