@@ -46,6 +46,20 @@ Implemented on `feat/v0.4-signer-live-control` per [`docs/plans/v0.4/signer-live
 - **Shorter validity caps (SLC-5):** approver preset caps (`{15, 30, 60, 120}` s for pickup execution kinds; `{900, 3600, 14400}` s for grants on Telegram), deciding-quorum minimum, `Held` nominal `effTTL`, Telegram `v:a0`–`v:a3` cap rows, and hosted `request.html` "Valid for" select.
 - **List live and instant revoke (SLC-6, SLC-9, SLC-10):** pure `approvalplan.LiveEntry` after in-memory `Clock`, Telegram `/live` (multi-use per-item `v:k` revoke snapshot) and `/revoke`, hosted SQLite Migration 11 (`idx_approvals_v2_live`), `GET /ui/live`, and `POST /ui/v2/request/{handle}/revoke` (in-transaction fail-closed role check + Cancel's `--require-step-up` and 5-minute grace).
 - **Phase-end gates & docs (S12):** durable Go mutation set `scripts/srcmut/sets/v04-slc.json`, signer-first v0.4 upgrade guide in `docs/install-step-by-step.md`, updated threat model, architecture, hosted README, `CHANGELOG.md`, and `AGENTS.md`. Signers upgrade before clients; no signer downgrade while v0.4 records are live.
+- **Release sequencing (R3):** **slice 1 is not tagged alone** — v0.4 envelope v2 keys off slice 1's `mint_at_pickup` without adding a new draft field (`docs/plans/v0.4/gate-nonces-keyset-plan.md` §9 R3), so slice 1 ships together with slice 2.
+
+### Release v0.4, slice 2: Gate nonce ledger, versioned key set, signing contexts
+
+Status: open. Branch `feat/v0.4-gate-nonces` (stacked on slice 1), tracked in [`docs/plans/v0.4/gate-nonces-keyset-plan.md`](plans/v0.4/gate-nonces-keyset-plan.md) (steps **G1–G13**):
+- **Single-use signatures (B2):** preallocated home slot file (`nonces.ledger`, created early on exit 0) plus `/tmp/.sshgate-ledger-<uid>` fallback, boot/damage/header floors, and post-record expiry re-check. Every admitted v1 and v2 signature runs at most once; full, read-only, or damaged ledgers never lock the operator out and floors heal within 330 s.
+- **Versioned key set (C1/C2):** `gate.pub` supports 1–4 keys (`sign` and reserved `lease` roles) with derived `kid` and monotonic `seq`, updated via `SSHGATE_KEYSET` under `gate.pub.lock` (requiring both authority and possession signatures), probed by `SSHGATE_KEYSET_STATUS`, advertised by `SSHGATE_JAIL`'s `sig_v2: true`, and protected against in-band downgrade by `SSHGATE_GATE_CAPS{keyset1}`.
+- **Domain-separated signing contexts:** envelope v2 signs over `domain(context) ‖ payload` (`exec`, `admin`, `xfer`, `keyset`, reserved `lease`/`manifest`). Pickup exec/xfer steps emit v2; admin verbs (`SSHGATE_UPDATE`, `SSHGATE_REVOKE`), legacy drafts, and legacy socket paths stay v1. Clients refuse pre-v0.4 gates before Submit (`gate_update_required`) and map replay/floor refusals to non-retryable `signature_already_used`.
+- **Gate release cut (G13):** `dist/gate` is regenerated via `make release-gate` only at the v0.4 release cut, after slice 2b and the owner-approved `VERSION` bump.
+
+### Release v0.4, slice 2b: Keyset rotation ceremony
+
+Status: open. Scheduled **after slice 2 and before slice 4** (read-lease verification, which requires enrolling a `lease` key; slice 3 covers signer server inventory and per-client credentials). **v0.4 is not released without slice 2b** (`docs/plans/v0.4/gate-nonces-keyset-plan.md` §9 R9, §11):
+- **Scope:** human-approved `keyset_update` signer approval kind (never grant-signed), Telegram and hosted approval cards, human-only CLI `sshgate keyset init|switch|prune` (with `--force-prune` listing hosts that will need re-keying), per-host updates built from `SSHGATE_KEYSET_STATUS` with the lost-answer reconciliation rule, and retaining the old key until every host has passed the prune. Touches signer records, approval cards, and CLI — not the gate binary — so the fleet takes a single gate update from slice 2.
 
 ### Release v0.3: Tier 3 (`sshgate-signer-server`) release readiness — status 2026-12-21
 
@@ -75,7 +89,8 @@ Any remote SSH relay / hosted HTTP MCP service for key-less web chats remains st
 **Branches.**
 - `main`: post-v0.2.0 trunk (`2a3d823`, including CI/test parallelization).
 - `feat/v0.3-tier3-release`: active v0.3.0 Tier-3 release-readiness branch.
-- `feat/v0.4-signer-live-control`: v0.4 slice 1 (signer live control, S1–S12 complete).
+- `feat/v0.4-signer-live-control`: v0.4 slice 1 (signer live control, S1–S12 complete; not tagged alone).
+- `feat/v0.4-gate-nonces`: v0.4 slice 2 (gate nonce ledger, versioned key set, signing contexts; stacked on slice 1).
 - `feat/v1.2-redactor`: standing local reference branch (never merged/deleted).
 
 **Open owner decisions.**

@@ -265,6 +265,20 @@ If the canonical form legitimately changes, you must hand-recompute the
 envelope, re-verify it against the spec, and edit the `wantGolden` constant.
 Any drift in the encoder breaks this test, which is the intended canary.
 
+**(v0.4 GNK-5) Envelope v2 and keyset goldens.** `src/sigwire/context_test.go`
+adds hand-computed literal goldens (with the same no-update discipline) for:
+
+- one v2 `exec` envelope (`v: 2`, `ctx: "exec"`, 16-char lowercase hex `kid`,
+  22-char base64url `nonce`, with `v`/`ctx`/`kid` `omitempty` so every existing
+  v1 golden in `payload_golden_test.go` re-encodes byte-identically); and
+- one `keyset` signing-byte string (`KeysetSigningBytes`).
+
+It also pins `SigningBytes` domain separation
+(`"sshgate-sig\x00" ‖ ctx ‖ "-v2\x00" ‖ u64be(len(p)) ‖ p`), cross-context
+verification failures (`exec` signature rejected under `xfer`/`admin`/`keyset`),
+strict `DecodeSigned` refusals, `ContextFor` and `ExpectedEnvelope` tables, and
+refusal of v2 payloads by the strict v1 decoder (`OldStrictDecodeV2`).
+
 ---
 
 ## 4. The gate (library + command halves)
@@ -287,11 +301,11 @@ Constants in `main.go` (sysexits-style); each asserted by a named case in
 
 | Code | Constant | Meaning | Example assertion |
 | --- | --- | --- | --- |
-| 0 | `exitOK` | success; empty `SSH_ORIGINAL_COMMAND` prints `SSHGATE_OK` (post-install probe) | `TestRunProbeWithKeyPresent`; `TestRunVerifiedPaths` (valid signed read) |
+| 0 | `exitOK` | success; empty `SSH_ORIGINAL_COMMAND` prints `SSHGATE_OK` (post-install probe); **(v0.4 GNK-5)** `SSHGATE_KEYSET` prints `SSHGATE_KEYSET_OK seq=<n> digest=<hex>`; `SSHGATE_KEYSET_STATUS` prints one JSON status line | `TestRunProbeWithKeyPresent`; `TestRunVerifiedPaths` (valid signed read); `keyset_test.go` |
 | 1 | `exitGeneric` | generic runtime failure / empty inner command | `TestRunSignedWritePassthrough` (empty inner) |
-| 65 | `exitDataErr` (EX_DATAERR) | bad signature, bad envelope, expired sig, validity window too long | `TestRunVerifiedPaths` (bad signature / tampered cmd / expired) |
-| 70 | `exitSoftware` (EX_SOFTWARE) | `gate.pub` unreadable / corrupt / insecure mode | `TestRunPubkeyFailures` (corrupt / insecure-mode) |
-| 77 | `exitNoPermVal` (EX_NOPERM) | write command without a verified `SSHGATE_SIG` prefix; also a read the read jail refuses (stderr says `read jail unavailable`): a damaged pin or a 0.1.x `jail-floor` with no pin, a Failed jail, an Absent jail on a pinned host, or a read that must run confined | `TestRunWriteDenial` (unsigned write); `TestRunReadOnlyMode` (write in read-only); `TestRunReadDeniedDamagedPin`, `TestRunReadLegacyFloorDenies`, `TestRunReadFailedSetupDenies`, `TestRunReadAbsentPinnedDenies`; `TestRunReadJailSetupFailureDenies` (live jail, run by `make test-jail`) |
+| 65 | `exitDataErr` (EX_DATAERR) | bad signature, bad envelope, expired sig, validity window too long; **(v0.4 GNK-5)** signature replay (`gate: signature already used`), ledger floor refusal (`gate: signature predates a ledger reset (boot\|ledger) at <utc>`), unknown `kid` or context/role mismatch, `SSHGATE_KEYSET` validation/signature refusal (leaves `gate.pub` unchanged), or `SSHGATE_UPDATE` downgrade-guard refusal (missing `SSHGATE_GATE_CAPS{keyset1}` on a keyset host) | `TestRunVerifiedPaths` (bad signature / tampered cmd / expired); `TestRunReplayRefused`; `ledger_run_test.go`; `keyset_test.go` |
+| 70 | `exitSoftware` (EX_SOFTWARE) | `gate.pub` unreadable / corrupt / insecure mode; **(v0.4 GNK-5)** corrupt/invalid keyset `gate.pub` (including `SSHGATE_KEYSET_STATUS` load error), `SSHGATE_KEYSET` I/O failure (old file intact), or nonce ledger full (`gate: nonce ledger full`) / unavailable (`gate: nonce ledger unavailable`) | `TestRunPubkeyFailures` (corrupt / insecure-mode); `ledger_run_test.go`; `keyset_test.go` |
+| 77 | `exitNoPermVal` (EX_NOPERM) | write command without a verified `SSHGATE_SIG` prefix; **(v0.4 GNK-5)** `SSHGATE_KEYSET` on a Tier-1 host (absent `gate.pub`, never creates a first key); also a read the read jail refuses (stderr says `read jail unavailable`): a damaged pin or a 0.1.x `jail-floor` with no pin, a Failed jail, an Absent jail on a pinned host, or a read that must run confined | `TestRunWriteDenial` (unsigned write); `TestRunReadOnlyMode` (write in read-only); `keyset_test.go` (Tier-1 refusal); `TestRunReadDeniedDamagedPin`, `TestRunReadLegacyFloorDenies`, `TestRunReadFailedSetupDenies`, `TestRunReadAbsentPinnedDenies`; `TestRunReadJailSetupFailureDenies` (live jail, run by `make test-jail`) |
 | 143 | `exitCancelled` | a signed admin verb, or a read whose jail never started, cancelled before it ran (read deny_reason `cancelled`) | `TestRunReadCancelledBeforeFallback` |
 | 0–255 | passthrough | child's own exit code passed straight through | `TestRunSignedWritePassthrough` (child exits 42 → 42) |
 | 128+signum | passthrough | child killed by signal → `128+signal` | `TestRunSignedWritePassthrough` (SIGTERM → 143) |
@@ -314,12 +328,32 @@ dispatch out of the signed branch.
 
 ### 4.4 Replay semantics
 
-`TestRunReplayWithinWindow` documents that there is **no per-nonce ledger** on
-the gate: the same valid envelope replayed twice within its validity window
-succeeds both times. The replay defense is the short (≤5m) `MaxSigValidity`
-window *plus* the human Telegram approval gating issuance of any signature —
-not server-side nonce tracking. `verify.go` rejects `validity >
-sigwire.MaxSigValidity` with `ErrValidityTooLong` (mapped to exit 65).
+**(v0.4 GNK-5)** Replay is **refused** on v0.4+ gates through the preallocated
+nonce ledger (`src/gate/ledger.go`: `<gateDir>/nonces.ledger`, fallback
+`/tmp/.sshgate-ledger-<uid>` pointed at `t.TempDir()` in tests via
+`fallbackRootFn`, plus boot, damage, and header floors). Every admitted v1 and
+v2 signature is recorded by digest of `sigwire.SigningBytes(payload)` before
+execution, and `now < exp` is re-checked after the record is durable. A second
+presentation exits 65 with `gate: signature already used`; a signature predating
+a boot, damage, or rebuild floor exits 65 with `gate: signature predates a
+ledger reset (boot|ledger) at <utc>`; a full or unavailable ledger exits 70.
+`verify.go` and `verify_keyset.go` also reject `validity > sigwire.MaxSigValidity`
+with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65).
+
+- `TestRunReplayRefused` (`src/gate/cmd/sshgate-gate/run_test.go`, replacing
+  `TestRunReplayWithinWindow` at G7 under bump B1) proves that a valid signed
+  envelope runs once (exit 0), its second presentation exits 65 with
+  `signature already used`, and child output appears only once.
+- The ledger test suites — `src/gate/ledger_test.go`,
+  `src/gate/ledger_linux_test.go`, and
+  `src/gate/cmd/sshgate-gate/ledger_run_test.go` — cover format goldens (header
+  and slot), replay (including expired records), concurrent goroutine and
+  subprocess races, atomic creation and post-lock inode checks, slot reuse at
+  360 s, full-ledger exit 70, corrupt-file rebuild ordering (floor synced before
+  zeroing), read-only/unwritable/unlockable/absent/damaged home fallbacks,
+  foreign-fallback isolation, backward clock steps, boot floor, transient
+  errors, stall past expiry, early best-effort creation, and single-use
+  admission across every signed kind.
 
 ### 4.5 Executor caveat: real `/bin/sh` + coreutils
 
