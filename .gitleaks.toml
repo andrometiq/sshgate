@@ -112,3 +112,13 @@ paths = [
 regexes = [
   '''^SSHGATE_SIG_v1_unique_erase_probe_bytes_9f8e7d6c5b4a$''',
 ]
+
+[[allowlists]]
+description = "Go parameter name after the type 'Keyset' in src/keyset/keyset.go's validateKeyset (trips generic-api-key; no credential). Anchored and path-scoped."
+condition = "AND"
+paths = [
+  '''^src/keyset/keyset\.go$''',
+]
+regexes = [
+  '''^allowLegacySeq0$''',
+]
