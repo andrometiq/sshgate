@@ -18,7 +18,7 @@ type hostCap = capability.Routing
 func (r *Runner) fetchCap(ctx context.Context, alias string, entry registry.Entry) *hostCap {
 	cap, ok := r.cachedCap(alias)
 	if !ok {
-		cap = r.probeCap(ctx, alias, entry).routing
+		cap = r.probeCap(ctx, alias, entry, true).routing
 	}
 	if cap == nil {
 		return nil
@@ -42,8 +42,10 @@ type capProbe struct {
 	answered, sigV2 bool
 }
 
-// probeCap asks the gate and caches the routing it reports.
-func (r *Runner) probeCap(ctx context.Context, alias string, entry registry.Entry) capProbe {
+// probeCap asks the gate and caches the routing it reports. With keepFailure it
+// caches a probe that was not answered as unsupported; without, it leaves the
+// cache alone.
+func (r *Runner) probeCap(ctx context.Context, alias string, entry registry.Entry, keepFailure bool) capProbe {
 	r.capMu.Lock()
 	generation := r.capGeneration[alias]
 	r.capMu.Unlock()
@@ -62,7 +64,7 @@ func (r *Runner) probeCap(ctx context.Context, alias string, entry registry.Entr
 	if r.caps == nil {
 		r.caps = make(map[string]*hostCap)
 	}
-	if r.capGeneration[alias] == generation {
+	if (probe.answered || keepFailure) && r.capGeneration[alias] == generation {
 		r.caps[alias] = probe.routing
 	}
 	return probe
@@ -83,12 +85,12 @@ func (r *Runner) requireSigV2(ctx context.Context, alias string, entry registry.
 	}
 	ctx, cancel := context.WithTimeout(ctx, sigV2ProbeTimeout)
 	defer cancel()
-	probe := r.probeCap(ctx, alias, entry)
+	// A failed check must not answer a network read.
+	probe := r.probeCap(ctx, alias, entry, false)
 	switch {
 	case probe.sigV2:
 		return nil, nil
 	case !probe.answered:
-		r.invalidateCap(alias) // a failed probe must not answer a later network read
 		return nil, nil
 	}
 	return newDenial(VerdictGateUpdateRequired), fmt.Errorf(

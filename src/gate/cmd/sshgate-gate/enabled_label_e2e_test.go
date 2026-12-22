@@ -31,8 +31,15 @@ func verifyEnabledGateLabelContract(t *testing.T, dir, bin string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Until the v0.4 release cut, dist/gate is the v0.2.0 gate.
+	// Until the v0.4 release cut, dist/gate is an older gate.
 	isPreV04 := !readsKeyset(body)
+	version, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isPreV04 && !strings.HasPrefix(string(version), "v0.2.") && !strings.HasPrefix(string(version), "v0.3.") {
+		t.Fatalf("VERSION is %s, but the gate has no %s: run make release-gate", strings.TrimSpace(string(version)), capsMarker)
+	}
 
 	runDoctor := func(args ...string) (int, doctorReport) {
 		t.Helper()
@@ -73,7 +80,11 @@ func verifyEnabledGateLabelContract(t *testing.T, dir, bin string) {
 			}
 			line = strings.Replace(line, `,"reason":`, `,"sig_v2":false,"reason":`, 1)
 		}
-		return code, decodeVerbLine(t, line)
+		verb := decodeVerbLine(t, line)
+		if verb.SigV2 == isPreV04 {
+			t.Fatalf("sig_v2 is %t from a gate that has %s: %t", verb.SigV2, capsMarker, !isPreV04)
+		}
+		return code, verb
 	}
 
 	runCmd := func(orig string) (int, string, string) {
