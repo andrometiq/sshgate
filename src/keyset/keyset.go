@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
@@ -484,8 +483,8 @@ func decodeCanonicalPub(s string) (ed25519.PublicKey, error) {
 }
 
 // decodeStrictJSONObject decodes exactly one JSON object into dst. It refuses
-// non-object top-level values, duplicate keys, non-lowercase (case-folded)
-// keys, unknown fields, and any trailing data after the JSON object.
+// non-object top-level values, duplicate keys, keys outside [a-z_]
+// (case-folded spellings), unknown fields, and any trailing data after the JSON object.
 func decodeStrictJSONObject(data []byte, dst any) error {
 	if err := checkStrictJSONObject(data); err != nil {
 		return err
@@ -559,8 +558,8 @@ func walkJSONObject(dec *json.Decoder) error {
 		if !ok {
 			return errors.New("JSON object key is not a string")
 		}
-		if strings.ToLower(key) != key {
-			return fmt.Errorf("non-lowercase JSON key %q", key)
+		if !plainJSONKey(key) {
+			return fmt.Errorf("JSON key %q is not plain lowercase ASCII", key)
 		}
 		if _, dup := seen[key]; dup {
 			return fmt.Errorf("duplicate JSON key %q", key)
@@ -578,6 +577,19 @@ func walkJSONObject(dec *json.Decoder) error {
 		return errors.New("unterminated JSON object")
 	}
 	return nil
+}
+
+// plainJSONKey reports whether key uses only [a-z_], which covers every field
+// name in this package. encoding/json matches field names by Unicode case
+// folding, so "key\u017f" would otherwise overwrite "keys" while looking like a
+// different key to the duplicate check.
+func plainJSONKey(key string) bool {
+	for i := 0; i < len(key); i++ {
+		if c := key[i]; c != '_' && (c < 'a' || c > 'z') {
+			return false
+		}
+	}
+	return key != ""
 }
 
 func requireJSONEOF(dec *json.Decoder) error {

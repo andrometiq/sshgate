@@ -535,10 +535,10 @@ make verify-repro
 
 Invariants that no step may break: one profile (an unknown `Spec` field or profile is rejected);
 setup failures never run the command, and nothing that reached `X` is retried; signed writes and
-admin verbs are untouched by any jail decision; the gate stays stateless; redaction stays at the
-gate boundary; static pure-Go build (`CGO_ENABLED=0`, no new third-party module); no policy from
-the environment; the signed wire stays v1 with only additive fields an older gate rejects;
-`linux/amd64` only.
+admin verbs are untouched by any jail decision; the jail keeps no state on the host (the v0.4
+slice 2 nonce ledger is separate); redaction stays at the gate boundary; static pure-Go build
+(`CGO_ENABLED=0`, no new third-party module); no policy from the environment; jail work adds only
+additive v1 fields an older gate rejects (v0.4 slice 2 adds envelope v2); `linux/amd64` only.
 
 ### Phase 2: gate wiring
 

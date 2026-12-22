@@ -625,7 +625,7 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     single-use across them. Where `flock` works over NFS, the ledger is shared
     and the invariant holds.
 - **T3 — Cross-purpose reuse is closed.** v1 (`{`), v2 (`sshgate-sig\x00`), and
-  policy manifests (`sshgate-policy\x00`) are first-byte disjoint; v2 contexts
+  policy manifests (`sshgate-policy\x00`) are disjoint by prefix; v2 contexts
   are disjoint by domain tag; `SSHGATE_KEYSET` verifies only under `keyset`;
   `lease` keys sign nothing the gate admits in this slice.
 - **T4 — v1 stays accepted on v0.4 gates, and is single-use there.** v1

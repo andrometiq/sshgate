@@ -706,6 +706,33 @@ func TestParseUpdateLine_AndPayloadRefusals(t *testing.T) {
 		t.Fatalf("test bug: oversizeLine len=%d", len(oversizeLine))
 	}
 
+	// Lines at the 8192-byte limit, padded with JSON whitespace so that only the
+	// byte count separates them. Unpadded base64 cannot give a well-formed line of
+	// exactly 8192 bytes, so the longest one is 8191 and the next is 8193.
+	lineOfLen := func(want int) string {
+		t.Helper()
+		for pad := 0; pad < MaxUpdateLineBytes; pad++ {
+			if len(UpdateVerbPrefix)+base64.RawURLEncoding.EncodedLen(len(validRaw)+pad)+1+len(validSigTok) == want {
+				padded := string(validRaw) + strings.Repeat(" ", pad)
+				return UpdateVerbPrefix + base64.RawURLEncoding.EncodeToString([]byte(padded)) + " " + validSigTok
+			}
+		}
+		t.Fatalf("test bug: no update line of %d bytes", want)
+		return ""
+	}
+	line8191, line8193 := lineOfLen(8191), lineOfLen(8193)
+
+	for name, line := range map[string]string{
+		"exact_8191_bytes": line8191,
+		"eight_signatures": UpdateVerbPrefix + validPayloadB64 + " " + strings.Join(nineToks[:8], " "),
+	} {
+		t.Run("line_ok/"+name, func(t *testing.T) {
+			if _, err := ParseUpdateLine(line); err != nil {
+				t.Fatalf("ParseUpdateLine(%s): %v; want success", name, err)
+			}
+		})
+	}
+
 	// Non-canonical base64url signature (flip an unused trailing bit in the 86th char).
 	nonCanonSig := make([]byte, ed25519.SignatureSize)
 	nonCanonSigB64 := base64.RawURLEncoding.EncodeToString(nonCanonSig)
@@ -721,7 +748,7 @@ func TestParseUpdateLine_AndPayloadRefusals(t *testing.T) {
 		{"duplicate_kid", UpdateVerbPrefix + validPayloadB64 + " " + validSigTok + " " + validSigTok},
 		{"nine_signatures", UpdateVerbPrefix + validPayloadB64 + " " + strings.Join(nineToks, " ")},
 		{"oversize_line", oversizeLine},
-		{"exact_8193_bytes", UpdateVerbPrefix + validPayloadB64 + " " + validSigTok + strings.Repeat(" ", MaxUpdateLineBytes+1-len(UpdateVerbPrefix+validPayloadB64+" "+validSigTok))},
+		{"exact_8193_bytes", line8193},
 		{"double_space", UpdateVerbPrefix + validPayloadB64 + "  " + validSigTok},
 		{"trailing_space", UpdateVerbPrefix + validPayloadB64 + " " + validSigTok + " "},
 		{"trailing_newline", UpdateVerbPrefix + validPayloadB64 + " " + validSigTok + "\n"},
@@ -762,6 +789,8 @@ func TestParseUpdateLine_AndPayloadRefusals(t *testing.T) {
 		{"unknown_field", strings.Replace(string(validRaw), `"v":1,`, `"v":1,"extra":1,`, 1)},
 		{"trailing_data", string(validRaw) + `{}`},
 		{"duplicate_key", strings.Replace(string(validRaw), `"v":1,`, `"v":1,"v":1,`, 1)},
+		{"long_s_keys_key", strings.TrimSuffix(string(validRaw), "}") + fmt.Sprintf(",\"key\u017f\":[%s]}", keyJSON("sign", k1.pub))},
+		{"long_s_host_key", strings.Replace(string(validRaw), `"v":1,`, fmt.Sprintf("\"v\":1,\"ho\u017ft\":%q,", testHostFP), 1)},
 		{"wrong_version", strings.Replace(string(validRaw), `"v":1,`, `"v":2,`, 1)},
 		{"missing_prev_seq", strings.Replace(string(validRaw), `"prev_seq":0,`, ``, 1)},
 		{"empty_host", strings.Replace(string(validRaw), testHostFP, ``, 1)},

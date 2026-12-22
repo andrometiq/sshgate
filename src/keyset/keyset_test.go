@@ -344,6 +344,8 @@ func TestParse_InvalidDocuments(t *testing.T) {
 		{"seq_null", []byte(fmt.Sprintf(`{"format":"sshgate-keyset-v1","seq":null,"keys":[%s]}`, keyJSON("sign", fixedPub1)))},
 		{"seq_float", []byte(fmt.Sprintf(`{"format":"sshgate-keyset-v1","seq":1.5,"keys":[%s]}`, keyJSON("sign", fixedPub1)))},
 		{"duplicate_json_key", []byte(fmt.Sprintf(`{"format":"sshgate-keyset-v1","seq":1,"seq":2,"keys":[%s]}`, keyJSON("sign", fixedPub1)))},
+		{"long_s_seq_key", []byte(fmt.Sprintf(`{"format":"sshgate-keyset-v1","seq":1,"\u017feq":7,"keys":[%s]}`, keyJSON("sign", fixedPub1)))},
+		{"long_s_keys_key", []byte(fmt.Sprintf("{\"format\":\"sshgate-keyset-v1\",\"seq\":1,\"keys\":[%s],\"key\u017f\":[%s]}", keyJSON("sign", fixedPub1), keyJSON("sign", fixedPub1)))},
 		{"case_folded_json_key", []byte(fmt.Sprintf(`{"Format":"sshgate-keyset-v1","seq":1,"keys":[%s]}`, keyJSON("sign", fixedPub1)))},
 		{"top_level_null", []byte(`null`)},
 		{"top_level_array", []byte(`[]`)},
