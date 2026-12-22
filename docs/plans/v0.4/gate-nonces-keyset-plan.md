@@ -1,7 +1,8 @@
 # SSHGate v0.4, slice 2: gate nonce ledger, versioned key set, signing contexts
 
-**Status:** plan r2 (2026-12-22), before any code. r2 folds in two spec checks (one GO WITH
-FIXES, one NO-GO) and the orchestrator's 20 rulings; see the r1 → r2 change list.
+**Status:** plan r3 (2026-12-22), before any code. r2 folded in two spec checks and the
+orchestrator's 20 rulings. r3 replaces the nonce ledger (§3.2) after measurements on full
+filesystems. See the change lists.
 
 **Base:** branch `feat/v0.4-gate-nonces`, stacked on slice 1 (`feat/v0.4-signer-live-control`
 at `b5ae9ca`).
@@ -21,17 +22,37 @@ None open. Two sequencing rules the owner should know (one line each, not questi
 - **v0.4 is not released without slice 2b**, the rotation ceremony, which comes right after this
   slice and before the read lease (§9 R9).
 
+## r2 → r3 change list (ledger only; everything else in r2 was accepted)
+
+- **The ledger is now one preallocated slot file per location** (`<gateDir>/nonces.ledger`, and
+  `/tmp/.sshgate-ledger-<uid>`). It replaces r2's directory of one file per signature. Measured
+  on filesystems filled to zero free bytes:
+  - creating empty files failed after 13 admissions on ext4 and on the first on xfs, and
+    `mkdir` failed on both;
+  - in-place 64-byte overwrites of a preallocated file succeeded 4096 of 4096 times on ext4,
+    on xfs, and on btrfs with NOCOW.
+- **Dropped:**
+  - per-signature files, `O_CREAT|O_EXCL`, directory `fsync`;
+  - mtime pruning and the prune cap;
+  - the "unwritable directory" error class;
+  - the lock on the fallback whenever it merely exists.
+- **Added:**
+  - early best-effort creation of the home file;
+  - creation by temp file and `link`;
+  - a post-lock inode check;
+  - an in-place rebuild of a corrupt file, with a stored header floor;
+  - `ErrLedgerFull` (exit 70) at 11.3 admissions/s sustained;
+  - a fallback used when the home file is absent and cannot be created, with an absence
+    re-check.
+- **Fixed:** a fallback file that is not ours is now ignored in home mode, so another local
+  user can no longer block signed commands.
+- **Tests:** a root-only full-filesystem test target on ext4, xfs and btrfs images.
+
 ## r1 → r2 change list
 
-- **Ledger redesigned (§3.2).**
-  - It now has one home ledger, one fallback ledger in `/tmp`, and two computed floors: boot
-    time, and the change time of a damaged home ledger. r1's floor files and its
-    quarantine-and-rebuild are gone.
-  - Two locks are taken in a fixed order. A kill-point table and a concurrency table prove the
-    invariant.
-  - The floor now includes the 30 s clock allowance, and `now < exp` is re-checked after the
-    entry exists.
-  - Transient errors exit 70. An unwritable home falls back to `/tmp`.
+- **Ledger redesigned** (superseded by r3): computed boot and damage floors replaced r1's floor
+  files and quarantine. The floor gained the 30 s clock allowance. `now < exp` is re-checked
+  after recording. Transient errors exit 70.
 - **Admit placement:** after the signed-envelope and net-grant refusals (`main.go:285-295`) and
   before any dispatch, so `netgrant_run_test.go` stays unchanged.
 - **Keyset updates are not ledgered.** Seq, prev_seq and prev_digest already make them
@@ -246,133 +267,205 @@ signed message starts again before its expiry.
 - This holds under any interleaving, process kill, power loss, reboot or forward clock step,
   except the residuals named in §8 T2.
 - An ordinary failure never locks the operator out. That covers a full disk, a quota, a
-  read-only remount and a damaged ledger directory.
+  read-only home, and a damaged or corrupt ledger. A refusal caused by any of these heals within
+  330 s.
 - A transient error refuses only the one command.
 
 **Admission bound used throughout.** `gate.Verify` admits at gate time `t` only if
 `ts − 30 ≤ t < exp` and `exp − ts ≤ 300`. So a signature admitted at `t` has `ts ≤ t + 30` and
 `exp ≤ t + 330`.
 
-**Objects, and why each exists.**
+**Why a preallocated file (§9 R15, with the measurements).** The ledger never allocates disk
+space after it has been created:
+- an admission overwrites a slot in place;
+- creation happens early (below), before the disk can fill.
 
-| Object | Path | Holds | Why |
-|---|---|---|---|
-| Home ledger **H** | `<gateDir>/nonces/`, mode 0700, owned by the gate uid | one empty file per admitted signature | the durable record |
-| Fallback ledger **F** | `/tmp/.sshgate-ledger-<uid>/`, mode 0700, owned by the gate uid. The path is fixed and never taken from `TMPDIR` (`TESTING.md` §2.3). | same | keeps signed commands working while H is unwritable or damaged |
-| Boot floor **B** | computed: `time.Now() − CLOCK_BOOTTIME` | nothing stored | covers every record lost to a kernel restart: F wiped from tmpfs, or an H entry not yet written back |
-| Damage floor **D** | computed: the `ctime` of whatever object sits at H's path while H is damaged | nothing stored | covers H entries that became unreadable when H was damaged |
+**Objects.**
 
-There are no floor files and no quarantine. Entries are never parsed: the key is the filename,
-and pruning goes by mtime.
+| Object | Where | Why |
+|---|---|---|
+| Home ledger **H** | `<gateDir>/nonces.ledger`, regular file, mode 0600, owned by the gate uid | the durable record |
+| Fallback ledger **F** | `/tmp/.sshgate-ledger-<uid>`, same format, same code. The path is fixed and never taken from `TMPDIR` (`TESTING.md` §2.3). | keeps signed commands working while H is read-only, structurally damaged, or absent and cannot be created |
+| Boot floor **B** | computed: `time.Now() − CLOCK_BOOTTIME` | covers every record lost to a kernel restart: F wiped from tmpfs, or a write the device acknowledged but lost |
+| Damage floor **D** | computed: the `ctime` of whatever object sits at H's path while H is structurally damaged | covers records in an H that can no longer be used |
+| Header floor | stored in H's or F's header; written only when the file's contents are rebuilt | covers the records erased by that rebuild |
 
-**Entry key.** `k = hex(sha256("sshgate-ledger-v1\x00" ‖ SigningBytes(payload)))`. The key is
-the full signed message, not the bare nonce, so every distinct signature is single-use and two
-legitimate messages cannot collide (§9 R6).
-- It applies to v1 and v2 envelopes.
-- It does not apply to unsigned reads, `SSHGATE_READ1` envelopes or (later) read leases, which
-  are reusable by design.
-- It does not apply to keyset updates (§3.3).
+**File format** (all integers big-endian):
+- **Header**, 64 bytes:
+  - magic `SSHGATE-NONCE-LEDGER-1\0` (24 bytes);
+  - slot count `uint32` = 4096;
+  - slot size `uint32` = 64;
+  - floor `int64` (0 = none);
+  - reserved zeros;
+  - checksum: the first 8 bytes of `sha256("sshgate-ledger-hdr-v1\0" ‖ bytes[0:56])`.
+- **Slots**: 4096 slots of 64 bytes each, 64-byte aligned. Total size 262 208 bytes.
+- **A record**:
+  - `digest` (32 bytes) = `sha256("sshgate-ledger-v1\x00" ‖ SigningBytes(payload))`;
+  - `admitted_at` (`int64`, unix seconds);
+  - reserved zeros;
+  - checksum (last 8 bytes) = the first 8 bytes of
+    `sha256("sshgate-ledger-slot-v1\0" ‖ u32be(index) ‖ bytes[0:56])`.
+- **An empty slot** is 64 zero bytes.
+- **Any other slot is corrupt**: not all zero, with a bad checksum.
+- **A record is live** while `|now − admitted_at| < 360`. Otherwise it is expired and its slot
+  is free.
+  - A record dated more than 360 s in the future can only exist after the clock has stepped
+    back. Its signature is not admissible again until the clock catches up (`A < ts + 300`).
+  - Freeing that record keeps a large backward step from filling the file and locking the
+    operator out. The cost is that §8 T2a extends to it.
 
-**Error classes** (from a syscall `errno` or an `fstat` check):
-- **Damaged H:** `ENOTDIR` or `ELOOP` on open, or not a directory, or the owner is not the euid,
-  or the mode is not exactly 0700.
-- **Unwritable H:** a readable directory that refuses a create or an fsync, with `ENOSPC`,
-  `EDQUOT`, `EROFS`, `EPERM`, `EACCES` or `EMLINK`.
-- **Transient:** `EMFILE`, `ENFILE`, `EIO`, `ENOMEM`, `EINTR`, or a lock wait over 5 s. The
-  result is `ErrLedgerUnavailable` (exit 70), with no fallback and no change on disk.
-- **F itself damaged, foreign-owned or failing:** exit 70.
+The digest covers the full signed message, not the bare nonce. So every distinct signature is
+single-use, and two legitimate messages cannot collide (§9 R6). The ledger applies to v1 and v2
+envelopes. It does not apply to unsigned reads, `SSHGATE_READ1` envelopes, (later) read leases
+or keyset updates (§3.3).
 
-**`Admit(payload, now)`.** It runs after verification (placement in G7). Every path operation
-goes through directory fds (`openat`, `mkdirat`, `fstatat` with `O_NOFOLLOW`); no path is ever
-re-resolved.
+**A usable file** is one that is:
+- reached with `O_NOFOLLOW`;
+- a regular file, owned by the euid, mode 0600, of exactly the right size;
+- still the same inode at its path after the flock (`fstat` dev/ino against `fstatat` on the
+  path).
 
-1. **Boot floor.** If `ts ≤ B + 30`, return `ErrLedgerFloor{boot}`.
-2. **Open H.** Call `openat(gateDirFd, "nonces", O_RDONLY|O_DIRECTORY|O_NOFOLLOW)` and `fstat`
-   the result.
-   - `ENOENT`: call `mkdirat(0700)`, accepting `EEXIST`, then open again once. The new H has no
-     floor (§9 R5).
-   - **Damaged:** go to step 5 with `floor = D`. `D` is the `ctime` that `fstatat` reports for
-     the object at that path (`AT_SYMLINK_NOFOLLOW`).
-   - **Transient:** return `ErrLedgerUnavailable`.
-3. **Home mode.**
-   - Take `flock(H, LOCK_EX)` with a bounded wait.
-   - If F exists, also take `flock(F, LOCK_EX)`. The order is always H, then F.
-   - If F holds `k`, return `ErrReplay`.
-   - Create the entry with `openat(H, k, O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW, 0600)`. `EEXIST`
-     means `ErrReplay`. On success, close it and `fsync(H)`.
-   - If the `fsync` fails, return `ErrLedgerUnavailable`. The entry stays, so the signature is
-     burned and nothing runs.
-   - If the create fails as unwritable, go to step 4. If it fails as transient, return
+On an inode mismatch the process closes the file and retries, at most 3 times. So every
+admitting process holds the lock of the inode that is at the path right now.
+
+**Creation (`ensure`)** happens only when the path is absent:
+1. Create `.<name>.<rand>.tmp` in the same directory, mode 0600.
+2. Try `FS_IOC_SETFLAGS FS_NOCOW_FL` while the file is empty. Ignore a failure.
+3. Write the header and real zeros for every slot (not `fallocate`), then `fsync`.
+4. `link(tmp, path)`, then unlink the temp, then `fsync` the directory. `EEXIST` means another
+   process won: unlink our temp and use theirs. Where `link` is not supported, use
+   `renameat2(RENAME_NOREPLACE)`, which has the same no-replace property. If neither works,
+   creation has failed.
+
+`ensure` never creates the directory the file lives in.
+
+`link` never replaces an existing file, so no process ever swaps the ledger under another
+process's lock. A creator killed midway leaves only a temp file. `ensure` removes stale temps
+older than one hour.
+
+**When H is created:**
+- At the start of `Admit`, when H is absent.
+- **Early, best effort**, at the end of every gate run **that exits 0**, when H is absent and
+  the gate dir exists. That covers unsigned probes, reads, `doctor`, `doctor --pin` (which
+  provisioning runs) and the `SSHGATE_VERSION` probe the MCP sends after `update_gate`.
+  - It runs only after the command's output has been flushed.
+  - A failure is ignored, and it never changes the exit code. So a read is never failed or
+    delayed by it.
+  - It never runs after `SSHGATE_REVOKE`, which has removed the gate dir.
+  - Refusals and usage errors (non-zero exits) write nothing. That keeps today's "a refusal
+    leaves the gate dir unchanged" pins (`netgrant_run_test.go:57-80`, `TestDoctorGrammar`)
+    true without edits.
+  - The cost is one 256 KiB write, once per host.
+
+**`Admit(payload, now)`** runs after verification (placement in G7):
+
+1. **Boot floor.** If `ts ≤ B + 30` → `ErrLedgerFloor{boot}`.
+2. **Open H.**
+   - If H is absent, run `ensure` for H. If `ensure` fails, go to step 6 (absent fallback).
+   - If H is not usable (wrong type, owner, mode or size; `ELOOP`), go to step 7 with
+     `floor = D`.
+   - A transient error (`EMFILE`, `ENFILE`, `EIO`, `ENOMEM`, `EINTR`) →
      `ErrLedgerUnavailable`.
-4. **Fallback, H unwritable.** H's lock is still held.
-   - Open or create F and take `flock(F)`.
-   - If H holds `k` (`fstatat`), return `ErrReplay`.
-   - Create `k` in F as in step 3, then `fsync(F)`.
+3. **Lock.** Take `flock(H, LOCK_EX)`, waiting at most 5 s, then run the inode check. If F is a
+   usable file, also take `flock(F)`. The order is always H before F.
+   - An F that is not usable (foreign owner, symlink, wrong type or size) is **ignored** in home
+     mode: it cannot hold our records.
+4. **Scan.** Read H whole, and F too if it is locked.
+   - If the header or any slot is corrupt, **rebuild** that file in place:
+     - zero every slot, then `fsync`;
+     - write a valid header with `floor = now`, then `fsync`.
 
-   No extra floor is needed here, because H is still readable and was checked.
-5. **Fallback, H damaged.** H cannot be locked.
-   - Open or create F and take `flock(F)`.
-   - If `ts ≤ D + 30`, return `ErrLedgerFloor{ledger}`.
-   - Create `k` in F, then `fsync(F)`.
-6. **Re-check expiry.** Take a fresh `now`. If `now ≥ exp`, return `ErrExpired`. The entry stays
-   and nothing runs.
-7. **Prune, best effort.** Prune the ledger just written, plus F when it was locked. Errors are
-   logged, never returned.
-   - Remove entries whose mtime is at or before `now − 360 s`, at most 1024 per call.
-   - Future-dated entries stay.
-   - F's directory itself is never removed.
+     A rebuild of H that the filesystem refuses → `ErrLedgerUnavailable` (residual T2e). A
+     corrupt F that cannot be rebuilt is ignored, as in step 3.
+   - If either header floor is set and `ts ≤ floor + 30` → `ErrLedgerFloor{ledger}`.
+   - If any record (live or expired) in H or F has this digest → `ErrReplay`.
+5. **Record.** Write the record into the first free slot of H with one aligned 64-byte `pwrite`,
+   then `fdatasync(H)`.
+   - No free slot → `ErrLedgerFull`, exit 70.
+   - If the write or the sync is refused as **unwritable** (`EROFS`, `ENOSPC`, `EDQUOT` or
+     `EPERM`), go to step 6, keeping H's lock. Being readable, H was already scanned in step 4.
+   - Any other failure → `ErrLedgerUnavailable`. A record whose sync failed is not trusted;
+     nothing runs.
+6. **Fallback, H unwritable or absent.**
+   - Run `ensure` for F, then lock F. F must be usable, else `ErrLedgerUnavailable`.
+   - If H was absent, check that H is still absent. If it now exists, release F and restart at
+     step 2.
+   - Scan F as in step 4, then record in F as in step 5. A refused write, or no free slot →
+     `ErrLedgerUnavailable`.
+7. **Fallback, H structurally damaged.**
+   - Run `ensure` for F, lock F, and scan F.
+   - If `ts ≤ D + 30` → `ErrLedgerFloor{ledger}`.
+   - Record in F.
+8. **Re-check expiry.** Take a fresh `now`. If `now ≥ exp` → `ErrExpired`. The record stays and
+   nothing runs.
+
+There is no pruning and no growth: a slot whose record has expired is simply reused.
 
 **Why the numbers hold.**
-- **Prune.** An entry created at `A` belongs to a signature with `exp ≤ A + 330`. Pruning at
-  `A + 360` is past expiry plus the clock allowance, so no expiry needs to be stored.
-- **Stalls.** Step 6 catches a process that stalls between verify and create. Whatever runs has
-  `now < exp` at a moment after its entry exists. Any later admission of the same message also
-  needs `now < exp`. During that span the entry still exists, because it is not pruned before
-  `A + 360 > exp`.
-- **Floors.** Take a floor F₀ (either `B` or `D`).
-  - A record lost at F₀ belongs to a signature admitted before F₀, so `ts ≤ F₀ + 30`.
+- **Slot reuse.** A record written at `A` belongs to a signature with `exp ≤ A + 330`. Its slot
+  is reused only once `now ≥ A + 360`, which is past expiry plus the clock allowance, or once
+  `A ≥ now + 360`, which needs a backward clock step (T2a).
+- **Stalls.** Step 8 catches a process that stalls between verify and record. Whatever runs has
+  `now < exp` at a moment after its record is durable.
+- **Floors.** Take any floor `F₀`: `B`, `D` or a header floor.
+  - A record lost at `F₀` belongs to a signature admitted before `F₀`, so its `ts ≤ F₀ + 30`.
     Refusing `ts ≤ F₀ + 30` covers it.
-  - Once `now ≥ F₀ + 330`, every admissible signature has `ts > now − 300 ≥ F₀ + 30`. So a
-    floor heals by itself within 330 s and never locks out.
-- **What the boot floor covers.** An entry whose `fsync` did not fail is lost only by a kernel
-  restart, and F's tmpfs contents also vanish only that way. `B` is the time of that restart.
+  - Once `now ≥ F₀ + 330`, every admissible signature has `ts > now − 300 ≥ F₀ + 30`. So every
+    floor heals within 330 s.
+- **Capacity.** 4096 slots, each held for 360 s, sustain 11.3 admissions per second per host,
+  with bursts of up to 4096. Beyond that, `ErrLedgerFull` (exit 70) refuses only the excess. It
+  heals as slots expire.
+
+**Corrupt slots never hide an admission that ran.** A record is corrupt only in two cases:
+- **Torn by power loss during step 5.** The signature being recorded had not passed its sync, so
+  it never ran. Every complete record from before the loss is covered by the boot floor anyway.
+- **Altered some other way** (media corruption, or a write from inside the account). The
+  rebuild sets `floor = now`. Every record the file held was written at some `A ≤ now`, so its
+  signature has `ts ≤ A + 30 ≤ now + 30`. The floor refuses it.
+
+A corrupt header is handled the same way. A rebuild killed midway leaves the header invalid,
+because the header is written last, so the next process rebuilds again.
 
 **Kill points** (S = the signature being admitted):
 
 | Killed or power lost after | State left | Why S cannot run twice |
 |---|---|---|
 | verify, before step 2 | nothing changed | S never ran |
-| `mkdirat` H | empty H | S never ran; next admission proceeds normally |
-| flock taken | kernel drops the lock with the process | S never ran |
-| entry created, before `fsync` (process kill) | entry in page cache | S never ran; entry blocks it (burned) |
-| entry created, before `fsync` (power loss) | entry may be lost | S never ran; any re-presentation after boot has `ts ≤ B + 30` → floor |
-| `fsync` done, before step 6 | durable entry | S never ran (burned) |
-| step 6 passed, command running | durable entry | S ran once; entry blocks re-presentation; after a reboot the boot floor also blocks it |
-| fallback entry in F, then reboot wipes `/tmp` | F empty | `ts ≤ B + 30` → floor |
-| `fsync(H)` hit `EIO` and the fs remounted read-only | entry may never reach disk | `fsync` failed → S did not run (step 3) |
+| creator wrote the temp, before `link` | stale temp; path absent or another creator's complete file | path never shows a partial file; S never ran |
+| `link`, before the directory `fsync` (power loss) | the link may be lost | S never ran; any later file starts empty, and the boot floor covers the reboot |
+| lock taken | kernel drops the lock with the process | S never ran |
+| rebuild, between zeroing and the header write | header invalid | the next process rebuilds with a newer floor; S never ran |
+| record `pwrite`, before the sync (process kill) | record in page cache | S never ran; the record blocks it (burned) |
+| record `pwrite`, before the sync (power loss) | record lost or torn | S never ran; after boot, `ts ≤ B + 30` → floor |
+| sync done, before step 8 | durable record | S never ran (burned) |
+| step 8 passed, command running | durable record | S ran once; the record blocks it; after a reboot the boot floor does too |
+| F wiped by a reboot | F empty | `ts ≤ B + 30` → floor |
 
 **Concurrent steps:**
 
-| Pair | State | Why no double admission |
-|---|---|---|
-| two home admits of S | one `O_EXCL` wins | the kernel serialises the create |
-| home admit vs prune | prune touches only entries ≥ 360 s old | those signatures have expired; step 6 catches stalls |
-| home admit vs unwritable-fallback admit | both hold H's lock, then F's | serialised; each checks the other ledger before creating |
-| home admit vs damaged-fallback admit | possible only if another process changes H while admissions are in flight; otherwise every process sees the same H | T2b residual. A sequential repair (the way back) is covered, because home mode checks F under F's lock |
-| two damaged-fallback admits | both hold F's lock | serialised; `O_EXCL` in F |
-| two `mkdirat` of H or F | one creates, one sees `EEXIST` | both then open and `fstat` the same directory |
-| admit vs `doctor --pin` | different locks (gate dir vs H or F) | independent; `doctor --pin` never sees a spurious "busy" |
-| admit vs `SSHGATE_KEYSET` | the keyset verb uses `gate.pub.lock`; `gate.pub` changes by rename | an admission verifies against the set it loaded at start; a signature by a key removed mid-flight was valid when admitted |
+| Pair | Why no double admission |
+|---|---|
+| two admits of S, same ledger | `flock` serialises; the second scan finds the digest |
+| two creators | `link` lets exactly one in; the other uses the winner's file |
+| admit vs creator | the file appears complete, or not at all |
+| admit vs rebuild | the same lock; the rebuild's floor covers every erased record |
+| path replaced while another process holds the old inode's lock | our code never replaces an existing file (`link`, in-place rebuild); the post-lock inode check retries on a mismatch; a replacement by another process between that check and the write is T2b |
+| home vs unwritable fallback | both hold H's lock, then F's; each scans both files |
+| home vs absent fallback | the fallback re-checks that H is absent while holding F's lock. A home process that created H before that check is seen and the fallback restarts. A home process that creates H after it scans F under F's lock and sees the fallback's record |
+| home vs damaged fallback | possible only if another process changes H while admissions are in flight (T2b); a sequential repair is covered because home mode scans F |
+| admit vs `doctor --pin` | different locks (gate dir vs ledger files) |
+| admit vs `SSHGATE_KEYSET` | the keyset verb uses `gate.pub.lock`; an admission verifies against the set it loaded |
 
-**Exit codes and stderr.** sigwire gets two constants that the gate and the MCP share:
+**Exit codes and stderr.** sigwire constants shared by the gate and the MCP:
 `GateDenyReplay = "signature already used"` and
 `GateDenyFloor = "signature predates a ledger reset"`.
 - `ErrReplay` → 65, stderr `gate: signature already used`.
 - `ErrLedgerFloor` → 65, stderr `gate: signature predates a ledger reset (boot|ledger) at <utc>`.
-- `ErrLedgerUnavailable` → 70.
+- `ErrLedgerFull` and `ErrLedgerUnavailable` → 70, stderr `gate: nonce ledger full` or
+  `gate: nonce ledger unavailable`.
 
-Each is audited `denied` with the outer line, as verify failures are today. A floor refusal can
-hide an earlier run, so the MCP treats both markers as "may already have run" (§3.5).
+Each refusal is audited as `denied`, with the outer line. A floor refusal can hide an earlier
+run, so the MCP treats both 65 markers as "may already have run" (§3.5).
 
 ### 3.3 Versioned key set (C1/C2)
 
@@ -479,7 +572,9 @@ replayed to a host that missed it.
 
 **Status probe.** `SSHGATE_KEYSET_STATUS` is unsigned and not audited. It is recognised like
 `SSHGATE_JAIL`, before the main key load, and prints one JSON line:
-`{"format":"absent|legacy|keyset","seq":N,"digest":"…","keys":[{"kid","role"}],"ledger":"ok|absent|fallback-unwritable|fallback-damaged","fallback_entries":N}`.
+`{"format":"absent|legacy|keyset","seq":N,"digest":"…","keys":[{"kid","role"}],"ledger":{"home":"ok|absent|unwritable|damaged|corrupt","fallback":"none|ok|unusable","live_records":N,"floor":<unix>|null}}`.
+`live_records` counts live records in both files; `floor` is the latest boot, damage or header
+floor still active.
 On a load error it prints `{"error":"…"}` and exits 70. The `SSHGATE_VERSION` reply does not
 change.
 
@@ -507,6 +602,8 @@ old MCPs ignore it. This is the netroute precedent (`net_grants`).
 | v0.4 | v0.4 receives v1 for a pickup exec step, or v2 for a legacy or admin step | any | client refuses `signer_incompatible`; nothing is sent |
 | any | `update_gate` of a pre-v0.4 binary onto a keyset host | v0.4 | refused, exit 65; the old gate is unchanged |
 | any | any | pre-v0.4 binary on a keyset host (installed out of band) | exit 70 on every command except the probes: fail closed (§8 T5) |
+| any | any | v0.4, full filesystem | signed commands keep running through the `nonces.ledger` that the first successful run created early; exit 70 only in the §8 T2e cases. Reads are unaffected. |
+| any | any | v0.4 replaced by an older gate (legacy host, out of band) | the old gate ignores `nonces.ledger`; a later v0.4 gate finds its records still in force |
 
 ### 3.5 MCP behaviour
 
@@ -546,10 +643,11 @@ old MCPs ignore it. This is the netroute precedent (`net_grants`).
 ## 4. Persistence
 
 - **Gate:**
-  - `nonces/` (new);
+  - `nonces.ledger` (new): a 262 208-byte slot file, created early and never grown;
+  - `.nonces.ledger.*.tmp`: temp files left by a creator that was killed; removed after an hour;
   - `gate.pub`, which may become a keyset document;
   - `gate.pub.lock`, an empty flock file created by the keyset verb;
-  - `/tmp/.sshgate-ledger-<uid>/`, created only on fallback.
+  - `/tmp/.sshgate-ledger-<uid>`, the same format, created only on fallback.
 - **Signer, records, migrations: no change.** v2 selection reads the existing
   `plan.MintAtPickup`. No draft or plan field is added, so `R1Reservation` and `bounds.txt` are
   untouched (§9 R3).
@@ -557,7 +655,8 @@ old MCPs ignore it. This is the netroute precedent (`net_grants`).
 ## 5. Spec amendments (folded in G1, marked "(v0.4 GNK-n)")
 
 1. **GNK-1, `docs/design.md`** (gate state, lines 108-122). The gate now keeps one piece of
-   mutable state, the ledger: H, F, B and D. `gate.pub` may be a keyset document. Also document
+   mutable state, the ledger. It has a preallocated home slot file, a fallback slot file in
+   `/tmp`, the boot floor, the damage floor and the header floor; early creation is part of it. `gate.pub` may be a keyset document. Also document
    `SSHGATE_KEYSET`, `SSHGATE_KEYSET_STATUS`, `sig_v2` in `SSHGATE_JAIL`, the capability marker,
    envelope v2 and the context table.
 2. **GNK-2, approval-lifecycle-spec, A5 client acceptance rule.**
@@ -573,8 +672,8 @@ old MCPs ignore it. This is the netroute precedent (`net_grants`).
      window, as today. That ends for a host once its gate is updated.
 5. **GNK-5, `docs/TESTING.md`.**
    - §4.4: replay is refused; name `TestRunReplayRefused` and the ledger tests.
-   - §4.2 exit table: add 65 for replay and floor, 70 for an unavailable ledger, and the keyset
-     verb.
+   - §4.2 exit table: add 65 for replay and floor, 70 for an unavailable or full ledger, and
+     the keyset verb.
    - §3.2: the v2 golden.
 6. **GNK-6, MCP denial catalogue** (the E11/A13b list in the spec): add `gate_update_required`
    and `signature_already_used`.
@@ -595,7 +694,9 @@ old MCPs ignore it. This is the netroute precedent (`net_grants`).
   - `TestLegacyGateFixtureDigest` and `TestLegacyGateFixtureRejectsNetworkWire`;
   - the `oldgate` tests in `src/mcp/tools`;
   - `TestNetGrantDeniedBeforeAdminDispatch` and the rest of `netgrant_run_test.go`, which the G7
-    placement keeps unchanged.
+    placement keeps unchanged;
+  - `TestDoctorGrammar` (`doctor_test.go:132`), whose empty-dir check holds because early
+    creation follows only exit 0 (§3.2).
 
 New tests may be added to these packages. Existing ones keep their bytes.
 
@@ -754,8 +855,8 @@ report it: that is a plan defect.
 - Files:
   - `src/gate/verify_keyset.go`: `VerifyKeyset`;
   - `src/gate/verify.go`: only the `V != 0` guard;
-  - `src/gate/errors.go`: `ErrUnknownKid`, `ErrContext`, `ErrReplay`, `ErrLedgerFloor` and
-    `ErrLedgerUnavailable`;
+  - `src/gate/errors.go`: `ErrUnknownKid`, `ErrContext`, `ErrReplay`, `ErrLedgerFloor`,
+    `ErrLedgerFull` and `ErrLedgerUnavailable`;
   - `keystore.go` is unchanged.
 - Tests:
   - **v1:** accepted by any sign key of a 3-key set, never by a lease key.
@@ -774,47 +875,91 @@ report it: that is a plan defect.
   compile and pass).
 
 **G6 — gate library: the ledger (§3.2).**
-- Files: new `src/gate/ledger.go`, `ledger_test.go` and `ledger_linux_test.go`.
-  - Seams: `bootTimeFn`, `nowFn`, `fallbackRootFn`, and an errno seam for the transient and
-    unwritable classes.
-  - In production `fallbackRootFn` is fixed to `/tmp`; tests point it at a temp dir.
+- Files: new `src/gate/ledger.go`, `ledger_test.go` and `ledger_linux_test.go`, plus a
+  root-only `src/gate/ledger_fs_root_test.go` (build tag `ledgerroot`).
+  - Seams: `bootTimeFn`, `nowFn`, `fallbackRootFn` and an errno seam over open, `pwrite`, sync,
+    `link` and `flock`. In production `fallbackRootFn` is fixed to `/tmp`; tests point it at a
+    temp dir.
+  - A new Makefile target, `make test-ledger-root`, sits beside `make test-jail-root`. It is
+    root-only and meant for a disposable host. It loop-mounts ext4, xfs and btrfs images, and
+    btrfs twice: once with NOCOW and once with NOCOW refused.
 - Tests:
-  - **Replay.** The first admit creates H (mode 0700) and the entry. The same message again →
-    `ErrReplay`.
+  - **Format.**
+    - A header golden and a slot golden, written as hand-computed literals.
+    - A new file is exactly 262 208 bytes, mode 0600, valid, and all slots are empty.
+  - **Replay.** The first admit records the message; the same message again → `ErrReplay`, and
+    so does a record that has already expired.
   - **Races.** 32 goroutines and 4 subprocesses admit one message; exactly one succeeds.
-  - **Unwritable H** (`EROFS` or `ENOSPC` via the seam, or a read-only bind):
-    - an admit goes to F, and a message already in H is refused;
+  - **Creation.**
+    - Two subprocesses creating at once end with one file, and both admit through it.
+    - A creator killed after writing its temp, before `link`, leaves the path absent or complete,
+      never partial.
+    - Stale temps older than an hour are removed.
+  - **No directory.** `ensure` in a missing gate dir creates nothing, not even the directory.
+  - **No link support** (via the seam): creation uses `RENAME_NOREPLACE` and never replaces an
+    existing file.
+  - **Inode check.** If H is replaced between open and lock, the process retries and records
+    into the file now at the path, never into the old one.
+  - **Slot reuse.** A record is reused at exactly `admitted_at + 360` and not a second earlier.
+    A record dated 359 s in the future stays live; one dated 360 s ahead is free.
+  - **Full.**
+    - With 4096 live records, the next admit → `ErrLedgerFull`.
+    - After 360 s of seam time, slots free up again.
+  - **Corrupt file.**
+    - A corrupt slot, or a corrupt header, makes the next admit rebuild in place with
+      `floor = now`. That admit refuses any `ts ≤ now + 30`.
+    - After `now + 330` nothing is refused.
+    - A rebuild killed between zeroing and the header write is rebuilt again by the next
+      process.
+    - A rebuild that the filesystem refuses → `ErrLedgerUnavailable`.
+  - **Unwritable H** (`EROFS` or `ENOSPC` on `pwrite` via the seam):
+    - the admit goes to F, and a message already in H is refused;
     - when H is writable again, a message admitted in F is refused;
     - no floor applies.
-  - **Damaged H** (a regular file, a symlink, mode 0755, or a foreign owner via the seam):
-    - an admit goes to F;
-    - `ts ≤ D + 30` is refused and `ts > D + 30` is admitted;
-    - `D` is the object's ctime.
-  - **Boot floor.** `ts ≤ B + 30` is refused and `ts > B + 30` is admitted. Wiping F and moving
-    `B` forward (a simulated reboot) refuses a message that was admitted in F before the wipe.
-  - **Transient errors.** `EMFILE`, `EIO` and a lock wait over 5 s → `ErrLedgerUnavailable`, and
-    no F is created.
-  - **`fsync` failure** → `ErrLedgerUnavailable`; the entry stays.
-  - **Stall.** A stall past `exp` between verify and create → `ErrExpired`; the entry stays.
-  - **Prune.**
-    - Entries with mtime ≤ now − 360 are removed.
-    - Newer and future-dated entries stay.
-    - At most 1024 removals per call.
-  - **F safety.** A foreign-owned F, or one not at mode 0700, → `ErrLedgerUnavailable`. F never
-    comes from `TMPDIR`.
-  - **Property, interleavings.** Over random interleavings of the §3.2 concurrency rows, no
-    message is admitted twice. In home mode the lock order is H, then F.
-  - **Property, heal bound.** For every floor F₀, and every `ts` admissible at `now ≥ F₀ + 300`,
-    the floor refuses nothing.
+  - **Absent H that cannot be created.**
+    - The admit goes to F.
+    - If H appears between F's lock and the absence re-check, the admit restarts in home mode.
+    - A property test over that race never admits a message twice.
+  - **Damaged H** (a directory, a symlink, mode 0644, wrong size, or a foreign owner via the
+    seam):
+    - the admit goes to F;
+    - `ts ≤ D + 30` is refused and `ts > D + 30` is admitted, where `D` is the object's ctime.
+  - **F not ours.** An F with a foreign owner, a symlink or the wrong size:
+    - is ignored in home mode, so a write to a healthy H succeeds;
+    - gives `ErrLedgerUnavailable` only when F is needed;
+    - F never comes from `TMPDIR`.
+  - **Boot floor.**
+    - `ts ≤ B + 30` is refused and `ts > B + 30` is admitted.
+    - Wiping F and moving `B` forward (a simulated reboot) refuses a message that was admitted
+      in F before the wipe.
+  - **Transient errors.** `EMFILE`, `EIO` and a lock wait over 5 s → `ErrLedgerUnavailable`. No
+    F is created.
+  - **Sync failure** → `ErrLedgerUnavailable`; nothing runs.
+  - **Stall.** A stall past `exp` between verify and record → `ErrExpired`.
+  - **Properties.**
+    - Over random interleavings of the §3.2 concurrency rows, no message is ever admitted twice.
+    - For every floor `F₀` and every `ts` admissible at `now ≥ F₀ + 300`, the floor refuses
+      nothing.
+  - **Full filesystem, root lane** (`ledgerroot`, run by `make test-ledger-root`):
+    - Fill each image to zero free bytes after creating H. Then 4096 admissions succeed on ext4,
+      xfs and btrfs-NOCOW, and the rebuild works there.
+    - On btrfs without NOCOW, the first admission falls back to an F on a separate tmpfs. With F
+      on the same full btrfs, it gives `ErrLedgerUnavailable`; that is residual T2e.
+    - A read-only remount of H's image routes admissions to F.
 - Mutants:
-  - `O_EXCL` dropped (kills the replay test);
-  - the floor's `+ 30` dropped (kills the clock-allowance case);
-  - prune horizon 330 instead of 360 (kills the boundary case);
-  - home mode skips the F check (kills the way-back case);
-  - the unwritable fallback skips the H check (kills that case);
-  - the expiry re-check dropped (kills the stall test);
-  - transient errors routed to the fallback (kills the transient test).
-- Check: `go test -race -count=1 ./src/gate/`.
+  - the scan skips expired records (kills the expired-replay case);
+  - the reuse horizon becomes 330 instead of 360 (kills the boundary case);
+  - the floor's `+ 30` is dropped (kills the clock-allowance case);
+  - a corrupt slot is treated as empty without a rebuild floor (kills the corrupt-file case);
+  - home mode skips F (kills the way-back case);
+  - the unwritable fallback skips H (kills that case);
+  - the absent fallback drops the re-check (kills the race property);
+  - the inode check is dropped (kills the replace case);
+  - a foreign F fails home mode instead of being ignored (kills the F-not-ours case);
+  - the expiry re-check is dropped (kills the stall case);
+  - transient errors are routed to the fallback (kills the transient case).
+- Check: `go test -race -count=1 ./src/gate/`. On a disposable root host, also
+  `sudo make test-ledger-root`.
 
 **G7 — gate binary: key set, verify and ledger wiring.**
 - Files:
@@ -823,7 +968,10 @@ report it: that is a plan defect.
     - verify with `VerifyKeyset`;
     - call `Ledger.Admit` right after the net-grant refusal (`:290-294`) and before the admin,
       xfer and classify dispatch;
-    - map errors to exits and audit rows.
+    - map errors to exits and audit rows;
+    - run the early, best-effort creation of H at the end of every run, after the output is
+      flushed; it never changes the exit code.
+  - `doctor.go`: `doctor` and `doctor --pin` also create H early.
   - `update.go`: `gateTier` uses `keyset.Load`; a keyset file is Tier-2.
   - `run_test.go`: bumps B1 and B2.
   - new `ledger_run_test.go`.
@@ -833,20 +981,30 @@ report it: that is a plan defect.
     net read, a write, `SSHGATE_UPDATE`, `SSHGATE_REVOKE` and each xfer leg. Each runs in a
     fresh gate dir, and the child or handler runs exactly once.
   - **Placement.** A signed read envelope, and a net grant on a write, keep today's exit codes,
-    and no `nonces/` is created.
+    and H holds no record afterwards.
+  - **Early creation.**
+    - After an unsigned read, the post-install probe, `SSHGATE_VERSION` and `doctor`, H exists.
+    - A read's output and exit code are byte-identical to the run without creation.
+    - A creation failure, from a read-only gate dir or `ENOSPC` via the seam, leaves the read's
+      result unchanged.
+    - A refused run (a net read refused with 77, a doctor usage error) creates nothing, and
+      `SSHGATE_REVOKE` leaves no gate dir behind.
   - **Ledger refusals.**
     - The boot floor, and a damaged ledger's floor, refuse an old envelope with exit 65 and the
       floor marker; nothing runs.
-    - An unavailable ledger gives exit 70; nothing runs, and unsigned reads are unaffected.
+    - An unavailable or full ledger gives exit 70; nothing runs, and unsigned reads are
+      unaffected.
   - **Key formats.** v1 and v2 envelopes both run against a legacy `gate.pub` and against a
     2-key keyset.
   - **Bad keyset.** A keyset `gate.pub` with an unknown role → exit 70 for a read and for a
     write. Tier-1 is unchanged (`TestRunReadOnlyMode` untouched).
-  - **Audit.** Replay, floor and unavailable refusals are audited `denied` with the outer line.
+  - **Audit.** Replay, floor, full and unavailable refusals are audited `denied` with the outer
+    line.
 - Mutants:
   - admit moved after the admin dispatch (kills the update and revoke replay rows);
   - admit skipped for reads (kills the reveal-read row);
-  - admit moved before the net-grant refusal (kills the no-`nonces/` test);
+  - admit moved before the net-grant refusal (kills the placement test);
+  - early creation moved before the read's execution (kills the byte-identical test);
   - exit mapping 65 → 0.
 - **Named bumps:** B1, B2.
 - Check: `go test -race -count=1 ./src/gate/...`, then `make verify-gate-closure`.
@@ -864,7 +1022,7 @@ report it: that is a plan defect.
     - seq 1 → seq 2 `{new}`, signed by new;
     - after seq 2, an old-key envelope (v2 or v1) → 65, and a new-key one runs.
   - **No ledger needed.** Resending the applied seq-1 line → 65 on seq and digest, with no
-    ledger entry involved.
+    ledger record involved.
   - **Refusals.**
     - Every G4 refusal reaches exit 65, with `gate.pub` byte-unchanged.
     - Tier-1 → 77, and no `gate.pub` is created.
@@ -873,8 +1031,12 @@ report it: that is a plan defect.
     on the reloaded `prev_seq`.
   - **Lost answer.** The status probe after an applied update reports the target `seq` and
     `digest`.
-  - **Status probe outputs.** Absent, legacy, keyset, fallback-unwritable and fallback-damaged.
-    A corrupt file → 70. The probe needs no signature and is not audited.
+  - **Status probe outputs.**
+    - The `format` values: absent, legacy, keyset.
+    - The `ledger.home` values: ok, absent, unwritable, damaged, corrupt.
+    - The `ledger.fallback` values: none, ok, unusable.
+    - `live_records` and `floor` are reported.
+    - A corrupt `gate.pub` → 70. The probe needs no signature and is not audited.
   - **Capability.** `SSHGATE_JAIL` reports `sig_v2:true`, on a jail-less host too.
   - **Downgrade guard.**
     - On a keyset host, an update to the v0.2.0 fixture bytes → 65, and the binary is unchanged.
@@ -1009,7 +1171,9 @@ report it: that is a plan defect.
 **G12 — docs, upgrade notes, mutation set.**
 - Files:
   - `docs/THREAT-MODEL.md`: the §8 residuals and the R4 statement;
-  - `docs/TESTING.md`: §4.2, §4.4 and §3.2;
+  - `docs/TESTING.md`: §4.2, §4.4 and §3.2, plus the new `make test-ledger-root` row beside
+    `make test-jail-root`;
+  - `Makefile`: the `test-ledger-root` target (root-only, as `test-jail-root` is);
   - `AGENTS.md` and any `skills/` text that repeats the exit-65 rule:
     - exit 65 with "signature already used" means the command may have run, so do not retry;
     - add `gate_update_required`;
@@ -1040,24 +1204,37 @@ report it: that is a plan defect.
   - `run` already refuses the `SSHGATE_` prefix (`run_reserved_prefix_test.go`).
   - `SSHGATE_KEYSET_STATUS` and `sig_v2` reveal only public keys and capabilities.
 - **T2. Replay is closed, with these named residuals:**
-  - (a) **The gate's clock steps backward** more than 30 s after an entry was pruned. The
-    signature can then be re-admitted inside its original window. This is the same class as the
-    existing wall-clock residual (`THREAT-MODEL.md:705-715`). Forward steps are safe, because a
-    pruned entry's signature has already expired.
-  - (b) **Another process in the account deletes, replaces or repairs `nonces/`.** That takes an
-    approved signed write or access to the account.
+  - (a) **The gate's clock steps backward** more than 30 s. A signature whose record has been
+    reused can then be re-admitted inside its original window. This includes a record freed
+    because it is dated over 360 s ahead. It is the same class as the existing wall-clock
+    residual (`THREAT-MODEL.md:705-715`). Forward steps are safe, because a reused slot's
+    signature has already expired.
+  - (b) **Another process in the account deletes, replaces or rewrites `nonces.ledger`.** That
+    takes an approved signed write or access to the account.
     - Deletion yields a fresh ledger with no floor.
-    - A change made while an admission is in flight can defeat the damage floor.
+    - A rewrite with valid checksums can erase records; the checksums detect accidents, not
+      an attacker.
+    - A replacement between our inode check and our write can split two admissions across two
+      files.
     - The same actor could already rewrite `gate.pub` or the gate binary.
   - (c) **F is removed without a kernel restart**, within 360 s of a fallback admission, after H
     has recovered. Examples: a hand-run `/tmp` cleaner, an sshd `PrivateTmp` restart, or a
     container recreated with a persistent home.
   - (d) **The host or its disk is restored from a snapshot.**
-  - (e) **Both H and `/tmp` are unwritable**, for example on one shared full filesystem. Signed
-    commands then exit 70, while reads keep working.
-  - (f) **Another local user pre-creates `/tmp/.sshgate-ledger-<uid>`.** The fallback is then
-    refused, with exit 70, but only while H is unwritable or damaged. This is denial of service,
-    not replay.
+  - (e) **No ledger can be written.** Signed commands then exit 70 while reads keep working.
+    This needs one of:
+    - H absent or damaged, and `/tmp` read-only or full with no F of ours already in place;
+    - H on btrfs where NOCOW was refused, with `/tmp` on the same full filesystem (measured:
+      the first copy-on-write overwrite fails `ENOSPC`);
+    - a fully read-only root with `/tmp` on it.
+
+    An H created before the disk filled keeps working on a full ext4, xfs or NOCOW btrfs.
+    Early creation makes that the normal case.
+  - (f) **Another local user pre-creates `/tmp/.sshgate-ledger-<uid>`.** That user can then
+    refuse signed commands (exit 70), but only while H is unwritable, damaged or uncreatable.
+    In home mode a foreign F is ignored. This is denial of service, not replay.
+  - (g) **More than 4096 admissions in 360 s** exit 70 (`nonce ledger full`) until slots expire.
+    This is a rate limit of 11.3 per second, not a lockout.
 - **T3. Cross-purpose reuse is closed.**
   - v1, v2 and policy messages are byte-disjoint by their first bytes.
   - v2 contexts are disjoint by tag.
@@ -1098,6 +1275,8 @@ report it: that is a plan defect.
 - **R5. An absent home ledger is fresh, with no floor.** A floor on first use would refuse the
   first write after every install and every gate update. Deleting the ledger needs powers that
   already own the trust anchor (T2b). The boot floor still applies.
+  - A new file and a rebuilt file differ on purpose. A new file starts with header floor 0. A
+    rebuild of a corrupt file sets the floor to `now`, because it erases records that existed.
 - **R6. The ledger key is the digest of the signed message, not the bare nonce.**
   - Every distinct signature is single-use, and two legitimate messages cannot collide.
   - Go's Ed25519 rejects non-canonical signatures, so a message has only one valid signature
@@ -1139,20 +1318,47 @@ report it: that is a plan defect.
 - **R14. Signed network reads stay v1 in this slice** (orchestrator ruling 14). They take the
   legacy socket `Sign`. That is no worse than today on old gates, and they are single-use on new
   ones. Moving them to v2 is part of F2.
-- **R15. The ledger design.**
-  - **Two ledgers and two computed floors; no floor files and no quarantine.** The r1 quarantine
-    created the rename gap and an "absent, no floor" state that a process could see mid-recovery.
-    A damaged H is now left in place, and the fallback serves until a human repairs it
-    (`SSHGATE_KEYSET_STATUS` reports it). The damage floor comes from the object's ctime, so no
-    write is needed to record when the damage happened.
+- **R15. The ledger design** (B2's properties kept, its mechanism changed). B2 named "one
+  `O_CREAT|O_EXCL` file per nonce". r3 replaces that mechanism with one preallocated slot file
+  per location. The ruled properties all stay: atomic admission, a damaged ledger rejects old
+  signatures, refusals heal within 330 s, and there is never a lockout.
+  - **Measurements** on loop images filled to zero free bytes, as a non-root user:
+    - creating an empty file plus a directory `fsync`: ext4 failed after 13 admissions, xfs on
+      the first;
+    - `mkdir` failed on both;
+    - with a 256 KiB file written with real zeros before the disk filled, a 64-byte in-place
+      `pwrite` plus `fsync` succeeded 4096 of 4096 times on ext4, on xfs, and on btrfs with
+      `FS_NOCOW_FL` set while the file was empty;
+    - on btrfs without NOCOW, the first write failed `ENOSPC`.
+
+    So a per-signature file locks out on the common full disk, and so does a cleanup `rm` that
+    is refused. A preallocated file does not.
+  - **Real zeros, not `fallocate`.** Unwritten extents may need metadata space on their first
+    write.
+  - **Creation by temp file plus `link`.** A partial file is never visible, and an existing file
+    is never replaced, so no admission can hold the lock of a file that has been swapped out.
+    The post-lock inode check covers a swap by anyone else (T2b).
+  - **A corrupt slot rebuilds the file with a floor.** It does not skip the slot or refuse
+    service. A skip could hide an altered record; a refusal would lock the operator out. The
+    floor covers every record the rebuild erases (§3.2 proof).
+  - **What r3 drops:**
+    - pruning and the prune cap: expired slots are reused;
+    - `O_EXCL`: the scan under the lock is the uniqueness check;
+    - the per-admission directory `fsync`: an in-place `fdatasync` replaces it;
+    - the separate "unwritable directory" class: an unwritable H is detected on the record
+      write.
+  - **What r3 keeps:**
+    - F, for a read-only, damaged or uncreatable home;
+    - the boot floor, for records lost in a kernel restart;
+    - the damage floor `D`, for an H that is structurally unusable and so cannot carry a header
+      floor.
   - **F lives in `/tmp`, not `/dev/shm` or `/run/user`.** On systemd hosts, logind removes a
     user's `/dev/shm` objects (`RemoveIPC`) and `/run/user/<uid>` when the user's last session
     ends, which happens after every gate invocation.
-  - **One `fsync` per admission, of the directory.** An entry is empty, so the directory entry is
-    the whole record. The boot floor covers loss in a kernel restart; the `fsync` covers a failed
-    write-back without a reboot, such as `errors=remount-ro`.
-  - **The locks are on the ledger directories, not the gate dir.** `doctor --pin` holds a
-    non-blocking flock on the gate dir and would report busy.
+  - **The locks are on the ledger files, not the gate dir.** `doctor --pin` holds a non-blocking
+    flock on the gate dir and would report busy.
+  - **Capacity.** 4096 slots give 11.3 admissions per second sustained per host, far above an
+    approval-tapped workload. The file is 256 KiB.
 - **R16. A replay or floor refusal means "may have run", and is not retryable** (orchestrator
   ruling 17). A floor refusal can hide an earlier admission, just as a replay does.
 
