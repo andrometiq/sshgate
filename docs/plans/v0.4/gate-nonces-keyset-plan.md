@@ -1,6 +1,7 @@
 # SSHGate v0.4, slice 2: gate nonce ledger, versioned key set, signing contexts
 
-**Status:** plan r1 (2026-12-22), before any code.
+**Status:** plan r2 (2026-12-22), before any code. r2 folds in two spec checks (one GO WITH
+FIXES, one NO-GO) and the orchestrator's 20 rulings; see the r1 → r2 change list.
 
 **Base:** branch `feat/v0.4-gate-nonces`, stacked on slice 1 (`feat/v0.4-signer-live-control`
 at `b5ae9ca`).
@@ -10,13 +11,57 @@ files it cites are the whole brief.
 - Before anything else, read `AGENTS.md`, `docs/BUILD-PLAN.md` "Rules for every step", and
   `docs/TESTING.md` §3.2, §4 and §13.
 - Read `docs/plans/v0.4/signer-live-control-plan.md` §3.1 and §12 (slice 1: `MintAtPickup`,
-  `MintSpec` and the minters). This slice builds on them.
+  `MintSpec`, the minters, the S11 test fakes and the S12 `MUTATION-EFFECT` rule). This slice
+  builds on them.
 
 ## Owner questions
 
-None open. Every design call below is ruled in §9 with its basis. One release-sequencing rule
-the owner should know (one line, not a question): **slice 1 must not be tagged without this
-slice** (G1, §9 R3). It is reversible and follows slice 1's signer-first precedent.
+None open. Two sequencing rules the owner should know (one line each, not questions):
+- **Slice 1 is not tagged without this slice** (§9 R3).
+- **v0.4 is not released without slice 2b**, the rotation ceremony, which comes right after this
+  slice and before the read lease (§9 R9).
+
+## r1 → r2 change list
+
+- **Ledger redesigned (§3.2).**
+  - It now has one home ledger, one fallback ledger in `/tmp`, and two computed floors: boot
+    time, and the change time of a damaged home ledger. r1's floor files and its
+    quarantine-and-rebuild are gone.
+  - Two locks are taken in a fixed order. A kill-point table and a concurrency table prove the
+    invariant.
+  - The floor now includes the 30 s clock allowance, and `now < exp` is re-checked after the
+    entry exists.
+  - Transient errors exit 70. An unwritable home falls back to `/tmp`.
+- **Admit placement:** after the signed-envelope and net-grant refusals (`main.go:285-295`) and
+  before any dispatch, so `netgrant_run_test.go` stays unchanged.
+- **Keyset updates are not ledgered.** Seq, prev_seq and prev_digest already make them
+  single-use. The update path:
+  - uses `gate.AtomicReplace`;
+  - reloads `gate.pub` under the lock;
+  - parses strictly, with canonical base64 and nothing after the JSON.
+
+  A lost answer is resolved with the status probe. Offline catch-up is by freshly signed
+  per-host updates, not by replay.
+- **Clients and tools accept a keyset `gate.pub`** (`validGatePubKeyBytes`).
+- **Downgrade guard:** on a keyset host, `handleUpdate` refuses a binary without the keyset
+  capability marker.
+- **`SignKeysetUpdate` is a `Daemon` method:** it parses before signing and respects `Lock`.
+- **Envelope:**
+  - `ExpectedEnvelope` returns `V 0` for v1.
+  - `gate.Verify` refuses `V != 0`.
+  - Signed network reads stay v1 on the legacy sign path.
+  - §3.4 corrected.
+- **MCP:**
+  - A host whose gate lacks v2 is refused before Submit (`gate_update_required`), with no tap
+    spent.
+  - A replay or floor refusal maps to a new non-retryable `signature_already_used`, never to
+    the retryable `bad_signature`.
+  - These are two named denial bumps.
+- **Tests:** §6 lists every existing test that breaks at G7, G9 and G10. `freshPayload` gets a
+  unique nonce per call.
+- **Scope:**
+  - The ceremony is slice 2b inside v0.4, scheduled in BUILD-PLAN.
+  - The threat model states R4 (admin verbs stay v1) plainly.
 
 ---
 
@@ -25,26 +70,30 @@ slice** (G1, §9 R3). It is reversible and follows slice 1's signer-first preced
 Three gate-side protections, shipped in one gate release so the fleet takes a single gate
 update:
 
-1. **Single-use signatures (B2).** Every signature the gate admits is recorded atomically. A
-   second presentation of the same signed message is refused. A damaged ledger fails closed,
-   only for signatures that could predate the damage, and heals itself in at most 330 s.
+1. **Single-use signatures (B2).** Every signature the gate admits is recorded before anything
+   runs. A second presentation of the same signed message is refused, under any interleaving,
+   kill, power loss, reboot or forward clock step. A full, read-only or damaged home ledger never
+   locks the operator out.
 2. **Versioned key set (C1/C2).** `gate.pub` can hold a versioned key set: up to 4 keys, each
-   with a derived `kid` and a `role`, plus a monotonic `seq`. The legacy single-key `gate.pub`
-   still loads. The set changes only through a keyset update signed by a current key and by
-   every key it adds. A lower or equal `seq` is refused.
-3. **Domain-separated signing contexts.** A new envelope version (v2) signs over
-   `domain(context) ‖ payload`. A signature made for one purpose (exec, admin, xfer, keyset,
-   and the reserved lease and manifest) cannot verify as another.
+   with a derived `kid` and a `role`, plus a monotonic `seq`.
+   - The legacy single-key `gate.pub` still loads.
+   - The set changes only through a keyset update, signed by a current key that stays in the
+     set and by every added key.
+   - A lower, equal or skipped `seq` is refused.
+3. **Domain-separated signing contexts.** Envelope v2 signs over `domain(context) ‖ payload`. A
+   signature made for one purpose cannot verify as another. The contexts are exec, admin, xfer
+   and keyset, plus lease and manifest, which are reserved.
 
-Mismatched signer and gate generations fail closed (§3.4).
+Mismatched signer, client and gate generations fail closed. A write never spends a tap on a host
+whose gate is known to be too old (§3.4).
 
 Out of scope:
-- the operator ceremony for rotation (signer approval kind, Telegram card, `sshgate` CLI verbs,
-  per-host update history). This slice ships the gate verb and the signerkit primitives; the
-  ceremony is follow-up F1. Basis in §9 R9;
-- read-lease verification (slice 4). This slice only reserves the `lease` role and context;
-- the signer server inventory and per-client credentials (slice 3);
-- any change to the 13-tool agent surface or to MCP denial texts.
+- **The rotation ceremony: slice 2b**, next in BUILD-PLAN (§9 R9). It covers the signer approval
+  kind, the card, the `sshgate keyset` CLI and per-host catch-up. This slice ships the gate
+  verb, the status probe and the signerkit primitives 2b will call.
+- **Read-lease verification (slice 4).** This slice only reserves the `lease` role and context.
+- **The signer server inventory and per-client credentials (slice 3).**
+- **Any change to the 13-tool agent surface.**
 
 ## 2. Current behaviour (with citations)
 
@@ -52,45 +101,86 @@ Out of scope:
   (`src/sigwire/payload.go:30-80`). `DecodeSigned` decodes with `DisallowUnknownFields`
   (`:144-146`), so an older gate refuses a payload with an unknown field (exit 65). That is how
   `net` was introduced (`OldStrictDecodeNet`, `src/sigwire/net.go:42`).
-- **Signed bytes are the raw JSON** of the payload: signer `signAt`
-  (`pkg/signerkit/daemon.go:1500-1540`), `signTransferLegsAt` (`:1276-1310`), hosted
-  `signApproved` (`pkg/signerkit/hosted_sign.go:62-110`); the gate re-marshals and verifies
-  (`src/gate/verify.go:70-79`). There is no domain tag. Policy manifests already use their own
-  tags (`src/policy/sign.go:15-20`, `signingBytes` `:172`), which start with `sshgate-policy\0`
-  and never with `{`.
-- **Nonce.** Signers set 16 random bytes, URL-safe base64 (`newNonce`, `daemon.go:1611`). The
-  gate never reads it. **There is no ledger:** `TestRunReplayWithinWindow`
-  (`src/gate/cmd/sshgate-gate/run_test.go:680`) pins that the same envelope runs twice;
-  `docs/TESTING.md` §4.4 and `docs/THREAT-MODEL.md:27-33` document the residual.
-- **Admission** (`gate.Verify`, `verify.go:59-130`): signature, then `ts − 30 s ≤ now < exp`,
-  `exp − ts ≤ 300 s`, then host binding. The binary calls it once (`main.go:273`), then
-  dispatches admin verbs `SSHGATE_REVOKE` / `SSHGATE_UPDATE ` and `SSHGATE_XFER_*`
-  (`main.go:300-335`) before classify.
+- **Signed bytes are the raw JSON,** with no domain tag:
+  - signer `signAt` (`pkg/signerkit/daemon.go:1500-1540`);
+  - signer `signTransferLegsAt` (`:1276-1310`);
+  - hosted `signApproved` (`pkg/signerkit/hosted_sign.go:62-110`);
+  - the gate re-marshals and verifies (`src/gate/verify.go:70-79`).
+
+  Policy manifests already use their own tags (`src/policy/sign.go:15-20`, `signingBytes`
+  `:172`), which start with `sshgate-policy\0`.
+- **Nonce and replay.**
+  - Signers set a nonce of 16 random bytes, URL-safe base64 (`newNonce`, `daemon.go:1611`).
+    The gate never reads it.
+  - **There is no ledger.** `TestRunReplayWithinWindow`
+    (`src/gate/cmd/sshgate-gate/run_test.go:680`) pins that the same envelope runs twice.
+    `docs/TESTING.md` §4.4 and `docs/THREAT-MODEL.md:27-33,239-241` document the residual.
+  - The test helper `freshPayload` (`run_test.go:90`) uses the fixed nonce `nonce-run-test`.
+- **Admission.** `gate.Verify` (`verify.go:59-130`) checks, in order:
+  - the signature;
+  - `ts − 30 s ≤ now < exp` (`:97`);
+  - `exp − ts ≤ 300 s`;
+  - the host binding.
+
+  The binary calls it once (`main.go:273`). After it, `main.go` refuses a signed read envelope
+  (`:285-289`) and a net grant on a non-read (`:290-294`). Only then does it dispatch the admin
+  verbs and `SSHGATE_XFER_*` (`:298-335`) and classify.
 - **Key.** `gate.LoadPubKey` (`src/gate/keystore.go:30`) reads one Ed25519 key, raw 32 bytes or
-  PEM, refuses group/world-writable files; absent file = Tier-1. Loaded before every non-probe
-  route (`main.go:205-215`), so a corrupt `gate.pub` is exit 70 even for reads. `gateTier`
-  (`update.go:258-266`) also uses it.
-- **Frozen consumers of `gate.Verify`/`VerifySigned`:** `TestEnvelopeGolden_*`
-  (`pkg/signerkit/envelope_golden_test.go`, FROZEN-LOCAL) call `gate.VerifySigned(line, pub,
-  now, fps)`. The `oldgate` fixture (`src/mcp/tools/testdata/oldgate/main.go:53`) calls
-  `gate.LoadPubKey`.
-- **Client shape checks** (no crypto): MCP sync `src/mcp/tools/sync.go:707-713`, executor
-  `src/executor/execute_linux.go:464-470`, transfer `src/mcp/jobplan/transfer.go:99-120`.
-  `approvalwire.validSignatureEnvelope` (`src/approvalwire/wire.go:453`) checks only prefix,
-  86-char signature and base64url payload.
-- **Signer custody.** `crypto.Signer` seam, `RotateTo`, `Lock` (`pkg/signerkit/custody.go`).
-  The signer can already switch identity at run time; the gate cannot trust two keys.
-- **Old gates on record:** `dist/gate` is the v0.2.0 build (`fe8272cd…`, `f09a7ec`);
-  `tests/testdata/gate-legacy/` holds v0.1.6. Release bytes are written only by
-  `make release-gate` (`Makefile:111`).
-- **Gate closure** (`Makefile:466-471`) forbids approval, signerkit, executor and MCP packages.
+  PEM, and refuses a group- or world-writable file. An absent file means Tier-1.
+  - The key loads before every non-probe route (`main.go:205-215`), so a corrupt `gate.pub`
+    exits 70 even for reads.
+  - `gateTier` (`update.go:258-266`) also uses it.
+- **Client-side `gate.pub` check.** `validGatePubKeyBytes`
+  (`src/mcp/tools/provision_jail.go:641`, used at `:842`) accepts only raw or PEM bytes. It
+  gates provisioning repair, tier detection and `xfer-rotate` (`src/mcp/tools/provision.go:336,
+  651, 994`).
+- **Update.** `handleUpdate` (`update.go:87-180`) installs any ELF with the approved hash. The
+  version marker is UX-only (`src/gatever`, package doc).
+- **Atomic write.** `gate.AtomicReplace` (`src/gate/replace.go:19`): temp file, fsync, rename,
+  directory fsync.
+- **Locks.** `doctor --pin` takes a non-blocking flock on the gate directory itself
+  (`pinwrite.go:35-63`).
+- **Frozen consumers of the v1 verifier.**
+  - `TestEnvelopeGolden_*` (`pkg/signerkit/envelope_golden_test.go`, FROZEN-LOCAL) call
+    `gate.VerifySigned`.
+  - The `oldgate` fixture (`src/mcp/tools/testdata/oldgate/main.go:53`) calls
+    `gate.LoadPubKey`.
+  - Slice-1 tests verify pickup envelopes as v1 (§6 B4).
+- **Client shape checks (no crypto):**
+  - MCP sync, `src/mcp/tools/sync.go:707-713`;
+  - executor, `src/executor/execute_linux.go:464-470`;
+  - transfer, `src/mcp/jobplan/transfer.go:99-120`;
+  - `approvalwire.validSignatureEnvelope` (`src/approvalwire/wire.go:453`) checks only the
+    prefix, the 86-character signature and the base64url payload.
+- **Signed network reads** use the legacy socket `Sign` (`src/mcp/tools/netroute.go:67`, reached
+  from `run.go:340-345`), not the v2 approval path.
+- **Gate capability probe.** The MCP refuses a network read before signing when the gate's
+  `SSHGATE_JAIL` reply lacks `net_grants`.
+  - Refusal: `netroute.go:44-52`.
+  - Report shape: `jailVerbReport`, `capability.go:136-149`.
+  - Lenient parse: `src/mcp/capability/capability.go:356-380`.
+  - The result is cached per alias and invalidated by `update_gate` (`update_gate.go:139`).
+- **Exit 65 mapping.** Exit 65 becomes the retryable `bad_signature` in three places:
+  `run.go:624-633`, `run.go:655-660` and `src/mcp/jobplan/outcome.go:103-114`. For admin and
+  xfer steps it becomes "refused, nothing happened" annotations (`postcond.go:70-95`).
+- **Pinned denials.** `TestNewDenial_ShapePinned` (`src/mcp/tools/denial_shape_test.go:16`,
+  27 classes, FROZEN-MCP) and `TestNewDenial_A13bTextsPinned` (`denial_text_test.go:12`).
+- **Signer custody.** The custody layer has a `crypto.Signer` seam, `RotateTo` and `Lock`.
+  `resolveSignerLocked` refuses while locked (`pkg/signerkit/custody.go:70-80,274`).
+- **Old gates on record.**
+  - `dist/gate` is the v0.2.0 build (`fe8272cd…`, commit
+    `f09a7ecd89a9b59e17e6c44cf2be22505e27317e`).
+  - `tests/testdata/gate-legacy/` holds v0.1.6.
+  - Release bytes are written only by `make release-gate` (`Makefile:111`).
+- **Gate closure.** `Makefile:466-471` forbids approval, signerkit, executor and MCP packages.
 
 ## 3. Design
 
 ### 3.1 Envelope v2 and signing contexts
 
-**Wire.** Same prefix `SSHGATE_SIG:<sig>:<payload>`. `SigPayload` gains three fields, appended
-after `Net`, all `omitempty`, so every legacy encoding and golden stays byte-identical:
+**Wire.** The prefix stays `SSHGATE_SIG:<sig>:<payload>`. `SigPayload` gains three fields,
+appended after `Net` and all `omitempty`, so every legacy encoding and golden stays
+byte-identical:
 
 ```go
 V   int    `json:"v,omitempty"`   // 0 = legacy (v1); 2 = this slice
@@ -99,496 +189,972 @@ Kid string `json:"kid,omitempty"` // v2 only
 ```
 
 - **v1 (legacy):** `V == 0`, `Ctx == ""`, `Kid == ""`. Signed bytes = `json.Marshal(payload)`.
-- **v2:** `V == 2`, `Ctx` in the context table, `Kid` = 16 lowercase hex, `Nonce` exactly 22
-  URL-safe base64 characters (16 bytes). Signed bytes =
-  `"sshgate-sig\x00" ‖ ctx ‖ "-v2\x00" ‖ u64be(len(p)) ‖ p` with `p = json.Marshal(payload)`
-  (the payload includes `v`, `ctx` and `kid`). A v2 message starts with `s`, a v1 message with
-  `{`, a policy message with `sshgate-policy\x00`: the three are disjoint.
-- Any other combination (`V` not 0 or 2, a v1 payload with `ctx`/`kid`) is `ErrBadFormat`.
-- One function owns the bytes: `sigwire.SigningBytes(p SigPayload) ([]byte, error)`. The
-  signer, the gate and the keyset code call only it.
+- **v2:**
+  - `V == 2`, `Ctx` from the context table, `Kid` = 16 lowercase hex characters, and `Nonce`
+    exactly 22 URL-safe base64 characters (16 bytes).
+  - Signed bytes = `"sshgate-sig\x00" ‖ ctx ‖ "-v2\x00" ‖ u64be(len(p)) ‖ p`, where
+    `p = json.Marshal(payload)` includes `v`, `ctx` and `kid`.
+  - The three message families are disjoint by their first bytes: v2 starts with `s`, v1 with
+    `{`, and policy messages with `sshgate-policy\x00`.
+- **Refused shapes.** `DecodeSigned` refuses any other combination as a format error: `V` other
+  than 0 or 2, or a v1 payload carrying `ctx` or `kid`.
+- **One function owns the bytes:** `sigwire.SigningBytes(p SigPayload) ([]byte, error)`. The
+  signer, the gate and the keyset code all call it.
+- **`gate.Verify` and `gate.VerifySigned` stay v1-only and keep their signatures.** They refuse
+  `V != 0` explicitly, as `ErrBadFormat`, before any crypto.
 
 **Context table** (`sigwire.Context`):
 
 | Context | Carried in | Inner command | Key role |
 |---|---|---|---|
 | `exec` | v2 SSHGATE_SIG | anything not starting `SSHGATE_` | `sign` |
-| `admin` | v2 SSHGATE_SIG | exactly `SSHGATE_REVOKE`, or `SSHGATE_UPDATE ` prefix | `sign` |
-| `xfer` | v2 SSHGATE_SIG | `xferwire.VerbPrefix` (`SSHGATE_XFER_`) | `sign` |
-| `keyset` | `SSHGATE_KEYSET` verb only (§3.3) | n/a | `sign` (authority), any (possession) |
-| `lease` | reserved, refused by this gate | n/a | `lease` |
-| `manifest` | reserved, refused by this gate | n/a | `sign` |
+| `admin` | v2 SSHGATE_SIG | exactly `SSHGATE_REVOKE`, or the `SSHGATE_UPDATE ` prefix | `sign` |
+| `xfer` | v2 SSHGATE_SIG | `SSHGATE_XFER_` | `sign` |
+| `keyset` | `SSHGATE_KEYSET` verb only (§3.3) | n/a | `sign` for authority, any role for possession |
+| `lease` | reserved; this gate refuses it | n/a | `lease` |
+| `manifest` | reserved; this gate refuses it | n/a | `sign` |
 
-- `sigwire.ContextFor(cmd) Context` derives `exec`/`admin`/`xfer` from the inner command (the
-  `SSHGATE_XFER_` literal is duplicated in `sigwire` with a test that pins it equal to
-  `xferwire.VerbPrefix`; `xferwire` imports `xfer`, so `sigwire` must not import it). Any other
-  `SSHGATE_` prefix in a v2 envelope is refused.
-- The gate requires `payload.Ctx == ContextFor(payload.Cmd)` and verifies under that context. A
-  `keyset`, `lease` or `manifest` context inside an SSHGATE_SIG envelope is refused.
+- **`sigwire.ContextFor(cmd) (Context, bool)`** derives `exec`, `admin` or `xfer` from the inner
+  command.
+  - `sigwire` cannot import `xferwire`, which imports `xfer`. So the literal `SSHGATE_XFER_` is
+    duplicated in `sigwire`, and a test pins it equal to `xferwire.VerbPrefix`.
+  - Any other `SSHGATE_` prefix gets `ok == false` and is refused in a v2 envelope.
+- **The gate requires `payload.Ctx == ContextFor(payload.Cmd)`** and verifies under that
+  context. It refuses `keyset`, `lease` or `manifest` inside an SSHGATE_SIG envelope.
 
-**Key id.** `sigwire.KeyID(pub) = hex(sha256("sshgate-sig\x00kid-v1\x00" ‖ pub))[:16]`. Derived,
-never chosen: the gate recomputes it from the key it holds.
+**Key id.** `sigwire.KeyID(pub) = hex(sha256("sshgate-sig\x00kid-v1\x00" ‖ pub))[:16]`. The kid
+is derived, never chosen: the gate recomputes it from the key it holds.
 
-**Which signer emits what** (`sigwire.ExpectedEnvelope(cmd string, pickup bool) (v int, ctx
-Context)`, shared by the signer and both clients):
-- a pickup record (`plan.MintAtPickup`, slice 1) gets **v2** for `exec` and `xfer` steps;
-- **admin verbs (`SSHGATE_UPDATE`, `SSHGATE_REVOKE`) stay v1 on every path**, so any gate
-  generation can be updated or revoked in band (§9 R4). The `admin` context exists in the gate
-  now so a later signer can switch without another gate release (F3);
-- a legacy (non-pickup) record, and the legacy v1 socket `sign`/`transfer` requests, stay v1
-  byte-identical (socket and envelope goldens untouched).
+**Which path emits which envelope.** `sigwire.ExpectedEnvelope(cmd string, pickup bool)
+(v int, ctx Context)` is shared by the signer and the clients:
+- **A pickup record's exec and xfer steps → v2**: `(2, exec)` or `(2, xfer)`. A pickup record is
+  one with `plan.MintAtPickup` (slice 1).
+- **Admin verbs stay v1 on every path**: `SSHGATE_UPDATE` and `SSHGATE_REVOKE` give `(0, "")`.
+  - This lets any gate generation be updated or revoked in band (§9 R4).
+  - The `admin` context already exists in the gate, so a later signer can switch without
+    another gate release (F2).
+- **Everything legacy gives `(0, "")`, byte-identical (§9 R14):**
+  - non-pickup records;
+  - the legacy socket `sign` and `transfer` requests, which include signed network reads.
+
+  The socket and envelope goldens are untouched.
 
 ### 3.2 Nonce ledger (B2)
 
-**Where:** `~/.sshgate-gate/nonces/` (resolved through `gateDirFn`), mode 0700, owned by the
-gate user. `doRevoke` already removes the whole gate dir (`src/gate/revoke.go:97`).
+**Invariant.** Once an admission has started a signature's command, no presentation of the same
+signed message starts again before its expiry.
+- This holds under any interleaving, process kill, power loss, reboot or forward clock step,
+  except the residuals named in §8 T2.
+- An ordinary failure never locks the operator out. That covers a full disk, a quota, a
+  read-only remount and a damaged ledger directory.
+- A transient error refuses only the one command.
 
-**Key:** one empty file per admitted signature, named
-`hex(sha256("sshgate-ledger-v1\x00" ‖ SigningBytes(payload)))`. Keyed on the full signed
-message, not the bare nonce, so two legitimate messages never collide and every distinct
-signature is single-use (§9 R6). Applies to v1 and v2 envelopes and to keyset updates. Not to
-unsigned reads, `SSHGATE_READ1` envelopes or (later) read leases, which are reusable by design.
+**Admission bound used throughout.** `gate.Verify` admits at gate time `t` only if
+`ts − 30 ≤ t < exp` and `exp − ts ≤ 300`. So a signature admitted at `t` has `ts ≤ t + 30` and
+`exp ≤ t + 330`.
 
-**Admit** (`gate.Ledger.Admit(key string, ts int64, now time.Time) error`), called after full
-verification (signature, time, context, host) and **before** any dispatch, including admin
-verbs, xfer and keyset:
-1. `Lstat` the dir. ENOENT → `Mkdir(0700)` (EEXIST is fine): a fresh ledger with no floor.
-2. Check: a real directory, not a symlink, owned by `geteuid`, no group/world write.
-3. If `.floor` exists, read it (decimal unix seconds); if `ts ≤ floor` → `ErrLedgerReset`.
-4. `open(name, O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW, 0600)`, close, `fsync` the dir.
-   EEXIST → `ErrReplay`.
-5. Any failure in 2–4 other than EEXIST/`ErrLedgerReset` = **damaged** → recover once:
-   - build `nonces.new.<rand>/` with `.floor = now` (write, fsync), then
-   - rename `nonces` → `nonces.damaged.<unix>.<rand>` (ENOENT means another process won;
-     re-read state), then rename `nonces.new.<rand>` → `nonces` (EEXIST/ENOTEMPTY: another
-     process won; remove ours, use theirs);
-   - re-run steps 3–4 once. A second failure → `ErrLedgerUnavailable`.
-   - keep the two newest `nonces.damaged.*`, remove older ones.
-6. After a successful admit, prune best effort (errors logged, never returned): remove entries
-   whose mtime ≤ `now − 360 s` (at most 1024 removals per call), and `.floor` once
-   `now ≥ floor + 330`. Entries with a future mtime stay.
+**Objects, and why each exists.**
 
-**Why these numbers.** An entry is created at admission time A, and `ts ≤ A + 30`,
-`exp ≤ ts + 300`, so `exp ≤ A + 330`; pruning at `A + 360` is past expiry plus the 30 s skew,
-with no need to store `exp`. After a reset at F, any signature with `ts ≤ F` is refused; once
-`now ≥ F + 300` every admissible signature has `ts > now − 300 ≥ F`, so the floor refuses
-nothing: it heals in ≤ 330 s and never locks out.
+| Object | Path | Holds | Why |
+|---|---|---|---|
+| Home ledger **H** | `<gateDir>/nonces/`, mode 0700, owned by the gate uid | one empty file per admitted signature | the durable record |
+| Fallback ledger **F** | `/tmp/.sshgate-ledger-<uid>/`, mode 0700, owned by the gate uid. The path is fixed and never taken from `TMPDIR` (`TESTING.md` §2.3). | same | keeps signed commands working while H is unwritable or damaged |
+| Boot floor **B** | computed: `time.Now() − CLOCK_BOOTTIME` | nothing stored | covers every record lost to a kernel restart: F wiped from tmpfs, or an H entry not yet written back |
+| Damage floor **D** | computed: the `ctime` of whatever object sits at H's path while H is damaged | nothing stored | covers H entries that became unreadable when H was damaged |
 
-**Exit codes.** `ErrReplay` and `ErrLedgerReset` → 65 (nothing ran; stderr
-`gate: signature already used` / `gate: nonce ledger was reset at <utc>; signatures issued at or
-before it are refused`). `ErrLedgerUnavailable` → 70. All are audited `denied` with the outer
-line, like today's verify failures. MCP denial texts do not change (frozen); the stderr line
-passes through.
+There are no floor files and no quarantine. Entries are never parsed: the key is the filename,
+and pruning goes by mtime.
+
+**Entry key.** `k = hex(sha256("sshgate-ledger-v1\x00" ‖ SigningBytes(payload)))`. The key is
+the full signed message, not the bare nonce, so every distinct signature is single-use and two
+legitimate messages cannot collide (§9 R6).
+- It applies to v1 and v2 envelopes.
+- It does not apply to unsigned reads, `SSHGATE_READ1` envelopes or (later) read leases, which
+  are reusable by design.
+- It does not apply to keyset updates (§3.3).
+
+**Error classes** (from a syscall `errno` or an `fstat` check):
+- **Damaged H:** `ENOTDIR` or `ELOOP` on open, or not a directory, or the owner is not the euid,
+  or the mode is not exactly 0700.
+- **Unwritable H:** a readable directory that refuses a create or an fsync, with `ENOSPC`,
+  `EDQUOT`, `EROFS`, `EPERM`, `EACCES` or `EMLINK`.
+- **Transient:** `EMFILE`, `ENFILE`, `EIO`, `ENOMEM`, `EINTR`, or a lock wait over 5 s. The
+  result is `ErrLedgerUnavailable` (exit 70), with no fallback and no change on disk.
+- **F itself damaged, foreign-owned or failing:** exit 70.
+
+**`Admit(payload, now)`.** It runs after verification (placement in G7). Every path operation
+goes through directory fds (`openat`, `mkdirat`, `fstatat` with `O_NOFOLLOW`); no path is ever
+re-resolved.
+
+1. **Boot floor.** If `ts ≤ B + 30`, return `ErrLedgerFloor{boot}`.
+2. **Open H.** Call `openat(gateDirFd, "nonces", O_RDONLY|O_DIRECTORY|O_NOFOLLOW)` and `fstat`
+   the result.
+   - `ENOENT`: call `mkdirat(0700)`, accepting `EEXIST`, then open again once. The new H has no
+     floor (§9 R5).
+   - **Damaged:** go to step 5 with `floor = D`. `D` is the `ctime` that `fstatat` reports for
+     the object at that path (`AT_SYMLINK_NOFOLLOW`).
+   - **Transient:** return `ErrLedgerUnavailable`.
+3. **Home mode.**
+   - Take `flock(H, LOCK_EX)` with a bounded wait.
+   - If F exists, also take `flock(F, LOCK_EX)`. The order is always H, then F.
+   - If F holds `k`, return `ErrReplay`.
+   - Create the entry with `openat(H, k, O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW, 0600)`. `EEXIST`
+     means `ErrReplay`. On success, close it and `fsync(H)`.
+   - If the `fsync` fails, return `ErrLedgerUnavailable`. The entry stays, so the signature is
+     burned and nothing runs.
+   - If the create fails as unwritable, go to step 4. If it fails as transient, return
+     `ErrLedgerUnavailable`.
+4. **Fallback, H unwritable.** H's lock is still held.
+   - Open or create F and take `flock(F)`.
+   - If H holds `k` (`fstatat`), return `ErrReplay`.
+   - Create `k` in F as in step 3, then `fsync(F)`.
+
+   No extra floor is needed here, because H is still readable and was checked.
+5. **Fallback, H damaged.** H cannot be locked.
+   - Open or create F and take `flock(F)`.
+   - If `ts ≤ D + 30`, return `ErrLedgerFloor{ledger}`.
+   - Create `k` in F, then `fsync(F)`.
+6. **Re-check expiry.** Take a fresh `now`. If `now ≥ exp`, return `ErrExpired`. The entry stays
+   and nothing runs.
+7. **Prune, best effort.** Prune the ledger just written, plus F when it was locked. Errors are
+   logged, never returned.
+   - Remove entries whose mtime is at or before `now − 360 s`, at most 1024 per call.
+   - Future-dated entries stay.
+   - F's directory itself is never removed.
+
+**Why the numbers hold.**
+- **Prune.** An entry created at `A` belongs to a signature with `exp ≤ A + 330`. Pruning at
+  `A + 360` is past expiry plus the clock allowance, so no expiry needs to be stored.
+- **Stalls.** Step 6 catches a process that stalls between verify and create. Whatever runs has
+  `now < exp` at a moment after its entry exists. Any later admission of the same message also
+  needs `now < exp`. During that span the entry still exists, because it is not pruned before
+  `A + 360 > exp`.
+- **Floors.** Take a floor F₀ (either `B` or `D`).
+  - A record lost at F₀ belongs to a signature admitted before F₀, so `ts ≤ F₀ + 30`.
+    Refusing `ts ≤ F₀ + 30` covers it.
+  - Once `now ≥ F₀ + 330`, every admissible signature has `ts > now − 300 ≥ F₀ + 30`. So a
+    floor heals by itself within 330 s and never locks out.
+- **What the boot floor covers.** An entry whose `fsync` did not fail is lost only by a kernel
+  restart, and F's tmpfs contents also vanish only that way. `B` is the time of that restart.
+
+**Kill points** (S = the signature being admitted):
+
+| Killed or power lost after | State left | Why S cannot run twice |
+|---|---|---|
+| verify, before step 2 | nothing changed | S never ran |
+| `mkdirat` H | empty H | S never ran; next admission proceeds normally |
+| flock taken | kernel drops the lock with the process | S never ran |
+| entry created, before `fsync` (process kill) | entry in page cache | S never ran; entry blocks it (burned) |
+| entry created, before `fsync` (power loss) | entry may be lost | S never ran; any re-presentation after boot has `ts ≤ B + 30` → floor |
+| `fsync` done, before step 6 | durable entry | S never ran (burned) |
+| step 6 passed, command running | durable entry | S ran once; entry blocks re-presentation; after a reboot the boot floor also blocks it |
+| fallback entry in F, then reboot wipes `/tmp` | F empty | `ts ≤ B + 30` → floor |
+| `fsync(H)` hit `EIO` and the fs remounted read-only | entry may never reach disk | `fsync` failed → S did not run (step 3) |
+
+**Concurrent steps:**
+
+| Pair | State | Why no double admission |
+|---|---|---|
+| two home admits of S | one `O_EXCL` wins | the kernel serialises the create |
+| home admit vs prune | prune touches only entries ≥ 360 s old | those signatures have expired; step 6 catches stalls |
+| home admit vs unwritable-fallback admit | both hold H's lock, then F's | serialised; each checks the other ledger before creating |
+| home admit vs damaged-fallback admit | possible only if another process changes H while admissions are in flight; otherwise every process sees the same H | T2b residual. A sequential repair (the way back) is covered, because home mode checks F under F's lock |
+| two damaged-fallback admits | both hold F's lock | serialised; `O_EXCL` in F |
+| two `mkdirat` of H or F | one creates, one sees `EEXIST` | both then open and `fstat` the same directory |
+| admit vs `doctor --pin` | different locks (gate dir vs H or F) | independent; `doctor --pin` never sees a spurious "busy" |
+| admit vs `SSHGATE_KEYSET` | the keyset verb uses `gate.pub.lock`; `gate.pub` changes by rename | an admission verifies against the set it loaded at start; a signature by a key removed mid-flight was valid when admitted |
+
+**Exit codes and stderr.** sigwire gets two constants that the gate and the MCP share:
+`GateDenyReplay = "signature already used"` and
+`GateDenyFloor = "signature predates a ledger reset"`.
+- `ErrReplay` → 65, stderr `gate: signature already used`.
+- `ErrLedgerFloor` → 65, stderr `gate: signature predates a ledger reset (boot|ledger) at <utc>`.
+- `ErrLedgerUnavailable` → 70.
+
+Each is audited `denied` with the outer line, as verify failures are today. A floor refusal can
+hide an earlier run, so the MCP treats both markers as "may already have run" (§3.5).
 
 ### 3.3 Versioned key set (C1/C2)
 
 **File format.** `gate.pub` is one of:
-- legacy raw 32 bytes, or legacy PEM (unchanged; read as `seq 0`, one `sign` key);
-- a keyset document, strict JSON (`DisallowUnknownFields`, ≤ 4096 bytes):
+- **legacy raw 32 bytes, or legacy PEM**, unchanged and read as `seq 0` with one `sign` key;
+- **a keyset document** in strict JSON: `DisallowUnknownFields`, no trailing data, at most
+  4096 bytes.
 
 ```json
-{"format":"sshgate-keyset-v1","seq":3,"keys":[{"kid":"0123456789abcdef","role":"sign","pub":"<std base64, 32 bytes>"}]}
+{"format":"sshgate-keyset-v1","seq":3,"keys":[{"kid":"0123456789abcdef","role":"sign","pub":"<canonical std base64, 32 bytes>"}]}
 ```
 
-Detection order in the new `keyset.Load(path)` (`src/keyset`): mode check as today → PEM →
-exactly 32 bytes → keyset JSON → else error (exit 70). Absent file stays Tier-1.
+`keyset.Load(path)` (in `src/keyset`) detects the format in this order:
+1. the mode check, as today;
+2. PEM;
+3. exactly 32 bytes;
+4. keyset JSON.
 
-**Validity rules** (a violation is exit 70 on load, exit 65 in an update):
-- 1 to 4 keys; at least one `sign` key; roles `sign` and `lease` only (an unknown role makes the
-  whole set invalid); each `kid` equals `sigwire.KeyID(pub)`; no duplicate pub or kid;
-  `1 ≤ seq ≤ 2^53`;
-- `lease` keys verify nothing in this slice. A set carrying one loads and works, so a later
-  slice can install its lease key before gates verify leases.
+Anything else is an error (exit 70). An absent file stays Tier-1.
 
-**Digest.** `keyset.Digest(ks) = hex(sha256("sshgate-keyset\x00digest-v1\x00" ‖ canonical(ks)))`,
-canonical = `json.Marshal` of the document with keys in file order. A legacy key's canonical
-form is `{"format":"sshgate-keyset-v1","seq":0,"keys":[{kid,"sign",pub}]}`.
+**Validity rules.** A violation is exit 70 on load and exit 65 in an update.
+- **Keys:** 1 to 4, with at least one `sign` key.
+- **Roles:** `sign` and `lease` only. An unknown role makes the whole set invalid.
+- **Each key:**
+  - `pub` must re-encode to the same canonical std base64 and decode to 32 bytes;
+  - `kid` must equal `sigwire.KeyID(pub)`;
+  - no pub or kid may appear twice.
+- **Seq:** `1 ≤ seq ≤ 2^53`.
+- **`lease` keys verify nothing in this slice.** A set carrying one loads and works, so slice 4
+  can install its lease key before gates verify leases.
 
-**Verification against a set** (`gate.VerifyKeyset(line, ks, now, selfFPs) (Verified, error)`):
-- v2: look up `kid` (unknown → `ErrUnknownKid`), require the key's role to allow the context
-  (`ErrContext`), verify `SigningBytes`, then the existing time and host checks.
-- v1: try each `sign` key (≤ 4) over the raw JSON. `lease` keys are never tried.
-- `gate.Verify` and `gate.VerifySigned` keep their signatures and v1-only behaviour, so the
-  frozen `TestEnvelopeGolden_*` callers compile and pass unchanged. A v2 line given to them is
-  `ErrBadSig`.
+**Digest.** `keyset.Digest(ks) = hex(sha256("sshgate-keyset\x00digest-v1\x00" ‖ canonical(ks)))`.
+`canonical` is `json.Marshal` of the document, with the keys in file order. A legacy key's
+canonical form is `{"format":"sshgate-keyset-v1","seq":0,"keys":[{kid,"sign",pub}]}`.
 
-**Keyset update verb.** One line, dispatched in `main.go` after the key set loads and before
-the signed/unsigned split:
+**Verification against a set.** `gate.VerifyKeyset(line, ks, now, selfFPs) (Verified, error)`:
+- **v2:**
+  - look up the `kid`; an unknown kid → `ErrUnknownKid`;
+  - require the key's role to allow the context (`ErrContext`);
+  - verify `SigningBytes`;
+  - then run the time and host checks, in the same order as `Verify`.
+- **v1:** try each `sign` key (at most 4) over the raw JSON. `lease` keys are never tried.
+
+**Keyset update verb.** It is one line. `main.go` dispatches it after the key set loads and
+before the signed/unsigned split:
 
 ```
 SSHGATE_KEYSET <b64url(update payload)> <kid>:<b64url(sig)>[ <kid>:<b64url(sig)>]...
 ```
 
-Update payload (strict JSON):
+The update payload is strict JSON with no trailing data:
 
 ```json
 {"v":1,"host":"SHA256:…","prev_seq":2,"prev_digest":"<64 hex>","seq":3,"ts":…,"exp":…,
  "nonce":"<22 chars>","keys":[…new set, same shape as the file…]}
 ```
 
-Each signature is over `SigningBytes`-style bytes with context `keyset`
-(`"sshgate-sig\x00keyset-v2\x00" ‖ u64be(len) ‖ payload`). The gate, holding a flock on
-`gate.pub.lock` for the whole read-verify-write:
-1. Tier-1 (no `gate.pub`) → exit 77. The verb never creates a first key (no in-place tier flip,
-   ROADMAP #17).
-2. Parse strictly; ≤ 8192 bytes; ≤ 8 signatures; no duplicate kid.
-3. `host` ∈ self fingerprints; `prev_seq == current.seq`; `prev_digest == Digest(current)`;
-   `seq == prev_seq + 1` (so a lower, equal or skipped seq is refused); the new set valid; the
-   same time window as a signature (`ts − 30 ≤ now < exp`, `exp − ts ≤ 300`).
-4. A key present in both sets keeps its role (a role change is refused).
-5. Every signature must verify against a key in `current ∪ new`, and:
+Each signature is over `sigwire.KeysetSigningBytes(payload)`, the `keyset` context. The gate
+holds `flock(<gateDir>/gate.pub.lock)` for the whole sequence:
+1. **Tier-1 is refused.** With no `gate.pub`, exit 77. The verb never creates a first key, so
+   there is no in-place tier flip (ROADMAP #17).
+2. **Reload `gate.pub` under the lock.** The copy loaded at process start is never used here.
+3. **Parse strictly.** At most 8192 bytes and 8 signatures, and no kid twice.
+4. **Check the payload:**
+   - `host` is one of this gate's fingerprints;
+   - `prev_seq == current.seq`;
+   - `prev_digest == Digest(current)`;
+   - `seq == prev_seq + 1`;
+   - the new set is valid;
+   - the time window is the same as for a signature: `ts − 30 ≤ now < exp` and
+     `exp − ts ≤ 300`.
+5. **Roles are fixed.** A key present in both sets keeps its role.
+6. **Check the signatures.** Every signature must verify against a key in `current ∪ new`, and
+   both of these must hold:
    - **authority:** at least one valid signature from a `sign` key present in both sets;
    - **possession:** a valid signature from every key in the new set that is not in the current
      set.
 
-   So a rotation `{old} → {old,new}` needs old and new, and a prune `{old,new} → {new}` needs
-   new. A key cannot authorize a set it is not in.
-6. Ledger admit (§3.2) on the payload bytes.
-7. Write `gate.pub` atomically (temp in the gate dir, mode 0644, fsync, rename, fsync dir; reuse
-   `atomicWriteFile`, `src/gate/revoke.go:195`), audit
-   `SSHGATE_KEYSET seq=<n> kids=<kid:role,…>` as a signed write, print
-   `SSHGATE_KEYSET_OK seq=<n>`, exit 0.
+   So a rotation `{old} → {old,new}` needs both old and new, and a prune `{old,new} → {new}`
+   needs new. A key cannot authorise a set it is not in.
+7. **Write and report.**
+   - Write with `gate.AtomicReplace(<gateDir>/gate.pub, canonical(new), 0644)`.
+   - Audit `SSHGATE_KEYSET seq=<n> kids=<kid:role,…>` as a signed write.
+   - Print `SSHGATE_KEYSET_OK seq=<n> digest=<hex>` and exit 0.
 
-Refusals are exit 65 (nothing written); I/O failure is exit 70 (old file intact).
+A refusal exits 65 and writes nothing. An I/O failure exits 70 and leaves the old file intact.
 
-**Status probe.** `SSHGATE_KEYSET_STATUS` (unsigned, not audited, recognised like
-`SSHGATE_JAIL` before the main key load) prints one JSON line:
-`{"format":"absent|legacy|keyset","seq":N,"digest":"…","keys":[{"kid","role"}],"ledger":"absent|ok|floor|damaged"}`.
+**Not ledgered (§9 R7).** The `prev_seq`, `prev_digest` and `seq + 1` binding already makes an
+update single-use: once it applies, the current state no longer matches it. Ledgering first
+would burn the update on a crash before the write.
+
+**Lost answer.** The caller runs `SSHGATE_KEYSET_STATUS` and acts on what it reports:
+- `seq` and `digest` equal the update's target: it applied; done.
+- They equal the update's `prev_*`: resend the same line while it is unexpired; otherwise ask
+  for a freshly signed one.
+- Anything else: stop and report.
+
+**Offline catch-up (§9 R8).** An update expires in 300 s, so an old update can never be
+replayed to a host that missed it.
+- A host that is behind gets freshly signed per-host updates, built from its own reported
+  `(seq, digest)`, one `+1` step at a time.
+- The old key is needed as the authority until every host has passed the prune. Slice 2b keeps
+  it until the inventory confirms that.
+
+**Status probe.** `SSHGATE_KEYSET_STATUS` is unsigned and not audited. It is recognised like
+`SSHGATE_JAIL`, before the main key load, and prints one JSON line:
+`{"format":"absent|legacy|keyset","seq":N,"digest":"…","keys":[{"kid","role"}],"ledger":"ok|absent|fallback-unwritable|fallback-damaged","fallback_entries":N}`.
 On a load error it prints `{"error":"…"}` and exits 70. The `SSHGATE_VERSION` reply does not
-change (its parsers are pinned).
+change.
+
+**Capability report.** `SSHGATE_JAIL`'s `jailVerbReport` gains `"sig_v2":true`, reported whether
+or not a jail exists. The MCP parser reads it as optional, so an absent field means false, and
+old MCPs ignore it. This is the netroute precedent (`net_grants`).
+
+**Downgrade guard (§9 R10).** A v0.4 gate binary carries the capability marker
+`SSHGATE_GATE_CAPS{keyset1}`.
+- It follows `gatever`'s safe-scan rules: the prefix is built at run time, the scan covers every
+  occurrence, and the charset is strict.
+- While `gate.pub` is in keyset format, `handleUpdate` refuses bytes without the marker: exit 65,
+  annotation `AnnUpdateRefused`, and the old gate unchanged.
+- On a legacy `gate.pub`, any approved binary still installs.
 
 ### 3.4 Generations and mismatches
 
 | Signer | Client | Gate | Result |
 |---|---|---|---|
-| v0.4 | v0.4 (pickup) | v0.4 | v2 exec/xfer, v1 admin; all single-use |
-| v0.4 | v0.4 | v0.2.0 / v0.1.6 | exec, reveal, net and xfer **exit 65** (`unknown field "v"`), nothing runs; `update_gate` and `revoke_server` still work (v1), so the gate can be updated in band |
+| v0.4 | v0.4 (pickup) | v0.4 | v2 for exec and xfer, v1 for admin; every signature single-use |
+| v0.4 | v0.4 | v0.2.0 / v0.1.6 | Writes, reveals and transfers are refused **before Submit**, because the `sig_v2` probe answered false; no tap is spent. If the probe could not run, the gate refuses the v2 envelope with exit 65 (`unknown field "v"`) and nothing runs. `update_gate` and `revoke_server` (v1) still work. Signed network reads (v1) run as today and are not single-use on that gate. |
 | v0.4 | v0.3 (legacy drafts) | any | v1 envelopes, byte-identical; single-use on a v0.4 gate |
-| v0.3 or slice-1-only | v0.4 | any | Submit refused (slice 1's signer-first rule) |
-| v0.4 | v0.4 gets v1 for a pickup exec step, or v2 for a legacy step | any | client refuses `signer_incompatible`, nothing sent |
-| any | any | v0.2.0 gate with a keyset `gate.pub` (downgrade after a keyset update) | exit 70 on every command except probes: fail closed (documented residual, §8 T5) |
+| v0.3 | v0.4 | any | Submit refused (slice 1's signer-first rule) |
+| slice-1-only (never released, R3) | v0.4 | any | Submit accepted, v1 minted at Claim; the client refuses `signer_incompatible` at Claim, after the tap |
+| v0.4 | v0.4 receives v1 for a pickup exec step, or v2 for a legacy or admin step | any | client refuses `signer_incompatible`; nothing is sent |
+| any | `update_gate` of a pre-v0.4 binary onto a keyset host | v0.4 | refused, exit 65; the old gate is unchanged |
+| any | any | pre-v0.4 binary on a keyset host (installed out of band) | exit 70 on every command except the probes: fail closed (§8 T5) |
+
+### 3.5 MCP behaviour
+
+- **Before Submit.** The check applies to:
+  - `run` writes and reveals;
+  - `run_batch` with a write, sync or async;
+  - each endpoint of `transfer`;
+  - writes under a standing grant.
+
+  The tool calls `fetchCap`. If the probe *answered* (exit 0 with JSON, or exit 77 from a
+  pre-JAIL gate) and `sig_v2` is false, it returns the new denial `gate_update_required`.
+  - If the probe could not run (SSH error), the call proceeds as today, and the gate still fails
+    closed.
+  - `update_gate` and `revoke_server` are not checked: they are v1.
+  - Signed network reads are not checked: they are v1 (§9 R14).
+- **After the gate refuses a reuse.** Exit 65 with `GateDenyReplay` or `GateDenyFloor` in stderr
+  maps to the new denial `signature_already_used`, never to `bad_signature`. Where:
+  - `denialForGateExit` and `gateDenyNote` in `run.go`, which now take the stderr;
+  - `run_batch.go:368`;
+  - `jobplan.StepOutcome`, as status `StepIndeterminate`, class `signature_already_used`, not
+    retryable;
+  - the admin and xfer annotations in `postcond.go`, via four new annotations:
+    `AnnUpdateReused`, `AnnRevokeReused`, `AnnXferSendReused` and `AnnXferRecvReused`. Each says
+    "the gate refused a reused signature; this step may already have run; check the host before
+    anything else".
+
+  A child process that prints the marker and exits 65 has run anyway, so this mapping errs on
+  the safe side.
+- **New denial classes:**
+  - `gate_update_required`: `ActionEscalateToHuman`, not retryable. HowTo: "This server's gate
+    is older than v0.4 and cannot run this signed request. Ask the user to approve
+    `sshgate.update_gate(alias, reason)`, then retry."
+  - `signature_already_used`: `ActionStopDoNotRetry`, not retryable. HowTo: "The gate refused a
+    signature it had already seen; the command may already have run. Check the host state with
+    a read and ask the user before submitting again."
 
 ## 4. Persistence
 
-- Gate: `nonces/` (new), `nonces.damaged.*` (≤ 2), `gate.pub` (may become a keyset document),
-  `gate.pub.lock` (empty flock file). Nothing else.
-- Signer, records, migrations: **no change.** v2 selection reads the existing
-  `plan.MintAtPickup`; no new draft or plan field, so `R1Reservation`/`bounds.txt` are untouched
-  (§9 R3).
+- **Gate:**
+  - `nonces/` (new);
+  - `gate.pub`, which may become a keyset document;
+  - `gate.pub.lock`, an empty flock file created by the keyset verb;
+  - `/tmp/.sshgate-ledger-<uid>/`, created only on fallback.
+- **Signer, records, migrations: no change.** v2 selection reads the existing
+  `plan.MintAtPickup`. No draft or plan field is added, so `R1Reservation` and `bounds.txt` are
+  untouched (§9 R3).
 
 ## 5. Spec amendments (folded in G1, marked "(v0.4 GNK-n)")
 
-1. **GNK-1, `docs/design.md`** (§"gate.pub", line 108-122): the gate keeps one piece of mutable
-   state, the nonce ledger; `gate.pub` may be a keyset document; `SSHGATE_KEYSET` and
-   `SSHGATE_KEYSET_STATUS`; the envelope v2 and context table.
-2. **GNK-2, approval-lifecycle-spec A5 client acceptance rule:** a pickup record's exec/xfer
-   signatures are v2 with `ctx = ContextFor(cmd)` and the signer's `kid`; admin steps and
-   legacy records are v1; anything else is `signer_incompatible`.
-3. **GNK-3, E21 / minting:** the minter signs through `ExpectedEnvelope`. The v1 socket paths
-   are unchanged.
-4. **GNK-4, `docs/THREAT-MODEL.md`:** replace the replay residual (`:27-33`, `:239-241`) with
-   single-use admission and the §8 residuals.
-5. **GNK-5, `docs/TESTING.md` §4.4:** replay is refused; name `TestRunReplayRefused` and the
-   ledger tests. §4.2 exit table: add 65 replay/reset and 70 ledger unavailable, keyset verb.
+1. **GNK-1, `docs/design.md`** (gate state, lines 108-122). The gate now keeps one piece of
+   mutable state, the ledger: H, F, B and D. `gate.pub` may be a keyset document. Also document
+   `SSHGATE_KEYSET`, `SSHGATE_KEYSET_STATUS`, `sig_v2` in `SSHGATE_JAIL`, the capability marker,
+   envelope v2 and the context table.
+2. **GNK-2, approval-lifecycle-spec, A5 client acceptance rule.**
+   - Every signature must match `ExpectedEnvelope(cmd, plan.MintAtPickup)`.
+   - A v2 signature must carry a well-formed kid.
+   - Anything else is `signer_incompatible`.
+3. **GNK-3, E21 / minting.** The minter signs through `ExpectedEnvelope`. The legacy socket
+   paths are unchanged.
+4. **GNK-4, `docs/THREAT-MODEL.md`.**
+   - Replace the replay residual (`:27-33`, `:239-241`) with single-use admission, and add the
+     §8 residuals.
+   - State R4 plainly: on a pre-v0.4 gate, v1 admin signatures stay replayable inside their
+     window, as today. That ends for a host once its gate is updated.
+5. **GNK-5, `docs/TESTING.md`.**
+   - §4.4: replay is refused; name `TestRunReplayRefused` and the ledger tests.
+   - §4.2 exit table: add 65 for replay and floor, 70 for an unavailable ledger, and the keyset
+     verb.
+   - §3.2: the v2 golden.
+6. **GNK-6, MCP denial catalogue** (the E11/A13b list in the spec): add `gate_update_required`
+   and `signature_already_used`.
 
 ## 6. Frozen and pinned tests
 
-**Must not change** (run by name after every step that can reach them):
-- FROZEN-LOCAL: `./src/sigwire/...` (all existing goldens: `wantGolden`, net, reveal, host),
-  `TestEnvelopeGolden_*`, `TestSignerSeam_*`, `TestSocketGolden_*`, `TestDaemon_`,
-  `TestOrdinaryAuditEventJSONRemainsByteFrozen`, `TestBaseManifest*`;
-- FROZEN-HOSTED: `TestWireFrozen_`, `TestMigrationLedger`, and the rest of the selector;
-- FROZEN-MCP: all three; MCP denial texts (`TestNewDenial_A13bTextsPinned`);
-- `bounds.txt`, `TestA1aGoldensUnchanged`, `TestLegacyGateFixtureDigest`,
-  `TestLegacyGateFixtureRejectsNetworkWire`, `TestOldGate*` in `src/mcp/tools`.
+**Must not change.** Run each by name after every step that can reach it:
+- **FROZEN-LOCAL:**
+  - `./src/sigwire/...`, with every existing golden: `wantGolden`, net, reveal, host;
+  - `TestEnvelopeGolden_*` and `TestSignerSeam_*`;
+  - `TestSocketGolden_*` and `TestDaemon_`;
+  - `TestOrdinaryAuditEventJSONRemainsByteFrozen` and `TestBaseManifest*`.
+- **FROZEN-HOSTED:** the whole selector.
+- **FROZEN-MCP:** `TestServe_RegistersExactlyAgentTools` and
+  `TestSignTimeoutOutlastsSignerHandler`. The denial tests change only under B3.
+- **Other pinned tests:**
+  - `bounds.txt` and `TestA1aGoldensUnchanged`;
+  - `TestLegacyGateFixtureDigest` and `TestLegacyGateFixtureRejectsNetworkWire`;
+  - the `oldgate` tests in `src/mcp/tools`;
+  - `TestNetGrantDeniedBeforeAdminDispatch` and the rest of `netgrant_run_test.go`, which the G7
+    placement keeps unchanged.
 
-New tests may be added to these packages; existing ones keep their bytes.
+New tests may be added to these packages. Existing ones keep their bytes.
 
 **Named bumps (the only ones allowed):**
-- **B1. `TestRunReplayWithinWindow`** (`run_test.go:680`) is renamed `TestRunReplayRefused`:
-  first run exit 0, second run exit 65 with `signature already used`, child output only once.
-  Reason: it pins the absence of the ledger, which B2 removes. G7's commit names it and B2.
-- **B2. Gate-binary tests that present the identical signed line twice in one gate dir.**
-  `freshPayload` (`run_test.go:90`) uses a fixed nonce and second-granularity `ts`, so two runs
-  of the same command in the same second are now one message. G7 lists every such test found
-  (grep `runWith`/`run(` loops and repeated `signedLine` reuse in `src/gate/cmd/sshgate-gate`),
-  and the only allowed edit is to give the repeated call a distinct nonce
-  (`freshPayloadN(cmd, n)`), never to weaken an assertion. Each test is named in the commit.
-- **B3. `dist/gate/sshgate-gate-linux-amd64` and `.sha256`**, rewritten only by
-  `make release-gate` in G13.
+- **B1. `TestRunReplayWithinWindow`** (`run_test.go:680`) becomes `TestRunReplayRefused`.
+  - The first run exits 0. The second exits 65 with `signature already used`.
+  - The child output appears once.
+  - Reason: the test pins the absence of the ledger, which B2 removes.
+- **B2. `freshPayload`** (`run_test.go:90`) gets a unique nonce per call (a counter plus the test
+  name) instead of `nonce-run-test`. It is a test helper, not a golden. No assertion changes.
+- **B3. The denial pins** (FROZEN-MCP):
+  - `TestNewDenial_ShapePinned` goes from 27 to 29 classes, adding `gate_update_required` and
+    `signature_already_used`;
+  - `TestNewDenial_A13bTextsPinned` pins both new texts.
+
+  The precedent is the "named bump 20 -> 21" line in the test. No existing text, class or shape
+  changes.
+- **B4. Slice-1 tests that verify a pickup envelope as v1** move to the v2 verifier. Their
+  assertions, their `MUTATION-EFFECT` markers and their `v04-slc.json` `red` entries stay.
+  - `pkg/signerkit/daemon_approvals_slc_test.go:215`, `verifySignedEnvelope`: the raw-JSON
+    `ed25519.Verify` becomes `sigwire.SigningBytes`.
+  - `pkg/signerkit/hosted/slc_hosted_test.go:195,251`: `gate.VerifySigned` becomes
+    `gate.VerifyKeyset`.
+  - `tests/integration/slc_pickup_test.go:540,604`: `gate.Verify` becomes `gate.VerifyKeyset`.
+- **B5. Test fakes that emulate a v0.4 signer for pickup drafts** emit v2, with the right `ctx`,
+  a kid and a 22-character nonce:
+  - `src/mcp/jobplan/slc_clients_test.go:188` (`r.sign`);
+  - `src/executor/slc_clients_linux_test.go:60,373` (nonce `n1`);
+  - `src/mcp/tools/slc_sync_test.go:161` (`slcSignStep`);
+  - `src/gate/cmd/sshgate-gate/xfer_e2e_test.go:346` (32-character hex nonce, `e2eSigner.Claim`);
+  - the slice-1 S11 fakes in `src/mcp/livelog_hook_test.go`, `src/mcp/tools/parity_v2_test.go`,
+    `src/executor/execute_linux_test.go` and `src/executor/execute_lifecycle_linux_test.go`;
+  - `pkg/signerkit/daemon_approvals_minter_test.go`, wherever it asserts a pickup envelope.
+
+  The builder re-runs `grep -rln 'sigwire.SigPayload{' --include='*_test.go'` over `src`, `pkg`
+  and `tests`, and the commit lists every file touched with its reason. A fake for a legacy or
+  admin step stays v1.
+- **B6. `dist/gate/sshgate-gate-linux-amd64` and its `.sha256`** are rewritten only by
+  `make release-gate`, in G13.
 
 No other golden, fixture or frozen test changes. If a builder finds one that must, stop and
-report: it is a plan defect.
+report it: that is a plan defect.
 
 ## 7. Commit-by-commit build
 
-**For every commit:** its own check, plus STD (`make vet`, `go test -race -count=1` on touched
-packages), the frozen selectors it can reach (`docs/TESTING.md:906-915`),
-`make verify-gate-closure` when the gate's imports change, no unnamed golden change, and the
-agent trailers. **Mutants** go into `scripts/srcmut/sets/v04-gnk.json` in G12, `adml.json`
-format; the named test is the `red` and emits a `MUTATION-EFFECT <marker>` line (slice 1 S12
-note).
+**For every commit:**
+- run its own check;
+- run STD: `make vet` and `go test -race -count=1` on the packages it touches;
+- run the frozen selectors it can reach (`docs/TESTING.md:906-915`);
+- when imports change, run `make verify-gate-closure verify-mcp-closure verify-executor-closure`;
+- change no golden that the step does not name;
+- carry the agent trailers.
 
-**G1 — spec amendments (docs only).**
-- Files: `docs/design.md` (GNK-1), `docs/plans/v0.2/approval-lifecycle-spec.md` (GNK-2, GNK-3),
-  `docs/THREAT-MODEL.md` (GNK-4), `docs/TESTING.md` (GNK-5), `docs/BUILD-PLAN.md` (slice 2
-  entry, `open`; the rule that slice 1 is not tagged alone).
+**Mutants** go into `scripts/srcmut/sets/v04-gnk.json` in G12, in `adml.json` format. Each one's
+`red` test is a leaf test that emits a `MUTATION-EFFECT <marker>` line.
+
+**G1 — spec amendments and schedule (docs only).**
+- Files:
+  - `docs/design.md` (GNK-1);
+  - `docs/plans/v0.2/approval-lifecycle-spec.md` (GNK-2, GNK-3, GNK-6);
+  - `docs/THREAT-MODEL.md` (GNK-4);
+  - `docs/TESTING.md` (GNK-5);
+  - `docs/BUILD-PLAN.md`:
+    - slice 2 `open`;
+    - slice 2b, the rotation ceremony (§11), `open`, after slice 2 and before slice 4;
+    - slice 1 is not tagged alone;
+    - v0.4 is not released without 2b.
 - Check: `make vet`.
 
-**G2 — preserve the v0.2.0 gate as an immutable fixture (before anything touches `dist/`).**
-- Files: `tests/testdata/gate-v020/sshgate-gate-linux-amd64` (bytes from
-  `git show HEAD:dist/gate/sshgate-gate-linux-amd64`), `metadata.json` (schema
-  `sshgate.gate-legacy-fixture.v1`, version v0.2.0, origin commit `f09a7ec`, sha256
-  `fe8272cd…`), and a digest test `TestV020GateFixtureDigest` beside
-  `legacy_gate_fixture_test.go`.
-- Tests: the digest matches; the file is not `dist/gate` (path check).
+**G2 — keep the v0.2.0 gate as an immutable fixture, before anything touches `dist/`.**
+- Files:
+  - `tests/testdata/gate-v020/sshgate-gate-linux-amd64`: the bytes from
+    `git show HEAD:dist/gate/sshgate-gate-linux-amd64`;
+  - `metadata.json`: schema `sshgate.gate-legacy-fixture.v1`, version v0.2.0, `origin_commit`
+    `f09a7ecd89a9b59e17e6c44cf2be22505e27317e`, sha256 `fe8272cd…`;
+  - `TestV020GateFixtureDigest`, next to `legacy_gate_fixture_test.go` and reusing its metadata
+    loader.
+- Tests: the digest matches, and `origin_commit` is 40 lowercase hex characters.
 - Check: `go test -count=1 -run TestV020GateFixtureDigest ./src/gate/cmd/sshgate-gate/`.
 
 **G3 — sigwire: v2 fields, contexts, signing bytes, key id.**
-- Files: `src/sigwire/payload.go` (fields, `validateVersion` inside `DecodeSigned`),
-  new `src/sigwire/context.go` (`Context`, constants, `SigningBytes`, `KeyID`, `ContextFor`,
-  `ExpectedEnvelope`, `KeysetSigningBytes`), new `src/sigwire/context_test.go`,
-  `src/sigwire/net.go` (`OldStrictDecodeV2 = "unknown field \"v\""` beside the net constant).
+- Files:
+  - `src/sigwire/payload.go`: the new fields, and the version check inside `DecodeSigned`;
+  - new `src/sigwire/context.go`: `Context` and its constants, `SigningBytes`,
+    `KeysetSigningBytes`, `KeyID`, `ContextFor` and `ExpectedEnvelope`;
+  - `src/sigwire/net.go`: `OldStrictDecodeV2 = "unknown field \"v\""`, `GateDenyReplay` and
+    `GateDenyFloor`;
+  - new `src/sigwire/context_test.go`.
 - Tests (all new):
-  - hand-computed golden for one v2 exec envelope and one keyset signing-byte string (literal,
-    no update flag, like `wantGolden`);
-  - every existing golden re-encodes identically (`V == 0` path);
-  - `SigningBytes(v1) == json.Marshal`; `SigningBytes(v2)` starts with the domain; a v2 message
-    signed for `exec` fails `ed25519.Verify` over the `xfer`, `admin` and `keyset` bytes;
-  - decode refuses `v:1`, `v:3`, v1 with `ctx` or `kid`, v2 with a bad kid, a bad context or a
-    nonce that is not 22 chars of base64url;
-  - `ContextFor` table, including `SSHGATE_UPDATEX`, `SSHGATE_FOO` (refused) and the pinned
-    `SSHGATE_XFER_` equality with `xferwire.VerbPrefix` (test-only import);
-  - `ExpectedEnvelope` table: pickup exec → (2, exec); pickup xfer → (2, xfer); pickup update
-    and revoke → (1, ""); legacy → (1, "");
-  - a v1 strict decoder (the existing test type `v1SigPayload`) refuses a v2 payload with
-    `OldStrictDecodeV2`.
-- Mutants: `SigningBytes` ignores ctx (kills cross-context test); `omitempty` dropped on `v`
-  (kills golden-unchanged); `ExpectedEnvelope` returns v2 for update (kills table).
-- Check: FROZEN-LOCAL sigwire line, `go test -race -count=1 ./src/sigwire/...`.
+  - **Goldens.** Hand-computed literals, with no update flag (like `wantGolden`), for one v2 exec
+    envelope and one keyset signing-byte string. Every existing golden re-encodes identically.
+  - **Signing bytes.**
+    - `SigningBytes` of a v1 payload equals `json.Marshal`.
+    - `SigningBytes` of a v2 payload starts with the domain.
+    - A v2 message signed for `exec` fails `ed25519.Verify` over the `xfer`, `admin` and
+      `keyset` bytes.
+  - **Decode refusals.** `v:1`; `v:3`; a v1 payload with `ctx` or `kid`; a v2 payload with a bad
+    kid, a bad context, or a nonce that is not 22 base64url characters.
+  - **`ContextFor` table**, including `SSHGATE_UPDATEX` and `SSHGATE_FOO` (both `ok == false`).
+    It also pins `SSHGATE_XFER_` equal to `xferwire.VerbPrefix`, through a test-only import.
+  - **`ExpectedEnvelope` table:**
+    - pickup exec → (2, exec);
+    - pickup xfer → (2, xfer);
+    - pickup update and revoke → (0, "");
+    - legacy → (0, "").
+  - **Old decoder.** The strict v1 decoder (the existing test type `v1SigPayload`) refuses a v2
+    payload with `OldStrictDecodeV2`.
+- Mutants:
+  - `SigningBytes` ignores ctx (killed by the cross-context test);
+  - `omitempty` dropped on `v` (killed by golden-unchanged);
+  - `ExpectedEnvelope` returns 2 for update, or 1 for legacy (killed by the table).
+- Check: the FROZEN-LOCAL sigwire line, then `go test -race -count=1 ./src/sigwire/...`.
 
 **G4 — `src/keyset`: document, load, digest, update verification (pure).**
-- Files: new `src/keyset/keyset.go`, `update.go`, `keyset_test.go`, `update_test.go`. Imports
-  only stdlib and `sigwire`. Add nothing to the gate-closure deny list; it is allowed.
-- API: `Load(path) (*Keyset, Format, error)` (nil for absent), `Parse([]byte)`,
-  `(Keyset).Canonical()`, `Digest`, `(Keyset).Lookup(kid)`, `SignKeys()`,
-  `ParseUpdateLine(string) (Update, error)`,
-  `VerifyUpdate(cur *Keyset, u Update, now time.Time, selfFPs []string) (next *Keyset,
-  ledgerKey string, err error)`, plus builders for the signer side:
-  `BuildUpdate(...)`, `EncodeUpdateLine(payload, sigs)`.
-- Tests: every §3.3 load and validity rule (legacy raw, PEM, keyset, 0 and 5 keys, no sign key,
-  unknown role, kid mismatch, duplicate pub, insecure mode, absent); digest golden for a legacy
-  key; update: valid init/prune/lease-add; each refusal (seq lower, equal, +2; wrong
-  `prev_digest`; wrong host; expired; window > 300 s; missing authority; authority only by a
-  key not kept; missing possession of an added key; role change; signature by an unknown kid;
-  duplicate kid; 9 signatures; oversize; a signature made over the `exec` context instead of
-  `keyset`).
-- Mutants: authority check accepts a key not in the new set; possession check skipped;
-  `seq == prev+1` relaxed to `>`; digest binding dropped; role-change check dropped.
+- Files: new `src/keyset/keyset.go`, `update.go`, `keyset_test.go` and `update_test.go`.
+  - They import only stdlib and `sigwire`.
+  - The package is allowed in the gate, MCP and executor closures.
+- API:
+  - `Load(path) (*Keyset, Format, error)`, which returns nil for an absent file;
+  - `Parse([]byte)`, `Canonical()`, `Digest`, `Lookup(kid)` and `SignKeys()`;
+  - `ParseUpdateLine` and `ParseUpdatePayload`;
+  - `VerifyUpdate(cur *Keyset, u Update, now time.Time, selfFPs []string) (next *Keyset, err
+    error)`;
+  - `BuildUpdatePayload` and `EncodeUpdateLine`, for slice 2b.
+- Tests:
+  - **Load and validity.** Every §3.3 rule:
+    - legacy raw, PEM, keyset;
+    - 0 keys and 5 keys;
+    - no sign key, an unknown role, a kid mismatch, a duplicate pub;
+    - non-canonical base64 (trailing bits, padding variants);
+    - trailing data after the JSON;
+    - an insecure mode;
+    - an absent file.
+  - **Digest golden** for a legacy key.
+  - **Valid updates:** init, prune and lease-add.
+  - **Every refusal:**
+    - seq lower, equal, or +2;
+    - wrong `prev_digest`, wrong host;
+    - expired, or a window over 300 s;
+    - missing authority, or authority only from a key that is not kept;
+    - missing possession of an added key;
+    - a role change;
+    - a signature by an unknown kid, or a duplicate kid;
+    - 9 signatures, or an oversize line;
+    - a signature over the `exec` context instead of `keyset`.
+- Mutants:
+  - authority accepts a key that is not in the new set;
+  - the possession check is skipped;
+  - `seq == prev+1` relaxed to `>`;
+  - the digest binding dropped;
+  - the role-change check dropped;
+  - the canonical base64 check dropped.
 - Check: `go test -race -count=1 ./src/keyset/...`.
 
 **G5 — gate library: verify against a key set.**
-- Files: `src/gate/verify_keyset.go` (`VerifyKeyset`), `src/gate/errors.go` (`ErrUnknownKid`,
-  `ErrContext`, `ErrReplay`, `ErrLedgerReset`, `ErrLedgerUnavailable`). `verify.go` and
-  `keystore.go` unchanged.
-- Tests: v1 accepted by any sign key of a 3-key set, never by a lease key; v2 by kid only; v2
-  with a lease-role kid on exec → `ErrContext`; ctx/cmd mismatch (exec ctx on `SSHGATE_UPDATE`,
-  admin ctx on `ls`, xfer ctx on `SSHGATE_REVOKE`) → `ErrContext`; lease/manifest/keyset ctx in
-  an envelope → `ErrContext`; a v2 line passed to the old `Verify` → `ErrBadSig`; host and time
-  checks still last-but-ordered as in `Verify` (unauthenticated callers cannot probe the host
-  set); zero `Verified` on every failure.
-- Mutants: role check dropped; ctx-vs-cmd check dropped; v1 path tries lease keys.
-- Check: `go test -race -count=1 ./src/gate/` and FROZEN-LOCAL (`TestEnvelopeGolden_` still
-  compiles and passes).
-
-**G6 — gate library: the ledger.**
-- Files: new `src/gate/ledger.go`, `ledger_test.go`, `ledger_linux_test.go` (ownership).
+- Files:
+  - `src/gate/verify_keyset.go`: `VerifyKeyset`;
+  - `src/gate/verify.go`: only the `V != 0` guard;
+  - `src/gate/errors.go`: `ErrUnknownKid`, `ErrContext`, `ErrReplay`, `ErrLedgerFloor` and
+    `ErrLedgerUnavailable`;
+  - `keystore.go` is unchanged.
 - Tests:
-  - first admit creates the dir 0700 and the entry; the same key again → `ErrReplay`;
-  - 32 goroutines and 4 subprocesses admitting one key: exactly one success;
-  - damage cases each recover with a floor and refuse `ts ≤ floor`, admit `ts > floor`: dir is a
-    file, a symlink, mode 0777, unreadable (`chmod 000`, skipped as root), `.floor` garbage;
-  - a second failure after recovery (read-only parent) → `ErrLedgerUnavailable`;
-  - concurrent recovery by two processes leaves one `nonces` with one floor;
-  - prune removes entries at mtime ≤ now − 360 and keeps newer and future-dated ones; `.floor`
-    removed at floor + 330; at most 1024 removals per call; at most 2 quarantines kept;
-  - heal bound property: for floor F and every `ts` admissible at `now ≥ F + 300`, the floor
-    refuses nothing.
-- Mutants: `O_EXCL` dropped (kills replay); floor compare `<` instead of `≤`; prune horizon 330
-  instead of 360 (kills the boundary test); recovery skips the floor.
+  - **v1:** accepted by any sign key of a 3-key set, never by a lease key.
+  - **v2:** accepted by kid only. A lease-role kid on exec → `ErrContext`.
+  - **Context/command mismatch → `ErrContext`:** exec ctx on `SSHGATE_UPDATE`, admin ctx on `ls`,
+    xfer ctx on `SSHGATE_REVOKE`. Also a lease, manifest or keyset ctx in an envelope.
+  - **Old verifier:** a v2 line given to `gate.Verify` → `ErrBadFormat`.
+  - **Order:** the host check is still last.
+  - **Failures:** every failure returns the zero `Verified`.
+- Mutants:
+  - the role check dropped;
+  - the context-vs-command check dropped;
+  - the v1 path tries lease keys;
+  - `Verify`'s `V != 0` guard dropped.
+- Check: `go test -race -count=1 ./src/gate/`, then FROZEN-LOCAL (`TestEnvelopeGolden_` must still
+  compile and pass).
+
+**G6 — gate library: the ledger (§3.2).**
+- Files: new `src/gate/ledger.go`, `ledger_test.go` and `ledger_linux_test.go`.
+  - Seams: `bootTimeFn`, `nowFn`, `fallbackRootFn`, and an errno seam for the transient and
+    unwritable classes.
+  - In production `fallbackRootFn` is fixed to `/tmp`; tests point it at a temp dir.
+- Tests:
+  - **Replay.** The first admit creates H (mode 0700) and the entry. The same message again →
+    `ErrReplay`.
+  - **Races.** 32 goroutines and 4 subprocesses admit one message; exactly one succeeds.
+  - **Unwritable H** (`EROFS` or `ENOSPC` via the seam, or a read-only bind):
+    - an admit goes to F, and a message already in H is refused;
+    - when H is writable again, a message admitted in F is refused;
+    - no floor applies.
+  - **Damaged H** (a regular file, a symlink, mode 0755, or a foreign owner via the seam):
+    - an admit goes to F;
+    - `ts ≤ D + 30` is refused and `ts > D + 30` is admitted;
+    - `D` is the object's ctime.
+  - **Boot floor.** `ts ≤ B + 30` is refused and `ts > B + 30` is admitted. Wiping F and moving
+    `B` forward (a simulated reboot) refuses a message that was admitted in F before the wipe.
+  - **Transient errors.** `EMFILE`, `EIO` and a lock wait over 5 s → `ErrLedgerUnavailable`, and
+    no F is created.
+  - **`fsync` failure** → `ErrLedgerUnavailable`; the entry stays.
+  - **Stall.** A stall past `exp` between verify and create → `ErrExpired`; the entry stays.
+  - **Prune.**
+    - Entries with mtime ≤ now − 360 are removed.
+    - Newer and future-dated entries stay.
+    - At most 1024 removals per call.
+  - **F safety.** A foreign-owned F, or one not at mode 0700, → `ErrLedgerUnavailable`. F never
+    comes from `TMPDIR`.
+  - **Property, interleavings.** Over random interleavings of the §3.2 concurrency rows, no
+    message is admitted twice. In home mode the lock order is H, then F.
+  - **Property, heal bound.** For every floor F₀, and every `ts` admissible at `now ≥ F₀ + 300`,
+    the floor refuses nothing.
+- Mutants:
+  - `O_EXCL` dropped (kills the replay test);
+  - the floor's `+ 30` dropped (kills the clock-allowance case);
+  - prune horizon 330 instead of 360 (kills the boundary case);
+  - home mode skips the F check (kills the way-back case);
+  - the unwritable fallback skips the H check (kills that case);
+  - the expiry re-check dropped (kills the stall test);
+  - transient errors routed to the fallback (kills the transient test).
 - Check: `go test -race -count=1 ./src/gate/`.
 
 **G7 — gate binary: key set, verify and ledger wiring.**
-- Files: `src/gate/cmd/sshgate-gate/main.go` (load via `keyset.Load`; Tier-1 when nil;
-  `VerifyKeyset`; `Ledger.Admit` right after verify and before the envelope/net/admin/xfer
-  branches; error → exit mapping and audit), `update.go` (`gateTier` via `keyset.Load`; a
-  keyset file is Tier-2), `run_test.go` (B1, B2), new `ledger_run_test.go`.
+- Files:
+  - `src/gate/cmd/sshgate-gate/main.go`:
+    - load the key set with `keyset.Load` (nil means Tier-1);
+    - verify with `VerifyKeyset`;
+    - call `Ledger.Admit` right after the net-grant refusal (`:290-294`) and before the admin,
+      xfer and classify dispatch;
+    - map errors to exits and audit rows.
+  - `update.go`: `gateTier` uses `keyset.Load`; a keyset file is Tier-2.
+  - `run_test.go`: bumps B1 and B2.
+  - new `ledger_run_test.go`.
 - Tests:
-  - B1 `TestRunReplayRefused`;
-  - replay refused for a signed read, a reveal read, a net read, a write, `SSHGATE_UPDATE`,
-    `SSHGATE_REVOKE` and each xfer leg (each in a fresh gate dir; the child or handler runs
-    once);
-  - a damaged ledger refuses an envelope with `ts ≤ floor` (exit 65, nothing ran) and admits a
-    fresh one; unrecoverable ledger → exit 70, nothing ran, reads unaffected;
-  - v1 and v2 envelopes both run against a legacy `gate.pub` and against a 2-key keyset;
-  - a keyset `gate.pub` with an unknown role → exit 70 for a read and a write (fail closed like
-    a corrupt key); Tier-1 unchanged (`TestRunReadOnlyMode` untouched);
-  - audit rows for replay/reset/unavailable are `denied` with the outer line.
-- Mutants: admit moved after admin dispatch (kills the update/revoke replay rows); admit skipped
-  for reads (kills reveal-read row); exit mapping 65→0.
-- **Named bumps:** B1, B2 (list each test).
-- Check: `go test -race -count=1 ./src/gate/...`, `make verify-gate-closure`.
+  - **B1:** `TestRunReplayRefused`.
+  - **Every signed kind is single-use.** Replay is refused for a signed read, a reveal read, a
+    net read, a write, `SSHGATE_UPDATE`, `SSHGATE_REVOKE` and each xfer leg. Each runs in a
+    fresh gate dir, and the child or handler runs exactly once.
+  - **Placement.** A signed read envelope, and a net grant on a write, keep today's exit codes,
+    and no `nonces/` is created.
+  - **Ledger refusals.**
+    - The boot floor, and a damaged ledger's floor, refuse an old envelope with exit 65 and the
+      floor marker; nothing runs.
+    - An unavailable ledger gives exit 70; nothing runs, and unsigned reads are unaffected.
+  - **Key formats.** v1 and v2 envelopes both run against a legacy `gate.pub` and against a
+    2-key keyset.
+  - **Bad keyset.** A keyset `gate.pub` with an unknown role → exit 70 for a read and for a
+    write. Tier-1 is unchanged (`TestRunReadOnlyMode` untouched).
+  - **Audit.** Replay, floor and unavailable refusals are audited `denied` with the outer line.
+- Mutants:
+  - admit moved after the admin dispatch (kills the update and revoke replay rows);
+  - admit skipped for reads (kills the reveal-read row);
+  - admit moved before the net-grant refusal (kills the no-`nonces/` test);
+  - exit mapping 65 → 0.
+- **Named bumps:** B1, B2.
+- Check: `go test -race -count=1 ./src/gate/...`, then `make verify-gate-closure`.
 
-**G8 — gate binary: `SSHGATE_KEYSET` and `SSHGATE_KEYSET_STATUS`.**
-- Files: new `src/gate/cmd/sshgate-gate/keyset.go`, `keyset_test.go`; `main.go` dispatch;
-  exit-code header comment (`main.go:6-45`).
-- Tests: end to end through `run()` with real keys: legacy → seq 1 `{old,new}` (old+new
-  signed) → seq 2 `{new}` (new signed); after seq 2 an old-key v2 and v1 envelope → 65 and a
-  new-key one runs; replay of the seq-1 line → 65 (ledger and seq); every G4 refusal reaches
-  exit 65 with `gate.pub` byte-unchanged; Tier-1 → 77 and no `gate.pub` created; write failure
-  (read-only dir) → 70 with the old file intact; two concurrent updates from seq 0 → exactly
-  one wins; status probe output for absent, legacy, keyset, floor; status on a corrupt file →
-  70; status needs no signature and is not audited.
-- Mutants: lock not taken (kills concurrency); Tier-1 check dropped (kills 77 row); write before
-  ledger admit (kills replay row).
+**G8 — gate binary: `SSHGATE_KEYSET`, the status probe, `sig_v2` and the downgrade guard.**
+- Files:
+  - new `src/gate/cmd/sshgate-gate/keyset.go` and `keyset_test.go`;
+  - `main.go`: the dispatch, and the exit-code header comment (`:6-45`);
+  - `capability.go`: `SigV2` in `jailVerbReport`;
+  - new `caps.go`: the capability marker and its safe scan;
+  - `update.go`: the guard in `handleUpdate`, after the ELF check and before any write.
+- Tests:
+  - **Rotation end to end** through `run()` with real keys:
+    - legacy → seq 1 `{old,new}`, signed by old and new;
+    - seq 1 → seq 2 `{new}`, signed by new;
+    - after seq 2, an old-key envelope (v2 or v1) → 65, and a new-key one runs.
+  - **No ledger needed.** Resending the applied seq-1 line → 65 on seq and digest, with no
+    ledger entry involved.
+  - **Refusals.**
+    - Every G4 refusal reaches exit 65, with `gate.pub` byte-unchanged.
+    - Tier-1 → 77, and no `gate.pub` is created.
+    - A write failure (read-only dir) → 70, with the old file intact.
+  - **Concurrency.** Two concurrent updates from seq 0: exactly one wins, and the loser is refused
+    on the reloaded `prev_seq`.
+  - **Lost answer.** The status probe after an applied update reports the target `seq` and
+    `digest`.
+  - **Status probe outputs.** Absent, legacy, keyset, fallback-unwritable and fallback-damaged.
+    A corrupt file → 70. The probe needs no signature and is not audited.
+  - **Capability.** `SSHGATE_JAIL` reports `sig_v2:true`, on a jail-less host too.
+  - **Downgrade guard.**
+    - On a keyset host, an update to the v0.2.0 fixture bytes → 65, and the binary is unchanged.
+    - On a legacy host the same bytes install.
+    - A dev build of this tree carries the marker and installs on a keyset host.
+- Mutants:
+  - the lock not taken, or no reload under the lock (both killed by the concurrency test);
+  - the Tier-1 check dropped (killed by the 77 case);
+  - the guard dropped (killed by the downgrade test);
+  - `sig_v2` hard-coded false (killed by the capability test).
 - Check: `go test -race -count=1 ./src/gate/cmd/sshgate-gate/`.
 
-**G9 — signerkit: emit v2 on pickup records; keyset primitives.**
-- Files: `pkg/signerkit/daemon.go` (new `signAtV(cmds, now, pickup)` and
-  `signTransferLegsAtV(…, pickup)`; the existing `signAt`, `signAll`, `signTransferLegsAt`
-  keep their signatures and emit v1), `pkg/signerkit/hosted_sign.go` (new
-  `Service.SignApprovedV(cmds, at, pickup)`; `SignApproved` unchanged), the local minter in
-  `pkg/signerkit/daemon_approvals.go` and the hosted `ApprovalV2Minter.Mint`
-  (`pkg/signerkit/hosted/approvals_v2_engine.go`) pass `plan.MintAtPickup`; `kid` comes from
-  the resolved signer's public key inside the custody lock (so `RotateTo` switches it). New
-  `pkg/signerkit/keyset_sign.go`: `SignKeysetUpdate(payload []byte, signers ...crypto.Signer)`
-  over the keyset context, through `signWithResolved`, for the ceremony slice and tests.
-- Tests: a pickup command, reveal and transfer mint v2 with the right ctx and kid and verify
-  with `gate.VerifyKeyset`; a pickup update/revoke mints v1; a legacy record mints v1
-  byte-identical to today; after `RotateTo` the kid changes; a locked signer mints nothing;
-  hosted same matrix; `SignKeysetUpdate` output passes `keyset.VerifyUpdate`.
-- Mutants: minter ignores `MintAtPickup` (kills v2 row); kid from the configured key instead of
-  the resolved signer (kills RotateTo row).
-- Check: FROZEN-LOCAL, FROZEN-HOSTED, `go test -race -count=1 ./pkg/signerkit/...`,
-  `make verify-gate-closure verify-mcp-closure verify-executor-closure`.
+**G9 — signerkit: v2 on pickup records; keyset signing.**
+- Files:
+  - `pkg/signerkit/daemon.go`: new `signAtV(cmds, now, pickup)` and
+    `signTransferLegsAtV(…, pickup)`. The existing `signAt`, `signAll` and `signTransferLegsAt`
+    keep their signatures and still emit v1.
+  - `pkg/signerkit/hosted_sign.go`: new `Service.SignApprovedV(cmds, at, pickup)`.
+    `SignApproved` is unchanged.
+  - **The minters pass `plan.MintAtPickup`:** the local one in
+    `pkg/signerkit/daemon_approvals.go`, and the hosted `ApprovalV2Minter.Mint` in
+    `pkg/signerkit/hosted/approvals_v2_engine.go`.
+    - The `kid` comes from the resolved signer's public key, inside the custody lock, so
+      `RotateTo` switches it.
+    - The envelope version and context come from `ExpectedEnvelope`.
+  - **New `pkg/signerkit/keyset_sign.go`:**
+    `(d *Daemon) SignKeysetUpdate(payload []byte, added ...crypto.Signer) ([]KeysetSig, error)`.
+    - It parses the payload with `keyset.ParseUpdatePayload` before signing anything.
+    - The authority signature comes from `resolveSignerLocked`, so a locked daemon signs
+      nothing.
+    - The possession signatures come from `added`.
+    - Every signature goes through `signWithResolved` over `KeysetSigningBytes`.
+  - **B4**.
+- Tests:
+  - **Pickup minting.** A pickup command, a reveal and a transfer each mint v2 with the right
+    ctx and kid, and verify with `gate.VerifyKeyset`.
+  - **v1 minting.**
+    - A pickup update or revoke mints v1.
+    - A legacy record mints v1, byte-identical to today.
+  - **Custody.**
+    - After `RotateTo`, the kid changes.
+    - A locked signer mints nothing and signs no keyset update.
+  - **Hosted.** The same matrix on the hosted signer.
+  - **`SignKeysetUpdate`.** Malformed payload bytes are refused unsigned, and its output passes
+    `keyset.VerifyUpdate`.
+- Mutants:
+  - the minter ignores `MintAtPickup` (kills the v2 row);
+  - the kid is taken from the configured key instead of the resolved signer (kills the
+    `RotateTo` test);
+  - `SignKeysetUpdate` skips the parse (kills the malformed row).
+- Check:
+  - FROZEN-LOCAL and FROZEN-HOSTED;
+  - `go test -race -count=1 ./pkg/signerkit/...`;
+  - `make verify-gate-closure verify-mcp-closure verify-executor-closure`.
 
-**G10 — clients: accept exactly the expected envelope.**
-- Files: `src/mcp/tools/sync.go:707-713`, `src/executor/execute_linux.go:464-470`,
-  `src/mcp/jobplan/transfer.go:99-120`: add `p.V`, `p.Ctx` checks against
-  `sigwire.ExpectedEnvelope(step cmd, draft.MintAtPickup)` and a non-empty well-formed `Kid`
-  for v2; mismatch → the existing `signer_incompatible`/mismatch path (no new denial text).
-  Test doubles that emulate a v0.4 signer (slice 1 S11 list: `hookApprovals.Claim`,
-  `fakeApprovals.Claim`, `commandClaim`, `commandLifecycleAdapter`/`commandMinter`,
-  `e2eSigner.Claim` in `xfer_e2e_test.go`) emit v2 for pickup exec/xfer steps; these are test
-  fakes, not frozen.
-- Audit item (record the result in §12): confirm no client path ever sends one envelope twice
-  (executor resume, sync re-Claim after a lost answer, transfer). Repeat Claims return the same
-  envelopes; a resend after an admitted run now gets 65, which is correct, but a path that
-  resends after a transport error before the gate read the line must stay a single send.
-- Tests: each client refuses v1 for a pickup exec step, v2 for a legacy step, v2 with the wrong
-  ctx (exec on an xfer leg), v2 for an update step, and accepts the correct shapes.
-- Mutants: the ctx check dropped in each client (three entries).
-- Check: FROZEN-MCP, `go test -race -count=1 ./src/mcp/... ./src/executor/...`.
+**G10 — clients: exact envelope acceptance, pre-Submit gate check, replay denial, keyset
+`gate.pub`.**
+- Files:
+  - **Envelope checks** in `src/mcp/tools/sync.go:707-713`,
+    `src/executor/execute_linux.go:464-470` and `src/mcp/jobplan/transfer.go:99-120`:
+    - add `p.V` and `p.Ctx` checks against
+      `sigwire.ExpectedEnvelope(step cmd, draft.MintAtPickup)`;
+    - for v2, require a well-formed `Kid`;
+    - a mismatch takes the existing `signer_incompatible`/mismatch path.
+  - **Pre-Submit check:**
+    - `src/mcp/capability/capability.go`: an optional `SigV2` in `Routing`;
+    - `src/mcp/tools/netcap.go`: a typed probe result that tells "answered" apart from "could
+      not run";
+    - the §3.5 check sites: `run.go`, `run_batch.go`, the async submit path and `transfer.go`.
+  - **Replay denials:**
+    - `src/mcp/tools/denial.go`: the two new classes (B3);
+    - `run.go`: `denialForGateExit` and `gateDenyNote` take the stderr;
+    - `run_batch.go:368`;
+    - `src/mcp/jobplan/outcome.go`, `postcond.go` and `annotations.go`: the replay mapping and
+      the four new annotations.
+
+    Existing annotation strings are unchanged.
+  - **Keyset `gate.pub`:** `validGatePubKeyBytes` in `src/mcp/tools/provision_jail.go:641` also
+    accepts `keyset.Parse`.
+  - **B3, B5.**
+- Audit item (record the result in §12): confirm that no client path sends one envelope twice.
+  Check executor resume, sync re-Claim after a lost answer, and transfer.
+  - Repeat Claims return the same envelopes. A resend after an admitted run now gets 65
+    `signature_already_used`, which is correct.
+  - A path that resends after a transport error must stay a single send.
+- Tests:
+  - **Envelope acceptance.** Each client refuses:
+    - v1 for a pickup exec step;
+    - v2 for a legacy step;
+    - v2 with the wrong ctx (exec on an xfer leg);
+    - v2 for an update step.
+
+    It accepts the correct shapes.
+  - **Pre-Submit check.**
+    - A host whose probe answers without `sig_v2` gets `gate_update_required` for a write,
+      `run_batch`, an async write and a transfer, with **zero Submit calls** on the fake signer.
+    - A probe SSH error lets Submit proceed.
+    - `update_gate` and `revoke_server` are never blocked.
+    - After `update_gate`, the cached capability is invalidated.
+  - **Replay mapping.** Exit 65 with either marker → `signature_already_used`, not retryable, on
+    `run`, `run_batch`, a v2 job step, update, revoke and both xfer legs. Exit 65 without a
+    marker keeps today's `bad_signature`.
+  - **Provisioning.** Repair, tier detection and `xfer-rotate` treat a keyset `gate.pub` as
+    `valid_rw`, and a corrupt keyset as `unsafe`.
+- Mutants:
+  - the ctx check dropped, in each of the three clients;
+  - the pre-Submit check ignores `sig_v2`;
+  - the replay marker maps to `bad_signature`;
+  - `validGatePubKeyBytes` without the keyset branch.
+- Check: FROZEN-MCP (with B3), then `go test -race -count=1 ./src/mcp/... ./src/executor/...`.
 
 **G11 — mismatch matrix and end to end.**
-- Files: new `src/gate/cmd/sshgate-gate/generations_e2e_test.go` (runs the fixture binaries
-  like `legacy_gate_fixture_test.go`), new `tests/integration/gnk_test.go` (untagged, like
-  `slc_pickup_test.go`).
-- Tests (§3.4 rows): a v2 exec envelope to the v0.2.0 and v0.1.6 fixtures → exit 65 with
-  `unknown field`, marker file absent; a v1 `SSHGATE_UPDATE` from the v0.4 signer to the v0.2.0
-  fixture is admitted (update to a scratch hash refused only on the hash, proving the envelope
-  passed); a keyset `gate.pub` under the v0.2.0 fixture → exit 70 for a read; a v0.4 signer +
-  v0.4 client + dev-built gate (`SSHGATE_GATE_BIN` precedent) run a pickup write once and the
-  captured envelope replayed by hand → 65; a v0.3-style legacy draft runs on both gates.
+- Files:
+  - new `src/gate/cmd/sshgate-gate/generations_e2e_test.go`, which runs the fixture binaries the
+    way `legacy_gate_fixture_test.go` does;
+  - new `tests/integration/gnk_test.go`, untagged like `slc_pickup_test.go`.
+- Tests (the §3.4 rows):
+  - **v2 to old gates.** A v2 exec envelope sent to the v0.2.0 and v0.1.6 fixtures → exit 65 with
+    `unknown field`, and the marker file is absent.
+  - **v1 update to an old gate.** A v1 `SSHGATE_UPDATE` from the v0.4 signer, sent to the v0.2.0
+    fixture, is refused only on the hash. That proves the envelope was accepted.
+  - **Old probe.** The v0.2.0 fixture's `SSHGATE_JAIL` reply parses with `sig_v2 == false`.
+  - **Old gate, keyset `gate.pub`.** The v0.2.0 fixture exits 70 for a read.
+  - **Replay end to end.**
+    - A v0.4 signer, a v0.4 client and the dev-built gate (the `SSHGATE_GATE_BIN` precedent) run
+      a pickup write once.
+    - The captured envelope, replayed by hand, → 65 `signature already used`.
+    - The MCP maps that to `signature_already_used`.
+  - **Legacy drafts.** A v0.3-style legacy draft runs on both gates.
 - Check: `go test -count=1 ./src/gate/cmd/sshgate-gate/ ./tests/integration/...`.
 
 **G12 — docs, upgrade notes, mutation set.**
-- Files: `docs/THREAT-MODEL.md` (§8 residuals), `docs/TESTING.md` (§4.2, §4.4, §3.2 v2 golden),
-  `AGENTS.md` (exit 65 now also means "signature already used"; do not retry a replay),
-  `skills/` text that repeats the exit-65 rule, `docs/install-step-by-step.md` (upgrade: signer
-  and clients together, then `update_gate` every host; old gates refuse v0.4 writes until
-  updated; never downgrade a gate below v0.4 after a keyset update), `CHANGELOG.md`,
-  `docs/BUILD-PLAN.md` status, `scripts/srcmut/sets/v04-gnk.json`.
-- Check: `make test-srcmut SRCMUT=<all P-GNK ids>`, then PHASE-END: STD, the three selectors,
+- Files:
+  - `docs/THREAT-MODEL.md`: the §8 residuals and the R4 statement;
+  - `docs/TESTING.md`: §4.2, §4.4 and §3.2;
+  - `AGENTS.md` and any `skills/` text that repeats the exit-65 rule:
+    - exit 65 with "signature already used" means the command may have run, so do not retry;
+    - add `gate_update_required`;
+  - `docs/install-step-by-step.md`, the upgrade order:
+    - upgrade the signer and the clients together, then run `update_gate` on every host;
+    - until a host is updated, writes to its old gate are refused before any tap;
+    - a pre-v0.4 gate cannot be installed on a keyset host;
+  - `CHANGELOG.md`;
+  - the `docs/BUILD-PLAN.md` status;
+  - `scripts/srcmut/sets/v04-gnk.json`.
+- Check: `make test-srcmut SRCMUT=<all P-GNK ids>`, then PHASE-END: STD, the three selectors and
   `make preflight`.
 
-**G13 — gate release artifact (at the v0.4 release cut, after the VERSION bump).**
-- Run only `make release-gate`, `make verify-dist`, `make verify-repro`, `make preflight`.
-  `dist/gate` is never hand-edited (B3). The VERSION bump and the release itself need the
+**G13 — gate release artifact (at the v0.4 release cut, after slice 2b and the VERSION bump).**
+- Run only `make release-gate`, `make verify-dist`, `make verify-repro` and `make preflight`.
+  `dist/gate` is never edited by hand (B6). The VERSION bump and the release itself need the
   owner's word.
-- **Hazard until G13 lands:** `install-local` stages the committed `dist/gate` (v0.2.0), which
-  refuses every v2 write. Do not install this branch on real hosts before G13; tests use the
-  dev-built gate.
-- Check: `sha256sum -c dist/gate/sshgate-gate-linux-amd64.sha256` and the G11 matrix against
+- **Hazard until G13 lands.** `install-local` stages the committed `dist/gate` (v0.2.0). With
+  G10 in place, that host refuses writes before any tap: safe, but it blocks work. Do not
+  install this branch on real hosts before G13. Tests use the dev-built gate.
+- Check: `sha256sum -c dist/gate/sshgate-gate-linux-amd64.sha256`, then the G11 matrix against
   the new dist bytes (`GATE_TEST_MODE=candidate`).
 
 ## 8. Trust-boundary analysis
 
 - **T1. The agent still cannot approve.** Nothing here adds an agent-reachable signing path.
-  The keyset verb needs signatures from keys the agent never holds; `run` already refuses the
-  `SSHGATE_` prefix (`run_reserved_prefix_test.go`).
-- **T2. Replay closed, with residuals:** (a) a backward step of the gate's clock by more than
-  30 s after an entry is pruned can re-admit that signature inside its original window (same
-  class as the existing wall-clock residual, `THREAT-MODEL.md:705-715`); (b) whoever can delete
-  `nonces/` (an approved signed write, or the account) can reset it with no floor, but the same
-  actor can already rewrite `gate.pub` or the gate binary; (c) a full or read-only filesystem
-  stops signed commands (exit 70) while reads keep working.
-- **T3. Cross-purpose reuse.** v1, v2 and policy messages are byte-disjoint by their first
-  bytes; v2 contexts are disjoint by tag; keyset updates verify only under `keyset`; a lease key
-  can sign nothing the gate admits.
-- **T4. v1 stays accepted on v0.4 gates** (single-use). Old v1 signatures carry no context, but
-  they were only ever command payloads, and no new signed object can be read as v1. Retiring v1
-  is F3.
-- **T5. Downgrade after a keyset update** bricks the host to probes (exit 70) until re-provisioned
-  by hand. Fail closed by design; the upgrade notes say so.
-- **T6. Stolen current key.** The thief can authorize a rotation that keeps the stolen key
-  (authority) and adds its own (possession). In-band recovery from a stolen key still needs C4's
-  recovery key (deferred) or out-of-band re-provisioning, as before.
-- **T7. Single-use only on v0.4 gates.** D2 (raw signatures leaving the signer) must wait until
-  the signer inventory (slice 3) can show every host runs a v0.4 gate; v1 admin envelopes
-  remain replayable on older gates, but they only re-install the approved hash or re-uninstall.
+  - The keyset verb needs signatures from keys the agent never holds.
+  - `run` already refuses the `SSHGATE_` prefix (`run_reserved_prefix_test.go`).
+  - `SSHGATE_KEYSET_STATUS` and `sig_v2` reveal only public keys and capabilities.
+- **T2. Replay is closed, with these named residuals:**
+  - (a) **The gate's clock steps backward** more than 30 s after an entry was pruned. The
+    signature can then be re-admitted inside its original window. This is the same class as the
+    existing wall-clock residual (`THREAT-MODEL.md:705-715`). Forward steps are safe, because a
+    pruned entry's signature has already expired.
+  - (b) **Another process in the account deletes, replaces or repairs `nonces/`.** That takes an
+    approved signed write or access to the account.
+    - Deletion yields a fresh ledger with no floor.
+    - A change made while an admission is in flight can defeat the damage floor.
+    - The same actor could already rewrite `gate.pub` or the gate binary.
+  - (c) **F is removed without a kernel restart**, within 360 s of a fallback admission, after H
+    has recovered. Examples: a hand-run `/tmp` cleaner, an sshd `PrivateTmp` restart, or a
+    container recreated with a persistent home.
+  - (d) **The host or its disk is restored from a snapshot.**
+  - (e) **Both H and `/tmp` are unwritable**, for example on one shared full filesystem. Signed
+    commands then exit 70, while reads keep working.
+  - (f) **Another local user pre-creates `/tmp/.sshgate-ledger-<uid>`.** The fallback is then
+    refused, with exit 70, but only while H is unwritable or damaged. This is denial of service,
+    not replay.
+- **T3. Cross-purpose reuse is closed.**
+  - v1, v2 and policy messages are byte-disjoint by their first bytes.
+  - v2 contexts are disjoint by tag.
+  - Keyset updates verify only under `keyset`.
+  - A lease key can sign nothing the gate admits.
+- **T4. v1 stays accepted on v0.4 gates, and is single-use there.** v1 signatures carry no
+  context, but they were only ever command payloads, and no new signed object can be read as v1.
+  Retiring v1 is F2.
+- **T5. A pre-v0.4 binary on a keyset host bricks it to the probes** (exit 70) until it is
+  re-provisioned by hand. The in-band `update_gate` path refuses such a binary (§3.3 guard), so
+  only an out-of-band install can reach this state.
+- **T6. A stolen current key.** The thief can authorise a rotation that keeps the stolen key (as
+  authority) and adds the thief's own key (with possession). In-band recovery from a stolen key
+  still needs C4's recovery key (deferred) or out-of-band re-provisioning, as before.
+- **T7. Admin verbs stay v1 (R4).**
+  - **On a pre-v0.4 gate:** a v1 admin signature stays replayable inside its window, exactly as
+    today. A replay can only re-install the approved hash or repeat an uninstall.
+  - **This ends for a host once its gate is updated,** because a v0.4 gate ledgers v1 too.
+  - **Signed network reads (v1)** are in the same position until F2.
+  - **D2** (raw signatures leaving the signer) must wait until the slice-3 inventory shows every
+    host runs a v0.4 gate.
 
 ## 9. Ruled calls
 
-- **R1. Same `SSHGATE_SIG:` prefix with new payload fields, not a new prefix.** Old gates then
-  answer exit 65 "bad signature", the code that already means "refused, nothing ran"; a new
-  prefix would reach old gates' classifier and come back 77 "missing signature". Precedent:
-  `net` (`net.go:40-42`).
-- **R2. Context is in the payload and in the domain, and must match the command.** Belt and
-  braces: the payload makes it readable, the domain makes it cryptographic, and deriving it from
-  the command stops a mislabelled signature.
-- **R3. v2 is keyed to slice 1's `MintAtPickup`, no new draft field.** A pickup draft is only
-  ever built by a v0.4 client, which parses v2; v0.3 clients keep v1. No record or plan schema
-  change, so no `R1Reservation` bump. Cost: slice 1 must not ship alone (neither is tagged;
-  `VERSION` is v0.2.0).
-- **R4. Admin verbs stay v1.** After the signer upgrades, `update_gate` must still reach old
-  gates, or every host would need hand re-provisioning. A v1 admin replay on an old gate only
-  re-installs the approved hash or repeats an uninstall.
-- **R5. Absent ledger = fresh, no floor.** A floor on first use would refuse the first write
-  after every install and every gate update. Deleting the ledger needs powers that already own
-  the trust anchor (T2b).
-- **R6. Ledger key = digest of the signed message, not the bare nonce.** Every distinct
-  signature is single-use; two legitimate messages cannot collide; existing gate tests with a
-  fixed nonce stay valid unless they repeat the identical message (B2). Go's Ed25519 rejects
-  non-canonical signatures, so one message has one valid signature per key.
-- **R7. Prune by mtime at 360 s,** derived from the admission bounds (§3.2), so no expiry is
-  stored and a damaged entry never needs parsing.
-- **R8. Keyset updates are host-bound, `+1`-sequenced and digest-chained** (TUF's lightweight
-  invariants, R003). An offline host is caught up by replaying its chain in order (F1 keeps the
-  history). Host binding matches every other signature the gate admits.
-- **R9. The rotation ceremony is follow-up F1, not this slice.** It needs a new approval kind,
-  card and CLI (approval record schema, frozen goldens); none of it touches the gate. Landing
-  every gate-side rule now means the fleet takes one gate update. This is sequencing within
-  v0.4, not a dropped feature.
-- **R10. `lease` role accepted but inert; `recovery` role not defined.** Leaves room for slice 4
-  without bricking slice-2 gates; C4 is deferred and off by default, so an unknown role stays
-  fail closed.
-- **R11. `gate.Verify`/`VerifySigned`/`LoadPubKey` keep their v1 behaviour.** Frozen signer
-  goldens and the `oldgate` fixture call them; the binary moves to `VerifyKeyset`/`keyset.Load`.
-- **R12. A separate `SSHGATE_KEYSET_STATUS` probe** instead of extending `SSHGATE_VERSION`,
-  whose reply format is parsed and pinned.
-- **R13. Every key in an update must not change role.** A2: the read credential key is never the
-  write key, so a key may not move between `sign` and `lease`.
+- **R1. The prefix stays `SSHGATE_SIG:`; v2 adds payload fields.** Old gates then answer exit 65,
+  which already means "refused, nothing ran". A new prefix would reach the old gates' classifier
+  and come back 77, "missing signature". Precedent: `net` (`net.go:40-42`).
+- **R2. The context is in the payload and in the domain, and must match the command.** The payload
+  field makes it readable, the domain makes it cryptographic, and matching the command stops a
+  mislabelled signature.
+- **R3. v2 is keyed to slice 1's `MintAtPickup`; there is no new draft field.**
+  - A pickup draft is built only by a v0.4 client, which parses v2. v0.3 clients keep v1.
+  - There is no record or plan schema change, so `R1Reservation` needs no bump.
+  - The cost: slice 1 must not ship alone. Neither slice is tagged yet, and `VERSION` is v0.2.0.
+- **R4. Admin verbs stay v1** (orchestrator ruling 20). After the signer upgrades, `update_gate`
+  must still reach old gates, or every host would need hand re-provisioning. This is today's
+  behaviour on old gates, and it ends per host at its update (T7).
+- **R5. An absent home ledger is fresh, with no floor.** A floor on first use would refuse the
+  first write after every install and every gate update. Deleting the ledger needs powers that
+  already own the trust anchor (T2b). The boot floor still applies.
+- **R6. The ledger key is the digest of the signed message, not the bare nonce.**
+  - Every distinct signature is single-use, and two legitimate messages cannot collide.
+  - Go's Ed25519 rejects non-canonical signatures, so a message has only one valid signature
+    per key.
+- **R7. Keyset updates are not ledgered** (orchestrator ruling 7). An update binds the previous
+  state, so it is single-use by construction, and ledgering it would burn it on a crash before
+  the write. The lost-answer rule is in §3.3.
+- **R8. Keyset updates are host-bound, sequenced `+1` and chained by digest.** These are TUF's
+  lightweight invariants (R003).
+  - An update expires in 300 s. A host that missed one is caught up with freshly signed per-host
+    updates, never by replay.
+  - The old key is kept until every host has passed the prune (slice 2b).
+- **R9. The rotation ceremony is slice 2b, inside v0.4** (orchestrator ruling 19).
+  - It is scheduled in BUILD-PLAN right after this slice and before slice 4, which needs a lease
+    key enrolled.
+  - v0.4 is not released without it.
+  - 2b touches the approval record schema and the cards, but not the gate. So the gate rules all
+    land here, and the fleet takes one gate update.
+- **R10. The downgrade guard uses a capability marker, not a version compare.** This changes
+  ruling 10's wording; the goal is the same.
+  - The version marker is documented as UX-only.
+  - A dev build reports `dev`, so a version compare would refuse every dev build or accept every
+    one.
+  - The capability marker says exactly "this binary reads a keyset `gate.pub`".
+  - The binary is still human-approved by hash, so forging the marker needs an approved hostile
+    binary, which already owns the host.
+- **R11. `gate.Verify`, `VerifySigned` and `LoadPubKey` keep their v1 behaviour.** The frozen
+  signer goldens and the `oldgate` fixture call them. `Verify` refuses `V != 0` explicitly. The
+  binary moves to `VerifyKeyset` and `keyset.Load`.
+- **R12. Status and capability come from the probes, not from `SSHGATE_VERSION`.** This changes
+  ruling 16's "version probe"; the goal is the same, with no new probe.
+  - `SSHGATE_KEYSET_STATUS` carries the key set and the ledger state.
+  - `sig_v2` goes in `SSHGATE_JAIL`, which the MCP already probes and caches for routing. This is
+    the netroute `net_grants` precedent.
+  - The `SSHGATE_VERSION` reply format is parsed and pinned, and a version string cannot identify
+    a v2-capable dev build.
+- **R13. A key never changes role.** A2 says the read-credential key is never the write key, so a
+  key may not move between `sign` and `lease`.
+- **R14. Signed network reads stay v1 in this slice** (orchestrator ruling 14). They take the
+  legacy socket `Sign`. That is no worse than today on old gates, and they are single-use on new
+  ones. Moving them to v2 is part of F2.
+- **R15. The ledger design.**
+  - **Two ledgers and two computed floors; no floor files and no quarantine.** The r1 quarantine
+    created the rename gap and an "absent, no floor" state that a process could see mid-recovery.
+    A damaged H is now left in place, and the fallback serves until a human repairs it
+    (`SSHGATE_KEYSET_STATUS` reports it). The damage floor comes from the object's ctime, so no
+    write is needed to record when the damage happened.
+  - **F lives in `/tmp`, not `/dev/shm` or `/run/user`.** On systemd hosts, logind removes a
+    user's `/dev/shm` objects (`RemoveIPC`) and `/run/user/<uid>` when the user's last session
+    ends, which happens after every gate invocation.
+  - **One `fsync` per admission, of the directory.** An entry is empty, so the directory entry is
+    the whole record. The boot floor covers loss in a kernel restart; the `fsync` covers a failed
+    write-back without a reboot, such as `errors=remount-ro`.
+  - **The locks are on the ledger directories, not the gate dir.** `doctor --pin` holds a
+    non-blocking flock on the gate dir and would report busy.
+- **R16. A replay or floor refusal means "may have run", and is not retryable** (orchestrator
+  ruling 17). A floor refusal can hide an earlier admission, just as a replay does.
 
 ## 10. Owner questions
 
@@ -596,15 +1162,21 @@ None.
 
 ## 11. Follow-ups
 
-- **F1.** Rotation ceremony: signer approval kind `keyset_update` (human-approved, never
-  grant-signed), Telegram/hosted card, `sshgate keyset init|switch|prune` (human-only CLI),
-  per-host update history and catch-up, `--force-prune` listing hosts that will need re-keying.
-- **F2.** Record each host's `keyset_seq`, kids and gate generation in the signer inventory
-  (slice 3), from `SSHGATE_KEYSET_STATUS`.
-- **F3.** Switch admin verbs to v2 and retire v1 acceptance once the inventory shows no
-  pre-v0.4 gate.
-- **F4.** Read-lease verification on the reserved `lease` role and context (slice 4).
-- **F5.** KMS: pre-hash signing input under the 4096-byte RAW cap (C5), if KMS custody lands.
+- **Slice 2b (scheduled, inside v0.4): the rotation ceremony.**
+  - A signer approval kind `keyset_update`, human-approved and never grant-signed.
+  - Telegram and hosted cards.
+  - The human-only CLI `sshgate keyset init|switch|prune`.
+  - Per-host updates built from `SSHGATE_KEYSET_STATUS`, with the lost-answer rule.
+  - The old key is kept until every host has passed the prune.
+  - `--force-prune` lists the hosts that will need re-keying.
+- **F1.** The signer inventory (slice 3) records each host's `keyset_seq`, kids, `sig_v2` and
+  ledger state.
+- **F2.** Once the inventory shows no pre-v0.4 gate:
+  - switch admin verbs and signed network reads to v2;
+  - retire v1 acceptance.
+- **F3.** Read-lease verification on the reserved `lease` role and context (slice 4).
+- **F4.** If KMS custody lands: pre-hash the signing input to stay under the 4096-byte RAW cap
+  (C5).
 
 ## 12. Builder notes
 
