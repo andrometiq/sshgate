@@ -1739,3 +1739,41 @@ None.
     it is slice 2b's.
   - **The hosted matrix** has no v2 reveal or transfer row, because the hosted signer mints neither. The
     test pins that a pickup reveal and a pickup transfer are refused unsigned.
+- **G10 — resend audit, and where the client texts live:**
+  - **Audit: no client path sends one envelope twice.** Each path was read from the Claim to the SSH
+    call.
+    - *SSH transport:* `ssh.Client.RunPhasedTo` and `Run` dial once and start one command. Neither
+      retries.
+    - *Sync:* the Claim loop asks again only until it gets an answer, before any dispatch. Then the
+      call runs once: `jobplan.Runner` refuses an ordinal it already attempted, `TransferRunner` a
+      second `Run`, and both close at an abort. After a dispatch only the report is resent.
+    - *Executor:* the step marker is committed before the command starts. After a restart, `JobNext`
+      records a marked step without a result as indeterminate and never dispatches it, so a repeated
+      Claim (which returns the same envelopes) reaches only unmarked steps. Transfers use the same
+      marker, for both legs.
+    - *Async submit:* the retry after a lost response resends the submission, never an envelope.
+    - *Network reads:* `execNetwork` sends once.
+  - **`denialForGateExit(exit)` and `gateDenyNote(exit)` keep their one argument** (§3.5 gives them the
+    stderr), because existing tests call them that way. One function, `jobplan.SignatureReuseNote(exit,
+    stderr)`, recognises the refusal, and every caller asks it first.
+  - **A reuse stores no exit code in the durable result.** The step is indeterminate, and the executor's
+    store refuses an indeterminate result that has one (Q3-O14). The sync tools show 65 themselves.
+  - **A reused SEND leg is indeterminate too,** although this call never sent RECV: whoever used the leg
+    first may have finished the transfer.
+  - **The runner looks for the line in the whole stderr stream,** not in the capped body, so a small
+    output cap cannot turn a reuse back into a retryable `bad_signature`.
+  - **What counts as an answered probe:** exit 77, or exit 0 with one line of JSON. Anything
+    else (SSH error, another exit, other text) means the probe could not run. That failure is not
+    cached, so a later network read asks again. The check waits at most 30 s.
+  - **Any cached answer other than true is asked again,** not only a cached false: a pre-v0.4 reply
+    without the routing fields is cached as nil.
+  - **Two more places use the new denial:** signed network reads, whose replay the ledger refuses too,
+    and `await_approvals`, which recognises the durable annotations.
+  - **The kid's form is checked by `DecodeSigned`,** which every client calls first, so no client repeats
+    it. A dropped version check alone is caught only in the transfer client, by its field name:
+    `DecodeSigned` pairs v1 with an empty context, so the context check covers the version.
+  - **Tests outside B3 and B5 that had to change:** `TestHostedProxyOlderServerThroughMCPTools` listed
+    every unsigned SSH call before Submit, and now lists the `SSHGATE_JAIL` probes too; `batchSSH`
+    answers that probe as a v0.4 gate and keeps it out of its call list; the gate in
+    `TestReadEnforcementUnknownSDK` reports `sig_v2`; `TestAnnotationsValidate`, which is exhaustive,
+    has four more rows. None is on §6's frozen list, and no existing expectation was loosened.

@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -73,7 +72,8 @@ func VerifyTransferLegs(draft approvalplan.ApprovalDraft, decidedAt time.Time, s
 // draft using base (signed_at for a pickup draft, decided_at for a legacy
 // draft) and effTTL = EffectiveTTL(SignatureTTLSeconds, capSeconds) (v0.4
 // SLC-5, SLC-7). A non-zero cap is allowed only on pickup drafts and must be
-// in approvalplan.ValidityCapPresetsExec.
+// in approvalplan.ValidityCapPresetsExec. Each leg must be the envelope
+// sigwire.ExpectedEnvelope gives for the draft (v0.4 GNK-2).
 func VerifyTransferLegsWithCap(draft approvalplan.ApprovalDraft, base time.Time, capSeconds int, sigs []string) (TransferLegs, error) {
 	mismatch := func(field string) (TransferLegs, error) { return TransferLegs{}, &LegMismatch{Field: field} }
 	x := draft.Transfer
@@ -100,11 +100,17 @@ func VerifyTransferLegsWithCap(draft approvalplan.ApprovalDraft, base time.Time,
 		if err == nil {
 			wires[i], err = sigwire.EncodeSigned(sig, p)
 		}
+		// DecodeSigned refuses a v2 envelope whose kid or nonce is malformed.
+		version, signingContext := sigwire.ExpectedEnvelope(p.Cmd, draft.MintAtPickup)
 		switch {
 		case err != nil:
 			return mismatch(leg + ".envelope")
 		case len(sig) != ed25519.SignatureSize:
 			return mismatch(leg + ".signature")
+		case p.V != version:
+			return mismatch(leg + ".v")
+		case sigwire.Context(p.Ctx) != signingContext:
+			return mismatch(leg + ".ctx")
 		case p.Net:
 			return mismatch(leg + ".net")
 		case p.Reveal:
@@ -151,16 +157,21 @@ func VerifyTransferLegsWithCap(draft approvalplan.ApprovalDraft, base time.Time,
 // TransferStepOutcome composes a transfer's two legs into its one step
 // outcome (spec E29a; design table 1.2). Each leg first goes through
 // StepOutcome. send is SEND's result (its stdout, the envelope, is never
-// passed); envelope says SEND printed a usable one. recv, ev and approvedID
-// are RECV's result, its stdout head and its transfer ID; they are read only
-// when SEND did not end the step. A step SEND ended is never executed: the
-// RECV exec request, the only write, was never sent. It returns the receipt
-// of a succeeded step.
+// passed; its stderr is only what StepOutcome recognizes); envelope says SEND
+// printed a usable one. recv, ev and approvedID are RECV's result, its stdout
+// head and its transfer ID; they are read only when SEND did not end the
+// step. A step SEND ended is never executed: the RECV exec request, the only
+// write, was never sent. The one exception is a SEND signature the gate had
+// already seen: whoever used it first may have finished the transfer. It
+// returns the receipt of a succeeded step.
 func TransferStepOutcome(send PhasedResult, envelope bool, recv PhasedResult, ev Evidence, approvedID string) (Outcome, *Receipt) {
 	if o, ended := sendOutcome(send, envelope); ended {
 		return o, nil
 	}
 	o := StepOutcome(XferRecv, false, recv)
+	if o.VerdictClass == ClassSignatureReused {
+		return o, nil
+	}
 	switch o.Status {
 	case approvalplan.StepExpiredUnexecuted:
 		o.Annotation = AnnXferRecvWindowClosed // T9
@@ -196,6 +207,9 @@ func TransferStepOutcome(send PhasedResult, envelope bool, recv PhasedResult, ev
 // RECV may be dispatched.
 func sendOutcome(send PhasedResult, envelope bool) (o Outcome, ended bool) {
 	o = StepOutcome(XferSend, false, send)
+	if o.VerdictClass == ClassSignatureReused {
+		return o, true
+	}
 	notStarted := func(annotation string) (Outcome, bool) {
 		return Outcome{Status: approvalplan.StepFailedNotStarted, Annotation: annotation, Message: o.Message}, true
 	}
@@ -377,12 +391,13 @@ func (t *TransferRunner) Run(ctx context.Context, legs TransferLegs, journal Ste
 		}
 	}(t.wake(t.windowLeft()))
 	env := &envelope{}
-	exit, err := t.ssh.RunPhasedTo(sendCtx, source.ResolvedHost, source.ResolvedUser, source.ResolvedPort, legs.sendWire, nil, t.guard, env, io.Discard)
+	sendStderr := newCapture(0, &captureBudget{}) // keeps no body, only what StepOutcome recognizes
+	exit, err := t.ssh.RunPhasedTo(sendCtx, source.ResolvedHost, source.ResolvedUser, source.ResolvedPort, legs.sendWire, nil, t.guard, env, sendStderr)
 	if err != nil && sendCtx.Err() != nil && ctx.Err() == nil {
 		return refuse(approvalplan.StepExpiredUnexecuted, AnnXferRecvWindowClosed) // T9: the window ended SEND
 	}
 	stopSend()
-	send := PhasedResult{ExitCode: knownExit(exit), Err: err}
+	send := PhasedResult{Stderr: sendStderr.outcomeBytes(nil), ExitCode: knownExit(exit), Err: err}
 	if o, end := sendOutcome(send, env.usable()); end {
 		return ended(o) // T3-T7
 	}

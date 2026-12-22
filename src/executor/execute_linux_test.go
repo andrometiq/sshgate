@@ -76,6 +76,16 @@ func commandFixture(t *testing.T, commands ...string) (*Service, *waiterStore, *
 	s.signer = signer
 	return s, store, signer, request
 }
+
+// asSignerMints gives p the envelope version a v0.4 signer mints for draft.
+func asSignerMints(draft ap.ApprovalDraft, p sigwire.SigPayload) sigwire.SigPayload {
+	version, signingContext := sigwire.ExpectedEnvelope(p.Cmd, draft.MintAtPickup)
+	if version == sigwire.EnvelopeV2 {
+		p.V, p.Ctx, p.Kid = version, string(signingContext), "0123456789abcdef"
+	}
+	return p
+}
+
 func commandClaim(t *testing.T, job ap.R2) approvalwire.ClaimAnswer {
 	t.Helper()
 	at := st.T0
@@ -88,7 +98,7 @@ func commandClaim(t *testing.T, job ap.R2) approvalwire.ClaimAnswer {
 		if !step.Route.Signed() {
 			continue
 		}
-		wire, err := sigwire.EncodeSigned(make([]byte, 64), sigwire.SigPayload{Cmd: step.ExactCommand, Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == ap.RouteSignedReveal, TS: at.Unix(), Exp: at.Add(time.Duration(step.SignatureTTLSeconds) * time.Second).Unix(), Nonce: "test-nonce"})
+		wire, err := sigwire.EncodeSigned(make([]byte, 64), asSignerMints(job.Draft, sigwire.SigPayload{Cmd: step.ExactCommand, Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == ap.RouteSignedReveal, TS: at.Unix(), Exp: at.Add(time.Duration(step.SignatureTTLSeconds) * time.Second).Unix(), Nonce: "test-nonce-0123456789a"}))
 		if err != nil {
 			t.Fatal(err)
 		}

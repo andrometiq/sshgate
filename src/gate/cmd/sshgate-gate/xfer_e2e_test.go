@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -324,7 +322,7 @@ func (s *e2eSigner) Wait(ctx context.Context, ids []string, _ time.Duration) ([]
 	return out, nil
 }
 
-// Claim signs each leg with its OWN host binding: SEND=srcFP, RECV=destFP.
+// Claim signs each leg as a v2 envelope with its OWN host binding: SEND=srcFP, RECV=destFP.
 func (s *e2eSigner) Claim(_ context.Context, id, planHash string, _ [32]byte) (approvalwire.ClaimAnswer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -339,12 +337,7 @@ func (s *e2eSigner) Claim(_ context.Context, id, planHash string, _ [32]byte) (a
 		{Cmd: x.SendCommand, TS: at, Exp: exp, Host: x.Source.Target.TrustedHostFingerprint},
 		{Cmd: x.RecvCommand, TS: at, Exp: exp, Host: x.Destination.Target.TrustedHostFingerprint},
 	} {
-		var nonce [16]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			return approvalwire.ClaimAnswer{}, err
-		}
-		p.Nonce = hex.EncodeToString(nonce[:])
-		sigs = append(sigs, signedLine(s.t, s.priv, p))
+		sigs = append(sigs, signedLineV2(s.t, s.priv, p))
 	}
 	s.lastXferID = x.TransferID
 	// Metadata-only signer audit (never the plaintext).

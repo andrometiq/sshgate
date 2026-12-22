@@ -43,6 +43,7 @@ type Routing struct {
 	Enforcement            string
 	Pinned, Net, NetGrants bool
 	Label, Reason          string
+	SigV2                  bool // the gate accepts v2 envelopes; absent means false
 }
 
 // Snapshot is a complete, timestamped host capability observation persisted in
@@ -361,7 +362,9 @@ func ParseRouting(stdout []byte) *Routing {
 	if !validProducerEnforcement(*wire.Enforcement) {
 		return nil
 	}
+	sigV2, _ := ParseSigV2(stdout)
 	return &Routing{
+		SigV2:       sigV2,
 		V:           *wire.V,
 		Enforcement: *wire.Enforcement,
 		Pinned:      *wire.Pinned,
@@ -370,6 +373,24 @@ func ParseRouting(stdout []byte) *Routing {
 		Label:       wire.Label,
 		Reason:      wire.Reason,
 	}
+}
+
+// ParseSigV2 reads whether the gate accepts v2 signature envelopes. answered
+// is false when stdout is no SSHGATE_JAIL reply, or its sig_v2 is no boolean.
+// It ignores every other field: gates older than net_grants have no Routing,
+// and their answer still means false.
+func ParseSigV2(stdout []byte) (sigV2, answered bool) {
+	line, ok := extractSingleLine(stdout)
+	if !ok {
+		return false, false
+	}
+	var wire struct {
+		SigV2 bool `json:"sig_v2"`
+	}
+	if json.Unmarshal(line, &wire) != nil {
+		return false, false
+	}
+	return wire.SigV2, true
 }
 
 // ParseSnapshot parses SSHGATE_JAIL stdout under Phase 5's rich completeness

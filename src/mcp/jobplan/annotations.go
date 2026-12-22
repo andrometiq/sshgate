@@ -27,6 +27,10 @@ const (
 	AnnXferReceiptMalformed   = "destination gate exited 0 but printed a malformed transfer receipt; the file may have been written; not confirmed"            // T14
 	AnnXferReceiptWrongID     = "destination gate exited 0 but confirmed a different transfer id than approved; the file may have been written; not confirmed" // T15
 
+	// Transfer: the gate refused a leg's signature as already used (v0.4 §3.5).
+	AnnXferSendReused = "source leg: the gate refused a reused signature; this step may already have run; check the host before anything else"
+	AnnXferRecvReused = "destination leg: the gate refused a reused signature; this step may already have run; check the host before anything else"
+
 	// revoke_server (A1-A5).
 	AnnRevokeReceiptNonZeroExit = "gate printed the revoke receipt but exited non-zero; the server may have been revoked; not confirmed; the registry entry was kept"      // A1
 	AnnRevokeRefused            = "gate refused the revoke; the registry entry was kept"                                                                                   // A2a
@@ -34,6 +38,7 @@ const (
 	AnnRevokeReceiptMissing     = "gate exited 0 without the revoke receipt; the server may have been revoked; not confirmed; the registry entry was kept"                 // A3
 	AnnRevokeReceiptMalformed   = "gate exited 0 but printed a malformed revoke receipt; the server may have been revoked; not confirmed; the registry entry was kept"     // A4
 	AnnRevokeRegistryKept       = "server revoked; the executor does not edit the registry; remove the alias by hand (sshgate revoke ALIAS prints the steps)"              // A5, executor only
+	AnnRevokeReused             = "the gate refused a reused signature; this step may already have run; check the host before anything else; the registry entry was kept"  // v0.4 §3.5
 
 	// update_gate (U1a-U7).
 	AnnUpdateRefused          = "gate refused the signed update (exit 65); the old gate is unchanged"                                               // U1a
@@ -45,4 +50,5 @@ const (
 	AnnUpdateHashMismatch     = "gate exited 0 but confirmed a different binary hash than approved; the installed binary is unknown; not confirmed" // U4
 	AnnUpdateSizeMismatch     = "gate exited 0 but confirmed a different binary size than was streamed; not confirmed"                              // U5
 	AnnUpdateStagedChanged    = "staged gate binary changed or unreadable since approval; nothing was dispatched"                                   // U7, executor only
+	AnnUpdateReused           = "the gate refused a reused signature; this step may already have run; check the host before anything else"          // v0.4 §3.5
 )

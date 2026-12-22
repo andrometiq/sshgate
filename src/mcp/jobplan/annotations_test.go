@@ -31,12 +31,15 @@ var annotationTexts = []struct{ name, got, want string }{
 	{"AnnXferReceiptMissing", AnnXferReceiptMissing, "destination gate exited 0 without a transfer receipt; the file may have been written; not confirmed"},
 	{"AnnXferReceiptMalformed", AnnXferReceiptMalformed, "destination gate exited 0 but printed a malformed transfer receipt; the file may have been written; not confirmed"},
 	{"AnnXferReceiptWrongID", AnnXferReceiptWrongID, "destination gate exited 0 but confirmed a different transfer id than approved; the file may have been written; not confirmed"},
+	{"AnnXferSendReused", AnnXferSendReused, "source leg: the gate refused a reused signature; this step may already have run; check the host before anything else"},
+	{"AnnXferRecvReused", AnnXferRecvReused, "destination leg: the gate refused a reused signature; this step may already have run; check the host before anything else"},
 	{"AnnRevokeReceiptNonZeroExit", AnnRevokeReceiptNonZeroExit, "gate printed the revoke receipt but exited non-zero; the server may have been revoked; not confirmed; the registry entry was kept"},
 	{"AnnRevokeRefused", AnnRevokeRefused, "gate refused the revoke; the registry entry was kept"},
 	{"AnnRevokeFailedPartway", AnnRevokeFailedPartway, "gate revoke failed partway; the server may have been partly revoked and may be unreachable; not confirmed; the registry entry was kept"},
 	{"AnnRevokeReceiptMissing", AnnRevokeReceiptMissing, "gate exited 0 without the revoke receipt; the server may have been revoked; not confirmed; the registry entry was kept"},
 	{"AnnRevokeReceiptMalformed", AnnRevokeReceiptMalformed, "gate exited 0 but printed a malformed revoke receipt; the server may have been revoked; not confirmed; the registry entry was kept"},
 	{"AnnRevokeRegistryKept", AnnRevokeRegistryKept, "server revoked; the executor does not edit the registry; remove the alias by hand (sshgate revoke ALIAS prints the steps)"},
+	{"AnnRevokeReused", AnnRevokeReused, "the gate refused a reused signature; this step may already have run; check the host before anything else; the registry entry was kept"},
 	{"AnnUpdateRefused", AnnUpdateRefused, "gate refused the signed update (exit 65); the old gate is unchanged"},
 	{"AnnUpdateReplaceFailed", AnnUpdateReplaceFailed, "gate could not replace its binary; the old gate is still in place"},
 	{"AnnUpdateDenied", AnnUpdateDenied, "server denied the signed update; nothing was changed"},
@@ -46,6 +49,7 @@ var annotationTexts = []struct{ name, got, want string }{
 	{"AnnUpdateHashMismatch", AnnUpdateHashMismatch, "gate exited 0 but confirmed a different binary hash than approved; the installed binary is unknown; not confirmed"},
 	{"AnnUpdateSizeMismatch", AnnUpdateSizeMismatch, "gate exited 0 but confirmed a different binary size than was streamed; not confirmed"},
 	{"AnnUpdateStagedChanged", AnnUpdateStagedChanged, "staged gate binary changed or unreadable since approval; nothing was dispatched"},
+	{"AnnUpdateReused", AnnUpdateReused, "the gate refused a reused signature; this step may already have run; check the host before anything else"},
 }
 
 // Every exported constant is stored as a step annotation, so each must pass

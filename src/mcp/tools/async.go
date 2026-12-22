@@ -208,6 +208,10 @@ func (r *Runner) runAsync(ctx context.Context, alias string, e registry.Entry, c
 	if err != nil {
 		return out, err
 	}
+	if denial, err := r.requireSigV2(ctx, alias, e); err != nil {
+		out.Denial = denial
+		return out, err
+	}
 
 	resp, denial, err := r.submitAsync(ctx, executorwire.Input{
 		Tool:           "run",
@@ -232,7 +236,7 @@ func (r *Runner) runAsync(ctx context.Context, alias string, e registry.Entry, c
 	return out, nil
 }
 
-func (r *Runner) runBatchAsync(ctx context.Context, in RunBatchInput) (RunBatchOutput, error) {
+func (r *Runner) runBatchAsync(ctx context.Context, in RunBatchInput, entry registry.Entry) (RunBatchOutput, error) {
 	out := RunBatchOutput{Server: in.Alias, Results: []CommandResult{}, Async: true}
 	for i, cmd := range in.Commands {
 		if err := validateAsyncCommand(cmd); err != nil {
@@ -242,6 +246,10 @@ func (r *Runner) runBatchAsync(ctx context.Context, in RunBatchInput) (RunBatchO
 	}
 	capBytes, err := r.resolveAsyncOutputCap(in.MaxOutputBytes)
 	if err != nil {
+		return out, err
+	}
+	if denial, err := r.requireSigV2(ctx, in.Alias, entry); err != nil {
+		out.Denial = denial
 		return out, err
 	}
 	resp, denial, err := r.submitAsync(ctx, executorwire.Input{

@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -159,24 +158,30 @@ func (r *transferRig) spec(t *testing.T) legSpec {
 	src, dst := r.srcRoute.TrustedHostFingerprint, r.dstRoute.TrustedHostFingerprint
 	ts := r.decidedAt.Unix()
 	exp := ts + approvalplan.MaxTransferTTLSeconds
-	return legSpec{
+	s := legSpec{
 		payloads: [2]sigwire.SigPayload{
-			{Cmd: r.sendCmd(t, sampleXferID, dst, xferSrcPath), TS: ts, Exp: exp, Nonce: "n1", Host: src},
-			{Cmd: r.recvCmd(t, sampleXferID, src, dst, xferDstPath), TS: ts, Exp: exp, Nonce: "n2", Host: dst},
+			{Cmd: r.sendCmd(t, sampleXferID, dst, xferSrcPath), TS: ts, Exp: exp, Nonce: "nonce-send-0123456789a", Host: src},
+			{Cmd: r.recvCmd(t, sampleXferID, src, dst, xferDstPath), TS: ts, Exp: exp, Nonce: "nonce-recv-0123456789a", Host: dst},
 		},
 		sigLen: [2]int{ed25519.SignatureSize, ed25519.SignatureSize},
 	}
+	if r.draft.MintAtPickup {
+		for i := range s.payloads {
+			s.payloads[i].V, s.payloads[i].Ctx, s.payloads[i].Kid = 2, "xfer", "0123456789abcdef"
+		}
+	}
+	return s
 }
 
 func (r *transferRig) sign(t *testing.T, s legSpec) []string {
 	t.Helper()
 	var out []string
 	for i, p := range s.payloads {
-		blob, err := json.Marshal(p)
+		message, err := sigwire.SigningBytes(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wire, err := sigwire.EncodeSigned(ed25519.Sign(r.key, blob)[:s.sigLen[i]], p)
+		wire, err := sigwire.EncodeSigned(ed25519.Sign(r.key, message)[:s.sigLen[i]], p)
 		if err != nil {
 			t.Fatal(err)
 		}

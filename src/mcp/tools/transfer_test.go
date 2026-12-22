@@ -30,6 +30,8 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/gate"
+	"github.com/karthikeyan5/sshgate/src/keyset"
 	"github.com/karthikeyan5/sshgate/src/mcp"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/livelog"
@@ -266,12 +268,16 @@ func (w *xferWorld) rewrite(alias string, edit func(*registry.Entry)) {
 
 // verified is the gate's signature check: the fake signer's key, this host.
 func (w *xferWorld) verified(command, host string) (sigwire.SigPayload, bool) {
-	sig, p, err := sigwire.DecodeSigned(command)
-	if err != nil || p.Host != host {
+	_, p, err := sigwire.DecodeSigned(command)
+	if err != nil {
 		return p, false
 	}
-	body, err := json.Marshal(p)
-	return p, err == nil && ed25519.Verify(w.approvals.key.Public().(ed25519.PublicKey), body, sig)
+	keys, err := keyset.FromLegacyPubKey(w.approvals.key.Public().(ed25519.PublicKey))
+	if err != nil {
+		return p, false
+	}
+	_, err = gate.VerifyKeyset(command, keys, time.Unix(p.TS, 0), []string{host})
+	return p, err == nil
 }
 
 // send is the source gate's SEND: seal the secret to the leg's box key and

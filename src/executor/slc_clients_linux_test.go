@@ -57,14 +57,14 @@ func makeCommandClaim(t *testing.T, job ap.R2, decidedAt time.Time, signedAt *ti
 			ttl = stepTTLs[idx]
 		}
 		idx++
-		wire, err := sigwire.EncodeSigned(make([]byte, 64), sigwire.SigPayload{
+		wire, err := sigwire.EncodeSigned(make([]byte, 64), asSignerMints(job.Draft, sigwire.SigPayload{
 			Cmd:    step.ExactCommand,
 			Host:   step.Target.TrustedHostFingerprint,
 			Reveal: step.Route == ap.RouteSignedReveal,
 			TS:     signBase.Unix(),
 			Exp:    signBase.Unix() + int64(ttl),
-			Nonce:  "slc-test-nonce",
-		})
+			Nonce:  "slc-test-nonce-0123456",
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -370,11 +370,11 @@ func TestExecutorPickupTransferAcceptAndRefuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	signLegs := func(base time.Time, ttl int) []string {
-		sendWire, err := sigwire.EncodeSigned(make([]byte, 64), sigwire.SigPayload{Cmd: sendCmd, Host: srcEntry.Fingerprint, TS: base.Unix(), Exp: base.Unix() + int64(ttl), Nonce: "n1"})
+		sendWire, err := sigwire.EncodeSigned(make([]byte, 64), asSignerMints(draft, sigwire.SigPayload{Cmd: sendCmd, Host: srcEntry.Fingerprint, TS: base.Unix(), Exp: base.Unix() + int64(ttl), Nonce: "slc-send-nonce-0123456"}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		recvWire, err := sigwire.EncodeSigned(make([]byte, 64), sigwire.SigPayload{Cmd: recvCmd, Host: destFP, TS: base.Unix(), Exp: base.Unix() + int64(ttl), Nonce: "n2"})
+		recvWire, err := sigwire.EncodeSigned(make([]byte, 64), asSignerMints(draft, sigwire.SigPayload{Cmd: recvCmd, Host: destFP, TS: base.Unix(), Exp: base.Unix() + int64(ttl), Nonce: "slc-recv-nonce-0123456"}))
 		if err != nil {
 			t.Fatal(err)
 		}

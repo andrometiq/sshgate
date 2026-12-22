@@ -106,6 +106,15 @@ func (r *Runner) Transfer(ctx context.Context, in TransferInput) (TransferOutput
 	if err := r.checkKeyReady(); err != nil {
 		return out, err
 	}
+	for _, end := range []struct {
+		alias string
+		entry registry.Entry
+	}{{in.SrcAlias, srcEntry}, {in.DestAlias, destEntry}} {
+		if denial, err := r.requireSigV2(ctx, end.alias, end.entry); err != nil {
+			out.Denial = denial
+			return out, err
+		}
+	}
 
 	ex, step, err := r.adminJob(ctx, in.Reason, nil, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
 		return jobplan.BuildTransfer(o, registry.Snapshot(in.SrcAlias, srcEntry), in.SrcPath, registry.Snapshot(in.DestAlias, destEntry), in.DestPath, mode)

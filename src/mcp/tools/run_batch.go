@@ -214,7 +214,10 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 			return RunBatchOutput{Server: in.Alias, Denial: newDenial(VerdictReasonRequired)}, errReasonRequired
 		}
 		if in.Async {
-			return r.runBatchAsync(ctx, in)
+			return r.runBatchAsync(ctx, in, entry)
+		}
+		if denial, err := r.requireSigV2(ctx, in.Alias, entry); err != nil {
+			return RunBatchOutput{Server: in.Alias, Denial: denial}, err
 		}
 		return r.runBatchSync(ctx, in, entry, kinds, reasons)
 	}
@@ -324,6 +327,9 @@ func (r *Runner) runBatchSync(ctx context.Context, in RunBatchInput, entry regis
 		} else if step.Result.Annotation != "" {
 			cr.Error = step.Result.Annotation
 		}
+		if step.Outcome.VerdictClass == VerdictSignatureAlreadyUsed {
+			cr.ExitCode, cr.Error = reusedSignatureExit, ""
+		}
 		d, note, err := batchStepEnd(step, cr.ExitCode, i+1, id, sum.ExecutedOrdinals)
 		if d == nil && kinds[i] == classify.KindRead && step.Result.ExitCode != nil {
 			d = readJailDenialWithDiagnostic(cr.ExitCode, step.Result.Stderr)
@@ -353,6 +359,8 @@ func batchStepEnd(step jobplan.StepExecution, exit, k int, id string, executed [
 	outcome := step.Outcome
 	others := slices.ContainsFunc(executed, func(o int) bool { return o != k })
 	switch {
+	case outcome.VerdictClass == VerdictSignatureAlreadyUsed:
+		return reusedSignatureDenial(outcome.Message), outcome.Message, fmt.Errorf("tools: approval request %s: step %d: %s (executed_ordinals %v)", id, k, outcome.Message, executed)
 	case outcome.VerdictClass == VerdictReadJailUnavailable && step.Result.Status == approvalplan.StepFailedNotStarted:
 		// An unsigned read the gate refused before it ran (E10).
 		d := newDenial(VerdictReadJailUnavailable)

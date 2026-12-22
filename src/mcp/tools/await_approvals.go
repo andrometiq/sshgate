@@ -28,14 +28,14 @@ type AwaitApprovalsInput struct {
 // Annotation is preserved verbatim; Remediation is set only when
 // jobplan.ReadJailRemediation matches the annotation (ruling 36).
 type AwaitStepResult struct {
-	Status       string `json:"status"`
-	ExitCode     *int   `json:"exit_code,omitempty"`
-	Stdout       string `json:"stdout,omitempty"`
-	Stderr       string `json:"stderr,omitempty"`
-	StdoutBytes  int64  `json:"stdout_bytes"`
-	StderrBytes  int64  `json:"stderr_bytes"`
-	StdoutSHA256 string `json:"stdout_sha256"`
-	StderrSHA256 string `json:"stderr_sha256"`
+	Status           string `json:"status"`
+	ExitCode         *int   `json:"exit_code,omitempty"`
+	Stdout           string `json:"stdout,omitempty"`
+	Stderr           string `json:"stderr,omitempty"`
+	StdoutBytes      int64  `json:"stdout_bytes"`
+	StderrBytes      int64  `json:"stderr_bytes"`
+	StdoutSHA256     string `json:"stdout_sha256"`
+	StderrSHA256     string `json:"stderr_sha256"`
 	Truncated        bool   `json:"truncated,omitempty"`
 	BodiesUnstorable bool   `json:"bodies_unstorable,omitempty"`
 	Annotation       string `json:"annotation,omitempty"`
@@ -238,7 +238,7 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 			item.Steps[i] = string(s)
 		}
 	}
-	var readJailDenial *Denial
+	var readJailDenial, reusedDenial *Denial
 	if len(job.Results) > 0 {
 		item.Results = make([]AwaitStepResult, len(job.Results))
 		for i, sr := range job.Results {
@@ -267,6 +267,9 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 					readJailDenial = newDenial(VerdictReadJailUnavailable)
 				}
 			}
+			if jobplan.IsSignatureReused(sr.Annotation) {
+				reusedDenial = reusedSignatureDenial(jobplan.SignatureReuseNote(reusedSignatureExit, ar.Stderr))
+			}
 			item.Results[i] = ar
 		}
 	}
@@ -276,7 +279,10 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 	if job.ExecutionStatus == ap.JobFinal {
 		switch job.Class {
 		case ap.ClassIndeterminate:
-			item.Denial = newDenial(VerdictExecutionIndeterminate)
+			item.Denial = reusedDenial
+			if item.Denial == nil {
+				item.Denial = newDenial(VerdictExecutionIndeterminate)
+			}
 		case ap.ClassExpiredUnexecuted:
 			item.Denial = newDenial(VerdictExpiredUnexecuted)
 		case ap.ClassStaleTarget:

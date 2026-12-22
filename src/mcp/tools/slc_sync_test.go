@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"io"
 	"path/filepath"
@@ -155,6 +154,7 @@ func slcNewRegistry(t *testing.T, t0 time.Time) (*registry.Servers, registry.Ent
 	return servers, h1, h2
 }
 
+// slcSignStep mints the envelope a v0.4 signer mints for a pickup record.
 func slcSignStep(t *testing.T, key ed25519.PrivateKey, step approvalplan.Step, base time.Time, ttl int) string {
 	t.Helper()
 	p := sigwire.SigPayload{
@@ -163,13 +163,22 @@ func slcSignStep(t *testing.T, key ed25519.PrivateKey, step approvalplan.Step, b
 		Reveal: step.Route == approvalplan.RouteSignedReveal,
 		TS:     base.Unix(),
 		Exp:    base.Unix() + int64(ttl),
-		Nonce:  "slc-sync-nonce",
+		Nonce:  "slc-sync-nonce-0123456",
 	}
-	blob, err := json.Marshal(p)
+	return slcMintPickup(t, key, p)
+}
+
+func slcMintPickup(t *testing.T, key ed25519.PrivateKey, p sigwire.SigPayload) string {
+	t.Helper()
+	version, signingContext := sigwire.ExpectedEnvelope(p.Cmd, true)
+	if version == sigwire.EnvelopeV2 {
+		p.V, p.Ctx, p.Kid = version, string(signingContext), sigwire.KeyID(key.Public().(ed25519.PublicKey))
+	}
+	message, err := sigwire.SigningBytes(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wire, err := sigwire.EncodeSigned(ed25519.Sign(key, blob), p)
+	wire, err := sigwire.EncodeSigned(ed25519.Sign(key, message), p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,18 +573,9 @@ func TestSyncPickupTransferAcceptAndRefuse(t *testing.T) {
 		}
 		signLegs := func(base time.Time, ttl int) []string {
 			mk := func(cmd, host, nonce string) string {
-				p := sigwire.SigPayload{Cmd: cmd, Host: host, TS: base.Unix(), Exp: base.Unix() + int64(ttl), Nonce: nonce}
-				blob, err := json.Marshal(p)
-				if err != nil {
-					t.Fatal(err)
-				}
-				wire, err := sigwire.EncodeSigned(ed25519.Sign(key, blob), p)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return wire
+				return slcMintPickup(t, key, sigwire.SigPayload{Cmd: cmd, Host: host, TS: base.Unix(), Exp: base.Unix() + int64(ttl), Nonce: nonce})
 			}
-			return []string{mk(sendCmd, h1.Fingerprint, "n1"), mk(recvCmd, h2.Fingerprint, "n2")}
+			return []string{mk(sendCmd, h1.Fingerprint, "slc-send-nonce-0123456"), mk(recvCmd, h2.Fingerprint, "slc-recv-nonce-0123456")}
 		}
 		return j, approvals, phased, clock, signLegs
 	}

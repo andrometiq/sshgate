@@ -50,9 +50,12 @@ func TestNewDenial_ShapePinned(t *testing.T) {
 		{VerdictApprovalPending, ActionStopDoNotRetry, false},
 		// C3's executor_unavailable class (E11; named bump 20 -> 21, plus 6 network classes -> 27).
 		{VerdictExecutorUnavailable, ActionEscalateToHuman, false},
+		// v0.4's single-use signature classes (GNK-6; named bump 27 -> 29).
+		{VerdictGateUpdateRequired, ActionEscalateToHuman, false},
+		{VerdictSignatureAlreadyUsed, ActionStopDoNotRetry, false},
 	}
-	if len(cases) != 27 {
-		t.Fatalf("expected 27 verdict classes pinned; got %d", len(cases))
+	if len(cases) != 29 {
+		t.Fatalf("expected 29 verdict classes pinned; got %d", len(cases))
 	}
 	pinned := make(map[string]bool, len(cases))
 	for _, tc := range cases {

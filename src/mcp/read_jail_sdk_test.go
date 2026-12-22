@@ -264,7 +264,7 @@ func TestReadEnforcementUnknownSDK(t *testing.T) {
 	sshFake := &scriptSSH{
 		fn: func(_, cmd string) ([]byte, []byte, int, error) {
 			if cmd == "SSHGATE_JAIL" {
-				return []byte(`{"v":1,"enforcement":"kernel","pinned":true,"net":true,"net_grants":true,"label":"kernel-jailed (network open — not read-only)","unmet":[]}`), nil, 0, nil
+				return []byte(`{"v":1,"enforcement":"kernel","pinned":true,"net":true,"net_grants":true,"sig_v2":true,"label":"kernel-jailed (network open — not read-only)","unmet":[]}`), nil, 0, nil
 			}
 			return []byte("ok\n"), nil, 0, nil
 		},
@@ -499,9 +499,10 @@ func TestRunBatchJailDenialSDK(t *testing.T) {
 
 // TestRunBatchPartialFailureSDK covers the mandatory Phase 5 three-read
 // regression over the real MCP SDK:
-//   row 0: recognized read-jail refusal (exit 77)
-//   row 1: SSH transport failure
-//   row 2: never attempted (skipped)
+//
+//	row 0: recognized read-jail refusal (exit 77)
+//	row 1: SSH transport failure
+//	row 2: never attempted (skipped)
 func TestRunBatchPartialFailureSDK(t *testing.T) {
 	reg, err := registry.New(filepath.Join(t.TempDir(), "servers.json"))
 	if err != nil {
@@ -668,13 +669,13 @@ func TestServerInstructionsReadJailContract(t *testing.T) {
 		byName[tl.Name] = tl.Description
 	}
 	checks := map[string][]string{
-		ToolName:                {"network:true", `enforcement:"unknown"`, "host_capability"},
-		ToolNameRunBatch:        {"network:true", `enforcement:"unknown"`, "skipped"},
-		ToolNameListServers:     {"host_capability", "without probing"},
-		ToolNameStatus:          {"host_capability", "capability_error"},
-		ToolNamePing:            {"SSHGATE_JAIL", "host_capability", "capability_error"},
-		ToolNameUpdateGate:      {"network_transition_hint", "provisioning"},
-		ToolNameAwaitApprovals:  {"enforcement"},
+		ToolName:               {"network:true", `enforcement:"unknown"`, "host_capability"},
+		ToolNameRunBatch:       {"network:true", `enforcement:"unknown"`, "skipped"},
+		ToolNameListServers:    {"host_capability", "without probing"},
+		ToolNameStatus:         {"host_capability", "capability_error"},
+		ToolNamePing:           {"SSHGATE_JAIL", "host_capability", "capability_error"},
+		ToolNameUpdateGate:     {"network_transition_hint", "provisioning"},
+		ToolNameAwaitApprovals: {"enforcement"},
 	}
 	for name, subs := range checks {
 		desc := byName[name]

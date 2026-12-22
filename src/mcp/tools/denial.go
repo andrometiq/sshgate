@@ -1,5 +1,11 @@
 package tools
 
+import (
+	"strings"
+
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
+)
+
 // Denial is the structured, agent-parseable "why the command did not run and
 // what to do about it". It carries the verdict CLASS, remedy and gate diagnostic —
 // never classifier internals or parse reasoning (that is #22 territory). Nil on
@@ -53,6 +59,10 @@ const (
 	// C3 async executor refusal (spec E11, E75): covers absent/untrusted
 	// executor and executor_full.
 	VerdictExecutorUnavailable = "executor_unavailable"
+
+	// v0.4's single-use signatures (GNK-6).
+	VerdictGateUpdateRequired   = "gate_update_required"
+	VerdictSignatureAlreadyUsed = "signature_already_used"
 )
 
 // required_action values (closed enum). A Denial carries exactly one.
@@ -323,9 +333,42 @@ func newDenial(class string) *Denial {
 				"On Linux, ask a human to check sshgate.status and install or start the sshgate-executor user service (scripts/install-executor.sh).",
 			},
 		}
+	case VerdictGateUpdateRequired:
+		return &Denial{
+			VerdictClass:   VerdictGateUpdateRequired,
+			Summary:        "The server's gate is too old for this signed request; nothing was submitted for approval and nothing ran.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo: []string{
+				"This server's gate is older than v0.4 and cannot run this signed request. Ask the user to approve `sshgate.update_gate(alias, reason)`, then retry.",
+			},
+		}
+	case VerdictSignatureAlreadyUsed:
+		// Covers a replay and every ledger floor: a floor refusal can hide an
+		// earlier admission just as a replay does (plan §9 R16).
+		return &Denial{
+			VerdictClass:   VerdictSignatureAlreadyUsed,
+			Summary:        "The gate refused the signature as already used, or as older than a reset of its record of used signatures; what it signed may already have run.",
+			RequiredAction: ActionStopDoNotRetry,
+			Retryable:      false,
+			HowTo: []string{
+				"The gate refused a signature it had already seen; the command may already have run. Check the host state with a read and ask the user before submitting again.",
+			},
+		}
 	default:
 		return nil
 	}
+}
+
+// reusedSignatureDenial is the signature_already_used Denial for a refusal
+// with jobplan's SignatureReuseNote note; a refusal by the boot floor also
+// says when a resubmission can work.
+func reusedSignatureDenial(note string) *Denial {
+	d := newDenial(VerdictSignatureAlreadyUsed)
+	if strings.Contains(note, jobplan.RebootWaitAdvice) {
+		d.HowTo = append(d.HowTo, jobplan.RebootWaitAdvice)
+	}
+	return d
 }
 
 // newExecutorFullDenial returns the executor_unavailable Denial tailored for

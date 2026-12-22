@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"strings"
 	"sync"
+
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // Both SSH output streams share the job budget, but own their stream state.
@@ -31,6 +33,7 @@ type capture struct {
 	budget           *captureBudget
 	tail             string
 	jail, afterStart bool
+	reused, boot     bool   // the gate's refusal of a signature reuse, and its boot-floor form
 	head             []byte // receipt evidence; nil unless keepEvidence was called
 }
 
@@ -58,7 +61,9 @@ func (c *capture) Write(p []byte) (int, error) {
 	joined := c.tail + string(p)
 	c.jail = c.jail || strings.Contains(joined, jailLine)
 	c.afterStart = c.afterStart || strings.Contains(joined, afterLine)
-	c.tail = strings.Clone(joined[max(0, len(joined)-len(afterLine)+1):])
+	c.reused = c.reused || strings.Contains(joined, sigwire.GateDenyReplay) || strings.Contains(joined, sigwire.GateDenyFloor)
+	c.boot = c.boot || strings.Contains(joined, gateBootFloor)
+	c.tail = strings.Clone(joined[max(0, len(joined)-max(len(afterLine), len(gateBootFloor))+1):])
 	keep := int64(len(p))
 	if c.budget != nil {
 		c.budget.Lock()
@@ -83,12 +88,21 @@ func (c *capture) finish() ([]byte, bool) {
 func outputDigest(body []byte) string { sum := sha256.Sum256(body); return hex.EncodeToString(sum[:]) }
 
 func (c *capture) outcomeBytes(body []byte) []byte {
-	if !c.jail {
+	if !c.jail && !c.reused {
 		return body
 	}
-	text := "gate: read jail unavailable"
-	if c.afterStart {
-		text += ": the jail failed after the read may have started"
+	var text string
+	if c.jail {
+		text = "gate: read jail unavailable"
+		if c.afterStart {
+			text += ": the jail failed after the read may have started"
+		}
+	}
+	switch {
+	case c.boot:
+		text += "\n" + gateBootFloor
+	case c.reused:
+		text += "\n" + sigwire.GateDenyReplay
 	}
 	return []byte(text)
 }

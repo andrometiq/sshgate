@@ -58,6 +58,7 @@ type batchSSH struct {
 	// command) via the `byContains` map below.
 	byContains  []sshResponse
 	calls       []string
+	probes      int // SSHGATE_JAIL probes, answered as a v0.4 gate and kept out of calls
 	defaultExit int
 	// during, when set, runs inside an approved step's dispatch after its
 	// pre-start guard passed (a long-running step).
@@ -77,6 +78,10 @@ type sshResponse struct {
 func (f *batchSSH) Run(_ context.Context, _, _ string, _ int, cmd string) ([]byte, []byte, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if cmd == "SSHGATE_JAIL" {
+		f.probes++
+		return []byte(`{"v":1,"sig_v2":true}`), nil, 0, nil
+	}
 	f.calls = append(f.calls, cmd)
 	for _, r := range f.byContains {
 		if strings.Contains(cmd, r.match) {

@@ -234,7 +234,7 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 	outBytes, outTruncated := stdout.finish()
 	errBytes, errTruncated := stderr.finish()
 	outcomeStdout, outcomeStderr := outBytes, errBytes
-	if kind == UnsignedRead || kind == SignedWrite || kind == SignedReveal {
+	if !admin || exit == 65 && stderr.reused {
 		outcomeStderr = stderr.outcomeBytes(errBytes)
 	}
 	if admin {
@@ -251,8 +251,9 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 	result := approvalplan.StepResult{Status: outcome.Status, Annotation: outcome.Annotation,
 		Stdout: outBytes, Stderr: errBytes, StdoutBytes: stdout.count, StderrBytes: stderr.count,
 		StdoutSHA256: outputDigest(outBytes), StderrSHA256: outputDigest(errBytes), Truncated: outTruncated || errTruncated}
-	// Q3-O14: a row AdminOutcome lowered to indeterminate stores no exit code;
-	// no other row with a known exit is indeterminate.
+	// Q3-O14: an indeterminate row stores no exit code, and the executor's store
+	// refuses one that does. With a known exit those are the rows AdminOutcome
+	// lowered and a refused signature reuse.
 	if runErr == nil && exit >= 0 && outcome.Status != approvalplan.StepIndeterminate {
 		result.ExitCode = &exit
 	}

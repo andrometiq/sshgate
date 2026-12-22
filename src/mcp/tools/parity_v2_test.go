@@ -6,8 +6,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -444,15 +442,18 @@ func (f *fakeApprovals) mint() error {
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return err
 		}
-		payload.Nonce = hex.EncodeToString(nonce[:])
+		payload.Nonce = base64.RawURLEncoding.EncodeToString(nonce[:])
+		if version, signingContext := sigwire.ExpectedEnvelope(payload.Cmd, f.plan.MintAtPickup); version == sigwire.EnvelopeV2 {
+			payload.V, payload.Ctx, payload.Kid = version, string(signingContext), sigwire.KeyID(f.key.Public().(ed25519.PublicKey))
+		}
 		if f.edit != nil {
 			f.edit(i, &payload)
 		}
-		body, err := json.Marshal(payload)
+		message, err := sigwire.SigningBytes(payload)
 		if err != nil {
 			return err
 		}
-		wire, err := sigwire.EncodeSigned(ed25519.Sign(f.key, body), payload)
+		wire, err := sigwire.EncodeSigned(ed25519.Sign(f.key, message), payload)
 		if err != nil {
 			return err
 		}
@@ -557,7 +558,8 @@ func TestFakeApprovals_ClaimMintsOneEnvelopePerSignedStep(t *testing.T) {
 	}
 	sig, payload, err := sigwire.DecodeSigned(answer.Signatures[0])
 	step := draft.CommandJob.Steps[1]
-	if err != nil || !ed25519.Verify(f.key.Public().(ed25519.PublicKey), mustJSON(t, payload), sig) {
+	message, encodeErr := sigwire.SigningBytes(payload)
+	if err = errors.Join(err, encodeErr); err != nil || !ed25519.Verify(f.key.Public().(ed25519.PublicKey), message, sig) {
 		t.Fatalf("envelope does not verify: %v", err)
 	}
 	if payload.Cmd != step.ExactCommand || payload.Host != step.Target.TrustedHostFingerprint || payload.Reveal || payload.Net ||
@@ -608,15 +610,6 @@ func TestFakeApprovals_FailScriptAndResend(t *testing.T) {
 	if got := f.count("submit"); got != 4 || len(f.drafts) != 4 {
 		t.Fatalf("submit calls %d, drafts %d; want 4 each", got, len(f.drafts))
 	}
-}
-
-func mustJSON(t *testing.T, v any) []byte {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
 }
 
 // The fake applies the lifecycle's report acceptance rules (SA-4, E25), so a

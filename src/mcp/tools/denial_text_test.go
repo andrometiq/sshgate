@@ -69,6 +69,13 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 				"Do NOT resubmit automatically: a resubmitted request puts a second card in front of the human.",
 				"Ask the user what to do: deny the pending request, check the signer if it was already approved, or approve a fresh request while you wait.",
 			}},
+		// v0.4 (GNK-6).
+		VerdictGateUpdateRequired: {
+			"The server's gate is too old for this signed request; nothing was submitted for approval and nothing ran.",
+			[]string{"This server's gate is older than v0.4 and cannot run this signed request. Ask the user to approve `sshgate.update_gate(alias, reason)`, then retry."}},
+		VerdictSignatureAlreadyUsed: {
+			"The gate refused the signature as already used, or as older than a reset of its record of used signatures; what it signed may already have run.",
+			[]string{"The gate refused a signature it had already seen; the command may already have run. Check the host state with a read and ask the user before submitting again."}},
 	}
 	for class, want := range pins {
 		d := newDenial(class)

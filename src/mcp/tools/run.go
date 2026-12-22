@@ -470,6 +470,10 @@ func (r *Runner) runWrite(ctx context.Context, alias string, e registry.Entry, c
 		out.Denial = newDenial(VerdictReasonRequired)
 		return out, errReasonRequired
 	}
+	if denial, err := r.requireSigV2(ctx, alias, e); err != nil {
+		out.Denial = denial
+		return out, err
+	}
 	// The target, including the host-key fingerprint the signatures bind to,
 	// comes from the trusted registry in code, never from the agent.
 	job, denial, err := r.newSyncJob(reason, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
@@ -518,13 +522,24 @@ func (r *Runner) runWrite(ctx context.Context, alias string, e registry.Entry, c
 		}
 		return out, nil
 	}
-	out.Denial, err = stepEnding(id, step.Result)
+	if step.Outcome.VerdictClass == VerdictSignatureAlreadyUsed {
+		out.ExitCode = reusedSignatureExit
+	}
+	out.Denial, err = stepEnding(id, step)
 	return out, err
 }
 
+// reusedSignatureExit is the gate's exit for a signature it had already seen.
+// The step's result, being indeterminate, stores no exit code (Q3-O14).
+const reusedSignatureExit = 65
+
 // stepEnding is the Denial and error of a step that neither succeeded nor
 // failed: it may have run (indeterminate), or it did not run.
-func stepEnding(id string, result approvalplan.StepResult) (*Denial, error) {
+func stepEnding(id string, step jobplan.StepExecution) (*Denial, error) {
+	if step.Outcome.VerdictClass == VerdictSignatureAlreadyUsed {
+		return reusedSignatureDenial(step.Outcome.Message), fmt.Errorf("tools: approval request %s: %s", id, step.Outcome.Message)
+	}
+	result := step.Result
 	switch result.Status {
 	case approvalplan.StepIndeterminate:
 		return newDenial(VerdictExecutionIndeterminate), fmt.Errorf("tools: approval request %s: %s: the command may have run; do not re-run it, ask a human to check the host", id, result.Annotation)
@@ -621,7 +636,8 @@ func (r *Runner) denialForSignErr(err error) *Denial {
 // read-only host (escalate_to_human, NOT retryable — the MCP already signed a
 // Tier-2 write, so 77 means tier mismatch / stripped sig, and re-soliciting a
 // fresh tap would loop); 65 = bad/expired signature (retry once). Any other exit
-// is not a gate deny and yields nil.
+// is not a gate deny and yields nil. Callers first rule out a refused reuse
+// (jobplan.SignatureReuseNote), which is exit 65 too and never retryable.
 func denialForGateExit(exit int) *Denial {
 	switch exit {
 	case 77:

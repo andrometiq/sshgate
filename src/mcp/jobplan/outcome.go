@@ -8,6 +8,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // StepKind refines a route by admin verb or transfer leg.
@@ -56,6 +57,59 @@ func ReadJailRemediation(annotation string) (string, bool) {
 	}
 }
 
+// ClassSignatureReused is the verdict class of a signature the gate had
+// already seen (v0.4 GNK-6).
+const ClassSignatureReused = "signature_already_used"
+
+// AnnSignatureReused is the annotation of a refused reuse on a write or reveal.
+const AnnSignatureReused = "the gate refused a reused signature; the command may already have run; check the host before anything else"
+
+// RebootWaitAdvice follows a refusal whose floor is the host's boot time.
+const RebootWaitAdvice = "The gate says the host rebooted less than 30 s before the signature: wait until the host has been up 30 s, then resubmit. That is a new approval, never an automatic retry."
+
+// gateBootFloor is the start of a floor refusal whose floor is the host's boot.
+const gateBootFloor = sigwire.GateDenyFloor + " (boot)"
+
+// SignatureReuseNote is the do-not-retry note for a signed step the gate
+// refused as a reuse: exit 65 with its replay or floor line in stderr. It is
+// "" for any other result. A command that prints the line itself has run, so
+// a forged line is still told the truth.
+func SignatureReuseNote(exit int, stderr string) string {
+	if exit != 65 || !strings.Contains(stderr, sigwire.GateDenyReplay) && !strings.Contains(stderr, sigwire.GateDenyFloor) {
+		return ""
+	}
+	note := "gate refused the signature (exit 65): " + sigwire.GateDenyReplay + ", or older than a ledger reset; what it signed may already have run. Do not retry: check the host state with a read and ask the user before submitting again."
+	if strings.Contains(stderr, gateBootFloor) {
+		note += " " + RebootWaitAdvice
+	}
+	return note
+}
+
+// IsSignatureReused recognizes only the runners' durable annotations.
+func IsSignatureReused(annotation string) bool {
+	switch annotation {
+	case AnnSignatureReused, AnnUpdateReused, AnnRevokeReused, AnnXferSendReused, AnnXferRecvReused:
+		return true
+	}
+	return false
+}
+
+// reusedAnnotation is the fixed annotation of a refused reuse on a signed kind.
+func reusedAnnotation(kind StepKind) string {
+	switch kind {
+	case AdminRevoke:
+		return AnnRevokeReused
+	case AdminUpdate:
+		return AnnUpdateReused
+	case XferSend:
+		return AnnXferSendReused
+	case XferRecv:
+		return AnnXferRecvReused
+	default:
+		return AnnSignatureReused
+	}
+}
+
 // StepOutcome never uses stderr as evidence that a signed step did not run.
 // EarlierExecuted limits signature retry advice to the first executed step.
 func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outcome {
@@ -98,6 +152,9 @@ func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outco
 		}
 		outcome.Message, _ = ReadJailRemediation(outcome.Annotation)
 		return outcome
+	}
+	if note := SignatureReuseNote(exit, stderr); note != "" && kind != UnsignedRead {
+		return Outcome{Status: approvalplan.StepIndeterminate, Annotation: reusedAnnotation(kind), VerdictClass: ClassSignatureReused, Message: note}
 	}
 	switch kind {
 	case SignedWrite, SignedReveal:

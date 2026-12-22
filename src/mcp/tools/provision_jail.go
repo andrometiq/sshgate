@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/karthikeyan5/sshgate/src/keyset"
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 )
@@ -458,20 +459,20 @@ func evaluateRecoveryAdmission(effectiveReadOnly, affirmativeTierRW bool, explic
 // ---------------------------------------------------------------------
 
 type remoteOwnership struct {
-	token            string
-	op               string // "fresh", "repair", "rotate"
-	createdAt        string
-	preAuthPresent   bool
-	preAuthSHA       string // 64-hex or "absent"
-	writtenAuthSHA   string // committed to owner.json BEFORE mv onto authorized_keys
-	gateExisted      bool
-	gateDevIno       string
-	pinSHA           string // 64-hex or "absent"
-	acquired         bool
-	gateDirCreated   bool
-	authKeysMutated  bool
-	released         bool
-	uncertain        bool
+	token           string
+	op              string // "fresh", "repair", "rotate"
+	createdAt       string
+	preAuthPresent  bool
+	preAuthSHA      string // 64-hex or "absent"
+	writtenAuthSHA  string // committed to owner.json BEFORE mv onto authorized_keys
+	gateExisted     bool
+	gateDevIno      string
+	pinSHA          string // 64-hex or "absent"
+	acquired        bool
+	gateDirCreated  bool
+	authKeysMutated bool
+	released        bool
+	uncertain       bool
 }
 
 type remoteOwnerJournal struct {
@@ -638,11 +639,17 @@ type revalidatedRemoteState struct {
 	pinMode       string
 }
 
+// validGatePubKeyBytes accepts what a gate loads as gate.pub: one raw or PEM
+// key, or a key set document.
 func validGatePubKeyBytes(data []byte) bool {
 	if block, _ := pem.Decode(data); block != nil {
 		return len(block.Bytes) == ed25519.PublicKeySize
 	}
-	return len(data) == ed25519.PublicKeySize
+	if len(data) == ed25519.PublicKeySize {
+		return true
+	}
+	_, _, err := keyset.Parse(data)
+	return err == nil
 }
 
 // observePreLockPlainState captures a read-only pre-lock snapshot of

@@ -67,6 +67,6 @@ func (r *Runner) adminJob(ctx context.Context, reason string, body []byte, build
 		}
 		return ex, step, fmt.Errorf("tools: approval request %s: %s", id, step.Result.Annotation)
 	}
-	ex.Denial, err = stepEnding(id, step.Result)
+	ex.Denial, err = stepEnding(id, *step)
 	return ex, step, err
 }

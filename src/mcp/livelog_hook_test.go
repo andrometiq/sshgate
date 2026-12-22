@@ -64,8 +64,12 @@ func (a *hookApprovals) Claim(context.Context, string, string, [32]byte) (approv
 	var sigs []string
 	for _, s := range a.draft.CommandJob.Steps {
 		if s.Route.Signed() {
-			wire, err := sigwire.EncodeSigned(make([]byte, 64), sigwire.SigPayload{Cmd: s.ExactCommand, TS: a.decided.Unix(),
-				Exp: a.decided.Unix() + int64(s.SignatureTTLSeconds), Nonce: "00", Host: s.Target.TrustedHostFingerprint, Reveal: s.Route == approvalplan.RouteSignedReveal})
+			payload := sigwire.SigPayload{Cmd: s.ExactCommand, TS: a.decided.Unix(),
+				Exp: a.decided.Unix() + int64(s.SignatureTTLSeconds), Nonce: "hook-nonce-0123456789a", Host: s.Target.TrustedHostFingerprint, Reveal: s.Route == approvalplan.RouteSignedReveal}
+			if version, signingContext := sigwire.ExpectedEnvelope(s.ExactCommand, a.draft.MintAtPickup); version == sigwire.EnvelopeV2 {
+				payload.V, payload.Ctx, payload.Kid = version, string(signingContext), "0123456789abcdef"
+			}
+			wire, err := sigwire.EncodeSigned(make([]byte, 64), payload)
 			if err != nil {
 				return approvalwire.ClaimAnswer{}, err
 			}

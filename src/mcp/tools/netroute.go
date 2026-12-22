@@ -9,6 +9,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/classify"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
@@ -112,6 +113,10 @@ func (r *Runner) execNetwork(ctx context.Context, entry registry.Entry, command 
 		return out, fmt.Errorf("ssh exec: %w", err)
 	}
 	if out.Approved {
+		if note := jobplan.SignatureReuseNote(exit, string(stderr)); note != "" {
+			out.Denial = reusedSignatureDenial(note)
+			return out, errors.New("tools: " + note)
+		}
 		out.Denial = denialForGateExit(exit)
 		if out.Denial != nil {
 			if exit == 65 && strings.Contains(string(stderr), "signature not yet valid") {

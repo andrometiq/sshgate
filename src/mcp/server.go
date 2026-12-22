@@ -14,6 +14,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/src/gate/confine"
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/livelog"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 	"github.com/karthikeyan5/sshgate/src/redact"
@@ -700,10 +701,14 @@ func truncate(s string, max int) string {
 // note into the result's Stderr; this keeps the fallback TextContent summary
 // actionable too. On a signed step the read-jail line selects only the
 // remediation, and retry advice is given only when no other step of the
-// batch ran (E10; ORCH ruling on F2).
+// batch ran (E10; ORCH ruling on F2). A refused signature reuse comes first:
+// its step may have run, so no retry text may reach the agent.
 func gateDenyNoteFor(r tools.CommandResult, othersExecuted bool) string {
 	if r.Kind != "write" {
 		return ""
+	}
+	if note := jobplan.SignatureReuseNote(r.ExitCode, r.Stderr); note != "" {
+		return note
 	}
 	if r.ExitCode == 77 && strings.Contains(r.Stderr, "gate: read jail unavailable") {
 		return "gate reported its read jail unavailable (exit 77): the command may have run; do not retry it. Ask a human to run `~/.sshgate-gate/gate doctor` on the host."

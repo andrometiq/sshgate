@@ -81,14 +81,14 @@ func (m commandMinter) Mint(c context.Context, p ap.ApprovalPlanV1, spec ap.Mint
 			ttl = spec.TTLs[idx]
 		}
 		idx++
-		wire, err := sigwire.EncodeSigned(make([]byte, 64), sigwire.SigPayload{
+		wire, err := sigwire.EncodeSigned(make([]byte, 64), asSignerMints(m.job.Draft, sigwire.SigPayload{
 			Cmd:    step.ExactCommand,
 			Host:   step.Target.TrustedHostFingerprint,
 			Reveal: step.Route == ap.RouteSignedReveal,
 			TS:     at.Unix(),
 			Exp:    at.Add(time.Duration(ttl) * time.Second).Unix(),
-			Nonce:  "test-nonce",
-		})
+			Nonce:  "test-nonce-0123456789a",
+		}))
 		if err != nil {
 			m.t.Fatal(err)
 		}
