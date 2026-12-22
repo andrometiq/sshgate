@@ -355,7 +355,7 @@ func TestParse_InvalidDocuments(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ks, format, err := Parse(tc.data)
 			if err == nil {
-				t.Fatalf("Parse(%s) succeeded with (%+v, %q); want error", tc.name, ks, format)
+				t.Fatalf("MUTATION-EFFECT keyset-parse-accepts-bad-document\nParse(%s) succeeded with (%+v, %q); want error", tc.name, ks, format)
 			}
 			if !errors.Is(err, ErrBadFormat) {
 				t.Fatalf("Parse(%s) err = %v; want wrapping ErrBadFormat", tc.name, err)

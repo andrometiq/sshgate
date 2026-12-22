@@ -1795,3 +1795,22 @@ None.
   - **The replay runs twice:** in a second gate process while the approved write still runs, and again
     after it. For the MCP's answer, the captured line is used between Claim and dispatch, so the tools
     meet the real gate's refusal.
+- **G12 — docs, upgrade notes and mutation set:**
+  - **Files beyond §7's list:** `commands/run.md` and `commands/run_batch.md` told the agent to retry
+    every exit 65 once and named one cause for exit 70. A reused signature must not be retried, so
+    both now say so.
+  - **The upgrade guide says v0.4 is not released,** at the top and in its v0.4 section, because this
+    tree's `make install-local` stages the v0.2.0 gate next to a v0.4 MCP. Before `update_gate` it has
+    the operator look for the `SSHGATE_GATE_CAPS{keyset1}` marker in the staged file and compare its
+    hash. The 0.1.x section checks out `v0.2.0` instead of pulling `main`.
+  - **T5's extra case is documented, not closed:** the downgrade guard reads `gate.pub` without its
+    lock, so an old gate and a first key set must never be sent to one host together.
+  - **Test edits for the mutation set:** effect markers in existing failure messages, with no
+    assertion changed. `ledger-open-blocks-on-fifo` became `ledger-admission-blocked`, since dropping
+    the fallback mode rule fails the same way.
+  - **Added a directed test for the second look at an absent F.** The mutant survived: the 60 seeds of
+    `TestLedgerInterleavings/home_vs_unlockable_home` no longer reach that order (the first of 3000
+    seeds to do so is 306). `TestLedgerUnlockableHome/fallback_created_while_home_is_written` forces it.
+  - **Not in the set:** the marker's absence from a built gate, because the runner's overlay does not
+    reach a test's own `go build`; and a dropped version check alone in the executor and sync clients,
+    which changes nothing (see G10).

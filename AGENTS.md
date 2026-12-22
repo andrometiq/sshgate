@@ -145,8 +145,13 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
   signature (usually clock skew or a stale approval): retry once **only** if it was the first
   executed step of a `run`/`run_batch` write — never re-run a batch after earlier writes already
   executed (check `executed_ordinals`; a pre-dispatch window expiry returns `expired_unexecuted`
-  with `stop_do_not_retry` and lists executed ordinals). For `update_gate`, exit 65 is a
-  deterministic binary-check refusal — do not retry.
+  with `stop_do_not_retry` and lists executed ordinals). For `update_gate`, never retry exit 65:
+  the gate refused the binary or the signature.
+- **Denials added in v0.4 (unreleased).** `signature_already_used` (exit 65, stderr `signature
+  already used` or `signature predates a ledger reset`): what was signed **may already have run**;
+  do not retry, check the host with a read and ask the user. `gate_update_required`: the server's
+  gate is older than v0.4; nothing was submitted and nothing ran. Ask the user to approve
+  `update_gate`, then retry.
 - **Read jail, host capability, and networking.** On hosts with unprivileged user namespaces and
   Landlock, reads run in a kernel jail: they cannot change host files, reach Unix-socket daemons
   (a few fixed `systemctl`/`docker` read verbs reach their own daemon, in a narrower jail that
@@ -239,7 +244,7 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
 ## Layout
 
 - `src/`: Go packages: `gate`, `mcp`, `executor`, `signer`, `signer-server`, `cli/cmd/sshgate` (the CLI),
-  plus the policy*, *wire, classify, redact, xfer, hostkey and gatever packages.
+  plus the policy*, *wire, classify, redact, xfer, hostkey, keyset and gatever packages.
 - `pkg/signerkit/`: shared signer core. `internal/`: internal libraries. `cmd/gate-redteam/`:
   the gate red-team tool.
 - `commands/`, `skills/`, `.claude-plugin/`: plugin slash commands, skills and manifest.

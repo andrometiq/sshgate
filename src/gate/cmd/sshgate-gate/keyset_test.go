@@ -454,7 +454,7 @@ func TestKeysetUpdateNeverCreatesTheFirstKey(t *testing.T) {
 	key := newSigner(t)
 	code, out, stderr := runWith(t, draftAfter(t, 0, []draftKey{keyOf(key, "sign")}, keyOf(key, "sign")).line(t, key))
 	if code != exitNoPermVal || out != "" || !strings.Contains(stderr, "no signing key configured") {
-		t.Fatalf("exit %d stdout %q stderr %q, want 77", code, out, stderr)
+		t.Fatalf("MUTATION-EFFECT gate-keyset-update-on-read-only-host\nexit %d stdout %q stderr %q, want 77", code, out, stderr)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || entries[0].Name() != "audit.log" {
@@ -533,7 +533,7 @@ func TestConcurrentKeysetUpdatesApplyOnce(t *testing.T) {
 		for !waitsForLock(t, pid) {
 			select {
 			case result := <-results[i]:
-				t.Fatalf("an update did not wait for gate.pub.lock: %+v", result)
+				t.Fatalf("MUTATION-EFFECT gate-keyset-lock-not-taken\nan update did not wait for gate.pub.lock: %+v", result)
 			case <-time.After(5 * time.Millisecond):
 			}
 			if time.Now().After(deadline) {
@@ -553,7 +553,7 @@ func TestConcurrentKeysetUpdatesApplyOnce(t *testing.T) {
 		case result.Code == exitOK && winner < 0:
 			winner = i
 		case result.Code == exitOK:
-			t.Fatal("both updates from seq 0 were applied")
+			t.Fatal("MUTATION-EFFECT gate-keyset-not-reloaded\nboth updates from seq 0 were applied")
 		case result.Code != exitDataErr || result.Out != "" || !strings.Contains(result.Stderr, keyset.ErrSeqMismatch.Error()+": prev_seq 0 != current seq 1"):
 			t.Fatalf("the loser: %+v, want 65 on the reloaded seq", result)
 		}
@@ -830,7 +830,7 @@ func TestJailVerbAdvertisesV2Signatures(t *testing.T) {
 			recordAttempts(t, host.result, host.err)
 			code, out, _ := runWith(t, "SSHGATE_JAIL")
 			if code != exitOK || !strings.Contains(out, `"enforcement":"`+host.enforcement+`"`) || !strings.Contains(out, `"sig_v2":true`) {
-				t.Fatalf("exit %d stdout %q, want sig_v2 true", code, out)
+				t.Fatalf("MUTATION-EFFECT gate-sig-v2-not-advertised\nexit %d stdout %q, want sig_v2 true", code, out)
 			}
 		})
 	}
@@ -866,7 +866,7 @@ func TestUpdateRefusesAGateThatCannotReadTheKeySet(t *testing.T) {
 			mustWrite(t, installed, "old gate", 0o755)
 			code, out, stderr := runWithStdin(t, signedUpdate(t, priv, update.binary), update.binary)
 			if code != update.want {
-				t.Fatalf("exit %d stdout %q stderr %q, want %d", code, out, stderr, update.want)
+				t.Fatalf("MUTATION-EFFECT gate-update-wrong-verdict\nexit %d stdout %q stderr %q, want %d", code, out, stderr, update.want)
 			}
 			want := update.binary
 			if update.want != exitOK {

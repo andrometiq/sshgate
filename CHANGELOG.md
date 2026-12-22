@@ -54,6 +54,32 @@ lines omit dates; tagged releases carry ISO dates.
   - **Source mutation suite (`scripts/srcmut/sets/v04-slc.json`):** durable Go
     mutation checks covering every S2–S11 guard alongside refapp JS pickup-text
     mutation verification.
+- **Single-use signatures, versioned key sets and signing contexts (v0.4 slice 2):**
+  - **Each signature runs at most once:** the gate records every signature
+    durably before it runs the command, in `~/.sshgate-gate/nonces.ledger`, or
+    in `/tmp/.sshgate-ledger-<uid>` when the home file cannot be used. A second
+    use exits 65 with `gate: signature already used`. After a reboot, or after
+    the record was damaged, signatures from before that moment are refused too.
+    A full or unusable ledger refuses signed commands with exit 70; unsigned
+    reads keep working. `docs/THREAT-MODEL.md` lists what this does not cover.
+  - **Versioned key set in `gate.pub`:** the gate also reads a key set of 1 to 4
+    keys, each limited to a role. `SSHGATE_KEYSET` replaces it and needs a
+    signature from a signing key that both sets hold and one from each added key;
+    `SSHGATE_KEYSET_STATUS` reports it, and the ledger's state, without a
+    signature. No SSHGate command sends a key set yet, and existing `gate.pub`
+    files keep working unchanged.
+  - **Signatures bound to their purpose:** signatures for commands and
+    transfers now name their key and what they are for, so one made for one
+    purpose is refused for another. Gate updates and revokes keep the older form, which
+    older gates accept.
+  - **Two MCP denials:** `gate_update_required` refuses a write, reveal or
+    transfer to a gate older than v0.4 before anyone is asked to approve;
+    `signature_already_used` reports a refused reuse as "may already have run",
+    never as retryable.
+  - **No downgrade under a key set:** a server that holds a key set refuses an
+    update to a gate that could not read it.
+  - **Source mutation suite (`scripts/srcmut/sets/v04-gnk.json`)** for these
+    rules.
 
 ### Upgrade & Compatibility
 
@@ -63,6 +89,11 @@ lines omit dates; tagged releases carry ISO dates.
   `sshgate-executor`. A v0.4 MCP refuses to submit against a v0.3 signer (fails
   closed with `invalid_request` and signer-first upgrade guidance; no fallback).
   See `docs/install-step-by-step.md` §"Upgrading to v0.4: signer first".
+- **Gate update required for writes:** a v0.4 `sshgate-mcp` sends writes,
+  reveals and transfers only to v0.4 gates. After the signer and the clients, run
+  `sshgate.update_gate` on every signed-write server. Older clients keep working
+  with v0.4 gates. The gate committed in `dist/gate` is still v0.2.0 until v0.4
+  is released, so don't use this source tree on real servers before then.
 - **No signer downgrade while v0.4 records are live:** v0.3 signers cannot load
   records carrying `pickup_seconds`, `minted_at`, `validity_cap_seconds`,
   `revoked_at` on execution kinds, `mint_at_pickup`, or mint reason `revoked`.

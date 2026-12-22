@@ -27,15 +27,17 @@ wall.**
 - The signature carries a **bounded validity window** (admissible for at most 330 s
   of gate time: 300 s of validity plus a 30 s clock-skew allowance; expiry limits
   admission, not a command already running), a **per-host binding** (the target's
-  TOFU-pinned host-key fingerprint), **(v0.4 GNK-4)** **domain-separated signing
-  contexts** (envelope v2 binds each signature to `exec`, `admin`, `xfer`, or
+  TOFU-pinned host-key fingerprint), **domain-separated signing
+  contexts (v0.4)** (envelope v2 binds each signature to `exec`, `admin`, `xfer`, or
   `keyset` so a signature made for one purpose cannot verify as another), and
   **single-use admission**: on a v0.4+ gate, every admitted signature (v1 or v2)
   is recorded in the gate's preallocated nonce ledger (`~/.sshgate-gate/nonces.ledger`,
   with fallback `/tmp/.sshgate-ledger-<uid>` and boot/damage/header floors)
   before anything runs, and any second presentation is refused (`TESTING.md`
   §4.4; see §"Single-use admission, versioned key sets, and signing contexts"
-  below for the named residuals and pre-v0.4 gate limits).
+  below for the named residuals and pre-v0.4 gate limits). v0.4 is not released
+  yet: every published gate (v0.2.0 and older) admits a signature again inside
+  its window.
 
 That chain — forced command + signature verification + host binding + single-use
 admission — is what a skeptical reader should evaluate. It holds independently on
@@ -241,7 +243,7 @@ signing; `reveal` + `network` always stays signed and human-approved. On a
 requires a human-approved signed network grant from a supported local signer
 (never standing-grant auto-signed, never silently retried or fallen back to an
 ordinary read). Signed network grants are single-command per approval (bounded by the
-existing Ed25519 signature TTL and host-key fingerprint binding; **(v0.4 GNK-4)**
+existing Ed25519 signature TTL and host-key fingerprint binding;
 they stay v1 on the legacy socket path — single-use via the gate nonce ledger on
 a v0.4+ gate with the named residuals below, and replayable inside their short
 validity window on pre-v0.4 gates until updated) and are rejected for non-reads
@@ -555,7 +557,10 @@ Detailed per-layer residuals:
   never run under the jail's seccomp filter: the tests run the rehearsal's
   selftest from a separate non-race build.
 
-## Single-use admission, versioned key sets, and signing contexts (v0.4 GNK-4)
+## Single-use admission, versioned key sets, and signing contexts (v0.4)
+
+This section describes the v0.4 gate, which is not released yet. Until a host
+runs one, none of it protects that host.
 
 On a v0.4+ gate, every verified `SSHGATE_SIG` envelope (v1 or v2) is admitted at
 most once through the gate's preallocated nonce ledger (`<gateDir>/nonces.ledger`,
@@ -572,17 +577,18 @@ signatures over the `keyset` context; `SSHGATE_UPDATE` enforces the
 Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
 `lease` and `manifest`).
 
-### Trust-boundary properties and named residuals (v0.4 GNK-4)
+### Trust-boundary properties and named residuals (v0.4)
 
 - **T1 — The agent still cannot approve.** Nothing adds an agent-reachable
   signing path. `SSHGATE_KEYSET` requires signatures from keys the agent never
-  holds; `run` refuses the `SSHGATE_` prefix; `SSHGATE_KEYSET_STATUS` and
-  `SSHGATE_JAIL`'s `sig_v2` expose only public keys, ledger status, and
-  capabilities.
+  holds; `run` refuses the `SSHGATE_` prefix. The unsigned probes change
+  nothing: `SSHGATE_KEYSET_STATUS` reports key ids and roles, the key set's
+  sequence number and digest, and the ledger's state (never a key), and
+  `SSHGATE_JAIL`'s `sig_v2` reports a capability.
 - **T2 — Replay is closed, with these named residuals:**
   - **(a) Backward gate clock step (> 30 s):** a signature whose ledger slot has
     been reused can be re-admitted inside its original validity window. This
-    includes a record freed because it is dated more than 360 s in the future
+    includes a record freed because it is dated 360 s or more in the future
     (so a backward step cannot fill the ledger and lock the operator out). Same
     class as the existing wall-clock residual below; forward clock steps are
     safe because a reused slot's signature has already expired.
@@ -600,11 +606,13 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     home damage floor covers only the home file's records). Examples: a manual
     `/tmp` cleaner, an sshd `PrivateTmp` restart, or a container recreated with
     a persistent home. Changing the fallback file's mode from `0600`, which takes
-    root or the account itself, has the same effect.
+    root or the account itself, has the same effect: a fallback file that is not
+    `0600` is ignored, and the records in it with it.
   - **(d) Host or disk restored from a snapshot.**
   - **(e) No ledger can be written:** signed commands exit 70 while unsigned
-    reads keep working. This requires one of: home ledger absent or damaged with
-    `/tmp` read-only or full and no fallback file of ours already in place; home
+    reads keep working. This requires one of: home ledger absent, damaged,
+    read-only or unlockable, with `/tmp` read-only or full and no usable fallback
+    file of ours already in place; home
     ledger on btrfs where `FS_NOCOW_FL` was refused with `/tmp` on the same full
     filesystem; a fully read-only root including `/tmp`; or copy-on-write after
     creation on a full filesystem (a btrfs snapshot or reflink makes the next
@@ -614,8 +622,12 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     filesystem.
   - **(f) Another local user pre-creates `/tmp/.sshgate-ledger-<uid>`:** that
     user can cause signed commands to exit 70, **only** while the home ledger is
-    unwritable, damaged, or uncreatable. In home mode a foreign or non-regular
-    fallback file, or one of ours that is not `0600`, is ignored. This is denial of service, not replay.
+    unwritable, unlockable, damaged, or uncreatable. While the home ledger works,
+    a fallback file that belongs to another user, is not a regular file, or is
+    not mode `0600` is ignored. The mode counts because another user can move a
+    file of this account to that path and hold its lock, but can open only one
+    that is not private, and the gate never creates such a file. This is denial
+    of service, not replay.
   - **(g) More than 4,096 admissions in 360 s:** excess admissions exit 70
     (`nonce ledger full`) until slots expire — a rate limit of 11.3 admissions/s
     sustained per host, not a lockout.
@@ -628,7 +640,7 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
 - **T3 — Cross-purpose reuse is closed.** v1 (`{`), v2 (`sshgate-sig\x00`), and
   policy manifests (`sshgate-policy\x00`) are disjoint by prefix; v2 contexts
   are disjoint by domain tag; `SSHGATE_KEYSET` verifies only under `keyset`;
-  `lease` keys sign nothing the gate admits in this slice.
+  `lease` keys sign nothing that a v0.4 gate admits.
 - **T4 — v1 stays accepted on v0.4 gates, and is single-use there.** v1
   signatures carry no context, but were only ever command payloads and no new
   signed object can parse as v1. Retiring v1 acceptance is a follow-up once
@@ -637,12 +649,17 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
   binary out of band on a host whose `gate.pub` is a keyset bricks it to the
   probes (exit 70 on commands) until manually re-provisioned. The in-band
   `update_gate` path enforces the `SSHGATE_GATE_CAPS{keyset1}` downgrade guard
-  (exit 65, old gate unchanged).
+  (exit 65, old gate unchanged). That guard reads `gate.pub` after the new
+  binary has arrived but takes no lock, which leaves one gap: an approved update
+  to a pre-v0.4 gate and the first approved key set update that run on one host
+  within the same few milliseconds can both pass, and the host then answers only
+  the probes. Never send those two to one host together. (Nothing sends key set
+  updates yet.)
 - **T6 — Stolen current key.** A thief holding a current `sign` key can
   authorize a rotation that keeps the stolen key (authority) and adds their own
   key (possession). In-band recovery from a stolen key still needs a recovery
   key (deferred) or out-of-band re-provisioning, as before.
-- **T7 — Admin verbs and signed network reads stay v1 (R4, R14).** On a
+- **T7 — Admin verbs and signed network reads stay v1.** On a
   **pre-v0.4 gate**, v1 admin signatures (`SSHGATE_UPDATE`, `SSHGATE_REVOKE`)
   stay replayable inside their admission window, exactly as today (a replay can
   only re-install the approved hash or repeat an uninstall). **That ends for a
@@ -661,7 +678,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   The v2 approval lifecycle coordinates human consent, review rendering, and
   client-side dispatch; it never replaces the remote gate's signature, host-key,
   or TTL checks. The gate verifies every signed write on its own and
-  **(v0.4 GNK-4)** enforces single-use admission through its local nonce ledger.
+  from v0.4 enforces single-use admission through its local nonce ledger.
 - **Execution results are client-reported.** Final execution statuses and step
   summaries stored on the signer (and rendered on cards, `/pending`, and hosted
   views) come from the MCP coordinator or local executor and are labelled
@@ -764,7 +781,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     answer `expired`).
   - **Residual — already signed and delivered** to the MCP (sync) or executor
     (async): **the signer cannot stop it.** Delivered envelopes stay admissible
-    at the offline gate until `exp` **(v0.4 GNK-4)** (at most once on a v0.4+
+    at the offline gate until `exp` (at most once on a v0.4+
     gate, which enforces single-use admission via its local nonce ledger;
     replayable within the window on pre-v0.4 gates), bounded by **`≤ effTTL_k`
     from pickup + 30 s gate skew** — at most **90 s** for an uncapped write

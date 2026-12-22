@@ -206,10 +206,10 @@ func TestEverySignedKindIsSingleUse(t *testing.T) {
 			}
 			code, out, stderr = runWithStdin(t, line, stdin)
 			if ran(out) {
-				t.Errorf("the replay ran again")
+				t.Errorf("MUTATION-EFFECT gate-signed-command-ran-twice\nthe replay ran again")
 			}
 			if code != exitDataErr || out != "" || stderr != "gate: "+sigwire.GateDenyReplay+"\n" {
-				t.Fatalf("replay: exit %d stdout %q stderr %q", code, out, stderr)
+				t.Fatalf("MUTATION-EFFECT gate-replay-not-refused\nreplay: exit %d stdout %q stderr %q", code, out, stderr)
 			}
 			lastAuditIsDenied(t, dir, line, exitDataErr)
 			if used := ledgerRecords(t, dir); used != 1 {
@@ -239,7 +239,7 @@ func TestRefusedSignedCommandsLeaveNoRecord(t *testing.T) {
 				t.Fatalf("exit %d stdout %q stderr %q", code, out, stderr)
 			}
 			if used := ledgerRecords(t, dir); used != 0 {
-				t.Fatalf("the refused command left %d ledger records", used)
+				t.Fatalf("MUTATION-EFFECT gate-refused-command-recorded\nthe refused command left %d ledger records", used)
 			}
 		})
 	}
@@ -304,7 +304,7 @@ func TestReadIsIdenticalWithoutLedgerCreation(t *testing.T) {
 		t.Fatal("the control run created the ledger")
 	}
 	if with != without {
-		t.Fatalf("the read changed:\nwith creation    %q\nwithout creation %q", with, without)
+		t.Fatalf("MUTATION-EFFECT gate-read-sees-new-ledger\nthe read changed:\nwith creation    %q\nwithout creation %q", with, without)
 	}
 }
 
@@ -343,7 +343,7 @@ func TestReadOutputPrecedesLedgerCreation(t *testing.T) {
 	os.Stdout = writer
 	code := run()
 	if code != exitOK || received != want {
-		t.Fatalf("exit %d; the client had %q when the ledger was created, want %q", code, received, want)
+		t.Fatalf("MUTATION-EFFECT gate-ledger-created-before-output\nexit %d; the client had %q when the ledger was created, want %q", code, received, want)
 	}
 }
 

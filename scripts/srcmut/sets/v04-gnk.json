@@ -1,0 +1,1665 @@
+[
+  {
+    "id": "P-GNK-SIGWIRE",
+    "name": "gnk-signing-bytes-ignore-context",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/context.go",
+    "old": "return domainSigningBytes(Context(p.Ctx), pb), nil",
+    "new": "return domainSigningBytes(ContextExec, pb), nil",
+    "red": [
+      {
+        "test": "TestSigningBytes_CrossContextRejected",
+        "markers": [
+          "sigwire-signing-bytes-ignores-ctx"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetSigningBytes_Golden"
+    ]
+  },
+  {
+    "id": "P-GNK-SIGWIRE",
+    "name": "gnk-version-no-omitempty",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/payload.go",
+    "old": "V int `json:\"v,omitempty\"`",
+    "new": "V int `json:\"v\"`",
+    "red": [
+      {
+        "test": "TestV1GoldensUnchanged",
+        "markers": [
+          "sigwire-v-no-omitempty"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetSigningBytes_Golden"
+    ]
+  },
+  {
+    "id": "P-GNK-SIGWIRE",
+    "name": "gnk-expected-envelope-v2-for-admin",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/context.go",
+    "old": "case ContextExec, ContextXfer:\n",
+    "new": "case ContextExec, ContextXfer, ContextAdmin:\n",
+    "red": [
+      {
+        "test": "TestExpectedEnvelope/pickup_update",
+        "markers": [
+          "sigwire-expected-envelope-update-v2"
+        ]
+      },
+      {
+        "test": "TestExpectedEnvelope/pickup_revoke",
+        "markers": [
+          "sigwire-expected-envelope-revoke-v2"
+        ]
+      }
+    ],
+    "green": [
+      "TestExpectedEnvelope/pickup_exec",
+      "TestExpectedEnvelope/legacy_update"
+    ]
+  },
+  {
+    "id": "P-GNK-SIGWIRE",
+    "name": "gnk-expected-envelope-1-for-legacy",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/context.go",
+    "old": "if !pickup {\n\t\treturn EnvelopeV1, \"\"",
+    "new": "if !pickup {\n\t\treturn 1, \"\"",
+    "red": [
+      {
+        "test": "TestExpectedEnvelope/legacy_exec",
+        "markers": [
+          "sigwire-expected-envelope-legacy-nonv1"
+        ]
+      },
+      {
+        "test": "TestExpectedEnvelope/legacy_xfer_send",
+        "markers": [
+          "sigwire-expected-envelope-legacy-nonv1"
+        ]
+      },
+      {
+        "test": "TestExpectedEnvelope/legacy_update",
+        "markers": [
+          "sigwire-expected-envelope-legacy-nonv1"
+        ]
+      },
+      {
+        "test": "TestExpectedEnvelope/legacy_revoke",
+        "markers": [
+          "sigwire-expected-envelope-legacy-nonv1"
+        ]
+      }
+    ],
+    "green": [
+      "TestExpectedEnvelope/pickup_exec"
+    ]
+  },
+  {
+    "id": "P-GNK-KEYSET",
+    "name": "gnk-authority-from-dropped-key",
+    "package": "./src/keyset",
+    "file": "src/keyset/update.go",
+    "old": "if inCur && inNew && curKey.Role == RoleSign && newKey.Role == RoleSign {",
+    "new": "if _, _ = newKey, inNew; inCur && curKey.Role == RoleSign {",
+    "red": [
+      {
+        "test": "TestVerifyUpdate_Refusals/authority_only_from_unretained_key",
+        "markers": [
+          "keyset-authority-unretained"
+        ]
+      },
+      {
+        "test": "TestVerifyUpdate_Refusals/authority_unretained_swap_with_possession",
+        "markers": [
+          "keyset-authority-unretained"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyUpdate_Refusals/authority_only_from_lease_key",
+      "TestVerifyUpdate_Valid/init_rotation_and_prune"
+    ]
+  },
+  {
+    "id": "P-GNK-KEYSET",
+    "name": "gnk-possession-skipped",
+    "package": "./src/keyset",
+    "file": "src/keyset/update.go",
+    "old": "if _, ok := verifiedKids[k.Kid]; !ok {",
+    "new": "if _, ok := verifiedKids[k.Kid]; !ok && false {",
+    "red": [
+      {
+        "test": "TestVerifyUpdate_Refusals/missing_possession_added_sign_key",
+        "markers": [
+          "keyset-possession-skipped"
+        ]
+      },
+      {
+        "test": "TestVerifyUpdate_Refusals/missing_possession_added_lease_key",
+        "markers": [
+          "keyset-possession-skipped"
+        ]
+      },
+      {
+        "test": "TestVerifyUpdate_Refusals/missing_possession_one_of_two_added",
+        "markers": [
+          "keyset-possession-skipped"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyUpdate_Refusals/missing_authority_only_added_key",
+      "TestVerifyUpdate_Valid/init_rotation_and_prune"
+    ]
+  },
+  {
+    "id": "P-GNK-KEYSET",
+    "name": "gnk-sequence-may-skip",
+    "package": "./src/keyset",
+    "file": "src/keyset/update.go",
+    "old": "if p.Seq != p.PrevSeq+1 || p.Seq > MaxSeq {",
+    "new": "if p.Seq <= p.PrevSeq || p.Seq > MaxSeq {",
+    "red": [
+      {
+        "test": "TestVerifyUpdate_Refusals/seq_plus_2",
+        "markers": [
+          "keyset-seq-gt-relaxed"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyUpdate_Refusals/seq_equal",
+      "TestVerifyUpdate_Refusals/seq_lower",
+      "TestVerifyUpdate_Valid/init_rotation_and_prune"
+    ]
+  },
+  {
+    "id": "P-GNK-KEYSET",
+    "name": "gnk-previous-digest-ignored",
+    "package": "./src/keyset",
+    "file": "src/keyset/update.go",
+    "old": "if subtle.ConstantTimeCompare([]byte(p.PrevDigest), []byte(curDigest)) != 1 {",
+    "new": "if subtle.ConstantTimeCompare([]byte(p.PrevDigest), []byte(curDigest)) != 1 && false {",
+    "red": [
+      {
+        "test": "TestVerifyUpdate_Refusals/wrong_prev_digest",
+        "markers": [
+          "keyset-digest-binding-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyUpdate_Refusals/wrong_prev_seq",
+      "TestVerifyUpdate_Valid/init_rotation_and_prune"
+    ]
+  },
+  {
+    "id": "P-GNK-KEYSET",
+    "name": "gnk-role-change-allowed",
+    "package": "./src/keyset",
+    "file": "src/keyset/update.go",
+    "old": "if curKey.Role != newKey.Role {",
+    "new": "if curKey.Role != newKey.Role && false {",
+    "red": [
+      {
+        "test": "TestVerifyUpdate_Refusals/role_change_sign_to_lease",
+        "markers": [
+          "keyset-role-change-dropped"
+        ]
+      },
+      {
+        "test": "TestVerifyUpdate_Refusals/role_change_lease_to_sign",
+        "markers": [
+          "keyset-role-change-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyUpdate_Refusals/wrong_host",
+      "TestVerifyUpdate_Valid/init_rotation_and_prune"
+    ]
+  },
+  {
+    "id": "P-GNK-KEYSET",
+    "name": "gnk-noncanonical-base64-allowed",
+    "package": "./src/keyset",
+    "file": "src/keyset/keyset.go",
+    "old": "if base64.StdEncoding.EncodeToString(raw) != s {",
+    "new": "if base64.StdEncoding.EncodeToString(raw) != s && false {",
+    "red": [
+      {
+        "test": "TestParse_NonCanonicalBase64/trailing_bits_B",
+        "markers": [
+          "keyset-canonical-b64-dropped"
+        ]
+      },
+      {
+        "test": "TestParse_NonCanonicalBase64/trailing_bits_C",
+        "markers": [
+          "keyset-canonical-b64-dropped"
+        ]
+      },
+      {
+        "test": "TestParse_NonCanonicalBase64/trailing_bits_D",
+        "markers": [
+          "keyset-canonical-b64-dropped"
+        ]
+      },
+      {
+        "test": "TestParse_NonCanonicalBase64/embedded_newline",
+        "markers": [
+          "keyset-canonical-b64-dropped"
+        ]
+      },
+      {
+        "test": "TestParse_NonCanonicalBase64/embedded_cr",
+        "markers": [
+          "keyset-canonical-b64-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestParse_NonCanonicalBase64/missing_padding"
+    ]
+  },
+  {
+    "id": "P-GNK-KEYSET",
+    "name": "gnk-folded-key-names-allowed",
+    "package": "./src/keyset",
+    "file": "src/keyset/keyset.go",
+    "old": "if !plainJSONKey(key) {",
+    "new": "if !plainJSONKey(key) && false {",
+    "red": [
+      {
+        "test": "TestParse_InvalidDocuments/long_s_seq_key",
+        "markers": [
+          "keyset-parse-accepts-bad-document"
+        ]
+      },
+      {
+        "test": "TestParse_InvalidDocuments/long_s_keys_key",
+        "markers": [
+          "keyset-parse-accepts-bad-document"
+        ]
+      }
+    ],
+    "green": [
+      "TestParse_InvalidDocuments/duplicate_json_key",
+      "TestParse_InvalidDocuments/unknown_doc_field"
+    ]
+  },
+  {
+    "id": "P-GNK-VERIFY",
+    "name": "gnk-lease-key-verifies-commands",
+    "package": "./src/gate",
+    "file": "src/gate/verify_keyset.go",
+    "old": "if role != keyset.RoleSign {",
+    "new": "if role != keyset.RoleSign && false {",
+    "red": [
+      {
+        "test": "TestVerifyKeyset_V2LeaseRoleRefused",
+        "markers": [
+          "gate-verify-keyset-role-check-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyKeyset_V1LeaseKeyRefused"
+    ]
+  },
+  {
+    "id": "P-GNK-VERIFY",
+    "name": "gnk-context-not-matched-to-command",
+    "package": "./src/gate",
+    "file": "src/gate/verify_keyset.go",
+    "old": "if !ok || ctx != expectedCtx {",
+    "new": "if (!ok || ctx != expectedCtx) && false {",
+    "red": [
+      {
+        "test": "TestVerifyKeyset_V2ContextMismatch/exec_on_update",
+        "markers": [
+          "gate-verify-keyset-ctx-cmd-check-dropped"
+        ]
+      },
+      {
+        "test": "TestVerifyKeyset_V2ContextMismatch/admin_on_ls",
+        "markers": [
+          "gate-verify-keyset-ctx-cmd-check-dropped"
+        ]
+      },
+      {
+        "test": "TestVerifyKeyset_V2ContextMismatch/xfer_on_revoke",
+        "markers": [
+          "gate-verify-keyset-ctx-cmd-check-dropped"
+        ]
+      },
+      {
+        "test": "TestVerifyKeyset_V2ContextMismatch/exec_on_revoke",
+        "markers": [
+          "gate-verify-keyset-ctx-cmd-check-dropped"
+        ]
+      },
+      {
+        "test": "TestVerifyKeyset_V2ContextMismatch/exec_on_xfer",
+        "markers": [
+          "gate-verify-keyset-ctx-cmd-check-dropped"
+        ]
+      },
+      {
+        "test": "TestVerifyKeyset_V2ContextMismatch/admin_on_xfer",
+        "markers": [
+          "gate-verify-keyset-ctx-cmd-check-dropped"
+        ]
+      },
+      {
+        "test": "TestVerifyKeyset_V2ContextMismatch/xfer_on_ls",
+        "markers": [
+          "gate-verify-keyset-ctx-cmd-check-dropped"
+        ]
+      },
+      {
+        "test": "TestVerifyKeyset_V2ContextMismatch/unknown_sshgate_verb",
+        "markers": [
+          "gate-verify-keyset-ctx-cmd-check-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyKeyset_V2ContextMismatch/reserved_manifest"
+    ]
+  },
+  {
+    "id": "P-GNK-VERIFY",
+    "name": "gnk-v1-tries-lease-keys",
+    "package": "./src/gate",
+    "file": "src/gate/verify_keyset.go",
+    "old": "for _, k := range ks.SignKeys() {",
+    "new": "for _, k := range ks.Keys {",
+    "red": [
+      {
+        "test": "TestVerifyKeyset_V1LeaseKeyRefused",
+        "markers": [
+          "gate-verify-keyset-v1-tries-lease-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyKeyset_V2LeaseRoleRefused"
+    ]
+  },
+  {
+    "id": "P-GNK-VERIFY",
+    "name": "gnk-v1-verifier-reads-v2",
+    "package": "./src/gate",
+    "file": "src/gate/verify.go",
+    "old": "if payload.V != sigwire.EnvelopeV1 {",
+    "new": "if payload.V != sigwire.EnvelopeV1 && false {",
+    "red": [
+      {
+        "test": "TestVerify_RejectsV2Envelope/domain_signed_v2",
+        "markers": [
+          "gate-verify-v1-accepts-v2"
+        ]
+      },
+      {
+        "test": "TestVerify_RejectsV2Envelope/raw_json_signed_v2",
+        "markers": [
+          "gate-verify-v1-accepts-v2"
+        ]
+      },
+      {
+        "test": "TestVerify_RejectsV2Envelope/verify_signed_rejects_v2",
+        "markers": [
+          "gate-verify-v1-accepts-v2"
+        ]
+      }
+    ],
+    "green": [
+      "TestVerifyKeyset_V1LeaseKeyRefused"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-scan-skips-expired",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if [32]byte(file.slot(i)) == digest {",
+    "new": "if [32]byte(file.slot(i)) == digest && isLiveSlot(file.slot(i), file.ledger.Now().Unix()) {",
+    "red": [
+      {
+        "test": "TestLedgerRefusesReplay/expired_record",
+        "markers": [
+          "ledger-scan-skips-expired"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRefusesReplay/same_message_again"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-slot-reused-after-330-s",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "ledgerRecordSeconds = 360",
+    "new": "ledgerRecordSeconds = 330",
+    "red": [
+      {
+        "test": "TestLedgerSlotReuse/359_s_old_is_held",
+        "markers": [
+          "ledger-reuse-horizon"
+        ]
+      },
+      {
+        "test": "TestLedgerSlotReuse/359_s_ahead_is_held",
+        "markers": [
+          "ledger-reuse-horizon"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerSlotReuse/360_s_old_is_free"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-floor-without-clock-allowance",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "ts <= floor+ledgerFloorAllowance",
+    "new": "ts <= floor",
+    "red": [
+      {
+        "test": "TestLedgerFloorCoversClockAllowance",
+        "markers": [
+          "ledger-floor-allowance-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRefusesReplay/same_message_again"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-corrupt-slot-is-empty",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "!bytes.Equal(slot[56:], slotChecksum(i, slot)) {\n\t\t\treturn false",
+    "new": "!bytes.Equal(slot[56:], slotChecksum(i, slot)) {\n\t\t\tclear(slot)",
+    "red": [
+      {
+        "test": "TestLedgerRebuildsCorruptFile/slot",
+        "markers": [
+          "ledger-corrupt-slot-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRebuildsCorruptFile/header"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-rebuild-erases-first",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "\tif err := f.writeHeader(); err != nil {\n\t\treturn err\n\t}\n\tf.slots = make([]byte, ledgerFileSize-ledgerHeaderSize)\n\tif err := f.ledger.write(f.fd, f.slots, ledgerHeaderSize); err != nil {\n\t\treturn err\n\t}\n\treturn f.ledger.sys.fsync(f.fd)",
+    "new": "\tf.slots = make([]byte, ledgerFileSize-ledgerHeaderSize)\n\tif err := f.ledger.write(f.fd, f.slots, ledgerHeaderSize); err != nil {\n\t\treturn err\n\t}\n\tif err := f.ledger.sys.fsync(f.fd); err != nil {\n\t\treturn err\n\t}\n\treturn f.writeHeader()",
+    "red": [
+      {
+        "test": "TestLedgerRebuildOrder/floor_is_durable_before_anything_is_erased",
+        "markers": [
+          "ledger-rebuild-order"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRebuildsCorruptFile/slot"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-refused-rebuild-is-fatal",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "\t\tif !canRebuild || f.rebuild() != nil {",
+    "new": "\t\tif canRebuild {\n\t\t\tif err := f.rebuild(); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t}\n\t\tif !canRebuild {",
+    "red": [
+      {
+        "test": "TestLedgerRebuildRefused/home_takes_the_damaged_path",
+        "markers": [
+          "ledger-refused-rebuild-fatal"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRebuildsCorruptFile/slot"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-damaged-fallback-ignored",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if fallback.state == ledgerDamaged || fallback.hasStuckFloor {\n\t\tif err := home",
+    "new": "if fallback.hasStuckFloor {\n\t\tif err := home",
+    "red": [
+      {
+        "test": "TestLedgerDamagedFallback/wrong_size",
+        "markers": [
+          "ledger-damaged-fallback-ignored"
+        ]
+      },
+      {
+        "test": "TestLedgerDamagedFallback/two_links",
+        "markers": [
+          "ledger-damaged-fallback-ignored"
+        ]
+      },
+      {
+        "test": "TestLedgerDamagedFallback/home's_inode",
+        "markers": [
+          "ledger-damaged-fallback-ignored"
+        ]
+      },
+      {
+        "test": "TestLedgerDamagedFallback/corrupt_and_not_rebuildable",
+        "markers": [
+          "ledger-damaged-fallback-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerDamagedFallback/corrupt_but_rebuildable"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-future-floor-kept",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if now := f.ledger.Now().Unix(); f.header.floor > now {",
+    "new": "if now := f.ledger.Now().Unix(); f.header.floor > now && false {",
+    "red": [
+      {
+        "test": "TestLedgerBackwardClockStep/header_floor_ahead_of_now",
+        "markers": [
+          "ledger-future-floor-kept"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerFloorCoversClockAllowance"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-damage-floor-from-raw-ctime",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "floor = min(floor, f.ledger.Now().Unix())",
+    "new": "floor = max(floor, 0)",
+    "red": [
+      {
+        "test": "TestLedgerBackwardClockStep/damaged_file's_ctime_ahead_of_now",
+        "markers": [
+          "ledger-damage-floor-raw-ctime"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerDamagedFallback/wrong_size"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-blocking-open",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC",
+    "new": "unix.O_NOFOLLOW | unix.O_CLOEXEC",
+    "red": [
+      {
+        "test": "TestLedgerForeignFallback/FIFO",
+        "markers": [
+          "ledger-admission-blocked"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerForeignFallback/directory"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-home-skips-fallback",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "return fallback, refuseKnown(ts, digest, home, fallback)",
+    "new": "return fallback, refuseKnown(ts, digest, home)",
+    "red": [
+      {
+        "test": "TestLedgerUnwritableHome/writable_again",
+        "markers": [
+          "ledger-home-skips-fallback"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRefusesReplay/same_message_again"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-fallback-skips-read-only-home",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if err := refuseKnown(ts, digest, home, fallback); err != nil {",
+    "new": "if err := refuseKnown(ts, digest, fallback); err != nil {",
+    "red": [
+      {
+        "test": "TestLedgerReadOnlyHome/EROFS",
+        "markers": [
+          "ledger-fallback-skips-home"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRefusesReplay/same_message_again"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-unwritable-home-records-skipped",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "for _, file := range files {\n\t\tfor i := range len(file.slots)",
+    "new": "for _, file := range files[1:] {\n\t\tfor i := range len(file.slots)",
+    "red": [
+      {
+        "test": "TestLedgerUnwritableHome/ENOSPC_on_write",
+        "markers": [
+          "ledger-unwritable-skips-home"
+        ]
+      },
+      {
+        "test": "TestLedgerUnwritableHome/EROFS_on_write",
+        "markers": [
+          "ledger-unwritable-skips-home"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerUnwritableHome/writable_again"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-absent-home-not-rechecked",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "\tif home.state == ledgerAbsent {",
+    "new": "\tif home.state == ledgerAbsent && false {",
+    "red": [
+      {
+        "test": "TestLedgerAbsentHomeThatCannotBeCreated/restarts_when_home_appears",
+        "markers": [
+          "ledger-absent-no-recheck"
+        ]
+      },
+      {
+        "test": "TestLedgerInterleavings/home_vs_absent_home",
+        "markers": [
+          "ledger-race-absent-home"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerInterleavings/same_ledger"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-replaced-file-not-noticed",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if !sameInode(&f.stat, &current) {",
+    "new": "if !sameInode(&f.stat, &current) && false {",
+    "red": [
+      {
+        "test": "TestLedgerReplacedWhileLocking/once",
+        "markers": [
+          "ledger-inode-check-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRefusesReplay/same_message_again"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-foreign-fallback-is-fatal",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if err := fallback.load(); err != nil {\n\t\treturn fallback, err",
+    "new": "if err := fallback.load(); err != nil || fallback.state == ledgerNotOurs {\n\t\treturn fallback, errors.Join(err, errors.New(\"foreign fallback\"))",
+    "red": [
+      {
+        "test": "TestLedgerForeignFallback/foreign_owner",
+        "markers": [
+          "ledger-foreign-fallback-fatal"
+        ]
+      },
+      {
+        "test": "TestLedgerForeignFallback/symlink",
+        "markers": [
+          "ledger-foreign-fallback-fatal"
+        ]
+      },
+      {
+        "test": "TestLedgerForeignFallback/directory",
+        "markers": [
+          "ledger-foreign-fallback-fatal"
+        ]
+      },
+      {
+        "test": "TestLedgerForeignFallback/socket",
+        "markers": [
+          "ledger-foreign-fallback-fatal"
+        ]
+      },
+      {
+        "test": "TestLedgerForeignFallback/ours_but_not_private",
+        "markers": [
+          "ledger-foreign-fallback-fatal"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRefusesReplay/same_message_again"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-expiry-not-rechecked",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if l.Now().Unix() >= payload.Exp {",
+    "new": "if l.Now().Unix() >= payload.Exp && false {",
+    "red": [
+      {
+        "test": "TestLedgerStallPastExpiry",
+        "markers": [
+          "ledger-expiry-recheck-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerRefusesReplay/same_message_again"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-failed-open-falls-back",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "\thome, err := l.openOrCreate(l.homePath(), nil)\n\tif err != nil {\n\t\treturn err\n\t}",
+    "new": "\thome, err := l.openOrCreate(l.homePath(), nil)\n\tif err != nil {\n\t\thome = &ledgerFile{ledger: l, path: l.homePath(), fd: -1, state: ledgerNotOurs}\n\t}",
+    "red": [
+      {
+        "test": "TestLedgerTransientErrors/EMFILE_on_open",
+        "markers": [
+          "ledger-transient-falls-back"
+        ]
+      },
+      {
+        "test": "TestLedgerTransientErrors/EIO_on_open",
+        "markers": [
+          "ledger-transient-falls-back"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerTransientErrors/EIO_on_write"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-failed-write-falls-back",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "unix.EROFS, unix.ENOSPC, unix.EDQUOT, unix.EPERM)",
+    "new": "unix.EROFS, unix.ENOSPC, unix.EDQUOT, unix.EPERM, unix.EIO)",
+    "red": [
+      {
+        "test": "TestLedgerTransientErrors/EIO_on_write",
+        "markers": [
+          "ledger-transient-falls-back"
+        ]
+      },
+      {
+        "test": "TestLedgerTransientErrors/EIO_on_sync",
+        "markers": [
+          "ledger-transient-falls-back"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerTransientErrors/EMFILE_on_open"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-fallback-mode-not-checked",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "|| home != nil && !isPrivate {",
+    "new": "|| home != nil && !isPrivate && false {",
+    "red": [
+      {
+        "test": "TestLedgerForeignFallback/ours_but_not_private",
+        "markers": [
+          "ledger-admission-blocked"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerForeignFallback/foreign_owner"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-read-only-stuck-floor-not-moved",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if f.state == ledgerReadOnly {\n\t\t\tf.hasStuckFloor = true",
+    "new": "if f.state == ledgerReadOnly {\n\t\t\tf.hasStuckFloor = false",
+    "red": [
+      {
+        "test": "TestLedgerBackwardClockStep/floor_that_cannot_be_lowered,_read-only_home",
+        "markers": [
+          "ledger-stuck-floor-follows-now"
+        ]
+      },
+      {
+        "test": "TestLedgerBackwardClockStep/floor_that_cannot_be_lowered,_read-only_fallback",
+        "markers": [
+          "ledger-stuck-floor-follows-now"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerBackwardClockStep/floor_that_cannot_be_lowered,_full_home"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-full-home-stuck-floor-not-moved",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "} else if isUnwritable(f.writeHeader()) {\n\t\t\tf.hasStuckFloor = true",
+    "new": "} else if isUnwritable(f.writeHeader()) {\n\t\t\tf.hasStuckFloor = false",
+    "red": [
+      {
+        "test": "TestLedgerBackwardClockStep/floor_that_cannot_be_lowered,_full_home",
+        "markers": [
+          "ledger-stuck-floor-follows-now"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerBackwardClockStep/floor_that_cannot_be_lowered,_read-only_home",
+      "TestLedgerBackwardClockStep/floor_that_cannot_be_lowered,_read-only_fallback"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-stuck-floor-stamped-as-damage",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "return ^ctime.Nano()",
+    "new": "return ctime.Nano()",
+    "red": [
+      {
+        "test": "TestLedgerBackwardClockStep/floor_that_cannot_be_lowered,_then_an_unreadable_file",
+        "markers": [
+          "ledger-stuck-stamp-hides-damage"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerBackwardClockStep/floor_that_cannot_be_lowered,_read-only_home"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-absent-fallback-looked-at-once",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if fallback.state != ledgerAbsent {\n\t\treturn nil",
+    "new": "if true {\n\t\treturn nil",
+    "red": [
+      {
+        "test": "TestLedgerUnlockableHome/fallback_created_while_home_is_written",
+        "markers": [
+          "ledger-fallback-looked-at-once"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerUnlockableHome/no_lock_manager"
+    ]
+  },
+  {
+    "id": "P-GNK-GATE",
+    "name": "gnk-admin-verbs-not-admitted",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "if refusal := admitSigned(",
+    "new": "if strings.HasPrefix(innerCmd, \"SSHGATE_\") {\n\t\t} else if refusal := admitSigned(",
+    "red": [
+      {
+        "test": "TestEverySignedKindIsSingleUse/SSHGATE_UPDATE",
+        "markers": [
+          "gate-signed-command-ran-twice",
+          "gate-replay-not-refused"
+        ]
+      },
+      {
+        "test": "TestEverySignedKindIsSingleUse/SSHGATE_REVOKE",
+        "markers": [
+          "gate-signed-command-ran-twice",
+          "gate-replay-not-refused"
+        ]
+      },
+      {
+        "test": "TestEverySignedKindIsSingleUse/SSHGATE_XFER_SEND",
+        "markers": [
+          "gate-signed-command-ran-twice",
+          "gate-replay-not-refused"
+        ]
+      },
+      {
+        "test": "TestEverySignedKindIsSingleUse/SSHGATE_XFER_RECV",
+        "markers": [
+          "gate-signed-command-ran-twice",
+          "gate-replay-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestEverySignedKindIsSingleUse/write"
+    ]
+  },
+  {
+    "id": "P-GNK-GATE",
+    "name": "gnk-signed-reads-not-admitted",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "if refusal := admitSigned(",
+    "new": "if classify.Classify(innerCmd) == classify.KindRead {\n\t\t} else if refusal := admitSigned(",
+    "red": [
+      {
+        "test": "TestEverySignedKindIsSingleUse/read",
+        "markers": [
+          "gate-signed-command-ran-twice",
+          "gate-replay-not-refused"
+        ]
+      },
+      {
+        "test": "TestEverySignedKindIsSingleUse/reveal_read",
+        "markers": [
+          "gate-signed-command-ran-twice",
+          "gate-replay-not-refused"
+        ]
+      },
+      {
+        "test": "TestEverySignedKindIsSingleUse/net_read",
+        "markers": [
+          "gate-signed-command-ran-twice",
+          "gate-replay-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestEverySignedKindIsSingleUse/write"
+    ]
+  },
+  {
+    "id": "P-GNK-GATE",
+    "name": "gnk-admission-before-net-refusal",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "\t\tif netGrant && (strings.HasPrefix(innerCmd, \"SSHGATE_\") || classify.Classify(innerCmd) != classify.KindRead) {\n\t\t\tlogf(sigwire.GateDenyNetReadsOnly)\n\t\t\tauditNoExecReason(audit, innerCmd, \"write\", \"denied\", exitNoPermVal, \"net:not-a-read\", readFlags{netGrant: true})\n\t\t\treturn exitNoPermVal\n\t\t}\n\t\t// The refusals above depend only on the command, so they burn no\n\t\t// signature. Every signed command that can run is admitted here first.\n\t\tif refusal := admitSigned(filepath.Dir(pubPath), raw); refusal != exitOK {\n\t\t\tauditNoExec(audit, raw, \"write\", \"denied\", refusal)\n\t\t\treturn refusal\n\t\t}",
+    "new": "\t\tif refusal := admitSigned(filepath.Dir(pubPath), raw); refusal != exitOK {\n\t\t\tauditNoExec(audit, raw, \"write\", \"denied\", refusal)\n\t\t\treturn refusal\n\t\t}\n\t\tif netGrant && (strings.HasPrefix(innerCmd, \"SSHGATE_\") || classify.Classify(innerCmd) != classify.KindRead) {\n\t\t\tlogf(sigwire.GateDenyNetReadsOnly)\n\t\t\tauditNoExecReason(audit, innerCmd, \"write\", \"denied\", exitNoPermVal, \"net:not-a-read\", readFlags{netGrant: true})\n\t\t\treturn exitNoPermVal\n\t\t}",
+    "red": [
+      {
+        "test": "TestRefusedSignedCommandsLeaveNoRecord/net_grant_on_a_write",
+        "markers": [
+          "gate-refused-command-recorded"
+        ]
+      }
+    ],
+    "green": [
+      "TestRefusedSignedCommandsLeaveNoRecord/signed_read_envelope",
+      "TestEverySignedKindIsSingleUse/write"
+    ]
+  },
+  {
+    "id": "P-GNK-GATE",
+    "name": "gnk-ledger-created-before-the-read",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "\tdefer func() {\n\t\tif code == exitOK && !isRevoke {\n\t\t\tensureHomeLedger()\n\t\t}\n\t}()\n",
+    "new": "\tensureHomeLedger()\n\tdefer func() { _ = isRevoke }()\n",
+    "red": [
+      {
+        "test": "TestReadIsIdenticalWithoutLedgerCreation",
+        "markers": [
+          "gate-read-sees-new-ledger"
+        ]
+      },
+      {
+        "test": "TestReadOutputPrecedesLedgerCreation",
+        "markers": [
+          "gate-ledger-created-before-output"
+        ]
+      }
+    ],
+    "green": [
+      "TestEverySignedKindIsSingleUse/write"
+    ]
+  },
+  {
+    "id": "P-GNK-GATE",
+    "name": "gnk-refused-replay-exits-0",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "auditNoExec(audit, raw, \"write\", \"denied\", refusal)\n\t\t\treturn refusal",
+    "new": "auditNoExec(audit, raw, \"write\", \"denied\", refusal)\n\t\t\treturn exitOK",
+    "red": [
+      {
+        "test": "TestEverySignedKindIsSingleUse/write",
+        "markers": [
+          "gate-replay-not-refused"
+        ]
+      },
+      {
+        "test": "TestEverySignedKindIsSingleUse/read",
+        "markers": [
+          "gate-replay-not-refused"
+        ]
+      },
+      {
+        "test": "TestEverySignedKindIsSingleUse/SSHGATE_UPDATE",
+        "markers": [
+          "gate-replay-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestSuccessfulRunCreatesLedger/unsigned_read"
+    ]
+  },
+  {
+    "id": "P-GNK-VERB",
+    "name": "gnk-update-without-lock",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/keyset.go",
+    "old": "unlock, err := lockFile(pubPath + keysetLockSuffix)",
+    "new": "unlock, err := func() {}, error(nil)",
+    "red": [
+      {
+        "test": "TestConcurrentKeysetUpdatesApplyOnce",
+        "markers": [
+          "gate-keyset-lock-not-taken"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetUpdateNeverCreatesTheFirstKey"
+    ]
+  },
+  {
+    "id": "P-GNK-VERB",
+    "name": "gnk-key-set-not-reloaded-under-lock",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/keyset.go",
+    "old": "\tif _, code, err := loadReplaceableKeyset(pubPath); err != nil {\n\t\treturn refuse(code, err)\n\t}\n\tunlock, err := lockFile(pubPath + keysetLockSuffix)\n\tif err != nil {\n\t\treturn refuse(exitSoftware, fmt.Errorf(\"keyset: lock: %w\", err))\n\t}\n\tdefer unlock()\n\t// Another update may have been applied before this one got the lock.\n\tcurrent, code, err := loadReplaceableKeyset(pubPath)\n\tif err != nil {\n\t\treturn refuse(code, err)\n\t}\n",
+    "new": "\tcurrent, code, err := loadReplaceableKeyset(pubPath)\n\tif err != nil {\n\t\treturn refuse(code, err)\n\t}\n\tunlock, err := lockFile(pubPath + keysetLockSuffix)\n\tif err != nil {\n\t\treturn refuse(exitSoftware, fmt.Errorf(\"keyset: lock: %w\", err))\n\t}\n\tdefer unlock()\n",
+    "red": [
+      {
+        "test": "TestConcurrentKeysetUpdatesApplyOnce",
+        "markers": [
+          "gate-keyset-not-reloaded"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetUpdateNeverCreatesTheFirstKey"
+    ]
+  },
+  {
+    "id": "P-GNK-VERB",
+    "name": "gnk-read-only-host-check-dropped",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/keyset.go",
+    "old": "if current == nil {",
+    "new": "if current == nil && false {",
+    "red": [
+      {
+        "test": "TestKeysetUpdateNeverCreatesTheFirstKey",
+        "markers": [
+          "gate-keyset-update-on-read-only-host"
+        ]
+      }
+    ],
+    "green": [
+      "TestRefusedKeysetUpdateLeavesTheKeySetUnchanged/lower_seq"
+    ]
+  },
+  {
+    "id": "P-GNK-VERB",
+    "name": "gnk-downgrade-guard-dropped",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/update.go",
+    "old": "&& !readsKeyset(body) {",
+    "new": "&& !readsKeyset(body) && false {",
+    "red": [
+      {
+        "test": "TestUpdateRefusesAGateThatCannotReadTheKeySet/v0.2.0_on_a_key_set",
+        "markers": [
+          "gate-update-wrong-verdict"
+        ]
+      }
+    ],
+    "green": [
+      "TestUpdateRefusesAGateThatCannotReadTheKeySet/v0.2.0_on_a_legacy_key",
+      "TestUpdateRefusesAGateThatCannotReadTheKeySet/this_tree_on_a_key_set"
+    ]
+  },
+  {
+    "id": "P-GNK-VERB",
+    "name": "gnk-sig-v2-not-advertised",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/capability.go",
+    "old": "const sigV2Supported = true",
+    "new": "const sigV2Supported = false",
+    "red": [
+      {
+        "test": "TestJailVerbAdvertisesV2Signatures/jail",
+        "markers": [
+          "gate-sig-v2-not-advertised"
+        ]
+      },
+      {
+        "test": "TestJailVerbAdvertisesV2Signatures/no_jail",
+        "markers": [
+          "gate-sig-v2-not-advertised"
+        ]
+      }
+    ],
+    "green": [
+      "TestJailVerbBeforePubkey"
+    ]
+  },
+  {
+    "id": "P-GNK-SIGNER",
+    "name": "gnk-commands-ignore-pickup",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon_approvals.go",
+    "old": "m.daemon.signAtV(commands, spec.At.Unix(), plan.MintAtPickup)",
+    "new": "m.daemon.signAtV(commands, spec.At.Unix(), false)",
+    "red": [
+      {
+        "test": "TestClaimEnvelopeVersionFollowsRecordAndCommand/pickup-command",
+        "markers": [
+          "local-minter-ignores-pickup"
+        ]
+      },
+      {
+        "test": "TestClaimEnvelopeVersionFollowsRecordAndCommand/pickup-reveal",
+        "markers": [
+          "local-minter-ignores-pickup"
+        ]
+      }
+    ],
+    "green": [
+      "TestClaimEnvelopeVersionFollowsRecordAndCommand/legacy-command"
+    ]
+  },
+  {
+    "id": "P-GNK-SIGNER",
+    "name": "gnk-transfers-ignore-pickup",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon_approvals.go",
+    "old": "int64(spec.TTLs[0]), spec.At.Unix(), plan.MintAtPickup)",
+    "new": "int64(spec.TTLs[0]), spec.At.Unix(), false)",
+    "red": [
+      {
+        "test": "TestClaimEnvelopeVersionFollowsRecordAndCommand/pickup-transfer",
+        "markers": [
+          "local-minter-ignores-pickup"
+        ]
+      }
+    ],
+    "green": [
+      "TestClaimEnvelopeVersionFollowsRecordAndCommand/pickup-command"
+    ]
+  },
+  {
+    "id": "P-GNK-SIGNER",
+    "name": "gnk-hosted-ignores-pickup",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "core.SignApprovedV(commands, spec.At, plan.MintAtPickup)",
+    "new": "core.SignApprovedV(commands, spec.At, false)",
+    "red": [
+      {
+        "test": "TestHostedClaimEnvelopeVersionFollowsRecordAndCommand/pickup-command",
+        "markers": [
+          "hosted-minter-ignores-pickup"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedClaimEnvelopeVersionFollowsRecordAndCommand/legacy-command"
+    ]
+  },
+  {
+    "id": "P-GNK-SIGNER",
+    "name": "gnk-kid-from-configured-key",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/custody.go",
+    "old": "\t\tpublicKey, err := exactEd25519PublicKey(signer)\n\t\tif err != nil {\n\t\t\treturn \"\", err\n\t\t}\n\t\tpayload.V, ",
+    "new": "\t\tvar configured crypto.Signer = d.Key\n\t\tif d.Signer != nil {\n\t\t\tconfigured = d.Signer\n\t\t}\n\t\tpublicKey, err := exactEd25519PublicKey(configured)\n\t\tif err != nil {\n\t\t\treturn \"\", err\n\t\t}\n\t\tpayload.V, ",
+    "red": [
+      {
+        "test": "TestPickupKidFollowsRotation",
+        "markers": [
+          "kid-from-configured-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestClaimEnvelopeVersionFollowsRecordAndCommand/pickup-command"
+    ]
+  },
+  {
+    "id": "P-GNK-SIGNER",
+    "name": "gnk-hosted-kid-from-configured-key",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/custody.go",
+    "old": "\t\tpublicKey, err := exactEd25519PublicKey(signer)\n\t\tif err != nil {\n\t\t\treturn \"\", err\n\t\t}\n\t\tpayload.V, ",
+    "new": "\t\tvar configured crypto.Signer = d.Key\n\t\tif d.Signer != nil {\n\t\t\tconfigured = d.Signer\n\t\t}\n\t\tpublicKey, err := exactEd25519PublicKey(configured)\n\t\tif err != nil {\n\t\t\treturn \"\", err\n\t\t}\n\t\tpayload.V, ",
+    "red": [
+      {
+        "test": "TestHostedPickupKidFollowsRotation",
+        "markers": [
+          "kid-from-configured-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedClaimEnvelopeVersionFollowsRecordAndCommand/legacy-command"
+    ]
+  },
+  {
+    "id": "P-GNK-SIGNER",
+    "name": "gnk-keyset-payload-not-parsed",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/keyset_sign.go",
+    "old": "if _, err := keyset.ParseUpdatePayload(payload); err != nil {",
+    "new": "if _, err := keyset.ParseUpdatePayload(payload); err != nil && false {",
+    "red": [
+      {
+        "test": "TestSignKeysetUpdateRefusesUnsigned/empty",
+        "markers": [
+          "keyset-sign-skips-parse"
+        ]
+      },
+      {
+        "test": "TestSignKeysetUpdateRefusesUnsigned/not-json",
+        "markers": [
+          "keyset-sign-skips-parse"
+        ]
+      },
+      {
+        "test": "TestSignKeysetUpdateRefusesUnsigned/trailing-data",
+        "markers": [
+          "keyset-sign-skips-parse"
+        ]
+      },
+      {
+        "test": "TestSignKeysetUpdateRefusesUnsigned/unknown-field",
+        "markers": [
+          "keyset-sign-skips-parse"
+        ]
+      },
+      {
+        "test": "TestSignKeysetUpdateRefusesUnsigned/keyset-document",
+        "markers": [
+          "keyset-sign-skips-parse"
+        ]
+      },
+      {
+        "test": "TestSignKeysetUpdateRefusesUnsigned/command-envelope",
+        "markers": [
+          "keyset-sign-skips-parse"
+        ]
+      }
+    ],
+    "green": [
+      "TestSignKeysetUpdateRefusesUnsigned/locked"
+    ]
+  },
+  {
+    "id": "P-GNK-CLIENT",
+    "name": "gnk-sync-context-not-checked",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/sync.go",
+    "old": "if p.V != version || sigwire.Context(p.Ctx) != signingContext {",
+    "new": "if _ = signingContext; p.V != version {",
+    "red": [
+      {
+        "test": "TestSyncAcceptsExactlyTheEnvelopeItAskedFor/pickup_command,_xfer_context",
+        "markers": [
+          "sync-wrong-context-accepted"
+        ]
+      },
+      {
+        "test": "TestSyncAcceptsExactlyTheEnvelopeItAskedFor/pickup_command,_admin_context",
+        "markers": [
+          "sync-wrong-context-accepted"
+        ]
+      }
+    ],
+    "green": [
+      "TestSyncAcceptsExactlyTheEnvelopeItAskedFor/pickup_command,_v1",
+      "TestSyncAcceptsExactlyTheEnvelopeItAskedFor/pickup_command,_v2_exec"
+    ]
+  },
+  {
+    "id": "P-GNK-CLIENT",
+    "name": "gnk-executor-context-not-checked",
+    "package": "./src/executor",
+    "file": "src/executor/execute_linux.go",
+    "old": "if payload.V != version || sigwire.Context(payload.Ctx) != signingContext {",
+    "new": "if _ = signingContext; payload.V != version {",
+    "red": [
+      {
+        "test": "TestExecutorAcceptsExactlyTheEnvelopeItAskedFor/pickup_command,_xfer_context",
+        "markers": [
+          "executor-wrong-context-accepted"
+        ]
+      },
+      {
+        "test": "TestExecutorAcceptsExactlyTheEnvelopeItAskedFor/pickup_command,_admin_context",
+        "markers": [
+          "executor-wrong-context-accepted"
+        ]
+      }
+    ],
+    "green": [
+      "TestExecutorAcceptsExactlyTheEnvelopeItAskedFor/pickup_command,_v1",
+      "TestExecutorAcceptsExactlyTheEnvelopeItAskedFor/pickup_command,_v2_exec"
+    ]
+  },
+  {
+    "id": "P-GNK-CLIENT",
+    "name": "gnk-transfer-context-not-checked",
+    "package": "./src/mcp/jobplan",
+    "file": "src/mcp/jobplan/transfer.go",
+    "old": "case sigwire.Context(p.Ctx) != signingContext:",
+    "new": "case sigwire.Context(p.Ctx) != signingContext && false:",
+    "red": [
+      {
+        "test": "TestTransferLegsAcceptExactlyTheEnvelopeAskedFor/pickup,_exec_context/send",
+        "markers": [
+          "transfer-wrong-context-accepted"
+        ]
+      },
+      {
+        "test": "TestTransferLegsAcceptExactlyTheEnvelopeAskedFor/pickup,_exec_context/recv",
+        "markers": [
+          "transfer-wrong-context-accepted"
+        ]
+      },
+      {
+        "test": "TestTransferLegsAcceptExactlyTheEnvelopeAskedFor/pickup,_admin_context/send",
+        "markers": [
+          "transfer-wrong-context-accepted"
+        ]
+      },
+      {
+        "test": "TestTransferLegsAcceptExactlyTheEnvelopeAskedFor/pickup,_admin_context/recv",
+        "markers": [
+          "transfer-wrong-context-accepted"
+        ]
+      }
+    ],
+    "green": [
+      "TestTransferLegsAcceptExactlyTheEnvelopeAskedFor/pickup,_v1/send",
+      "TestTransferLegsAcceptExactlyTheEnvelopeAskedFor/pickup,_v2_xfer/send"
+    ]
+  },
+  {
+    "id": "P-GNK-CLIENT",
+    "name": "gnk-old-gate-not-refused",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/netcap.go",
+    "old": "\tcase probe.sigV2:\n",
+    "new": "\tcase probe.sigV2 || probe.answered:\n",
+    "red": [
+      {
+        "test": "TestOldGateRefusedBeforeSubmit/run_write/json_without_sig_v2",
+        "markers": [
+          "old-gate-submitted"
+        ]
+      },
+      {
+        "test": "TestOldGateRefusedBeforeSubmit/run_reveal/json_without_sig_v2",
+        "markers": [
+          "old-gate-submitted"
+        ]
+      },
+      {
+        "test": "TestOldGateRefusedBeforeSubmit/run_batch/json_without_sig_v2",
+        "markers": [
+          "old-gate-submitted"
+        ]
+      },
+      {
+        "test": "TestOldGateRefusedBeforeSubmit/async_run/json_without_sig_v2",
+        "markers": [
+          "old-gate-submitted-async"
+        ]
+      },
+      {
+        "test": "TestOldGateRefusedBeforeSubmit/async_run_batch/json_without_sig_v2",
+        "markers": [
+          "old-gate-submitted-async"
+        ]
+      },
+      {
+        "test": "TestOldGateRefusedBeforeSubmit/transfer_source/json_without_sig_v2",
+        "markers": [
+          "old-gate-submitted-transfer"
+        ]
+      },
+      {
+        "test": "TestOldGateRefusedBeforeSubmit/transfer_destination/json_without_sig_v2",
+        "markers": [
+          "old-gate-submitted-transfer"
+        ]
+      },
+      {
+        "test": "TestOldGateRefusedBeforeSubmit/run_write/gate_older_than_the_verb",
+        "markers": [
+          "old-gate-submitted"
+        ]
+      }
+    ],
+    "green": [
+      "TestAdminRequestsAreNotBlockedByAnOldGate/update_gate"
+    ]
+  },
+  {
+    "id": "P-GNK-CLIENT",
+    "name": "gnk-reuse-reported-as-bad-signature",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/jobplan/outcome.go",
+    "old": "note != \"\" && kind != UnsignedRead {",
+    "new": "note != \"\" && kind != UnsignedRead && false {",
+    "red": [
+      {
+        "test": "TestReusedSignatureTellsTheAgentNotToRetry/run_write/replay",
+        "markers": [
+          "reuse-denied-as-bad-signature"
+        ]
+      },
+      {
+        "test": "TestReusedSignatureTellsTheAgentNotToRetry/run_write/ledger_floor",
+        "markers": [
+          "reuse-denied-as-bad-signature"
+        ]
+      },
+      {
+        "test": "TestReusedSignatureTellsTheAgentNotToRetry/run_write/boot_floor",
+        "markers": [
+          "reuse-denied-as-bad-signature"
+        ]
+      },
+      {
+        "test": "TestReusedSignatureTellsTheAgentNotToRetry/run_batch/replay",
+        "markers": [
+          "reuse-denied-as-bad-signature"
+        ]
+      },
+      {
+        "test": "TestReusedSignatureTellsTheAgentNotToRetry/run_batch/ledger_floor",
+        "markers": [
+          "reuse-denied-as-bad-signature"
+        ]
+      },
+      {
+        "test": "TestReusedSignatureTellsTheAgentNotToRetry/run_batch/boot_floor",
+        "markers": [
+          "reuse-denied-as-bad-signature"
+        ]
+      }
+    ],
+    "green": [
+      "TestOldGateRefusedBeforeSubmit/run_write/sig_v2_false"
+    ]
+  },
+  {
+    "id": "P-GNK-CLIENT",
+    "name": "gnk-reuse-note-after-generic-65",
+    "package": "./src/mcp",
+    "file": "src/mcp/server.go",
+    "old": "if note := jobplan.SignatureReuseNote(r.ExitCode, r.Stderr); note != \"\" {",
+    "new": "if note := jobplan.SignatureReuseNote(r.ExitCode, r.Stderr); note != \"\" && r.ExitCode != 65 {",
+    "red": [
+      {
+        "test": "TestGateDenyNoteForAReusedSignature/replay/alone",
+        "markers": [
+          "reuse-note-after-generic-65"
+        ]
+      },
+      {
+        "test": "TestGateDenyNoteForAReusedSignature/replay/after_other_steps",
+        "markers": [
+          "reuse-note-after-generic-65"
+        ]
+      },
+      {
+        "test": "TestGateDenyNoteForAReusedSignature/ledger_floor/alone",
+        "markers": [
+          "reuse-note-after-generic-65"
+        ]
+      },
+      {
+        "test": "TestGateDenyNoteForAReusedSignature/ledger_floor/after_other_steps",
+        "markers": [
+          "reuse-note-after-generic-65"
+        ]
+      },
+      {
+        "test": "TestGateDenyNoteForAReusedSignature/boot_floor/alone",
+        "markers": [
+          "reuse-note-after-generic-65"
+        ]
+      },
+      {
+        "test": "TestGateDenyNoteForAReusedSignature/boot_floor/after_other_steps",
+        "markers": [
+          "reuse-note-after-generic-65"
+        ]
+      }
+    ],
+    "green": [
+      "TestServe_RegistersExactlyAgentTools"
+    ]
+  },
+  {
+    "id": "P-GNK-CLIENT",
+    "name": "gnk-cached-old-gate-not-reprobed",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/netcap.go",
+    "old": "\tif cached {\n\t\tr.invalidateCap(alias)\n\t}",
+    "new": "\tif cached {\n\t\treturn newDenial(VerdictGateUpdateRequired), fmt.Errorf(\"cached answer\")\n\t}",
+    "red": [
+      {
+        "test": "TestCachedOldGateIsProbedOnceMoreBeforeRefusing/updated_since",
+        "markers": [
+          "cached-old-gate-trusted"
+        ]
+      },
+      {
+        "test": "TestCachedOldGateIsProbedOnceMoreBeforeRefusing/still_old",
+        "markers": [
+          "cached-old-gate-trusted"
+        ]
+      }
+    ],
+    "green": [
+      "TestOldGateRefusedBeforeSubmit/run_write/sig_v2_false"
+    ]
+  },
+  {
+    "id": "P-GNK-CLIENT",
+    "name": "gnk-key-set-gate-pub-unsafe",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision_jail.go",
+    "old": "_, _, err := keyset.Parse(data)\n\treturn err == nil",
+    "new": "_, _, err := keyset.Parse(data)\n\treturn err == nil && false",
+    "red": [
+      {
+        "test": "TestKeysetGatePubIsARecognizedTier2Key/repair/key_set",
+        "markers": [
+          "keyset-gate-pub-unsafe-repair"
+        ]
+      },
+      {
+        "test": "TestKeysetGatePubIsARecognizedTier2Key/xfer-rotate/key_set",
+        "markers": [
+          "keyset-gate-pub-unsafe-rotate"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetGatePubIsARecognizedTier2Key/repair/corrupt_key_set",
+      "TestKeysetGatePubIsARecognizedTier2Key/xfer-rotate/corrupt_key_set"
+    ]
+  }
+]

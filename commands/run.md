@@ -163,9 +163,13 @@ them out instead of treating them as a generic command failure:
   Retry once for a single `run` write (first executed step); if it persists,
   check the clocks on both ends. (A pre-dispatch window expiry returns
   `expired_unexecuted` with `stop_do_not_retry`.)
+  If stderr says `signature already used` or `signature predates a ledger
+  reset` (denial `signature_already_used`), do NOT retry: the command may
+  already have run. Check the host with a read and ask the user.
 - **70 — gate configuration error.** The gate could not read its signer
   pubkey file, or the file has an insecure mode. A human must fix the file
-  on the host.
+  on the host. On a write, `nonce ledger full` or `nonce ledger unavailable`
+  means the gate could not record the signature as used, so nothing ran.
 
 Any other exit code is the remote command's own exit status.
 

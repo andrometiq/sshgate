@@ -312,8 +312,8 @@ already-registered server, call **`sshgate.update_gate(alias, reason)`**. You su
 only the alias and a one-line `reason`, never bytes or a hash. The MCP hashes the gate binary the
 operator staged locally, and the user approves a distinct "GATE BINARY UPDATE"
 message bound to that SHA-256. It refuses and writes nothing on a hash
-mismatch, a wrong-architecture binary or a read-only server (exit 65 is a
-deterministic binary-check refusal — do not retry). It onboards no
+mismatch, a wrong-architecture binary or a read-only server (never
+retry exit 65: the gate refused the binary or the signature). It onboards no
 new server and is never covered by a grant. The result carries `execution_status`:
 if `indeterminate`, the update may have been applied — do not re-run; ask a human
 to check the host (`sshgate.status`).
@@ -391,6 +391,8 @@ When a command does not run, `run` and `run_batch` return a structured
 | `expired_unexecuted` | Step's signature window closed before dispatch | Don't re-run blindly (`stop_do_not_retry`); check `executed_ordinals` first so earlier writes aren't duplicated. |
 | `execution_indeterminate` | Action may have run (`indeterminate`) | Don't re-run. Ask a human to check the host (`sshgate.status`, and for revoke the registry). |
 | `bad_signature` | Exit 65: signature expired or invalid (clock skew, stale approval) | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. |
+| `signature_already_used` | Exit 65: the gate had already seen this signature, or its record of used signatures was reset after signing (v0.4, unreleased) | Don't retry: the command may already have run. Check the host with a read and ask the user. |
+| `gate_update_required` | The server's gate is older than v0.4. Nothing was submitted and nothing ran (v0.4, unreleased) | Ask the user to approve `sshgate.update_gate(alias, reason)`, then retry. If the denial comes back after that update, the staged gate is an old one: tell the user. |
 | `missing_signature` | Exit 77 on a write: the host has no signer key, or the signature was missing | Don't retry. Check `sshgate.status`; a human fixes the tier. |
 | `read_only_server` | Write to a Tier-1 server | See the read-only section above. |
 | `read_jail_unavailable` | Exit 77: the jail could not be set up (on a signed route, stderr is unverified and the step still counts as executed) | Don't retry. A human runs `~/.sshgate-gate/gate doctor`. |

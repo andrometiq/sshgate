@@ -973,6 +973,25 @@ func TestLedgerUnlockableHome(t *testing.T) {
 			return nil
 		}
 	}
+	// The two share no lock while the fallback is absent. TestLedgerInterleavings
+	// covers this pair too, but its schedules rarely meet this exact order.
+	t.Run("fallback created while home is written", func(t *testing.T) {
+		p := newLedgerProcess(t)
+		p.ensureHome()
+		unlocked := p.sibling()
+		noLock(unlocked)
+		isDone := false
+		p.hooks.pwrite = func(string, int64, []byte) error {
+			if !isDone {
+				isDone = true
+				unlocked.mustAdmit("m", p.clock)
+			}
+			return nil
+		}
+		if err := p.admit("m", p.clock); !errors.Is(err, ErrReplay) || !isDone {
+			failEffect(t, "ledger-fallback-looked-at-once", "Admit = %v, want ErrReplay from the new fallback", err)
+		}
+	})
 	t.Run("corrupt", func(t *testing.T) {
 		p := corruptedHome(t)
 		before := ledgerImage(t, p.homePath())
@@ -1001,7 +1020,7 @@ func TestLedgerUnlockableHome(t *testing.T) {
 
 // ── The fallback beside a healthy home ────────────────────────────────────
 
-// within fails if f does not return, which a blocking open would cause.
+// within fails if f does not return, as when it opens a FIFO or waits for a lock.
 func within(t *testing.T, marker string, f func()) {
 	t.Helper()
 	done := make(chan struct{})
@@ -1110,7 +1129,7 @@ func TestLedgerForeignFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			var err error
-			within(t, "ledger-open-blocks-on-fifo", func() { err = p.admit("m", p.clock-250) })
+			within(t, "ledger-admission-blocked", func() { err = p.admit("m", p.clock-250) })
 			if err != nil {
 				failEffect(t, "ledger-foreign-fallback-fatal", "Admit = %v, want admitted in home", err)
 			}

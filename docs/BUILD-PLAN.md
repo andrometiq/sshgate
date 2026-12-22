@@ -50,10 +50,11 @@ Implemented on `feat/v0.4-signer-live-control` per [`docs/plans/v0.4/signer-live
 
 ### Release v0.4, slice 2: Gate nonce ledger, versioned key set, signing contexts
 
-Status: open. Branch `feat/v0.4-gate-nonces` (stacked on slice 1), tracked in [`docs/plans/v0.4/gate-nonces-keyset-plan.md`](plans/v0.4/gate-nonces-keyset-plan.md) (steps **G1–G13**):
+Status 2026-12-22: steps **G1–G12 `done`**, not released; **G13** (the gate release cut) is open. Branch `feat/v0.4-gate-nonces` (stacked on slice 1), tracked in [`docs/plans/v0.4/gate-nonces-keyset-plan.md`](plans/v0.4/gate-nonces-keyset-plan.md) (steps **G1–G13**):
 - **Single-use signatures (B2):** preallocated home slot file (`nonces.ledger`, created early on exit 0) plus `/tmp/.sshgate-ledger-<uid>` fallback, boot/damage/header floors, and post-record expiry re-check. Every admitted v1 and v2 signature runs at most once; full, read-only, or damaged ledgers never lock the operator out and floors heal within 330 s.
 - **Versioned key set (C1/C2):** `gate.pub` supports 1–4 keys (`sign` and reserved `lease` roles) with derived `kid` and monotonic `seq`, updated via `SSHGATE_KEYSET` under `gate.pub.lock` (requiring both authority and possession signatures), probed by `SSHGATE_KEYSET_STATUS`, advertised by `SSHGATE_JAIL`'s `sig_v2: true`, and protected against in-band downgrade by `SSHGATE_GATE_CAPS{keyset1}`.
 - **Domain-separated signing contexts:** envelope v2 signs over `domain(context) ‖ payload` (`exec`, `admin`, `xfer`, `keyset`, reserved `lease`/`manifest`). Pickup exec/xfer steps emit v2; admin verbs (`SSHGATE_UPDATE`, `SSHGATE_REVOKE`), legacy drafts, and legacy socket paths stay v1. Clients refuse pre-v0.4 gates before Submit (`gate_update_required`) and map replay/floor refusals to non-retryable `signature_already_used`.
+- **Docs & mutation set (G12):** threat model, testing guide, upgrade order in `docs/install-step-by-step.md`, agent docs, `CHANGELOG.md`, and `scripts/srcmut/sets/v04-gnk.json`.
 - **Gate release cut (G13):** `dist/gate` is regenerated via `make release-gate` only at the v0.4 release cut, after slice 2b and the owner-approved `VERSION` bump.
 
 ### Release v0.4, slice 2b: Keyset rotation ceremony
@@ -90,7 +91,7 @@ Any remote SSH relay / hosted HTTP MCP service for key-less web chats remains st
 - `main`: post-v0.2.0 trunk (`2a3d823`, including CI/test parallelization).
 - `feat/v0.3-tier3-release`: active v0.3.0 Tier-3 release-readiness branch.
 - `feat/v0.4-signer-live-control`: v0.4 slice 1 (signer live control, S1–S12 complete; not tagged alone).
-- `feat/v0.4-gate-nonces`: v0.4 slice 2 (gate nonce ledger, versioned key set, signing contexts; stacked on slice 1).
+- `feat/v0.4-gate-nonces`: v0.4 slice 2 (gate nonce ledger, versioned key set, signing contexts; stacked on slice 1; G1–G12 complete, not released).
 - `feat/v1.2-redactor`: standing local reference branch (never merged/deleted).
 
 **Open owner decisions.**

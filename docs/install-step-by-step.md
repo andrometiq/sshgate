@@ -16,6 +16,13 @@ launch flags.
 The current release is **v0.2.0**; you can install from the GitHub release
 assets or build from a clone of the repository below.
 
+**v0.4 is not released.** A source tree that already holds v0.4 work still
+carries the v0.2.0 gate in `dist/gate`, and `make install-local` puts that gate
+next to a v0.4 `sshgate-mcp`. The two don't work together: every write is
+refused, and `update_gate` only sends the v0.2.0 gate again. For real servers
+use the release assets, or run `git checkout v0.2.0` in the clone before you
+build.
+
 **Names used below.** The signer's Unix user is `sshgatesigner` (no
 hyphen). The signer binary and its systemd service are both
 `sshgate-signer-telegram`. The program that runs on each server is the
@@ -809,33 +816,74 @@ summary.
 
 ## Upgrading to v0.4: signer first
 
-v0.4 adds sign-at-pickup, shorter approver validity caps, live approval listing,
-and live approval revocation. Like v0.2.0, it requires a **signer-first**
-upgrade order, with **no client fallback**:
+**v0.4 is not released yet. These steps are for the release; don't run them on
+real servers before it.** Until then the gate in `dist/gate` is still v0.2.0,
+which a v0.4 `sshgate-mcp` cannot send writes to.
 
-1. **Upgrade the signer binary first:**
-   - **Local (Tier 2):** rebuild/install and upgrade `sshgate-signer-telegram`
-     (for example via `git pull && make install-local` followed by
-     `sudo ./scripts/install.sh`).
+v0.4 adds sign-at-pickup, shorter approver validity caps, live approval listing
+and revocation, and gates that run each signature only once. The order is
+**signer, then `sshgate-mcp` and `sshgate-executor`, then every gate**, with
+**no client fallback**. Plan the gates for the same sitting: from step 3 until a
+server's gate is updated, its writes, secret reveals and transfers are refused.
+
+1. **Upgrade the signer first:**
+   - **Local (Tier 2):** in the clone, check out the v0.4 release and run
+     `make install-local`, then `sudo ./scripts/install.sh`, which also restarts
+     the signer. `make install-local` puts the new `sshgate-mcp` on disk too, so
+     don't restart your MCP client before step 3.
    - **Hosted (Tier 3):** back up `/var/lib/sshgate-signer-server/state.db`
      first (v0.4 applies SQLite Migration 11, `approvals_v2_live_index`), then
      upgrade `sshgate-signer-server`.
 2. **Restart the signer** (`sudo systemctl restart sshgate-signer-telegram` or
    `sudo systemctl restart sshgate-signer-server`) and verify it is healthy.
-3. **Then upgrade `sshgate-mcp` and `sshgate-executor`** (on Linux, re-run
-   `scripts/install-executor.sh` if you use the async executor service), and
-   fully restart your MCP client so it spawns the v0.4 `sshgate-mcp`.
-4. **v0.4 MCP against an older signer fails closed:** a v0.4 `sshgate-mcp`
-   submits execution drafts with `mint_at_pickup: true`, which a v0.3 signer
-   refuses with `invalid_request`. There is no automatic fallback — upgrade and
-   restart the signer first. (v0.3 clients talking to a v0.4 signer continue to
-   work unchanged using legacy `decided_at` timing.)
-5. **Do not downgrade a signer while v0.4 approvals are live:** a v0.3 signer
-   cannot load records carrying `pickup_seconds`, `minted_at`,
-   `validity_cap_seconds`, `revoked_at` on execution kinds, `mint_at_pickup`, or
-   mint reason `revoked` (nor a hosted SQLite database after Migration 11). Wait
-   until all v0.4 records have retired (or restore a pre-upgrade hosted database
-   backup) before rolling back a signer binary.
+   Older clients and older gates keep working with a v0.4 signer.
+3. **Then upgrade `sshgate-mcp` and `sshgate-executor` together** (on Linux,
+   re-run `scripts/install-executor.sh` if you use the async executor service),
+   and fully restart your MCP client so it spawns the v0.4 `sshgate-mcp`.
+4. **Check the gate you are about to send.** `update_gate` sends the file that
+   `make install-local` staged:
+
+   ```bash
+   gate="${XDG_CONFIG_HOME:-$HOME/.config}/sshgate/bin/sshgate-gate-linux-amd64"
+   grep -c 'SSHGATE_GATE_CAPS{keyset1}' "$gate"
+   sha256sum "$gate"
+   cat dist/gate/sshgate-gate-linux-amd64.sha256
+   ```
+
+   The first command must print a number above 0. A `0` means the file is an
+   older gate: stop, because writes would still be refused. The two hashes must be
+   equal.
+5. **Update the gate on every signed-write server** with
+   `sshgate.update_gate(alias, reason)`. Approve only if the SHA-256 on the card
+   is the one from step 4. Then send one harmless write to that server to
+   confirm it. A read-only server cannot be updated this way; its old gate keeps
+   serving reads.
+
+**Mixed versions during the upgrade**
+
+- **v0.4 `sshgate-mcp`, older signer:** every request for approval is refused
+  with `invalid_request`. There is no fallback; upgrade and restart the signer.
+- **v0.4 `sshgate-mcp`, older gate:** writes, reveals and transfers are refused
+  with `gate_update_required` before anyone is asked to approve, also under a
+  standing grant. Plain reads, `network: true` reads, `update_gate` and
+  `revoke_server` still work.
+- **Older clients** keep working with a v0.4 signer and a v0.4 gate. The gate
+  runs their signatures once too.
+
+**Going back**
+
+- **Gate:** an approved `update_gate` can install an older gate, and writes from
+  a v0.4 `sshgate-mcp` are then refused again. A server whose `gate.pub` is a
+  versioned key set refuses an older gate (exit 65), because that gate could not
+  read the file. No SSHGate command creates a key set yet. Once one does, never
+  send a server its first key set and an older gate at the same time: if both
+  run at once, the server can be left refusing every command.
+- **Signer:** do not downgrade it while v0.4 approvals are live. A v0.3 signer
+  cannot load records carrying `pickup_seconds`, `minted_at`,
+  `validity_cap_seconds`, `revoked_at` on execution kinds, `mint_at_pickup`, or
+  mint reason `revoked` (nor a hosted SQLite database after Migration 11). Wait
+  until all v0.4 records have retired (or restore a pre-upgrade hosted database
+  backup) before rolling back a signer binary.
 
 ---
 
@@ -851,7 +899,7 @@ order: a v0.2.0 `sshgate-mcp` talking to a 0.1.x signer refuses writes with
 
    ```bash
    cd ~/src/SSHGate   # your clone path
-   git pull
+   git fetch --tags && git checkout v0.2.0
    make install-local
    ```
 
