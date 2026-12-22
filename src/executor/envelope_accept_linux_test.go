@@ -61,6 +61,9 @@ func TestExecutorAcceptsExactlyTheEnvelopeItAskedFor(t *testing.T) {
 			payload := sigwire.SigPayload{Cmd: steps[0].ExactCommand, Host: steps[0].Target.TrustedHostFingerprint, TS: st.T0.Unix(),
 				Exp: st.T0.Unix() + int64(steps[0].SignatureTTLSeconds), Nonce: "envelope-nonce-0123456"}
 			tc.edit(&payload)
+			if payload.V == 2 {
+				payload.User = steps[0].Target.ResolvedUser
+			}
 			wire, err := sigwire.EncodeSigned(make([]byte, 64), payload)
 			if err != nil {
 				t.Fatal(err)
@@ -80,6 +83,33 @@ func TestExecutorAcceptsExactlyTheEnvelopeItAskedFor(t *testing.T) {
 				t.Fatalf("acceptSignatures = %v, signatures %v; want %v", accepted, actor.signatures, tc.accept)
 			}
 		})
+	}
+}
+
+// An envelope for another account of the same host, or for none, is refused.
+func TestClientRefusesAnotherAccount(t *testing.T) {
+	t.Parallel()
+	s, store, _, request := commandFixture(t)
+	job := store.jobs[request.Input.RequestID]
+	route := job.Draft.CommandJob.Steps[0].Target.ResolvedUser
+	for user, accept := range map[string]bool{route: true, "root": false, strings.ToUpper(route): false, "": false} {
+		claim := commandClaim(t, job)
+		_, payload, err := sigwire.DecodeSigned(claim.Signatures[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if payload.V != sigwire.EnvelopeV2 {
+			t.Fatalf("the fixture's envelope is not v2: %+v", payload)
+		}
+		payload.User = user
+		if claim.Signatures[0], err = sigwire.EncodeSigned(make([]byte, 64), payload); err != nil {
+			t.Fatal(err)
+		}
+		actor := &commandActor{service: s, id: job.RequestID, signatures: map[int]string{}}
+		var answer ap.SignerAnswer
+		if got := actor.acceptSignatures(job, claim, &answer); got != accept {
+			t.Errorf("acceptSignatures = %v for account %q on a route to %q, want %v", got, user, route, accept)
+		}
 	}
 }
 

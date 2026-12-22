@@ -420,12 +420,14 @@ func (f *fakeApprovals) Claim(_ context.Context, requestID, planHash string, tok
 func (f *fakeApprovals) mint() error {
 	at := f.summary.DecidedAt.Add(f.claimShift).Unix()
 	var payloads []sigwire.SigPayload
+	var users []string
 	switch {
 	case f.plan.CommandJob != nil:
 		for _, step := range f.plan.CommandJob.Steps {
 			if step.Route.Signed() {
 				payloads = append(payloads, sigwire.SigPayload{Cmd: step.ExactCommand, TS: at, Exp: at + int64(step.SignatureTTLSeconds),
 					Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == approvalplan.RouteSignedReveal})
+				users = append(users, step.Target.ResolvedUser)
 			}
 		}
 	case f.plan.Transfer != nil:
@@ -433,6 +435,7 @@ func (f *fakeApprovals) mint() error {
 		exp := at + int64(x.SignatureTTLSeconds)
 		payloads = []sigwire.SigPayload{{Cmd: x.SendCommand, TS: at, Exp: exp, Host: x.Source.Target.TrustedHostFingerprint},
 			{Cmd: x.RecvCommand, TS: at, Exp: exp, Host: x.Destination.Target.TrustedHostFingerprint}}
+		users = []string{x.Source.Target.ResolvedUser, x.Destination.Target.ResolvedUser}
 	default:
 		return fakeWireError(approvalplan.CodeInvalidRequest)
 	}
@@ -444,7 +447,7 @@ func (f *fakeApprovals) mint() error {
 		}
 		payload.Nonce = base64.RawURLEncoding.EncodeToString(nonce[:])
 		if version, signingContext := sigwire.ExpectedEnvelope(payload.Cmd, f.plan.MintAtPickup); version == sigwire.EnvelopeV2 {
-			payload.V, payload.Ctx, payload.Kid = version, string(signingContext), sigwire.KeyID(f.key.Public().(ed25519.PublicKey))
+			payload.V, payload.Ctx, payload.Kid, payload.User = version, string(signingContext), sigwire.KeyID(f.key.Public().(ed25519.PublicKey)), users[i]
 		}
 		if f.edit != nil {
 			f.edit(i, &payload)

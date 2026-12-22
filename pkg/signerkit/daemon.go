@@ -275,6 +275,10 @@ type signRequestCmd struct {
 	// request without network byte-identical to the pre-network wire, and a
 	// daemon built before the field rejects it as an unknown field.
 	Net bool `json:"net,omitempty"`
+	// User is the account on the server, from an approval record's route. A
+	// socket request never carries it: those signatures stay v1, which has no
+	// account, and the strict decoder refuses the member.
+	User string `json:"-"`
 }
 
 // signResponse is the wire-format response. Status is one of "approved",
@@ -1275,13 +1279,14 @@ func (d *Daemon) signTransferLegs(sendCmd, sendFP, recvCmd, recvFP string, ttl i
 
 // signTransferLegsAt signs both legs as v1 at the supplied Unix timestamp.
 func (d *Daemon) signTransferLegsAt(sendCmd, sendFP, recvCmd, recvFP string, ttl, now int64) (send, recv *transferLeg, err error) {
-	return d.signTransferLegsAtV(sendCmd, sendFP, recvCmd, recvFP, ttl, now, false)
+	return d.signTransferLegsAtV(sendCmd, sendFP, "", recvCmd, recvFP, "", ttl, now, false)
 }
 
 // signTransferLegsAtV is signTransferLegsAt with the envelope version chosen by
-// sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup.
-func (d *Daemon) signTransferLegsAtV(sendCmd, sendFP, recvCmd, recvFP string, ttl, now int64, pickup bool) (send, recv *transferLeg, err error) {
-	signOne := func(cmd, host string) (*transferLeg, error) {
+// sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup. Each leg names
+// the account its own endpoint logs in as.
+func (d *Daemon) signTransferLegsAtV(sendCmd, sendFP, sendUser, recvCmd, recvFP, recvUser string, ttl, now int64, pickup bool) (send, recv *transferLeg, err error) {
+	signOne := func(cmd, host, user string) (*transferLeg, error) {
 		nonce, err := newNonce()
 		if err != nil {
 			return nil, fmt.Errorf("nonce: %w", err)
@@ -1294,16 +1299,16 @@ func (d *Daemon) signTransferLegsAtV(sendCmd, sendFP, recvCmd, recvFP string, tt
 			Host:  host,
 		}
 		// Route through custody (C1/C3/C7), which refuses the leg under Lock.
-		wire, err := d.signEnvelope(payload, pickup)
+		wire, err := d.signEnvelope(payload, user, pickup)
 		if err != nil {
 			return nil, err
 		}
 		return &transferLeg{Cmd: cmd, Sig: wire}, nil
 	}
-	if send, err = signOne(sendCmd, sendFP); err != nil {
+	if send, err = signOne(sendCmd, sendFP, sendUser); err != nil {
 		return nil, nil, err
 	}
-	if recv, err = signOne(recvCmd, recvFP); err != nil {
+	if recv, err = signOne(recvCmd, recvFP, recvUser); err != nil {
 		return nil, nil, err
 	}
 	return send, recv, nil
@@ -1530,7 +1535,7 @@ func (d *Daemon) signAtV(cmds []signRequestCmd, now int64, pickup bool) ([]signR
 		}
 		// Route through custody (C1/C3/C7), which refuses the signature under
 		// Lock.
-		wire, err := d.signEnvelope(payload, pickup)
+		wire, err := d.signEnvelope(payload, c.User, pickup)
 		if err != nil {
 			return nil, err
 		}

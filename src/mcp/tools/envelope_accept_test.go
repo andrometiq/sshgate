@@ -59,6 +59,9 @@ func TestSyncAcceptsExactlyTheEnvelopeItAskedFor(t *testing.T) {
 			payload := sigwire.SigPayload{Cmd: step.ExactCommand, Host: step.Target.TrustedHostFingerprint, TS: t0.Unix(),
 				Exp: t0.Unix() + int64(step.SignatureTTLSeconds), Nonce: "envelope-nonce-0123456"}
 			tc.edit(&payload)
+			if payload.V == 2 {
+				payload.User = step.Target.ResolvedUser
+			}
 			wire, err := sigwire.EncodeSigned(make([]byte, ed25519.SignatureSize), payload)
 			if err != nil {
 				t.Fatal(err)
@@ -77,6 +80,55 @@ func TestSyncAcceptsExactlyTheEnvelopeItAskedFor(t *testing.T) {
 			}
 			if ok {
 				t.Fatalf("MUTATION-EFFECT %s\nacceptSignatures accepted %+v for %q (pickup %v)", tc.mutant, payload, step.ExactCommand, tc.pickup)
+			}
+			res := j.dispatch(context.Background(), j.now(), claim)
+			if phased.execs != 0 || res.denial == nil || res.denial.VerdictClass != VerdictSignerIncompatible {
+				t.Fatalf("dispatch = %+v, %d dispatches; want signer_incompatible and none", res, phased.execs)
+			}
+		})
+	}
+}
+
+// An envelope for another account of the same host, or for none, is refused
+// before dispatch.
+func TestClientRefusesAnotherAccount(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		pickup bool
+		user   func(route string) string
+		accept bool
+	}{
+		{"the route's account", true, func(route string) string { return route }, true},
+		{"another account", true, func(string) string { return "root" }, false},
+		{"other spelling", true, strings.ToUpper, false},
+		{"no account", true, func(string) string { return "" }, false},
+		{"v1, no account", false, func(string) string { return "" }, true},
+		{"v1 with the route's account", false, func(route string) string { return route }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			j, _, phased, _, _ := slcNewSyncCommandJob(t, t0, tc.pickup, []string{"systemctl restart app"}, nil)
+			step := j.draft.CommandJob.Steps[0]
+			payload := sigwire.SigPayload{Cmd: step.ExactCommand, Host: step.Target.TrustedHostFingerprint, TS: t0.Unix(),
+				Exp: t0.Unix() + int64(step.SignatureTTLSeconds), Nonce: "envelope-nonce-0123456", User: tc.user(step.Target.ResolvedUser)}
+			decided := t0
+			claim := approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &decided}
+			if tc.pickup {
+				payload.V, payload.Ctx, payload.Kid = 2, "exec", "0123456789abcdef"
+				claim.SignedAt = &decided
+			}
+			wire, err := sigwire.EncodeSigned(make([]byte, ed25519.SignatureSize), payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim.Signatures = []string{wire}
+			if _, _, ok := j.acceptSignatures(claim); ok != tc.accept {
+				t.Fatalf("acceptSignatures = %v for account %q on a route to %q, want %v", ok, payload.User, step.Target.ResolvedUser, tc.accept)
+			}
+			if tc.accept {
+				return
 			}
 			res := j.dispatch(context.Background(), j.now(), claim)
 			if phased.execs != 0 || res.denial == nil || res.denial.VerdictClass != VerdictSignerIncompatible {

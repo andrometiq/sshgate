@@ -165,14 +165,14 @@ func slcSignStep(t *testing.T, key ed25519.PrivateKey, step approvalplan.Step, b
 		Exp:    base.Unix() + int64(ttl),
 		Nonce:  "slc-sync-nonce-0123456",
 	}
-	return slcMintPickup(t, key, p)
+	return slcMintPickup(t, key, step.Target.ResolvedUser, p)
 }
 
-func slcMintPickup(t *testing.T, key ed25519.PrivateKey, p sigwire.SigPayload) string {
+func slcMintPickup(t *testing.T, key ed25519.PrivateKey, user string, p sigwire.SigPayload) string {
 	t.Helper()
 	version, signingContext := sigwire.ExpectedEnvelope(p.Cmd, true)
 	if version == sigwire.EnvelopeV2 {
-		p.V, p.Ctx, p.Kid = version, string(signingContext), sigwire.KeyID(key.Public().(ed25519.PublicKey))
+		p.V, p.Ctx, p.Kid, p.User = version, string(signingContext), sigwire.KeyID(key.Public().(ed25519.PublicKey)), user
 	}
 	message, err := sigwire.SigningBytes(p)
 	if err != nil {
@@ -572,10 +572,10 @@ func TestSyncPickupTransferAcceptAndRefuse(t *testing.T) {
 			t.Fatal(err)
 		}
 		signLegs := func(base time.Time, ttl int) []string {
-			mk := func(cmd, host, nonce string) string {
-				return slcMintPickup(t, key, sigwire.SigPayload{Cmd: cmd, Host: host, TS: base.Unix(), Exp: base.Unix() + int64(ttl), Nonce: nonce})
+			mk := func(cmd string, at approvalplan.RouteSnapshot, nonce string) string {
+				return slcMintPickup(t, key, at.ResolvedUser, sigwire.SigPayload{Cmd: cmd, Host: at.TrustedHostFingerprint, TS: base.Unix(), Exp: base.Unix() + int64(ttl), Nonce: nonce})
 			}
-			return []string{mk(sendCmd, h1.Fingerprint, "slc-send-nonce-0123456"), mk(recvCmd, h2.Fingerprint, "slc-recv-nonce-0123456")}
+			return []string{mk(sendCmd, draft.Transfer.Source.Target, "slc-send-nonce-0123456"), mk(recvCmd, draft.Transfer.Destination.Target, "slc-recv-nonce-0123456")}
 		}
 		return j, approvals, phased, clock, signLegs
 	}

@@ -409,8 +409,9 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 	return action.Kind == ap.JobActObserve && answer.Code == "" && !answer.Lost && answer.Decision == ap.ApprovalApproved, false, nil
 }
 
-// Match every envelope to its frozen step, including its authority window and
-// the version and context sigwire.ExpectedEnvelope gives for it (v0.4 GNK-2).
+// Match every envelope to its frozen step, including its authority window, the
+// version and context sigwire.ExpectedEnvelope gives for it (v0.4 GNK-2), and
+// the account a v2 envelope names.
 // The remote gate owns cryptographic verification.
 func (a *commandActor) acceptSignatures(job ap.R2, claim approvalwire.ClaimAnswer, answer *ap.SignerAnswer) bool {
 	if claim.DecidedAt == nil || claim.DecidedAt.IsZero() {
@@ -471,6 +472,10 @@ func (a *commandActor) acceptSignatures(job ap.R2, claim approvalwire.ClaimAnswe
 		// DecodeSigned refuses a v2 envelope whose kid or nonce is malformed.
 		version, signingContext := sigwire.ExpectedEnvelope(step.ExactCommand, job.Draft.MintAtPickup)
 		if payload.V != version || sigwire.Context(payload.Ctx) != signingContext {
+			return false
+		}
+		// It also refuses a v1 envelope that names an account.
+		if version == sigwire.EnvelopeV2 && payload.User != step.Target.ResolvedUser {
 			return false
 		}
 		signatures[step.Ordinal] = wire

@@ -517,8 +517,8 @@
     "name": "slc-hosted-minter-ignores-cap",
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
-    "old": "\t\t\tcommands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, TTLSeconds: int64(ttl)})",
-    "new": "\t\t\tcommands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, TTLSeconds: int64(step.SignatureTTLSeconds)})",
+    "old": "\t\t\tcommands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, User: step.Target.ResolvedUser, TTLSeconds: int64(ttl)})",
+    "new": "\t\t\tcommands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, User: step.Target.ResolvedUser, TTLSeconds: int64(step.SignatureTTLSeconds)})",
     "red": [
       {
         "test": "TestHostedPickupClaimFixedClockAndCap/pickup_claim_and_cap_15",

@@ -24,9 +24,11 @@ import (
 // executing gate (D4); the current gate fail-closes a Host-less write
 // (gate.ErrHostMismatch), so a real deployment MUST supply it. TTLSeconds is
 // the requested validity window (Exp-TS), capped at sigwire.MaxSigValidity.
+// User is the account on that host; only a v2 envelope carries it.
 type HostedSignCommand struct {
 	Cmd        string
 	HostKeyFP  string
+	User       string
 	TTLSeconds int64
 }
 
@@ -107,7 +109,7 @@ func (d *Daemon) signApproved(cmds []HostedSignCommand, approvedAt time.Time, pi
 
 	out := make([]HostedSignResult, len(cmds))
 	for i, c := range cmds {
-		wire, err := d.signEnvelopeLocked(signer, payloads[i], pickup)
+		wire, err := d.signEnvelopeLocked(signer, payloads[i], c.User, pickup)
 		if err != nil {
 			return nil, err
 		}

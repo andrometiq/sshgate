@@ -126,7 +126,8 @@ func (d *Daemon) signBytes(msg []byte) ([]byte, error) {
 // signEnvelope mints the envelope sigwire.ExpectedEnvelope gives for payload's
 // command. v1 goes through signBytes. v2 names its key, so the key is resolved
 // before the signed bytes exist, under the same read lock (see signBytes).
-func (d *Daemon) signEnvelope(payload sigwire.SigPayload, pickup bool) (string, error) {
+// user is the account the command is for; only v2 carries it.
+func (d *Daemon) signEnvelope(payload sigwire.SigPayload, user string, pickup bool) (string, error) {
 	if version, _ := sigwire.ExpectedEnvelope(payload.Cmd, pickup); version == sigwire.EnvelopeV1 {
 		message, err := sigwire.SigningBytes(payload)
 		if err != nil {
@@ -145,19 +146,19 @@ func (d *Daemon) signEnvelope(payload sigwire.SigPayload, pickup bool) (string, 
 	if err != nil {
 		return "", err
 	}
-	return d.signEnvelopeLocked(signer, payload, pickup)
+	return d.signEnvelopeLocked(signer, payload, user, pickup)
 }
 
 // signEnvelopeLocked is signEnvelope for a caller that already holds custodyMu
 // and the signer it resolved, so a v2 kid always names the key that signs.
-func (d *Daemon) signEnvelopeLocked(signer crypto.Signer, payload sigwire.SigPayload, pickup bool) (string, error) {
+func (d *Daemon) signEnvelopeLocked(signer crypto.Signer, payload sigwire.SigPayload, user string, pickup bool) (string, error) {
 	version, signingContext := sigwire.ExpectedEnvelope(payload.Cmd, pickup)
 	if version == sigwire.EnvelopeV2 {
 		publicKey, err := exactEd25519PublicKey(signer)
 		if err != nil {
 			return "", err
 		}
-		payload.V, payload.Ctx, payload.Kid = version, string(signingContext), sigwire.KeyID(publicKey)
+		payload.V, payload.Ctx, payload.Kid, payload.User = version, string(signingContext), sigwire.KeyID(publicKey), user
 	}
 	message, err := sigwire.SigningBytes(payload)
 	if err != nil {

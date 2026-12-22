@@ -322,7 +322,7 @@ func (s *e2eSigner) Wait(ctx context.Context, ids []string, _ time.Duration) ([]
 	return out, nil
 }
 
-// Claim signs each leg as a v2 envelope with its OWN host binding: SEND=srcFP, RECV=destFP.
+// Claim signs each leg as a v2 envelope with its OWN host and account: SEND=source, RECV=destination.
 func (s *e2eSigner) Claim(_ context.Context, id, planHash string, _ [32]byte) (approvalwire.ClaimAnswer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -334,8 +334,8 @@ func (s *e2eSigner) Claim(_ context.Context, id, planHash string, _ [32]byte) (a
 	exp := at + int64(x.SignatureTTLSeconds)
 	var sigs []string
 	for _, p := range []sigwire.SigPayload{
-		{Cmd: x.SendCommand, TS: at, Exp: exp, Host: x.Source.Target.TrustedHostFingerprint},
-		{Cmd: x.RecvCommand, TS: at, Exp: exp, Host: x.Destination.Target.TrustedHostFingerprint},
+		{Cmd: x.SendCommand, TS: at, Exp: exp, Host: x.Source.Target.TrustedHostFingerprint, User: x.Source.Target.ResolvedUser},
+		{Cmd: x.RecvCommand, TS: at, Exp: exp, Host: x.Destination.Target.TrustedHostFingerprint, User: x.Destination.Target.ResolvedUser},
 	} {
 		sigs = append(sigs, signedLineV2(s.t, s.priv, p))
 	}

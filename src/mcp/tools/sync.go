@@ -682,7 +682,8 @@ func transferTimers(ctx context.Context) (context.Context, context.CancelFunc, f
 
 // acceptSignatures matches every envelope to its frozen signed step,
 // including its window (the executor's acceptSignatures precedent, v0.4 SLC-7)
-// and the version and context sigwire.ExpectedEnvelope gives for it (GNK-2).
+// the version and context sigwire.ExpectedEnvelope gives for it (GNK-2), and
+// the account a v2 envelope names.
 // The gate verifies the signature itself.
 func (j *syncJob) acceptSignatures(claim approvalwire.ClaimAnswer) ([]time.Time, []string, bool) {
 	steps := j.draft.CommandJob.Steps
@@ -715,6 +716,10 @@ func (j *syncJob) acceptSignatures(claim approvalwire.ClaimAnswer) ([]time.Time,
 		// DecodeSigned refuses a v2 envelope whose kid or nonce is malformed.
 		version, signingContext := sigwire.ExpectedEnvelope(step.ExactCommand, j.draft.MintAtPickup)
 		if p.V != version || sigwire.Context(p.Ctx) != signingContext {
+			return nil, nil, false
+		}
+		// It also refuses a v1 envelope that names an account.
+		if version == sigwire.EnvelopeV2 && p.User != step.Target.ResolvedUser {
 			return nil, nil, false
 		}
 		windows[i], wires[i] = time.Unix(end, 0).UTC(), wire

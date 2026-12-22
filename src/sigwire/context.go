@@ -27,6 +27,9 @@ const KeyIDLen = 16
 // v2 envelope nonce (16 raw bytes = 128 bits).
 const V2NonceLen = 22
 
+// MaxUserLen is the longest account name a v2 envelope carries.
+const MaxUserLen = 64
+
 // Context names the cryptographic domain of a v2 SSHGATE_SIG envelope or a
 // keyset update signature. Signatures made for one context never verify under
 // another.
@@ -101,6 +104,22 @@ func ValidNonce(nonce string) bool {
 	return true
 }
 
+// ValidUser reports whether user is a well-formed account name: 1 to 64
+// printable ASCII bytes without space, '"', '\\', '<', '>' or '&', so JSON
+// never escapes it. approvalplan applies the same rule to a route's user.
+func ValidUser(user string) bool {
+	if user == "" || len(user) > MaxUserLen {
+		return false
+	}
+	for i := 0; i < len(user); i++ {
+		c := user[i]
+		if c <= 0x20 || c >= 0x7f || strings.IndexByte(`"\<>&`, c) >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // KeyID derives the 16-character lowercase hex key identifier for an Ed25519
 // public key: hex(sha256("sshgate-sig\x00kid-v1\x00" || pub))[:16].
 //
@@ -162,7 +181,7 @@ func ExpectedEnvelope(cmd string, pickup bool) (int, Context) {
 // SigningBytes returns the exact bytes signed by the signer and verified by
 // the gate for payload p.
 //
-// For v1 payloads (V == 0, empty Ctx and Kid), SigningBytes returns the raw
+// For v1 payloads (V == 0, empty Ctx, Kid and User), SigningBytes returns the raw
 // json.Marshal(p) bytes (starting with '{'), byte-identical to legacy signing.
 //
 // For v2 payloads (V == 2, valid Ctx, 16-char lowercase hex Kid, and 22-char
@@ -170,7 +189,7 @@ func ExpectedEnvelope(cmd string, pickup bool) (int, Context) {
 //
 //	"sshgate-sig\x00" || ctx || "-v2\x00" || u64be(len(p)) || p
 //
-// where p = json.Marshal(payload) includes v, ctx, and kid.
+// where p = json.Marshal(payload) includes v, ctx, kid and user.
 func SigningBytes(p SigPayload) ([]byte, error) {
 	if err := validatePayload(p); err != nil {
 		return nil, err
@@ -217,6 +236,9 @@ func validatePayload(p SigPayload) error {
 		if p.Kid != "" {
 			return errors.New("v1 payload must not carry kid")
 		}
+		if p.User != "" {
+			return errors.New("v1 payload must not carry user")
+		}
 		return nil
 	case EnvelopeV2:
 		if !Context(p.Ctx).Valid() {
@@ -227,6 +249,9 @@ func validatePayload(p SigPayload) error {
 		}
 		if !ValidNonce(p.Nonce) {
 			return fmt.Errorf("invalid v2 nonce: want %d base64url chars", V2NonceLen)
+		}
+		if p.User != "" && !ValidUser(p.User) {
+			return errors.New("invalid v2 user")
 		}
 		return nil
 	default:

@@ -1,6 +1,7 @@
 package signerkit
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ed25519"
@@ -8,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -152,7 +154,7 @@ func TestClaimEnvelopeVersionFollowsRecordAndCommand(t *testing.T) {
 				expected := want[i]
 				expected.TS, expected.Exp, expected.Nonce = signedAt.Unix(), signedAt.Unix()+60, got.Nonce
 				if tc.want[i] != v1 {
-					expected.V, expected.Ctx, expected.Kid = sigwire.EnvelopeV2, string(tc.want[i]), sigwire.KeyID(h.pub)
+					expected.V, expected.Ctx, expected.Kid, expected.User = sigwire.EnvelopeV2, string(tc.want[i]), sigwire.KeyID(h.pub), "deploy"
 					if got.V == sigwire.EnvelopeV1 {
 						t.Logf("envelope %d is v1: %+v", i, got)
 						t.Fatal("MUTATION-EFFECT local-minter-ignores-pickup")
@@ -169,6 +171,79 @@ func TestClaimEnvelopeVersionFollowsRecordAndCommand(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Each v2 envelope names the account of its own route; a v1 envelope names none.
+// The accounts differ per step and per leg, and have the largest legal size.
+func TestPickupEnvelopeNamesTheAccount(t *testing.T) {
+	t.Parallel()
+	account := func(name string) string { return name + strings.Repeat("x", sigwire.MaxUserLen-len(name)) }
+	for _, kind := range []string{"command", "transfer"} {
+		for _, pickup := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/pickup=%v", kind, pickup), func(t *testing.T) {
+				t.Parallel()
+				var registry *XferRegistry
+				var draft ap.ApprovalDraft
+				want := []string{account("first@example.com"), account("second.")}
+				if kind == "transfer" {
+					registry, draft = claimTransferDraft(t)
+					for i, endpoint := range []*ap.TransferEndpoint{&draft.Transfer.Source, &draft.Transfer.Destination} {
+						endpoint.Target.ResolvedUser = want[i]
+						endpoint.RegistryEntryDigest = endpoint.Target.Digest()
+					}
+				} else {
+					draft = approvalDispatchDraft(st.ID(1), ap.CoordinatorExecutor, st.T0, st.Write("touch /tmp/a", 60), st.Reveal("cat /etc/token"))
+					for i := range draft.CommandJob.Steps {
+						step := &draft.CommandJob.Steps[i]
+						step.Target.ResolvedUser = want[i]
+						step.RegistryEntryDigest = step.Target.Digest()
+					}
+				}
+				draft.MintAtPickup = pickup
+				h := newSLCHarness(t, st.T0, registry, nil)
+				summary := h.seedApprovedRecord(t, draft, "aaaaaaaaaaaa", 0)
+				_, resp := h.claimSocket(t, draft.RequestID, summary.PlanHash)
+				if resp.Claim == nil || len(resp.Claim.Signatures) != len(want) {
+					t.Fatalf("claim = %+v, want %d signatures", resp.Claim, len(want))
+				}
+				for i, envelope := range resp.Claim.Signatures {
+					_, got, err := sigwire.DecodeSigned(envelope)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !pickup {
+						want[i] = ""
+					}
+					if got.User != want[i] {
+						t.Errorf("envelope %d is for account %q, want %q", i, got.User, want[i])
+					}
+				}
+			})
+		}
+	}
+}
+
+// The account comes from an approval record's route only. A socket request that
+// names one is refused before anybody is asked.
+func TestLegacySignRequestRefusesUserMember(t *testing.T) {
+	t.Parallel()
+	for _, member := range []string{"user", "User", "resolved_user"} {
+		audit, err := NewMemAuditLog()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { audit.Close() })
+		backend := &countingBackend{MockBackend: NewMockBackend()}
+		backend.Approve("r", "operator")
+		key, _ := goldenSignerKey()
+		daemon := &Daemon{Key: key, Backend: backend, Audit: audit, NowFunc: goldenNow}
+		body := fmt.Sprintf(`{"kind":"sign","request_id":"r","commands":[{"server":"web-1","cmd":"id","ttl_seconds":60,"host":"SHA256:x",%q:"root"}]}`, member)
+		conn := &rwBuf{in: bytes.NewReader([]byte(body + "\n")), out: &bytes.Buffer{}}
+		_ = daemon.HandleSignRequest(context.Background(), conn)
+		if answer := conn.out.String(); !strings.Contains(answer, `"status":"error"`) || !strings.Contains(answer, "unknown field") || backend.requests.Load() != 0 {
+			t.Errorf("member %q: answer %s after %d prompts; want an unknown field and none", member, answer, backend.requests.Load())
+		}
 	}
 }
 

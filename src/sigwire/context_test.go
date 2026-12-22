@@ -426,6 +426,45 @@ func TestDecodeSigned_V2RefusalsAndValidContexts(t *testing.T) {
 	}
 }
 
+// Only v2 names an account, and only one that needs no escaping.
+func TestV1RefusesUser(t *testing.T) {
+	t.Parallel()
+
+	envelope := func(t *testing.T, p SigPayload) string {
+		t.Helper()
+		wire, err := EncodeSigned(fixedSig, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wire
+	}
+	v1 := fixedPayload
+	v1.User = "deploy"
+	if _, err := SigningBytes(v1); err == nil || !strings.Contains(err.Error(), "v1 payload must not carry user") {
+		t.Errorf("SigningBytes(v1 with user) = %v; want a refusal", err)
+	}
+	if _, _, err := DecodeSigned(envelope(t, v1)); err == nil || !strings.Contains(err.Error(), "v1 payload must not carry user") {
+		t.Errorf("DecodeSigned(v1 with user) = %v; want a refusal", err)
+	}
+
+	for user, want := range map[string]bool{
+		"deploy": true, "user@example.com": true, "x": true, "svc-1.prod_a": true, strings.Repeat("a", MaxUserLen): true,
+		strings.Repeat("a", MaxUserLen+1): false, "two words": false, "tab\there": false, "new\nline": false, `DOMAIN\user`: false,
+		`"quoted"`: false, "<b>": false, "a&b": false, "caf\u00e9": false, "del\x7f": false,
+	} {
+		p := fixedV2Payload
+		p.User = user
+		_, err := SigningBytes(p)
+		_, decoded, decodeErr := DecodeSigned(envelope(t, p))
+		if (err == nil) != want || (decodeErr == nil) != want {
+			t.Errorf("v2 user %q: SigningBytes %v, DecodeSigned %v; want accepted %v", user, err, decodeErr, want)
+		}
+		if want && decoded != p {
+			t.Errorf("v2 user %q decoded as %+v", user, decoded)
+		}
+	}
+}
+
 func TestContextFor(t *testing.T) {
 	t.Parallel()
 

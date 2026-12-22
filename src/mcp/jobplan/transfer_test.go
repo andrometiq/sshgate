@@ -167,7 +167,7 @@ func (r *transferRig) spec(t *testing.T) legSpec {
 	}
 	if r.draft.MintAtPickup {
 		for i := range s.payloads {
-			s.payloads[i].V, s.payloads[i].Ctx, s.payloads[i].Kid = 2, "xfer", "0123456789abcdef"
+			s.payloads[i].V, s.payloads[i].Ctx, s.payloads[i].Kid, s.payloads[i].User = 2, "xfer", "0123456789abcdef", r.route([]string{"source", "destination"}[i]).ResolvedUser
 		}
 	}
 	return s

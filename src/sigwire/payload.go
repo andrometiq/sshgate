@@ -78,6 +78,11 @@ type SigPayload struct {
 	// Kid is the 16-character lowercase hex key identifier of the signing key
 	// for a v2 envelope (sigwire.KeyID). It must be empty on v1 payloads.
 	Kid string `json:"kid,omitempty"`
+	// User is the account on Host that a v2 envelope is for: the login name in
+	// the approved route. Several accounts of one host can trust one signing
+	// key, so Host alone does not say where a signature runs. It must be empty
+	// on v1 payloads.
+	User string `json:"user,omitempty"`
 }
 
 // sigEncoding is the base64 alphabet used for both halves of the wire

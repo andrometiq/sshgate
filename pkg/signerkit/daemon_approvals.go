@@ -401,8 +401,8 @@ func (m approvalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec a
 		if len(spec.TTLs) != 2 || spec.TTLs[0] <= 0 || spec.TTLs[0] != spec.TTLs[1] || spec.TTLs[0] > transfer.SignatureTTLSeconds {
 			return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 		}
-		send, recv, err := m.daemon.signTransferLegsAtV(transfer.SendCommand, transfer.Source.Target.TrustedHostFingerprint,
-			transfer.RecvCommand, transfer.Destination.Target.TrustedHostFingerprint, int64(spec.TTLs[0]), spec.At.Unix(), plan.MintAtPickup)
+		send, recv, err := m.daemon.signTransferLegsAtV(transfer.SendCommand, transfer.Source.Target.TrustedHostFingerprint, transfer.Source.Target.ResolvedUser,
+			transfer.RecvCommand, transfer.Destination.Target.TrustedHostFingerprint, transfer.Destination.Target.ResolvedUser, int64(spec.TTLs[0]), spec.At.Unix(), plan.MintAtPickup)
 		if err != nil {
 			return nil, err
 		}
@@ -426,7 +426,7 @@ func (m approvalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec a
 				return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 			}
 			ttlIdx++
-			commands = append(commands, signRequestCmd{Server: step.Target.ServerAlias, Cmd: step.ExactCommand,
+			commands = append(commands, signRequestCmd{Server: step.Target.ServerAlias, User: step.Target.ResolvedUser, Cmd: step.ExactCommand,
 				TTLSec: int64(ttl), Host: step.Target.TrustedHostFingerprint, Reveal: step.Route == ap.RouteSignedReveal})
 		}
 	}

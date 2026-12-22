@@ -73,7 +73,8 @@ func VerifyTransferLegs(draft approvalplan.ApprovalDraft, decidedAt time.Time, s
 // draft) and effTTL = EffectiveTTL(SignatureTTLSeconds, capSeconds) (v0.4
 // SLC-5, SLC-7). A non-zero cap is allowed only on pickup drafts and must be
 // in approvalplan.ValidityCapPresetsExec. Each leg must be the envelope
-// sigwire.ExpectedEnvelope gives for the draft (v0.4 GNK-2).
+// sigwire.ExpectedEnvelope gives for the draft (v0.4 GNK-2), and a v2 leg must
+// name its own endpoint's account.
 func VerifyTransferLegsWithCap(draft approvalplan.ApprovalDraft, base time.Time, capSeconds int, sigs []string) (TransferLegs, error) {
 	mismatch := func(field string) (TransferLegs, error) { return TransferLegs{}, &LegMismatch{Field: field} }
 	x := draft.Transfer
@@ -95,12 +96,14 @@ func VerifyTransferLegsWithCap(draft approvalplan.ApprovalDraft, base time.Time,
 	effTTL := approvalplan.EffectiveTTL(x.SignatureTTLSeconds, capSeconds)
 	var payloads [2]sigwire.SigPayload
 	var wires [2]string // re-encoded: no unchecked byte reaches a host
+	users := [2]string{x.Source.Target.ResolvedUser, x.Destination.Target.ResolvedUser}
 	for i, leg := range []string{"send", "recv"} {
 		sig, p, err := sigwire.DecodeSigned(sigs[i])
 		if err == nil {
 			wires[i], err = sigwire.EncodeSigned(sig, p)
 		}
-		// DecodeSigned refuses a v2 envelope whose kid or nonce is malformed.
+		// DecodeSigned refuses a v2 envelope whose kid or nonce is malformed, and
+		// a v1 envelope that names an account.
 		version, signingContext := sigwire.ExpectedEnvelope(p.Cmd, draft.MintAtPickup)
 		switch {
 		case err != nil:
@@ -111,6 +114,8 @@ func VerifyTransferLegsWithCap(draft approvalplan.ApprovalDraft, base time.Time,
 			return mismatch(leg + ".v")
 		case sigwire.Context(p.Ctx) != signingContext:
 			return mismatch(leg + ".ctx")
+		case version == sigwire.EnvelopeV2 && p.User != users[i]:
+			return mismatch(leg + ".user")
 		case p.Net:
 			return mismatch(leg + ".net")
 		case p.Reveal:

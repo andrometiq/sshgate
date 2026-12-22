@@ -81,7 +81,7 @@ func (m commandMinter) Mint(c context.Context, p ap.ApprovalPlanV1, spec ap.Mint
 			ttl = spec.TTLs[idx]
 		}
 		idx++
-		wire, err := sigwire.EncodeSigned(make([]byte, 64), asSignerMints(m.job.Draft, sigwire.SigPayload{
+		wire, err := sigwire.EncodeSigned(make([]byte, 64), asSignerMints(m.job.Draft, step.Target.ResolvedUser, sigwire.SigPayload{
 			Cmd:    step.ExactCommand,
 			Host:   step.Target.TrustedHostFingerprint,
 			Reveal: step.Route == ap.RouteSignedReveal,

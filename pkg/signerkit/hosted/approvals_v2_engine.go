@@ -679,7 +679,7 @@ func (m ApprovalV2Minter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec
 				return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 			}
 			ttlIdx++
-			commands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, TTLSeconds: int64(ttl)})
+			commands = append(commands, signerkit.HostedSignCommand{Cmd: step.ExactCommand, HostKeyFP: step.Target.TrustedHostFingerprint, User: step.Target.ResolvedUser, TTLSeconds: int64(ttl)})
 		default:
 			return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
 		}

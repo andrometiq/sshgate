@@ -100,7 +100,7 @@ func TestHostedClaimEnvelopeVersionFollowsRecordAndCommand(t *testing.T) {
 					t.Logf("envelope is v1: %+v", got)
 					t.Fatal("MUTATION-EFFECT hosted-minter-ignores-pickup")
 				}
-				expected.V, expected.Ctx, expected.Kid = sigwire.EnvelopeV2, string(tc.want), sigwire.KeyID(f.pub)
+				expected.V, expected.Ctx, expected.Kid, expected.User = sigwire.EnvelopeV2, string(tc.want), sigwire.KeyID(f.pub), "deploy"
 			} else if legacy := releasedV1Envelope(t, key, got); envelope != legacy {
 				t.Fatalf("envelope is not the released v1 form:\n got %s\nwant %s", envelope, legacy)
 			}
@@ -115,6 +115,33 @@ func TestHostedClaimEnvelopeVersionFollowsRecordAndCommand(t *testing.T) {
 				t.Fatalf("gate verified %+v, %v", verified, err)
 			}
 		})
+	}
+}
+
+// The hosted half of signerkit's TestPickupEnvelopeNamesTheAccount.
+func TestPickupEnvelopeNamesTheAccount(t *testing.T) {
+	t.Parallel()
+	for _, pickup := range []bool{true, false} {
+		f := newSLCHostedFixture(t, false)
+		draft := hostedStepDraft(statetest.Write("touch /tmp/a", 60), pickup)
+		step := &draft.CommandJob.Steps[0]
+		account := "user@example.com" + strings.Repeat("x", sigwire.MaxUserLen-len("user@example.com"))
+		step.Target.ResolvedUser = account
+		step.RegistryEntryDigest = step.Target.Digest()
+		claim := f.approveAndClaim(t, draft, func() {})
+		if claim == nil || len(claim.Signatures) != 1 {
+			t.Fatalf("claim = %+v", claim)
+		}
+		_, got, err := sigwire.DecodeSigned(claim.Signatures[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pickup {
+			account = ""
+		}
+		if got.User != account {
+			t.Errorf("pickup %v: the envelope is for account %q, want %q", pickup, got.User, account)
+		}
 	}
 }
 

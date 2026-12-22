@@ -67,7 +67,7 @@ func (a *hookApprovals) Claim(context.Context, string, string, [32]byte) (approv
 			payload := sigwire.SigPayload{Cmd: s.ExactCommand, TS: a.decided.Unix(),
 				Exp: a.decided.Unix() + int64(s.SignatureTTLSeconds), Nonce: "hook-nonce-0123456789a", Host: s.Target.TrustedHostFingerprint, Reveal: s.Route == approvalplan.RouteSignedReveal}
 			if version, signingContext := sigwire.ExpectedEnvelope(s.ExactCommand, a.draft.MintAtPickup); version == sigwire.EnvelopeV2 {
-				payload.V, payload.Ctx, payload.Kid = version, string(signingContext), "0123456789abcdef"
+				payload.V, payload.Ctx, payload.Kid, payload.User = version, string(signingContext), "0123456789abcdef", s.Target.ResolvedUser
 			}
 			wire, err := sigwire.EncodeSigned(make([]byte, 64), payload)
 			if err != nil {
