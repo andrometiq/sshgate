@@ -1777,3 +1777,21 @@ None.
     answers that probe as a v0.4 gate and keeps it out of its call list; the gate in
     `TestReadEnforcementUnknownSDK` reports `sig_v2`; `TestAnnotationsValidate`, which is exhaustive,
     has four more rows. None is on §6's frozen list, and no existing expectation was loosened.
+- **G11 — which parts are real, and what a real gate needs:**
+  - **The gate is always a real binary; the signer and the clients run in the test process.** The
+    generation rows mint through the signer's own `ApprovalFreezer` and `ApprovalMinter` from
+    `jobplan` drafts. A v0.3-style draft is the same draft without `mint_at_pickup`. The replay rows
+    add the real approval lifecycle, socket and MCP tools (the slice-1 pickup rig).
+  - **"This tree" follows `GATE_TEST_MODE`** in both files, as G13's check needs, and not
+    `SSHGATE_GATE_BIN`: a leftover variable in a developer's shell must not choose the tested gate.
+  - **Host keys come from `/etc/ssh`,** because a real gate has no seam for them. Without any, the
+    rows that need a signature skip, as `TestAdminVerbsDieOfSIGTERM` does.
+  - **`/tmp/.sshgate-ledger-<uid>` stays unused.** Each gate has a usable home ledger in a directory of
+    its own and a temporary `HOME`; each test fails if it leaves that file where there was none.
+  - **Both old gates answer `SSHGATE_JAIL` with JSON,** so no fixture covers the exit 77 of a gate
+    without the verb. G10's fakes do.
+  - **Added to the rows:** the update that v0.2.0 and v0.1.6 refuse on the hash installs when the same
+    envelope comes with the approved bytes, and the updated gate then runs a v2 envelope.
+  - **The replay runs twice:** in a second gate process while the approved write still runs, and again
+    after it. For the MCP's answer, the captured line is used between Claim and dispatch, so the tools
+    meet the real gate's refusal.
