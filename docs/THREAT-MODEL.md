@@ -563,10 +563,11 @@ This section describes the v0.4 gate, which is not released yet. Until a host
 runs one, none of it protects that host.
 
 On a v0.4+ gate, every verified `SSHGATE_SIG` envelope (v1 or v2) is admitted at
-most once through the gate's preallocated nonce ledger (`<gateDir>/nonces.ledger`,
-fallback `/tmp/.sshgate-ledger-<uid>`, boot floor `time.Now() − CLOCK_BOOTTIME`,
-damage floor `min(ctime, now)` persisted once with `(inode, ctime)`, and header
-floor written and synced before any corrupt-file zeroing), keyed by
+most once per account (T2(i)) through the gate's preallocated nonce ledger
+(`<gateDir>/nonces.ledger`, fallback `/tmp/.sshgate-ledger-<uid>`, boot floor
+`time.Now() − CLOCK_BOOTTIME`, damage floor `min(ctime, now)` persisted once with
+`(inode, ctime)`, and header floor written and synced before any corrupt-file
+zeroing), keyed by
 `sha256("sshgate-ledger-v1\x00" ‖ SigningBytes(payload))`, with `now < exp`
 re-checked after the record is durable. `gate.pub` may hold a versioned key set
 (`format: "sshgate-keyset-v1"`, 1–4 keys, derived `kid`, role `sign` or `lease`,
@@ -589,7 +590,10 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
   - **(a) Backward gate clock step (> 30 s):** a signature whose ledger slot has
     been reused can be re-admitted inside its original validity window. This
     includes a record freed because it is dated 360 s or more in the future
-    (so a backward step cannot fill the ledger and lock the operator out). Same
+    (so a backward step cannot fill the ledger and lock the operator out).
+    Floors have no 30 s allowance: a floor ahead of the clock is lowered to the
+    clock. So when the signer's clock is `d` seconds ahead of the gate's, a step
+    of more than `30 − d` seconds is enough after a floor was lowered. Same
     class as the existing wall-clock residual below; forward clock steps are
     safe because a reused slot's signature has already expired.
   - **(b) Another process in the account deletes, replaces, or rewrites
@@ -605,9 +609,10 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     unlockable, or damaged (the new fallback starts empty, and a re-persisted
     home damage floor covers only the home file's records). Examples: a manual
     `/tmp` cleaner, an sshd `PrivateTmp` restart, or a container recreated with
-    a persistent home. Changing the fallback file's mode from `0600`, which takes
-    root or the account itself, has the same effect: a fallback file that is not
-    `0600` is ignored, and the records in it with it.
+    a persistent home. Changing the fallback file's mode from `0600` or mounting
+    something on it, which takes root or the account itself, has the same effect:
+    a fallback file that is not `0600` and a mount are ignored, and the records
+    in the file with them.
   - **(d) Host or disk restored from a snapshot.**
   - **(e) No ledger can be written:** signed commands exit 70 while unsigned
     reads keep working. This requires one of: home ledger absent, damaged,
@@ -617,17 +622,34 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     filesystem; a fully read-only root including `/tmp`; or copy-on-write after
     creation on a full filesystem (a btrfs snapshot or reflink makes the next
     write to a NOCOW extent copy once, and ZFS copies on every write, so home
-    fails `ENOSPC` and if `/tmp` shares that filesystem, fallback does too). An
-    early-created home ledger keeps working on a full ext4, xfs, or NOCOW btrfs
+    fails `ENOSPC` and if `/tmp` shares that filesystem, fallback does too); or a
+    write or sync error (`EIO`) on the home ledger. The fallback does not stand in
+    for that error, so one that persists refuses signed commands until it is gone.
+    An early-created home ledger keeps working on a full ext4, xfs, or NOCOW btrfs
     filesystem.
   - **(f) Another local user pre-creates `/tmp/.sshgate-ledger-<uid>`:** that
     user can cause signed commands to exit 70, **only** while the home ledger is
-    unwritable, unlockable, damaged, or uncreatable. While the home ledger works,
-    a fallback file that belongs to another user, is not a regular file, or is
-    not mode `0600` is ignored. The mode counts because another user can move a
-    file of this account to that path and hold its lock, but can open only one
-    that is not private, and the gate never creates such a file. This is denial
-    of service, not replay.
+    unwritable, unlockable, damaged, or uncreatable, apart from the two cases
+    below. While the home ledger works, a fallback file that belongs to another
+    user, is not a regular file, is not mode `0600`, or has a filesystem mounted
+    on it is ignored. The gate decides this without opening the file, because its
+    owner can make an open fail (a lease, a running program) and a mounted
+    filesystem can answer falsely or never. The mode counts because another user
+    can move a file of this account to that path and hold its lock, but can open
+    only one that is not private, and the gate never creates such a file. This is
+    denial of service, not replay, except for a missed mount (last case). The two
+    cases that also reach a working home ledger:
+    - **A private (`0600`) file of the account that another user moves to that
+      path** counts as a damaged ledger of ours. Fresh signatures are refused for
+      about 30 s, longer while something keeps changing that file, and there is
+      no usable fallback until it is removed.
+    - **A host where the gate has no `openat2`** (Linux before 5.6, or a container
+      profile that refuses it). The gate then looks for the mount in
+      `/proc/self/mountinfo`. If that cannot be read, any file at the path refuses
+      signed commands until it is removed; an absent one does not. A mount that
+      comes or goes during the look can be missed. If it is a FUSE mount with
+      `allow_other`, it can then block that admission or pass for our ledger, and
+      so allow a replay while the home ledger is unusable.
   - **(g) More than 4,096 admissions in 360 s:** excess admissions exit 70
     (`nonce ledger full`) until slots expire — a rate limit of 11.3 admissions/s
     sustained per host, not a lockout.
@@ -637,6 +659,10 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     two hosts (which requires a shared host-key fingerprint) is then not
     single-use across them. Where `flock` works over NFS, the ledger is shared
     and the invariant holds.
+  - **(i) Several accounts of one host that trust the same signing key:** one
+    envelope can run once on each of them. A signature binds the host, not the
+    account, and each account has its own ledger. v0.4 slice 2b is to bind the
+    account.
 - **T3 — Cross-purpose reuse is closed.** v1 (`{`), v2 (`sshgate-sig\x00`), and
   policy manifests (`sshgate-policy\x00`) are disjoint by prefix; v2 contexts
   are disjoint by domain tag; `SSHGATE_KEYSET` verifies only under `keyset`;

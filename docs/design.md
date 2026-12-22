@@ -147,10 +147,14 @@ access, an approved signed write, or — for `gate.pub` — a signed
   - **Fallback ledger:** `/tmp/.sshgate-ledger-<uid>` (fixed path, never read
     from `TMPDIR`) keeps signed commands working when the home ledger is
     read-only, unwritable (`EROFS`/`ENOSPC`/`EDQUOT`/`EPERM`), unlockable
-    (`ENOLCK`), damaged, or absent and uncreatable. A foreign, non-regular
-    or unreachable fallback file, one whose mode is not `0600`, or a mount at its
-    path, is ignored in home mode so another local user cannot block signed
-    commands.
+    (`ENOLCK`), damaged, or absent and uncreatable, but not when a write to it
+    fails with `EIO`. A foreign, non-regular or unreachable fallback file, one
+    whose mode is not `0600`, or a mount at its path, is ignored in home mode so
+    another local user cannot block signed commands. The gate decides this
+    before it opens the file, from an `O_PATH` descriptor: `openat2` with
+    `RESOLVE_NO_XDEV`, or `/proc/self/mountinfo` where `openat2` is missing. The
+    exceptions (a private file of the account moved there, an unreadable
+    `mountinfo`) are in `THREAT-MODEL.md`, T2(f).
   - **Replay floors:** three floors protect records lost to restarts, damage, or
     corruption (each refuses `ts ≤ floor + 30 s` and heals within 330 s):
     - **boot floor** (`time.Now() − CLOCK_BOOTTIME`), covering records lost to a

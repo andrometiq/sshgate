@@ -24,14 +24,15 @@ import (
 // ledgerHooks run before the real call and replace it when they return an
 // error. stat runs after the call and may edit the answer.
 type ledgerHooks struct {
-	open   func(path string, flags int) error
-	stat   func(path string, stat *unix.Stat_t)
-	lstat  func(path string) error
-	flock  func(path string) error
-	pread  func(path string) error
-	pwrite func(path string, offset int64, p []byte) error
-	sync   func(path string) error
-	link   func(temp, path string) error
+	open    func(path string, flags int) error
+	openat2 func(path string) error
+	stat    func(path string, stat *unix.Stat_t)
+	lstat   func(path string) error
+	flock   func(path string) error
+	pread   func(path string) error
+	pwrite  func(path string, offset int64, p []byte) error
+	sync    func(path string) error
+	link    func(temp, path string) error
 }
 
 // ledgerProcess is one gate process: its own Ledger, clock and faults over
@@ -77,6 +78,18 @@ func (p *ledgerProcess) wire() {
 			}
 		}
 		fd, err := real.open(path, flags, perm)
+		if err == nil {
+			p.files[fd] = true
+		}
+		return fd, err
+	}
+	p.sys.openat2 = func(dirfd int, name string, how *unix.OpenHow) (int, error) {
+		if p.hooks.openat2 != nil {
+			if err := p.hooks.openat2(filepath.Join(fdPath(dirfd), name)); err != nil {
+				return -1, err
+			}
+		}
+		fd, err := real.openat2(dirfd, name, how)
 		if err == nil {
 			p.files[fd] = true
 		}

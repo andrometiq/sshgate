@@ -992,6 +992,30 @@ func TestLedgerUnlockableHome(t *testing.T) {
 			failEffect(t, "ledger-fallback-looked-at-once", "Admit = %v, want ErrReplay from the new fallback", err)
 		}
 	})
+	// Nor do they share one while the fallback is another user's.
+	t.Run("foreign fallback removed while home is written", func(t *testing.T) {
+		p := newLedgerProcess(t)
+		p.ensureHome()
+		if err := os.Mkdir(p.fallbackPath(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		unlocked := p.sibling()
+		noLock(unlocked)
+		isDone := false
+		p.hooks.pwrite = func(string, int64, []byte) error {
+			if !isDone {
+				isDone = true
+				if err := os.Remove(p.fallbackPath()); err != nil {
+					t.Fatal(err)
+				}
+				unlocked.mustAdmit("m", p.clock)
+			}
+			return nil
+		}
+		if err := p.admit("m", p.clock); !errors.Is(err, ErrReplay) || !isDone {
+			failEffect(t, "ledger-foreign-fallback-looked-at-once", "Admit = %v, want ErrReplay from the new fallback", err)
+		}
+	})
 	t.Run("corrupt", func(t *testing.T) {
 		p := corruptedHome(t)
 		before := ledgerImage(t, p.homePath())
@@ -1039,21 +1063,14 @@ func within(t *testing.T, marker string, f func()) {
 // user out.
 func fuseMount(open, lstat unix.Errno) func(p *ledgerProcess, path string) error {
 	return func(p *ledgerProcess, path string) error {
+		p.hooks.openat2 = failPath(path, unix.EXDEV)
 		p.hooks.open = failOpen(path, open, false)
-		p.hooks.lstat = failLstat(path, lstat)
-		statfs := p.sys.statfs
-		p.sys.statfs = func(asked string, stat *unix.Statfs_t) error {
-			if asked == path {
-				*stat = unix.Statfs_t{Type: unix.FUSE_SUPER_MAGIC}
-				return nil
-			}
-			return statfs(asked, stat)
-		}
+		p.hooks.lstat = failPath(path, lstat)
 		return nil
 	}
 }
 
-func failLstat(path string, errno unix.Errno) func(string) error {
+func failPath(path string, errno unix.Errno) func(string) error {
 	return func(asked string) error {
 		if asked == path {
 			return errno
@@ -1116,7 +1133,8 @@ func TestLedgerForeignFallback(t *testing.T) {
 		}},
 		{"unsearchable root", func(p *ledgerProcess, path string) error {
 			p.hooks.open = failOpen(path, unix.EACCES, false)
-			p.hooks.lstat = failLstat(path, unix.EACCES)
+			p.hooks.openat2 = failPath(path, unix.EACCES)
+			p.hooks.lstat = failPath(path, unix.EACCES)
 			return nil
 		}},
 		{"root is not a directory", func(p *ledgerProcess, path string) error {
@@ -1316,6 +1334,13 @@ func (s *ledgerSchedule) add(p *ledgerProcess, admit func() error) *scheduledPro
 		pause()
 		if faults.open != nil {
 			return faults.open(path, flags)
+		}
+		return nil
+	}
+	p.hooks.openat2 = func(path string) error {
+		pause()
+		if faults.openat2 != nil {
+			return faults.openat2(path)
 		}
 		return nil
 	}

@@ -352,14 +352,17 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   replay against real gate binaries, and run this tree's signer and MCP against
   the v0.1.6 and v0.2.0 gates, which refuse v2 envelopes.
 - The ledger test suites — `src/gate/ledger_test.go`,
-  `src/gate/ledger_linux_test.go`, `src/gate/ledger_status_test.go`, and
+  `src/gate/ledger_linux_test.go`, `src/gate/ledger_fallback_test.go`,
+  `src/gate/ledger_status_test.go`, and
   `src/gate/cmd/sshgate-gate/ledger_run_test.go` — cover format goldens (header
   and slot), replay (including expired records), concurrent goroutine and
   subprocess races, atomic creation and post-lock inode checks, slot reuse at
   360 s, full-ledger exit 70, corrupt-file rebuild ordering (floor synced before
   zeroing), read-only/unwritable/unlockable/absent/damaged home fallbacks,
-  fallback files that are foreign or not mode `0600`, backward clock steps, boot floor, transient
-  errors, stall past expiry, early best-effort creation, single-use admission
+  fallback files that are foreign or not mode `0600`, fallback files that cannot be
+  opened (leased, or a running program) and mounts at the fallback path (in a user
+  namespace, skipped where the kernel gives none), each with and without `openat2`,
+  backward clock steps, boot floor, transient errors, stall past expiry, early best-effort creation, single-use admission
   across every signed kind, and the read-only `SSHGATE_KEYSET_STATUS` report.
 - `make test-ledger-root` (§0) adds real full and read-only filesystems.
 - `scripts/srcmut/sets/v04-gnk.json` breaks these rules one at a time, together

@@ -628,9 +628,9 @@
     "new": "unix.O_NOFOLLOW | unix.O_CLOEXEC",
     "red": [
       {
-        "test": "TestLedgerForeignFallback/FIFO",
+        "test": "TestLedgerStatusIsNotBlockedByAFIFO",
         "markers": [
-          "ledger-admission-blocked"
+          "ledger-status-waits"
         ]
       }
     ],
@@ -862,8 +862,8 @@
     "name": "gnk-ledger-fallback-mode-not-checked",
     "package": "./src/gate",
     "file": "src/gate/ledger.go",
-    "old": "|| home != nil && !isPrivate {",
-    "new": "|| home != nil && !isPrivate && false {",
+    "old": "(isPrivate || !isFallback)",
+    "new": "(isPrivate || true)",
     "red": [
       {
         "test": "TestLedgerForeignFallback/ours_but_not_private",
@@ -945,8 +945,8 @@
     "name": "gnk-ledger-absent-fallback-looked-at-once",
     "package": "./src/gate",
     "file": "src/gate/ledger.go",
-    "old": "if fallback.state != ledgerAbsent {\n\t\treturn nil",
-    "new": "if true {\n\t\treturn nil",
+    "old": "if fallback.state != ledgerAbsent && fallback.state != ledgerNotOurs {",
+    "new": "if fallback.state != ledgerNotOurs {",
     "red": [
       {
         "test": "TestLedgerUnlockableHome/fallback_created_while_home_is_written",
@@ -957,6 +957,239 @@
     ],
     "green": [
       "TestLedgerUnlockableHome/no_lock_manager"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-foreign-fallback-looked-at-once",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if fallback.state != ledgerAbsent && fallback.state != ledgerNotOurs {",
+    "new": "if fallback.state != ledgerAbsent {",
+    "red": [
+      {
+        "test": "TestLedgerUnlockableHome/foreign_fallback_removed_while_home_is_written",
+        "markers": [
+          "ledger-foreign-fallback-looked-at-once"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerUnlockableHome/fallback_created_while_home_is_written"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-foreign-fallback-opened",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "|| err == nil && !isOurs(&found, isFallback) {",
+    "new": "|| err == nil && !isOurs(&found, isFallback) && false {",
+    "red": [
+      {
+        "test": "TestLedgerForeignFallbackThatCannotBeOpened/leased,_openat2",
+        "markers": [
+          "ledger-foreign-fallback-opened"
+        ]
+      },
+      {
+        "test": "TestLedgerForeignFallbackThatCannotBeOpened/leased,_no_openat2",
+        "markers": [
+          "ledger-foreign-fallback-opened"
+        ]
+      },
+      {
+        "test": "TestLedgerForeignFallbackThatCannotBeOpened/running_program,_openat2",
+        "markers": [
+          "ledger-foreign-fallback-opened"
+        ]
+      },
+      {
+        "test": "TestLedgerForeignFallbackThatCannotBeOpened/running_program,_no_openat2",
+        "markers": [
+          "ledger-foreign-fallback-opened"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/readable,_openat2"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-fallback-mount-crossed",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "Resolve: unix.RESOLVE_NO_XDEV}",
+    "new": "Resolve: 0}",
+    "red": [
+      {
+        "test": "TestLedgerMountAtFallbackPath/readable,_openat2",
+        "markers": [
+          "ledger-fallback-mount-trusted"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/never_answers,_openat2",
+        "markers": [
+          "ledger-fallback-mount-asked"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/readable,_no_openat2",
+      "TestLedgerMountAtFallbackPath/root_is_a_mount,_openat2"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-mount-table-ignored",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "fields[4] == mountPoint {",
+    "new": "fields[4] == mountPoint && false {",
+    "red": [
+      {
+        "test": "TestLedgerMountAtFallbackPath/readable,_no_openat2",
+        "markers": [
+          "ledger-fallback-mount-trusted"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/never_answers,_no_openat2",
+        "markers": [
+          "ledger-fallback-mount-asked"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/readable,_openat2"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-mount-root-not-resolved",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "dir, err := filepath.EvalSymlinks(filepath.Dir(path))",
+    "new": "dir, err := filepath.Dir(path), error(nil)",
+    "red": [
+      {
+        "test": "TestLedgerMountAtFallbackPath/readable,_no_openat2",
+        "markers": [
+          "ledger-fallback-mount-trusted"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/readable,_openat2"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-mount-point-not-escaped",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "Replace(filepath.Join(dir, filepath.Base(path)))",
+    "new": "Replace(\"\") + filepath.Join(dir, filepath.Base(path))",
+    "red": [
+      {
+        "test": "TestLedgerMountAtFallbackPath/readable,_no_openat2",
+        "markers": [
+          "ledger-fallback-mount-trusted"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/readable,_openat2"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-fallback-replaced-after-the-look",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if isFallback && !sameInode(&f.stat, &found) {",
+    "new": "if isFallback && !sameInode(&f.stat, &found) && false {",
+    "red": [
+      {
+        "test": "TestLedgerMountAtFallbackPath/mounted_after_the_look,_openat2",
+        "markers": [
+          "ledger-fallback-mount-trusted"
+        ]
+      },
+      {
+        "test": "TestLedgerMountAtFallbackPath/mounted_after_the_look,_no_openat2",
+        "markers": [
+          "ledger-fallback-mount-trusted"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerMountAtFallbackPath/readable,_openat2"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-refused-openat2-is-not-ours",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if isErrno(err, unix.ENOSYS, unix.EPERM) {",
+    "new": "if isErrno(err, unix.ENOSYS) {",
+    "red": [
+      {
+        "test": "TestLedgerWithoutOpenat2/our_own_file_counts,_EPERM",
+        "markers": [
+          "ledger-own-fallback-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerWithoutOpenat2/our_own_file_counts,_ENOSYS"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-unknown-mount-errno-escapes",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "err = errors.New(\"empty mount table\")\n\t}\n\tif err != nil {\n\t\treturn fmt.Errorf(\"mount check: %v\", err)",
+    "new": "err = errors.New(\"empty mount table\")\n\t}\n\tif err != nil {\n\t\treturn fmt.Errorf(\"mount check: %w\", err)",
+    "red": [
+      {
+        "test": "TestLedgerWithoutOpenat2/mount_table_missing",
+        "markers": [
+          "ledger-unknown-mount-ignored"
+        ]
+      },
+      {
+        "test": "TestLedgerWithoutOpenat2/mount_table_forbidden",
+        "markers": [
+          "ledger-unknown-mount-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerWithoutOpenat2/mount_table_empty"
+    ]
+  },
+  {
+    "id": "P-GNK-LEDGER",
+    "name": "gnk-ledger-unknown-mount-is-none",
+    "package": "./src/gate",
+    "file": "src/gate/ledger.go",
+    "old": "if err == nil && len(table) == 0 {",
+    "new": "if err == nil && len(table) == 0 && false {",
+    "red": [
+      {
+        "test": "TestLedgerWithoutOpenat2/mount_table_empty",
+        "markers": [
+          "ledger-unknown-mount-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestLedgerWithoutOpenat2/mount_table_missing"
     ]
   },
   {

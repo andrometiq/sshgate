@@ -368,6 +368,8 @@ keeps a FIFO from blocking the gate. The object is then exactly one of:
 - **Not ours:** owned by another uid, a symlink (`ELOOP`), a directory, a FIFO, a socket or a
   device. It cannot hold our records. At F's path it is ignored. At H's path it counts as
   damaged, because only the account can place it there (T2b).
+  - At F's path, all of this is decided before the open, and a mount there is not ours either
+    (§12, Final review).
   - At F's path, a file of ours whose mode is not 0600 is also not ours, decided before the
     lock. The gate never creates such an F, but another local user can move one of our files
     there and hold its lock (§12, G6).
@@ -1817,3 +1819,37 @@ None.
   - **Not in the set:** the marker's absence from a built gate, because the runner's overlay does not
     reach a test's own `go build`; and a dropped version check alone in the executor and sync clients,
     which changes nothing (see G10).
+- **Final review — rulings on the ledger, and notes for slice 2b:**
+  - **F is classified before it is opened.** Another user could make our open of that user's own file
+    fail (`EAGAIN` on a leased file, `ETXTBSY` on a running program) and so refuse every signed
+    command while H was healthy. A FUSE mount with `allow_other` could also pass for our F, or never
+    answer. So F's root is opened with `O_PATH|O_DIRECTORY`, F under it by `openat2` with
+    `O_PATH|O_NOFOLLOW` and `RESOLVE_NO_XDEV`, and that descriptor is examined with `fstat`. `EXDEV`,
+    `EACCES`, `EPERM` and `ENOTDIR` mean not ours; so does a file that is not regular, not of this uid
+    or not 0600. Only what passes is opened, as before. This replaces G6's `statfs` rule for an F that
+    can be neither opened nor examined.
+  - **The file that is opened must be the one that was examined.** Otherwise the open starts again, at
+    most 3 times, like a file replaced while it was being locked.
+  - **Without `openat2`** (`ENOSYS`, or `EPERM` from an old container profile) F is opened with plain
+    `O_PATH|O_NOFOLLOW`, which asks a mounted filesystem nothing. Then `/proc/self/mountinfo` is
+    searched for the path, and only then is the descriptor examined. Examining the descriptor, not the
+    path, means that a mount made after the search is not asked.
+  - **If `mountinfo` cannot be read,** an absent F stays absent and H works as usual. Any file at the
+    path refuses the command with exit 70: it may be our F with the message in it, so ignoring it could
+    admit twice, and it may be a mount, so examining it could hang. This lasts until the file is
+    removed. A host without `/proc` loses nothing by it: there the gate cannot find its own directory
+    either.
+  - **Accepted:** without `openat2`, a mount that comes or goes during that look can be missed (T2f).
+  - **The second look at F also happens when F was not ours at the first look.** Then too there was no
+    shared lock: the other user can remove the file, and an admission that cannot lock H creates F.
+  - **Named in T2, not changed in code:** floors without a clock allowance (a), a lasting `EIO` on H
+    (e), a private file of the account moved to F's path (f), and one envelope on several accounts of
+    a host (i).
+  - **`gnk-ledger-blocking-open` is now caught by `TestLedgerStatusIsNotBlockedByAFIFO`,** at H's path:
+    a FIFO at F's path is no longer opened at all.
+  - **For slice 2b:**
+    - refuse low-order public keys in key sets: for such a key a signature that nobody made can verify,
+      so its possession proof means nothing;
+    - show the full key or the key set digest on the approval card, not only the 64-bit kid, for which
+      one party can make two keys that share it;
+    - bind the account in envelope v2.

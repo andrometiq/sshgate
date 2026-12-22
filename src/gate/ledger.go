@@ -81,7 +81,8 @@ type ledgerSyscalls struct {
 	close     func(fd int) error
 	fstat     func(fd int, stat *unix.Stat_t) error
 	lstat     func(path string, stat *unix.Stat_t) error
-	statfs    func(path string, stat *unix.Statfs_t) error
+	openat2   func(dirfd int, name string, how *unix.OpenHow) (int, error)
+	mountinfo func() ([]byte, error)
 	flock     func(fd int, how int) error
 	pread     func(fd int, p []byte, offset int64) (int, error)
 	pwrite    func(fd int, p []byte, offset int64) (int, error)
@@ -104,7 +105,8 @@ func NewLedger(gateDir string) *Ledger {
 			close:     unix.Close,
 			fstat:     unix.Fstat,
 			lstat:     unix.Lstat,
-			statfs:    unix.Statfs,
+			openat2:   unix.Openat2,
+			mountinfo: func() ([]byte, error) { return os.ReadFile("/proc/self/mountinfo") },
 			flock:     unix.Flock,
 			pread:     unix.Pread,
 			pwrite:    unix.Pwrite,
@@ -207,11 +209,11 @@ func (l *Ledger) admitHome(home *ledgerFile, ts int64, digest [32]byte) error {
 		}
 		return err
 	}
-	if fallback.state != ledgerAbsent {
+	if fallback.state != ledgerAbsent && fallback.state != ledgerNotOurs {
 		return nil
 	}
-	// Without a fallback file there was no lock shared with an admission that
-	// could not lock home. It may have created the file and admitted this
+	// Without a fallback file of ours there was no lock shared with an admission
+	// that could not lock home. It may have created the file and admitted this
 	// message there since; one that comes later finds the record in home. The
 	// loaded copy of home does not include that record.
 	late, err := l.checkBoth(home, ts, digest)
@@ -578,6 +580,22 @@ func (l *Ledger) open(path string, home *ledgerFile) (*ledgerFile, error) {
 func (f *ledgerFile) openUnlocked(home *ledgerFile) (writable bool, err error) {
 	sys := &f.ledger.sys
 	writable = true
+	isFallback := home != nil
+	var found unix.Stat_t
+	if isFallback {
+		err := f.ledger.statUnopened(f.path, &found)
+		if isErrno(err, unix.ENOENT) {
+			return writable, nil
+		}
+		// A file that this user cannot reach holds no records of this user.
+		if isErrno(err, unix.EXDEV, unix.EACCES, unix.EPERM, unix.ENOTDIR) || err == nil && !isOurs(&found, isFallback) {
+			f.state = ledgerNotOurs
+			return writable, nil
+		}
+		if err != nil {
+			return writable, err
+		}
+	}
 	fd, err := sys.open(f.path, unix.O_RDWR|ledgerOpenFlags, 0)
 	if isErrno(err, unix.EROFS, unix.EPERM, unix.EACCES) {
 		writable = false
@@ -593,31 +611,85 @@ func (f *ledgerFile) openUnlocked(home *ledgerFile) (writable bool, err error) {
 	if isErrno(err, unix.ENOENT) {
 		return writable, nil
 	}
-	// A fallback that this user cannot reach holds no records of this user, and
-	// one with a filesystem mounted on it is not the file the gate made there.
-	if err != nil && home != nil && f.fd < 0 &&
-		(isErrno(err, unix.EACCES, unix.EPERM, unix.ENOTDIR) || f.ledger.isMountPoint(f.path)) {
-		f.state = ledgerNotOurs
-		return writable, nil
-	}
 	if err != nil {
 		return writable, err
 	}
+	if isFallback && !sameInode(&f.stat, &found) {
+		return writable, errPathReplaced
+	}
 	// Decide these before waiting for a lock: another user may hold the lock of
-	// a file that is not ours, and we hold home's own. Another user can also move
-	// a file of this user to the fallback path, but can open only one that is not
-	// private, and the gate never creates such a fallback.
-	isPrivate := f.stat.Mode&0o7777 == ledgerPermissions
-	if f.stat.Mode&unix.S_IFMT != unix.S_IFREG || f.stat.Uid != uint32(os.Geteuid()) || home != nil && !isPrivate {
+	// a file that is not ours, and we hold home's own.
+	if !isOurs(&f.stat, isFallback) {
 		f.state = ledgerNotOurs
 		return writable, nil
 	}
-	if f.fd < 0 || home != nil && sameInode(&f.stat, &home.stat) {
+	if f.fd < 0 || isFallback && sameInode(&f.stat, &home.stat) {
 		f.state = ledgerDamaged
 		return writable, nil
 	}
 	f.state = ledgerUsable
 	return writable, nil
+}
+
+// isOurs reports whether the gate may have made this file. Another user can
+// move a file of this user to the fallback path, but can open, and so lock,
+// only one that is not private, and the gate never creates such a fallback.
+func isOurs(stat *unix.Stat_t, isFallback bool) bool {
+	isPrivate := stat.Mode&0o7777 == ledgerPermissions
+	return stat.Mode&unix.S_IFMT == unix.S_IFREG && stat.Uid == uint32(os.Geteuid()) && (isPrivate || !isFallback)
+}
+
+// statUnopened examines the file at path without opening it. Its owner can make
+// an open fail, with a lease or by running it, and a filesystem mounted on it
+// can answer as it likes or never. Such a mount is EXDEV, decided before that
+// filesystem is asked anything; an O_PATH descriptor asks it nothing either.
+func (l *Ledger) statUnopened(path string, stat *unix.Stat_t) error {
+	dir, err := l.sys.open(filepath.Dir(path), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer l.sys.close(dir)
+	const flags = unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := l.sys.openat2(dir, filepath.Base(path), &unix.OpenHow{Flags: flags, Resolve: unix.RESOLVE_NO_XDEV})
+	if isErrno(err, unix.ENOSYS, unix.EPERM) {
+		// Linux before 5.6, or an old container profile that refuses new calls.
+		if fd, err = l.sys.open(path, flags, 0); err == nil {
+			if err = l.checkNotMounted(path); err != nil {
+				_ = l.sys.close(fd)
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	defer l.sys.close(fd)
+	return l.sys.fstat(fd, stat)
+}
+
+// checkNotMounted returns EXDEV if the mount table has a mount at path. If the
+// table cannot be read, ignoring the file could forget a record and asking it
+// could hang, so that error refuses the command. It hides its errno: an ENOENT
+// from /proc must not pass for an absent file.
+func (l *Ledger) checkNotMounted(path string) error {
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("mount check: %v", err)
+	}
+	table, err := l.sys.mountinfo()
+	if err == nil && len(table) == 0 {
+		err = errors.New("empty mount table")
+	}
+	if err != nil {
+		return fmt.Errorf("mount check: %v", err)
+	}
+	mountPoint := strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`).
+		Replace(filepath.Join(dir, filepath.Base(path)))
+	for line := range strings.Lines(string(table)) {
+		if fields := strings.Split(line, " "); len(fields) > 4 && fields[4] == mountPoint {
+			return unix.EXDEV
+		}
+	}
+	return nil
 }
 
 func (f *ledgerFile) openAndLock(home *ledgerFile) error {
@@ -662,14 +734,6 @@ func (f *ledgerFile) openAndLock(home *ledgerFile) error {
 		f.state = ledgerDamaged
 	}
 	return nil
-}
-
-// isMountPoint reports whether path is on another filesystem than its directory.
-// The kernel answers this even for a FUSE mount that shuts this user out.
-func (l *Ledger) isMountPoint(path string) bool {
-	var file, dir unix.Statfs_t
-	return l.sys.statfs(path, &file) == nil && l.sys.statfs(filepath.Dir(path), &dir) == nil &&
-		(file.Type != dir.Type || file.Fsid != dir.Fsid)
 }
 
 func sameInode(a, b *unix.Stat_t) bool {
