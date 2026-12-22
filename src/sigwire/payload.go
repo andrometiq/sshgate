@@ -68,6 +68,16 @@ type SigPayload struct {
 	// DisallowUnknownFields, so it rejects a net-bearing payload (exit 65)
 	// rather than running it without the grant's meaning.
 	Net bool `json:"net,omitempty"`
+	// V is the envelope version: 0 (omitted) is legacy v1; 2 is the
+	// domain-separated v2 envelope introduced in v0.4. omitempty keeps v1
+	// payloads byte-identical to every existing golden.
+	V int `json:"v,omitempty"`
+	// Ctx names the signing context for a v2 envelope (exec, admin, xfer,
+	// keyset, lease, or manifest). It must be empty on v1 payloads.
+	Ctx string `json:"ctx,omitempty"`
+	// Kid is the 16-character lowercase hex key identifier of the signing key
+	// for a v2 envelope (sigwire.KeyID). It must be empty on v1 payloads.
+	Kid string `json:"kid,omitempty"`
 }
 
 // sigEncoding is the base64 alphabet used for both halves of the wire
@@ -150,8 +160,8 @@ func DecodeSigned(s string) (sig []byte, payload SigPayload, err error) {
 	if err := dec.Decode(&p); err != nil {
 		return nil, SigPayload{}, fmt.Errorf("unmarshal payload: %w", err)
 	}
-	if p.Cmd == "" {
-		return nil, SigPayload{}, errors.New("payload missing required field: cmd")
+	if err := validatePayload(p); err != nil {
+		return nil, SigPayload{}, err
 	}
 	return sig, p, nil
 }

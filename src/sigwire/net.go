@@ -31,6 +31,12 @@ const (
 	// with Net set, for gate builds that do not yet honour signed network
 	// grants.
 	GateNetUnsupported = "signed network grants are not supported by this gate build"
+	// GateDenyReplay is printed by the gate on exit 65 when a signed message
+	// has already been admitted by the nonce ledger.
+	GateDenyReplay = "signature already used"
+	// GateDenyFloor is printed by the gate on exit 65 when a signed message
+	// predates a boot, damage, or rebuild ledger floor.
+	GateDenyFloor = "signature predates a ledger reset"
 )
 
 // SignerNetUnsupported prefixes a signer's refusal of a sign request that
@@ -40,3 +46,7 @@ const SignerNetUnsupported = "net_unsupported:"
 // OldStrictDecodeNet appears in the refusal of a gate or signer built before
 // the net field: both decode strictly and report it as an unknown field.
 const OldStrictDecodeNet = `unknown field "net"`
+
+// OldStrictDecodeV2 appears in the refusal of a pre-v0.4 gate or decoder that
+// decodes strictly without the v2 envelope fields and rejects "v" as unknown.
+const OldStrictDecodeV2 = `unknown field "v"`

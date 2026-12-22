@@ -1557,3 +1557,17 @@ None.
   and `TestLegacyGateFixtureRejectsNetworkWire`) byte-unchanged. Placed
   `TestV020GateFixtureDigest` alongside `loadV020GateMetadata` and `readVerifiedV020GateBytes`
   (reusable by G8 and G11) in sibling `src/gate/cmd/sshgate-gate/v020_gate_fixture_test.go`.
+- **G3 — `sigwire` API shapes and `DecodeSigned` context scope:**
+  - Exported `Context` constants as `ContextExec`, `ContextAdmin`, `ContextXfer`, `ContextKeyset`,
+    `ContextLease`, and `ContextManifest` (with `(Context).Valid()`), version constants
+    `EnvelopeV1 = 0` / `EnvelopeV2 = 2`, and `ValidKeyID` / `ValidNonce` validators for G4/G5/G10.
+  - `KeyID(pub ed25519.PublicKey) string` returns `""` if `len(pub) != ed25519.PublicKeySize`
+    (fail-closed); `KeysetSigningBytes(payload []byte) []byte` is infallible over the `keyset`
+    domain framing (`"sshgate-sig\x00keyset-v2\x00" ‖ u64be(len(payload)) ‖ payload`);
+    `ContextFor("")` returns `("", false)`.
+  - `DecodeSigned` and `SigningBytes` accept any `Ctx` in the 6-entry context table (refusing
+    empty/unknown contexts as format errors) so G5's `gate.VerifyKeyset` can refuse `keyset`,
+    `lease`, and `manifest` inside `SSHGATE_SIG` with `ErrContext` rather than `ErrBadFormat`.
+  - `ValidNonce` requires exactly 22 bytes from `[A-Za-z0-9_-]` (always 16 bytes under
+    `RawURLEncoding`) without enforcing zero unused trailing bits, because nonces are signed and
+    ledgered as JSON strings rather than decoded to raw bytes (unlike `keyset` `pub` in §3.3).
