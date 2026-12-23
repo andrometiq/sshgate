@@ -281,12 +281,21 @@ func (n *mainAutoNotifier) Burst(_ context.Context, fn func(lifecycle.BurstSessi
 func (n *mainAutoNotifier) SendParts(_ context.Context, _ lifecycle.Notification) ([]int64, error) {
 	return []int64{n.nextMsg.Add(1)}, nil
 }
+
+// Revision-0 cards carry only Deny while assist is preparing; Approve becomes
+// available once assist settles and SendCard or EditCard delivers a revision-1
+// card.
 func (n *mainAutoNotifier) SendCard(_ context.Context, card lifecycle.Notification) (int64, error) {
 	id := n.nextMsg.Add(1)
-	n.cards <- mainAutoCard{handle: card.Handle, challenge: card.Challenge, msgID: id}
+	if card.Revision > 0 {
+		n.cards <- mainAutoCard{handle: card.Handle, challenge: card.Challenge, msgID: id}
+	}
 	return id, nil
 }
-func (n *mainAutoNotifier) EditCard(_ context.Context, _ int64, _ lifecycle.Notification) (lifecycle.EditOutcome, error) {
+func (n *mainAutoNotifier) EditCard(_ context.Context, msgID int64, card lifecycle.Notification) (lifecycle.EditOutcome, error) {
+	if card.Revision > 0 {
+		n.cards <- mainAutoCard{handle: card.Handle, challenge: card.Challenge, msgID: msgID}
+	}
 	return lifecycle.EditConfirmed, nil
 }
 func (n *mainAutoNotifier) EditStatus(_ context.Context, _ int64, _ lifecycle.StatusDisplay) error {
@@ -425,6 +434,8 @@ func startTestSignerSocket(t *testing.T, base string) (sockPath string, signerPu
 					select {
 					case <-appCtx.Done():
 						return
+					case next := <-notifier.cards:
+						card = next
 					case <-time.After(time.Millisecond):
 					}
 				}
