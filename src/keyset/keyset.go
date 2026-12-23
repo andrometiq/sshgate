@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
@@ -94,6 +96,7 @@ var (
 	ErrExpired           = errors.New("keyset: update expired")
 	ErrValidityTooLong   = errors.New("keyset: update validity window too long")
 	ErrHostMismatch      = errors.New("keyset: host fingerprint mismatch")
+	ErrAccountMismatch   = errors.New("keyset: account mismatch")
 )
 
 // Key is one Ed25519 key entry in a Keyset.
@@ -439,6 +442,9 @@ func validateKeys(keys []Key) error {
 		if len(k.Pub) != ed25519.PublicKeySize {
 			return fmt.Errorf("%w: key[%d] pub is %d bytes, want %d", ErrBadFormat, i, len(k.Pub), ed25519.PublicKeySize)
 		}
+		if isLowOrder(k.Pub) {
+			return fmt.Errorf("%w: key[%d] is a low-order point", ErrBadFormat, i)
+		}
 		wantKid := sigwire.KeyID(k.Pub)
 		if k.Kid != wantKid {
 			return fmt.Errorf("%w: key[%d] kid mismatch", ErrBadFormat, i)
@@ -463,6 +469,26 @@ func validateKeys(keys []Key) error {
 		return fmt.Errorf("%w: keyset must contain at least one sign key", ErrBadFormat)
 	}
 	return nil
+}
+
+// lowOrderPoints holds, in hex and with the sign bit cleared, every encoding of
+// the eight points whose order divides 8. Anyone can make a signature that
+// verifies under such a key, so it proves neither authority nor possession.
+var lowOrderPoints = []string{
+	strings.Repeat("00", 32),                                           // order 4
+	"01" + strings.Repeat("00", 31),                                    // order 1
+	"ec" + strings.Repeat("ff", 30) + "7f",                             // order 2
+	"ed" + strings.Repeat("ff", 30) + "7f",                             // order 4, y = p
+	"ee" + strings.Repeat("ff", 30) + "7f",                             // order 1, y = p + 1
+	"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", // order 8
+	"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", // order 8
+}
+
+// isLowOrder reports whether the 32-byte key pub is a low-order point.
+func isLowOrder(pub ed25519.PublicKey) bool {
+	y := bytes.Clone(pub)
+	y[31] &= 0x7f
+	return slices.Contains(lowOrderPoints, hex.EncodeToString(y))
 }
 
 // decodeCanonicalPub decodes a canonical standard base64 32-byte Ed25519

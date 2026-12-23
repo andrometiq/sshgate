@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +55,7 @@ func (kp testKeypair) signKeyset(rawPayload []byte) UpdateSig {
 const (
 	testHostFP  = "SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz"
 	otherHostFP = "SHA256:9999999999999999999999999999999999999999999"
+	testUser    = "deploy"
 	testNonce   = "AAECAwQFBgcICQoLDA0ODw"
 	testTS      = int64(1716100000)
 	testExp     = int64(1716100060)
@@ -82,6 +84,7 @@ func marshalPayloadRaw(t *testing.T, p UpdatePayload) []byte {
 	wire := wireUpdatePayload{
 		V:          p.V,
 		Host:       p.Host,
+		User:       p.User,
 		PrevSeq:    p.PrevSeq,
 		PrevDigest: p.PrevDigest,
 		Seq:        p.Seq,
@@ -119,6 +122,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		raw, err := BuildUpdatePayload(UpdatePayload{
 			V:          UpdatePayloadVersion,
 			Host:       testHostFP,
+			User:       testUser,
 			PrevSeq:    0,
 			PrevDigest: legacyDigest,
 			Seq:        1,
@@ -135,7 +139,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUpdateLine: %v", err)
 		}
-		next, err := VerifyUpdate(legacyKS, u, testNow, testSelfFPs)
+		next, err := VerifyUpdate(legacyKS, u, testNow, testSelfFPs, testUser)
 		if err != nil {
 			t.Fatalf("VerifyUpdate: %v", err)
 		}
@@ -156,6 +160,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		// Step 1: legacy {k1} -> seq 1 {k1, k2}, signed by k1 (authority) and k2 (possession).
 		raw1, err := BuildUpdatePayload(UpdatePayload{
 			Host:       testHostFP, // V==0 defaults to UpdatePayloadVersion
+			User:       testUser,
 			PrevSeq:    0,
 			PrevDigest: legacyDigest,
 			Seq:        1,
@@ -171,7 +176,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUpdateLine(1): %v", err)
 		}
-		ks1, err := VerifyUpdate(legacyKS, u1, testNow, testSelfFPs)
+		ks1, err := VerifyUpdate(legacyKS, u1, testNow, testSelfFPs, testUser)
 		if err != nil {
 			t.Fatalf("VerifyUpdate(1): %v", err)
 		}
@@ -187,6 +192,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		raw2, err := BuildUpdatePayload(UpdatePayload{
 			V:          UpdatePayloadVersion,
 			Host:       testHostFP,
+			User:       testUser,
 			PrevSeq:    1,
 			PrevDigest: d1,
 			Seq:        2,
@@ -202,7 +208,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUpdateLine(2): %v", err)
 		}
-		ks2, err := VerifyUpdate(ks1, u2, testNow, testSelfFPs)
+		ks2, err := VerifyUpdate(ks1, u2, testNow, testSelfFPs, testUser)
 		if err != nil {
 			t.Fatalf("VerifyUpdate(2): %v", err)
 		}
@@ -216,7 +222,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUpdateLine(2 both): %v", err)
 		}
-		if _, err := VerifyUpdate(ks1, u2Both, testNow, testSelfFPs); err != nil {
+		if _, err := VerifyUpdate(ks1, u2Both, testNow, testSelfFPs, testUser); err != nil {
 			t.Fatalf("VerifyUpdate(2 both): %v", err)
 		}
 	})
@@ -230,6 +236,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		raw, err := BuildUpdatePayload(UpdatePayload{
 			V:          UpdatePayloadVersion,
 			Host:       testHostFP,
+			User:       testUser,
 			PrevSeq:    1,
 			PrevDigest: d1,
 			Seq:        2,
@@ -245,7 +252,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUpdateLine: %v", err)
 		}
-		next, err := VerifyUpdate(ks1, u, testNow, testSelfFPs)
+		next, err := VerifyUpdate(ks1, u, testNow, testSelfFPs, testUser)
 		if err != nil {
 			t.Fatalf("VerifyUpdate(lease_add): %v", err)
 		}
@@ -263,6 +270,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		rawRetain, err := BuildUpdatePayload(UpdatePayload{
 			V:          UpdatePayloadVersion,
 			Host:       testHostFP,
+			User:       testUser,
 			PrevSeq:    2,
 			PrevDigest: d2,
 			Seq:        3,
@@ -278,7 +286,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUpdateLine(retain lease): %v", err)
 		}
-		ks3, err := VerifyUpdate(next, uRetain, testNow, testSelfFPs)
+		ks3, err := VerifyUpdate(next, uRetain, testNow, testSelfFPs, testUser)
 		if err != nil {
 			t.Fatalf("VerifyUpdate(retain lease): %v", err)
 		}
@@ -288,6 +296,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		rawPruneLease, err := BuildUpdatePayload(UpdatePayload{
 			V:          UpdatePayloadVersion,
 			Host:       testHostFP,
+			User:       testUser,
 			PrevSeq:    3,
 			PrevDigest: d3,
 			Seq:        4,
@@ -303,7 +312,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUpdateLine(prune lease): %v", err)
 		}
-		ks4, err := VerifyUpdate(ks3, uPruneLease, testNow, testSelfFPs)
+		ks4, err := VerifyUpdate(ks3, uPruneLease, testNow, testSelfFPs, testUser)
 		if err != nil {
 			t.Fatalf("VerifyUpdate(prune lease): %v", err)
 		}
@@ -318,6 +327,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		raw, err := BuildUpdatePayload(UpdatePayload{
 			V:          UpdatePayloadVersion,
 			Host:       testHostFP,
+			User:       testUser,
 			PrevSeq:    1,
 			PrevDigest: d1,
 			Seq:        2,
@@ -333,7 +343,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUpdateLine: %v", err)
 		}
-		next, err := VerifyUpdate(ks1, u, testNow, testSelfFPs)
+		next, err := VerifyUpdate(ks1, u, testNow, testSelfFPs, testUser)
 		if err != nil {
 			t.Fatalf("VerifyUpdate: %v", err)
 		}
@@ -348,6 +358,7 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 		raw, err := BuildUpdatePayload(UpdatePayload{
 			V:          UpdatePayloadVersion,
 			Host:       testHostFP,
+			User:       testUser,
 			PrevSeq:    1,
 			PrevDigest: d1,
 			Seq:        2,
@@ -364,11 +375,11 @@ func TestVerifyUpdate_Valid(t *testing.T) {
 			t.Fatalf("ParseUpdateLine: %v", err)
 		}
 		// Exact lower clock-skew boundary: now == ts - 30.
-		if _, err := VerifyUpdate(ks1, u, time.Unix(testTS-30, 0), testSelfFPs); err != nil {
+		if _, err := VerifyUpdate(ks1, u, time.Unix(testTS-30, 0), testSelfFPs, testUser); err != nil {
 			t.Fatalf("now == ts-30 should succeed: %v", err)
 		}
 		// Exact upper expiry boundary: now == exp - 1.
-		if _, err := VerifyUpdate(ks1, u, time.Unix(testTS+299, 0), testSelfFPs); err != nil {
+		if _, err := VerifyUpdate(ks1, u, time.Unix(testTS+299, 0), testSelfFPs, testUser); err != nil {
 			t.Fatalf("now == exp-1 should succeed: %v", err)
 		}
 	})
@@ -399,6 +410,7 @@ func TestVerifyUpdate_Refusals(t *testing.T) {
 		return UpdatePayload{
 			V:          UpdatePayloadVersion,
 			Host:       testHostFP,
+			User:       testUser,
 			PrevSeq:    cur.Seq,
 			PrevDigest: curDig,
 			Seq:        cur.Seq + 1,
@@ -426,7 +438,7 @@ func TestVerifyUpdate_Refusals(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUpdateLine: %v", err)
 		}
-		next, err := VerifyUpdate(cur, u, now, selfFPs)
+		next, err := VerifyUpdate(cur, u, now, selfFPs, testUser)
 		if err == nil {
 			if marker != "" {
 				t.Logf("MUTATION-EFFECT %s", marker)
@@ -633,12 +645,12 @@ func TestVerifyUpdate_Refusals(t *testing.T) {
 		sig1 := k1.signKeyset(raw)
 
 		// Nil cur keyset.
-		if _, err := VerifyUpdate(nil, Update{RawPayload: raw, Payload: p, Sigs: []UpdateSig{sig1}}, testNow, testSelfFPs); !errors.Is(err, ErrBadFormat) {
+		if _, err := VerifyUpdate(nil, Update{RawPayload: raw, Payload: p, Sigs: []UpdateSig{sig1}}, testNow, testSelfFPs, testUser); !errors.Is(err, ErrBadFormat) {
 			t.Fatalf("nil cur: err = %v; want ErrBadFormat", err)
 		}
 
 		// Duplicate kid passed directly to VerifyUpdate.
-		if _, err := VerifyUpdate(curSeq2, Update{RawPayload: raw, Payload: p, Sigs: []UpdateSig{sig1, sig1}}, testNow, testSelfFPs); !errors.Is(err, ErrBadFormat) {
+		if _, err := VerifyUpdate(curSeq2, Update{RawPayload: raw, Payload: p, Sigs: []UpdateSig{sig1, sig1}}, testNow, testSelfFPs, testUser); !errors.Is(err, ErrBadFormat) {
 			t.Fatalf("duplicate kid in VerifyUpdate: err = %v; want ErrBadFormat", err)
 		}
 
@@ -647,14 +659,14 @@ func TestVerifyUpdate_Refusals(t *testing.T) {
 		for i := range nineSigs {
 			nineSigs[i] = makeTestKeypair(byte(50 + i)).signKeyset(raw)
 		}
-		if _, err := VerifyUpdate(curSeq2, Update{RawPayload: raw, Payload: p, Sigs: nineSigs}, testNow, testSelfFPs); !errors.Is(err, ErrBadFormat) {
+		if _, err := VerifyUpdate(curSeq2, Update{RawPayload: raw, Payload: p, Sigs: nineSigs}, testNow, testSelfFPs, testUser); !errors.Is(err, ErrBadFormat) {
 			t.Fatalf("9 sigs in VerifyUpdate: err = %v; want ErrBadFormat", err)
 		}
 
 		// Mismatch between u.Payload and u.RawPayload.
 		tamperedPayload := p
 		tamperedPayload.Keys = []Key{k2.key(RoleSign)}
-		if _, err := VerifyUpdate(curSeq2, Update{RawPayload: raw, Payload: tamperedPayload, Sigs: []UpdateSig{sig1}}, testNow, testSelfFPs); !errors.Is(err, ErrBadFormat) {
+		if _, err := VerifyUpdate(curSeq2, Update{RawPayload: raw, Payload: tamperedPayload, Sigs: []UpdateSig{sig1}}, testNow, testSelfFPs, testUser); !errors.Is(err, ErrBadFormat) {
 			t.Fatalf("payload/raw mismatch: err = %v; want ErrBadFormat", err)
 		}
 	})
@@ -675,6 +687,7 @@ func TestParseUpdateLine_AndPayloadRefusals(t *testing.T) {
 	validRaw, err := BuildUpdatePayload(UpdatePayload{
 		V:          UpdatePayloadVersion,
 		Host:       testHostFP,
+		User:       testUser,
 		PrevSeq:    0,
 		PrevDigest: d0,
 		Seq:        1,
@@ -771,7 +784,7 @@ func TestParseUpdateLine_AndPayloadRefusals(t *testing.T) {
 
 	// Verify the G3 golden JSON in src/sigwire/context_test.go parses cleanly.
 	t.Run("payload/g3_golden_parses", func(t *testing.T) {
-		const g3Golden = `{"v":1,"host":"SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz","prev_seq":0,"prev_digest":"0000000000000000000000000000000000000000000000000000000000000000","seq":1,"ts":1716100000,"exp":1716100060,"nonce":"AAECAwQFBgcICQoLDA0ODw","keys":[{"kid":"93151626bd44c0d8","role":"sign","pub":"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="}]}`
+		const g3Golden = `{"v":1,"host":"SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz","user":"deploy","prev_seq":0,"prev_digest":"0000000000000000000000000000000000000000000000000000000000000000","seq":1,"ts":1716100000,"exp":1716100060,"nonce":"AAECAwQFBgcICQoLDA0ODw","keys":[{"kid":"93151626bd44c0d8","role":"sign","pub":"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="}]}`
 		got, err := ParseUpdatePayload([]byte(g3Golden))
 		if err != nil {
 			t.Fatalf("ParseUpdatePayload(g3Golden): %v", err)
@@ -802,13 +815,13 @@ func TestParseUpdateLine_AndPayloadRefusals(t *testing.T) {
 		{"bad_nonce_padding", strings.Replace(string(validRaw), testNonce, testNonce[:21]+"=", 1)},
 		{"zero_ts", strings.Replace(string(validRaw), fmt.Sprintf(`"ts":%d`, testTS), `"ts":0`, 1)},
 		{"zero_exp", strings.Replace(string(validRaw), fmt.Sprintf(`"exp":%d`, testExp), `"exp":0`, 1)},
-		{"zero_keys", fmt.Sprintf(`{"v":1,"host":%q,"prev_seq":0,"prev_digest":%q,"seq":1,"ts":%d,"exp":%d,"nonce":%q,"keys":[]}`,
+		{"zero_keys", fmt.Sprintf(`{"v":1,"host":%q,"user":"deploy","prev_seq":0,"prev_digest":%q,"seq":1,"ts":%d,"exp":%d,"nonce":%q,"keys":[]}`,
 			testHostFP, d0, testTS, testExp, testNonce)},
-		{"no_sign_key", fmt.Sprintf(`{"v":1,"host":%q,"prev_seq":0,"prev_digest":%q,"seq":1,"ts":%d,"exp":%d,"nonce":%q,"keys":[%s]}`,
+		{"no_sign_key", fmt.Sprintf(`{"v":1,"host":%q,"user":"deploy","prev_seq":0,"prev_digest":%q,"seq":1,"ts":%d,"exp":%d,"nonce":%q,"keys":[%s]}`,
 			testHostFP, d0, testTS, testExp, testNonce, keyJSON("lease", k1.pub))},
-		{"unknown_role", fmt.Sprintf(`{"v":1,"host":%q,"prev_seq":0,"prev_digest":%q,"seq":1,"ts":%d,"exp":%d,"nonce":%q,"keys":[%s]}`,
+		{"unknown_role", fmt.Sprintf(`{"v":1,"host":%q,"user":"deploy","prev_seq":0,"prev_digest":%q,"seq":1,"ts":%d,"exp":%d,"nonce":%q,"keys":[%s]}`,
 			testHostFP, d0, testTS, testExp, testNonce, keyJSON("admin", k1.pub))},
-		{"non_canonical_pub_in_update", fmt.Sprintf(`{"v":1,"host":%q,"prev_seq":0,"prev_digest":%q,"seq":1,"ts":%d,"exp":%d,"nonce":%q,"keys":[{"kid":%q,"role":"sign","pub":"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyB="}]}`,
+		{"non_canonical_pub_in_update", fmt.Sprintf(`{"v":1,"host":%q,"user":"deploy","prev_seq":0,"prev_digest":%q,"seq":1,"ts":%d,"exp":%d,"nonce":%q,"keys":[{"kid":%q,"role":"sign","pub":"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyB="}]}`,
 			testHostFP, d0, testTS, testExp, testNonce, wantLegacyKidGolden)},
 	}
 
@@ -831,6 +844,7 @@ func TestBuildUpdatePayload_AndEncodeUpdateLine_Errors(t *testing.T) {
 	validP := UpdatePayload{
 		V:          UpdatePayloadVersion,
 		Host:       testHostFP,
+		User:       testUser,
 		PrevSeq:    0,
 		PrevDigest: d0,
 		Seq:        1,
@@ -875,5 +889,182 @@ func TestBuildUpdatePayload_AndEncodeUpdateLine_Errors(t *testing.T) {
 	}
 	if _, err := EncodeUpdateLine([]byte(`{"bad":true}`), []UpdateSig{sig}); err == nil {
 		t.Fatal("EncodeUpdateLine accepted invalid payload")
+	}
+}
+
+// Two accounts of one host start from the same legacy key, so their digests are
+// equal and only the account tells their updates apart.
+func TestUpdateForAnotherAccountRefused(t *testing.T) {
+	t.Parallel()
+	k1, k2 := makeTestKeypair(1), makeTestKeypair(2)
+	current, err := FromLegacyPubKey(k1.pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := Digest(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := BuildUpdatePayload(UpdatePayload{
+		Host: testHostFP, User: testUser, PrevDigest: digest, Seq: 1, TS: testTS, Exp: testExp,
+		Nonce: testNonce, Keys: []Key{k1.key(RoleSign), k2.key(RoleSign)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := ParseUpdateLine(signAndEncodeRaw(t, raw, k1, k2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range []string{"root", "", "Deploy", testUser + "@example.com", testUser[:3]} {
+		if next, err := VerifyUpdate(current, update, testNow, testSelfFPs, account); next != nil || !errors.Is(err, ErrAccountMismatch) {
+			t.Errorf("as %q: %v, %v; want ErrAccountMismatch", account, next, err)
+		}
+	}
+	// The account comes last, so its refusal says that the rest is right.
+	if _, err := VerifyUpdate(current, update, testNow, []string{otherHostFP}, "root"); !errors.Is(err, ErrHostMismatch) {
+		t.Errorf("another host and account: %v, want ErrHostMismatch", err)
+	}
+	if _, err := VerifyUpdate(current, update, testNow, testSelfFPs, testUser); err != nil {
+		t.Errorf("the named account: %v", err)
+	}
+	// A caller that fills in Update itself cannot name another account.
+	update.Payload.User = "root"
+	if _, err := VerifyUpdate(current, update, testNow, testSelfFPs, "root"); !errors.Is(err, ErrBadFormat) {
+		t.Errorf("payload differs from the signed bytes: %v, want ErrBadFormat", err)
+	}
+}
+
+func TestUpdatePayloadRequiresUser(t *testing.T) {
+	t.Parallel()
+	payload := UpdatePayload{
+		V: UpdatePayloadVersion, Host: testHostFP, User: testUser, PrevDigest: strings.Repeat("0", DigestHexLen), Seq: 1,
+		TS: testTS, Exp: testExp, Nonce: testNonce, Keys: []Key{makeTestKeypair(1).key(RoleSign)},
+	}
+	for _, user := range []string{testUser, "user@example.com", strings.Repeat("u", sigwire.MaxUserLen)} {
+		payload.User = user
+		raw, err := BuildUpdatePayload(payload)
+		if err != nil {
+			t.Fatalf("%q: %v", user, err)
+		}
+		if parsed, err := ParseUpdatePayload(raw); err != nil || parsed.User != user {
+			t.Fatalf("%q parsed as %q, %v", user, parsed.User, err)
+		}
+	}
+	for _, user := range []string{"", "a b", `DOMAIN\user`, `a"b`, "a<b", "a\n", "é", strings.Repeat("u", sigwire.MaxUserLen+1)} {
+		payload.User = user
+		if _, err := BuildUpdatePayload(payload); !errors.Is(err, ErrBadFormat) {
+			t.Errorf("built with user %q: %v", user, err)
+		}
+		if _, err := ParseUpdatePayload(marshalPayloadRaw(t, payload)); !errors.Is(err, ErrBadFormat) {
+			t.Errorf("parsed with user %q: %v", user, err)
+		}
+	}
+	payload.User = testUser
+	raw := string(marshalPayloadRaw(t, payload))
+	const member = `"user":"` + testUser + `",`
+	for name, without := range map[string]string{
+		"missing": strings.Replace(raw, member, "", 1),
+		"null":    strings.Replace(raw, member, `"user":null,`, 1),
+		"twice":   strings.Replace(raw, member, member+member, 1),
+	} {
+		if _, err := ParseUpdatePayload([]byte(without)); without == raw || !errors.Is(err, ErrBadFormat) {
+			t.Errorf("%s: %v, want ErrBadFormat", name, err)
+		}
+	}
+}
+
+// Every encoding of a point whose order divides 8. The signature below is made
+// without any private key and verifies under each of them.
+func TestLowOrderKeysRefused(t *testing.T) {
+	t.Parallel()
+	forged := make([]byte, ed25519.SignatureSize) // R is the identity, S is 0
+	forged[0] = 1
+
+	trusted := makeTestKeypair(1)
+	current := &Keyset{Seq: 1, Keys: []Key{trusted.key(RoleSign)}}
+	currentDigest, err := Digest(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, encoding := range []string{
+		"0000000000000000000000000000000000000000000000000000000000000000",
+		"0100000000000000000000000000000000000000000000000000000000000000",
+		"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+		"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+	} {
+		for _, sign := range []byte{0, 0x80} {
+			pub, err := hex.DecodeString(encoding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pub[31] |= sign
+			seen[string(pub)] = true
+			name := hex.EncodeToString(pub)
+			key, err := NewKey(RoleSign, pub)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// An update that adds the key. Without the table it is accepted: the
+			// retained key signs, and the possession signature is the forged one.
+			update := UpdatePayload{
+				V: UpdatePayloadVersion, Host: testHostFP, User: testUser, PrevSeq: 1, PrevDigest: currentDigest,
+				Seq: 2, TS: testTS, Exp: testExp, Keys: []Key{trusted.key(RoleSign), key},
+			}
+			verifies := false
+			var raw []byte
+			for i := 0; i < 1000 && !verifies; i++ {
+				update.Nonce = fmt.Sprintf("%022d", i*10)
+				raw = marshalPayloadRaw(t, update)
+				verifies = ed25519.Verify(pub, sigwire.KeysetSigningBytes(raw), forged)
+			}
+			if !verifies {
+				t.Fatalf("%s: the forged signature never verifies, so this is no low-order key", name)
+			}
+			line := UpdateVerbPrefix + base64.RawURLEncoding.EncodeToString(raw)
+			signatures := []UpdateSig{trusted.signKeyset(raw), {Kid: key.Kid, Sig: forged}}
+			for _, signature := range signatures {
+				line += " " + signature.Kid + ":" + base64.RawURLEncoding.EncodeToString(signature.Sig)
+			}
+			if _, err := ParseUpdateLine(line); !errors.Is(err, ErrBadFormat) {
+				t.Errorf("%s: update line parsed: %v", name, err)
+			}
+			if next, err := VerifyUpdate(current, Update{RawPayload: raw, Payload: update, Sigs: signatures}, testNow, testSelfFPs, testUser); next != nil || !errors.Is(err, ErrBadFormat) {
+				t.Errorf("%s: update applied: %v", name, err)
+			}
+			if _, err := BuildUpdatePayload(update); !errors.Is(err, ErrBadFormat) {
+				t.Errorf("%s: update built: %v", name, err)
+			}
+
+			for _, role := range []string{"sign", "lease"} {
+				if _, _, err := Parse([]byte(docJSON(1, keyJSON("sign", trusted.pub), keyJSON(role, pub)))); !errors.Is(err, ErrBadFormat) {
+					t.Errorf("%s: document with it as a %s key loaded: %v", name, role, err)
+				}
+			}
+			if _, err := Digest(&Keyset{Seq: 1, Keys: []Key{key}}); !errors.Is(err, ErrBadFormat) {
+				t.Errorf("%s: digest made: %v", name, err)
+			}
+
+			// A legacy gate.pub still loads for commands, but no update starts
+			// from it: its digest cannot be made.
+			legacy, format, err := Parse(pub)
+			if err != nil || format != FormatLegacy {
+				t.Fatalf("%s: legacy file: %v", name, err)
+			}
+			if _, err := Digest(legacy); !errors.Is(err, ErrBadFormat) {
+				t.Errorf("%s: legacy digest made: %v", name, err)
+			}
+			if _, err := VerifyUpdate(legacy, Update{RawPayload: raw, Payload: update, Sigs: signatures}, testNow, testSelfFPs, testUser); !errors.Is(err, ErrBadFormat) {
+				t.Errorf("%s: update of a legacy low-order key: %v", name, err)
+			}
+		}
+	}
+	if len(seen) != 14 {
+		t.Fatalf("%d different encodings, want 14", len(seen))
 	}
 }

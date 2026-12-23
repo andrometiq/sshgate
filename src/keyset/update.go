@@ -40,6 +40,7 @@ const (
 type UpdatePayload struct {
 	V          int
 	Host       string
+	User       string // the account on Host whose gate.pub is replaced
 	PrevSeq    uint64
 	PrevDigest string
 	Seq        uint64
@@ -67,6 +68,7 @@ type Update struct {
 type wireUpdatePayload struct {
 	V          int       `json:"v"`
 	Host       string    `json:"host"`
+	User       string    `json:"user"`
 	PrevSeq    uint64    `json:"prev_seq"`
 	PrevDigest string    `json:"prev_digest"`
 	Seq        uint64    `json:"seq"`
@@ -79,6 +81,7 @@ type wireUpdatePayload struct {
 type rawUpdatePayload struct {
 	V          *int      `json:"v"`
 	Host       *string   `json:"host"`
+	User       *string   `json:"user"`
 	PrevSeq    *uint64   `json:"prev_seq"`
 	PrevDigest *string   `json:"prev_digest"`
 	Seq        *uint64   `json:"seq"`
@@ -92,8 +95,8 @@ type rawUpdatePayload struct {
 // of a SSHGATE_KEYSET update payload.
 //
 // Relative checks against the host's current keyset (prev_seq == cur.Seq,
-// prev_digest == Digest(cur), seq == prev_seq + 1, time bounds, host binding,
-// fixed roles, and signatures) are performed by VerifyUpdate.
+// prev_digest == Digest(cur), seq == prev_seq + 1, time bounds, host and
+// account binding, fixed roles, and signatures) are performed by VerifyUpdate.
 func ParseUpdatePayload(raw []byte) (UpdatePayload, error) {
 	if len(raw) == 0 {
 		return UpdatePayload{}, fmt.Errorf("%w: empty update payload", ErrBadFormat)
@@ -111,6 +114,9 @@ func ParseUpdatePayload(raw []byte) (UpdatePayload, error) {
 	}
 	if r.Host == nil || *r.Host == "" {
 		return UpdatePayload{}, fmt.Errorf("%w: missing or empty host", ErrBadFormat)
+	}
+	if r.User == nil || !sigwire.ValidUser(*r.User) {
+		return UpdatePayload{}, fmt.Errorf("%w: missing or invalid user", ErrBadFormat)
 	}
 	if r.PrevSeq == nil || *r.PrevSeq > MaxSeq {
 		return UpdatePayload{}, fmt.Errorf("%w: missing or out-of-range prev_seq", ErrBadFormat)
@@ -138,6 +144,7 @@ func ParseUpdatePayload(raw []byte) (UpdatePayload, error) {
 	return UpdatePayload{
 		V:          *r.V,
 		Host:       *r.Host,
+		User:       *r.User,
 		PrevSeq:    *r.PrevSeq,
 		PrevDigest: *r.PrevDigest,
 		Seq:        *r.Seq,
@@ -216,9 +223,9 @@ func ParseUpdateLine(line string) (Update, error) {
 	}, nil
 }
 
-// VerifyUpdate verifies u against the current keyset cur, gate clock now, and
-// this host's own SSH host-key fingerprints selfFPs, returning the validated
-// next Keyset on success.
+// VerifyUpdate verifies u against the current keyset cur, gate clock now, this
+// host's own SSH host-key fingerprints selfFPs, and account, the login name the
+// gate runs as, returning the validated next Keyset on success.
 //
 // Enforcement summary (§3.3):
 //   - cur must be a valid non-nil keyset (legacy Seq 0 or versioned Seq >= 1).
@@ -234,8 +241,10 @@ func ParseUpdateLine(line string) (Update, error) {
 //   - State binding: prev_seq == cur.Seq, prev_digest == Digest(cur), and
 //     seq == prev_seq + 1 <= MaxSeq.
 //   - Time window: ts - 30s <= now < exp and exp - ts <= 300s.
-//   - Host binding (checked last): payload.Host matches one of selfFPs.
-func VerifyUpdate(cur *Keyset, u Update, now time.Time, selfFPs []string) (*Keyset, error) {
+//   - Host binding (after the rest): payload.Host matches one of selfFPs.
+//   - Account binding (last): payload.User equals account. An empty account
+//     matches no update.
+func VerifyUpdate(cur *Keyset, u Update, now time.Time, selfFPs []string, account string) (*Keyset, error) {
 	curDigest, err := Digest(cur)
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid current keyset: %v", ErrBadFormat, err)
@@ -360,9 +369,12 @@ func VerifyUpdate(cur *Keyset, u Update, now time.Time, selfFPs []string) (*Keys
 		return nil, ErrValidityTooLong
 	}
 
-	// Host binding (last, after signature, state, and time checks).
+	// Host and account binding (last, after signature, state, and time checks).
 	if p.Host == "" || !containsFP(selfFPs, p.Host) {
 		return nil, ErrHostMismatch
+	}
+	if p.User != account {
+		return nil, ErrAccountMismatch
 	}
 
 	return &Keyset{
@@ -384,6 +396,9 @@ func BuildUpdatePayload(p UpdatePayload) ([]byte, error) {
 	}
 	if p.Host == "" {
 		return nil, fmt.Errorf("%w: empty host", ErrBadFormat)
+	}
+	if !sigwire.ValidUser(p.User) {
+		return nil, fmt.Errorf("%w: invalid user", ErrBadFormat)
 	}
 	if p.PrevSeq > MaxSeq {
 		return nil, fmt.Errorf("%w: prev_seq %d exceeds max %d", ErrBadFormat, p.PrevSeq, MaxSeq)
@@ -410,6 +425,7 @@ func BuildUpdatePayload(p UpdatePayload) ([]byte, error) {
 	wire := wireUpdatePayload{
 		V:          v,
 		Host:       p.Host,
+		User:       p.User,
 		PrevSeq:    p.PrevSeq,
 		PrevDigest: p.PrevDigest,
 		Seq:        p.Seq,
@@ -506,6 +522,7 @@ func containsFP(fps []string, want string) bool {
 func updatePayloadsEqual(a, b UpdatePayload) bool {
 	if a.V != b.V ||
 		a.Host != b.Host ||
+		a.User != b.User ||
 		a.PrevSeq != b.PrevSeq ||
 		a.PrevDigest != b.PrevDigest ||
 		a.Seq != b.Seq ||

@@ -43,6 +43,7 @@ type draftKey struct {
 type updateDraft struct {
 	V          int        `json:"v"`
 	Host       string     `json:"host"`
+	User       string     `json:"user"`
 	PrevSeq    uint64     `json:"prev_seq"`
 	PrevDigest string     `json:"prev_digest"`
 	Seq        uint64     `json:"seq"`
@@ -84,7 +85,7 @@ func draftAfter(t *testing.T, seq uint64, current []draftKey, keys ...draftKey) 
 	t.Helper()
 	now := time.Now().Unix()
 	return updateDraft{
-		V: 1, Host: testGateHostFP, PrevSeq: seq, PrevDigest: documentDigest(keysetDocument(t, seq, current...)),
+		V: 1, Host: testGateHostFP, User: testGateAccount, PrevSeq: seq, PrevDigest: documentDigest(keysetDocument(t, seq, current...)),
 		Seq: seq + 1, TS: now - 1, Exp: now + 240, Nonce: fmt.Sprintf("%022d", freshNonces.Add(1)), Keys: keys,
 	}
 }
@@ -387,6 +388,8 @@ func TestRefusedKeysetUpdateLeavesTheKeySetUnchanged(t *testing.T) {
 		{"other prev_seq", edited(func(u *updateDraft) { u.PrevSeq, u.Seq = 6, 7 }), keyset.ErrSeqMismatch},
 		{"other prev_digest", edited(func(u *updateDraft) { u.PrevDigest = strings.Repeat("0", 64) }), keyset.ErrDigestMismatch},
 		{"other host", edited(func(u *updateDraft) { u.Host = "SHA256:another" }), keyset.ErrHostMismatch},
+		{"other account", edited(func(u *updateDraft) { u.User = "root" }), keyset.ErrAccountMismatch},
+		{"no account", edited(func(u *updateDraft) { u.User = "" }), keyset.ErrBadFormat},
 		{"expired", edited(func(u *updateDraft) { u.TS -= 300; u.Exp = u.TS + 200 }), keyset.ErrExpired},
 		{"not yet valid", edited(func(u *updateDraft) { u.TS += 120; u.Exp = u.TS + 200 }), keyset.ErrNotYetValid},
 		{"window over 300 s", edited(func(u *updateDraft) { u.Exp = u.TS + 301 }), keyset.ErrValidityTooLong},
@@ -446,6 +449,34 @@ func TestRefusedKeysetUpdateLeavesTheKeySetUnchanged(t *testing.T) {
 			t.Fatalf("exit %d stderr %q", code, stderr)
 		}
 	})
+}
+
+// Two accounts of one host trust the same key and hold the same key set. An
+// update approved for one changes nothing in the other's gate dir.
+func TestKeysetUpdateForAnotherAccountChangesNothing(t *testing.T) {
+	dir, key := ledgerHost(t)
+	added := newSigner(t)
+	entry := keyOf(key, "sign")
+	before := mustRead(t, filepath.Join(dir, "gate.pub"))
+	line := draftAfter(t, 0, []draftKey{entry}, entry, keyOf(added, "sign")).line(t, key, added)
+	for _, account := range []string{"root", testGateAccount + "@example.com", ""} {
+		withEnv(t, "LOGNAME", account)
+		code, out, stderr := runWith(t, line)
+		if code != exitDataErr || out != "" || stderr != "gate: "+keyset.ErrAccountMismatch.Error()+"\n" {
+			t.Fatalf("as %q: exit %d stdout %q stderr %q, want 65", account, code, out, stderr)
+		}
+		if !bytes.Equal(mustRead(t, filepath.Join(dir, "gate.pub")), before) {
+			t.Fatalf("as %q: gate.pub changed", account)
+		}
+		rows := auditRecords(t, dir)
+		if last := rows[len(rows)-1]; last["approval_status"] != "denied" || last["exit_code"] != float64(exitDataErr) {
+			t.Fatalf("as %q: audit row = %v, want a denial", account, last)
+		}
+	}
+	withEnv(t, "LOGNAME", testGateAccount)
+	if code, _, stderr := runWith(t, line); code != exitOK {
+		t.Fatalf("as the approved account: exit %d stderr %q", code, stderr)
+	}
 }
 
 func TestKeysetUpdateNeverCreatesTheFirstKey(t *testing.T) {
@@ -632,6 +663,7 @@ func TestKeysetStatusLoadErrorNamesNoPath(t *testing.T) {
 	for name, breakIt := range map[string]func(t *testing.T, dir string){
 		"corrupt":           func(t *testing.T, dir string) { seedPub(t, dir, []byte("not a key"), 0o644) },
 		"insecure mode":     func(t *testing.T, dir string) { seedPub(t, dir, make([]byte, 32), 0o666) },
+		"low-order key":     func(t *testing.T, dir string) { seedPub(t, dir, make([]byte, 32), 0o644) },
 		"unknown gate path": func(t *testing.T, dir string) { withGateDirErr(t, errors.New("no "+dir)) },
 	} {
 		t.Run(name, func(t *testing.T) {

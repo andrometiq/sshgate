@@ -13,7 +13,10 @@ import (
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
-const keysetUpdateHost = "SHA256:x"
+const (
+	keysetUpdateHost = "SHA256:x"
+	keysetUpdateUser = "deploy"
+)
 
 // keysetUpdatePayload is the update that replaces current with next.
 func keysetUpdatePayload(t *testing.T, current *keyset.Keyset, next ...keyset.Key) []byte {
@@ -23,7 +26,7 @@ func keysetUpdatePayload(t *testing.T, current *keyset.Keyset, next ...keyset.Ke
 		t.Fatal(err)
 	}
 	payload, err := keyset.BuildUpdatePayload(keyset.UpdatePayload{
-		Host: keysetUpdateHost, PrevSeq: current.Seq, PrevDigest: digest, Seq: current.Seq + 1,
+		Host: keysetUpdateHost, User: keysetUpdateUser, PrevSeq: current.Seq, PrevDigest: digest, Seq: current.Seq + 1,
 		TS: st.T0.Unix(), Exp: st.T0.Unix() + 60, Nonce: "AAECAwQFBgcICQoLDA0ODw", Keys: next,
 	})
 	if err != nil {
@@ -44,7 +47,7 @@ func applyKeysetUpdate(t *testing.T, current *keyset.Keyset, payload []byte, sig
 	if err != nil {
 		t.Fatal(err)
 	}
-	return keyset.VerifyUpdate(current, update, st.T0, []string{keysetUpdateHost})
+	return keyset.VerifyUpdate(current, update, st.T0, []string{keysetUpdateHost}, keysetUpdateUser)
 }
 
 func TestSignKeysetUpdateDrivesARotation(t *testing.T) {

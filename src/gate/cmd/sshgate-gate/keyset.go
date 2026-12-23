@@ -29,7 +29,7 @@ const keysetLockSuffix = ".lock"
 //
 // The update is not in the nonce ledger: it names the state it replaces, so it
 // cannot apply twice.
-func handleKeysetUpdate(audit *gate.AuditLogger, pubPath, line string) int {
+func handleKeysetUpdate(audit *gate.AuditLogger, pubPath, line, account string) int {
 	refuse := func(code int, err error) int {
 		logf("%v", err)
 		auditNoExec(audit, line, "write", "denied", code)
@@ -59,7 +59,7 @@ func handleKeysetUpdate(audit *gate.AuditLogger, pubPath, line string) int {
 	if err != nil {
 		return refuse(exitSoftware, fmt.Errorf("derive host-key fingerprints: %w", err))
 	}
-	next, err := keyset.VerifyUpdate(current, update, time.Now(), selfHostFPs)
+	next, err := keyset.VerifyUpdate(current, update, time.Now(), selfHostFPs, account)
 	if err != nil {
 		return refuse(exitDataErr, err)
 	}

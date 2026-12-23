@@ -252,7 +252,7 @@ func run() (code int) {
 		if restoreDefaultTermination(ctx) {
 			return exitCancelled
 		}
-		return handleKeysetUpdate(audit, pubPath, raw)
+		return handleKeysetUpdate(audit, pubPath, raw, account)
 	}
 
 	// Decide whether the inbound line is signed.

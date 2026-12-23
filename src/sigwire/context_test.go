@@ -59,14 +59,14 @@ const (
 		"\x00\x00\x00\x00\x00\x00\x00\xd7" +
 		`{"cmd":"systemctl restart nginx","ts":1716100000,"exp":1716100060,"nonce":"AAECAwQFBgcICQoLDA0ODw","host":"SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz","v":2,"ctx":"exec","kid":"93151626bd44c0d8","user":"deploy"}`
 
-	// fixedKeysetPayloadJSON is a representative 334-byte (0x014e) SSHGATE_KEYSET
+	// fixedKeysetPayloadJSON is a representative 350-byte (0x015e) SSHGATE_KEYSET
 	// update payload JSON document.
-	fixedKeysetPayloadJSON = `{"v":1,"host":"SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz","prev_seq":0,"prev_digest":"0000000000000000000000000000000000000000000000000000000000000000","seq":1,"ts":1716100000,"exp":1716100060,"nonce":"AAECAwQFBgcICQoLDA0ODw","keys":[{"kid":"93151626bd44c0d8","role":"sign","pub":"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="}]}`
+	fixedKeysetPayloadJSON = `{"v":1,"host":"SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz","user":"deploy","prev_seq":0,"prev_digest":"0000000000000000000000000000000000000000000000000000000000000000","seq":1,"ts":1716100000,"exp":1716100060,"nonce":"AAECAwQFBgcICQoLDA0ODw","keys":[{"kid":"93151626bd44c0d8","role":"sign","pub":"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="}]}`
 
 	// wantKeysetSigningBytes is:
-	//   "sshgate-sig\x00keyset-v2\x00" || u64be(334 = 0x014e) || fixedKeysetPayloadJSON
+	//   "sshgate-sig\x00keyset-v2\x00" || u64be(350 = 0x015e) || fixedKeysetPayloadJSON
 	wantKeysetSigningBytes = "sshgate-sig\x00keyset-v2\x00" +
-		"\x00\x00\x00\x00\x00\x00\x01\x4e" +
+		"\x00\x00\x00\x00\x00\x00\x01\x5e" +
 		fixedKeysetPayloadJSON
 )
 
