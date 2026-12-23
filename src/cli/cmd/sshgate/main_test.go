@@ -247,6 +247,7 @@ func TestDocsCLISubcommandsExist(t *testing.T) {
 		"xfer-register": true,
 		"xfer-rotate":   true,
 		"xfer-status":   true,
+		"keyset":        true,
 		"help":          true,
 		"-h":            true,
 		"--help":        true,
@@ -277,7 +278,7 @@ func TestDocsCLISubcommandsExist(t *testing.T) {
 			sub := m[1]
 			if !known[sub] {
 				rel, _ := filepath.Rel(root, p)
-				t.Errorf("%s references unknown CLI subcommand `sshgate %s` (valid: pubkey, add, revoke, xfer-register, xfer-rotate, xfer-status, help)", rel, sub)
+				t.Errorf("%s references unknown CLI subcommand `sshgate %s` (valid: pubkey, add, revoke, xfer-register, xfer-rotate, xfer-status, keyset, help)", rel, sub)
 			}
 		}
 	}

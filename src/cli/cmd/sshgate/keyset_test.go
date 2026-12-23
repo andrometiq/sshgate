@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
@@ -22,7 +26,7 @@ func TestKeysetArguments(t *testing.T) {
 	var got *call
 	keysetCommandFn = func(_ context.Context, c tools.KeysetCeremony, verb string, force bool) int {
 		got = &call{verb, force}
-		if r := c.Runner; r == nil || r.Servers == nil || r.SSH == nil || r.Phased == nil || r.Approvals == nil || c.SigningKeys == nil || c.Out == nil ||
+		if r := c.Runner; r == nil || r.Servers == nil || r.Phased == nil || r.Approvals == nil || c.SigningKeys == nil || c.Out == nil ||
 			c.GatePubPath != filepath.Join(root, "sshgate", "pubkey-distrib", "gate.pub") {
 			t.Errorf("incomplete ceremony %+v", c)
 		}
@@ -55,6 +59,36 @@ func TestKeysetArguments(t *testing.T) {
 	}
 	if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
 		t.Errorf("wrote %v, %v", left, err)
+	}
+}
+
+// The question goes to the socket of the environment, and the answer comes back.
+func TestSigningKeysAsksTheSocket(t *testing.T) {
+	const answer = `{"approval_proto":1,"ok":true,"signing_keys":{"active":"YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="}}` + "\n"
+	socket := filepath.Join(t.TempDir(), "s")
+	t.Setenv("SSHGATE_SIGNER_SOCK", socket)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	asked := make(chan string, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		asked <- line
+		_, _ = io.WriteString(conn, answer)
+	}()
+	keys, err := signingKeys(t.Context())
+	if err != nil || keys.Active != "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=" {
+		t.Fatalf("signingKeys = %+v, %v", keys, err)
+	}
+	if line := <-asked; !strings.Contains(line, `"signing_keys_v2"`) {
+		t.Errorf("asked %q", line)
 	}
 }
 

@@ -110,6 +110,9 @@ func accountDenial(alias string, entry registry.Entry, account string) (*Denial,
 		return nil, nil
 	}
 	denial := newDenial(VerdictAccountMismatch)
+	if account == "" {
+		denial.Summary = "The server doesn't tell its gate which account this is, so the gate accepts no signed commands for it."
+	}
 	cause, remedy := accountMismatch(alias, entry, account)
 	if remedy == "" {
 		denial.HowTo = []string{cause}
@@ -129,8 +132,8 @@ func accountMismatch(alias string, entry registry.Entry, account string) (cause,
 		return "The server calls this account by a name that SSHGate can't register. v0.4 can't run writes there: use another account.", ""
 	}
 	return fmt.Sprintf("The server calls this account %q, but SSHGate has it registered as %q.", account, entry.User),
-		fmt.Sprintf("remove %s from servers.json and run \"sshgate add %s %s@%s:%d\". The gate on the server stays as it is.",
-			alias, alias, account, entry.Host, entry.Port)
+		fmt.Sprintf("remove %s from servers.json and run \"sshgate add %s %s@%s:%d\". The gate on the server stays as it is. If %q is not a login name on the server, its SSH configuration sets LOGNAME: have that setting removed instead.",
+			alias, alias, account, entry.Host, entry.Port, account)
 }
 
 func (r *Runner) invalidateCap(alias string) {

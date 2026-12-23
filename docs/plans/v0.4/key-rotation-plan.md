@@ -427,7 +427,7 @@ The first row that matches is the class:
 | Works in | S1, S2 | every state | S2, S3 |
 | Changes hosts | S1: *active* and *other* get the missing key. S2: *other* gets B | none | *both*: remove the key in slot `old` |
 | Taps | 1 per 32 hosts and per direction | 0 | 1 per 32 hosts |
-| Exit 0 when | S1: all *both*. S2: all *both* or *active* | not S1, and all *both* or *active* | all *active* |
+| Exit 0 when | S1: all *both*, and B's private half is usable. S2: all *both* or *active* | not S1, and all *both* or *active* | all *active* |
 
 Otherwise exit 1 with the list of what is left and why. Usage errors exit 2. In a state where a command doesn't
 work, it says so, prints the command that comes next, and exits 1. The approver sees a fixed reason: `sshgate
@@ -446,7 +446,7 @@ Then run: sshgate keyset init
   may still accept the retired key. Run "sshgate keyset prune" first: after --rotate-key=new this signer can no
   longer remove it.`
 - **`init`, all ready:** `Next: sshgate keyset switch`. If B's private half is damaged or gone, the text for
-  giving up the new key (below).
+  giving up the new key (below), and exit 1: the rotation can't go on with B.
 - **`switch`, S1:** the hosts that are not *both*, then `--rotate-key=use-next`, the restart command and `sshgate
   keyset switch`. It prints them even when hosts are missing, so that one dead machine can't block a rotation, and
   says what the missing ones lose:
@@ -466,7 +466,8 @@ Then run: sshgate keyset init
 - **`prune`, S2, all done:** `checked: <N> servers in <registry path>: <aliases>. Run "sshgate keyset prune" on
   every other machine that uses this signer first. Then destroy the old key:` and the `--rotate-key=destroy-old`
   commands. Then: `After that, take a new backup of the signer's state and delete older ones: they still hold the
-  old key.` In S3: `No server accepts the retired key.`
+  old key.` In S3: `No server accepts the retired key. If its private key file is still on the signer's
+  machine, --rotate-key=destroy-old there removes it.` A private half that the signer can't read counts as S3.
 - **`prune --force-prune`, S2:** first a normal prune. Then the same text, although hosts are missing, under two
   lists. The flag changes only what is printed. The CLI never deletes a key.
   - *other*: `These servers will need re-keying by hand once the old key is gone: over your own admin access,
@@ -509,8 +510,10 @@ The existing synchronous coordinator (`src/mcp/tools/sync.go:185-219`), with the
 codes only add the reason. This is the lost-answer rule of GNK §3.3: at the target, it is applied; at the old
 state, the next run asks for a fresh update; anything else is reported.
 
-An abort status ends the batch (§2.2). Untouched hosts are listed as not done, and the next run covers them with
-one more tap. The probe just before Submit makes this rare.
+An abort status ends the batch (§2.2). The same run then names the host that ended it and asks once more for the
+hosts after it that the new probe still finds ready. The host that ended the batch is not asked for again in that run,
+so each approval settles at least one host. Otherwise a host that answers the probe and drops the change would keep
+its whole batch from it, on every run. A declined or expired approval still ends the command.
 
 ### 3.9 The account in envelope v2
 
@@ -667,7 +670,9 @@ No text says that nothing ran: a signed step's stderr is not evidence for that.
   - It can remove an alias from `servers.json`, so that `prune` misses that host. Destroying A then costs that
     host its writes, not its integrity. That is why the last text names every alias it checked.
   - It can replace the staged `gate.pub`. That residual exists today.
-- **A compromised host** can lie about its own state. That affects only itself.
+- **A compromised host** can lie about its own state. That affects only itself. It can also answer the probe and then
+  drop the change, which ends the batch: that costs one more approval for the hosts after it, and keeps none of them
+  from the change (§3.8).
 - **A compromised hosted server** holds the active key, which every host trusts. Its key report can stage a
   foreign key on the client, and new servers would then trust that one. This gives it nothing it lacks. After a
   rotation away from it, such a server shows as *foreign*.
@@ -1017,8 +1022,8 @@ package: stop and say why before going on.
   running one. A locked signer still answers and checks; only the signature is refused.
 - **R9, low-order keys are refused before a human is asked.** The check at Submit also builds each host's payload, which
   applies the rule of §3.10. The parser of the command doesn't know that rule.
-- **R11, what ends a batch.** An unreachable host, a lost answer or a wrong receipt does, and the hosts after it wait for
-  the next run and its approval. Every other exit than 0 is `failed`, not only 65, 70 and 77, and the batch goes on.
+- **R11, what ends a batch.** An unreachable host, a lost answer or a wrong receipt does, and the hosts after it get
+  one more approval in the same run (§3.8). Every other exit than 0 is `failed`, not only 65, 70 and 77, and the batch goes on.
 - **R11, the client checks the signatures too.** §3.8 left that to the gate. The client runs `keyset.VerifyUpdate` on each
   line before anything is sent.
 - **R11, the 610 s start just before Submit,** so a slow Submit shortens the time that is left for the hosts.

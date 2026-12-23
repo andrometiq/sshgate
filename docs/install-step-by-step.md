@@ -966,10 +966,13 @@ asks for no approval, so use it to see where you are.
 
    You approve one card per 32 servers. It says `SIGNING KEY CHANGE`. Approve it
    only if the key after `ADD key:` is one of the two from step 1. A server that
-   answers with an error doesn't stop the others. One that can't be reached, or
-   whose answer is lost, ends that approval's batch: run the command again, and
-   the servers that are left need one more approval. It is done (exit 0) when every
-   server `accepts both keys`.
+   answers with an error doesn't stop the others. One that drops out during the
+   change, or whose answer is lost, ends that approval's batch. The command says
+   which one it was and asks for one more approval for the servers after it.
+   It is done (exit 0) when every server `accepts both keys` and the signer can still
+   read the new key. Otherwise it lists the servers that are not done and why: run it
+   again for them. If a server never takes the change, go on without it: step 3 says
+   what it loses.
 3. **Switch the key files.** First run `sshgate keyset switch` on each client
    machine. It lists the servers that are not ready and what they lose, and ends with
    exit 1 because the switch is still to do. Then, on the signer's machine:
@@ -1010,7 +1013,11 @@ asks for no approval, so use it to see where you are.
    sshgate keyset prune
    ```
 
-   Again one card per 32 servers. The key after `REMOVE key:` must be the old one.
+   Again one card per 32 servers, and one more after a server that ends a batch. The
+   key after `REMOVE key:` must be the old one. A server that never takes the change
+   stays on the list as not done and goes on accepting the old key: if you don't
+   know why, treat it as compromised. `sshgate keyset prune --force-prune` prints how
+   to finish without it.
    It is done (exit 0) when every server `accepts only the active key`. It then
    names every server that it checked. **Compare that list with the servers you
    know:** a server missing from `servers.json` was not checked.
@@ -1050,8 +1057,9 @@ Read-only servers have no signing key and are skipped.
 ### When something went wrong
 
 - **The new key file is damaged or lost after `init`.** The old key signs, and
-  writes go on. Until `destroy-next` has run, the signer refuses to take a damaged
-  new key off a server. In this order:
+  writes go on. `sshgate keyset init` says so and ends with exit 1. Until
+  `destroy-next` has run, the signer refuses to take a damaged new key off a server.
+  In this order:
   1. `--rotate-key=destroy-next` on the signer's machine (no restart);
   2. `sshgate keyset prune` on each client machine;
   3. start again at step 1.

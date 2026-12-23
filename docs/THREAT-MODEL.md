@@ -748,7 +748,11 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     installs, and a server added after that trusts the agent's key. `add`
     compares the file with the signer's current key, but goes on if the signer
     does not answer.
-  - **A compromised server** can lie about its keys. That affects only itself.
+  - **A compromised server** can lie about its keys. That affects only itself. It
+    can also answer the check and then drop the change, which ends that approval's
+    batch. The command names it and asks again for the servers after it, so each
+    such server costs one more approval and keeps no other server from the change.
+    It is listed as not done: it can go on accepting the old key.
   - **A compromised hosted signer** holds the key that every server trusts. It can
     also name a foreign key as its own, which `sshgate add` then installs on new
     servers. That gives it nothing that it lacks. After a move to another signer,

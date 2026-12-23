@@ -46,16 +46,10 @@ const (
 )
 
 // SigningKeys is the signer's answer about its keys. All of it is public.
-type SigningKeys struct {
-	Active       string `json:"active"`                  // standard base64, 32 bytes
-	Other        string `json:"other,omitempty"`         // the second key; a destroyed one stays named
-	OtherSlot    string `json:"other_slot,omitempty"`    // "next" or "old"
-	OtherPrivate bool   `json:"other_private,omitempty"` // Other can sign
-	Restart      bool   `json:"restart,omitempty"`       // the key on disk is not Active
-}
+type SigningKeys = approvalwire.SigningKeys
 
 // KeysetCeremony is what one `sshgate keyset` command works with. Runner needs
-// Servers, SSH, Phased and Approvals.
+// Servers, Phased and Approvals.
 type KeysetCeremony struct {
 	Runner      *Runner
 	SigningKeys func(context.Context) (SigningKeys, error)
@@ -111,13 +105,12 @@ func KeysetCommand(ctx context.Context, ceremony KeysetCeremony, verb string, fo
 	c := &keysetRun{KeysetCeremony: ceremony}
 	var err error
 	if c.answer, err = c.SigningKeys(ctx); err != nil {
-		var wire *approvalwire.WireError
-		if errors.Is(err, approvalwire.ErrSignerIncompatible) || errors.As(err, &wire) && wire.Code == approvalplan.CodeNotFound {
-			c.say("The signer is older than v0.4 and can't replace its key. Update the signer, then run this command again.")
-			return 1
-		}
-		c.say("The signer did not say which keys it has: %s", capability.BoundError(err.Error()))
-		c.say("No server was asked or changed. Check the signer, then run this command again.")
+		c.say("%s", signingKeysRefusal(err))
+		c.say("No server was asked or changed.")
+		return 1
+	}
+	if c.answer.Unusable {
+		c.say("The signer can't read its key file. Don't restart it: it would not start. Repair the file or put it back from the backup, then run this command again.")
 		return 1
 	}
 	if c.answer.Restart {
@@ -162,9 +155,32 @@ func KeysetCommand(ctx context.Context, ceremony KeysetCeremony, verb string, fo
 	return 2
 }
 
+// signingKeysRefusal says why the signer did not name its keys, and what to do.
+// An older hosted signer is ErrSignerIncompatible around a WireError, so that
+// comes first.
+func signingKeysRefusal(err error) string {
+	var wire *approvalwire.WireError
+	switch {
+	case errors.Is(err, approvalwire.ErrSignerIncompatible) && errors.As(err, &wire):
+		// The forwarder on this machine answered: it knows the request.
+		return "The signer server is older than v0.4 and can't replace its key. Update the signer server, then run this command again."
+	case errors.Is(err, approvalwire.ErrSignerIncompatible):
+		return "The signer is older than v0.4 and can't replace its key. Update the signer, then run this command again."
+	case !errors.As(err, &wire):
+	case wire.Code == approvalplan.CodeNotFound:
+		return "This login isn't allowed to use the signer. Add its uid to allowed_uids in the signer's config and restart the signer, then run this command again."
+	case wire.Code == approvalplan.CodeInvalidRequest:
+		return "Key rotation is off: the signer doesn't know the file of its signing key. Set it (key under [paths], or --signing-key-file on a signer server) and restart the signer, then run this command again."
+	case wire.Code == approvalplan.CodeLifecycleUnavailable:
+		return "The signer runs without its approval store or without an Ed25519 signing key. Its log says why. Fix that, then run this command again."
+	}
+	return "The signer did not say which keys it has: " + capability.BoundError(err.Error()) + ". Check the signer, then run this command again."
+}
+
 func (c *keysetRun) say(format string, args ...any) { fmt.Fprintf(c.Out, format+"\n", args...) }
 
-// readSignerAnswer checks the keys as a gate would and finds the state.
+// readSignerAnswer checks the keys as a gate would, which refuses more than
+// approvalwire does, and finds the state.
 func (c *keysetRun) readSignerAnswer() error {
 	set := &keyset.Keyset{Seq: 1}
 	for _, text := range []string{c.answer.Active, c.answer.Other} {
@@ -172,14 +188,10 @@ func (c *keysetRun) readSignerAnswer() error {
 			break
 		}
 		public, err := base64.StdEncoding.DecodeString(text)
-		if err != nil || base64.StdEncoding.EncodeToString(public) != text {
-			return errors.New("a key is not base64")
-		}
-		key, err := keyset.NewKey(keyset.RoleSign, public)
 		if err != nil {
 			return err
 		}
-		set.Keys = append(set.Keys, key)
+		set.Keys = append(set.Keys, keyset.Key{Kid: sigwire.KeyID(public), Role: keyset.RoleSign, Pub: public})
 	}
 	if _, err := set.Digest(); err != nil {
 		return err
@@ -255,11 +267,30 @@ func (c *keysetRun) probeKeysets(ctx context.Context, hosts []*keysetHost) {
 			defer func() { <-slots }()
 			ctx, cancel := context.WithTimeout(ctx, keysetProbeTimeout)
 			defer cancel()
-			stdout, _, exit, err := c.Runner.SSH.Run(ctx, h.entry.Host, h.entry.User, h.entry.Port, keyset.StatusVerb)
-			c.classifyKeyset(h, stdout, exit, err)
+			stdout, stderr := &keysetAnswer{tooLong: cancel}, &keysetAnswer{tooLong: cancel}
+			exit, err := c.Runner.Phased.RunPhasedTo(ctx, h.entry.Host, h.entry.User, h.entry.Port, keyset.StatusVerb, nil, nil, stdout, stderr)
+			if max(stdout.kept.Len(), stderr.kept.Len()) > capability.MaxWireLineBytes {
+				err = fmt.Errorf("it answered the check with more than %d bytes", capability.MaxWireLineBytes)
+			}
+			c.classifyKeyset(h, stdout.kept.Bytes(), exit, err)
 		})
 	}
 	wg.Wait()
+}
+
+// keysetAnswer keeps one byte more than a server may answer and drops the rest:
+// a compromised server can send without end. tooLong then ends the read.
+type keysetAnswer struct {
+	kept    bytes.Buffer
+	tooLong func()
+}
+
+func (a *keysetAnswer) Write(p []byte) (int, error) {
+	a.kept.Write(p[:min(len(p), capability.MaxWireLineBytes+1-a.kept.Len())])
+	if a.kept.Len() > capability.MaxWireLineBytes {
+		a.tooLong()
+	}
+	return len(p), nil
 }
 
 // classifyKeyset sets h's class from its answer; the first class that fits
@@ -286,7 +317,7 @@ func (c *keysetRun) classifyKeyset(h *keysetHost, stdout []byte, exit int, err e
 	case exit == 77:
 		is(keysetOldGate, "gate is older than v0.4: update it first (sshgate.update_gate)")
 		return
-	case exit == 0 && (len(stdout) > capability.MaxWireLineBytes || json.Unmarshal(stdout, &status) != nil), exit != 0 && exit != 70:
+	case exit == 0 && json.Unmarshal(stdout, &status) != nil, exit != 0 && exit != 70:
 		is(keysetUnreachable, unreadable)
 		return
 	case exit == 70, status.Format == keyset.FormatAbsent:
@@ -458,11 +489,14 @@ func (c *keysetRun) keysetInit(ctx context.Context) int {
 	case !c.answer.OtherPrivate:
 		c.say("The new key's private half is damaged or gone, so the rotation can't go on with it.")
 		c.sayGiveUp()
+		return 1
 	case len(left) == 0:
 		c.say("Next: sshgate keyset switch")
 	default:
 		if c.state == rotationReady {
-			c.say(`A server that stays away does not block the rotation: "sshgate keyset switch" says what it loses.`)
+			c.say(`A server that stays away, or never takes the change, does not block the rotation: "sshgate keyset switch" says what it loses.`)
+		} else {
+			c.say(`A server that never takes the change does not block the rotation: "sshgate keyset prune --force-prune" prints how to finish without it.`)
 		}
 		c.say("Then run: sshgate keyset init")
 	}
@@ -566,9 +600,10 @@ func (c *keysetRun) keysetPrune(ctx context.Context, force bool) int {
 		c.sayDestroyOld()
 	case len(left) == 0:
 		c.say("checked: %d servers in %s: %s", len(c.hosts), c.Runner.Servers.Path(), keysetNames(c.hosts))
-		c.say("No server accepts the retired key.")
+		// A private half that the signer can't read counts as destroyed.
+		c.say("No server accepts the retired key. If its private key file is still on the signer's machine, --rotate-key=destroy-old there removes it.")
 	case c.state == rotationSwitched:
-		c.say(`If one of them is gone for good, "sshgate keyset prune --force-prune" prints how to finish without it.`)
+		c.say(`If one of them is gone for good, or never takes the change, "sshgate keyset prune --force-prune" prints how to finish without it.`)
 		if len(c.keysetsOf(keysetOther)) > 0 {
 			c.say(`Then run: sshgate keyset init`)
 			break
@@ -627,8 +662,10 @@ func (c *keysetRun) keysetJob(hosts []*keysetHost, key ed25519.PublicKey, add bo
 
 // changeKeysets adds key to hosts, or removes it, with one approval per 32
 // hosts. After each it asks those hosts again: their answer is the result, and
-// a step's own ending only gives the reason. It is false once an approval ended
-// with nothing sent; the rest is then not asked for.
+// a step's own ending only gives the reason. A host can end the batch by
+// dropping its change; the hosts after it then get an approval of their own, so
+// that it can't keep a key on them. It is false once an approval ended with
+// nothing sent; the rest is then not asked for.
 func (c *keysetRun) changeKeysets(ctx context.Context, hosts []*keysetHost, key ed25519.PublicKey, add bool) bool {
 	doing, want := "remove", keysetActive
 	if add {
@@ -643,29 +680,40 @@ func (c *keysetRun) changeKeysets(ctx context.Context, hosts []*keysetHost, key 
 		return err != nil
 	})
 	for batch := range slices.Chunk(hosts, approvalplan.MaxSteps) {
-		job, err := c.keysetJob(batch, key, add)
-		if err != nil {
-			c.say("No approval was asked for: %s", capability.BoundError(err.Error()))
-			return false
-		}
-		c.say("Asking for approval: %s key %s on %d server(s): %s", doing, base64.StdEncoding.EncodeToString(key), len(batch), keysetNames(batch))
-		c.say("Approve it only if the card shows this key. Waiting...")
-		res := job.execute(ctx)
-		c.probeKeysets(ctx, batch)
-		var changed []*keysetHost
-		for i, h := range batch {
-			h.why = ""
-			if h.class == want {
-				changed = append(changed, h)
-			} else if res.run != nil {
-				h.why = keysetStepEnding(res.run, i)
+		for len(batch) > 0 {
+			job, err := c.keysetJob(batch, key, add)
+			if err != nil {
+				c.say("No approval was asked for: %s", capability.BoundError(err.Error()))
+				return false
 			}
-		}
-		c.say("Checked again, %s: %s (%d of %d)", want, keysetNames(changed), len(changed), len(batch))
-		c.say("")
-		if res.run == nil {
-			c.say("The approval did not go through: %s", keysetApprovalEnding(res))
-			return false
+			c.say("Asking for approval: %s key %s on %d server(s): %s", doing, base64.StdEncoding.EncodeToString(key), len(batch), keysetNames(batch))
+			c.say("Approve it only if the card shows this key. Waiting...")
+			ready := batch[0].class // of every host in hosts
+			res := job.execute(ctx)
+			c.probeKeysets(ctx, batch)
+			var changed []*keysetHost
+			for i, h := range batch {
+				if h.class == want {
+					changed = append(changed, h)
+				} else if res.run != nil {
+					h.why = keysetStepEnding(res.run, i)
+				}
+			}
+			c.say("Checked again, %s: %s (%d of %d)", want, keysetNames(changed), len(changed), len(batch))
+			c.say("")
+			if res.run == nil {
+				c.say("The approval did not go through: %s", keysetApprovalEnding(res))
+				return false
+			}
+			sent := slices.IndexFunc(res.run.Steps, func(s jobplan.StepExecution) bool { return s.Result.Status == "" })
+			if sent < 1 {
+				break
+			}
+			ended := batch[sent-1]
+			batch = slices.DeleteFunc(slices.Clone(batch[sent:]), func(h *keysetHost) bool { return h.class != ready })
+			if len(batch) > 0 {
+				c.say("%s ended this batch, so the servers after it did not get the change. Asking for them again.", ended.name)
+			}
 		}
 	}
 	return true

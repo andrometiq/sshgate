@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -13,11 +12,9 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
-// signingKeys asks the signer for its keys. The client call for the request
-// signing_keys_v2 comes with step R10 of v0.4 slice 2b; until it is connected
-// here, "keyset" stops and "add" goes on without the check.
-var signingKeys = func(context.Context) (tools.SigningKeys, error) {
-	return tools.SigningKeys{}, errors.New("this build of sshgate can't ask the signer for its keys yet")
+// signingKeys asks the signer for its keys. Tests replace it.
+var signingKeys = func(ctx context.Context) (tools.SigningKeys, error) {
+	return (&sign.ApprovalClient{SocketPath: signerSockPath()}).SigningKeys(ctx)
 }
 
 // keysetCommandFn is the test seam for runKeyset.
@@ -59,7 +56,7 @@ func runKeyset(args []string) int {
 	}
 	client := &ssh.Client{KeyPath: cfg.SSHGateKeyPath, KnownHostsPath: cfg.KnownHostsPath, Timeout: 30 * time.Second}
 	return keysetCommandFn(context.Background(), tools.KeysetCeremony{
-		Runner: &tools.Runner{Servers: servers, SSH: client, Phased: client,
+		Runner: &tools.Runner{Servers: servers, Phased: client,
 			Approvals: &sign.ApprovalClient{SocketPath: signerSockPath()}, SignerSockPath: signerSockPath()},
 		SigningKeys: cfg.SigningKeys,
 		GatePubPath: cfg.GatePubPath,
