@@ -101,7 +101,7 @@ func enrollAdded(cfg tools.ProvisionConfig, out tools.ProvisionOutput) {
 	}
 	ending := tools.AddedNotDone
 	if ceremony, err := serversCeremony(cfg); err != nil {
-		fmt.Fprintf(os.Stdout, "Not on the signer's list: %v\nTo enroll it later: sshgate servers enroll %s\n", err, out.Alias)
+		fmt.Fprintf(os.Stdout, "The signer's list was not read: %v\nTo enroll it later: sshgate servers enroll %s\n", err, out.Alias)
 	} else {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()

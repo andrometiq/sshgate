@@ -23,10 +23,12 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/lineframe"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
+	"github.com/karthikeyan5/sshgate/src/approvalreview"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/hostkey"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	"github.com/karthikeyan5/sshgate/src/redact/rules"
 	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
@@ -48,12 +50,13 @@ type listSigner struct {
 	// "Get"), or loses its answer with errDrop.
 	answer func(kind string, n int) error
 
-	records map[string]*enrollRecord
-	cards   []ap.EnrollServers // as the person sees them
-	drafts  []ap.ApprovalDraft
-	asked   [][]aw.ServerQuery
-	calls   []string
-	next    ap.ApprovalDraft // the draft of the submit that is being answered
+	records  map[string]*enrollRecord
+	cards    []ap.EnrollServers // as the person sees them
+	warnings [][]string         // of each card
+	drafts   []ap.ApprovalDraft
+	asked    [][]aw.ServerQuery
+	calls    []string
+	next     ap.ApprovalDraft // the draft of the submit that is being answered
 }
 
 type cardVerdict int
@@ -254,12 +257,26 @@ func (s *listSigner) submit(d ap.ApprovalDraft) error {
 	if err != nil {
 		return err
 	}
-	r1, ans := ap.Apply(nil, ap.Submit{Draft: d, Plan: plan, ReviewSnapshot: statetest.Review, RationaleRedacted: d.Rationale,
+	// The card is the real one: a signer refuses what it can't show on one.
+	snapshot, err := approvalreview.BuildSnapshot(plan, &[32]byte{1}, rules.Combined())
+	if err != nil {
+		return err
+	}
+	review, err := snapshot.Encode()
+	if err != nil {
+		return err
+	}
+	view, err := approvalreview.BuildView(snapshot, approvalreview.Assist{State: ap.AssistPreparing})
+	if err != nil {
+		return err
+	}
+	r1, ans := ap.Apply(nil, ap.Submit{Draft: d, Plan: plan, ReviewSnapshot: review, RationaleRedacted: d.Rationale,
 		RequiredApprovals: 1, AssistDeadline: now.Add(time.Second), Allowance: ap.LocalSkew}, s.now(), ap.Inputs{Epoch: statetest.Epoch(1), Settings: ap.LocalSettings})
 	if ans.Code != "" {
 		return &ap.CodeError{Code: ans.Code, Msg: ans.Reason}
 	}
 	s.cards = append(s.cards, card)
+	s.warnings = append(s.warnings, slices.DeleteFunc(view.Headlines, func(line string) bool { return !strings.HasPrefix(line, "⚠️") }))
 	s.records[d.RequestID] = &enrollRecord{r1: r1, n: len(s.cards)}
 	return nil
 }
@@ -332,6 +349,9 @@ func (s *listSigner) has(on bool, entries ...ap.ServerEntry) {
 		s.t.Fatal(err)
 	}
 }
+
+// drop takes a server off the list, as another person can at any time.
+func (s *listSigner) drop(name string) { s.list, _ = serverlist.Remove(s.list, name) }
 
 func (s *listSigner) names() string {
 	var names []string

@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/hostkey"
 	"github.com/karthikeyan5/sshgate/src/redact"
 	"github.com/karthikeyan5/sshgate/src/redact/rules"
+	"github.com/karthikeyan5/sshgate/src/xfer"
 )
 
 func publicLine(t *testing.T, key any) string {
@@ -298,7 +300,7 @@ func TestEnrollLeavesOut(t *testing.T) {
 func TestEnrollDuplicateAcrossCards(t *testing.T) {
 	t.Parallel()
 	const text = "a-1 and z-1 have the same host key and account. One server: remove one name. Two: each needs its own host keys"
-	hosts := append(manyHosts(40), fleetHost{alias: "a-1", keys: []string{"one", "two"}}, fleetHost{alias: "z-1", keys: []string{"two", "three"}})
+	hosts := append(manyHosts(40), fleetHost{alias: "a-1", keys: []string{"one", "two"}}, fleetHost{alias: "z-1", keys: []string{"two", "one"}})
 	f := newEnrollFleet(t, hosts...)
 	f.signer.has(true)
 	out := f.wantRun("enroll", 1, []string{enrollNamesOf(manyHosts(32)), "s32 s33 s34 s35 s36 s37 s38 s39"},
@@ -307,7 +309,7 @@ func TestEnrollDuplicateAcrossCards(t *testing.T) {
 		t.Errorf("printed:\n%s", out)
 	}
 	// By name too, though the other one isn't asked then: its stored key shows it.
-	f.wantRun("enroll a-1", 1, nil, "  a-1: not done: "+text+"\n")
+	f.wantRun("enroll a-1", 1, nil, "  a-1: not done: it shows the host key that this machine knows z-1 by. One server: remove one name. Two: this one may be posing as z-1\n")
 
 	// One key with two accounts is two servers.
 	f = newEnrollFleet(t, fleetHost{alias: "a-1", keys: []string{"one"}}, fleetHost{alias: "z-1", account: "root", keys: []string{"one"}})
@@ -532,7 +534,7 @@ func TestEnrollLostAnswer(t *testing.T) {
 		f := newEnrollFleet(t, fleetHosts("a")...)
 		f.signer.person = func(int, ap.EnrollServers) cardVerdict { return ignoreCard }
 		gone(f, from)
-		f.wantRun("enroll", 1, []string{"a +on"}, enrollUnknownEnd+"\n", "The signer did not say which servers are on its list: ", "!Nothing from this card was saved")
+		f.wantRun("enroll", 1, []string{"a +on"}, enrollUnknownEnd+"\n", "The signer did not say which servers are on its list: ", "The signer's list was not read after the last card.", "!Nothing from this card was saved")
 	}
 	// The answers are lost, but the list shows that the card was approved.
 	f := newEnrollFleet(t, fleetHosts("a")...)
@@ -558,7 +560,7 @@ func TestEnrollLostAnswer(t *testing.T) {
 	if code := ServersCommand(ctx, f.ceremony, "enroll", nil); code != 1 {
 		t.Errorf("exit %d after Ctrl-C", code)
 	}
-	wantTexts(t, f.out.String(), []string{"You can stop this command: the card stays open, and an approval still counts.\n", enrollUnknownEnd + "\n", "!Nothing from this card"})
+	wantTexts(t, f.out.String(), []string{"You can stop this command: the card stays open, and an approval still counts.\n", enrollUnknownEnd + "\n", "The signer's list was not read after the last card.", "!Nothing from this card"})
 
 	// The card is saved, but the signer can't say so.
 	f = newEnrollFleet(t, fleetHosts("a")...)
@@ -771,7 +773,8 @@ func TestSecondLogin(t *testing.T) {
 }
 
 func ownKeys(alias string) AddedServer {
-	return AddedServer{Alias: alias, BoxPub: "sshgate-xfer-box-x25519 " + alias, IDPub: "sshgate-xfer-id-ed25519 " + alias}
+	seed := sha256.Sum256([]byte("transfer keys " + alias))
+	return AddedServer{Alias: alias, BoxPub: xfer.BoxPublicText(&seed), IDPub: xfer.IDPublicText(ed25519.NewKeyFromSeed(seed[:]).Public().(ed25519.PublicKey))}
 }
 
 // Each row of the table in the client spec 3.1. The keys of a new server come
@@ -788,9 +791,9 @@ func TestAddEndings(t *testing.T) {
 		texts []string
 	}{
 		{"unreachable signer", func(f *enrollFleet) { f.signer.answer = func(string, int) error { return errDrop } }, nil, AddedNotDone,
-			[]string{"Not on the signer's list: ", "To enroll it later: sshgate servers enroll web-1\n"}},
+			[]string{"The signer's list was not read: ", "To enroll it later: sshgate servers enroll web-1\n"}},
 		{"no signer", func(f *enrollFleet) { f.ceremony.Lookup = noListSigner(t) }, nil, AddedNotDone,
-			[]string{"Not on the signer's list: the signer can't be reached\n", "sshgate servers enroll web-1\n"}},
+			[]string{"The signer's list was not read: the signer can't be reached\n", "sshgate servers enroll web-1\n"}},
 		{"older", func(f *enrollFleet) {
 			f.ceremony.Lookup = func(context.Context, []aw.ServerQuery) (aw.ServerLookup, error) {
 				return aw.ServerLookup{}, aw.ErrSignerIncompatible
@@ -805,7 +808,7 @@ func TestAddEndings(t *testing.T) {
 		{"listed as another with other host keys", func(f *enrollFleet) { f.signer.has(true, listedAs("production", "deploy", "web-1", "x")) }, []string{"production"}, AddedDone,
 			[]string{"to enroll under its name on the list, production", "On the signer's list now: web-1\n"}},
 		{"name and server listed apart", func(f *enrollFleet) { f.signer.has(true, prod, listedAs("web-1", "deploy", "old")) }, nil, AddedRegisterKeys,
-			[]string{"Not on the signer's list: it is on the list as production, and the list has another server as web-1. Rename one of them\n"}},
+			[]string{"No card goes out for web-1: it is on the list as production, and the list has another server as web-1. Rename one of them\nTo enroll it later: sshgate servers enroll\n"}},
 		{"can't be read, checks on", func(f *enrollFleet) { f.signer.has(true); f.register(fleetHost{alias: "web-1", down: true}) }, nil, AddedNotDone,
 			[]string{`Not on the signer's list: unreachable: "dial tcp: i/o timeout"`, "sshgate servers enroll web-1\n"}},
 		{"can't be read, checks off", func(f *enrollFleet) { f.register(fleetHost{alias: "web-1", down: true}) }, nil, AddedRegisterKeys,
