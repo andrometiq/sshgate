@@ -63,6 +63,7 @@ const (
 	MaxWriteTTLSeconds    = 60
 	MaxRevokeTTLSeconds   = 60
 	MaxUpdateTTLSeconds   = 300
+	MaxKeysetTTLSeconds   = 300
 	MaxTransferTTLSeconds = 300
 )
 
@@ -157,6 +158,8 @@ func MaxStepTTL(route Route, command string) int {
 			return MaxRevokeTTLSeconds
 		case isUpdateCommand(command):
 			return MaxUpdateTTLSeconds
+		case isKeysetCommand(command):
+			return MaxKeysetTTLSeconds
 		}
 	}
 	return 0

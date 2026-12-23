@@ -501,7 +501,8 @@ func signedLegs(p ApprovalPlanV1) []signedLeg {
 // maxSignatureLen bounds one minted signature envelope,
 // "SSHGATE_SIG:" + base64url(64-byte sig) + ":" + base64url(payload JSON),
 // without parsing sigwire: JSON escapes a byte to at most 6, and 256 bytes
-// cover the payload's keys, ts, exp, nonce and reveal (src/sigwire/payload.go).
+// cover the payload's keys, ts, exp, nonce, reveal, v, ctx, kid and user
+// (src/sigwire/payload.go). A key set step's line is shorter than its bound.
 func maxSignatureLen(command, host string) int {
 	payload := 6*len(command) + 6*len(host) + 256
 	return len("SSHGATE_SIG:") + 86 + 1 + 4*((payload+2)/3)
@@ -872,7 +873,11 @@ func (p *R1Payload) validate(h R1Header) error {
 		return invalid("signatures", "need a minted slot and one per signed leg")
 	}
 	for i, s := range p.Signatures {
-		if len(s) < 1 || len(s) > maxSignatureLen(legs[i].command, legs[i].host) || !allBytes(s, isPlainByte) {
+		formOK := allBytes(s, isPlainByte)
+		if isKeysetCommand(legs[i].command) {
+			formOK = ValidKeysetLine(s)
+		}
+		if len(s) < 1 || len(s) > maxSignatureLen(legs[i].command, legs[i].host) || !formOK {
 			return invalid(fmt.Sprintf("signatures[%d]", i), "is not a bounded signature envelope")
 		}
 	}

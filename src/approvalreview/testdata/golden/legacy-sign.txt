@@ -1,8 +1,9 @@
 === buttons: ✓ Approve all displayed commands (SECRET-REVEAL) | ✗ Deny
-=== part 1/1 (1799 bytes)
+=== part 1/1 (1906 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -31,8 +32,9 @@ Reveal justification (agent-stated, unverified, legacy per-command field):
 ⚠️ Step 3 is signed and runs after earlier work; its signature may expire before it starts.
 Exact command (no hidden bytes):
 │ cat /etc/app/token
-=== decision card, preparing (593 bytes)
+=== decision card, preparing (700 bytes)
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -42,8 +44,9 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 3 command(s): 3 signed, 0 unsigned read(s); 16 command byte(s) hidden by display redaction
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (845 bytes)
+=== decision card, ready (952 bytes)
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -67,7 +70,8 @@ Effects:
   "kind": "command_job",
   "legacy": true,
   "headlines": [
-    "⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat."
+    "⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.",
+    "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
   ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",

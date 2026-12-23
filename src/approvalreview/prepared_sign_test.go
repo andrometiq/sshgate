@@ -138,6 +138,7 @@ func TestPreparedSignCapabilities(t *testing.T) {
 		if reveal {
 			headlines = append([]string{headlineReveal}, headlines...)
 		}
+		headlines = append(headlines, LineNoAccount)
 		if !reflect.DeepEqual(r.view.Headlines, headlines) {
 			t.Fatalf("headlines %q", r.view.Headlines)
 		}

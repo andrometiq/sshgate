@@ -537,8 +537,11 @@ test('pickup v2 records show pickup text in renderV2Review and on approve', asyn
   );
 });
 
-test('legacy v2 renderV2Review and v1 renderCommand stay unchanged without pickup_seconds', async () => {
+const noAccount = 'Not bound to one account: the signature is valid for every account of this server that trusts this signer.';
+
+test('legacy v2 renderV2Review and v1 renderCommand show no pickup text without pickup_seconds', async () => {
   const legacyV2 = detail();
+  legacyV2.review.kind = 'command_job';
   legacyV2.review.items = [{
     heading: 'Command 1/1 [signed_write] ttl=60s sha256=abcdef0123456789',
     text_label: 'Exact command (no hidden bytes)',
@@ -550,7 +553,8 @@ test('legacy v2 renderV2Review and v1 renderCommand stay unchanged without picku
   const card = p.nodes.get('integrity').children[0];
   assert.equal(card.children[0].textContent, 'Plan SHA-256: —');
   assert.match(card.children[1].textContent, /^Expires: /);
-  assert.equal(card.children[2].textContent, 'Agent reason');
+  assert.equal(card.children[2].textContent, noAccount);
+  assert.equal(card.children[3].textContent, 'Agent reason');
   assert.ok(!p.nodes.get('integrity').textContent.includes('Signed when the agent picks it up'));
   assert.equal(p.nodes.get('validity-cap-row').hidden, true);
   p.context.postResult = ok({decision: 'approved'});
@@ -576,6 +580,26 @@ test('legacy v2 renderV2Review and v1 renderCommand stay unchanged without picku
   v1.context.postResult = ok({decision: 'approved'});
   await v1.run("vote('approve')");
   assert.equal(v1.nodes.get('status').textContent, 'Approved — signatures minted.');
+});
+
+test('only an approval that yields v1 envelopes names the account gap', async () => {
+  const withKind = (kind, extra) => { const row = detail(extra); row.review.kind = kind; return row; };
+  const count = (text) => text.split(noAccount).length - 1;
+  for (const [row, want] of [
+    [withKind('command_job'), 1],
+    [withKind('transfer'), 1],
+    [withKind('standing_grant'), 0],
+    [withKind('command_job', {pickup_seconds: 60}), 0],
+    [withKind('transfer', {pickup_seconds: 60}), 0],
+    [detail({approval_status: 'approved', pruned: true, details: 'details pruned', review: null}), 0],
+  ]) {
+    const p = await page('request.js', row);
+    assert.equal(count(p.nodes.get('integrity').textContent), want);
+    const list = await page('pending.js', {pending: [], v2_pending: [row]});
+    assert.equal(count(list.nodes.get('list').textContent), want);
+  }
+  const v1 = await page('request.js', {status: 'pending', command_details: [{cmd: 'a'}, {cmd: 'b'}], vote_challenge: challenge}, '?id=r_v1');
+  assert.equal(count(v1.nodes.get('integrity').textContent), 2);
 });
 
 test('validity cap select offers only shorter presets on pickup records and posts cap on approve only', async () => {

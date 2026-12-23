@@ -6,10 +6,12 @@
 // The display contract: every command shows its exact bytes, escaped to
 // printable ASCII, except detector-matched secret spans, each replaced by
 // approvalplan.HiddenMarker with its byte count, next to the SHA-256 of the
-// exact original bytes. Any command that cannot be displayed that way is
-// refused (request_unrenderable), never shown fully hidden. All agent-, client-
-// and model-controlled text is neutralized, so renderer glyphs and line
-// structure come only from the renderer.
+// exact original bytes. The one exception is a key set step, shown whole: the
+// detectors would hide about half of all public keys, and
+// approvalplan.ParseKeysetChange proves that it holds nothing else. Any command
+// that cannot be displayed that way is refused (request_unrenderable), never
+// shown fully hidden. All agent-, client- and model-controlled text is
+// neutralized, so renderer glyphs and line structure come only from the renderer.
 package approvalreview
 
 import (
@@ -85,6 +87,8 @@ type Step struct {
 	IsUpdate     bool   `json:"is_update,omitempty"`
 	UpdateSHA256 string `json:"update_sha256,omitempty"`
 	Build        *Build `json:"build_metadata,omitempty"`
+	// KeysetChange marks a key set step, whose command is displayed whole.
+	KeysetChange bool `json:"keyset_change,omitempty"`
 	// LegacyReason is the v1 per-command reason of a reveal, network or update step (E8c).
 	LegacyReason *Display `json:"legacy_reason,omitempty"`
 	// ExpiryWarning is K16's: the step is signed and runs after earlier work.
@@ -336,6 +340,13 @@ func (b *builder) command(field, s string) Display {
 	return d
 }
 
+// exactCommand displays a key set change whole. The caller has parsed it.
+func exactCommand(change approvalplan.KeysetChange) Display {
+	s := change.String()
+	sum := sha256.Sum256([]byte(s))
+	return Display{Segments: []Segment{{Text: s}}, Bytes: len(s), SHA256: hex.EncodeToString(sum[:])}
+}
+
 // text displays requester- or client-supplied text.
 func (b *builder) text(field, s string) Display {
 	return b.display(field, s, NeutralizeText)
@@ -402,8 +413,12 @@ func (b *builder) steps(steps []approvalplan.Step) []Step {
 				Alias: b.identity(fmt.Sprintf("steps[%d].target.alias", i), target.ServerAlias), User: b.identity(fmt.Sprintf("steps[%d].target.user", i), target.ResolvedUser), Host: b.identity(fmt.Sprintf("steps[%d].target.host", i), target.ResolvedHost),
 				Port: target.ResolvedPort, Fingerprint: b.fingerprint(fmt.Sprintf("steps[%d].target.fingerprint", i), target.TrustedHostFingerprint),
 			},
-			Command:       b.command(fmt.Sprintf("steps[%d].exact_command", i), s.ExactCommand),
 			ExpiryWarning: i > 0 && s.Route.Signed(),
+		}
+		if change, ok := approvalplan.ParseKeysetChange(s.ExactCommand); ok {
+			out[i].KeysetChange, out[i].Command = true, exactCommand(change)
+		} else {
+			out[i].Command = b.command(fmt.Sprintf("steps[%d].exact_command", i), s.ExactCommand)
 		}
 		if hash, ok := strings.CutPrefix(s.ExactCommand, updatePrefix); ok {
 			out[i].IsUpdate, out[i].UpdateSHA256 = true, hash

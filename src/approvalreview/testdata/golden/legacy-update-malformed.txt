@@ -1,8 +1,9 @@
 === buttons: ✓ Approve all displayed commands (GATE UPDATE) | ✗ Deny
-=== part 1/1 (1055 bytes)
+=== part 1/1 (1162 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
 ⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -18,8 +19,9 @@ Build metadata (v1 client-supplied):
 │ staged v0.2.0, running v0.1.4
 Exact command (no hidden bytes):
 │ SSHGATE_UPDATE zz\x0aNew gate SHA-256: 00
-=== decision card, preparing (633 bytes)
+=== decision card, preparing (740 bytes)
 ⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -29,8 +31,9 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (885 bytes)
+=== decision card, ready (992 bytes)
 ⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -54,7 +57,8 @@ Effects:
   "kind": "command_job",
   "legacy": true,
   "headlines": [
-    "⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated."
+    "⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.",
+    "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
   ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",

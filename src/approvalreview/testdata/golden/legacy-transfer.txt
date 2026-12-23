@@ -1,8 +1,9 @@
 === buttons: ✓ Approve all displayed commands (SECRET TRANSFER) | ✗ Deny
-=== part 1/1 (1063 bytes)
+=== part 1/1 (1170 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -24,8 +25,9 @@ Exact value (no hidden bytes):
 Destination path (requester-supplied, signer-validated)
 Exact value (no hidden bytes):
 │ /srv/secret
-=== decision card, preparing (579 bytes)
+=== decision card, preparing (686 bytes)
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -35,8 +37,9 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer (two signed legs); no path bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (831 bytes)
+=== decision card, ready (938 bytes)
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -60,7 +63,8 @@ Effects:
   "kind": "transfer",
   "legacy": true,
   "headlines": [
-    "⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext."
+    "⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.",
+    "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
   ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",

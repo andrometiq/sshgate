@@ -1,0 +1,127 @@
+=== buttons: ✓ Approve all displayed commands (SIGNING KEY CHANGE) | ✗ Deny
+=== part 1/1 (1838 bytes)
+🔐 SSHGate approval review — PART 1/1
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: beea00d14c5e7387
+⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) STOP accepting a signing key. Only approve a rotation you started.
+REMOVE key: cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=
+It must be one of the two keys that --rotate-key printed on the signer's machine.
+After this they accept signatures by: MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
+Requester: local-uid:1000
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-16T09:30:00Z
+Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
+Contents: 2 command(s): 2 signed, 0 unsigned read(s); no command bytes hidden
+Agent-stated reason (unverified):
+│ sshgate keyset prune: remove a signing key
+
+Command 1/2 [signed_admin] ttl=300s sha256=e2037861d725ec85bd43a4f68fbb50b03b520cb426d4467bf85b8c2c40f39d96
+Route (requester's registry; signer-unverified)
+web-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
+Exact command (no hidden bytes):
+│ SSHGATE_KEYSET seq=1 from=cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=,MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc= to=MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
+
+Command 2/2 [signed_admin] ttl=300s sha256=701db6f98f1ea58f28b012c2830798681944b6040e18ba43f309bcc9091ba175
+Route (requester's registry; signer-unverified)
+web-2 → user@example.test@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
+⚠️ Step 2 is signed and runs after earlier work; its signature may expire before it starts.
+Exact command (no hidden bytes):
+│ SSHGATE_KEYSET seq=5 from=MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=,cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q= to=MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
+=== decision card, preparing (964 bytes)
+⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) STOP accepting a signing key. Only approve a rotation you started.
+REMOVE key: cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=
+It must be one of the two keys that --rotate-key printed on the signer's machine.
+After this they accept signatures by: MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: beea00d14c5e7387d4e06495afc5700f36828e6fba775102f25e3e2bcb7eac28
+Requester: local-uid:1000
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-16T09:30:00Z
+Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
+Contents: 2 command(s): 2 signed, 0 unsigned read(s); no command bytes hidden
+AI advisory: preparing. Approve appears once it is ready or unavailable.
+=== decision card, ready (1170 bytes)
+⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) STOP accepting a signing key. Only approve a rotation you started.
+REMOVE key: cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=
+It must be one of the two keys that --rotate-key printed on the signer's machine.
+After this they accept signatures by: MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: beea00d14c5e7387d4e06495afc5700f36828e6fba775102f25e3e2bcb7eac28
+Requester: local-uid:1000
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-16T09:30:00Z
+Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
+Contents: 2 command(s): 2 signed, 0 unsigned read(s); no command bytes hidden
+AI advisory (model output; unverified, not a check):
+Alignment: aligned
+Summary:
+│ Restarts the service named in the reason.
+Concerns (by severity):
+│ [high] No config test before the restart.
+│ [info] Brief downtime.
+Effects:
+│ 1. Restarts nginx; open connections drop.
+=== hosted view, ready
+{
+  "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
+  "plan_hash": "beea00d14c5e7387d4e06495afc5700f36828e6fba775102f25e3e2bcb7eac28",
+  "kind": "command_job",
+  "legacy": false,
+  "headlines": [
+    "⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) STOP accepting a signing key. Only approve a rotation you started.",
+    "REMOVE key: cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=",
+    "It must be one of the two keys that --rotate-key printed on the signer's machine.",
+    "After this they accept signatures by: MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc="
+  ],
+  "requester": "local-uid:1000",
+  "submitted_at": "2026-10-15T09:30:00Z",
+  "expires_at": "2026-10-16T09:30:00Z",
+  "sync_notice": "Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)",
+  "reason_label": "Agent-stated reason (unverified)",
+  "reason": "sshgate keyset prune: remove a signing key",
+  "summary": "2 command(s): 2 signed, 0 unsigned read(s); no command bytes hidden",
+  "items": [
+    {
+      "heading": "Command 1/2 [signed_admin] ttl=300s sha256=e2037861d725ec85bd43a4f68fbb50b03b520cb426d4467bf85b8c2c40f39d96",
+      "notes": [
+        "Route (requester's registry; signer-unverified)",
+        "web-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+      ],
+      "text_label": "Exact command (no hidden bytes)",
+      "text": "SSHGATE_KEYSET seq=1 from=cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=,MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc= to=MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=",
+      "ref": "command 1",
+      "sha256": "e2037861d725ec85bd43a4f68fbb50b03b520cb426d4467bf85b8c2c40f39d96",
+      "hidden_bytes": 0
+    },
+    {
+      "heading": "Command 2/2 [signed_admin] ttl=300s sha256=701db6f98f1ea58f28b012c2830798681944b6040e18ba43f309bcc9091ba175",
+      "notes": [
+        "Route (requester's registry; signer-unverified)",
+        "web-2 → user@example.test@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
+        "⚠️ Step 2 is signed and runs after earlier work; its signature may expire before it starts."
+      ],
+      "text_label": "Exact command (no hidden bytes)",
+      "text": "SSHGATE_KEYSET seq=5 from=MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=,cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q= to=MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=",
+      "ref": "command 2",
+      "sha256": "701db6f98f1ea58f28b012c2830798681944b6040e18ba43f309bcc9091ba175",
+      "hidden_bytes": 0
+    }
+  ],
+  "assist": {
+    "state": "ready",
+    "alignment": "aligned",
+    "summary": "Restarts the service named in the reason.",
+    "concerns": [
+      "[high] No config test before the restart.",
+      "[info] Brief downtime."
+    ],
+    "effects": [
+      "Restarts nginx; open connections drop."
+    ]
+  },
+  "approve_label": "✓ Approve all displayed commands (SIGNING KEY CHANGE)",
+  "deny_label": "✗ Deny"
+}

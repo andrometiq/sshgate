@@ -386,8 +386,8 @@ func validateSignatures(decidedAt time.Time, signedAt *time.Time, capSeconds int
 		return fmt.Errorf("claim carries %d signatures; want 1..%d", len(sigs), approvalplan.MaxSteps)
 	}
 	for i, s := range sigs {
-		if !validSignatureEnvelope(s) {
-			return fmt.Errorf("claim signatures[%d] is not an SSHGATE_SIG envelope", i)
+		if !validSignatureEnvelope(s) && !approvalplan.ValidKeysetLine(s) {
+			return fmt.Errorf("claim signatures[%d] is not an SSHGATE_SIG envelope or a key set line", i)
 		}
 	}
 	return nil

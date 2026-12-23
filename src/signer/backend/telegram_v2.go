@@ -135,6 +135,8 @@ func approvalViewWithSnapshot(n lifecycle.Notification) (ar.View, ar.ReviewSnaps
 	view.Headlines = append(view.Headlines, "Record: "+ap.RecordHandle(ap.RecordKey(snapshot.Requester, snapshot.RequestID)))
 	if n.PickupSeconds > 0 && snapshot.Kind.ExecutionApplicable() {
 		view.Headlines = append(view.Headlines, pickupLine(n, snapshot))
+	} else if snapshot.Kind.ExecutionApplicable() {
+		view.Headlines = append(view.Headlines, ar.LineNoAccount)
 	}
 	return view, snapshot, nil
 }

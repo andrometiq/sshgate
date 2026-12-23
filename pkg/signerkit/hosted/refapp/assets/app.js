@@ -98,6 +98,9 @@ function fact(label, value) {
   return node;
 }
 
+// A signature without a pickup window is a v1 envelope, which names no account.
+const NO_ACCOUNT_TEXT = 'Not bound to one account: the signature is valid for every account of this server that trusts this signer.';
+
 function renderCommand(command, options) {
   const block = el('section', {class: 'cmd' + (options && options.prominent ? ' prominent' : '')});
   if (command.redacted) block.appendChild(el('strong', {text: command.redacted_label}));
@@ -111,6 +114,7 @@ function renderCommand(command, options) {
   const ttl = command.ttl_seconds == null ? '?' : command.ttl_seconds;
   facts.appendChild(fact('validity', 'signature valid ' + ttl + 's after approval'));
   block.appendChild(facts);
+  block.appendChild(el('div', {text: NO_ACCOUNT_TEXT}));
   return block;
 }
 
@@ -315,7 +319,10 @@ function v2CapPresets(maxTTL) {
 }
 
 function v2PickupText(row) {
-  if (!row || !Number.isInteger(row.pickup_seconds) || row.pickup_seconds <= 0) return '';
+  if (!row || !Number.isInteger(row.pickup_seconds) || row.pickup_seconds <= 0) {
+    const kind = row && row.review ? row.review.kind : '';
+    return kind === 'command_job' || kind === 'transfer' ? NO_ACCOUNT_TEXT : '';
+  }
   const cap = Number.isInteger(row.validity_cap_seconds) && row.validity_cap_seconds > 0 ? row.validity_cap_seconds : 0;
   let minTTL = 0;
   let maxTTL = 0;

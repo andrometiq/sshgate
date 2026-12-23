@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/src/sigwire"
@@ -68,6 +69,9 @@ func (s *Service) SignApprovedV(cmds []HostedSignCommand, at time.Time, pickup b
 func (d *Daemon) signApproved(cmds []HostedSignCommand, approvedAt time.Time, pickup bool) ([]HostedSignResult, error) {
 	if len(cmds) == 0 {
 		return nil, errors.New("signerkit: no commands to sign")
+	}
+	if slices.ContainsFunc(cmds, func(c HostedSignCommand) bool { return isKeysetVerb(c.Cmd) }) {
+		return nil, errKeysetVerb
 	}
 	ts := approvedAt.Unix()
 	maxSecs := int64(sigwire.MaxSigValidity / time.Second)

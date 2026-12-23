@@ -1,9 +1,10 @@
 === buttons: ✓ Approve all displayed commands (SECRET-REVEAL + NETWORK) | ✗ Deny
-=== part 1/1 (1100 bytes)
+=== part 1/1 (1207 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -19,9 +20,10 @@ Network justification (agent-stated, unverified, legacy per-command field):
 │ Check the service health
 Exact command (no hidden bytes):
 │ curl https://example.com/health
-=== decision card, preparing (683 bytes)
+=== decision card, preparing (790 bytes)
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -31,9 +33,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (935 bytes)
+=== decision card, ready (1042 bytes)
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -58,7 +61,8 @@ Effects:
   "legacy": true,
   "headlines": [
     "⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.",
-    "🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state."
+    "🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.",
+    "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
   ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",

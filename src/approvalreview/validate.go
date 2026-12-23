@@ -6,6 +6,14 @@ import (
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 )
 
+// sameKeysetChange reports whether st is a key set change that leads to the same
+// keys as the first step, which the headline describes.
+func (s ReviewSnapshot) sameKeysetChange(st Step) bool {
+	first, firstOK := keysetChange(s.Steps[0])
+	change, ok := keysetChange(st)
+	return firstOK && ok && !s.Legacy && st.Route == approvalplan.RouteSignedAdmin && change.SameDecision(first)
+}
+
 // validate checks stored display invariants without access to hidden originals.
 func (s ReviewSnapshot) validate() error {
 	bad := func() error { return fmt.Errorf("approvalreview: invalid snapshot content") }
@@ -55,6 +63,9 @@ func (s ReviewSnapshot) validate() error {
 				return bad()
 			}
 			if st.UpdateSHA256 != "" && (!st.IsUpdate || !approvalplan.ValidSHA256Hex(st.UpdateSHA256)) {
+				return bad()
+			}
+			if (st.KeysetChange || s.Steps[0].KeysetChange) && !s.sameKeysetChange(st) {
 				return bad()
 			}
 			if st.Target.Port < 0 || st.Target.Port > 65535 {

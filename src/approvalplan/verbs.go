@@ -18,6 +18,8 @@ const (
 	// adminUpdatePrefix mirrors the gate's updateVerbPrefix
 	// (src/gate/cmd/sshgate-gate/update.go:49).
 	adminUpdatePrefix = "SSHGATE_UPDATE "
+
+	adminForms = "signed_admin accepts only SSHGATE_REVOKE, SSHGATE_UPDATE <sha256> or a one-key SSHGATE_KEYSET change"
 )
 
 // ValidateStepBytes enforces E71 on one command_job step's exact bytes. A
@@ -25,21 +27,23 @@ const (
 //   - an SSHGATE_XFER_ command is refused on every route (transfer legs exist
 //     only inside a transfer payload, whose bytes the signer builds);
 //   - any other SSHGATE_ command is allowed only on signed_admin, and only as
-//     exactly "SSHGATE_REVOKE" or "SSHGATE_UPDATE <64 lowercase hex>";
+//     exactly "SSHGATE_REVOKE", "SSHGATE_UPDATE <64 lowercase hex>" or a key
+//     set change that ParseKeysetChange accepts;
 //   - signed_admin with any other command is refused.
 //
-// That an admin step is its job's only step is checked over the whole job.
+// That an admin step is its job's only step, or one of a job of key set
+// changes only, is checked over the whole job.
 func ValidateStepBytes(route Route, command string) error {
 	if strings.HasPrefix(command, TransferVerbPrefix) {
 		return codeErr(CodeReservedVerb, "exact_command", "a transfer verb is never a command_job step")
 	}
-	isAdmin := command == adminRevoke || isUpdateCommand(command)
+	isAdmin := command == adminRevoke || isUpdateCommand(command) || isKeysetCommand(command)
 	switch {
 	case route == RouteSignedAdmin && !isAdmin:
 		if strings.HasPrefix(command, AdminVerbPrefix) {
-			return codeErr(CodeReservedVerb, "exact_command", "signed_admin accepts only SSHGATE_REVOKE or SSHGATE_UPDATE <sha256>")
+			return codeErr(CodeReservedVerb, "exact_command", adminForms)
 		}
-		return invalid("exact_command", "signed_admin accepts only SSHGATE_REVOKE or SSHGATE_UPDATE <sha256>")
+		return invalid("exact_command", adminForms)
 	case route != RouteSignedAdmin && strings.HasPrefix(command, AdminVerbPrefix):
 		return codeErr(CodeReservedVerb, "exact_command", "an SSHGATE_ command is allowed only on route signed_admin")
 	}

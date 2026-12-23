@@ -102,7 +102,7 @@ func FuzzValidateStepBytes(f *testing.F) {
 			if r != RouteSignedAdmin && strings.HasPrefix(cmd, AdminVerbPrefix) && err == nil {
 				t.Fatalf("%s accepted admin verb %q", r, cmd)
 			}
-			if r == RouteSignedAdmin && err == nil && cmd != "SSHGATE_REVOKE" && !isUpdateCommand(cmd) {
+			if r == RouteSignedAdmin && err == nil && cmd != "SSHGATE_REVOKE" && !isUpdateCommand(cmd) && !isKeysetCommand(cmd) {
 				t.Fatalf("signed_admin accepted %q", cmd)
 			}
 		}

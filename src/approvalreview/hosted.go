@@ -1,6 +1,7 @@
 package approvalreview
 
 import (
+	"encoding/base64"
 	"fmt"
 	"slices"
 	"strconv"
@@ -37,8 +38,13 @@ const (
 	// HeadlineGrantLegacy replaces the auto-sign headline on a v1 grant,
 	// which no longer auto-signs anything (OQ3 (b)).
 	HeadlineGrantLegacy = "⚠️ STANDING GRANT — Older client: this grant will not auto-sign. Each write still asks for approval."
-	headlineTransfer    = "⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext."
-	headlineRegister    = "⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned."
+	headlineKeyset      = "⚠️ SIGNING KEY CHANGE — approving this makes %d server(s) %s. Only approve a rotation you started."
+	keysetCompareLine   = "It must be one of the two keys that --rotate-key printed on the signer's machine."
+	// LineNoAccount stands on every approval of commands or a transfer that
+	// yields v1 envelopes without a pickup window: v1 names no account.
+	LineNoAccount    = "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
+	headlineTransfer = "⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext."
+	headlineRegister = "⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned."
 )
 
 // Assist is the advisory state a card or page shows (K5, K6).
@@ -179,6 +185,9 @@ func headlines(s ReviewSnapshot) []string {
 			out = append(out, fmt.Sprintf(headlineUpdate, step.Target.Alias))
 		}
 	}
+	if len(s.Steps) > 0 && s.Steps[0].KeysetChange {
+		out = append(out, keysetHeadlines(s.Steps)...)
+	}
 	switch {
 	case s.Grant != nil && s.Grant.AutoSigns:
 		out = append(out, HeadlineGrantAutoSigns)
@@ -189,11 +198,46 @@ func headlines(s ReviewSnapshot) []string {
 	case s.Register != nil:
 		out = append(out, headlineRegister)
 	}
+	if s.Legacy && s.Kind.ExecutionApplicable() {
+		out = append(out, LineNoAccount)
+	}
 	return out
 }
 
+// keysetChange parses a step's displayed command.
+func keysetChange(step Step) (approvalplan.KeysetChange, bool) {
+	if !step.KeysetChange {
+		return approvalplan.KeysetChange{}, false
+	}
+	return approvalplan.ParseKeysetChange(renderDisplay(step.Command))
+}
+
+// keysetHeadlines describes a key set job from its first step's command bytes:
+// every step of such a job leads to the same keys in the same direction.
+func keysetHeadlines(steps []Step) []string {
+	change, ok := keysetChange(steps[0])
+	if !ok {
+		return nil
+	}
+	key, added := change.Changed()
+	effect, verb := "STOP accepting a signing key", "REMOVE"
+	if added {
+		effect, verb = "ACCEPT a new signing key", "ADD"
+	}
+	accepted := make([]string, len(change.To))
+	for i, k := range change.To {
+		accepted[i] = base64.StdEncoding.EncodeToString(k)
+	}
+	return []string{
+		fmt.Sprintf(headlineKeyset, len(steps), effect),
+		verb + " key: " + base64.StdEncoding.EncodeToString(key),
+		keysetCompareLine,
+		"After this they accept signatures by: " + strings.Join(accepted, " and "),
+	}
+}
+
 // ApproveSuffix returns E46's capability suffix for a snapshot's Approve
-// button (for example " (SECRET-REVEAL)", " (GATE UPDATE)", or
+// button (for example " (SECRET-REVEAL)", " (SIGNING KEY CHANGE)", or
 // " (STANDING GRANT)"), or "" when no capability suffix applies.
 func ApproveSuffix(s ReviewSnapshot) string {
 	var capabilities []string
@@ -212,6 +256,9 @@ func ApproveSuffix(s ReviewSnapshot) string {
 		}
 		if step.IsUpdate && !slices.Contains(capabilities, "GATE UPDATE") {
 			capabilities = append(capabilities, "GATE UPDATE")
+		}
+		if step.KeysetChange && !slices.Contains(capabilities, "SIGNING KEY CHANGE") {
+			capabilities = append(capabilities, "SIGNING KEY CHANGE")
 		}
 	}
 	if len(capabilities) > 0 {

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -586,6 +587,12 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 		if isTransferVerb(c.Cmd) {
 			return d.respondError(conn, req.RequestID, fmt.Sprintf(
 				"commands[%d] is a transfer verb; transfers must use the \"transfer\" request kind, not \"sign\"", i))
+		}
+		// A key set change is only ever a step of a v2 approval record, whose card
+		// names the keys. Here it would reach a human as an ordinary command.
+		if isKeysetVerb(c.Cmd) {
+			return d.respondError(conn, req.RequestID, fmt.Sprintf(
+				"commands[%d] is a key set verb; the \"sign\" request kind never signs one", i))
 		}
 		ttl := c.TTLSec
 		if ttl <= 0 {
@@ -1495,6 +1502,15 @@ func isTransferVerb(cmd string) bool {
 	return strings.HasPrefix(cmd, xferwire.VerbPrefix)
 }
 
+// isKeysetVerb reports whether cmd is SSHGATE_KEYSET or anything that starts
+// like it. No SSHGATE_SIG envelope may hold one: a key set update has its own
+// payload, signing context and line.
+func isKeysetVerb(cmd string) bool {
+	return strings.HasPrefix(cmd, ap.KeysetVerb)
+}
+
+var errKeysetVerb = errors.New("signerkit: a key set verb is never signed as a command")
+
 // signAll signs each command in cmds with d.Key and returns the wire-
 // encoded signed strings. Each signature uses an independent random
 // nonce.
@@ -1511,6 +1527,9 @@ func (d *Daemon) signAt(cmds []signRequestCmd, now int64) ([]signResponseSig, er
 // signAtV is signAt with each envelope version chosen by
 // sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup.
 func (d *Daemon) signAtV(cmds []signRequestCmd, now int64, pickup bool) ([]signResponseSig, error) {
+	if slices.ContainsFunc(cmds, func(c signRequestCmd) bool { return isKeysetVerb(c.Cmd) }) {
+		return nil, errKeysetVerb
+	}
 	out := make([]signResponseSig, len(cmds))
 	for i, c := range cmds {
 		nonce, err := newNonce()

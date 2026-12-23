@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -214,7 +215,7 @@ func (d ApprovalDraft) Validate() error {
 	}
 	switch d.Kind {
 	case KindCommandJob:
-		return within("command_job", d.CommandJob.validate(d.Coordinator))
+		return within("command_job", d.CommandJob.validate(d.Coordinator, d.MintAtPickup))
 	case KindStandingGrant:
 		return within("standing_grant", d.StandingGrant.validate())
 	default:
@@ -259,7 +260,7 @@ func (p ApprovalPlanV1) Validate() error {
 	}
 	switch p.Kind {
 	case KindCommandJob:
-		return within("command_job", p.CommandJob.validate(p.Coordinator))
+		return within("command_job", p.CommandJob.validate(p.Coordinator, p.MintAtPickup))
 	case KindStandingGrant:
 		return within("standing_grant", p.StandingGrant.validate())
 	case KindTransfer:
@@ -314,7 +315,7 @@ func checkOnePayload(kind Kind, job, grant, transfer, register bool) error {
 	return nil
 }
 
-func (j *CommandJob) validate(coordinator Coordinator) error {
+func (j *CommandJob) validate(coordinator Coordinator, mintAtPickup bool) error {
 	if len(j.Steps) == 0 {
 		return invalid("steps", "at least one step is required")
 	}
@@ -336,7 +337,7 @@ func (j *CommandJob) validate(coordinator Coordinator) error {
 		if err := s.validate(i + 1); err != nil {
 			return within(fmt.Sprintf("steps[%d]", i), err)
 		}
-		if s.Route == RouteSignedAdmin && len(j.Steps) != 1 {
+		if s.Route == RouteSignedAdmin && len(j.Steps) != 1 && !isKeysetCommand(s.ExactCommand) {
 			return within(fmt.Sprintf("steps[%d]", i), invalid("route", "an admin step must be its job's only step"))
 		}
 		total += len(s.ExactCommand)
@@ -347,6 +348,35 @@ func (j *CommandJob) validate(coordinator Coordinator) error {
 	}
 	if !signed {
 		return invalid("steps", "a command_job needs at least one signed step")
+	}
+	return j.validateKeyset(coordinator, mintAtPickup)
+}
+
+// validateKeyset holds a job with a key set step to one decision: every step is
+// a key set change to the same keys in the same direction, dispatched by the
+// synchronous coordinator, signed at pickup, and one failed host never stops
+// the others.
+func (j *CommandJob) validateKeyset(coordinator Coordinator, mintAtPickup bool) error {
+	if !slices.ContainsFunc(j.Steps, func(s Step) bool { return isKeysetCommand(s.ExactCommand) }) {
+		return nil
+	}
+	first, _ := ParseKeysetChange(j.Steps[0].ExactCommand)
+	for i, s := range j.Steps {
+		change, ok := ParseKeysetChange(s.ExactCommand)
+		if !ok {
+			return within(fmt.Sprintf("steps[%d]", i), invalid("exact_command", "a job with a key set step holds only key set steps"))
+		}
+		if !change.SameDecision(first) {
+			return within(fmt.Sprintf("steps[%d]", i), invalid("exact_command", "every key set step of a job must lead to the same keys in the same direction"))
+		}
+	}
+	switch {
+	case coordinator != CoordinatorInProcessSync:
+		return invalid("steps", "a key set step needs coordinator %q", CoordinatorInProcessSync)
+	case j.StopPolicy != StopNever:
+		return invalid("stop_policy", "must be %q for key set steps", StopNever)
+	case !mintAtPickup:
+		return invalid("steps", "a key set step needs mint_at_pickup")
 	}
 	return nil
 }

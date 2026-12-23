@@ -258,7 +258,8 @@ func TestSLCLegacyCardByteIdenticalAndPickupCardContent(t *testing.T) {
 	)
 
 	// 1. Legacy write card is byte-identical to the frozen approvalreview golden
-	// (with only the existing "Record:" headline prepended) and has NO cap rows.
+	// (with only the "Record:" headline and the account line prepended) and has
+	// NO cap rows.
 	writePlan := slcLoadPlan(t, "write")
 	salt := slcTestSalt()
 	snap, err := ar.BuildSnapshot(writePlan, &salt, redactrules.Combined())
@@ -286,7 +287,7 @@ func TestSLCLegacyCardByteIdenticalAndPickupCardContent(t *testing.T) {
 	}
 	wantGoldenCard := golden[start : start+end]
 	recHandle := ap.RecordHandle(ap.RecordKey(writePlan.RequesterPrincipal, writePlan.RequestID))
-	wantLegacyText := "Record: " + recHandle + "\n" + wantGoldenCard
+	wantLegacyText := "Record: " + recHandle + "\n" + ar.LineNoAccount + "\n" + wantGoldenCard
 
 	legacyNote := lc.Notification{
 		Snapshot:       rawSnap,

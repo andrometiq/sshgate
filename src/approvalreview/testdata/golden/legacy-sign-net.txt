@@ -1,8 +1,9 @@
 === buttons: ✓ Approve all displayed commands (READ WITH NETWORK) | ✗ Deny
-=== part 1/1 (903 bytes)
+=== part 1/1 (1010 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -17,8 +18,9 @@ Network justification (agent-stated, unverified, legacy per-command field):
 │ Check the service health
 Exact command (no hidden bytes):
 │ curl https://example.com/health
-=== decision card, preparing (562 bytes)
+=== decision card, preparing (669 bytes)
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -28,8 +30,9 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (814 bytes)
+=== decision card, ready (921 bytes)
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -53,7 +56,8 @@ Effects:
   "kind": "command_job",
   "legacy": true,
   "headlines": [
-    "🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state."
+    "🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.",
+    "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
   ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",

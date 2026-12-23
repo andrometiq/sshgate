@@ -302,3 +302,18 @@ func TestHostedPickupRefusals(t *testing.T) {
 		})
 	}
 }
+
+// TestHostedKeysetRecordIsNotSignedAsCommand holds until the hosted pickup
+// mints key set lines.
+func TestHostedKeysetRecordIsNotSignedAsCommand(t *testing.T) {
+	t.Parallel()
+	f := newSLCHostedFixture(t, false)
+	step := adminStep("SSHGATE_KEYSET seq=0 from=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA= " +
+		"to=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=,QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A=")
+	draft := hostedStepDraft(step, true)
+	draft.Coordinator, draft.CommandJob.StopPolicy, draft.CommandJob.MaxOutputBytes = ap.CoordinatorInProcessSync, ap.StopNever, 0
+	claim := f.approveAndClaim(t, draft, func() { f.clock.Advance(10 * time.Second) })
+	if claim == nil || claim.Status != ap.ClaimMaterializationError || claim.Reason != ap.MintReasonSigningFailed || len(claim.Signatures) != 0 {
+		t.Fatalf("claim = %+v", claim)
+	}
+}
