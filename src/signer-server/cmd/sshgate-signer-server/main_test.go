@@ -473,9 +473,13 @@ func TestDeployScriptSyntaxAndRequiredUnitWiring(t *testing.T) {
 		"SIGNER_SERVER_BOOTSTRAP_OPERATORS",
 		"SIGNER_SERVER_MACHINE_CLIENT_ID",
 		"SIGNER_SERVER_REQUIRED_APPROVALS",
+		"--db ${DB_PATH} --add-client NAME --client-owner OPERATOR",
 	} {
 		if !strings.Contains(string(deploy), required) {
 			t.Errorf("deploy script missing %q", required)
 		}
+	}
+	if strings.Contains(string(deploy), "give this to laptop clients") {
+		t.Error("deploy.sh still hands one key to every machine")
 	}
 }

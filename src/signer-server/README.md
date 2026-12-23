@@ -1,8 +1,8 @@
 # sshgate-signer-server
 
 The hosted SSHGate signer is the source foundation for a separate approval
-boundary for laptops using the `hosted` signer backend. It queues
-bearer-authenticated signing requests in SQLite, serves an embedded human
+boundary for laptops using the `hosted` signer backend. It knows each laptop by
+its own bearer token, queues their signing requests in SQLite, serves an embedded human
 approval UI, authenticates operators with TOTP or WebAuthn, applies N-of-M and
 deny-veto policy, signs only after approval, and writes an append-only audit
 stream.
@@ -33,16 +33,16 @@ sudo env \
 
 To create an admin account at install time as well, see [Add an admin](#add-an-admin).
 
-The installer creates an unprivileged service account, a private SQLite database, a 0600 bearer token, a 0600 Ed25519 signing key, the initial TOTP operators and the optional admin, and a hardened systemd unit with the approval UI enabled. With self-approval disabled (the default), the requester and at least one other operator are required for a one-approval policy. Each new operator's TOTP URI and secret are written once to a 0600 `bootstrap-<operator>.txt` artifact under the state directory. Read it directly into the operator's authenticator, then securely remove it; never copy it to shell history, chat, or source control.
+The installer creates an unprivileged service account, a private SQLite database, a 0600 bearer token for the first machine, a 0600 Ed25519 signing key, the initial TOTP operators and the optional admin, and a hardened systemd unit with the approval UI enabled. With self-approval disabled (the default), the requester and at least one other operator are required for a one-approval policy. Each new operator's TOTP URI and secret are written once to a 0600 `bootstrap-<operator>.txt` artifact under the state directory. Read it directly into the operator's authenticator, then securely remove it; never copy it to shell history, chat, or source control.
 
 The installer deliberately does not configure TLS. Route the exact `SIGNER_SERVER_RP_ORIGIN` to `127.0.0.1:8443`, then open that origin in a browser and sign in with the bootstrapped TOTP code.
 
 Important generated files:
 
-- `/etc/sshgate-signer-server/keys/api-key.txt` — copy securely to each approved laptop.
+- `/etc/sshgate-signer-server/keys/api-key.txt` — the key of the first machine, the one named by `SIGNER_SERVER_MACHINE_CLIENT_ID`. Copy it securely to that machine only; every other machine [gets its own](#one-key-per-machine).
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519` — master private key; never copy to a laptop.
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519.pub` — copy to `~/.config/sshgate/pubkey-distrib/gate.pub` on each laptop (where `sshgate add` looks for the gate signing public key) before provisioning hosts. After a [key replacement](#replace-the-signing-key), `sshgate keyset switch` updates that copy.
-- `/var/lib/sshgate-signer-server/state.db` — approval, operator, factor, session, and audit-index state.
+- `/var/lib/sshgate-signer-server/state.db` — approval, operator, factor, session, machine, and audit-index state. Keep every copy of it as you keep the signing key: it holds the TOTP secrets and the session ids as they are.
 - `/var/lib/sshgate-signer-server/bootstrap-<operator>.txt`, and `bootstrap-<admin>.txt` for the admin — one-time 0600 TOTP enrollment artifact; remove after enrollment. Its first line names the account by role (`operator=<name>` or `admin=<name>`).
   - A partial artifact left by a crash is refused until you remove it; the next run then writes a new one.
   - While an account does not exist yet, any entry at its artifact path is refused, such as an artifact left over from an older database: remove it before bootstrapping that name again. Once the account row exists, a matching artifact is taken as that account's own (the crash-recovery case).
@@ -140,6 +140,46 @@ sudo -u sshgate-signer-server \
 
 It clears both of that account's buckets and prints how many it removed. It needs no restart and may run while the service runs. It refuses root, a blank or unknown name, a database from before this release, and one from a later release that this binary does not know; there is no HTTP route for it. If the server clock was off by more than about 90 seconds, right codes were counted as wrong ones (`server_time` in the log shows the server's view): fix the clock, then clear each affected account.
 
+## One key per machine
+
+**Part of v0.4, which is not released yet.** Each machine that asks this server has a name, its own key and an owner. The name is on every request, and the owner's own approval doesn't count for that machine unless self-approval is allowed. The first machine is the one the installer set up: its name is `SIGNER_SERVER_MACHINE_CLIENT_ID` and its key is `api-key.txt`.
+
+The commands run on the server as the service account, and the service may go on running. Run them by hand, never through SSHGate or an agent: whoever sees a key is that machine.
+
+| What | Command, after `sudo -u sshgate-signer-server /usr/local/bin/sshgate-signer-server --db /var/lib/sshgate-signer-server/state.db` |
+|---|---|
+| Add a machine | `--add-client bob-laptop --client-owner bob` |
+| Give a machine a new key | `--rotate-client bob-laptop` |
+| List the machines | `--list-clients` |
+
+- The key is printed once, alone on stdout, and never logged. If it is lost, rotate again.
+- The owner must be an operator: for a shared machine, the person responsible for it. The owner can't be changed later.
+- A name can't be the name of an operator, an admin or another machine, in upper or lower case, and can never be used again.
+- `--rotate-client` stops the old key at once. The machine's open requests stay and work with the new key. For a stolen machine that isn't enough: revoke it, which also ends its requests.
+- Start-up warns when a machine's owner leaves too few operators to approve its requests.
+
+To bring a key onto a machine, add the machine on the server, then run these lines **on the machine**. They make a fresh key, and the one that `--add-client` printed is never copied. `SIGNER` is this server and `KEYFILE` is `api_key_file` in the machine's signer configuration.
+
+```bash
+umask 077
+ssh SIGNER sudo -u sshgate-signer-server /usr/local/bin/sshgate-signer-server --db /var/lib/sshgate-signer-server/state.db --rotate-client bob-laptop > new.key
+test -s new.key && sudo install -m 0600 -o sshgatesigner -g sshgatesigner new.key KEYFILE.new &&
+  sudo mv KEYFILE.new KEYFILE && rm new.key && sudo systemctl restart sshgate-signer-telegram
+```
+
+Don't redirect onto the key file itself: that empties it before the command runs. Don't use `ssh -t`: it mixes the messages into the file. If `sudo` on the server asks for a password, run the command there and carry the key over yourself.
+
+**Machines that share one key.** Before this version every machine used `api-key.txt`. After the upgrade they still work, but they count as one machine with one owner, so the other people can approve their own requests. To separate three machines:
+
+1. Add the second and bring its key onto it with the lines above. Do the same for the third.
+2. Then rotate the first one, with the same lines on the first machine. This stops the shared key, so do it last.
+
+Open requests stay with the first machine. Until the last step, start-up and `--list-clients` say that it still uses the first key.
+
+**The key file.** `api-key.txt` is read at each start. As long as its content doesn't change, the machine's own key counts, also one made by `--rotate-client`. A new content becomes the first machine's key at the next restart; a key that was ever used before is refused.
+
+**Going back and restored copies.** An older program refuses the upgraded database: stop the service, put back the copy from before the upgrade, then start the old program. It knows only the key in `api-key.txt`, so put a new one there first if the shared key was rotated out. Any restored copy brings back old keys and revoked machines: list the machines, then revoke or rotate again. If a copy of the database leaks, end all sessions and replace every account's TOTP factor.
+
 ## Offline policy maintenance
 
 Policy terminal compaction and recovery-lease owner clearing are offline-only
@@ -191,7 +231,7 @@ routes.
 
 ## Laptop backend
 
-Copy the API token to a 0600 local file, then select the hosted backend in the signer configuration:
+Put the machine's own key into a 0600 local file ([One key per machine](#one-key-per-machine)), then select the hosted backend in the signer configuration:
 
 ```toml
 [backend]
@@ -213,12 +253,11 @@ permission bits, and must contain exactly 64 lowercase hexadecimal characters
 with at most one trailing newline. Omitting both leaves hosted policy approval
 disabled while ordinary hosted command approval continues to work.
 
-`client_id` must exactly match the server's `SIGNER_SERVER_MACHINE_CLIENT_ID`;
-the bearer credential is bound to that requester identity at intake, persisted
-with the request, and shown to approvers. The current foundation still has one
-shared bearer token rather than a different credential per laptop, so
-distribute that token only within the intended requester boundary during
-approved engineering exercises. Per-client credentials remain follow-up work.
+The key decides which machine this is. The server stores that name with each
+request and shows it to approvers; it ignores the `client_id` of ordinary
+requests, which must only be set. The two policy fields work only on the first
+machine, and there `client_id` must be the server's
+`SIGNER_SERVER_MACHINE_CLIENT_ID`: the policy authority has one fixed requester.
 
 The gate on every writable server must trust the hosted signer's public key. Place the generated public-key file at `~/.config/sshgate/pubkey-distrib/gate.pub` on the laptop before running the human-only `sshgate add` flow, which installs it on each server it provisions without `--read-only`.
 
@@ -228,7 +267,7 @@ The credentials are structurally separated:
 
 | Plane | Routes | Authentication |
 |---|---|---|
-| Machine | `POST /v1/sign`, `GET /v1/poll/{id}`, `GET /v1/audit` | Bearer API key |
+| Machine | `POST /v1/sign`, `GET /v1/poll/{id}`, `GET /v1/audit` | The machine's bearer key; each machine sees only its own requests |
 | Human | `/auth/*`, `/ui/*` | Opaque HttpOnly session cookie; mutations also require the exact configured Origin and JSON content type |
 | Static UI | `/`, `/*.html`, `/*.js`, `/app.css` | Login page is public; data APIs remain session-gated |
 | Health | `GET /healthz` | Public liveness only |
@@ -252,7 +291,7 @@ fingerprint, validity, tally, voters, and final audit rows.
 - SQLite is single-node; do not run multiple server replicas against one local database file.
 - TLS termination, DNS, backups, and log shipping remain operator responsibilities.
 - `SIGNER_SERVER_REQUIRED_APPROVALS` sets the positive N copied into each new request. The installer rejects a fresh roster that cannot satisfy N after self-approval policy is applied. There is no operator-facing policy-management screen yet.
-- The machine plane uses one shared bearer token. Per-client keys and cryptographic client-to-operator binding are follow-up work.
+- Machines share the limits on stored rows: each gets an equal part of `--approval-max-full-rows` and `--approval-max-rows`. The permanent-policy plane serves only the first machine.
 - Hosted standing grants, secret reveal, signed network reads (`run` with `network=true`), box-to-box transfer, and transfer-key registration fail closed; use the local Telegram signer for those features. In practice the agent's `request_grant`, `transfer`, `run` with `reveal=true`, and signed `run` with `network=true` are refused under the hosted backend, and so is `sshgate xfer-register`.
 - WebAuthn registration is supported by the authenticated API, while the minimal reference UI focuses on login and approval. TOTP bootstrap is the complete default path.
 - `/healthz` is liveness, not dependency readiness; production monitoring should also exercise an authenticated workflow.
@@ -261,8 +300,9 @@ The embeddable implementation lives under `pkg/signerkit` and `pkg/signerkit/hos
 
 ## Durable ordinary approvals
 
-The `/v2/approvals` machine routes require the bearer credential and its fixed
-`--machine-client-id` in both machine-only and UI modes. The ordinary worker
+The `/v2/approvals` machine routes require a machine's bearer key in both
+machine-only and UI modes, and the first machine's name, `--machine-client-id`,
+must be set. The ordinary worker
 runs with or without the policy plane. It expires requests, sheds settled
 payloads, flushes durable audit events, logs E59 structured queue metrics
 (`approval queue metrics: ...`) on startup and every 5 minutes (no new HTTP
@@ -323,7 +363,8 @@ configure collection and retention on the host. The separate permanent-policy
 audit file remains required for the policy plane.
 
 Starting this version migrates SQLite forward, including approval records,
-the legacy-expiry outbox, and Migration 11 (`approvals_v2_live_index`). Back up
+the legacy-expiry outbox, Migration 11 (`approvals_v2_live_index`) and
+Migration 12 (`machine_clients`). Stop every old process first. Back up
 the database before upgrade; do not run an older binary against the migrated
 database or downgrade while v0.4-shaped approvals are live. Upgrade the signer
 before its clients (`docs/install-step-by-step.md` §"Upgrading to v0.4: signer

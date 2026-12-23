@@ -8,13 +8,20 @@
 //
 //	--config <path>          TOML config (default: /etc/signer-server/config.toml
 //	                          or $SSHGATE_SIGNER_SERVER_CONFIG)
-//	--api-key-file <path>    Single machine bearer-token file (0600).
+//	--api-key-file <path>    Bearer-token file of the first machine (0600), which
+//	                          is called --machine-client-id.
 //	--signing-key-file <path> 64-byte raw Ed25519 master signing key (0600).
 //	                          The server mints gate-valid SSHGATE_SIG
 //	                          envelopes with this; missing/insecure = fatal.
 //	--rotate-key <action>    Change the signing key files (new, use-next, use-old,
 //	                          destroy-old, destroy-next) and exit; run as root.
 //	                          The server takes a switched key at its next start.
+//	--add-client <name>      Add a machine with its own bearer token, print the
+//	                          token once on stdout, and exit; the service may run.
+//	--client-owner <operator> Required with --add-client: who is responsible for
+//	                          the machine and can't approve its requests.
+//	--rotate-client <name>   Replace a machine's token, print it, and exit.
+//	--list-clients           List the machines and exit.
 //	--addr <host:port>       Listen address (default: :8443). TLS is
 //	                          terminated upstream (Caddy/nginx) in v2.0.
 //	--db <path>              SQLite database path (default:
@@ -39,8 +46,8 @@
 //
 //  1. Refuse to run as root (same reflex as signer — a daemon that
 //     holds signing capability should never be the kernel).
-//  2. Load the API key from --api-key-file (single-token bearer auth
-//     for v2.0). Empty file = fatal.
+//  2. Load the first machine's API key from --api-key-file. Empty file =
+//     fatal.
 //  3. Load the Ed25519 master signing key from --signing-key-file
 //     (64-byte raw, 0600). Missing/insecure/wrong-size = fatal.
 //  4. Open the SQLite request, operator, factor, session, and vote store.
@@ -120,7 +127,7 @@ func runAs(args []string, euid int) int {
 	}()
 	fs := flag.NewFlagSet("signer-server", flag.ContinueOnError)
 	fs.SetOutput(transport)
-	apiKeyFile := fs.String("api-key-file", "", "Path to a 0600 file containing the bearer API key")
+	apiKeyFile := fs.String("api-key-file", "", "Path to a 0600 file containing the bearer API key of the first machine")
 	signingKeyFile := fs.String("signing-key-file", "", "Path to a 0600 file containing the 64-byte raw Ed25519 master signing key")
 	signingPublicKeyFile := fs.String("signing-public-key-file", "", "Path for the 32-byte public key written by --init-signing-key and --rotate-key (default for --rotate-key: the signing key file plus .pub)")
 	initSigningKey := fs.Bool("init-signing-key", false, "Generate a new signing keypair and exit; refuses to overwrite either file")
@@ -129,8 +136,13 @@ func runAs(args []string, euid int) int {
 	bootstrapAdminName := fs.String("bootstrap-admin", "", "Create a separate admin account with a TOTP factor and exit")
 	bootstrapOperatorName := fs.String("bootstrap-operator", "", "Create the first UI operator with a TOTP factor and exit")
 	clearTOTPLockName := fs.String("clear-totp-lock", "", "Offline: clear one account's TOTP wrong-code lockout, print how many buckets were cleared, and exit")
+	var clients clientCommand
+	fs.StringVar(&clients.add, "add-client", "", "Add a machine with its own key, print the key once on stdout, and exit (needs --client-owner)")
+	fs.StringVar(&clients.owner, "client-owner", "", "With --add-client: the operator responsible for the machine, whose approval doesn't count for it")
+	fs.StringVar(&clients.rotate, "rotate-client", "", "Replace a machine's key, print the new one once on stdout, and exit; the old one stops at once")
+	fs.BoolVar(&clients.list, "list-clients", false, "List the machines with their owners, key dates and open requests, and exit")
 	bootstrapOutputFile := fs.String("bootstrap-output-file", "", "0600 artifact for bootstrap TOTP material (required with --bootstrap-operator or --bootstrap-admin); keep it in a directory only the service account can write")
-	machineClientID := fs.String("machine-client-id", "", "Stable operator ID bound to the machine bearer credential")
+	machineClientID := fs.String("machine-client-id", "", "Operator ID that names the first machine, the one with the key of --api-key-file")
 	requiredApprovals := fs.Int("required-approvals", 1, "Number of distinct eligible approvals required per request")
 	approvalValidity := fs.Duration("approval-validity", 24*time.Hour, "Pending approval validity (5m..168h)")
 	approvalRetention := fs.Duration("approval-retention", 7*24*time.Hour, "Age before shedding settled payloads")
@@ -173,15 +185,19 @@ func runAs(args []string, euid int) int {
 		fmt.Fprintf(os.Stdout, "signer-server %s\n", version)
 		return 0
 	}
-	// A set but blank account flag must not fall through to serving.
-	blankBootstrapFlag := ""
+	// A set but blank name must not fall through to serving.
+	names := map[string]string{
+		"bootstrap-admin": "account", "bootstrap-operator": "account", "clear-totp-lock": "account",
+		"client-owner": "account", "add-client": "machine", "rotate-client": "machine",
+	}
+	blankFlag := ""
 	fs.Visit(func(f *flag.Flag) {
-		if (f.Name == "bootstrap-admin" || f.Name == "bootstrap-operator" || f.Name == "clear-totp-lock") && strings.TrimSpace(f.Value.String()) == "" && blankBootstrapFlag == "" {
-			blankBootstrapFlag = f.Name
+		if names[f.Name] != "" && strings.TrimSpace(f.Value.String()) == "" && blankFlag == "" {
+			blankFlag = f.Name
 		}
 	})
-	if blankBootstrapFlag != "" {
-		logf("--%s is set but blank; name the account", blankBootstrapFlag)
+	if blankFlag != "" {
+		logf("--%s is set but blank; name the %s", blankFlag, names[blankFlag])
 		return 1
 	}
 
@@ -213,6 +229,10 @@ func runAs(args []string, euid int) int {
 	}
 	if rotateKey != "" && (bootstrapName != "" || clearTOTPLockAccount != "" || *initSigningKey || *compactPolicyBefore != "" || *clearPolicyRecoveryLease != "") {
 		logf("--rotate-key is mutually exclusive with --init-signing-key, account bootstrap, --clear-totp-lock and policy maintenance")
+		return 1
+	}
+	if err := clients.check(rotateKey != "" || bootstrapName != "" || clearTOTPLockAccount != "" || *initSigningKey || *compactPolicyBefore != "" || *clearPolicyRecoveryLease != ""); err != nil {
+		logf("%v", err)
 		return 1
 	}
 	// Before assertNonRoot: only root can write the service's key directory.
@@ -253,6 +273,13 @@ func runAs(args []string, euid int) int {
 			return 1
 		}
 		fmt.Fprintf(os.Stdout, "totp lock cleared: account=%q buckets=%d\n", clearTOTPLockAccount, cleared)
+		return 0
+	}
+	if clients.requested() {
+		if err := runClientCommand(context.Background(), *dbPath, clients); err != nil {
+			logf("%v", err)
+			return 1
+		}
 		return 0
 	}
 	if *compactPolicyBefore != "" || *clearPolicyRecoveryLease != "" {
@@ -385,7 +412,7 @@ func runAs(args []string, euid int) int {
 			logf("%s", roster)
 		}
 		config := hosted.Config{
-			Core: core, Store: database, APIKey: apiKey,
+			Core: core, Store: database, APIKey: apiKey, MachineClients: database,
 			MachineClientID:   strings.TrimSpace(*machineClientID),
 			RequiredApprovals: *requiredApprovals, Logger: logger,
 		}
@@ -403,6 +430,11 @@ func runAs(args []string, euid int) int {
 		server, err := hosted.New(config)
 		if err != nil {
 			return nil, err
+		}
+		if *uiEnabled {
+			if err := warnClientOwners(policyLifetime, database, *requiredApprovals, *allowSelfApprove, *requireStepUp); err != nil {
+				logf("warning: could not check the owners of the machine clients: %v", err)
+			}
 		}
 		if err := server.StartApprovals(database, core, transport, ordinary); err != nil {
 			_ = server.Close()

@@ -1,6 +1,6 @@
 # v0.4 slice 3, machine credential spec: one key per machine on the hosted signer
 
-Status: M1 to M3 built, the rest is spec; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It
+Status: M1 to M4 built, the rest is spec; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It
 lands first and takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`,
 `sqlitestore/`, `policystore/`, `store/` are in `pkg/signerkit/`, `approvalplan/` and `approvalwire/` in `src/`;
 `main.go` is in `src/signer-server/cmd/sshgate-signer-server/`; `deploy.sh` and `README.md` are that program's.
@@ -119,7 +119,8 @@ All share 4096 requests with details and 200,000 rows, so one stolen token could
 ## 6. Commands on the signer's machine
 Beside `--clear-totp-lock` (`main.go:131,249-257`), run as the service account, safe while the service runs:
 - `--add-client NAME --client-owner OPERATOR` and `--rotate-client NAME` print the new token, alone on one line.
-  `--list-clients` prints name, owner, token date, open requests, who revoked it and when, and the notice of section 3.
+  `--list-clients` prints name, owner, token date, open requests, who revoked it and when, and the notice of section 3,
+  on stdout. A name that doesn't fit the pattern is quoted there, and left out of the lines below (`NAME`).
 - **The token appears once:** never logged, never an argument. Everything else goes to stderr. Lost it: rotate again.
 - **Bringing it to the machine.** A redirect onto the key file empties it before the command runs. `README.md` and
   stderr give these lines for the machine, without `ssh -t`, which mixes both outputs:
@@ -278,10 +279,11 @@ string` in `store.Request`, for `Insert`, never stored; `Requester` in `ap.Live`
 and `MachineClient *MachineClientAudit` in `signerkit.AuditCall` (`client_id`, `machine_client`), all with `omitempty`.
 
 ## 12. Files and conflicts
-**New:** `sqlitestore/{migration12,machine_clients}.go`, `hosted/{machine_clients,human_clients}.go`, and
-`clients.{html,js}` in `hosted/refapp/assets/`. **Changed:**
-`sqlitestore/{migrations,sqlite,operators,policy_lifecycle}.go`, `store/store.go`, `policystore/model.go`,
-`approvalplan/{decide,apply,live}.go`, `approvalwire/{wire,hosted}.go`, `pkg/signerkit/audit_sink.go`,
+**New:** `sqlitestore/{migration12,machine_clients}.go`, `hosted/{machine_clients,human_clients}.go`,
+`client_commands.go` beside `main.go` (section 6 and the start-up warning), and `clients.{html,js}` in
+`hosted/refapp/assets/`. **Changed:** `sqlitestore/{migrations,sqlite,operators,policy_lifecycle}.go`, `store/store.go`,
+`policystore/model.go`, `approvalplan/{decide,apply,live}.go`, `approvalwire/{wire,hosted}.go`,
+`pkg/signerkit/audit_sink.go`,
 `hosted/{config,server,handlers,approval,approval_engine,policy_runtime,policy_human_handlers,human_handlers}.go`,
 `hosted/approvals_v2_{engine,handlers,worker,legacy}.go`, `{request,pending,audit}.js`, the page menus, `main.go`,
 `deploy.sh` (closing text), `README.md`, `docs/THREAT-MODEL.md`, the local signer's `main.go` (log line).

@@ -832,8 +832,9 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
      the signer. `make install-local` puts the new `sshgate-mcp` on disk too, so
      don't restart your MCP client before step 3.
    - **Hosted (Tier 3):** back up `/var/lib/sshgate-signer-server/state.db`
-     first (v0.4 applies SQLite Migration 11, `approvals_v2_live_index`), then
-     upgrade `sshgate-signer-server`.
+     first (v0.4 applies the SQLite migrations 11, `approvals_v2_live_index`, and 12,
+     `machine_clients`), then upgrade `sshgate-signer-server`. Afterwards give
+     [each machine its own key](../src/signer-server/README.md#one-key-per-machine).
 2. **Restart the signer** (`sudo systemctl restart sshgate-signer-telegram` or
    `sudo systemctl restart sshgate-signer-server`) and verify it is healthy.
    Older clients keep working with a v0.4 signer, as long as the gate is old too.
@@ -910,7 +911,7 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
 - **Signer:** do not downgrade it while v0.4 approvals are live. A v0.3 signer
   cannot load records carrying `pickup_seconds`, `minted_at`,
   `validity_cap_seconds`, `revoked_at` on execution kinds, `mint_at_pickup`,
-  `resolved_user` on a standing grant, or mint reason `revoked` (nor a hosted SQLite database after Migration 11). Wait
+  `resolved_user` on a standing grant, or mint reason `revoked` (nor a hosted SQLite database after Migration 11 or 12). Wait
   until all v0.4 records have retired (or restore a pre-upgrade hosted database
   backup) before rolling back a signer binary.
 

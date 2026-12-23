@@ -110,11 +110,23 @@ lines omit dates; tagged releases carry ISO dates.
     not belong to its seed. No gate accepts a signature of such a key.
   - **Source mutation suite (`scripts/srcmut/sets/v04-rot.json`)** for these rules.
 
+- **One key per machine on the hosted signer (v0.4 slice 3):**
+  - **Each machine has its own name, key and owner.** The key names the machine
+    on every request, approval card and list. A machine sees only its own
+    requests and has its own limits. The key of `--api-key-file` becomes the
+    first machine, so nothing changes until the machines are separated.
+  - **The owner can't approve requests of their own machine,** unless
+    `--allow-self-approve` is set. Every deny counts now, also the owner's.
+  - **`--add-client`, `--rotate-client` and `--list-clients`** on
+    `sshgate-signer-server`. A new key is printed once, on stdout only. Start-up
+    warns when a machine's owner leaves too few operators to approve for it.
+  - The steps are in `src/signer-server/README.md`, "One key per machine".
+
 ### Upgrade & Compatibility
 
 - **Signer-first upgrade required for v0.4:** upgrade and restart
   `sshgate-signer-telegram` (or `sshgate-signer-server` on hosted, after taking
-  a SQLite backup for Migration 11) *before* upgrading `sshgate-mcp` and
+  a SQLite backup for the migrations 11 and 12) *before* upgrading `sshgate-mcp` and
   `sshgate-executor`. A v0.4 MCP refuses to submit against a v0.3 signer (fails
   closed with `invalid_request` and signer-first upgrade guidance; no fallback).
   See `docs/install-step-by-step.md` §"Upgrading to v0.4: signer first".

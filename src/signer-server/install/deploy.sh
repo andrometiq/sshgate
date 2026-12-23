@@ -15,7 +15,8 @@
 #   3. Creates /var/lib/sshgate-signer-server (owned by the user) for the
 #      SQLite DB.
 #   4. Creates /etc/sshgate-signer-server with a 0700 keys/ subdir, generates
-#      the bearer token and Ed25519 signing keypair without overwriting either.
+#      the first machine's bearer token and the Ed25519 signing keypair without
+#      overwriting either.
 #   5. Builds the binary with `go build` and installs it at
 #      /usr/local/bin/sshgate-signer-server, stops a running service, then
 #      bootstraps the TOTP operators and the optional admin
@@ -149,7 +150,7 @@ refuse_symlink "${KEYS_DIR}"
 install -d -m 0755 "${CONFIG_DIR}"
 install -d -m 0750 -o root -g "${SERVICE_USER}" "${KEYS_DIR}"
 
-# ----- 3. API key (single bearer token for v2.0) -----
+# ----- 3. API key (the first machine's bearer token) -----
 refuse_symlink "${API_KEY_FILE}"
 if [[ ! -e "${API_KEY_FILE}" ]]; then
 	log "generating bearer API key at ${API_KEY_FILE}"
@@ -305,8 +306,11 @@ fi
 
 log "done."
 log ""
-log "API key (give this to laptop clients):"
+log "API key of the first machine, '${MACHINE_CLIENT_ID}' (for that machine only):"
 log "  ${API_KEY_FILE}"
+log "Every other machine gets its own key and an operator as its owner:"
+log "  sudo -u ${SERVICE_USER} ${INSTALL_DIR}/sshgate-signer-server --db ${DB_PATH} --add-client NAME --client-owner OPERATOR"
+log "  (README.md, One key per machine: how the key gets onto the machine)"
 log "Gate trust public key:"
 log "  ${SIGNING_PUBLIC_KEY_FILE}"
 log "Bootstrap artifacts (read once, enroll, then securely remove):"
