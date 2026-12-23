@@ -447,6 +447,88 @@ func TestOwnVoteHint(t *testing.T) {
 	}
 }
 
+func TestDecidedV1TallyCountsAtDecision(t *testing.T) {
+	t.Parallel()
+	readTally := func(t *testing.T, f machineFixture, id string) (status string, required, approvals, denials, voters int) {
+		t.Helper()
+		w := f.uiGet(t, "operator", "/ui/request/"+id)
+		if w.Code != 200 {
+			t.Fatalf("GET /ui/request/%s: %d %s", id, w.Code, w.Body)
+		}
+		var out struct {
+			Status string `json:"status"`
+			Tally  *struct {
+				Required  int               `json:"required"`
+				Approvals int               `json:"approvals"`
+				Denials   int               `json:"denials"`
+				Voters    []json.RawMessage `json:"voters"`
+			} `json:"tally"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Tally == nil {
+			t.Fatalf("decode tally: %v %s", err, w.Body)
+		}
+		return out.Status, out.Tally.Required, out.Tally.Approvals, out.Tally.Denials, len(out.Tally.Voters)
+	}
+
+	t.Run("approved with self-approval on, viewed with it off", func(t *testing.T) {
+		t.Parallel()
+		f := ownedRequests(t)
+		f.s.Human.Cfg.ApprovalPolicy.AllowSelfApprove = true
+		if w := f.voteV1(t, "other", "approve", "laptop"); w.Code != 200 {
+			t.Fatalf("vote: %d %s", w.Code, w.Body)
+		}
+		f.s.Human.Cfg.ApprovalPolicy.AllowSelfApprove = false
+		status, req, app, den, voters := readTally(t, f, "laptop")
+		if status != "approved" || req != 1 || app != 1 || den != 0 || voters != 1 {
+			t.Fatalf("got status=%q %d/%d denials=%d voters=%d; want approved 1/1 denials=0 voters=1", status, app, req, den, voters)
+		}
+		// A decided row no longer needs to read the owner.
+		f.exec(t, `ALTER TABLE machine_clients RENAME COLUMN owner TO gone`)
+		status, req, app, den, voters = readTally(t, f, "laptop")
+		if status != "approved" || req != 1 || app != 1 || den != 0 || voters != 1 {
+			t.Fatalf("after owner column removed: status=%q %d/%d denials=%d voters=%d", status, app, req, den, voters)
+		}
+	})
+
+	t.Run("approved with self-approval off after ignored owner vote, viewed with it on", func(t *testing.T) {
+		t.Parallel()
+		f := ownedRequests(t)
+		if w := f.voteV1(t, "other", "approve", "laptop"); w.Code != 200 {
+			t.Fatalf("owner vote: %d %s", w.Code, w.Body)
+		}
+		if w := f.voteV1(t, "operator", "approve", "laptop"); w.Code != 200 {
+			t.Fatalf("operator vote: %d %s", w.Code, w.Body)
+		}
+		for _, allowSelf := range []bool{false, true} {
+			f.s.Human.Cfg.ApprovalPolicy.AllowSelfApprove = allowSelf
+			status, req, app, den, voters := readTally(t, f, "laptop")
+			if status != "approved" || req != 1 || app != 1 || den != 0 || voters != 2 {
+				t.Fatalf("allowSelf=%v: status=%q %d/%d denials=%d voters=%d; want approved 1/1 denials=0 voters=2", allowSelf, status, app, req, den, voters)
+			}
+		}
+	})
+
+	t.Run("denied after owner approve under self-approval on, viewed with it off", func(t *testing.T) {
+		t.Parallel()
+		f := ownedRequests(t)
+		if err := f.db.SetRequiredApprovals(context.Background(), "laptop", 2); err != nil {
+			t.Fatal(err)
+		}
+		f.s.Human.Cfg.ApprovalPolicy.AllowSelfApprove = true
+		if w := f.voteV1(t, "other", "approve", "laptop"); w.Code != 200 {
+			t.Fatalf("owner approve: %d %s", w.Code, w.Body)
+		}
+		if w := f.voteV1(t, "operator", "deny", "laptop"); w.Code != 200 {
+			t.Fatalf("operator deny: %d %s", w.Code, w.Body)
+		}
+		f.s.Human.Cfg.ApprovalPolicy.AllowSelfApprove = false
+		status, req, app, den, voters := readTally(t, f, "laptop")
+		if status != "denied" || req != 2 || app != 1 || den != 1 || voters != 2 {
+			t.Fatalf("got status=%q %d/%d denials=%d voters=%d; want denied 1/2 denials=1 voters=2", status, app, req, den, voters)
+		}
+	})
+}
+
 type submitAudit struct {
 	signerkit.AuditSink
 	lines []string

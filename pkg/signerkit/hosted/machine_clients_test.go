@@ -865,6 +865,58 @@ func TestMachineClientsMustBeStore(t *testing.T) {
 	if e := s.currentOrdinaryEngine(); e.config.MachineClients != db || s.Human.Engine.MachineClients != db {
 		t.Error("the engines don't know the clients")
 	}
+
+	machineOnlyCfg := machineConfig(t, db, clientKey)
+	machineOnlyCfg.Auth = AuthConfig{}
+	am, err := NewAuthManager(db, machineConfig(t, db, clientKey).Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1WithoutClients, err := NewApprovalEngine(db, core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1OtherDB, err := NewApprovalEngine(db, core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1OtherDB.MachineClients = other
+	for name, engine := range map[string]*ApprovalEngine{
+		"nil engine":           nil,
+		"engine without DB":    v1WithoutClients,
+		"engine on another DB": v1OtherDB,
+	} {
+		machineOnly, err := New(machineOnlyCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { machineOnly.Close() })
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			machineOnly.AttachHuman(&HumanAPI{Auth: am, Engine: engine, Store: db})
+		}()
+		err, ok := panicked.(error)
+		if !ok || !errors.Is(err, ErrMachineClientsStore) {
+			t.Errorf("AttachHuman with %s: panic = %v (%T); want ErrMachineClientsStore", name, panicked, panicked)
+		}
+		if machineOnly.Human != nil {
+			t.Errorf("AttachHuman with %s mounted human plane despite refusal", name)
+		}
+		if name == "engine without DB" && engine.MachineClients != nil {
+			t.Errorf("AttachHuman silently repaired Engine.MachineClients")
+		}
+	}
+	machineOnly, err := New(machineOnlyCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { machineOnly.Close() })
+	v1WithoutClients.MachineClients = db
+	machineOnly.AttachHuman(&HumanAPI{Auth: am, Engine: v1WithoutClients, Store: db})
+	if machineOnly.Human == nil || machineOnly.Human.Engine.MachineClients != db {
+		t.Error("AttachHuman with matching MachineClients failed to mount")
+	}
 }
 
 // --- The policy plane ---
@@ -968,5 +1020,103 @@ func TestPolicyVoteRefusedAfterRevoke(t *testing.T) {
 	}
 	if page, err := policies.ListVotes(ctx, begin.Request.Key(), nil, 10); err != nil || len(page.Votes) != 0 {
 		t.Errorf("votes: %+v, %v", page.Votes, err)
+	}
+}
+
+type hookBodyReader struct {
+	reader io.Reader
+	once   sync.Once
+	hook   func()
+}
+
+func (r *hookBodyReader) Read(p []byte) (int, error) {
+	r.once.Do(r.hook)
+	return r.reader.Read(p)
+}
+
+func TestPolicyPostRechecksCaller(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		hook       func(t *testing.T, db *sqlitestore.DB, now time.Time)
+		wantStatus int
+		wantAdmit  bool
+	}{
+		"revoked while reading body": {
+			hook: func(t *testing.T, db *sqlitestore.DB, now time.Time) {
+				if err := db.RevokeMachineClient(context.Background(), "machine", "voter", now, nil); err != nil {
+					t.Error(err)
+				}
+			},
+			wantStatus: http.StatusUnauthorized,
+		},
+		"rotated while reading body": {
+			hook: func(t *testing.T, db *sqlitestore.DB, now time.Time) {
+				if err := db.RotateMachineClient(context.Background(), "machine", tokenSHA256("rotated"), now); err != nil {
+					t.Error(err)
+				}
+			},
+			wantStatus: http.StatusUnauthorized,
+		},
+		"database unavailable while reading body": {
+			hook: func(t *testing.T, db *sqlitestore.DB, _ time.Time) {
+				execSQL(t, db, `ALTER TABLE machine_clients RENAME TO gone`)
+			},
+			wantStatus: http.StatusServiceUnavailable,
+		},
+		"still valid": {
+			hook:       func(*testing.T, *sqlitestore.DB, time.Time) {},
+			wantStatus: http.StatusAccepted,
+			wantAdmit:  true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			database, policies, core, audit, input := newHostedPolicyHarness(t, 1)
+			ctx := context.Background()
+			if _, err := database.ImportMachineClient(ctx, "machine", tokenSHA256("secret"), input.Now); err != nil {
+				t.Fatal(err)
+			}
+			engine := newTestEngine(t, policies, core, audit, input.Now, nil)
+			if err := engine.Readiness().SetReady(ctx); err != nil {
+				t.Fatal(err)
+			}
+			lease, archive := testPolicyArchive(t)
+			t.Cleanup(func() { _ = archive.Close() })
+			t.Cleanup(func() { _ = lease.Close() })
+			handler, err := NewPolicyMachineHandler(engine, archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := NewServer("secret", database, log.New(io.Discard, "", 0))
+			server.MachineClientID = "machine"
+			server.machineClients = database
+			server.Human = &HumanAPI{}
+			if err := server.AttachPolicy(&PolicyAPIConfig{Engine: engine, Handler: handler, Archive: archive, Lease: lease, DurableAudit: audit}); err != nil {
+				t.Fatal(err)
+			}
+			body := &hookBodyReader{
+				reader: bytes.NewReader(input.CanonicalRequest),
+				hook:   func() { tc.hook(t, database, input.Now) },
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v2/policy/base-manifests", body)
+			req.Header.Set("Authorization", "Bearer secret")
+			w := httptest.NewRecorder()
+			server.ServeHTTP(w, req)
+			if tc.wantStatus == http.StatusUnauthorized {
+				requirePlain401(t, w)
+			} else if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d %s; want %d", w.Code, w.Body, tc.wantStatus)
+			}
+			if name == "database unavailable while reading body" {
+				execSQL(t, database, `ALTER TABLE gone RENAME TO machine_clients`)
+			}
+			_, err = policies.Fetch(ctx, input.Key)
+			if tc.wantAdmit && err != nil {
+				t.Fatalf("Fetch after valid POST: %v", err)
+			}
+			if !tc.wantAdmit && !errors.Is(err, policystore.ErrNotFound) {
+				t.Fatalf("Fetch after refused POST: %v; want ErrNotFound", err)
+			}
+		})
 	}
 }

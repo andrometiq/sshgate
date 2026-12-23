@@ -891,14 +891,30 @@ func summarizeWithRedactor(r *store.Request, salt [32]byte, redactor func(string
 // return nil (the tally is simply omitted) rather than failing the whole
 // summary — the render-integrity fields still render.
 //
-// policy is votePolicy's for the row's client. An approval that doesn't count
-// under it is in the voter list but not in the count.
+// policy is votePolicy's for the row's client. While the row is pending, an
+// approval that doesn't count under it is in the voter list but not in the
+// count. For a decided row, the count reflects the votes as they counted at
+// the decision (the stored approved_by names on an approved row, else all
+// approve votes), not today's self-approval setting.
 func (h *HumanAPI) buildTally(ctx context.Context, row *store.Request, policy ApprovalPolicy, includeVoters bool) *uiTally {
 	votes, err := h.Store.ListVotes(ctx, row.RequestID)
 	if err != nil {
 		return nil
 	}
-	t := &uiTally{Required: row.RequiredApprovals, Approvals: len(ApprovingOperators(policy, derefVotes(votes))), Voters: []uiVoter{}}
+	var approvals int
+	switch {
+	case row.Status == store.StatusPending:
+		approvals = len(ApprovingOperators(policy, derefVotes(votes)))
+	case row.Status == store.StatusApproved && row.ApprovedBy != "":
+		for _, name := range strings.Split(row.ApprovedBy, ",") {
+			if name != "" {
+				approvals++
+			}
+		}
+	default:
+		approvals = len(ApprovingOperators(ApprovalPolicy{AllowSelfApprove: true}, derefVotes(votes)))
+	}
+	t := &uiTally{Required: row.RequiredApprovals, Approvals: approvals, Voters: []uiVoter{}}
 	for _, v := range votes {
 		if v.Decision == store.DecisionDeny {
 			t.Denials++
@@ -1016,10 +1032,13 @@ func (h *HumanAPI) handleUIRequest(w http.ResponseWriter, r *http.Request, userI
 		writeJSONError(w, http.StatusInternalServerError, "get request")
 		return
 	}
-	policy, err := h.votePolicy(r.Context(), row.ClientID)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "get request")
-		return
+	var policy ApprovalPolicy
+	if row.Status == store.StatusPending {
+		policy, err = h.votePolicy(r.Context(), row.ClientID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "get request")
+			return
+		}
 	}
 	sum := h.summarize(row)
 	// Full tally including the voter list on the detail view.
