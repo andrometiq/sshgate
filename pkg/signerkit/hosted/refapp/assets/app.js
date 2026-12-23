@@ -399,7 +399,22 @@ function renderV2Review(row) {
   }
   for (const concern of assist.concerns || []) block.appendChild(el('p', {text: 'Concern: ' + concern}));
   for (const effect of assist.effects || []) block.appendChild(el('p', {text: 'Effect: ' + effect}));
+  // Last, under its own heading: these are the signer's words, not the model's.
+  if ((view.closing || []).length) {
+    const closing = el('section', {class: 'closing'}, el('h2', {text: 'From the signer'}));
+    for (const line of view.closing) closing.appendChild(el('p', {text: line}));
+    block.appendChild(closing);
+  }
   return block;
+}
+
+// enrollmentText says what became of an approved enrollment, '' if the row has
+// no outcome. The approval alone changes nothing on the list.
+function enrollmentText(outcome) {
+  if (!outcome) return '';
+  if (outcome.state === 'applied') return 'Approved. The signer\'s list has the change.';
+  if (outcome.reason === 'list_changed') return 'Approved, but NOTHING was enrolled: the list changed after this request was made. Ask again.';
+  return 'Approved, but NOTHING was enrolled. Ask again.';
 }
 
 function renderV2Votes(votes, required) {

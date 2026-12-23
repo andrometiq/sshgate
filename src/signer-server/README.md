@@ -183,6 +183,16 @@ Open requests stay with the first machine. Until the last step, start-up and `--
 
 **Going back and restored copies.** An older program refuses the upgraded database: stop the service, put back the copy from before the upgrade, then start the old program. It knows only the key in `api-key.txt`, so put a new one there first if the shared key was rotated out. Any restored copy brings back old keys and revoked machines: open the page "Clients", then revoke or rotate again. If a copy of the database leaks, end all sessions and replace every account's TOTP factor.
 
+## The server list
+
+**Part of v0.4, which is not released yet.** This signer keeps its own list of servers in its database. Once a person has turned the check on, it signs only for servers on the list, under the names they have there.
+
+- **A server gets onto the list** by an enrollment that an operator approves; so does a change of its host keys, and turning the check on. Quorum, self-approval, the deny veto and step-up apply as for any request. The page shows what came of the approval: if the list has changed since the request was made, nothing is enrolled.
+- **To take a server off it,** open the page "Servers" (`/servers.html`) as any operator or admin. With `--require-step-up` every removal needs a fresh code or passkey. Its open requests and grants end within a second or so, and it gets no more signatures, except to remove its gate. Signatures already handed out work until they end, at most 330 seconds. If you enroll it again, the card says NEW, not DIFFERENT HOST KEY: check its host keys.
+- **While the check is on,** the `/v1` requests of older clients get no signatures: `/v1/sign` answers `client_too_old`, and open `/v1` requests end.
+- **If the list can't be read,** the signer signs nothing and logs why. Approved requests wait. Put the last good copy of the database back.
+- **A restored copy** brings back the list of that time, also servers that were removed since. Open the page and remove them again.
+
 ## Offline policy maintenance
 
 Policy terminal compaction and recovery-lease owner clearing are offline-only
@@ -366,9 +376,11 @@ configure collection and retention on the host. The separate permanent-policy
 audit file remains required for the policy plane.
 
 Starting this version migrates SQLite forward, including approval records,
-the legacy-expiry outbox, Migration 11 (`approvals_v2_live_index`) and
-Migration 12 (`machine_clients`). Stop every old process first. Back up
-the database before upgrade; do not run an older binary against the migrated
+the legacy-expiry outbox, Migration 11 (`approvals_v2_live_index`),
+Migration 12 (`machine_clients`) and Migration 13 (`server_list`). Stop every
+old process first: the version is checked only when the database is opened, so
+an old process that keeps running signs without any look at the server list.
+Back up the database before upgrade; do not run an older binary against the migrated
 database or downgrade while v0.4-shaped approvals are live. Upgrade the signer
 before its clients (`docs/install-step-by-step.md` §"Upgrading to v0.4: signer
 first").

@@ -166,7 +166,8 @@ func (d *deployment) upgrade() {
 		d.t.Fatal(err)
 	}
 	defer tx.Rollback()
-	for _, statement := range []string{`DROP TABLE machine_clients`, `DROP TABLE machine_client_keys`, `DROP INDEX idx_requests_client`, `DELETE FROM schema_migrations WHERE version = 12`} {
+	for _, statement := range []string{`DROP TABLE server_reports`, `DROP TABLE server_host_keys`, `DROP TABLE servers`, `DROP TABLE server_list_state`,
+		`DROP TABLE machine_clients`, `DROP TABLE machine_client_keys`, `DROP INDEX idx_requests_client`, `DELETE FROM schema_migrations WHERE version IN (12, 13)`} {
 		if _, err := tx.Exec(statement); err != nil {
 			d.t.Fatalf("%s: %v", statement, err)
 		}

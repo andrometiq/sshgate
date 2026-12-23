@@ -1048,3 +1048,37 @@ test('live approvals and v2 audit rows name the machine that asked', async () =>
   const a = await page('audit.js', {entries: [], v2_entries: [{record_handle: 'HANDLE', client_id: 'bobs-laptop', sub_principal: '', decision: 'approved', assist_bound: {}, votes: []}]});
   assert.match(a.nodes.get('list').textContent, /from bobs-laptop/);
 });
+test('the closing comes after everything of the model, as text', async () => {
+  const review = {requester: 'client', headlines: ['HEAD'], items: [], assist: {state: 'ready', summary: 'model summary', concerns: ['a concern'], effects: ['first effect', 'last effect: ENROLL 9 SERVERS']},
+    closing: ["ENROLL 1 SERVER on your signer's list:", 'HOST KEYS CHANGED: <img onerror=bad>'], approve_label: 'CHECK THE WARNINGS'};
+  const p = await page('request.js', detail({review}));
+  const text = p.nodes.get('integrity').textContent;
+  assert.ok(text.endsWith("Effect: last effect: ENROLL 9 SERVERSFrom the signerENROLL 1 SERVER on your signer's list:HOST KEYS CHANGED: <img onerror=bad>"), 'MUTATION-EFFECT closing-not-last: ' + text);
+  assert.equal(p.nodes.get('approve').textContent, 'CHECK THE WARNINGS');
+  // A plan without a closing gets no empty heading.
+  assert.ok(!(await page('request.js', detail())).nodes.get('integrity').textContent.includes('From the signer'));
+});
+test('a vote on an enrollment shows its outcome, never the approval alone', async () => {
+  for (const [enrollment, message, kind] of [
+    [{state: 'applied', at: '2026-01-01T00:00:00Z'}, /list has the change/, 'ok'],
+    [{state: 'failed', reason: 'list_changed', at: '2026-01-01T00:00:00Z'}, /NOTHING was enrolled: the list changed/, 'error'],
+    [{state: 'failed', reason: 'write_failed', at: '2026-01-01T00:00:00Z'}, /NOTHING was enrolled/, 'error'],
+  ]) {
+    const p = await page('request.js', detail());
+    p.context.postResult = ok({decision: 'approved', enrollment});
+    p.context.getResult = ok(detail({approval_status: 'approved', vote_challenge: null, enrollment}));
+    await p.run("vote('approve')");
+    assert.match(p.nodes.get('status').textContent, message);
+    assert.equal(p.nodes.get('status').className, 'status ' + kind);
+    // The same after a reload, and for whoever else opens the page.
+    const later = await page('request.js', detail({approval_status: 'approved', vote_challenge: null, enrollment}));
+    assert.match(later.nodes.get('status').textContent, message);
+    assert.match(later.nodes.get('integrity').textContent, message);
+    // The vote's own answer is enough if the reload fails.
+    const failed = await page('request.js', detail());
+    failed.context.postResult = ok({decision: 'approved', enrollment});
+    failed.context.getResult = {status: 500, data: null};
+    await failed.run("vote('approve')");
+    assert.match(failed.nodes.get('status').textContent, message);
+  }
+});

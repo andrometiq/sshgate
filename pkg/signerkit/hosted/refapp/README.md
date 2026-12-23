@@ -36,6 +36,16 @@ can't add a machine or change a key. When the detail response of a request
 carries `viewer_approval_ignored`, it is the viewer's own machine: Approve is
 disabled, a line says why, and Deny stays.
 
+The servers page lists the signer's own server list from `GET /ui/servers` and
+takes an entry off it with `POST /ui/servers/{name}/remove`. It sends the
+`revision` of the list it shows, so the signer refuses a page that is out of
+date. With step-up on, each removal sends a fresh code or passkey proof. A server
+gets onto the list only by an approved enrollment. The request page then shows
+the outcome, because an approved enrollment can still have changed nothing.
+
+The review ends with the plan's `closing` lines under "From the signer", after
+the model's text.
+
 Run `make test-refapp-js` for the browser adapter and page tests. They use a DOM
 stub that rejects HTML insertion and a same-origin fetch stub; no network is used.
 

@@ -255,6 +255,8 @@ func (h *HumanAPI) registerHumanRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /ui/audit", h.withSession(h.handleUIAudit))
 	mux.Handle("GET /ui/clients", h.withSession(h.handleUIClients))
 	mux.Handle("POST /ui/clients/{id}/revoke", h.withSessionAuthLimit(h.handleUIClientRevoke))
+	mux.Handle("GET /ui/servers", h.withSession(h.handleUIServers))
+	mux.Handle("POST /ui/servers/{name}/remove", h.withSessionMutation(h.handleUIServerRemove))
 }
 
 // ---------------------------------------------------------------------
