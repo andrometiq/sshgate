@@ -203,7 +203,7 @@ func wantTexts(t *testing.T, got string, wants []string) {
 		}
 		_, after, found := strings.Cut(rest, want)
 		if !found {
-			t.Errorf("no %q, or not in this order, in:\n%s", want, got)
+			t.Errorf("MUTATION-EFFECT keyset-report-lacks %q\nor not in this order, in:\n%s", want, got)
 			continue
 		}
 		rest = after
@@ -284,7 +284,7 @@ func TestKeysetClassify(t *testing.T) {
 			h := &keysetHost{name: "h1", alias: "h1", entry: registry.Entry{Host: "127.0.0.1", Port: 3001, User: "ops"}}
 			c.classifyKeyset(h, []byte(tc.stdout), tc.exit, tc.err)
 			if h.class != tc.want || !strings.Contains(h.text, tc.text) || strings.ContainsRune(h.text, '\x1b') {
-				t.Fatalf("class %q, %q; want %q, %q", h.class, h.text, tc.want, tc.text)
+				t.Fatalf("MUTATION-EFFECT keyset-class-wrong\nclass %q, %q; want %q, %q", h.class, h.text, tc.want, tc.text)
 			}
 		})
 	}
@@ -511,7 +511,7 @@ func TestAddRefusesRetiredStagedKey(t *testing.T) {
 				return
 			}
 			if err == nil || err.Error() != refusal {
-				t.Fatalf("Provision: %v; want %q", err, refusal)
+				t.Fatalf("MUTATION-EFFECT retired-staged-key-installed\nProvision: %v; want %q", err, refusal)
 			}
 			if host.lockExists() || host.gateDirExists() {
 				t.Error("the refused add left its lock or a gate on the server")
@@ -532,7 +532,7 @@ func TestPruneWarnsAboutBackupFirst(t *testing.T) {
 		t.Fatalf("exit %d, printed:\n%s", exit, out)
 	}
 	if !strings.Contains(printed, keysetBackupText) {
-		t.Fatalf("the request went out before the backup text; printed until then:\n%s", printed)
+		t.Fatalf("MUTATION-EFFECT keyset-asked-before-the-backup-text\nprinted until then:\n%s", printed)
 	}
 }
 

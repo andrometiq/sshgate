@@ -60,7 +60,7 @@ func (d keyDirectory) refused(action RotateKeyAction, want string) {
 	d.t.Helper()
 	before := d.files()
 	if _, err := d.run(action); err == nil || !strings.Contains(err.Error(), want) {
-		d.t.Fatalf("%s: error %v, want one with %q", action, err, want)
+		d.t.Fatalf("MUTATION-EFFECT rotate-not-refused\n%s: error %v, want one with %q", action, err, want)
 	}
 	if after := d.files(); !maps.Equal(before, after) {
 		d.t.Fatalf("%s was refused but changed the files: %v, then %v", action, slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(after)))
@@ -275,7 +275,7 @@ func TestRotateKeyKillPoints(t *testing.T) {
 					_, err := other.run(next)
 					other.noTemporaryFile()
 					if !other.holds(active) {
-						t.Fatalf("%s, then %s (error %v): the active private key is lost", label, next, err)
+						t.Fatalf("MUTATION-EFFECT rotate-loses-the-signing-key\n%s, then %s (error %v): the active private key is lost", label, next, err)
 					}
 					// Also a refused action leaves no public file of another key.
 					if !other.hasPublicFileOfActive() {
@@ -426,7 +426,7 @@ func TestRotateKeyReportsASwitchThatHappened(t *testing.T) {
 			}
 			for _, want := range []string{want, "after a restart " + base64.StdEncoding.EncodeToString(before.Other) + " signs", "run the same command again"} {
 				if err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("%s: no %q in the error %v", test.action, want, err)
+					t.Errorf("MUTATION-EFFECT rotate-switch-not-reported %s, %.15q\nno %q in the error %v", test.action, want, want, err)
 				}
 			}
 		}
@@ -709,7 +709,7 @@ func TestDuplicateSiblingIsAbsent(t *testing.T) {
 	d.put("gate.key.next", key, 0o600)
 	d.put("gate.key.next.pub", want.Active, 0o644)
 	if got := d.read(); !sameKeyFiles(got, want) {
-		t.Errorf("S2 with a duplicate in slot next reads as %+v", got)
+		t.Errorf("MUTATION-EFFECT rotate-duplicate-read-as-second-key\nS2 with a duplicate in slot next reads as %+v", got)
 	}
 
 	// Slot next hides K.old.pub, also when only its public half is left.
@@ -724,11 +724,11 @@ func TestDuplicateSiblingIsAbsent(t *testing.T) {
 	}
 	d.put("gate.key.next.pub", public, 0o644)
 	if got := d.read(); !got.Other.Equal(public) || got.OtherSlot != slotNext || got.OtherPrivate {
-		t.Errorf("K.next.pub beside K.old.pub reads as %+v", got)
+		t.Errorf("MUTATION-EFFECT rotate-old-hides-next-public\nK.next.pub beside K.old.pub reads as %+v", got)
 	}
 	d.put("gate.key.next", private, 0o600)
 	if got := d.read(); !got.Other.Equal(public) || got.OtherSlot != slotNext || !got.OtherPrivate {
-		t.Errorf("K.next beside K.old.pub reads as %+v", got)
+		t.Errorf("MUTATION-EFFECT rotate-old-hides-next-private\nK.next beside K.old.pub reads as %+v", got)
 	}
 }
 
@@ -783,7 +783,7 @@ func TestDestroyKeepsPublicHalf(t *testing.T) {
 			t.Helper()
 			result := d.rotate(test.action)
 			if result.AlreadyDone || !result.Other.Equal(other) || result.OtherSlot != slotOld || result.OtherPrivate {
-				t.Errorf("%s, %s: left %+v", test.action, label, result)
+				t.Errorf("MUTATION-EFFECT rotate-destroy-forgets-the-public-half %s, %s\nleft %+v", test.action, label, result)
 			}
 			if want := []string{"gate.key", "gate.key.old.pub", "gate.pub"}; !slices.Equal(d.names(), want) || d.holds(other) {
 				t.Errorf("%s, %s: left the files %v", test.action, label, d.names())
@@ -852,7 +852,7 @@ func TestOwnerSetBeforePublish(t *testing.T) {
 			want = 0o644
 		}
 		if !isOwned[path] || info.Mode() != want {
-			t.Errorf("%s gets its name with owner set %v and mode %v", filepath.Base(name), isOwned[path], info.Mode())
+			t.Errorf("MUTATION-EFFECT rotate-published-before-its-owner %s, after %d other names\nowner set %v and mode %v", filepath.Base(name), len(published), isOwned[path], info.Mode())
 		}
 		delete(isOwned, path)
 		published[filepath.Base(name)] = true

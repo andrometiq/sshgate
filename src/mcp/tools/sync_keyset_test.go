@@ -187,7 +187,7 @@ func TestKeysetLineSentUnchanged(t *testing.T) {
 	c := newCeremony(t, 3)
 	got := c.statuses(t, c.job.execute(context.Background()))
 	if ok := approvalplan.StepSucceeded; !slices.Equal(got, []approvalplan.StepStatus{ok, ok, ok}) {
-		t.Fatalf("steps %v", got)
+		t.Fatalf("MUTATION-EFFECT keyset-line-not-applied\nsteps %v", got)
 	}
 	if !slices.Equal(c.hosts.wires, c.lines) || !slices.Equal(c.hosts.ports, []int{3001, 3002, 3003}) {
 		t.Fatalf("sent %q to %v; want the signer's %q", c.hosts.wires, c.hosts.ports, c.lines)

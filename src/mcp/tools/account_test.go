@@ -111,7 +111,7 @@ func TestAccountMismatchSpendsNoTap(t *testing.T) {
 			for _, account := range []string{"user@example.com", strings.ToUpper(registered), registered + "2"} {
 				denial, asked, err := request.call(t, jailReplyAs(t, account))
 				if asked != 0 {
-					t.Fatalf("on account %q the signer was asked %d times", account, asked)
+					t.Fatalf("MUTATION-EFFECT account-mismatch-spends-a-tap\non account %q the signer was asked %d times", account, asked)
 				}
 				if err == nil || denial == nil || denial.VerdictClass != tools.VerdictAccountMismatch || denial.RequiredAction != tools.ActionEscalateToHuman || denial.Retryable {
 					t.Fatalf("on account %q: denial %+v, %v; want account_mismatch, escalate_to_human, not retryable", account, denial, err)

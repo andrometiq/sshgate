@@ -61,10 +61,10 @@ func TestGrantForOneAccountSignsNothingForAnother(t *testing.T) {
 						continue
 					}
 					if decision != nil || sum.ApprovalStatus != ap.ApprovalPending {
-						t.Errorf("%+v: status %q, decision %+v; want a human asked", w, sum.ApprovalStatus, decision)
+						t.Errorf("MUTATION-EFFECT grant-decided-without-a-human %+v\nstatus %q, decision %+v; want a human asked", w, sum.ApprovalStatus, decision)
 					}
 					if claim.Status != ap.ClaimNotReady || len(claim.Signatures) != 0 || bytes.Contains(raw, []byte("SSHGATE_SIG")) {
-						t.Errorf("%+v: signed without a human: %s", w, raw)
+						t.Errorf("MUTATION-EFFECT grant-signed-without-a-human %+v\n%s", w, raw)
 					}
 				}
 			})

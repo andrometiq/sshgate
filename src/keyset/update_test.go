@@ -918,7 +918,7 @@ func TestUpdateForAnotherAccountRefused(t *testing.T) {
 	}
 	for _, account := range []string{"root", "", "Deploy", testUser + "@example.com", testUser[:3]} {
 		if next, err := VerifyUpdate(current, update, testNow, testSelfFPs, account); next != nil || !errors.Is(err, ErrAccountMismatch) {
-			t.Errorf("as %q: %v, %v; want ErrAccountMismatch", account, next, err)
+			t.Errorf("MUTATION-EFFECT keyset-update-applied-as %q\n%v, %v; want ErrAccountMismatch", account, next, err)
 		}
 	}
 	// The account comes last, so its refusal says that the rest is right.
@@ -1035,7 +1035,7 @@ func TestLowOrderKeysRefused(t *testing.T) {
 				t.Errorf("%s: update line parsed: %v", name, err)
 			}
 			if next, err := VerifyUpdate(current, Update{RawPayload: raw, Payload: update, Sigs: signatures}, testNow, testSelfFPs, testUser); next != nil || !errors.Is(err, ErrBadFormat) {
-				t.Errorf("%s: update applied: %v", name, err)
+				t.Errorf("MUTATION-EFFECT keyset-low-order-key-added %s\n%v", name, err)
 			}
 			if _, err := BuildUpdatePayload(update); !errors.Is(err, ErrBadFormat) {
 				t.Errorf("%s: update built: %v", name, err)

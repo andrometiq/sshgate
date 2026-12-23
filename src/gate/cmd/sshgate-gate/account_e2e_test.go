@@ -25,10 +25,10 @@ func TestAccountMismatchRefusedBeforeLedger(t *testing.T) {
 		withEnv(t, "LOGNAME", account)
 		code, out, stderr := runWith(t, line)
 		if code != exitDataErr || out != "" || stderr != accountRefusal || exists(written) {
-			t.Fatalf("as %s: exit %d stdout %q stderr %q ran %v", account, code, out, stderr, exists(written))
+			t.Fatalf("MUTATION-EFFECT gate-accepts-another-accounts-signature\nas %s: exit %d stdout %q stderr %q ran %v", account, code, out, stderr, exists(written))
 		}
 		if used := ledgerRecords(t, dir); used != 0 {
-			t.Fatalf("as %s: the refusal took %d ledger records", account, used)
+			t.Fatalf("MUTATION-EFFECT gate-refused-account-spends-the-signature\nas %s: the refusal took %d ledger records", account, used)
 		}
 		lastAuditIsDenied(t, dir, line, exitDataErr)
 	}

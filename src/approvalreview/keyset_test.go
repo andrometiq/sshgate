@@ -133,7 +133,7 @@ func TestOnlyParsedKeysetIsUnredacted(t *testing.T) {
 				t.Fatal(b.err)
 			}
 			if got.KeysetChange || got.Command.HiddenBytes == 0 {
-				t.Fatalf("%s: displayed unredacted: %+v", name, got)
+				t.Fatalf("MUTATION-EFFECT keyset-text-displayed-unredacted\n%s: %+v", name, got)
 			}
 		}
 		// A v1 request never signs the verb, so it gets no exception.

@@ -51,7 +51,7 @@ func requireSigningKeys(t *testing.T, service *Service, want SigningKeys) {
 	t.Helper()
 	frame := askSigningKeys(t, service, &signingKeysPeer)
 	if got := approvalResponse(t, aw.KindSigningKeys, frame, ""); *got.SigningKeys != want {
-		t.Fatalf("signing keys %+v, want %+v", *got.SigningKeys, want)
+		t.Fatalf("MUTATION-EFFECT signing-keys-wrong\nsigning keys %+v, want %+v", *got.SigningKeys, want)
 	}
 }
 

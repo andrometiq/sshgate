@@ -1,0 +1,1016 @@
+[
+  {
+    "id": "P-ROT-GATE",
+    "name": "rot-gate-skips-account-check",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/verify_keyset.go",
+    "old": "if payload.V == sigwire.EnvelopeV2 && payload.User != account {",
+    "new": "if payload.V == sigwire.EnvelopeV2 && payload.User == \"\" {",
+    "red": [
+      {
+        "test": "TestAccountMismatchRefusedBeforeLedger",
+        "markers": [
+          "gate-accepts-another-accounts-signature"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-GATE",
+    "name": "rot-gate-checks-account-after-ledger",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "\t\tverified, err := gate.VerifyKeyset(raw, keys, time.Now(), selfHostFPs, account)\n",
+    "new": "\t\tverified, err := gate.VerifyKeyset(raw, keys, time.Now(), selfHostFPs, account)\n\t\tif errors.Is(err, gate.ErrAccountMismatch) {\n\t\t\tif refusal := admitSigned(filepath.Dir(pubPath), raw); refusal != exitOK {\n\t\t\t\treturn refusal\n\t\t\t}\n\t\t}\n",
+    "red": [
+      {
+        "test": "TestAccountMismatchRefusedBeforeLedger",
+        "markers": [
+          "gate-refused-account-spends-the-signature"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-GATE",
+    "name": "rot-update-without-key-set-lock",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/update.go",
+    "old": "\tif !readsKeyset(body) {",
+    "new": "\tif false {",
+    "red": [
+      {
+        "test": "TestOldBinaryAndFirstKeysetNeverMeet/binary_first",
+        "markers": [
+          "gate-old-binary-meets-key-set"
+        ]
+      },
+      {
+        "test": "TestOldBinaryAndFirstKeysetNeverMeet/key_set_first",
+        "markers": [
+          "gate-old-binary-meets-key-set"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-GATE",
+    "name": "rot-update-unlocks-before-replace",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/update.go",
+    "old": "\t\tdefer unlock()",
+    "new": "\t\tunlock()",
+    "red": [
+      {
+        "test": "TestOldBinaryAndFirstKeysetNeverMeet/binary_first",
+        "markers": [
+          "gate-old-binary-meets-key-set"
+        ]
+      }
+    ],
+    "green": [
+      "TestOldBinaryAndFirstKeysetNeverMeet/key_set_first"
+    ]
+  },
+  {
+    "id": "P-ROT-GATE",
+    "name": "rot-first-key-set-ignores-installed-gate",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/keyset.go",
+    "old": "if current.Seq == 0 {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestOldBinaryAndFirstKeysetNeverMeet/binary_first",
+        "markers": [
+          "gate-old-binary-meets-key-set"
+        ]
+      }
+    ],
+    "green": [
+      "TestOldBinaryAndFirstKeysetNeverMeet/key_set_first"
+    ]
+  },
+  {
+    "id": "P-ROT-KEYSET",
+    "name": "rot-update-ignores-account",
+    "package": "./src/keyset",
+    "file": "src/keyset/update.go",
+    "old": "if p.User != account {",
+    "new": "if p.User == \"\" {",
+    "red": [
+      {
+        "test": "TestUpdateForAnotherAccountRefused",
+        "markers": [
+          "keyset-update-applied-as \"root\"",
+          "keyset-update-applied-as \"\"",
+          "keyset-update-applied-as \"Deploy\"",
+          "keyset-update-applied-as \"deploy@example.com\"",
+          "keyset-update-applied-as \"dep\""
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-KEYSET",
+    "name": "rot-low-order-row-missing",
+    "package": "./src/keyset",
+    "file": "src/keyset/keyset.go",
+    "old": "\t\"ee\" + strings.Repeat(\"ff\", 30) + \"7f\",                             // order 1, y = p + 1\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestLowOrderKeysRefused",
+        "markers": [
+          "keyset-low-order-key-added eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+          "keyset-low-order-key-added eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-KEYSET",
+    "name": "rot-low-order-sign-bit-kept",
+    "package": "./src/keyset",
+    "file": "src/keyset/keyset.go",
+    "old": "y[31] &= 0x7f",
+    "new": "y[31] &= 0xff",
+    "red": [
+      {
+        "test": "TestLowOrderKeysRefused",
+        "markers": [
+          "keyset-low-order-key-added 0000000000000000000000000000000000000000000000000000000000000080",
+          "keyset-low-order-key-added 0100000000000000000000000000000000000000000000000000000000000080",
+          "keyset-low-order-key-added ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "keyset-low-order-key-added edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "keyset-low-order-key-added eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "keyset-low-order-key-added 26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+          "keyset-low-order-key-added c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-FILES",
+    "name": "rot-use-next-renames-before-it-links",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files.go",
+    "old": "\tr.do(\"link\", target, func() error { return os.Link(r.keyPath, target) })\n\tr.sync(directory)\n\tr.do(\"rename\", source, func() error { return os.Rename(source, r.keyPath) })\n\tr.isSwitched = r.err == nil\n",
+    "new": "\tr.do(\"rename\", source, func() error { return os.Rename(source, r.keyPath) })\n\tr.isSwitched = r.err == nil\n\tr.sync(directory)\n\tr.do(\"link\", target, func() error { return os.Link(r.keyPath, target) })\n",
+    "red": [
+      {
+        "test": "TestRotateKeyKillPoints",
+        "markers": [
+          "rotate-loses-the-signing-key"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-FILES",
+    "name": "rot-seed-not-compared",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/keystore.go",
+    "old": "if !out.Equal(ed25519.NewKeyFromSeed(out.Seed())) {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestUseNextChecksTheSeed",
+        "markers": [
+          "rotate-not-refused"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-FILES",
+    "name": "rot-owner-set-after-the-rename",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files.go",
+    "old": "\tr.do(\"chown\", temporary, func() error { return rotationChown(file, r.uid, r.gid) })\n\tr.do(\"chmod\", temporary, func() error { return file.Chmod(mode) })\n\tr.do(\"sync\", temporary, file.Sync)\n\tif r.err != nil {\n\t\t_ = os.Remove(temporary)\n\t}\n}\n\n// publish gives the staged file its name.\nfunc (r *keyRotation) publish(path string) {\n\tr.do(\"rename\", path+\".tmp\", func() error {\n\t\terr := os.Rename(path+\".tmp\", path)\n\t\tif err != nil {\n\t\t\t_ = os.Remove(path + \".tmp\")\n\t\t}\n\t\treturn err\n\t})\n",
+    "new": "\tr.do(\"chmod\", temporary, func() error { return file.Chmod(mode) })\n\tr.do(\"sync\", temporary, file.Sync)\n\tif r.err != nil {\n\t\t_ = os.Remove(temporary)\n\t}\n}\n\n// publish gives the staged file its name.\nfunc (r *keyRotation) publish(path string) {\n\tr.do(\"rename\", path+\".tmp\", func() error {\n\t\terr := os.Rename(path+\".tmp\", path)\n\t\tif err != nil {\n\t\t\t_ = os.Remove(path + \".tmp\")\n\t\t}\n\t\treturn err\n\t})\n\tr.do(\"chown\", path, func() error {\n\t\tfile, err := os.Open(path)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tdefer file.Close()\n\t\treturn rotationChown(file, r.uid, r.gid)\n\t})\n",
+    "red": [
+      {
+        "test": "TestOwnerSetBeforePublish",
+        "markers": [
+          "rotate-published-before-its-owner gate.key.next, after 0 other names",
+          "rotate-published-before-its-owner gate.key.next.pub, after 1 other names",
+          "rotate-published-before-its-owner gate.key.old.pub, after 2 other names",
+          "rotate-published-before-its-owner gate.pub, after 3 other names",
+          "rotate-published-before-its-owner gate.key.next.pub, after 4 other names",
+          "rotate-published-before-its-owner gate.pub, after 4 other names",
+          "rotate-published-before-its-owner gate.key.old.pub, after 4 other names",
+          "rotate-published-before-its-owner gate.key.next, after 4 other names"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-FILES",
+    "name": "rot-destroy-removes-the-public-half",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files.go",
+    "old": "\tif slot == slotNext {\n\t\tr.remove(path + \".pub\")\n\t}\n",
+    "new": "\tr.remove(path + \".pub\")\n\tr.remove(kept)\n",
+    "red": [
+      {
+        "test": "TestDestroyKeepsPublicHalf",
+        "markers": [
+          "rotate-destroy-forgets-the-public-half destroy-old, complete",
+          "rotate-destroy-forgets-the-public-half destroy-old, without its public file",
+          "rotate-destroy-forgets-the-public-half destroy-old, with a damaged private file",
+          "rotate-destroy-forgets-the-public-half destroy-next, complete",
+          "rotate-destroy-forgets-the-public-half destroy-next, without its public file",
+          "rotate-destroy-forgets-the-public-half destroy-next, with a damaged private file"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-FILES",
+    "name": "rot-duplicate-sibling-not-ignored",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files.go",
+    "old": "err == nil && !publicHalf(key).Equal(active) {",
+    "new": "err == nil {",
+    "red": [
+      {
+        "test": "TestDuplicateSiblingIsAbsent",
+        "markers": [
+          "rotate-duplicate-read-as-second-key"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-FILES",
+    "name": "rot-old-public-half-read-before-next",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files.go",
+    "old": "[]string{slotNext, slotOld}",
+    "new": "[]string{slotOld, slotNext}",
+    "red": [
+      {
+        "test": "TestDuplicateSiblingIsAbsent",
+        "markers": [
+          "rotate-old-hides-next-public",
+          "rotate-old-hides-next-private"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-FILES",
+    "name": "rot-failed-switch-reported-as-plain-error",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files.go",
+    "old": "if r.err == nil || err != nil {",
+    "new": "if r.err == nil || err != nil || r.isSwitched {",
+    "red": [
+      {
+        "test": "TestRotateKeyReportsASwitchThatHappened",
+        "markers": [
+          "rotate-switch-not-reported use-next, \"the switch is d\"",
+          "rotate-switch-not-reported use-next, \"after a restart\"",
+          "rotate-switch-not-reported use-next, \"run the same co\"",
+          "rotate-switch-not-reported use-old, \"the switch is d\"",
+          "rotate-switch-not-reported use-old, \"after a restart\"",
+          "rotate-switch-not-reported use-old, \"run the same co\""
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-SIGN",
+    "name": "rot-active-key-not-required",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/keyset_change.go",
+    "old": "case !holdsKey(change.To, files.Active):",
+    "new": "case len(change.To) == 0:",
+    "red": [
+      {
+        "test": "TestKeysetSignsOnlyLegalChanges/S1",
+        "markers": [
+          "keyset-change-not-refused"
+        ]
+      },
+      {
+        "test": "TestKeysetSignsOnlyLegalChanges/S1_after_use-old",
+        "markers": [
+          "keyset-change-not-refused"
+        ]
+      },
+      {
+        "test": "TestKeysetSignsOnlyLegalChanges/S2",
+        "markers": [
+          "keyset-change-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetSignsOnlyLegalChanges/S0",
+      "TestKeysetSignsOnlyLegalChanges/S3",
+      "TestKeysetSignsOnlyLegalChanges/S3_after_destroy-next"
+    ]
+  },
+  {
+    "id": "P-ROT-SIGN",
+    "name": "rot-retired-key-addable",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/keyset_change.go",
+    "old": "case isOther && added && files.OtherSlot == slotOld:",
+    "new": "case isOther && added && files.OtherSlot == \"\":",
+    "red": [
+      {
+        "test": "TestRetiredKeyNeverAdded",
+        "markers": [
+          "keyset-change-not-refused"
+        ]
+      },
+      {
+        "test": "TestKeysetSignsOnlyLegalChanges/S2",
+        "markers": [
+          "keyset-change-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetSignsOnlyLegalChanges/S0",
+      "TestKeysetSignsOnlyLegalChanges/S1",
+      "TestKeysetSignsOnlyLegalChanges/S1_after_use-old",
+      "TestKeysetSignsOnlyLegalChanges/S3",
+      "TestKeysetSignsOnlyLegalChanges/S3_after_destroy-next"
+    ]
+  },
+  {
+    "id": "P-ROT-SIGN",
+    "name": "rot-pending-restart-ignored",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/keyset_change.go",
+    "old": "\tswitch disk {\n\tcase diskOther:\n\t\treturn KeyFiles{}, refuseKeyset(",
+    "new": "\tswitch disk {\n\tcase -1:\n\t\treturn KeyFiles{}, refuseKeyset(",
+    "red": [
+      {
+        "test": "TestKeysetRefusedWhileRestartPending",
+        "markers": [
+          "keyset-change-refused-for-another-reason"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-SIGN",
+    "name": "rot-unusable-key-file-reported-as-another-key",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/keyset_change.go",
+    "old": "return KeyFiles{Active: active}, diskUnusable, nil",
+    "new": "return KeyFiles{Active: active}, diskOther, nil",
+    "red": [
+      {
+        "test": "TestKeysetRefusedWithUnusableKeyFile/damaged",
+        "markers": [
+          "keyset-change-refused-for-another-reason"
+        ]
+      },
+      {
+        "test": "TestKeysetRefusedWithUnusableKeyFile/gone",
+        "markers": [
+          "keyset-change-refused-for-another-reason"
+        ]
+      },
+      {
+        "test": "TestKeysetRefusedWithUnusableKeyFile/open_mode",
+        "markers": [
+          "keyset-change-refused-for-another-reason"
+        ]
+      },
+      {
+        "test": "TestKeysetRefusedWithUnusableKeyFile/symbolic_link",
+        "markers": [
+          "keyset-change-refused-for-another-reason"
+        ]
+      },
+      {
+        "test": "TestKeysetRefusedWithUnusableKeyFile/damaged_after_a_switch",
+        "markers": [
+          "keyset-change-refused-for-another-reason"
+        ]
+      },
+      {
+        "test": "TestKeysetRefusedWithUnusableKeyFile/seed_damaged",
+        "markers": [
+          "keyset-change-refused-for-another-reason"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetRefusedWhileRestartPending"
+    ]
+  },
+  {
+    "id": "P-ROT-SIGN",
+    "name": "rot-no-second-check-at-pickup",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/keyset_change.go",
+    "old": "files, err := d.checkKeysetChange(change)",
+    "new": "files, _, err := d.signingKeyFiles()",
+    "red": [
+      {
+        "test": "TestKeysetCheckedAgainAtPickup/switched_back",
+        "markers": [
+          "keyset-change-signed-after-the-files-changed"
+        ]
+      },
+      {
+        "test": "TestKeysetCheckedAgainAtPickup/not_restarted",
+        "markers": [
+          "keyset-change-signed-after-the-files-changed"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetCheckedAgainAtPickup/added_key_gone",
+      "TestKeysetCheckedAgainAtPickup/old_key_is_gone"
+    ]
+  },
+  {
+    "id": "P-ROT-PLAN",
+    "name": "rot-mixed-batch-accepted",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/plan.go",
+    "old": "\t\t\treturn within(fmt.Sprintf(\"steps[%d]\", i), invalid(\"exact_command\", \"a job with a key set step holds only key set steps\"))",
+    "new": "\t\t\tcontinue",
+    "red": [
+      {
+        "test": "TestKeysetJobRules",
+        "markers": [
+          "keyset-job-draft mixed with a write",
+          "keyset-job-plan mixed with a write",
+          "keyset-job-draft mixed with a read",
+          "keyset-job-plan mixed with a read",
+          "keyset-job-draft mixed with a reveal",
+          "keyset-job-plan mixed with a reveal"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-PLAN",
+    "name": "rot-two-values-of-to-accepted",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/keyset.go",
+    "old": " && joinKeysetKeys(c.To) == joinKeysetKeys(other.To)",
+    "new": "",
+    "red": [
+      {
+        "test": "TestKeysetJobRules",
+        "markers": [
+          "keyset-job-draft same added key, another to",
+          "keyset-job-plan same added key, another to"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-PLAN",
+    "name": "rot-different-changed-keys-accepted",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/keyset.go",
+    "old": "\tkey, added := c.Changed()\n\totherKey, otherAdded := other.Changed()\n\treturn added == otherAdded && bytes.Equal(key, otherKey) && ",
+    "new": "\t_, added := c.Changed()\n\t_, otherAdded := other.Changed()\n\treturn added == otherAdded && ",
+    "red": [
+      {
+        "test": "TestKeysetJobRules",
+        "markers": [
+          "keyset-job-draft different removed key",
+          "keyset-job-plan different removed key"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-PLAN",
+    "name": "rot-unparsed-key-set-text-unredacted",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/snapshot.go",
+    "old": "\t\t\tout[i].Command = b.command(fmt.Sprintf(\"steps[%d].exact_command\", i), s.ExactCommand)\n",
+    "new": "\t\t\tout[i].Command = b.command(fmt.Sprintf(\"steps[%d].exact_command\", i), s.ExactCommand)\n\t\t\tif strings.HasPrefix(s.ExactCommand, \"SSHGATE_KEYSET\") {\n\t\t\t\tout[i].Command = Display{Segments: []Segment{{Text: s.ExactCommand}}, Bytes: len(s.ExactCommand), SHA256: out[i].Command.SHA256}\n\t\t\t}\n",
+    "red": [
+      {
+        "test": "TestOnlyParsedKeysetIsUnredacted",
+        "markers": [
+          "keyset-text-displayed-unredacted"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-GRANT",
+    "name": "rot-grant-ignores-registry-digest",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/grant.go",
+    "old": "if s.RegistryEntryDigest != scope.RegistryEntryDigest {",
+    "new": "if s.RegistryEntryDigest == \"\" {",
+    "red": [
+      {
+        "test": "TestGrantCoverageBindings/other_address",
+        "markers": [
+          "grant-coverage-wrong"
+        ]
+      },
+      {
+        "test": "TestGrantCoverageBindings/no_account_named,_other_account",
+        "markers": [
+          "grant-coverage-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestGrantCoverageBindings/matching",
+      "TestGrantCoverageBindings/other_account",
+      "TestGrantCoverageBindings/no_account_named",
+      "TestGrantCoverageBindings/digest_of_another_account",
+      "TestGrantCoverageBindings/no_pickup",
+      "TestGrantCoverageBindings/no_account_named,_no_pickup"
+    ]
+  },
+  {
+    "id": "P-ROT-GRANT",
+    "name": "rot-grant-ignores-registry-digest-signs",
+    "package": "./pkg/signerkit",
+    "file": "src/approvalplan/grant.go",
+    "old": "if s.RegistryEntryDigest != scope.RegistryEntryDigest {",
+    "new": "if s.RegistryEntryDigest == \"\" {",
+    "red": [
+      {
+        "test": "TestGrantForOneAccountSignsNothingForAnother/no_account_named",
+        "markers": [
+          "grant-decided-without-a-human {user:root pickup:true covered:false}",
+          "grant-signed-without-a-human {user:root pickup:true covered:false}",
+          "grant-decided-without-a-human {user:root pickup:false covered:false}",
+          "grant-signed-without-a-human {user:root pickup:false covered:false}"
+        ]
+      },
+      {
+        "test": "TestGrantForOneAccountSignsNothingForAnother/digest_of_the_other_account",
+        "markers": [
+          "grant-decided-without-a-human {user:deploy pickup:true covered:false}",
+          "grant-signed-without-a-human {user:deploy pickup:true covered:false}"
+        ]
+      }
+    ],
+    "green": [
+      "TestGrantForOneAccountSignsNothingForAnother/account_named"
+    ]
+  },
+  {
+    "id": "P-ROT-GRANT",
+    "name": "rot-grant-ignores-account",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/grant.go",
+    "old": "(s.Target.ResolvedUser != scope.ResolvedUser || !rec.Payload.Plan.MintAtPickup)",
+    "new": "!rec.Payload.Plan.MintAtPickup",
+    "red": [
+      {
+        "test": "TestGrantCoverageBindings/digest_of_another_account",
+        "markers": [
+          "grant-coverage-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestGrantCoverageBindings/matching",
+      "TestGrantCoverageBindings/other_account",
+      "TestGrantCoverageBindings/other_address",
+      "TestGrantCoverageBindings/no_account_named",
+      "TestGrantCoverageBindings/no_account_named,_other_account",
+      "TestGrantCoverageBindings/no_pickup",
+      "TestGrantCoverageBindings/no_account_named,_no_pickup"
+    ]
+  },
+  {
+    "id": "P-ROT-GRANT",
+    "name": "rot-grant-ignores-account-signs",
+    "package": "./pkg/signerkit",
+    "file": "src/approvalplan/grant.go",
+    "old": "(s.Target.ResolvedUser != scope.ResolvedUser || !rec.Payload.Plan.MintAtPickup)",
+    "new": "!rec.Payload.Plan.MintAtPickup",
+    "red": [
+      {
+        "test": "TestGrantForOneAccountSignsNothingForAnother/digest_of_the_other_account",
+        "markers": [
+          "grant-decided-without-a-human {user:root pickup:true covered:false}",
+          "grant-signed-without-a-human {user:root pickup:true covered:false}"
+        ]
+      }
+    ],
+    "green": [
+      "TestGrantForOneAccountSignsNothingForAnother/account_named",
+      "TestGrantForOneAccountSignsNothingForAnother/no_account_named"
+    ]
+  },
+  {
+    "id": "P-ROT-GRANT",
+    "name": "rot-grant-ignores-pickup",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/grant.go",
+    "old": "(s.Target.ResolvedUser != scope.ResolvedUser || !rec.Payload.Plan.MintAtPickup)",
+    "new": "s.Target.ResolvedUser != scope.ResolvedUser",
+    "red": [
+      {
+        "test": "TestGrantCoverageBindings/no_pickup",
+        "markers": [
+          "grant-coverage-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestGrantCoverageBindings/matching",
+      "TestGrantCoverageBindings/other_account",
+      "TestGrantCoverageBindings/other_address",
+      "TestGrantCoverageBindings/no_account_named",
+      "TestGrantCoverageBindings/no_account_named,_other_account",
+      "TestGrantCoverageBindings/digest_of_another_account",
+      "TestGrantCoverageBindings/no_account_named,_no_pickup"
+    ]
+  },
+  {
+    "id": "P-ROT-GRANT",
+    "name": "rot-grant-ignores-pickup-signs",
+    "package": "./pkg/signerkit",
+    "file": "src/approvalplan/grant.go",
+    "old": "(s.Target.ResolvedUser != scope.ResolvedUser || !rec.Payload.Plan.MintAtPickup)",
+    "new": "s.Target.ResolvedUser != scope.ResolvedUser",
+    "red": [
+      {
+        "test": "TestGrantForOneAccountSignsNothingForAnother/account_named",
+        "markers": [
+          "grant-decided-without-a-human {user:deploy pickup:false covered:false}",
+          "grant-signed-without-a-human {user:deploy pickup:false covered:false}"
+        ]
+      }
+    ],
+    "green": [
+      "TestGrantForOneAccountSignsNothingForAnother/no_account_named",
+      "TestGrantForOneAccountSignsNothingForAnother/digest_of_the_other_account"
+    ]
+  },
+  {
+    "id": "P-ROT-KEYS",
+    "name": "rot-signing-keys-before-uid-check",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon_approvals.go",
+    "old": "case len(caller.runtime.config.AllowedUIDs) > 0 &&",
+    "new": "case meta.Kind != aw.KindSigningKeys && len(caller.runtime.config.AllowedUIDs) > 0 &&",
+    "red": [
+      {
+        "test": "TestSigningKeysNeedsAllowedUID",
+        "markers": [
+          "approval-request-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestSigningKeysLocalAndForwarded"
+    ]
+  },
+  {
+    "id": "P-ROT-KEYS",
+    "name": "rot-forwarder-names-its-own-key",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon_approvals.go",
+    "old": "case caller.runtime.config.Forwarder != nil:",
+    "new": "case caller.runtime.config.Forwarder != nil && meta.Kind != aw.KindSigningKeys:",
+    "red": [
+      {
+        "test": "TestSigningKeysLocalAndForwarded",
+        "markers": [
+          "signing-keys-wrong"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-CLIENT",
+    "name": "rot-account-not-compared-before-the-tap",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/netcap.go",
+    "old": "return accountDenial(alias, entry, *probe.account)",
+    "new": "return nil, nil",
+    "red": [
+      {
+        "test": "TestAccountMismatchSpendsNoTap/run",
+        "markers": [
+          "account-mismatch-spends-a-tap"
+        ]
+      },
+      {
+        "test": "TestAccountMismatchSpendsNoTap/run_batch",
+        "markers": [
+          "account-mismatch-spends-a-tap"
+        ]
+      },
+      {
+        "test": "TestAccountMismatchSpendsNoTap/request_grant",
+        "markers": [
+          "account-mismatch-spends-a-tap"
+        ]
+      },
+      {
+        "test": "TestAccountMismatchSpendsNoTap/async_run",
+        "markers": [
+          "account-mismatch-spends-a-tap"
+        ]
+      },
+      {
+        "test": "TestAccountMismatchSpendsNoTap/async_run_batch",
+        "markers": [
+          "account-mismatch-spends-a-tap"
+        ]
+      },
+      {
+        "test": "TestAccountMismatchSpendsNoTap/transfer_source",
+        "markers": [
+          "account-mismatch-spends-a-tap"
+        ]
+      },
+      {
+        "test": "TestAccountMismatchSpendsNoTap/transfer_destination",
+        "markers": [
+          "account-mismatch-spends-a-tap"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-CLIENT",
+    "name": "rot-keys-classified-without-digest",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/keyset_ceremony.go",
+    "old": "case foreign || digest != status.Digest:",
+    "new": "case foreign || digest == \"\":",
+    "red": [
+      {
+        "test": "TestKeysetClassify/right_kids,_wrong_digest",
+        "markers": [
+          "keyset-class-wrong"
+        ]
+      },
+      {
+        "test": "TestKeysetClassify/right_kids,_another_order",
+        "markers": [
+          "keyset-class-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetClassify/unknown_key",
+      "TestKeysetClassify/both,_the_other_order"
+    ]
+  },
+  {
+    "id": "P-ROT-CLIENT",
+    "name": "rot-retired-staged-key-uploaded",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/keyset_ceremony.go",
+    "old": "len(active) != ed25519.PublicKeySize || isStagedKey(staged, active)",
+    "new": "len(active) != 0",
+    "red": [
+      {
+        "test": "TestAddRefusesRetiredStagedKey/retired",
+        "markers": [
+          "retired-staged-key-installed"
+        ]
+      }
+    ],
+    "green": [
+      "TestAddRefusesRetiredStagedKey/current"
+    ]
+  },
+  {
+    "id": "P-ROT-CLIENT",
+    "name": "rot-backup-text-after-the-request",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/keyset_ceremony.go",
+    "old": "\t\tif c.state == rotationSwitched {\n\t\t\tc.say(keysetBackupText)\n\t\t}\n\t\tc.changeKeysets(ctx, both, c.other, false)\n",
+    "new": "\t\tc.changeKeysets(ctx, both, c.other, false)\n\t\tif c.state == rotationSwitched {\n\t\t\tc.say(keysetBackupText)\n\t\t}\n",
+    "red": [
+      {
+        "test": "TestPruneWarnsAboutBackupFirst",
+        "markers": [
+          "keyset-asked-before-the-backup-text"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-CLIENT",
+    "name": "rot-result-from-the-exit-code",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/keyset_ceremony.go",
+    "old": "\t\tc.probeKeysets(ctx, batch)\n",
+    "new": "\t\tif res.run == nil {\n\t\t\tc.probeKeysets(ctx, batch)\n\t\t} else {\n\t\t\tfor i, h := range batch {\n\t\t\t\tif res.run.Steps[i].Result.Status == approvalplan.StepSucceeded {\n\t\t\t\t\th.class = want\n\t\t\t\t}\n\t\t\t}\n\t\t}\n",
+    "red": [
+      {
+        "test": "TestReportComesFromTheProbe",
+        "markers": [
+          "keyset-report-lacks \"Checked again, accepts both keys: h2, h3 (2 of 4)\"",
+          "keyset-report-lacks \"Not done: 2 of 4\"",
+          "keyset-report-lacks \"h1: accepts only the active key\\n    its gate confirmed the change, but this check does not show it\"",
+          "keyset-report-lacks \"accepts both keys: none (0 of 1)\"",
+          "keyset-report-lacks \"h1: unreachable: \\\"ssh: connection reset\\\"\""
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-CLIENT",
+    "name": "rot-command-text-after-the-key-set-line",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/sync.go",
+    "old": "if step := j.draft.CommandJob.Steps[i]; !isKeysetStep(step) {",
+    "new": "if step := j.draft.CommandJob.Steps[i]; step.ExactCommand != \"\" {",
+    "red": [
+      {
+        "test": "TestKeysetLineSentUnchanged",
+        "markers": [
+          "keyset-line-not-applied"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-CLIENT",
+    "name": "rot-unknown-key-refusal-retryable",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/jobplan/outcome.go",
+    "old": "ok && kind != UnsignedRead {",
+    "new": "ok && kind == UnsignedRead {",
+    "red": [
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/write/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      },
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/write,_cut_output/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      },
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/reveal/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      },
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/batch,_cut_output/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      },
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/send/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      },
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/receive/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      },
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/async_signed_write/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      },
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/async_signed_reveal/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      },
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/async_xfer_send/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      },
+      {
+        "test": "TestUnknownKeyNoteNeverSaysRetry/async_xfer_recv/unknown_key",
+        "markers": [
+          "v2-refusal-not-final"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-CLIENT",
+    "name": "rot-key-set-step-skips-the-receipt",
+    "package": "./src/mcp/jobplan",
+    "file": "src/mcp/jobplan/postcond.go",
+    "old": " && kind != AdminKeyset {",
+    "new": " {",
+    "red": [
+      {
+        "test": "TestKeysetExitAnnotations/refused",
+        "markers": [
+          "keyset-exit-without-its-text"
+        ]
+      },
+      {
+        "test": "TestKeysetExitAnnotations/read-only_or_old_gate",
+        "markers": [
+          "keyset-exit-without-its-text"
+        ]
+      },
+      {
+        "test": "TestKeysetExitAnnotations/cannot_replace",
+        "markers": [
+          "keyset-exit-without-its-text"
+        ]
+      },
+      {
+        "test": "TestKeysetExitAnnotations/another_exit",
+        "markers": [
+          "keyset-exit-without-its-text"
+        ]
+      },
+      {
+        "test": "TestKeysetExitAnnotations/refusal_with_a_receipt",
+        "markers": [
+          "keyset-exit-without-its-text"
+        ]
+      },
+      {
+        "test": "TestKeysetExitAnnotations/refusal_with_overflow",
+        "markers": [
+          "keyset-exit-without-its-text"
+        ]
+      },
+      {
+        "test": "TestKeysetExitAnnotations/a_reused_signature",
+        "markers": [
+          "keyset-exit-without-its-text"
+        ]
+      },
+      {
+        "test": "TestKeysetExitAnnotations/an_unknown_key",
+        "markers": [
+          "keyset-exit-without-its-text"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-ROT-CLI",
+    "name": "rot-target-split-at-the-first-at",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/main.go",
+    "old": "at := strings.LastIndexByte(s, '@')",
+    "new": "at := strings.IndexByte(s, '@')",
+    "red": [
+      {
+        "test": "TestAccountRemedyParses",
+        "markers": [
+          "add-target-misread user@example.com@host.example.org:2222",
+          "add-target-misread user@example.com@host.example.org",
+          "add-target-misread user@example.com@10.0.0.5:2222",
+          "add-target-misread user@example.com@10.0.0.5",
+          "add-target-misread user@example.com@2001:db8::5:2222"
+        ]
+      }
+    ],
+    "green": []
+  }
+]

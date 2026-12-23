@@ -297,7 +297,7 @@ func TestKeysetExitAnnotations(t *testing.T) {
 			out := runKeysetStep(t, tc.reply)
 			if out.Result.Status != approvalplan.StepFailed || out.Result.Annotation != tc.annotation || out.Result.ExitCode == nil || *out.Result.ExitCode != int(tc.reply.exit) ||
 				out.Outcome.VerdictClass != "" || out.Outcome.Retryable || out.Receipt != nil {
-				t.Fatalf("result %+v, outcome %+v", out.Result, out.Outcome)
+				t.Fatalf("MUTATION-EFFECT keyset-exit-without-its-text\nresult %+v, outcome %+v", out.Result, out.Outcome)
 			}
 			if !strings.HasPrefix(out.Outcome.Message, tc.annotation+fmt.Sprintf(" (exit %d; the server's own words, unverified: \"", tc.reply.exit)) {
 				t.Fatalf("message %q", out.Outcome.Message)

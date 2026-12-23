@@ -25,7 +25,7 @@ var v2Refusals = map[string]struct{ line, class, remedy string }{
 func assertRefusalIsFinal(t *testing.T, class, remedy string, denial *tools.Denial, texts ...string) {
 	t.Helper()
 	if denial == nil || denial.VerdictClass != class || denial.RequiredAction != tools.ActionEscalateToHuman || denial.Retryable {
-		t.Fatalf("denial %+v; want %s, escalate_to_human, not retryable (texts %q)", denial, class, texts)
+		t.Fatalf("MUTATION-EFFECT v2-refusal-not-final\ndenial %+v; want %s, escalate_to_human, not retryable (texts %q)", denial, class, texts)
 	}
 	body, err := json.Marshal(denial)
 	if err != nil {

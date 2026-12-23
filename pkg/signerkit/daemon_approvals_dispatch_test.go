@@ -154,7 +154,7 @@ func approvalResponse(t *testing.T, kind string, frame []byte, code ap.Code) aw.
 			t.Fatalf("%s: %s: %v", kind, frame, err)
 		}
 	} else if response.Error == nil || response.Error.Code != code {
-		t.Fatalf("%s: %s (%v), want %s", kind, frame, err, code)
+		t.Fatalf("MUTATION-EFFECT approval-request-not-refused\n%s: %s (%v), want %s", kind, frame, err, code)
 	}
 	return response
 }

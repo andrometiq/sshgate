@@ -133,12 +133,12 @@ func requireKeysetRefused(t *testing.T, service *Service, signer *countingApprov
 	before := signer.calls
 	lines, failures := keysetAttempts(service, command)
 	if len(lines) != 0 || len(failures) != 3 || signer.calls != before {
-		t.Fatalf("%s: %d lines, %d signatures, refusals %v; want three refusals", command, len(lines), signer.calls-before, failures)
+		t.Fatalf("MUTATION-EFFECT keyset-change-not-refused\n%s: %d lines, %d signatures, refusals %v; want three refusals", command, len(lines), signer.calls-before, failures)
 	}
 	for _, err := range failures {
 		var refusal *ap.CodeError
 		if !errors.As(err, &refusal) || refusal.Code != ap.CodeInvalidRequest || !strings.Contains(refusal.Msg, want) {
-			t.Fatalf("%s: %v, want invalid_request with %q", command, err, want)
+			t.Fatalf("MUTATION-EFFECT keyset-change-refused-for-another-reason\n%s: %v, want invalid_request with %q", command, err, want)
 		}
 	}
 }
@@ -528,7 +528,7 @@ func TestKeysetCheckedAgainAtPickup(t *testing.T) {
 			}
 			raw, resp := h.claimSocket(t, draft.RequestID, summary.PlanHash)
 			if resp.Claim == nil || resp.Claim.Status != ap.ClaimMaterializationError || resp.Claim.Reason != ap.MintReasonSigningFailed || len(resp.Claim.Signatures) != 0 || h.signer.calls != 0 {
-				t.Fatalf("claim = %s after %d signatures", raw, h.signer.calls)
+				t.Fatalf("MUTATION-EFFECT keyset-change-signed-after-the-files-changed\nclaim = %s after %d signatures", raw, h.signer.calls)
 			}
 		})
 	}

@@ -212,7 +212,7 @@ func TestGrantCoverageBindings(t *testing.T) {
 			}
 			step.RegistryEntryDigest = step.Target.Digest()
 			if got := ap.GrantCovers(g, rec); got != (name == "matching" || name == "no account named" || name == "no account named, no pickup") {
-				t.Fatalf("coverage=%v", got)
+				t.Fatalf("MUTATION-EFFECT grant-coverage-wrong\ncoverage=%v", got)
 			}
 		})
 	}

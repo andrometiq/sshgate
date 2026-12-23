@@ -106,7 +106,7 @@ func TestAccountRemedyParses(t *testing.T) {
 				}
 				run([]string{"add", command[1], target})
 				if got.Alias != "web" || got.User != account || got.Host != host || got.Port != port {
-					t.Errorf("add %s = %+v; want %s on %s port %d", target, got, account, host, port)
+					t.Errorf("MUTATION-EFFECT add-target-misread %s\n%+v; want %s on %s port %d", target, got, account, host, port)
 				}
 				// Past validation, provisioning stops at the missing SSH key.
 				if provisionErr == nil || !strings.Contains(provisionErr.Error(), "sshgate pubkey") {
