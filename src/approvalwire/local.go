@@ -131,7 +131,7 @@ func MarshalLocalRequest(req any) ([]byte, error) {
 
 func isLocalRequest(req any) bool {
 	switch req.(type) {
-	case SubmitRequest, GetRequest, ListRequest, WaitRequest, ClaimRequest, ReportRequest, SigningKeysRequest:
+	case SubmitRequest, GetRequest, ListRequest, WaitRequest, ClaimRequest, ReportRequest, SigningKeysRequest, ServerLookupRequest, ServerReportRequest:
 		return true
 	}
 	return false
@@ -139,7 +139,8 @@ func isLocalRequest(req any) bool {
 
 // DecodeLocalRequest strictly decodes one request frame (one trailing newline
 // allowed) into its typed value: SubmitRequest, GetRequest, ListRequest,
-// WaitRequest, ClaimRequest, ReportRequest or SigningKeysRequest. Every refusal is an
+// WaitRequest, ClaimRequest, ReportRequest, SigningKeysRequest,
+// ServerLookupRequest or ServerReportRequest. Every refusal is an
 // *approvalplan.CodeError the daemon can answer with: request_too_large over
 // MaxFrameBytes or approvalplan.MaxDraftBytes, otherwise invalid_request (an
 // unknown field such as requester_sub included) or the draft validator's code.
@@ -169,6 +170,10 @@ func DecodeLocalRequest(line []byte) (any, error) {
 		return decodeRequest[ReportRequest](body)
 	case KindSigningKeys:
 		return decodeRequest[SigningKeysRequest](body)
+	case KindServerLookup:
+		return decodeRequest[ServerLookupRequest](body)
+	case KindServerReport:
+		return decodeRequest[ServerReportRequest](body)
 	}
 	return nil, invalid("kind", "unknown kind %q", peek.Kind)
 }

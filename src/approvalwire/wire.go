@@ -27,11 +27,14 @@ const (
 	KindClaim  = "approval_claim_v2"
 	KindReport = "approval_report_v2"
 
-	KindSigningKeys = "signing_keys_v2" // v0.4; an older signer does not serve it
+	// v0.4; an older signer does not serve these.
+	KindSigningKeys  = "signing_keys_v2"
+	KindServerLookup = "server_lookup_v2"
+	KindServerReport = "server_report_v2"
 )
 
 // Kinds lists the kinds in wire order.
-var Kinds = []string{KindSubmit, KindGet, KindList, KindWait, KindClaim, KindReport, KindSigningKeys}
+var Kinds = []string{KindSubmit, KindGet, KindList, KindWait, KindClaim, KindReport, KindSigningKeys, KindServerLookup, KindServerReport}
 
 // MaxFrameBytes bounds one local frame or hosted body in either direction,
 // newline included. It covers a draft at approvalplan.MaxDraftBytes, a Claim
@@ -109,7 +112,8 @@ func (e *WireError) Is(target error) bool {
 // {approval_proto:1, ok:true, …} or {approval_proto:1, ok:false, error:{…}}.
 // Which payload an ok answer carries depends on its kind: Submit and Get a
 // summary, List summaries and an optional next cursor, Wait summaries, Claim
-// a claim answer, Report nothing, SigningKeys the signing keys.
+// a claim answer, Report nothing, and SigningKeys, ServerLookup and
+// ServerReport the field of that name.
 type Response struct {
 	ApprovalProto int                    `json:"approval_proto"`
 	OK            bool                   `json:"ok"`
@@ -119,6 +123,8 @@ type Response struct {
 	Claim         *ClaimAnswer           `json:"claim,omitempty"`
 	NextCursor    string                 `json:"next_cursor,omitempty"`
 	SigningKeys   *SigningKeys           `json:"signing_keys,omitempty"`
+	ServerLookup  *ServerLookup          `json:"server_lookup,omitempty"`
+	ServerReport  *ServerReportAnswer    `json:"server_report,omitempty"`
 }
 
 // ErrorResponse builds the refusal envelope for code. A code with a fixed
@@ -223,7 +229,7 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 		return fmt.Errorf("approval_proto %d; want %d", resp.ApprovalProto, Proto)
 	}
 	if !resp.OK {
-		if resp.Error == nil || resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" || resp.SigningKeys != nil {
+		if resp.Error == nil || resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" || resp.SigningKeys != nil || resp.ServerLookup != nil || resp.ServerReport != nil {
 			return errors.New("a refusal carries exactly one error and no payload")
 		}
 		if hosted && resp.Error.Code == approvalplan.CodeSignerIncompatible {
@@ -236,6 +242,12 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 	}
 	if (resp.SigningKeys != nil) != (kind == KindSigningKeys) {
 		return errors.New("signing_keys is carried by its own kind only, and always")
+	}
+	if (resp.ServerLookup != nil) != (kind == KindServerLookup) {
+		return errors.New("server_lookup is carried by its own kind only, and always")
+	}
+	if (resp.ServerReport != nil) != (kind == KindServerReport) {
+		return errors.New("server_report is carried by its own kind only, and always")
 	}
 	switch kind {
 	case KindSubmit, KindGet:
@@ -257,9 +269,15 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 		if resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" {
 			return errors.New("report answers no payload")
 		}
-	case KindSigningKeys:
+	case KindSigningKeys, KindServerLookup, KindServerReport:
 		if resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" {
-			return errors.New("signing_keys_v2 answers signing keys only")
+			return fmt.Errorf("%s answers its own field only", kind)
+		}
+		switch kind {
+		case KindServerLookup:
+			return validateServerLookup(*resp.ServerLookup)
+		case KindServerReport:
+			return validateServerCount("server_report.stored", len(resp.ServerReport.Stored))
 		}
 		return validateSigningKeys(*resp.SigningKeys)
 	}
@@ -337,6 +355,8 @@ func validateSummary(field string, s approvalplan.Summary) error {
 		return fmt.Errorf("%s.grant_id must be a grant record's request_id (E9)", field)
 	case s.GrantExpiresAt != nil && s.GrantID == "":
 		return fmt.Errorf("%s.grant_expires_at needs grant_id", field)
+	case s.Enrollment != nil && (s.Kind != approvalplan.KindEnrollServers || s.ApprovalStatus != approvalplan.ApprovalApproved || s.Enrollment.Validate() != nil):
+		return fmt.Errorf("%s.enrollment must be the outcome of an approved enrollment", field)
 	}
 	for _, stamp := range []*time.Time{&s.CreatedAt, &s.RequestExpiresAt, s.SyncClaimDeadline, s.DecidedAt, s.GrantExpiresAt} {
 		if stamp != nil && !validStamp(*stamp) {

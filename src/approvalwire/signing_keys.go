@@ -51,9 +51,13 @@ func validPublicKey(s string) bool {
 	return err == nil && len(key) == 32 && base64.StdEncoding.EncodeToString(key) == s
 }
 
-// lacksSigningKeys reports an approvals server that is older than
-// signing_keys_v2: its route table answers not_found. A server that has the
-// route never does.
-func lacksSigningKeys(kind string, resp Response) bool {
-	return kind == KindSigningKeys && !resp.OK && resp.Error.Code == approvalplan.CodeNotFound
+// lacksKind reports an approvals server that is older than kind: its route table
+// answers not_found. A server that has the route never does. The first six kinds
+// are as old as the plane, and their not_found is about a request ID.
+func lacksKind(kind string, resp Response) bool {
+	switch kind {
+	case KindSigningKeys, KindServerLookup, KindServerReport:
+		return !resp.OK && resp.Error.Code == approvalplan.CodeNotFound
+	}
+	return false
 }

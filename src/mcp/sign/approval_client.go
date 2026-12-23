@@ -134,6 +134,37 @@ func (c *ApprovalClient) SigningKeys(ctx context.Context) (approvalwire.SigningK
 	return *resp.SigningKeys, nil
 }
 
+// ServerLookup asks what the signer's server list says about servers, 1..32 of
+// them; the answer has one state for each, in order. A signer that is too old is
+// approvalwire.ErrSignerIncompatible, as for SigningKeys.
+func (c *ApprovalClient) ServerLookup(ctx context.Context, servers []approvalwire.ServerQuery) (approvalwire.ServerLookup, error) {
+	req := approvalwire.ServerLookupRequest{ApprovalProto: approvalwire.Proto, Kind: approvalwire.KindServerLookup, Servers: servers}
+	resp, err := c.call(ctx, approvalwire.KindServerLookup, req, c.callTimeout())
+	if err != nil {
+		return approvalwire.ServerLookup{}, err
+	}
+	if len(resp.ServerLookup.Servers) != len(servers) {
+		return approvalwire.ServerLookup{}, fmt.Errorf("approval: %s answered %d states for %d servers", approvalwire.KindServerLookup, len(resp.ServerLookup.Servers), len(servers))
+	}
+	return *resp.ServerLookup, nil
+}
+
+// ServerReport tells the signer which keys the gates of 1..32 servers accept. The
+// answer says for each, in order, whether the signer stored it: it keeps nothing
+// about a server that isn't on its list. A signer that is too old is
+// approvalwire.ErrSignerIncompatible.
+func (c *ApprovalClient) ServerReport(ctx context.Context, reports []approvalwire.ServerReport) ([]bool, error) {
+	req := approvalwire.ServerReportRequest{ApprovalProto: approvalwire.Proto, Kind: approvalwire.KindServerReport, Reports: reports}
+	resp, err := c.call(ctx, approvalwire.KindServerReport, req, c.callTimeout())
+	if err != nil {
+		return nil, err
+	}
+	if len(resp.ServerReport.Stored) != len(reports) {
+		return nil, fmt.Errorf("approval: %s answered %d values for %d reports", approvalwire.KindServerReport, len(resp.ServerReport.Stored), len(reports))
+	}
+	return resp.ServerReport.Stored, nil
+}
+
 func (c *ApprovalClient) callTimeout() time.Duration {
 	if c.CallTimeout > 0 {
 		return c.CallTimeout

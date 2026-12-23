@@ -102,6 +102,9 @@ func TestHostedApprovalRoutes(t *testing.T) {
 func TestHostedApprovalRefusals(t *testing.T) {
 	t.Parallel()
 	for _, kind := range aw.Kinds {
+		if kind == aw.KindServerLookup || kind == aw.KindServerReport {
+			continue // this client doesn't forward them yet, and the daemon refuses them
+		}
 		for _, code := range []ap.Code{ap.CodeBusy, ap.CodeStorageUncertain, ap.CodeNotFound, ap.CodeConflict, ap.CodeQueueFull} {
 			t.Run(kind+"/"+string(code), func(t *testing.T) {
 				names := map[string]string{aw.KindSubmit: "submit-write", aw.KindGet: "get", aw.KindList: "list-first", aw.KindWait: "wait", aw.KindClaim: "claim", aw.KindReport: "report", aw.KindSigningKeys: "signing-keys"}

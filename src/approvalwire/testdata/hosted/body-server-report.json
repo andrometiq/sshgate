@@ -1,0 +1,1 @@
+{"approval_proto":1,"requester_sub":"local-uid:1000","reports":[{"account":"deploy","fingerprint":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","key_ids":["0123456789abcdef","fedcba9876543210"]},{"account":"root","fingerprint":"SHA256:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC","key_ids":["0123456789abcdef"]}]}

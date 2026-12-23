@@ -82,8 +82,8 @@ func TestSigningKeysAnswerIsStrict(t *testing.T) {
 	}
 }
 
-// TestSigningKeysOldHostedServer: only this kind reads a not_found envelope as
-// an older server, and only that code.
+// TestSigningKeysOldHostedServer: only the kinds that came after the plane read
+// a not_found envelope as an older server, and only that code.
 func TestSigningKeysOldHostedServer(t *testing.T) {
 	for _, kind := range approvalwire.Kinds {
 		for _, code := range approvalplan.AllCodes {
@@ -95,7 +95,8 @@ func TestSigningKeysOldHostedServer(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = approvalwire.ClassifyHostedResponse(kind, status, "application/json", body)
-			old := kind == approvalwire.KindSigningKeys && status == http.StatusNotFound
+			later := kind == approvalwire.KindSigningKeys || kind == approvalwire.KindServerLookup || kind == approvalwire.KindServerReport
+			old := later && status == http.StatusNotFound
 			if errors.Is(err, approvalwire.ErrSignerIncompatible) != old {
 				t.Errorf("%s answered %s: %v", kind, code, err)
 			}

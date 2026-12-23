@@ -7,6 +7,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,10 +121,12 @@ func allApprovalCalls(t *testing.T, ctx context.Context, c *ApprovalClient) map[
 	_, claimErr := c.Claim(ctx, approvalIDOne, approvalPlan, approvalToken)
 	reportErr := c.Report(ctx, approvalIDOne, approvalPlan, approvalToken, approvalReport())
 	_, keysErr := c.SigningKeys(ctx)
+	_, lookupErr := c.ServerLookup(ctx, serverQueries())
+	_, storedErr := c.ServerReport(ctx, serverReports())
 	_, waitErr := c.Wait(ctx, []string{approvalIDOne}, time.Second) // last: its deadline may spend ctx
 	return map[string]error{
-		approvalwire.KindSigningKeys: keysErr,
-		approvalwire.KindSubmit:      submitErr, approvalwire.KindGet: getErr, approvalwire.KindList: listErr,
+		approvalwire.KindSigningKeys: keysErr, approvalwire.KindServerLookup: lookupErr, approvalwire.KindServerReport: storedErr,
+		approvalwire.KindSubmit: submitErr, approvalwire.KindGet: getErr, approvalwire.KindList: listErr,
 		approvalwire.KindWait: waitErr, approvalwire.KindClaim: claimErr, approvalwire.KindReport: reportErr,
 	}
 }
@@ -263,8 +267,8 @@ func TestApprovalClientResponseLost(t *testing.T) {
 					t.Errorf("%s: %v; want ErrResponseLost only", kind, err)
 				}
 			}
-			if name == "eof after write" && d.dials != 7 {
-				t.Errorf("%d dials for 7 calls: the client retried", d.dials)
+			if name == "eof after write" && d.dials != len(approvalwire.Kinds) {
+				t.Errorf("%d dials for %d calls: the client retried", d.dials, len(approvalwire.Kinds))
 			}
 		})
 	}
@@ -337,8 +341,8 @@ func TestApprovalClientTypedRefusals(t *testing.T) {
 				}
 			}
 		}
-		if d.dials != 7 {
-			t.Errorf("%s: %d dials for 7 calls: the client retried", code, d.dials)
+		if d.dials != len(approvalwire.Kinds) {
+			t.Errorf("%s: %d dials for %d calls: the client retried", code, d.dials, len(approvalwire.Kinds))
 		}
 	}
 	installFakeDaemon(t, reply(frame(approvalplan.CodeNotFound)))
@@ -438,5 +442,76 @@ func TestSigningKeysOldSigner(t *testing.T) {
 		if err == nil || errors.Is(err, approvalwire.ErrSignerIncompatible) != tc.incompatible || errors.As(err, &wire) != tc.wire || keys != (approvalwire.SigningKeys{}) {
 			t.Errorf("%s: %+v, %v", name, keys, err)
 		}
+	}
+}
+
+// serverQueries and serverReports are the servers of approvalwire's goldens.
+func serverQueries() []approvalwire.ServerQuery {
+	return []approvalwire.ServerQuery{
+		{Name: "web-1", Account: "deploy", Host: "203.0.113.7", Port: 22, Fingerprints: []string{"SHA256:" + strings.Repeat("A", 43), "SHA256:" + strings.Repeat("B", 43)}},
+		{Name: "db-1", Account: "root", ReadOnly: true, Host: "db.example.net", Port: 2222, Fingerprints: []string{"SHA256:" + strings.Repeat("C", 43)}},
+	}
+}
+
+func serverReports() []approvalwire.ServerReport {
+	return []approvalwire.ServerReport{
+		{Account: "deploy", Fingerprint: "SHA256:" + strings.Repeat("A", 43), KeyIDs: []string{"0123456789abcdef", "fedcba9876543210"}},
+		{Account: "root", Fingerprint: "SHA256:" + strings.Repeat("C", 43), KeyIDs: []string{"0123456789abcdef"}},
+	}
+}
+
+func checkSentGolden(t *testing.T, d *fakeDaemon, name string) {
+	t.Helper()
+	if want := strings.TrimSuffix(string(wireGolden(t, name)), "\n"); len(d.requests) != 1 || strings.TrimSuffix(string(d.requests[0]), "\n") != want {
+		t.Errorf("requests %q, want %s", d.requests, want)
+	}
+}
+
+func TestApprovalClientServerLookup(t *testing.T) {
+	d := installFakeDaemon(t, reply(wireGolden(t, "response-server-lookup.json")))
+	got, err := approvalClient().ServerLookup(context.Background(), serverQueries())
+	want := approvalwire.ServerLookup{Checks: true, TransferKeys: true, Servers: []approvalwire.ServerState{
+		{Listed: true, ListedAs: "production", NameTaken: true, Differs: true, Details: true}, {},
+	}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	checkSentGolden(t, d, "request-server-lookup.json")
+}
+
+func TestApprovalClientServerReport(t *testing.T) {
+	d := installFakeDaemon(t, reply(wireGolden(t, "response-server-report.json")))
+	got, err := approvalClient().ServerReport(context.Background(), serverReports())
+	if err != nil || !slices.Equal(got, []bool{true, false}) {
+		t.Fatalf("%v, %v", got, err)
+	}
+	checkSentGolden(t, d, "request-server-report.json")
+}
+
+// TestServerAnswersMatchTheRequest: the values are told apart only by their
+// order, so an answer of another length says nothing about any server.
+func TestServerAnswersMatchTheRequest(t *testing.T) {
+	installFakeDaemon(t, reply(wireGolden(t, "response-server-lookup.json")))
+	if got, err := approvalClient().ServerLookup(context.Background(), serverQueries()[:1]); err == nil || got.Servers != nil {
+		t.Errorf("two states for one server: %+v, %v", got, err)
+	}
+	installFakeDaemon(t, reply(wireGolden(t, "response-server-report.json")))
+	if got, err := approvalClient().ServerReport(context.Background(), serverReports()[:1]); err == nil || got != nil {
+		t.Errorf("two values for one report: %v, %v", got, err)
+	}
+}
+
+// TestServerRequestsRefusedBeforeDialing: a request the signer would refuse as
+// a whole isn't sent.
+func TestServerRequestsRefusedBeforeDialing(t *testing.T) {
+	d := installFakeDaemon(t, reply(wireGolden(t, "response-server-lookup.json")))
+	if _, err := approvalClient().ServerLookup(context.Background(), nil); err == nil {
+		t.Error("a lookup of nothing was sent")
+	}
+	if _, err := approvalClient().ServerReport(context.Background(), nil); err == nil {
+		t.Error("an empty report was sent")
+	}
+	if d.dials != 0 {
+		t.Errorf("%d dials", d.dials)
 	}
 }

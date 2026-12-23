@@ -20,6 +20,8 @@ import (
 //	POST /v2/approvals/{id}/claim         claim   (HostedClaimBody)
 //	POST /v2/approvals/{id}/report        report  (HostedReportBody)
 //	GET  /v2/approvals/signing-keys       keys    (HostedGetQuery)
+//	POST /v2/approvals/server-lookup      lookup  (HostedServerLookupBody)
+//	POST /v2/approvals/server-report      keys of a server's gate (HostedServerReportBody)
 //
 // Every answer is a Response with the HTTP status HTTPStatus gives it.
 const HostedRoot = "/v2/approvals"
@@ -141,6 +143,10 @@ func HostedRoute(kind, requestID string) (method, path string, err error) {
 		return http.MethodPost, HostedRoot + "/" + requestID + "/report", nil
 	case KindSigningKeys:
 		return http.MethodGet, HostedRoot + "/signing-keys", nil
+	case KindServerLookup:
+		return http.MethodPost, HostedRoot + "/server-lookup", nil
+	case KindServerReport:
+		return http.MethodPost, HostedRoot + "/server-report", nil
 	}
 	return "", "", fmt.Errorf("approvalwire: unknown kind %q", kind)
 }
@@ -156,6 +162,10 @@ func hostedBodyKind(body any) (string, bool) {
 		return KindClaim, true
 	case HostedReportBody:
 		return KindReport, true
+	case HostedServerLookupBody:
+		return KindServerLookup, true
+	case HostedServerReportBody:
+		return KindServerReport, true
 	}
 	return "", false
 }
@@ -191,6 +201,10 @@ func DecodeHostedBody(kind string, body []byte) (any, error) {
 		return decodeRequest[HostedClaimBody](body)
 	case KindReport:
 		return decodeRequest[HostedReportBody](body)
+	case KindServerLookup:
+		return decodeRequest[HostedServerLookupBody](body)
+	case KindServerReport:
+		return decodeRequest[HostedServerReportBody](body)
 	}
 	return nil, fmt.Errorf("approvalwire: %q has no hosted body", kind)
 }
@@ -349,7 +363,8 @@ func hostedStatusOf(resp Response) int {
 //   - a non-envelope 404 (an older server: the policy plane's
 //     {"error":"not found"} or the mux's text 404) → ErrSignerIncompatible
 //     (E69); a not_found envelope stays a *WireError not_found, except for
-//     signing_keys_v2, where it too means an older server;
+//     signing_keys_v2, server_lookup_v2 and server_report_v2, where it too
+//     means an older server;
 //   - a non-envelope 401 (the signer checks the credential before any route)
 //     → ErrCredentialRefused, which is an ErrTransport too;
 //   - any other non-envelope answer, a 503 from a reverse proxy included →
@@ -369,7 +384,7 @@ func ClassifyHostedResponse(kind string, status int, contentType string, body []
 	if want := hostedStatusOf(resp); status != want {
 		return Response{}, fmt.Errorf("approvalwire: hosted %s answered HTTP %d with an envelope that needs %d", kind, status, want)
 	}
-	if lacksSigningKeys(kind, resp) {
+	if lacksKind(kind, resp) {
 		return Response{}, fmt.Errorf("%w: the hosted signer-server is older than %s", ErrSignerIncompatible, kind)
 	}
 	if !resp.OK {

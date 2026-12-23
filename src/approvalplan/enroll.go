@@ -55,7 +55,7 @@ func (e ServerEntry) Validate() error {
 	if !ValidServerName(e.Name) {
 		return invalid("name", "must be 1..%d letters, digits, '.', '_', '@', '-' or ':', with a letter or digit at both ends", MaxServerNameBytes)
 	}
-	if !isRouteToken(e.Account, MaxUserBytes) {
+	if !ValidServerAccount(e.Account) {
 		return invalid("account", "must be 1..%d plain ASCII bytes", MaxUserBytes)
 	}
 	if !isRouteToken(e.Host, MaxHostBytes) {
@@ -68,7 +68,7 @@ func (e ServerEntry) Validate() error {
 		return invalid("fingerprints", "%d host keys; must be 1..%d", len(e.Fingerprints), MaxServerKeys)
 	}
 	for i, fp := range e.Fingerprints {
-		if !validListFingerprint(fp) {
+		if !ValidListFingerprint(fp) {
 			return invalid("fingerprints", "must each be SHA256: and 43 base64 characters")
 		}
 		if i > 0 && e.Fingerprints[i-1] >= fp {
@@ -78,9 +78,12 @@ func (e ServerEntry) Validate() error {
 	return nil
 }
 
-// validListFingerprint is stricter than ValidFingerprint: a person compares a
+// ValidServerAccount reports whether s can be the account of a server.
+func ValidServerAccount(s string) bool { return isRouteToken(s, MaxUserBytes) }
+
+// ValidListFingerprint is stricter than ValidFingerprint: a person compares a
 // listed fingerprint with what ssh-keygen prints, so it has exactly that form.
-func validListFingerprint(s string) bool {
+func ValidListFingerprint(s string) bool {
 	digest, ok := strings.CutPrefix(s, fingerprintPrefix)
 	return ok && len(digest) == base64.RawStdEncoding.EncodedLen(32) &&
 		allBytes(digest, func(c byte) bool { return isAlnum(c) || c == '+' || c == '/' })

@@ -1,10 +1,11 @@
 # v0.4 slice 3, core spec: rules, wire and cards (steps L1 and L2)
 
-Status: built are step L1 (section 1, the pure rules of 2.7, their types) and, of L2a, the kind, its payload checks and
-its outcome in `src/approvalplan` (2.1 to 2.3). `src/approvalreview` refuses the kind (`request_unrenderable`) until its
-cards exist. The rest has no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). "v0.3" means `2a3d823`, the last commit
-before slice 1. The signer and client specs (storage, `/servers`, the servers page, the CLI) build on section 6. Plan
-section 9 says which step owns which file.
+Status: built are step L1 (section 1, the pure rules of 2.7, their types) and, of L2a, the kind, its payload checks
+and its outcome in `src/approvalplan` (2.1 to 2.3) and the two requests of 2.4 and 2.5 on the wire and in the client.
+No signer answers them yet, and `src/approvalreview` refuses the kind (`request_unrenderable`) until its cards exist.
+The rest has no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). "v0.3" means
+`2a3d823`, the last commit before slice 1. The signer and client specs (storage, `/servers`, the servers page, the
+CLI) build on section 6. Plan section 9 says which step owns which file.
 
 ## 1. The rules package
 `src/serverlist`: pure, no clock, no files. It imports `approvalplan` and `sigwire`. Only the signers call it. Payload,
@@ -177,6 +178,10 @@ The payload in a draft, wrapped here for reading (one line on the wire):
 - It never says how many servers the list has. A name outside the grammar is `invalid_request`. Both new requests go
   where `signing_keys_v2` goes: `src/approvalwire/local.go:132-174`, `hosted.go:120-162`, `pkg/signerkit/daemon.go:515`,
   `hosted_v2_client.go:28-57` (forwards both), `hosted/approvals_v2_handlers.go:53-91`.
+- The hosted bodies are `HostedServerLookupBody` and `HostedServerReportBody` in `src/approvalwire/servers.go`, with
+  `requester_sub` like the others. An answer must have one value per server asked for, or the client refuses it: only
+  the order tells them apart. The two routes are also new lines of
+  `src/approvalwire/testdata/hosted/routes-and-queries.txt`, which lists the route of every kind.
 - An older signer reads as `ErrSignerIncompatible` (`signing_keys.go:54-59`, `local.go:201-241`). Tests:
   `TestServerLookupAnswers` (also: `details` alone), `TestServerLookupLeaksNothingElse`, `TestServerLookupOlderSigner`,
   `TestLookupSeesTransferKeys` (rule off: enroll, then register keys under another label; it `differs`, and the card
@@ -184,7 +189,7 @@ The payload in a draft, wrapped here for reading (one line on the wire):
 ### 2.5 Reported key ids: `server_report_v2`
 - 1..32 reports. Hosted: `POST /v2/approvals/server-report`. Each names a server by account and fingerprint and carries
   the ids of the keys its gate accepts: 1..4 (`src/keyset/keyset.go:42`), 16 hex digits each
-  (`src/sigwire/context.go:131-137`), as `SSHGATE_KEYSET_STATUS` gives them.
+  (`src/sigwire/context.go:131-137`), without repeats, as `SSHGATE_KEYSET_STATUS` gives them.
 - The signer adds who sent it and when. The answer is one `stored` per report: `false` for an unlisted server, and
   nothing is kept for it. No request returns reports: `--rotate-key` reads them on the signer's own machine.
 - L2 builds the types and the client call; the signers store and answer from L6 on. Tests: `TestServerReportBounds`,

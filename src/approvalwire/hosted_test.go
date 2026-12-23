@@ -22,12 +22,15 @@ func hostedBodies(t *testing.T) map[string]any {
 		"wait":          approvalwire.HostedWaitBody{ApprovalProto: 1, RequesterSub: sub, RequestIDs: []string{idOne, idTwo}, WaitSeconds: 30},
 		"claim":         approvalwire.HostedClaimBody{ApprovalProto: 1, RequesterSub: sub, ClaimToken: tokenAHex, PlanHash: planHash},
 		"report":        approvalwire.HostedReportBody{ApprovalProto: 1, RequesterSub: sub, ClaimToken: tokenAHex, PlanHash: planHash, Report: report()},
+		"server-lookup": approvalwire.HostedServerLookupBody{ApprovalProto: 1, RequesterSub: sub, Servers: serverQueries()},
+		"server-report": approvalwire.HostedServerReportBody{ApprovalProto: 1, RequesterSub: sub, Reports: serverReports()},
 	}
 }
 
 var bodyKinds = map[string]string{
 	"submit": approvalwire.KindSubmit, "submit-direct": approvalwire.KindSubmit,
 	"wait": approvalwire.KindWait, "claim": approvalwire.KindClaim, "report": approvalwire.KindReport,
+	"server-lookup": approvalwire.KindServerLookup, "server-report": approvalwire.KindServerReport,
 }
 
 func TestGoldenHostedBodies(t *testing.T) {
@@ -179,7 +182,7 @@ func TestGoldenHostedResponses(t *testing.T) {
 func TestClassifyHostedCredentialRefused(t *testing.T) {
 	_, notFound, _ := approvalwire.MarshalHostedResponse(approvalwire.KindGet, refusal(approvalplan.CodeNotFound))
 	const unauthorized = `{"error":"unauthorized"}` + "\n"
-	for _, kind := range []string{approvalwire.KindSubmit, approvalwire.KindGet, approvalwire.KindList, approvalwire.KindWait, approvalwire.KindClaim, approvalwire.KindReport, approvalwire.KindSigningKeys} {
+	for _, kind := range approvalwire.Kinds {
 		for contentType, body := range map[string]string{"application/json": unauthorized, "text/plain": "Unauthorized\n", "": ""} {
 			_, err := approvalwire.ClassifyHostedResponse(kind, 401, contentType, []byte(body))
 			if !errors.Is(err, approvalwire.ErrCredentialRefused) || !errors.Is(err, approvalwire.ErrTransport) {

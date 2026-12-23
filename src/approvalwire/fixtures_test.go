@@ -145,6 +145,9 @@ func localRequests(t testing.TB) map[string]any {
 		"claim":           approvalwire.ClaimRequest{ApprovalProto: 1, Kind: approvalwire.KindClaim, RequestID: idOne, ClaimToken: tokenAHex, PlanHash: planHash},
 		"report":          approvalwire.ReportRequest{ApprovalProto: 1, Kind: approvalwire.KindReport, RequestID: idOne, ClaimToken: tokenAHex, PlanHash: planHash, Report: report()},
 		"signing-keys":    approvalwire.SigningKeysRequest{ApprovalProto: 1, Kind: approvalwire.KindSigningKeys},
+		"submit-enroll":   approvalwire.SubmitRequest{ApprovalProto: 1, Kind: approvalwire.KindSubmit, Draft: enrollDraft()},
+		"server-lookup":   approvalwire.ServerLookupRequest{ApprovalProto: 1, Kind: approvalwire.KindServerLookup, Servers: serverQueries()},
+		"server-report":   approvalwire.ServerReportRequest{ApprovalProto: 1, Kind: approvalwire.KindServerReport, Reports: serverReports()},
 	}
 }
 
@@ -166,6 +169,8 @@ func localResponses() map[string]answer {
 		return with(func(r *approvalwire.Response) { r.Claim = &c })
 	}
 	pending, final, grant, denied := pendingSummary(idOne), syncFinalSummary(idOne), shedGrantSummary(idOne), deniedSummary(idTwo)
+	applied := enrolledSummary(idOne, approvalplan.EnrollOutcome{State: approvalplan.EnrollApplied, At: decided})
+	failed := enrolledSummary(idOne, approvalplan.EnrollOutcome{State: approvalplan.EnrollFailed, Reason: approvalplan.EnrollListChanged, At: decided})
 	out := map[string]answer{
 		"submit-ok":      {approvalwire.KindSubmit, with(func(r *approvalwire.Response) { r.Summary = &pending })},
 		"get-final":      {approvalwire.KindGet, with(func(r *approvalwire.Response) { r.Summary = &final })},
@@ -183,6 +188,10 @@ func localResponses() map[string]answer {
 		"report-ok":                   {approvalwire.KindReport, ok()},
 		"signing-keys":                {approvalwire.KindSigningKeys, signingKeysAnswer(approvalwire.SigningKeys{Active: keyOf("a", 32), Other: keyOf("b", 32), OtherSlot: "next", OtherPrivate: true})},
 		"signing-keys-restart":        {approvalwire.KindSigningKeys, signingKeysAnswer(approvalwire.SigningKeys{Active: keyOf("a", 32), Restart: true})},
+		"server-lookup":               {approvalwire.KindServerLookup, lookupAnswer(serverStates()...)},
+		"server-report":               {approvalwire.KindServerReport, reportAnswer(true, false)},
+		"get-enroll-applied":          {approvalwire.KindGet, with(func(r *approvalwire.Response) { r.Summary = &applied })},
+		"get-enroll-failed":           {approvalwire.KindGet, with(func(r *approvalwire.Response) { r.Summary = &failed })},
 		"signing-keys-unusable":       {approvalwire.KindSigningKeys, signingKeysAnswer(approvalwire.SigningKeys{Active: keyOf("a", 32), Unusable: true})},
 	}
 	for _, s := range []approvalplan.ClaimStatus{approvalplan.ClaimNotReady, approvalplan.ClaimDenied, approvalplan.ClaimCanceled, approvalplan.ClaimExpired, approvalplan.ClaimError} {
