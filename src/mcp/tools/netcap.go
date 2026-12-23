@@ -112,7 +112,10 @@ func accountDenial(alias string, entry registry.Entry, account string) (*Denial,
 	}
 	denial := newDenial(VerdictAccountMismatch)
 	if !usernamePattern.MatchString(account) {
-		const text = "The server calls this account by a name that SSHGate can't register. v0.4 can't run writes there: use another account."
+		text := "The server calls this account by a name that SSHGate can't register. v0.4 can't run writes there: use another account."
+		if account == "" {
+			text = "The server doesn't tell its gate which account this is (LOGNAME is empty), so v0.4 can't run writes there. Ask the server's administrator to check its SSH configuration."
+		}
 		denial.HowTo = []string{text}
 		return denial, errors.New("tools: " + text)
 	}
