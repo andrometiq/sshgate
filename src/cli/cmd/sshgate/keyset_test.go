@@ -26,7 +26,7 @@ func TestKeysetArguments(t *testing.T) {
 	var got *call
 	keysetCommandFn = func(_ context.Context, c tools.KeysetCeremony, verb string, force bool) int {
 		got = &call{verb, force}
-		if r := c.Runner; r == nil || r.Servers == nil || r.Phased == nil || r.Approvals == nil || c.SigningKeys == nil || c.Out == nil ||
+		if r := c.Runner; r == nil || r.Servers == nil || r.Phased == nil || r.Approvals == nil || c.SigningKeys == nil || c.Lookup == nil || c.Out == nil ||
 			c.GatePubPath != filepath.Join(root, "sshgate", "pubkey-distrib", "gate.pub") {
 			t.Errorf("incomplete ceremony %+v", c)
 		}

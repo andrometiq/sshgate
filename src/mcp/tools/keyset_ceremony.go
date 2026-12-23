@@ -56,6 +56,8 @@ type SigningKeys = approvalwire.SigningKeys
 type KeysetCeremony struct {
 	Runner      *Runner
 	SigningKeys func(context.Context) (SigningKeys, error)
+	// Lookup asks what the signer's server list says about servers.
+	Lookup      func(context.Context, []approvalwire.ServerQuery) (approvalwire.ServerLookup, error)
 	GatePubPath string // the staged key that `sshgate add` installs
 	Out         io.Writer
 }
@@ -92,6 +94,8 @@ type keysetHost struct {
 	seq   uint64
 	keys  []ed25519.PublicKey // in the server's order
 	why   string              // why the last change did not reach it
+	// unlisted: a card for the signer's server list has to come first.
+	unlisted bool
 }
 
 type keysetRun struct {
@@ -457,6 +461,15 @@ func (c *keysetRun) printKeysetsLeft(hosts []*keysetHost) {
 	if slices.ContainsFunc(hosts, func(h *keysetHost) bool { return h.class == keysetUnreachable }) {
 		c.say("sshgate.ping says why a server is unreachable.")
 	}
+	var unlisted []string
+	for _, h := range hosts {
+		if h.unlisted {
+			unlisted = append(unlisted, h.name)
+		}
+	}
+	if len(unlisted) > 0 {
+		c.say("Enroll these first: sshgate servers enroll %s", strings.Join(unlisted, " "))
+	}
 }
 
 // sayOnSigner prints an action on the signer's key files for both signers.
@@ -731,6 +744,11 @@ func (c *keysetRun) changeKeysets(ctx context.Context, hosts []*keysetHost, key 
 		}
 		return err != nil
 	})
+	hosts, err := c.leaveUnlistedOut(ctx, hosts)
+	if err != nil {
+		c.say("No approval was asked for: %s", addedCause(err))
+		return false
+	}
 	for batch := range slices.Chunk(hosts, approvalplan.MaxSteps) {
 		for len(batch) > 0 {
 			job, err := c.keysetJob(batch, key, add)
@@ -769,6 +787,39 @@ func (c *keysetRun) changeKeysets(ctx context.Context, hosts []*keysetHost, key 
 		}
 	}
 	return true
+}
+
+// leaveUnlistedOut drops the hosts that the signer signs nothing for: one of
+// them would refuse the others' request.
+func (c *keysetRun) leaveUnlistedOut(ctx context.Context, hosts []*keysetHost) ([]*keysetHost, error) {
+	list := &enrollRun{ServersCeremony: ServersCeremony{Runner: c.Runner, Out: c.Out, Lookup: c.Lookup}}
+	for _, h := range hosts {
+		list.all = append(list.all, newEnrollHost(h.alias, h.entry))
+	}
+	err := list.askList(ctx, list.all)
+	if err != nil && !errors.Is(err, approvalwire.ErrSignerIncompatible) {
+		return nil, err
+	}
+	if err != nil || !list.on {
+		return hosts, nil // no list, or nobody checks it
+	}
+	var rest []*keysetHost
+	for i, h := range hosts {
+		on := list.all[i]
+		why := on.cause
+		switch {
+		case on.state.NameTaken:
+			why = on.nameTaken()
+		case on.asks && !on.state.Listed:
+			why, h.unlisted = "it is not on the signer's list", true
+		}
+		if why == "" {
+			rest = append(rest, h)
+			continue
+		}
+		h.why = "not asked for: " + why
+	}
+	return rest, nil
 }
 
 // keysetStepEnding is why step i left its host without the change.
