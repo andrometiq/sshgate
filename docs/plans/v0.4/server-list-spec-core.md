@@ -37,15 +37,14 @@ key registration; never an unsigned read. While the rule is off it returns nothi
 - One failure refuses the request; the refusal names every target that failed, mismatches first.
 - `ByFingerprint` is set when the signature will be v1 or names no account: a step without `mint_at_pickup`; updates and
   removals on every path (`src/sigwire/context.go:165-179`); a grant without `resolved_user`
-  (`src/approvalplan/plan.go:86-97`); the older `sign` (signed network reads use it, `src/mcp/tools/netroute.go:68`) and
-  `register_xfer_key`. A key set step matches with the account, because its payload names it
-  (`src/approvalreview/hosted.go:209-214`).
-- **Older requests while the rule is on.** The older `transfer` is refused: no client since v0.2.0 sends it. The older
-  `sign` takes only what a v0.4 gate still accepts in v1 (`src/gate/verify_keyset.go:97-104`): commands with `net` and
-  the admin verbs. The rest gets `client_too_old`. The hosted `/v1/sign` has no `net` field, only the admin verbs.
+  (`src/approvalplan/plan.go:86-97`); the older `sign` and `register_xfer_key`. A key set step matches with the account,
+  because its payload names it (`src/approvalreview/hosted.go:209-214`).
+- **Older requests while the rule is on.** `sign` takes only commands with `net`: no client since v0.2.0 sends anything
+  else there (`src/mcp/tools/netroute.go:68`). Its other commands, the older `transfer` and all of the hosted `/v1/sign`
+  (it has no `net` field) get `client_too_old`.
 - Tests: `TestLookupTable` (each row of plan §3), `TestLookupV1MatchesFingerprintAlone`,
   `TestLookupMismatchBeatsRemoval`, `TestLookupNamesEveryFailure`, `TestTargets` (every kind),
-  `TestOlderSignTakesNetAndAdminOnly`.
+  `TestOlderSignTakesNetOnly`.
 ### 1.4 What an enrollment changes
 Every line is compared with the list as it is, never with another line. `byKey` is the entry that shares a fingerprint
 and the account. `byName` is the entry with that name.
@@ -65,7 +64,8 @@ and the account. `byName` is the entry with that name.
   a line out if `servers.json` still has both names.
 - **Conflicts between lines refuse the whole card** (`enroll_refused`, naming the lines): the same name twice; a shared
   fingerprint with the same account; two lines that touch one entry. Also refused: a line that matches two entries, a
-  list over 1024, and a card that changes nothing and doesn't turn the rule on.
+  list over 1024, and a card that changes nothing and doesn't turn the rule on. An effect on transfer keys (2.7) is a
+  change too.
 - Tests: `TestEnrollChanges` (each row), `TestEnrollLineConflicts`, `TestEnrollNothingToDo`, `TestEnrollClone`.
 ### 1.5 "The list still says what the card showed"
 - While the rule is on, the plan carries `server_check`: per target the names shown, and one digest over each target's
@@ -75,8 +75,8 @@ and the account. `byName` is the entry with that name.
   without `server_check` dates from when the rule was off. It holds only while it is off: turning it on ends it.
 - After each change of the list the signer runs `Holds` over its open records. It ends those that fail: revoke if
   approved, admin cancel if pending, in the name of the operator whose tap changed the list.
-- `Holds` runs again before every signature (`pkg/signerkit/daemon.go:740`, `lifecycle/mutations.go:250-323`) and before
-  a stored one leaves (`hosted/handlers.go:315-320`). For a job under a grant, both plans must hold.
+- `Holds` runs again before every signature and before a stored one leaves again (`pkg/signerkit/daemon.go:740`,
+  `lifecycle/mutations.go:250-323`; hosted: signers 3.3). For a job under a grant, both plans must hold.
 - Tests: `TestServerCheckDigestGolden`, `TestHoldsAfterEachChange`, `TestHoldsAddressChangeKeepsApproval`,
   `TestHoldsRuleTurnedOn`, `TestListChangeEndsPendingApprovedAndGrant`, `TestNoSignatureAfterRemoval`.
 - **What an enrollment ends** goes on its card: `Enroll` runs `Holds` with the new list over the open v2 records and
@@ -95,7 +95,7 @@ A fifth kind of the v2 draft and plan, not a new protocol: submit, cards, votes 
 | `record.go:578-660`, `view.go:12-44`, `src/approvalwire/wire.go:304-343` | no steps; the outcome slot; the summary |
 | `src/approvalplan/notify.go:199-215`, `src/signer/backend/telegram_v2.go:529-556` | shows the outcome state (2.3) |
 | `pkg/signerkit/lifecycle/notify.go:480-488` | these states get no source label, or the edit fails |
-| `src/signer/backend/telegram_v2_callback.go:373-389` | answers the tap: `approved, not applied` if it failed |
+| `src/signer/backend/telegram_v2_callback.go:373-389` | the tap's answer: `approved, not applied` if it failed |
 | `src/approvalreview/snapshot.go:207-216`, `validate.go:32-112`, `hosted.go:124-133,177-319` | payload and texts |
 | `pkg/signerkit/daemon_approvals.go:268`, `hosted/approvals_v2_handlers.go:158` | both let only `command_job` through |
 | `pkg/signerkit/lifecycle/assist.go:14-23`, `hosted/approvals_v2_worker.go:592-601` | "not used for enrollment" |
@@ -125,7 +125,8 @@ The payload in a draft, wrapped here for reading (one line on the wire):
    then commits `applied`. A save that fails gives `failed`, `write_failed`. If the list is saved and the outcome can't
    be committed, the local engine stops (signers 2.3).
 - `EnrollDone`, a core command like `AssistDone` (`src/approvalplan/apply.go:73-78`), fills a write-once slot and emits
-  one event; `outboxFixedEvents` (`record.go:57-62`) and the reserved size grow.
+  one event; `outboxFixedEvents` (`record.go:57-62`) and the reserved size grow. The answer to the deciding vote carries
+  the outcome in `Answer.Enrollment`, never in `Reason`: a reason there means that the tap was refused.
 - **Restart:** the list stores the plan hash of the enrollment that last changed it. At startup an approved record
   without an outcome becomes `applied` if its hash is that one, else `failed`, `restart`.
 - Keys go first: alone they sign nothing. If the list then can't be saved, they stay, and asking again repairs it.
@@ -134,8 +135,9 @@ The payload in a draft, wrapped here for reading (one line on the wire):
 - **Frozen tests that change once:** `bounds.txt`, its hash in `TestA1aGoldensUnchanged`
   (`src/approvalplan/network_test.go:174`) and the number in `TestOutboxMax` (`record_test.go:474-478`), for the new
   event; `CheckTransition` (`statetest/invariants.go:97-110`), `stripR1MutableHeader` and `grownR1`
-  (`bounds.go:247,390`) learn the slot; the card goldens in `src/approvalreview/testdata/golden`, and the row of the
-  Approve button. All other plan, record and draft goldens stay byte-identical.
+  (`bounds.go:247,390`) learn the slot; the card goldens in `src/approvalreview/testdata/golden`; the cards and the
+  hosted view in `src/approvalreview/testdata/shared-fixture.json`, not its plan; and the row of the Approve button. All
+  other plan, record and draft goldens stay byte-identical.
 - Tests: `TestEnrollAppliesOnce`, `TestEnrollOvertakenAppliesNothing`, `TestEnrollRestartOutcome`,
   `TestEnrollStatusStates` (each state, both label functions), `TestEnrollTapAnswer`.
 
@@ -150,14 +152,17 @@ The payload in a draft, wrapped here for reading (one line on the wire):
 - 1..32 servers, each a whole entry of 1.2. Hosted: `POST /v2/approvals/server-lookup`.
 - The answer: are checks on, does this signer keep transfer keys, and one state per server, in order. `listed`: an entry
   has one of the fingerprints and the account. `listed_as`: its name, if that differs. `name_taken`: the name belongs to
-  another entry, and no more is said about it. `differs`: enrolling this server would give a change of 1.4, also just a
-  new address. Both signers use `serverlist.Answer`. Example:
+  another entry, and no more is said about it. `differs`: enrolling this server would give a change of 1.4, or an effect
+  on transfer keys (2.7). Another address alone is only `moved`: two logins may use two addresses for one server, and
+  would undo each other for ever. Both signers use `serverlist.Answer`. Example:
   `{"checks":true,"transfer_keys":true,"servers":[{"listed":true,"listed_as":"production"},{"listed":false}]}`
 - It never says how many servers the list has. A name outside the grammar is `invalid_request`. Both new requests go
   where `signing_keys_v2` goes: `src/approvalwire/local.go:132-174`, `hosted.go:120-162`, `pkg/signerkit/daemon.go:515`,
   `hosted_v2_client.go:28-57` (forwards both), `hosted/approvals_v2_handlers.go:53-91`.
 - An older signer reads as `ErrSignerIncompatible` (`signing_keys.go:54-59`, `local.go:201-241`). Tests:
-  `TestServerLookupAnswers` (also: another address), `TestServerLookupLeaksNothingElse`, `TestServerLookupOlderSigner`.
+  `TestServerLookupAnswers` (also: `moved` alone), `TestServerLookupLeaksNothingElse`, `TestServerLookupOlderSigner`,
+  `TestLookupSeesTransferKeys` (rule off: enroll, then register keys under another label; it `differs`, and the card
+  says `USES … registered earlier as`. Two accounts on one host key don't differ for ever).
 ### 2.5 Reported key ids: `server_report_v2`
 - 1..32 reports. Hosted: `POST /v2/approvals/server-report`. Each names a server by account and fingerprint and carries
   the ids of the keys its gate accepts: 1..4 (`src/keyset/keyset.go:42`), 16 hex digits each
@@ -183,11 +188,8 @@ enroll_refused: web-1, web-2 have the same host key and account. Give one its ow
   request text is names in the list grammar.
 - **Older `sign`, `transfer`, `register_xfer_key`:** `"status":"error"` with this text in `error`
   (`daemon.go:796,1328,1460`). It comes after the format checks, before a person is asked (`:635`, `:1183`, `:1399`).
-- **Hosted `POST /v1/sign`:** 400 with this text in `error`. Today the local daemon wraps and cuts that body
-  (`pkg/signerkit/hosted.go:209-211,430-433`; `daemon.go:637`). Now `Request` decodes a 400 body of at most 1 KiB; a
-  refusal in `error` comes back as an `*ap.Refusal`, and the daemon answers with the bare text. **`GET /v1/poll`:**
-  `"status":"error"`, `server_list_changed` in `error`, and no signatures. The new local daemon passes it on in a new
-  `Result.Error` (`backend.go:259`); an older one says timeout (`hosted.go:339-345`).
+- **Hosted `/v1`, rule on:** `POST /v1/sign` answers 400 with `client_too_old` in `error`; `GET /v1/poll` answers
+  `"status":"error"` with `server_list_changed` in `error`, and no signatures. The local daemon needs no change for it.
 - **Approved, then the list changed:** claim answers `materialization_error`, `revoked` (`apply.go:688-694`). A canceled
   record has the terminal reason `server_list_changed`.
 - **A claim while the list can't be read** answers `lifecycle_unavailable`, which every client retries
@@ -196,8 +198,7 @@ enroll_refused: web-1, web-2 have the same host key and account. Give one its ow
 - **Async jobs** keep the code only (`src/executor/execute_linux.go:335-340`); the executor's wire doesn't change, and
   the client explains the code (client 5). Tests: `TestRefusalTexts` (golden, length, cut), `TestParseRefusal` (nothing
   in front of the name), `TestOnlyRefusalTextLeavesTheSigner`, `TestOlderSignRefusal`,
-  `TestOlderTransferRefusedWhileOn`, `TestHostedSignRefusal`, `TestHostedRefusalUnwrapped` (an admin verb; the daemon
-  refuses `net` before it asks a hosted signer, `hosted.go:149-152`), `TestHostedPollAfterListChange`.
+  `TestOlderTransferRefusedWhileOn`.
 ### 2.7 Transfer keys
 Today the signer keeps them by fingerprint, with a label that the client chose (`pkg/signerkit/xferregistry.go:33-62`).
 **From now on, all fingerprints of an entry hold the same keys, under the list name.** Else a second host key could
@@ -212,7 +213,7 @@ carry somebody else's keys, or old ones.
 | yes | others | `replaces`: the same |
 | no | one pair | `uses`: that pair under every fingerprint, labelled with the list name |
 | no | different pairs | `drops`: none is kept; `sshgate xfer-register` brings the right one back |
-| no | one pair, already saved this way, and the server is listed | nothing |
+| no | one pair, under every fingerprint, labelled as an entry that has it; the server is listed | nothing |
 - **The older `register_xfer_key`** stays for `xfer-register` and `xfer-rotate`. While the rule is on, it saves the keys
   in one write under every fingerprint of the matching entries. The label is the client's if it is one of the matching
   names, else the first match. While the rule is off, it writes one fingerprint and the client's label, as today.
@@ -248,6 +249,7 @@ If this key is not in the output, tap Deny.
   checked (unsigned read)`. A signed step on a read-only entry adds `Your list has production as read-only.`
 - **Last lines.** On a phone the first line can be off the screen, and the model's text stands next to the buttons. So a
   new `View.Closing` repeats the SERVER line (names cut at 160 bytes, `and 27 more`) and its warnings below all else.
+  Both surfaces print it after the model's text (hosted: signers 3.4).
 - **Buttons.** Approve gets a row of its own; today Deny shares it (`src/signer/backend/telegram_v2.go:235-238`,
   `telegram_v2_legacy.go:164`). With the rule on it names the server and keeps today's capability: `✓ Approve on
   production (GATE UPDATE)`, `✓ Approve on 3 servers`, `✓ Approve production → backup-1 (SECRET TRANSFER)`, `✓ NOT ON
@@ -355,7 +357,8 @@ type EnrollEffect struct { // o: all but Changes (values of 1.4, in card order)
 	XferKeys, XferLabel, UsesBoxPub, UsesIDPub string } // XferKeys: "adds", "replaces", "uses", "drops" (2.7)
 type CheckedServer struct { Step int; Names []string; CalledAs string; ReadOnly bool } // o: CalledAs, ReadOnly
 type ServerCheck struct { Targets []CheckedServer; Digest string } // a field of ApprovalPlanV1 and FreezeInputs (o)
-type EnrollOutcome struct { State, Reason string; At time.Time } // o: Reason. Enrollment in R1Header and Summary (o)
+type EnrollOutcome struct { State, Reason string; At time.Time } // o: Reason
+// Enrollment *EnrollOutcome: a field of R1Header, Summary (o in both) and Answer
 type EnrollDone struct { Applied bool; Reason string } // a core Command. AdminCancel gets an optional Reason
 type Refusal struct { Name, Text string } // an error; unwraps to a *CodeError with invalid_request
 func ValidServerName(s string) bool // ServerEntry and List get Validate() error
@@ -372,7 +375,7 @@ func Lookup(l List, targets []Target) (*ap.ServerCheck, error) // nil, nil only 
 func Holds(l List, was *ap.ServerCheck, targets []Target) error
 func Enroll(l List, req ap.EnrollServers, keys Keys, recent []Target, open []OpenRecord) (
 	card ap.EnrollServers, after List, err error) // recent: approved only, newest first
-func Answer(l List, e ap.ServerEntry) (listed bool, listedAs string, nameTaken, differs bool) // 2.4
+func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, nameTaken, differs, moved bool) // 2.4
 func Fingerprints(l List, fingerprint string) []string // all those of the entries that have it (2.7)
 func SameEffect(card, now ap.EnrollServers) bool // also: func Suspicious(e ap.EnrollEffect) bool
 func Remove(l List, name string) (after List, found bool)
@@ -380,7 +383,7 @@ func Remove(l List, name string) (after List, found bool)
 const KindServerLookup, KindServerReport = "server_lookup_v2", "server_report_v2"
 type ServerQuery struct { Name, Account string; ReadOnly bool; Host string; Port int; Fingerprints []string }
 type ServerLookup struct { Checks, TransferKeys bool; Servers []ServerState } // o in Response, as the report's answer
-type ServerState struct { Listed bool; ListedAs string; NameTaken, Differs bool } // o: all but Listed
+type ServerState struct { Listed bool; ListedAs string; NameTaken, Differs, Moved bool } // o: all but Listed
 type ServerReport struct { Account, Fingerprint string; KeyIDs []string } // answer: ServerReportAnswer{Stored []bool}
 // src/approvalreview: ReviewSnapshot gets Check, Enroll, Replaces []string (o); LegacyRequest: Check, Replaces; View:
 // Closing []string; BuildPreparedSignSnapshot: a parameter, as LegacyMeta is stored (daemon_approvals.go:996)

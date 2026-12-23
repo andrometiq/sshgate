@@ -45,10 +45,11 @@ One entry per server account. Read-only servers are enrolled too.
 - **Several servers in one request:** every signed step and both ends of a transfer are checked. One failure refuses the
   whole request and names the servers that failed, as many as fit. Unsigned reads aren't checked, and say so.
 - **Where:** v2 jobs, grants and transfers, and transfer key registration: its label then comes from the list, and the
-  keys are saved under every host key of the entry. The older `transfer` is refused while the rule is on, and the older
-  `sign` takes only network reads and admin verbs: no client since v0.2.0 sends more. The older `request_grant` signs
-  nothing and stays as it is. Policy manifests are out: no shipped client sends one.
-- **When:** when the request arrives, before signing, and before a stored signature is handed out (hosted `/v1/poll`).
+  keys are saved under every host key of the entry.
+- **Older requests while the rule is on:** `sign` takes only network reads, and `transfer` and the hosted `/v1/sign` are
+  refused, as no client since v0.2.0 needs more. The older `request_grant` signs nothing and stays as it is. Policy
+  manifests are out: no shipped client sends one.
+- **When:** when the request arrives, before signing, and before a stored signature is handed out again.
 - **An approval holds only while the list still says what its card showed.** A change to an entry ends that server's
   open requests, live grants and unused approvals: approved ones by the existing revoke, pending ones by the existing
   cancel. Turning the rule on does it for all. The hosted signer needs about a second for it; the checks cover that.
@@ -126,11 +127,11 @@ step. `kit` is `pkg/signerkit`. A step edits only its own files and their tests.
 | L7 | documents, deliberate faults, end-to-end tests, final review | documents, end-to-end tests |
 
 **Shared files** have one editor at a time, in this order:
-- `src/approvalplan/{apply,decide,live}.go`, `src/approvalwire/{wire,hosted}.go`: **M first, in one commit merged before
-  L2a starts.** `enroll.go`: L1, then L2a.
-- `kit/lifecycle/{deps,engine,assist,notify}.go`,
-  `kit/{server_freeze,backend,hosted,hosted_v2_client,daemon,daemon_approvals}.go`: L2b, then L3. One exception: L2a
-  changes the call at `daemon_approvals.go:916` (core 6).
+- `src/approvalplan/{decide,live}.go`, `src/approvalwire/{wire,hosted}.go`: **M first, in one commit merged before L2a
+  starts.** `enroll.go`: L1, then L2a.
+- `kit/lifecycle/{deps,engine,assist,notify}.go`, `kit/{server_freeze,hosted_v2_client,daemon,daemon_approvals}.go`:
+  L2b, then L3. One exception, or L2a can't be green: it changes the call at `daemon_approvals.go:916` (core 6) and the
+  tests `kit/{daemon_approvals_legacy,hosted_v2_client}_test.go` and `kit/lifecycle/snapshots_test.go`.
 - `kit/hosted/config.go`, `approvals_v2_{engine,handlers,worker}.go`: M, L2b, L4; `migrations.go`: M, L4.
 - Test freezers, for the new argument: L2b, everywhere. Nothing else changes in `src/executor/`.
 - `src/signer/backend/`: L2a, L3. `kit/audit_sink.go` and the local `main.go`: M, L3. `approval_client.go`: L2a, L5.
@@ -143,8 +144,9 @@ End-to-end tests against a real gate and signer show all of these:
   leads with production's name; also with another of its host keys;
 - a gate update asked for with production's fingerprint and an unknown account shows production's name;
 - a server not on the list gets no signature, except for a gate removal, whose card says "not on your list";
-- a server removed between approval and pickup gets no signature, also from a hosted signer's `/v1/poll`;
-- a grant approved before the rule was on doesn't sign after it;
+- a server removed between approval and pickup gets no signature;
+- a grant approved before the rule was on doesn't sign after it, and the hosted `/v1/poll` hands out nothing;
+- transfer keys registered earlier under another label are named on the card that turns the rule on;
 - an enrolment card that the list has overtaken applies nothing, and the tap says so;
 - a v0.3 client prints the reason: for a refused command job, and for a refused network read through the older `sign`;
 - a signer upgraded with six servers in use keeps signing for all six when a seventh is added.

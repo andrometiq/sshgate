@@ -15,7 +15,6 @@ L3 and L4 are built at the same time, so L2b builds everything that both need, a
   (`daemon_approvals.go:528`, `hosted/config.go:288`) and in every test freezer.
 - `FreezeServers`, one helper for both freezers, called right after `draft.Validate`. An enrollment goes to
   `serverlist.Enroll`, every other kind to `serverlist.Lookup`. Its tests run on hand-made views.
-- `Result.Error` (`backend.go:259`), and the changes in `hosted.go` and `daemon.go` that carry refusals (core 2.6).
 
 **L3 and L4 only fill the view.** The local engine reads the list under its lock, the hosted one in the submit
 transaction, so the hosted freezer still queries nothing itself. `Recent` and `Open` feed two hints of an enrollment:
@@ -121,17 +120,18 @@ the same lock: `Enroll` and `SameEffect`, transfer keys, list file, memory, `Enr
 - **`claimLocked`** (`lifecycle/mutations.go:250`): `Holds` runs right after the record is loaded (`:254`), before the
   first commit (`:260`), because a repeat claim answers from there. For a job under a grant the grant is checked where
   it is loaded (`:269-281`); if it fails, it counts as not live. An unreadable list: `lifecycle_unavailable`.
-- **Older `sign`** takes only network reads and admin verbs while the rule is on (core 1.3); hosted `/v1/sign` only the
-  latter. **Older requests** keep the arrival check in memory. `ServerList.While` runs `Holds` and the signing under one
-  read lock, so a change comes before both or after both. A failure answers `"status":"error"` with the refusal text.
+- **Older `sign`**, rule on: only network reads (core 1.3). **Older requests** keep the arrival check in memory.
+  `ServerList.While` runs `Holds` and the signing under one read lock, so a change comes before both or after both. A
+  failure answers `"status":"error"` with the refusal text.
 - **An older card still open when the list changes** is ended too; otherwise a tap would show "approved" on a request
   that then signs nothing. `LegacyInstance` (`lifecycle/legacy_prepare.go:17-23`) gets a `Holds` function, and
   `LegacyService.EndStale` resolves each request that fails (`lifecycle/legacy.go:260`) with a new status. The client
-  gets `server_list_changed` through `Result.Error`, and the card says `Approval: canceled. The server list changed: ask
-  again.` `EditStatus` refuses unknown words today (`src/signer/backend/telegram_v2_legacy.go:233-237`), so it learns
-  this one. Tests: `TestLocalCheckPoints` (each cell), `TestRepeatClaimAfterRemoval`, `TestJobUnderStaleGrantNotSigned`,
-  `TestOlderSignHoldsBeforeSigning`, `TestOlderCardEndsOnListChange` (also an older transfer when the rule turns on),
-  `TestRegisterRefusedAfterRemoval`, `TestRegisterWritesEveryFingerprint`.
+  gets `server_list_changed` through a new `Result.Error` (`backend.go:259`), and the card says `Approval: canceled. The
+  server list changed: ask again.` `EditStatus` refuses unknown words today
+  (`src/signer/backend/telegram_v2_legacy.go:233-237`), so it learns this one. Tests: `TestLocalCheckPoints` (each
+  cell), `TestRepeatClaimAfterRemoval`, `TestJobUnderStaleGrantNotSigned`, `TestOlderSignHoldsBeforeSigning`,
+  `TestOlderCardEndsOnListChange` (also an older transfer when the rule turns on), `TestRegisterRefusedAfterRemoval`,
+  `TestRegisterWritesEveryFingerprint`.
 ### 2.5 `/servers` in Telegram
 - A new entry in the command table (`src/signer/backend/telegram_v2_callback.go:55-62`). It passes the same gate as
   `/cancel`: the one allowed user, private chat, not forwarded, not redelivered (`telegram_v2_commands.go:91-129`).
@@ -158,11 +158,8 @@ not applied is gone, and the client reports no success. Test: `TestListSurvivesW
 ## 3. Hosted signer (L4)
 ### 3.1 Migration 13
 Name `server_list`, added at the end of the list (`sqlitestore/migrations.go:212`), after migration 12 of the
-per-machine credential. A callback adds both columns with `tableHasColumn` (as `migration7.go:72-85`), then runs the
-rest.
+per-machine credential. It only adds tables, so it needs no callback.
 ```sql
-ALTER TABLE requests ADD COLUMN server_check TEXT; -- canonical JSON of ap.ServerCheck; NULL: rule was off
-ALTER TABLE requests ADD COLUMN end_reason TEXT CHECK (end_reason IS NULL OR end_reason = 'server_list_changed');
 CREATE TABLE IF NOT EXISTS server_list_state (
  id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0), changed_by TEXT, changed_at INTEGER,
@@ -184,8 +181,6 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
  reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account),
  FOREIGN KEY (fingerprint, account) REFERENCES server_host_keys(fingerprint, account) ON DELETE CASCADE);
 ```
-- **Why `end_reason`:** the CHECK on `terminal_reason` allows only `expired` and `canceled` (`migration7.go:74`), and
-  SQLite can't change a CHECK without rebuilding the table. A read returns whichever of the two is set.
 - Foreign keys are on (`sqlitestore/sqlite.go:200`). No table name starts with `policy_`: that check reads every such
   object (`policy_migration.go:989`). `List.Validate` runs on every read; a failure is `server_list_unusable`.
 - Three tests insert version 12 as "a future version": `policy_migration_test.go:171`, `totp_lockout_test.go:684` and
@@ -202,7 +197,8 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
   `enrollment` with state and reason, so the page never shows "approved" alone.
 - **The sweep** runs in the worker, which ticks every second (`approvals_v2_worker.go:82`), when `swept_revision` is
   behind `revision`. It ends one record per transaction, with `endRecord` of step M, and then sets `swept_revision`;
-  after an error or a crash it starts again. (One transaction for all would rewrite up to 1000 records under the write
+  after an error or a crash it starts again. L4 gives `endRecord` a `reason` for `AdminCancel`: here
+  `server_list_changed`, at M's caller empty. (One transaction for all would rewrite up to 1000 records under the write
   lock.) The checks in 3.3 cover the second in between. Tests: `TestHostedEnrollSameTransaction` (a fault at every
   statement), `TestHostedEnrollUncertainCommit`, `TestHostedSweepResumes`, `TestTwoProcessesOneList`.
 ### 3.3 Where it checks
@@ -210,28 +206,26 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
 |---|---|---|
 | v2 submit | `ordinaryFreezer.Freeze`, in the submit transaction | `invalid_request` with the text |
 | v2 claim | before `Mint` (`approvals_v2_engine.go:605`), again in the transaction (`:625`) | ended first (1.2) |
-| `POST /v1/sign` | after the format checks (`hosted/handlers.go:185`), before the id | 400 with the text; no row |
-| v1 vote | `handleVote`, before the step-up (`human_handlers.go:1394`) | row ended; 409 `server list changed` |
-| v1 signing | `approve`, before `SignApproved` (`approval_engine.go:264`) | row ended; nothing signed |
-| `GET /v1/poll` | after the row is read (`handlers.go:290`), before `:315` | `error`, the text, no signatures |
+| `POST /v1/sign` | rule on: refused, before the body is read | 400, `client_too_old`; no row |
+| v1 vote | rule on: refused, before the step-up (`human_handlers.go:1394`) | 409 `server list changed` |
+| `GET /v1/poll` | rule on: after the row is read (`handlers.go:290`) | `server_list_changed`, no signatures |
 | `server_lookup_v2` | beside the signing keys (`approvals_v2_handlers.go:127`), a plain read | |
 - The second claim check decides: the mint runs outside the transaction (`approvals_v2_engine.go:228`), so a removal can
   land in between. The fresh signature is then dropped, the record ended, and the claim tried once more. A list that
   can't be read answers `lifecycle_unavailable`.
-- `/v1/sign` saves its check in `server_check`. Its insert is a separate transaction, so a stale row can follow a sweep.
-- **Pending v1 rows that no longer hold** are ended by the loop that already reads them every second
-  (`approvals_v2_legacy.go:16-36`): `status='error'`, `end_reason='server_list_changed'`, by a new `EndLegacyForList`.
-  It goes through `resolveLegacy` (`sqlitestore/legacy.go:45-99`), so the audit evidence is in the same transaction,
-  under the key prefix `legacy-list:`, which the flusher must learn (`approvals_v2_legacy.go:78-82`).
-- **Approved v1 rows** stay as they are: the check in `/v1/poll` holds their signatures back while `Holds` fails.
-- The v1 page shows the client's server name today (`human_handlers.go:848`). `uiCommand` gets the list names, the name
-  the client used, and "names not checked", from the saved check.
-- A vote that has signed but not saved loses: `UpdateStatus` changes pending rows only (`sqlite.go:388-401`). The JSON
-  fields of `/v1` don't change: `error` exists and was never set (`handlers.go:77`). Tests: `TestHostedCheckPoints`
-  (each row), `TestHostedMintDroppedAfterRemoval`, `TestV1StaleInsertIsEnded`, `TestPollAfterRemoval` (row pending,
-  approved now, approved earlier), `TestV1PageShowsListName`, `TestV1WireUnchangedWhileOff`.
-### 3.4 The servers page
-- `servers.html` and `servers.js` in the embedded pages (`hosted/refapp/refapp.go:18`), linked in the menu.
+- **Why `/v1/sign` is refused outright:** clients since v0.2.0 send only network reads there, and the local daemon
+  refuses those before it asks (`pkg/signerkit/hosted.go:149-152`). So v1 rows and the v1 page know nothing of the list.
+- **Pending v1 rows** end while the rule is on: the loop that already reads them every second
+  (`approvals_v2_legacy.go:16-36`) calls `CancelLegacy` (`sqlitestore/legacy.go:32`) with `changed_by`, also for a row
+  inserted a moment too late. **Approved ones** stay, also from a vote that was past its check: the poll holds back.
+- The JSON fields of `/v1` don't change: `error` exists and was never set (`handlers.go:77`). If the list can't be read,
+  all three refuse with `server_list_unusable`. Tests: `TestHostedCheckPoints` (each row),
+  `TestHostedMintDroppedAfterRemoval`, `TestV1StaleInsertIsEnded`, `TestPollWhileOn` (row pending, approved before and
+  after), `TestV1UnchangedWhileOff`.
+### 3.4 The pages
+- **Review page:** `renderV2Review` (`hosted/refapp/assets/app.js:368`) draws a fixed set of fields. It now prints
+  `closing` last, after the model's text. Test in `hosted/refapp/test/approvals.test.js`: after the last effect.
+- **Servers page:** `servers.html` and `servers.js` in the embedded pages (`hosted/refapp/refapp.go:18`), in the menu.
 - `GET /ui/servers`: checks on or off, `revision`, every entry with fingerprints, who enrolled it and when. For
   operators and admins, as the other lists (`human_handlers.go:1920`). The machine credential can't reach `/ui`.
 - `POST /ui/servers/{name}/remove` with `revision` and the step-up proof, behind the same session and origin check as
@@ -275,15 +269,14 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
 One lock decides each of them. Local: `Engine.mu`, and the list lock for older requests. Hosted: SQLite's write lock.
 - **Removal against claim.** Removal first: the record is ended and a signature made meanwhile is dropped. Claim first:
   the client has a signature that ends within 330 s; the signer's copy is erased, and a repeat claim gets nothing.
-  `/v1/poll` reads the list after the row, so an earlier removal always wins.
 - **Enrollment against enrollment.** The second tap works its changes out again on the list the first one left. The same
   effects: applied. Others, for example both cards add `web-1`: `failed`, `list_changed`.
 - **Turning on against a claim in flight.** Plans from before have no `server_check`, so once the rule is on they fail
-  `Holds`: jobs, grants, older cards and v1 rows alike. The enrollment card counted what it ends (core 1.5). A claim
-  that got the lock first keeps its signature.
+  `Holds`: jobs, grants and older cards alike. The enrollment card counted what it ends (core 1.5). A claim that got the
+  lock first keeps its signature. `/v1/poll` reads the list after the row, so a rule that is on always wins.
 - **Removal against enrollment.** A card that changes `web-1` fails if `web-1` was removed first: it is `new` now.
 - Tests: `TestRaceRemovalClaim`, `TestRaceEnrollEnroll`, `TestRaceTurnOnClaim`, `TestRaceRemovalEnroll`, each for both
-  signers and in both orders, with a hook between mint and commit; `TestRacePollRemoval`.
+  signers and in both orders, with a hook between mint and commit; `TestRacePollTurnOn`.
 
 ## 5. Open
 - Only admins for removal on the hosted signer? Here also operators: an installation may have no admin account.
@@ -315,5 +308,6 @@ func CheckDestroyOld(l serverlist.List, reports []StoredReport, active ed25519.P
 // pkg/signerkit/sqlitestore. ListState has Revision, SweptRevision, ChangedBy, ChangedAt. A nil tx is a plain read
 func (s *DB) ServerList(ctx context.Context, tx *sql.Tx) (serverlist.List, ListState, error)
 func (s *DB) SaveServerList(ctx context.Context, tx *sql.Tx, old, new serverlist.List, by string, at time.Time) error
-func (s *DB) EndLegacyForList(ctx context.Context, id string, now time.Time, by string) (changed bool, err error)
+// pkg/signerkit/hosted: endRecord of step M gets the reason
+func (e *ApprovalV2Engine) endRecord(ctx context.Context, key sqlitestore.V2Key, by, reason string) error
 ```

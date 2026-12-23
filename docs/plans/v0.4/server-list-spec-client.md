@@ -54,6 +54,7 @@ unknown one gives exit 1 before anything is asked. `cli/servers.go` calls `tools
 | Lookup says | Without names | Named |
 |---|---|---|
 | `listed`, nothing differs | done | done |
+| `listed`, only `moved` | done: the address allows nothing | sent; the card says NEW ADDRESS |
 | not listed, or `listed` and `differs` | sent | sent |
 | `listed_as` another name | done: `on the list as production` | sent; the card says RENAMED |
 | not listed, `name_taken` | **not done** | sent; the card says DIFFERENT HOST KEY or OTHER ACCOUNT |
@@ -82,9 +83,9 @@ it is on the list as front-1, and the list has another server as web-1. Rename o
 - 32 servers to a card (`MaxEnrollServers`), one card at a time. The next goes out only after `applied`. If the signer
   answers `request_too_large`, nobody has seen the card yet: the command cuts it into two halves and asks again. One
   server that is too large alone is not done, with the signer's text.
-- **Without names, the last card always carries `turn_on`** if checks are off. If no server needs a line, one unchanged
-  server that could be read carries it; so a run after a lost last card finishes the job. If no server can go on a card,
-  checks stay off, and the command says so.
+- **Without names, the last card always carries `turn_on`** if checks are off. If no server needs a line, one that
+  is on the list under this name and could be read carries it; so a run after a lost last card finishes the job. If no
+  server can go on a card, checks stay off, and the command says so.
 - **With names, the rule stays as it is.** If it is off, the command ends with `Checks are still off. To enroll the rest
   and turn them on: sshgate servers enroll`.
 - **Before the first card that leads to turning on,** the terminal names every server in `servers.json` that takes
@@ -130,14 +131,14 @@ Run "sshgate servers enroll" on every other machine and login that uses this sig
 - Tests: `TestServersOutputGolden`, `TestServersExitCodes`, `TestServersPrintsNoFingerprint`.
 ### 2.6 `check`
 It reads the host keys, asks the lookup and sends the key ids (4.2). It asks for no approval. Per server: `on the list`,
-`on the list as production`, `NOT on the list`, `on the list, but changed`, or a text of 2.2. Then whether checks are
-on, and the `enroll` command with the names that need it. It can't say what changed (core 2.4); the card does. Test:
-`TestServersCheck` (each text; no draft is submitted).
+`on the list as production`, `on the list, with another address`, `NOT on the list`, `on the list, but changed`, or a
+text of 2.2. Then whether checks are on, and the `enroll` command with the names that need it (not for `moved`). It
+can't say what changed (core 2.4); the card does. Test: `TestServersCheck` (each text; no draft is submitted).
 ### 2.7 Several logins on one signer
 Each login has its own `servers.json` and runs `enroll` once. Servers that are already listed need no card, also under
 another name. **The first login turns the rule on, and servers that only the others use then get no signature until they
 are enrolled.** So the upgrade steps say: all logins in one sitting. A login that reaches a server by another address
-gets a card with `NEW ADDRESS`. Test: `TestSecondLogin` (listed, other name, taken name, new server, other address).
+needs no card either. Test: `TestSecondLogin` (listed, other name, taken name, new server, other address).
 
 ## 3. `sshgate add`, transfer keys and revoke
 ### 3.1 The end of `sshgate add`
@@ -256,7 +257,8 @@ signer's sentence, which names the servers. It comes before any tap, so no looku
   `skills/debugging-remote-servers/SKILL.md:387-419`: two rows. `commands/`: `run.md:170-173`, `run_batch.md:192-195`,
   `revoke.md`, `setup.md:571-586`.
 - `README.md:253-256`, `INSTALL.md:277-284`, `docs/design.md:459-462`, `src/signer-server/README.md:223`: what `sshgate
-  add` asks for. `docs/approval-architecture.md:115-117`, `CHANGELOG.md`: order, downgrade.
+  add` asks for; its `:231`: `/v1/sign` while checks are on. `docs/approval-architecture.md:115-117`, `CHANGELOG.md`:
+  order, downgrade.
 
 **Upgrade to v0.4:** signer, client programs and account names as in slice 2; **new: `sshgate servers enroll`, one
 command per login and one tap per 32 servers;** then the gate updates, one tap each, as in slice 2.
@@ -270,6 +272,8 @@ command per login and one tap per 32 servers;** then the gate updates, one tap e
 ## 8. Open
 - A server whose sshd offers a host certificate can't be enrolled (2.2). From reading, `x/crypto` prefers certificates,
   so the stored fingerprint would be the certificate's. Not tried.
+- Without names, a server listed under another name is `done` (2.2), also if its transfer keys or host keys would
+  change.
 - The read was run on one machine. The end-to-end test should repeat it on every distribution it uses.
 
 ## 9. Types and functions
