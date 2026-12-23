@@ -11,6 +11,9 @@
 //	--init            Generate keypair + skeleton config + state dirs, exit
 //	--dev             Only meaningful with --init: anchor generated paths
 //	                  under $XDG_RUNTIME_DIR. No-op at runtime.
+//	--rotate-key <a>  Change the signing key files (new, use-next, use-old,
+//	                  destroy-old, destroy-next) and exit. Runs beside the
+//	                  daemon, which takes a switched key at its next start.
 //	--version         Print version and exit
 //
 // On startup the daemon:
@@ -318,6 +321,8 @@ func runContext(parent context.Context, args []string) int {
 	configPath := fs.String("config", defaultConfigPath(), "TOML config file")
 	doInit := fs.Bool("init", false, "Generate keypair + skeleton config + state dirs, then exit")
 	dev := fs.Bool("dev", false, "Dev mode: only meaningful with --init (anchors generated paths under $XDG_RUNTIME_DIR); ignored at runtime")
+	var rotateKey signerkit.RotateKeyAction
+	fs.Var(&rotateKey, "rotate-key", "Change the signing key files and exit: new, use-next, use-old, destroy-old or destroy-next")
 	showVersion := fs.Bool("version", false, "Print version and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -328,6 +333,10 @@ func runContext(parent context.Context, args []string) int {
 		return 0
 	}
 
+	if *doInit && rotateKey != "" {
+		logf("--init and --rotate-key are mutually exclusive")
+		return 1
+	}
 	if *doInit {
 		if err := doInitFlow(*configPath, *dev); err != nil {
 			logf("init: %v", err)
@@ -357,6 +366,21 @@ func runContext(parent context.Context, args []string) int {
 	if err != nil {
 		logf("load config: %v", err)
 		return 1
+	}
+
+	// Before the singleton lock, which the running daemon holds.
+	if rotateKey != "" {
+		if cfg.Backend.Type == "hosted" {
+			logf("rotate key: with the hosted backend this signer's own key signs no command; run --rotate-key with sshgate-signer-server on the signer server")
+			return 1
+		}
+		result, err := signerkit.RotateKeyFiles(cfg.Paths.Key, cfg.Paths.PubKey, rotateKey)
+		if err != nil {
+			logf("rotate key: %v", err)
+			return 1
+		}
+		fmt.Fprint(os.Stdout, result.Report(rotateKey, "sudo systemctl restart sshgate-signer-telegram"))
+		return 0
 	}
 
 	// Singleton: flock <sock_dir>/sock.lock. The lockfile lives next

@@ -12,6 +12,9 @@
 //	--signing-key-file <path> 64-byte raw Ed25519 master signing key (0600).
 //	                          The server mints gate-valid SSHGATE_SIG
 //	                          envelopes with this; missing/insecure = fatal.
+//	--rotate-key <action>    Change the signing key files (new, use-next, use-old,
+//	                          destroy-old, destroy-next) and exit; run as root.
+//	                          The server takes a switched key at its next start.
 //	--addr <host:port>       Listen address (default: :8443). TLS is
 //	                          terminated upstream (Caddy/nginx) in v2.0.
 //	--db <path>              SQLite database path (default:
@@ -51,6 +54,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -118,8 +122,10 @@ func runAs(args []string, euid int) int {
 	fs.SetOutput(transport)
 	apiKeyFile := fs.String("api-key-file", "", "Path to a 0600 file containing the bearer API key")
 	signingKeyFile := fs.String("signing-key-file", "", "Path to a 0600 file containing the 64-byte raw Ed25519 master signing key")
-	signingPublicKeyFile := fs.String("signing-public-key-file", "", "Path for the 32-byte public key written by --init-signing-key")
+	signingPublicKeyFile := fs.String("signing-public-key-file", "", "Path for the 32-byte public key written by --init-signing-key and --rotate-key (default for --rotate-key: the signing key file plus .pub)")
 	initSigningKey := fs.Bool("init-signing-key", false, "Generate a new signing keypair and exit; refuses to overwrite either file")
+	var rotateKey signerkit.RotateKeyAction
+	fs.Var(&rotateKey, "rotate-key", "Change the signing key files and exit: new, use-next, use-old, destroy-old or destroy-next")
 	bootstrapAdminName := fs.String("bootstrap-admin", "", "Create a separate admin account with a TOTP factor and exit")
 	bootstrapOperatorName := fs.String("bootstrap-operator", "", "Create the first UI operator with a TOTP factor and exit")
 	clearTOTPLockName := fs.String("clear-totp-lock", "", "Offline: clear one account's TOTP wrong-code lockout, print how many buckets were cleared, and exit")
@@ -204,6 +210,25 @@ func runAs(args []string, euid int) int {
 	if clearTOTPLockAccount != "" && (bootstrapName != "" || *initSigningKey || *compactPolicyBefore != "" || *clearPolicyRecoveryLease != "") {
 		logf("--clear-totp-lock is mutually exclusive with account bootstrap, --init-signing-key and policy maintenance")
 		return 1
+	}
+	if rotateKey != "" && (bootstrapName != "" || clearTOTPLockAccount != "" || *initSigningKey || *compactPolicyBefore != "" || *clearPolicyRecoveryLease != "") {
+		logf("--rotate-key is mutually exclusive with --init-signing-key, account bootstrap, --clear-totp-lock and policy maintenance")
+		return 1
+	}
+	// Before assertNonRoot: only root can write the service's key directory.
+	if rotateKey != "" {
+		if *signingKeyFile == "" {
+			logf("--signing-key-file is required with --rotate-key")
+			return 1
+		}
+		publicKeyFile := cmp.Or(*signingPublicKeyFile, *signingKeyFile+".pub")
+		result, err := signerkit.RotateKeyFiles(*signingKeyFile, publicKeyFile, rotateKey)
+		if err != nil {
+			logf("rotate key: %v", err)
+			return 1
+		}
+		fmt.Fprint(os.Stdout, result.Report(rotateKey, "sudo systemctl restart sshgate-signer-server"))
+		return 0
 	}
 	if *initSigningKey {
 		if strings.TrimSpace(*signingKeyFile) == "" || strings.TrimSpace(*signingPublicKeyFile) == "" {
