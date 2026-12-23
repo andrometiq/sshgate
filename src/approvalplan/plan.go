@@ -353,9 +353,9 @@ func (j *CommandJob) validate(coordinator Coordinator, mintAtPickup bool) error 
 }
 
 // validateKeyset holds a job with a key set step to one decision: every step is
-// a key set change to the same keys in the same direction, dispatched by the
-// synchronous coordinator, signed at pickup, and one failed host never stops
-// the others.
+// a key set change that adds or removes the same key and leads to the same
+// keys, dispatched by the synchronous coordinator, signed at pickup, and one
+// failed host never stops the others.
 func (j *CommandJob) validateKeyset(coordinator Coordinator, mintAtPickup bool) error {
 	if !slices.ContainsFunc(j.Steps, func(s Step) bool { return isKeysetCommand(s.ExactCommand) }) {
 		return nil
@@ -367,7 +367,7 @@ func (j *CommandJob) validateKeyset(coordinator Coordinator, mintAtPickup bool) 
 			return within(fmt.Sprintf("steps[%d]", i), invalid("exact_command", "a job with a key set step holds only key set steps"))
 		}
 		if !change.SameDecision(first) {
-			return within(fmt.Sprintf("steps[%d]", i), invalid("exact_command", "every key set step of a job must lead to the same keys in the same direction"))
+			return within(fmt.Sprintf("steps[%d]", i), invalid("exact_command", "every key set step of a job must add or remove the same key and lead to the same keys"))
 		}
 	}
 	switch {

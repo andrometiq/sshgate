@@ -213,7 +213,7 @@ func keysetChange(step Step) (approvalplan.KeysetChange, bool) {
 }
 
 // keysetHeadlines describes a key set job from its first step's command bytes:
-// every step of such a job leads to the same keys in the same direction.
+// every step of such a job adds or removes the same key and leads to the same keys.
 func keysetHeadlines(steps []Step) []string {
 	change, ok := keysetChange(steps[0])
 	if !ok {

@@ -248,6 +248,10 @@ func TestKeysetSnapshotMustParse(t *testing.T) {
 		"another direction": func(s *ReviewSnapshot) {
 			s.Steps[1].Command = show(approvalplan.KeysetChange{Seq: 1, From: []ed25519.PublicKey{a, b, c}, To: []ed25519.PublicKey{a, b}}.String())
 		},
+		"another removed key": func(s *ReviewSnapshot) {
+			s.Steps[0].Command = show(approvalplan.KeysetChange{Seq: 1, From: []ed25519.PublicKey{a, b}, To: []ed25519.PublicKey{a}}.String())
+			s.Steps[1].Command = show(approvalplan.KeysetChange{Seq: 1, From: []ed25519.PublicKey{a, c}, To: []ed25519.PublicKey{a}}.String())
+		},
 		"flag on one step only": func(s *ReviewSnapshot) { s.Steps[1].KeysetChange = false },
 		"flag missing in front": func(s *ReviewSnapshot) { s.Steps[0].KeysetChange = false },
 		"write route":           func(s *ReviewSnapshot) { s.Steps[0].Route = approvalplan.RouteSignedWrite },

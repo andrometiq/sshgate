@@ -203,6 +203,7 @@ func TestKeysetJobRules(t *testing.T) {
 	check("33 steps", keysetDraft(slices.Repeat([]string{add}, 33)...), false)
 	check("mixed directions", keysetDraft(add, remove), false)
 	check("mixed directions, removal first", keysetDraft(remove, add), false)
+	check("different removed key", keysetDraft(remove, keysetCommand("3", []int{1, 2, 4}, []int{1, 2})), false)
 	check("different to", keysetDraft(add, keysetCommand("0", []int{1}, []int{1, 3})), false)
 	check("other key order in to", keysetDraft(add, keysetCommand("0", []int{2}, []int{2, 1})), false)
 	for name, other := range map[string]Step{

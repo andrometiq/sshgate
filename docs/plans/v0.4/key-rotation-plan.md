@@ -278,7 +278,7 @@ func (c KeysetChange) Changed() (key ed25519.PublicKey, added bool)
 
 **Job rules**, in the draft's and the plan's validation. A `signed_admin` step stays alone in its job, with one
 exception: a job may have 2 to 32 steps if **all** are key set steps. Every job with a key set step needs:
-- the same `to` and the same direction (add or remove) in every step;
+- the same key added or removed, and the same `to`, in every step;
 - coordinator `in_process_sync`, stop policy `never`, `mint_at_pickup` true;
 - a signature lifetime of at most 300 s (`MaxStepTTL` gets a case).
 

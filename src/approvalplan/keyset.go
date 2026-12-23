@@ -104,10 +104,13 @@ func (c KeysetChange) Changed() (key ed25519.PublicKey, added bool) {
 	return nil, false
 }
 
-// SameDecision reports whether both changes leave their host with the same key
-// set and go in the same direction, so that one headline describes both.
+// SameDecision reports whether both changes add, or both remove, the same key
+// and leave their host with the same key set, so that one headline describes
+// both.
 func (c KeysetChange) SameDecision(other KeysetChange) bool {
-	return (len(c.To) > len(c.From)) == (len(other.To) > len(other.From)) && joinKeysetKeys(c.To) == joinKeysetKeys(other.To)
+	key, added := c.Changed()
+	otherKey, otherAdded := other.Changed()
+	return added == otherAdded && bytes.Equal(key, otherKey) && joinKeysetKeys(c.To) == joinKeysetKeys(other.To)
 }
 
 func joinKeysetKeys(keys []ed25519.PublicKey) string {
