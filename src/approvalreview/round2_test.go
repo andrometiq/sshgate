@@ -233,6 +233,37 @@ func assertRefusalField(t *testing.T, err error, field string) {
 	}
 }
 
+// "root" on "corp@h" would read like "root@corp" on "h" on every card.
+func TestHostWithAtSignRefused(t *testing.T) {
+	t.Parallel()
+	command := loadPlan(t, "write")
+	step := &command.CommandJob.Steps[0]
+	step.Target.ResolvedUser, step.Target.ResolvedHost = "root", "corp@10.0.0.5"
+	step.RegistryEntryDigest = step.Target.Digest()
+	source, destination := loadPlan(t, "transfer"), loadPlan(t, "transfer")
+	for _, end := range []*approvalplan.TransferEndpoint{&source.Transfer.Source, &destination.Transfer.Destination} {
+		end.Target.ResolvedHost = "corp@10.0.0.5"
+		end.RegistryEntryDigest = end.Target.Digest()
+	}
+	for field, plan := range map[string]approvalplan.ApprovalPlanV1{
+		"steps[0].target.host": command, "source.host": source, "destination.host": destination,
+	} {
+		salt := testSalt()
+		_, err := BuildSnapshot(plan, &salt, testRules)
+		if err == nil {
+			t.Fatalf("MUTATION-EFFECT host-with-at-sign-shown\n%s", field)
+		}
+		assertRefusalField(t, err, field)
+	}
+
+	step.Target.ResolvedUser, step.Target.ResolvedHost = "root@corp", "10.0.0.5"
+	step.RegistryEntryDigest = step.Target.Digest()
+	parts := strings.Join(render(t, mustSnapshot(t, command), readyAssist()).parts, "\n")
+	if !strings.Contains(parts, "→ root@corp@10.0.0.5:22") {
+		t.Fatalf("an account name with an @ is not shown:\n%s", parts)
+	}
+}
+
 func TestLegacyFingerprintValidation(t *testing.T) {
 	t.Parallel()
 	for _, field := range []string{"commands[0].host_fingerprint", "source.fingerprint", "destination.fingerprint", "register.host_fingerprint"} {

@@ -60,7 +60,7 @@ Run `--rotate-key` as root on the server. Only root can write the key directory,
 |---|---|---|
 | 1. Create the new key | server | `sudo /usr/local/bin/sshgate-signer-server --signing-key-file /etc/sshgate-signer-server/keys/signing-key.ed25519 --rotate-key=new` |
 | 2. Add it to every server | every laptop | `sshgate keyset init` |
-| 3. Switch the key files | server | the command of step 1 with `--rotate-key=use-next` |
+| 3. Switch the key files. First run `sshgate keyset switch` on every laptop: it lists the servers that are not ready | server | the command of step 1 with `--rotate-key=use-next` |
 | 4. Restart: the new key signs from now on | server | `sudo systemctl restart sshgate-signer-server` |
 | 5. Check, and put the new key where `sshgate add` takes it from | every laptop | `sshgate keyset switch` |
 | 6. Back up `/etc/sshgate-signer-server/keys` | server | your own backup |

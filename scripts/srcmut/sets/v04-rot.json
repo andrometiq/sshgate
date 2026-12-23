@@ -523,6 +523,23 @@
     "green": []
   },
   {
+    "id": "P-ROT-PLAN",
+    "name": "rot-host-with-at-sign-shown",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/identity.go",
+    "old": "\tif strings.Contains(value, \"@\") {\n",
+    "new": "\tif value == \"\" {\n",
+    "red": [
+      {
+        "test": "TestHostWithAtSignRefused",
+        "markers": [
+          "host-with-at-sign-shown"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
     "id": "P-ROT-GRANT",
     "name": "rot-grant-ignores-registry-digest",
     "package": "./src/approvalplan",

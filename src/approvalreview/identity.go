@@ -69,3 +69,14 @@ func (b *builder) publicKey(field, value string, boxKey bool) string {
 	}
 	return identity
 }
+
+// host is an identity without "@". The review writes user@host, and an account
+// name may hold an "@": with one in the host too, "root" on "corp@h" would read
+// like "root@corp" on "h", while the signature names "root".
+func (b *builder) host(field, value string) string {
+	if strings.Contains(value, "@") {
+		b.fail(unrenderable(field, `a host cannot hold an "@"`))
+		return ""
+	}
+	return b.identity(field, value)
+}

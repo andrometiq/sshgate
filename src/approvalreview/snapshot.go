@@ -411,7 +411,7 @@ func (b *builder) steps(steps []approvalplan.Step) []Step {
 		out[i] = Step{
 			Ordinal: s.Ordinal, Route: s.Route, TTLSeconds: s.SignatureTTLSeconds,
 			Target: Route{
-				Alias: b.identity(fmt.Sprintf("steps[%d].target.alias", i), target.ServerAlias), User: b.identity(fmt.Sprintf("steps[%d].target.user", i), target.ResolvedUser), Host: b.identity(fmt.Sprintf("steps[%d].target.host", i), target.ResolvedHost),
+				Alias: b.identity(fmt.Sprintf("steps[%d].target.alias", i), target.ServerAlias), User: b.identity(fmt.Sprintf("steps[%d].target.user", i), target.ResolvedUser), Host: b.host(fmt.Sprintf("steps[%d].target.host", i), target.ResolvedHost),
 				Port: target.ResolvedPort, Fingerprint: b.fingerprint(fmt.Sprintf("steps[%d].target.fingerprint", i), target.TrustedHostFingerprint),
 			},
 			ExpiryWarning: i > 0 && s.Route.Signed(),
@@ -453,7 +453,7 @@ func (b *builder) transfer(t *approvalplan.Transfer) *Transfer {
 		return TransferEnd{
 			Label: b.identity(field+".label", e.KeyLabel), Fingerprint: b.fingerprint(field+".fingerprint", e.Target.TrustedHostFingerprint),
 			Target: &Route{
-				Alias: b.identity(field+".alias", e.Target.ServerAlias), User: b.identity(field+".user", e.Target.ResolvedUser), Host: b.identity(field+".host", e.Target.ResolvedHost),
+				Alias: b.identity(field+".alias", e.Target.ServerAlias), User: b.identity(field+".user", e.Target.ResolvedUser), Host: b.host(field+".host", e.Target.ResolvedHost),
 				Port: e.Target.ResolvedPort,
 			},
 			Path: b.text(field+".path", e.Path), PublicKeySHA256: e.PublicKeySHA256,

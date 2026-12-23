@@ -930,8 +930,9 @@ commands and paths from
   ([upgrade](#upgrading-to-v04-signer-first)). An older gate can't hold two keys.
   After the switch it refuses everything signed, its own update included.
 - You need `sudo` on the signer's machine, and every client machine that has
-  servers registered. `sshgate keyset` reaches only the servers in that machine's
-  own `servers.json`.
+  servers registered. `sshgate keyset` reaches only the servers in the
+  `servers.json` of the login that runs it. "Each client machine" below means each
+  such login too.
 - Type these commands yourself. An agent has no tool for them.
 - The switch needs a signer restart, and the restart ends live standing grants.
 - **If the old key may be stolen, this is not a safe recovery.** Until step 7 has
@@ -1035,8 +1036,8 @@ asks for no approval, so use it to see where you are.
    still hold the old key.
 
 Until step 8 you can go back: `--rotate-key=use-old`, restart the signer, then
-`sshgate keyset init`, because servers that finished step 7 refuse writes until
-`init` has added the old key again. You are then at step 3 again.
+`sshgate keyset init` on each client machine, because servers that finished step 7
+refuse writes until `init` has added the old key again. You are then at step 3 again.
 
 ### What `sshgate keyset` says about a server
 
@@ -1063,9 +1064,15 @@ Read-only servers have no signing key and are skipped.
   1. `--rotate-key=destroy-next` on the signer's machine (no restart);
   2. `sshgate keyset prune` on each client machine;
   3. start again at step 1.
-- **You want to give up the new key before the switch.** Run the first two commands
-  of the list above. If a server accepts only the new key, `sshgate keyset prune`
-  tells you to run `sshgate keyset init` first: do that before `destroy-next`.
+- **You want to give up the new key before the switch.** In this order:
+  1. `sshgate keyset init` on each client machine. A server that accepts only the new
+     key (you had switched and gone back) gets the old one again. Without this it
+     needs re-keying by hand after the next command;
+  2. `--rotate-key=destroy-next` on the signer's machine (no restart);
+  3. `sshgate keyset prune` on each client machine.
+
+  If a server that accepts only the new key never takes the change, `sshgate keyset
+  prune --force-prune` prints how to go on without it.
 - **You switched while a server still had an older gate.** It refuses writes and its
   own update.
   1. `--rotate-key=use-old`, then restart the signer.

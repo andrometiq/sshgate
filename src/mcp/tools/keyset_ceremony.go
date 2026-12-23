@@ -43,6 +43,9 @@ const (
 	keysetRemoveReason = "sshgate keyset prune: remove a signing key"
 
 	keysetBackupText = "Back up the signer's key directory now. prune makes servers accept only the new key, and a backup from before the rotation does not hold it."
+
+	// keysetElsewhere is where this command also has to run: it sees one servers.json.
+	keysetElsewhere = "on every other machine and login that uses this signer"
 )
 
 // SigningKeys is the signer's answer about its keys. All of it is public.
@@ -134,6 +137,9 @@ func KeysetCommand(ctx context.Context, ceremony KeysetCeremony, verb string, fo
 		c.hosts = append(c.hosts, &keysetHost{name: name, alias: alias, entry: entry})
 	}
 	slices.SortFunc(c.hosts, func(a, b *keysetHost) int { return strings.Compare(a.alias, b.alias) })
+	if len(c.hosts) > 0 {
+		c.say("Checking %d server(s)...", len(c.hosts))
+	}
 	c.probeKeysets(ctx, c.hosts)
 	if staged, _ := os.ReadFile(c.GatePubPath); !isStagedKey(staged, c.active) {
 		if err := stageKey(c.GatePubPath, c.active); err != nil {
@@ -429,11 +435,11 @@ func (c *keysetRun) printKeysetsLeft(hosts []*keysetHost) {
 
 // sayOnSigner prints an action on the signer's key files for both signers.
 func (c *keysetRun) sayOnSigner(action string, restart bool) {
-	c.say("  local signer:   sudo -u sshgatesigner sshgate-signer-telegram --config <config> --rotate-key=%s", action)
+	c.say("  local signer:   sudo -u sshgatesigner /usr/local/bin/sshgate-signer-telegram --config <config> --rotate-key=%s", action)
 	if restart {
 		c.say("                  sudo systemctl restart sshgate-signer-telegram")
 	}
-	c.say("  signer server:  sudo sshgate-signer-server --signing-key-file <key file> --rotate-key=%s", action)
+	c.say("  signer server:  sudo /usr/local/bin/sshgate-signer-server --signing-key-file <key file> --rotate-key=%s", action)
 	if restart {
 		c.say("                  sudo systemctl restart sshgate-signer-server")
 	}
@@ -446,16 +452,26 @@ func (c *keysetRun) sayNewKey() {
 }
 
 // sayGiveUp tells how to give up the new key. Its private half must stay as
-// long as a server accepts no other key.
-func (c *keysetRun) sayGiveUp() {
+// long as a server accepts no other key, unless force says to lose that server.
+func (c *keysetRun) sayGiveUp(force bool) {
 	if only := c.keysetsOf(keysetOther); len(only) > 0 && c.answer.OtherPrivate {
-		c.say(`Run "sshgate keyset init" first: %s accept only the new key`, keysetNames(only))
-		return
+		if !force {
+			c.say(`Run "sshgate keyset init" first: %s accept only the new key`, keysetNames(only))
+			c.say(`If one of them never takes the change, "sshgate keyset prune --force-prune" prints how to give up the new key without it.`)
+			return
+		}
+		c.say("These servers will need re-keying by hand once the new key is gone: %s", c.rekeyByHand())
+		c.say("  %s", keysetNames(only))
 	}
 	if unknown := c.keysetsNot(keysetActive, keysetBoth, keysetOther, keysetBroken); len(unknown) > 0 {
 		c.say("Not confirmed: %s. One that accepts only the new key needs re-keying by hand once that key is gone.", keysetNames(unknown))
 	}
-	c.say("To give up the new key, on the signer's machine:")
+	if c.answer.OtherPrivate {
+		c.say(`To give up the new key, run "sshgate keyset init" %s first: a server there that accepts only the new key needs re-keying by hand once that key is gone.`, keysetElsewhere)
+		c.say("Then, on the signer's machine:")
+	} else {
+		c.say("To give up the new key, on the signer's machine:")
+	}
 	c.sayOnSigner("destroy-next", false)
 	c.say("Then run: sshgate keyset prune")
 }
@@ -468,6 +484,9 @@ func (c *keysetRun) keysetInit(ctx context.Context) int {
 		if late := c.keysetsNot(keysetActive, keysetBroken); c.state == rotationDestroyed && len(late) > 0 {
 			c.say(`These servers may still accept the retired key. Run "sshgate keyset prune" first: after --rotate-key=new this signer can no longer remove it.`)
 			c.say("  %s", keysetNames(late))
+		}
+		if c.state == rotationDestroyed {
+			c.say(`Run "sshgate keyset prune" %s first: after --rotate-key=new their servers that still accept the retired key need re-keying by hand.`, keysetElsewhere)
 		}
 		c.sayNewKey()
 		return 1
@@ -491,7 +510,7 @@ func (c *keysetRun) keysetInit(ctx context.Context) int {
 	switch {
 	case !c.answer.OtherPrivate:
 		c.say("The new key's private half is damaged or gone, so the rotation can't go on with it.")
-		c.sayGiveUp()
+		c.sayGiveUp(false)
 		return 1
 	case len(left) == 0:
 		c.say("Next: sshgate keyset switch")
@@ -517,7 +536,7 @@ func (c *keysetRun) keysetSwitch() int {
 	if c.state == rotationReady {
 		if !c.answer.OtherPrivate {
 			c.say("The new key's private half is damaged or gone, so the signer can't switch to it.")
-			c.sayGiveUp()
+			c.sayGiveUp(false)
 			return 1
 		}
 		if left := c.keysetsNot(keysetBoth); len(left) > 0 {
@@ -529,6 +548,7 @@ func (c *keysetRun) keysetSwitch() int {
 				}
 			}
 		}
+		c.say(`Run "sshgate keyset switch" %s first: it lists those of their servers that would refuse writes after the switch.`, keysetElsewhere)
 		c.say("On the signer's machine, switch to the new key:")
 		c.sayOnSigner("use-next", true)
 		c.say("The restart ends live standing grants.")
@@ -565,6 +585,8 @@ var switchLoss = map[keysetClass]string{
 	keysetOldGate: "UPDATE THIS GATE FIRST: after the switch it refuses its own update too",
 	keysetAccount: "register it again first, or it refuses writes, updates and its own removal after the switch",
 	keysetOther:   "refuses writes now, and takes them again after the switch",
+	keysetBroken:  "refuses writes until it is repaired",
+	keysetForeign: `if it does not accept the new key, it refuses writes after the switch; no "sshgate keyset" command changes it`,
 	keysetUnreachable: `if it lacks the new key, it refuses writes after the switch until "sshgate keyset init" reaches it;` +
 		" if its gate is older than v0.4, it then refuses its own update too",
 }
@@ -581,7 +603,7 @@ func (c *keysetRun) keysetPrune(ctx context.Context, force bool) int {
 		if c.answer.OtherPrivate {
 			c.say("To go on: sshgate keyset switch")
 		}
-		c.sayGiveUp()
+		c.sayGiveUp(force)
 		return 1
 	}
 	if both := c.keysetsOf(keysetBoth); len(both) > 0 {
@@ -604,7 +626,8 @@ func (c *keysetRun) keysetPrune(ctx context.Context, force bool) int {
 	case len(left) == 0:
 		c.say("checked: %d servers in %s: %s", len(c.hosts), c.Runner.Servers.Path(), keysetNames(c.hosts))
 		// A private half that the signer can't read counts as destroyed.
-		c.say("No server accepts the retired key. If its private key file is still on the signer's machine, --rotate-key=destroy-old there removes it.")
+		c.say("None of them accepts the retired key. If its private key file is still on the signer's machine, --rotate-key=destroy-old there removes it.")
+		c.say(`Run "sshgate keyset prune" %s too, before the next --rotate-key=new.`, keysetElsewhere)
 	case c.state == rotationSwitched:
 		c.say(`If one of them is gone for good, or never takes the change, "sshgate keyset prune --force-prune" prints how to finish without it.`)
 		if len(c.keysetsOf(keysetOther)) > 0 {
@@ -637,8 +660,8 @@ func (c *keysetRun) sayDestroyOld() {
 		c.say("  %s", keysetNames(unknown))
 	}
 	checked := c.keysetsOf(keysetActive)
-	c.say(`checked: %d servers in %s: %s. Run "sshgate keyset prune" on every other machine that uses this signer first. Then destroy the old key:`,
-		len(checked), c.Runner.Servers.Path(), keysetNames(checked))
+	c.say(`checked: %d servers in %s: %s. Run "sshgate keyset prune" %s first. Then destroy the old key:`,
+		len(checked), c.Runner.Servers.Path(), keysetNames(checked), keysetElsewhere)
 	c.sayOnSigner("destroy-old", false)
 	c.say("After that, take a new backup of the signer's state and delete older ones: they still hold the old key.")
 }

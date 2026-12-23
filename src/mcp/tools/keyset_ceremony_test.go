@@ -291,8 +291,8 @@ func TestKeysetClassify(t *testing.T) {
 }
 
 const (
-	newKeyLocal = "sudo -u sshgatesigner sshgate-signer-telegram --config <config> --rotate-key="
-	newKeyHost  = "sudo sshgate-signer-server --signing-key-file <key file> --rotate-key="
+	newKeyLocal = "sudo -u sshgatesigner /usr/local/bin/sshgate-signer-telegram --config <config> --rotate-key="
+	newKeyHost  = "sudo /usr/local/bin/sshgate-signer-server --signing-key-file <key file> --rotate-key="
 )
 
 // Each command in each state: exit code, what it prints in order, which keys
@@ -309,24 +309,24 @@ func TestKeysetCommandsPerState(t *testing.T) {
 		holds             string
 		texts             []string
 	}{
-		{"init", "S0", "init", "A down", 1, 0, "A -", []string{"no new key yet", newKeyLocal + "new", newKeyHost + "new", "Then run: sshgate keyset init", "!may still accept"}},
+		{"init", "S0", "init", "A down", 1, 0, "A -", []string{"Checking 2 server(s)...", "no new key yet", "!" + keysetElsewhere, newKeyLocal + "new", newKeyHost + "new", "Then run: sshgate keyset init", "!may still accept"}},
 		{"init, all", "S1", "init", "A BA A read-only", 0, 1, "AB BA AB -", []string{"Servers: 3. accepts both keys: 1, accepts only the active key: 2", "Read-only servers, skipped: 1",
 			"add key " + fleetKeyText('B') + " on 2 server(s): h1, h3", "Checked again, accepts both keys: h1, h3 (2 of 2)", "Next: sshgate keyset switch", "!Not done"}},
 		{"init, both directions", "S1", "init", "A B", 0, 2, "AB BA", []string{"add key " + fleetKeyText('B') + " on 1 server(s): h1", "add key " + fleetKeyText('A') + " on 1 server(s): h2", "Next: sshgate keyset switch"}},
 		{"init again", "S1", "init", "AB", 0, 0, "AB", []string{"Next: sshgate keyset switch", "!Asking"}},
 		{"init, some left", "S1", "init", "A old broken down renamed AC", 1, 1, "AB - - - A AC", []string{"add key " + fleetKeyText('B') + " on 1 server(s): h1", "Not done: 5 of 6",
 			"h2: gate is older than v0.4", "h3: its gate.pub", "h4: unreachable", "h5: The server calls this account", "h6: holds a key this signer does not know", "does not block the rotation", "Then run: sshgate keyset init"}},
-		{"init, new key lost", "lost", "init", "A AB", 1, 0, "A AB", []string{"damaged or gone", newKeyLocal + "destroy-next", "Then run: sshgate keyset prune", "!Next:"}},
+		{"init, new key lost", "lost", "init", "A AB", 1, 0, "A AB", []string{"damaged or gone", "!" + keysetElsewhere, newKeyLocal + "destroy-next", "Then run: sshgate keyset prune", "!Next:"}},
 		{"init, new key lost, all ready", "lost", "init", "AB AB", 1, 0, "AB AB", []string{"damaged or gone", newKeyLocal + "destroy-next", "Then run: sshgate keyset prune", "!Next:", "!Not done"}},
 		{"init, late server", "S2", "init", "A B AB", 0, 1, "AB B AB", []string{"add key " + fleetKeyText('B') + " on 1 server(s): h1", "Next: sshgate keyset switch"}},
-		{"init, retired key out there", "S3", "init", "B AB down old", 1, 0, "B AB - -", []string{`Run "sshgate keyset prune" first`, "h2, h3, h4", newKeyLocal + "new"}},
-		{"init, retired key gone", "S3", "init", "B B", 1, 0, "B B", []string{newKeyLocal + "new", "!may still accept"}},
+		{"init, retired key out there", "S3", "init", "B AB down old", 1, 0, "B AB - -", []string{`Run "sshgate keyset prune" first`, "h2, h3, h4", "sshgate keyset prune\" " + keysetElsewhere + " first", newKeyLocal + "new"}},
+		{"init, retired key gone", "S3", "init", "B B", 1, 0, "B B", []string{"sshgate keyset prune\" " + keysetElsewhere + " first", newKeyLocal + "new", "!may still accept"}},
 
 		{"switch", "S0", "switch", "A", 0, 0, "A", []string{"The signer signs with " + fleetKeyText('A'), "!Next", "!Then run"}},
-		{"switch, ready", "S1", "switch", "AB", 1, 0, "AB", []string{newKeyLocal + "use-next", "sudo systemctl restart sshgate-signer-telegram", newKeyHost + "use-next", "sudo systemctl restart sshgate-signer-server",
+		{"switch, ready", "S1", "switch", "AB", 1, 0, "AB", []string{"sshgate keyset switch\" " + keysetElsewhere + " first", newKeyLocal + "use-next", "sudo systemctl restart sshgate-signer-telegram", newKeyHost + "use-next", "sudo systemctl restart sshgate-signer-server",
 			"The restart ends live standing grants.", "Then run: sshgate keyset switch", "!not ready"}},
-		{"switch, not ready", "S1", "switch", "A old renamed down B", 1, 0, "A - A - B", []string{"h1: accepts only the active key", `refuses writes after the switch until "sshgate keyset init" reaches it`,
-			"h2:", "UPDATE THIS GATE FIRST", "h3:", "register it again first", "h4:", "if it lacks the new key", "h5:", "takes them again after the switch", newKeyLocal + "use-next"}},
+		{"switch, not ready", "S1", "switch", "A old renamed down B AC broken", 1, 0, "A - A - B AC -", []string{"h1: accepts only the active key", `refuses writes after the switch until "sshgate keyset init" reaches it`,
+			"h2:", "UPDATE THIS GATE FIRST", "h3:", "register it again first", "h4:", "if it lacks the new key", "h5:", "takes them again after the switch", "h6:", "if it does not accept the new key", "h7:", "until it is repaired", newKeyLocal + "use-next"}},
 		{"switch, new key lost", "lost", "switch", "A", 1, 0, "A", []string{newKeyLocal + "destroy-next", "!use-next"}},
 		{"switch, done", "S2", "switch", "AB B", 0, 0, "AB B", []string{"The signer signs with " + fleetKeyText('B'), keysetBackupText, "Next: sshgate keyset prune"}},
 		{"switch, late server", "S2", "switch", "AB A", 1, 0, "AB A", []string{"not known to accept it", "h2: does not accept the active key", keysetBackupText, "Next: sshgate keyset init"}},
@@ -334,14 +334,14 @@ func TestKeysetCommandsPerState(t *testing.T) {
 		{"switch, destroyed too early", "S3", "switch", "A", 1, 0, "A", []string{"h1: accepts only a key that no longer exists"}},
 
 		{"prune", "S0", "prune", "A", 1, 0, "A", []string{"nothing to prune", newKeyLocal + "new"}},
-		{"prune", "S1", "prune", "AB A", 1, 0, "AB A", []string{"The new key does not sign yet.", "To go on: sshgate keyset switch", newKeyLocal + "destroy-next", newKeyHost + "destroy-next", "Then run: sshgate keyset prune"}},
+		{"prune", "S1", "prune", "AB A", 1, 0, "AB A", []string{"The new key does not sign yet.", "To go on: sshgate keyset switch", "sshgate keyset init\" " + keysetElsewhere + " first", newKeyLocal + "destroy-next", newKeyHost + "destroy-next", "Then run: sshgate keyset prune"}},
 		{"prune, new key lost", "lost", "prune", "AB", 1, 0, "AB", []string{"does not sign yet", newKeyLocal + "destroy-next", "!To go on"}},
 		{"prune, all", "S2", "prune", "AB BA B", 0, 1, "B B B", []string{"remove key " + fleetKeyText('A') + " on 2 server(s): h1, h2", "Checked again, accepts only the active key: h1, h2 (2 of 2)", "checked: 3 servers in ", "servers.json: h1, h2, h3. ",
-			"on every other machine that uses this signer first", newKeyLocal + "destroy-old", newKeyHost + "destroy-old", "delete older ones", "!Not done"}},
+			"sshgate keyset prune\" " + keysetElsewhere + " first", newKeyLocal + "destroy-old", newKeyHost + "destroy-old", "delete older ones", "!Not done"}},
 		{"prune, some left", "S2", "prune", "AB down", 1, 1, "B -", []string{"Not done: 1 of 2", "h2: unreachable", "sshgate.ping says why", "--force-prune", "Then run: sshgate keyset prune", "!destroy-old"}},
 		{"prune, late server", "S2", "prune", "B A", 1, 0, "B A", []string{"h2: does not accept the active key", "Then run: sshgate keyset init", "!destroy-old", "!Back up"}},
 		{"prune, no server", "S2", "prune", "read-only", 1, 0, "-", []string{"No server that takes writes is registered in ", "nothing shows that the old key can go", "!destroy-old"}},
-		{"prune, late", "S3", "prune", "AB B", 0, 1, "B B", []string{"remove key " + fleetKeyText('A') + " on 1 server(s): h1", "checked: 2 servers", "No server accepts the retired key. If its private key file is still on the signer's machine, --rotate-key=destroy-old there removes it.", "!" + newKeyLocal + "destroy-old", "!Back up"}},
+		{"prune, late", "S3", "prune", "AB B", 0, 1, "B B", []string{"remove key " + fleetKeyText('A') + " on 1 server(s): h1", "checked: 2 servers", "None of them accepts the retired key. If its private key file is still on the signer's machine, --rotate-key=destroy-old there removes it.", "sshgate keyset prune\" " + keysetElsewhere + " too", "!" + newKeyLocal + "destroy-old", "!Back up"}},
 		{"prune, destroyed too early", "S3", "prune", "A", 1, 0, "A", []string{"Not done: 1 of 1", "re-key it by hand", "replace ~/.sshgate-gate/gate.pub with "}},
 
 		{"init", "unusable", "init", "A", 1, 0, "A", []string{"The signer can't read its key file. Don't restart it: it would not start.", "from the backup, then run this command again.", "!h1", "!Restart it"}},
@@ -371,6 +371,61 @@ func TestKeysetCommandsPerState(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A server that accepts only the new key, and never takes the change, doesn't
+// hide for ever how to give that key up.
+func TestGiveUpWithoutAStuckServer(t *testing.T) {
+	t.Parallel()
+	f := newKeysetFleet(t, fleetStates["S1"], "A", "B")
+	_, out := f.run("prune", false)
+	wantTexts(t, out, []string{`Run "sshgate keyset init" first: h2 accept only the new key`, "--force-prune", "!destroy-next"})
+	exit, out := f.run("prune", true)
+	if exit != 1 || len(f.drafts) != 0 {
+		t.Errorf("exit %d, %d approvals; want 1, 0", exit, len(f.drafts))
+	}
+	wantTexts(t, out, []string{"will need re-keying by hand once the new key is gone: ", "  h2\n", keysetElsewhere + " first", newKeyLocal + "destroy-next"})
+}
+
+// Two machines use one signer, each with its own servers.json. One that does
+// only what is printed gives up the new key and loses no server of the other.
+func TestGiveUpWithTwoMachines(t *testing.T) {
+	t.Parallel()
+	keys := fleetStates["S1"] // the switch was taken back after h2 was pruned
+	f := newKeysetFleet(t, keys, "AB", "B")
+	servers := f.ceremony.Runner.Servers
+	machine := func(alias string) *Runner {
+		reg, err := registry.New(filepath.Join(t.TempDir(), "servers.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry, ok := servers.Get(alias)
+		if !ok {
+			t.Fatalf("no server %s", alias)
+		}
+		if err := reg.Add(alias, entry); err != nil {
+			t.Fatal(err)
+		}
+		all := f.ceremony.Runner
+		return &Runner{Servers: reg, Phased: all.Phased, Approvals: all.Approvals, Clock: all.Clock, SyncSleep: all.SyncSleep}
+	}
+	one, two := machine("h1"), machine("h2")
+	f.ceremony.SigningKeys = func(context.Context) (SigningKeys, error) { return keys, nil }
+	run := func(on *Runner, verb string, exit int, holds string, texts ...string) {
+		t.Helper()
+		f.ceremony.Runner = on
+		got, out := f.run(verb, false)
+		if got != exit || f.holds() != holds {
+			t.Errorf("%s: exit %d, servers hold %q; want %d, %q; printed:\n%s", verb, got, f.holds(), exit, holds, out)
+		}
+		wantTexts(t, out, texts)
+	}
+	run(one, "prune", 1, "AB B", `run "sshgate keyset init" `+keysetElsewhere+" first", newKeyLocal+"destroy-next")
+	run(two, "init", 0, "AB BA")
+	keys = SigningKeys{Active: fleetKeyText('A'), Other: fleetKeyText('B'), OtherSlot: "old"} // after destroy-next
+	run(one, "prune", 0, "A BA", "None of them accepts the retired key", `"sshgate keyset prune" `+keysetElsewhere+" too")
+	run(one, "init", 1, "A BA", `Run "sshgate keyset prune" `+keysetElsewhere+" first", newKeyLocal+"new")
+	run(two, "prune", 0, "A A")
 }
 
 // A signer that can't say its keys stops every command before any server.

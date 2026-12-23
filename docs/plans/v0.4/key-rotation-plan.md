@@ -438,14 +438,14 @@ keyset init: add a signing key`, or `sshgate keyset prune: remove a signing key`
 
 ```
 On the signer's machine, create the new key:
-  local signer:   sudo -u sshgatesigner sshgate-signer-telegram --config <config> --rotate-key=new
-  signer server:  sudo sshgate-signer-server --signing-key-file <key file> --rotate-key=new
+  local signer:   sudo -u sshgatesigner /usr/local/bin/sshgate-signer-telegram --config <config> --rotate-key=new
+  signer server:  sudo /usr/local/bin/sshgate-signer-server --signing-key-file <key file> --rotate-key=new
 Then run: sshgate keyset init
 ```
 
 - **`init`, S0 and S3:** the text above. In S3, if a host is *both*, *other* or unreachable, first: `These servers
   may still accept the retired key. Run "sshgate keyset prune" first: after --rotate-key=new this signer can no
-  longer remove it.`
+  longer remove it.` In S3 always, before `new`: run `prune` on every other machine and login that uses this signer.
 - **`init`, all ready:** `Next: sshgate keyset switch`. If B's private half is damaged or gone, the text for
   giving up the new key (below), and exit 1: the rotation can't go on with B.
 - **`switch`, S1:** the hosts that are not *both*, then `--rotate-key=use-next`, the restart command and `sshgate
@@ -461,13 +461,15 @@ Then run: sshgate keyset init
   backup from before the rotation does not hold it.` `--rotate-key=use-next` prints it, `switch` in S2 prints it,
   and `prune` prints it once more before its first request in S2.
 - **`prune`, S1:** `The new key does not sign yet.` To go on: `sshgate keyset switch`. To give up the new key:
-  `--rotate-key=destroy-next`, then `sshgate keyset prune`. If a host accepts only the new key, that second text
-  is replaced by `Run "sshgate keyset init" first: <aliases> accept only the new key`. Unreachable hosts are named
-  too.
+  `--rotate-key=destroy-next`, then `sshgate keyset prune`. While B's private half exists, the text first asks for
+  `init` on every other machine and login: a host there that accepts only B is lost with it. If a host here accepts
+  only the new key, that second text is replaced by `Run "sshgate keyset init" first: <aliases> accept only the new
+  key`; with `--force-prune` it is printed all the same, with the hosts that will need re-keying by hand.
+  Unreachable hosts are named too.
 - **`prune`, S2, all done:** `checked: <N> servers in <registry path>: <aliases>. Run "sshgate keyset prune" on
-  every other machine that uses this signer first. Then destroy the old key:` and the `--rotate-key=destroy-old`
+  every other machine and login that uses this signer first. Then destroy the old key:` and the `--rotate-key=destroy-old`
   commands. Then: `After that, take a new backup of the signer's state and delete older ones: they still hold the
-  old key.` In S3: `No server accepts the retired key. If its private key file is still on the signer's
+  old key.` In S3: `None of them accepts the retired key. If its private key file is still on the signer's
   machine, --rotate-key=destroy-old there removes it.` A private half that the signer can't read counts as S3.
 - **`prune --force-prune`, S2:** first a normal prune. Then the same text, although hosts are missing, under two
   lists. The flag changes only what is printed. The CLI never deletes a key.
@@ -1053,3 +1055,8 @@ package: stop and say why before going on.
   makes by hand in the order of §3.2. `sshgate add` is not run, and the race of row 22 is tested only as an order of processes.
 - **R14, where the set differs from §10.** The mutant for the early return of `AdminKeyset` is caught by
   `TestKeysetExitAnnotations`. `TestKeysetJobRules` got a case for two values of `to` that add the same key.
+- **Final review:**
+  - A host that holds an `@` can't be shown on a card (`request_unrenderable`): `root` on `corp@h` would read like
+    `root@corp` on `h`. The rule is in the renderer, not in `ValidateRouteSnapshot`, which also checks stored records.
+  - `destroy-next`, and `new` after a finished rotation, are printed with what to run first on every other machine and
+    login. `TestGiveUpWithTwoMachines` walks two of them.
