@@ -15,7 +15,7 @@ const (
 	MaxServerKeys      = 8
 	MaxServerNameBytes = 64
 	// MaxEnrollNames bounds each list of names that only informs the reader:
-	// StopsWorking and EndsNames.
+	// StopsWorking, Misnamed and EndsNames.
 	MaxEnrollNames = 10
 	// MaxCardNames bounds the other server names on one card, all lines or
 	// targets together, so that the record keeps its room to grow.
@@ -130,6 +130,11 @@ type EnrollServers struct {
 	EndsGrants   int            `json:"ends_grants,omitempty"`
 	EndsRequests int            `json:"ends_requests,omitempty"`
 	EndsNames    []string       `json:"ends_names,omitempty"`
+	EndsMore     int            `json:"ends_more,omitempty"`
+	// Misnamed are names in recent requests that the list has for another
+	// server.
+	Misnamed     []string `json:"misnamed,omitempty"`
+	MisnamedMore int      `json:"misnamed_more,omitempty"`
 }
 
 // validateEnrollRequest refuses what would put an agent's words or a signature
@@ -169,14 +174,15 @@ func (e *EnrollServers) validate(frozen bool) error {
 			if err := line.Effect.validate(line); err != nil {
 				return within(field+".effect", err)
 			}
-			names += len(line.Effect.SharesKeyWith) + len(line.Effect.LooksLike)
+			names += len(line.Effect.SharesKeyWith) + len(line.Effect.LooksLike) + len(line.Effect.XferServers)
 		}
 	}
 	if names > MaxCardNames {
 		return codeErr(CodeRequestTooLarge, "servers", "%d other names; maximum is %d", names, MaxCardNames)
 	}
 	if !frozen {
-		if e.Checks != "" || len(e.StopsWorking) > 0 || e.StopsMore != 0 || e.EndsGrants != 0 || e.EndsRequests != 0 || len(e.EndsNames) > 0 {
+		if e.Checks != "" || len(e.StopsWorking) > 0 || e.StopsMore != 0 || len(e.Misnamed) > 0 || e.MisnamedMore != 0 ||
+			e.EndsGrants != 0 || e.EndsRequests != 0 || len(e.EndsNames) > 0 || e.EndsMore != 0 {
 			return invalid("", "only the signer says what an enrollment does")
 		}
 		return nil
@@ -195,6 +201,12 @@ func (e *EnrollServers) validateHints() error {
 		return invalid("stops_working", "must be at most %d names, on the card that turns the checks on", MaxEnrollNames)
 	case e.StopsMore < 0 || e.StopsMore > 0 && len(e.StopsWorking) < MaxEnrollNames:
 		return invalid("stops_more", "counts what stops_working has no room for")
+	case len(e.Misnamed) > 0 && e.Checks != ChecksTurnsOn || !validShownNames(e.Misnamed):
+		return invalid("misnamed", "must be at most %d names, on the card that turns the checks on", MaxEnrollNames)
+	case e.MisnamedMore < 0 || e.MisnamedMore > 0 && len(e.Misnamed) < MaxEnrollNames:
+		return invalid("misnamed_more", "counts what misnamed has no room for")
+	case e.EndsMore < 0 || e.EndsMore > 0 && len(e.EndsNames) < MaxEnrollNames:
+		return invalid("ends_more", "counts what ends_names has no room for")
 	case e.EndsGrants < 0 || e.EndsRequests < 0 || len(e.EndsNames) > 0 && e.EndsGrants == 0 && e.EndsRequests == 0 || !validShownNames(e.EndsNames):
 		return invalid("ends_names", "must be at most %d names of the servers whose grants or requests end", MaxEnrollNames)
 	}
@@ -267,6 +279,12 @@ func (e *EnrollEffect) validateXfer(brings bool) error {
 		return invalid("uses_box_pub", "the pair of keys must be there exactly for %q", XferUses)
 	case e.XferLabel != "" && (!uses || !isRouteToken(e.XferLabel, MaxAliasBytes)):
 		return invalid("xfer_label", "must be 1..%d plain ASCII bytes, and only for %q", MaxAliasBytes, XferUses)
+	case e.XferFrom != "" && (!uses || e.XferLabel != "" || !ValidServerName(e.XferFrom)):
+		return invalid("xfer_from", "must be a name on the list, only for %q and without xfer_label", XferUses)
+	case len(e.XferServers) > 0 && e.XferKeys == "" || !validListNames(e.XferServers):
+		return invalid("xfer_servers", "must be names on the list, only for a line that changes transfer keys")
+	case e.XferOldAccount && (e.XferKeys != XferDrops || !slices.Contains(e.Changes, ChangeAccount)):
+		return invalid("xfer_old_account", "goes only with %q and another account", XferDrops)
 	}
 	return nil
 }
@@ -298,7 +316,7 @@ func cloneEntry(e ServerEntry) ServerEntry {
 }
 
 func cloneEnrollment(e EnrollServers) EnrollServers {
-	e.StopsWorking, e.EndsNames = slices.Clone(e.StopsWorking), slices.Clone(e.EndsNames)
+	e.StopsWorking, e.Misnamed, e.EndsNames = slices.Clone(e.StopsWorking), slices.Clone(e.Misnamed), slices.Clone(e.EndsNames)
 	e.Servers = slices.Clone(e.Servers)
 	for i := range e.Servers {
 		line := &e.Servers[i]
@@ -307,7 +325,8 @@ func cloneEnrollment(e EnrollServers) EnrollServers {
 			continue
 		}
 		effect := *line.Effect
-		effect.Changes, effect.SharesKeyWith, effect.LooksLike = slices.Clone(effect.Changes), slices.Clone(effect.SharesKeyWith), slices.Clone(effect.LooksLike)
+		effect.Changes, effect.SharesKeyWith = slices.Clone(effect.Changes), slices.Clone(effect.SharesKeyWith)
+		effect.LooksLike, effect.XferServers = slices.Clone(effect.LooksLike), slices.Clone(effect.XferServers)
 		if effect.Was != nil {
 			was := cloneEntry(*effect.Was)
 			effect.Was = &was
@@ -334,9 +353,18 @@ type EnrollEffect struct {
 	XferKeys      string       `json:"xfer_keys,omitempty"`
 	// XferLabel is set only if the used keys were registered under another
 	// label than the line's name.
-	XferLabel  string `json:"xfer_label,omitempty"`
+	XferLabel string `json:"xfer_label,omitempty"`
+	// XferFrom is set if the used keys belong to another account of the machine:
+	// its name on the list.
+	XferFrom   string `json:"xfer_from,omitempty"`
 	UsesBoxPub string `json:"uses_box_pub,omitempty"`
 	UsesIDPub  string `json:"uses_id_pub,omitempty"`
+	// XferServers are the other servers whose transfer keys the line changes, as
+	// they share a host key with it.
+	XferServers []string `json:"xfer_servers,omitempty"`
+	// XferOldAccount is set if the keys are dropped because the server's account
+	// changes: they can be the old account's.
+	XferOldAccount bool `json:"xfer_old_account,omitempty"`
 }
 
 // Values of EnrollEffect.Changes, in the order in which a line carries them.

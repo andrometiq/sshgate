@@ -1,0 +1,106 @@
+=== buttons: ✓ CHECK THE WARNINGS: enroll web-1 | ✗ Deny
+=== part 1/1 (977 bytes)
+🔐 SSHGate approval review — PART 1/1
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 64c1a6febc1f6bf3
+ENROLL 1 SERVER on your signer's list:
+⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
+⚠️ ADDS transfer keys for web-1. They come from production.
+NEW: web-1 · deploy@203.0.113.7:22
+SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ
+SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly these 2 keys. If one is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+Requester: local-uid:0
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-15T09:35:00Z
+Contents: enrollment of 1 server(s)
+Program-generated reason (sshgate CLI; requester not authenticated as human):
+│ Server enrollment requested via sshgate CLI
+=== decision card, preparing (1242 bytes)
+ENROLL 1 SERVER on your signer's list:
+⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
+⚠️ ADDS transfer keys for web-1. They come from production.
+NEW: web-1 · deploy@203.0.113.7:22
+SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ
+SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly these 2 keys. If one is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every server line.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: 64c1a6febc1f6bf3a8be0b051e444588afe3a858ade0dde0b58b9428a48749f4
+Requester: local-uid:0
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-15T09:35:00Z
+Contents: enrollment of 1 server(s)
+AI advisory: preparing. Approve appears once it is ready or unavailable.
+
+ENROLL 1 SERVER on your signer's list:
+⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
+⚠️ ADDS transfer keys for web-1. They come from production.
+=== decision card, ready (1259 bytes)
+ENROLL 1 SERVER on your signer's list:
+⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
+⚠️ ADDS transfer keys for web-1. They come from production.
+NEW: web-1 · deploy@203.0.113.7:22
+SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ
+SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly these 2 keys. If one is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every server line.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: 64c1a6febc1f6bf3a8be0b051e444588afe3a858ade0dde0b58b9428a48749f4
+Requester: local-uid:0
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-15T09:35:00Z
+Contents: enrollment of 1 server(s)
+AI advisory: unavailable. Approve on your own review. Reason:
+│ not used for enrollment
+
+ENROLL 1 SERVER on your signer's list:
+⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
+⚠️ ADDS transfer keys for web-1. They come from production.
+=== hosted view, ready
+{
+  "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
+  "plan_hash": "64c1a6febc1f6bf3a8be0b051e444588afe3a858ade0dde0b58b9428a48749f4",
+  "kind": "enroll_servers",
+  "legacy": false,
+  "headlines": [
+    "ENROLL 1 SERVER on your signer's list:",
+    "⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?",
+    "⚠️ ADDS transfer keys for web-1. They come from production.",
+    "NEW: web-1 · deploy@203.0.113.7:22",
+    "SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ",
+    "SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g",
+    "Check the host keys. On the server's own console, not over SSH, run:",
+    "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
+    "The output must show exactly these 2 keys. If one is missing, or there is another one, tap Deny.",
+    "Lines marked (DSA) or CERT don't count, unless their key is above."
+  ],
+  "requester": "local-uid:0",
+  "submitted_at": "2026-10-15T09:30:00Z",
+  "expires_at": "2026-10-15T09:35:00Z",
+  "reason_label": "Program-generated reason (sshgate CLI; requester not authenticated as human)",
+  "reason": "Server enrollment requested via sshgate CLI",
+  "summary": "enrollment of 1 server(s)",
+  "items": [],
+  "assist": {
+    "state": "unavailable",
+    "reason": "not used for enrollment"
+  },
+  "closing": [
+    "ENROLL 1 SERVER on your signer's list:",
+    "⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?",
+    "⚠️ ADDS transfer keys for web-1. They come from production."
+  ],
+  "approve_label": "✓ CHECK THE WARNINGS: enroll web-1",
+  "deny_label": "✗ Deny"
+}

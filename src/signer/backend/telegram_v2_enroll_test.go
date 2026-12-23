@@ -65,6 +65,22 @@ func TestApproveHasItsOwnRow(t *testing.T) {
 	}
 }
 
+// TestLiveShowsAnUnlistedName: the name is what an operator needs to revoke the
+// right removal, so "not on your list" takes none of its room.
+func TestLiveShowsAnUnlistedName(t *testing.T) {
+	t.Parallel()
+	for alias, want := range map[string]string{
+		"not on your list: old-web":                         "not on your list: old-web",
+		"not on your list: old-web-with-a-very-long-name-1": "not on your list: old-web-with-a-very-…",
+		"production-with-a-very-long-name":                  "production-with-a-ve…",
+	} {
+		line := liveItemLine(1, ap.Live{RecordHandle: "abcdefghij234567", Aliases: []string{alias}, State: ap.LiveAwaitingPickup, TimeLeftSeconds: 40, Headline: "SSHGATE_REVOKE"})
+		if want := "1. Record abcdefghij234567 · awaiting pickup · 40 s left · " + want + " · SSHGATE_REVOKE"; line != want {
+			t.Errorf("%q, want %q", line, want)
+		}
+	}
+}
+
 // TestOwnLinesFitTheReserve: the freeze keeps 250 bytes free on a card for what
 // this backend adds. More could make a card that was accepted too large to send.
 func TestOwnLinesFitTheReserve(t *testing.T) {

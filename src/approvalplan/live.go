@@ -126,11 +126,15 @@ func LiveEntry(rec R1, now Now, s Settings, grantLive bool) (Live, bool) {
 	}, true
 }
 
+// UnlistedPrefix stands before the client's name for a server that isn't on the
+// signer's list.
+const UnlistedPrefix = "not on your list: "
+
 // liveNames is how an operator list names a checked server: by the signer's own
 // list. A gate can be removed from a server that isn't on it.
 func (t CheckedServer) liveNames() []string {
 	if len(t.Names) == 0 {
-		return []string{"not on your list: " + t.CalledAs}
+		return []string{UnlistedPrefix + t.CalledAs}
 	}
 	return t.Names
 }

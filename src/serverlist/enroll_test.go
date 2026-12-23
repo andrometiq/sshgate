@@ -35,7 +35,7 @@ type store map[string]XferKeys
 
 func (s store) keys(fingerprint string) (XferKeys, bool) { k, ok := s[fingerprint]; return k, ok }
 
-// save does to s what an approval of card does.
+// save does to s what an approval of card does, in the words of core 2.7.
 func (s store) save(card ap.EnrollServers) {
 	for _, line := range card.Servers {
 		for _, f := range line.Fingerprints {
@@ -44,6 +44,9 @@ func (s store) save(card ap.EnrollServers) {
 				s[f] = XferKeys{line.Name, line.BoxPub, line.IDPub}
 			case ap.XferUses:
 				s[f] = XferKeys{line.Name, line.Effect.UsesBoxPub, line.Effect.UsesIDPub}
+				if line.Effect.XferFrom != "" {
+					s[f] = XferKeys{line.Effect.XferFrom, line.Effect.UsesBoxPub, line.Effect.UsesIDPub}
+				}
 			case ap.XferDrops:
 				delete(s, f)
 			}
@@ -146,6 +149,11 @@ func TestEnrollChanges(t *testing.T) {
 	})
 }
 
+func splits(a, b string) string {
+	return a + ", " + b + " share only some host keys, so " + b + " would not have the same transfer keys under all of its own. " +
+		"One machine: enroll both together. Two machines: each needs its own host keys."
+}
+
 func TestEnrollLineConflicts(t *testing.T) {
 	t.Parallel()
 	l := listOf(t, server("web", "deploy", 1), server("db", "deploy", 2), server("api", "root", 3))
@@ -184,12 +192,27 @@ func TestEnrollLineConflicts(t *testing.T) {
 			"a, b have the same host key but different transfer keys. Enroll only one."},
 		{"one line replaces half of the other's keys", listOf(t, server("r", "root", 1, 2)),
 			withKeys(request(at(server("r", "root", 1, 2), "h", 2222), server("w", "deploy", 1)), 1, 2),
-			store{fp(1): pair("r", 1), fp(2): pair("r", 1)}.keys, "w, r have the same host key but different transfer keys. Enroll only one."},
+			store{fp(1): pair("r", 1), fp(2): pair("r", 1)}.keys, splits("w", "r")},
 		{"one line drops half of the other's keys", listOf(t, server("r", "root", 1, 2)),
 			request(at(server("r", "root", 1, 2), "h", 2222), server("w", "deploy", 2, 3)),
-			store{fp(1): pair("r", 1), fp(2): pair("r", 1), fp(3): pair("w", 2)}.keys, "w, r have the same host key but different transfer keys. Enroll only one."},
-		{"one line gives keys to half of the other", List{}, withKeys(request(server("w", "deploy", 1), server("r", "root", 1, 2)), 0, 1), none,
-			"w, r have the same host key but different transfer keys. Enroll only one."},
+			store{fp(1): pair("r", 1), fp(2): pair("r", 1), fp(3): pair("w", 2)}.keys, splits("w", "r")},
+		{"one line gives keys to half of the other", List{}, withKeys(request(server("w", "deploy", 1), server("r", "root", 1, 2)), 0, 1), none, splits("w", "r")},
+		{"one line brings, the other drops", List{}, withKeys(request(server("w", "deploy", 1), server("r", "root", 1)), 0, 1),
+			nil, "w comes with transfer keys, and this signer keeps none."},
+		{"one line uses what the other drops", List{}, request(server("w", "deploy", 1), server("r", "root", 1, 2)),
+			store{fp(1): pair("w", 1), fp(2): pair("r", 2)}.keys, "w, r have the same host key but different transfer keys. Enroll only one."},
+		{"keys that could be of either", List{}, request(server("w", "deploy", 1), server("r", "root", 1)),
+			store{fp(1): pair("staging", 1)}.keys, "w, r have the same host key, and the signer can't tell whose transfer keys it has for it. Enroll only the one they belong to, then the other."},
+		{"keys of an account that is listed without that host key", listOf(t, server("r", "root", 1)), request(server("w", "deploy", 1, 2)),
+			store{fp(2): pair("r", 1)}.keys, "r, w share only some host keys, so the signer can't tell whose transfer keys it has. One machine: enroll both together."},
+		{"a pair for a third server", listOf(t, server("r", "root", 1), server("third", "www", 2)), request(server("w", "deploy", 1, 2)),
+			store{fp(1): pair("r", 1)}.keys, "r, w share only some host keys, so third would get the transfer keys of a server with which it shares none. One machine: enroll both together."},
+		{"replaces half of the keys of a server that is not on the card", listOf(t, server("r", "root", 1, 2)),
+			withKeys(request(server("w", "deploy", 1)), 0, 2), store{fp(1): pair("r", 1), fp(2): pair("r", 1)}.keys, splits("w", "r")},
+		{"drops half of them", listOf(t, server("r", "root", 1, 2)), request(server("w", "deploy", 2, 3)),
+			store{fp(1): pair("r", 1), fp(2): pair("r", 1), fp(3): pair("w", 2)}.keys, splits("w", "r")},
+		{"gives it keys under half of its host keys", listOf(t, server("r", "root", 1, 2)),
+			withKeys(request(server("w", "deploy", 1)), 0, 1), none, splits("w", "r")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			card, after, err := Enroll(c.l, c.req, c.keys, nil, nil)
@@ -205,6 +228,8 @@ func TestEnrollLineConflicts(t *testing.T) {
 	mustEnroll(t, many, request(server("s00000", "deploy", 9)), none)
 	tooMany.Servers = tooMany.Servers[:ap.MaxEnrollServers]
 	mustEnroll(t, l, tooMany, none)
+	// Two pairs from before stay, as long as the card doesn't touch them.
+	mustEnroll(t, listOf(t, server("r", "root", 1, 2)), withKeys(request(server("w", "deploy", 3)), 0, 1), store{fp(1): pair("r", 1), fp(2): pair("r", 2)}.keys)
 	// The same transfer keys for both accounts of a machine are no conflict.
 	mustEnroll(t, l, withKeys(withKeys(request(server("a", "deploy", 9), server("b", "root", 9)), 0, 1), 1, 1), none)
 
@@ -283,8 +308,49 @@ func TestEnrollTurnOnNamesWhatStops(t *testing.T) {
 		recent = append(recent, target(1, fmt.Sprintf("s%d", i), "root", 100+i))
 	}
 	card, _, _ = Enroll(List{}, turnOn(request(server("web", "deploy", 1))), nil, recent, nil)
+	if card.Misnamed != nil {
+		t.Errorf("misnamed %q", card.Misnamed)
+	}
 	if len(card.StopsWorking) != 10 || card.StopsWorking[0] != "s0" || card.StopsWorking[9] != "s9" || card.StopsMore != 3 {
 		t.Errorf("stops %q and %d more", card.StopsWorking, card.StopsMore)
+	}
+}
+
+// A name that the new list has for another server stops a request too, and the
+// removal of a gate as well. Enrolling doesn't help there.
+func TestEnrollTurnOnNamesWhatIsMisnamed(t *testing.T) {
+	t.Parallel()
+	web, db := server("web", "deploy", 1), server("db", "deploy", 2)
+	recent := []Target{
+		target(1, "web", "deploy", 2),
+		target(1, "WEB", "deploy", 50),
+		target(1, "db", "deploy", 2),
+		removal(target(1, "db", "deploy", 51)),
+		target(1, "other", "deploy", 1),
+		target(1, "gone", "deploy", 50),
+	}
+	card, after, err := Enroll(List{}, turnOn(request(web, db)), nil, recent, nil)
+	if err != nil || !slices.Equal(card.Misnamed, []string{"web", "db"}) || card.MisnamedMore != 0 || !slices.Equal(card.StopsWorking, []string{"gone"}) {
+		t.Errorf("misnamed %q, stops %q (%v)", card.Misnamed, card.StopsWorking, err)
+	}
+	// The card says it of exactly the requests that are refused from then on.
+	for i, refused := range []bool{true, true, false, true, false, true} {
+		if _, err := Lookup(after, recent[i:i+1]); (err != nil) != refused {
+			t.Errorf("request %d: %v", i, err)
+		}
+	}
+	var req ap.EnrollServers
+	recent = nil
+	for i := range 12 {
+		name := fmt.Sprintf("s%d", i)
+		req.Servers = append(req.Servers, ap.EnrollServer{ServerEntry: server(name, "deploy", 100+i)})
+		recent = append(recent, target(1, name, "deploy", 101+i))
+	}
+	if card, _, err = Enroll(List{}, turnOn(req), nil, recent, nil); err != nil || len(card.Misnamed) != 10 || card.MisnamedMore != 2 {
+		t.Errorf("misnamed %q and %d more (%v)", card.Misnamed, card.MisnamedMore, err)
+	}
+	if card, _, err = Enroll(List{On: true}, turnOn(req), nil, recent, nil); err != nil || card.Misnamed != nil {
+		t.Errorf("checks are on already: misnamed %q (%v)", card.Misnamed, err)
 	}
 }
 
@@ -327,8 +393,8 @@ func TestEnrollSaysWhatEnds(t *testing.T) {
 		many = append(many, open(off(l), false, target(1, fmt.Sprintf("s%d", i), "root", 100+i)))
 	}
 	card, _, _ := Enroll(off(l), turnOn(request(web)), nil, nil, many)
-	if card.EndsRequests != 12 || len(card.EndsNames) != 10 {
-		t.Errorf("ends %d requests, %q", card.EndsRequests, card.EndsNames)
+	if card.EndsRequests != 12 || len(card.EndsNames) != 10 || card.EndsMore != 2 {
+		t.Errorf("ends %d requests, %q and %d more", card.EndsRequests, card.EndsNames, card.EndsMore)
 	}
 }
 
@@ -340,6 +406,11 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 	bare, brings := request(web), withKeys(request(web), 0, 1)
 	uses := func(label string) ap.EnrollEffect {
 		return ap.EnrollEffect{XferKeys: "uses", XferLabel: label, UsesBoxPub: pair("", 1).BoxPub, UsesIDPub: pair("", 1).IDPub}
+	}
+	from := func(name string) ap.EnrollEffect { e := uses(""); e.XferFrom = name; return e }
+	reaches := func(e ap.EnrollEffect, names ...string) ap.EnrollEffect { e.XferServers = names; return e }
+	dropsOld := func(others ...string) ap.EnrollEffect {
+		return ap.EnrollEffect{XferKeys: "drops", XferOldAccount: true, XferServers: others}
 	}
 	for _, c := range []struct {
 		name       string
@@ -361,10 +432,25 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 		{"different identity keys only", List{}, bare, store{fp(1): pair("web", 1), fp(2): {"web", pair("", 1).BoxPub, "id k2"}}, ap.EnrollEffect{XferKeys: "drops"}, true},
 		{"listed and settled", listed, bare, store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, ap.EnrollEffect{}, false},
 		{"settled under the other account's name", listed, bare, store{fp(1): pair("web-root", 1), fp(2): pair("web", 1)}, ap.EnrollEffect{}, false},
-		{"listed, one host key without keys", listed, bare, store{fp(1): pair("web", 1)}, uses(""), false},
+		{"listed, one host key without keys", listed, bare, store{fp(1): pair("web", 1)}, reaches(uses(""), "web-root"), true},
+		{"not listed, one host key without keys", List{}, bare, store{fp(1): pair("web", 1)}, uses(""), false},
+		{"listed, and brings the first keys", listed, brings, store{}, reaches(ap.EnrollEffect{XferKeys: "adds"}, "web-root"), true},
+		{"more host keys", listOf(t, server("web", "deploy", 1)), bare, store{fp(1): pair("web", 1)}, uses(""), true},
+		{"of another account that is listed", listOf(t, root), bare, store{fp(1): pair("web-root", 1), fp(2): pair("WEB-ROOT", 1)}, ap.EnrollEffect{}, false},
+		{"of another account that is listed, one host key without keys", listOf(t, root), bare, store{fp(2): pair("web-root", 1)}, reaches(from("web-root"), "web-root"), true},
+		{"of another account with fewer host keys", listOf(t, server("web-root", "root", 1)), bare, store{fp(1): pair("web-root", 1)}, from("web-root"), true},
+		{"of another account, and brings its own", listOf(t, root), brings, store{fp(1): pair("web-root", 2), fp(2): pair("web-root", 2)}, reaches(ap.EnrollEffect{XferKeys: "replaces"}, "web-root"), true},
 		{"listed, under another label", listed, bare, store{fp(1): pair("staging", 1), fp(2): pair("staging", 1)}, uses("staging"), true},
 		{"settled, but not listed", List{}, bare, store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, uses(""), false},
 		{"renamed", listed, request(server("front", "deploy", 1, 2)), store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, uses("web"), true},
+		{"other account", listOf(t, server("web", "old", 1)), bare, store{fp(1): pair("WEB", 1)}, dropsOld(), true},
+		{"other account, a second one is listed", listOf(t, server("web", "old", 1, 2), root), bare, store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, dropsOld("web-root"), true},
+		{"other account, and brings its keys", listOf(t, server("web", "old", 1)), brings, store{fp(1): pair("web", 2)}, ap.EnrollEffect{XferKeys: "replaces"}, true},
+		{"other account, no keys there", listOf(t, server("web", "old", 1)), bare, store{}, ap.EnrollEffect{}, false},
+		{"other account, different pairs", listOf(t, server("web", "old", 1)), bare, store{fp(1): pair("web", 1), fp(2): pair("web", 2)}, ap.EnrollEffect{XferKeys: "drops"}, true},
+		{"other account, keys of the second one", listOf(t, server("web", "old", 1, 2), root), bare, store{fp(1): pair("web-root", 1), fp(2): pair("web-root", 1)}, ap.EnrollEffect{}, false},
+		{"other account, keys under a third name", listOf(t, server("web", "old", 1)), bare, store{fp(1): pair("staging", 1)}, uses("staging"), true},
+		{"other account on another machine", listOf(t, server("web", "old", 3)), bare, store{fp(1): pair("web", 1)}, uses(""), true},
 	} {
 		l := c.l
 		l.On = false
@@ -374,9 +460,13 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 			continue
 		}
 		e := *card.Servers[0].Effect
-		got := ap.EnrollEffect{XferKeys: e.XferKeys, XferLabel: e.XferLabel, UsesBoxPub: e.UsesBoxPub, UsesIDPub: e.UsesIDPub}
-		if !reflect.DeepEqual(got, c.want) || Suspicious(got) != c.suspicious {
-			t.Errorf("%s: %+v, suspicious %v", c.name, got, Suspicious(got))
+		got := ap.EnrollEffect{XferKeys: e.XferKeys, XferLabel: e.XferLabel, XferFrom: e.XferFrom, UsesBoxPub: e.UsesBoxPub, UsesIDPub: e.UsesIDPub, XferServers: e.XferServers, XferOldAccount: e.XferOldAccount}
+		alone := got // without what else is suspicious in the line
+		if alone.Changes = []string{ap.ChangeSame}; e.Changes[0] == ap.ChangeNew {
+			alone.Changes[0] = ap.ChangeNew
+		}
+		if !reflect.DeepEqual(got, c.want) || Suspicious(alone) != c.suspicious {
+			t.Errorf("%s: %+v, suspicious %v", c.name, got, Suspicious(alone))
 		}
 		// What is saved is settled: the signer doesn't ask for it again.
 		c.there.save(card)
@@ -405,11 +495,12 @@ func TestLookupSeesTransferKeys(t *testing.T) {
 	if !differs(web) || !differs(root) {
 		t.Fatal("keys under another label must count as a difference")
 	}
-	card, l := mustEnroll(t, l, turnOn(request(web, root)), there.keys)
-	for _, line := range card.Servers {
-		if line.Effect.XferKeys != "uses" || line.Effect.XferLabel != "staging" {
-			t.Errorf("%s: %+v", line.Name, line.Effect)
-		}
+	// They belong to one of the two, and a person has to say which.
+	_, _, err := Enroll(l, turnOn(request(web, root)), there.keys, nil, nil)
+	wantRefusal(t, err, ap.RefusalEnroll)
+	card, l := mustEnroll(t, l, turnOn(request(web)), there.keys)
+	if e := card.Servers[0].Effect; e.XferKeys != "uses" || e.XferLabel != "staging" {
+		t.Errorf("web: %+v", e)
 	}
 	there.save(card)
 	if _, _, _, d, _ := Answer(l, there.keys, web); d {
@@ -553,5 +644,55 @@ func TestEnrollSecondAccountBringsKeys(t *testing.T) {
 				t.Errorf("%s: %s still differs after the approval", name, line.Name)
 			}
 		}
+	}
+}
+
+// After an account change nothing is left of the old account's keys, and once
+// the new account's are registered there is nothing to ask for.
+func TestEnrollOtherAccountDropsTheOldKeys(t *testing.T) {
+	t.Parallel()
+	other := pair("other", 3)
+	there := store{fp(1): pair("web", 1), fp(2): pair("web", 1), fp(9): other}
+	now := server("web", "www", 1, 2)
+	card, after := mustEnroll(t, listOf(t, server("web", "deploy", 1, 2)), request(now), there.keys)
+	if got, want := SavedKeys(card), (map[string]XferKeys{fp(1): {}, fp(2): {}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("saves %v, want %v", got, want)
+	}
+	there.save(card)
+	if want := (store{fp(9): other}); !reflect.DeepEqual(there, want) {
+		t.Errorf("left are %v, want %v", there, want)
+	}
+	there[fp(1)], there[fp(2)] = pair("web", 2), pair("web", 2)
+	if _, _, _, differs, _ := Answer(after, there.keys, now); differs {
+		t.Error("the new account's own keys differ")
+	}
+}
+
+// A line that takes another account's keys saves them under that account's name,
+// also for a host key that the account doesn't have. A third server with that
+// host key stays settled: its keys are the same.
+func TestEnrollLeavesAThirdServerSettled(t *testing.T) {
+	t.Parallel()
+	w, n := server("w", "deploy", 2, 3), server("n", "www", 1, 3, 4)
+	l := listOf(t, server("r", "root", 1, 2), w)
+	there := store{fp(1): pair("r", 1), fp(2): pair("w", 1), fp(3): pair("w", 1)}
+	card, after := mustEnroll(t, l, request(n), there.keys)
+	there.save(card)
+	if got := there[fp(3)]; got != pair("r", 1) {
+		t.Fatalf("n's card leaves %+v: the test proves nothing", got)
+	}
+	for _, e := range after.Entries {
+		if _, _, _, differs, _ := Answer(after, there.keys, e); differs {
+			t.Errorf("%s differs after the card for n", e.Name)
+		}
+		_, _, err := Enroll(after, request(e), there.keys, nil, nil)
+		if msg := wantRefusal(t, err, ap.RefusalEnroll); !strings.Contains(msg, "exactly like this already") {
+			t.Errorf("%s: %s", e.Name, msg)
+		}
+	}
+	// A name that nobody on the list has still needs a check.
+	there[fp(3)] = pair("staging", 1)
+	if _, _, _, differs, _ := Answer(after, there.keys, w); !differs {
+		t.Error("w is settled with keys under a third name")
 	}
 }

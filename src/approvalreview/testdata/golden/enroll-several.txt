@@ -1,5 +1,5 @@
 === buttons: ✓ DIFFERENT HOST KEY, CHECKS ON: enroll 5 servers | ✗ Deny
-=== part 1/1 (3548 bytes)
+=== part 1/1 (3551 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 5fac83c75b660f53
 ENROLL 5 SERVERS on your signer's list:
@@ -7,7 +7,7 @@ ENROLL 5 SERVERS on your signer's list:
 ADDS transfer keys for backup-1.
 NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)
 NO CHANGE: cache-1
-Check the keys in the parts above. On each server's own console, not over SSH, run:
+Check the keys in each server's part. On each server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
 CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
@@ -65,13 +65,13 @@ sshgate-xfer-box-x25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 sshgate-xfer-id-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
 It must print exactly these two keys. If not, tap Deny.
-=== decision card, preparing (1396 bytes)
+=== decision card, preparing (1399 bytes)
 ENROLL 5 SERVERS on your signer's list:
 ⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
 ADDS transfer keys for backup-1.
 NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)
 NO CHANGE: cache-1
-Check the keys in the parts above. On each server's own console, not over SSH, run:
+Check the keys in each server's part. On each server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
 CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
@@ -89,13 +89,13 @@ AI advisory: preparing. Approve appears once it is ready or unavailable.
 
 ENROLL 5 SERVERS on your signer's list:
 ⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
-=== decision card, ready (1413 bytes)
+=== decision card, ready (1416 bytes)
 ENROLL 5 SERVERS on your signer's list:
 ⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
 ADDS transfer keys for backup-1.
 NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)
 NO CHANGE: cache-1
-Check the keys in the parts above. On each server's own console, not over SSH, run:
+Check the keys in each server's part. On each server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
 CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
@@ -126,7 +126,7 @@ ENROLL 5 SERVERS on your signer's list:
     "ADDS transfer keys for backup-1.",
     "NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)",
     "NO CHANGE: cache-1",
-    "Check the keys in the parts above. On each server's own console, not over SSH, run:",
+    "Check the keys in each server's part. On each server's own console, not over SSH, run:",
     "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
     "The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.",
     "CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.",

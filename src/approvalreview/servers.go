@@ -70,10 +70,11 @@ func setLines(v *View, s ReviewSnapshot) {
 		}
 		return
 	}
-	for d.names = 0; !show(d) && d.warnings > 0; {
+	// A repeated warning stands on top too, a name that is cut nowhere else.
+	for !show(d) && d.warnings > 0 {
 		d.warnings--
 	}
-	for d.names = all.names; !show(d) && d.names > 0; {
+	for !show(d) && d.names > 0 {
 		d.names--
 	}
 }
@@ -116,11 +117,11 @@ func serverLines(s ReviewSnapshot, d detail, cut int) []string {
 	switch rest := len(calls) - d.calls; {
 	case rest <= 0:
 	case rest == 1:
-		lines = append(lines, "⚠️ and 1 more name differs, see the parts above.")
+		lines = append(lines, "⚠️ and 1 more name differs, see the parts.")
 	case d.calls == 0:
-		lines = append(lines, fmt.Sprintf("⚠️ %d names differ, see the parts above.", rest))
+		lines = append(lines, fmt.Sprintf("⚠️ %d names differ, see the parts.", rest))
 	default:
-		lines = append(lines, fmt.Sprintf("⚠️ and %d more names differ, see the parts above.", rest))
+		lines = append(lines, fmt.Sprintf("⚠️ and %d more names differ, see the parts.", rest))
 	}
 	return lines
 }
@@ -138,7 +139,7 @@ func uncheckedLine(called []string, d detail, cut int) string {
 	}
 	names := cutNames(quoted, cut)
 	if cut == 0 && d.hidden > 0 {
-		names = fmt.Sprintf("%s and %d more, see the parts above", strings.Join(quoted[:len(quoted)-d.hidden], ", "), d.hidden)
+		names = fmt.Sprintf("%s and %d more, see the parts", strings.Join(quoted[:len(quoted)-d.hidden], ", "), d.hidden)
 	}
 	return lineNamesOff + " The requesting machine calls them " + names + "."
 }

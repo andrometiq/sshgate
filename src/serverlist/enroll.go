@@ -8,15 +8,6 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 )
 
-// XferKeys are the transfer keys that the signer keeps for one host key.
-type XferKeys struct{ Label, BoxPub, IDPub string }
-
-func (k XferKeys) samePair(o XferKeys) bool { return k.BoxPub == o.BoxPub && k.IDPub == o.IDPub }
-
-// Keys looks up the transfer keys of a host key. A nil Keys means that this
-// signer keeps none.
-type Keys func(fingerprint string) (XferKeys, bool)
-
 // OpenRecord is a request or a live grant that a change of the list can end.
 type OpenRecord struct {
 	Grant   bool
@@ -53,19 +44,29 @@ func Enroll(l List, req ap.EnrollServers, keys Keys, recent []Target, open []Ope
 		return ap.EnrollServers{}, List{}, ap.RefuseListUnusable()
 	}
 
-	changes := !l.On && req.TurnOn
-	for i := range card.Servers {
-		line := &card.Servers[i]
-		line.Effect = effect(l, after, card.Servers, i, replaced[i], keys)
-		changes = changes || line.Effect.XferKeys != "" || line.Effect.Changes[0] != ap.ChangeSame
+	before := make([]ap.ServerEntry, len(card.Servers))
+	for i, old := range replaced {
+		if old >= 0 {
+			before[i] = l.Entries[old]
+		}
+		card.Servers[i].Effect = effect(l, card.Servers, i, old)
 	}
+	if keys != nil {
+		x := xferCard{after, card.Servers, before, keys, map[string]int{}}
+		if refusal := x.fill(); refusal != nil {
+			return ap.EnrollServers{}, List{}, refusal
+		}
+		if refusal := x.nameServers(); refusal != nil {
+			return ap.EnrollServers{}, List{}, refusal
+		}
+	}
+	changes := !l.On && req.TurnOn || slices.ContainsFunc(card.Servers, func(line ap.EnrollServer) bool {
+		return line.Effect.XferKeys != "" || line.Effect.Changes[0] != ap.ChangeSame
+	})
 	if !changes {
 		return ap.EnrollServers{}, List{}, refuseLines(card.Servers, func(names, are string) string {
 			return names + are + " on the signer's list exactly like this already. There is nothing to approve."
 		})
-	}
-	if refusal := oneResultPerKey(card.Servers, keys); refusal != nil {
-		return ap.EnrollServers{}, List{}, refusal
 	}
 
 	switch {
@@ -73,11 +74,11 @@ func Enroll(l List, req ap.EnrollServers, keys Keys, recent []Target, open []Ope
 		card.Checks = ap.ChecksOn
 	case req.TurnOn:
 		card.Checks = ap.ChecksTurnsOn
-		card.StopsWorking, card.StopsMore = stops(after, recent)
+		card.StopsWorking, card.StopsMore, card.Misnamed, card.MisnamedMore = stops(after, recent)
 	default:
 		card.Checks = ap.ChecksStaysOff
 	}
-	card.EndsGrants, card.EndsRequests, card.EndsNames = ends(l, after, open)
+	card.EndsGrants, card.EndsRequests, card.EndsNames, card.EndsMore = ends(l, after, open)
 	return card, after, nil
 }
 
@@ -149,42 +150,39 @@ func find(l List, e ap.ServerEntry) (byKey []int, byName int) {
 	return byKey, byName
 }
 
-// effect describes line i, which replaces entry old of l, or none (-1).
-func effect(l, after List, lines []ap.EnrollServer, i, old int, keys Keys) *ap.EnrollEffect {
+// effect describes line i, which replaces entry old of l, or none (-1). It
+// leaves out the transfer keys.
+func effect(l List, lines []ap.EnrollServer, i, old int) *ap.EnrollEffect {
 	line := lines[i]
 	var e ap.EnrollEffect
-	listed := false
 	if old < 0 {
 		e.Changes = []string{ap.ChangeNew}
 	} else {
 		was := clone(l.Entries[old])
-		listed = was.Account == line.Account && shareKey(was, line.ServerEntry)
 		if e.Changes = changes(was, line.ServerEntry); len(e.Changes) == 0 {
 			e.Changes = []string{ap.ChangeSame}
 		} else {
 			e.Was = &was
 		}
 	}
-	shares := func(o ap.ServerEntry) {
+	compare := func(o ap.ServerEntry) {
 		if o.Account != line.Account && shareKey(o, line.ServerEntry) {
 			e.SharesKeyWith = addName(e.SharesKeyWith, o.Name)
 		}
+		if looksLike(o.Name, line.Name) {
+			e.LooksLike = addName(e.LooksLike, o.Name)
+		}
 	}
 	for j, o := range l.Entries {
-		if j == old {
-			continue
-		}
-		shares(o)
-		if looksLike(o.Name, line.Name) {
-			e.LooksLike = append(e.LooksLike, o.Name)
+		if j != old {
+			compare(o)
 		}
 	}
 	for j, o := range lines {
 		if j != i {
-			shares(o.ServerEntry)
+			compare(o.ServerEntry)
 		}
 	}
-	xferEffect(&e, after, line, listed, keys)
 	return &e
 }
 
@@ -208,128 +206,40 @@ func changes(was, now ap.ServerEntry) []string {
 	return out
 }
 
-// xferEffect says what an approval does to the transfer keys of line. All host
-// keys of a server must hold the same keys, under a name that l has for them:
-// else a second host key could carry somebody else's keys, or old ones. listed
-// says that the line's server was on the list before.
-func xferEffect(e *ap.EnrollEffect, l List, line ap.EnrollServer, listed bool, keys Keys) {
-	if keys == nil {
-		return
-	}
-	var found []XferKeys
-	settled := listed // every host key has keys, under the name of an entry that has it
-	for _, fp := range line.Fingerprints {
-		k, ok := keys(fp)
-		if ok {
-			found = append(found, k)
-		}
-		settled = settled && ok && hasName(matches(l, Target{Fingerprint: fp, ByFingerprint: true}), k.Label)
-	}
-	differs := func(pair XferKeys) bool {
-		return slices.ContainsFunc(found, func(k XferKeys) bool { return !k.samePair(pair) })
-	}
-	switch {
-	case line.BoxPub != "":
-		e.XferKeys = ap.XferAdds
-		if differs(XferKeys{BoxPub: line.BoxPub, IDPub: line.IDPub}) {
-			e.XferKeys = ap.XferReplaces
-		}
-	case len(found) == 0:
-	case differs(found[0]):
-		e.XferKeys = ap.XferDrops
-	case !settled:
-		e.XferKeys, e.UsesBoxPub, e.UsesIDPub = ap.XferUses, found[0].BoxPub, found[0].IDPub
-		for _, k := range found {
-			if !sameName(k.Label, line.Name) {
-				// An empty label must not read as the line's own name.
-				if e.XferLabel = ap.CalledAs(k.Label); e.XferLabel == "" {
-					e.XferLabel = "?"
-				}
-				break
-			}
-		}
-	}
-}
-
-// oneResultPerKey refuses a card on which two accounts of one machine leave
-// different transfer keys under a shared host key: only one of them can be
-// saved, and the card would be wrong about the other. The same goes for a line
-// without an effect of its own, if another line changes only some of its host
-// keys.
-func oneResultPerKey(lines []ap.EnrollServer, keys Keys) *ap.Refusal {
-	if keys == nil {
-		return nil
-	}
-	type result struct {
-		XferKeys
-		line string
-	}
-	results := map[string]result{}
-	refuse := func(a, b string) *ap.Refusal {
-		return refuseEnroll("%s, %s have the same host key but different transfer keys. Enroll only one.", a, b)
-	}
-	for _, line := range lines {
-		r := result{line: line.Name}
-		switch line.Effect.XferKeys {
-		case "":
-			continue
-		case ap.XferAdds, ap.XferReplaces:
-			r.BoxPub, r.IDPub = line.BoxPub, line.IDPub
-		case ap.XferUses:
-			r.BoxPub, r.IDPub = line.Effect.UsesBoxPub, line.Effect.UsesIDPub
-		}
-		for _, fp := range line.Fingerprints {
-			if other, ok := results[fp]; ok && !other.samePair(r.XferKeys) {
-				return refuse(other.line, r.line)
-			}
-			results[fp] = r
-		}
-	}
-	for _, line := range lines {
-		if line.Effect.XferKeys != "" {
-			continue // every host key of it gets the same result
-		}
-		var one *XferKeys
-		changedBy := ""
-		for _, fp := range line.Fingerprints {
-			now, _ := keys(fp)
-			if r, ok := results[fp]; ok {
-				now, changedBy = r.XferKeys, r.line
-			}
-			if one == nil {
-				one = &now
-			} else if !one.samePair(now) && changedBy != "" {
-				return refuse(changedBy, line.Name)
-			}
-		}
-	}
-	return nil
-}
-
 // stops names the servers of recent requests that the list doesn't have, one
-// place per host key and account.
-func stops(after List, recent []Target) (names []string, more int) {
+// place per host key and account, and the names that the requests use for
+// another server than the list does. Enrolling helps only the first.
+func stops(after List, recent []Target) (names []string, more int, misnamed []string, misnamedMore int) {
 	type server struct{ fingerprint, account string }
-	seen := map[server]bool{}
+	seen, seenName := map[server]bool{}, map[string]bool{}
 	for _, t := range recent {
-		s := server{t.Fingerprint, t.Account}
+		s, entries := server{t.Fingerprint, t.Account}, matches(after, t)
+		switch {
+		case takenByAnother(after, t.Name, entries):
+			if name := lower(t.Name); !seenName[name] {
+				seenName[name] = true
+				misnamed, misnamedMore = shown(misnamed, misnamedMore, ap.CalledAs(t.Name))
+			}
 		// The removal of a gate stays allowed.
-		if t.RemovesGate || seen[s] || len(matches(after, t)) > 0 {
-			continue
+		case !t.RemovesGate && !seen[s] && len(entries) == 0:
+			seen[s] = true
+			names, more = shown(names, more, ap.CalledAs(t.Name))
 		}
-		seen[s] = true
-		if len(names) == ap.MaxEnrollNames {
-			more++
-			continue
-		}
-		names = append(names, ap.CalledAs(t.Name))
 	}
-	return names, more
+	return names, more, misnamed, misnamedMore
+}
+
+// shown adds a name to those on the card, or counts it if they are full.
+func shown(names []string, more int, name string) ([]string, int) {
+	if len(names) == ap.MaxEnrollNames {
+		return names, more + 1
+	}
+	return append(names, name), more
 }
 
 // ends counts the open records that no longer hold once the list is after, and
 // names their servers: by the list's names, or by the client's if it has none.
-func ends(l, after List, open []OpenRecord) (grants, requests int, names []string) {
+func ends(l, after List, open []OpenRecord) (grants, requests int, names []string, more int) {
 	for _, r := range open {
 		if Holds(after, r.Check, r.Targets) == nil {
 			continue
@@ -352,7 +262,8 @@ func ends(l, after List, open []OpenRecord) (grants, requests int, names []strin
 			}
 		}
 	}
-	return grants, requests, names[:min(len(names), ap.MaxEnrollNames)]
+	room := min(len(names), ap.MaxEnrollNames)
+	return grants, requests, names[:room], len(names) - room
 }
 
 // Answer says how the list knows a server that a client describes. differs and
@@ -383,9 +294,12 @@ func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, 
 			differs = true
 		}
 	}
-	var xfer ap.EnrollEffect
-	xferEffect(&xfer, l, ap.EnrollServer{ServerEntry: e}, true, keys)
-	return true, listedAs, nameTaken, differs || xfer.XferKeys != "", details
+	if keys != nil {
+		line := ap.EnrollServer{ServerEntry: e, Effect: &ap.EnrollEffect{}}
+		x := xferCard{l, []ap.EnrollServer{line}, []ap.ServerEntry{old}, keys, map[string]int{}}
+		differs = x.fill() != nil || line.Effect.XferKeys != "" || differs
+	}
+	return true, listedAs, nameTaken, differs, details
 }
 
 // SameEffect reports whether an enrollment worked out again still changes what
@@ -402,12 +316,13 @@ func SameEffect(card, now ap.EnrollServers) bool {
 }
 
 // Suspicious reports whether a line can be an attack and needs a second look.
-// Other transfer keys for a known server are one: whoever holds them could read
-// what is sent to it.
+// Other transfer keys for a server on the list are one: whoever holds them can
+// read what is sent to it.
 func Suspicious(e ap.EnrollEffect) bool {
 	return slices.Contains(e.Changes, ap.ChangeHostKey) || slices.Contains(e.Changes, ap.ChangeRenamed) ||
 		slices.Contains(e.Changes, ap.ChangeHostKeys) || len(e.SharesKeyWith) > 0 || len(e.LooksLike) > 0 ||
-		(e.XferKeys == ap.XferUses && e.XferLabel != "") || e.XferKeys == ap.XferReplaces || e.XferKeys == ap.XferDrops
+		e.XferKeys == ap.XferReplaces || e.XferKeys == ap.XferDrops || e.XferLabel != "" || e.XferFrom != "" || len(e.XferServers) > 0 ||
+		e.XferKeys != "" && !slices.Contains(e.Changes, ap.ChangeNew)
 }
 
 // refuseEnroll's args are numbers and names that ValidServerName accepts. With

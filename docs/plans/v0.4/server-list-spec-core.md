@@ -26,7 +26,8 @@ works out goes in through `FreezeInputs`, as for transfer keys (`src/approvalpla
   has 1..32 lines, a list up to 1024 entries. Requests keep the looser `ValidFingerprint` (`bounds.go:196-199`).
 - **Look-alike:** two different names whose folded forms are equal. Folding, in this order: lower case; drop `.` `_` `@`
   `-` `:`; `0`→`o`; `1` `i`→`l`; `5`→`s`; `8`→`b`; `2`→`z`; `rn`→`m`; `vv`→`w`. So `web1`, `web-1` and `web.1` warn,
-  `web-1` and `web-2` don't. It never refuses. A line is compared with the names on the list, not with other lines.
+  `web-1` and `web-2` don't. It never refuses. A line is compared with the names on the list and with the other lines:
+  the first card is where most names enter the list.
 - Tests: `TestServerEntryBounds`, `TestServerNameGrammar`, `TestListValidateUnique`, `TestLooksLike`.
 ### 1.3 Lookup
 `Lookup` takes the list and the targets of one request. A target is a signed step, a grant, one end of a transfer, or a
@@ -53,8 +54,8 @@ key registration; never an unsigned read. While the rule is off it returns nothi
   `TestLookupMismatchBeatsRemoval`, `TestLookupNamesEveryFailure`, `TestTargets` (every kind),
   `TestOlderSignTakesNetOnly`.
 ### 1.4 What an enrollment changes
-Every line is compared with the list as it is, never with another line. `byKey` is the entry that shares a fingerprint
-and the account. `byName` is the entry with that name.
+Every line is compared with the list as it is. Other lines count only for look-alikes, shared host keys and transfer
+keys (2.7). `byKey` is the entry that shares a fingerprint and the account. `byName` is the entry with that name.
 | `byKey` | `byName` | Change |
 |---|---|---|
 | none | none | `new` |
@@ -67,15 +68,16 @@ and the account. `byName` is the entry with that name.
   `shares_key_with`: a fingerprint is also under another account, on the list or on this card.
 - A line whose name is on the list in another case takes the list's spelling, so that is no change. `was` is left out if
   nothing in the entry changes.
-- **Suspicious:** `host_key`, `renamed`, `host_keys`, `shares_key_with`, `looks_like`, and three effects on transfer
-  keys (2.7): `uses` under another label, `replaces` and `drops`.
+- **Suspicious:** `host_key`, `renamed`, `host_keys`, `shares_key_with`, `looks_like`, and these effects on transfer
+  keys (2.7): `replaces`, `drops`, `uses` under another label, any effect on a server that was on the list already, and
+  any effect that reaches another server.
 - A clone with a listed machine's key and account looks like a rename. The card says what to do; the client leaves such
   a line out if `servers.json` still has both names.
 - **Conflicts between lines refuse the whole card** (`enroll_refused`, naming the lines): the same name twice; a shared
-  fingerprint with the same account; two lines that touch one entry; two accounts with one fingerprint whose effects
-  (2.7) leave different transfer keys under it, or under the host keys of either: only one pair can be saved. Also
-  refused: a line that matches two entries, a list over 1024, and a card that changes nothing and doesn't turn the rule
-  on. An effect on transfer keys (2.7) is a change too.
+  fingerprint with the same account; two lines that touch one entry; two lines that leave different transfer keys under
+  one fingerprint, or that both claim the pair stored there (2.7). Also refused: a card that splits the transfer keys of
+  a server, on the card or not (2.7), a line that matches two entries, a list over 1024, and a card that changes nothing
+  and doesn't turn the rule on. An effect on transfer keys (2.7) is a change too.
 - Tests: `TestEnrollChanges` (each row), `TestEnrollLineConflicts`, `TestEnrollNothingToDo`, `TestEnrollClone`.
 ### 1.5 "The list still says what the card showed"
 - While the rule is on, the plan carries `server_check`: per target the names shown, and one digest over each target's
@@ -92,8 +94,8 @@ and the account. `byName` is the entry with that name.
 - Tests: `TestServerCheckDigestGolden`, `TestHoldsAfterEachChange`, `TestHoldsAddressChangeKeepsApproval`,
   `TestHoldsRuleTurnedOn`, `TestListChangeEndsPendingApprovedAndGrant`, `TestNoSignatureAfterRemoval`.
 - **What an enrollment ends** goes on its card: `Enroll` runs `Holds` with the new list over the open v2 records and
-  counts the live grants and open requests that fail. A hint, not compared at the tap. Test: `TestEnrollSaysWhatEnds`
-  (turn-on, change, none).
+  counts the live grants and open requests that fail, and the servers whose names don't fit (`ends_more`). A hint, not
+  compared at the tap. Tests: `TestEnrollSaysWhatEnds` (turn-on, change, none), `TestEnrollSaysWhatElseEnds`.
 
 ## 2. The wire
 ### 2.1 The kind `enroll_servers`
@@ -125,8 +127,10 @@ The payload in a draft, wrapped here for reading (one line on the wire):
 - `turn_on` turns the rule on. The client sets it on its last card, sent when the earlier ones are applied.
 - The plan adds `effect` to each line, `checks` (`on`, `turns_on`, `stays_off`) and what ends (1.5). A turn-on card gets
   `stops_working` (10 names at most) and `stops_more`: servers of recent **approved** v2 requests that are not on the
-  list, newest first, one place per fingerprint and account. A draft that sets one of the signer's fields is refused.
-  Test: `TestEnrollTurnOnNamesWhatStops` (no pending or denied record).
+  list, newest first, one place per fingerprint and account. It also gets `misnamed` (10 at most) and `misnamed_more`:
+  names in those requests that the new list has for another server. Such a request is refused from then on
+  (`server_name_mismatch`), and enrolling doesn't help. A draft that sets one of the signer's fields is refused. Tests:
+  `TestEnrollTurnOnNamesWhatStops` (no pending or denied record), `TestEnrollNamesWhatIsMisnamed`.
 - The plan must hold the draft's lines, apart from what the signer works out: the case of a name (a listed server keeps
   its spelling) and transfer keys that are already stored. Test: `TestSubmitComparesEnrollment`.
 - The other server names on one card, or in one `server_check`, are 256 at most in total (`MaxCardNames`), or the record
@@ -139,9 +143,9 @@ The payload in a draft, wrapped here for reading (one line on the wire):
 1. The deciding vote commits, as for every kind.
 2. Under the same lock (hosted: in the same transaction) the signer runs `Enroll` again on the current list and transfer
    keys, and compares the lines, their effects and `checks` with the card (`SameEffect`).
-3. Different: nothing is applied, outcome `failed`, `list_changed`. Same: it saves the transfer keys, then the list,
-   then commits `applied`. A save that fails gives `failed`, `write_failed`. If the list is saved and the outcome can't
-   be committed, the local engine stops (signers 2.3).
+3. Different: nothing is applied, outcome `failed`, `list_changed`. Same: it saves the transfer keys (2.7), then the
+   list, then commits `applied`. A save that fails gives `failed`, `write_failed`. If the list is saved and the outcome
+   can't be committed, the local engine stops (signers 2.3).
 - `EnrollDone`, a core command like `AssistDone` (`src/approvalplan/apply.go:73-78`), fills a write-once slot and emits
   one event; `outboxFixedEvents` (`record.go:57-62`) and the reserved size grow. The answer to the deciding vote carries
   the outcome in `Answer.Enrollment`, never in `Reason`: a reason there means that the tap was refused. A second
@@ -205,7 +209,12 @@ server_list_changed: the signer's list changed after this request was made. Noth
 server_list_unusable: the signer can't read its server list, so it signs nothing. A person must repair it there.
 client_too_old: this client is too old for the signer's server list. Nothing was signed. A person must update it.
 enroll_refused: web-1, web-2 have the same host key and account. Give one its own host keys, or enroll only one.
+enroll_refused: web-1, web-2 have the same host key but different transfer keys. Enroll only one.
+enroll_refused: web-1, web-2 have the same host key, and the signer can't tell whose transfer keys it has for it. Enroll only the one they belong to, then the other.
+enroll_refused: web-1, web-2 share only some host keys, so web-2 would not have the same transfer keys under all of its own. One machine: enroll both together. Two machines: each needs its own host keys.
 ```
+- The last one also says `…, so web-3 would get the transfer keys of a server with which it shares none.` or `…, so the
+  signer can't tell whose transfer keys it has.` (2.7), with the same advice.
 - Several: `db-2, db-3 are not on …`. Names that don't fit become `and 4 more`. A name outside the grammar: `command 2`,
   or `this server` for step 0. The command names every server, or none if one doesn't fit or is outside the grammar.
 - Both kinds: `server_name_mismatch: staging is another server on the signer's list, db-2 is not on it. A person …`.
@@ -235,14 +244,44 @@ carry somebody else's keys, or old ones.
 
 | The line brings keys | Already there | Effect, and what an approval saves |
 |---|---|---|
-| yes | none, or the same keys | `adds`: the line's keys, under every fingerprint |
+| yes | none, or the same keys | `adds`: the line's keys, under every fingerprint, labelled with the line's name |
 | yes | others | `replaces`: the same |
-| no | one pair | `uses`: that pair under every fingerprint, labelled with the list name |
-| no | different pairs | `drops`: none is kept; `sshgate xfer-register` brings the right one back |
-| no | one pair, under every fingerprint, labelled as an entry that has it; the server is listed | nothing |
+| no, but another line brings some for one of its fingerprints | any | nothing: that line says what it does |
+| no | different pairs | `drops`: none is kept; `sshgate xfer-rotate` makes new ones |
+| no | one pair, under the line's name, but the entry that it replaces has another account and shares a host key with it | `drops` with `xfer_old_account`: none is kept |
+| no | one pair, of another account | nothing if every fingerprint has it, or gets it from another line; else `uses` with `xfer_from`: that pair under every fingerprint, labelled with the name in `xfer_from` |
+| no | one pair, under every fingerprint, labelled as the line and maybe also as other accounts of its machine; the server is listed | nothing |
+| no | one pair in any other case | `uses`: that pair under every fingerprint, labelled with the line's name |
 
-- "An entry that has it" means the list after the card, so a rename moves the label too. `xfer_label` is set only if a
+- **`serverlist.SavedKeys(card)` is this table's last column:** per fingerprint, the keys and the label to save, or that
+  the keys go. The signers save exactly that.
+- **The labels** are compared with the list after the card, so a rename moves the label too. `xfer_label` is set only if a
   label isn't the line's name, in the form of `CalledAs`; an empty label becomes `?`.
+- **One host key has one pair, but each account's gate has its own.** So a pair belongs to one account: the one that its
+  label names. A line that `uses` a pair without `xfer_from` claims it, and a person checks it as that account. For any
+  other account of the machine the pair is settled: its card neither shows it as its own nor asks to check it. Two lines
+  can't claim one pair: the card is refused, and one of them goes first.
+- **After an account change** the pair under the line's name is most likely the old account's, and the new account's gate
+  has its own: a check there would fail each time. A registration names no account, so the signer can't tell. So the card
+  drops the pair and says so. `sshgate xfer-rotate <name>` logs in as the account that `servers.json` has and registers
+  its new keys, once the person has opened the plain key line there, which it asks for. A pair under a third name is still shown and checked.
+- **A pair of an account that the signer doesn't know** is shown as the line's own, with the name that it was registered
+  under. If that is another account of the machine, the check fails each time, so the card says to enroll that one first
+  (3.2). If that account is gone (a revoke deletes no stored keys), it can't be enrolled: `sshgate xfer-rotate` for this
+  server is the way out, and the card names it. The card says it of every name but the line's own old one: also of a server that is listed with other host keys,
+  which enrolling again puts right.
+- **The card says whose keys change.** For every entry of the new list, on the card or not, the pair under each host key
+  is compared before and after. If it changes, the entry is named: by its own line's effect, or in `xfer_servers` of the
+  line that changes it. `NO CHANGE` never stands for such a server.
+- **No new split.** After an approval every server on the card has one pair under all its fingerprints, or none. So has
+  every other server whose pair the card changes; one that had two pairs before and isn't touched stays as it is. A pair
+  never moves on to a server that shares no host key with its owner, and nobody claims one that is labelled as another
+  account of the machine, which the list has without that host key. Else the card is refused, and the text (2.6) says
+  what to do.
+- Tests: `TestPropertyListStaysValid` (these rules, over random lists, keys and cards, with the lines in any order),
+  `TestPropertyOneMachineCanBeEnrolled` (all accounts of a machine on one card, or one after the other, also after an
+  account change), `TestEnrollLineConflicts`, `TestEnrollNamesChangedXferKeys`, `TestEnrollOtherAccountDropsTheOldKeys`,
+  `TestEnrollOtherAccountFirst`, `TestEnrollLeavesAThirdServerSettled`.
 - **The older `register_xfer_key`** stays for `xfer-register` and `xfer-rotate`. While the rule is on, it saves the keys
   in one write under every fingerprint of the matching entries. The label is the client's if it is one of the matching
   names, else the first match. While the rule is off, it writes one fingerprint and the client's label, as today.
@@ -281,7 +320,8 @@ If this key is not in the output, tap Deny.
   Both surfaces print it after the model's text (hosted: signers 3.4).
 - **Counting.** `SERVERS (n)` counts the names on the list, each once. A name outside the list's grammar never gets into
   our own sentence: the removal card then says "On that server's own console", and the live list shows `not on your
-  list: old-web`. If a signature is good for several names, the parts say `Your list has one of them as read-only.`
+  list: old-web`, where only the name is ever cut. If a signature is good for several names, the parts say `Your list
+  has one of them as read-only.`
 - **Buttons.** Approve gets a row of its own, then Deny; today Deny shares it
   (`src/signer/backend/telegram_v2.go:235-238`, `telegram_v2_legacy.go:164`). With the rule on it names the server and
   keeps today's capability: `✓ Approve on production (GATE UPDATE)`, `✓ Approve on 3 servers`, `✓ Approve production →
@@ -289,9 +329,9 @@ If this key is not in the output, tap Deny.
   production and 1 more`. Only names are cut, to 24 bytes with `…`. With the rule off, and in the rows for a shorter
   validity, the texts stay.
 - **Fit** (under 3900 bytes, `telegram.go:13-26,250`): the SERVERS line stays whole. Then come at most three "calls X"
-  lines, as many as fit, and `⚠️ and 29 more names differ, see the parts above.` (if none fits: `⚠️ 32 names differ, see
-  the parts above.`). With the rule off the names are the client's, and those that don't fit become `and 7 more, see the
-  parts above`. A key set change of 32 servers must always fit, because `sshgate keyset` sends 32 at a time.
+  lines, as many as fit, and `⚠️ and 29 more names differ, see the parts.` (if none fits: `⚠️ 32 names differ, see
+  the parts.`). With the rule off the names are the client's, and those that don't fit become `and 7 more, see the
+  parts`. A key set change of 32 servers must always fit, because `sshgate keyset` sends 32 at a time.
 - **Room.** The freeze keeps 250 bytes free on every card for the lines that a surface adds (record, pickup). So that
   the new lines refuse no request that fitted before them, a whole review may have 130 KiB, not 128. An older request
   with one server name of more than 2565 bytes no longer fits its card.
@@ -321,10 +361,11 @@ ENROLL 4 SERVERS on your signer's list:
 ⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
 NEW: db-1 (root), web-1 (deploy, read-only)
 NO CHANGE: cache-1
-Check the keys in the parts above. On each server's own console, not over SSH, run:      (the same command)
+Check the keys in each server's part. On each server's own console, not over SSH, run:   (the same command)
 The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
 CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
 ⚠️ These will stop working until you enroll them: "old-db", "test" and 2 more.
+⚠️ Recent requests used these names for other servers than your list does. If a machine still does, rename them there, or its requests are refused: "db".
 ⚠️ ENDS 1 live grant and 2 open requests: web-1, db-1.
 ```
 The line for each change, suspicious ones first, in this order; then the other lines:
@@ -334,9 +375,18 @@ The line for each change, suspicious ones first, in this order; then the other l
 ⚠️ HOST KEYS CHANGED: web-1. 1 added, 1 removed.
 ⚠️ SAME HOST KEY as production: web-1 (root). One machine, two accounts?
 ⚠️ LOOKS LIKE web-1: web-l (deploy). Check the spelling.
-⚠️ USES transfer keys registered earlier as "staging": web-1.
+⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first. If you no longer use it, tap Deny and run: sshgate xfer-rotate web-1
+⚠️ USES transfer keys registered earlier as "web-1": front-1.                              (its own old name, after RENAMED)
 ⚠️ REPLACES the transfer keys of web-1.
-⚠️ DROPS the transfer keys of web-1: its host keys had different ones. Then run: sshgate xfer-register web-1
+⚠️ REPLACES the transfer keys of production. The new ones come from web-1.
+⚠️ DROPS the transfer keys of web-1: its host keys had different ones. Then run: sshgate xfer-rotate web-1
+⚠️ DROPS the transfer keys of production, web-1: the host keys of web-1 had different ones. Then run: sshgate xfer-rotate web-1
+⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1
+⚠️ DROPS the transfer keys of production, web-1: the account of web-1 changes. Then run: sshgate xfer-rotate web-1
+⚠️ ADDS transfer keys for production. They come from web-1.
+⚠️ ADDS transfer keys for web-1. They come from production, which now has them under all its host keys.
+⚠️ ADDS transfer keys for web-1.
+⚠️ USES the transfer keys registered earlier for web-1.
 OTHER ACCOUNT: web-1 was deploy, becomes root.
 NOW TAKES WRITES: web-1 (deploy) was read-only.
 NOW READ-ONLY: web-1 (deploy) took writes.
@@ -347,13 +397,18 @@ Checks stay OFF after this card.
 - **Details.** A line that is on the list already has `ENTRY:` before its address, a read-only one ends in ` ·
   read-only`. `REPLACES` heads its keys with `New transfer keys for web-1:`, `USES` with `Transfer keys of web-1:`. With
   several servers, the card also has `ADDS transfer keys for web-1.`, and each part has the whole check of its server.
-  An account or host with a character other than letters, digits and `._-@:$%` stands in quotes, or `root),web-2(root`
-  would read as two servers; so does a name in ENDS that no list could have. A transfer key must have its one canonical
-  form, or the card is refused: a person compares it with a console.
+- **Transfer keys of other servers.** `REPLACES … of production` names the servers whose keys go, the line's own only if
+  it was on the list too. The same lines stand in the parts of the servers that they name. `ADDS` and `USES` for one
+  server have the ⚠️ if it was on the list already. A read-only server gets no `Then run`: it takes no new keys.
+- **Quotes.** An account or host with a character other than letters, digits and `._-@:$%` stands in quotes, or
+  `root),web-2(root` would read as two servers; so does a name in ENDS that no list could have. Names that ENDS has no
+  room for are counted: `… and 2 more.` A transfer key must have its one canonical form, or the card is refused: a
+  person compares it with a console.
 - **The check goes both ways:** with a key that the list lacks but the gate accepts, somebody could ask for the removal
   of that gate, or enroll the server under another name. So HOST KEYS CHANGED also prints the removed keys, next to the
   others: `REMOVED. These must NOT be in the output. If one is, tap Deny:`.
-- **Transfer keys are always shown with their check,** also when a line `uses` them. The server has them only in private
+- **Transfer keys are always shown with their check,** also when a line `uses` them as its own. If they come from
+  another account of the machine, the card only names it (2.7). The server has them only in private
   files, `~/.sshgate-gate/xfer-box.key` and `xfer-id.key`; `gate genkeys` prints the public halves
   (`src/gate/cmd/sshgate-gate/genkeys.go:66-75,107-117`).
 - **Button:** the warning first: `✓ DIFFERENT HOST KEY: enroll 4 servers`, `✓ CHECKS ON: enroll web-1`, or both with a
@@ -362,8 +417,9 @@ Checks stay OFF after this card.
   displayed command" becomes "every server line". **After the tap:** `Approval: approved. The server list is saved.` or
   `Approval: approved, but NOT applied.` with `The list changed: ask again.`, `The signer could not save it: ask again.`
   or `The signer restarted: ask again.`
-- **Fit:** `NEW` and `NO CHANGE` names that don't fit become `and 7 more, in the parts above`, or `NEW: 30 servers, in
-  the parts above`. Before that, the last lines give up their warnings. Other lines are never cut; if they don't fit:
+- **Fit:** `NEW` and `NO CHANGE` names that don't fit become `and 7 more, see the parts`, or `NEW: 30 servers, see the
+  parts`. No text says that the parts are above: they come after these lines in the first part and on the hosted page.
+  Before that, the last lines give up their warnings. Other lines are never cut; if they don't fit:
   `request_too_large` (`telegram.go:311-336`), and the client sends smaller cards. Tests: `TestEnrollCardGolden` (each
   text, both surfaces), `TestEnrollCardShowsTransferKeys`, `TestEnrollCardRemovedKeys`, `TestEnrollCardLimit` (the
   largest card that fits, and the refusal of the next).
@@ -397,10 +453,12 @@ type ServerEntry struct { Name, Account string; ReadOnly bool; Host string; Port
 type EnrollServer struct { ServerEntry; BoxPub, IDPub string; Effect *EnrollEffect } // o: BoxPub, IDPub, Effect
 type EnrollServers struct { // o: all but Servers. A field of ApprovalDraft, ApprovalPlanV1 and FreezeInputs (o)
 	Servers []EnrollServer; TurnOn bool; Checks string; StopsWorking []string; StopsMore, EndsGrants, EndsRequests int
-	EndsNames []string } // at most 10 names, as StopsWorking
+	EndsNames []string; EndsMore int; Misnamed []string; MisnamedMore int } // at most 10 names each, as StopsWorking
 type EnrollEffect struct { // o: all but Changes (values of 1.4, in card order)
 	Changes []string; Was *ServerEntry; SharesKeyWith, LooksLike []string
-	XferKeys, XferLabel, UsesBoxPub, UsesIDPub string } // XferKeys: "adds", "replaces", "uses", "drops" (2.7)
+	XferKeys, XferLabel, XferFrom, UsesBoxPub, UsesIDPub string // XferKeys: "adds", "replaces", "uses", "drops" (2.7)
+	XferServers []string // the other servers whose transfer keys the line changes
+	XferOldAccount bool } // dropped because the server's account changes
 type CheckedServer struct { Step int; Names []string; CalledAs string; ReadOnly bool } // o: CalledAs, ReadOnly
 type ServerCheck struct { Targets []CheckedServer; Digest string } // a field of ApprovalPlanV1 and FreezeInputs (o)
 type EnrollOutcome struct { State, Reason string; At time.Time } // o: Reason
@@ -427,6 +485,7 @@ func Enroll(l List, req ap.EnrollServers, keys Keys, recent []Target, open []Ope
 	card ap.EnrollServers, after List, err error) // recent: approved only, newest first. Reads the client's fields of req
 func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, nameTaken, differs, details bool) // 2.4
 func Fingerprints(l List, fingerprint string) []string // all those of the entries that have it (2.7)
+func SavedKeys(card ap.EnrollServers) map[string]XferKeys // by fingerprint; a zero value: the keys go (2.7)
 func SameEffect(card, now ap.EnrollServers) bool // also: func Suspicious(e ap.EnrollEffect) bool
 func Remove(l List, name string) (after List, found bool)
 // src/approvalwire/servers.go: ServerLookupRequest and ServerReportRequest (ApprovalProto, Kind, Servers or Reports)

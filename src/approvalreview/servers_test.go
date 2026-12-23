@@ -188,7 +188,7 @@ func TestCardNameDiffers(t *testing.T) {
 			[]string{"SERVER: web-1", `⚠️ The requesting machine calls it "a".`}},
 		{"four", writesTo(t, "a", "b", "c", "d"), stepsOf(called(checkedAs("s1"), "a"), called(checkedAs("s2"), "b"), called(checkedAs("s3"), "c"), called(checkedAs("s4"), "d")),
 			[]string{"SERVERS (4): s1, s2, s3, s4", `⚠️ The requesting machine calls s1 "a".`, `⚠️ The requesting machine calls s2 "b".`,
-				`⚠️ The requesting machine calls s3 "c".`, "⚠️ and 1 more name differs, see the parts above."}},
+				`⚠️ The requesting machine calls s3 "c".`, "⚠️ and 1 more name differs, see the parts."}},
 	} {
 		r := render(t, mustSnapshot(t, withCheck(t, c.plan, c.check)), readyAssist())
 		checkServerLines(t, c.name, r, c.want...)
