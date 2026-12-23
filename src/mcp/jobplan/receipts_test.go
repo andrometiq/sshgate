@@ -19,6 +19,7 @@ import (
 const (
 	gateUpdateFormat = "SSHGATE_UPDATED sha256=%s size=%d rev=%s\n"
 	gateXferFormat   = "SSHGATE_XFER_RECEIVED xfer=%s bytes=%d\n"
+	gateKeysetFormat = "SSHGATE_KEYSET_OK seq=%d digest=%s\n"
 )
 
 type receiptParser func([]byte, bool) (ReceiptClass, Receipt)
@@ -30,6 +31,7 @@ var receiptParsers = map[string]struct {
 	"revoke": {ParseRevokeReceipt, "SSHGATE_REVOKED"},
 	"update": {ParseUpdateReceipt, "SSHGATE_UPDATED"},
 	"xfer":   {ParseXferReceipt, "SSHGATE_XFER_RECEIVED"},
+	"keyset": {ParseKeysetReceipt, "SSHGATE_KEYSET_OK"},
 }
 
 var (
@@ -59,8 +61,11 @@ func TestReceiptsAcceptRealGateOutput(t *testing.T) {
 		out := fmt.Sprintf(gateXferFormat, sampleXferID, n)
 		assertReceipt(t, ParseXferReceipt, out, ReceiptOK, Receipt{XferID: sampleXferID, Bytes: n})
 	}
+	for _, seq := range []int64{1, 1 << 53} { // the last is keyset.MaxSeq
+		assertReceipt(t, ParseKeysetReceipt, fmt.Sprintf(gateKeysetFormat, seq, sampleHash), ReceiptOK, Receipt{Seq: seq, Digest: sampleHash})
+	}
 	// The samples above use the gate's own format literals, once each (P3-2).
-	for file, format := range map[string]string{"update.go": gateUpdateFormat, "xfer.go": gateXferFormat} {
+	for file, format := range map[string]string{"update.go": gateUpdateFormat, "xfer.go": gateXferFormat, "keyset.go": gateKeysetFormat} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "gate", "cmd", "sshgate-gate", file))
 		if err != nil {
 			t.Fatal(err)
@@ -85,6 +90,7 @@ type receiptCase struct {
 func receiptCases() []receiptCase {
 	revoke, update, xfer := "SSHGATE_REVOKED dir=removed", "SSHGATE_UPDATED sha256="+sampleHash+" size=42 rev=v0.1.4", "SSHGATE_XFER_RECEIVED xfer="+sampleXferID+" bytes=42"
 	updateOK := Receipt{SHA256: sampleHash, Size: 42, Rev: "v0.1.4"}
+	keysetLine := "SSHGATE_KEYSET_OK seq=8 digest=" + sampleHash
 	return []receiptCase{
 		{"revoke/empty head", ParseRevokeReceipt, "", false, ReceiptMissing, Receipt{}},
 		{"revoke/no prefix", ParseRevokeReceipt, "done\n", false, ReceiptMissing, Receipt{}},
@@ -148,6 +154,17 @@ func receiptCases() []receiptCase {
 		{"xfer/prefix mid-line", ParseXferReceipt, "> " + xfer, false, ReceiptMalformed, Receipt{}},
 		{"xfer/two receipt lines", ParseXferReceipt, xfer + "\n" + xfer, false, ReceiptMalformed, Receipt{}},
 		{"xfer/overflow", ParseXferReceipt, xfer + "\n", true, ReceiptMalformed, Receipt{}},
+
+		{"keyset/empty head", ParseKeysetReceipt, "", false, ReceiptMissing, Receipt{}},
+		{"keyset/ok", ParseKeysetReceipt, keysetLine + "\n", false, ReceiptOK, Receipt{Seq: 8, Digest: sampleHash}},
+		{"keyset/the verb alone", ParseKeysetReceipt, "SSHGATE_KEYSET seq=8\n", false, ReceiptMissing, Receipt{}},
+		{"keyset/seq=0", ParseKeysetReceipt, strings.Replace(keysetLine, "seq=8", "seq=0", 1), false, ReceiptMalformed, Receipt{}},
+		{"keyset/seq=08", ParseKeysetReceipt, strings.Replace(keysetLine, "seq=8", "seq=08", 1), false, ReceiptMalformed, Receipt{}},
+		{"keyset/17-digit seq", ParseKeysetReceipt, strings.Replace(keysetLine, "seq=8", "seq=10000000000000000", 1), false, ReceiptMalformed, Receipt{}},
+		{"keyset/short digest", ParseKeysetReceipt, keysetLine[:len(keysetLine)-1], false, ReceiptMalformed, Receipt{}},
+		{"keyset/extra token", ParseKeysetReceipt, keysetLine + " extra=1", false, ReceiptMalformed, Receipt{}},
+		{"keyset/two receipt lines", ParseKeysetReceipt, keysetLine + "\n" + keysetLine, false, ReceiptMalformed, Receipt{}},
+		{"keyset/overflow", ParseKeysetReceipt, keysetLine + "\n", true, ReceiptMalformed, Receipt{}},
 	}
 }
 
@@ -239,6 +256,11 @@ func renderReceipt(verb string, r Receipt, line string) string {
 			return ""
 		}
 		return line
+	case "keyset":
+		if r.Seq < 1 || !approvalplan.ValidSHA256Hex(r.Digest) {
+			return ""
+		}
+		return strings.TrimSuffix(fmt.Sprintf(gateKeysetFormat, r.Seq, r.Digest), "\n")
 	default:
 		if r.Bytes < 1 || r.Bytes > 8<<20 || !xferwire.ValidXferID(r.XferID) {
 			return ""

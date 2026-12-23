@@ -10,6 +10,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/internal/elapsed"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/keyset"
 )
 
 // PhasedRunner drains output into the supplied writers and checks preStart
@@ -188,10 +189,15 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 	if step.Route.Signed() && r.guard(ordinal) != nil {
 		return refuse(approvalplan.StepExpiredUnexecuted, "signature window closed before dispatch")
 	}
+	kind := stepKind(step)
 	wire := step.ExactCommand
 	var guard func() error
 	if step.Route.Signed() {
-		if !strings.HasPrefix(dispatch.WireCommand, "SSHGATE_SIG:") {
+		prefix := "SSHGATE_SIG:"
+		if kind == AdminKeyset {
+			prefix = keyset.UpdateVerbPrefix
+		}
+		if !strings.HasPrefix(dispatch.WireCommand, prefix) {
 			r.Close()
 			return refuse(approvalplan.StepFailedNotStarted, "missing signed command")
 		}
@@ -211,8 +217,7 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 		r.aborted = true
 		return StepExecution{}, errors.New("jobplan: before-step journal failed")
 	}
-	kind := stepKind(step)
-	admin := kind == AdminRevoke || kind == AdminUpdate
+	admin := kind == AdminRevoke || kind == AdminUpdate || kind == AdminKeyset
 	limit, budget := int64(0), r.budget
 	switch {
 	case budget != nil:
@@ -245,8 +250,8 @@ func (r *Runner) RunStep(ctx context.Context, ordinal int, dispatch Dispatch, ea
 	var receipt *Receipt
 	if admin {
 		// The approved hash is bound in the frozen command (BuildUpdate).
-		approvedHash := strings.TrimPrefix(step.ExactCommand, "SSHGATE_UPDATE ")
-		outcome, receipt = adminOutcome(kind, r.draft.Coordinator == approvalplan.CoordinatorExecutor, phased, *stdout.evidence(), approvedHash, dispatch.StreamedLen, outcome)
+		approved := strings.TrimPrefix(step.ExactCommand, "SSHGATE_UPDATE ")
+		outcome, receipt = adminOutcome(kind, r.draft.Coordinator == approvalplan.CoordinatorExecutor, phased, *stdout.evidence(), approved, dispatch.StreamedLen, outcome)
 	}
 	result := approvalplan.StepResult{Status: outcome.Status, Annotation: outcome.Annotation,
 		Stdout: outBytes, Stderr: errBytes, StdoutBytes: stdout.count, StderrBytes: stderr.count,
@@ -312,6 +317,9 @@ func stepKind(step approvalplan.Step) StepKind {
 	if step.Route == approvalplan.RouteSignedAdmin {
 		if step.ExactCommand == "SSHGATE_REVOKE" {
 			return AdminRevoke
+		}
+		if strings.HasPrefix(step.ExactCommand, keyset.UpdateVerbPrefix) {
+			return AdminKeyset
 		}
 		return AdminUpdate
 	}

@@ -616,10 +616,10 @@ func TestRunSync_DispatchOutcomes(t *testing.T) {
 }
 
 // The coordinator holds deadlines, so it reads time only through
-// elapsed.Clock; its timers are the backoff and transfer wake-ups (SA-1
-// rule 3.4).
+// elapsed.Clock; its timers are the backoff, transfer and key set
+// wake-ups (SA-1 rule 3.4).
 func TestRunSync_NoDirectTimeReads(t *testing.T) {
 	t.Parallel()
 	elapsedtest.AssertNoDirectTimeReads(t, []string{"sync.go", "run.go", "admin_sync.go", "transfer.go", "request_grant.go"},
-		"sync.go:sleepCtx", "sync.go:transferTimers")
+		"sync.go:sleepCtx", "sync.go:transferTimers", "sync.go:keysetTimer")
 }

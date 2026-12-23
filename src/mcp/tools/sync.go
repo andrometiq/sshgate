@@ -14,6 +14,7 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/elapsed"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/keyset"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
@@ -35,6 +36,9 @@ const (
 	// (A13c D11): the longest window, then as long again for RECV to finish.
 	// The runner ends SEND itself once K16 can no longer pass.
 	syncTransferBound = 2 * approvalplan.MaxTransferTTLSeconds * time.Second
+	// syncKeysetBound is a key set approval's deadline: the claim window, then
+	// the signature's, so a hanging host can't hold the command for ever.
+	syncKeysetBound = approvalplan.SyncClaimWindow + approvalplan.MaxKeysetTTLSeconds*time.Second
 )
 
 // syncJob is one synchronous v2 approval: its request ID and claim token are
@@ -183,6 +187,11 @@ func (j *syncJob) end(class string, format string, args ...any) syncResult {
 // execute runs the whole synchronous flow (spec A13b, SA-5's sync coordinator):
 // Submit, Wait inside the held budget, Claim after approved, run, one report.
 func (j *syncJob) execute(ctx context.Context) syncResult {
+	if job := j.draft.CommandJob; job != nil && isKeysetStep(job.Steps[0]) {
+		var cancel context.CancelFunc
+		ctx, cancel = keysetTimer(ctx)
+		defer cancel()
+	}
 	if res, ok := j.submit(ctx); !ok {
 		return res
 	}
@@ -562,7 +571,10 @@ func (j *syncJob) dispatch(ctx context.Context, sentAt approvalplan.Now, claim a
 	dispatches := make([]jobplan.Dispatch, len(wires))
 	for i, wire := range wires {
 		if wire != "" {
-			dispatches[i].WireCommand = wire + " " + j.draft.CommandJob.Steps[i].ExactCommand
+			dispatches[i].WireCommand = wire
+			if step := j.draft.CommandJob.Steps[i]; !isKeysetStep(step) { // a key set line is complete
+				dispatches[i].WireCommand += " " + step.ExactCommand
+			}
 		}
 		if wire != "" && j.stdin != nil {
 			dispatches[i].Stdin, dispatches[i].StreamedLen = bytes.NewReader(j.stdin), int64(len(j.stdin))
@@ -680,11 +692,23 @@ func transferTimers(ctx context.Context) (context.Context, context.CancelFunc, f
 	return ctx, cancel, time.After
 }
 
+// keysetTimer is a key set approval's wake-up site (SA-1 rule 3.4).
+func keysetTimer(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, syncKeysetBound)
+}
+
+// isKeysetStep reports a step whose signature is the complete gate line. The
+// validated draft has parsed it.
+func isKeysetStep(step approvalplan.Step) bool {
+	return strings.HasPrefix(step.ExactCommand, keyset.UpdateVerbPrefix)
+}
+
 // acceptSignatures matches every envelope to its frozen signed step,
 // including its window (the executor's acceptSignatures precedent, v0.4 SLC-7)
 // the version and context sigwire.ExpectedEnvelope gives for it (GNK-2), and
 // the account a v2 envelope names.
-// The gate verifies the signature itself.
+// The gate verifies the signature itself; a key set line is verified here too
+// (jobplan.AcceptKeysetLine).
 func (j *syncJob) acceptSignatures(claim approvalwire.ClaimAnswer) ([]time.Time, []string, bool) {
 	steps := j.draft.CommandJob.Steps
 	windows, wires := make([]time.Time, len(steps)), make([]string, len(steps))
@@ -706,9 +730,16 @@ func (j *syncJob) acceptSignatures(claim approvalwire.ClaimAnswer) ([]time.Time,
 		}
 		wire := claim.Signatures[next]
 		next++
-		sig, p, err := sigwire.DecodeSigned(wire)
 		effTTL := approvalplan.EffectiveTTL(step.SignatureTTLSeconds, claim.ValidityCapSeconds)
 		end := at + int64(effTTL)
+		if isKeysetStep(step) {
+			if !jobplan.AcceptKeysetLine(step, wire, at, end) {
+				return nil, nil, false
+			}
+			windows[i], wires[i] = time.Unix(end, 0).UTC(), wire
+			continue
+		}
+		sig, p, err := sigwire.DecodeSigned(wire)
 		if err != nil || strings.ContainsRune(wire, ' ') || len(sig) != ed25519.SignatureSize || p.Net || p.Cmd != step.ExactCommand ||
 			p.Host != step.Target.TrustedHostFingerprint || p.Reveal != (step.Route == approvalplan.RouteSignedReveal) || p.TS != at || p.Exp != end {
 			return nil, nil, false

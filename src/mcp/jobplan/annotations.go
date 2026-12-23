@@ -51,4 +51,10 @@ const (
 	AnnUpdateSizeMismatch     = "gate exited 0 but confirmed a different binary size than was streamed; not confirmed"                              // U5
 	AnnUpdateStagedChanged    = "staged gate binary changed or unreadable since approval; nothing was dispatched"                                   // U7, executor only
 	AnnUpdateReused           = "the gate refused a reused signature; this step may already have run; check the host before anything else"          // v0.4 §3.5
+
+	// sshgate keyset (key-rotation-plan.md §3.8). None says that the keys are
+	// unchanged: only a new probe of the host shows that.
+	AnnKeysetRefused       = "gate refused the signing key change (exit 65 or 77); to check the server and go on, run the same sshgate keyset command again"
+	AnnKeysetReplaceFailed = "gate could not lock, read or replace its key file (exit 70); check the disk and permissions of ~/.sshgate-gate on the server, then run the same sshgate keyset command again"
+	AnnKeysetUnconfirmed   = "signing key change not confirmed; the server may have the old keys or the new ones; to check the server and go on, run the same sshgate keyset command again"
 )

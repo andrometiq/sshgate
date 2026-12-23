@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/keyset"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -41,7 +42,7 @@ func (c *Client) RunPhased(ctx context.Context, host, user string, port int, cmd
 // Stdin must be a reader that cannot fail, such as one in memory: a read error
 // would end the remote's input as if it were complete.
 func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, cmd string, stdin io.Reader, preStart func() error, stdout, stderr io.Writer) (int, error) {
-	if strings.HasPrefix(cmd, "SSHGATE_SIG:") && preStart == nil {
+	if (strings.HasPrefix(cmd, "SSHGATE_SIG:") || strings.HasPrefix(cmd, keyset.UpdateVerbPrefix)) && preStart == nil {
 		return 0, &PhasedError{"failed_not_started", "pre_dial", "missing pre-start guard"}
 	}
 	if c.KeyPath == "" || c.KnownHostsPath == "" || host == "" || user == "" {

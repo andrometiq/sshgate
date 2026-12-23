@@ -50,6 +50,9 @@ var annotationTexts = []struct{ name, got, want string }{
 	{"AnnUpdateSizeMismatch", AnnUpdateSizeMismatch, "gate exited 0 but confirmed a different binary size than was streamed; not confirmed"},
 	{"AnnUpdateStagedChanged", AnnUpdateStagedChanged, "staged gate binary changed or unreadable since approval; nothing was dispatched"},
 	{"AnnUpdateReused", AnnUpdateReused, "the gate refused a reused signature; this step may already have run; check the host before anything else"},
+	{"AnnKeysetRefused", AnnKeysetRefused, "gate refused the signing key change (exit 65 or 77); to check the server and go on, run the same sshgate keyset command again"},
+	{"AnnKeysetReplaceFailed", AnnKeysetReplaceFailed, "gate could not lock, read or replace its key file (exit 70); check the disk and permissions of ~/.sshgate-gate on the server, then run the same sshgate keyset command again"},
+	{"AnnKeysetUnconfirmed", AnnKeysetUnconfirmed, "signing key change not confirmed; the server may have the old keys or the new ones; to check the server and go on, run the same sshgate keyset command again"},
 }
 
 // Every exported constant is stored as a step annotation, so each must pass

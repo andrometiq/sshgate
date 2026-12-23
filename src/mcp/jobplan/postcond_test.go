@@ -189,19 +189,25 @@ func assertStepCommits(t *testing.T, d approvalplan.ApprovalDraft, result approv
 func TestAdminOutcomeNeverRaises(t *testing.T) {
 	sum := sha256.Sum256(updateBody)
 	hash := fmt.Sprintf("%x", sum)
-	evidence := map[StepKind]Evidence{AdminRevoke: {Head: []byte(revokeOK)}, AdminUpdate: {Head: []byte(updateOK(hash, len(updateBody)))}}
-	kinds := []StepKind{UnsignedRead, SignedWrite, SignedReveal, AdminRevoke, AdminUpdate, XferSend, XferRecv}
+	evidence := map[StepKind]Evidence{AdminRevoke: {Head: []byte(revokeOK)}, AdminUpdate: {Head: []byte(updateOK(hash, len(updateBody)))},
+		AdminKeyset: {Head: []byte(keysetOK(t, 8, 1, 2))}}
+	approved := map[StepKind]string{AdminUpdate: hash, AdminKeyset: addKeyTwo().String()}
+	kinds := []StepKind{UnsignedRead, SignedWrite, SignedReveal, AdminRevoke, AdminUpdate, AdminKeyset, XferSend, XferRecv}
 	statuses := []approvalplan.StepStatus{approvalplan.StepSucceeded, approvalplan.StepFailed, approvalplan.StepIndeterminate,
 		approvalplan.StepFailedNotStarted, approvalplan.StepExpiredUnexecuted}
 	for _, kind := range kinds {
 		for _, status := range statuses {
 			for _, phased := range []PhasedResult{{ExitCode: 0}, {ExitCode: 1}, {ExitCode: -1}, {Err: fmt.Errorf("lost")}} {
 				in := Outcome{Status: status, Annotation: "kept", VerdictClass: "kept", Message: "kept", Retryable: true}
-				out := AdminOutcome(kind, true, phased, evidence[kind], hash, int64(len(updateBody)), in)
-				admin := (kind == AdminRevoke || kind == AdminUpdate) && phased.Err == nil && phased.ExitCode >= 0
+				out := AdminOutcome(kind, true, phased, evidence[kind], approved[kind], int64(len(updateBody)), in)
+				admin := (kind == AdminRevoke || kind == AdminUpdate || kind == AdminKeyset) && phased.Err == nil && phased.ExitCode >= 0
 				switch {
+				case kind == AdminKeyset && status == approvalplan.StepIndeterminate:
+					if out != (Outcome{Status: status, Annotation: AnnKeysetUnconfirmed, VerdictClass: "execution_indeterminate", Message: "kept"}) {
+						t.Fatalf("%v %+v: %+v", kind, phased, out)
+					}
 				case admin && status == approvalplan.StepFailed:
-					if out.Status != status || out.Message != "kept" || out.Annotation == "kept" {
+					if out.Status != status || (out.Message != "kept") != (kind == AdminKeyset) || out.Annotation == "kept" {
 						t.Fatalf("%v %s %+v: %+v", kind, status, phased, out)
 					}
 				case admin && status == approvalplan.StepSucceeded && phased.ExitCode != 0:

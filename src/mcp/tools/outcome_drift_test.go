@@ -24,7 +24,7 @@ import (
 // the tools return Outcome.Message (design §1.6).
 
 var stepKinds = []jobplan.StepKind{jobplan.UnsignedRead, jobplan.SignedWrite, jobplan.SignedReveal,
-	jobplan.AdminRevoke, jobplan.AdminUpdate, jobplan.XferSend, jobplan.XferRecv}
+	jobplan.AdminRevoke, jobplan.AdminUpdate, jobplan.AdminKeyset, jobplan.XferSend, jobplan.XferRecv}
 
 // TestOutcomeDrift_EveryJobplanClassIsAToolClass: every Denial class
 // StepOutcome or AdminOutcome can name is one of the tools' 20 classes, so no

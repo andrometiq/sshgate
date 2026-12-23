@@ -20,6 +20,7 @@ const (
 	SignedReveal StepKind = "signed_reveal"
 	AdminRevoke  StepKind = "admin_revoke"
 	AdminUpdate  StepKind = "admin_update"
+	AdminKeyset  StepKind = "admin_keyset"
 	XferSend     StepKind = "xfer_send"
 	XferRecv     StepKind = "xfer_recv"
 )
@@ -200,6 +201,9 @@ func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outco
 		return outcome
 	}
 	outcome.Status = approvalplan.StepFailed
+	if kind == AdminKeyset {
+		return outcome // its line is no SSHGATE_SIG envelope; adminOutcome has the texts
+	}
 	exit := phased.ExitCode
 	stderr := string(phased.Stderr)
 	if (kind == UnsignedRead || kind == SignedWrite || kind == SignedReveal) && exit == 77 && strings.Contains(stderr, "gate: read jail unavailable") {

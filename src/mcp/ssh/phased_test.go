@@ -170,6 +170,19 @@ func TestRunPhasedNilGuard(t *testing.T) {
 	}
 }
 
+// A key set line is authority like an envelope, so it needs the guard too. The
+// status probe carries none.
+func TestKeysetLineNeedsGuard(t *testing.T) {
+	c := &sshpkg.Client{}
+	for wire, detail := range map[string]string{
+		"SSHGATE_KEYSET cGF5bG9hZA 0123456789abcdef:c2ln": "missing pre-start guard",
+		"SSHGATE_KEYSET_STATUS":                           "invalid configuration",
+	} {
+		_, _, _, err := c.RunPhased(context.Background(), "", "", 0, wire, nil, nil)
+		checkPhasedError(t, err, "failed_not_started", "pre_dial", detail)
+	}
+}
+
 func TestRunPhasedGuardAfterSetup(t *testing.T) {
 	for _, boundary := range []string{"handshake", "session"} {
 		for _, movement := range []string{"wall", "elapsed", "neither", "unsigned"} {

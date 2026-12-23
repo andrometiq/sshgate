@@ -27,6 +27,8 @@ type Receipt struct {
 	Rev    string // update
 	XferID string // transfer
 	Bytes  int64  // transfer
+	Seq    int64  // key set
+	Digest string // key set
 }
 
 // Receipt prefixes; a receipt line begins with one.
@@ -34,6 +36,7 @@ const (
 	revokePrefix = "SSHGATE_REVOKED"
 	updatePrefix = "SSHGATE_UPDATED"
 	xferPrefix   = "SSHGATE_XFER_RECEIVED"
+	keysetPrefix = "SSHGATE_KEYSET_OK"
 )
 
 // The anchored grammars of q3-tool-port-design.md §1.4. rev= is bounded to
@@ -42,6 +45,7 @@ var (
 	revokeGrammar = regexp.MustCompile(`^SSHGATE_REVOKED( lines=([1-9][0-9]{0,9}))? dir=(removed|absent)$`)
 	updateGrammar = regexp.MustCompile(`^SSHGATE_UPDATED sha256=([0-9a-f]{64}) size=([1-9][0-9]{0,19}) rev=([A-Za-z0-9._+-]{1,64})( [a-z_]+=[!-~]+)*$`)
 	xferGrammar   = regexp.MustCompile(`^SSHGATE_XFER_RECEIVED xfer=(\S+) bytes=([1-9][0-9]{0,18})$`)
+	keysetGrammar = regexp.MustCompile(`^SSHGATE_KEYSET_OK seq=([1-9][0-9]{0,15}) digest=([0-9a-f]{64})$`)
 )
 
 // ParseRevokeReceipt checks the evidence head of an admin revoke's stdout.
@@ -77,6 +81,15 @@ func ParseXferReceipt(head []byte, overflow bool) (ReceiptClass, Receipt) {
 		return ReceiptMalformed, Receipt{}
 	}
 	return ReceiptOK, r
+}
+
+// ParseKeysetReceipt checks the evidence head of a key set update's stdout.
+func ParseKeysetReceipt(head []byte, overflow bool) (ReceiptClass, Receipt) {
+	class, m := receiptLine(head, overflow, keysetPrefix, keysetGrammar)
+	if class != ReceiptOK {
+		return class, Receipt{}
+	}
+	return ReceiptOK, Receipt{Seq: count(m[1]), Digest: m[2]}
 }
 
 // receiptLine applies the §1.4 rules: an overflowed head is malformed; a head

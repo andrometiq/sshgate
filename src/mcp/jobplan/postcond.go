@@ -12,17 +12,21 @@ import (
 // of q3-tool-port-design.md §1.3) to StepOutcome's result o for an admin step
 // with a known exit. A non-zero exit is failed, with the fixed annotation for
 // its exit, whatever status o claims. An exit 0 stays succeeded only with a
-// valid receipt (for an update: the approved hash and the streamed length);
-// otherwise it is lowered to indeterminate. It never raises a status, and any
-// other result passes through unchanged.
-func AdminOutcome(kind StepKind, executorRun bool, phased PhasedResult, ev Evidence, approvedHash string, streamedLen int64, o Outcome) Outcome {
-	o, _ = adminOutcome(kind, executorRun, phased, ev, approvedHash, streamedLen, o)
+// valid receipt (for an update: the approved hash and the streamed length; for
+// a key set step: the approved command's next keys); otherwise it is lowered to
+// indeterminate. It never raises a status, and any other result passes through
+// unchanged. approved is an update's hash or a key set step's whole command.
+func AdminOutcome(kind StepKind, executorRun bool, phased PhasedResult, ev Evidence, approved string, streamedLen int64, o Outcome) Outcome {
+	o, _ = adminOutcome(kind, executorRun, phased, ev, approved, streamedLen, o)
 	return o
 }
 
 // adminOutcome also returns the receipt of a step it leaves succeeded.
-func adminOutcome(kind StepKind, executorRun bool, phased PhasedResult, ev Evidence, approvedHash string, streamedLen int64, o Outcome) (Outcome, *Receipt) {
-	if phased.Err != nil || phased.ExitCode < 0 || kind != AdminRevoke && kind != AdminUpdate {
+func adminOutcome(kind StepKind, executorRun bool, phased PhasedResult, ev Evidence, approved string, streamedLen int64, o Outcome) (Outcome, *Receipt) {
+	if kind == AdminKeyset && o.Status == approvalplan.StepIndeterminate {
+		return lower(o, AnnKeysetUnconfirmed), nil // the answer was lost
+	}
+	if phased.Err != nil || phased.ExitCode < 0 || kind != AdminRevoke && kind != AdminUpdate && kind != AdminKeyset {
 		return o, nil
 	}
 	if o.Status == approvalplan.StepSucceeded && phased.ExitCode != 0 {
@@ -33,13 +37,19 @@ func adminOutcome(kind StepKind, executorRun bool, phased PhasedResult, ev Evide
 		if o.Annotation == AnnUpdateUnexpectedExit && refusalExit(phased.ExitCode) {
 			o.Message = fmt.Sprintf(updateMayHaveInstalled, phased.ExitCode, strings.TrimSpace(string(phased.Stdout)), strings.TrimSpace(string(phased.Stderr)))
 		}
+		if kind == AdminKeyset {
+			o.Message = fmt.Sprintf("%s (exit %d; the server's own words, unverified: %.200q)", o.Annotation, phased.ExitCode, bytes.TrimSpace(phased.Stderr))
+		}
 		return o, nil
 	}
 	if o.Status != approvalplan.StepSucceeded {
 		return o, nil
 	}
 	parse, missing, malformed := ParseRevokeReceipt, AnnRevokeReceiptMissing, AnnRevokeReceiptMalformed
-	if kind == AdminUpdate {
+	switch kind {
+	case AdminKeyset:
+		parse, missing, malformed = ParseKeysetReceipt, AnnKeysetUnconfirmed, AnnKeysetUnconfirmed
+	case AdminUpdate:
 		parse, missing, malformed = ParseUpdateReceipt, AnnUpdateReceiptMissing, AnnUpdateReceiptMalformed
 	}
 	class, receipt := parse(ev.Head, ev.Overflow)
@@ -48,7 +58,9 @@ func adminOutcome(kind StepKind, executorRun bool, phased PhasedResult, ev Evide
 		return lower(o, missing), nil // A3, U2
 	case class == ReceiptMalformed:
 		return lower(o, malformed), nil // A4, U3
-	case kind == AdminUpdate && receipt.SHA256 != approvedHash:
+	case kind == AdminKeyset && receipt != keysetReceipt(approved):
+		return lower(o, AnnKeysetUnconfirmed), nil
+	case kind == AdminUpdate && receipt.SHA256 != approved:
 		return lower(o, AnnUpdateHashMismatch), nil // U4
 	case kind == AdminUpdate && receipt.Size != streamedLen:
 		return lower(o, AnnUpdateSizeMismatch), nil // U5
@@ -78,6 +90,15 @@ func adminExitAnnotation(kind StepKind, exit int, ev Evidence) string {
 		default:
 			return AnnRevokeFailedPartway // A2b
 		}
+	}
+	if kind == AdminKeyset {
+		switch {
+		case mayHaveWritten(ev, keysetPrefix) || !refusalExit(exit):
+			return AnnKeysetUnconfirmed
+		case exit == 70:
+			return AnnKeysetReplaceFailed
+		}
+		return AnnKeysetRefused
 	}
 	if mayHaveWritten(ev, updatePrefix) {
 		return AnnUpdateUnexpectedExit // U1d
