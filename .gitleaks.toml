@@ -122,3 +122,24 @@ paths = [
 regexes = [
   '''^allowLegacySeq0$''',
 ]
+
+[[allowlists]]
+description = "Two made-up public keys in pkg/signerkit/keyset_refusal_test.go (base64 of the bytes 1 to 32, and of 'ABC...'); no private key belongs to them. They trip generic-api-key because the constants are named keysetTestKey. Anchored and path-scoped."
+condition = "AND"
+paths = [
+  '''^pkg/signerkit/keyset_refusal_test\.go$''',
+]
+regexes = [
+  '''^AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=$''',
+  '''^QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A=$''',
+]
+
+[[allowlists]]
+description = "The Go function name after the word 'key' in docs/plans/v0.4/key-rotation-plan.md (trips generic-api-key; no credential). Anchored and path-scoped."
+condition = "AND"
+paths = [
+  '''^docs/plans/v0\.4/key-rotation-plan\.md$''',
+]
+regexes = [
+  '''^ed25519\.Verify$''',
+]

@@ -836,7 +836,7 @@
         "test": "TestReportComesFromTheProbe",
         "markers": [
           "keyset-report-lacks \"Checked again, accepts both keys: h2, h3 (2 of 4)\"",
-          "keyset-report-lacks \"Not done: 2 of 4\"",
+          "keyset-report-lacks \"Not done: 1 of 4\"",
           "keyset-report-lacks \"h1: accepts only the active key\\n    its gate confirmed the change, but this check does not show it\"",
           "keyset-report-lacks \"accepts both keys: none (0 of 1)\"",
           "keyset-report-lacks \"h1: unreachable: \\\"ssh: connection reset\\\"\""

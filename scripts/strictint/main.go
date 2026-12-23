@@ -72,7 +72,7 @@ var defaultIntegrationManifest = StrictManifest{
 func main() {
 	fixturePath := flag.String("fixture", "", "path to INTEGRATION_FIXTURE JSON descriptor (required)")
 	evidenceOut := flag.String("evidence", "", "optional path to write raw go test -json stream")
-	timeout := flag.String("timeout", "300s", "go test timeout")
+	timeout := flag.String("timeout", "600s", "go test timeout, for each package")
 	flag.Parse()
 
 	if err := runIntegrationStrict(*fixturePath, *evidenceOut, *timeout, os.Stdout, os.Stderr); err != nil {

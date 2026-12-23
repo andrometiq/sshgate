@@ -1854,7 +1854,7 @@
     "package": "./src/mcp/tools",
     "file": "src/mcp/tools/netcap.go",
     "old": "\tcase probe.sigV2:\n",
-    "new": "\tcase probe.sigV2 || probe.answered:\n",
+    "new": "\tcase probe.answered && probe.account == nil:\n\t\treturn nil, nil\n\tcase probe.sigV2:\n",
     "red": [
       {
         "test": "TestOldGateRefusedBeforeSubmit/run_write/json_without_sig_v2",

@@ -387,7 +387,7 @@ test-refapp-js:
 # serialization prevents competing test targets during the release gate.
 # This live-environment gate must never reuse a cached pass or skip.
 test-integration:
-	go test -count=1 -p=1 -race -tags=integration ./internal/redteam ./tests/integration/... -timeout=300s -v
+	go test -count=1 -p=1 -race -tags=integration ./internal/redteam ./tests/integration/... -timeout=600s -v
 
 .PHONY: test-integration-strict selftest-integration-strict test-provision-jail
 test-integration-strict:

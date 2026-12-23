@@ -177,6 +177,21 @@ func TestTOTPBucketClassesSeparate(t *testing.T) {
 func TestAttemptTOTPConcurrentExact(t *testing.T) {
 	t.Parallel()
 	database := lockoutDB(t, filepath.Join(t.TempDir(), "state.db"), "alice", "bob")
+	// Opening a connection takes longer than a read: have one for each of the 64
+	// attempts and the holder below.
+	database.db.SetMaxIdleConns(65)
+	connections := make([]*sql.Conn, 65)
+	for i := range connections {
+		var err error
+		if connections[i], err = database.db.Conn(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, connection := range connections {
+		if err := connection.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	race := func(name string, classes []store.TOTPClass, step int64) map[string]int {
 		t.Helper()
 		var (
@@ -200,7 +215,21 @@ func TestAttemptTOTPConcurrentExact(t *testing.T) {
 				mutex.Unlock()
 			}()
 		}
+		// Hold the write lock until every attempt has read the bucket and waits
+		// for that lock. Otherwise a late attempt is refused by its first read,
+		// and the check under the lock is not tested.
+		holder, err := database.db.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		close(start)
+		for deadline := time.Now().Add(2 * time.Second); database.db.Stats().InUse <= len(classes) && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(100 * time.Millisecond) // for the reads that are still running
+		if err := holder.Rollback(); err != nil {
+			t.Error(err)
+		}
 		group.Wait()
 		return outcomes
 	}

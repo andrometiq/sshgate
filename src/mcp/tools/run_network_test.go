@@ -334,7 +334,9 @@ func TestRunNetworkProtection(t *testing.T) {
 				in.Network = false
 			}
 			if name == "reveal-branch" {
-				// An ordinary reveal draft needs a valid SHA256 fingerprint.
+				// An ordinary reveal needs a gate that takes v2 envelopes, and its
+				// draft a valid SHA256 fingerprint.
+				ssh.capability = strings.TrimSuffix(capReply, "}") + `,"sig_v2":true,"account":"user"}`
 				if err := r.Servers.Remove("test"); err != nil {
 					t.Fatal(err)
 				}
