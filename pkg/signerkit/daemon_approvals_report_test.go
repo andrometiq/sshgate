@@ -218,8 +218,20 @@ func TestApprovalSocketReportTerminalStates(t *testing.T) {
 							t.Fatal(response)
 						}
 					}
+					// The claim's events must be flushed before the clock moves: a
+					// flush commit applies Clock too, so a late one would erase the
+					// signatures ahead of the tick.
+					synctest.Wait()
 					clock.Advance(3 * time.Minute)
 					time.Sleep(time.Second)
+					if state == "unreported shed" {
+						// This tick erased; Shed waits until the erase is audited,
+						// so it is the next pass's work.
+						synctest.Wait()
+						if err := engine.Reconcile(); err != nil {
+							t.Fatal(err)
+						}
+					}
 				}
 				synctest.Wait()
 				key := ap.RecordKey(h.principal, st.ID(id))
