@@ -69,8 +69,9 @@ func TestRotateKeyFlagWhileDaemonRuns(t *testing.T) {
 	waitForFile(t, sockPath)
 
 	for _, action := range []string{"new", "use-next"} {
-		if code, _, stderr := runForOutput(t, "--config", configPath, "--rotate-key="+action); code != 0 {
-			t.Fatalf("--rotate-key=%s beside the daemon: exit %d\n%s", action, code, stderr)
+		// Not runForOutput: it replaces os.Stderr, which the daemon is using.
+		if code := run([]string{"--config", configPath, "--rotate-key=" + action}); code != 0 {
+			t.Fatalf("--rotate-key=%s beside the daemon: exit %d", action, code)
 		}
 	}
 	after := readKeyFiles(t, keyPath)
