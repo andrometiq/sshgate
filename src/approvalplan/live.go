@@ -126,6 +126,15 @@ func LiveEntry(rec R1, now Now, s Settings, grantLive bool) (Live, bool) {
 	}, true
 }
 
+// liveNames is how an operator list names a checked server: by the signer's own
+// list. A gate can be removed from a server that isn't on it.
+func (t CheckedServer) liveNames() []string {
+	if len(t.Names) == 0 {
+		return []string{"not on your list: " + t.CalledAs}
+	}
+	return t.Names
+}
+
 func liveAliases(rec R1) []string {
 	h := rec.Header
 	out := []string{}
@@ -133,6 +142,14 @@ func liveAliases(rec R1) []string {
 		if alias != "" && !slices.Contains(out, alias) {
 			out = append(out, alias)
 		}
+	}
+	if rec.Payload != nil && rec.Payload.Plan.ServerCheck != nil {
+		for _, t := range rec.Payload.Plan.ServerCheck.Targets {
+			for _, name := range t.liveNames() {
+				add(name)
+			}
+		}
+		return out
 	}
 	if h.Kind == KindStandingGrant {
 		add(h.GrantAlias)
@@ -225,6 +242,9 @@ func liveHeadline(rec R1) string {
 		}
 		srcAlias := p.Transfer.Source.Target.ServerAlias
 		dstAlias := p.Transfer.Destination.Target.ServerAlias
+		if c := p.ServerCheck; c != nil && len(c.Targets) == 2 {
+			srcAlias, dstAlias = strings.Join(c.Targets[0].liveNames(), ","), strings.Join(c.Targets[1].liveNames(), ",")
+		}
 		if snap != nil && snap.Transfer != nil {
 			b.addEscapedText(escapeHeadlineBytes(srcAlias) + ":")
 			b.addDisplay(snap.Transfer.Source.Path)

@@ -184,6 +184,9 @@ func (e *EnrollServers) validate(frozen bool) error {
 	return e.validateHints()
 }
 
+// ValidateCard checks an enrollment with everything that the signer worked out.
+func (e *EnrollServers) ValidateCard() error { return e.validate(true) }
+
 func (e *EnrollServers) validateHints() error {
 	switch {
 	case e.Checks != ChecksOn && (e.Checks != ChecksTurnsOn || !e.TurnOn) && (e.Checks != ChecksStaysOff || e.TurnOn):
@@ -448,6 +451,12 @@ func (c *ServerCheck) validate(p ApprovalPlanV1) error {
 		// A removal is its job's only step.
 		removes = p.CommandJob.Steps[0].ExactCommand == adminRevoke
 	}
+	return c.Validate(steps, removes)
+}
+
+// Validate checks a check with one target for each of steps. removes says that
+// the request is the removal of a gate.
+func (c *ServerCheck) Validate(steps []int, removes bool) error {
 	if !slices.EqualFunc(c.Targets, steps, func(t CheckedServer, step int) bool { return t.Step == step }) {
 		return invalid("targets", "must be the servers that need a signature, in order")
 	}
