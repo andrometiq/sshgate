@@ -159,7 +159,7 @@ func (x xferCard) useStored(i int) (from string, refusal *ap.Refusal) {
 		line.Effect.XferKeys = ap.XferDrops
 		return "", nil
 	case own && same && x.before[i].Account != line.Account:
-		// The list had the name for the old account, so the pair is that one's.
+		// The list had the name for the old account, so the pair can be that one's.
 		line.Effect.XferKeys, line.Effect.XferOldAccount = ap.XferDrops, true
 		return "", nil
 	case from != "" && !own:

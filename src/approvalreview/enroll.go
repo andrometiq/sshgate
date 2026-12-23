@@ -57,7 +57,11 @@ var warningLines = []lineChange{
 			return line // its own old name
 		}
 		// Then the check of the keys fails on this account, however often it is asked.
-		return line + ` If "` + e.Effect.XferLabel + `" is another account of the same machine, tap Deny and enroll it first.`
+		line += ` If "` + e.Effect.XferLabel + `" is another account of the same machine, tap Deny and enroll it first.`
+		if !e.ReadOnly {
+			line += " If you no longer use it, tap Deny and run: sshgate xfer-rotate " + e.Name
+		}
+		return line
 	},
 	replacesLine, dropsLine, givesLine,
 	func(e approvalplan.EnrollServer) string {
@@ -108,9 +112,9 @@ func dropsLine(e approvalplan.EnrollServer) string {
 	why := "its host keys had different ones."
 	switch alone := len(names) == 1; {
 	case e.Effect.XferOldAccount && alone:
-		why = "they belong to its old account."
+		why = "its account changes."
 	case e.Effect.XferOldAccount:
-		why = "they belong to the old account of " + e.Name + "."
+		why = "the account of " + e.Name + " changes."
 	case !alone:
 		why = "the host keys of " + e.Name + " had different ones."
 	}

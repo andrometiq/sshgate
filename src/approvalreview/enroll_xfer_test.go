@@ -104,15 +104,15 @@ func TestEnrollNamesChangedXferKeys(t *testing.T) {
 		},
 		"another account": {
 			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b)}, req: lines(scratch), keys: keyring{a: own, b: own},
-			want: []string{"⚠️ DROPS the transfer keys of scratch: they belong to its old account. Then run: sshgate xfer-rotate scratch"},
+			want: []string{"⚠️ DROPS the transfer keys of scratch: its account changes. Then run: sshgate xfer-rotate scratch"},
 		},
 		"another account, a second one used the same keys": {
 			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b), production}, req: lines(scratch, production), keys: keyring{a: own, b: own},
-			want: []string{"⚠️ DROPS the transfer keys of production, scratch: they belong to the old account of scratch. Then run: sshgate xfer-rotate scratch"},
+			want: []string{"⚠️ DROPS the transfer keys of production, scratch: the account of scratch changes. Then run: sshgate xfer-rotate scratch"},
 		},
 		"another account that takes no writes": {
 			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b)}, req: lines(readOnlyEntry(scratch)), keys: keyring{a: own, b: own},
-			want: []string{"⚠️ DROPS the transfer keys of scratch: they belong to its old account."},
+			want: []string{"⚠️ DROPS the transfer keys of scratch: its account changes."},
 		},
 		"another account that brings its keys": {
 			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b)}, req: bringing(lines(scratch), own), keys: keyring{a: theirs, b: theirs},
@@ -169,7 +169,7 @@ func TestEnrollOtherAccountFirst(t *testing.T) {
 	t.Parallel()
 	a, b := hostKey("a"), hostKey("b")
 	deploy, root := entry("web", "deploy", a, b), entry("web-root", "root", a, b)
-	const advice = `⚠️ USES transfer keys registered earlier as "web-root": web. If "web-root" is another account of the same machine, tap Deny and enroll it first.`
+	const advice = `⚠️ USES transfer keys registered earlier as "web-root": web. If "web-root" is another account of the same machine, tap Deny and enroll it first. If you no longer use it, tap Deny and run: sshgate xfer-rotate web`
 	list, keys := listOf(true), keyring{b: xferPair("web-root")}
 	for i, step := range []struct {
 		line   approvalplan.ServerEntry

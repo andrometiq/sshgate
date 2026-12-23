@@ -362,8 +362,8 @@ type EnrollEffect struct {
 	// XferServers are the other servers whose transfer keys the line changes, as
 	// they share a host key with it.
 	XferServers []string `json:"xfer_servers,omitempty"`
-	// XferOldAccount is set if the dropped keys belong to the account that the
-	// server had before.
+	// XferOldAccount is set if the keys are dropped because the server's account
+	// changes: they can be the old account's.
 	XferOldAccount bool `json:"xfer_old_account,omitempty"`
 }
 

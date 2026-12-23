@@ -260,13 +260,14 @@ carry somebody else's keys, or old ones.
   label names. A line that `uses` a pair without `xfer_from` claims it, and a person checks it as that account. For any
   other account of the machine the pair is settled: its card neither shows it as its own nor asks to check it. Two lines
   can't claim one pair: the card is refused, and one of them goes first.
-- **After an account change** the pair under the line's name is the old account's, and the new account's gate has its own:
-  a check there would always fail. So the card drops it and says so. `sshgate xfer-rotate <name>` logs in as the account
-  that `servers.json` has and registers its new keys, once the person has opened the plain key line there, which it asks
-  for. A pair under a third name is still shown and checked.
+- **After an account change** the pair under the line's name is most likely the old account's, and the new account's gate
+  has its own: a check there would fail each time. A registration names no account, so the signer can't tell. So the card
+  drops the pair and says so. `sshgate xfer-rotate <name>` logs in as the account that `servers.json` has and registers
+  its new keys, once the person has opened the plain key line there, which it asks for. A pair under a third name is still shown and checked.
 - **A pair of an account that the signer doesn't know** is shown as the line's own, with the name that it was registered
   under. If that is another account of the machine, the check fails each time, so the card says to enroll that one first
-  (3.2). The card says it of every name but the line's own old one: also of a server that is listed with other host keys,
+  (3.2). If that account is gone (a revoke deletes no stored keys), it can't be enrolled: `sshgate xfer-rotate` for this
+  server is the way out, and the card names it. The card says it of every name but the line's own old one: also of a server that is listed with other host keys,
   which enrolling again puts right.
 - **The card says whose keys change.** For every entry of the new list, on the card or not, the pair under each host key
   is compared before and after. If it changes, the entry is named: by its own line's effect, or in `xfer_servers` of the
@@ -373,14 +374,14 @@ The line for each change, suspicious ones first, in this order; then the other l
 ⚠️ HOST KEYS CHANGED: web-1. 1 added, 1 removed.
 ⚠️ SAME HOST KEY as production: web-1 (root). One machine, two accounts?
 ⚠️ LOOKS LIKE web-1: web-l (deploy). Check the spelling.
-⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first.
+⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first. If you no longer use it, tap Deny and run: sshgate xfer-rotate web-1
 ⚠️ USES transfer keys registered earlier as "web-1": front-1.                              (its own old name, after RENAMED)
 ⚠️ REPLACES the transfer keys of web-1.
 ⚠️ REPLACES the transfer keys of production. The new ones come from web-1.
 ⚠️ DROPS the transfer keys of web-1: its host keys had different ones. Then run: sshgate xfer-rotate web-1
 ⚠️ DROPS the transfer keys of production, web-1: the host keys of web-1 had different ones. Then run: sshgate xfer-rotate web-1
-⚠️ DROPS the transfer keys of web-1: they belong to its old account. Then run: sshgate xfer-rotate web-1
-⚠️ DROPS the transfer keys of production, web-1: they belong to the old account of web-1. Then run: sshgate xfer-rotate web-1
+⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1
+⚠️ DROPS the transfer keys of production, web-1: the account of web-1 changes. Then run: sshgate xfer-rotate web-1
 ⚠️ ADDS transfer keys for production. They come from web-1.
 ⚠️ ADDS transfer keys for web-1. They come from production, which now has them under all its host keys.
 ⚠️ ADDS transfer keys for web-1.
@@ -456,7 +457,7 @@ type EnrollEffect struct { // o: all but Changes (values of 1.4, in card order)
 	Changes []string; Was *ServerEntry; SharesKeyWith, LooksLike []string
 	XferKeys, XferLabel, XferFrom, UsesBoxPub, UsesIDPub string // XferKeys: "adds", "replaces", "uses", "drops" (2.7)
 	XferServers []string // the other servers whose transfer keys the line changes
-	XferOldAccount bool } // the dropped keys belong to the account that the server had before
+	XferOldAccount bool } // dropped because the server's account changes
 type CheckedServer struct { Step int; Names []string; CalledAs string; ReadOnly bool } // o: CalledAs, ReadOnly
 type ServerCheck struct { Targets []CheckedServer; Digest string } // a field of ApprovalPlanV1 and FreezeInputs (o)
 type EnrollOutcome struct { State, Reason string; At time.Time } // o: Reason
