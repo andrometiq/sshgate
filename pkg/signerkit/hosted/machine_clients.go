@@ -280,39 +280,69 @@ func (e *ApprovalV2Engine) rowRoom(ctx context.Context, tx *sql.Tx, client strin
 	}, nil
 }
 
+// roomSurplus returns how many rows makeRoom must free for client to have room
+// for one new row, or 0 when no reclamation is needed. It checks the caller in
+// the same transaction so a shut-out caller sheds nothing.
+func (e *ApprovalV2Engine) roomSurplus(ctx context.Context, client string, wholeRows, own bool) (int64, error) {
+	tx, err := e.config.Store.BeginV2(ctx)
+	if err != nil {
+		return 0, approvalReadError(err)
+	}
+	defer tx.Rollback()
+	// One that is shut out by now must not cost others their details.
+	if err := e.checkCaller(ctx, tx); err != nil {
+		return 0, err
+	}
+	counts, err := e.config.Store.CountV2(ctx, tx)
+	if err != nil {
+		return 0, approvalTransactionError(err)
+	}
+	use := sqlitestore.ClientUse{Full: counts.Full, All: counts.All, Clients: 1, Live: true}
+	if e.config.MachineClients != nil {
+		if use, err = e.config.MachineClients.ClientUseTx(ctx, tx, client); err != nil {
+			return 0, approvalTransactionError(err)
+		}
+	}
+	ceiling, total, mine := e.config.MaxFullRows, counts.Full, use.Full
+	if wholeRows {
+		ceiling, total, mine = e.config.MaxRows, counts.All, use.All
+	}
+	share := clientShare(ceiling, use.Clients)
+	atShare := !use.Live || mine >= share
+	if own {
+		if !use.Live {
+			return mine, nil
+		}
+		if mine < share {
+			return 0, nil
+		}
+		return mine - share + 1, nil
+	}
+	if atShare || total < ceiling {
+		return 0, nil
+	}
+	return total - ceiling + 1, nil
+}
+
 // makeRoom frees rows for client, the oldest decisions first: details, or whole
 // rows. With own the client is at its share and pays with its own rows. Else it
 // is under its share and the total is at the ceiling, so those pay that are at
-// or over theirs.
+// or over theirs. It works out the surplus once and stops after freeing that
+// many rows (or sooner if reclaim observes the limit is already met).
 func (e *ApprovalV2Engine) makeRoom(ctx context.Context, client string, wholeRows, own bool) error {
-	needed := func() (bool, error) {
-		tx, err := e.config.Store.BeginV2(ctx)
-		if err != nil {
-			return false, approvalReadError(err)
-		}
-		defer tx.Rollback()
-		// One that is shut out by now must not cost others their details.
-		if err := e.checkCaller(ctx, tx); err != nil {
-			return false, err
-		}
-		room, err := e.rowRoom(ctx, tx, client)
-		atShare, atCeiling := room.ownFull, room.full
-		if wholeRows {
-			atShare, atCeiling = room.ownRows, room.rows
-		}
-		if own {
-			return atShare, err
-		}
-		return atCeiling && !atShare, err
-	}
-	need, err := needed()
-	if err != nil || !need {
+	surplus, err := e.roomSurplus(ctx, client, wholeRows, own)
+	if err != nil || surplus <= 0 {
 		return err
 	}
 	var keys []sqlitestore.V2Key
 	switch {
 	case own:
-		query, args := `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE decided_at IS NOT NULL AND (shed=0 OR ?)`, []any{wholeRows}
+		// Literal shed=0 lets SQLite use idx_approvals_v2_full rather than
+		// scanning old shed rows.
+		query, args := `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE decided_at IS NOT NULL`, []any(nil)
+		if !wholeRows {
+			query = `SELECT client_id,sub_principal,request_id FROM approvals_v2 INDEXED BY idx_approvals_v2_full WHERE decided_at IS NOT NULL AND shed=0`
+		}
 		if e.config.MachineClients != nil {
 			query, args = query+` AND client_id=?`, append(args, client)
 		}
@@ -325,12 +355,20 @@ func (e *ApprovalV2Engine) makeRoom(ctx context.Context, client string, wholeRow
 	if err != nil {
 		return approvalReadError(err)
 	}
+	remaining := surplus
 	for _, key := range keys {
-		if err := e.reconcileRow(ctx, key, !wholeRows, wholeRows); err != nil && !isMissingApproval(err) {
+		freed, done, err := e.reconcileRowOutcome(ctx, key, !wholeRows, wholeRows)
+		if err != nil && !isMissingApproval(err) {
 			return err
 		}
-		if need, err := needed(); err != nil || !need {
-			return err
+		if done {
+			return nil
+		}
+		if freed {
+			remaining--
+			if remaining <= 0 {
+				return nil
+			}
 		}
 	}
 	return nil

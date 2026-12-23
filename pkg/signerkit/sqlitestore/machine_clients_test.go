@@ -891,6 +891,8 @@ func TestMachineClientQueryPlans(t *testing.T) {
 		{revokedLiveV2SQL, []any{1}, "idx_approvals_v2_live"},
 		{revokedPendingV1SQL, []any{1}, "idx_requests_status (status=?)"},
 		{insertRequestSQL, make([]any, strings.Count(insertRequestSQL, "?")), "idx_requests_status (status=?)"},
+		{countV2SQL, nil, "USING COVERING INDEX idx_approvals_v2_full"},
+		{clientUseSQL, []any{"x"}, "USING INDEX idx_approvals_v2_full"},
 	} {
 		rows, err := db.db.Query("EXPLAIN QUERY PLAN "+tc.query, tc.args...)
 		if err != nil {
@@ -909,6 +911,23 @@ func TestMachineClientQueryPlans(t *testing.T) {
 		if joined := strings.Join(plan, "\n"); !strings.Contains(joined, tc.index) || strings.Contains(joined, "TEMP B-TREE") ||
 			tc.query == insertRequestSQL && strings.Contains(joined, "idx_requests_client") {
 			t.Errorf("%s\nplan:\n%s\nwant %s", tc.query, joined, tc.index)
+		}
+		if tc.query == countV2SQL || tc.query == clientUseSQL {
+			// Neither count may scan the approvals_v2 table without an index:
+			// CountV2 uses two covering indexes and ClientUseTx counts per-client
+			// totals through a covering index.
+			joined := strings.Join(plan, "\n")
+			for _, line := range plan {
+				if strings.HasSuffix(line, "SCAN approvals_v2") {
+					t.Errorf("%s scans approvals_v2 without an index:\n%s", tc.query, joined)
+				}
+			}
+			if tc.query == countV2SQL && strings.Count(joined, "USING COVERING INDEX") < 2 {
+				t.Errorf("%s does not use covering indexes for both counts:\n%s", tc.query, joined)
+			}
+			if tc.query == clientUseSQL && !strings.Contains(joined, "USING COVERING INDEX") {
+				t.Errorf("%s does not count client rows through a covering index:\n%s", tc.query, joined)
+			}
 		}
 	}
 }

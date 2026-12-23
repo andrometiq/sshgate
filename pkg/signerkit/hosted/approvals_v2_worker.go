@@ -184,35 +184,86 @@ func (e *ApprovalV2Engine) reconcile(ctx context.Context) error {
 }
 
 func (e *ApprovalV2Engine) reconcileRow(ctx context.Context, key sqlitestore.V2Key, pressureFull, pressureRows bool) error {
+	_, _, err := e.reconcileRowOutcome(ctx, key, pressureFull, pressureRows)
+	return err
+}
+
+// reconcileRowOutcome runs reconcileRow and reports whether it freed a row of
+// the requested kind (full details when pressureFull, whole row when
+// pressureRows) and whether pressure checks observed that the limit is already
+// met so makeRoom can stop early.
+func (e *ApprovalV2Engine) reconcileRowOutcome(ctx context.Context, key sqlitestore.V2Key, pressureFull, pressureRows bool) (freed, done bool, err error) {
 	// Tick also refreshes time-derived columns when no slot changes (report horizon).
-	rec, answer, err := e.transact(ctx, key, func(_ *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
+	var wasFull, triedDelete, triedShed, stop bool
+	rec, answer, err := e.transact(ctx, key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
 		if before != nil {
+			wasFull = !before.Header.Shed
 			work := ap.Next(*before, now, e.epoch, e.config.Settings, e.grantLive(*before))
 			if !work.Clock {
-				if work.Delete {
-					return ap.Delete{}, ap.Inputs{}, nil
+				if work.Delete || pressureRows {
+					triedDelete = true
+					pressure := false
+					if !work.Delete {
+						var err error
+						pressure, stop, err = e.checkPressure(ctx, tx, key.ClientID, true)
+						if err != nil {
+							return nil, ap.Inputs{}, err
+						}
+					}
+					return ap.Delete{Pressure: pressure}, ap.Inputs{}, nil
 				}
-				if work.Shed {
-					return ap.ShedRecord{}, ap.Inputs{}, nil
+				if work.Shed || pressureFull {
+					triedShed = true
+					pressure := false
+					if !work.Shed {
+						var err error
+						pressure, stop, err = e.checkPressure(ctx, tx, key.ClientID, false)
+						if err != nil {
+							return nil, ap.Inputs{}, err
+						}
+					}
+					return ap.ShedRecord{Pressure: pressure}, ap.Inputs{}, nil
 				}
 			}
 		}
 		return ap.Tick{}, ap.Inputs{}, nil
 	})
-	if err != nil || answer.Removed {
-		return err
+	if err != nil {
+		return false, false, err
+	}
+	if answer.Removed {
+		return pressureRows || (pressureFull && wasFull), false, nil
+	}
+	freed = pressureFull && wasFull && rec.Header.Shed
+	if stop {
+		return freed, true, nil
 	}
 	work := ap.Next(rec, e.now(), e.epoch, e.config.Settings, e.grantLive(rec))
-	if work.Delete || pressureRows {
-		_, answer, err := e.reclaim(ctx, key, true, pressureRows)
-		if err != nil || answer.Removed {
-			return err
+	if !triedDelete && (work.Delete || pressureRows) {
+		_, answer, stop, err := e.reclaimChecked(ctx, key, true, pressureRows)
+		if err != nil {
+			return freed, false, err
+		}
+		if answer.Removed {
+			return pressureRows || (pressureFull && wasFull), false, nil
+		}
+		if stop {
+			return freed, true, nil
 		}
 	}
-	if work.Shed || pressureFull {
-		_, _, err = e.reclaim(ctx, key, false, pressureFull)
+	if !triedShed && (work.Shed || pressureFull) {
+		after, answer, stop, err := e.reclaimChecked(ctx, key, false, pressureFull)
+		if err != nil {
+			return freed, false, err
+		}
+		if pressureFull && answer.Changed && after.Header.Shed {
+			freed = true
+		}
+		if stop {
+			return freed, true, nil
+		}
 	}
-	return err
+	return freed, false, nil
 }
 
 // A concurrent reclaimer may already have made room, or the shares may have
@@ -220,18 +271,41 @@ func (e *ApprovalV2Engine) reconcileRow(ctx context.Context, key sqlitestore.V2K
 // rather than using the earlier count. The row's client must have no room left
 // in its share; and either it asks for room itself, or the total is at the
 // ceiling.
+func (e *ApprovalV2Engine) checkPressure(ctx context.Context, tx *sql.Tx, clientID string, remove bool) (pressure, stop bool, err error) {
+	caller, _ := machineCallerFromContext(ctx)
+	if caller.TokenSHA256 != "" {
+		if err := e.checkCaller(ctx, tx); err != nil {
+			return false, false, err
+		}
+	}
+	room, err := e.rowRoom(ctx, tx, clientID)
+	if err != nil {
+		return false, false, err
+	}
+	own := caller.Client == clientID
+	pressure = room.ownFull && (own || room.full)
+	if remove {
+		pressure = room.ownRows && (own || room.rows)
+	}
+	if !pressure && (own || (!remove && !room.full) || (remove && !room.rows)) {
+		stop = true
+	}
+	return pressure, stop, nil
+}
+
 func (e *ApprovalV2Engine) reclaim(ctx context.Context, key sqlitestore.V2Key, remove, pressure bool) (ap.R1, ap.Answer, error) {
-	return e.transact(ctx, key, func(tx *sql.Tx, _ *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
+	rec, answer, _, err := e.reclaimChecked(ctx, key, remove, pressure)
+	return rec, answer, err
+}
+
+func (e *ApprovalV2Engine) reclaimChecked(ctx context.Context, key sqlitestore.V2Key, remove, pressure bool) (ap.R1, ap.Answer, bool, error) {
+	stop := false
+	rec, answer, err := e.transact(ctx, key, func(tx *sql.Tx, _ *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
 		if pressure {
-			room, err := e.rowRoom(ctx, tx, key.ClientID)
+			var err error
+			pressure, stop, err = e.checkPressure(ctx, tx, key.ClientID, remove)
 			if err != nil {
 				return nil, ap.Inputs{}, err
-			}
-			caller, _ := machineCallerFromContext(ctx)
-			own := caller.Client == key.ClientID
-			pressure = room.ownFull && (own || room.full)
-			if remove {
-				pressure = room.ownRows && (own || room.rows)
 			}
 		}
 		if remove {
@@ -239,6 +313,7 @@ func (e *ApprovalV2Engine) reclaim(ctx context.Context, key sqlitestore.V2Key, r
 		}
 		return ap.ShedRecord{Pressure: pressure}, ap.Inputs{}, nil
 	})
+	return rec, answer, stop, err
 }
 
 // X5 applies due Clock facts before the final quota count. Pressure candidates

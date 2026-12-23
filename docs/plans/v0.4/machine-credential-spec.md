@@ -238,7 +238,9 @@ WITH live(n) AS (SELECT max(1, count(*)) FROM machine_clients WHERE revoked_at I
 SELECT client_id, sub_principal, request_id FROM approvals_v2 WHERE decided_at IS NOT NULL AND shed = 0
   AND client_id IN (SELECT id FROM over) ORDER BY decided_at, client_id, sub_principal, request_id;
 ```
-The worker's approved half uses `idx_approvals_v2_live` and `decision_status='approved' AND class='live'`. A key's row
+The worker's approved half uses `idx_approvals_v2_live` and `decision_status='approved' AND class='live'`. `CountV2`
+and `ClientUseTx` count rows with details through `idx_approvals_v2_full` (`WHERE shed = 0`) and total rows through
+covering indexes (`TestMachineClientQueryPlans`). A key's row
 goes in before its client's. The v1 insert has the second query as `NOT EXISTS`: a name without a row passes.
 Without the `+`, SQLite counts the open requests over the new index and reads the client's whole v1 history at each
 insert and submit (`sqlite.go`, `hosted/approvals_v2_engine.go`; `TestMachineClientQueryPlans`,
