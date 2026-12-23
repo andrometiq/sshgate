@@ -1,0 +1,688 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/keyset"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
+	"github.com/karthikeyan5/sshgate/src/mcp/registry"
+	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
+)
+
+func fleetPub(name rune) ed25519.PublicKey {
+	return ceremonyKey(byte(name-'A') + 1).Public().(ed25519.PublicKey)
+}
+
+func fleetKeyText(name rune) string { return base64.StdEncoding.EncodeToString(fleetPub(name)) }
+
+// The signer's four states. A is the first key, B the one that replaces it.
+var fleetStates = map[string]SigningKeys{
+	"S0": {Active: fleetKeyText('A')},
+	"S1": {Active: fleetKeyText('A'), Other: fleetKeyText('B'), OtherSlot: "next", OtherPrivate: true},
+	"S2": {Active: fleetKeyText('B'), Other: fleetKeyText('A'), OtherSlot: "old", OtherPrivate: true},
+	"S3": {Active: fleetKeyText('B'), Other: fleetKeyText('A'), OtherSlot: "old"},
+}
+
+// keysetFleet is a signer that approves everything and one gate per server.
+// A server is named by what it holds: "AB" accepts A and B in that order;
+// "old", "broken" and "down" have no usable key set; "renamed" calls its
+// account by another name.
+type keysetFleet struct {
+	t         *testing.T
+	ceremony  KeysetCeremony
+	approvals *slcFakeApprovals
+	gates     *ceremonyHosts
+	out       bytes.Buffer
+	probe     map[int]func() (stdout string, exit int, err error) // replaces the status answer
+	drafts    []approvalplan.ApprovalDraft
+	probes    atomic.Int32
+}
+
+func (f *keysetFleet) statusLine(port int, user string) string {
+	set := f.gates.sets[port]
+	digest, err := set.Digest()
+	if err != nil {
+		f.t.Error(err)
+	}
+	keys := []map[string]string{}
+	for _, k := range set.Keys {
+		keys = append(keys, map[string]string{"kid": k.Kid, "role": string(k.Role)})
+	}
+	format := keyset.FormatKeyset
+	if set.Seq == 0 {
+		format = keyset.FormatLegacy
+	}
+	line, err := json.Marshal(map[string]any{"format": format, "seq": set.Seq, "digest": digest, "keys": keys, "ledger": map[string]string{}, "account": user})
+	if err != nil {
+		f.t.Error(err)
+	}
+	return string(line) + "\n"
+}
+
+func (f *keysetFleet) Run(_ context.Context, _, user string, port int, cmd string) ([]byte, []byte, int, error) {
+	f.probes.Add(1)
+	if cmd != "SSHGATE_KEYSET_STATUS" {
+		f.t.Errorf("unsigned command %q", cmd)
+	}
+	if answer := f.probe[port]; answer != nil {
+		stdout, exit, err := answer()
+		return []byte(stdout), nil, exit, err
+	}
+	return []byte(f.statusLine(port, user)), nil, 0, nil
+}
+
+func (f *keysetFleet) RunWithStdin(context.Context, string, string, int, string, io.Reader) ([]byte, []byte, int, error) {
+	return nil, nil, 0, errors.New("unexpected plain SSH stdin")
+}
+
+// newKeysetFleet registers the servers as h1, h2, ... on the ports 3001, ...
+func newKeysetFleet(t *testing.T, keys SigningKeys, servers ...string) *keysetFleet {
+	t.Helper()
+	t0 := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	clock := elapsedtest.NewFake(t0)
+	dir := t.TempDir()
+	reg, err := registry.New(filepath.Join(dir, "servers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &keysetFleet{t: t, approvals: &slcFakeApprovals{}, probe: map[int]func() (string, int, error){},
+		gates: &ceremonyHosts{t: t, clock: clock, sets: map[int]*keyset.Keyset{}, hosts: map[int]approvalplan.RouteSnapshot{}, answer: map[int]func(io.Writer) (int, error){}, started: time.Now()}}
+	for i, holds := range servers {
+		port := 3001 + i
+		entry := registry.Entry{Host: "127.0.0.1", Port: port, User: "ops", Fingerprint: "SHA256:" + strings.Repeat("C", 43), AddedAt: t0}
+		switch holds {
+		case "old":
+			f.probe[port] = func() (string, int, error) { return "", 77, nil }
+		case "broken":
+			f.probe[port] = func() (string, int, error) { return `{"error":"gate.pub cannot be loaded"}` + "\n", 70, nil }
+		case "down":
+			f.probe[port] = func() (string, int, error) { return "", 0, errors.New("ssh: dial tcp: connection refused") }
+		case "renamed":
+			f.gates.sets[port] = ceremonySet(t, 0, []ed25519.PublicKey{fleetPub('A')})
+			f.probe[port] = func() (string, int, error) { return f.statusLine(port, "ops@example.com"), 0, nil }
+		case "read-only":
+			entry.ReadOnly = true
+			f.probe[port] = func() (string, int, error) { t.Error("a read-only server was asked"); return "", 0, nil }
+		default:
+			var pubs []ed25519.PublicKey
+			for _, name := range holds {
+				pubs = append(pubs, fleetPub(name))
+			}
+			f.gates.sets[port] = ceremonySet(t, uint64(2*(len(pubs)-1)), pubs)
+		}
+		alias := fmt.Sprintf("h%d", i+1)
+		if err := reg.Add(alias, entry); err != nil {
+			t.Fatal(err)
+		}
+		f.gates.hosts[port] = registry.Snapshot(alias, entry)
+	}
+	f.approvals.submit = func(_ context.Context, d approvalplan.ApprovalDraft) (approvalplan.Summary, error) {
+		f.drafts = append(f.drafts, d)
+		now := clock.Wall()
+		return approvalplan.Summary{RequestID: d.RequestID, Kind: d.Kind, PlanHash: strings.Repeat("a", 64), Coordinator: d.Coordinator, CreatedAt: now,
+			RequestExpiresAt: now.Add(5 * time.Minute), ApprovalStatus: approvalplan.ApprovalApproved, DecidedAt: &now, AuthMode: "human"}, nil
+	}
+	f.approvals.claim = func(context.Context, string, string, [32]byte) (approvalwire.ClaimAnswer, error) {
+		now := clock.Wall()
+		var lines []string
+		for _, step := range f.drafts[len(f.drafts)-1].CommandJob.Steps {
+			lines = append(lines, ceremonyLine(t, step, now, nil))
+		}
+		return approvalwire.ClaimAnswer{Status: approvalplan.ClaimSignatures, DecidedAt: &now, SignedAt: &now, Signatures: lines}, nil
+	}
+	f.ceremony = KeysetCeremony{
+		Runner: &Runner{Servers: reg, SSH: f, Phased: f.gates, Approvals: f.approvals, Clock: clock,
+			SyncSleep: func(_ context.Context, d time.Duration) error { clock.Advance(d); return nil }},
+		SigningKeys: func(context.Context) (SigningKeys, error) { return keys, nil },
+		GatePubPath: filepath.Join(dir, "pubkey-distrib", "gate.pub"),
+		Out:         &f.out,
+	}
+	return f
+}
+
+// run gives the exit code and what was printed since the last run.
+func (f *keysetFleet) run(verb string, force bool) (int, string) {
+	f.out.Reset()
+	code := KeysetCommand(context.Background(), f.ceremony, verb, force)
+	return code, f.out.String()
+}
+
+// holds names the keys that each server accepts now.
+func (f *keysetFleet) holds() string {
+	var all []string
+	for port := 3001; port < 3001+len(f.gates.hosts); port++ {
+		names := "-"
+		if set := f.gates.sets[port]; set != nil {
+			names = ""
+			for _, k := range set.Keys {
+				for _, name := range "ABC" {
+					if fleetPub(name).Equal(k.Pub) {
+						names += string(name)
+					}
+				}
+			}
+		}
+		all = append(all, names)
+	}
+	return strings.Join(all, " ")
+}
+
+func wantTexts(t *testing.T, got string, wants []string) {
+	t.Helper()
+	rest := got
+	for _, want := range wants {
+		if no, ok := strings.CutPrefix(want, "!"); ok {
+			if strings.Contains(got, no) {
+				t.Errorf("printed %q in:\n%s", no, got)
+			}
+			continue
+		}
+		_, after, found := strings.Cut(rest, want)
+		if !found {
+			t.Errorf("no %q, or not in this order, in:\n%s", want, got)
+			continue
+		}
+		rest = after
+	}
+}
+
+func TestKeysetClassify(t *testing.T) {
+	t.Parallel()
+	a, b := sigwire.KeyID(fleetPub('A')), sigwire.KeyID(fleetPub('B'))
+	digest := func(seq uint64, names string) string {
+		var pubs []ed25519.PublicKey
+		for _, name := range names {
+			pubs = append(pubs, fleetPub(name))
+		}
+		d, err := ceremonySet(t, seq, pubs).Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	lease := ceremonySet(t, 2, []ed25519.PublicKey{fleetPub('A'), fleetPub('B')})
+	lease.Keys[1].Role = keyset.RoleLease
+	leaseDigest, err := lease.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := func(seq uint64, digest, account string, roles ...string) string {
+		var keys []string
+		for _, kr := range roles {
+			kid, role, _ := strings.Cut(kr, ":")
+			keys = append(keys, fmt.Sprintf(`{"kid":%q,"role":%q}`, kid, role))
+		}
+		return fmt.Sprintf(`{"format":"keyset","seq":%d,"digest":%q,"keys":[%s]%s}`, seq, digest, strings.Join(keys, ","), account)
+	}
+	const ops, renamed = `,"account":"ops"`, `,"account":"ops@example.com"`
+	stranger := sigwire.KeyID(fleetPub('C'))
+	s1, s3 := fleetStates["S1"], fleetStates["S3"]
+	for name, tc := range map[string]struct {
+		keys   SigningKeys
+		stdout string
+		exit   int
+		err    error
+		want   keysetClass
+		text   string
+	}{
+		"no answer":                    {s1, "", 0, errors.New("ssh: \x1b[31mrefused"), keysetUnreachable, `unreachable: "ssh:  [31mrefused"`},
+		"no answer beats its exit":     {s1, "", 77, errors.New("cut"), keysetUnreachable, `"cut"`},
+		"killed gate":                  {s1, "", -1, nil, keysetUnreachable, "no usable answer (exit -1)"},
+		"another exit":                 {s1, "", 75, nil, keysetUnreachable, "(exit 75)"},
+		"not JSON":                     {s1, "Welcome\n", 0, nil, keysetUnreachable, "(exit 0)"},
+		"no keys":                      {s1, `{"format":"keyset","seq":1}`, 0, nil, keysetUnreachable, "(exit 0)"},
+		"numbers used up":              {s1, status(1<<53, digest(1<<53, "A"), ops, a+":sign"), 0, nil, keysetUnreachable, "(exit 0)"},
+		"too long":                     {s1, status(1, digest(1, "A"), ops, a+":sign") + strings.Repeat(" ", 8192), 0, nil, keysetUnreachable, "(exit 0)"},
+		"old gate":                     {s1, "", 77, nil, keysetOldGate, "sshgate.update_gate"},
+		"exit 70":                      {s1, `{"error":"gate.pub cannot be loaded"}`, 70, nil, keysetBroken, "repair it by hand"},
+		"absent":                       {s1, `{"format":"absent","seq":0,"digest":"","keys":[],"account":"ops"}`, 0, nil, keysetBroken, "repair it by hand"},
+		"unknown key":                  {s1, status(2, digest(2, "AC"), ops, a+":sign", stranger+":sign"), 0, nil, keysetForeign, "treat this server as compromised"},
+		"lease key":                    {s1, status(2, leaseDigest, ops, a+":sign", b+":lease"), 0, nil, keysetForeign, "compromised"},
+		"right kids, wrong digest":     {s1, status(2, digest(2, "AC"), ops, a+":sign", b+":sign"), 0, nil, keysetForeign, "compromised"},
+		"right kids, another order":    {s1, status(2, digest(2, "BA"), ops, a+":sign", b+":sign"), 0, nil, keysetForeign, "compromised"},
+		"foreign beats account":        {s1, status(1, digest(1, "C"), renamed, stranger+":sign"), 0, nil, keysetForeign, "compromised"},
+		"no account":                   {s1, status(1, digest(1, "A"), "", a+":sign"), 0, nil, keysetAccount, "sshgate.update_gate"},
+		"empty account":                {s1, status(1, digest(1, "A"), `,"account":""`, a+":sign"), 0, nil, keysetAccount, "LOGNAME is empty"},
+		"account that can't be shown":  {s1, status(1, digest(1, "A"), `,"account":"x\u001b[2J"`, a+":sign"), 0, nil, keysetAccount, "a name that SSHGate can't register"},
+		"account beats both":           {s1, status(2, digest(2, "AB"), renamed, a+":sign", b+":sign"), 0, nil, keysetAccount, `To fix this, remove h1 from servers.json and run "sshgate add h1 ops@example.com@127.0.0.1:3001"`},
+		"both":                         {s1, status(2, digest(2, "AB"), ops, a+":sign", b+":sign"), 0, nil, keysetBoth, "accepts both keys"},
+		"both, the other order":        {s1, status(2, digest(2, "BA"), ops, b+":sign", a+":sign"), 0, nil, keysetBoth, "accepts both keys"},
+		"active":                       {s1, status(1, digest(1, "A"), ops, a+":sign"), 0, nil, keysetActive, "accepts only the active key"},
+		"other":                        {s1, status(1, digest(1, "B"), ops, b+":sign"), 0, nil, keysetOther, "does not accept the active key"},
+		"other, destroyed":             {s3, status(1, digest(1, "A"), ops, a+":sign"), 0, nil, keysetOther, "accepts only a key that no longer exists: re-key it by hand"},
+		"the only key of a new signer": {fleetStates["S0"], status(1, digest(1, "B"), ops, b+":sign"), 0, nil, keysetForeign, "compromised"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := &keysetRun{answer: tc.keys}
+			if err := c.readSignerAnswer(); err != nil {
+				t.Fatal(err)
+			}
+			h := &keysetHost{name: "h1", alias: "h1", entry: registry.Entry{Host: "127.0.0.1", Port: 3001, User: "ops"}}
+			c.classifyKeyset(h, []byte(tc.stdout), tc.exit, tc.err)
+			if h.class != tc.want || !strings.Contains(h.text, tc.text) || strings.ContainsRune(h.text, '\x1b') {
+				t.Fatalf("class %q, %q; want %q, %q", h.class, h.text, tc.want, tc.text)
+			}
+		})
+	}
+}
+
+const (
+	newKeyLocal = "sudo -u sshgatesigner sshgate-signer-telegram --config <config> --rotate-key="
+	newKeyHost  = "sudo sshgate-signer-server --signing-key-file <key file> --rotate-key="
+)
+
+// Each command in each state: exit code, what it prints in order, which keys
+// the servers hold after it, and how many approvals it asked for.
+func TestKeysetCommandsPerState(t *testing.T) {
+	t.Parallel()
+	lostNext, wantRestart := fleetStates["S1"], fleetStates["S1"]
+	lostNext.OtherPrivate, wantRestart.Restart = false, true
+	for _, tc := range []struct {
+		name, state, verb string
+		servers           string
+		exit, asked       int
+		holds             string
+		texts             []string
+	}{
+		{"init", "S0", "init", "A down", 1, 0, "A -", []string{"no new key yet", newKeyLocal + "new", newKeyHost + "new", "Then run: sshgate keyset init", "!may still accept"}},
+		{"init, all", "S1", "init", "A BA A read-only", 0, 1, "AB BA AB -", []string{"Servers: 3. accepts both keys: 1, accepts only the active key: 2", "Read-only servers, skipped: 1",
+			"add key " + fleetKeyText('B') + " on 2 server(s): h1, h3", "Checked again, accepts both keys: h1, h3 (2 of 2)", "Next: sshgate keyset switch", "!Not done"}},
+		{"init, both directions", "S1", "init", "A B", 0, 2, "AB BA", []string{"add key " + fleetKeyText('B') + " on 1 server(s): h1", "add key " + fleetKeyText('A') + " on 1 server(s): h2", "Next: sshgate keyset switch"}},
+		{"init again", "S1", "init", "AB", 0, 0, "AB", []string{"Next: sshgate keyset switch", "!Asking"}},
+		{"init, some left", "S1", "init", "A old broken down renamed AC", 1, 1, "AB - - - A AC", []string{"add key " + fleetKeyText('B') + " on 1 server(s): h1", "Not done: 5 of 6",
+			"h2: gate is older than v0.4", "h3: its gate.pub", "h4: unreachable", "h5: The server calls this account", "h6: holds a key this signer does not know", "does not block the rotation", "Then run: sshgate keyset init"}},
+		{"init, new key lost", "lost", "init", "A AB", 1, 0, "A AB", []string{"damaged or gone", newKeyLocal + "destroy-next", "Then run: sshgate keyset prune", "!Next:"}},
+		{"init, late server", "S2", "init", "A B AB", 0, 1, "AB B AB", []string{"add key " + fleetKeyText('B') + " on 1 server(s): h1", "Next: sshgate keyset switch"}},
+		{"init, retired key out there", "S3", "init", "B AB down old", 1, 0, "B AB - -", []string{`Run "sshgate keyset prune" first`, "h2, h3, h4", newKeyLocal + "new"}},
+		{"init, retired key gone", "S3", "init", "B B", 1, 0, "B B", []string{newKeyLocal + "new", "!may still accept"}},
+
+		{"switch", "S0", "switch", "A", 0, 0, "A", []string{"The signer signs with " + fleetKeyText('A'), "!Next", "!Then run"}},
+		{"switch, ready", "S1", "switch", "AB", 1, 0, "AB", []string{newKeyLocal + "use-next", "sudo systemctl restart sshgate-signer-telegram", newKeyHost + "use-next", "sudo systemctl restart sshgate-signer-server",
+			"The restart ends live standing grants.", "Then run: sshgate keyset switch", "!not ready"}},
+		{"switch, not ready", "S1", "switch", "A old renamed down B", 1, 0, "A - A - B", []string{"h1: accepts only the active key", `refuses writes after the switch until "sshgate keyset init" reaches it`,
+			"h2:", "UPDATE THIS GATE FIRST", "h3:", "register it again first", "h4:", "if it lacks the new key", "h5:", "takes them again after the switch", newKeyLocal + "use-next"}},
+		{"switch, new key lost", "lost", "switch", "A", 1, 0, "A", []string{newKeyLocal + "destroy-next", "!use-next"}},
+		{"switch, done", "S2", "switch", "AB B", 0, 0, "AB B", []string{"The signer signs with " + fleetKeyText('B'), keysetBackupText, "Next: sshgate keyset prune"}},
+		{"switch, late server", "S2", "switch", "AB A", 1, 0, "AB A", []string{"not known to accept it", "h2: does not accept the active key", keysetBackupText, "Next: sshgate keyset init"}},
+		{"switch", "S3", "switch", "B AB", 0, 0, "B AB", []string{"The signer signs with " + fleetKeyText('B'), "Next: sshgate keyset prune", "!Back up"}},
+		{"switch, destroyed too early", "S3", "switch", "A", 1, 0, "A", []string{"h1: accepts only a key that no longer exists"}},
+
+		{"prune", "S0", "prune", "A", 1, 0, "A", []string{"nothing to prune", newKeyLocal + "new"}},
+		{"prune", "S1", "prune", "AB A", 1, 0, "AB A", []string{"The new key does not sign yet.", "To go on: sshgate keyset switch", newKeyLocal + "destroy-next", newKeyHost + "destroy-next", "Then run: sshgate keyset prune"}},
+		{"prune, new key lost", "lost", "prune", "AB", 1, 0, "AB", []string{"does not sign yet", newKeyLocal + "destroy-next", "!To go on"}},
+		{"prune, all", "S2", "prune", "AB BA B", 0, 1, "B B B", []string{"remove key " + fleetKeyText('A') + " on 2 server(s): h1, h2", "Checked again, accepts only the active key: h1, h2 (2 of 2)", "checked: 3 servers in ", "servers.json: h1, h2, h3. ",
+			"on every other machine that uses this signer first", newKeyLocal + "destroy-old", newKeyHost + "destroy-old", "delete older ones", "!Not done"}},
+		{"prune, some left", "S2", "prune", "AB down", 1, 1, "B -", []string{"Not done: 1 of 2", "h2: unreachable", "--force-prune", "Then run: sshgate keyset prune", "!destroy-old"}},
+		{"prune, late server", "S2", "prune", "B A", 1, 0, "B A", []string{"h2: does not accept the active key", "Then run: sshgate keyset init", "!destroy-old", "!Back up"}},
+		{"prune, no server", "S2", "prune", "read-only", 1, 0, "-", []string{"No server that takes writes is registered in ", "nothing shows that the old key can go", "!destroy-old"}},
+		{"prune, late", "S3", "prune", "AB B", 0, 1, "B B", []string{"remove key " + fleetKeyText('A') + " on 1 server(s): h1", "checked: 2 servers", "No server accepts the retired key.", "!destroy-old", "!Back up"}},
+		{"prune, destroyed too early", "S3", "prune", "A", 1, 0, "A", []string{"Not done: 1 of 1", "re-key it by hand", "replace ~/.sshgate-gate/gate.pub with "}},
+
+		{"restart", "restart", "init", "A", 1, 0, "A", []string{"The signer has a new key on disk but still signs with the old one. Restart it, then run this command again.", "!h1"}},
+	} {
+		t.Run(tc.state+" "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			keys, ok := fleetStates[tc.state]
+			if !ok {
+				keys = map[string]SigningKeys{"lost": lostNext, "restart": wantRestart}[tc.state]
+			}
+			f := newKeysetFleet(t, keys, strings.Fields(tc.servers)...)
+			exit, out := f.run(tc.verb, false)
+			if exit != tc.exit || len(f.drafts) != tc.asked || f.holds() != tc.holds {
+				t.Errorf("exit %d, %d approvals, servers hold %q; want %d, %d, %q; printed:\n%s", exit, len(f.drafts), f.holds(), tc.exit, tc.asked, tc.holds, out)
+			}
+			wantTexts(t, out, tc.texts)
+			for _, d := range f.drafts {
+				want := "sshgate keyset init: add a signing key"
+				if tc.verb == "prune" {
+					want = "sshgate keyset prune: remove a signing key"
+				}
+				if d.Rationale != want {
+					t.Errorf("the approver reads %q; want %q", d.Rationale, want)
+				}
+			}
+		})
+	}
+}
+
+// A signer that can't say its keys stops every command before any server.
+func TestKeysetNeedsTheSignersKeys(t *testing.T) {
+	t.Parallel()
+	bad := func(edit func(*SigningKeys)) func() (SigningKeys, error) {
+		keys := fleetStates["S1"]
+		edit(&keys)
+		return func() (SigningKeys, error) { return keys, nil }
+	}
+	const nonsense = "makes no sense"
+	for name, tc := range map[string]struct {
+		answer func() (SigningKeys, error)
+		want   string
+	}{
+		"old local signer": {func() (SigningKeys, error) { return SigningKeys{}, approvalwire.ErrSignerIncompatible }, "older than v0.4"},
+		"old hosted signer": {func() (SigningKeys, error) {
+			return SigningKeys{}, &approvalwire.WireError{Code: approvalplan.CodeNotFound}
+		}, "older than v0.4"},
+		"unreachable":       {func() (SigningKeys, error) { return SigningKeys{}, signpkg.ErrUnreachable }, "signer unreachable"},
+		"no key":            {bad(func(k *SigningKeys) { k.Active = "" }), nonsense},
+		"no base64":         {bad(func(k *SigningKeys) { k.Active = "\x1b[2J" }), nonsense},
+		"line break in key": {bad(func(k *SigningKeys) { k.Active += "\n" }), nonsense},
+		"short key":         {bad(func(k *SigningKeys) { k.Other = "AAAA" }), nonsense},
+		"low-order key":     {bad(func(k *SigningKeys) { k.Other = base64.StdEncoding.EncodeToString(make([]byte, 32)) }), nonsense},
+		"one key twice":     {bad(func(k *SigningKeys) { k.Other = k.Active }), nonsense},
+		"unknown slot":      {bad(func(k *SigningKeys) { k.OtherSlot = "K" }), nonsense},
+		"slot without key":  {bad(func(k *SigningKeys) { k.Other = "" }), nonsense},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeysetFleet(t, SigningKeys{}, "A")
+			f.ceremony.SigningKeys = func(context.Context) (SigningKeys, error) { return tc.answer() }
+			exit, out := f.run("init", false)
+			_, stagedErr := os.Stat(f.ceremony.GatePubPath)
+			if exit != 1 || f.probes.Load() != 0 || len(f.drafts) != 0 || !os.IsNotExist(stagedErr) || strings.ContainsRune(out, '\x1b') {
+				t.Fatalf("exit %d, %d probes, %d approvals, staged key: %v; printed %q", exit, f.probes.Load(), len(f.drafts), stagedErr, out)
+			}
+			wantTexts(t, out, []string{tc.want, "run this command again."})
+		})
+	}
+}
+
+func TestStagedKeyFollowsTheSigner(t *testing.T) {
+	t.Parallel()
+	document, err := ceremonySet(t, 1, []ed25519.PublicKey{fleetPub('B')}).Canonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, staged := range map[string][]byte{"missing": nil, "retired": fleetPub('A'), "damaged": []byte("x"), "key set document": document, "current": fleetPub('B')} {
+		for _, verb := range []string{"init", "switch", "prune"} {
+			t.Run(name+" "+verb, func(t *testing.T) {
+				t.Parallel()
+				f := newKeysetFleet(t, fleetStates["S2"], "B")
+				path := f.ceremony.GatePubPath
+				if staged != nil {
+					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, staged, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before, _ := os.Stat(path)
+				_, out := f.run(verb, false)
+				got, err := os.ReadFile(path)
+				if err != nil || !bytes.Equal(got, fleetPub('B')) {
+					t.Fatalf("staged key %x, %v; want the active one", got, err)
+				}
+				after, err := os.Stat(path)
+				if err != nil || after.Mode().Perm() != 0o644 {
+					t.Fatalf("mode %v, %v", after.Mode(), err)
+				}
+				if name == "current" && !os.SameFile(before, after) {
+					t.Error("rewrote a current key")
+				}
+				if (name != "current") != strings.Contains(out, path+" now holds the active key") {
+					t.Errorf("printed:\n%s", out)
+				}
+				if rest, _ := os.ReadDir(filepath.Dir(path)); len(rest) != 1 {
+					t.Errorf("left behind: %v", rest)
+				}
+			})
+		}
+	}
+}
+
+func TestAddRefusesRetiredStagedKey(t *testing.T) {
+	const refusal = `The staged signing key is not the one the signer uses. Run "sshgate keyset switch", then add the server again.`
+	active := fleetStates["S2"]
+	pin := []byte("profile=ro-v1\nnet=deny\n")
+	for _, tc := range []struct {
+		name     string
+		staged   ed25519.PublicKey
+		answer   func(context.Context) (SigningKeys, error)
+		readOnly bool
+		live     bool // the server has a gate already
+		refused  bool
+	}{
+		{name: "retired", staged: fleetPub('A'), refused: true},
+		{name: "current", staged: fleetPub('B')},
+		{name: "signer silent", staged: fleetPub('A'), answer: func(context.Context) (SigningKeys, error) { return SigningKeys{}, signpkg.ErrUnreachable }},
+		{name: "signer hangs", staged: fleetPub('A'), answer: func(ctx context.Context) (SigningKeys, error) {
+			if _, bounded := ctx.Deadline(); !bounded {
+				return active, nil
+			}
+			return SigningKeys{}, context.DeadlineExceeded
+		}},
+		{name: "read-only", staged: fleetPub('A'), readOnly: true},
+		{name: "live gate", staged: fleetPub('A'), live: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetProvisionHooks(t)
+			spec := defaultFakeGateSpec(t)
+			cfg, pub, _ := provisionMaterialsWithGate(t, spec)
+			if err := os.WriteFile(cfg.GatePubPath, tc.staged, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.SigningKeys = tc.answer; tc.answer == nil {
+				cfg.SigningKeys = func(context.Context) (SigningKeys, error) { return active, nil }
+			}
+			host := newLocalShellHost(t, pub, "SHA256:staged")
+			host.writeAuthKeys(plainPastedLine(t, pub))
+			if tc.live {
+				host.writeAuthKeys(canonicalAuthKeysLine(t, pub))
+				host.seedGate(spec, fleetPub('A'), pin)
+			}
+			host.install()
+			_, err := Provision(context.Background(), cfg, ProvisionInput{Alias: "web", Host: "h.example.com", User: "u", ReadOnly: tc.readOnly})
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("Provision: %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != refusal {
+				t.Fatalf("Provision: %v; want %q", err, refusal)
+			}
+			if host.lockExists() || host.gateDirExists() {
+				t.Error("the refused add left its lock or a gate on the server")
+			}
+		})
+	}
+}
+
+func TestPruneWarnsAboutBackupFirst(t *testing.T) {
+	t.Parallel()
+	f := newKeysetFleet(t, fleetStates["S2"], "AB")
+	submit, printed := f.approvals.submit, ""
+	f.approvals.submit = func(ctx context.Context, d approvalplan.ApprovalDraft) (approvalplan.Summary, error) {
+		printed = f.out.String()
+		return submit(ctx, d)
+	}
+	if exit, out := f.run("prune", false); exit != 0 || strings.Count(out, keysetBackupText) != 1 {
+		t.Fatalf("exit %d, printed:\n%s", exit, out)
+	}
+	if !strings.Contains(printed, keysetBackupText) {
+		t.Fatalf("the request went out before the backup text; printed until then:\n%s", printed)
+	}
+}
+
+func TestGiveUpTextNeedsActiveEverywhere(t *testing.T) {
+	t.Parallel()
+	const giveUp = newKeyLocal + "destroy-next"
+	f := newKeysetFleet(t, fleetStates["S1"], "AB", "B", "A", "B")
+	_, out := f.run("prune", false)
+	wantTexts(t, out, []string{"To go on: sshgate keyset switch", `Run "sshgate keyset init" first: h2, h4 accept only the new key`, "!destroy-next"})
+
+	f = newKeysetFleet(t, fleetStates["S1"], "AB", "down", "A", "renamed")
+	_, out = f.run("prune", false)
+	wantTexts(t, out, []string{"Not confirmed: h2, h4.", giveUp})
+
+	// init can't help a server whose only key is lost.
+	lost := fleetStates["S1"]
+	lost.OtherPrivate = false
+	f = newKeysetFleet(t, lost, "B")
+	_, out = f.run("prune", false)
+	wantTexts(t, out, []string{"accepts only a key that no longer exists: re-key it by hand", giveUp, "!keyset init"})
+}
+
+// What a gate said about its change counts for nothing against what it holds.
+func TestReportComesFromTheProbe(t *testing.T) {
+	t.Parallel()
+	receipt := func(f *keysetFleet) string {
+		digest, err := ceremonySet(t, 1, []ed25519.PublicKey{fleetPub('A'), fleetPub('B')}).Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "SSHGATE_KEYSET_OK seq=1 digest=" + digest + "\n"
+	}
+	f := newKeysetFleet(t, fleetStates["S1"], "A", "A", "A", "A")
+	f.gates.answer[3001] = func(out io.Writer) (int, error) { // says yes, did nothing
+		_, _ = io.WriteString(out, receipt(f))
+		return 0, nil
+	}
+	f.gates.answer[3002] = func(io.Writer) (int, error) { return 65, nil } // says no, another operator did it
+	f.gates.answer[3003] = func(io.Writer) (int, error) {                  // did it, its answer is lost
+		f.gates.sets[3002] = ceremonySet(t, 1, []ed25519.PublicKey{fleetPub('A'), fleetPub('B')})
+		f.gates.sets[3003] = ceremonySet(t, 1, []ed25519.PublicKey{fleetPub('A'), fleetPub('B')})
+		return -1, &gatessh.PhasedError{Class: "indeterminate", Phase: "wait", Detail: "connection lost"}
+	}
+	exit, out := f.run("init", false)
+	if exit != 1 {
+		t.Errorf("exit %d", exit)
+	}
+	wantTexts(t, out, []string{"Checked again, accepts both keys: h2, h3 (2 of 4)", "Not done: 2 of 4",
+		"h1: accepts only the active key\n    its gate confirmed the change, but this check does not show it",
+		"h4: accepts only the active key\n    not sent: the batch ended at an earlier server", "Then run: sshgate keyset init", "!h2: accepts only the active key\n    ", "!compromised"})
+
+	// The same command goes on from there.
+	delete(f.gates.answer, 3001)
+	if exit, out = f.run("init", false); exit != 0 || f.holds() != "AB AB AB AB" {
+		t.Errorf("second run: exit %d, servers hold %q:\n%s", exit, f.holds(), out)
+	}
+
+	// A refusal gives its reason, with the server's own words quoted.
+	f = newKeysetFleet(t, fleetStates["S1"], "A")
+	f.gates.sets[3001].Seq = 0
+	f.gates.answer[3001] = func(io.Writer) (int, error) { return 70, nil }
+	if exit, out = f.run("init", false); exit != 1 {
+		t.Errorf("exit %d", exit)
+	}
+	wantTexts(t, out, []string{"h1: accepts only the active key\n    ", jobplan.AnnKeysetReplaceFailed})
+
+	// A server that is gone after the approval is not reported as changed.
+	f = newKeysetFleet(t, fleetStates["S1"], "A")
+	var asked atomic.Int32
+	f.probe[3001] = func() (string, int, error) {
+		if asked.Add(1) > 1 {
+			return "", 0, errors.New("ssh: connection reset")
+		}
+		return f.statusLine(3001, "ops"), 0, nil
+	}
+	if exit, out = f.run("init", false); exit != 1 || f.holds() != "AB" {
+		t.Errorf("exit %d, holds %q", exit, f.holds())
+	}
+	wantTexts(t, out, []string{"accepts both keys: none (0 of 1)", `h1: unreachable: "ssh: connection reset"`})
+}
+
+// A declined, expired or lost request changes nothing, and no further one follows.
+func TestKeysetApprovalEndings(t *testing.T) {
+	t.Parallel()
+	ending := func(status approvalplan.ApprovalStatus) func(*keysetFleet) {
+		return func(f *keysetFleet) {
+			submit := f.approvals.submit
+			f.approvals.submit = func(ctx context.Context, d approvalplan.ApprovalDraft) (approvalplan.Summary, error) {
+				s, err := submit(ctx, d)
+				s.ApprovalStatus = status
+				return s, err
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		set  func(*keysetFleet)
+		want string
+	}{
+		"declined":  {ending(approvalplan.ApprovalDenied), "it was declined."},
+		"expired":   {ending(approvalplan.ApprovalExpired), "it expired before anyone approved it."},
+		"undecided": {ending(approvalplan.ApprovalPending), "Approving it now changes nothing."},
+		"signer gone": {func(f *keysetFleet) {
+			f.approvals.submit = func(_ context.Context, d approvalplan.ApprovalDraft) (approvalplan.Summary, error) {
+				f.drafts = append(f.drafts, d)
+				return approvalplan.Summary{}, signpkg.ErrUnreachable
+			}
+		}, "the signer can't be reached. Check that it runs."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeysetFleet(t, fleetStates["S1"], "A", "B")
+			tc.set(f)
+			exit, out := f.run("init", false)
+			if exit != 1 || len(f.drafts) != 1 || len(f.gates.wires) != 0 || f.holds() != "A B" {
+				t.Fatalf("exit %d, %d requests, %d lines sent, servers hold %q:\n%s", exit, len(f.drafts), len(f.gates.wires), f.holds(), out)
+			}
+			wantTexts(t, out, []string{"Checked again", "The approval did not go through: ", tc.want, "Not done: 2 of 2", "Then run: sshgate keyset init"})
+		})
+	}
+}
+
+// --force-prune changes no more than prune does; it only prints how to finish.
+func TestForcePruneOnlyPrints(t *testing.T) {
+	t.Parallel()
+	servers := []string{"AB", "A", "down", "B", "old"}
+	plain, forced := newKeysetFleet(t, fleetStates["S2"], servers...), newKeysetFleet(t, fleetStates["S2"], servers...)
+	plainExit, _ := plain.run("prune", false)
+	exit, out := forced.run("prune", true)
+	if exit != 1 || plainExit != 1 || len(forced.drafts) != 1 || len(plain.drafts) != 1 || forced.holds() != plain.holds() || forced.holds() != "B A - B -" {
+		t.Fatalf("exit %d and %d, %d and %d approvals, servers hold %q and %q", exit, plainExit, len(forced.drafts), len(plain.drafts), forced.holds(), plain.holds())
+	}
+	if !slices.Equal(forced.gates.ports, plain.gates.ports) || forced.probes.Load() != plain.probes.Load() {
+		t.Errorf("sent to %v and %v, %d and %d probes", forced.gates.ports, plain.gates.ports, forced.probes.Load(), plain.probes.Load())
+	}
+	wantTexts(t, out, []string{"need re-keying by hand once the old key is gone", forced.ceremony.GatePubPath + "\n  h2\n",
+		"Not confirmed. Those that accept both keys", "\n  h3, h5\n", "checked: 2 servers in ", ": h1, h4. ", newKeyLocal + "destroy-old", "delete older ones"})
+
+	for _, state := range []string{"S0", "S1", "S3"} {
+		plain, forced := newKeysetFleet(t, fleetStates[state], "AB", "down"), newKeysetFleet(t, fleetStates[state], "AB", "down")
+		plainExit, plainOut := plain.run("prune", false)
+		exit, out := forced.run("prune", true)
+		if exit != plainExit || strings.ReplaceAll(out, forced.ceremony.GatePubPath, "") != strings.ReplaceAll(plainOut, plain.ceremony.GatePubPath, "") {
+			t.Errorf("%s: --force-prune differs (exit %d and %d):\n%s\n%s", state, exit, plainExit, out, plainOut)
+		}
+	}
+}
+
+func TestKeysetSplitsAt32(t *testing.T) {
+	t.Parallel()
+	f := newKeysetFleet(t, fleetStates["S1"], strings.Fields(strings.Repeat("A ", 33)+"B")...)
+	if err := f.ceremony.Runner.Servers.Add("Bad alias\x1b[2J", registry.Entry{Host: "127.0.0.1", Port: 3035, User: "ops", Fingerprint: "SHA256:x"}); err != nil {
+		t.Fatal(err)
+	}
+	f.gates.sets[3035] = ceremonySet(t, 0, []ed25519.PublicKey{fleetPub('A')})
+	exit, out := f.run("init", false)
+	var sizes []int
+	for _, d := range f.drafts {
+		sizes = append(sizes, len(d.CommandJob.Steps))
+	}
+	if exit != 1 || !slices.Equal(sizes, []int{32, 1, 1}) || strings.ContainsRune(out, '\x1b') {
+		t.Fatalf("exit %d, approvals of %v servers:\n%q", exit, sizes, out)
+	}
+	// One server that can't be asked for does not stop the others.
+	wantTexts(t, out, []string{"Not done: 1 of 35", `"Bad alias\x1b[2J"`, "not asked for: "})
+}

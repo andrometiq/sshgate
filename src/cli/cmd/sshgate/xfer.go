@@ -80,6 +80,7 @@ func provisionConfig(root string) tools.ProvisionConfig {
 		SSHGatePubPath: filepath.Join(root, "ssh", "sshgate_ed25519.pub"),
 		KnownHostsPath: filepath.Join(root, "known_hosts"),
 		ServersPath:    filepath.Join(root, "servers.json"),
+		SigningKeys:    signingKeys,
 	}
 }
 

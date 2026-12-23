@@ -56,6 +56,8 @@ func run(args []string) int {
 		return runAdd(args[1:])
 	case "revoke":
 		return runRevoke(args[1:])
+	case "keyset":
+		return runKeyset(args[1:])
 	case "xfer-register":
 		return runXferRegister(args[1:])
 	case "xfer-rotate":
@@ -102,6 +104,15 @@ Usage:
         from the local registry. For a Tier-2 alias the signed /sshgate:revoke
         agent path is preferred and this is the fallback; for Tier-1 it is the only
         de-provision path.
+
+  sshgate keyset init | switch | prune [--force-prune]
+        Replace the signer's signing key on every server that takes writes.
+        init adds the new key (approval), switch prints how to make the signer
+        use it, prune removes the old key (approval). Each command asks every
+        server, says what is missing and prints the next step; to go on after a
+        stop, run the same command again.
+        --force-prune: also print how to finish without servers that are gone.
+        It changes nothing more than prune does.
 
   sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>' [--label <s>]
         (Re)register a server's box→box transfer keys with the signer, under the

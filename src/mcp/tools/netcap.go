@@ -104,23 +104,33 @@ func (r *Runner) requireSigV2(ctx context.Context, alias string, entry registry.
 
 // accountDenial refuses when the host calls the login account and the registry
 // calls it something else: a v2 signature is for the registered name, so the
-// gate would refuse it. account comes from the host and is shown only if
-// "sshgate add" accepts it.
+// gate would refuse it.
 func accountDenial(alias string, entry registry.Entry, account string) (*Denial, error) {
 	if account == entry.User {
 		return nil, nil
 	}
 	denial := newDenial(VerdictAccountMismatch)
-	if !usernamePattern.MatchString(account) {
-		text := "The server calls this account by a name that SSHGate can't register. v0.4 can't run writes there: use another account."
-		if account == "" {
-			text = "The server doesn't tell its gate which account this is (LOGNAME is empty), so v0.4 can't run writes there. Ask the server's administrator to check its SSH configuration."
-		}
-		denial.HowTo = []string{text}
-		return denial, errors.New("tools: " + text)
+	cause, remedy := accountMismatch(alias, entry, account)
+	if remedy == "" {
+		denial.HowTo = []string{cause}
+		return denial, errors.New("tools: " + cause)
 	}
-	return denial, fmt.Errorf("tools: The server calls this account %q, but SSHGate has it registered as %q. Nothing was submitted. Ask the user to remove %s from servers.json and run \"sshgate add %s %s@%s:%d\". The gate on the server stays as it is.",
-		account, entry.User, alias, alias, account, entry.Host, entry.Port)
+	return denial, errors.New("tools: " + cause + " Nothing was submitted. Ask the user to " + remedy)
+}
+
+// accountMismatch says that the host calls the login account, and what the user
+// does about it; remedy is empty where cause says that too. account comes from
+// the host and is shown only if "sshgate add" accepts it.
+func accountMismatch(alias string, entry registry.Entry, account string) (cause, remedy string) {
+	switch {
+	case account == "":
+		return "The server doesn't tell its gate which account this is (LOGNAME is empty), so v0.4 can't run writes there. Ask the server's administrator to check its SSH configuration.", ""
+	case !usernamePattern.MatchString(account):
+		return "The server calls this account by a name that SSHGate can't register. v0.4 can't run writes there: use another account.", ""
+	}
+	return fmt.Sprintf("The server calls this account %q, but SSHGate has it registered as %q.", account, entry.User),
+		fmt.Sprintf("remove %s from servers.json and run \"sshgate add %s %s@%s:%d\". The gate on the server stays as it is.",
+			alias, alias, account, entry.Host, entry.Port)
 }
 
 func (r *Runner) invalidateCap(alias string) {

@@ -159,6 +159,9 @@ type provisionCfg struct {
 	// ServersPath is the registry the CLI writes (the SAME servers.json the
 	// MCP reads).
 	ServersPath string
+	// SigningKeys asks the signer for its keys before a Tier-2 add uploads the
+	// staged one. Nil, or an error, skips that check.
+	SigningKeys func(context.Context) (SigningKeys, error)
 }
 
 // ProvisionConfig is the exported alias the binary uses to build a provisionCfg.
@@ -399,6 +402,9 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 	if !in.ReadOnly {
 		gatePubBytes, err = readLocalFile(cfg.GatePubPath, "gate signing public key",
 			"no signer pubkey found; run /sshgate:setup tier-2 to generate it, or pass --read-only")
+		if err == nil {
+			err = refuseRetiredStagedKey(ctx, cfg.SigningKeys, gatePubBytes)
+		}
 		if err != nil {
 			if relErr := releaseRemoteOwnership(ctx, bootSess, own, true); relErr != nil {
 				return ProvisionOutput{}, fmt.Errorf("%w (also failed to release unused lock: %v)", err, relErr)
