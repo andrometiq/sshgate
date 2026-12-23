@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (SECRET TRANSFER) | ✗ Deny
-=== part 1/1 (1170 bytes)
+=== part 1/1 (1196 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
+SERVER NAMES NOT CHECKED.
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 Requester: local-uid:1000
@@ -25,7 +26,8 @@ Exact value (no hidden bytes):
 Destination path (requester-supplied, signer-validated)
 Exact value (no hidden bytes):
 │ /srv/secret
-=== decision card, preparing (686 bytes)
+=== decision card, preparing (739 bytes)
+SERVER NAMES NOT CHECKED.
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
@@ -37,7 +39,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer (two signed legs); no path bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (938 bytes)
+
+SERVER NAMES NOT CHECKED.
+=== decision card, ready (991 bytes)
+SERVER NAMES NOT CHECKED.
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
@@ -57,12 +62,15 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED.
 === hosted view, ready
 {
   "request_id": "9f1c2e4a7b",
   "kind": "transfer",
   "legacy": true,
   "headlines": [
+    "SERVER NAMES NOT CHECKED.",
     "⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.",
     "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
   ],
@@ -111,6 +119,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED."
+  ],
   "approve_label": "✓ Approve all displayed commands (SECRET TRANSFER)",
   "deny_label": "✗ Deny"
 }

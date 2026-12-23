@@ -21,7 +21,7 @@ func networkInput() approvalplan.LegacySignInput {
 
 func preparedSnapshot(t testing.TB, inputs []approvalplan.LegacySignInput) ReviewSnapshot {
 	t.Helper()
-	s, err := BuildPreparedSignSnapshot("00112233445566778899aabbccddeeff", inputs, preparedMeta(), saltPointer(), testRules)
+	s, err := BuildPreparedSignSnapshot("00112233445566778899aabbccddeeff", inputs, preparedMeta(), nil, saltPointer(), testRules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestPreparedSignBinding(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(decoded, snap) {
 		t.Fatalf("round trip: %v", err)
 	}
-	other, err := BuildPreparedSignSnapshot("another-instance", inputs, preparedMeta(), saltPointer(), testRules)
+	other, err := BuildPreparedSignSnapshot("another-instance", inputs, preparedMeta(), nil, saltPointer(), testRules)
 	if err != nil || other.SignDigest == snap.SignDigest {
 		t.Fatal("instance not bound")
 	}
@@ -102,7 +102,7 @@ func TestPreparedSignRefusals(t *testing.T) {
 				input.CommandSHA256 = sha256Hex(input.Command)
 			}
 			salt := testSalt()
-			_, err := BuildPreparedSignSnapshot("instance", []approvalplan.LegacySignInput{input}, preparedMeta(), &salt, testRules)
+			_, err := BuildPreparedSignSnapshot("instance", []approvalplan.LegacySignInput{input}, preparedMeta(), nil, &salt, testRules)
 			var code *approvalplan.CodeError
 			if !errors.As(err, &code) || code.Code != c.code {
 				t.Fatalf("want %s, got %v", c.code, err)
@@ -114,7 +114,7 @@ func TestPreparedSignRefusals(t *testing.T) {
 	}
 	t.Run("batch", func(t *testing.T) {
 		input := networkInput()
-		_, err := BuildPreparedSignSnapshot("instance", []approvalplan.LegacySignInput{input, input}, preparedMeta(), saltPointer(), testRules)
+		_, err := BuildPreparedSignSnapshot("instance", []approvalplan.LegacySignInput{input, input}, preparedMeta(), nil, saltPointer(), testRules)
 		if err == nil {
 			t.Fatal("network batch accepted")
 		}
@@ -134,10 +134,11 @@ func TestPreparedSignCapabilities(t *testing.T) {
 		if r.view.ApproveLabel != want {
 			t.Fatalf("label %q", r.view.ApproveLabel)
 		}
-		headlines := []string{approvalplan.NetworkBanner("web-1")}
+		headlines := []string{`SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".`}
 		if reveal {
-			headlines = append([]string{headlineReveal}, headlines...)
+			headlines = append(headlines, headlineReveal)
 		}
+		headlines = append(headlines, approvalplan.NetworkBanner("web-1"))
 		headlines = append(headlines, LineNoAccount)
 		if !reflect.DeepEqual(r.view.Headlines, headlines) {
 			t.Fatalf("headlines %q", r.view.Headlines)
@@ -243,7 +244,7 @@ func TestPreparedSignRequiredInputs(t *testing.T) {
 			case "salt":
 				salt = nil
 			}
-			_, err := BuildPreparedSignSnapshot(instance, inputs, preparedMeta(), salt, testRules)
+			_, err := BuildPreparedSignSnapshot(instance, inputs, preparedMeta(), nil, salt, testRules)
 			if err == nil {
 				t.Fatal("missing required input accepted")
 			}
@@ -301,7 +302,7 @@ func TestPreparedSignSnapshotBound(t *testing.T) {
 	for i := range inputs {
 		inputs[i] = input
 	}
-	_, err := BuildPreparedSignSnapshot("instance", inputs, preparedMeta(), saltPointer(), testRules)
+	_, err := BuildPreparedSignSnapshot("instance", inputs, preparedMeta(), nil, saltPointer(), testRules)
 	var code *approvalplan.CodeError
 	if !errors.As(err, &code) || code.Code != approvalplan.CodeRequestTooLarge || code.Field != "review_snapshot" {
 		t.Fatalf("snapshot bound: %v", err)

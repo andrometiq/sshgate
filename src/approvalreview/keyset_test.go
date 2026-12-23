@@ -163,29 +163,50 @@ func TestLargestKeysetJobFitsTheCard(t *testing.T) {
 		targets[i].TrustedHostFingerprint = "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 	}
 	const maxSeq = 1<<53 - 1
+	// Every name on the list is as long as it can be, and none is the client's.
+	check := &approvalplan.ServerCheck{Digest: strings.Repeat("a", 64)}
+	for i := range targets {
+		check.Targets = append(check.Targets, approvalplan.CheckedServer{Step: i + 1,
+			Names: []string{longName(i)}, CalledAs: strings.Repeat("c", approvalplan.MaxServerNameBytes-2) + fmt.Sprintf("%02d", i)})
+	}
 	for name, change := range map[string]approvalplan.KeysetChange{
 		"two keys, add":     {Seq: maxSeq, From: keys[:1], To: keys[:2]},
 		"four keys, add":    {Seq: maxSeq, From: keys[:3], To: keys},
 		"four keys, remove": {Seq: maxSeq, From: keys, To: keys[:3]},
 	} {
 		plan := keysetPlan(t, strings.Repeat("r", approvalplan.MaxRationaleBytes), targets, change)
-		r := render(t, mustSnapshot(t, plan), readyAssist())
-		checkTelegramShape(t, r)
-		if n := len(r.snapshotRaw); n > approvalplan.ReviewSnapshotMax {
-			t.Errorf("%s: the snapshot is %d bytes", name, n)
-		}
-		all := strings.Join(r.parts, "\n")
-		for i := range targets {
-			if !strings.Contains(all, routeText(Route{Alias: targets[i].ServerAlias, User: targets[i].ResolvedUser, Host: targets[i].ResolvedHost, Port: 65535, Fingerprint: targets[i].TrustedHostFingerprint})) {
-				t.Errorf("%s: no part shows the route of step %d whole", name, i+1)
-			}
-		}
-		// The backend adds its record and pickup lines, under 300 bytes.
-		if len(r.preparing)+300 >= PartBytes {
-			t.Errorf("%s: the decision card is %d bytes", name, len(r.preparing))
-		}
-		t.Logf("%s: %d parts, card %d bytes, snapshot %d bytes", name, len(r.parts), len(r.preparing), len(r.snapshotRaw))
+		largestKeysetCard(t, name+", names not checked", plan, targets)
+		largestKeysetCard(t, name+", names checked", withCheck(t, plan, check), targets)
+		// Not even the longest name of a hosted client may stop a rotation.
+		plan.RequesterPrincipal = strings.Repeat("p", approvalplan.MaxPrincipalBytes)
+		largestKeysetCard(t, name+", names not checked, hosted", withCheck(t, plan, nil), targets)
+		largestKeysetCard(t, name+", names checked, hosted", withCheck(t, plan, check), targets)
 	}
+}
+
+func largestKeysetCard(t *testing.T, name string, plan approvalplan.ApprovalPlanV1, targets []approvalplan.RouteSnapshot) {
+	t.Helper()
+	r := render(t, mustSnapshot(t, plan), readyAssist())
+	checkTelegramShape(t, r)
+	if n := len(r.snapshotRaw); n > approvalplan.ReviewSnapshotMax {
+		t.Errorf("%s: the snapshot is %d bytes", name, n)
+	}
+	all := strings.Join(r.parts, "\n")
+	for i, target := range targets {
+		if !strings.Contains(all, routeText(Route{Alias: target.ServerAlias, User: target.ResolvedUser, Host: target.ResolvedHost, Port: 65535, Fingerprint: target.TrustedHostFingerprint})) {
+			t.Errorf("%s: no part shows the route of step %d whole", name, i+1)
+		}
+		if plan.ServerCheck != nil && !strings.Contains(all, "\nServer on your list: "+longName(i)+"\n⚠️ The requesting machine calls it \"") {
+			t.Errorf("%s: no part shows the server of step %d", name, i+1)
+		}
+	}
+	if first := r.view.Headlines[0]; plan.ServerCheck != nil && strings.Count(first, "nnn, s")+1 != len(targets) {
+		t.Errorf("%s: the first line doesn't name every server: %s", name, first)
+	}
+	if n := len(r.preparing) + surroundingBytes; n > PartBytes {
+		t.Errorf("%s: the decision card with a surface's own lines is %d bytes", name, n)
+	}
+	t.Logf("%s: %d parts, card %d bytes, snapshot %d bytes, first line %d bytes", name, len(r.parts), len(r.preparing), len(r.snapshotRaw), len(r.view.Headlines[0]))
 }
 
 func TestKeysetCard_Golden(t *testing.T) {

@@ -289,7 +289,8 @@ func TestSLCLegacyCardByteIdenticalAndPickupCardContent(t *testing.T) {
 	}
 	wantGoldenCard := golden[start : start+end]
 	recHandle := ap.RecordHandle(ap.RecordKey(writePlan.RequesterPrincipal, writePlan.RequestID))
-	wantLegacyText := "Record: " + recHandle + "\n" + ar.LineNoAccount + "\n" + wantGoldenCard
+	serverLine, rest, _ := strings.Cut(wantGoldenCard, "\n")
+	wantLegacyText := serverLine + "\nRecord: " + recHandle + "\n" + ar.LineNoAccount + "\n" + rest
 
 	legacyNote := lc.Notification{
 		Snapshot:       rawSnap,
@@ -314,8 +315,8 @@ func TestSLCLegacyCardByteIdenticalAndPickupCardContent(t *testing.T) {
 	if gotLegacyText != wantLegacyText {
 		t.Fatalf("legacy card text drifted from golden fixture:\ngot:\n%s\nwant:\n%s", gotLegacyText, wantLegacyText)
 	}
-	if len(legacyKB.InlineKeyboard) != 1 || len(legacyKB.InlineKeyboard[0]) != 2 {
-		t.Logf("legacy card has unexpected keyboard rows (want 1 row [Approve, Deny], no cap rows): %+v", legacyKB.InlineKeyboard)
+	if len(legacyKB.InlineKeyboard) != 2 {
+		t.Logf("legacy card has unexpected keyboard rows (want the rows Approve and Deny, no cap rows): %+v", legacyKB.InlineKeyboard)
 		t.Fatal("MUTATION-EFFECT telegram-legacy-cap-rows")
 	}
 
@@ -337,7 +338,7 @@ func TestSLCLegacyCardByteIdenticalAndPickupCardContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(legacyXferKB.InlineKeyboard) != 1 || strings.Contains(legacyXferText, "picks it up") {
+	if len(legacyXferKB.InlineKeyboard) != 2 || strings.Contains(legacyXferText, "picks it up") {
 		t.Fatalf("legacy transfer card gained pickup line or cap rows: rows=%d text=%s", len(legacyXferKB.InlineKeyboard), legacyXferText)
 	}
 
@@ -349,17 +350,17 @@ func TestSLCLegacyCardByteIdenticalAndPickupCardContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPickupLine := "After you approve, nothing is signed until the agent picks it up (within 60 s). Each command's signature is then valid for 60 s."
-	if !strings.HasPrefix(gotPickupText, "Record: "+recHandle+"\n"+wantPickupLine+"\n") {
+	if !strings.HasPrefix(gotPickupText, serverLine+"\nRecord: "+recHandle+"\n"+wantPickupLine+"\n") {
 		t.Fatalf("pickup line missing or misplaced:\n%s", gotPickupText)
 	}
-	if len(pickupKB.InlineKeyboard) != 3 {
-		t.Fatalf("60s pickup card rows = %d, want 3 (Approve/Deny + 30s + 15s)", len(pickupKB.InlineKeyboard))
+	if len(pickupKB.InlineKeyboard) != 4 {
+		t.Fatalf("60s pickup card rows = %d, want 4 (Approve, Deny, 30s, 15s)", len(pickupKB.InlineKeyboard))
 	}
-	if len(pickupKB.InlineKeyboard[1]) != 1 || pickupKB.InlineKeyboard[1][0].Text != "Approve · valid 30 s" || *pickupKB.InlineKeyboard[1][0].CallbackData != "v:a1:"+cardHandle+":"+challenge {
-		t.Fatalf("row 1 = %+v", pickupKB.InlineKeyboard[1])
-	}
-	if len(pickupKB.InlineKeyboard[2]) != 1 || pickupKB.InlineKeyboard[2][0].Text != "Approve · valid 15 s" || *pickupKB.InlineKeyboard[2][0].CallbackData != "v:a0:"+cardHandle+":"+challenge {
+	if len(pickupKB.InlineKeyboard[2]) != 1 || pickupKB.InlineKeyboard[2][0].Text != "Approve · valid 30 s" || *pickupKB.InlineKeyboard[2][0].CallbackData != "v:a1:"+cardHandle+":"+challenge {
 		t.Fatalf("row 2 = %+v", pickupKB.InlineKeyboard[2])
+	}
+	if len(pickupKB.InlineKeyboard[3]) != 1 || pickupKB.InlineKeyboard[3][0].Text != "Approve · valid 15 s" || *pickupKB.InlineKeyboard[3][0].CallbackData != "v:a0:"+cardHandle+":"+challenge {
+		t.Fatalf("row 3 = %+v", pickupKB.InlineKeyboard[3])
 	}
 
 	// Revision 0 (preparing) on pickup record offers NO approve and NO cap rows.
@@ -433,7 +434,7 @@ func TestSLCEveryBuiltCallbackFitsTelegram64ByteLimit(t *testing.T) {
 		}
 	}
 
-	// 300 s transfer pickup: all 4 exec presets (120, 60, 30, 15) => 5 rows total.
+	// 300 s transfer pickup: all 4 exec presets (120, 60, 30, 15) => 6 rows total.
 	xferPlan := slcLoadPlan(t, "transfer")
 	salt := slcTestSalt()
 	xferSnap, err := ar.BuildSnapshot(xferPlan, &salt, redactrules.Combined())
@@ -449,9 +450,9 @@ func TestSLCEveryBuiltCallbackFitsTelegram64ByteLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkButtons(t, "pickup-transfer-300s", xferKB, 5)
+	checkButtons(t, "pickup-transfer-300s", xferKB, 6)
 
-	// 4 h grant: 2 cap rows ("Approve · 1 h", "Approve · 15 min") => 3 rows total.
+	// 4 h grant: 2 cap rows ("Approve · 1 h", "Approve · 15 min") => 4 rows total.
 	grantDraft4h := slcGrantDraft(2, "web-1", 4*time.Hour, st.T0)
 	grantPlan4h := st.Freeze(grantDraft4h, st.PrincipalA, st.T0, time.Hour)
 	salt2 := slcTestSalt()
@@ -467,15 +468,15 @@ func TestSLCEveryBuiltCallbackFitsTelegram64ByteLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkButtons(t, "grant-4h", grantKB4h, 3)
-	if grantKB4h.InlineKeyboard[1][0].Text != "Approve · 1 h (STANDING GRANT)" || *grantKB4h.InlineKeyboard[1][0].CallbackData != "v:a1:"+cardHandle+":"+challenge {
-		t.Fatalf("grant 4h row 1 = %+v", grantKB4h.InlineKeyboard[1][0])
-	}
-	if grantKB4h.InlineKeyboard[2][0].Text != "Approve · 15 min (STANDING GRANT)" || *grantKB4h.InlineKeyboard[2][0].CallbackData != "v:a0:"+cardHandle+":"+challenge {
+	checkButtons(t, "grant-4h", grantKB4h, 4)
+	if grantKB4h.InlineKeyboard[2][0].Text != "Approve · 1 h (STANDING GRANT)" || *grantKB4h.InlineKeyboard[2][0].CallbackData != "v:a1:"+cardHandle+":"+challenge {
 		t.Fatalf("grant 4h row 2 = %+v", grantKB4h.InlineKeyboard[2][0])
 	}
+	if grantKB4h.InlineKeyboard[3][0].Text != "Approve · 15 min (STANDING GRANT)" || *grantKB4h.InlineKeyboard[3][0].CallbackData != "v:a0:"+cardHandle+":"+challenge {
+		t.Fatalf("grant 4h row 3 = %+v", grantKB4h.InlineKeyboard[3][0])
+	}
 
-	// 24 h grant: 3 cap rows (4 h, 1 h, 15 min) => 4 rows total.
+	// 24 h grant: 3 cap rows (4 h, 1 h, 15 min) => 5 rows total.
 	grantDraft24h := slcGrantDraft(3, "web-1", 24*time.Hour, st.T0)
 	grantPlan24h := st.Freeze(grantDraft24h, st.PrincipalA, st.T0, time.Hour)
 	salt3 := slcTestSalt()
@@ -488,9 +489,9 @@ func TestSLCEveryBuiltCallbackFitsTelegram64ByteLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkButtons(t, "grant-24h", grantKB24h, 4)
-	if grantKB24h.InlineKeyboard[1][0].Text != "Approve · 4 h (STANDING GRANT)" {
-		t.Fatalf("grant 24h row 1 = %+v", grantKB24h.InlineKeyboard[1][0])
+	checkButtons(t, "grant-24h", grantKB24h, 5)
+	if grantKB24h.InlineKeyboard[2][0].Text != "Approve · 4 h (STANDING GRANT)" {
+		t.Fatalf("grant 24h row 2 = %+v", grantKB24h.InlineKeyboard[2][0])
 	}
 
 	// /live revoke keyboard: 50-byte v:k callbacks.
@@ -1538,8 +1539,8 @@ func TestSLCCapRowLabelsMatchMainApproveSuffix(t *testing.T) {
 			if !ok || mainSuffix != tc.wantSuffix {
 				t.Fatalf("main approve label = %q, suffix = %q (ok=%v), want %q", mainLabel, mainSuffix, ok, tc.wantSuffix)
 			}
-			gotCaps := make([]string, 0, len(kb.InlineKeyboard)-1)
-			for _, row := range kb.InlineKeyboard[1:] {
+			gotCaps := make([]string, 0, len(kb.InlineKeyboard)-2)
+			for _, row := range kb.InlineKeyboard[2:] {
 				if len(row) != 1 {
 					t.Fatalf("cap row must have 1 button: %+v", row)
 				}
@@ -1556,7 +1557,7 @@ func TestSLCCapRowLabelsMatchMainApproveSuffix(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(legacyKB.InlineKeyboard) != 1 || legacyKB.InlineKeyboard[0][0].Text != mainLabel {
+				if len(legacyKB.InlineKeyboard) != 2 || legacyKB.InlineKeyboard[0][0].Text != mainLabel {
 					t.Fatalf("legacy card gained cap rows or changed main button: %+v", legacyKB.InlineKeyboard)
 				}
 			}

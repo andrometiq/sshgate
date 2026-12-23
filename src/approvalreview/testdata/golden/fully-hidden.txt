@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands | ✗ Deny
-=== part 1/1 (877 bytes)
+=== part 1/1 (944 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 71b54a1c8e8e665c
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
@@ -15,7 +16,8 @@ web-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NM
 Every byte of this value is hidden by display redaction
 Display-redacted command — signature covers undisplayed original bytes:
 │ ⟦hidden 388 bytes · gitleaks-pem-private-key,gitleaks-ssh-private-key,sshgate-generic-high-entropy⟧
-=== decision card, preparing (528 bytes)
+=== decision card, preparing (663 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -25,7 +27,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); 388 command byte(s) hidden by display redaction
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (734 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+=== decision card, ready (869 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -43,12 +48,17 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
   "plan_hash": "71b54a1c8e8e665c3e628d5194c63a011405c2c6dd84672ab044f29e79039b2d",
   "kind": "command_job",
   "legacy": false,
+  "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+  ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",
   "expires_at": "2026-10-16T09:30:00Z",
@@ -82,6 +92,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands",
   "deny_label": "✗ Deny"
 }

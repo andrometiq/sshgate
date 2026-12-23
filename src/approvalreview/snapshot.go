@@ -158,6 +158,12 @@ type ReviewSnapshot struct {
 	Grant             *Grant                       `json:"grant,omitempty"`
 	Transfer          *Transfer                    `json:"transfer,omitempty"`
 	Register          *Register                    `json:"register,omitempty"`
+	Enroll            *approvalplan.EnrollServers  `json:"enroll,omitempty"`
+	// Check is what the signer's own list says about the servers of any other
+	// request; nil while the signer checks no names.
+	Check *approvalplan.ServerCheck `json:"check,omitempty"`
+	// Replaces names the servers whose transfer keys a registration replaces.
+	Replaces []string `json:"replaces,omitempty"`
 }
 
 // unrenderable is the refusal for a request no surface can display faithfully.
@@ -198,7 +204,7 @@ func BuildSnapshot(plan approvalplan.ApprovalPlanV1, salt *[32]byte, rules []red
 	snap := ReviewSnapshot{
 		Version: SnapshotVersion, Kind: plan.Kind, RequestID: plan.RequestID, PlanHash: planHash,
 		Requester: b.identity("requester", requester), SubmittedAt: plan.SubmittedAt, ExpiresAt: plan.RequestExpiresAt,
-		Origin: plan.RationaleOrigin, Reason: b.text("reason", plan.Rationale),
+		Origin: plan.RationaleOrigin, Reason: b.text("reason", plan.Rationale), Check: b.check(plan.ServerCheck),
 	}
 	if plan.Coordinator == approvalplan.CoordinatorInProcessSync {
 		deadline := plan.SubmittedAt.Add(approvalplan.SyncClaimWindow)
@@ -213,6 +219,8 @@ func BuildSnapshot(plan approvalplan.ApprovalPlanV1, salt *[32]byte, rules []red
 		snap.Transfer = b.transfer(plan.Transfer)
 	case approvalplan.KindRegisterTransferKey:
 		snap.Register = b.registerOf(*plan.RegisterTransferKey)
+	case approvalplan.KindEnrollServers:
+		snap.Enroll = b.enroll(plan.EnrollServers)
 	default:
 		// A card without its payload would ask a person to approve the unknown.
 		return ReviewSnapshot{}, unrenderable("kind", "no card shows kind %q", plan.Kind)

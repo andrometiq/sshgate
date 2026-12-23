@@ -46,7 +46,7 @@ const (
 	// yields v1 envelopes: v1 names no account.
 	LineNoAccount    = "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
 	headlineTransfer = "⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext."
-	headlineRegister = "⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned."
+	headlineRegister = "⚠️ XFER-KEY REGISTER — approving this %s. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned."
 )
 
 // Assist is the advisory state a card or page shows (K5, K6).
@@ -60,22 +60,25 @@ type Assist struct {
 // view model, and what the Telegram packer lays out. Every string is either
 // renderer-authored or neutralized printable ASCII.
 type View struct {
-	RequestID    string     `json:"request_id"`
-	PlanHash     string     `json:"plan_hash,omitempty"`
-	Kind         string     `json:"kind"`
-	Legacy       bool       `json:"legacy"`
-	Headlines    []string   `json:"headlines,omitempty"`
-	Requester    string     `json:"requester"`
-	SubmittedAt  string     `json:"submitted_at"`
-	ExpiresAt    string     `json:"expires_at"`
-	SyncNotice   string     `json:"sync_notice,omitempty"`
-	ReasonLabel  string     `json:"reason_label"`
-	Reason       string     `json:"reason"`
-	Summary      string     `json:"summary"`
-	Items        []Item     `json:"items"`
-	Assist       AssistView `json:"assist"`
-	ApproveLabel string     `json:"approve_label"`
-	DenyLabel    string     `json:"deny_label"`
+	RequestID   string     `json:"request_id"`
+	PlanHash    string     `json:"plan_hash,omitempty"`
+	Kind        string     `json:"kind"`
+	Legacy      bool       `json:"legacy"`
+	Headlines   []string   `json:"headlines,omitempty"`
+	Requester   string     `json:"requester"`
+	SubmittedAt string     `json:"submitted_at"`
+	ExpiresAt   string     `json:"expires_at"`
+	SyncNotice  string     `json:"sync_notice,omitempty"`
+	ReasonLabel string     `json:"reason_label"`
+	Reason      string     `json:"reason"`
+	Summary     string     `json:"summary"`
+	Items       []Item     `json:"items"`
+	Assist      AssistView `json:"assist"`
+	// Closing repeats the servers and their warnings. A surface prints it last,
+	// after the model's text.
+	Closing      []string `json:"closing,omitempty"`
+	ApproveLabel string   `json:"approve_label"`
+	DenyLabel    string   `json:"deny_label"`
 }
 
 // Item is one reviewed unit: a command, a grant, a transfer or a key
@@ -120,18 +123,20 @@ func BuildView(s ReviewSnapshot, assist Assist) (View, error) {
 	if s.SyncClaimDeadline != nil {
 		v.SyncNotice = "Synchronous request: it runs only if approved while the agent is still waiting (until " + stamp(*s.SyncClaimDeadline) + ")"
 	}
-	v.Headlines = headlines(s)
 	switch {
 	case s.Steps != nil:
 		v.Items = stepItems(s)
 	case s.Grant != nil:
-		v.Items = grantItems(*s.Grant)
+		v.Items = grantItems(*s.Grant, s.checked(0))
 	case s.Transfer != nil:
-		v.Items = transferItems(*s.Transfer)
+		v.Items = transferItems(*s.Transfer, s.checked(1), s.checked(2))
 	case s.Register != nil:
-		v.Items = []Item{registerItem(*s.Register)}
+		v.Items = []Item{registerItem(*s.Register, s.checked(0))}
+	case s.Enroll != nil:
+		v.Items = enrollItems(s.Enroll)
 	}
 	v.Summary = summary(s, v.Items)
+	setLines(&v, s)
 	return v, nil
 }
 
@@ -174,17 +179,21 @@ func displayLabel(d Display, exact string) string {
 	return exact
 }
 
-func headlines(s ReviewSnapshot) []string {
-	var out []string
+func headlines(s ReviewSnapshot, d detail) []string {
+	if s.Enroll != nil {
+		return enrollLines(s.Enroll, d)
+	}
+	out := serverLines(s, d, 0)
 	for _, step := range s.Steps {
+		server := nameOr(s.checked(step.Ordinal), step.Target.Alias)
 		if (step.Reveal || step.Route == approvalplan.RouteSignedReveal) && !slices.Contains(out, headlineReveal) {
 			out = append(out, headlineReveal)
 		}
 		if step.Net {
-			out = append(out, approvalplan.NetworkBanner(step.Target.Alias))
+			out = append(out, approvalplan.NetworkBanner(server))
 		}
 		if step.IsUpdate {
-			out = append(out, fmt.Sprintf(headlineUpdate, step.Target.Alias))
+			out = append(out, fmt.Sprintf(headlineUpdate, server))
 		}
 	}
 	if len(s.Steps) > 0 && s.Steps[0].KeysetChange {
@@ -198,12 +207,28 @@ func headlines(s ReviewSnapshot) []string {
 	case s.Transfer != nil:
 		out = append(out, headlineTransfer)
 	case s.Register != nil:
-		out = append(out, headlineRegister)
+		out = append(out, registerHeadline(s))
 	}
 	if (s.Legacy && s.Kind.ExecutionApplicable()) || slices.ContainsFunc(s.Steps, alwaysV1) {
 		out = append(out, LineNoAccount)
 	}
 	return out
+}
+
+// registerHeadline says so if servers lose the keys they have. Without a check
+// their names are only what a client once called them.
+func registerHeadline(s ReviewSnapshot) string {
+	if len(s.Replaces) == 0 {
+		return fmt.Sprintf(headlineRegister, "ADDS a box→box transfer trust anchor")
+	}
+	names := s.Replaces
+	if s.Check == nil {
+		names = make([]string, len(s.Replaces))
+		for i, name := range s.Replaces {
+			names[i] = `"` + name + `"`
+		}
+	}
+	return fmt.Sprintf(headlineRegister, "REPLACES the transfer keys of "+strings.Join(names, ", "))
 }
 
 // alwaysV1 reports whether the signer mints a v1 envelope for step even at a
@@ -285,8 +310,15 @@ func ApproveSuffix(s ReviewSnapshot) string {
 }
 
 // approveLabel is E46's: a kind-specific variant of "Approve all displayed
-// commands", so the operator cannot tap through on muscle memory.
+// commands", so the operator cannot tap through on muscle memory. Once the
+// signer checks the servers, the button names them.
 func approveLabel(s ReviewSnapshot) string {
+	switch {
+	case s.Enroll != nil:
+		return enrollLabel(s.Enroll)
+	case s.Check != nil:
+		return approveServers(s)
+	}
 	return ApproveBase + ApproveSuffix(s)
 }
 
@@ -309,6 +341,8 @@ func summary(s ReviewSnapshot, items []Item) string {
 		what = fmt.Sprintf("standing grant with %d listed command(s)", len(s.Grant.Commands))
 	case s.Transfer != nil:
 		what, byteScope = "one transfer (two signed legs)", "path"
+	case s.Enroll != nil:
+		return fmt.Sprintf("enrollment of %d server(s)", len(s.Enroll.Servers))
 	default:
 		return "one transfer-key registration"
 	}
@@ -349,7 +383,11 @@ func stepItems(s ReviewSnapshot) []Item {
 		}
 		heading := fmt.Sprintf("Command %d/%d [%s] %s sha256=%s",
 			step.Ordinal, len(s.Steps), step.Route, ttl, step.Command.SHA256)
-		notes := []string{LabelRoute, routeText(step.Target)}
+		notes := serverNotes(s.checked(step.Ordinal))
+		if s.Check != nil && !step.Route.Signed() {
+			notes = []string{lineReadNoTarget}
+		}
+		notes = append(notes, LabelRoute, routeText(step.Target))
 		if step.IsUpdate {
 			hash := step.UpdateSHA256
 			if hash == "" {
@@ -387,8 +425,14 @@ func stepItems(s ReviewSnapshot) []Item {
 	return items
 }
 
-func grantItems(g Grant) []Item {
-	head := Item{Heading: "Standing grant on " + g.Alias, Notes: []string{LabelRoute}}
+func grantItems(g Grant, t *approvalplan.CheckedServer) []Item {
+	server := nameOr(t, g.Alias)
+	head := Item{Heading: "Standing grant on " + server, Notes: serverNotes(t)}
+	if t != nil {
+		head.Notes = append(head.Notes, LabelRoute, g.Alias)
+	} else {
+		head.Notes = append(head.Notes, LabelRoute)
+	}
 	if g.Fingerprint != "" {
 		head.Notes = append(head.Notes, "Host fingerprint: "+g.Fingerprint)
 	}
@@ -403,7 +447,7 @@ func grantItems(g Grant) []Item {
 	}
 	switch g.Scope {
 	case string(approvalplan.GrantScopeAll):
-		head.Notes = append(head.Notes, "Scope: ALL commands on "+g.Alias)
+		head.Notes = append(head.Notes, "Scope: ALL commands on "+server)
 	case string(approvalplan.GrantScopeCommands):
 		head.Notes = append(head.Notes, fmt.Sprintf("Scope: ONLY the %d exact command(s) below", len(g.Commands)))
 	default:
@@ -419,9 +463,13 @@ func grantItems(g Grant) []Item {
 	return items
 }
 
-func transferItems(t Transfer) []Item {
-	endNotes := func(dir string, e TransferEnd) []string {
-		notes := []string{fmt.Sprintf("%s: key %s (signer registry)", dir, e.Label), dir + " fingerprint (" + LabelPathSupplied + "): " + e.Fingerprint}
+func transferItems(t Transfer, from, to *approvalplan.CheckedServer) []Item {
+	endNotes := func(dir string, e TransferEnd, c *approvalplan.CheckedServer) []string {
+		var notes []string
+		for _, note := range serverNotes(c) {
+			notes = append(notes, dir+" — "+note)
+		}
+		notes = append(notes, fmt.Sprintf("%s: key %s (signer registry)", dir, nameOr(c, e.Label)), dir+" fingerprint ("+LabelPathSupplied+"): "+e.Fingerprint)
 		if e.Target != nil {
 			notes = append(notes, fmt.Sprintf("%s route %s: %s", dir, strings.TrimPrefix(LabelRoute, "Route "), routeText(*e.Target)))
 		}
@@ -430,7 +478,7 @@ func transferItems(t Transfer) []Item {
 		}
 		return notes
 	}
-	head := Item{Heading: "Secret transfer " + t.TransferID, Notes: append(endNotes("From", t.Source), endNotes("To", t.Destination)...)}
+	head := Item{Heading: "Secret transfer " + t.TransferID, Notes: append(endNotes("From", t.Source, from), endNotes("To", t.Destination, to)...)}
 	head.Notes = append(head.Notes, "Mode: "+t.Mode)
 	if t.SendSHA256 != "" {
 		head.Notes = append(head.Notes,
@@ -444,12 +492,12 @@ func transferItems(t Transfer) []Item {
 	}
 }
 
-func registerItem(r Register) Item {
-	return Item{Heading: "Transfer-key registration", Notes: []string{
-		fmt.Sprintf("Host: %s fp=%s", r.Label, r.HostFingerprint),
-		"Box key: " + r.BoxPub,
-		"ID key: " + r.IDPub,
-	}}
+func registerItem(r Register, t *approvalplan.CheckedServer) Item {
+	return Item{Heading: "Transfer-key registration", Notes: append(serverNotes(t),
+		fmt.Sprintf("Host: %s fp=%s", nameOr(t, r.Label), r.HostFingerprint),
+		"Box key: "+r.BoxPub,
+		"ID key: "+r.IDPub,
+	)}
 }
 
 func assistView(legacy bool, a Assist) (AssistView, error) {

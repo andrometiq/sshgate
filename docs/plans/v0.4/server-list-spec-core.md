@@ -1,11 +1,11 @@
 # v0.4 slice 3, core spec: rules, wire and cards (steps L1 and L2)
 
-Status: built are step L1 (section 1, the pure rules of 2.7, their types) and, of L2a, the kind, its payload checks
-and its outcome in `src/approvalplan` (2.1 to 2.3) and the two requests of 2.4 and 2.5 on the wire and in the client.
-No signer answers them yet, and `src/approvalreview` refuses the kind (`request_unrenderable`) until its cards exist.
-The rest has no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). "v0.3" means
-`2a3d823`, the last commit before slice 1. The signer and client specs (storage, `/servers`, the servers page, the
-CLI) build on section 6. Plan section 9 says which step owns which file.
+Status: built are step L1 (section 1, the pure rules of 2.7, their types) and L2a: the kind, its payload checks and its
+outcome in `src/approvalplan` (2.1 to 2.3), the two requests of 2.4 and 2.5 on the wire and in the client, and the card
+texts (section 3). No signer answers the requests or fills in a check yet: until L2b, L3 and L4, every card says `SERVER
+NAMES NOT CHECKED`. The rest has no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the
+plan"). "v0.3" means `2a3d823`, the last commit before slice 1. The signer and client specs (storage, `/servers`, the
+servers page, the CLI) build on section 6. Plan section 9 says which step owns which file.
 
 ## 1. The rules package
 `src/serverlist`: pure, no clock, no files. It imports `approvalplan` and `sigwire`. Only the signers call it. Payload,
@@ -278,19 +278,28 @@ If this key is not in the output, tap Deny.
 - **Last lines.** On a phone the first line can be off the screen, and the model's text stands next to the buttons. So a
   new `View.Closing` repeats the SERVER line (names cut at 160 bytes, `and 27 more`) and its warnings below all else.
   Both surfaces print it after the model's text (hosted: signers 3.4).
-- **Buttons.** Approve gets a row of its own; today Deny shares it (`src/signer/backend/telegram_v2.go:235-238`,
-  `telegram_v2_legacy.go:164`). With the rule on it names the server and keeps today's capability: `✓ Approve on
-  production (GATE UPDATE)`, `✓ Approve on 3 servers`, `✓ Approve production → backup-1 (SECRET TRANSFER)`, `✓ NOT ON
-  YOUR LIST: remove the gate`. Only names are cut, to 24 bytes with `…`. With the rule off, and in the rows for a
-  shorter validity, the texts stay.
+- **Counting.** `SERVERS (n)` counts the names on the list, each once. A name outside the list's grammar never gets into
+  our own sentence: the removal card then says "On that server's own console", and the live list shows `not on your
+  list: old-web`. If a signature is good for several names, the parts say `Your list has one of them as read-only.`
+- **Buttons.** Approve gets a row of its own, then Deny; today Deny shares it
+  (`src/signer/backend/telegram_v2.go:235-238`, `telegram_v2_legacy.go:164`). With the rule on it names the server and
+  keeps today's capability: `✓ Approve on production (GATE UPDATE)`, `✓ Approve on 3 servers`, `✓ Approve production →
+  backup-1 (SECRET TRANSFER)`, `✓ NOT ON YOUR LIST: remove the gate`. Several accounts of one machine: `✓ Approve on
+  production and 1 more`. Only names are cut, to 24 bytes with `…`. With the rule off, and in the rows for a shorter
+  validity, the texts stay.
 - **Fit** (under 3900 bytes, `telegram.go:13-26,250`): the SERVERS line stays whole. Then come at most three "calls X"
-  lines, as many as fit, and `⚠️ and 29 more names differ, see the parts above.` A key set change of 32 servers must
-  always fit, because `sshgate keyset` sends 32 at a time.
-- The older key registration card says REPLACES in its headline (`hosted.go:49`) when it does. Tests:
-  `TestCardServerLine` (both snapshot builders), `TestCardNameDiffers` (also a newline, non-ASCII letters),
-  `TestCardUnlistedRemoval`, `TestCardNamesNotChecked`, `TestCardUsesListNameEverywhere` (every kind, with a differing
-  client name), `TestCardClosingLines`, `TestApproveNamesServer`, `TestApproveHasItsOwnRow`,
-  `TestLargestKeysetJobFitsTheCard` (extended: 32 longest names that all differ, rule on and off).
+  lines, as many as fit, and `⚠️ and 29 more names differ, see the parts above.` (if none fits: `⚠️ 32 names differ, see
+  the parts above.`). With the rule off the names are the client's, and those that don't fit become `and 7 more, see the
+  parts above`. A key set change of 32 servers must always fit, because `sshgate keyset` sends 32 at a time.
+- **Room.** The freeze keeps 250 bytes free on every card for the lines that a surface adds (record, pickup). So that
+  the new lines refuse no request that fitted before them, a whole review may have 130 KiB, not 128. An older request
+  with one server name of more than 2565 bytes no longer fits its card.
+- The older key registration card says REPLACES in its headline (`hosted.go:49`) when it does, with the names that lose
+  them; with the rule off they are the client's and stand in quotes. Tests: `TestCardServerLine` (both snapshot
+  builders), `TestCardNameDiffers` (also a newline, non-ASCII letters), `TestCardUnlistedRemoval`,
+  `TestCardNamesNotChecked`, `TestCardUsesListNameEverywhere` (every kind, with a differing client name),
+  `TestCardClosingLines`, `TestApproveNamesServer`, `TestApproveHasItsOwnRow`, `TestLargestKeysetJobFitsTheCard`
+  (extended: 32 longest names that all differ, rule on and off).
 ### 3.2 Enrollment
 One server shows its keys on the card (first block). Several have them in the parts (second block):
 ```
@@ -334,6 +343,12 @@ NEW ADDRESS: web-1 is now at 203.0.113.9:22.
 USES the transfer keys registered earlier for web-1.
 Checks stay OFF after this card.
 ```
+- **Details.** A line that is on the list already has `ENTRY:` before its address, a read-only one ends in ` ·
+  read-only`. `REPLACES` heads its keys with `New transfer keys for web-1:`, `USES` with `Transfer keys of web-1:`. With
+  several servers, the card also has `ADDS transfer keys for web-1.`, and each part has the whole check of its server.
+  An account or host with a character other than letters, digits and `._-@:$%` stands in quotes, or `root),web-2(root`
+  would read as two servers; so does a name in ENDS that no list could have. A transfer key must have its one canonical
+  form, or the card is refused: a person compares it with a console.
 - **The check goes both ways:** with a key that the list lacks but the gate accepts, somebody could ask for the removal
   of that gate, or enroll the server under another name. So HOST KEYS CHANGED also prints the removed keys, next to the
   others: `REMOVED. These must NOT be in the output. If one is, tap Deny:`.
@@ -342,13 +357,15 @@ Checks stay OFF after this card.
   (`src/gate/cmd/sshgate-gate/genkeys.go:66-75,107-117`).
 - **Button:** the warning first: `✓ DIFFERENT HOST KEY: enroll 4 servers`, `✓ CHECKS ON: enroll web-1`, or both with a
   comma; `CHECK THE WARNINGS` for any other suspicious line; else `✓ Enroll web-1`. `View.Closing` repeats the `ENROLL`
-  line and as many suspicious lines as fit. "Approve covers every displayed command" becomes "every server line".
-  **After the tap:** `Approval: approved. The server list is saved.` or `Approval: approved, but NOT applied.` with `The
-  list changed: ask again.`, `The signer could not save it: ask again.` or `The signer restarted: ask again.`
-- **Fit:** `NEW` and `NO CHANGE` names that don't fit become `and 7 more, in the parts above`. Other lines are never
-  cut; if they don't fit: `request_too_large` (`telegram.go:311-336`), and the client sends smaller cards. Tests:
-  `TestEnrollCardGolden` (each text, both surfaces), `TestEnrollCardShowsTransferKeys`, `TestEnrollCardRemovedKeys`,
-  `TestEnrollCardLimit` (the largest card that fits, and the refusal of the next).
+  line and as many suspicious lines as fit, then `⚠️ 3 more warnings at the top of this card.` "Approve covers every
+  displayed command" becomes "every server line". **After the tap:** `Approval: approved. The server list is saved.` or
+  `Approval: approved, but NOT applied.` with `The list changed: ask again.`, `The signer could not save it: ask again.`
+  or `The signer restarted: ask again.`
+- **Fit:** `NEW` and `NO CHANGE` names that don't fit become `and 7 more, in the parts above`, or `NEW: 30 servers, in
+  the parts above`. Before that, the last lines give up their warnings. Other lines are never cut; if they don't fit:
+  `request_too_large` (`telegram.go:311-336`), and the client sends smaller cards. Tests: `TestEnrollCardGolden` (each
+  text, both surfaces), `TestEnrollCardShowsTransferKeys`, `TestEnrollCardRemovedKeys`, `TestEnrollCardLimit` (the
+  largest card that fits, and the refusal of the next).
 
 ## 4. Mixed versions
 - **v0.3 client, new signer.** Rule off: only the first and last lines and the button row change. Rule on: listed
@@ -392,6 +409,8 @@ type Refusal struct { Name, Text string } // an error, "Name: Text"; unwraps to 
 func RefuseListChanged() *Refusal // also RefuseListUnusable and RefuseClientTooOld: the fixed texts of 2.6
 func ValidServerName(s string) bool // ServerEntry, EnrollServer (with its keys) and List get Validate() error
 func CalledAs(raw string) string // the client's name in the form of 1.3
+func (e *EnrollServers) ValidateCard() error // with the signer's fields. Both: for a stored card snapshot
+func (c *ServerCheck) Validate(steps []int, removes bool) error
 func ParseRefusal(message string) (name string, ok bool)
 // src/serverlist (ap is approvalplan). Every error is an *ap.Refusal, except that of List.Validate (for the log)
 type List struct { On bool; Entries []ap.ServerEntry } // sorted by lower-case name

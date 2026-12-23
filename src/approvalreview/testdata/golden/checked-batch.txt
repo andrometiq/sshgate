@@ -1,0 +1,146 @@
+=== buttons: ✓ Approve on 3 servers | ✗ Deny
+=== part 1/1 (1591 bytes)
+🔐 SSHGate approval review — PART 1/1
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: d8b94acb559d1d0c
+SERVERS (3): web-1, web-2, web-2-root
+Requester: local-uid:1000
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-16T09:30:00Z
+Contents: 3 command(s): 2 signed, 1 unsigned read(s); no command bytes hidden
+Agent-stated reason (unverified):
+│ Restart nginx after the config change
+
+Command 1/3 [signed_write] ttl=60s sha256=af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae
+Server on your list: web-1
+Your list has web-1 as read-only.
+Route (requester's registry; signer-unverified)
+web-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
+Exact command (no hidden bytes):
+│ systemctl restart nginx
+
+Command 2/3 [unsigned_read] unsigned sha256=dd291cd6294bafef2a7e9c378eb320e87198d6dae214272addb569775750c802
+Server name not checked (unsigned read)
+Route (requester's registry; signer-unverified)
+db-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
+Exact command (no hidden bytes):
+│ uptime
+
+Command 3/3 [signed_write] ttl=60s sha256=af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae
+Server on your list: web-2, web-2-root
+Your list has one of them as read-only.
+Route (requester's registry; signer-unverified)
+web-2 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
+⚠️ Step 3 is signed and runs after earlier work; its signature may expire before it starts.
+Exact command (no hidden bytes):
+│ systemctl restart nginx
+=== decision card, preparing (581 bytes)
+SERVERS (3): web-1, web-2, web-2-root
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: d8b94acb559d1d0c58a1843f19262f48e35dae15f518b1797ab357f1996c9d59
+Requester: local-uid:1000
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-16T09:30:00Z
+Contents: 3 command(s): 2 signed, 1 unsigned read(s); no command bytes hidden
+AI advisory: preparing. Approve appears once it is ready or unavailable.
+
+SERVERS (3): web-1, web-2, web-2-root
+=== decision card, ready (787 bytes)
+SERVERS (3): web-1, web-2, web-2-root
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: d8b94acb559d1d0c58a1843f19262f48e35dae15f518b1797ab357f1996c9d59
+Requester: local-uid:1000
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-16T09:30:00Z
+Contents: 3 command(s): 2 signed, 1 unsigned read(s); no command bytes hidden
+AI advisory (model output; unverified, not a check):
+Alignment: aligned
+Summary:
+│ Restarts the service named in the reason.
+Concerns (by severity):
+│ [high] No config test before the restart.
+│ [info] Brief downtime.
+Effects:
+│ 1. Restarts nginx; open connections drop.
+
+SERVERS (3): web-1, web-2, web-2-root
+=== hosted view, ready
+{
+  "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
+  "plan_hash": "d8b94acb559d1d0c58a1843f19262f48e35dae15f518b1797ab357f1996c9d59",
+  "kind": "command_job",
+  "legacy": false,
+  "headlines": [
+    "SERVERS (3): web-1, web-2, web-2-root"
+  ],
+  "requester": "local-uid:1000",
+  "submitted_at": "2026-10-15T09:30:00Z",
+  "expires_at": "2026-10-16T09:30:00Z",
+  "reason_label": "Agent-stated reason (unverified)",
+  "reason": "Restart nginx after the config change",
+  "summary": "3 command(s): 2 signed, 1 unsigned read(s); no command bytes hidden",
+  "items": [
+    {
+      "heading": "Command 1/3 [signed_write] ttl=60s sha256=af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae",
+      "notes": [
+        "Server on your list: web-1",
+        "Your list has web-1 as read-only.",
+        "Route (requester's registry; signer-unverified)",
+        "web-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+      ],
+      "text_label": "Exact command (no hidden bytes)",
+      "text": "systemctl restart nginx",
+      "ref": "command 1",
+      "sha256": "af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae",
+      "hidden_bytes": 0
+    },
+    {
+      "heading": "Command 2/3 [unsigned_read] unsigned sha256=dd291cd6294bafef2a7e9c378eb320e87198d6dae214272addb569775750c802",
+      "notes": [
+        "Server name not checked (unsigned read)",
+        "Route (requester's registry; signer-unverified)",
+        "db-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+      ],
+      "text_label": "Exact command (no hidden bytes)",
+      "text": "uptime",
+      "ref": "command 2",
+      "sha256": "dd291cd6294bafef2a7e9c378eb320e87198d6dae214272addb569775750c802",
+      "hidden_bytes": 0
+    },
+    {
+      "heading": "Command 3/3 [signed_write] ttl=60s sha256=af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae",
+      "notes": [
+        "Server on your list: web-2, web-2-root",
+        "Your list has one of them as read-only.",
+        "Route (requester's registry; signer-unverified)",
+        "web-2 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
+        "⚠️ Step 3 is signed and runs after earlier work; its signature may expire before it starts."
+      ],
+      "text_label": "Exact command (no hidden bytes)",
+      "text": "systemctl restart nginx",
+      "ref": "command 3",
+      "sha256": "af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae",
+      "hidden_bytes": 0
+    }
+  ],
+  "assist": {
+    "state": "ready",
+    "alignment": "aligned",
+    "summary": "Restarts the service named in the reason.",
+    "concerns": [
+      "[high] No config test before the restart.",
+      "[info] Brief downtime."
+    ],
+    "effects": [
+      "Restarts nginx; open connections drop."
+    ]
+  },
+  "closing": [
+    "SERVERS (3): web-1, web-2, web-2-root"
+  ],
+  "approve_label": "✓ Approve on 3 servers",
+  "deny_label": "✗ Deny"
+}

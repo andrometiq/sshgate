@@ -371,7 +371,7 @@ func TestPreparedLegacyAuthoritative(t *testing.T) {
 			t.Fatal(err)
 		}
 		var salt [32]byte
-		expected, err := approvalreview.BuildPreparedSignSnapshot(data.Instance, data.Inputs, approvalreview.LegacyMeta{RequestID: "legacy", Requester: "local-uid:7", SubmittedAt: snapshot.SubmittedAt, ExpiresAt: snapshot.ExpiresAt}, &salt, h.service.daemon.RedactRules)
+		expected, err := approvalreview.BuildPreparedSignSnapshot(data.Instance, data.Inputs, approvalreview.LegacyMeta{RequestID: "legacy", Requester: "local-uid:7", SubmittedAt: snapshot.SubmittedAt, ExpiresAt: snapshot.ExpiresAt}, nil, &salt, h.service.daemon.RedactRules)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -721,7 +721,7 @@ func TestPreparedLegacySnapshotChecks(t *testing.T) {
 	inputs := legacySignInputs(commands)
 	instance := st.Epoch(1)
 	var salt [32]byte
-	snapshot, err := approvalreview.BuildPreparedSignSnapshot(instance, inputs, approvalreview.LegacyMeta{RequestID: "legacy", Requester: "local-uid:7", SubmittedAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute)}, &salt, nil)
+	snapshot, err := approvalreview.BuildPreparedSignSnapshot(instance, inputs, approvalreview.LegacyMeta{RequestID: "legacy", Requester: "local-uid:7", SubmittedAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute)}, nil, &salt, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

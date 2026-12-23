@@ -2,6 +2,7 @@ package approvalreview
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -16,8 +17,9 @@ const (
 	PartBytes = 3900
 	// MaxMessages counts the parts and the decision card.
 	MaxMessages = 40
-	// MaxReviewBytes bounds the parts plus the decision card.
-	MaxReviewBytes = 128 << 10
+	// MaxReviewBytes bounds the parts plus the decision card: 128 KiB of request,
+	// and room for the lines about its servers and for a surface's own lines.
+	MaxReviewBytes = 130 << 10
 )
 
 const (
@@ -63,7 +65,7 @@ func planPrefix(v View) string {
 }
 
 func requestBlock(v View) string {
-	lines := append([]string(nil), v.Headlines...)
+	var lines []string
 	lines = append(lines, "Requester: "+v.Requester, "Submitted: "+v.SubmittedAt, "Expires: "+v.ExpiresAt)
 	if v.SyncNotice != "" {
 		lines = append(lines, v.SyncNotice)
@@ -100,8 +102,17 @@ func packItems(v View, budget int) ([]string, error) {
 		appendBlock(block)
 		return nil
 	}
-	if err := addWhole(requestBlock(v)); err != nil {
-		return nil, err
+	head, request := strings.Join(v.Headlines, "\n"), requestBlock(v)
+	if whole := head + "\n" + request; len(v.Headlines) > 0 && len(whole) <= budget {
+		head, request = "", whole
+	}
+	for _, block := range []string{head, request} {
+		if block == "" {
+			continue
+		}
+		if err := addWhole(block); err != nil {
+			return nil, err
+		}
 	}
 	for _, it := range v.Items {
 		head := strings.Join(append([]string{it.Heading}, it.Notes...), "\n")
@@ -214,16 +225,21 @@ func tokenLen(s string) int {
 // the full plan hash, the card handle and the advisory state. Advisory text
 // fills what is left of one part, in the order alignment, summary, concerns
 // by severity, effects; whatever does not fit is counted in an explicit
-// omission notice. The buttons (View.ApproveLabel, View.DenyLabel) are the
+// omission notice. View.Closing comes last, next to the buttons: on a phone the
+// first lines may be off the screen. The buttons (View.ApproveLabel, View.DenyLabel) are the
 // notifier's; a preparing card carries Deny only (K6). The optional partsHandle
 // identifies the original review parts when an edit or replacement rotates the handle.
 func DecisionCard(v View, handle string, parts int, partsHandle ...string) (string, error) {
 	if !approvalplan.ValidCardHandle(handle) {
 		return "", fmt.Errorf("approvalreview: invalid card handle %q", handle)
 	}
+	covers := "displayed command"
+	if v.Kind == string(approvalplan.KindEnrollServers) {
+		covers = "server line"
+	}
 	lines := append([]string(nil), v.Headlines...)
 	lines = append(lines, cardTitle,
-		fmt.Sprintf("Review the %d numbered part(s) above before deciding; Approve covers every displayed command.", parts),
+		fmt.Sprintf("Review the %d numbered part(s) above before deciding; Approve covers every %s.", parts, covers),
 		"Request: "+v.RequestID+" · Card: "+handle)
 	if len(partsHandle) > 1 || (len(partsHandle) == 1 && !approvalplan.ValidCardHandle(partsHandle[0])) {
 		return "", fmt.Errorf("approvalreview: invalid review parts handle")
@@ -241,19 +257,23 @@ func DecisionCard(v View, handle string, parts int, partsHandle ...string) (stri
 		lines = append(lines, v.SyncNotice)
 	}
 	lines = append(lines, "Contents: "+v.Summary)
+	closing := ""
+	if len(v.Closing) > 0 {
+		closing = "\n\n" + strings.Join(v.Closing, "\n")
+	}
 	card := strings.Join(append(lines, assistHead(v.Assist)...), "\n")
-	if v.Assist.State == string(approvalplan.AssistUnavailable) && len(card) >= PartBytes {
+	if v.Assist.State == string(approvalplan.AssistUnavailable) && len(card)+len(closing) >= PartBytes {
 		a := v.Assist
 		a.Reason = "[advisory reason omitted to fit this card]"
 		card = strings.Join(append(lines, assistHead(a)...), "\n")
 	}
-	if len(card) >= PartBytes {
-		return "", tooLarge("telegram", "the decision card is %d bytes; it must be under %d", len(card), PartBytes)
+	if n := len(card) + len(closing); n >= PartBytes {
+		return "", tooLarge("telegram", "the decision card is %d bytes; it must be under %d", n, PartBytes)
 	}
 	if v.Assist.State != string(approvalplan.AssistReady) {
-		return card, nil
+		return card + closing, nil
 	}
-	card += advisoryLines(v.Assist, PartBytes-1-len(card))
+	card += advisoryLines(v.Assist, PartBytes-1-len(card)-len(closing)) + closing
 	if len(card) >= PartBytes {
 		return "", tooLarge("telegram", "the decision card including its omission notice exceeds one part")
 	}
@@ -307,31 +327,43 @@ func advisoryLines(a AssistView, budget int) string {
 // measured at freeze; every handle has the same length.
 const boundsHandle = "aaaaaaaaaaaa"
 
+// surrounded is v with the most that a surface adds to it.
+func surrounded(v View) View {
+	v.Headlines = append(slices.Clone(v.Headlines), strings.Repeat("x", surroundingBytes-1))
+	return v
+}
+
 // checkTelegramBounds proves the snapshot's review fits Telegram's bounds.
 func (s ReviewSnapshot) checkTelegramBounds() error {
 	v, err := BuildView(s, Assist{State: approvalplan.AssistPreparing})
 	if err != nil {
 		return err
 	}
-	parts, err := PackParts(v, boundsHandle)
-	if err != nil {
+	if _, err := PackParts(surrounded(v), boundsHandle); err != nil {
 		return err
 	}
-	if _, err := DecisionCard(v, boundsHandle, len(parts)); err != nil {
+	return checkCard(v, s.Legacy)
+}
+
+// checkCard proves that v's decision card fits in every advisory state.
+func checkCard(v View, legacy bool) error {
+	v = surrounded(v)
+	v.Assist = AssistView{State: string(approvalplan.AssistPreparing)}
+	if _, err := DecisionCard(v, boundsHandle, MaxMessages); err != nil {
 		return err
 	}
 	// Reserve the longest alignment and the maximum omission count.
 	alignment := "not assessed"
-	if s.Legacy {
+	if legacy {
 		alignment = AlignmentLegacyMsg
 	}
 	v.Assist = AssistView{State: string(approvalplan.AssistReady), Alignment: alignment,
 		Summary: strings.Repeat("x", PartBytes), Concerns: make([]string, approvalplan.MaxAssistConcerns), Effects: make([]string, approvalplan.MaxAssistEffects)}
-	if _, err := DecisionCard(v, boundsHandle, len(parts)); err != nil {
+	if _, err := DecisionCard(v, boundsHandle, MaxMessages); err != nil {
 		return err
 	}
 	v.Assist = AssistView{State: string(approvalplan.AssistUnavailable), Reason: strings.Repeat("x", PartBytes)}
-	_, err = DecisionCard(v, boundsHandle, len(parts))
+	_, err := DecisionCard(v, boundsHandle, MaxMessages)
 	return err
 }
 

@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (SECRET-REVEAL) | ✗ Deny
-=== part 1/1 (1906 bytes)
+=== part 1/1 (1983 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 Requester: local-uid:1000
@@ -32,7 +33,8 @@ Reveal justification (agent-stated, unverified, legacy per-command field):
 ⚠️ Step 3 is signed and runs after earlier work; its signature may expire before it starts.
 Exact command (no hidden bytes):
 │ cat /etc/app/token
-=== decision card, preparing (700 bytes)
+=== decision card, preparing (855 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
@@ -44,7 +46,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 3 command(s): 3 signed, 0 unsigned read(s); 16 command byte(s) hidden by display redaction
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (952 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
+=== decision card, ready (1107 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
@@ -64,12 +69,15 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
 === hosted view, ready
 {
   "request_id": "9f1c2e4a7b",
   "kind": "command_job",
   "legacy": true,
   "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls them \"web-1\", \"db-1\".",
     "⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.",
     "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
   ],
@@ -133,6 +141,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls them \"web-1\", \"db-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands (SECRET-REVEAL)",
   "deny_label": "✗ Deny"
 }

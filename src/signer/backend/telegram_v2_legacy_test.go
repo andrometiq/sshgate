@@ -152,8 +152,14 @@ func TestLegacyNotifierArtifactDelivery(t *testing.T) {
 	if err := json.Unmarshal([]byte(calls[len(calls)-1].form.Get("reply_markup")), &keyboard); err != nil {
 		t.Fatal(err)
 	}
+	if len(keyboard.InlineKeyboard) != 2 {
+		t.Fatalf("rows %+v", keyboard.InlineKeyboard)
+	}
 	for i, verb := range []string{"a", "d"} {
-		button := keyboard.InlineKeyboard[0][i]
+		if len(keyboard.InlineKeyboard[i]) != 1 {
+			t.Fatalf("row %d %+v", i, keyboard.InlineKeyboard[i])
+		}
+		button := keyboard.InlineKeyboard[i][0]
 		wantLabel := before.Payload[len(before.Payload)-1].ApproveLabel
 		if i == 1 {
 			wantLabel = before.Payload[len(before.Payload)-1].DenyLabel

@@ -43,7 +43,10 @@ type LegacyTransfer struct {
 
 // LegacyRequest is a frozen v1 approval (SA-10), rendered through the
 // shared renderer with K3's legacy label, or E39's for a key registration.
-// Exactly one of Commands, Grant, Transfer and Register is set.
+// Exactly one of Commands, Grant, Transfer and Register is set. Check is what
+// the signer's list says about its servers, nil while the signer checks no
+// names and for a grant, which signs nothing. Replaces names the servers whose
+// transfer keys a registration replaces.
 type LegacyRequest struct {
 	RequestID   string
 	Requester   string
@@ -53,6 +56,8 @@ type LegacyRequest struct {
 	Grant       *LegacyGrant
 	Transfer    *LegacyTransfer
 	Register    *approvalplan.RegisterTransferKey
+	Check       *approvalplan.ServerCheck
+	Replaces    []string
 }
 
 // BuildLegacySnapshot renders a frozen v1 request. v1 carries no reason, so
@@ -96,8 +101,15 @@ func BuildLegacySnapshot(req LegacyRequest, salt *[32]byte, rules []redact.Rule)
 		return ReviewSnapshot{}, errors.New("approvalreview: a legacy request needs exactly one payload")
 	}
 	snap.Reason = b.text("reason", reason)
+	snap.Check = b.check(req.Check)
+	for i, name := range req.Replaces {
+		snap.Replaces = append(snap.Replaces, approvalplan.CalledAs(b.identity(fmt.Sprintf("replaces[%d]", i), name)))
+	}
 	if b.err != nil {
 		return ReviewSnapshot{}, b.err
+	}
+	if !snap.validServers() {
+		return ReviewSnapshot{}, errServersDontFit
 	}
 	if _, err := snap.Encode(); err != nil {
 		return ReviewSnapshot{}, err

@@ -1,0 +1,220 @@
+=== buttons: ✓ DIFFERENT HOST KEY, CHECKS ON: enroll 5 servers | ✗ Deny
+=== part 1/1 (3548 bytes)
+🔐 SSHGate approval review — PART 1/1
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 5fac83c75b660f53
+ENROLL 5 SERVERS on your signer's list:
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+ADDS transfer keys for backup-1.
+NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)
+NO CHANGE: cache-1
+Check the keys in the parts above. On each server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
+CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
+⚠️ These will stop working until you enroll them: "old-1", "old-2", "old-3", "old-4", "old-5", "old-6", "old-7", "old-8", "old-9", "old-10" and 2 more.
+⚠️ ENDS 1 live grant and 2 open requests: web-1, db-1.
+Requester: local-uid:0
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-15T09:35:00Z
+Contents: enrollment of 5 server(s)
+Program-generated reason (sshgate CLI; requester not authenticated as human):
+│ Server enrollment requested via sshgate CLI
+
+Server 1/5: cache-1
+NO CHANGE: cache-1 · deploy@203.0.113.7:22
+SHA256:YAk/bIhg300tDF71JbEA2dV7ZjabIeLzsOrOOAonLFs
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+
+Server 2/5: db-1
+NEW: db-1 · root@203.0.113.7:22
+SHA256:J6FgwSqUeAse346/UPS1Al7UQ+LP2DN55F8LaKTf/uQ
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+
+Server 3/5: web-1
+NEW: web-1 · deploy@203.0.113.7:22 · read-only
+SHA256:rWkv50gyOAiGjEafU01UQCevzfec4mxLKU974EUPwg8
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+
+Server 4/5: production
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+ENTRY: production · deploy@203.0.113.7:22
+SHA256:T49Ieg7lPUqow6tuh5N/JALvlpU8k555YNxlQhfsC00
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+
+Server 5/5: backup-1
+NEW: backup-1 · deploy@203.0.113.7:22
+SHA256:pML6G/PNNZ5KzKhfnemxtz0ZQ9s8Ye9e/E5ylwGl4qQ
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+ADDS transfer keys for backup-1:
+sshgate-xfer-box-x25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+sshgate-xfer-id-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
+It must print exactly these two keys. If not, tap Deny.
+=== decision card, preparing (1396 bytes)
+ENROLL 5 SERVERS on your signer's list:
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+ADDS transfer keys for backup-1.
+NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)
+NO CHANGE: cache-1
+Check the keys in the parts above. On each server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
+CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
+⚠️ These will stop working until you enroll them: "old-1", "old-2", "old-3", "old-4", "old-5", "old-6", "old-7", "old-8", "old-9", "old-10" and 2 more.
+⚠️ ENDS 1 live grant and 2 open requests: web-1, db-1.
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every server line.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: 5fac83c75b660f53ca3ab5a462d9580a68ae4bbe5f2c0dd821625d0e09ed86f1
+Requester: local-uid:0
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-15T09:35:00Z
+Contents: enrollment of 5 server(s)
+AI advisory: preparing. Approve appears once it is ready or unavailable.
+
+ENROLL 5 SERVERS on your signer's list:
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+=== decision card, ready (1413 bytes)
+ENROLL 5 SERVERS on your signer's list:
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+ADDS transfer keys for backup-1.
+NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)
+NO CHANGE: cache-1
+Check the keys in the parts above. On each server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
+CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
+⚠️ These will stop working until you enroll them: "old-1", "old-2", "old-3", "old-4", "old-5", "old-6", "old-7", "old-8", "old-9", "old-10" and 2 more.
+⚠️ ENDS 1 live grant and 2 open requests: web-1, db-1.
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every server line.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: 5fac83c75b660f53ca3ab5a462d9580a68ae4bbe5f2c0dd821625d0e09ed86f1
+Requester: local-uid:0
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-15T09:35:00Z
+Contents: enrollment of 5 server(s)
+AI advisory: unavailable. Approve on your own review. Reason:
+│ not used for enrollment
+
+ENROLL 5 SERVERS on your signer's list:
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+=== hosted view, ready
+{
+  "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
+  "plan_hash": "5fac83c75b660f53ca3ab5a462d9580a68ae4bbe5f2c0dd821625d0e09ed86f1",
+  "kind": "enroll_servers",
+  "legacy": false,
+  "headlines": [
+    "ENROLL 5 SERVERS on your signer's list:",
+    "⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.",
+    "ADDS transfer keys for backup-1.",
+    "NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)",
+    "NO CHANGE: cache-1",
+    "Check the keys in the parts above. On each server's own console, not over SSH, run:",
+    "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
+    "The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.",
+    "CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.",
+    "⚠️ These will stop working until you enroll them: \"old-1\", \"old-2\", \"old-3\", \"old-4\", \"old-5\", \"old-6\", \"old-7\", \"old-8\", \"old-9\", \"old-10\" and 2 more.",
+    "⚠️ ENDS 1 live grant and 2 open requests: web-1, db-1."
+  ],
+  "requester": "local-uid:0",
+  "submitted_at": "2026-10-15T09:30:00Z",
+  "expires_at": "2026-10-15T09:35:00Z",
+  "reason_label": "Program-generated reason (sshgate CLI; requester not authenticated as human)",
+  "reason": "Server enrollment requested via sshgate CLI",
+  "summary": "enrollment of 5 server(s)",
+  "items": [
+    {
+      "heading": "Server 1/5: cache-1",
+      "notes": [
+        "NO CHANGE: cache-1 · deploy@203.0.113.7:22",
+        "SHA256:YAk/bIhg300tDF71JbEA2dV7ZjabIeLzsOrOOAonLFs",
+        "Check the host keys. On the server's own console, not over SSH, run:",
+        "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
+        "The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.",
+        "Lines marked (DSA) or CERT don't count, unless their key is above."
+      ],
+      "hidden_bytes": 0
+    },
+    {
+      "heading": "Server 2/5: db-1",
+      "notes": [
+        "NEW: db-1 · root@203.0.113.7:22",
+        "SHA256:J6FgwSqUeAse346/UPS1Al7UQ+LP2DN55F8LaKTf/uQ",
+        "Check the host keys. On the server's own console, not over SSH, run:",
+        "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
+        "The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.",
+        "Lines marked (DSA) or CERT don't count, unless their key is above."
+      ],
+      "hidden_bytes": 0
+    },
+    {
+      "heading": "Server 3/5: web-1",
+      "notes": [
+        "NEW: web-1 · deploy@203.0.113.7:22 · read-only",
+        "SHA256:rWkv50gyOAiGjEafU01UQCevzfec4mxLKU974EUPwg8",
+        "Check the host keys. On the server's own console, not over SSH, run:",
+        "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
+        "The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.",
+        "Lines marked (DSA) or CERT don't count, unless their key is above."
+      ],
+      "hidden_bytes": 0
+    },
+    {
+      "heading": "Server 4/5: production",
+      "notes": [
+        "⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.",
+        "ENTRY: production · deploy@203.0.113.7:22",
+        "SHA256:T49Ieg7lPUqow6tuh5N/JALvlpU8k555YNxlQhfsC00",
+        "Check the host keys. On the server's own console, not over SSH, run:",
+        "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
+        "The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.",
+        "Lines marked (DSA) or CERT don't count, unless their key is above."
+      ],
+      "hidden_bytes": 0
+    },
+    {
+      "heading": "Server 5/5: backup-1",
+      "notes": [
+        "NEW: backup-1 · deploy@203.0.113.7:22",
+        "SHA256:pML6G/PNNZ5KzKhfnemxtz0ZQ9s8Ye9e/E5ylwGl4qQ",
+        "Check the host keys. On the server's own console, not over SSH, run:",
+        "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
+        "The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.",
+        "Lines marked (DSA) or CERT don't count, unless their key is above.",
+        "ADDS transfer keys for backup-1:",
+        "sshgate-xfer-box-x25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "sshgate-xfer-id-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys",
+        "It must print exactly these two keys. If not, tap Deny."
+      ],
+      "hidden_bytes": 0
+    }
+  ],
+  "assist": {
+    "state": "unavailable",
+    "reason": "not used for enrollment"
+  },
+  "closing": [
+    "ENROLL 5 SERVERS on your signer's list:",
+    "⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it."
+  ],
+  "approve_label": "✓ DIFFERENT HOST KEY, CHECKS ON: enroll 5 servers",
+  "deny_label": "✗ Deny"
+}

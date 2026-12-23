@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (STANDING GRANT) | ✗ Deny
-=== part 1/1 (1001 bytes)
+=== part 1/1 (1067 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 4c19099f2eed3118
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
@@ -17,7 +18,8 @@ Registry entry digest: 4d3177056c2a1bef8c087d5779613f952684e9a1558d1ae3b7b8a878a
 Account: the requester named none. The grant covers only the registry entry with this digest, whatever account that entry holds. A signature under it may be valid for every account of this server that trusts this signer.
 Scope: ALL commands on db-1
 Duration: 24h0m0s (86400 s), counted from approval
-=== decision card, preparing (615 bytes)
+=== decision card, preparing (748 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -28,7 +30,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: standing grant with 0 listed command(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (821 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
+=== decision card, ready (954 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -47,6 +52,8 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -54,6 +61,7 @@ Effects:
   "kind": "standing_grant",
   "legacy": false,
   "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\".",
     "⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps."
   ],
   "requester": "local-uid:1000",
@@ -88,6 +96,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands (STANDING GRANT)",
   "deny_label": "✗ Deny"
 }

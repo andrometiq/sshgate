@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (STANDING GRANT) | ✗ Deny
-=== part 1/1 (1113 bytes)
+=== part 1/1 (1180 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 0e891a9b9683ea8e
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
@@ -25,7 +26,8 @@ Exact command (no hidden bytes):
 Grant command 2/2 sha256=a2480df6cd3f6db104c1daf46eeefba860d07c0025b8d8f006022fcda97916c9
 Exact command (no hidden bytes):
 │ systemctl status worker
-=== decision card, preparing (615 bytes)
+=== decision card, preparing (750 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -36,7 +38,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: standing grant with 2 listed command(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (821 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+=== decision card, ready (956 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -55,6 +60,8 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -62,6 +69,7 @@ Effects:
   "kind": "standing_grant",
   "legacy": false,
   "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
     "⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps."
   ],
   "requester": "local-uid:1000",
@@ -112,6 +120,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands (STANDING GRANT)",
   "deny_label": "✗ Deny"
 }

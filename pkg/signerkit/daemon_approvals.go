@@ -913,7 +913,7 @@ func (d *Daemon) prepareLegacy(ctx context.Context, caller approvalCaller, reque
 	var err error
 	snapshotSalt := salt
 	if len(inputs) > 0 {
-		snapshot, err = approvalreview.BuildPreparedSignSnapshot(instance, inputs, approvalreview.LegacyMeta{RequestID: req.RequestID, Requester: req.Requester, SubmittedAt: req.SubmittedAt, ExpiresAt: req.ExpiresAt}, &snapshotSalt, d.RedactRules)
+		snapshot, err = approvalreview.BuildPreparedSignSnapshot(instance, inputs, approvalreview.LegacyMeta{RequestID: req.RequestID, Requester: req.Requester, SubmittedAt: req.SubmittedAt, ExpiresAt: req.ExpiresAt}, nil, &snapshotSalt, d.RedactRules)
 	} else {
 		snapshot, err = approvalreview.BuildLegacySnapshot(req, &snapshotSalt, d.RedactRules)
 	}

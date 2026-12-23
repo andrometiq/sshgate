@@ -42,6 +42,10 @@ var approvalStatusGoldens = []struct {
 	{"not_executable", ap.MintReasonClockSkew, lifecycle.LabelSignerDerived, "signer-derived: not_executable: clock_skew"},
 	{"not_executable", ap.MintReasonSigningFailed, lifecycle.LabelSignerDerived, "signer-derived: not_executable: signing_failed"},
 	{"unreported", "", lifecycle.LabelSignerDerived, "signer-derived: approved and claimed — no execution report arrived; outcome unknown"},
+	{ap.StateEnrollApplied, "", "", "Approval: approved. The server list is saved."},
+	{ap.StateEnrollListChanged, "", "", "Approval: approved, but NOT applied. The list changed: ask again."},
+	{ap.StateEnrollWriteFailed, "", "", "Approval: approved, but NOT applied. The signer could not save it: ask again."},
+	{ap.StateEnrollRestart, "", "", "Approval: approved, but NOT applied. The signer restarted: ask again."},
 }
 
 func TestApprovalStatusTextGoldenPerE49State(t *testing.T) {
@@ -54,8 +58,8 @@ func TestApprovalStatusTextGoldenPerE49State(t *testing.T) {
 			t.Errorf("%s %s: %q, %v; want %q", golden.state, golden.reason, text, err, golden.text)
 		}
 	}
-	if len(states) != 15 {
-		t.Fatalf("goldens cover %d display states, E49 has 15", len(states))
+	if len(states) != 15+4 {
+		t.Fatalf("goldens cover %d display states, E49 has 15 and an enrollment 4", len(states))
 	}
 }
 

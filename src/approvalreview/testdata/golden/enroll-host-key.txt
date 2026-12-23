@@ -1,0 +1,95 @@
+=== buttons: ✓ DIFFERENT HOST KEY: enroll web-1 | ✗ Deny
+=== part 1/1 (875 bytes)
+🔐 SSHGate approval review — PART 1/1
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 67e9ea1a3fe3dc07
+ENROLL 1 SERVER on your signer's list:
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+ENTRY: web-1 · deploy@203.0.113.7:22
+SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+Requester: local-uid:0
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-15T09:35:00Z
+Contents: enrollment of 1 server(s)
+Program-generated reason (sshgate CLI; requester not authenticated as human):
+│ Server enrollment requested via sshgate CLI
+=== decision card, preparing (1090 bytes)
+ENROLL 1 SERVER on your signer's list:
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+ENTRY: web-1 · deploy@203.0.113.7:22
+SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every server line.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: 67e9ea1a3fe3dc07ef2c9e8bfaea5e393b5dcd78cb17c16bdfa6cf4c0007f4d6
+Requester: local-uid:0
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-15T09:35:00Z
+Contents: enrollment of 1 server(s)
+AI advisory: preparing. Approve appears once it is ready or unavailable.
+
+ENROLL 1 SERVER on your signer's list:
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+=== decision card, ready (1107 bytes)
+ENROLL 1 SERVER on your signer's list:
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+ENTRY: web-1 · deploy@203.0.113.7:22
+SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ
+Check the host keys. On the server's own console, not over SSH, run:
+grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
+Lines marked (DSA) or CERT don't count, unless their key is above.
+🔐 SSHGate approval — DECISION CARD
+Review the 1 numbered part(s) above before deciding; Approve covers every server line.
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+Plan hash: 67e9ea1a3fe3dc07ef2c9e8bfaea5e393b5dcd78cb17c16bdfa6cf4c0007f4d6
+Requester: local-uid:0
+Submitted: 2026-10-15T09:30:00Z
+Expires: 2026-10-15T09:35:00Z
+Contents: enrollment of 1 server(s)
+AI advisory: unavailable. Approve on your own review. Reason:
+│ not used for enrollment
+
+ENROLL 1 SERVER on your signer's list:
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+=== hosted view, ready
+{
+  "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
+  "plan_hash": "67e9ea1a3fe3dc07ef2c9e8bfaea5e393b5dcd78cb17c16bdfa6cf4c0007f4d6",
+  "kind": "enroll_servers",
+  "legacy": false,
+  "headlines": [
+    "ENROLL 1 SERVER on your signer's list:",
+    "⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.",
+    "ENTRY: web-1 · deploy@203.0.113.7:22",
+    "SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ",
+    "Check the host keys. On the server's own console, not over SSH, run:",
+    "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
+    "The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.",
+    "Lines marked (DSA) or CERT don't count, unless their key is above."
+  ],
+  "requester": "local-uid:0",
+  "submitted_at": "2026-10-15T09:30:00Z",
+  "expires_at": "2026-10-15T09:35:00Z",
+  "reason_label": "Program-generated reason (sshgate CLI; requester not authenticated as human)",
+  "reason": "Server enrollment requested via sshgate CLI",
+  "summary": "enrollment of 1 server(s)",
+  "items": [],
+  "assist": {
+    "state": "unavailable",
+    "reason": "not used for enrollment"
+  },
+  "closing": [
+    "ENROLL 1 SERVER on your signer's list:",
+    "⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it."
+  ],
+  "approve_label": "✓ DIFFERENT HOST KEY: enroll web-1",
+  "deny_label": "✗ Deny"
+}

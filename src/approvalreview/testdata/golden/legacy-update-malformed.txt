@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (GATE UPDATE) | ✗ Deny
-=== part 1/1 (1162 bytes)
+=== part 1/1 (1229 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 Requester: local-uid:1000
@@ -19,7 +20,8 @@ Build metadata (v1 client-supplied):
 │ staged v0.2.0, running v0.1.4
 Exact command (no hidden bytes):
 │ SSHGATE_UPDATE zz\x0aNew gate SHA-256: 00
-=== decision card, preparing (740 bytes)
+=== decision card, preparing (875 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
@@ -31,7 +33,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (992 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+=== decision card, ready (1127 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
@@ -51,12 +56,15 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 === hosted view, ready
 {
   "request_id": "9f1c2e4a7b",
   "kind": "command_job",
   "legacy": true,
   "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
     "⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.",
     "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
   ],
@@ -95,6 +103,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands (GATE UPDATE)",
   "deny_label": "✗ Deny"
 }

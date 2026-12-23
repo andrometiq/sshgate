@@ -41,7 +41,10 @@ func (s ReviewSnapshot) validate() error {
 	if s.Register != nil {
 		payloads++
 	}
-	if payloads != 1 {
+	if s.Enroll != nil {
+		payloads++
+	}
+	if payloads != 1 || !s.validServers() {
 		return bad()
 	}
 	displays := []Display{s.Reason}
@@ -105,6 +108,10 @@ func (s ReviewSnapshot) validate() error {
 		displays = append(displays, tr.Source.Path, tr.Destination.Path)
 	case approvalplan.KindRegisterTransferKey:
 		if s.Register == nil {
+			return bad()
+		}
+	case approvalplan.KindEnrollServers:
+		if s.Enroll == nil {
 			return bad()
 		}
 	default:

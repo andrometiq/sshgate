@@ -230,16 +230,19 @@ func approvalCard(n lifecycle.Notification) (string, tgbotapi.InlineKeyboardMark
 	if err != nil {
 		return "", tgbotapi.InlineKeyboardMarkup{}, err
 	}
-	buttons := []tgbotapi.InlineKeyboardButton{}
-	if n.Revision == 1 {
-		buttons = append(buttons, tgbotapi.NewInlineKeyboardButtonData(view.ApproveLabel, "v:a:"+n.Handle+":"+n.Challenge))
+	deny := voteRow(view.DenyLabel, "d", n.Handle, n.Challenge)
+	if n.Revision != 1 {
+		return text, tgbotapi.NewInlineKeyboardMarkup(deny), nil
 	}
-	buttons = append(buttons, tgbotapi.NewInlineKeyboardButtonData(view.DenyLabel, "v:d:"+n.Handle+":"+n.Challenge))
-	rows := [][]tgbotapi.InlineKeyboardButton{buttons}
-	if n.Revision == 1 {
-		rows = append(rows, approvalCapRows(n, snapshot)...)
-	}
+	rows := [][]tgbotapi.InlineKeyboardButton{voteRow(view.ApproveLabel, "a", n.Handle, n.Challenge), deny}
+	rows = append(rows, approvalCapRows(n, snapshot)...)
 	return text, tgbotapi.NewInlineKeyboardMarkup(rows...), nil
+}
+
+// voteRow is one button that has its row to itself: Approve names servers, and
+// a phone cuts the text of a button that shares its row.
+func voteRow(label, verb, handle, challenge string) []tgbotapi.InlineKeyboardButton {
+	return tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(label, "v:"+verb+":"+handle+":"+challenge))
 }
 
 func approvalCapRows(n lifecycle.Notification, snapshot ar.ReviewSnapshot) [][]tgbotapi.InlineKeyboardButton {
@@ -523,6 +526,15 @@ func (t *TelegramBackend) retryEdit(budget context.Context, edit tgbotapi.Chatta
 	}
 }
 
+// enrollStatusTexts say what became of an approved enrollment. The signer wrote
+// the list itself, so they name no source.
+var enrollStatusTexts = map[string]string{
+	ap.StateEnrollApplied:     "Approval: approved. The server list is saved.",
+	ap.StateEnrollListChanged: "Approval: approved, but NOT applied. The list changed: ask again.",
+	ap.StateEnrollWriteFailed: "Approval: approved, but NOT applied. The signer could not save it: ask again.",
+	ap.StateEnrollRestart:     "Approval: approved, but NOT applied. The signer restarted: ask again.",
+}
+
 // approvalStatusText renders E49's display states. An execution state shows
 // its source label, an approval terminal none. The lifecycle picks the label
 // (StatusDisplay.Label); a state with no label or the other source's is refused.
@@ -535,6 +547,11 @@ func approvalStatusText(display lifecycle.StatusDisplay) (string, error) {
 			return "", errors.New("telegram: approval terminal " + strconv.Quote(state) + " carries a source label")
 		}
 		return "Approval: " + state, nil
+	case enrollStatusTexts[state] != "":
+		if display.Label != "" {
+			return "", errors.New("telegram: enrollment outcome " + strconv.Quote(state) + " carries a source label")
+		}
+		return enrollStatusTexts[state], nil
 	case state == string(ap.ExecutionExecuting) || ap.JobClass(state).Valid():
 		text, label = state, lifecycle.LabelClientReported
 	case state == string(ap.ExecutionExpiredUnclaimed):

@@ -161,9 +161,9 @@ func (n *TelegramLegacyNotifier) Deliver(ctx context.Context, artifact *lifecycl
 				params["message_thread_id"] = strconv.FormatInt(data.Context.Destination.TopicID, 10)
 			}
 			if i == len(data.Payload)-1 {
-				keyboard := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(
-					tgbotapi.NewInlineKeyboardButtonData(message.ApproveLabel, "v:a:"+data.Context.Handle+":"+data.Context.Challenge),
-					tgbotapi.NewInlineKeyboardButtonData(message.DenyLabel, "v:d:"+data.Context.Handle+":"+data.Context.Challenge)))
+				keyboard := tgbotapi.NewInlineKeyboardMarkup(
+					voteRow(message.ApproveLabel, "a", data.Context.Handle, data.Context.Challenge),
+					voteRow(message.DenyLabel, "d", data.Context.Handle, data.Context.Challenge))
 				raw, err := json.Marshal(keyboard)
 				if err != nil {
 					return err

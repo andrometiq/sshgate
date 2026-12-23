@@ -101,11 +101,11 @@ func TestGrantRegistryDigestRendered(t *testing.T) {
 
 func TestFreezeReservesEveryAdvisoryCard(t *testing.T) {
 	t.Parallel()
-	for _, size := range []int{3000, 3178} {
+	for _, size := range []int{2565, 2566} {
 		req := legacyBase()
 		req.Commands = []LegacyCommand{{Server: strings.Repeat("a", size), HostFingerprint: fpWeb, Command: "SSHGATE_UPDATE " + strings.Repeat("b", 64), TTLSeconds: 300}}
 		s, err := BuildLegacySnapshot(req, saltPointer(), testRules)
-		if size == 3178 {
+		if size == 2566 {
 			if !isTooLarge(err) {
 				t.Fatalf("late-overflow request accepted at freeze: %v", err)
 			}

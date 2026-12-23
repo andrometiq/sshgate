@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands | ✗ Deny
-=== part 1/1 (1309 bytes)
+=== part 1/1 (1376 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 82b3bbd28b6b139c
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
@@ -27,7 +28,8 @@ Route (requester's registry; signer-unverified)
 ro-1 → deploy@ro-1.example.net:22
 Exact command (no hidden bytes):
 │ df -h /var
-=== decision card, preparing (504 bytes)
+=== decision card, preparing (639 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -37,7 +39,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: 3 command(s): 1 signed, 2 unsigned read(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (710 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+=== decision card, ready (845 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -55,12 +60,17 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
   "plan_hash": "82b3bbd28b6b139cfbfe1617384419d126a72ebdeaa0b443dddcf16377dc6247",
   "kind": "command_job",
   "legacy": false,
+  "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+  ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",
   "expires_at": "2026-10-16T09:30:00Z",
@@ -118,6 +128,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands",
   "deny_label": "✗ Deny"
 }

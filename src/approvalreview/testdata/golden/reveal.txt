@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (SECRET-REVEAL) | ✗ Deny
-=== part 1/1 (903 bytes)
+=== part 1/1 (969 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: eed51cc80135289f
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
@@ -16,7 +17,8 @@ Route (requester's registry; signer-unverified)
 db-1 → deploy@db-1.example.net:22 fp=SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8
 Exact command (no hidden bytes):
 │ cat /etc/app/token
-=== decision card, preparing (733 bytes)
+=== decision card, preparing (866 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -28,7 +30,10 @@ Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (939 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
+=== decision card, ready (1072 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -48,6 +53,8 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -55,6 +62,7 @@ Effects:
   "kind": "command_job",
   "legacy": false,
   "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\".",
     "⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat."
   ],
   "requester": "local-uid:1000",
@@ -90,6 +98,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands (SECRET-REVEAL)",
   "deny_label": "✗ Deny"
 }

@@ -18,8 +18,10 @@ type LegacyMeta struct {
 
 // BuildPreparedSignSnapshot binds a v1 sign review to its exact inputs and
 // signer-generated instance. The caller must classify network commands as reads
-// before calling it. The redaction salt is zeroed on every path.
-func BuildPreparedSignSnapshot(instance string, inputs []approvalplan.LegacySignInput, meta LegacyMeta, salt *[32]byte, rules []redact.Rule) (ReviewSnapshot, error) {
+// before calling it. check is what the signer's list says about the servers,
+// nil while the signer checks no names. The redaction salt is zeroed on every
+// path.
+func BuildPreparedSignSnapshot(instance string, inputs []approvalplan.LegacySignInput, meta LegacyMeta, check *approvalplan.ServerCheck, salt *[32]byte, rules []redact.Rule) (ReviewSnapshot, error) {
 	if salt == nil {
 		return ReviewSnapshot{}, errors.New("approvalreview: a redaction salt is required")
 	}
@@ -47,7 +49,7 @@ func BuildPreparedSignSnapshot(instance string, inputs []approvalplan.LegacySign
 		RequestID: b.identity("request_id", meta.RequestID), Requester: b.identity("requester", meta.Requester),
 		SubmittedAt: meta.SubmittedAt.UTC(), ExpiresAt: meta.ExpiresAt.UTC(),
 		Origin: approvalplan.OriginSynthesizedLegacyV1, Reason: b.text("reason", approvalplan.LegacyRationaleText),
-		Steps: b.legacySteps(commands),
+		Steps: b.legacySteps(commands), Check: b.check(check),
 	}
 	for i, input := range inputs {
 		snap.Steps[i].Net = input.Net
@@ -58,6 +60,9 @@ func BuildPreparedSignSnapshot(instance string, inputs []approvalplan.LegacySign
 	}
 	if b.err != nil {
 		return ReviewSnapshot{}, b.err
+	}
+	if !snap.validServers() {
+		return ReviewSnapshot{}, errServersDontFit
 	}
 	if _, err := snap.Encode(); err != nil {
 		return ReviewSnapshot{}, err

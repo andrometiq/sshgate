@@ -623,7 +623,7 @@ func TestLegacyPendingRowCarriesOnlyTheCardsRedactedDisplay(t *testing.T) {
 	inputs := []ap.LegacySignInput{{Server: "web-1", HostFingerprint: "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU", Command: command, CommandSHA256: hex.EncodeToString(sum[:]), TTLSeconds: 60, Reveal: true, Reason: "read it with token " + reasonSecret}}
 	instance := legacyInstanceID(301)
 	salt := [32]byte{7}
-	review, err := approvalreview.BuildPreparedSignSnapshot(instance, inputs, approvalreview.LegacyMeta{RequestID: "deploy-1", Requester: "local-uid:7", SubmittedAt: st.T0, ExpiresAt: st.T0.Add(sigwire.ApprovalWindow)}, &salt, rules.Combined())
+	review, err := approvalreview.BuildPreparedSignSnapshot(instance, inputs, approvalreview.LegacyMeta{RequestID: "deploy-1", Requester: "local-uid:7", SubmittedAt: st.T0, ExpiresAt: st.T0.Add(sigwire.ApprovalWindow)}, nil, &salt, rules.Combined())
 	if err != nil {
 		t.Fatal(err)
 	}

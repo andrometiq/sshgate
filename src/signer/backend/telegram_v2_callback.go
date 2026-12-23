@@ -384,6 +384,9 @@ func approvalVoteAnswer(answer ap.Answer, err error, decision string) string {
 		return lifecycle.LegacyTapRefused
 	}
 	if decision == ap.VoteApprove {
+		if answer.Enrollment != nil && answer.Enrollment.State != ap.EnrollApplied {
+			return "approved, not applied"
+		}
 		return "approved"
 	}
 	return "denied"

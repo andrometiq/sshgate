@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (SECRET TRANSFER) | ✗ Deny
-=== part 1/1 (1611 bytes)
+=== part 1/1 (1688 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_BBBBBBBBBBBBBBBBBBBBBB · Card: k7m2q3x4c5v6 · Plan: d7b647bb9c5a290e
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
@@ -30,7 +31,8 @@ Exact value (no hidden bytes):
 Destination path (requester-supplied, signer-validated)
 Exact value (no hidden bytes):
 │ /srv/secret
-=== decision card, preparing (634 bytes)
+=== decision card, preparing (789 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -41,7 +43,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: one transfer (two signed legs); no path bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (840 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
+=== decision card, ready (995 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -60,6 +65,8 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
 === hosted view, ready
 {
   "request_id": "a2_BBBBBBBBBBBBBBBBBBBBBB",
@@ -67,6 +74,7 @@ Effects:
   "kind": "transfer",
   "legacy": false,
   "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls them \"web-1\", \"db-1\".",
     "⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext."
   ],
   "requester": "local-uid:1000",
@@ -120,6 +128,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls them \"web-1\", \"db-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands (SECRET TRANSFER)",
   "deny_label": "✗ Deny"
 }

@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (SECRET-REVEAL + NETWORK) | ✗ Deny
-=== part 1/1 (1207 bytes)
+=== part 1/1 (1274 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -20,7 +21,8 @@ Network justification (agent-stated, unverified, legacy per-command field):
 │ Check the service health
 Exact command (no hidden bytes):
 │ curl https://example.com/health
-=== decision card, preparing (790 bytes)
+=== decision card, preparing (925 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -33,7 +35,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (1042 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+=== decision card, ready (1177 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -54,12 +59,15 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 === hosted view, ready
 {
   "request_id": "9f1c2e4a7b",
   "kind": "command_job",
   "legacy": true,
   "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
     "⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.",
     "🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.",
     "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
@@ -99,6 +107,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands (SECRET-REVEAL + NETWORK)",
   "deny_label": "✗ Deny"
 }

@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (XFER-KEY REGISTER) | ✗ Deny
-=== part 1/1 (821 bytes)
+=== part 1/1 (888 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
@@ -14,7 +15,8 @@ Transfer-key registration
 Host: web-1 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
 Box key: sshgate-xfer-box-x25519 SHA256:7t2IPaCpRRWT3Ao45YP7dw+ifbvtIJwgQE4HXmjE8Mk
 ID key: sshgate-xfer-id-ed25519 SHA256:Vkdap1RjR0wChd9dvyvKtz2mUTWIOem3dIGy6rEHcIw
-=== decision card, preparing (595 bytes)
+=== decision card, preparing (730 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -25,7 +27,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer-key registration
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (847 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+=== decision card, ready (982 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -44,12 +49,15 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 === hosted view, ready
 {
   "request_id": "9f1c2e4a7b",
   "kind": "register_transfer_key",
   "legacy": true,
   "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
     "⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned."
   ],
   "requester": "local-uid:1000",
@@ -81,6 +89,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+  ],
   "approve_label": "✓ Approve all displayed commands (XFER-KEY REGISTER)",
   "deny_label": "✗ Deny"
 }

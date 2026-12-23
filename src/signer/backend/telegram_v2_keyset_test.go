@@ -102,7 +102,7 @@ func TestKeysetCardOnTelegram(t *testing.T) {
 		}
 	}
 	for _, row := range keyboard.InlineKeyboard {
-		if !strings.HasSuffix(row[0].Text, " (SIGNING KEY CHANGE)") {
+		if row[0].Text != ar.DenyLabel && !strings.HasSuffix(row[0].Text, " (SIGNING KEY CHANGE)") {
 			t.Errorf("button %q does not name the change", row[0].Text)
 		}
 	}

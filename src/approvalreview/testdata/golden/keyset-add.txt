@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands (SIGNING KEY CHANGE) | ✗ Deny
-=== part 1/1 (1876 bytes)
+=== part 1/1 (1954 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: c8a2bd2ec52694cc
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
 ⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) ACCEPT a new signing key. Only approve a rotation you started.
 ADD key: MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
 It must be one of the two keys that --rotate-key printed on the signer's machine.
@@ -26,7 +27,8 @@ web-2 → user@example.test@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5J
 ⚠️ Step 2 is signed and runs after earlier work; its signature may expire before it starts.
 Exact command (no hidden bytes):
 │ SSHGATE_KEYSET seq=4 from=cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q= to=cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=,MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
-=== decision card, preparing (1006 bytes)
+=== decision card, preparing (1163 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
 ⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) ACCEPT a new signing key. Only approve a rotation you started.
 ADD key: MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
 It must be one of the two keys that --rotate-key printed on the signer's machine.
@@ -41,7 +43,10 @@ Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 2 command(s): 2 signed, 0 unsigned read(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (1212 bytes)
+
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
+=== decision card, ready (1369 bytes)
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
 ⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) ACCEPT a new signing key. Only approve a rotation you started.
 ADD key: MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
 It must be one of the two keys that --rotate-key printed on the signer's machine.
@@ -64,6 +69,8 @@ Concerns (by severity):
 │ [info] Brief downtime.
 Effects:
 │ 1. Restarts nginx; open connections drop.
+
+SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -71,6 +78,7 @@ Effects:
   "kind": "command_job",
   "legacy": false,
   "headlines": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls them \"web-1\", \"web-2\".",
     "⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) ACCEPT a new signing key. Only approve a rotation you started.",
     "ADD key: MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=",
     "It must be one of the two keys that --rotate-key printed on the signer's machine.",
@@ -122,6 +130,9 @@ Effects:
       "Restarts nginx; open connections drop."
     ]
   },
+  "closing": [
+    "SERVER NAMES NOT CHECKED. The requesting machine calls them \"web-1\", \"web-2\"."
+  ],
   "approve_label": "✓ Approve all displayed commands (SIGNING KEY CHANGE)",
   "deny_label": "✗ Deny"
 }
