@@ -54,9 +54,10 @@ unknown one gives exit 1 before anything is asked. `cli/servers.go` calls `tools
 | Lookup says | Without names | Named |
 |---|---|---|
 | `listed`, nothing differs | done | done |
-| `listed`, only `moved` | done: the address allows nothing | sent; the card says NEW ADDRESS |
+| `listed`, only `details` | done: they allow nothing | sent; the card says what is new |
 | not listed, or `listed` and `differs` | sent | sent |
 | `listed_as` another name | done: `on the list as production` | sent; the card says RENAMED |
+| `listed_as` another name and `differs` | sent under the listed name: no rename | sent; the card says RENAMED |
 | not listed, `name_taken` | **not done** | sent; the card says DIFFERENT HOST KEY or OTHER ACCOUNT |
 | `listed`, `name_taken` | not done: the signer refuses the card (core 1.4) | not done |
 
@@ -131,9 +132,10 @@ Run "sshgate servers enroll" on every other machine and login that uses this sig
 - Tests: `TestServersOutputGolden`, `TestServersExitCodes`, `TestServersPrintsNoFingerprint`.
 ### 2.6 `check`
 It reads the host keys, asks the lookup and sends the key ids (4.2). It asks for no approval. Per server: `on the list`,
-`on the list as production`, `on the list, with another address`, `NOT on the list`, `on the list, but changed`, or a
-text of 2.2. Then whether checks are on, and the `enroll` command with the names that need it (not for `moved`). It
-can't say what changed (core 2.4); the card does. Test: `TestServersCheck` (each text; no draft is submitted).
+`on the list as production`, `on the list, with another address or read-only setting`, `NOT on the list`, `on the list,
+but changed`, or a text of 2.2. Then whether checks are on, and the `enroll` command with the names that need it (not
+for `details`). It can't say what changed (core 2.4); the card does. Test: `TestServersCheck` (each text; no draft is
+submitted).
 ### 2.7 Several logins on one signer
 Each login has its own `servers.json` and runs `enroll` once. Servers that are already listed need no card, also under
 another name. **The first login turns the rule on, and servers that only the others use then get no signature until they
@@ -272,8 +274,6 @@ command per login and one tap per 32 servers;** then the gate updates, one tap e
 ## 8. Open
 - A server whose sshd offers a host certificate can't be enrolled (2.2). From reading, `x/crypto` prefers certificates,
   so the stored fingerprint would be the certificate's. Not tried.
-- Without names, a server listed under another name is `done` (2.2), also if its transfer keys or host keys would
-  change.
 - The read was run on one machine. The end-to-end test should repeat it on every distribution it uses.
 
 ## 9. Types and functions

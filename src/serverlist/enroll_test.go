@@ -343,7 +343,7 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 	}{
 		{"brings keys, none there", List{}, brings, store{}, ap.EnrollEffect{XferKeys: "adds"}, false},
 		{"brings the same keys", List{}, brings, store{fp(1): pair("staging", 1)}, ap.EnrollEffect{XferKeys: "adds"}, false},
-		{"brings other keys", List{}, brings, store{fp(1): pair("web", 1), fp(2): pair("web", 2)}, ap.EnrollEffect{XferKeys: "replaces"}, false},
+		{"brings other keys", List{}, brings, store{fp(1): pair("web", 1), fp(2): pair("web", 2)}, ap.EnrollEffect{XferKeys: "replaces"}, true},
 		{"none", List{}, bare, store{fp(9): pair("web", 1)}, ap.EnrollEffect{}, false},
 		{"one pair under its name", List{}, bare, store{fp(1): pair("WEB", 1)}, uses(""), false},
 		{"one pair under another label", List{}, bare, store{fp(1): pair("web", 1), fp(2): pair("staging", 1)}, uses("staging"), true},
@@ -417,9 +417,9 @@ func TestAnswer(t *testing.T) {
 	web := server("web", "deploy", 1, 2)
 	l := listOf(t, web, server("db", "deploy", 3), readOnly(server("ro", "deploy", 4)))
 	type answer struct {
-		listed                    bool
-		listedAs                  string
-		nameTaken, differs, moved bool
+		listed                      bool
+		listedAs                    string
+		nameTaken, differs, details bool
 	}
 	for _, c := range []struct {
 		name string
@@ -431,17 +431,18 @@ func TestAnswer(t *testing.T) {
 		{"other account, name taken", server("WEB", "root", 1), answer{nameTaken: true}},
 		{"as listed", web, answer{listed: true}},
 		{"other case", server("WEB", "deploy", 1, 2), answer{listed: true}},
-		{"moved", at(web, "h", 22), answer{listed: true, moved: true}},
+		{"another address", at(web, "h", 22), answer{listed: true, details: true}},
 		{"host keys", server("web", "deploy", 1), answer{listed: true, differs: true}},
-		{"now read-only", readOnly(web), answer{listed: true, differs: true}},
-		{"now takes writes", server("ro", "deploy", 4), answer{listed: true, differs: true}},
-		{"moved and differs", readOnly(at(web, "h", 22)), answer{listed: true, differs: true, moved: true}},
+		{"host keys and another address", at(server("web", "deploy", 1), "h", 22), answer{listed: true, differs: true, details: true}},
+		{"now read-only", readOnly(web), answer{listed: true, details: true}},
+		{"now takes writes", server("ro", "deploy", 4), answer{listed: true, details: true}},
+		{"another address and read-only", readOnly(at(web, "h", 22)), answer{listed: true, details: true}},
 		{"other name", server("front", "deploy", 1, 2), answer{listed: true, listedAs: "web"}},
 		{"name of another server", server("db", "deploy", 1, 2), answer{listed: true, listedAs: "web", nameTaken: true}},
 		{"host keys of two servers", server("db", "deploy", 1, 2, 3), answer{listed: true, differs: true}},
 	} {
 		var got answer
-		got.listed, got.listedAs, got.nameTaken, got.differs, got.moved = Answer(l, nil, c.e)
+		got.listed, got.listedAs, got.nameTaken, got.differs, got.details = Answer(l, nil, c.e)
 		if got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}

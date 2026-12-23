@@ -342,9 +342,9 @@ func TestPropertyListStaysValid(t *testing.T) {
 		// Once applied, the client learns that there is nothing left to do.
 		there.save(card)
 		for _, line := range card.Servers {
-			listed, listedAs, taken, differs, moved := Answer(after, there.keys, line.ServerEntry)
-			if !listed || listedAs != "" || taken || moved || (differs && len(line.Effect.SharesKeyWith) == 0) {
-				t.Fatalf("%s after its approval: %v, %q, %v, %v, %v\nkeys %v", line.Name, listed, listedAs, taken, differs, moved, there)
+			listed, listedAs, taken, differs, details := Answer(after, there.keys, line.ServerEntry)
+			if !listed || listedAs != "" || taken || details || (differs && len(line.Effect.SharesKeyWith) == 0) {
+				t.Fatalf("%s after its approval: %v, %q, %v, %v, %v\nkeys %v", line.Name, listed, listedAs, taken, differs, details, there)
 			}
 		}
 		l = after

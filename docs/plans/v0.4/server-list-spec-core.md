@@ -64,8 +64,8 @@ and the account. `byName` is the entry with that name.
   `shares_key_with`: a fingerprint is also under another account, on the list or on this card.
 - A line whose name is on the list in another case takes the list's spelling, so that is no change. `was` is left out if
   nothing in the entry changes.
-- **Suspicious:** `host_key`, `renamed`, `host_keys`, `shares_key_with`, `looks_like`, and two effects on transfer keys
-  (2.7): `uses` under another label, and `drops`.
+- **Suspicious:** `host_key`, `renamed`, `host_keys`, `shares_key_with`, `looks_like`, and three effects on transfer
+  keys (2.7): `uses` under another label, `replaces` and `drops`.
 - A clone with a listed machine's key and account looks like a rename. The card says what to do; the client leaves such
   a line out if `servers.json` still has both names.
 - **Conflicts between lines refuse the whole card** (`enroll_refused`, naming the lines): the same name twice; a shared
@@ -162,14 +162,14 @@ The payload in a draft, wrapped here for reading (one line on the wire):
 - The answer: are checks on, does this signer keep transfer keys, and one state per server, in order. `listed`: an entry
   has one of the fingerprints and the account. `listed_as`: its name, if that differs. `name_taken`: the name belongs to
   another entry, and no more is said about it. `differs`: enrolling this server would give a change of 1.4, or an effect
-  on transfer keys (2.7). Another address alone is only `moved`: two logins may use two addresses for one server, and
-  would undo each other for ever. Both signers use `serverlist.Answer`. Example:
+  on transfer keys (2.7). Another address or read-only setting is only `details`: it allows nothing, and two logins that
+  know one server differently would undo each other for ever. Both signers use `serverlist.Answer`. Example:
   `{"checks":true,"transfer_keys":true,"servers":[{"listed":true,"listed_as":"production"},{"listed":false}]}`
 - It never says how many servers the list has. A name outside the grammar is `invalid_request`. Both new requests go
   where `signing_keys_v2` goes: `src/approvalwire/local.go:132-174`, `hosted.go:120-162`, `pkg/signerkit/daemon.go:515`,
   `hosted_v2_client.go:28-57` (forwards both), `hosted/approvals_v2_handlers.go:53-91`.
 - An older signer reads as `ErrSignerIncompatible` (`signing_keys.go:54-59`, `local.go:201-241`). Tests:
-  `TestServerLookupAnswers` (also: `moved` alone), `TestServerLookupLeaksNothingElse`, `TestServerLookupOlderSigner`,
+  `TestServerLookupAnswers` (also: `details` alone), `TestServerLookupLeaksNothingElse`, `TestServerLookupOlderSigner`,
   `TestLookupSeesTransferKeys` (rule off: enroll, then register keys under another label; it `differs`, and the card
   says `USES … registered earlier as`. Two accounts on one host key don't differ for ever).
 ### 2.5 Reported key ids: `server_report_v2`
@@ -311,12 +311,12 @@ The line for each change, suspicious ones first, in this order; then the other l
 ⚠️ SAME HOST KEY as production: web-1 (root). One machine, two accounts?
 ⚠️ LOOKS LIKE web-1: web-l (deploy). Check the spelling.
 ⚠️ USES transfer keys registered earlier as "staging": web-1.
+⚠️ REPLACES the transfer keys of web-1.
 ⚠️ DROPS the transfer keys of web-1: its host keys had different ones. Then run: sshgate xfer-register web-1
 OTHER ACCOUNT: web-1 was deploy, becomes root.
 NOW TAKES WRITES: web-1 (deploy) was read-only.
 NOW READ-ONLY: web-1 (deploy) took writes.
 NEW ADDRESS: web-1 is now at 203.0.113.9:22.
-⚠️ REPLACES the transfer keys of web-1.
 USES the transfer keys registered earlier for web-1.
 Checks stay OFF after this card.
 ```
@@ -391,7 +391,7 @@ func Lookup(l List, targets []Target) (*ap.ServerCheck, error) // nil, nil only 
 func Holds(l List, was *ap.ServerCheck, targets []Target) error
 func Enroll(l List, req ap.EnrollServers, keys Keys, recent []Target, open []OpenRecord) (
 	card ap.EnrollServers, after List, err error) // recent: approved only, newest first. Reads the client's fields of req
-func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, nameTaken, differs, moved bool) // 2.4
+func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, nameTaken, differs, details bool) // 2.4
 func Fingerprints(l List, fingerprint string) []string // all those of the entries that have it (2.7)
 func SameEffect(card, now ap.EnrollServers) bool // also: func Suspicious(e ap.EnrollEffect) bool
 func Remove(l List, name string) (after List, found bool)
@@ -399,7 +399,7 @@ func Remove(l List, name string) (after List, found bool)
 const KindServerLookup, KindServerReport = "server_lookup_v2", "server_report_v2"
 type ServerQuery struct { Name, Account string; ReadOnly bool; Host string; Port int; Fingerprints []string }
 type ServerLookup struct { Checks, TransferKeys bool; Servers []ServerState } // o in Response, as the report's answer
-type ServerState struct { Listed bool; ListedAs string; NameTaken, Differs, Moved bool } // o: all but Listed
+type ServerState struct { Listed bool; ListedAs string; NameTaken, Differs, Details bool } // o: all but Listed
 type ServerReport struct { Account, Fingerprint string; KeyIDs []string } // answer: ServerReportAnswer{Stored []bool}
 // src/approvalreview: ReviewSnapshot gets Check, Enroll, Replaces []string (o); LegacyRequest: Check, Replaces; View:
 // Closing []string; BuildPreparedSignSnapshot: a parameter, as LegacyMeta is stored (daemon_approvals.go:996)

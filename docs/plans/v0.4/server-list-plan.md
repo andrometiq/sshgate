@@ -127,8 +127,8 @@ step. `kit` is `pkg/signerkit`. A step edits only its own files and their tests.
 | L7 | documents, deliberate faults, end-to-end tests, final review | documents, end-to-end tests |
 
 **Shared files** have one editor at a time, in this order:
-- `src/approvalplan/{decide,live}.go`, `src/approvalwire/{wire,hosted}.go`: **M first, in one commit merged before L2a
-  starts.** `enroll.go`: L1, then L2a.
+- `src/approvalplan/{apply,decide,live}.go`, `src/approvalwire/{wire,hosted}.go`: **M first, in one commit merged before
+  L2a starts.** `enroll.go`: L1, then L2a.
 - `kit/lifecycle/{deps,engine,assist,notify}.go`, `kit/{server_freeze,hosted_v2_client,daemon,daemon_approvals}.go`:
   L2b, then L3. One exception, or L2a can't be green: it changes the call at `daemon_approvals.go:916` (core 6) and the
   tests `kit/{daemon_approvals_legacy,hosted_v2_client}_test.go` and `kit/lifecycle/snapshots_test.go`.

@@ -330,9 +330,11 @@ func ends(l, after List, open []OpenRecord) (grants, requests int, names []strin
 }
 
 // Answer says how the list knows a server that a client describes. differs and
-// moved are about the listed server only: about a name that belongs to another
-// server it says no more than that.
-func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, nameTaken, differs, moved bool) {
+// details are about the listed server only: about a name that belongs to
+// another server it says no more than that. details is another address or
+// another read-only setting: neither allows anything, and two machines can
+// rightly know one server differently.
+func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, nameTaken, differs, details bool) {
 	byKey, byName := find(l, e)
 	nameTaken = byName >= 0 && !slices.Contains(byKey, byName)
 	if len(byKey) == 0 {
@@ -348,15 +350,16 @@ func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, 
 	e.Name = old.Name
 	differs = len(byKey) > 1
 	for _, change := range changes(old, e) {
-		if change == ap.ChangeAddress {
-			moved = true
-		} else {
+		switch change {
+		case ap.ChangeAddress, ap.ChangeNowWrites, ap.ChangeNowReadOnly:
+			details = true
+		default:
 			differs = true
 		}
 	}
 	var xfer ap.EnrollEffect
 	xferEffect(&xfer, l, ap.EnrollServer{ServerEntry: e}, true, keys)
-	return true, listedAs, nameTaken, differs || xfer.XferKeys != "", moved
+	return true, listedAs, nameTaken, differs || xfer.XferKeys != "", details
 }
 
 // SameEffect reports whether an enrollment worked out again still changes what
@@ -373,10 +376,12 @@ func SameEffect(card, now ap.EnrollServers) bool {
 }
 
 // Suspicious reports whether a line can be an attack and needs a second look.
+// Other transfer keys for a known server are one: whoever holds them could read
+// what is sent to it.
 func Suspicious(e ap.EnrollEffect) bool {
 	return slices.Contains(e.Changes, ap.ChangeHostKey) || slices.Contains(e.Changes, ap.ChangeRenamed) ||
 		slices.Contains(e.Changes, ap.ChangeHostKeys) || len(e.SharesKeyWith) > 0 || len(e.LooksLike) > 0 ||
-		(e.XferKeys == ap.XferUses && e.XferLabel != "") || e.XferKeys == ap.XferDrops
+		(e.XferKeys == ap.XferUses && e.XferLabel != "") || e.XferKeys == ap.XferReplaces || e.XferKeys == ap.XferDrops
 }
 
 // refuseEnroll's args are numbers and names that ValidServerName accepts. With
