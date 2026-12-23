@@ -23,6 +23,8 @@ import (
 	"github.com/karthikeyan5/sshgate/src/xferwire"
 )
 
+const testGateAccount = "deploy"
+
 const (
 	ledgerHeaderBytes = 64
 	ledgerSlotBytes   = 64
@@ -572,6 +574,9 @@ func signedLineV2(t *testing.T, priv ed25519.PrivateKey, payload sigwire.SigPayl
 	}
 	payload.V, payload.Ctx = sigwire.EnvelopeV2, string(context)
 	payload.Kid = sigwire.KeyID(priv.Public().(ed25519.PublicKey))
+	if payload.User == "" {
+		payload.User = testGateAccount
+	}
 	payload.Nonce = fmt.Sprintf("%0*d", sigwire.V2NonceLen, freshNonces.Add(1))
 	message, err := sigwire.SigningBytes(payload)
 	if err != nil {

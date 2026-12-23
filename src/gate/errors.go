@@ -45,6 +45,10 @@ var (
 	// keys, is a mismatch.
 	ErrHostMismatch = errors.New("signed payload host-key binding does not match this gate")
 
+	// ErrAccountMismatch means a v2 envelope was approved for another account
+	// than the one this gate runs as, or the gate cannot tell its account.
+	ErrAccountMismatch = errors.New("signed payload account does not match this gate's account")
+
 	// ErrNetUnsupported means VerifySigned verified a payload that carries a
 	// signed network grant (Net). VerifySigned's callers do not honour the
 	// grant, so the command is refused rather than run without it.

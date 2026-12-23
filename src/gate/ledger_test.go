@@ -351,11 +351,11 @@ func TestLedgerFormatGolden(t *testing.T) {
 		p := newLedgerProcess(t)
 		p.clock = 1700000005
 		v2 := payload
-		v2.V, v2.Ctx, v2.Kid = sigwire.EnvelopeV2, string(sigwire.ContextExec), "0123456789abcdef"
+		v2.V, v2.Ctx, v2.Kid, v2.User = sigwire.EnvelopeV2, string(sigwire.ContextExec), "0123456789abcdef", "deploy"
 		if err := p.Admit(v2); err != nil {
 			t.Fatal(err)
 		}
-		want := fromHex(t, "75a1395137645c171e8e4e975f386b9d53ff31ea64316d80a9898d9f466fd3c1")
+		want := fromHex(t, "f0ac47ef1ccb38aef16c9c22d8e35527794cd927038e312c8b8bc661dc93cf19")
 		if got := ledgerImage(t, p.homePath())[64:96]; !bytes.Equal(got, want) {
 			t.Fatalf("digest = %x\nwant     %x", got, want)
 		}

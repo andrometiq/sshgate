@@ -15,8 +15,9 @@
 //	     non-pass-through paths
 //	65 — EX_DATAERR: bad signature, bad signed-envelope format, expired sig,
 //	     not yet valid, validity window too long, unknown signing key id, a
-//	     signing context that does not fit the command, or a signed network
-//	     grant this build cannot honour; a signature the nonce ledger refuses
+//	     signing context that does not fit the command, a signature for
+//	     another account of this host, or a signed network grant this build
+//	     cannot honour; a signature the nonce ledger refuses
 //	     (already used, or older than a ledger floor), which may have run
 //	     before; also a SSHGATE_UPDATE refusal (malformed hash,
 //	     empty/oversized/undersized stdin, hash mismatch, a
@@ -187,6 +188,7 @@ func run() (code int) {
 		return exitSoftware
 	}
 
+	account := accountFn() // before runJailVerb clears the environment
 	raw := os.Getenv("SSH_ORIGINAL_COMMAND")
 	if raw == "" {
 		// Post-install probe. Stdout only (the installer reads this).
@@ -210,13 +212,13 @@ func run() (code int) {
 		// Unsigned host-capability probe: one jail attempt of a constant
 		// command, one JSON line. Like SSHGATE_VERSION it is not audited and
 		// is recognised before the pubkey load, so a Tier-1 gate answers it.
-		return runJailVerb(command)
+		return runJailVerb(command, account)
 	}
 
 	if raw == keyset.StatusVerb {
 		// Unsigned probe of the key set and the nonce ledger. Not audited, and
 		// recognised before the pubkey load, so a Tier-1 gate answers it too.
-		return runKeysetStatus()
+		return runKeysetStatus(account)
 	}
 
 	// Tier 6a — resolve the gate-side authoritative audit logger from the
@@ -304,7 +306,7 @@ func run() (code int) {
 			logf("derive host-key fingerprints: %v", herr)
 			return exitSoftware
 		}
-		verified, err := gate.VerifyKeyset(raw, keys, time.Now(), selfHostFPs)
+		verified, err := gate.VerifyKeyset(raw, keys, time.Now(), selfHostFPs, account)
 		if err != nil {
 			logf("%v", err)
 			// A signature that failed to verify (bad/expired/wrong-host) is a
@@ -779,6 +781,13 @@ var homeDirFn = os.UserHomeDir
 // deliberately NOT driven by any environment variable: letting the environment
 // redirect which host keys the gate trusts would be a binding-forgery surface.
 var hostKeyFPsFn = hostkey.LoadHostFingerprints
+
+// accountFn returns the account this gate runs as: LOGNAME, which sshd sets to
+// the login name. It can only refuse, never allow: it must equal the account
+// inside a signature a human approved, and whoever can set it for an account
+// already controls that account or its SSH server. So the rule at gateDirFn
+// stands: the environment never picks the trust anchor.
+var accountFn = func() string { return os.Getenv("LOGNAME") }
 
 // defaultGateDir returns the directory holding the gate binary and the
 // binary's own absolute path, both derived from os.Executable().

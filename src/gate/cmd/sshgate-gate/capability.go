@@ -151,14 +151,15 @@ type jailVerbReport struct {
 	Unmet       []string `json:"unmet"`
 	AcceptFS    []string `json:"accept_fs"`
 	CorePattern string   `json:"core_pattern"`
+	Account     string   `json:"account"` // the login name; empty when sshd gave none
 }
 
-func (c capability) verbReport() jailVerbReport {
+func (c capability) verbReport(account string) jailVerbReport {
 	r := jailVerbReport{
 		V: 1, Profile: confine.ProfileROv1, Enforcement: c.enforcement(), Pinned: c.pin.valid,
 		LandlockABI: max(hostFactsFn().LandlockABI, 0), Label: c.label(), NetGrants: netGrantsSupported, SigV2: sigV2Supported,
 		Reason: c.route.reason, Unmet: []string{}, AcceptFS: append([]string{}, c.spec.AcceptFS...),
-		CorePattern: readCorePattern(),
+		CorePattern: readCorePattern(), Account: account,
 	}
 	switch {
 	case c.route.kernel:
@@ -201,7 +202,7 @@ func jailVerbProbe(raw string) (string, bool) {
 // the environment reset, then one JSON line on the client's stdout. It writes
 // no audit record and nothing else on stdout; a session cancelled before the
 // jail started prints nothing (143).
-func runJailVerb(command string) int {
+func runJailVerb(command, account string) int {
 	resetVerbEnv()
 	if err := ensureClientSink(); err != nil {
 		return exitSoftware
@@ -210,7 +211,7 @@ func runJailVerb(command string) int {
 	if c.route.cancelled {
 		return exitCancelled
 	}
-	line, err := json.Marshal(c.verbReport())
+	line, err := json.Marshal(c.verbReport(account))
 	if err != nil {
 		return exitSoftware
 	}

@@ -586,6 +586,7 @@ func checkedStatus(t *testing.T, dir, out string) (string, gate.LedgerStatus) {
 		Seq            uint64
 		Keys           []draftKey
 		Ledger         gate.LedgerStatus
+		Account        string
 	}
 	decoder := json.NewDecoder(strings.NewReader(out))
 	decoder.DisallowUnknownFields()
@@ -601,7 +602,7 @@ func checkedStatus(t *testing.T, dir, out string) (string, gate.LedgerStatus) {
 func TestKeysetStatusReportsTheKeySet(t *testing.T) {
 	first, second := newSigner(t), newSigner(t)
 	keys := []draftKey{keyOf(first, "sign"), keyOf(second, "lease")}
-	const ledger = `"ledger":{"home":"absent","fallback":"none","live_records":0,"floor":null}}` + "\n"
+	const ledger = `"ledger":{"home":"absent","fallback":"none","live_records":0,"floor":null},"account":"` + testGateAccount + `"}` + "\n"
 	set := keysetDocument(t, 3, keys...)
 	for _, state := range []struct {
 		name, want string

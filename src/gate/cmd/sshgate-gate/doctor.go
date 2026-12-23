@@ -297,7 +297,7 @@ func doctor(ctx context.Context, gateDir string, current pinState, cand confine.
 		return d, err
 	}
 	now := hostCapability(ctx, current, jailProbeCommand, sink, nil)
-	d.jailVerbReport, d.Reads, d.Features = now.verbReport(), nowReads(now), hostFeatures(now)
+	d.jailVerbReport, d.Reads, d.Features = now.verbReport(accountFn()), nowReads(now), hostFeatures(now)
 	if skipped == "" {
 		precheck := candidatePrecheck(ctx, cand, sink)
 		d.Features.Precheck = &precheck

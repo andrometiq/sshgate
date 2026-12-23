@@ -65,6 +65,8 @@ func TestMain(m *testing.M) {
 	// (Ubuntu) must not decide results. Subprocess gates inherit it; product
 	// umask handling has its own explicit tests (doctor "umask 0").
 	syscall.Umask(0o022)
+	// Whoever runs the tests, every gate in them runs as this account.
+	_ = os.Setenv("LOGNAME", testGateAccount)
 	// In-process reads record their seal: a sealed test binary would refuse
 	// its next jail attempt. Subprocess gates keep the real seal.
 	sealFn = func() error {

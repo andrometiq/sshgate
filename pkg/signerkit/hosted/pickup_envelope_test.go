@@ -111,7 +111,7 @@ func TestHostedClaimEnvelopeVersionFollowsRecordAndCommand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if verified, err := gate.VerifyKeyset(envelope, keys, f.clock.Wall(), []string{host}); err != nil || verified != (gate.Verified{Cmd: tc.step.Command}) {
+			if verified, err := gate.VerifyKeyset(envelope, keys, f.clock.Wall(), []string{host}, "deploy"); err != nil || verified != (gate.Verified{Cmd: tc.step.Command}) {
 				t.Fatalf("gate verified %+v, %v", verified, err)
 			}
 		})
@@ -213,7 +213,7 @@ func TestHostedPickupKidFollowsRotation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := gate.VerifyKeyset(envelopes[0], keys, statetest.T0, []string{payload.Host}); err != nil {
+		if _, err := gate.VerifyKeyset(envelopes[0], keys, statetest.T0, []string{payload.Host}, payload.User); err != nil {
 			t.Fatalf("envelope does not verify under the key it names: %v", err)
 		}
 	}

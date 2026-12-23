@@ -250,7 +250,7 @@ func validatePayload(p SigPayload) error {
 		if !ValidNonce(p.Nonce) {
 			return fmt.Errorf("invalid v2 nonce: want %d base64url chars", V2NonceLen)
 		}
-		if p.User != "" && !ValidUser(p.User) {
+		if !ValidUser(p.User) {
 			return errors.New("invalid v2 user")
 		}
 		return nil

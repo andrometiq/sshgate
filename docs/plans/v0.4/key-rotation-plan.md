@@ -952,3 +952,5 @@ package: stop and say why before going on.
 - **Before R1, the base of §3.9 was tried once by hand:** an unprivileged OpenSSH 10.6 `sshd` with `AcceptEnv
   LOGNAME USER` and `UsePAM no`, and a client that sent `LOGNAME=root`. The forced command saw the real login name,
   while a control variable from the same client arrived. `TestSSHDSetsLogname` (R13) makes this permanent.
+- **R2, one more golden.** The "v2 digest" of `src/gate/ledger_test.go` is the hash of a v2 payload, so it moves with
+  the goldens that R2 names. The new value was computed outside Go. No v1 golden changed.

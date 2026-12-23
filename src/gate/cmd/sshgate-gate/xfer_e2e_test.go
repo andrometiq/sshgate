@@ -491,10 +491,10 @@ func newE2ERegistry(t *testing.T, aFP, bFP string) *registry.Servers {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Add("src", registry.Entry{Host: "hostA", Port: 22, User: "ops", AddedAt: time.Now(), Fingerprint: aFP}); err != nil {
+	if err := r.Add("src", registry.Entry{Host: "hostA", Port: 22, User: testGateAccount, AddedAt: time.Now(), Fingerprint: aFP}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Add("dst", registry.Entry{Host: "hostB", Port: 22, User: "ops", AddedAt: time.Now(), Fingerprint: bFP}); err != nil {
+	if err := r.Add("dst", registry.Entry{Host: "hostB", Port: 22, User: testGateAccount, AddedAt: time.Now(), Fingerprint: bFP}); err != nil {
 		t.Fatal(err)
 	}
 	return r

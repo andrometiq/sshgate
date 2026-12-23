@@ -120,9 +120,10 @@ func treeGateBytes(t *testing.T) []byte {
 	return mustRead(t, path)
 }
 
-type installedGate struct{ dir, binary, home string }
+type installedGate struct{ dir, binary, home, account string }
 
-// installGate puts a gate binary and its gate.pub in a directory of their own.
+// installGate puts a gate binary and its gate.pub in a directory of their own,
+// for the account that newSignerForHost signs for.
 func installGate(t *testing.T, binary, gatePub []byte) installedGate {
 	t.Helper()
 	requireFallbackLedgerUnused(t)
@@ -130,7 +131,7 @@ func installGate(t *testing.T, binary, gatePub []byte) installedGate {
 	seedPub(t, dir, gatePub, 0o644)
 	path := filepath.Join(dir, "gate")
 	mustWrite(t, path, string(binary), 0o755)
-	return installedGate{dir, path, t.TempDir()}
+	return installedGate{dir, path, t.TempDir(), "ops"}
 }
 
 // requireFallbackLedgerUnused fails t if it leaves a fallback ledger in /tmp
@@ -155,7 +156,7 @@ func (g installedGate) run(t *testing.T, line string, stdin []byte) (code int, s
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, g.binary)
-	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + g.home, "SSH_ORIGINAL_COMMAND=" + line}
+	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + g.home, "LOGNAME=" + g.account, "SSH_ORIGINAL_COMMAND=" + line}
 	command.Stdin = bytes.NewReader(stdin)
 	var out, errOut bytes.Buffer
 	command.Stdout, command.Stderr = &out, &errOut

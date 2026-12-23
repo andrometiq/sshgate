@@ -578,7 +578,7 @@ func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
 			t.Errorf("decode signed envelope: %v", err)
 			return mainGateReply{exit: 65}
 		}
-		if _, err := gate.VerifyKeyset(wireCmd, signerKeys, time.Now(), []string{payload.Host}); err != nil {
+		if _, err := gate.VerifyKeyset(wireCmd, signerKeys, time.Now(), []string{payload.Host}, "deploy"); err != nil {
 			t.Errorf("verify signed envelope failed: %v", err)
 			return mainGateReply{exit: 77}
 		}

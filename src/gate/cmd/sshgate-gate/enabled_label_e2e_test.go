@@ -79,6 +79,7 @@ func verifyEnabledGateLabelContract(t *testing.T, dir, bin string) {
 				t.Fatalf("a gate without %s offers v2 signatures: %q", capsMarker, line)
 			}
 			line = strings.Replace(line, `,"reason":`, `,"sig_v2":false,"reason":`, 1)
+			line = strings.TrimSuffix(line, "}\n") + `,"account":""}` + "\n"
 		}
 		verb := decodeVerbLine(t, line)
 		if verb.SigV2 == isPreV04 {

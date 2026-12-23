@@ -43,7 +43,7 @@ type realGate struct {
 
 func (g *realGate) exec(ctx context.Context, line string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	command := exec.CommandContext(ctx, g.binary)
-	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + g.home, "SSH_ORIGINAL_COMMAND=" + line}
+	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + g.home, "LOGNAME=ops", "SSH_ORIGINAL_COMMAND=" + line}
 	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
 	// The gate passes SIGTERM on to the command it runs.
 	command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }

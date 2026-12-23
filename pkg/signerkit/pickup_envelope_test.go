@@ -165,7 +165,7 @@ func TestClaimEnvelopeVersionFollowsRecordAndCommand(t *testing.T) {
 				if got != expected {
 					t.Fatalf("envelope %d = %+v, want %+v", i, got, expected)
 				}
-				verified, err := gate.VerifyKeyset(envelope, signKeyset(t, h.pub), h.clock.Wall(), []string{expected.Host})
+				verified, err := gate.VerifyKeyset(envelope, signKeyset(t, h.pub), h.clock.Wall(), []string{expected.Host}, "deploy")
 				if err != nil || verified != (gate.Verified{Cmd: expected.Cmd, Reveal: expected.Reveal}) {
 					t.Fatalf("gate verified envelope %d as %+v, %v", i, verified, err)
 				}
@@ -283,7 +283,7 @@ func TestPickupKidFollowsRotation(t *testing.T) {
 				t.Logf("kid = %q, want %q", payload.Kid, sigwire.KeyID(pub))
 				t.Fatal("MUTATION-EFFECT kid-from-configured-key")
 			}
-			if _, err := gate.VerifyKeyset(envelope, signKeyset(t, pub), st.T0, []string{payload.Host}); err != nil {
+			if _, err := gate.VerifyKeyset(envelope, signKeyset(t, pub), st.T0, []string{payload.Host}, payload.User); err != nil {
 				t.Fatalf("envelope does not verify under the key it names: %v", err)
 			}
 		}
@@ -305,14 +305,14 @@ func TestPickupKidNamesTheKeyThatSigned(t *testing.T) {
 	t.Parallel()
 	for name, sign := range map[string]func(*Service) (string, error){
 		"local": func(s *Service) (string, error) {
-			signatures, err := s.daemon.signAtV([]signRequestCmd{{Cmd: "id", TTLSec: 60, Host: "SHA256:x"}}, st.T0.Unix(), true)
+			signatures, err := s.daemon.signAtV([]signRequestCmd{{Cmd: "id", TTLSec: 60, Host: "SHA256:x", User: "ops"}}, st.T0.Unix(), true)
 			if err != nil {
 				return "", err
 			}
 			return signatures[0].Sig, nil
 		},
 		"hosted": func(s *Service) (string, error) {
-			signatures, err := s.SignApprovedV([]HostedSignCommand{{Cmd: "id", TTLSeconds: 60, HostKeyFP: "SHA256:x"}}, st.T0, true)
+			signatures, err := s.SignApprovedV([]HostedSignCommand{{Cmd: "id", TTLSeconds: 60, HostKeyFP: "SHA256:x", User: "ops"}}, st.T0, true)
 			if err != nil {
 				return "", err
 			}
@@ -349,7 +349,7 @@ func TestPickupKidNamesTheKeyThatSigned(t *testing.T) {
 			if err := <-rotated; err != nil {
 				t.Fatal(err)
 			}
-			if _, err := gate.VerifyKeyset(envelope, signKeyset(t, pub), st.T0, []string{"SHA256:x"}); err != nil {
+			if _, err := gate.VerifyKeyset(envelope, signKeyset(t, pub), st.T0, []string{"SHA256:x"}, "ops"); err != nil {
 				t.Fatalf("envelope does not verify under the key that signed: %v", err)
 			}
 		})
@@ -383,7 +383,7 @@ func TestPickupRefusesSignerWithoutEd25519PublicKey(t *testing.T) {
 	key, pub := goldenSignerKey()
 	signer := &rsaPublicSigner{countingApprovalSigner{Signer: key}}
 	daemon := &Daemon{Signer: signer}
-	commands := []signRequestCmd{{Cmd: "id", TTLSec: 60, Host: "SHA256:x"}}
+	commands := []signRequestCmd{{Cmd: "id", TTLSec: 60, Host: "SHA256:x", User: "ops"}}
 
 	if signatures, err := daemon.signAtV(commands, st.T0.Unix(), true); !errors.Is(err, ErrInvalidSignerPublicKey) || signatures != nil || signer.calls != 0 {
 		t.Fatalf("pickup signing = %v, %v after %d calls; want ErrInvalidSignerPublicKey and none", signatures, err, signer.calls)
@@ -393,7 +393,7 @@ func TestPickupRefusesSignerWithoutEd25519PublicKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gate.VerifyKeyset(signatures[0].Sig, signKeyset(t, pub), st.T0, []string{"SHA256:x"}); err != nil {
+	if _, err := gate.VerifyKeyset(signatures[0].Sig, signKeyset(t, pub), st.T0, []string{"SHA256:x"}, "ops"); err != nil {
 		t.Fatal(err)
 	}
 }

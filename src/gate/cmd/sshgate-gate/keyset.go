@@ -127,6 +127,8 @@ type keysetStatus struct {
 	Digest string            `json:"digest"`
 	Keys   []keysetStatusKey `json:"keys"`
 	Ledger gate.LedgerStatus `json:"ledger"`
+	// Account is the login name; empty when sshd gave none.
+	Account string `json:"account"`
 }
 
 type keysetStatusKey struct {
@@ -137,12 +139,13 @@ type keysetStatusKey struct {
 // runKeysetStatus answers the unsigned SSHGATE_KEYSET_STATUS probe with one
 // JSON line. A gate.pub that cannot be loaded gives an error line and exit 70;
 // the cause names paths on this host, so it is left out.
-func runKeysetStatus() int {
+func runKeysetStatus(account string) int {
 	status, err := readKeysetStatus()
 	if err != nil {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"error": "gate.pub cannot be loaded"})
 		return exitSoftware
 	}
+	status.Account = account
 	if json.NewEncoder(os.Stdout).Encode(status) != nil {
 		return exitSoftware
 	}

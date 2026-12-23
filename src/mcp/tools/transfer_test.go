@@ -284,7 +284,7 @@ func (w *xferWorld) verified(command, host string) (sigwire.SigPayload, bool) {
 	if err != nil {
 		return p, false
 	}
-	_, err = gate.VerifyKeyset(command, keys, time.Unix(p.TS, 0), []string{host})
+	_, err = gate.VerifyKeyset(command, keys, time.Unix(p.TS, 0), []string{host}, "ops")
 	return p, err == nil
 }
 

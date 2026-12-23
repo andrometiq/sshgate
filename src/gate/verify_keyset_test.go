@@ -16,6 +16,7 @@ import (
 const (
 	v2TestNonce = "AAECAwQFBgcICQoLDA0ODw" // 22 base64url chars (16 bytes)
 	otherHostFP = "SHA256:otherGateHostKeyFingerprintBBBBBBBBBBBBBBBBBBB"
+	account     = "deploy" // the gate's, and the one v2Payload names
 )
 
 type keyPair struct {
@@ -71,6 +72,7 @@ func v2Payload(cmd string, ctx sigwire.Context, kid string, now time.Time) sigwi
 		V:     sigwire.EnvelopeV2,
 		Ctx:   string(ctx),
 		Kid:   kid,
+		User:  account,
 	}
 }
 
@@ -96,7 +98,7 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		p.Net = true
 		line := signedLine(t, sign1.priv, p) + " systemctl restart nginx"
 
-		got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+		got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 		if err != nil {
 			t.Fatalf("VerifyKeyset(v1, sign1) err = %v; want nil", err)
 		}
@@ -110,7 +112,7 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		p := v1Payload("df -h", now)
 		line := signedLine(t, sign2.priv, p)
 
-		got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+		got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 		if err != nil {
 			t.Fatalf("VerifyKeyset(v1, sign2) err = %v; want nil", err)
 		}
@@ -126,7 +128,7 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		ks3 := &keyset.Keyset{Seq: 2, Keys: []keyset.Key{s1.key, s2.key, s3.key}}
 		for i, kp := range []keyPair{s1, s2, s3} {
 			p := v1Payload("uname -a", now)
-			got, err := gate.VerifyKeyset(signedLine(t, kp.priv, p), ks3, now, hostAny)
+			got, err := gate.VerifyKeyset(signedLine(t, kp.priv, p), ks3, now, hostAny, account)
 			if err != nil {
 				t.Fatalf("sign key %d: VerifyKeyset err = %v; want nil", i, err)
 			}
@@ -144,12 +146,12 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		ks4 := &keyset.Keyset{Seq: 3, Keys: []keyset.Key{s1.key, s2.key, s3.key, l1.key}}
 		for i, kp := range []keyPair{s1, s2, s3} {
 			p := v1Payload("uptime", now)
-			if _, err := gate.VerifyKeyset(signedLine(t, kp.priv, p), ks4, now, hostAny); err != nil {
+			if _, err := gate.VerifyKeyset(signedLine(t, kp.priv, p), ks4, now, hostAny, account); err != nil {
 				t.Fatalf("sign key %d: err = %v; want nil", i, err)
 			}
 		}
 		p := v1Payload("uptime", now)
-		got, err := gate.VerifyKeyset(signedLine(t, l1.priv, p), ks4, now, hostAny)
+		got, err := gate.VerifyKeyset(signedLine(t, l1.priv, p), ks4, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadSig) || got != (gate.Verified{}) {
 			t.Fatalf("lease key in 4-key set: got=(%+v, %v); want (zero, ErrBadSig)", got, err)
 		}
@@ -162,7 +164,7 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 			t.Fatalf("FromLegacyPubKey: %v", err)
 		}
 		p := v1Payload("ls /var/log", now)
-		got, err := gate.VerifyKeyset(signedLine(t, priv, p), legacyKS, now, hostAny)
+		got, err := gate.VerifyKeyset(signedLine(t, priv, p), legacyKS, now, hostAny, account)
 		if err != nil {
 			t.Fatalf("VerifyKeyset(legacy, v1) err = %v; want nil", err)
 		}
@@ -178,7 +180,7 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 			"SSHGATE_XFER_SEND id box fp path",
 		} {
 			p := v1Payload(cmd, now)
-			got, err := gate.VerifyKeyset(signedLine(t, sign1.priv, p), ks, now, hostAny)
+			got, err := gate.VerifyKeyset(signedLine(t, sign1.priv, p), ks, now, hostAny, account)
 			if err != nil {
 				t.Fatalf("cmd=%q: VerifyKeyset(v1) err = %v; want nil", cmd, err)
 			}
@@ -192,7 +194,7 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		outside := makeKeyPair(t, keyset.RoleSign)
 		p := v1Payload("df -h", now)
 		p.Reveal = true
-		got, err := gate.VerifyKeyset(signedLine(t, outside.priv, p), ks, now, hostAny)
+		got, err := gate.VerifyKeyset(signedLine(t, outside.priv, p), ks, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadSig) || got != (gate.Verified{}) {
 			t.Fatalf("outside key: got=(%+v, %v); want (zero, ErrBadSig)", got, err)
 		}
@@ -201,7 +203,7 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 	t.Run("nil_keyset_refused", func(t *testing.T) {
 		p := v1Payload("df -h", now)
 		p.Reveal = true
-		got, err := gate.VerifyKeyset(signedLine(t, sign1.priv, p), nil, now, hostAny)
+		got, err := gate.VerifyKeyset(signedLine(t, sign1.priv, p), nil, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadSig) || got != (gate.Verified{}) {
 			t.Fatalf("nil keyset: got=(%+v, %v); want (zero, ErrBadSig)", got, err)
 		}
@@ -221,7 +223,7 @@ func TestVerifyKeyset_V1LeaseKeyRefused(t *testing.T) {
 	p.Net = true
 	line := signedLine(t, lease1.priv, p)
 
-	got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+	got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 	if !errors.Is(err, gate.ErrBadSig) {
 		t.Logf("MUTATION-EFFECT gate-verify-keyset-v1-tries-lease-key")
 		t.Fatalf("VerifyKeyset(v1 signed by lease key) err = %v (got=%+v); want ErrBadSig", err, got)
@@ -296,7 +298,7 @@ func TestVerifyKeyset_V2ValidByContext(t *testing.T) {
 			p.Net = tc.net
 			line := signedV2Line(t, tc.signer.priv, p) + tc.trailer
 
-			got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+			got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 			if err != nil {
 				t.Fatalf("VerifyKeyset err = %v; want nil", err)
 			}
@@ -314,7 +316,7 @@ func TestVerifyKeyset_V2ValidByContext(t *testing.T) {
 			t.Fatalf("FromLegacyPubKey: %v", err)
 		}
 		p := v2Payload("id", sigwire.ContextExec, sigwire.KeyID(pub), now)
-		got, err := gate.VerifyKeyset(signedV2Line(t, priv, p), legacyKS, now, hostAny)
+		got, err := gate.VerifyKeyset(signedV2Line(t, priv, p), legacyKS, now, hostAny, account)
 		if err != nil {
 			t.Fatalf("VerifyKeyset(legacy, v2) err = %v; want nil", err)
 		}
@@ -338,7 +340,7 @@ func TestVerifyKeyset_V2KidOnly(t *testing.T) {
 		p.Reveal = true
 		line := signedV2Line(t, sign2.priv, p)
 
-		got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+		got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadSig) || got != (gate.Verified{}) {
 			t.Fatalf("got=(%+v, %v); want (zero, ErrBadSig)", got, err)
 		}
@@ -349,7 +351,7 @@ func TestVerifyKeyset_V2KidOnly(t *testing.T) {
 		p.Reveal = true
 		line := signedV2Line(t, sign1.priv, p)
 
-		got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+		got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 		if !errors.Is(err, gate.ErrUnknownKid) || got != (gate.Verified{}) {
 			t.Fatalf("got=(%+v, %v); want (zero, ErrUnknownKid)", got, err)
 		}
@@ -359,7 +361,7 @@ func TestVerifyKeyset_V2KidOnly(t *testing.T) {
 		p := v2Payload("df -h", sigwire.ContextExec, outside.key.Kid, now)
 		line := signedV2Line(t, outside.priv, p)
 
-		got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+		got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 		if !errors.Is(err, gate.ErrUnknownKid) || got != (gate.Verified{}) {
 			t.Fatalf("got=(%+v, %v); want (zero, ErrUnknownKid)", got, err)
 		}
@@ -369,7 +371,7 @@ func TestVerifyKeyset_V2KidOnly(t *testing.T) {
 		p := v2Payload("df -h", sigwire.ContextExec, sign1.key.Kid, now)
 		line := signedV2Line(t, sign1.priv, p)
 
-		got, err := gate.VerifyKeyset(line, nil, now, hostAny)
+		got, err := gate.VerifyKeyset(line, nil, now, hostAny, account)
 		if !errors.Is(err, gate.ErrUnknownKid) || got != (gate.Verified{}) {
 			t.Fatalf("got=(%+v, %v); want (zero, ErrUnknownKid)", got, err)
 		}
@@ -381,7 +383,7 @@ func TestVerifyKeyset_V2KidOnly(t *testing.T) {
 		p := v2Payload("df -h", sigwire.ContextExec, sign1.key.Kid, now)
 		line := signedLine(t, sign1.priv, p)
 
-		got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+		got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadSig) || got != (gate.Verified{}) {
 			t.Fatalf("got=(%+v, %v); want (zero, ErrBadSig)", got, err)
 		}
@@ -401,7 +403,7 @@ func TestVerifyKeyset_V2KidOnly(t *testing.T) {
 			t.Fatalf("EncodeSigned: %v", err)
 		}
 
-		got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+		got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadSig) || got != (gate.Verified{}) {
 			t.Fatalf("got=(%+v, %v); want (zero, ErrBadSig)", got, err)
 		}
@@ -419,7 +421,7 @@ func TestVerifyKeyset_V2KidOnly(t *testing.T) {
 		p := v2Payload("df -h", sigwire.ContextExec, sign1.key.Kid, now)
 		line := signedV2Line(t, sign2.priv, p)
 
-		got, err := gate.VerifyKeyset(line, badKS, now, hostAny)
+		got, err := gate.VerifyKeyset(line, badKS, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadFormat) || got != (gate.Verified{}) {
 			t.Fatalf("got=(%+v, %v); want (zero, ErrBadFormat)", got, err)
 		}
@@ -438,7 +440,7 @@ func TestVerifyKeyset_V2KidOnly(t *testing.T) {
 		p := v2Payload("df -h", sigwire.ContextExec, k1.key.Kid, now)
 		line := signedV2Line(t, k1.priv, p)
 
-		got, err := gate.VerifyKeyset(line, overKS, now, hostAny)
+		got, err := gate.VerifyKeyset(line, overKS, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadFormat) || got != (gate.Verified{}) {
 			t.Fatalf("got=(%+v, %v); want (zero, ErrBadFormat)", got, err)
 		}
@@ -459,7 +461,7 @@ func TestVerifyKeyset_V2LeaseRoleRefused(t *testing.T) {
 	p.Net = true
 	line := signedV2Line(t, lease1.priv, p)
 
-	got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+	got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 	if !errors.Is(err, gate.ErrContext) {
 		t.Logf("MUTATION-EFFECT gate-verify-keyset-role-check-dropped")
 		t.Fatalf("VerifyKeyset(v2 exec signed by lease key) err = %v (got=%+v); want ErrContext", err, got)
@@ -494,7 +496,7 @@ func TestVerifyKeyset_V2LeaseRoleRefusedAllContexts(t *testing.T) {
 			p.Reveal = true
 			line := signedV2Line(t, lease1.priv, p)
 
-			got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+			got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 			if !errors.Is(err, gate.ErrContext) || got != (gate.Verified{}) {
 				t.Fatalf("got=(%+v, %v); want (zero, ErrContext)", got, err)
 			}
@@ -608,7 +610,7 @@ func TestVerifyKeyset_V2ContextMismatch(t *testing.T) {
 			p.Net = true
 			line := signedV2Line(t, tc.signer.priv, p)
 
-			got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+			got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 			if !errors.Is(err, gate.ErrContext) {
 				if tc.marker != "" {
 					t.Logf("MUTATION-EFFECT %s", tc.marker)
@@ -860,7 +862,7 @@ func TestVerifyKeyset_HostCheckIsLast(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := gate.VerifyKeyset(tc.line, ks, now, tc.selfFPs)
+			got, err := gate.VerifyKeyset(tc.line, ks, now, tc.selfFPs, account)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("VerifyKeyset(%s) err = %v; want %v", tc.name, err, tc.wantErr)
 			}
@@ -909,7 +911,7 @@ func TestVerifyKeyset_TimeBoundsAndOverflow(t *testing.T) {
 			p.Net = true
 			line := signedV2Line(t, sign1.priv, p)
 
-			got, err := gate.VerifyKeyset(line, ks, now, hostAny)
+			got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 			if tc.wantErr == nil {
 				if err != nil {
 					t.Fatalf("err = %v; want nil", err)
@@ -1027,12 +1029,30 @@ func TestVerifyKeyset_EveryFailureReturnsZeroVerified(t *testing.T) {
 			}(),
 			wantErr: gate.ErrHostMismatch,
 		},
+		{
+			name: "account_mismatch",
+			line: func() string {
+				p := withCaps(v2Payload("df -h", sigwire.ContextExec, sign1.key.Kid, now))
+				p.User = "root"
+				return signedV2Line(t, sign1.priv, p)
+			}(),
+			wantErr: gate.ErrAccountMismatch,
+		},
+		{
+			name: "host_and_account_mismatch",
+			line: func() string {
+				p := withCaps(v2Payload("df -h", sigwire.ContextExec, sign1.key.Kid, now))
+				p.Host, p.User = otherHostFP, "root"
+				return signedV2Line(t, sign1.priv, p)
+			}(),
+			wantErr: gate.ErrHostMismatch,
+		},
 	}
 
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := gate.VerifyKeyset(tc.line, ks, now, hostAny)
+			got, err := gate.VerifyKeyset(tc.line, ks, now, hostAny, account)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("VerifyKeyset(%s) err = %v; want %v", tc.name, err, tc.wantErr)
 			}

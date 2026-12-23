@@ -37,6 +37,7 @@ var (
 		V:     EnvelopeV2,
 		Ctx:   string(ContextExec),
 		Kid:   wantKeyIDGolden,
+		User:  "deploy",
 	}
 )
 
@@ -45,18 +46,18 @@ const (
 	wantKeyIDGolden = "93151626bd44c0d8"
 
 	// wantV2ExecGolden is EncodeSigned(fixedSig, fixedV2Payload):
-	//   JSON (199 bytes, 0xc7):
-	//     {"cmd":"systemctl restart nginx","ts":1716100000,"exp":1716100060,"nonce":"AAECAwQFBgcICQoLDA0ODw","host":"SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz","v":2,"ctx":"exec","kid":"93151626bd44c0d8"}
+	//   JSON (215 bytes, 0xd7):
+	//     {"cmd":"systemctl restart nginx","ts":1716100000,"exp":1716100060,"nonce":"AAECAwQFBgcICQoLDA0ODw","host":"SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz","v":2,"ctx":"exec","kid":"93151626bd44c0d8","user":"deploy"}
 	wantV2ExecGolden = "SSHGATE_SIG:" +
 		"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyuQ" +
 		":" +
-		"eyJjbWQiOiJzeXN0ZW1jdGwgcmVzdGFydCBuZ2lueCIsInRzIjoxNzE2MTAwMDAwLCJleHAiOjE3MTYxMDAwNjAsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsImhvc3QiOiJTSEEyNTY6YWJjZGVmR0hJSmtsbW5vMTIzNDU2Nzg5MFBRUlNUVVZXWFlaeHl6IiwidiI6MiwiY3R4IjoiZXhlYyIsImtpZCI6IjkzMTUxNjI2YmQ0NGMwZDgifQ"
+		"eyJjbWQiOiJzeXN0ZW1jdGwgcmVzdGFydCBuZ2lueCIsInRzIjoxNzE2MTAwMDAwLCJleHAiOjE3MTYxMDAwNjAsIm5vbmNlIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsImhvc3QiOiJTSEEyNTY6YWJjZGVmR0hJSmtsbW5vMTIzNDU2Nzg5MFBRUlNUVVZXWFlaeHl6IiwidiI6MiwiY3R4IjoiZXhlYyIsImtpZCI6IjkzMTUxNjI2YmQ0NGMwZDgiLCJ1c2VyIjoiZGVwbG95In0"
 
 	// wantV2ExecSigningBytes is:
-	//   "sshgate-sig\x00exec-v2\x00" || u64be(199 = 0x00c7) || json(fixedV2Payload)
+	//   "sshgate-sig\x00exec-v2\x00" || u64be(215 = 0x00d7) || json(fixedV2Payload)
 	wantV2ExecSigningBytes = "sshgate-sig\x00exec-v2\x00" +
-		"\x00\x00\x00\x00\x00\x00\x00\xc7" +
-		`{"cmd":"systemctl restart nginx","ts":1716100000,"exp":1716100060,"nonce":"AAECAwQFBgcICQoLDA0ODw","host":"SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz","v":2,"ctx":"exec","kid":"93151626bd44c0d8"}`
+		"\x00\x00\x00\x00\x00\x00\x00\xd7" +
+		`{"cmd":"systemctl restart nginx","ts":1716100000,"exp":1716100060,"nonce":"AAECAwQFBgcICQoLDA0ODw","host":"SHA256:abcdefGHIJklmno1234567890PQRSTUVWXYZxyz","v":2,"ctx":"exec","kid":"93151626bd44c0d8","user":"deploy"}`
 
 	// fixedKeysetPayloadJSON is a representative 334-byte (0x014e) SSHGATE_KEYSET
 	// update payload JSON document.
@@ -358,23 +359,23 @@ func TestDecodeSigned_V2RefusalsAndValidContexts(t *testing.T) {
 		{"v1_explicit_zero_with_ctx", `{"cmd":"ls","ts":1,"exp":2,"nonce":"n","v":0,"ctx":"exec"}`},
 		{"v1_with_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"n","kid":"` + goodKid + `"}`},
 		{"v1_explicit_zero_with_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"n","v":0,"kid":"` + goodKid + `"}`},
-		{"v2_empty_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"ctx":"exec"}`},
-		{"v2_short_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"ctx":"exec","kid":"0123456789abcde"}`},
-		{"v2_long_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"ctx":"exec","kid":"0123456789abcdef0"}`},
-		{"v2_uppercase_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"ctx":"exec","kid":"93151626BD44C0D8"}`},
-		{"v2_nonhex_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"ctx":"exec","kid":"93151626bd44c0dg"}`},
-		{"v2_empty_ctx", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"kid":"` + goodKid + `"}`},
-		{"v2_unknown_ctx", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"ctx":"bogus","kid":"` + goodKid + `"}`},
-		{"v2_uppercase_ctx", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"ctx":"EXEC","kid":"` + goodKid + `"}`},
-		{"v2_ctx_with_suffix", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"ctx":"exec-v2","kid":"` + goodKid + `"}`},
-		{"v2_empty_nonce", `{"cmd":"ls","ts":1,"exp":2,"nonce":"","v":2,"ctx":"exec","kid":"` + goodKid + `"}`},
-		{"v2_short_nonce_21", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD","v":2,"ctx":"exec","kid":"` + goodKid + `"}`},
-		{"v2_long_nonce_23", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0ODwA","v":2,"ctx":"exec","kid":"` + goodKid + `"}`},
-		{"v2_nonce_plus", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD+","v":2,"ctx":"exec","kid":"` + goodKid + `"}`},
-		{"v2_nonce_slash", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD/","v":2,"ctx":"exec","kid":"` + goodKid + `"}`},
-		{"v2_nonce_padding", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD=","v":2,"ctx":"exec","kid":"` + goodKid + `"}`},
-		{"v2_nonce_space", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD ","v":2,"ctx":"exec","kid":"` + goodKid + `"}`},
-		{"v2_nonce_newline", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD\n","v":2,"ctx":"exec","kid":"` + goodKid + `"}`},
+		{"v2_empty_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"user":"deploy","ctx":"exec"}`},
+		{"v2_short_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"user":"deploy","ctx":"exec","kid":"0123456789abcde"}`},
+		{"v2_long_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"user":"deploy","ctx":"exec","kid":"0123456789abcdef0"}`},
+		{"v2_uppercase_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"user":"deploy","ctx":"exec","kid":"93151626BD44C0D8"}`},
+		{"v2_nonhex_kid", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"user":"deploy","ctx":"exec","kid":"93151626bd44c0dg"}`},
+		{"v2_empty_ctx", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"user":"deploy","kid":"` + goodKid + `"}`},
+		{"v2_unknown_ctx", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"user":"deploy","ctx":"bogus","kid":"` + goodKid + `"}`},
+		{"v2_uppercase_ctx", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"user":"deploy","ctx":"EXEC","kid":"` + goodKid + `"}`},
+		{"v2_ctx_with_suffix", `{"cmd":"ls","ts":1,"exp":2,"nonce":"` + goodNonce + `","v":2,"user":"deploy","ctx":"exec-v2","kid":"` + goodKid + `"}`},
+		{"v2_empty_nonce", `{"cmd":"ls","ts":1,"exp":2,"nonce":"","v":2,"user":"deploy","ctx":"exec","kid":"` + goodKid + `"}`},
+		{"v2_short_nonce_21", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD","v":2,"user":"deploy","ctx":"exec","kid":"` + goodKid + `"}`},
+		{"v2_long_nonce_23", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0ODwA","v":2,"user":"deploy","ctx":"exec","kid":"` + goodKid + `"}`},
+		{"v2_nonce_plus", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD+","v":2,"user":"deploy","ctx":"exec","kid":"` + goodKid + `"}`},
+		{"v2_nonce_slash", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD/","v":2,"user":"deploy","ctx":"exec","kid":"` + goodKid + `"}`},
+		{"v2_nonce_padding", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD=","v":2,"user":"deploy","ctx":"exec","kid":"` + goodKid + `"}`},
+		{"v2_nonce_space", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD ","v":2,"user":"deploy","ctx":"exec","kid":"` + goodKid + `"}`},
+		{"v2_nonce_newline", `{"cmd":"ls","ts":1,"exp":2,"nonce":"AAECAwQFBgcICQoLDA0OD\n","v":2,"user":"deploy","ctx":"exec","kid":"` + goodKid + `"}`},
 	}
 
 	for _, tc := range refusals {
@@ -410,6 +411,7 @@ func TestDecodeSigned_V2RefusalsAndValidContexts(t *testing.T) {
 				V:     EnvelopeV2,
 				Ctx:   string(ctx),
 				Kid:   goodKid,
+				User:  "deploy",
 			}
 			env, err := EncodeSigned(fixedSig, want)
 			if err != nil {
@@ -423,6 +425,26 @@ func TestDecodeSigned_V2RefusalsAndValidContexts(t *testing.T) {
 				t.Errorf("round-trip mismatch:\n got  %+v\n want %+v", got, want)
 			}
 		})
+	}
+}
+
+// TestV2RequiresUser: without an account, one signature would run on every
+// account of a host that trusts its key. Every signer, client and gate refuses
+// such a payload in the same place.
+func TestV2RequiresUser(t *testing.T) {
+	t.Parallel()
+
+	p := fixedV2Payload
+	p.User = ""
+	if _, err := SigningBytes(p); err == nil || !strings.Contains(err.Error(), "invalid v2 user") {
+		t.Errorf("SigningBytes(v2 without user) = %v; want a refusal", err)
+	}
+	wire, err := EncodeSigned(fixedSig, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := DecodeSigned(wire); err == nil || !strings.Contains(err.Error(), "invalid v2 user") {
+		t.Errorf("DecodeSigned(v2 without user) = %v; want a refusal", err)
 	}
 }
 

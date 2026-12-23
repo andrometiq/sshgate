@@ -94,8 +94,8 @@ func TestClientRefusesAnotherAccount(t *testing.T) {
 		{"swapped", "receiver", "sender", "send.user"},
 		{"send for another account", "root", "receiver", "send.user"},
 		{"recv for the sender's account", "sender", "sender", "recv.user"},
-		{"send without an account", "", "receiver", "send.user"},
-		{"recv without an account", "sender", "", "recv.user"},
+		{"send without an account", "", "receiver", "send.envelope"},
+		{"recv without an account", "sender", "", "recv.envelope"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := r.spec(t)
