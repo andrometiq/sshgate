@@ -1,6 +1,7 @@
 package hosted
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/policystore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/src/policyreview"
+	"github.com/karthikeyan5/sshgate/src/policywire"
 	"github.com/karthikeyan5/sshgate/src/redact"
 )
 
@@ -56,7 +58,7 @@ func (server *Server) AttachPolicy(config *PolicyAPIConfig) error {
 	if server.policy != nil {
 		return errors.New("hosted: AttachPolicy: policy plane already attached")
 	}
-	machine := server.policyMachineDispatch(server.policyReady(config.Engine.Readiness(), server.withAuth(server.configuredClientOnly(server.policyMachineLimit(config.Handler)))))
+	machine := server.policyMachineDispatch(server.policyReady(config.Engine.Readiness(), server.withAuth(server.configuredClientOnly(server.policyMachineLimit(server.policyMachineRecheck(config.Handler))))))
 	humanHandler, err := newPolicyHumanHandler(config.Engine, config.Archive, server.Human)
 	if err != nil {
 		return fmt.Errorf("hosted: AttachPolicy: human handler: %w", err)
@@ -115,6 +117,31 @@ func (server *Server) policyMachineLimit(next http.Handler) http.Handler {
 		if allowMachine(writer, request, limiter, maximum, "too many requests") {
 			next.ServeHTTP(writer, request)
 		}
+	})
+}
+
+// policyMachineRecheck checks the caller's token again after a POST body is
+// read, so a key rotated or revoked while the body was sent admits nothing.
+func (server *Server) policyMachineRecheck(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || server.machineClients == nil {
+			next.ServeHTTP(writer, request)
+			return
+		}
+		if request.Body != nil {
+			request.Body = http.MaxBytesReader(writer, request.Body, int64(policywire.MaxRequestFrameBytes))
+			body, err := readLimited(request.Body, int64(policywire.MaxRequestFrameBytes))
+			if err != nil {
+				writePolicyGeneric(writer, http.StatusBadRequest, "invalid policy request")
+				return
+			}
+			request.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		if err := server.recheckCaller(request.Context()); err != nil {
+			server.writeCallerError(writer, err)
+			return
+		}
+		next.ServeHTTP(writer, request)
 	})
 }
 

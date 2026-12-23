@@ -482,4 +482,10 @@ func TestDeployScriptSyntaxAndRequiredUnitWiring(t *testing.T) {
 	if strings.Contains(string(deploy), "give this to laptop clients") {
 		t.Error("deploy.sh still hands one key to every machine")
 	}
+	if strings.Contains(string(deploy), "API key of the first machine") {
+		t.Error("deploy.sh closing text claims api-key.txt is always the first machine's current key")
+	}
+	if !strings.Contains(string(deploy), "rotated since") {
+		t.Error("deploy.sh closing text does not warn that api-key.txt is out of date after rotation")
+	}
 }

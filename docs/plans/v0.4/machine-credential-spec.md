@@ -44,9 +44,9 @@ SQL can't know the key, so `hosted.New` does the import at each start, in one tr
   **Where an owner is shown,** it is the stored one, else the operator with the client's name, else `no owner`.
 - Each start logs `machine clients: alice (owner alice, from the key file), ...`, the first 32 that aren't revoked and
   how many more. `hosted.New` writes this line, the text for a revoked NAME, the notice below (`FirstKeyNotice`) and
-  the warning of section 2. While a token is the key from the file, start-up, the page and `--list-clients` add:
-  `alice still uses the first key: everyone who holds it counts as this client, and other people can approve their own
-  requests. Give each machine its own, then rotate this one.`
+  the warning of section 2. While a token is the key in the key file, start-up, the page and `--list-clients` add:
+  `alice uses the key in the key file. Other machines that have that key count as this client, and other people can
+  approve their own requests. If any do, give each its own key, then rotate this one.`
 - The program's start-up only warns if a client's owner leaves too few voters (`sqlitestore/operators.go:89-107`,
   minus the owner).
 - Tests: `TestImport` (each line of the table and both texts; rotate, revoke, new name, same file; a rotation after line
@@ -71,8 +71,11 @@ SQL can't know the key, so `hosted.New` does the import at each start, in one tr
   of 7.1 then answer 404. `APIKey` and `MachineClientID` keep their meaning.
 - **It must be the database behind the rest,** as the checks inside the transactions look there. `hosted.New` refuses
   one that isn't the same `*DB` as `Store` (so also a wrapped store), `StartApprovals` one that isn't its `database`,
-  and `AttachApprovals` an engine that doesn't have the same one: each with `ErrMachineClientsStore`.
-- Only the configured client may use `/v2/policy`; others: 404. The authority fixes its requester for good
+  `AttachApprovals` an engine that doesn't have the same one, and `AttachHuman` panics when the server has machine
+  clients and the engine has none or another database: each with `ErrMachineClientsStore`.
+- Only the configured client may use `/v2/policy`; others: 404. `POST /v2/policy/base-manifests` checks the caller again
+  after the body is read and before anything is admitted, answering with the plain 401 if its key was rotated or the
+  client revoked meanwhile. The authority fixes its requester for good
   (`main.go:694-724`), and its voter list leaves out that name (`sqlitestore/policy_begin.go:419`), the owner's.
 - **Revoking that client ends `/v2/policy` here for good.** `PrepareVote` refuses votes on its open requests, in its
   transaction (`sqlitestore/policy_lifecycle.go:101`): 409 `requester_revoked` (`hosted/policy_human_handlers.go:338`).
@@ -110,9 +113,10 @@ All share 4096 requests with details and 200,000 rows, so one stolen token could
   `Decide` skips approvals only (`hosted/approval.go:111-122`); `ApprovingOperators` also skips the owner (`:151-157`).
 - **The page says it,** or they would spend their one vote. Both detail answers carry `viewer_approval_ignored` for
   these two, unless self-approval is allowed. `request.js` then disables Approve and says: `This is your own machine.
-  Another operator must approve; you can deny.` `buildTally` (`hosted/human_handlers.go:885-908`) counts approvals with
-  `ApprovingOperators`, so "1 of 2" leaves such a vote out, in the list and on the page; the voters still show it. When
-  the owner can't be read, the detail answers are 500 and the list shows no count.
+  Another operator must approve; you can deny.` `buildTally` (`hosted/human_handlers.go:885-908`) counts
+  approvals with `ApprovingOperators`, so "1 of 2" leaves such a vote out, in the list and on the page; the voters still
+  show it. An approved row counts those in `approved_by`, whatever the settings are today. When the owner of any other
+  row can't be read, the detail answers are 500 and the list shows no count.
 - Tests: `TestVoteRoomWithOwner`, `TestOwnerApprovalDoesNotCount` and `TestOwnerDenyCounts` (v1 and v2, owner and same
   name, `decided_by`, a second machine, an old request), `TestOwnerReadFailureRefusesVote` (v1, v2, `Vote`),
   `TestOwnerNeverLoosens` (random votes), `TestLocalVotesUnchanged`, `TestOwnVoteHint` (v1, v2, both counts),
@@ -233,7 +237,9 @@ WITH live(n) AS (SELECT max(1, count(*)) FROM machine_clients WHERE revoked_at I
 SELECT client_id, sub_principal, request_id FROM approvals_v2 WHERE decided_at IS NOT NULL AND shed = 0
   AND client_id IN (SELECT id FROM over) ORDER BY decided_at, client_id, sub_principal, request_id;
 ```
-The worker's approved half uses `idx_approvals_v2_live` and `decision_status='approved' AND class='live'`. A key's row
+The worker's approved half uses `idx_approvals_v2_live` and `decision_status='approved' AND class='live'`. `CountV2`
+and `ClientUseTx` count rows with details through `idx_approvals_v2_full` (`WHERE shed = 0`) and total rows through
+covering indexes (`TestMachineClientQueryPlans`). A key's row
 goes in before its client's. The v1 insert has the second query as `NOT EXISTS`: a name without a row passes.
 Without the `+`, SQLite counts the open requests over the new index and reads the client's whole v1 history at each
 insert and submit (`sqlite.go`, `hosted/approvals_v2_engine.go`; `TestMachineClientQueryPlans`,

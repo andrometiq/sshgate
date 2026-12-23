@@ -158,6 +158,7 @@ The commands run on the server as the service account, and the service may go on
 - `--rotate-client` stops the old key at once. The machine's open requests stay and work with the new key. For a stolen machine that isn't enough: revoke it, which also ends its requests.
 - **To revoke a machine,** open the page "Clients" (`/clients.html`) as any operator or admin, not only as its owner. It always needs a fresh code or passkey. The machine is locked out at once, its open requests end within seconds, and it can't be undone: a machine that comes back gets a new name. Signatures it already holds work until they end, at most 330 seconds. Revoking the first machine also ends permanent-policy requests on this server for good.
 - Start-up warns when a machine's owner leaves too few operators to approve its requests.
+- Each added machine makes every share of stored rows smaller (`--approval-max-full-rows` and `--approval-max-rows`). Older request details can be shed sooner. If a machine reaches its share of `--approval-max-rows`, its submits answer `queue_full` and the server log says `no share left`; raise `--approval-max-rows` or set `--approval-max-age`.
 
 To bring a key onto a machine, add the machine on the server, then run these lines **on the machine**. They make a fresh key, and the one that `--add-client` printed is never copied. `SIGNER` is this server and `KEYFILE` is `api_key_file` in the machine's signer configuration.
 
@@ -177,7 +178,7 @@ While a machine still sends an old or revoked key, its MCP only reports that the
 1. Add the second and bring its key onto it with the lines above. Do the same for the third.
 2. Then rotate the first one, with the same lines on the first machine. This stops the shared key, so do it last.
 
-Open requests stay with the first machine. Until the last step, start-up and `--list-clients` say that it still uses the first key.
+Open requests stay with the first machine. Until the last step, start-up, `--list-clients` and the page "Clients" say that it uses the key in the key file.
 
 **The key file.** `api-key.txt` is read at each start. As long as its content doesn't change, the machine's own key counts, also one made by `--rotate-client`. A new content becomes the first machine's key at the next restart; a key that was ever used before is refused.
 
