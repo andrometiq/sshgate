@@ -101,3 +101,24 @@ func TestRotateKeyFlagExcludesOtherActions(t *testing.T) {
 		t.Errorf("a refused flag made a key: %+v", files)
 	}
 }
+
+func TestRotateKeyFlagPrintsTheStateAfterAFailure(t *testing.T) {
+	keyPath, pubPath := newSigningKey(t)
+	for _, action := range []string{"new", "use-next"} {
+		if code, _, stderr := runCapturedAsRoot(t, "--signing-key-file", keyPath, "--rotate-key="+action); code != 0 {
+			t.Fatalf("%s: exit %d\n%s", action, code, stderr)
+		}
+	}
+	// The switch is done, and the public file can't follow.
+	if err := os.Remove(pubPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(pubPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runCapturedAsRoot(t, "--signing-key-file", keyPath, "--rotate-key=use-next")
+	signs := "after a restart " + base64.StdEncoding.EncodeToString(readKeyFiles(t, keyPath).Active) + " signs"
+	if code != 1 || stdout != "" || !strings.Contains(stderr, signs) || !strings.Contains(stderr, "run the same command again") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want exit 1 and %q", code, stdout, stderr, signs)
+	}
+}

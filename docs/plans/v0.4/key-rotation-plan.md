@@ -176,7 +176,7 @@ prints and exits. It takes the same path settings as the daemon, plus `K.pub` fr
 | Action | Steps, in this order | Already done, or refused |
 |---|---|---|
 | `new` | write `K.next`, then `K.next.pub`; remove `K.old.pub` | `K.next` exists: load it and do the remaining steps, same key. Refused if `K.old` exists, or if `K.next` is damaged, or is gone while its `.pub` exists ("run `destroy-next`, then `sshgate keyset prune`") |
-| `use-next` | load `K.next` and check it; write `K.old.pub`; `link(K, K.old)`; sync the directory; **`rename(K.next, K)`**; sync; rewrite `K.pub`; remove `K.next.pub`; sync | no `K.next` but `K.old`: "already switched", rewrite `K.pub`. Neither: refused, "run `new` first" |
+| `use-next` | load `K.next` and check it; write and sync `K.pub.tmp`; write `K.old.pub`; `link(K, K.old)`; sync the directory; **`rename(K.next, K)`**; sync; rename `K.pub.tmp` to `K.pub`; remove `K.next.pub`; sync | no `K.next` but `K.old`: "already switched". Neither: refused, "run `new` first" |
 | `use-old` | the same with `.old` and `.next` exchanged | the mirror image. Refused if `K.old` is destroyed |
 | `destroy-old` | write `K.old.pub` if it is missing; unlink `K.old`; sync | no `K.old`: exit 0 |
 | `destroy-next` | write `K.old.pub` with B, from `K.next.pub` or else from `K.next`; unlink `K.next`, then `K.next.pub`; sync | nothing in slot `next`: exit 0. No readable public key: only unlink |
@@ -184,6 +184,11 @@ prints and exits. It takes the same path settings as the daemon, plus `K.pub` fr
 - **Every action ends by printing** both full keys it finds and which of them signs after a restart.
 - **`rename` is the only commit point.** Before it A signs, after it B signs. Link plus rename needs no
   `RENAME_EXCHANGE`, so it also works for the darwin build of the local signer.
+- **Every action first rewrites `K.pub` if it isn't the key in `K`,** so a crash after the rename heals with any
+  action. Only a missing `K.pub` without siblings stays missing: a running `--init` removes `K` if it appears.
+- **A failed file operation** is reported with the key that signs after a restart, and whether the switch is done.
+- **`destroy-*` refuses a key file with a second hard link** and names it (a killed `--init` leaves `K.tmp-*`). It
+  doesn't remove that name, because an `--init` that still runs would then remove `K`.
 - **Check before use.** Every load in this code derives the public key from the 32-byte seed and compares it with
   the stored half. `use-next` refuses a key that fails.
 - **Writing a file.** Create `<name>.tmp` with `O_EXCL` and 0600; write; set owner and group of `K` and the mode

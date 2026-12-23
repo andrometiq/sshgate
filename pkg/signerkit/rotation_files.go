@@ -1,9 +1,11 @@
 package signerkit
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -142,6 +144,9 @@ func readSlot(keyPath, slot string, active ed25519.PublicKey) (ed25519.PublicKey
 // public file is pubPath, and holds a lock on the directory meanwhile. After a
 // crash at any point the same action goes on. A running signer keeps the key it
 // loaded; a switch takes effect at its next start.
+//
+// If a file operation fails, the result still holds the key files as they now
+// are, and the error says whether the switch is done and which key signs.
 func RotateKeyFiles(keyPath, pubPath string, action RotateKeyAction) (KeyFilesResult, error) {
 	if err := checkPublicPath(keyPath, pubPath); err != nil {
 		return KeyFilesResult{}, err
@@ -159,25 +164,34 @@ func RotateKeyFiles(keyPath, pubPath string, action RotateKeyAction) (KeyFilesRe
 		return KeyFilesResult{}, err
 	}
 	var alreadyDone bool
-	switch action {
-	case RotateKeyNew:
+	switch {
+	case r.err != nil:
+	case action == RotateKeyNew:
 		err = r.create()
-	case RotateKeyUseNext:
+	case action == RotateKeyUseNext:
 		alreadyDone, err = r.use(slotNext, slotOld)
-	case RotateKeyUseOld:
+	case action == RotateKeyUseOld:
 		alreadyDone, err = r.use(slotOld, slotNext)
-	case RotateKeyDestroyOld:
-		alreadyDone = r.destroy(slotOld)
-	case RotateKeyDestroyNext:
-		alreadyDone = r.destroy(slotNext)
+	case action == RotateKeyDestroyOld:
+		alreadyDone, err = r.destroy(slotOld)
+	case action == RotateKeyDestroyNext:
+		alreadyDone, err = r.destroy(slotNext)
 	default:
 		err = fmt.Errorf("unknown --rotate-key action %q", action)
 	}
-	if err = cmp.Or(err, r.err); err != nil {
+	if err != nil {
 		return KeyFilesResult{}, err
 	}
 	files, err := ReadKeyFiles(keyPath)
-	return KeyFilesResult{files, alreadyDone}, err
+	if r.err == nil || err != nil {
+		return KeyFilesResult{files, alreadyDone}, errors.Join(r.err, err)
+	}
+	state := "this run did not switch the signing key"
+	if r.isSwitched {
+		state = "the switch is done"
+	}
+	return KeyFilesResult{files, false}, fmt.Errorf("%s, but a file operation failed: %w; after a restart %s signs; correct the cause and run the same command again",
+		state, r.err, base64.StdEncoding.EncodeToString(files.Active))
 }
 
 // siblingPaths are the names an action may write or remove beside K and K.pub.
@@ -220,11 +234,12 @@ type keyRotation struct {
 	uid, gid         int // owner and group of K
 	active           ed25519.PublicKey
 	present          map[string]bool // the siblings that exist
+	isSwitched       bool            // the rename to K has happened
 	err              error
 }
 
-// openRotation loads K, removes leftover .tmp files and duplicates of K, and
-// refuses siblings that no action can have made.
+// openRotation loads K, removes leftover .tmp files and duplicates of K,
+// refuses siblings that no action can have made, and corrects K.pub.
 func openRotation(keyPath, pubPath string) (*keyRotation, error) {
 	r := &keyRotation{keyPath: keyPath, pubPath: pubPath, present: map[string]bool{}}
 	for _, path := range append(siblingPaths(keyPath), pubPath) {
@@ -271,7 +286,15 @@ func openRotation(keyPath, pubPath string) (*keyRotation, error) {
 	if r.present[next] && r.present[old] {
 		return nil, fmt.Errorf("%s and %s both hold a private key; --rotate-key never leaves both, so move the wrong one away by hand", next, old)
 	}
-	return r, r.err
+	// A crash inside a switch leaves the previous key in K.pub. A missing one
+	// without siblings may belong to a running --init, which removes K if
+	// K.pub appears before it writes it.
+	public, err := os.ReadFile(pubPath)
+	isUnfinishedInit := errors.Is(err, fs.ErrNotExist) && len(r.present) == 0
+	if !isUnfinishedInit && !bytes.Equal(public, r.active) {
+		r.write(pubPath, r.active, 0o644)
+	}
+	return r, nil
 }
 
 // create makes the new key in slot next, or finishes an interrupted create.
@@ -302,13 +325,13 @@ func (r *keyRotation) create() error {
 }
 
 // use makes the key in slot from the signing key and moves the current one to
-// slot to. The rename is the only commit point.
+// slot to. The rename is the only commit point, and the new public file is
+// complete before it, so that a full or read-only directory switches nothing.
 func (r *keyRotation) use(from, to string) (alreadyDone bool, err error) {
 	source, target, directory := siblingPath(r.keyPath, from), siblingPath(r.keyPath, to), filepath.Dir(r.keyPath)
 	switch {
 	case r.present[source]:
 	case r.present[target]:
-		r.write(r.pubPath, r.active, 0o644)
 		return true, nil
 	case from == slotNext:
 		return false, fmt.Errorf("there is no new key in %s: run --rotate-key=new first", source)
@@ -319,12 +342,14 @@ func (r *keyRotation) use(from, to string) (alreadyDone bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("cannot switch: %w", err)
 	}
+	r.stage(r.pubPath, publicHalf(key), 0o644)
 	r.write(target+".pub", r.active, 0o644)
 	r.do("link", target, func() error { return os.Link(r.keyPath, target) })
 	r.sync(directory)
 	r.do("rename", source, func() error { return os.Rename(source, r.keyPath) })
+	r.isSwitched = r.err == nil
 	r.sync(directory)
-	r.write(r.pubPath, publicHalf(key), 0o644)
+	r.publish(r.pubPath)
 	r.remove(source + ".pub")
 	r.sync(directory)
 	return false, nil
@@ -332,10 +357,15 @@ func (r *keyRotation) use(from, to string) (alreadyDone bool, err error) {
 
 // destroy removes the private key of a slot and keeps its public half in
 // K.old.pub, so that the signer can still take the key off a host.
-func (r *keyRotation) destroy(slot string) (alreadyDone bool) {
+func (r *keyRotation) destroy(slot string) (alreadyDone bool, err error) {
 	path, kept := siblingPath(r.keyPath, slot), siblingPath(r.keyPath, slotOld)+".pub"
 	if !r.present[path] && (slot == slotOld || !r.present[path+".pub"]) {
-		return true
+		return true, nil
+	}
+	if r.present[path] {
+		if err := checkOnlyName(path); err != nil {
+			return false, err
+		}
 	}
 	if key, _ := readSlot(r.keyPath, slot, r.active); key != nil {
 		if stored, err := readPublicFile(kept); err != nil || !stored.Equal(key) {
@@ -347,7 +377,35 @@ func (r *keyRotation) destroy(slot string) (alreadyDone bool) {
 		r.remove(path + ".pub")
 	}
 	r.sync(filepath.Dir(r.keyPath))
-	return false
+	return false, nil
+}
+
+// checkOnlyName refuses a private key file with a second name, which would
+// outlive its destruction. An --init killed between its link and its remove
+// leaves one, K.tmp-*. It isn't removed here: an --init that is still running
+// and misses that name removes K.
+func checkOnlyName(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Sys().(*syscall.Stat_t).Nlink == 1 {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	names := []string{}
+	for _, entry := range entries {
+		if other, err := entry.Info(); err == nil && entry.Name() != filepath.Base(path) && os.SameFile(info, other) {
+			names = append(names, filepath.Join(filepath.Dir(path), entry.Name()))
+		}
+	}
+	if len(names) == 0 {
+		names = append(names, "a hard link outside this directory")
+	}
+	return fmt.Errorf("nothing was destroyed: the key file %s has another name: %s; make sure that no --init is running, remove that name by hand and run the same command again", path, strings.Join(names, ", "))
 }
 
 func (r *keyRotation) do(operation, path string, run func() error) {
@@ -360,6 +418,12 @@ func (r *keyRotation) do(operation, path string, run func() error) {
 // write replaces path with a file that has its final content, owner and mode
 // before it gets the name. A crash leaves at most path.tmp.
 func (r *keyRotation) write(path string, data []byte, mode os.FileMode) {
+	r.stage(path, data, mode)
+	r.publish(path)
+}
+
+// stage makes the complete path.tmp.
+func (r *keyRotation) stage(path string, data []byte, mode os.FileMode) {
 	temporary := path + ".tmp"
 	var file *os.File
 	r.do("create", temporary, func() (err error) {
@@ -374,10 +438,20 @@ func (r *keyRotation) write(path string, data []byte, mode os.FileMode) {
 	r.do("chown", temporary, func() error { return rotationChown(file, r.uid, r.gid) })
 	r.do("chmod", temporary, func() error { return file.Chmod(mode) })
 	r.do("sync", temporary, file.Sync)
-	r.do("rename", temporary, func() error { return os.Rename(temporary, path) })
 	if r.err != nil {
 		_ = os.Remove(temporary)
 	}
+}
+
+// publish gives the staged file its name.
+func (r *keyRotation) publish(path string) {
+	r.do("rename", path+".tmp", func() error {
+		err := os.Rename(path+".tmp", path)
+		if err != nil {
+			_ = os.Remove(path + ".tmp")
+		}
+		return err
+	})
 	r.sync(filepath.Dir(path))
 }
 

@@ -144,3 +144,28 @@ func TestRotateKeyFlagExcludesOtherActions(t *testing.T) {
 		}
 	}
 }
+
+func TestRotateKeyFlagPrintsTheStateAfterAFailure(t *testing.T) {
+	configPath, _, keyPath := rotateKeyTree(t)
+	for _, action := range []string{"new", "use-next"} {
+		if code, _, stderr := runForOutput(t, "--config", configPath, "--rotate-key="+action); code != 0 {
+			t.Fatalf("%s: exit %d\n%s", action, code, stderr)
+		}
+	}
+	// The switch is done, and the public file can't follow.
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg.Paths.PubKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cfg.Paths.PubKey, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runForOutput(t, "--config", configPath, "--rotate-key=use-next")
+	signs := "after a restart " + base64.StdEncoding.EncodeToString(readKeyFiles(t, keyPath).Active) + " signs"
+	if code != 1 || stdout != "" || !strings.Contains(stderr, signs) || !strings.Contains(stderr, "run the same command again") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want exit 1 and %q", code, stdout, stderr, signs)
+	}
+}
