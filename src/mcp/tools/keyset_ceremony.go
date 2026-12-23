@@ -172,7 +172,7 @@ func signingKeysRefusal(err error) string {
 	case wire.Code == approvalplan.CodeInvalidRequest:
 		return "Key rotation is off: the signer doesn't know the file of its signing key. Set it (key under [paths], or --signing-key-file on a signer server) and restart the signer, then run this command again."
 	case wire.Code == approvalplan.CodeLifecycleUnavailable:
-		return "The signer runs without its approval store or without an Ed25519 signing key. Its log says why. Fix that, then run this command again."
+		return "The signer runs without its approval store or without an Ed25519 signing key, or it can't reach the signer server (down, or a wrong API key). Fix that, then run this command again."
 	}
 	return "The signer did not say which keys it has: " + capability.BoundError(err.Error()) + ". Check the signer, then run this command again."
 }
@@ -421,6 +421,9 @@ func (c *keysetRun) printKeysetsLeft(hosts []*keysetHost) {
 		if h.why != "" {
 			c.say("    %s", h.why)
 		}
+	}
+	if slices.ContainsFunc(hosts, func(h *keysetHost) bool { return h.class == keysetUnreachable }) {
+		c.say("sshgate.ping says why a server is unreachable.")
 	}
 }
 
