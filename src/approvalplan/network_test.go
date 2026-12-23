@@ -167,9 +167,10 @@ func TestLegacySignDigest(t *testing.T) {
 func TestA1aGoldensUnchanged(t *testing.T) {
 	t.Parallel()
 	// Frozen before A1a-net; network.txt is the only addition allowed here.
-	// bounds.txt bumped in v0.4 S2 (SLC-8, C5) for grownR1's new mutable fields.
+	// bounds.txt covers grownR1's mutable fields: it changes with each new one,
+	// such as the outcome of an enrollment.
 	expected := map[string]string{
-		"bounds.txt":                     "66c1f6a67705522183db196e639510c47d76828b10c0bb3f1bd3bd5a571ece45",
+		"bounds.txt":                     "49cecd43529d6ce51b075db7a78487cfab2610628c0392d02c300b298d2c7c64",
 		"codes.txt":                      "cd2e8fa27ab8ada89a7c13d10b93a6927acff3f97a37b78eb79a27195536c61c",
 		"drafts/escaped.json":            "4253453334d978949f5c8306fa2d2f08828cb17de3b3c5114cccead7f1b193ed",
 		"drafts/grant-all.json":          "0a52921603859e67e538e80ff7d71179b91ec6298bf261f5920be07a223be381",

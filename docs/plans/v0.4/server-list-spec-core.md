@@ -1,7 +1,8 @@
 # v0.4 slice 3, core spec: rules, wire and cards (steps L1 and L2)
 
-Status: step L1 is built (section 1, the pure rules of 2.7, their types), the rest has no code yet. Code read at
-`564741a`. The rules come from `server-list-plan.md` ("the plan"). "v0.3" means `2a3d823`, the last commit
+Status: built are step L1 (section 1, the pure rules of 2.7, their types) and, of L2a, the kind, its payload checks and
+its outcome in `src/approvalplan` (2.1 to 2.3). `src/approvalreview` refuses the kind (`request_unrenderable`) until its
+cards exist. The rest has no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). "v0.3" means `2a3d823`, the last commit
 before slice 1. The signer and client specs (storage, `/servers`, the servers page, the CLI) build on section 6. Plan
 section 9 says which step owns which file.
 
@@ -124,6 +125,12 @@ The payload in a draft, wrapped here for reading (one line on the wire):
   `stops_working` (10 names at most) and `stops_more`: servers of recent **approved** v2 requests that are not on the
   list, newest first, one place per fingerprint and account. A draft that sets one of the signer's fields is refused.
   Test: `TestEnrollTurnOnNamesWhatStops` (no pending or denied record).
+- The plan must hold the draft's lines, apart from what the signer works out: the case of a name (a listed server keeps
+  its spelling) and transfer keys that are already stored. Test: `TestSubmitComparesEnrollment`.
+- The other server names on one card, or in one `server_check`, are 256 at most in total (`MaxCardNames`), or the record
+  would outgrow its reserved size: over that `request_too_large`. A `server_check` covers exactly the plan's signed
+  targets, and only a gate removal may have no name there. Tests: `TestServerCheckBounds`, `TestRulesFreezeIntoPlans`
+  (whatever `Enroll` and `Lookup` work out can be frozen).
 - `DraftHash` and `PlanHash` stay as they are (`src/approvalplan/canon.go:67-77`). New fields are `omitempty`, so every
   stored plan keeps its hash. Tests: `TestEnrollDraftGolden`, `TestOldPlanHashesUnchanged`.
 ### 2.3 From the tap to the outcome
@@ -135,7 +142,9 @@ The payload in a draft, wrapped here for reading (one line on the wire):
    be committed, the local engine stops (signers 2.3).
 - `EnrollDone`, a core command like `AssistDone` (`src/approvalplan/apply.go:73-78`), fills a write-once slot and emits
   one event; `outboxFixedEvents` (`record.go:57-62`) and the reserved size grow. The answer to the deciding vote carries
-  the outcome in `Answer.Enrollment`, never in `Reason`: a reason there means that the tap was refused.
+  the outcome in `Answer.Enrollment`, never in `Reason`: a reason there means that the tap was refused. A second
+  `EnrollDone` changes nothing (`already_resolved`), one before the approval neither (`not_approved`). It also works on
+  a record whose plan was already dropped, so that a restart can always fill the slot.
 - **Restart:** the list stores the plan hash of the enrollment that last changed it. At startup an approved record
   without an outcome becomes `applied` if its hash is that one, else `failed`, `restart`.
 - Keys go first: alone they sign nothing. If the list then can't be saved, they stay, and asking again repairs it.

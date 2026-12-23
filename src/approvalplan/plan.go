@@ -152,6 +152,7 @@ type ApprovalDraft struct {
 	Transfer                 *Transfer      `json:"transfer,omitempty"`
 	RequestedValiditySeconds *int           `json:"requested_validity_seconds,omitempty"`
 	MintAtPickup             bool           `json:"mint_at_pickup,omitempty"`
+	EnrollServers            *EnrollServers `json:"enroll_servers,omitempty"`
 }
 
 // ApprovalPlanV1 is the frozen plan: the draft plus what the signer resolves
@@ -175,6 +176,8 @@ type ApprovalPlanV1 struct {
 	Transfer               *Transfer            `json:"transfer,omitempty"`
 	RegisterTransferKey    *RegisterTransferKey `json:"register_transfer_key,omitempty"`
 	MintAtPickup           bool                 `json:"mint_at_pickup,omitempty"`
+	EnrollServers          *EnrollServers       `json:"enroll_servers,omitempty"`
+	ServerCheck            *ServerCheck         `json:"server_check,omitempty"`
 }
 
 // DecodeDraft strictly decodes one draft and validates it. Unknown fields,
@@ -213,7 +216,10 @@ func (d ApprovalDraft) Validate() error {
 	} else if t != d.Rationale {
 		return invalid("reason", "must be trimmed")
 	}
-	if err := checkOnePayload(d.Kind, d.CommandJob != nil, d.StandingGrant != nil, d.Transfer != nil, false); err != nil {
+	if err := validateEnrollRequest(d.Kind, d.Rationale, d.MintAtPickup); err != nil {
+		return err
+	}
+	if err := checkOnePayload(d.Kind, d.CommandJob != nil, d.StandingGrant != nil, d.Transfer != nil, false, d.EnrollServers != nil); err != nil {
 		return err
 	}
 	switch d.Kind {
@@ -221,6 +227,8 @@ func (d ApprovalDraft) Validate() error {
 		return within("command_job", d.CommandJob.validate(d.Coordinator, d.MintAtPickup))
 	case KindStandingGrant:
 		return within("standing_grant", d.StandingGrant.validate())
+	case KindEnrollServers:
+		return within("enroll_servers", d.EnrollServers.validate(false))
 	default:
 		return within("transfer", d.Transfer.validate(false))
 	}
@@ -251,16 +259,25 @@ func (p ApprovalPlanV1) Validate() error {
 	} else if t != p.Rationale {
 		return invalid("reason", "must be trimmed")
 	}
-	wantOrigin := OriginAgent
-	if p.Kind == KindRegisterTransferKey {
-		wantOrigin = OriginTrustedHumanCLI
-	}
-	if p.RationaleOrigin != wantOrigin {
+	if wantOrigin := p.Kind.rationaleOrigin(); p.RationaleOrigin != wantOrigin {
 		return invalid("rationale_origin", "must be %q for kind %q", wantOrigin, p.Kind)
 	}
-	if err := checkOnePayload(p.Kind, p.CommandJob != nil, p.StandingGrant != nil, p.Transfer != nil, p.RegisterTransferKey != nil); err != nil {
+	if err := validateEnrollRequest(p.Kind, p.Rationale, p.MintAtPickup); err != nil {
 		return err
 	}
+	if err := checkOnePayload(p.Kind, p.CommandJob != nil, p.StandingGrant != nil, p.Transfer != nil, p.RegisterTransferKey != nil, p.EnrollServers != nil); err != nil {
+		return err
+	}
+	if err := p.validatePayload(); err != nil {
+		return err
+	}
+	if p.ServerCheck != nil {
+		return within("server_check", p.ServerCheck.validate(p))
+	}
+	return nil
+}
+
+func (p ApprovalPlanV1) validatePayload() error {
 	switch p.Kind {
 	case KindCommandJob:
 		return within("command_job", p.CommandJob.validate(p.Coordinator, p.MintAtPickup))
@@ -268,6 +285,8 @@ func (p ApprovalPlanV1) Validate() error {
 		return within("standing_grant", p.StandingGrant.validate())
 	case KindTransfer:
 		return within("transfer", p.Transfer.validate(true))
+	case KindEnrollServers:
+		return within("enroll_servers", p.EnrollServers.validate(true))
 	default:
 		return within("register_transfer_key", p.RegisterTransferKey.validate())
 	}
@@ -304,14 +323,14 @@ func validateEnvelope(kind Kind, requestID, claimTokenHash string, coordinator C
 	return nil
 }
 
-func checkOnePayload(kind Kind, job, grant, transfer, register bool) error {
+func checkOnePayload(kind Kind, job, grant, transfer, register, enroll bool) error {
 	n := 0
-	for _, set := range []bool{job, grant, transfer, register} {
+	for _, set := range []bool{job, grant, transfer, register, enroll} {
 		if set {
 			n++
 		}
 	}
-	want := map[Kind]bool{KindCommandJob: job, KindStandingGrant: grant, KindTransfer: transfer, KindRegisterTransferKey: register}[kind]
+	want := map[Kind]bool{KindCommandJob: job, KindStandingGrant: grant, KindTransfer: transfer, KindRegisterTransferKey: register, KindEnrollServers: enroll}[kind]
 	if n != 1 || !want {
 		return invalid(string(kind), "exactly one payload, matching kind, is required")
 	}

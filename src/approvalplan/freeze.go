@@ -1,6 +1,9 @@
 package approvalplan
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // FreezeInputs contains signer-owned values, never fields decoded from a request.
 // The caller authenticates the principal, chooses validity, and supplies its clock.
@@ -11,6 +14,12 @@ type FreezeInputs struct {
 	Now                time.Time
 	Validity           time.Duration
 	Transfer           *TransferFreezeInputs
+	// EnrollServers is the draft's enrollment with every field that the signer
+	// works out. It is required exactly for an enrollment.
+	EnrollServers *EnrollServers
+	// ServerCheck is what the signer's list says about any other request; nil
+	// while the rule is off.
+	ServerCheck *ServerCheck
 }
 
 // TransferKeySnapshot is the relevant key from the signer's transfer registry:
@@ -43,11 +52,18 @@ func FreezeDraft(d ApprovalDraft, f FreezeInputs) (ApprovalPlanV1, error) {
 	if (d.Transfer != nil) != (f.Transfer != nil) {
 		return ApprovalPlanV1{}, invalid("transfer", "signer transfer inputs are required exactly for a transfer")
 	}
+	enrollment := d.EnrollServers != nil
+	if enrollment != (f.EnrollServers != nil) {
+		return ApprovalPlanV1{}, invalid("enroll_servers", "signer enrollment inputs are required exactly for an enrollment")
+	}
+	if enrollment && f.ServerCheck != nil {
+		return ApprovalPlanV1{}, invalid("server_check", "is not allowed for an enrollment")
+	}
 	p := ApprovalPlanV1{
 		Version: PlanVersion, Kind: d.Kind, RequestID: d.RequestID,
 		RequesterPrincipal: f.RequesterPrincipal, RequesterSub: f.RequesterSub,
 		SubmittedAt: f.Now, RequestExpiresAt: f.Now.Add(f.Validity),
-		Rationale: d.Rationale, RationaleOrigin: OriginAgent,
+		Rationale: d.Rationale, RationaleOrigin: d.Kind.rationaleOrigin(),
 		ExecutorClaimTokenHash: d.ExecutorClaimTokenHash,
 		SubmitNotAfter:         d.SubmitNotAfter, Coordinator: d.Coordinator,
 		MintAtPickup: d.MintAtPickup,
@@ -94,6 +110,21 @@ func FreezeDraft(d ApprovalDraft, f FreezeInputs) (ApprovalPlanV1, error) {
 		transfer.SendCommandSHA256 = sha256Hex(transfer.SendCommand)
 		transfer.RecvCommandSHA256 = sha256Hex(transfer.RecvCommand)
 		p.Transfer = &transfer
+	}
+	if enrollment {
+		card := cloneEnrollment(*f.EnrollServers)
+		p.EnrollServers = &card
+		if !sameEnrollment(card, *d.EnrollServers) {
+			return ApprovalPlanV1{}, invalid("enroll_servers", "the signer's card is for another enrollment")
+		}
+	}
+	if f.ServerCheck != nil {
+		check := *f.ServerCheck
+		check.Targets = slices.Clone(check.Targets)
+		for i := range check.Targets {
+			check.Targets[i].Names = slices.Clone(check.Targets[i].Names)
+		}
+		p.ServerCheck = &check
 	}
 	if err := p.Validate(); err != nil {
 		return ApprovalPlanV1{}, err

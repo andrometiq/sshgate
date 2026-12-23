@@ -97,6 +97,7 @@ func CheckTransition(before *ap.R1, after ap.R1, now ap.Now) error {
 	frozenB, frozenA := b, a
 	for _, h := range []*ap.R1Header{&frozenB, &frozenA} {
 		h.Assist, h.Decision, h.Mint, h.FinalReport, h.RevokedAt, h.Votes = nil, nil, nil, nil, nil, nil
+		h.Enrollment = nil
 		h.ClaimCount, h.RenotifyGen, h.OutboxSeq, h.AuditedThrough, h.NoiseDropped, h.Outbox, h.Shed = 0, 0, 0, 0, 0, nil, false
 	}
 	if enc(frozenB) != enc(frozenA) {
@@ -105,6 +106,7 @@ func CheckTransition(before *ap.R1, after ap.R1, now ap.Now) error {
 	for name, pair := range map[string][2]any{
 		"assist": {b.Assist, a.Assist}, "decision": {b.Decision, a.Decision}, "mint": {b.Mint, a.Mint},
 		"final_report": {b.FinalReport, a.FinalReport}, "revoked_at": {b.RevokedAt, a.RevokedAt},
+		"enrollment": {b.Enrollment, a.Enrollment},
 	} {
 		if enc(pair[0]) != "null" && enc(pair[0]) != enc(pair[1]) {
 			return fmt.Errorf("write-once slot %s was overwritten", name)
@@ -206,6 +208,9 @@ func checkStamps(before, after ap.R1, wall time.Time) error {
 	}
 	if b.RevokedAt == nil && a.RevokedAt != nil && late(*a.RevokedAt) {
 		return errors.New("revoked_at is after the commit's wall clock")
+	}
+	if b.Enrollment == nil && a.Enrollment != nil && late(a.Enrollment.At) {
+		return errors.New("the enrollment outcome's time is after the commit's wall clock")
 	}
 	if b.Mint == nil && a.Mint != nil && a.Mint.At != nil && a.Mint.At.After(wall.Add(ap.ReleaseSkew)) {
 		return errors.New("minted_at is more than ReleaseSkew after the commit's wall clock")

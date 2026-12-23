@@ -195,12 +195,14 @@ func cardMessage(p *R1Payload) int64 {
 
 // DisplayState is the E49 display state of a decided record: the approval
 // terminal, or for an approved execution-applicable record its execution
-// view (a final view shows its class). "" while pending.
+// view (a final view shows its class), or an approved enrollment's outcome. "" while pending.
 func DisplayState(rec R1, now Now, s Settings) string {
 	d := rec.Header.Decision
 	switch {
 	case d == nil:
 		return ""
+	case rec.Header.Enrollment != nil:
+		return rec.Header.Enrollment.displayState()
 	case d.Status != ApprovalApproved || !rec.Header.Kind.ExecutionApplicable():
 		return string(d.Status)
 	}

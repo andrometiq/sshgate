@@ -29,7 +29,7 @@ func frozenR1(t testing.TB, plan ApprovalPlanV1, n int, rationaleRedacted string
 	h := R1Header{
 		Version: R1Version, Principal: plan.RequesterPrincipal, SubPrincipal: plan.RequesterSub,
 		RequestID: plan.RequestID, Kind: plan.Kind, DraftHash: sha256Hex("draft"), PlanHash: planHash,
-		RationaleOrigin: OriginAgent, RationaleRedacted: rationaleRedacted,
+		RationaleOrigin: plan.RationaleOrigin, RationaleRedacted: rationaleRedacted,
 		ClaimTokenHash: plan.ExecutorClaimTokenHash, Coordinator: plan.Coordinator, RequiredApprovals: n,
 		CreatedAt: plan.SubmittedAt, RequestExpiresAt: plan.RequestExpiresAt, AssistDeadline: plan.SubmittedAt.Add(5 * time.Second),
 		SubmitNotAfter: plan.SubmitNotAfter, StepTTLs: stepTTLs(plan),
@@ -111,6 +111,9 @@ func grown(t testing.TB, frozen R1) R1 {
 	}
 	revoked := ts
 	h.RevokedAt = &revoked
+	if h.Kind == KindEnrollServers {
+		h.Enrollment = &EnrollOutcome{State: EnrollFailed, Reason: EnrollListChanged, At: ts}
+	}
 	if rec.Header.Kind.ExecutionApplicable() {
 		mint := &MintSlot{State: MintSignatures, Digest: digestA}
 		if h.PickupSeconds > 0 {
@@ -186,15 +189,33 @@ func hostedWorst(plan ApprovalPlanV1) ApprovalPlanV1 {
 	return plan
 }
 
-// worstR1s are the frozen worst cases, one per payload shape.
+// worstServerCheck names MaxCardNames servers over the signed steps of p.
+func worstServerCheck(p ApprovalPlanV1) *ServerCheck {
+	check := &ServerCheck{Digest: digestA}
+	for _, s := range p.CommandJob.Steps {
+		if s.Route.Signed() {
+			check.Targets = append(check.Targets, CheckedServer{Step: s.Ordinal, CalledAs: strings.Repeat("c", MaxAliasBytes), ReadOnly: true})
+		}
+	}
+	for i := range MaxCardNames {
+		names := &check.Targets[i%len(check.Targets)].Names
+		*names = append(*names, strings.Repeat("n", MaxServerNameBytes))
+	}
+	return check
+}
+
+// worstR1s are the frozen worst cases, one per payload shape. An enrollment is
+// smaller and has no validity cap: TestEnrollWorstCaseWithinBound.
 func worstR1s(t testing.TB) map[string]R1 {
 	t.Helper()
 	review := reviewOfSize(ReviewSnapshotMax)
 	redacted := strings.Repeat("<", MaxRationaleRedactedBytes)
 	worstJob := worstDraft()
 	worstJob.MintAtPickup = true
+	jobPlan := hostedWorst(freeze(worstJob, "x", ""))
+	jobPlan.ServerCheck = worstServerCheck(jobPlan)
 	out := map[string]R1{
-		"command_job": frozenR1(t, hostedWorst(freeze(worstJob, "x", "")), MaxRequiredApprovals, redacted, review),
+		"command_job": frozenR1(t, jobPlan, MaxRequiredApprovals, redacted, review),
 	}
 	grant := *fixtures()[6].draft
 	g := *grant.StandingGrant
@@ -474,7 +495,7 @@ func TestRecordKeys(t *testing.T) {
 func TestOutboxMax(t *testing.T) {
 	t.Parallel()
 	rec := frozenR1(t, fixtures()[0].plan, 1, "x", reviewOK)
-	if got, want := OutboxMax(rec), 1+VoteSlack+123; got != want {
+	if got, want := OutboxMax(rec), 1+VoteSlack+124; got != want {
 		t.Fatalf("OutboxMax = %d, want %d", got, want)
 	}
 }

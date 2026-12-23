@@ -8,9 +8,11 @@ package statetest
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -108,6 +110,35 @@ func GrantDraft(id, alias string, duration time.Duration, now time.Time, command
 	}
 }
 
+// EnrollDraft is an enrollment of one server per name, sent at now.
+func EnrollDraft(id string, now time.Time, turnOn bool, names ...string) ap.ApprovalDraft {
+	servers := make([]ap.EnrollServer, len(names))
+	for i, name := range names {
+		sum := sha256.Sum256([]byte(name))
+		servers[i].ServerEntry = ap.ServerEntry{
+			Name: name, Account: "deploy", Host: name + ".example.net", Port: 22,
+			Fingerprints: []string{"SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])},
+		}
+	}
+	return ap.ApprovalDraft{
+		Version: ap.DraftVersion, Kind: ap.KindEnrollServers, RequestID: id, Rationale: ap.EnrollRationaleText,
+		SubmitNotAfter: now.Add(ap.SubmitWindowMax), EnrollServers: &ap.EnrollServers{Servers: servers, TurnOn: turnOn},
+	}
+}
+
+// EnrollCard is the card that a signer with an empty list, whose rule is off,
+// makes from an enrollment without transfer keys.
+func EnrollCard(d ap.EnrollServers) *ap.EnrollServers {
+	card := ap.EnrollServers{Servers: slices.Clone(d.Servers), TurnOn: d.TurnOn, Checks: ap.ChecksStaysOff}
+	if card.TurnOn {
+		card.Checks = ap.ChecksTurnsOn
+	}
+	for i := range card.Servers {
+		card.Servers[i].Effect = &ap.EnrollEffect{Changes: []string{ap.ChangeNew}}
+	}
+	return &card
+}
+
 // AtPickup is d, a JobDraft, as a client that names a grant's account sends it.
 func AtPickup(d ap.ApprovalDraft) ap.ApprovalDraft {
 	d.MintAtPickup = true
@@ -125,13 +156,17 @@ func OlderClient(d ap.ApprovalDraft) ap.ApprovalDraft {
 
 // Freeze is the plan a signer freezes from d at now, valid for validity.
 func Freeze(d ap.ApprovalDraft, principal string, now time.Time, validity time.Duration) ap.ApprovalPlanV1 {
-	return ap.ApprovalPlanV1{
+	p := ap.ApprovalPlanV1{
 		Version: ap.PlanVersion, Kind: d.Kind, RequestID: d.RequestID, RequesterPrincipal: principal,
 		SubmittedAt: now, RequestExpiresAt: now.Add(validity), Rationale: d.Rationale, RationaleOrigin: ap.OriginAgent,
 		ExecutorClaimTokenHash: d.ExecutorClaimTokenHash, SubmitNotAfter: d.SubmitNotAfter, Coordinator: d.Coordinator,
 		MintAtPickup: d.MintAtPickup,
 		CommandJob:   d.CommandJob, StandingGrant: d.StandingGrant,
 	}
+	if d.EnrollServers != nil {
+		p.RationaleOrigin, p.EnrollServers = ap.OriginTrustedHumanCLI, EnrollCard(*d.EnrollServers)
+	}
+	return p
 }
 
 // AssistTimeout is the fixtures' assist deadline after freeze (E68's cap).

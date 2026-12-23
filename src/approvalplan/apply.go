@@ -110,10 +110,12 @@ type HostedTap struct {
 	Actions  []string
 }
 
-// AdminCancel cancels a pending record whose plan_hash the admin saw.
+// AdminCancel cancels a pending record whose plan_hash the admin saw. Reason,
+// if set, is the terminal reason.
 type AdminCancel struct {
 	PlanHash string
 	Admin    string
+	Reason   string
 }
 
 // Revoke ends a live grant or approved execution-applicable record (SA-4,
@@ -140,6 +142,7 @@ func (Submit) isCommand()       {}
 func (AssistDone) isCommand()   {}
 func (CastVote) isCommand()     {}
 func (AdminCancel) isCommand()  {}
+func (EnrollDone) isCommand()   {}
 func (Revoke) isCommand()       {}
 func (Tick) isCommand()         {}
 func (Flush) isCommand()        {}
@@ -213,7 +216,10 @@ type Answer struct {
 	MintRequired bool
 	MintSpec     *MintSpec
 	MintStale    bool
-	Changed      bool
+	// Enrollment is the outcome of an enrollment, never a refusal of the tap
+	// that approved it.
+	Enrollment *EnrollOutcome
+	Changed    bool
 	// Removed says Delete's record is to be removed from the store.
 	Removed bool
 }
@@ -380,6 +386,8 @@ func (c *change) apply(cmd Command, in Inputs) Answer {
 		return c.vote(cmd, in.Settings.Hosted)
 	case AdminCancel:
 		return c.adminCancel(cmd)
+	case EnrollDone:
+		return c.enrollDone(cmd)
 	case Revoke:
 		return c.revoke(cmd)
 	case Tick:
@@ -490,6 +498,8 @@ func planMatchesDraft(p ApprovalPlanV1, d ApprovalDraft, now time.Time) error {
 			e.KeyLabel, e.PublicKey, e.PublicKeySHA256, e.KeyEntryDigest = "", "", "", ""
 		}
 		planPart, draftPart = &t, d.Transfer
+	case KindEnrollServers:
+		planPart, draftPart = p.EnrollServers.askedAs(*d.EnrollServers), d.EnrollServers
 	}
 	a, errA := Canonical(planPart)
 	b, errB := Canonical(draftPart)
@@ -653,6 +663,9 @@ func (c *change) adminCancel(a AdminCancel) Answer {
 	if !ValidOperatorID(a.Admin) {
 		return Answer{Code: CodeInvalidRequest, Reason: "admin: is not an operator ID"}
 	}
+	if a.Reason != "" && !isEventToken(a.Reason, MaxReasonTokenBytes) {
+		return Answer{Code: CodeInvalidRequest, Reason: "reason: is not a reason token"}
+	}
 	h := &c.rec.Header
 	if h.Decision != nil {
 		return Answer{Reason: "already_resolved"}
@@ -660,8 +673,31 @@ func (c *change) adminCancel(a AdminCancel) Answer {
 	if a.PlanHash != h.PlanHash {
 		return Answer{Code: CodeConflict, Reason: "plan_hash: the record changed since the snapshot"}
 	}
-	c.decide(ApprovalCanceled, c.now.Wall, a.Admin, "")
+	c.decide(ApprovalCanceled, c.now.Wall, a.Admin, a.Reason)
 	return Answer{}
+}
+
+// enrollDone fills the write-once outcome of an approved enrollment. It needs no
+// payload, so a restart can still settle a shed record.
+func (c *change) enrollDone(e EnrollDone) Answer {
+	outcome := EnrollOutcome{State: EnrollFailed, Reason: e.Reason, At: c.now.Wall}
+	detail := e.Reason
+	if e.Applied {
+		outcome.State, detail = EnrollApplied, EnrollApplied
+	}
+	if err := outcome.Validate(); err != nil {
+		return refusal(err)
+	}
+	h := &c.rec.Header
+	if h.Enrollment != nil {
+		return Answer{Reason: "already_resolved", Enrollment: h.Enrollment}
+	}
+	if h.Kind != KindEnrollServers || h.Decision == nil || h.Decision.Status != ApprovalApproved {
+		return Answer{Reason: "not_approved"}
+	}
+	h.Enrollment = &outcome
+	c.emit(OutboxEvent{Kind: EventEnroll, Detail: detail})
+	return Answer{Enrollment: &outcome}
 }
 
 func (c *change) revoke(r Revoke) Answer {

@@ -8,21 +8,32 @@ const (
 	KindStandingGrant       Kind = "standing_grant"
 	KindTransfer            Kind = "transfer"
 	KindRegisterTransferKey Kind = "register_transfer_key"
+	KindEnrollServers       Kind = "enroll_servers"
 )
 
-// Valid reports whether k is one of the four plan kinds.
+// Valid reports whether k is one of the five plan kinds.
 func (k Kind) Valid() bool {
 	switch k {
-	case KindCommandJob, KindStandingGrant, KindTransfer, KindRegisterTransferKey:
+	case KindCommandJob, KindStandingGrant, KindTransfer, KindRegisterTransferKey, KindEnrollServers:
 		return true
 	}
 	return false
 }
 
 // ExecutionApplicable reports whether an approval of this kind produces work
-// that a coordinator claims and executes (E25). A grant produces a capability.
+// that a coordinator claims and executes (E25). A grant produces a
+// capability, and the signer itself applies an enrollment.
 func (k Kind) ExecutionApplicable() bool {
 	return k == KindCommandJob || k == KindTransfer
+}
+
+// rationaleOrigin is the one origin a request of this kind has. trusted_human_cli
+// means that only the CLI sends the kind, not that a person was authenticated.
+func (k Kind) rationaleOrigin() RationaleOrigin {
+	if k == KindRegisterTransferKey || k == KindEnrollServers {
+		return OriginTrustedHumanCLI
+	}
+	return OriginAgent
 }
 
 // Route says how a command_job step reaches its target and what an approval

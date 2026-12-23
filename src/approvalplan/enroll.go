@@ -1,9 +1,12 @@
 package approvalplan
 
 import (
+	"bytes"
 	"encoding/base64"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Bounds of one enrollment card and of one server list entry.
@@ -14,10 +17,20 @@ const (
 	// MaxEnrollNames bounds each list of names that only informs the reader:
 	// StopsWorking and EndsNames.
 	MaxEnrollNames = 10
+	// MaxCardNames bounds the other server names on one card, all lines or
+	// targets together, so that the record keeps its room to grow.
+	MaxCardNames = 256
 	// MaxRefusalBytes mirrors approvalwire.MaxMessageLen: a refusal travels as
 	// the message of a wire error.
 	MaxRefusalBytes = 512
 )
+
+// EnrollRationaleText is the one reason an enrollment can have: no text of an
+// agent gets onto its card.
+const EnrollRationaleText = "Server enrollment requested via sshgate CLI"
+
+// EventEnroll is the outbox event of EnrollDone.
+const EventEnroll = "enroll"
 
 // ServerEntry is one server account on the signer's own list. The address
 // allows nothing; it is the one seen at enrollment.
@@ -116,6 +129,188 @@ type EnrollServers struct {
 	EndsNames    []string       `json:"ends_names,omitempty"`
 }
 
+// validateEnrollRequest refuses what would put an agent's words or a signature
+// into an enrollment.
+func validateEnrollRequest(kind Kind, rationale string, mintAtPickup bool) error {
+	if kind != KindEnrollServers {
+		return nil
+	}
+	if rationale != EnrollRationaleText {
+		return invalid("reason", "must be %q for kind %q", EnrollRationaleText, kind)
+	}
+	if mintAtPickup {
+		return invalid("mint_at_pickup", "is not allowed for kind %q", kind)
+	}
+	return nil
+}
+
+// validate checks a draft's enrollment or, if frozen, the signer's card. That
+// no two lines contradict each other is serverlist.Enroll's rule.
+func (e *EnrollServers) validate(frozen bool) error {
+	if len(e.Servers) < 1 {
+		return invalid("servers", "at least one server is required")
+	}
+	if len(e.Servers) > MaxEnrollServers {
+		return codeErr(CodeRequestTooLarge, "servers", "%d servers; maximum is %d", len(e.Servers), MaxEnrollServers)
+	}
+	names := 0
+	for i, line := range e.Servers {
+		field := fmt.Sprintf("servers[%d]", i)
+		if err := line.Validate(); err != nil {
+			return within(field, err)
+		}
+		if frozen != (line.Effect != nil) {
+			return within(field, invalid("effect", "comes from the signer, with every line of a card"))
+		}
+		if frozen {
+			if err := line.Effect.validate(line); err != nil {
+				return within(field+".effect", err)
+			}
+			names += len(line.Effect.SharesKeyWith) + len(line.Effect.LooksLike)
+		}
+	}
+	if names > MaxCardNames {
+		return codeErr(CodeRequestTooLarge, "servers", "%d other names; maximum is %d", names, MaxCardNames)
+	}
+	if !frozen {
+		if e.Checks != "" || len(e.StopsWorking) > 0 || e.StopsMore != 0 || e.EndsGrants != 0 || e.EndsRequests != 0 || len(e.EndsNames) > 0 {
+			return invalid("", "only the signer says what an enrollment does")
+		}
+		return nil
+	}
+	return e.validateHints()
+}
+
+func (e *EnrollServers) validateHints() error {
+	switch {
+	case e.Checks != ChecksOn && (e.Checks != ChecksTurnsOn || !e.TurnOn) && (e.Checks != ChecksStaysOff || e.TurnOn):
+		return invalid("checks", "%q doesn't fit turn_on", e.Checks)
+	case len(e.StopsWorking) > 0 && e.Checks != ChecksTurnsOn || !validShownNames(e.StopsWorking):
+		return invalid("stops_working", "must be at most %d names, on the card that turns the checks on", MaxEnrollNames)
+	case e.StopsMore < 0 || e.StopsMore > 0 && len(e.StopsWorking) < MaxEnrollNames:
+		return invalid("stops_more", "counts what stops_working has no room for")
+	case e.EndsGrants < 0 || e.EndsRequests < 0 || len(e.EndsNames) > 0 && e.EndsGrants == 0 && e.EndsRequests == 0 || !validShownNames(e.EndsNames):
+		return invalid("ends_names", "must be at most %d names of the servers whose grants or requests end", MaxEnrollNames)
+	}
+	return nil
+}
+
+// validShownNames accepts the form of CalledAs: a server that isn't on the list
+// has only the client's name.
+func validShownNames(names []string) bool {
+	return len(names) <= MaxEnrollNames && !slices.ContainsFunc(names, func(n string) bool { return !isRouteToken(n, MaxAliasBytes) })
+}
+
+func validListNames(names []string) bool {
+	return !slices.ContainsFunc(names, func(n string) bool { return !ValidServerName(n) })
+}
+
+// changeOrder is the order in which a line carries its changes.
+var changeOrder = []string{
+	ChangeNew, ChangeSame, ChangeHostKey, ChangeRenamed, ChangeHostKeys,
+	ChangeAccount, ChangeNowWrites, ChangeNowReadOnly, ChangeAddress,
+}
+
+func (e *EnrollEffect) validate(line EnrollServer) error {
+	last := -1
+	for _, change := range e.Changes {
+		at := slices.Index(changeOrder, change)
+		if at <= last {
+			return invalid("changes", "must be known changes, each once, in their fixed order")
+		}
+		last = at
+	}
+	if len(e.Changes) == 0 {
+		return invalid("changes", "must say what the line changes")
+	}
+	whole := e.Changes[0] == ChangeNew || e.Changes[0] == ChangeSame
+	if whole && len(e.Changes) > 1 {
+		return invalid("changes", "%s goes with no other change", e.Changes[0])
+	}
+	if whole != (e.Was == nil) {
+		return invalid("was", "must be there exactly if an entry is replaced and something in it changes")
+	}
+	if e.Was != nil {
+		if err := e.Was.Validate(); err != nil {
+			return within("was", err)
+		}
+	}
+	if !validListNames(e.SharesKeyWith) {
+		return invalid("shares_key_with", "must be names on the list")
+	}
+	if !validListNames(e.LooksLike) {
+		return invalid("looks_like", "must be names on the list")
+	}
+	return e.validateXfer(line.BoxPub != "")
+}
+
+// validateXfer: brings says that the line has transfer keys of its own.
+func (e *EnrollEffect) validateXfer(brings bool) error {
+	fits := false
+	switch e.XferKeys {
+	case XferAdds, XferReplaces:
+		fits = brings
+	case "", XferUses, XferDrops:
+		fits = !brings
+	}
+	uses := e.XferKeys == XferUses
+	switch {
+	case !fits:
+		return invalid("xfer_keys", "%q doesn't fit the line's transfer keys", e.XferKeys)
+	case uses && (!validKeyText(e.UsesBoxPub) || !validKeyText(e.UsesIDPub)), !uses && (e.UsesBoxPub != "" || e.UsesIDPub != ""):
+		return invalid("uses_box_pub", "the pair of keys must be there exactly for %q", XferUses)
+	case e.XferLabel != "" && (!uses || !isRouteToken(e.XferLabel, MaxAliasBytes)):
+		return invalid("xfer_label", "must be 1..%d plain ASCII bytes, and only for %q", MaxAliasBytes, XferUses)
+	}
+	return nil
+}
+
+// askedAs is the card without what the signer worked out. A line may carry the
+// list's spelling of its name, so another case than in the draft is no change.
+func (e EnrollServers) askedAs(draft EnrollServers) EnrollServers {
+	asked := EnrollServers{Servers: slices.Clone(e.Servers), TurnOn: e.TurnOn}
+	for i := range asked.Servers {
+		line := &asked.Servers[i]
+		line.Effect = nil
+		if i < len(draft.Servers) && strings.EqualFold(line.Name, draft.Servers[i].Name) {
+			line.Name = draft.Servers[i].Name
+		}
+	}
+	return asked
+}
+
+// sameEnrollment reports whether card is the signer's card for draft.
+func sameEnrollment(card, draft EnrollServers) bool {
+	a, errA := Canonical(card.askedAs(draft))
+	b, errB := Canonical(draft)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
+}
+
+func cloneEntry(e ServerEntry) ServerEntry {
+	e.Fingerprints = slices.Clone(e.Fingerprints)
+	return e
+}
+
+func cloneEnrollment(e EnrollServers) EnrollServers {
+	e.StopsWorking, e.EndsNames = slices.Clone(e.StopsWorking), slices.Clone(e.EndsNames)
+	e.Servers = slices.Clone(e.Servers)
+	for i := range e.Servers {
+		line := &e.Servers[i]
+		line.ServerEntry = cloneEntry(line.ServerEntry)
+		if line.Effect == nil {
+			continue
+		}
+		effect := *line.Effect
+		effect.Changes, effect.SharesKeyWith, effect.LooksLike = slices.Clone(effect.Changes), slices.Clone(effect.SharesKeyWith), slices.Clone(effect.LooksLike)
+		if effect.Was != nil {
+			was := cloneEntry(*effect.Was)
+			effect.Was = &was
+		}
+		line.Effect = &effect
+	}
+	return e
+}
+
 // Values of EnrollServers.Checks: the rule is on already, this card turns it
 // on, or it stays off.
 const (
@@ -173,6 +368,107 @@ type CheckedServer struct {
 type ServerCheck struct {
 	Targets []CheckedServer `json:"targets"`
 	Digest  string          `json:"digest"`
+}
+
+// Values of EnrollOutcome.State and, for a failure, of its Reason.
+const (
+	EnrollApplied = "applied"
+	EnrollFailed  = "failed"
+
+	EnrollListChanged = "list_changed" // the list no longer fits the card
+	EnrollWriteFailed = "write_failed" // the signer couldn't save the list
+	EnrollRestart     = "restart"      // the signer stopped before it saved the list
+)
+
+// Display states of an approved enrollment with an outcome.
+const (
+	StateEnrollApplied     = "enroll_applied"
+	StateEnrollListChanged = "enroll_list_changed"
+	StateEnrollWriteFailed = "enroll_write_failed"
+	StateEnrollRestart     = "enroll_restart"
+)
+
+// EnrollOutcome is what became of an approved enrollment: the approval alone
+// changes nothing on the list.
+type EnrollOutcome struct {
+	State  string    `json:"state"`
+	Reason string    `json:"reason,omitempty"`
+	At     time.Time `json:"at"`
+}
+
+// Validate checks the outcome's vocabulary and its time.
+func (o EnrollOutcome) Validate() error {
+	switch {
+	case o.State == EnrollApplied && o.Reason == "":
+	case o.State == EnrollFailed && (o.Reason == EnrollListChanged || o.Reason == EnrollWriteFailed || o.Reason == EnrollRestart):
+	default:
+		return invalid("state", "must be applied, or failed with a known reason")
+	}
+	return validRecordStamp("at", o.At)
+}
+
+func (o EnrollOutcome) displayState() string {
+	switch {
+	case o.State == EnrollApplied:
+		return StateEnrollApplied
+	case o.Reason == EnrollListChanged:
+		return StateEnrollListChanged
+	case o.Reason == EnrollWriteFailed:
+		return StateEnrollWriteFailed
+	}
+	return StateEnrollRestart
+}
+
+// EnrollDone commits the outcome of an approved enrollment. Reason says why it
+// was not applied.
+type EnrollDone struct {
+	Applied bool
+	Reason  string
+}
+
+// validate checks the check against the plan it is for: one target per server
+// that the plan wants a signature for, each with its names on the list.
+func (c *ServerCheck) validate(p ApprovalPlanV1) error {
+	steps, removes := []int{0}, false
+	switch {
+	case p.EnrollServers != nil:
+		return invalid("", "is not allowed for kind %q", p.Kind)
+	case p.Transfer != nil:
+		steps = []int{1, 2}
+	case p.CommandJob != nil:
+		steps = nil
+		for _, s := range p.CommandJob.Steps {
+			if s.Route.Signed() {
+				steps = append(steps, s.Ordinal)
+			}
+		}
+		// A removal is its job's only step.
+		removes = p.CommandJob.Steps[0].ExactCommand == adminRevoke
+	}
+	if !slices.EqualFunc(c.Targets, steps, func(t CheckedServer, step int) bool { return t.Step == step }) {
+		return invalid("targets", "must be the servers that need a signature, in order")
+	}
+	names := 0
+	for i, t := range c.Targets {
+		field := fmt.Sprintf("targets[%d]", i)
+		if len(t.Names) == 0 && !removes {
+			return within(field, invalid("names", "only the removal of a gate may be for an unlisted server"))
+		}
+		if !validListNames(t.Names) {
+			return within(field, invalid("names", "must be names on the list"))
+		}
+		if t.CalledAs != "" && !isRouteToken(t.CalledAs, MaxAliasBytes) {
+			return within(field, invalid("called_as", "must be at most %d plain ASCII bytes", MaxAliasBytes))
+		}
+		names += len(t.Names)
+	}
+	if names > MaxCardNames {
+		return codeErr(CodeRequestTooLarge, "targets", "%d names; maximum is %d", names, MaxCardNames)
+	}
+	if !ValidSHA256Hex(c.Digest) {
+		return invalid("digest", "must be 64 lowercase hex")
+	}
+	return nil
 }
 
 // CalledAs is the form in which a card repeats a name that the client chose. An

@@ -17,7 +17,7 @@ const (
 // which is what securestate stores and limits. Each is derived from a
 // worst-case record that the tests build and measure:
 //   - R1Max: the worst K19-legal R1 record grown to every set and slot bound
-//     encodes to about 1.10 MiB (TestR1WorstCaseWithinBound); R1Max keeps at
+//     encodes to about 1.13 MiB (TestR1WorstCaseWithinBound); R1Max keeps at
 //     least 20% margin over it, rounded up to 64 KiB. r5.8 named 512 KiB and
 //     told A1a to raise it if the measured record needed more.
 //   - ShedMax: the worst shed R1 record, with one late report event and one
@@ -56,10 +56,10 @@ const (
 
 // outboxFixedEvents is the non-vote, non-noise events one record can append
 // over its life (SA-3): one each for submission and the assist, decision,
-// mint, final-report and revoked_at slots; two per burst (append, outcome);
+// mint, final-report, revoked_at and enrollment slots; two per burst (append, outcome);
 // five per card entry (append and its four write-once fields); one per status
 // edit; one per renotify raise; one for the Erase.
-const outboxFixedEvents = 1 + 5 + 2*MaxBursts + 5*MaxCardEntries + MaxStatusEdits + MaxBursts + 1
+const outboxFixedEvents = 1 + 6 + 2*MaxBursts + 5*MaxCardEntries + MaxStatusEdits + MaxBursts + 1
 
 // OutboxMax is the most unflushed non-noise events rec's outbox can hold, a
 // pure function of its frozen quorum (SA-3). At most NoiseFold noise events
@@ -104,12 +104,13 @@ type R1Header struct {
 	GrantHostFP       string          `json:"trusted_host_fingerprint,omitempty"`
 	PickupSeconds     int             `json:"pickup_seconds,omitempty"`
 
-	Assist      *AssistSlot  `json:"assist,omitempty"`
-	Decision    *Decision    `json:"decision,omitempty"`
-	Mint        *MintSlot    `json:"mint,omitempty"`
-	FinalReport *FinalReport `json:"final_report,omitempty"`
-	RevokedAt   *time.Time   `json:"revoked_at,omitempty"`
-	Votes       []Vote       `json:"votes,omitempty"`
+	Assist      *AssistSlot    `json:"assist,omitempty"`
+	Decision    *Decision      `json:"decision,omitempty"`
+	Mint        *MintSlot      `json:"mint,omitempty"`
+	FinalReport *FinalReport   `json:"final_report,omitempty"`
+	RevokedAt   *time.Time     `json:"revoked_at,omitempty"`
+	Votes       []Vote         `json:"votes,omitempty"`
+	Enrollment  *EnrollOutcome `json:"enrollment,omitempty"`
 
 	ClaimCount     int64  `json:"claim_count"`
 	RenotifyGen    int    `json:"renotify_gen"`
@@ -557,8 +558,8 @@ func (h R1Header) validateFrozen() error {
 	if !ValidSHA256Hex(h.DraftHash) || !ValidSHA256Hex(h.PlanHash) {
 		return invalid("draft_hash", "draft_hash and plan_hash must be 64 lowercase hex")
 	}
-	if h.RationaleOrigin != OriginAgent {
-		return invalid("rationale_origin", "a v2 record's reason comes from the agent")
+	if wantOrigin := h.Kind.rationaleOrigin(); h.RationaleOrigin != wantOrigin {
+		return invalid("rationale_origin", "must be %q for kind %q", wantOrigin, h.Kind)
 	}
 	if err := validText("rationale_redacted", h.RationaleRedacted, 1, MaxRationaleRedactedBytes); err != nil {
 		return err
@@ -593,6 +594,12 @@ func (h R1Header) validateShape() error {
 	}
 	if h.GrantAlias != "" || h.DurationSeconds != 0 || h.GrantHostFP != "" {
 		return invalid("grant_alias", "grant fields are only for standing_grant")
+	}
+	if h.Kind == KindEnrollServers {
+		if h.StepCount != 0 || len(h.StepTTLs) != 0 || h.PickupSeconds != 0 {
+			return invalid("step_count", "an enrollment has no steps and no pickup")
+		}
+		return nil
 	}
 	if h.PickupSeconds != 0 && h.PickupSeconds != PickupWindowSeconds {
 		return invalid("pickup_seconds", "must be 0 or %d", PickupWindowSeconds)
@@ -635,6 +642,14 @@ func (h R1Header) validateSlots() error {
 			return invalid("revoked_at", "revoked_at is allowed only on an approved record")
 		}
 		if err := validRecordStamp("revoked_at", *h.RevokedAt); err != nil {
+			return err
+		}
+	}
+	if h.Enrollment != nil {
+		if h.Kind != KindEnrollServers || h.Decision == nil || h.Decision.Status != ApprovalApproved {
+			return invalid("enrollment", "is allowed only on an approved enrollment")
+		}
+		if err := within("enrollment", h.Enrollment.Validate()); err != nil {
 			return err
 		}
 	}

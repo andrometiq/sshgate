@@ -213,6 +213,9 @@ func BuildSnapshot(plan approvalplan.ApprovalPlanV1, salt *[32]byte, rules []red
 		snap.Transfer = b.transfer(plan.Transfer)
 	case approvalplan.KindRegisterTransferKey:
 		snap.Register = b.registerOf(*plan.RegisterTransferKey)
+	default:
+		// A card without its payload would ask a person to approve the unknown.
+		return ReviewSnapshot{}, unrenderable("kind", "no card shows kind %q", plan.Kind)
 	}
 	if b.err != nil {
 		return ReviewSnapshot{}, b.err
