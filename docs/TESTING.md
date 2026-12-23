@@ -351,6 +351,9 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
 - `generations_e2e_test.go` (same package) and `tests/integration/gnk_test.go`
   replay against real gate binaries, and run this tree's signer and MCP against
   the v0.1.6 and v0.2.0 gates, which refuse v2 envelopes.
+- `tests/integration/key_rotation_test.go` replaces the signing key with this tree's
+  CLI, signer and gate binaries. It stops at each point of the rotation plan and goes
+  on with only what the command prints. SSH and the human's tap are stand-ins.
 - The ledger test suites — `src/gate/ledger_test.go`,
   `src/gate/ledger_linux_test.go`, `src/gate/ledger_fallback_test.go`,
   `src/gate/ledger_status_test.go`, and
@@ -369,6 +372,8 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
 - `scripts/srcmut/sets/v04-gnk.json` breaks these rules one at a time, together
   with the envelope, key set, signer and client rules of v0.4
   (`make test-srcmut SRCMUT=P-GNK-LEDGER,P-GNK-GATE`; §13.3).
+- `scripts/srcmut/sets/v04-rot.json` does the same for the replacement of the signing
+  key, the account in a signature, and grants (`SRCMUT=P-ROT-GATE` and the like).
 
 ### 4.5 Executor caveat: real `/bin/sh` + coreutils
 

@@ -86,7 +86,8 @@ lines omit dates; tagged releases carry ISO dates.
     restarts, and the restart ends live standing grants.
   - **`sshgate keyset init | switch | prune`** adds the new key to every
     signed-write server and later removes the old one, with one approval for up
-    to 32 servers. After any stop the same command goes on. It is for humans: no
+    to 32 servers. After any stop the same command goes on, and a server that
+    drops the change keeps no other server from it. It is for humans: no
     MCP tool can do it, and no standing grant covers it. The steps are in
     `docs/install-step-by-step.md`, "Replace the signing key".
   - **An approval is for one account:** the signature of a v0.4 client names the
@@ -104,6 +105,9 @@ lines omit dates; tagged releases carry ISO dates.
     refuses a staged signing key that is not the one the signer uses.
   - **An older gate and a first key set can't pass each other** on one server:
     the second one is refused. Key sets refuse low-order public keys.
+  - **A signer refuses to start with a damaged key file** whose public half does
+    not belong to its seed. No gate accepts a signature of such a key.
+  - **Source mutation suite (`scripts/srcmut/sets/v04-rot.json`)** for these rules.
 
 ### Upgrade & Compatibility
 

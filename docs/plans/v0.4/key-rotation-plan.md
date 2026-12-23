@@ -1,7 +1,8 @@
 # SSHGate v0.4, slice 2b: replacing the signing key on every host
 
-**Status:** plan r2 (2026-12-22), before any code. r1 was chosen from two independent proposals; r2 folds in a
-code review and a security review, neither of which found a blocker. §7 has the reasons.
+**Status:** R1 to R14 are built (2026-12-23), not released. This is plan r2 (2026-12-22): r1 was chosen from two
+independent proposals; r2 folds in a code review and a security review. §7 has the reasons. Where the build differs, the
+text was corrected or §13 says so.
 
 **Base:** branch `feat/v0.4-key-rotation` at `68b9a83`, on top of slices 1 and 2. All `file:line` citations are at
 that commit.
@@ -890,29 +891,31 @@ that `docs/BUILD-PLAN.md` asks for.
 
 ## 9. Line budget, non-test
 
-"Added" is what `git diff --numstat` counts from `bcc7b9e` to `acd9f5c`, comments and blank lines included, without
-tests and `statetest`. **R10 and the last grant rule (§13, "Grants") are not in it yet.**
+"Added" is what `git diff --numstat` counts from `bcc7b9e` to `95c0cc2`, comments and blank lines included, without
+tests and `statetest`.
 
 | Package | Lines | Added |
 |---|---|---|
 | `src/sigwire`, `src/keyset` | 80 | 89 |
 | `src/gate` and its command | 75 | 96 |
-| `src/approvalplan` | 120 | 210 |
-| `src/approvalreview`, `src/signer/backend`, `src/approvalwire` | 145 | 105 |
-| `pkg/signerkit` | 335 | 861 |
-| `pkg/signerkit/hosted`, its page included | 60 | 11 |
+| `src/approvalplan` | 120 | 215 |
+| `src/approvalreview`, `src/signer/backend`, `src/approvalwire` | 145 | 200 |
+| `pkg/signerkit` | 335 | 882 |
+| `pkg/signerkit/hosted`, its page included | 60 | 36 |
 | signer and signer-server commands | 80 | 58 |
 | `src/mcp/jobplan`, `src/mcp/ssh` | 110 | 244 |
-| `src/mcp/tools`, `sign`, `capability`, `server.go` | 280 | 878 |
-| `src/executor`, `src/cli/cmd/sshgate` | 155 | 90 |
-| **Total** | **1440** | **2642** |
+| `src/mcp/tools`, `sign`, `capability`, `server.go` | 280 | 943 |
+| `src/executor`, `src/cli/cmd/sshgate` | 155 | 87 |
+| **Total** | **1440** | **2850** |
 
-Five packages are more than 20 % over:
-- **`pkg/signerkit`:** the key files (R6) alone take 521. The rules on owner, mode, symlinks, duplicates and crashes
+Six rows are more than 20 % over:
+- **`pkg/signerkit`:** the key files (R6) alone take 510. The rules on owner, mode, symlinks, duplicates and crashes
   are most of it. R9 took about 280.
-- **`src/mcp/tools`:** the CLI's work is 711 lines, and about half of them are the printed texts and their order.
+- **`src/mcp/tools`:** the CLI's work is 759 lines, and about half of them are the printed texts and their order.
 - **`src/mcp/jobplan`:** R3's refusal notes took 98 of the 110 lines before R11 began.
 - **`src/approvalplan`:** the parser of the exact command (75), and the line form that two packages share.
+- **`src/approvalwire`, `src/approvalreview`:** the answer about the keys (59) has a type and checks of its own, and the
+  hosted page and the snapshot each check the headline.
 - **`src/gate`:** 96 added, 27 removed. About a third of R5 is comments.
 
 r1 said 1350. The 90 more: account names and the staged key check in `sshgate add`, the account line on v1 cards,
@@ -991,7 +994,7 @@ package: stop and say why before going on.
 - **R3, an account without a name.** A gate whose `LOGNAME` is empty gets its own text, because the server gave no name:
   `The server doesn't tell its gate which account this is (LOGNAME is empty)`. The denial is `account_mismatch` too.
 - **R3, a limit of the remedy.** With `SetEnv LOGNAME=x` in the server's sshd configuration, the denial tells the user to
-  register the account as `x`, which is not a login name there. The upgrade guide says to remove the setting instead.
+  register the account as `x`, which is not a login name there. It adds that the setting must be removed in that case.
 - **R5, the order in the gate.** The marker check of a first key set comes after the signature check, so an unauthorised
   line keeps its own refusal.
 - **R6, where `destroy-*` takes the key from:** from the private file if that passes the seed check, else from `.pub`. The
@@ -1018,10 +1021,14 @@ package: stop and say why before going on.
   - an older signer refuses the new field with `invalid_request`: signer first, no fallback.
 - **R9, a damaged key in slot `next` can't be removed from hosts at once.** §3.3 says that it can, but rule 5 of §3.5
   removes only a key in slot `old`. `destroy-next` moves it there; then `prune` works, as in row 2 of §4.
-- **R9, more in the answer about the keys.** With `Restart`, no `Other` is named, because the second key on disk can be the
-  running one. A locked signer still answers and checks; only the signature is refused.
+- **R9, more in the answer about the keys.** With `Restart` or `Unusable`, no `Other` is named, because the second key on
+  disk can be the running one. A locked signer still answers and checks; only the signature is refused.
 - **R9, low-order keys are refused before a human is asked.** The check at Submit also builds each host's payload, which
   applies the rule of §3.10. The parser of the command doesn't know that rule.
+- **R6 and R9 (review finding).** A missing or damaged `K` was reported as `Restart`, and a restart would have lost the last
+  copy of the key. It is `Unusable` now. `LoadKey` also refuses a key whose halves don't match, so no signer starts with it.
+- **R10, what an older side answers.** Behind a forwarder, the `not_found` of an older hosted server becomes
+  `signer_incompatible`. So `not_found` means only that this account may not ask (`allowed_uids`).
 - **R11, what ends a batch.** An unreachable host, a lost answer or a wrong receipt does, and the hosts after it get
   one more approval in the same run (§3.8). Every other exit than 0 is `failed`, not only 65, 70 and 77, and the batch goes on.
 - **R11, the client checks the signatures too.** §3.8 left that to the gate. The client runs `keyset.VerifyUpdate` on each
@@ -1035,6 +1042,14 @@ package: stop and say why before going on.
   - The S3 warning of `init` names every host that isn't *active* or *broken*, also *old gate*, *account* and *foreign*.
   - An approval that was declined or expired ends the command. No second request follows.
   - If the staged key can't be written, the command stops before any approval.
+- **R12 (review findings):**
+  - `init` exits 1 when B's private half is damaged or gone.
+  - The answer to the status check is cut off after 8192 bytes, on stdout and on stderr.
+  - When an approval's window ends in a batch, the text names the server whose turn it was as the one that ended it.
 - **R12, an answer that no gate can give** (no key, a key twice, too long) is *unreachable*, not *foreign*.
 - **R13, `TestSSHDSetsLogname` passes** with OpenSSH 10.6 and `UsePAM no`. `UsePAM yes` was not tested. An sshd with
   `SetEnv LOGNAME` has its v2 writes refused.
+- **R13, what is not real.** The network, the human's tap, and crashes inside an action on the key files, which the test
+  makes by hand in the order of §3.2. `sshgate add` is not run, and the race of row 22 is tested only as an order of processes.
+- **R14, where the set differs from §10.** The mutant for the early return of `AdminKeyset` is caught by
+  `TestKeysetExitAnnotations`. `TestKeysetJobRules` got a case for two values of `to` that add the same key.
