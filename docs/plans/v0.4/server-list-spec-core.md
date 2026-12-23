@@ -1,8 +1,9 @@
 # v0.4 slice 3, core spec: rules, wire and cards (steps L1 and L2)
 
-Status: spec, no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). "v0.3" means
-`2a3d823`, the last commit before slice 1. The signer and client specs (storage, `/servers`, the servers page, the CLI)
-build on section 6. Plan section 9 says which step owns which file.
+Status: step L1 is built (section 1, the pure rules of 2.7, their types), the rest has no code yet. Code read at
+`564741a`. The rules come from `server-list-plan.md` ("the plan"). "v0.3" means `2a3d823`, the last commit
+before slice 1. The signer and client specs (storage, `/servers`, the servers page, the CLI) build on section 6. Plan
+section 9 says which step owns which file.
 
 ## 1. The rules package
 `src/serverlist`: pure, no clock, no files. It imports `approvalplan` and `sigwire`. Only the signers call it. Payload,
@@ -22,7 +23,7 @@ works out goes in through `FreezeInputs`, as for transfer keys (`src/approvalpla
   has 1..32 lines, a list up to 1024 entries. Requests keep the looser `ValidFingerprint` (`bounds.go:196-199`).
 - **Look-alike:** two different names whose folded forms are equal. Folding, in this order: lower case; drop `.` `_` `@`
   `-` `:`; `0`→`o`; `1` `i`→`l`; `5`→`s`; `8`→`b`; `2`→`z`; `rn`→`m`; `vv`→`w`. So `web1`, `web-1` and `web.1` warn,
-  `web-1` and `web-2` don't. It never refuses.
+  `web-1` and `web-2` don't. It never refuses. A line is compared with the names on the list, not with other lines.
 - Tests: `TestServerEntryBounds`, `TestServerNameGrammar`, `TestListValidateUnique`, `TestLooksLike`.
 ### 1.3 Lookup
 `Lookup` takes the list and the targets of one request. A target is a signed step, a grant, one end of a transfer, or a
@@ -33,8 +34,11 @@ key registration; never an unsigned read. While the rule is off it returns nothi
 4. No match: `server_not_enrolled`. An empty fingerprint never matches.
 5. Otherwise: the names of all matches, and the client's name (`CalledAs`) if it is none of them.
 - The comparison uses the raw name. An older request can carry any bytes as a name, so in `CalledAs` each byte that an
-  alias can't hold (`bounds.go:221-223`) becomes `?`, and it is cut to 64 bytes.
-- One failure refuses the request; the refusal names every target that failed, mismatches first.
+  alias can't hold (`bounds.go:221-223`) becomes `?`, and it is cut to 64 bytes. A target without a name sets none.
+- `ReadOnly` is set if any of the matches is read-only. A target's `Step` is the step's number, 1 and 2 for the ends of
+  a transfer, 0 for a grant or a key registration.
+- One failure refuses the request; the refusal names every target that failed, mismatches first. A request without any
+  target is refused too: there is nothing to check.
 - `ByFingerprint` is set when the signature will be v1 or names no account: a step without `mint_at_pickup`; updates and
   removals on every path (`src/sigwire/context.go:165-179`); a grant without `resolved_user`
   (`src/approvalplan/plan.go:86-97`); the older `sign` and `register_xfer_key`. A key set step matches with the account,
@@ -58,21 +62,26 @@ and the account. `byName` is the entry with that name.
 | found | another entry | card refused: the server is listed as X, and the name belongs to another server |
 - `host_keys`: some fingerprints were added or removed. `host_key`: none is left. `was` is the replaced entry.
   `shares_key_with`: a fingerprint is also under another account, on the list or on this card.
+- A line whose name is on the list in another case takes the list's spelling, so that is no change. `was` is left out if
+  nothing in the entry changes.
 - **Suspicious:** `host_key`, `renamed`, `host_keys`, `shares_key_with`, `looks_like`, and two effects on transfer keys
   (2.7): `uses` under another label, and `drops`.
 - A clone with a listed machine's key and account looks like a rename. The card says what to do; the client leaves such
   a line out if `servers.json` still has both names.
 - **Conflicts between lines refuse the whole card** (`enroll_refused`, naming the lines): the same name twice; a shared
-  fingerprint with the same account; two lines that touch one entry. Also refused: a line that matches two entries, a
-  list over 1024, and a card that changes nothing and doesn't turn the rule on. An effect on transfer keys (2.7) is a
-  change too.
+  fingerprint with the same account; two lines that touch one entry; two accounts with one fingerprint whose effects
+  (2.7) leave different transfer keys under it, as only one pair can be saved. Also refused: a line that matches two
+  entries, a list over 1024, and a card that changes nothing and doesn't turn the rule on. An effect on transfer keys
+  (2.7) is a change too.
 - Tests: `TestEnrollChanges` (each row), `TestEnrollLineConflicts`, `TestEnrollNothingToDo`, `TestEnrollClone`.
 ### 1.5 "The list still says what the card showed"
 - While the rule is on, the plan carries `server_check`: per target the names shown, and one digest over each target's
   matching entries in order (name, account, `read_only`, fingerprints). It is SHA-256 over `sshgate-server-check-v1\0`
-  and the canonical JSON. The address and the reported facts are left out: they allow nothing.
+  and the canonical JSON: one array per target, of `{"name","account","read_only","fingerprints"}`. The address and the
+  reported facts are left out: they allow nothing.
 - `Holds` looks the targets up again. A refusal or another digest means that the approval no longer holds. A plan
-  without `server_check` dates from when the rule was off. It holds only while it is off: turning it on ends it.
+  without `server_check` dates from when the rule was off. It holds only while it is off: turning it on ends it. So an
+  approval also ends when the client's name for a server becomes another server's, or when an unlisted one is enrolled.
 - After each change of the list the signer runs `Holds` over its open records. It ends those that fail: revoke if
   approved, admin cancel if pending, in the name of the operator whose tap changed the list.
 - `Holds` runs again before every signature and before a stored one leaves again (`pkg/signerkit/daemon.go:740`,
@@ -182,7 +191,9 @@ server_list_unusable: the signer can't read its server list, so it signs nothing
 client_too_old: this client is too old for the signer's server list. Nothing was signed. A person must update it.
 enroll_refused: web-1, web-2 have the same host key and account. Give one its own host keys, or enroll only one.
 ```
-- Several: `db-2, db-3 are not on …`. Names that don't fit become `and 4 more`. A name outside the grammar: `command 2`.
+- Several: `db-2, db-3 are not on …`. Names that don't fit become `and 4 more`. A name outside the grammar: `command 2`,
+  or `this server` for step 0. The command names every server, or none if one doesn't fit or is outside the grammar.
+- Both kinds: `server_name_mismatch: staging is another server on the signer's list, db-2 is not on it. A person …`.
 - **v2:** code `invalid_request` with this text. Today both signers send only the bare code
   (`daemon_approvals.go:699-700`, `approvals_v2_handlers.go:46`). Only the type `Refusal` adds a text, and its only
   request text is names in the list grammar.
@@ -214,6 +225,9 @@ carry somebody else's keys, or old ones.
 | no | one pair | `uses`: that pair under every fingerprint, labelled with the list name |
 | no | different pairs | `drops`: none is kept; `sshgate xfer-register` brings the right one back |
 | no | one pair, under every fingerprint, labelled as an entry that has it; the server is listed | nothing |
+
+- "An entry that has it" means the list after the card, so a rename moves the label too. `xfer_label` is set only if a
+  label isn't the line's name, in the form of `CalledAs`; an empty label becomes `?`.
 - **The older `register_xfer_key`** stays for `xfer-register` and `xfer-rotate`. While the rule is on, it saves the keys
   in one write under every fingerprint of the matching entries. The label is the client's if it is one of the matching
   names, else the first match. While the rule is off, it writes one fingerprint and the client's label, as today.
@@ -360,10 +374,12 @@ type ServerCheck struct { Targets []CheckedServer; Digest string } // a field of
 type EnrollOutcome struct { State, Reason string; At time.Time } // o: Reason
 // Enrollment *EnrollOutcome: a field of R1Header, Summary (o in both) and Answer
 type EnrollDone struct { Applied bool; Reason string } // a core Command. AdminCancel gets an optional Reason
-type Refusal struct { Name, Text string } // an error; unwraps to a *CodeError with invalid_request
-func ValidServerName(s string) bool // ServerEntry and List get Validate() error
+type Refusal struct { Name, Text string } // an error, "Name: Text"; unwraps to a *CodeError with invalid_request
+func RefuseListChanged() *Refusal // also RefuseListUnusable and RefuseClientTooOld: the fixed texts of 2.6
+func ValidServerName(s string) bool // ServerEntry, EnrollServer (with its keys) and List get Validate() error
+func CalledAs(raw string) string // the client's name in the form of 1.3
 func ParseRefusal(message string) (name string, ok bool)
-// src/serverlist (ap is approvalplan). Every error is an *ap.Refusal
+// src/serverlist (ap is approvalplan). Every error is an *ap.Refusal, except that of List.Validate (for the log)
 type List struct { On bool; Entries []ap.ServerEntry } // sorted by lower-case name
 type Target struct { Step int; Name, Account, Fingerprint string; ByFingerprint, RemovesGate bool }
 type XferKeys struct { Label, BoxPub, IDPub string }
@@ -374,7 +390,7 @@ func SignTargets(l List, in []ap.LegacySignInput) ([]Target, error) // rule on: 
 func Lookup(l List, targets []Target) (*ap.ServerCheck, error) // nil, nil only while the rule is off
 func Holds(l List, was *ap.ServerCheck, targets []Target) error
 func Enroll(l List, req ap.EnrollServers, keys Keys, recent []Target, open []OpenRecord) (
-	card ap.EnrollServers, after List, err error) // recent: approved only, newest first
+	card ap.EnrollServers, after List, err error) // recent: approved only, newest first. Reads the client's fields of req
 func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, nameTaken, differs, moved bool) // 2.4
 func Fingerprints(l List, fingerprint string) []string // all those of the entries that have it (2.7)
 func SameEffect(card, now ap.EnrollServers) bool // also: func Suspicious(e ap.EnrollEffect) bool
