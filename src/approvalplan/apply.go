@@ -572,14 +572,16 @@ func (c *change) vote(v CastVote, hosted bool) Answer {
 	case ApprovalApproved:
 		c.decide(ApprovalApproved, vote.TS, strings.Join(ApprovingOperators(p, h.Votes)[:p.RequiredApprovals], ","), "")
 	case ApprovalDenied:
-		c.decide(ApprovalDenied, vote.TS, firstEligibleDeny(p, h.Votes), "")
+		c.decide(ApprovalDenied, vote.TS, firstDeny(h.Votes), "")
 	}
 	return Answer{}
 }
 
-func firstEligibleDeny(p Policy, votes []Vote) string {
+// firstDeny names who denied. It must skip no deny that tally counts, or the
+// decision would have an empty decided_by and the vote would fail.
+func firstDeny(votes []Vote) string {
 	for _, v := range votes {
-		if v.Decision == VoteDeny && (p.AllowSelfApprove || v.Operator != p.Requester) {
+		if v.Decision == VoteDeny {
 			return v.Operator
 		}
 	}

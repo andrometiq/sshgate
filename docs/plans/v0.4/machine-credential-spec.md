@@ -1,7 +1,7 @@
 # v0.4 slice 3, machine credential spec: one key per machine on the hosted signer
 
-Status: spec, no code yet; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It lands first and
-takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`, `sqlitestore/`,
+Status: M1 built, the rest is spec; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It lands first
+and takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`, `sqlitestore/`,
 `policystore/`, `store/` are in `pkg/signerkit/`, `approvalplan/` and `approvalwire/` in `src/`; `main.go` is in
 `src/signer-server/cmd/sshgate-signer-server/`; `deploy.sh` and `README.md` are that program's.
 
@@ -94,17 +94,21 @@ All share 4096 requests with details and 200,000 rows, so one stolen token could
 - **It is read from `MachineClients` on both planes,** never through the store interface, where a missing method would
   switch the rule off silently. A failed read refuses the vote. A name without a row has no owner.
 - v2: `setOwner` fills `VoteFlags` in each transaction (`hosted/human_handlers.go:1359,1426`, `ApprovalV2Engine.Vote`,
-  `hosted/approvals_v2_engine.go:512-531`). `tally` skips approvals only (`decide.go:58-78`), and `firstEligibleDeny`
-  returns the first deny of all (`approvalplan/apply.go:580-587`): otherwise that vote fails with an empty `decided_by`.
+  `hosted/approvals_v2_engine.go:512-531`). `tally` skips approvals only (`decide.go:58-78`), and `firstDeny` (was
+  `firstEligibleDeny`) returns the first deny of all (`approvalplan/apply.go:580-587`): otherwise that vote fails with an
+  empty `decided_by`.
+- **`VoteRoom` keeps two places free, not one, when the owner isn't the client's name:** turning self-approval off can
+  then take away two approvals that counted, and the record must still hold the whole quorum.
 - v1: `SubmitVote` reads it before `PrepareVote` (`hosted/approval_engine.go:145`), so a failed read records nothing.
   `Decide` skips approvals only (`hosted/approval.go:111-122`); `ApprovingOperators` also skips the owner (`:151-157`).
 - **The page says it,** or they would spend their one vote. Both detail answers carry `viewer_approval_ignored` for
   these two, unless self-approval is allowed. `request.js` then disables Approve and says: `This is your own machine.
   Another operator must approve; you can deny.` `buildTally` (`hosted/human_handlers.go:885-908`) counts approvals with
   `ApprovingOperators`, so "1 of 2" leaves such a vote out.
-- Tests: `TestOwnerApprovalDoesNotCount` and `TestOwnerDenyCounts` (v1 and v2, owner and same name, `decided_by`, a
-  second machine, an old request), `TestOwnerReadFailureRefusesVote` (v1, v2, `Vote`), `TestOwnerNeverLoosens` (random
-  votes), `TestLocalVotesUnchanged`, `TestOwnVoteHint` (v1, v2, both counts), `approvals.test.js`.
+- Tests: `TestVoteRoomWithOwner`, `TestOwnerApprovalDoesNotCount` and `TestOwnerDenyCounts` (v1 and v2, owner and same
+  name, `decided_by`, a second machine, an old request), `TestOwnerReadFailureRefusesVote` (v1, v2, `Vote`),
+  `TestOwnerNeverLoosens` (random votes), `TestLocalVotesUnchanged`, `TestOwnVoteHint` (v1, v2, both counts),
+  `approvals.test.js`.
 
 ## 6. Commands on the signer's machine
 Beside `--clear-totp-lock` (`main.go:131,249-257`), run as the service account, safe while the service runs:
@@ -225,7 +229,7 @@ first, left out here. `sum` is a token's hash in lower-case hex.
 ```go
 var ErrClientRevoked = errors.New("store: machine client revoked or its key replaced") // store/store.go
 var ErrRequesterRevoked = errors.New("policy store: requester is revoked") // policystore/model.go
-var ErrCredentialRefused = errors.New("approvalwire: hosted signer refused the credential") // wraps ErrTransport
+var ErrCredentialRefused = fmt.Errorf("%w: the hosted signer refused the credential", ErrTransport) // approvalwire
 type MachineClient struct { ID, Owner, RevokedBy string; CreatedAt, TokenAt time.Time; RevokedAt *time.Time
 	FromKeyFile, FirstKey bool; Open int } // Owner is the one to show
 type MachineClientImport struct { Added, KeyReplaced, Revoked bool; Owner string }
@@ -263,11 +267,13 @@ and `MachineClient *MachineClientAudit` in `signerkit.AuditCall` (`client_id`, `
 `hosted/approvals_v2_{engine,handlers,worker,legacy}.go`, `{request,pending,audit}.js`, the page menus, `main.go`,
 `deploy.sh` (closing text), `README.md`, `docs/THREAT-MODEL.md`, the local signer's `main.go` (log line).
 - The plan's section 9 wants this step's edits to `approvalplan/` and `approvalwire/` first, in one commit: that is M1.
-  In `apply.go` only `firstEligibleDeny` changes. The server list's step L4 uses `endRecord`.
-- **Frozen tests that pin the ignored deny,** changed by name in M1: `TestEffectivePolicy`
-  (`approvalplan/decide_test.go:103-111`), `TestDecide_Matrix`, row "requester deny ignored under veto"
-  (`hosted/approval_test.go:126-132`), and `TestApprovalV2EffectiveVotePolicy`
-  (`hosted/approvals_v2_mutations_test.go:117-127`; its Clock check then needs a record of its own).
+  In `apply.go` only `firstEligibleDeny` changes. M1's code stays inside those two packages, so v1's rule
+  in `hosted/approval.go` comes with M3, and until then v1 still ignores the requester's deny. The server list's step L4
+  uses `endRecord`.
+- **Frozen tests that pin the ignored deny,** changed by name. In M1: `TestEffectivePolicy`
+  (`approvalplan/decide_test.go:103-111`) and `TestApprovalV2EffectiveVotePolicy`
+  (`hosted/approvals_v2_mutations_test.go:117-127`; its Clock check then needs a record of its own). In M3:
+  `TestDecide_Matrix`, row "requester deny ignored under veto" (`hosted/approval_test.go:126-132`).
 - **Tests that know the last migration,** changed in M2: three insert version 12 as "a future version" and must insert
   `max(version)+1` (`sqlitestore/policy_migration_test.go:171`, `sqlitestore/totp_lockout_test.go:684`, also in its
   text, `clear_totp_lock_test.go:213`). `TestMigration9UpgradeCascadeWayBack` (`sqlitestore/migration9_test.go:23`) must
@@ -278,11 +284,12 @@ and `MachineClient *MachineClientAudit` in `signerkit.AuditCall` (`client_id`, `
 - `README.md:216-221,255` says: one shared key, matching `client_id`.
 
 ## 13. Build steps
-1. **M1. Shared types.** `approvalplan/{decide,apply,live}.go`, `approvalwire/`, `hosted/approval.go`: the owner and the
-   counting deny in both `Decide`s, with the three frozen tests. The pure tests of 5.
+1. **M1. Shared types.** `approvalplan/{decide,apply,live}.go`, `approvalwire/`: the owner and the counting deny in v2's
+   `Decide`, `Requester` in `ap.Live`, `ErrCredentialRefused`, two of the frozen tests. The pure v2 tests of 5.
 2. **M2. Store.** Migration 12, `machine_clients.go`, v1 insert, `CreateUser`, policy vote, migration tests. Tests of 2.
 3. **M3. Machine plane.** Import, token check, own requests only, limits, shares, revocation checks, sweep, owner in the
-   votes, audit rows, policy plane. Tests of 3, 4, 5, 7.2, audit rows of 8. It is the trust boundary: two fresh reviews.
+   votes, v1's `Decide` (`hosted/approval.go`) with its frozen test, audit rows, policy plane. Tests of 3, 4, 5, 7.2,
+   audit rows of 8. It is the trust boundary: two fresh reviews.
 4. **M4. Program.** The field, start-up lines, three commands, `deploy.sh`, `README.md`. Tests of 6.
 5. **M5. Page and names.** `/ui/clients`, revoke, the owner's hint, names. Tests of 7.1, the rest of 5 and 8.
 6. **M6. The machine's log line, the threat model, the tests of 9,** and one deliberate fault per rule: skip the check

@@ -36,9 +36,11 @@ func (s LiveState) Valid() bool {
 
 // Live is the pure live-authority view of one approved, still-live record
 // (SA-6.7, v0.4 SLC-9). Callers apply pure Clock(rec, now, epoch) in memory
-// first and commit nothing.
+// first and commit nothing. Requester is the stored client on a hosted signer;
+// a local one serves only its own machine and leaves it empty.
 type Live struct {
 	RecordHandle       string        `json:"record_handle"`
+	Requester          string        `json:"requester,omitempty"`
 	Kind               Kind          `json:"kind"`
 	Aliases            []string      `json:"aliases"`
 	Headline           string        `json:"headline"`
@@ -99,12 +101,17 @@ func LiveEntry(rec R1, now Now, s Settings, grantLive bool) (Live, bool) {
 	default:
 		return Live{}, false
 	}
+	requester := ""
+	if s.Hosted {
+		requester = h.Principal
+	}
 	timeLeft := expiresAt.Sub(now.Wall)
 	if timeLeft < 0 {
 		timeLeft = 0
 	}
 	return Live{
 		RecordHandle:       RecordHandle(RecordKeyOf(h, s.Hosted)),
+		Requester:          requester,
 		Kind:               h.Kind,
 		Aliases:            liveAliases(rec),
 		Headline:           liveHeadline(rec),

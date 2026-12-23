@@ -174,6 +174,33 @@ func TestGoldenHostedResponses(t *testing.T) {
 	}
 }
 
+// Only a 401 that is no approvals envelope says the credential was refused,
+// and it stays an ErrTransport for callers that know only that.
+func TestClassifyHostedCredentialRefused(t *testing.T) {
+	_, notFound, _ := approvalwire.MarshalHostedResponse(approvalwire.KindGet, refusal(approvalplan.CodeNotFound))
+	const unauthorized = `{"error":"unauthorized"}` + "\n"
+	for _, kind := range []string{approvalwire.KindSubmit, approvalwire.KindGet, approvalwire.KindList, approvalwire.KindWait, approvalwire.KindClaim, approvalwire.KindReport, approvalwire.KindSigningKeys} {
+		for contentType, body := range map[string]string{"application/json": unauthorized, "text/plain": "Unauthorized\n", "": ""} {
+			_, err := approvalwire.ClassifyHostedResponse(kind, 401, contentType, []byte(body))
+			if !errors.Is(err, approvalwire.ErrCredentialRefused) || !errors.Is(err, approvalwire.ErrTransport) {
+				t.Errorf("%s 401 %q: %v; want ErrCredentialRefused and ErrTransport", kind, contentType, err)
+			}
+		}
+	}
+	for _, status := range []int{400, 403, 404, 429, 500, 502, 503} {
+		_, err := approvalwire.ClassifyHostedResponse(approvalwire.KindGet, status, "application/json", []byte(unauthorized))
+		if err == nil || errors.Is(err, approvalwire.ErrCredentialRefused) {
+			t.Errorf("HTTP %d: %v; want an error other than ErrCredentialRefused", status, err)
+		}
+	}
+	if _, err := approvalwire.ClassifyHostedResponse(approvalwire.KindGet, 401, "application/json", notFound); err == nil || errors.Is(err, approvalwire.ErrTransport) {
+		t.Errorf("an envelope with a 401: %v; want a malformed-response error", err)
+	}
+	if errors.Is(approvalwire.ErrTransport, approvalwire.ErrCredentialRefused) {
+		t.Error("every transport error reads as a refused credential")
+	}
+}
+
 // TestClassifyHostedResponse covers E69 and E21's hosted answers.
 func TestClassifyHostedResponse(t *testing.T) {
 	_, busy, _ := approvalwire.MarshalHostedResponse(approvalwire.KindClaim, refusal(approvalplan.CodeBusy))
