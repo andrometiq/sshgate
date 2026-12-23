@@ -21,7 +21,7 @@ const (
 	ApprovalWaitGrace          = 10 * time.Second
 )
 
-// ApprovalClient speaks the six v2 approval kinds to the local signer socket.
+// ApprovalClient speaks the v2 approval kinds to the local signer socket.
 // It talks only to the local socket: a hosted signer is reached through the
 // local daemon's proxy, never over HTTP from the MCP.
 //
@@ -119,6 +119,19 @@ func (c *ApprovalClient) Report(ctx context.Context, requestID, planHash string,
 	}
 	_, err := c.call(ctx, approvalwire.KindReport, req, c.callTimeout())
 	return err
+}
+
+// SigningKeys asks which keys the signer has. Only the key rotation of the CLI
+// calls it. A signer that is too old is approvalwire.ErrSignerIncompatible: the
+// hosted server if the error is also an *approvalwire.WireError, otherwise the
+// local daemon. A not_found refusal means that this account may not ask.
+func (c *ApprovalClient) SigningKeys(ctx context.Context) (approvalwire.SigningKeys, error) {
+	req := approvalwire.SigningKeysRequest{ApprovalProto: approvalwire.Proto, Kind: approvalwire.KindSigningKeys}
+	resp, err := c.call(ctx, approvalwire.KindSigningKeys, req, c.callTimeout())
+	if err != nil {
+		return approvalwire.SigningKeys{}, err
+	}
+	return *resp.SigningKeys, nil
 }
 
 func (c *ApprovalClient) callTimeout() time.Duration {

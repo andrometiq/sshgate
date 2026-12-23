@@ -144,6 +144,7 @@ func localRequests(t testing.TB) map[string]any {
 		"wait":            approvalwire.WaitRequest{ApprovalProto: 1, Kind: approvalwire.KindWait, RequestIDs: []string{idOne, idTwo}, WaitSeconds: 55},
 		"claim":           approvalwire.ClaimRequest{ApprovalProto: 1, Kind: approvalwire.KindClaim, RequestID: idOne, ClaimToken: tokenAHex, PlanHash: planHash},
 		"report":          approvalwire.ReportRequest{ApprovalProto: 1, Kind: approvalwire.KindReport, RequestID: idOne, ClaimToken: tokenAHex, PlanHash: planHash, Report: report()},
+		"signing-keys":    approvalwire.SigningKeysRequest{ApprovalProto: 1, Kind: approvalwire.KindSigningKeys},
 	}
 }
 
@@ -180,6 +181,8 @@ func localResponses() map[string]answer {
 		"claim-execution-reported":    {approvalwire.KindClaim, claim(approvalwire.ClaimAnswer{Status: approvalplan.ClaimExecutionReported, Class: approvalplan.ClassSucceeded})},
 		"claim-materialization-error": {approvalwire.KindClaim, claim(approvalwire.ClaimAnswer{Status: approvalplan.ClaimMaterializationError, Reason: approvalplan.MintReasonGrantNotLive})},
 		"report-ok":                   {approvalwire.KindReport, ok()},
+		"signing-keys":                {approvalwire.KindSigningKeys, signingKeysAnswer(approvalwire.SigningKeys{Active: keyOf("a", 32), Other: keyOf("b", 32), OtherSlot: "next", OtherPrivate: true})},
+		"signing-keys-restart":        {approvalwire.KindSigningKeys, signingKeysAnswer(approvalwire.SigningKeys{Active: keyOf("a", 32), Restart: true})},
 	}
 	for _, s := range []approvalplan.ClaimStatus{approvalplan.ClaimNotReady, approvalplan.ClaimDenied, approvalplan.ClaimCanceled, approvalplan.ClaimExpired, approvalplan.ClaimError} {
 		out["claim-"+strings.ReplaceAll(string(s), "_", "-")] = answer{approvalwire.KindClaim, claim(approvalwire.ClaimAnswer{Status: s})}

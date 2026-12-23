@@ -11,7 +11,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 )
 
-// HostedRoot is the hosted machine plane's approvals root. The six routes:
+// HostedRoot is the hosted machine plane's approvals root. The routes:
 //
 //	POST /v2/approvals                    submit  (HostedSubmitBody)
 //	GET  /v2/approvals/{id}               get     (HostedGetQuery)
@@ -19,6 +19,7 @@ import (
 //	POST /v2/approvals/wait               wait    (HostedWaitBody)
 //	POST /v2/approvals/{id}/claim         claim   (HostedClaimBody)
 //	POST /v2/approvals/{id}/report        report  (HostedReportBody)
+//	GET  /v2/approvals/signing-keys       keys    (HostedGetQuery)
 //
 // Every answer is a Response with the HTTP status HTTPStatus gives it.
 const HostedRoot = "/v2/approvals"
@@ -60,7 +61,8 @@ type HostedReportBody struct {
 	Report        Report `json:"report"`
 }
 
-// HostedGetQuery is the query of GET /v2/approvals/{id}.
+// HostedGetQuery is the query of GET /v2/approvals/{id} and of
+// GET /v2/approvals/signing-keys.
 type HostedGetQuery struct {
 	RequesterSub string
 }
@@ -137,6 +139,8 @@ func HostedRoute(kind, requestID string) (method, path string, err error) {
 		return http.MethodPost, HostedRoot + "/" + requestID + "/claim", nil
 	case KindReport:
 		return http.MethodPost, HostedRoot + "/" + requestID + "/report", nil
+	case KindSigningKeys:
+		return http.MethodGet, HostedRoot + "/signing-keys", nil
 	}
 	return "", "", fmt.Errorf("approvalwire: unknown kind %q", kind)
 }
@@ -344,7 +348,8 @@ func hostedStatusOf(resp Response) int {
 // its status must be HTTPStatus of its code (200 when ok). Then:
 //   - a non-envelope 404 (an older server: the policy plane's
 //     {"error":"not found"} or the mux's text 404) → ErrSignerIncompatible
-//     (E69); a not_found envelope stays a *WireError not_found;
+//     (E69); a not_found envelope stays a *WireError not_found, except for
+//     signing_keys_v2, where it too means an older server;
 //   - any other non-envelope answer, a 503 from a reverse proxy included →
 //     ErrTransport;
 //   - an envelope with the wrong status → a malformed-response error.
@@ -358,6 +363,9 @@ func ClassifyHostedResponse(kind string, status int, contentType string, body []
 	}
 	if want := hostedStatusOf(resp); status != want {
 		return Response{}, fmt.Errorf("approvalwire: hosted %s answered HTTP %d with an envelope that needs %d", kind, status, want)
+	}
+	if lacksSigningKeys(kind, resp) {
+		return Response{}, fmt.Errorf("%w: the hosted signer-server is older than %s", ErrSignerIncompatible, kind)
 	}
 	if !resp.OK {
 		return resp, resp.Error

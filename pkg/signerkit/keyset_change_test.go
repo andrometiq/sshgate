@@ -394,7 +394,7 @@ func TestKeysetSigningKeysReport(t *testing.T) {
 		if got, want := string(raw), fill.Replace(tc.json); got != want {
 			t.Errorf("%s: JSON %s, want %s", name, got, want)
 		}
-		if got, want := reported.String(), fill.Replace(tc.line); got != want {
+		if got, want := service.SigningKeysLine(), fill.Replace(tc.line); got != want {
 			t.Errorf("%s: line %q, want %q", name, got, want)
 		}
 	}

@@ -88,6 +88,8 @@ type Server struct {
 	voteMACKey       [32]byte
 	mux              *http.ServeMux
 	approvalsMachine http.Handler
+	// signingKeys answers signing_keys_v2; StartApprovals sets it.
+	signingKeys func() (signerkit.SigningKeys, error)
 
 	// machineAttached guards AttachMachine against a double-attach — the
 	// machine plane's counterpart to the s.Human != nil guard in

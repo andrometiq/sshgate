@@ -1,5 +1,5 @@
-// Package approvalwire is the v2 approval wire: the six local socket kinds
-// (approval_{submit,get,list,wait,claim,report}_v2), the hosted
+// Package approvalwire is the v2 approval wire: the local socket kinds
+// (approval_{submit,get,list,wait,claim,report}_v2 and signing_keys_v2), the hosted
 // /v2/approvals routes, the one response envelope both share, and the typed
 // errors their callers classify answers by.
 //
@@ -14,5 +14,6 @@
 // The package imports approvalplan and the standard library only, so the MCP,
 // the local daemon and the hosted server share one definition without
 // importing each other. Every shape is frozen by the goldens in testdata/;
-// changing one needs a new approval_proto, never an edit in place.
+// changing one needs a new approval_proto, never an edit in place. A new kind
+// with its own answer field is no such change: an older peer refuses the kind.
 package approvalwire

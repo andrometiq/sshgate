@@ -9,3 +9,4 @@ route approval_list_v2 GET /v2/approvals
 route approval_wait_v2 POST /v2/approvals/wait
 route approval_claim_v2 POST /v2/approvals/a2_AAAAAAAAAAAAAAAAAAAAAA/claim
 route approval_report_v2 POST /v2/approvals/a2_AAAAAAAAAAAAAAAAAAAAAA/report
+route signing_keys_v2 GET /v2/approvals/signing-keys

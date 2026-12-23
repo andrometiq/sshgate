@@ -505,11 +505,7 @@ func runContext(parent context.Context, args []string) int {
 		logf("policy authority temporarily unavailable after startup recovery: %v (ordinary signing remains available)", err)
 	}
 	if cfg.Backend.Type != "hosted" { // there, the server's key signs
-		if keys, err := svc.SigningKeys(); err != nil {
-			logf("signing keys: %v", err)
-		} else {
-			logf("%s", keys)
-		}
+		logf("%s", svc.SigningKeysLine())
 	}
 	runtime, err := attachApprovals(svc, bk, cfg, audit, redactRules, store)
 	store = nil // attachApprovals owns it on every path

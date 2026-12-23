@@ -20,7 +20,7 @@ type HostedApprovalResponse struct {
 	RetryAfter string
 }
 
-// RequestApproval sends one machine-plane request. request is one of the six
+// RequestApproval sends one machine-plane request. request is one of the
 // approvalwire local request values. The forwarder supplies requesterSub from
 // peer credentials; a direct bearer client may use the empty namespace.
 // Timeout bounds each call (60 seconds by default), including response reads.
@@ -38,6 +38,9 @@ func (h *HostedServerBackend) RequestApproval(ctx context.Context, requesterSub 
 		body = approvalwire.HostedSubmitBody{ApprovalProto: r.ApprovalProto, RequesterSub: requesterSub, Draft: r.Draft}
 	case approvalwire.GetRequest:
 		kind, id = r.Kind, r.RequestID
+		query, err = (approvalwire.HostedGetQuery{RequesterSub: requesterSub}).Encode()
+	case approvalwire.SigningKeysRequest:
+		kind = r.Kind
 		query, err = (approvalwire.HostedGetQuery{RequesterSub: requesterSub}).Encode()
 	case approvalwire.ListRequest:
 		kind = r.Kind

@@ -55,6 +55,7 @@ func TestHostedApprovalRoutes(t *testing.T) {
 		{"wait", "POST", "/wait", "", "body-wait.json", "wait-ok"},
 		{"claim", "POST", "/a2_AAAAAAAAAAAAAAAAAAAAAA/claim", "", "body-claim.json", "claim-signatures"},
 		{"report", "POST", "/a2_AAAAAAAAAAAAAAAAAAAAAA/report", "", "body-report.json", "report-ok"},
+		{"signing-keys", "GET", "/signing-keys", "requester_sub=local-uid%3A1000", "", "signing-keys"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -103,7 +104,10 @@ func TestHostedApprovalRefusals(t *testing.T) {
 	for _, kind := range aw.Kinds {
 		for _, code := range []ap.Code{ap.CodeBusy, ap.CodeStorageUncertain, ap.CodeNotFound, ap.CodeConflict, ap.CodeQueueFull} {
 			t.Run(kind+"/"+string(code), func(t *testing.T) {
-				names := map[string]string{aw.KindSubmit: "submit-write", aw.KindGet: "get", aw.KindList: "list-first", aw.KindWait: "wait", aw.KindClaim: "claim", aw.KindReport: "report"}
+				names := map[string]string{aw.KindSubmit: "submit-write", aw.KindGet: "get", aw.KindList: "list-first", aw.KindWait: "wait", aw.KindClaim: "claim", aw.KindReport: "report", aw.KindSigningKeys: "signing-keys"}
+				if kind == aw.KindSigningKeys && code == ap.CodeNotFound {
+					t.Skip("means an older server: TestSigningKeysOldHostedServer")
+				}
 				response := aw.ErrorResponse(code, "request refused")
 				status, b, err := aw.MarshalHostedResponse(kind, response)
 				if err != nil {

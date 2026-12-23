@@ -358,13 +358,15 @@ func runAs(args []string, euid int) int {
 		return 1
 	}
 	core, err := signerkit.New(signerkit.Config{
-		Signer: signingKey,
-		Audit:  transport,
+		Signer:         signingKey,
+		Audit:          transport,
+		SigningKeyPath: *signingKeyFile,
 	})
 	if err != nil {
 		logf("construct signing core: %v", err)
 		return 1
 	}
+	logf("%s", core.SigningKeysLine())
 
 	logger := log.New(transport, "signer-server: ", log.LstdFlags|log.Lmicroseconds)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)

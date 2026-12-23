@@ -111,16 +111,18 @@ func approvalClient() *ApprovalClient {
 	return &ApprovalClient{SocketPath: "/run/sshgate/test.sock"}
 }
 
-// allApprovalCalls runs each of the six methods once and returns its error.
+// allApprovalCalls runs each method once and returns its error.
 func allApprovalCalls(t *testing.T, ctx context.Context, c *ApprovalClient) map[string]error {
 	_, submitErr := c.Submit(ctx, writeDraft(t))
 	_, getErr := c.Get(ctx, approvalIDOne)
 	_, _, listErr := c.List(ctx, 50, "")
 	_, claimErr := c.Claim(ctx, approvalIDOne, approvalPlan, approvalToken)
 	reportErr := c.Report(ctx, approvalIDOne, approvalPlan, approvalToken, approvalReport())
+	_, keysErr := c.SigningKeys(ctx)
 	_, waitErr := c.Wait(ctx, []string{approvalIDOne}, time.Second) // last: its deadline may spend ctx
 	return map[string]error{
-		approvalwire.KindSubmit: submitErr, approvalwire.KindGet: getErr, approvalwire.KindList: listErr,
+		approvalwire.KindSigningKeys: keysErr,
+		approvalwire.KindSubmit:      submitErr, approvalwire.KindGet: getErr, approvalwire.KindList: listErr,
 		approvalwire.KindWait: waitErr, approvalwire.KindClaim: claimErr, approvalwire.KindReport: reportErr,
 	}
 }
@@ -261,8 +263,8 @@ func TestApprovalClientResponseLost(t *testing.T) {
 					t.Errorf("%s: %v; want ErrResponseLost only", kind, err)
 				}
 			}
-			if name == "eof after write" && d.dials != 6 {
-				t.Errorf("%d dials for 6 calls: the client retried", d.dials)
+			if name == "eof after write" && d.dials != 7 {
+				t.Errorf("%d dials for 7 calls: the client retried", d.dials)
 			}
 		})
 	}
@@ -335,8 +337,8 @@ func TestApprovalClientTypedRefusals(t *testing.T) {
 				}
 			}
 		}
-		if d.dials != 6 {
-			t.Errorf("%s: %d dials for 6 calls: the client retried", code, d.dials)
+		if d.dials != 7 {
+			t.Errorf("%s: %d dials for 7 calls: the client retried", code, d.dials)
 		}
 	}
 	installFakeDaemon(t, reply(frame(approvalplan.CodeNotFound)))
@@ -402,5 +404,39 @@ func TestApprovalClientUnreachableSocket(t *testing.T) {
 	}
 	if _, err := (&ApprovalClient{}).Get(context.Background(), approvalIDOne); err == nil {
 		t.Fatal("an empty SocketPath dialed")
+	}
+}
+
+func TestApprovalClientSigningKeys(t *testing.T) {
+	d := installFakeDaemon(t, reply(wireGolden(t, "response-signing-keys.json")))
+	keys, err := approvalClient().SigningKeys(context.Background())
+	if err != nil || keys.Active == "" || keys.Other == "" || keys.OtherSlot != "next" || !keys.OtherPrivate || keys.Restart {
+		t.Fatalf("%+v, %v", keys, err)
+	}
+	if want := strings.TrimSuffix(string(wireGolden(t, "request-signing-keys.json")), "\n"); len(d.requests) != 1 || strings.TrimSuffix(string(d.requests[0]), "\n") != want {
+		t.Errorf("requests %q, want %s", d.requests, want)
+	}
+}
+
+// TestSigningKeysOldSigner: both answers of an older signer are
+// ErrSignerIncompatible, and the WireError tells which side is old.
+func TestSigningKeysOldSigner(t *testing.T) {
+	const kind = approvalwire.KindSigningKeys
+	refusals := string(wireGolden(t, "refusals.jsonl"))
+	for name, tc := range map[string]struct {
+		frame        []byte
+		incompatible bool
+		wire         bool
+	}{
+		"old daemon":        {[]byte(`{"request_id":"` + kind + `","status":"error","error":"unsupported kind \"` + kind + `\"","proto_version":1}` + "\n"), true, false},
+		"old hosted server": {wireGolden(t, "response-signer-incompatible.json"), true, true},
+		"account refused":   {[]byte(strings.SplitAfter(refusals[strings.Index(refusals, `{"approval_proto":1,"ok":false,"error":{"code":"not_found"`):], "\n")[0]), false, true},
+	} {
+		installFakeDaemon(t, reply(tc.frame))
+		keys, err := approvalClient().SigningKeys(context.Background())
+		var wire *approvalwire.WireError
+		if err == nil || errors.Is(err, approvalwire.ErrSignerIncompatible) != tc.incompatible || errors.As(err, &wire) != tc.wire || keys != (approvalwire.SigningKeys{}) {
+			t.Errorf("%s: %+v, %v", name, keys, err)
+		}
 	}
 }

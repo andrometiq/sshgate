@@ -116,7 +116,7 @@ func (r ReportRequest) check() error {
 
 type checker interface{ check() error }
 
-// MarshalLocalRequest validates one of the six request types and returns its
+// MarshalLocalRequest validates one of the request types and returns its
 // frame: canonical JSON and one newline.
 func MarshalLocalRequest(req any) ([]byte, error) {
 	c, ok := req.(checker)
@@ -131,7 +131,7 @@ func MarshalLocalRequest(req any) ([]byte, error) {
 
 func isLocalRequest(req any) bool {
 	switch req.(type) {
-	case SubmitRequest, GetRequest, ListRequest, WaitRequest, ClaimRequest, ReportRequest:
+	case SubmitRequest, GetRequest, ListRequest, WaitRequest, ClaimRequest, ReportRequest, SigningKeysRequest:
 		return true
 	}
 	return false
@@ -139,7 +139,7 @@ func isLocalRequest(req any) bool {
 
 // DecodeLocalRequest strictly decodes one request frame (one trailing newline
 // allowed) into its typed value: SubmitRequest, GetRequest, ListRequest,
-// WaitRequest, ClaimRequest or ReportRequest. Every refusal is an
+// WaitRequest, ClaimRequest, ReportRequest or SigningKeysRequest. Every refusal is an
 // *approvalplan.CodeError the daemon can answer with: request_too_large over
 // MaxFrameBytes or approvalplan.MaxDraftBytes, otherwise invalid_request (an
 // unknown field such as requester_sub included) or the draft validator's code.
@@ -167,6 +167,8 @@ func DecodeLocalRequest(line []byte) (any, error) {
 		return decodeRequest[ClaimRequest](body)
 	case KindReport:
 		return decodeRequest[ReportRequest](body)
+	case KindSigningKeys:
+		return decodeRequest[SigningKeysRequest](body)
 	}
 	return nil, invalid("kind", "unknown kind %q", peek.Kind)
 }

@@ -17,7 +17,7 @@ import (
 // body as approval_proto.
 const Proto = 1
 
-// The six local socket kinds (E13). There is no vote or cancel kind: operator
+// The local socket kinds (E13). There is no vote or cancel kind: operator
 // actions stay on the human surfaces (K13).
 const (
 	KindSubmit = "approval_submit_v2"
@@ -26,10 +26,12 @@ const (
 	KindWait   = "approval_wait_v2"
 	KindClaim  = "approval_claim_v2"
 	KindReport = "approval_report_v2"
+
+	KindSigningKeys = "signing_keys_v2" // v0.4; an older signer does not serve it
 )
 
-// Kinds lists the six kinds in wire order.
-var Kinds = []string{KindSubmit, KindGet, KindList, KindWait, KindClaim, KindReport}
+// Kinds lists the kinds in wire order.
+var Kinds = []string{KindSubmit, KindGet, KindList, KindWait, KindClaim, KindReport, KindSigningKeys}
 
 // MaxFrameBytes bounds one local frame or hosted body in either direction,
 // newline included. It covers a draft at approvalplan.MaxDraftBytes, a Claim
@@ -103,7 +105,7 @@ func (e *WireError) Is(target error) bool {
 // {approval_proto:1, ok:true, …} or {approval_proto:1, ok:false, error:{…}}.
 // Which payload an ok answer carries depends on its kind: Submit and Get a
 // summary, List summaries and an optional next cursor, Wait summaries, Claim
-// a claim answer, Report nothing.
+// a claim answer, Report nothing, SigningKeys the signing keys.
 type Response struct {
 	ApprovalProto int                    `json:"approval_proto"`
 	OK            bool                   `json:"ok"`
@@ -112,6 +114,7 @@ type Response struct {
 	Summaries     []approvalplan.Summary `json:"summaries,omitempty"`
 	Claim         *ClaimAnswer           `json:"claim,omitempty"`
 	NextCursor    string                 `json:"next_cursor,omitempty"`
+	SigningKeys   *SigningKeys           `json:"signing_keys,omitempty"`
 }
 
 // ErrorResponse builds the refusal envelope for code. A code with a fixed
@@ -216,7 +219,7 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 		return fmt.Errorf("approval_proto %d; want %d", resp.ApprovalProto, Proto)
 	}
 	if !resp.OK {
-		if resp.Error == nil || resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" {
+		if resp.Error == nil || resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" || resp.SigningKeys != nil {
 			return errors.New("a refusal carries exactly one error and no payload")
 		}
 		if hosted && resp.Error.Code == approvalplan.CodeSignerIncompatible {
@@ -226,6 +229,9 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 	}
 	if resp.Error != nil {
 		return errors.New("an ok answer carries no error")
+	}
+	if (resp.SigningKeys != nil) != (kind == KindSigningKeys) {
+		return errors.New("signing_keys is carried by its own kind only, and always")
 	}
 	switch kind {
 	case KindSubmit, KindGet:
@@ -247,6 +253,11 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 		if resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" {
 			return errors.New("report answers no payload")
 		}
+	case KindSigningKeys:
+		if resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" {
+			return errors.New("signing_keys_v2 answers signing keys only")
+		}
+		return validateSigningKeys(*resp.SigningKeys)
 	}
 	return nil
 }

@@ -70,6 +70,9 @@ func approvalRoute(r *http.Request) (string, string) {
 	if len(parts) == 1 && parts[0] == "wait" && r.Method == http.MethodPost {
 		return aw.KindWait, ""
 	}
+	if len(parts) == 1 && parts[0] == "signing-keys" && r.Method == http.MethodGet {
+		return aw.KindSigningKeys, ""
+	}
 	if !ap.ValidRequestID(parts[0]) {
 		return "", ""
 	}
@@ -120,6 +123,17 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 			summary, getErr := engine.Get(r.Context(), key)
 			response.Summary = &summary
 			return response, getErr
+		}
+		if kind == aw.KindSigningKeys {
+			if _, err := aw.DecodeHostedGetQuery(r.URL.RawQuery); err != nil {
+				return response, err
+			}
+			if s.signingKeys == nil { // as a core without key files answers
+				return response, &ap.CodeError{Code: ap.CodeInvalidRequest}
+			}
+			keys, keysErr := s.signingKeys()
+			response.SigningKeys = &keys
+			return response, keysErr
 		}
 		q, decodeErr := aw.DecodeHostedListQuery(r.URL.RawQuery)
 		if decodeErr != nil {

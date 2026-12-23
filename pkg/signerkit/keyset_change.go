@@ -10,22 +10,19 @@ import (
 	"time"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/keyset"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // SigningKeys is what the CLI needs to plan a rotation. All of it is public.
-type SigningKeys struct {
-	Active       string `json:"active"`                  // standard base64, 32 bytes
-	Other        string `json:"other,omitempty"`         // the second key; a destroyed one stays named
-	OtherSlot    string `json:"other_slot,omitempty"`    // "next" or "old"
-	OtherPrivate bool   `json:"other_private,omitempty"` // Other can sign, so a set may include it
-	Restart      bool   `json:"restart,omitempty"`       // the key on disk is not Active; Other is then left out
-}
+type SigningKeys = approvalwire.SigningKeys
 
 // SigningKeys reads the key files anew. A locked signer still answers.
-func (s *Service) SigningKeys() (SigningKeys, error) {
-	files, restart, err := s.daemon.signingKeyFiles()
+func (s *Service) SigningKeys() (SigningKeys, error) { return s.daemon.signingKeys() }
+
+func (d *Daemon) signingKeys() (SigningKeys, error) {
+	files, restart, err := d.signingKeyFiles()
 	if err != nil {
 		return SigningKeys{}, err
 	}
@@ -35,20 +32,20 @@ func (s *Service) SigningKeys() (SigningKeys, error) {
 	}, nil
 }
 
-// String is the line that a signer logs at startup.
-func (k SigningKeys) String() string {
-	kid := func(text string) string {
-		public, _ := base64.StdEncoding.DecodeString(text)
-		return sigwire.KeyID(public)
+// SigningKeysLine is the line that a signer logs at startup.
+func (s *Service) SigningKeysLine() string {
+	files, restart, err := s.daemon.signingKeyFiles()
+	if err != nil {
+		return "signing keys: " + err.Error()
 	}
-	line := "signing key " + kid(k.Active) + " active"
-	if k.Other != "" {
-		line += "; " + kid(k.Other) + " in slot " + k.OtherSlot
-		if !k.OtherPrivate {
+	line := "signing key " + sigwire.KeyID(files.Active) + " active"
+	if files.Other != nil {
+		line += "; " + sigwire.KeyID(files.Other) + " in slot " + files.OtherSlot
+		if !files.OtherPrivate {
 			line += " (public half only)"
 		}
 	}
-	if k.Restart {
+	if restart {
 		line += "; the key on disk is another one or unusable"
 	}
 	return line
@@ -67,7 +64,7 @@ func (d *Daemon) signingKeyFiles() (files KeyFiles, restart bool, err error) {
 	}
 	active, err := d.activePublicKey()
 	if err != nil {
-		return KeyFiles{}, false, err
+		return KeyFiles{}, false, &ap.CodeError{Code: ap.CodeLifecycleUnavailable, Msg: err.Error()}
 	}
 	files, err = ReadKeyFiles(d.signingKeyPath)
 	if err != nil || !files.Active.Equal(active) {

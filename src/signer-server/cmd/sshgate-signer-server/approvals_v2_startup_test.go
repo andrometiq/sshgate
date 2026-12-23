@@ -91,7 +91,7 @@ func TestHostedProcessDiagnosticWiring(t *testing.T) {
 	if strings.Count(text, "os.Stderr") != 1 || !strings.Contains(text, "hosted.NewProcessAuditSink(os.Stderr)") {
 		t.Fatal("direct stderr writer on hosted process path")
 	}
-	for _, binding := range []string{"log.SetOutput(transport)", "fs.SetOutput(transport)", "log.New(transport,", "ErrorLog:", "Audit:  transport", "server.StartApprovals(database, core, transport, ordinary)", "defer func() { _ = srv.Close() }()"} {
+	for _, binding := range []string{"log.SetOutput(transport)", "fs.SetOutput(transport)", "log.New(transport,", "ErrorLog:", "Audit:          transport", "server.StartApprovals(database, core, transport, ordinary)", "defer func() { _ = srv.Close() }()"} {
 		if !strings.Contains(text, binding) {
 			t.Errorf("missing transport/lifecycle binding %s", binding)
 		}

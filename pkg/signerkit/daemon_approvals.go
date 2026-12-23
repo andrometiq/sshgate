@@ -675,6 +675,10 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 			err = &ap.CodeError{Code: ap.CodeNotFound}
 		case caller.runtime.config.Forwarder != nil:
 			response, err = caller.runtime.forward(ctx, caller.principal, request)
+		case meta.Kind == aw.KindSigningKeys: // needs no lifecycle engine
+			var keys SigningKeys
+			keys, err = d.signingKeys()
+			response = aw.Response{ApprovalProto: aw.Proto, OK: true, SigningKeys: &keys}
 		default:
 			var engine *lifecycle.Engine
 			engine, err = caller.runtime.Current()

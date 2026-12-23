@@ -249,7 +249,7 @@ func (s *Server) StartApprovals(database *sqlitestore.DB, core *signerkit.Servic
 	}
 	config := ApprovalV2Config{
 		Store: database, LegacyStore: database, Clock: elapsed.Real(),
-		Freezer: ordinaryFreezer{c.Validity}, SnapshotBuilder: ordinarySnapshot{},
+		Freezer: ordinaryFreezer{c.Validity, core.CheckKeysetJob}, SnapshotBuilder: ordinarySnapshot{},
 		Minter: ApprovalV2Minter{Core: core}, AuditSink: audit, Logger: s.Logger,
 		RequiredApprovals: s.RequiredApprovals, AssistTimeout: c.AssistTimeout,
 		Settings:    approvalplan.Settings{Hosted: true, Retention: c.Retention, MaxAge: c.MaxAge, ReportHorizon: c.ReportHorizon},
@@ -261,6 +261,7 @@ func (s *Server) StartApprovals(database *sqlitestore.DB, core *signerkit.Servic
 	}
 	engine, err := NewApprovalV2Engine(config)
 	if err == nil {
+		s.signingKeys = core.SigningKeys
 		err = s.AttachApprovals(engine)
 	}
 	if err == nil {
@@ -279,13 +280,19 @@ func (s *Server) StartApprovals(database *sqlitestore.DB, core *signerkit.Servic
 	return nil
 }
 
-type ordinaryFreezer struct{ validity time.Duration }
+type ordinaryFreezer struct {
+	validity    time.Duration
+	checkKeyset func(*approvalplan.CommandJob) error
+}
 
 func (f ordinaryFreezer) Freeze(ctx context.Context, draft approvalplan.ApprovalDraft, client, sub string, now time.Time) (approvalplan.ApprovalPlanV1, error) {
 	if err := ctx.Err(); err != nil {
 		return approvalplan.ApprovalPlanV1{}, err
 	}
 	if err := draft.Validate(); err != nil {
+		return approvalplan.ApprovalPlanV1{}, err
+	}
+	if err := f.checkKeyset(draft.CommandJob); err != nil {
 		return approvalplan.ApprovalPlanV1{}, err
 	}
 	validity := f.validity
