@@ -79,8 +79,8 @@ func (h *hosted) status() ap.ApprovalStatus {
 }
 
 // The effective vote policy (r5.4): N and the requester come from the
-// record, only the two flags from the caller, and sub_principal never
-// enters it.
+// record, only the two flags and the owner from the caller, and sub_principal
+// never enters it.
 func TestEffectivePolicy(t *testing.T) {
 	t.Parallel()
 	for _, sub := range []string{"", "local-uid:1000"} {
@@ -102,9 +102,10 @@ func TestEffectivePolicy(t *testing.T) {
 		}
 		h = newHosted(t, 1, sub)
 		h.vote(requester, ap.VoteDeny, ap.VoteFlags{DenyVeto: true})
-		if h.status() != ap.ApprovalPending {
-			t.Fatalf("sub %q: the requester's own deny vetoed", sub)
+		if d := h.rec.Header.Decision; d == nil || d.Status != ap.ApprovalDenied || d.DecidedBy != requester {
+			t.Fatalf("sub %q: the requester's own deny did not veto: %+v", sub, d)
 		}
+		h = newHosted(t, 1, sub)
 		h.vote(requester+"x", ap.VoteApprove, ap.VoteFlags{DenyVeto: true})
 		if h.status() != ap.ApprovalApproved {
 			t.Fatal("N=1 first counting approve did not decide")

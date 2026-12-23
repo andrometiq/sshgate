@@ -75,6 +75,10 @@ var (
 	// ErrTransport: a hosted answer other than 404 that is not an approvals
 	// envelope (a reverse proxy's 502/503, say). Transient, as today.
 	ErrTransport = errors.New("approvalwire: hosted answer is not an approvals envelope")
+	// ErrCredentialRefused: the hosted signer answered 401, so this machine's
+	// key is unknown, replaced or revoked. It is an ErrTransport too: a caller
+	// that knows only that one keeps treating the outcome as unknown.
+	ErrCredentialRefused = fmt.Errorf("%w: the hosted signer refused the credential", ErrTransport)
 )
 
 // WireError is a refusal on the wire: a code from approvalplan's closed set

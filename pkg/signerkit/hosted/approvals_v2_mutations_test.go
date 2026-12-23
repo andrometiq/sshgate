@@ -114,12 +114,14 @@ func TestApprovalV2EffectiveVotePolicy(t *testing.T) {
 			})
 		}
 	}
-	e, db, clock := approvalEngineFixture(t, false)
+	e, db, _ := approvalEngineFixture(t, false)
 	submitApproval(t, e, 1)
 	approvalVote(t, e, db, "client", ap.VoteDeny, ap.VoteFlags{DenyVeto: true})
-	if readApproval(t, db, 1).Record.Header.Decision != nil {
-		t.Fatal("self deny vetoed")
+	if d := readApproval(t, db, 1).Record.Header.Decision; d == nil || d.Status != ap.ApprovalDenied || d.DecidedBy != "client" {
+		t.Fatalf("self deny did not veto: %+v", d)
 	}
+	e, db, clock := approvalEngineFixture(t, false)
+	submitApproval(t, e, 1)
 	clock.Advance(ap.ValidityMin + time.Second)
 	a := approvalVote(t, e, db, "other", ap.VoteDeny, ap.VoteFlags{DenyVeto: true})
 	if a.Reason != "expired" || readApproval(t, db, 1).Record.Header.Decision.Status != ap.ApprovalExpired {

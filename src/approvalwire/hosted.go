@@ -350,6 +350,8 @@ func hostedStatusOf(resp Response) int {
 //     {"error":"not found"} or the mux's text 404) → ErrSignerIncompatible
 //     (E69); a not_found envelope stays a *WireError not_found, except for
 //     signing_keys_v2, where it too means an older server;
+//   - a non-envelope 401 (the signer checks the credential before any route)
+//     → ErrCredentialRefused, which is an ErrTransport too;
 //   - any other non-envelope answer, a 503 from a reverse proxy included →
 //     ErrTransport;
 //   - an envelope with the wrong status → a malformed-response error.
@@ -358,6 +360,9 @@ func ClassifyHostedResponse(kind string, status int, contentType string, body []
 	if !ok {
 		if status == http.StatusNotFound {
 			return Response{}, fmt.Errorf("%w: hosted %s answered a 404 that is not an approvals envelope", ErrSignerIncompatible, kind)
+		}
+		if status == http.StatusUnauthorized {
+			return Response{}, fmt.Errorf("%w: %s answered HTTP %d", ErrCredentialRefused, kind, status)
 		}
 		return Response{}, fmt.Errorf("%w: %s answered HTTP %d", ErrTransport, kind, status)
 	}
