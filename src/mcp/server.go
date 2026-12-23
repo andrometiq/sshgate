@@ -1212,9 +1212,9 @@ func formatAwaitApprovalsSummary(out tools.AwaitApprovalsOutput) string {
 		}
 		if item.ResultStatus != "" {
 			fmt.Fprintf(&b, " result_status=%s", item.ResultStatus)
-			if item.Hint != "" {
-				fmt.Fprintf(&b, " (%s)", item.Hint)
-			}
+		}
+		if item.Hint != "" {
+			fmt.Fprintf(&b, " (%s)", item.Hint)
 		}
 		for i, res := range item.Results {
 			fmt.Fprintf(&b, "\n    [%d] %s", i+1, res.Status)

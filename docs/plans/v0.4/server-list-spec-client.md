@@ -257,9 +257,11 @@ signer's sentence, which names the servers. It comes before any tap, so no looku
 - **Async jobs** end with the bare code `invalid_request` (core 2.6). The tool can't ask the lookup: the executor's
   answer names no servers (`src/executorwire/response.go`), and the signer has no record of a refused job. So
   `renderExecutorJob` fills the empty `hint` (`tools/await_approvals.go:58,312-315`): `The signer refused this request
-  and nothing ran. A server in it may be missing from the signer's list. Ask the user to run: sshgate servers check`.
+  and nothing ran. A server in it may be missing from the signer's list. Ask the user to run: sshgate servers check`. The
+  text of `await_approvals` shows a hint whatever the job's status is: such a job has no `result_status`.
 - Tests: `TestRefusalDenial`, `TestRefusalEveryTool` (each name), `TestRefusalBeatsTransferAdvice`,
-  `TestNetworkReadRefusal`, `TestAsyncRefusalHint`, `TestCanceledByListChange`, `TestRevokedTextNamesList`.
+  `TestNetworkReadRefusal`, `TestAsyncRefusalHint`, `TestAwaitApprovalsTextHasTheRefusalHint`,
+  `TestCanceledByListChange`, `TestRevokedTextNamesList`.
 
 ## 6. What stays, and the guard
 - **The 13 tools, their inputs and their output fields stay.** `list_servers` reads only the local registry
