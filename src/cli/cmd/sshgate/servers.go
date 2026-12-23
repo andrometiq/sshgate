@@ -1,0 +1,130 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/mcp/registry"
+	"github.com/karthikeyan5/sshgate/src/mcp/sign"
+	"github.com/karthikeyan5/sshgate/src/mcp/ssh"
+	"github.com/karthikeyan5/sshgate/src/mcp/tools"
+)
+
+// Test seams for runServers and runAdd.
+var (
+	serversCommandFn = tools.ServersCommand
+	enrollAddedFn    = tools.EnrollAddedServer
+)
+
+// ceremonyRunner is what a command works with that reaches the servers and the
+// signer for the person at the terminal.
+func ceremonyRunner(cfg tools.ProvisionConfig) (*tools.Runner, error) {
+	servers, err := registry.New(cfg.ServersPath)
+	if err != nil {
+		return nil, fmt.Errorf("registry: %w", err)
+	}
+	return &tools.Runner{
+		Servers:   servers,
+		Phased:    &ssh.Client{KeyPath: cfg.SSHGateKeyPath, KnownHostsPath: cfg.KnownHostsPath, Timeout: 30 * time.Second},
+		Approvals: &sign.ApprovalClient{SocketPath: signerSockPath()}, SignerSockPath: signerSockPath(),
+	}, nil
+}
+
+// serverLookup asks the signer what its list says about servers.
+func serverLookup(ctx context.Context, servers []approvalwire.ServerQuery) (approvalwire.ServerLookup, error) {
+	return (&sign.ApprovalClient{SocketPath: signerSockPath()}).ServerLookup(ctx, servers)
+}
+
+func serversCeremony(cfg tools.ProvisionConfig) (tools.ServersCeremony, error) {
+	runner, err := ceremonyRunner(cfg)
+	return tools.ServersCeremony{Runner: runner, Lookup: serverLookup, Out: os.Stdout}, err
+}
+
+// runServers implements `sshgate servers enroll | check [name...]`. Like "add",
+// it is human-only: no MCP tool puts a server on the signer's list.
+func runServers(args []string) int {
+	const serversUsage = "usage: sshgate servers enroll | check [name...]"
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, serversUsage)
+		return 2
+	}
+	for _, a := range args {
+		if a == "-h" || a == "--help" {
+			fmt.Fprintln(os.Stdout, serversUsage)
+			return 0
+		}
+	}
+	verb, names := args[0], args[1:]
+	if verb != "enroll" && verb != "check" {
+		fmt.Fprintf(os.Stderr, "sshgate servers: unexpected argument %q\n%s\n", verb, serversUsage)
+		return 2
+	}
+	for _, name := range names {
+		if name == "" || strings.HasPrefix(name, "-") {
+			fmt.Fprintf(os.Stderr, "sshgate servers: unexpected argument %q\n%s\n", name, serversUsage)
+			return 2
+		}
+	}
+	root, err := configRoot()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sshgate: %v\n", err)
+		return 1
+	}
+	ceremony, err := serversCeremony(provisionConfig(root))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sshgate servers: %v\n", err)
+		return 1
+	}
+	// The command says what a card means that is still open when it is stopped.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return serversCommandFn(ctx, ceremony, verb, names)
+}
+
+// enrollAdded is the last step of `sshgate add`, whatever way it registered the
+// server. The server is added by then, so nothing here fails the command.
+func enrollAdded(cfg tools.ProvisionConfig, out tools.ProvisionOutput) {
+	newKeys := !out.ReadOnlyMode && out.XferBoxPub != ""
+	if newKeys {
+		fmt.Fprintln(os.Stdout, "transfer keys generated on host:")
+		fmt.Fprintf(os.Stdout, "  box: %s\n", out.XferBoxPub)
+		fmt.Fprintf(os.Stdout, "  id:  %s\n", out.XferIDPub)
+	}
+	added := tools.AddedServer{Alias: out.Alias}
+	if newKeys {
+		added.BoxPub, added.IDPub = out.XferBoxPub, out.XferIDPub
+	}
+	ending := tools.AddedNotDone
+	if ceremony, err := serversCeremony(cfg); err != nil {
+		fmt.Fprintf(os.Stdout, "Not on the signer's list: %v\nTo enroll it later: sshgate servers enroll %s\n", err, out.Alias)
+	} else {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		ending = enrollAddedFn(ctx, ceremony, added)
+	}
+	if !newKeys || ending == tools.AddedDone {
+		return
+	}
+	next := "The server is added; to enable transfers once it is enrolled, run:"
+	if ending == tools.AddedRegisterKeys {
+		// Default label = alias, clamped to the friendly CLI cap so a long alias
+		// can't bounce off the daemon's authoritative 64-byte label check
+		// (mirrors runXferRegister; the label is display-only).
+		label := out.Alias[:min(len(out.Alias), maxXferLabelLen)]
+		fmt.Fprintln(os.Stdout, "registering the transfer keys with the signer…")
+		err := registerWithSigner(context.Background(), out.Fingerprint, label, out.XferBoxPub, out.XferIDPub)
+		if err == nil {
+			fmt.Fprintf(os.Stdout, "  transfer:    registered (label %q)\n", label)
+			return
+		}
+		fmt.Fprintf(os.Stdout, "  transfer:    NOT registered (%s)\n", describeSignerError(err))
+		next = "The server is added; to enable transfers, re-run:"
+	}
+	fmt.Fprintln(os.Stdout, next)
+	fmt.Fprintf(os.Stdout, "  sshgate xfer-register %s --box-pub '%s' --id-pub '%s'\n", out.Alias, out.XferBoxPub, out.XferIDPub)
+}

@@ -58,6 +58,8 @@ func run(args []string) int {
 		return runRevoke(args[1:])
 	case "keyset":
 		return runKeyset(args[1:])
+	case "servers":
+		return runServers(args[1:])
 	case "xfer-register":
 		return runXferRegister(args[1:])
 	case "xfer-rotate":
@@ -94,6 +96,17 @@ Usage:
         pinned).
         --accept-classifier-only: allow classifier-only reads when a genuine
         Absent host cannot run the kernel read jail.
+        At the end it asks for the approval that puts the server on the signer's
+        list, and for its transfer keys.
+
+  sshgate servers enroll [name...]
+        Put servers on the signer's list: all of servers.json, or the named ones.
+        Without names it also turns on that the signer checks server names. Each
+        approval card shows up to 32 servers. Before you approve, compare the
+        host keys on the card with each server's own console.
+
+  sshgate servers check [name...]
+        Show whether the servers are on the signer's list. Asks for no approval.
 
   sshgate revoke <alias>
         PRINT-ONLY out-of-band de-provision plan for <alias>. Connects to nothing
@@ -299,30 +312,7 @@ func runAdd(args []string) int {
 		fmt.Fprintln(os.Stderr, "WARNING:", out.CleanupPending)
 	}
 
-	// Transfer-key registration leg (Tier-2 fresh add only — XferBoxPub is "" on a
-	// Tier-1 or idempotent add). The keys were generated on the host by genkeys;
-	// register their PUBLIC halves with the signer under the SAME fingerprint the
-	// legs bind to. A denied/timed-out/lost tap must NOT orphan a correctly-added
-	// server — surface an actionable retry and still return 0.
-	if !out.ReadOnlyMode && out.XferBoxPub != "" {
-		fmt.Fprintln(os.Stdout, "transfer keys generated on host; registering with the signer…")
-		fmt.Fprintf(os.Stdout, "  box: %s\n", out.XferBoxPub)
-		fmt.Fprintf(os.Stdout, "  id:  %s\n", out.XferIDPub)
-		// Default label = alias, clamped to the friendly CLI cap so a long alias
-		// can't bounce off the daemon's authoritative 64-byte label check
-		// (mirrors runXferRegister; the label is display-only).
-		label := out.Alias
-		if len(label) > maxXferLabelLen {
-			label = label[:maxXferLabelLen]
-		}
-		if rerr := registerWithSigner(context.Background(), out.Fingerprint, label, out.XferBoxPub, out.XferIDPub); rerr != nil {
-			fmt.Fprintf(os.Stdout, "  transfer:    NOT registered (%s)\n", describeSignerError(rerr))
-			fmt.Fprintln(os.Stdout, "The server is added; to enable transfers, re-run:")
-			fmt.Fprintf(os.Stdout, "  sshgate xfer-register %s --box-pub '%s' --id-pub '%s'\n", out.Alias, out.XferBoxPub, out.XferIDPub)
-			return 0
-		}
-		fmt.Fprintf(os.Stdout, "  transfer:    registered (label %q)\n", label)
-	}
+	enrollAdded(cfg, out)
 	return 0
 }
 
