@@ -205,3 +205,38 @@ func TestAwaitApprovalsServerLiveLogOnceAndGoldenRender(t *testing.T) {
 		t.Fatalf("run_batch async summary missing E20 notice: %q", batchText)
 	}
 }
+
+// An agent reads the text, and not every client shows it the structured result
+// too. A refused job has no result of its own, only the hint.
+func TestAwaitApprovalsTextHasTheRefusalHint(t *testing.T) {
+	t.Parallel()
+	const id = "a2_AAAAAAAAAAAAAAAAAAAAAA"
+	job := executorwire.Job{RequestID: id, ExecutionStatus: ap.JobFinal, Outcome: &ap.JobOutcome{Kind: ap.OutcomeJobError, Code: ap.CodeInvalidRequest}}
+	ex := &stubServerExecutor{awaitResp: executorwire.Response{ProtoVersion: executorwire.Proto, Kind: executorwire.KindAwait, OK: true,
+		Items: []executorwire.Item{{RequestID: id, Job: &job}}}}
+	srv := &mcp.Server{Logger: log.New(io.Discard, "", 0), Runner: &tools.Runner{Sign: &fakeSign{}, SSH: &fakeSSH{}, Executor: ex,
+		Servers: newRegistryWith(t, "srv", registry.Entry{Host: "198.51.100.1", Port: 22, User: "u", AddedAt: time.Now()})}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ctx, c2sR, s2cW) }()
+	cs, err := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test-client", Version: "0.0.1"}, nil).Connect(ctx, &mcpsdk.IOTransport{Reader: s2cR, Writer: c2sW}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cs.Close()
+		_ = c2sW.CloseWithError(io.EOF)
+		_ = s2cR.Close()
+		<-serveErr
+	}()
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: mcp.ToolNameAwaitApprovals, Arguments: map[string]any{"request_ids": []string{id}}})
+	if err != nil || res.IsError {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if text := res.Content[0].(*mcpsdk.TextContent).Text; !strings.Contains(text, "- "+id+": execution=final (The signer refused this request and nothing ran.") || !strings.Contains(text, "sshgate servers check)") {
+		t.Errorf("text:\n%s", text)
+	}
+}

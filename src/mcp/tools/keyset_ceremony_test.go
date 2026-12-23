@@ -180,6 +180,16 @@ func (f *keysetFleet) lookup(_ context.Context, servers []approvalwire.ServerQue
 	return answer, nil
 }
 
+func (f *keysetFleet) rename(alias, to string) {
+	f.t.Helper()
+	servers := f.ceremony.Runner.Servers
+	entry, _ := servers.Get(alias)
+	if err := errors.Join(servers.Remove(alias), servers.Add(to, entry)); err != nil {
+		f.t.Fatal(err)
+	}
+	f.gates.hosts[entry.Port] = registry.Snapshot(to, entry)
+}
+
 // enlist turns checks on and puts the servers on the list.
 func (f *keysetFleet) enlist(aliases ...string) {
 	f.list = serverlist.List{On: true}
@@ -1021,6 +1031,42 @@ func TestKeysetTakenName(t *testing.T) {
 	f.list.Entries[0].Name = "front"
 	if exit, out := f.run("init", false); exit != 0 || f.holds() != "AB" {
 		t.Errorf("exit %d, servers hold %q:\n%s", exit, f.holds(), out)
+	}
+}
+
+// The command to enroll them must work as it is printed.
+func TestKeysetNamesLongServersWhole(t *testing.T) {
+	t.Parallel()
+	const long = "production-database-primary-eu-west-1-node-01"
+	f := newKeysetFleet(t, fleetStates["S1"], "A", "A", "A")
+	f.rename("h1", long)
+	f.rename("h2", "Web_1.example")
+	f.enlist("h3")
+	exit, out := f.run("init", false)
+	if exit != 1 || f.holds() != "A A AB" {
+		t.Errorf("exit %d, servers hold %q", exit, f.holds())
+	}
+	wantTexts(t, out, []string{"  Web_1.example: ", "  " + long + ": ", "Enroll these first: sshgate servers enroll Web_1.example " + long + "\n"})
+}
+
+// A server that the signer can't be asked about still learns from another one
+// whether checks are on, and holds nobody back.
+func TestKeysetUnaskableServersAlone(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{true, false} {
+		f := newKeysetFleet(t, fleetStates["S1"], "A", "B")
+		f.rename("h1", "h1-")
+		f.enlist("h2")
+		f.list.On = on
+		exit, out := f.run("init", false)
+		wantExit, holds, text := 1, "A BA", "    not asked for: its name can't be on the list: "
+		if !on {
+			wantExit, holds, text = 0, "AB BA", "!not asked for"
+		}
+		if exit != wantExit || f.holds() != holds {
+			t.Errorf("checks %v: exit %d, servers hold %q:\n%s", on, exit, f.holds(), out)
+		}
+		wantTexts(t, out, []string{text, "!The approval did not go through"})
 	}
 }
 
