@@ -182,6 +182,14 @@ func TestEnrollLineConflicts(t *testing.T) {
 		{"keys, but the signer keeps none", l, withKeys(request(server("new", "deploy", 9)), 0, 1), nil, "new comes with transfer keys, and this signer keeps none."},
 		{"different keys for one host key", l, withKeys(withKeys(request(server("a", "deploy", 9), server("b", "root", 9)), 0, 1), 1, 2), none,
 			"a, b have the same host key but different transfer keys. Enroll only one."},
+		{"one line replaces half of the other's keys", listOf(t, server("r", "root", 1, 2)),
+			withKeys(request(at(server("r", "root", 1, 2), "h", 2222), server("w", "deploy", 1)), 1, 2),
+			store{fp(1): pair("r", 1), fp(2): pair("r", 1)}.keys, "w, r have the same host key but different transfer keys. Enroll only one."},
+		{"one line drops half of the other's keys", listOf(t, server("r", "root", 1, 2)),
+			request(at(server("r", "root", 1, 2), "h", 2222), server("w", "deploy", 2, 3)),
+			store{fp(1): pair("r", 1), fp(2): pair("r", 1), fp(3): pair("w", 2)}.keys, "w, r have the same host key but different transfer keys. Enroll only one."},
+		{"one line gives keys to half of the other", List{}, withKeys(request(server("w", "deploy", 1), server("r", "root", 1, 2)), 0, 1), none,
+			"w, r have the same host key but different transfer keys. Enroll only one."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			card, after, err := Enroll(c.l, c.req, c.keys, nil, nil)
@@ -517,5 +525,33 @@ func TestEnrollIgnoresSignerFields(t *testing.T) {
 	want, _ := mustEnroll(t, l, request(server("web", "deploy", 9)), nil)
 	if !reflect.DeepEqual(got, want) || !slices.Equal(got.Servers[0].Effect.Changes, []string{"host_key"}) {
 		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+// A second account on a machine comes with keys while the first line brings
+// none: with the same host keys that is one result, and an ordinary "add".
+func TestEnrollSecondAccountBringsKeys(t *testing.T) {
+	t.Parallel()
+	root := server("r", "root", 1, 2)
+	for name, c := range map[string]struct {
+		l     List
+		there store
+	}{
+		"no keys yet":            {List{}, store{}},
+		"other keys, and listed": {listOf(t, root), store{fp(1): pair("r", 1), fp(2): pair("r", 1)}},
+	} {
+		there := c.there
+		req := withKeys(request(root, server("w", "deploy", 1, 2)), 1, 2)
+		card, after, err := Enroll(c.l, req, there.keys, nil, nil)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		there.save(card)
+		for _, line := range card.Servers {
+			if _, _, _, differs, _ := Answer(after, there.keys, line.ServerEntry); differs {
+				t.Errorf("%s: %s still differs after the approval", name, line.Name)
+			}
+		}
 	}
 }

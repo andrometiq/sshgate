@@ -64,7 +64,7 @@ func Enroll(l List, req ap.EnrollServers, keys Keys, recent []Target, open []Ope
 			return names + are + " on the signer's list exactly like this already. There is nothing to approve."
 		})
 	}
-	if refusal := oneResultPerKey(card.Servers); refusal != nil {
+	if refusal := oneResultPerKey(card.Servers, keys); refusal != nil {
 		return ap.EnrollServers{}, List{}, refusal
 	}
 
@@ -253,13 +253,21 @@ func xferEffect(e *ap.EnrollEffect, l List, line ap.EnrollServer, listed bool, k
 
 // oneResultPerKey refuses a card on which two accounts of one machine leave
 // different transfer keys under a shared host key: only one of them can be
-// saved, and the card would be wrong about the other.
-func oneResultPerKey(lines []ap.EnrollServer) *ap.Refusal {
+// saved, and the card would be wrong about the other. The same goes for a line
+// without an effect of its own, if another line changes only some of its host
+// keys.
+func oneResultPerKey(lines []ap.EnrollServer, keys Keys) *ap.Refusal {
+	if keys == nil {
+		return nil
+	}
 	type result struct {
 		XferKeys
 		line string
 	}
 	results := map[string]result{}
+	refuse := func(a, b string) *ap.Refusal {
+		return refuseEnroll("%s, %s have the same host key but different transfer keys. Enroll only one.", a, b)
+	}
 	for _, line := range lines {
 		r := result{line: line.Name}
 		switch line.Effect.XferKeys {
@@ -272,9 +280,27 @@ func oneResultPerKey(lines []ap.EnrollServer) *ap.Refusal {
 		}
 		for _, fp := range line.Fingerprints {
 			if other, ok := results[fp]; ok && !other.samePair(r.XferKeys) {
-				return refuseEnroll("%s, %s have the same host key but different transfer keys. Enroll only one.", other.line, r.line)
+				return refuse(other.line, r.line)
 			}
 			results[fp] = r
+		}
+	}
+	for _, line := range lines {
+		if line.Effect.XferKeys != "" {
+			continue // every host key of it gets the same result
+		}
+		var one *XferKeys
+		changedBy := ""
+		for _, fp := range line.Fingerprints {
+			now, _ := keys(fp)
+			if r, ok := results[fp]; ok {
+				now, changedBy = r.XferKeys, r.line
+			}
+			if one == nil {
+				one = &now
+			} else if !one.samePair(now) && changedBy != "" {
+				return refuse(changedBy, line.Name)
+			}
 		}
 	}
 	return nil
