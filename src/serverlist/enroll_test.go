@@ -35,7 +35,7 @@ type store map[string]XferKeys
 
 func (s store) keys(fingerprint string) (XferKeys, bool) { k, ok := s[fingerprint]; return k, ok }
 
-// save does to s what an approval of card does.
+// save does to s what an approval of card does, in the words of core 2.7.
 func (s store) save(card ap.EnrollServers) {
 	for _, line := range card.Servers {
 		for _, f := range line.Fingerprints {
@@ -44,6 +44,9 @@ func (s store) save(card ap.EnrollServers) {
 				s[f] = XferKeys{line.Name, line.BoxPub, line.IDPub}
 			case ap.XferUses:
 				s[f] = XferKeys{line.Name, line.Effect.UsesBoxPub, line.Effect.UsesIDPub}
+				if line.Effect.XferFrom != "" {
+					s[f] = XferKeys{line.Effect.XferFrom, line.Effect.UsesBoxPub, line.Effect.UsesIDPub}
+				}
 			case ap.XferDrops:
 				delete(s, f)
 			}
@@ -146,6 +149,11 @@ func TestEnrollChanges(t *testing.T) {
 	})
 }
 
+func splits(a, b string) string {
+	return a + ", " + b + " share only some host keys, so " + b + " would not have the same transfer keys under all of its own. " +
+		"One machine: enroll both together. Two machines: each needs its own host keys."
+}
+
 func TestEnrollLineConflicts(t *testing.T) {
 	t.Parallel()
 	l := listOf(t, server("web", "deploy", 1), server("db", "deploy", 2), server("api", "root", 3))
@@ -184,12 +192,27 @@ func TestEnrollLineConflicts(t *testing.T) {
 			"a, b have the same host key but different transfer keys. Enroll only one."},
 		{"one line replaces half of the other's keys", listOf(t, server("r", "root", 1, 2)),
 			withKeys(request(at(server("r", "root", 1, 2), "h", 2222), server("w", "deploy", 1)), 1, 2),
-			store{fp(1): pair("r", 1), fp(2): pair("r", 1)}.keys, "w, r have the same host key but different transfer keys. Enroll only one."},
+			store{fp(1): pair("r", 1), fp(2): pair("r", 1)}.keys, splits("w", "r")},
 		{"one line drops half of the other's keys", listOf(t, server("r", "root", 1, 2)),
 			request(at(server("r", "root", 1, 2), "h", 2222), server("w", "deploy", 2, 3)),
-			store{fp(1): pair("r", 1), fp(2): pair("r", 1), fp(3): pair("w", 2)}.keys, "w, r have the same host key but different transfer keys. Enroll only one."},
-		{"one line gives keys to half of the other", List{}, withKeys(request(server("w", "deploy", 1), server("r", "root", 1, 2)), 0, 1), none,
-			"w, r have the same host key but different transfer keys. Enroll only one."},
+			store{fp(1): pair("r", 1), fp(2): pair("r", 1), fp(3): pair("w", 2)}.keys, splits("w", "r")},
+		{"one line gives keys to half of the other", List{}, withKeys(request(server("w", "deploy", 1), server("r", "root", 1, 2)), 0, 1), none, splits("w", "r")},
+		{"one line brings, the other drops", List{}, withKeys(request(server("w", "deploy", 1), server("r", "root", 1)), 0, 1),
+			nil, "w comes with transfer keys, and this signer keeps none."},
+		{"one line uses what the other drops", List{}, request(server("w", "deploy", 1), server("r", "root", 1, 2)),
+			store{fp(1): pair("w", 1), fp(2): pair("r", 2)}.keys, "w, r have the same host key but different transfer keys. Enroll only one."},
+		{"keys that could be of either", List{}, request(server("w", "deploy", 1), server("r", "root", 1)),
+			store{fp(1): pair("staging", 1)}.keys, "w, r have the same host key, and the signer can't tell whose transfer keys it has for it. Enroll only the one they belong to, then the other."},
+		{"keys of an account that is listed without that host key", listOf(t, server("r", "root", 1)), request(server("w", "deploy", 1, 2)),
+			store{fp(2): pair("r", 1)}.keys, "r, w share only some host keys, so the signer can't tell whose transfer keys it has. One machine: enroll both together."},
+		{"a pair for a third server", listOf(t, server("r", "root", 1), server("third", "www", 2)), request(server("w", "deploy", 1, 2)),
+			store{fp(1): pair("r", 1)}.keys, "r, w share only some host keys, so third would get the transfer keys of a server with which it shares none. One machine: enroll both together."},
+		{"replaces half of the keys of a server that is not on the card", listOf(t, server("r", "root", 1, 2)),
+			withKeys(request(server("w", "deploy", 1)), 0, 2), store{fp(1): pair("r", 1), fp(2): pair("r", 1)}.keys, splits("w", "r")},
+		{"drops half of them", listOf(t, server("r", "root", 1, 2)), request(server("w", "deploy", 2, 3)),
+			store{fp(1): pair("r", 1), fp(2): pair("r", 1), fp(3): pair("w", 2)}.keys, splits("w", "r")},
+		{"gives it keys under half of its host keys", listOf(t, server("r", "root", 1, 2)),
+			withKeys(request(server("w", "deploy", 1)), 0, 1), none, splits("w", "r")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			card, after, err := Enroll(c.l, c.req, c.keys, nil, nil)
@@ -205,6 +228,8 @@ func TestEnrollLineConflicts(t *testing.T) {
 	mustEnroll(t, many, request(server("s00000", "deploy", 9)), none)
 	tooMany.Servers = tooMany.Servers[:ap.MaxEnrollServers]
 	mustEnroll(t, l, tooMany, none)
+	// Two pairs from before stay, as long as the card doesn't touch them.
+	mustEnroll(t, listOf(t, server("r", "root", 1, 2)), withKeys(request(server("w", "deploy", 3)), 0, 1), store{fp(1): pair("r", 1), fp(2): pair("r", 2)}.keys)
 	// The same transfer keys for both accounts of a machine are no conflict.
 	mustEnroll(t, l, withKeys(withKeys(request(server("a", "deploy", 9), server("b", "root", 9)), 0, 1), 1, 1), none)
 
@@ -382,6 +407,8 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 	uses := func(label string) ap.EnrollEffect {
 		return ap.EnrollEffect{XferKeys: "uses", XferLabel: label, UsesBoxPub: pair("", 1).BoxPub, UsesIDPub: pair("", 1).IDPub}
 	}
+	from := func(name string) ap.EnrollEffect { e := uses(""); e.XferFrom = name; return e }
+	reaches := func(e ap.EnrollEffect, names ...string) ap.EnrollEffect { e.XferServers = names; return e }
 	for _, c := range []struct {
 		name       string
 		l          List
@@ -402,7 +429,14 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 		{"different identity keys only", List{}, bare, store{fp(1): pair("web", 1), fp(2): {"web", pair("", 1).BoxPub, "id k2"}}, ap.EnrollEffect{XferKeys: "drops"}, true},
 		{"listed and settled", listed, bare, store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, ap.EnrollEffect{}, false},
 		{"settled under the other account's name", listed, bare, store{fp(1): pair("web-root", 1), fp(2): pair("web", 1)}, ap.EnrollEffect{}, false},
-		{"listed, one host key without keys", listed, bare, store{fp(1): pair("web", 1)}, uses(""), false},
+		{"listed, one host key without keys", listed, bare, store{fp(1): pair("web", 1)}, reaches(uses(""), "web-root"), true},
+		{"not listed, one host key without keys", List{}, bare, store{fp(1): pair("web", 1)}, uses(""), false},
+		{"listed, and brings the first keys", listed, brings, store{}, reaches(ap.EnrollEffect{XferKeys: "adds"}, "web-root"), true},
+		{"more host keys", listOf(t, server("web", "deploy", 1)), bare, store{fp(1): pair("web", 1)}, uses(""), true},
+		{"of another account that is listed", listOf(t, root), bare, store{fp(1): pair("web-root", 1), fp(2): pair("WEB-ROOT", 1)}, ap.EnrollEffect{}, false},
+		{"of another account that is listed, one host key without keys", listOf(t, root), bare, store{fp(2): pair("web-root", 1)}, reaches(from("web-root"), "web-root"), true},
+		{"of another account with fewer host keys", listOf(t, server("web-root", "root", 1)), bare, store{fp(1): pair("web-root", 1)}, from("web-root"), true},
+		{"of another account, and brings its own", listOf(t, root), brings, store{fp(1): pair("web-root", 2), fp(2): pair("web-root", 2)}, reaches(ap.EnrollEffect{XferKeys: "replaces"}, "web-root"), true},
 		{"listed, under another label", listed, bare, store{fp(1): pair("staging", 1), fp(2): pair("staging", 1)}, uses("staging"), true},
 		{"settled, but not listed", List{}, bare, store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, uses(""), false},
 		{"renamed", listed, request(server("front", "deploy", 1, 2)), store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, uses("web"), true},
@@ -415,9 +449,13 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 			continue
 		}
 		e := *card.Servers[0].Effect
-		got := ap.EnrollEffect{XferKeys: e.XferKeys, XferLabel: e.XferLabel, UsesBoxPub: e.UsesBoxPub, UsesIDPub: e.UsesIDPub}
-		if !reflect.DeepEqual(got, c.want) || Suspicious(got) != c.suspicious {
-			t.Errorf("%s: %+v, suspicious %v", c.name, got, Suspicious(got))
+		got := ap.EnrollEffect{XferKeys: e.XferKeys, XferLabel: e.XferLabel, XferFrom: e.XferFrom, UsesBoxPub: e.UsesBoxPub, UsesIDPub: e.UsesIDPub, XferServers: e.XferServers}
+		alone := got // without what else is suspicious in the line
+		if alone.Changes = []string{ap.ChangeSame}; e.Changes[0] == ap.ChangeNew {
+			alone.Changes[0] = ap.ChangeNew
+		}
+		if !reflect.DeepEqual(got, c.want) || Suspicious(alone) != c.suspicious {
+			t.Errorf("%s: %+v, suspicious %v", c.name, got, Suspicious(alone))
 		}
 		// What is saved is settled: the signer doesn't ask for it again.
 		c.there.save(card)
@@ -446,11 +484,12 @@ func TestLookupSeesTransferKeys(t *testing.T) {
 	if !differs(web) || !differs(root) {
 		t.Fatal("keys under another label must count as a difference")
 	}
-	card, l := mustEnroll(t, l, turnOn(request(web, root)), there.keys)
-	for _, line := range card.Servers {
-		if line.Effect.XferKeys != "uses" || line.Effect.XferLabel != "staging" {
-			t.Errorf("%s: %+v", line.Name, line.Effect)
-		}
+	// They belong to one of the two, and a person has to say which.
+	_, _, err := Enroll(l, turnOn(request(web, root)), there.keys, nil, nil)
+	wantRefusal(t, err, ap.RefusalEnroll)
+	card, l := mustEnroll(t, l, turnOn(request(web)), there.keys)
+	if e := card.Servers[0].Effect; e.XferKeys != "uses" || e.XferLabel != "staging" {
+		t.Errorf("web: %+v", e)
 	}
 	there.save(card)
 	if _, _, _, d, _ := Answer(l, there.keys, web); d {

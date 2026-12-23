@@ -174,7 +174,7 @@ func (e *EnrollServers) validate(frozen bool) error {
 			if err := line.Effect.validate(line); err != nil {
 				return within(field+".effect", err)
 			}
-			names += len(line.Effect.SharesKeyWith) + len(line.Effect.LooksLike)
+			names += len(line.Effect.SharesKeyWith) + len(line.Effect.LooksLike) + len(line.Effect.XferServers)
 		}
 	}
 	if names > MaxCardNames {
@@ -279,6 +279,10 @@ func (e *EnrollEffect) validateXfer(brings bool) error {
 		return invalid("uses_box_pub", "the pair of keys must be there exactly for %q", XferUses)
 	case e.XferLabel != "" && (!uses || !isRouteToken(e.XferLabel, MaxAliasBytes)):
 		return invalid("xfer_label", "must be 1..%d plain ASCII bytes, and only for %q", MaxAliasBytes, XferUses)
+	case e.XferFrom != "" && (!uses || e.XferLabel != "" || !ValidServerName(e.XferFrom)):
+		return invalid("xfer_from", "must be a name on the list, only for %q and without xfer_label", XferUses)
+	case len(e.XferServers) > 0 && e.XferKeys == "" || !validListNames(e.XferServers):
+		return invalid("xfer_servers", "must be names on the list, only for a line that changes transfer keys")
 	}
 	return nil
 }
@@ -319,7 +323,8 @@ func cloneEnrollment(e EnrollServers) EnrollServers {
 			continue
 		}
 		effect := *line.Effect
-		effect.Changes, effect.SharesKeyWith, effect.LooksLike = slices.Clone(effect.Changes), slices.Clone(effect.SharesKeyWith), slices.Clone(effect.LooksLike)
+		effect.Changes, effect.SharesKeyWith = slices.Clone(effect.Changes), slices.Clone(effect.SharesKeyWith)
+		effect.LooksLike, effect.XferServers = slices.Clone(effect.LooksLike), slices.Clone(effect.XferServers)
 		if effect.Was != nil {
 			was := cloneEntry(*effect.Was)
 			effect.Was = &was
@@ -346,9 +351,15 @@ type EnrollEffect struct {
 	XferKeys      string       `json:"xfer_keys,omitempty"`
 	// XferLabel is set only if the used keys were registered under another
 	// label than the line's name.
-	XferLabel  string `json:"xfer_label,omitempty"`
+	XferLabel string `json:"xfer_label,omitempty"`
+	// XferFrom is set if the used keys belong to another account of the machine:
+	// its name on the list.
+	XferFrom   string `json:"xfer_from,omitempty"`
 	UsesBoxPub string `json:"uses_box_pub,omitempty"`
 	UsesIDPub  string `json:"uses_id_pub,omitempty"`
+	// XferServers are the other servers whose transfer keys the line changes, as
+	// they share a host key with it.
+	XferServers []string `json:"xfer_servers,omitempty"`
 }
 
 // Values of EnrollEffect.Changes, in the order in which a line carries them.

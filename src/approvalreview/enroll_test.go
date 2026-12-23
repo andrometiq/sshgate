@@ -206,7 +206,7 @@ func enrollChanges() []struct {
 		{"xfer-replaces", web, brings, keyring{a: xferPair("web-1")},
 			"⚠️ REPLACES the transfer keys of web-1.", warn + "web-1"},
 		{"xfer-drops", nil, line(entry("web-1", "deploy", a, b)), keyring{a: xferPair("web-1"), b: xferPair("other")},
-			"⚠️ DROPS the transfer keys of web-1: its host keys had different ones. Then run: sshgate xfer-register web-1", warn + "web-1"},
+			"⚠️ DROPS the transfer keys of web-1: its host keys had different ones. Then run: sshgate xfer-rotate web-1", warn + "web-1"},
 		{"account", web, line(entry("web-1", "root", a)), nil, "OTHER ACCOUNT: web-1 was deploy, becomes root.", plain + "web-1"},
 		{"now-writes", []approvalplan.ServerEntry{readOnly}, line(entry("web-1", "deploy", a)), nil,
 			"NOW TAKES WRITES: web-1 (deploy) was read-only.", plain + "web-1"},
@@ -214,6 +214,10 @@ func enrollChanges() []struct {
 		{"address", web, line(moved), nil, "NEW ADDRESS: web-1 is now at 203.0.113.9:22.", plain + "web-1"},
 		{"xfer-uses", nil, line(entry("web-1", "deploy", a)), keyring{a: xferPair("web-1")},
 			"USES the transfer keys registered earlier for web-1.", plain + "web-1"},
+		{"xfer-others", []approvalplan.ServerEntry{entry("production", "root", a)}, brings, keyring{a: xferPair("production")},
+			"⚠️ REPLACES the transfer keys of production. The new ones come from web-1.", warn + "web-1"},
+		{"xfer-from", []approvalplan.ServerEntry{entry("production", "root", a)}, line(entry("web-1", "deploy", a, b)), keyring{a: xferPair("production")},
+			"⚠️ ADDS transfer keys for web-1. They come from production.", warn + "web-1"},
 	}
 }
 
@@ -338,7 +342,7 @@ func TestEnrollCardShowsTransferKeys(t *testing.T) {
 	shown := 0
 	for _, c := range enrollChanges() {
 		card := enrollPlan(t, listOf(true, c.list...), approvalplan.EnrollServers{Servers: []approvalplan.EnrollServer{c.line}}, c.keys, nil, nil).EnrollServers
-		block := serverBlock(card.Servers[0])
+		block := serverBlock(card.Servers[0], card.Servers)
 		at := slices.Index(block, "On the same console, as "+c.line.Account+", run: ~/.sshgate-gate/gate genkeys")
 		effect := card.Servers[0].Effect
 		var head, box, id string
@@ -346,6 +350,12 @@ func TestEnrollCardShowsTransferKeys(t *testing.T) {
 		case approvalplan.XferAdds, approvalplan.XferReplaces:
 			head, box, id = "New transfer keys for web-1:", zeroBox, zeroID
 		case approvalplan.XferUses:
+			if effect.XferFrom != "" {
+				if at >= 0 || strings.Contains(strings.Join(block, "\n"), "sshgate-xfer-") {
+					t.Errorf("%s: another account's keys on the card:\n%s", c.name, strings.Join(block, "\n"))
+				}
+				continue
+			}
 			label := "web-1"
 			if effect.XferLabel != "" {
 				label = effect.XferLabel
@@ -362,7 +372,7 @@ func TestEnrollCardShowsTransferKeys(t *testing.T) {
 			t.Errorf("%s: want the keys and their check last:\n%s", c.name, strings.Join(block, "\n"))
 		}
 	}
-	if shown != 3 {
+	if shown != 4 {
 		t.Fatalf("%d cards with keys", shown)
 	}
 }
