@@ -318,28 +318,27 @@ func TestOldGateRefusesReadsOnAVersionedKeySet(t *testing.T) {
 	}
 }
 
-func TestLegacyDraftsRunOnOldAndNewGates(t *testing.T) {
+// An approval requested before the client was updated still runs on old gates.
+// This tree's gate refuses it.
+func TestLegacyDraftsRunOnOldGatesOnly(t *testing.T) {
 	signer := newSignerForHost(t)
 	for _, release := range append(oldGates(t), gateRelease{"this tree", treeGateBytes(t)}) {
 		t.Run(release.name, func(t *testing.T) {
 			gate := installGate(t, release.binary, signer.pub)
 			written := filepath.Join(gate.dir, "written")
 			line := signer.signWrite(t, "echo ran >> "+written, true)
-			if code, _, stderr := gate.run(t, line, nil); code != 0 {
+			code, stdout, stderr := gate.run(t, line, nil)
+			if release.name == "this tree" {
+				if code != 65 || stdout != "" || stderr != "gate: "+sigwire.GateDenyOldEnvelope+"\n" {
+					t.Errorf("exit %d stdout %q stderr %q", code, stdout, stderr)
+				}
+				requireWritten(t, written, 0)
+				return
+			}
+			if code != 0 {
 				t.Fatalf("exit %d stderr %q", code, stderr)
 			}
 			requireWritten(t, written, 1)
-			if release.name != "this tree" {
-				return
-			}
-			// A gate with a ledger makes these signatures single-use too.
-			if code, stdout, stderr := gate.run(t, line, nil); code != 65 || stdout != "" || stderr != "gate: signature already used\n" {
-				t.Errorf("replay: exit %d stdout %q stderr %q", code, stdout, stderr)
-			}
-			requireWritten(t, written, 1)
-			if used := ledgerRecords(t, gate.dir); used != 1 {
-				t.Errorf("the home ledger holds %d records, want 1", used)
-			}
 		})
 	}
 }

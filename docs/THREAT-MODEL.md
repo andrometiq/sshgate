@@ -29,7 +29,8 @@ wall.**
   admission, not a command already running), a **per-host binding** (the target's
   TOFU-pinned host-key fingerprint), an **account binding (v0.4)** (envelope v2
   names the login account, and the gate of any other account refuses it; a v1
-  signature names none, see T2(i) below), **domain-separated signing
+  signature names none, so the gate runs only admin verbs and network reads on
+  one, see T2(i) below), **domain-separated signing
   contexts (v0.4)** (envelope v2 binds each signature to `exec`, `admin`, `xfer`, or
   `keyset` so a signature made for one purpose cannot verify as another), and
   **single-use admission**: on a v0.4+ gate, every admitted signature (v1 or v2)
@@ -675,34 +676,34 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     signatures only:** one v1 envelope can run once on each of them. It binds the
     host, not the account, and each account has its own ledger. A v2 envelope
     names the account, and the gate of another account refuses it before the
-    ledger. **The requester chooses which one it gets.** v1 covers:
-    - gate updates, revokes and signed network reads, always;
-    - ordinary writes, reveals and transfers from a draft without
-      `mint_at_pickup`, or through the legacy socket requests. v0.3 clients need
-      these paths, so v0.4 does not close them.
+    ledger. A v0.4+ gate accepts v1 only for **gate updates, revokes and signed
+    network reads**, which have no v2 form yet, so only these are left here. A
+    network read can also be a reveal. The approval card says so: `Not bound to
+    one account: the signature is valid for every account of this server that
+    trusts this signer.`
 
-    So an agent can get an approval for `deploy` and run it as `root` on the same
-    host too, if both accounts trust the signer. The approval card of a v1
-    request says so: `Not bound to one account: the signature is valid for every
-    account of this server that trusts this signer.` Only retiring v1 closes
-    this. Until then, don't give two accounts of one host the same signer if one
-    of them must not get what the other is approved for.
+    A v0.4 signer still signs ordinary writes, reveals and transfers as v1 when
+    the requester asks for that (a draft without `mint_at_pickup`, or a legacy
+    socket request), because v0.3 clients and gates need it. A v0.4+ gate refuses
+    them with exit 65 before the ledger. **An account whose gate is older than
+    v0.4 still runs them:** there an approval for `deploy` also runs as `root`, if
+    both accounts trust the signer. Update the gate of every account.
   - **What the account check rests on:** the gate reads its account from
     `LOGNAME`, which sshd sets to the login name. A client that sends its own
     `LOGNAME` does not change it; this was tested with OpenSSH 10.6 and
     `UsePAM no`. `UsePAM yes` was not tested. An empty or different `LOGNAME`, for
     example from `SetEnv LOGNAME=…` in the server's sshd configuration, makes the
-    gate refuse every v2 write; v1 signatures still work. `LOGNAME` can only refuse: it has to match the
+    gate refuse every write; gate updates and revokes (v1) still work. `LOGNAME` can only refuse: it has to match the
     account in a signature that a human approved, and whoever can set it for an
     account already controls that account or its SSH server.
 - **T3 — Cross-purpose reuse is closed.** v1 (`{`), v2 (`sshgate-sig\x00`), and
   policy manifests (`sshgate-policy\x00`) are disjoint by prefix; v2 contexts
   are disjoint by domain tag; `SSHGATE_KEYSET` verifies only under `keyset`;
   `lease` keys sign nothing that a v0.4 gate admits.
-- **T4 — v1 stays accepted on v0.4 gates, and is single-use there.** v1
-  signatures carry no context, but were only ever command payloads and no new
-  signed object can parse as v1. Retiring v1 acceptance is a follow-up once
-  fleet inventory confirms all gates are v0.4+.
+- **T4 — v0.4 gates accept v1 for admin verbs and signed network reads only,
+  and it is single-use there.** v1 signatures carry no context, but were only
+  ever command payloads and no new signed object can parse as v1. Retiring the
+  rest of v1 needs a v2 form of these requests first.
 - **T5 — Out-of-band downgrade on a keyset host.** Installing a pre-v0.4 gate
   binary out of band on a host whose `gate.pub` is a keyset bricks it to the
   probes (exit 70 on commands) until manually re-provisioned. The in-band

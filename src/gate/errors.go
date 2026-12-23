@@ -49,6 +49,10 @@ var (
 	// than the one this gate runs as, or the gate cannot tell its account.
 	ErrAccountMismatch = errors.New(sigwire.GateDenyAccount)
 
+	// ErrOldEnvelope means a v1 envelope, which names no account, carries a
+	// command or transfer leg that needs a v2 envelope.
+	ErrOldEnvelope = errors.New(sigwire.GateDenyOldEnvelope)
+
 	// ErrNetUnsupported means VerifySigned verified a payload that carries a
 	// signed network grant (Net). VerifySigned's callers do not honour the
 	// grant, so the command is refused rather than run without it.

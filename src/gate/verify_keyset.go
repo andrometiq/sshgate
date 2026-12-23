@@ -27,7 +27,8 @@ import (
 //     (ErrHostMismatch), in the exact same order as Verify.
 //   - v2 envelopes are LAST held to account, the gate's own login name: several
 //     accounts of one host can trust the same key (ErrAccountMismatch). An empty
-//     account refuses them all. v1 names no account, so it is not compared.
+//     account refuses them all. v1 names no account, so it may carry
+//     only what has no v2 form: admin verbs and network grants (ErrOldEnvelope).
 //
 // On any failure, the zero Verified is returned so no command or capability
 // leaks through.
@@ -87,7 +88,19 @@ func VerifyKeyset(line string, ks *keyset.Keyset, now time.Time, selfHostFPs []s
 	if payload.V == sigwire.EnvelopeV2 && payload.User != account {
 		return Verified{}, ErrAccountMismatch
 	}
+	if payload.V == sigwire.EnvelopeV1 && !v1Allowed(payload) {
+		return Verified{}, ErrOldEnvelope
+	}
 	return Verified{Cmd: payload.Cmd, Reveal: payload.Reveal, Net: payload.Net}, nil
+}
+
+// v1Allowed reports whether a v1 envelope may carry payload: the admin verbs
+// and network grants, which have no v2 form yet. The caller refuses a grant on
+// anything but a read. Everything else is refused, also a command that
+// ContextFor gives no context: "SSHGATE_X=1 reboot" is a shell command.
+func v1Allowed(payload sigwire.SigPayload) bool {
+	ctx, _ := sigwire.ContextFor(payload.Cmd)
+	return ctx == sigwire.ContextAdmin || payload.Net
 }
 
 func verifyV1Keyset(ks *keyset.Keyset, signedBytes, sig []byte) error {

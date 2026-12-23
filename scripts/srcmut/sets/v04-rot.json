@@ -95,6 +95,93 @@
     ]
   },
   {
+    "id": "P-ROT-V1",
+    "name": "rot-gate-runs-v1-commands",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/verify_keyset.go",
+    "old": "if payload.V == sigwire.EnvelopeV1 && !v1Allowed(payload) {",
+    "new": "if payload.V == sigwire.EnvelopeV1 && !v1Allowed(payload) && false {",
+    "red": [
+      {
+        "test": "TestV1RefusedForCommandsAndTransfers/write",
+        "markers": [
+          "gate-runs-v1-commands"
+        ]
+      },
+      {
+        "test": "TestV1RefusedForCommandsAndTransfers/read",
+        "markers": [
+          "gate-runs-v1-commands"
+        ]
+      },
+      {
+        "test": "TestV1RefusedForCommandsAndTransfers/reveal",
+        "markers": [
+          "gate-runs-v1-commands"
+        ]
+      },
+      {
+        "test": "TestV1RefusedForCommandsAndTransfers/no_context",
+        "markers": [
+          "gate-runs-v1-commands"
+        ]
+      },
+      {
+        "test": "TestV1RefusedForCommandsAndTransfers/transfer_send",
+        "markers": [
+          "gate-runs-v1-commands"
+        ]
+      },
+      {
+        "test": "TestV1RefusedForCommandsAndTransfers/transfer_recv",
+        "markers": [
+          "gate-runs-v1-commands"
+        ]
+      }
+    ],
+    "green": [
+      "TestV1AdminVerbsIgnoreAccount"
+    ]
+  },
+  {
+    "id": "P-ROT-V1",
+    "name": "rot-gate-runs-v1-without-context",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/verify_keyset.go",
+    "old": "return ctx == sigwire.ContextAdmin || payload.Net",
+    "new": "return ctx == sigwire.ContextAdmin || ctx == \"\" || payload.Net",
+    "red": [
+      {
+        "test": "TestV1RefusedForCommandsAndTransfers/no_context",
+        "markers": [
+          "gate-runs-v1-commands"
+        ]
+      }
+    ],
+    "green": [
+      "TestV1AdminVerbsIgnoreAccount"
+    ]
+  },
+  {
+    "id": "P-ROT-V1",
+    "name": "rot-gate-runs-v1-reveals",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/verify_keyset.go",
+    "old": "return ctx == sigwire.ContextAdmin || payload.Net",
+    "new": "return ctx == sigwire.ContextAdmin || payload.Net || payload.Reveal",
+    "red": [
+      {
+        "test": "TestV1RefusedForCommandsAndTransfers/reveal",
+        "markers": [
+          "gate-runs-v1-commands"
+        ]
+      }
+    ],
+    "green": [
+      "TestV1AdminVerbsIgnoreAccount"
+    ]
+  },
+  {
     "id": "P-ROT-KEYSET",
     "name": "rot-update-ignores-account",
     "package": "./src/keyset",

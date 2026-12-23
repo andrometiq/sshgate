@@ -104,11 +104,21 @@ func TestSignedInnerEnvelopeDenied(t *testing.T) {
 				payload.Net = network
 				fake := withFakeAttempt(t, gate.ExecResult{}, nil)
 				code, out, stderr := runWith(t, signedLine(t, priv, payload))
-				if code != 77 || out != "" || stderr != "gate: "+sigwire.GateDenySignedEnvelope+"\n" || fake.confined != 0 || fake.fallback != 0 {
+				wantCode, want := 77, sigwire.GateDenySignedEnvelope
+				if !network {
+					wantCode, want = exitDataErr, sigwire.GateDenyOldEnvelope // no v2 form, so it was signed as v1
+				}
+				if code != wantCode || out != "" || stderr != "gate: "+want+"\n" || fake.confined != 0 || fake.fallback != 0 {
 					t.Fatalf("code=%d out=%q stderr=%q calls=%+v", code, out, stderr, fake)
 				}
 				rows := auditRecords(t, dir)
-				if len(rows) != 1 || rows[0]["deny_reason"] != "envelope:signed" || (rows[0]["net_grant"] == true) != network {
+				if !network {
+					if len(rows) != 1 || rows[0]["approval_status"] != "denied" {
+						t.Fatalf("audit=%v", rows)
+					}
+					return
+				}
+				if len(rows) != 1 || rows[0]["deny_reason"] != "envelope:signed" || rows[0]["net_grant"] != true {
 					t.Fatalf("audit=%v", rows)
 				}
 			})

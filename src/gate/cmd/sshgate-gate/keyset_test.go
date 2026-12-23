@@ -360,19 +360,23 @@ func TestKeysetRotationMovesAuthorityToTheNewKey(t *testing.T) {
 			t.Fatalf("audit row = %v", row)
 		}
 	}
-	signers := map[string]func(*testing.T, ed25519.PrivateKey, sigwire.SigPayload) string{"v1": signedLine, "v2": signedLineV2}
 	accepts := func(name string, key ed25519.PrivateKey, want bool) {
 		t.Helper()
-		for version, sign := range signers {
-			canary := filepath.Join(dir, "canary")
-			wantCode := exitOK
-			if !want {
-				wantCode = exitDataErr
-			}
-			code, _, stderr := runWith(t, sign(t, key, freshPayload("touch "+canary)))
-			if ran := os.Remove(canary) == nil; code != wantCode || ran != want {
-				t.Fatalf("%s key, %s: exit %d, ran %v, want %v; stderr %q", name, version, code, ran, want, stderr)
-			}
+		canary := filepath.Join(dir, "canary")
+		wantCode := exitOK
+		if !want {
+			wantCode = exitDataErr
+		}
+		code, _, stderr := runWith(t, signedLine(t, key, freshPayload("touch "+canary)))
+		if ran := os.Remove(canary) == nil; code != wantCode || ran != want {
+			t.Fatalf("%s key, v2: exit %d, ran %v, want %v; stderr %q", name, code, ran, want, stderr)
+		}
+		// The gate checks a v1 signature before it refuses the old form, so
+		// its answer tells whether it trusts the key.
+		v1Answer := "gate: " + sigwire.GateDenyOldEnvelope + "\n"
+		code, _, stderr = runWith(t, signedLineV1(t, key, freshPayload("touch "+canary)))
+		if ran := os.Remove(canary) == nil; code != exitDataErr || ran || (stderr == v1Answer) != want {
+			t.Fatalf("%s key, v1: exit %d, ran %v; stderr %q", name, code, ran, stderr)
 		}
 	}
 

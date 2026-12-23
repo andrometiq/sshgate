@@ -109,15 +109,15 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 	})
 
 	t.Run("three_key_set_sign2", func(t *testing.T) {
-		p := v1Payload("df -h", now)
+		p := v1Payload("SSHGATE_REVOKE", now)
 		line := signedLine(t, sign2.priv, p)
 
 		got, err := gate.VerifyKeyset(line, ks, now, hostAny, account)
 		if err != nil {
 			t.Fatalf("VerifyKeyset(v1, sign2) err = %v; want nil", err)
 		}
-		if got != (gate.Verified{Cmd: "df -h"}) {
-			t.Fatalf("VerifyKeyset = %+v; want Cmd=df -h", got)
+		if got != (gate.Verified{Cmd: "SSHGATE_REVOKE"}) {
+			t.Fatalf("VerifyKeyset = %+v; want Cmd=SSHGATE_REVOKE", got)
 		}
 	})
 
@@ -127,13 +127,13 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		s3 := makeKeyPair(t, keyset.RoleSign)
 		ks3 := &keyset.Keyset{Seq: 2, Keys: []keyset.Key{s1.key, s2.key, s3.key}}
 		for i, kp := range []keyPair{s1, s2, s3} {
-			p := v1Payload("uname -a", now)
+			p := v1Payload("SSHGATE_REVOKE", now)
 			got, err := gate.VerifyKeyset(signedLine(t, kp.priv, p), ks3, now, hostAny, account)
 			if err != nil {
 				t.Fatalf("sign key %d: VerifyKeyset err = %v; want nil", i, err)
 			}
-			if got.Cmd != "uname -a" {
-				t.Fatalf("sign key %d: got Cmd=%q; want uname -a", i, got.Cmd)
+			if got.Cmd != "SSHGATE_REVOKE" {
+				t.Fatalf("sign key %d: got Cmd=%q; want SSHGATE_REVOKE", i, got.Cmd)
 			}
 		}
 	})
@@ -145,12 +145,12 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		l1 := makeKeyPair(t, keyset.RoleLease)
 		ks4 := &keyset.Keyset{Seq: 3, Keys: []keyset.Key{s1.key, s2.key, s3.key, l1.key}}
 		for i, kp := range []keyPair{s1, s2, s3} {
-			p := v1Payload("uptime", now)
+			p := v1Payload("SSHGATE_REVOKE", now)
 			if _, err := gate.VerifyKeyset(signedLine(t, kp.priv, p), ks4, now, hostAny, account); err != nil {
 				t.Fatalf("sign key %d: err = %v; want nil", i, err)
 			}
 		}
-		p := v1Payload("uptime", now)
+		p := v1Payload("SSHGATE_REVOKE", now)
 		got, err := gate.VerifyKeyset(signedLine(t, l1.priv, p), ks4, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadSig) || got != (gate.Verified{}) {
 			t.Fatalf("lease key in 4-key set: got=(%+v, %v); want (zero, ErrBadSig)", got, err)
@@ -163,7 +163,7 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FromLegacyPubKey: %v", err)
 		}
-		p := v1Payload("ls /var/log", now)
+		p := v1Payload("SSHGATE_REVOKE", now)
 		got, err := gate.VerifyKeyset(signedLine(t, priv, p), legacyKS, now, hostAny, account)
 		if err != nil {
 			t.Fatalf("VerifyKeyset(legacy, v1) err = %v; want nil", err)
@@ -173,11 +173,10 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		}
 	})
 
-	t.Run("v1_admin_and_xfer_verbs", func(t *testing.T) {
+	t.Run("v1_admin_verbs", func(t *testing.T) {
 		for _, cmd := range []string{
 			"SSHGATE_REVOKE",
 			"SSHGATE_UPDATE " + strings.Repeat("a", 64),
-			"SSHGATE_XFER_SEND id box fp path",
 		} {
 			p := v1Payload(cmd, now)
 			got, err := gate.VerifyKeyset(signedLine(t, sign1.priv, p), ks, now, hostAny, account)
@@ -190,9 +189,25 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 		}
 	})
 
+	t.Run("v1_commands_and_transfers_refused", func(t *testing.T) {
+		for _, cmd := range []string{
+			"df -h", "touch /tmp/a", "SSHGATE_X=1 reboot", "SSHGATE_REVOKE now", "SSHGATE_READ",
+			"SSHGATE_XFER_SEND id box fp path", "SSHGATE_XFER_RECV id box fp path",
+		} {
+			for _, reveal := range []bool{false, true} {
+				p := v1Payload(cmd, now)
+				p.Reveal = reveal
+				got, err := gate.VerifyKeyset(signedLine(t, sign1.priv, p), ks, now, hostAny, account)
+				if !errors.Is(err, gate.ErrOldEnvelope) || got != (gate.Verified{}) {
+					t.Errorf("cmd=%q reveal=%v: got=(%+v, %v); want (zero, ErrOldEnvelope)", cmd, reveal, got, err)
+				}
+			}
+		}
+	})
+
 	t.Run("outside_key_refused", func(t *testing.T) {
 		outside := makeKeyPair(t, keyset.RoleSign)
-		p := v1Payload("df -h", now)
+		p := v1Payload("SSHGATE_REVOKE", now)
 		p.Reveal = true
 		got, err := gate.VerifyKeyset(signedLine(t, outside.priv, p), ks, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadSig) || got != (gate.Verified{}) {
@@ -201,7 +216,7 @@ func TestVerifyKeyset_V1SignKeysAccepted(t *testing.T) {
 	})
 
 	t.Run("nil_keyset_refused", func(t *testing.T) {
-		p := v1Payload("df -h", now)
+		p := v1Payload("SSHGATE_REVOKE", now)
 		p.Reveal = true
 		got, err := gate.VerifyKeyset(signedLine(t, sign1.priv, p), nil, now, hostAny, account)
 		if !errors.Is(err, gate.ErrBadSig) || got != (gate.Verified{}) {

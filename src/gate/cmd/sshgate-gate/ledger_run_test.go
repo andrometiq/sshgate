@@ -230,7 +230,7 @@ func TestRefusedSignedCommandsLeaveNoRecord(t *testing.T) {
 		name, command, stderr string
 		net                   bool
 	}{
-		{name: "signed read envelope", command: "SSHGATE_READ1 confined cat /dev/null", stderr: sigwire.GateDenySignedEnvelope},
+		{name: "signed read envelope", command: "SSHGATE_READ1 confined cat /dev/null", net: true, stderr: sigwire.GateDenySignedEnvelope},
 		{name: "net grant on a write", command: "touch /must-not-exist", net: true, stderr: sigwire.GateDenyNetReadsOnly},
 	} {
 		t.Run(refused.name, func(t *testing.T) {
@@ -614,7 +614,7 @@ func seedKeyset(t *testing.T, dir string) []ed25519.PrivateKey {
 
 func TestEnvelopeVersionsRunOnceWithEachKeyFormat(t *testing.T) {
 	for _, format := range []string{"legacy", "keyset"} {
-		for version, sign := range map[string]func(*testing.T, ed25519.PrivateKey, sigwire.SigPayload) string{"v1": signedLine, "v2": signedLineV2} {
+		for version, sign := range map[string]func(*testing.T, ed25519.PrivateKey, sigwire.SigPayload) string{"v2": signedLineV2} {
 			t.Run(format+"/"+version, func(t *testing.T) {
 				dir, priv := ledgerHost(t)
 				privs := []ed25519.PrivateKey{priv}

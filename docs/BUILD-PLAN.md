@@ -61,7 +61,7 @@ Status 2026-12-22: steps **G1–G12 `done`**, not released; **G13** (the gate re
 
 Status 2026-12-23: built, in final review, not released, tracked in [`docs/plans/v0.4/key-rotation-plan.md`](plans/v0.4/key-rotation-plan.md) (steps **R1–R14**). Scheduled **after slice 2 and before slice 4** (read-lease verification, which requires enrolling a `lease` key; slice 3 covers signer server inventory and per-client credentials). **v0.4 is not released without slice 2b** (`docs/plans/v0.4/gate-nonces-keyset-plan.md` §9 R9, §11):
 - **Scope:** human-approved `keyset_update` signer approval kind (never grant-signed), Telegram and hosted approval cards, human-only CLI `sshgate keyset init|switch|prune` (with `--force-prune` listing hosts that will need re-keying), per-host updates built from `SSHGATE_KEYSET_STATUS` with the lost-answer reconciliation rule, and retaining the old key until every host has passed the prune. `--rotate-key` on both signers creates, switches and destroys the keys.
-- **Account binding:** envelope v2 and the key set update name the login account, and the gate checks it. v1 signatures name none, and a requester can still choose v1.
+- **Account binding:** envelope v2 and the key set update name the login account, and the gate checks it. v1 signatures name none, so the gate accepts v1 only for admin verbs and signed network reads (added after the slice; plan §13).
 - **It changes the gate too:** the account check, `account` in both probes, the low-order key rule, and the lock between an older gate and a first key set. No v0.4 gate is released yet, so the fleet still takes a single gate update, at the v0.4 release cut (G13).
 
 ### Release v0.3: Tier 3 (`sshgate-signer-server`) release readiness — status 2026-12-21

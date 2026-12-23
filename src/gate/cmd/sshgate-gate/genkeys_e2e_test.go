@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // This file is the PROVISIONING-LEVEL end-to-end gate (P4 spec §8). It differs
@@ -127,7 +128,16 @@ func mintTransferLegs(t *testing.T, d *signerkit.Daemon, mock *signerkit.MockBac
 	if resp.Status != "approved" || resp.Send == nil || resp.Recv == nil {
 		t.Fatalf("mint legs: status=%q err=%q", resp.Status, resp.Error)
 	}
-	return resp.Send.Sig, resp.Recv.Sig, resp.XferID
+	// This request route signs v1, which the gate refuses for a transfer. Sign
+	// its two commands again as the signer does at a pickup.
+	asPickup := func(line string) string {
+		_, payload, err := sigwire.DecodeSigned(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signedLineV2(t, d.Key, payload)
+	}
+	return asPickup(resp.Send.Sig), asPickup(resp.Recv.Sig), resp.XferID
 }
 
 func assertKeyFile0600(t *testing.T, path string) {

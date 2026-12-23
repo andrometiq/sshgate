@@ -63,9 +63,18 @@ func genKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	return pub, priv
 }
 
-// signedLine signs payload p with priv and returns the SSHGATE_SIG wire
-// string. Mirrors the gate package's verify_test helper.
+// signedLine signs payload p with priv in the form a current signer uses for
+// it and returns the SSHGATE_SIG wire string: v2 for commands and transfer
+// legs, v1 for what has no v2 form.
 func signedLine(t *testing.T, priv ed25519.PrivateKey, p sigwire.SigPayload) string {
+	t.Helper()
+	if version, _ := sigwire.ExpectedEnvelope(p.Cmd, true); version == sigwire.EnvelopeV2 && !p.Net {
+		return signedLineV2(t, priv, p)
+	}
+	return signedLineV1(t, priv, p)
+}
+
+func signedLineV1(t *testing.T, priv ed25519.PrivateKey, p sigwire.SigPayload) string {
 	t.Helper()
 	pb, err := json.Marshal(p)
 	if err != nil {

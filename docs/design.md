@@ -333,7 +333,9 @@ predates a boot/damage/rebuild floor — the command may already have run, so th
 MCP maps it to non-retryable `signature_already_used` (never retryable
 `bad_signature`). Two more v2 refusals are not retryable: `unknown signing key id`
 (`signer_key_not_accepted`: the server does not accept the signer's current key)
-and the account text above (`account_mismatch`). A v1 signature by a key that the
+and the account text above (`account_mismatch`). A v0.4 gate also refuses a v1
+signature for anything but an admin verb or a network read; that text holds its
+own remedy, because the client that gets it is an older one. A v1 signature by a key that the
 server does not accept gives only `signature verification failed`, the same as a
 damaged one. Exit 70 also reports a full or unavailable nonce ledger.
 

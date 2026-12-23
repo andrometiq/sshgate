@@ -166,6 +166,12 @@ func TestClaimEnvelopeVersionFollowsRecordAndCommand(t *testing.T) {
 					t.Fatalf("envelope %d = %+v, want %+v", i, got, expected)
 				}
 				verified, err := gate.VerifyKeyset(envelope, signKeyset(t, h.pub), h.clock.Wall(), []string{expected.Host}, "deploy")
+				if tc.want[i] == v1 && expected.Cmd != update.Command && expected.Cmd != revoke.Command {
+					if !errors.Is(err, gate.ErrOldEnvelope) {
+						t.Fatalf("gate verified old-style envelope %d as %+v, %v", i, verified, err)
+					}
+					continue
+				}
 				if err != nil || verified != (gate.Verified{Cmd: expected.Cmd, Reveal: expected.Reveal}) {
 					t.Fatalf("gate verified envelope %d as %+v, %v", i, verified, err)
 				}
@@ -389,6 +395,7 @@ func TestPickupRefusesSignerWithoutEd25519PublicKey(t *testing.T) {
 		t.Fatalf("pickup signing = %v, %v after %d calls; want ErrInvalidSignerPublicKey and none", signatures, err, signer.calls)
 	}
 	// The legacy path never needed the public key and must keep working.
+	commands[0].Cmd = "SSHGATE_REVOKE"
 	signatures, err := daemon.signAt(commands, st.T0.Unix())
 	if err != nil {
 		t.Fatal(err)

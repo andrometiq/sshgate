@@ -92,9 +92,9 @@ lines omit dates; tagged releases carry ISO dates.
     `docs/install-step-by-step.md`, "Replace the signing key".
   - **An approval is for one account:** the signature of a v0.4 client names the
     login account, and the gate of another account on that server refuses it.
-    Gate updates, revokes, signed network reads and requests in the older form
-    name none. Older clients use that form, and any program that may use the
-    signer can still ask for it. The approval card of these now says that the
+    **A v0.4 gate refuses the older form,** which names no account, for commands,
+    reveals and transfers. Only gate updates, revokes and signed network reads
+    still use it. The approval card of a request in that form now says that the
     signature is valid for every account of that server that trusts the signer.
   - **A standing grant covers one server entry and its account:** after an edit
     of `servers.json` a human is asked again. The card shows the account.
@@ -120,8 +120,10 @@ lines omit dates; tagged releases carry ISO dates.
   See `docs/install-step-by-step.md` §"Upgrading to v0.4: signer first".
 - **Gate update required for writes:** a v0.4 `sshgate-mcp` sends writes,
   reveals and transfers only to v0.4 gates. After the signer and the clients, run
-  `sshgate.update_gate` on every signed-write server. Older clients keep working
-  with v0.4 gates. The gate committed in `dist/gate` is still v0.2.0 until v0.4
+  `sshgate.update_gate` on every signed-write server. **Upgrade every computer
+  that sends requests to a server before you update its gate:** a v0.4 gate
+  refuses the writes, reveals and transfers of older clients (exit 65). Their plain
+  reads, network reads, gate updates and revokes still work. The gate committed in `dist/gate` is still v0.2.0 until v0.4
   is released, so don't use this source tree on real servers before then.
 - **Check account names before the gate update:** compare `id -un` on each server
   with the registered user. A v0.4 gate refuses the writes of a v0.4 client if they

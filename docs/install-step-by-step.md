@@ -836,13 +836,14 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
      upgrade `sshgate-signer-server`.
 2. **Restart the signer** (`sudo systemctl restart sshgate-signer-telegram` or
    `sudo systemctl restart sshgate-signer-server`) and verify it is healthy.
-   Older clients and older gates keep working with a v0.4 signer.
+   Older clients keep working with a v0.4 signer, as long as the gate is old too.
 3. **Then upgrade `sshgate-mcp` and `sshgate-executor` together** (on Linux,
    re-run `scripts/install-executor.sh` if you use the async executor service),
    and fully restart every open MCP client, so that each spawns the v0.4
    `sshgate-mcp`. One left running with a v0.4 executor doesn't check the gate
    before it asks for an async approval, and a gate not yet updated then refuses
-   the approved write.
+   the approved write. Do this on **every computer that sends requests to these
+   servers**: a v0.4 gate refuses the writes of an older client.
 4. **Check the gate you are about to send.** `update_gate` sends the file that
    `make install-local` staged:
 
@@ -887,13 +888,15 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
   grants are refused with `gate_update_required` before anyone is asked to
   approve, also under an existing grant. Plain reads, `network: true` reads, `update_gate` and
   `revoke_server` still work.
-- **Older clients** keep working with a v0.4 signer and a v0.4 gate. The gate
-  runs their signatures once too. Their approvals are not bound to one account: the
-  signature is valid for every account of that server that trusts the signer, and
-  the card says so. Approvals of gate updates and revokes are always of this kind.
-  The writes, reveals and transfers of a v0.4 `sshgate-mcp` are bound to the
-  account, but a program that runs under your login can still ask the signer for the
-  older kind.
+- **Older client, v0.4 gate:** the gate refuses writes, reveals and transfers with
+  exit 65, after the approval, and says `this gate no longer accepts old-style
+  signatures for commands and transfers`. Nothing ran. Upgrade that client and
+  its signer. Its plain reads, `network: true` reads, `update_gate` and `revoke_server`
+  still work.
+- **Older client, v0.4 signer, older gate:** everything works. These approvals are
+  not bound to one account: the signature is valid for every account of that server
+  that trusts the signer, and the card says so. Approvals of gate updates, revokes
+  and `network: true` reads are always of this kind.
 
 **Going back**
 

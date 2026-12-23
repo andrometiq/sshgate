@@ -43,6 +43,10 @@ const (
 	// GateDenyAccount is printed by the gate on exit 65 when a v2 envelope is
 	// for another account than the one the gate runs as.
 	GateDenyAccount = "signed payload account does not match this gate's account"
+	// GateDenyOldEnvelope is printed by the gate on exit 65 when a v1 envelope
+	// carries a command or a transfer leg. It holds the remedy, because the
+	// client that gets it is older than this gate and has no text for it.
+	GateDenyOldEnvelope = "this gate no longer accepts old-style signatures for commands and transfers: update SSHGate where the request came from, and its signer"
 )
 
 // SignerNetUnsupported prefixes a signer's refusal of a sign request that

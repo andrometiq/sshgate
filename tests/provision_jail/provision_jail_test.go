@@ -324,8 +324,12 @@ func (e *provEnv) signedWriteOverSSH(t *testing.T, st *localProvState, writeCmd 
 		Exp:   now + 60,
 		Nonce: hex.EncodeToString(nonce[:]),
 		Host:  e.hostFP,
+		V:     sigwire.EnvelopeV2,
+		Ctx:   string(sigwire.ContextExec),
+		Kid:   sigwire.KeyID(st.gatePriv.Public().(ed25519.PublicKey)),
+		User:  e.fx.User,
 	}
-	signBytes, err := json.Marshal(payload)
+	signBytes, err := sigwire.SigningBytes(payload)
 	if err != nil {
 		t.Fatal(err)
 	}

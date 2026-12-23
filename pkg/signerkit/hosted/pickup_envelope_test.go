@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"path/filepath"
 	"strings"
@@ -111,7 +112,14 @@ func TestHostedClaimEnvelopeVersionFollowsRecordAndCommand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if verified, err := gate.VerifyKeyset(envelope, keys, f.clock.Wall(), []string{host}, "deploy"); err != nil || verified != (gate.Verified{Cmd: tc.step.Command}) {
+			verified, err := gate.VerifyKeyset(envelope, keys, f.clock.Wall(), []string{host}, "deploy")
+			if tc.name == "legacy-command" {
+				if !errors.Is(err, gate.ErrOldEnvelope) {
+					t.Fatalf("gate verified an old-style envelope as %+v, %v", verified, err)
+				}
+				return
+			}
+			if err != nil || verified != (gate.Verified{Cmd: tc.step.Command}) {
 				t.Fatalf("gate verified %+v, %v", verified, err)
 			}
 		})

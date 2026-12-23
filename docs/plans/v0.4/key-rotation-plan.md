@@ -651,7 +651,7 @@ a host accepts only B, can need work by hand; each has a warning before it.
 | this slice | this slice | this slice | v2 with `user`; key set commands work |
 | this slice | this slice | slice 2 development gate | writes refused before Submit (`gate_update_required`); `update_gate` (v1) works |
 | this slice | this slice | v0.2 | as GNK §3.4; `init` lists the host as an old gate |
-| this slice | v0.3 | any | v1, byte-identical |
+| this slice | v0.3 | any | v1, byte-identical. Since §13 this gate refuses it for writes, reveals and transfers |
 | v0.3 | this slice | any | Submit refused, as GNK §3.4; `sshgate keyset` says "upgrade the signer first" |
 | slice 2 development signer | this slice | any | the envelope has no `user`: refused `signer_incompatible`, nothing sent |
 
@@ -690,6 +690,7 @@ No text says that nothing ran: a signed step's stderr is not evidence for that.
   - An agent can thus still get an approval for `deploy` and also run it as `root` on the same host, if both
     accounts trust the signer. The card says so (§3.6). A grant that names an account no longer auto-signs a v1
     write: a human is asked. A grant from an older client still does. Retiring v1 (F2 of GNK §11) closes both.
+  - **Changed by §13:** a v0.4 gate now refuses v1 for ordinary writes, reveals and transfers.
   - In v2 the account is the one the requester's registry names. No signer can check it, so a human must see it: the
     card of a write shows it, and so does the card of a grant. A grant covers only writes with its registry entry
     and its account, so after an edit of `servers.json` a human is asked again. A grant from an older client names no
@@ -971,7 +972,7 @@ package: stop and say why before going on.
 
 ## 12. Follow-ups, not in this slice
 
-- **F1.** Admin verbs and signed network reads move to v2, and v1 is retired. Only then does every signature carry
+- **F1.** Admin verbs and signed network reads move to v2, and the rest of v1 is retired (§13 did the commands). Only then does every signature carry
   the account (GNK F2).
 - **F2.** Local policy heads signed by A answer `policy_key_transition_required` after the switch
   (`src/policyauthority/authority.go:115-117`). No shipped client submits policy manifests yet; the transition
@@ -1061,3 +1062,17 @@ package: stop and say why before going on.
     `root@corp` on `h`. The rule is in the renderer, not in `ValidateRouteSnapshot`, which also checks stored records.
   - `destroy-next`, and `new` after a finished rotation, are printed with what to run first on every other machine and
     login. `TestGiveUpWithTwoMachines` walks two of them.
+
+## 13. Added after the slice: the gate refuses v1 for commands
+
+Decided by the owner on 2026-12-23. It closes the part of T2(i) that a requester could choose.
+
+- **Rule** (`src/gate/verify_keyset.go`, `v1Allowed`): after the signature, time and host checks, a v1 envelope passes only
+  if its command is an admin verb or it is a network grant. `run` already refuses a grant on anything but a read. All
+  else is `ErrOldEnvelope`, exit 65, before the ledger. That includes a command to which `ContextFor` gives no context,
+  such as `SSHGATE_X=1 reboot`: it would otherwise be a way around the rule.
+- **The gate's text holds the remedy,** because the client that gets it is a v0.3 one.
+- **The signer and the v0.4 clients don't change.** The signer still signs v1 for v0.3 clients, whose gates may be old too.
+  A v0.4 client always asks for v2. An approval that it requested before its own upgrade is refused with "retry once",
+  which is right: the new request gets v2.
+- **Cost:** a v0.3 client can't write to a server with a v0.4 gate. Every computer upgrades before the gates.
