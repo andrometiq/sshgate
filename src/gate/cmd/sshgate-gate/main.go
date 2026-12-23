@@ -23,7 +23,8 @@
 //	     empty/oversized/undersized stdin, hash mismatch, a
 //	     non-ELF/wrong-arch binary, or one that cannot read this host's key
 //	     set — nothing is written), and a SSHGATE_KEYSET update that is
-//	     malformed, unauthorised or stale (gate.pub is unchanged)
+//	     malformed, unauthorised or stale, or the first one beside a gate
+//	     that cannot read it (gate.pub is unchanged)
 //	70 — EX_SOFTWARE: key set file unreadable, invalid, or has insecure
 //	     mode (SSHGATE_KEYSET_STATUS then prints {"error":…}); the nonce ledger
 //	     is full or unavailable, so a signed command did not run; also a

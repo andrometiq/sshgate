@@ -85,7 +85,8 @@ var archMachine = map[string]elf.Machine{
 //	65 (EX_DATAERR)  — malformed hash, empty/oversized/undersized stdin,
 //	                   hash mismatch, non-ELF, wrong-arch ELF, or a gate that
 //	                   cannot read this host's key set. Writes nothing.
-//	70 (EX_SOFTWARE) — could not locate or replace the binary. Old gate intact.
+//	70 (EX_SOFTWARE) — could not locate or replace the binary, or could not lock
+//	                   the key set for one that cannot read it. Old gate intact.
 //	0                — replaced; prints "SSHGATE_UPDATED sha256=… size=… rev=…".
 func handleUpdate(audit *gate.AuditLogger, innerCmd string) int {
 	// 1. Anchored parse: innerCmd MUST equal "SSHGATE_UPDATE <64 lowercase hex>"
@@ -158,8 +159,21 @@ func handleUpdate(audit *gate.AuditLogger, innerCmd string) int {
 
 	//    Downgrade guard: a gate that cannot read a key set would refuse every
 	//    command on this host. gate.pub is read again because it may have become
-	//    a key set while the binary was arriving.
-	_, format, err := keyset.Load(filepath.Join(gateDir, "gate.pub"))
+	//    a key set while the binary was arriving. Such a binary holds the key set
+	//    lock from here until it is installed, so a first key set is either seen
+	//    here or sees this binary (checkInstalledGate). Every other binary takes
+	//    no lock, so a filesystem without locks never blocks its update.
+	pubPath := filepath.Join(gateDir, "gate.pub")
+	if !readsKeyset(body) {
+		unlock, err := lockFile(pubPath + keysetLockSuffix)
+		if err != nil {
+			logf("update: lock the key set: %v", err)
+			auditNoExec(audit, innerCmd, "write", "signed", exitSoftware)
+			return exitSoftware
+		}
+		defer unlock()
+	}
+	_, format, err := keyset.Load(pubPath)
 	if err != nil {
 		logf("update: load pubkey: %v", err)
 		auditNoExec(audit, innerCmd, "write", "signed", exitSoftware)
@@ -186,7 +200,7 @@ func handleUpdate(audit *gate.AuditLogger, innerCmd string) int {
 
 	// 7. Atomic in-place replace. gate.pub and the dir layout are untouched
 	//    (only the gate binary inode changes).
-	if err := gate.AtomicReplace(binPath, body, 0o755); err != nil {
+	if err := replaceFile(binPath, body, 0o755); err != nil {
 		logf("update: replace failed: %v", err)
 		auditNoExec(audit, innerCmd, "write", "signed", exitSoftware)
 		return exitSoftware

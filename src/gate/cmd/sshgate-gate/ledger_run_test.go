@@ -44,6 +44,8 @@ func ledgerHost(t *testing.T) (string, ed25519.PrivateKey) {
 	pub, priv := genKey(t)
 	seedPub(t, dir, pub, 0o644)
 	withGateDir(t, dir)
+	// A first key set needs an installed gate that can read it.
+	mustWrite(t, filepath.Join(dir, "gate"), "a gate with "+capsMarker, 0o755)
 	return dir, priv
 }
 

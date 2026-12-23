@@ -17,14 +17,20 @@ import (
 
 const keysetLockSuffix = ".lock"
 
+// replaceFile installs a new gate or a new key set. Only tests replace it, to
+// stop a gate between its check and its write.
+var replaceFile = gate.AtomicReplace
+
 // handleKeysetUpdate implements the SSHGATE_KEYSET verb: replace gate.pub, this
 // gate's trust anchor, with the next key set. The line carries its own
 // signatures; keyset.VerifyUpdate is what authorises it. Nothing is written
 // unless it passes.
 //
 //	0  — replaced; prints "SSHGATE_KEYSET_OK seq=… digest=…"
-//	65 — the update is malformed, unauthorised or does not follow this key set
-//	70 — gate.pub could not be locked, read or replaced; it is unchanged
+//	65 — the update is malformed, unauthorised or does not follow this key set,
+//	     or it is the first one and the installed gate cannot read a key set
+//	70 — gate.pub could not be locked, read or replaced, or the installed gate
+//	     could not be read; gate.pub is unchanged
 //	77 — read-only install: the verb never creates a first key
 //
 // The update is not in the nonce ledger: it names the state it replaces, so it
@@ -63,6 +69,11 @@ func handleKeysetUpdate(audit *gate.AuditLogger, pubPath, line, account string) 
 	if err != nil {
 		return refuse(exitDataErr, err)
 	}
+	if current.Seq == 0 {
+		if code, err := checkInstalledGate(); err != nil {
+			return refuse(code, err)
+		}
+	}
 	document, err := next.Canonical()
 	if err != nil {
 		return refuse(exitSoftware, err)
@@ -77,7 +88,7 @@ func handleKeysetUpdate(audit *gate.AuditLogger, pubPath, line, account string) 
 		kids[i] = key.Kid + ":" + string(key.Role)
 	}
 	record := fmt.Sprintf("%s seq=%d kids=%s", keyset.UpdateVerb, next.Seq, strings.Join(kids, ","))
-	if err := gate.AtomicReplace(pubPath, document, 0o644); err != nil {
+	if err := replaceFile(pubPath, document, 0o644); err != nil {
 		logf("keyset: replace failed: %v", err)
 		auditNoExec(audit, record, "write", "signed", exitSoftware)
 		return exitSoftware
@@ -98,6 +109,25 @@ func loadReplaceableKeyset(pubPath string) (*keyset.Keyset, int, error) {
 		return nil, exitNoPermVal, errors.New("no signing key configured; a key set update cannot add the first key")
 	}
 	return current, exitOK, nil
+}
+
+// checkInstalledGate refuses a first key set while the installed gate is one
+// that cannot read it. An update may have replaced the file this process runs
+// from. The caller holds the lock under which handleUpdate installs such a gate.
+// The code is the exit code for the error.
+func checkInstalledGate() (int, error) {
+	_, binPath, err := gateDirFn()
+	if err != nil {
+		return exitSoftware, fmt.Errorf("keyset: locate gate: %w", err)
+	}
+	installed, err := os.ReadFile(binPath)
+	if err != nil {
+		return exitSoftware, fmt.Errorf("keyset: read the installed gate: %w", err)
+	}
+	if !readsKeyset(installed) {
+		return exitDataErr, errors.New("keyset: the installed gate cannot read a key set; update the gate first")
+	}
+	return exitOK, nil
 }
 
 // lockFile creates path if needed and waits for an exclusive lock on it. The

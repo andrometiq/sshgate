@@ -135,6 +135,11 @@ type gateProcess struct {
 	// Refuse makes the kernel refuse a kind of system call: "ledger writes" or
 	// "locks".
 	Refuse string
+	// Stdin is the file on the gate's standard input.
+	Stdin string
+	// StopBefore is the file before whose replacement the gate stops. It then
+	// writes a byte to descriptor 3 and waits for the end of descriptor 4.
+	StopBefore string
 }
 
 type gateResult struct {
@@ -156,6 +161,18 @@ func TestKeysetGateProcess(t *testing.T) {
 	withGateDir(t, p.Dir)
 	withFallbackRoot(t, p.Fallback)
 	refuseSyscalls(t, p.Refuse)
+	if p.StopBefore != "" {
+		reached, release := os.NewFile(3, "reached"), os.NewFile(4, "release")
+		replaceFile = func(path string, body []byte, mode os.FileMode) error {
+			if path == p.StopBefore {
+				if _, err := reached.Write([]byte{1}); err != nil {
+					return err
+				}
+				_, _ = io.Copy(io.Discard, release)
+			}
+			return gate.AtomicReplace(path, body, mode)
+		}
+	}
 	var result gateResult
 	result.Code, result.Out, result.Stderr = runInPlace(t, p.Line)
 	encoded, err := json.Marshal(result)
@@ -166,7 +183,7 @@ func TestKeysetGateProcess(t *testing.T) {
 }
 
 // startGate starts p. A crash gives code -1 and the process's output.
-func startGate(t *testing.T, p gateProcess) (pid int, result <-chan gateResult) {
+func startGate(t *testing.T, p gateProcess, extraFiles ...*os.File) (pid int, result <-chan gateResult) {
 	t.Helper()
 	config, err := json.Marshal(p)
 	if err != nil {
@@ -174,6 +191,15 @@ func startGate(t *testing.T, p gateProcess) (pid int, result <-chan gateResult) 
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestKeysetGateProcess$", "-test.count=1")
 	cmd.Env = append(os.Environ(), gateProcessEnv+"="+string(config))
+	cmd.ExtraFiles = extraFiles
+	if p.Stdin != "" {
+		stdin, err := os.Open(p.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stdin.Close()
+		cmd.Stdin = stdin
+	}
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
@@ -191,6 +217,51 @@ func startGate(t *testing.T, p gateProcess) (pid int, result <-chan gateResult) 
 		results <- result
 	}()
 	return cmd.Process.Pid, results
+}
+
+// startStoppedGate starts p and returns once it stands before the replacement
+// of p.StopBefore. release lets it go on.
+func startStoppedGate(t *testing.T, p gateProcess) (release func(), result <-chan gateResult) {
+	t.Helper()
+	pipe := func() (reader, writer *os.File) {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = reader.Close(), writer.Close() })
+		return reader, writer
+	}
+	reached, childReached := pipe()
+	childRelease, releaser := pipe()
+	_, results := startGate(t, p, childReached, childRelease)
+	_, _ = childReached.Close(), childRelease.Close()
+	if err := reached.SetReadDeadline(time.Now().Add(60 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(reached, make([]byte, 1)); err != nil {
+		t.Fatalf("the gate never stood before its write (%v): %+v", err, mustFinish(t, results))
+	}
+	return func() { _ = releaser.Close() }, results
+}
+
+// waitsOrFinishes returns once process pid is blocked on a flock, or has
+// finished; then it gives the result back through a new channel.
+func waitsOrFinishes(t *testing.T, pid int, results <-chan gateResult) (isWaiting bool, result <-chan gateResult) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for !waitsForLock(t, pid) {
+		select {
+		case done := <-results:
+			finished := make(chan gateResult, 1)
+			finished <- done
+			return false, finished
+		case <-time.After(5 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the gate neither waits for a lock nor finishes")
+		}
+	}
+	return true, results
 }
 
 func mustFinish(t *testing.T, results <-chan gateResult) gateResult {
@@ -954,6 +1025,217 @@ func TestUpdateChecksTheKeySetAfterTheBinaryArrives(t *testing.T) {
 				t.Fatalf("exit %d stderr %q, want %d and the old gate", code, stderr, change.want)
 			}
 		})
+	}
+}
+
+const installedGateRefusal = "keyset: the installed gate cannot read a key set"
+
+// oldGateHost is a host with a legacy key and a marked gate, with the two
+// commands that must not both be applied there.
+type oldGateHost struct {
+	dir, pubPath, binPath  string
+	marked, legacy         []byte // what is installed
+	oldGate, firstDocument []byte // what the two commands install
+	update, keyset         gateProcess
+}
+
+func newOldGateHost(t *testing.T) oldGateHost {
+	t.Helper()
+	dir, key := ledgerHost(t)
+	added := newSigner(t)
+	entry := keyOf(key, "sign")
+	first := draftAfter(t, 0, []draftKey{entry}, entry, keyOf(added, "sign"))
+	host := oldGateHost{
+		dir: dir, pubPath: filepath.Join(dir, "gate.pub"), binPath: filepath.Join(dir, "gate"),
+		oldGate: readVerifiedV020GateBytes(t), firstDocument: keysetDocument(t, 1, first.Keys...),
+	}
+	host.marked, host.legacy = mustRead(t, host.binPath), mustRead(t, host.pubPath)
+	stdin := filepath.Join(t.TempDir(), "binary")
+	mustWrite(t, stdin, string(host.oldGate), 0o600)
+	host.update = gateProcess{Dir: dir, Fallback: t.TempDir(), Line: signedUpdate(t, key, host.oldGate), Stdin: stdin}
+	host.keyset = gateProcess{Dir: dir, Fallback: t.TempDir(), Line: first.line(t, key, added)}
+	return host
+}
+
+func (h oldGateHost) requireInstalled(t *testing.T, binary, gatePub []byte) {
+	t.Helper()
+	gotBinary, gotPub := mustRead(t, h.binPath), mustRead(t, h.pubPath)
+	if _, format, err := keyset.Load(h.pubPath); err != nil || format == keyset.FormatKeyset && !readsKeyset(gotBinary) {
+		t.Fatalf("MUTATION-EFFECT gate-old-binary-meets-key-set\ngate.pub is %q (%v), and the installed gate cannot read it", format, err)
+	}
+	if !bytes.Equal(gotBinary, binary) || !bytes.Equal(gotPub, gatePub) {
+		t.Fatalf("the installed gate is right: %v, gate.pub is right: %v", bytes.Equal(gotBinary, binary), bytes.Equal(gotPub, gatePub))
+	}
+}
+
+func requireRefused(t *testing.T, result gateResult, code int, reason string) {
+	t.Helper()
+	if result.Code != code || result.Out != "" || !strings.Contains(result.Stderr, reason) {
+		t.Fatalf("%+v, want exit %d and %q", result, code, reason)
+	}
+}
+
+// TestOldBinaryAndFirstKeysetNeverMeet stops each side after its check and
+// before its write, and runs the other one then.
+func TestOldBinaryAndFirstKeysetNeverMeet(t *testing.T) {
+	for _, order := range []struct {
+		name          string
+		isBinaryFirst bool
+	}{{"binary first", true}, {"key set first", false}} {
+		t.Run(order.name, func(t *testing.T) {
+			host := newOldGateHost(t)
+			host.update.StopBefore, host.keyset.StopBefore = host.binPath, host.pubPath
+			first, second := host.update, host.keyset
+			if !order.isBinaryFirst {
+				first, second = second, first
+			}
+			second.StopBefore = ""
+
+			release, firstResults := startStoppedGate(t, first)
+			host.requireInstalled(t, host.marked, host.legacy)
+			pid, secondResults := startGate(t, second)
+			isWaiting, secondResults := waitsOrFinishes(t, pid, secondResults)
+			release()
+			firstResult, secondResult := mustFinish(t, firstResults), mustFinish(t, secondResults)
+
+			if order.isBinaryFirst {
+				host.requireInstalled(t, host.oldGate, host.legacy)
+				requireRefused(t, secondResult, exitDataErr, installedGateRefusal)
+			} else {
+				host.requireInstalled(t, host.marked, host.firstDocument)
+				requireRefused(t, secondResult, exitDataErr, "versioned key set")
+			}
+			if firstResult.Code != exitOK {
+				t.Errorf("the first side: %+v", firstResult)
+			}
+			if !isWaiting {
+				t.Errorf("the second side did not wait: %+v", secondResult)
+			}
+		})
+	}
+}
+
+// The key set that an old binary is checked against is the one under the lock.
+func TestOldBinaryWaitsForKeysetLock(t *testing.T) {
+	t.Run("sees a key set applied meanwhile", func(t *testing.T) {
+		host := newOldGateHost(t)
+		unlock, err := lockFile(host.pubPath + ".lock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		pid, results := startGate(t, host.update)
+		isWaiting, results := waitsOrFinishes(t, pid, results)
+		if !isWaiting {
+			t.Fatalf("the update did not wait: %+v", mustFinish(t, results))
+		}
+		seedPub(t, host.dir, host.firstDocument, 0o644)
+		unlock()
+		requireRefused(t, mustFinish(t, results), exitDataErr, "versioned key set")
+		host.requireInstalled(t, host.marked, host.firstDocument)
+		if exists(host.binPath + ".bak") {
+			t.Error("the refused update made a backup")
+		}
+	})
+	t.Run("cannot lock", func(t *testing.T) {
+		host := newOldGateHost(t)
+		if err := os.Mkdir(host.pubPath+".lock", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, results := startGate(t, host.update)
+		requireRefused(t, mustFinish(t, results), exitSoftware, "update: lock the key set")
+		host.requireInstalled(t, host.marked, host.legacy)
+		if exists(host.binPath + ".bak") {
+			t.Error("the refused update made a backup")
+		}
+	})
+}
+
+func TestMarkedBinaryTakesNoLock(t *testing.T) {
+	dir, key := ledgerHost(t)
+	unlock, err := lockFile(filepath.Join(dir, "gate.pub.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	tree := treeGateBytes(t)
+	stdin := filepath.Join(t.TempDir(), "binary")
+	mustWrite(t, stdin, string(tree), 0o600)
+	pid, results := startGate(t, gateProcess{Dir: dir, Fallback: t.TempDir(), Line: signedUpdate(t, key, tree), Stdin: stdin})
+	isWaiting, results := waitsOrFinishes(t, pid, results)
+	if isWaiting {
+		t.Fatal("the update waits for the key set lock")
+	}
+	if result := mustFinish(t, results); result.Code != exitOK || !bytes.Equal(mustRead(t, filepath.Join(dir, "gate")), tree) {
+		t.Fatalf("%+v, want the new gate installed", result)
+	}
+}
+
+func TestFirstKeysetNeedsMarkedGate(t *testing.T) {
+	for _, installed := range []struct {
+		name    string
+		prepare func(t *testing.T, host oldGateHost)
+		want    int
+		reason  string
+	}{
+		{"old gate", func(t *testing.T, host oldGateHost) { mustWrite(t, host.binPath, string(host.oldGate), 0o755) }, exitDataErr, installedGateRefusal},
+		{"no gate", func(t *testing.T, host oldGateHost) {
+			if err := os.Remove(host.binPath); err != nil {
+				t.Fatal(err)
+			}
+		}, exitSoftware, "keyset: read the installed gate"},
+	} {
+		t.Run(installed.name, func(t *testing.T) {
+			host := newOldGateHost(t)
+			installed.prepare(t, host)
+			code, out, stderr := runWith(t, host.keyset.Line)
+			requireRefused(t, gateResult{code, out, stderr}, installed.want, installed.reason)
+			if !bytes.Equal(mustRead(t, host.pubPath), host.legacy) {
+				t.Error("gate.pub changed")
+			}
+			if rows := auditRecords(t, host.dir); len(rows) != 1 || rows[0]["approval_status"] != "denied" || rows[0]["exit_code"] != float64(installed.want) {
+				t.Errorf("audit rows = %v, want one denial", rows)
+			}
+		})
+	}
+	t.Run("old gate installed while it waits", func(t *testing.T) {
+		host := newOldGateHost(t)
+		unlock, err := lockFile(host.pubPath + ".lock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		pid, results := startGate(t, host.keyset)
+		isWaiting, results := waitsOrFinishes(t, pid, results)
+		if !isWaiting {
+			t.Fatalf("the key set update did not wait: %+v", mustFinish(t, results))
+		}
+		mustWrite(t, host.binPath, string(host.oldGate), 0o755)
+		unlock()
+		requireRefused(t, mustFinish(t, results), exitDataErr, installedGateRefusal)
+		host.requireInstalled(t, host.oldGate, host.legacy)
+	})
+	t.Run("marked gate", func(t *testing.T) {
+		host := newOldGateHost(t)
+		if code, _, stderr := runWith(t, host.keyset.Line); code != exitOK {
+			t.Fatalf("exit %d stderr %q", code, stderr)
+		}
+		host.requireInstalled(t, host.marked, host.firstDocument)
+	})
+}
+
+// A gate that holds a key set already is one that reads it, so a rotation there
+// does not depend on the binary.
+func TestLaterKeysetSkipsTheBinaryCheck(t *testing.T) {
+	kept, added := newSigner(t), newSigner(t)
+	current := []draftKey{keyOf(kept, "sign")}
+	dir := keysetHost(t, 1, current...)
+	if exists(filepath.Join(dir, "gate")) {
+		t.Fatal("this host must have no gate file")
+	}
+	code, _, stderr := runWith(t, draftAfter(t, 1, current, current[0], keyOf(added, "sign")).line(t, kept, added))
+	if code != exitOK {
+		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
 }
 
