@@ -125,6 +125,10 @@ Transfer keys are enrolled the same way: `sshgate xfer-register <alias> --box-pu
 a transfer key, don't try; give the user these CLI steps. If `sshgate add` fails on their side,
 have them check the host's `/var/log/auth.log` and that the key line was pasted first.
 
+Replacing the signer's signing key is human-only too (v0.4, unreleased): `--rotate-key` on the
+signer's machine and `sshgate keyset init | switch | prune`. Never run either yourself, also not
+from a shell. Ask the user, and point them to `docs/install-step-by-step.md`, "Replace the signing key".
+
 ## Tiers and write denials
 
 - **Read-only (Tier-1):** gate deployed, no signer pubkey (`gate.pub` absent), every write
@@ -151,7 +155,14 @@ have them check the host's `/var/log/auth.log` and that the key line was pasted 
   already used` or `signature predates a ledger reset`): what was signed **may already have run**;
   do not retry, check the host with a read and ask the user. `gate_update_required`: the server's
   gate is older than v0.4; nothing was submitted and nothing ran. Ask the user to approve
-  `update_gate`, then retry.
+  `update_gate`, then retry. `account_mismatch`: the server calls the login account by another
+  name than the registry, or doesn't name it. Before the tap, nothing was submitted; from the gate it
+  is an exit 65. `signer_key_not_accepted` (exit 65, stderr `unknown signing key id`): the server
+  does not accept the signer's current key. Don't retry either one. Give the user the remedy in the
+  denial: register the server again under its own account name, or run `sshgate keyset init`.
+- **A repeated plain exit 65** has a second cause in v0.4: the server may not accept the signer's
+  current key. `update_gate`, `revoke_server` and signed network reads then say only `signature
+  verification failed`. Don't try a third time; ask the user to run `sshgate keyset init`.
 - **Read jail, host capability, and networking.** On hosts with unprivileged user namespaces and
   Landlock, reads run in a kernel jail: they cannot change host files, reach Unix-socket daemons
   (a few fixed `systemctl`/`docker` read verbs reach their own daemon, in a narrower jail that

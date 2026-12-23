@@ -413,13 +413,6 @@ of reliability, safety and ergonomics gaps, ranked by impact.
   and metrics. See [approval-architecture.md](approval-architecture.md) and
   [the deployment guide](../src/signer-server/README.md).
 
-- **Gate-side dual-key rotation.** `signerkit.RotateTo` is an atomic cut-over:
-  the gate loads exactly one signer public key, so during a rotation in-flight
-  envelopes signed with the old key are refused until every gate is
-  re-provisioned. Zero-downtime rotation needs the gate to accept an old and a
-  new key during a rollover window. Until then rotation is planned maintenance,
-  not a live hot-swap.
-
 - **Redaction scanner performance work.** An Aho-Corasick / keyword-prefilter
   rewrite of the redaction scanner for large outputs, with a single-pass line
   index. Security-sensitive, so it waits behind correctness work.

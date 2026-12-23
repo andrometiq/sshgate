@@ -255,8 +255,10 @@ standing grant instead:
   no patterns) are signed automatically; everything else still prompts. Use
   `scope=all` only on a throwaway or dedicated box, never a live server that
   holds anything that matters.
-- **Bounds:** `duration_hours` is 1 to 24. The grant lives in the signer's
-  memory and dies if the signer restarts.
+- **Bounds:** `duration_hours` is 1 to 24. The grant dies if the signer
+  restarts. In v0.4 (unreleased) it also covers only the server entry and account
+  it was approved for: after an edit of `servers.json` or a new `sshgate add`,
+  writes ask for a tap again, although `list_grants` still shows the grant.
 - **Never covered by a grant:** secret-reveal, `update_gate`, `transfer` and
   `revoke_server` always need their own tap.
 - **`sshgate.revoke_grant(alias)`** drops the grant early. Always safe, no
@@ -390,8 +392,10 @@ When a command does not run, `run` and `run_batch` return a structured
 | `verdict_unknown` | Approval outcome could not be confirmed (v2 reconcile lost or v1 `run(network:true)` / reveal+network undelivered) | Don't auto-retry. Check `sshgate.status` and ask the user what they tapped. |
 | `expired_unexecuted` | Step's signature window closed before dispatch | Don't re-run blindly (`stop_do_not_retry`); check `executed_ordinals` first so earlier writes aren't duplicated. |
 | `execution_indeterminate` | Action may have run (`indeterminate`) | Don't re-run. Ask a human to check the host (`sshgate.status`, and for revoke the registry). |
-| `bad_signature` | Exit 65: signature expired or invalid (clock skew, stale approval) | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. |
+| `bad_signature` | Exit 65: signature expired or invalid (clock skew, stale approval) | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. If it comes back, check the clocks; the server may also not accept the signer's current key: ask the user to run `sshgate keyset init` (v0.4, unreleased). |
 | `signature_already_used` | Exit 65: the gate had already seen this signature, or its record of used signatures was reset after signing (v0.4, unreleased) | Don't retry: the command may already have run. Check the host with a read and ask the user. |
+| `signer_key_not_accepted` | Exit 65: the server does not accept the signer's current key, usually after the signing key was replaced (v0.4, unreleased) | Don't retry. Ask the user to run `sshgate keyset init`; never run `sshgate keyset` yourself. |
+| `account_mismatch` | The server calls the login account by another name than SSHGate has registered, or doesn't name it. Found before the tap (nothing was submitted), or by the gate (exit 65) (v0.4, unreleased) | Don't retry. Give the user the remedy in the denial. It is usually: remove the alias from `servers.json` and run `sshgate add` with the server's own name for the account (`id -un` shows it). |
 | `gate_update_required` | The server's gate is older than v0.4. Nothing was submitted and nothing ran (v0.4, unreleased) | Ask the user to approve `sshgate.update_gate(alias, reason)`, then retry. If the denial comes back after that update, the staged gate is an old one: tell the user. |
 | `missing_signature` | Exit 77 on a write: the host has no signer key, or the signature was missing | Don't retry. Check `sshgate.status`; a human fixes the tier. |
 | `read_only_server` | Write to a Tier-1 server | See the read-only section above. |

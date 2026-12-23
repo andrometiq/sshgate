@@ -27,7 +27,9 @@ wall.**
 - The signature carries a **bounded validity window** (admissible for at most 330 s
   of gate time: 300 s of validity plus a 30 s clock-skew allowance; expiry limits
   admission, not a command already running), a **per-host binding** (the target's
-  TOFU-pinned host-key fingerprint), **domain-separated signing
+  TOFU-pinned host-key fingerprint), an **account binding (v0.4)** (envelope v2
+  names the login account, and the gate of any other account refuses it; a v1
+  signature names none, see T2(i) below), **domain-separated signing
   contexts (v0.4)** (envelope v2 binds each signature to `exec`, `admin`, `xfer`, or
   `keyset` so a signature made for one purpose cannot verify as another), and
   **single-use admission**: on a v0.4+ gate, every admitted signature (v1 or v2)
@@ -50,7 +52,7 @@ each remote and does not depend on the agent, the laptop, or Telegram behaving.
 | Key can only invoke the gate (no shell) | OpenSSH forced command | remote server |
 | Write requires a valid signature (single-use, domain-separated on v0.4+) | gate signature check + nonce ledger | remote server |
 | Read-only host refuses all writes | gate (no pubkey present) | remote server |
-| Per-host binding + bounded TTL on a signed write | gate ⇄ signer | remote + signer |
+| Per-host binding + bounded TTL on a signed write (plus the account, in envelope v2 on v0.4+) | gate ⇄ signer | remote + signer |
 | A read cannot change host files, reach local daemons over Unix sockets, or touch other processes | kernel read jail (namespaces, read-only mounts, Landlock, seccomp) | remote server, **only on hosts that support it** (see below) |
 | Inline secret redaction of command output | gate redactor | remote server |
 | Human approval of a write | signer (Telegram tap / hosted signer) | operator machine or hosted host |
@@ -573,7 +575,9 @@ re-checked after the record is durable. `gate.pub` may hold a versioned key set
 (`format: "sshgate-keyset-v1"`, 1–4 keys, derived `kid`, role `sign` or `lease`,
 monotonic `seq`), updated only via `SSHGATE_KEYSET` under `gate.pub.lock` with
 both authority (a `sign` key kept in both sets) and possession (every added key)
-signatures over the `keyset` context; `SSHGATE_UPDATE` enforces the
+signatures over the `keyset` context. An update names one host and one account.
+A key set never takes a low-order public key, under which anyone can make a
+signature that verifies. `SSHGATE_UPDATE` enforces the
 `SSHGATE_GATE_CAPS{keyset1}` downgrade guard while `gate.pub` is a keyset.
 Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
 `lease` and `manifest`).
@@ -582,10 +586,12 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
 
 - **T1 — The agent still cannot approve.** Nothing adds an agent-reachable
   signing path. `SSHGATE_KEYSET` requires signatures from keys the agent never
-  holds; `run` refuses the `SSHGATE_` prefix. The unsigned probes change
+  holds, and the signer makes them only for an approved key set change (T8);
+  `run` refuses the `SSHGATE_` prefix. The unsigned probes change
   nothing: `SSHGATE_KEYSET_STATUS` reports key ids and roles, the key set's
   sequence number and digest, and the ledger's state (never a key), and
-  `SSHGATE_JAIL`'s `sig_v2` reports a capability.
+  `SSHGATE_JAIL`'s `sig_v2` reports a capability. Both also report the account
+  that the gate runs as.
 - **T2 — Replay is closed, with these named residuals:**
   - **(a) Backward gate clock step (> 30 s):** a signature whose ledger slot has
     been reused can be re-admitted inside its original validity window. This
@@ -665,10 +671,30 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     two hosts (which requires a shared host-key fingerprint) is then not
     single-use across them. Where `flock` works over NFS, the ledger is shared
     and the invariant holds.
-  - **(i) Several accounts of one host that trust the same signing key:** one
-    envelope can run once on each of them. A signature binds the host, not the
-    account, and each account has its own ledger. v0.4 slice 2b is to bind the
-    account.
+  - **(i) Several accounts of one host that trust the same signing key, v1
+    signatures only:** one v1 envelope can run once on each of them. It binds the
+    host, not the account, and each account has its own ledger. A v2 envelope
+    names the account, and the gate of another account refuses it before the
+    ledger. **The requester chooses which one it gets.** v1 covers:
+    - gate updates, revokes and signed network reads, always;
+    - ordinary writes, reveals and transfers from a draft without
+      `mint_at_pickup`, or through the legacy socket requests. v0.3 clients need
+      these paths, so v0.4 does not close them.
+
+    So an agent can get an approval for `deploy` and run it as `root` on the same
+    host too, if both accounts trust the signer. The approval card of a v1
+    request says so: `Not bound to one account: the signature is valid for every
+    account of this server that trusts this signer.` Only retiring v1 closes
+    this. Until then, don't give two accounts of one host the same signer if one
+    of them must not get what the other is approved for.
+  - **What the account check rests on:** the gate reads its account from
+    `LOGNAME`, which sshd sets to the login name. A client that sends its own
+    `LOGNAME` does not change it; this was tested with OpenSSH 10.6 and
+    `UsePAM no`. `UsePAM yes` was not tested. An empty or different `LOGNAME`, for
+    example from `SetEnv LOGNAME=…` in the server's sshd configuration, makes the
+    gate refuse every v2 write; v1 signatures still work. `LOGNAME` can only refuse: it has to match the
+    account in a signature that a human approved, and whoever can set it for an
+    account already controls that account or its SSH server.
 - **T3 — Cross-purpose reuse is closed.** v1 (`{`), v2 (`sshgate-sig\x00`), and
   policy manifests (`sshgate-policy\x00`) are disjoint by prefix; v2 contexts
   are disjoint by domain tag; `SSHGATE_KEYSET` verifies only under `keyset`;
@@ -681,23 +707,60 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
   binary out of band on a host whose `gate.pub` is a keyset bricks it to the
   probes (exit 70 on commands) until manually re-provisioned. The in-band
   `update_gate` path enforces the `SSHGATE_GATE_CAPS{keyset1}` downgrade guard
-  (exit 65, old gate unchanged). That guard reads `gate.pub` after the new
-  binary has arrived but takes no lock, which leaves one gap: an approved update
-  to a pre-v0.4 gate and the first approved key set update that run on one host
-  within the same few milliseconds can both pass, and the host then answers only
-  the probes. Never send those two to one host together. (Nothing sends key set
-  updates yet.)
+  (exit 65, old gate unchanged). A gate without that marker and a first key set
+  also can't pass each other: both decide while they hold `gate.pub.lock`, so
+  whichever comes second is refused. **Residual:** an old gate process that is
+  still receiving an old binary when a v0.4 gate update and a first key set both
+  finish. That old process has neither check.
 - **T6 — Stolen current key.** A thief holding a current `sign` key can
   authorize a rotation that keeps the stolen key (authority) and adds their own
-  key (possession). In-band recovery from a stolen key still needs a recovery
-  key (deferred) or out-of-band re-provisioning, as before.
+  key (possession). `sshgate keyset` (T8) replaces a key, but it is **not a safe
+  recovery from a stolen one**: until its last step has reached a server, the
+  thief can sign for that server and change its keys first. It is a race. A
+  server that the thief changed shows as holding a key that the signer does not
+  know, and no update includes it. Certain recovery needs a recovery key
+  (deferred) or out-of-band re-provisioning, as before.
 - **T7 — Admin verbs and signed network reads stay v1.** On a
   **pre-v0.4 gate**, v1 admin signatures (`SSHGATE_UPDATE`, `SSHGATE_REVOKE`)
   stay replayable inside their admission window, exactly as today (a replay can
   only re-install the approved hash or repeat an uninstall). **That ends for a
   host once its gate is updated** to v0.4+, because a v0.4 gate ledgers v1
   signatures too. Signed network reads (v1 on the legacy socket `Sign` path)
-  are in the same position until retired after fleet upgrade.
+  are in the same position until retired after fleet upgrade. None of them names
+  an account (T2(i)).
+- **T8 — Replacing the signing key.** `--rotate-key` on the signer's machine
+  creates, switches and destroys keys. `sshgate keyset init | switch | prune`
+  changes the servers; it is for humans and no MCP tool calls it. The steps are in
+  [`install-step-by-step.md`](install-step-by-step.md#replace-the-signing-key).
+  What it leaves open:
+  - **An agent with the operator's uid** can still submit a key set change. A
+    human has to approve it, and no standing grant covers it. The signer signs
+    only a change between its own two keys, and only if the key it signs with
+    stays in the set. So the worst result of a wrong approval is that a server
+    also accepts the signer's second key, or no longer accepts it. No foreign key
+    gets in, and no server is taken away from the current key.
+  - **The same agent can remove an alias from `servers.json`,** and `prune` then
+    misses that server. If the server never got the new key, it refuses writes once
+    the old key is gone, until someone re-keys it by hand. If it accepts both, it
+    goes on trusting the old key, which matters if a copy of that key exists.
+    `prune` therefore names every server that it checked: read that list.
+  - **The same agent can replace the staged `gate.pub`** that `sshgate add`
+    installs, and a server added after that trusts the agent's key. `add`
+    compares the file with the signer's current key, but goes on if the signer
+    does not answer.
+  - **A compromised server** can lie about its keys. That affects only itself.
+  - **A compromised hosted signer** holds the key that every server trusts. It can
+    also name a foreign key as its own, which `sshgate add` then installs on new
+    servers. That gives it nothing that it lacks. After a move to another signer,
+    a server it changed shows as holding an unknown key.
+  - **Backups of the key directory** from before the switch bring the old key back
+    as the signing key. Those from before `--rotate-key=new` don't hold the new
+    one.
+  - **Destroying a key removes its file, no more.** Nothing overwrites the disk,
+    and backups and snapshots keep their copies.
+  - **The switch takes effect when the signer restarts,** and any restart ends
+    every live standing grant. A signature that the old key made just before is
+    admissible for up to 330 s where the old key is still accepted.
 
 ## Approval lifecycle, standing grants, and async execution
 
@@ -726,18 +789,30 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
 - **Requester-supplied, signer-unverified context (E33, E35).** Route facts
   (`servers.json` host/user/port/tier), agent `reason` text, and `update_gate`
   `Build:` metadata displayed on approval cards come from the requester and are
-  **not** verified by the signer. Only the signed command bytes (and, for
-  `update_gate`, the signed SHA-256) are enforced at the gate.
+  **not** verified by the signer. The gate enforces what is signed: the command
+  bytes (for `update_gate` with the SHA-256), the host key fingerprint and, in a
+  v2 envelope, the account. No signer can check that the alias on the card belongs
+  to that host and account, so the approver has to read them.
 - **Reserved control verbs checked at intake and mint (E71).** `SSHGATE_REVOKE`,
-  `SSHGATE_UPDATE`, `SSHGATE_XFER_*`, and read-envelope control verbs are
-  rejected on command bytes at every intake, freeze, and custody mint path so
-  they cannot be smuggled through ordinary `run`, `run_batch`, or
-  `standing_grant` requests.
+  `SSHGATE_UPDATE`, `SSHGATE_KEYSET*`, `SSHGATE_XFER_*`, and read-envelope
+  control verbs are rejected on command bytes at every intake, freeze, and
+  custody mint path so they cannot be smuggled through ordinary `run`,
+  `run_batch`, or `standing_grant` requests.
 - **Standing grants (E24, SA-6.6, OQ3 ruling (b)).**
   - In v2, standing grants are durable approval records bound to
-    `(principal, alias, trusted_host_fingerprint)` that **die with the store
-    epoch**: restarting the signer or reopening after an uncertain storage
-    commit drops every grant immediately.
+    `(principal, alias, trusted_host_fingerprint, registry_entry_digest)`, and
+    also to the account (`resolved_user`) when the client names it. They **die
+    with the store epoch**: restarting the signer or reopening after an uncertain
+    storage commit drops every grant immediately.
+  - The digest covers the server's whole registry entry: alias, address, port,
+    account, host key, tier and the time it was added. After any edit of these, or
+    after the server is added again, the grant covers nothing and a human is asked
+    again (v0.4).
+  - A grant that names an account covers only drafts with `mint_at_pickup`, whose
+    signatures name that account too. A grant from an older client names none. Its
+    card says so, only the digest binds it, and it can still sign v1 envelopes,
+    which are valid for every account of that server that trusts the signer
+    (T2(i)).
   - A v2 grant covers only its own principal (local uid or hosted client) and
     **never** covers a v1 request, a secret-reveal, an admin verb
     (`update_gate`, `revoke_server`), or a `transfer`. A write approved by a

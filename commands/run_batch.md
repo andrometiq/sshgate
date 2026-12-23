@@ -184,10 +184,15 @@ them out per command instead of treating them as a generic command failure:
   re-run a batch after earlier writes already executed (check
   `executed_ordinals`; a pre-dispatch window expiry returns
   `expired_unexecuted` with `stop_do_not_retry` and lists executed ordinals).
-  If it persists, check the clocks on both ends.
+  If it persists, check the clocks on both ends. If those agree, the server may
+  not accept the signer's current key: ask the user to run `sshgate keyset init`.
   If stderr says `signature already used` or `signature predates a ledger
   reset` (denial `signature_already_used`), do NOT retry: the step may
   already have run. Check the host with a read and ask the user.
+  If the denial is `signer_key_not_accepted` (stderr `unknown signing key id`) or
+  `account_mismatch`, do NOT retry, a new approval changes nothing: pass on the
+  denial's `how_to`. The user runs `sshgate keyset init`, or registers the
+  server again under its own account name. Never run `sshgate keyset` yourself.
 - **70 — gate configuration error.** The gate could not read its signer
   pubkey file, or the file has an insecure mode. A human must fix it on the
   host. On a write, `nonce ledger full` or `nonce ledger unavailable` means

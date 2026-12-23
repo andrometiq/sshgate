@@ -1404,6 +1404,9 @@ report it: that is a plan defect.
     valid for two hosts is not single-use across them. A signature binds one host (`host`), so
     this needs a host-key fingerprint shared between them. Where `flock` does work over NFS,
     the ledger is shared and the invariant holds.
+  - (i) **Several accounts of one host trust the same signing key.** One envelope can run once on
+    each of them. Slice 2b closes this for v2, which now names the account; v1 keeps it. See
+    [`key-rotation-plan.md`](key-rotation-plan.md) §3.9 and §6.
 - **T3. Cross-purpose reuse is closed.**
   - v1, v2 and policy messages are byte-disjoint by their first bytes.
   - v2 contexts are disjoint by tag.
@@ -1413,8 +1416,9 @@ report it: that is a plan defect.
   context, but they were only ever command payloads, and no new signed object can be read as v1.
   Retiring v1 is F2.
 - **T5. A pre-v0.4 binary on a keyset host bricks it to the probes** (exit 70) until it is
-  re-provisioned by hand. The in-band `update_gate` path refuses such a binary (§3.3 guard), so
-  only an out-of-band install can reach this state.
+  re-provisioned by hand. The in-band `update_gate` path refuses such a binary (§3.3 guard).
+  An old gate and a first key set that arrive together could still pass each other here. Slice 2b
+  closes that, but for one residual: [`key-rotation-plan.md`](key-rotation-plan.md) §3.11.
 - **T6. A stolen current key.** The thief can authorise a rotation that keeps the stolen key (as
   authority) and adds the thief's own key (with possession). In-band recovery from a stolen key
   still needs C4's recovery key (deferred) or out-of-band re-provisioning, as before.
@@ -1539,7 +1543,8 @@ None.
 
 ## 11. Follow-ups
 
-- **Slice 2b (scheduled, inside v0.4): the rotation ceremony.**
+- **Slice 2b (inside v0.4): the rotation ceremony.** Its plan is
+  [`key-rotation-plan.md`](key-rotation-plan.md), which wins over this list where they differ.
   - A signer approval kind `keyset_update`, human-approved and never grant-signed.
   - Telegram and hosted cards.
   - The human-only CLI `sshgate keyset init|switch|prune`.

@@ -124,8 +124,13 @@ access, an approved signed write, or — for `gate.pub` — a signed
   pub))[:16]`, no duplicate `pub` or `kid`). On a read-only (Tier-1) host it is
   absent, so writes can never be authorized there regardless of what the client
   sends. `lease` keys verify nothing in v0.4 slice 2 (reserved for read-lease
-  verification in slice 4). `gate.pub.lock` is the empty flock file used by
-  `SSHGATE_KEYSET`.
+  verification in slice 4). A low-order public key (one of the eight points whose
+  order divides 8, in any encoding) is refused in a key set document, an update
+  and a digest: anyone can make a signature that verifies under such a key. A
+  legacy `gate.pub` that holds one still loads for commands, but its status probe
+  and every update fail. `gate.pub.lock` is the empty flock file used by
+  `SSHGATE_KEYSET`, and by `SSHGATE_UPDATE` for a binary that cannot read a key
+  set.
 - `nonces.ledger` (and fallback `/tmp/.sshgate-ledger-<uid>`) — **(v0.4 GNK-1)**
   the gate's single-use nonce ledger. Each location is a preallocated
   262,208-byte regular file (mode `0600`, owned by the gate uid, `nlink == 1`):
@@ -179,7 +184,10 @@ access, an approved signed write, or — for `gate.pub` — a signed
   tier (`read_only`) and separately from per-command `enforcement: "unknown"`
   on read results; **(v0.4 GNK-1)** `SSHGATE_JAIL` also reports `"sig_v2": true`
   (whether or not a read jail is present) so the MCP can detect pre-v0.4 gates
-  before spending an approval tap (`gate_update_required`). Per-read network
+  before spending an approval tap (`gate_update_required`), and `"account"`, the
+  login name that the gate runs as, always present and empty when `LOGNAME` is.
+  If that is not the registered user, the MCP refuses before the tap too
+  (`account_mismatch`). Per-read network
   access on a `net=deny` capable host uses a human-approved signed network grant
   (or the pin-authorized confined-network envelope without signing when
   `net=allow` and `reveal` is false).
@@ -200,13 +208,16 @@ None of these locations can be overridden from the environment.
   with exit 77 so it can never perform an in-place tier flip. Under the lock,
   the gate reloads `gate.pub`, parses the line strictly (≤ 8192 bytes, ≤ 8
   signatures, no duplicate `kid`, strict JSON payload with no trailing data),
-  checks `host`, `prev_seq == current.seq`, `prev_digest == Digest(current)`,
+  checks `host`, `user` (required; the account the gate runs as, `LOGNAME`),
+  `prev_seq == current.seq`, `prev_digest == Digest(current)`,
   `seq == prev_seq + 1`, new-keyset validity, the admission window
   (`ts − 30 s ≤ now < exp`, `exp − ts ≤ 300 s`), and fixed roles for keys
   retained across sets. Every signature must verify over
   `sigwire.KeysetSigningBytes` (the `keyset` context) against `current ∪ new`,
   satisfying both **authority** (at least one `sign` key present in both current
-  and new sets) and **possession** (every newly added key). On success the gate
+  and new sets) and **possession** (every newly added key). A first key set (the
+  current `gate.pub` is legacy) also needs an installed gate binary with the
+  capability marker below: without it exit 65, unreadable exit 70. On success the gate
   writes canonical JSON via `gate.AtomicReplace` (mode `0644`), audits as a
   signed write, and prints `SSHGATE_KEYSET_OK seq=<n> digest=<hex>` (exit 0).
   Validation or signature refusal exits 65 and writes nothing; I/O failure exits
@@ -215,8 +226,8 @@ None of these locations can be overridden from the environment.
 - **`SSHGATE_KEYSET_STATUS`** — unsigned, unaudited probe handled before the
   main key load (like `SSHGATE_JAIL`). It prints one JSON line reporting
   `format` (`absent|legacy|keyset`), `seq`, `digest`, `keys` (`[{kid, role}]`),
-  and `ledger` (`home`, `fallback`, `live_records`, `floor`), or `{"error":"…"}`
-  with exit 70 on a load error. The ledger part is what the next admission would
+  `ledger` (`home`, `fallback`, `live_records`, `floor`) and `account` (as in
+  `SSHGATE_JAIL`), or `{"error":"…"}` with exit 70 on a load error. The ledger part is what the next admission would
   find. Reading it repairs nothing, waits for no lock and holds none. The error
   names no path.
 - **Gate downgrade guard (`SSHGATE_GATE_CAPS{keyset1}`):** v0.4+ gate binaries
@@ -224,7 +235,17 @@ None of these locations can be overridden from the environment.
   searches for as those exact bytes anywhere in the binary. While `gate.pub` is in keyset format,
   `SSHGATE_UPDATE` refuses any binary lacking the marker (exit 65, leaving the
   existing gate intact); on a legacy `gate.pub`, any approved binary still
-  installs. `gate.pub` is read again after the binary has arrived.
+  installs. `gate.pub` is read again after the binary has arrived. For a binary
+  without the marker, the gate takes `gate.pub.lock` before that read and holds it
+  until the binary is replaced (lock failure: exit 70, nothing changed). A first
+  key set checks the installed binary under the same lock, so whichever of the two
+  comes second is refused. A binary with the marker takes no lock, so a filesystem
+  without locks never blocks its update. `THREAT-MODEL.md`, T5 has the residual.
+- **Who sends an update:** only `sshgate keyset init | switch | prune`, a command
+  for humans. Each server's change is one step of an approval record, up to 32
+  servers in one approval, and the signer signs it at pickup. Steps:
+  [`install-step-by-step.md`](install-step-by-step.md#replace-the-signing-key).
+  Limits: `THREAT-MODEL.md`, T8.
 
 ### Signed-write wire format
 
@@ -236,22 +257,25 @@ SSHGATE_SIG:<signature>:<payload> <command>
 
 The signed `payload` is a small JSON object — the command text, issued-at
 timestamp, expiry, nonce, optional host/reveal/net flags, and **(v0.4 GNK-1)**
-three additive `omitempty` fields for envelope v2: `v` (`0` = legacy v1; `2` =
-v2), `ctx` (signing context, v2 only), and `kid` (16-hex derived key ID, v2
-only). `DecodeSigned` rejects any other `v` or a v1 payload carrying `ctx` or
-`kid`. One shared helper (`sigwire.SigningBytes`) owns the signed byte
+four additive `omitempty` fields for envelope v2: `v` (`0` = legacy v1; `2` =
+v2), `ctx` (signing context, v2 only), `kid` (16-hex derived key ID, v2 only) and
+`user` (the login account on the host, v2 only: 1 to 64 printable ASCII bytes
+without space, quote, backslash, `<`, `>` or `&`). `DecodeSigned` rejects any
+other `v`, a v1 payload carrying `ctx`, `kid` or `user`, and a v2 payload without
+`user`. One shared helper (`sigwire.SigningBytes`) owns the signed byte
 construction:
 
-- **v1 (legacy):** `v` omitted (0), `ctx` and `kid` empty; signed bytes are
+- **v1 (legacy):** `v` omitted (0), `ctx`, `kid` and `user` empty; signed bytes are
   `json.Marshal(payload)` (first byte `{`). Verified against any `sign` key in
   `gate.pub` (never `lease` keys). Kept for legacy non-pickup drafts, legacy
   socket `sign`/`transfer` (including signed network reads), and admin verbs
   (`SSHGATE_UPDATE`, `SSHGATE_REVOKE`, so pre-v0.4 gates remain updatable and
-  revocable in band).
+  revocable in band). It names no account, so it is valid for every account of
+  the host that trusts the signer, and the approval card says so.
 - **v2 (v0.4 GNK-1):** `v == 2`, `ctx` from the context table below, 16-char
-  lowercase hex `kid`, and a 22-char URL-safe base64 `nonce` (16 bytes). Signed
+  lowercase hex `kid`, a `user`, and a 22-char URL-safe base64 `nonce` (16 bytes). Signed
   bytes are `"sshgate-sig\x00" ‖ ctx ‖ "-v2\x00" ‖ u64be(len(p)) ‖ p`, where
-  `p = json.Marshal(payload)` includes `v`, `ctx`, and `kid` (first byte `s`,
+  `p = json.Marshal(payload)` includes `v`, `ctx`, `kid`, and `user` (first byte `s`,
   disjoint from v1 `{` and policy manifests `sshgate-policy\x00`). Emitted for
   v0.4 pickup records (`plan.MintAtPickup`) on execution and transfer steps via
   `sigwire.ExpectedEnvelope(cmd, pickup)`.
@@ -281,7 +305,12 @@ The gate:
 - rejects a token whose timestamp is more than 30 s ahead of the gate's clock
   (`now < ts − 30 s`), so a token is admissible for at most 330 s of gate time,
 - rejects an expired token (`now ≥ exp`). Expiry limits admission, not a command
-  already running, and
+  already running,
+- **(v0.4)** for v2, compares `user` with its own account last, after the host
+  binding. The account is `LOGNAME`, which sshd sets to the login name; an empty
+  one refuses every v2 envelope. This comes before the ledger, so a refusal uses
+  nothing up (exit 65, `signed payload account does not match this gate's
+  account`), and
 - **(v0.4 GNK-1)** after signed-envelope and net-grant refusals and before any
   dispatch, admits the signature once through the nonce ledger (keyed by
   `sha256("sshgate-ledger-v1\x00" ‖ SigningBytes(payload))`) and re-checks
@@ -302,7 +331,11 @@ write — never re-run earlier executed steps in a batch, and never retry
 or `signature predates a ledger reset` means the signature was already seen or
 predates a boot/damage/rebuild floor — the command may already have run, so the
 MCP maps it to non-retryable `signature_already_used` (never retryable
-`bad_signature`). Exit 70 also reports a full or unavailable nonce ledger.
+`bad_signature`). Two more v2 refusals are not retryable: `unknown signing key id`
+(`signer_key_not_accepted`: the server does not accept the signer's current key)
+and the account text above (`account_mismatch`). A v1 signature by a key that the
+server does not accept gives only `signature verification failed`, the same as a
+damaged one. Exit 70 also reports a full or unavailable nonce ledger.
 
 ---
 

@@ -856,7 +856,24 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
    The first command must print a number above 0. A `0` means the file is an
    older gate: stop, because writes would still be refused. The two hashes must be
    equal.
-5. **Update the gate on every signed-write server** with
+5. **Compare each server's account name, before you update its gate.** A v0.4 gate
+   accepts the writes of a v0.4 client only for the login name that its own server uses. Run `id -un`
+   on the server (a plain read, `sshgate.run(alias, "id -un")`; it works with the
+   old gate) and compare it with `user` in that server's entry in
+   `~/.config/sshgate/servers.json`.
+   - **The same:** go on.
+   - **Another spelling,** such as `user@domain`: remove the alias from
+     `servers.json` and run `sshgate add <alias> <name>@<host>:<port>` with the name
+     that `id -un` printed. The gate on the server stays as it is. A live standing
+     grant for that alias then covers nothing.
+   - **A name that `sshgate add` refuses,** such as `DOMAIN\user`: v0.4 can't run
+     writes for this account. Use another account on that server.
+
+   `id -un` doesn't show an sshd that sets the name itself. With `SetEnv LOGNAME=…`
+   in its configuration, the gate refuses every write of a v0.4 client, with the
+   denial `account_mismatch`. Don't register the name from that message: take the
+   setting out of the sshd configuration.
+6. **Update the gate on every signed-write server** with
    `sshgate.update_gate(alias, reason)`. Approve only if the SHA-256 on the card
    is the one from step 4. Then send one harmless write to that server to
    confirm it. A read-only server cannot be updated this way; its old gate keeps
@@ -871,22 +888,224 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
   approve, also under an existing grant. Plain reads, `network: true` reads, `update_gate` and
   `revoke_server` still work.
 - **Older clients** keep working with a v0.4 signer and a v0.4 gate. The gate
-  runs their signatures once too.
+  runs their signatures once too. Their approvals are not bound to one account: the
+  signature is valid for every account of that server that trusts the signer, and
+  the card says so. Approvals of gate updates and revokes are always of this kind.
+  The writes, reveals and transfers of a v0.4 `sshgate-mcp` are bound to the
+  account, but a program that runs under your login can still ask the signer for the
+  older kind.
 
 **Going back**
 
 - **Gate:** an approved `update_gate` can install an older gate, and writes from
   a v0.4 `sshgate-mcp` are then refused again. A server whose `gate.pub` is a
   versioned key set refuses an older gate (exit 65), because that gate could not
-  read the file. No SSHGate command creates a key set yet. Once one does, never
-  send a server its first key set and an older gate at the same time: if both
-  run at once, the server can be left refusing every command.
+  read the file. `sshgate keyset init` gives a server its first key set, so from
+  then on that server can't go back to an older gate in this way. If an older gate
+  and a first key set reach a server together, the second one is refused.
 - **Signer:** do not downgrade it while v0.4 approvals are live. A v0.3 signer
   cannot load records carrying `pickup_seconds`, `minted_at`,
-  `validity_cap_seconds`, `revoked_at` on execution kinds, `mint_at_pickup`, or
-  mint reason `revoked` (nor a hosted SQLite database after Migration 11). Wait
+  `validity_cap_seconds`, `revoked_at` on execution kinds, `mint_at_pickup`,
+  `resolved_user` on a standing grant, or mint reason `revoked` (nor a hosted SQLite database after Migration 11). Wait
   until all v0.4 records have retired (or restore a pre-upgrade hosted database
   backup) before rolling back a signer binary.
+
+---
+
+## Replace the signing key
+
+**Part of v0.4, which is not released yet.** These steps replace the signer's
+signing key on every signed-write server, without setting the servers up again.
+For a while the servers accept both keys, so writes go on. SSH login keys, transfer
+keys and API keys stay as they are.
+
+The commands below are for the local signer. For a hosted signer, take the signer
+commands and paths from
+[its guide](../src/signer-server/README.md#replace-the-signing-key); the
+`sshgate keyset` commands are the same.
+
+**Before you start**
+
+- The signer, the clients and the gate of every signed-write server must be v0.4
+  ([upgrade](#upgrading-to-v04-signer-first)). An older gate can't hold two keys.
+  After the switch it refuses everything signed, its own update included.
+- You need `sudo` on the signer's machine, and every client machine that has
+  servers registered. `sshgate keyset` reaches only the servers in that machine's
+  own `servers.json`.
+- Type these commands yourself. An agent has no tool for them.
+- The switch needs a signer restart, and the restart ends live standing grants.
+- **If the old key may be stolen, this is not a safe recovery.** Until step 7 has
+  reached a server, a thief can sign for it and change its keys first. If you can't
+  accept that race, do steps 1, 3 and 4 at once, so that the signer uses the new
+  key. Then [re-key every server by hand](#re-key-a-server-by-hand) over your own
+  admin access, and go on at step 5. Until you have re-keyed a server, it refuses
+  your writes and accepts the thief's.
+
+**If you lose track:** nothing stores your progress. Each `sshgate keyset` command
+asks the signer and every server, lists them and prints the next step. After any
+stop, run the same command again. `sshgate keyset switch` changes no server and
+asks for no approval, so use it to see where you are.
+
+### Steps
+
+1. **Create the new key**, on the signer's machine:
+
+   ```bash
+   sudo -u sshgatesigner /usr/local/bin/sshgate-signer-telegram \
+       --config /var/lib/sshgatesigner/config/config.toml --rotate-key=new
+   ```
+
+   This adds `gate.key.next` beside `gate.key`. The old key still signs, and no
+   restart is needed. The command prints both public keys: keep them for step 2.
+   Running it again keeps the same new key.
+2. **Add the new key to every server**, on each client machine:
+
+   ```bash
+   sshgate keyset init
+   ```
+
+   You approve one card per 32 servers. It says `SIGNING KEY CHANGE`. Approve it
+   only if the key after `ADD key:` is one of the two from step 1. A server that
+   answers with an error doesn't stop the others. One that can't be reached, or
+   whose answer is lost, ends that approval's batch: run the command again, and
+   the servers that are left need one more approval. It is done (exit 0) when every
+   server `accepts both keys`.
+3. **Switch the key files.** First run `sshgate keyset switch` on each client
+   machine. It lists the servers that are not ready and what they lose, and ends with
+   exit 1 because the switch is still to do. Then, on the signer's machine:
+
+   ```bash
+   sudo -u sshgatesigner /usr/local/bin/sshgate-signer-telegram \
+       --config /var/lib/sshgatesigner/config/config.toml --rotate-key=use-next
+   ```
+
+   The new key is now in `gate.key` and the old one in `gate.key.old`. The running
+   signer still signs with the old one. From here **any** restart, a reboot too,
+   completes the switch.
+4. **Restart the signer.** The new key signs from now on, and live standing grants
+   are gone:
+
+   ```bash
+   sudo systemctl restart sshgate-signer-telegram
+   ```
+
+5. **Check, on every client machine:**
+
+   ```bash
+   sshgate keyset switch
+   ```
+
+   It names the key that signs and the servers that don't accept it. It also puts
+   the new key into `~/.config/sshgate/pubkey-distrib/gate.pub`, which
+   `sshgate add` installs on new servers. A machine that you skip keeps the old key
+   there. Then send one harmless write.
+6. **Back up the key directory now**, `/var/lib/sshgatesigner/keys`: `gate.key`,
+   `gate.pub` and the files whose names start with `gate.key.`. The next step makes
+   servers accept only the new key, and a backup from before step 1 does not hold
+   it. The backup can sign for every server, so store it like the key itself.
+7. **Remove the old key from every server**, on each client machine:
+
+   ```bash
+   sshgate keyset prune
+   ```
+
+   Again one card per 32 servers. The key after `REMOVE key:` must be the old one.
+   It is done (exit 0) when every server `accepts only the active key`. It then
+   names every server that it checked. **Compare that list with the servers you
+   know:** a server missing from `servers.json` was not checked.
+8. **Destroy the old key**, only after step 7 is done on every client machine. This
+   can't be undone:
+
+   ```bash
+   sudo -u sshgatesigner /usr/local/bin/sshgate-signer-telegram \
+       --config /var/lib/sshgatesigner/config/config.toml --rotate-key=destroy-old
+   ```
+
+   Only its public half stays (`gate.key.old.pub`), so that a server that comes back
+   late can still drop it. The file is deleted, not overwritten on the disk.
+9. **Make a new backup of the signer's state, and delete the older ones.** They
+   still hold the old key.
+
+Until step 8 you can go back: `--rotate-key=use-old`, restart the signer, then
+`sshgate keyset init`, because servers that finished step 7 refuse writes until
+`init` has added the old key again. You are then at step 3 again.
+
+### What `sshgate keyset` says about a server
+
+| Printed | What to do |
+|---|---|
+| `accepts both keys` | Ready for the switch. After the switch: `prune` |
+| `accepts only the active key` | Before the switch: `init`. After it: done |
+| `does not accept the active key` | It refuses writes now. `sshgate keyset init` |
+| `accepts only a key that no longer exists: re-key it by hand` | [Re-key it by hand](#re-key-a-server-by-hand) |
+| `unreachable: …` | Unknown. Bring it back, then run the same command. You can switch without it, but if it lacks the new key it then refuses writes until `init` reaches it |
+| `gate is older than v0.4: update it first (sshgate.update_gate)` | Update it **before** the switch |
+| `its gate.pub is missing or cannot be read: repair it by hand` | Look at the file over your own admin access. If it is damaged, [re-key the server by hand](#re-key-a-server-by-hand) |
+| `holds a key this signer does not know. …` | If you didn't put it there, treat the server as compromised. No `sshgate keyset` command changes it |
+| `The server calls this account "…", but SSHGate has it registered as "…".` | Register it again under that name, before the switch. See step 5 of the [upgrade](#upgrading-to-v04-signer-first) |
+
+Read-only servers have no signing key and are skipped.
+
+### When something went wrong
+
+- **The new key file is damaged or lost after `init`.** The old key signs, and
+  writes go on. Until `destroy-next` has run, the signer refuses to take a damaged
+  new key off a server. In this order:
+  1. `--rotate-key=destroy-next` on the signer's machine (no restart);
+  2. `sshgate keyset prune` on each client machine;
+  3. start again at step 1.
+- **You want to give up the new key before the switch.** Run the first two commands
+  of the list above. If a server accepts only the new key, `sshgate keyset prune`
+  tells you to run `sshgate keyset init` first: do that before `destroy-next`.
+- **You switched while a server still had an older gate.** It refuses writes and its
+  own update.
+  1. `--rotate-key=use-old`, then restart the signer.
+  2. `sshgate.update_gate` on that server.
+  3. `sshgate keyset init`.
+  4. Go on at step 3.
+
+  This works only while the old key still exists. After `destroy-old`, re-key that
+  server by hand.
+- **You destroyed the old key too early.** Servers that accept both keys work: run
+  `sshgate keyset prune`, the new key alone can remove the old one. Servers that
+  accept only the old key refuse every write: re-key them by hand.
+- **A server is gone for good, so `prune` never finishes.**
+  `sshgate keyset prune --force-prune` runs a normal prune, then prints how to
+  finish and which servers you will have to re-key by hand if they come back. It
+  deletes nothing.
+- **A server comes back after `destroy-old`.** If it accepts both keys:
+  `sshgate keyset prune`. Do that before the next `--rotate-key=new`. After `new`
+  the signer has forgotten the retired key, the server shows as holding an unknown
+  key, and you have to re-key it by hand.
+- **The signer was restored from a backup.**
+  - Made between steps 1 and 3: the old key signs and the new one is still there.
+    Run `--rotate-key=use-next` and restart.
+  - Made before step 1: the new key is lost. Servers that accept both keys take
+    writes, but show as holding an unknown key. Servers that finished step 7 refuse
+    writes. Re-key both kinds by hand. The backup of step 6 prevents this.
+- **A `--rotate-key` command reports a failed file operation.** The message says
+  whether the switch is done and which key signs after a restart. Fix the cause (a
+  full disk, wrong permissions) and run the same command again.
+- **`destroy-old` or `destroy-next` says that the key file has another name.** A
+  second hard link would outlive the key, so nothing was destroyed. Make sure that
+  no `--init` is running, remove the name that it prints, and run the command again.
+
+### Re-key a server by hand
+
+This makes a server accept only the signer's current key. Run
+`sshgate keyset switch` first, so that the staged file holds that key. Then use your
+own admin login for the same account, not SSHGate's key:
+
+```bash
+scp ~/.config/sshgate/pubkey-distrib/gate.pub <user>@<host>:.sshgate-gate/gate.pub.new
+ssh <user>@<host> 'chmod 644 ~/.sshgate-gate/gate.pub.new && mv ~/.sshgate-gate/gate.pub.new ~/.sshgate-gate/gate.pub'
+```
+
+If a thief may have changed the server's keys, this alone is not enough: whoever
+could sign for the server could run any command there.
+
+What these steps don't protect against is in
+[`THREAT-MODEL.md`](THREAT-MODEL.md), T6 and T8.
 
 ---
 

@@ -41,7 +41,7 @@ Important generated files:
 
 - `/etc/sshgate-signer-server/keys/api-key.txt` — copy securely to each approved laptop.
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519` — master private key; never copy to a laptop.
-- `/etc/sshgate-signer-server/keys/signing-key.ed25519.pub` — copy to `~/.config/sshgate/pubkey-distrib/gate.pub` on each laptop (where `sshgate add` looks for the gate signing public key) before provisioning hosts.
+- `/etc/sshgate-signer-server/keys/signing-key.ed25519.pub` — copy to `~/.config/sshgate/pubkey-distrib/gate.pub` on each laptop (where `sshgate add` looks for the gate signing public key) before provisioning hosts. After a [key replacement](#replace-the-signing-key), `sshgate keyset switch` updates that copy.
 - `/var/lib/sshgate-signer-server/state.db` — approval, operator, factor, session, and audit-index state.
 - `/var/lib/sshgate-signer-server/bootstrap-<operator>.txt`, and `bootstrap-<admin>.txt` for the admin — one-time 0600 TOTP enrollment artifact; remove after enrollment. Its first line names the account by role (`operator=<name>` or `admin=<name>`).
   - A partial artifact left by a crash is refused until you remove it; the next run then writes a new one.
@@ -49,6 +49,44 @@ Important generated files:
   - An artifact that no longer matches the stored factor (rotated after sign-in) is refused; remove it and rerun.
 
 Re-running the installer preserves all keys and the database. An incomplete signing-key pair is a hard failure rather than an implicit rotation. The installer checks its settings before it needs root, then stops a running service before any bootstrap and starts the new binary at the end. If a run fails after the stop, it starts the service again on the new binary; fix the cause and rerun.
+
+## Replace the signing key
+
+**Part of v0.4, which is not released yet.** The procedure, what `sshgate keyset` prints and what to do when it stops halfway are in [`docs/install-step-by-step.md`](../../docs/install-step-by-step.md#replace-the-signing-key). Read that section first. This one has only what differs for the hosted signer.
+
+Run `--rotate-key` as root on the server. Only root can write the key directory, and the running service is not disturbed. Run `sshgate keyset` on every laptop that uses this server: each one reaches only the servers in its own `servers.json`. Its approvals go through the usual operators and quorum.
+
+| Step | Where | Command |
+|---|---|---|
+| 1. Create the new key | server | `sudo /usr/local/bin/sshgate-signer-server --signing-key-file /etc/sshgate-signer-server/keys/signing-key.ed25519 --rotate-key=new` |
+| 2. Add it to every server | every laptop | `sshgate keyset init` |
+| 3. Switch the key files | server | the command of step 1 with `--rotate-key=use-next` |
+| 4. Restart: the new key signs from now on | server | `sudo systemctl restart sshgate-signer-server` |
+| 5. Check, and put the new key where `sshgate add` takes it from | every laptop | `sshgate keyset switch` |
+| 6. Back up `/etc/sshgate-signer-server/keys` | server | your own backup |
+| 7. Remove the old key from every server | every laptop | `sshgate keyset prune` |
+| 8. Destroy the old key, only after step 7 is done on every laptop | server | the command of step 1 with `--rotate-key=destroy-old` |
+| 9. Make a new backup and delete the older ones, which still hold the old key | server | your own backup |
+
+- The new key is `signing-key.ed25519.next` until the switch, and the old one `signing-key.ed25519.old` after it.
+- If you keep the public key somewhere else than `signing-key.ed25519.pub` beside the private one, add `--signing-public-key-file <path>` to every `--rotate-key` command.
+- Don't run `--rotate-key` with `sshgate-signer-telegram` on a laptop. With the hosted backend its own key signs no command, and it refuses.
+
+**If the laptops pin a policy key** (`policy_pubkey_file`, see [Laptop backend](#laptop-backend)), it is this same signing key, and nothing updates that file for you. After step 4, print the new key on the server as 64 hexadecimal characters:
+
+```bash
+sudo od -An -v -tx1 /etc/sshgate-signer-server/keys/signing-key.ed25519.pub | tr -d ' \n'; echo
+```
+
+On each laptop, replace the file and restart its signer:
+
+```bash
+printf '%s\n' '<64 hexadecimal characters>' | \
+  sudo install -o sshgatesigner -g sshgatesigner -m 600 /dev/stdin /path/to/hosted-policy-public-key.hex
+sudo systemctl restart sshgate-signer-telegram
+```
+
+Until then that laptop refuses hosted policy approvals. Ordinary command approvals don't use the pin. A policy that the old key signed can't be changed after the switch: the server answers `policy_key_transition_required`, and there is no command for that transition yet.
 
 ## Add an operator
 

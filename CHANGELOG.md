@@ -66,8 +66,7 @@ lines omit dates; tagged releases carry ISO dates.
     keys, each limited to a role. `SSHGATE_KEYSET` replaces it and needs a
     signature from a signing key that both sets hold and one from each added key;
     `SSHGATE_KEYSET_STATUS` reports it, and the ledger's state, without a
-    signature. No SSHGate command sends a key set yet, and existing `gate.pub`
-    files keep working unchanged.
+    signature. Existing `gate.pub` files keep working unchanged.
   - **Signatures bound to their purpose:** signatures for commands and
     transfers now name their key and what they are for, so one made for one
     purpose is refused for another. Gate updates and revokes keep the older form, which
@@ -80,6 +79,31 @@ lines omit dates; tagged releases carry ISO dates.
     update to a gate that could not read it.
   - **Source mutation suite (`scripts/srcmut/sets/v04-gnk.json`)** for these
     rules.
+- **Replacing the signing key, and approvals bound to one account (v0.4 slice 2b):**
+  - **`--rotate-key=new|use-next|use-old|destroy-old|destroy-next`** on
+    `sshgate-signer-telegram` and `sshgate-signer-server` creates, switches and
+    destroys the signer's key files. A switch takes effect when the signer
+    restarts, and the restart ends live standing grants.
+  - **`sshgate keyset init | switch | prune`** adds the new key to every
+    signed-write server and later removes the old one, with one approval for up
+    to 32 servers. After any stop the same command goes on. It is for humans: no
+    MCP tool can do it, and no standing grant covers it. The steps are in
+    `docs/install-step-by-step.md`, "Replace the signing key".
+  - **An approval is for one account:** the signature of a v0.4 client names the
+    login account, and the gate of another account on that server refuses it.
+    Signatures of older clients, gate updates, revokes and signed network reads
+    name none. Their approval card now says that the signature is valid for every
+    account of that server that trusts the signer.
+  - **A standing grant covers one server entry and its account:** after an edit
+    of `servers.json` a human is asked again. The card shows the account.
+  - **Two MCP denials:** `account_mismatch` refuses, before anyone is asked to
+    approve, when the server calls the account by another name than the registry.
+    `signer_key_not_accepted` says that the server does not accept the signer's
+    current key. Neither is retryable.
+  - **`sshgate add` accepts more account names,** such as `user@domain`, and
+    refuses a staged signing key that is not the one the signer uses.
+  - **An older gate and a first key set can't pass each other** on one server:
+    the second one is refused. Key sets refuse low-order public keys.
 
 ### Upgrade & Compatibility
 
@@ -94,9 +118,13 @@ lines omit dates; tagged releases carry ISO dates.
   `sshgate.update_gate` on every signed-write server. Older clients keep working
   with v0.4 gates. The gate committed in `dist/gate` is still v0.2.0 until v0.4
   is released, so don't use this source tree on real servers before then.
+- **Check account names before the gate update:** compare `id -un` on each server
+  with the registered user. A v0.4 gate refuses the writes of a v0.4 client if they
+  differ, or if the server's sshd sets another `LOGNAME`.
 - **No signer downgrade while v0.4 records are live:** v0.3 signers cannot load
   records carrying `pickup_seconds`, `minted_at`, `validity_cap_seconds`,
-  `revoked_at` on execution kinds, `mint_at_pickup`, or mint reason `revoked`.
+  `revoked_at` on execution kinds, `mint_at_pickup`, `resolved_user` on a standing
+  grant, or mint reason `revoked`.
 
 ## [0.2.0] - 2026-12-19
 
