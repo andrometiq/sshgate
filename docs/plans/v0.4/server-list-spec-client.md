@@ -1,12 +1,12 @@
-# v0.4 slice 3, client spec: enrolling, denials and reported facts (steps L5 and L6)
+# v0.4 slice 3, client spec: enrolling, denials and reported key ids (steps L5 and L6)
 
 Status: spec, no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"), types and
-wire texts from `server-list-spec-core.md` ("core"), the signer side from `server-list-spec-signers.md`. Where a rule
-can't work as written, see section 8. Short paths: `tools/`, `sign/`, `jobplan/` and `ssh/` are in `src/mcp/`, `cli/` is
-`src/cli/cmd/sshgate/`, `gate/` is `src/gate/cmd/sshgate-gate/`.
+wire texts from `server-list-spec-core.md` ("core"), the signer side from `server-list-spec-signers.md`. Short paths:
+`tools/`, `sign/`, `jobplan/` and `ssh/` are in `src/mcp/`, `cli/` is `src/cli/cmd/sshgate/`, `gate/` is
+`src/gate/cmd/sshgate-gate/`.
 
 ## 1. Can the client read a server's host keys through the gate? Yes
-The command is `grep -h . /etc/ssh/ssh_host_*.pub`, one unsigned read per server. This answers a point of core 6.
+The command is `grep -h . /etc/ssh/ssh_host_*.pub`, one unsigned read per server.
 
 **Proven by running,** as an ordinary user on one Linux machine with four host keys, without any server:
 - The gate built from this tree and the shipped v0.2.0 gate (`dist/gate`) both ran it as a read in the kernel jail: exit
@@ -23,16 +23,16 @@ files and skips the others (`src/hostkey/load.go:10-14,30-34`), so this read sho
 
 **The alternative: ask the SSH handshake for each key type** (not run). It proves that the server holds the private
 keys; the read doesn't. But it needs one connection per type, the client refuses a second type as a changed host key
-(`ssh/known_hosts.go:55-58`, `ssh/client.go:94-99`), newer sshd versions penalise connections without a login (its
-manual), and it misses keys that sshd doesn't offer but the gate accepts. **Chosen: the read.** If a hostile server
-prints another server's key, the signer refuses the card or marks the line `SAME HOST KEY` (core 1.4).
+(`ssh/known_hosts.go:55-58`, `ssh/client.go:94-99`), and it misses keys that sshd doesn't offer but the gate accepts.
+**Chosen: the read.** If a hostile server prints another's key, the card is refused or says `SAME HOST KEY` (core 1.4).
 
 **From the output to `fingerprints`:**
 - At most 64 KiB, 30 seconds, 8 servers at a time, as for the key set check (`tools/keyset_ceremony.go:35-38,266-300`).
 - Each line that parses gives one fingerprint, by the gate's own function (`src/hostkey/fingerprint.go:40`). Other lines
   are skipped. A non-zero exit is fine if a key came: one unreadable file must not hide the rest.
-- **Left out,** because on a card they would look missing: host certificates (`ssh-keygen` prints another fingerprint
-  for them than the gate uses) and `ssh-dss` (a new `ssh-keygen` skips it), unless the DSA key is the stored one.
+- **Left out:** host certificates (`ssh-keygen` prints another fingerprint for them than the gate uses) and `ssh-dss` (a
+  new `ssh-keygen` skips it), unless the DSA key is the stored one. A request with such a fingerprint is refused, which
+  is the safe side. The card says that such lines don't count (core 3.2).
 - The stored fingerprint (`src/mcp/registry/servers.go:71-73`) must be among them. If the redactor cut a line, the
   stored one is added, because the handshake has shown it.
 - Tests: `TestHostKeyReadIsARead` (classifier and redactor, each key type), `TestHostKeysFromOutput` (garbage,
@@ -40,15 +40,15 @@ prints another server's key, the signer refuses the card or marks the line `SAME
 
 ## 2. `sshgate servers`
 ### 2.1 Place
-`sshgate servers enroll [--turn-on] [name...]` and `sshgate servers check [name...]`. Names are aliases in
-`servers.json`; an unknown one gives exit 1 before anything is asked. `cli/servers.go` calls `tools.ServersCommand` (as
-`cli/keyset.go:20-65`), which is in `tools/server_enroll.go`.
+`sshgate servers enroll [name...]` and `sshgate servers check [name...]`. Names are aliases in `servers.json`; an
+unknown one gives exit 1 before anything is asked. `cli/servers.go` calls `tools.ServersCommand` (as
+`cli/keyset.go:20-65`) in `tools/server_enroll.go`.
 ### 2.2 `enroll`: what goes on a card
 1. Read the host keys of the chosen servers: the named ones, or all, read-only ones too.
-2. Ask `server_lookup_v2` about them, 32 at a time, but never about a name outside the list's grammar: that refuses the
-   whole question (core 2.4). An older signer: `The signer is older than v0.4 and keeps no server list. Update the
-   signer, then run this command again.` Other errors: as `signingKeysRefusal` (`tools/keyset_ceremony.go:164-184`). No
-   card, exit 1.
+2. Ask `server_lookup_v2` about them, each a whole entry with its address, 32 at a time, but never about a name outside
+   the list's grammar: that refuses the whole question (core 2.4). An older signer: `The signer is older than v0.4 and
+   keeps no server list. Update the signer, then run this command again.` Other errors: as `signingKeysRefusal`
+   (`tools/keyset_ceremony.go:164-184`). No card, exit 1.
 3. Sort by alias and check each line alone first, so that a bad one doesn't refuse the others (as `:700-707`).
 
 | Lookup says | Without names | Named |
@@ -68,7 +68,7 @@ no host key is stored for it. Remove it from servers.json, then run: sshgate add
 it doesn't show the host key that this machine knows it by. Signed commands fail there too
 it is known here by a host certificate, which can't be compared on a card
 it has more than 8 host keys
-its name can't be on the list: only letters, digits and . _ @ - : are allowed. Rename it in servers.json
+its name can't be on the list: only letters, digits and . _ @ - : with a letter or digit at both ends. Rename it
 web-1 and web-old have the same host key and account. One server: remove one name. Two: each needs its own host keys
 the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll web-1
 it is on the list as front-1, and the list has another server as web-1. Rename one of them
@@ -79,18 +79,21 @@ it is on the list as front-1, and the list has another server as web-1. Rename o
 - Tests: `TestEnrollPicksServers` (each table row, both columns), `TestEnrollLeavesOut` (each text),
   `TestEnrollDuplicateAcrossCards`, `TestEnrollOlderSigner`.
 ### 2.3 Cards, and when the rule turns on
-- 32 servers to a card (`MaxEnrollServers`), one card at a time. The next goes out only after `applied`.
-- **`turn_on` is set on the last card** if checks are off and every server in `servers.json` that takes writes is then
-  covered: on the list under a usable name, or on a card of this run. For servers that weren't chosen, the lookup gets
-  the stored fingerprint. Read-only servers get no signature anyway and don't count. If only the last card was lost, a
-  new run sends one unchanged server with `turn_on`.
-- **If one is not covered, the rule stays off** and the command names it. Otherwise a server that is down today would be
-  refused when it comes back. `--turn-on` turns the rule on all the same. It is a flag, like `--force-prune`, because
-  naming one server must not stop all the others.
+- 32 servers to a card (`MaxEnrollServers`), one card at a time. The next goes out only after `applied`. If the signer
+  answers `request_too_large`, nobody has seen the card yet: the command cuts it into two halves and asks again. One
+  server that is too large alone is not done, with the signer's text.
+- **Without names, the last card always carries `turn_on`** if checks are off. If no server needs a line, one unchanged
+  server that could be read carries it; so a run after a lost last card finishes the job. If no server can go on a card,
+  checks stay off, and the command says so.
+- **With names, the rule stays as it is.** If it is off, the command ends with `Checks are still off. To enroll the rest
+  and turn them on: sshgate servers enroll`.
+- **Before the first card that leads to turning on,** the terminal names every server in `servers.json` that takes
+  writes and is not covered: not on the list under a usable name, and not on a card of this run. `These get no signature
+  until you enroll them: db-9.` Read-only servers get none anyway. The card names only what the signer has seen.
 - **Validity: one hour** (the bounds allow it, `src/approvalplan/bounds.go:23-25`). Other synchronous requests ask for
   300 seconds (`tools/sync.go:27`), too short to open 32 consoles. A signer may shorten it.
-- Tests: `TestEnrollBatches` (1, 32, 33, 65), `TestTurnOnOnlyOnLastCard`, `TestTurnOnNeedsEveryWritableServer`,
-  `TestTurnOnFlag`, `TestTurnOnAfterLostLastCard`, `TestEnrollValidity`.
+- Tests: `TestEnrollBatches` (1, 32, 33, 65), `TestEnrollHalvesLargeCard`, `TestTurnOnOnlyOnLastCard`,
+  `TestTurnOnNamesUncovered`, `TestTurnOnWithoutLines`, `TestNamesLeaveRuleAlone`, `TestEnrollValidity`.
 ### 2.4 Waiting, and what the answers mean
 - It uses `newSyncJob`, `submit` and `wait` (`tools/sync.go:68,236,353`), but not `execute` (`:189`), which stops after
   310 seconds. Claim token and coordinator are emptied, as for grants (`tools/request_grant.go:105-109`). It waits until
@@ -112,30 +115,29 @@ Reading the host keys of 3 servers...
   db-1: to enroll, 3 host keys
   db-9: not done: unreachable: "dial tcp: i/o timeout"
   web-2: to enroll, 3 host keys
+This turns checks on. After it these get no signature until you enroll them: db-9
 Asking for approval, card 1 of 1: db-1, web-2
 Before you approve, compare the host keys on the card with each server's own console. Waiting until 15:04.
 You can stop this command: the card stays open, and an approval still counts.
 On the signer's list now: db-1, web-2
-Checks stay off, because db-9 takes writes and is not on the list. When it is back, run: sshgate servers enroll
-To turn checks on without it: sshgate servers enroll --turn-on. It then gets no signature until you enroll it.
+Checks are on: a server that is not on the list gets no signature. Not enrolled yet: db-9
+Run "sshgate servers enroll" on every other machine and login that uses this signer.
 ```
-- When checks turned on: `Checks are on: a server that is not on the list gets no signature. Run "sshgate servers
-  enroll" on every other machine and login that uses this signer.`
 - **The fingerprints are not printed.** Terminal and card come from the same machine, so comparing them proves nothing.
   Of what a server wrote, only an SSH error is printed, quoted (as `tools/keyset_ceremony.go:302-304`).
-- **Exit 0:** every chosen server is on the list, and checks are on. `enroll` with names and without `--turn-on` ignores
-  the second; for `check` nothing may differ either. **Exit 2:** wrong arguments. **Exit 1:** the rest.
+- **Exit 0:** every chosen server is on the list and, without names, checks are on; for `check` nothing may differ
+  either. **Exit 2:** wrong arguments. **Exit 1:** the rest, as above for db-9.
 - Tests: `TestServersOutputGolden`, `TestServersExitCodes`, `TestServersPrintsNoFingerprint`.
 ### 2.6 `check`
-It reads the host keys, asks the lookup and sends the gate facts (4.2). It asks for no approval. Per server: `on the
-list`, `on the list as production`, `NOT on the list`, `on the list, but changed`, or a text of 2.2. Then whether checks
-are on, and the `enroll` command with the names that need it. It can't say what changed (core 2.4); the card does. Test:
+It reads the host keys, asks the lookup and sends the key ids (4.2). It asks for no approval. Per server: `on the list`,
+`on the list as production`, `NOT on the list`, `on the list, but changed`, or a text of 2.2. Then whether checks are
+on, and the `enroll` command with the names that need it. It can't say what changed (core 2.4); the card does. Test:
 `TestServersCheck` (each text; no draft is submitted).
 ### 2.7 Several logins on one signer
 Each login has its own `servers.json` and runs `enroll` once. Servers that are already listed need no card, also under
 another name. **The first login turns the rule on, and servers that only the others use then get no signature until they
-are enrolled.** The card names recent ones (core 2.2); the signer can't know the rest. So the upgrade steps say: all
-logins in one sitting. Test: `TestSecondLogin` (listed, other name, taken name, new server).
+are enrolled.** So the upgrade steps say: all logins in one sitting. A login that reaches a server by another address
+gets a card with `NEW ADDRESS`. Test: `TestSecondLogin` (listed, other name, taken name, new server, other address).
 
 ## 3. `sshgate add`, transfer keys and revoke
 ### 3.1 The end of `sshgate add`
@@ -145,19 +147,23 @@ held on the server while a person decides. Only a fresh add of a server that tak
 
 | The signer | What happens | Cards |
 |---|---|---|
-| none, and the server is read-only | nothing, no text | 0 |
+| any, and the server was added with `--read-only` | asks for nothing; prints `sshgate servers enroll web-1` | 0 |
 | can't be reached | `Not on the signer's list: <cause>`, and the command for later | 0 |
 | older | transfer keys go out with the older request, as today (`cli/main.go:307-325`) | 0 or 1 |
 | checks off | the whole `servers.json` as in 2.2, the new server first, with its keys | 1 per 32 |
 | checks on | this server and its transfer keys, as if it was named | 1 |
 | already has it, also under another name | not on a card, no rename; new keys go out with the older request | 0 or 1 |
+- **With checks off,** the last card carries `turn_on` only if every server that takes writes is covered (2.3).
+  Otherwise `add` names the others and says: `Checks stay off. To turn them on, run: sshgate servers enroll`. Adding one
+  server must not stop another.
 - **Exit 0 whatever becomes of the card,** as today (`cli/main.go:302-323`): the server is added. If the card didn't go
   through, it prints `sshgate servers enroll web-1`, and for new transfer keys today's `xfer-register` line.
 - A signer without transfer keys (hosted, `transfer_keys: false`): they stay out of the line, and the command says that
   no transfers are possible.
-- **Cost:** a server that takes writes stays at one tap. A read-only one now needs one too, if there is a signer.
-- Tests: `TestAddEndings` (each row, all three ways), `TestAddFirstEnrollmentCoversAll` (the seventh server of plan
-  §10), `TestAddCardLostKeepsServer`, `TestAddFallsBackOnOlderSigner`, `TestAddHostedKeepsKeysOut`.
+- **Cost:** a server that takes writes stays at one tap, a read-only one at none.
+- Tests: `TestAddEndings` (each row, all three ways), `TestAddReadOnlyAsksNothing`, `TestAddTurnsOnOnlyIfAllCovered`,
+  `TestAddFirstEnrollmentCoversAll` (the seventh server of plan §10), `TestAddCardLostKeepsServer`,
+  `TestAddFallsBackOnOlderSigner`, `TestAddHostedKeepsKeysOut`.
 ### 3.2 `xfer-register` and `xfer-rotate`
 They keep the older request. For an unlisted server `describeSignerError` (`cli/xfer.go:105-119`) prints the signer's
 sentence without its prefix. `xfer-rotate` has changed the server's keys by then, so it names both commands to finish:
@@ -171,7 +177,7 @@ sentence without its prefix. `xfer-rotate` has changed the server's keys by then
   /servers.` No new field, no agent path to the removal. A read-only server stays refused on the client (`:60-63`).
 - Tests: `TestRevokeGuideNamesList`, `TestRevokeServerMessageNamesList`, `TestRevokeUnlistedServer`.
 
-## 4. `sshgate keyset`, and the reported facts
+## 4. `sshgate keyset`, and the reported key ids
 ### 4.1 Unlisted servers stay out of the batches
 - `changeKeysets` already drops servers it can't ask for and notes why (`tools/keyset_ceremony.go:700-707`). Then comes
   one question to the lookup, with the stored fingerprints. If checks are on, a server is dropped if it is not `listed`,
@@ -179,25 +185,20 @@ sentence without its prefix. `xfer-rotate` has changed the server's keys by then
   shows under `Not done` with this reason: exit 1. A server that needs no change stays done.
 - The closing text gets `Enroll these first: sshgate servers enroll db-2 web-4`. Older signer or checks off: as today.
   Any other lookup error: `No approval was asked for: …`, exit 1. If the list changes after the lookup, the refusal ends
-  the run, as a declined card does today (`:730-733`).
-- Tests: `TestKeysetLeavesUnlistedOut` (init and prune, 33 servers), `TestKeysetUnlistedButDone`, `TestKeysetTakenName`,
-  `TestKeysetOlderSignerNoList`, `TestKeysetLookupFails`.
-### 4.2 Gate facts
-- **Three unsigned probes per server:** `SSHGATE_KEYSET_STATUS` gives sequence, digest, key ids with roles, and the
-  ledger's `home` and `fallback` (`gate/keyset.go:154-167`); `SSHGATE_JAIL` gives `sig_v2`
-  (`gate/capability.go:140-155`); `SSHGATE_VERSION` gives the value after `rev=` (`gate/update.go:272-274`). These are
-  sent with the account and the stored fingerprint, and nothing else.
-- **Who and when:** servers that take writes; at the end of every `sshgate keyset` command that got as far as checking
-  the servers, and in `sshgate servers check`.
-- **All or nothing per server:** no report if a probe has no usable answer (a gate before v0.4 refuses the first with
-  exit 77, `tools/keyset_ceremony.go:323`), or if the gate names another account. That is the safe side:
-  `--rotate-key=destroy-old` then lists the server.
-- Output: `Gate facts reported to the signer: 5 of 6 servers.` or `The signer took no gate facts: <cause>.`; nothing for
-  an older signer. The exit code never changes. Unlisted servers aren't stored and don't count.
-- `prune --force-prune` with servers left over prints `--rotate-key=destroy-old --force` (`:651-667`), because the
-  signer stops without it. The instruction to run `prune` on every other machine and login stays (`:663`).
-- Tests: `TestGateReportFields`, `TestGateReportAllOrNothing`, `TestGateReportAfterLastProbe`,
-  `TestGateReportNeverChangesExit`, `TestForcePrunePrintsForce`.
+  the run, as a declined card does today (`:730-733`). Tests: `TestKeysetLeavesUnlistedOut` (init and prune, 33
+  servers), `TestKeysetUnlistedButDone`, `TestKeysetTakenName`, `TestKeysetOlderSignerNoList`, `TestKeysetLookupFails`.
+### 4.2 Reported key ids (L6)
+- `SSHGATE_KEYSET_STATUS` already gives the ids of the keys that a gate accepts (`tools/keyset_ceremony.go:307-317`).
+  They are sent with the account and the stored fingerprint, and nothing else. There are no other probes.
+- **When:** at the end of every `sshgate keyset` command that got as far as checking the servers, from the last check of
+  each server, and in `sshgate servers check`. Only for servers that take writes.
+- No report if the answer isn't usable: a gate before v0.4 (exit 77, `:323`), another account, a digest that doesn't
+  fit. Then `--rotate-key=destroy-old` lists the server, which is the safe side.
+- Output: `Key ids reported to the signer: 5 of 6 servers.` or `The signer took no key ids: <cause>.`; nothing for an
+  older signer. The exit code never changes. Unlisted servers aren't stored and don't count.
+- `prune --force-prune` with servers left over prints `--rotate-key=destroy-old --force` (`:651-667`). The instruction
+  to run `prune` on every other machine and login stays (`:663`). Tests: `TestKeyReportFields`,
+  `TestKeyReportAfterLastCheck`, `TestKeyReportNeverChangesExit`, `TestForcePrunePrintsForce`.
 
 ## 5. The two denials
 ```
@@ -213,9 +214,9 @@ On the signer's list this name belongs to another server or account. Nothing was
 2. Ask them to compare servers.json with /servers in Telegram, or with the servers page. Only they can put it right.
 3. Do not rename, add or enroll anything, and do not try other names.
 ```
-`server_list_changed` maps to the class `approval_canceled`, `server_list_unusable` to `signer_unreachable`. One helper,
-`refusalDenial`, does this everywhere. The error text is the signer's sentence, which names the servers. The refusal
-comes before any tap, so the client doesn't ask the lookup first.
+`server_list_changed` maps to the class `approval_canceled`, `server_list_unusable` to `signer_unreachable`,
+`client_too_old` to `signer_incompatible`. One helper, `refusalDenial`, does this everywhere. The error text is the
+signer's sentence, which names the servers. It comes before any tap, so no lookup is needed first.
 - **`run`, `run_batch`, `transfer`, `request_grant`, `update_gate`, `revoke_server`:** v2 submit answers
   `invalid_request` with the text. `refused` tries `ParseRefusal` before its three `invalid_request` cases
   (`tools/sync.go:312,319,324`), whose advice is about transfer keys and old signers. `run_batch` keeps its form:
@@ -225,11 +226,12 @@ comes before any tap, so the client doesn't ask the lookup first.
   person revoked it or changed the signer's server list`.
 - **Network reads:** the older `sign` answers `"error"`. `sign.Client` returns it as an `*approvalplan.Refusal`
   (`sign/client.go:256,279`), and `denialForSignErr` learns it (`tools/run.go:620-638`). `tools/netroute.go:74` stays.
-- **Executor jobs:** `renderExecutorJob` reads the new detail of `JobOutcome` (core 2.6;
-  `tools/await_approvals.go:312-315`). The executor must carry it there: today it keeps only the code
-  (`src/executor/execute_linux.go:335-340`).
-- Tests: `TestRefusalDenial` (each name), `TestRefusalEveryTool` (both names), `TestRefusalBeatsTransferAdvice`,
-  `TestNetworkReadRefusal`, `TestAsyncRefusal`, `TestCanceledByListChange`, `TestRevokedTextNamesList`.
+- **Async jobs** end with the bare code `invalid_request` (core 2.6). The tool can't ask the lookup: the executor's
+  answer names no servers (`src/executorwire/response.go`), and the signer has no record of a refused job. So
+  `renderExecutorJob` fills the empty `hint` (`tools/await_approvals.go:58,312-315`): `The signer refused this request
+  and nothing ran. A server in it may be missing from the signer's list. Ask the user to run: sshgate servers check`.
+- Tests: `TestRefusalDenial`, `TestRefusalEveryTool` (each name), `TestRefusalBeatsTransferAdvice`,
+  `TestNetworkReadRefusal`, `TestAsyncRefusalHint`, `TestCanceledByListChange`, `TestRevokedTextNamesList`.
 
 ## 6. What stays, and the guard
 - **The 13 tools, their inputs and their output fields stay.** `list_servers` reads only the local registry
@@ -248,7 +250,8 @@ comes before any tap, so the client doesn't ask the lookup first.
 - `docs/install-step-by-step.md`: a new step between the account names and the gate updates (`:860-877`); "Going back";
   enrolling before a key change; what `destroy-old` checks (`:1029`).
 - `docs/THREAT-MODEL.md`: `:794-800` says that no signer can check the alias, true only while checks are off;
-  `:743-747`, `destroy-old` now names servers that `prune` missed; new: what a wrongly approved enrollment does.
+  `:743-747`, `destroy-old` now names servers that `prune` missed; new: what a wrongly approved enrollment does, and
+  that a client can propose a wrong key.
 - `AGENTS.md`: `sshgate servers` is for people only (`:123-130`), the denials (`:154-162`), transfers (`:200-203`).
   `skills/debugging-remote-servers/SKILL.md:387-419`: two rows. `commands/`: `run.md:170-173`, `run_batch.md:192-195`,
   `revoke.md`, `setup.md:571-586`.
@@ -258,35 +261,24 @@ comes before any tap, so the client doesn't ask the lookup first.
 **Upgrade to v0.4:** signer, client programs and account names as in slice 2; **new: `sshgate servers enroll`, one
 command per login and one tap per 32 servers;** then the gate updates, one tap each, as in slice 2.
 - One login with six servers: **one command and one tap more** than without the list. A second login with the same
-  servers: one command, no tap. No signer: nothing. No stored fingerprint: one edit and one `sshgate add` more.
+  servers: one command, no tap. A read-only server has no tap at `add` and one line on the next card. No stored
+  fingerprint: one edit and one `sshgate add` more.
 - Without it nothing breaks: cards say `SERVER NAMES NOT CHECKED`, and the next `sshgate add` starts it. It comes before
-  the gate updates, so that their cards show the names of the list. The step warns that open requests and grants end.
+  the gate updates, so that their cards show the names of the list. Open requests and grants end; the card counts them
+  (`ENDS`).
 
-## 8. Conflicts with the plan and with core
-1. **The console command** (plan §5; core 3): `cat /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -` lost a key in a test when
-   the file before it had no newline at its end, and the card then tells the person to deny a good server.
-   `grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -` printed every key. **Core should change the text.**
-2. **"All host key fingerprints of the server"** (plan §2): certificates and DSA keys are left out (section 1). A
-   request with such a fingerprint is refused, which is the safe side.
-3. **"The rule turns on with the last card"** (plan §4): not if a server that takes writes is left out. Then it needs
-   `--turn-on`, or a server that was down during the run would stop working.
-4. **"Any first enrolment sends the whole `servers.json`"** (plan §4): not if names were given, because naming keeps a
-   bad line out (plan §5). "First" means "checks are off": the signer doesn't tell whether its list is empty.
-5. **"One card covers the server and its transfer keys"** (plan §5): a server that is already listed gets the older key
-   card instead. Still one tap.
-
-## 9. Open
+## 8. Open
 - A server whose sshd offers a host certificate can't be enrolled (2.2). From reading, `x/crypto` prefers certificates,
   so the stored fingerprint would be the certificate's. Not tried.
 - The read was run on one machine. The end-to-end test should repeat it on every distribution it uses.
 
-## 10. Types and functions
+## 9. Types and functions
 ```go
 // src/mcp/tools/server_enroll.go and denial.go (ap is approvalplan, aw is approvalwire)
 type ServersCeremony struct { Runner *Runner; Out io.Writer // Lookup and Report: KeysetCeremony gets them too
 	Lookup func(context.Context, []aw.ServerQuery) (aw.ServerLookup, error)
 	Report func(context.Context, []aw.ServerReport) ([]bool, error) }
-func ServersCommand(ctx context.Context, c ServersCeremony, verb string, names []string, turnOn bool) int
+func ServersCommand(ctx context.Context, c ServersCeremony, verb string, names []string) int
 type AddedServer struct { Alias, BoxPub, IDPub string }
 type AddedEnding int // AddedDone, AddedRegisterKeys (the CLI sends the older request), AddedNotDone
 func EnrollAddedServer(ctx context.Context, c ServersCeremony, added AddedServer) AddedEnding
