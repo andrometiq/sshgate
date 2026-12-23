@@ -168,7 +168,7 @@ func TestMigrationLedgerRejectsNameAndFutureVersionDrift(t *testing.T) {
 		mutate string
 	}{
 		{name: "name", mutate: `UPDATE schema_migrations SET name='substituted' WHERE version=6`},
-		{name: "future", mutate: `INSERT INTO schema_migrations(version,name,applied_at) VALUES(12,'future',1)`},
+		{name: "future", mutate: `INSERT INTO schema_migrations(version,name,applied_at) SELECT max(version)+1,'future',1 FROM schema_migrations`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "drift.db")

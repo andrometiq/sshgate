@@ -346,14 +346,20 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 	return e.view(after, e.now()), nil
 }
 
+// openRequestsSQL counts the open requests of both planes: all, and one client's.
+// A9 exposes row counts but no transactional mixed-quota reader. liveV2SQL is
+// E52's slot predicate, shared in meaning with v1 Insert (never cached class).
+// The + keeps SQLite off idx_requests_client, a client's whole v1 history.
+const (
+	liveV2SQL       = `(decision_status IS NULL OR (decision_status='approved' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
+	openRequestsSQL = `SELECT
+ (SELECT count(*) FROM requests WHERE status='pending') + (SELECT count(*) FROM approvals_v2 WHERE ` + liveV2SQL + `),
+ (SELECT count(*) FROM requests WHERE status='pending' AND +client_id=?) + (SELECT count(*) FROM approvals_v2 WHERE client_id=? AND ` + liveV2SQL + `)`
+)
+
 func (e *ApprovalV2Engine) admit(ctx context.Context, tx *sql.Tx, client string) error {
-	// A9 exposes row counts but no transactional mixed-quota reader. This is
-	// E52's slot predicate, shared in meaning with v1 Insert (never cached class).
-	const live = `(decision_status IS NULL OR (decision_status='approved' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
 	var global, principal int64
-	err := tx.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM requests WHERE status='pending') + (SELECT count(*) FROM approvals_v2 WHERE `+live+`),
- (SELECT count(*) FROM requests WHERE status='pending' AND client_id=?) + (SELECT count(*) FROM approvals_v2 WHERE client_id=? AND `+live+`)`, client, client).Scan(&global, &principal)
+	err := tx.QueryRowContext(ctx, openRequestsSQL, client, client).Scan(&global, &principal)
 	if err != nil {
 		return approvalTransactionError(err)
 	}

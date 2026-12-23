@@ -1,9 +1,9 @@
 # v0.4 slice 3, machine credential spec: one key per machine on the hosted signer
 
-Status: M1 built, the rest is spec; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It lands first
-and takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`, `sqlitestore/`,
-`policystore/`, `store/` are in `pkg/signerkit/`, `approvalplan/` and `approvalwire/` in `src/`; `main.go` is in
-`src/signer-server/cmd/sshgate-signer-server/`; `deploy.sh` and `README.md` are that program's.
+Status: M1 and M2 built, the rest is spec; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It
+lands first and takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`,
+`sqlitestore/`, `policystore/`, `store/` are in `pkg/signerkit/`, `approvalplan/` and `approvalwire/` in `src/`;
+`main.go` is in `src/signer-server/cmd/sshgate-signer-server/`; `deploy.sh` and `README.md` are that program's.
 
 ## 1. What is wrong today, and what changes
 All machines send one key, and the signer calls every caller by one configured name (`hosted/server.go:349-366`). So:
@@ -20,7 +20,8 @@ After this step a **client** is one machine: a name, the hash of its key (the **
 - **`machine_client_keys`** remembers every hash that was ever a token or a file key. Otherwise a retired shared key
   still in the key file could come back to life under a new name, for everyone who ever held it.
 - **Plain SHA-256 is enough** for 32 random bytes. A typed key can be guessed from a copy of the database, so start-up
-  warns when the file key isn't 32 bytes in base64: the 44 characters of `deploy.sh:157`, or a token's 43.
+  warns when the file key isn't 32 bytes in base64: the 44 characters of `deploy.sh:157`, or a token's 43. The text is
+  the store's `TypedKeyWarning`.
 - Tests: `TestMigration12` (fresh, from 11, run twice), `TestMachineClientConstraints`, `TestTypedKeyWarning`.
 
 ## 3. The configured key becomes the first client
@@ -206,6 +207,7 @@ CREATE TABLE IF NOT EXISTS machine_clients (
   CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)), CHECK (owner IS NOT NULL OR key_file_sha256 IS NOT NULL));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_machine_clients_name ON machine_clients(id COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_requests_client ON requests(client_id, created_at); -- for /v1/audit
+SELECT count(*) FROM requests WHERE status='pending' AND +client_id=?; -- both quotas: the + keeps them off that index
 SELECT id FROM machine_clients WHERE token_sha256 = ? AND revoked_at IS NULL; -- at every request
 SELECT 1 FROM machine_clients WHERE id = ? AND (revoked_at IS NOT NULL OR token_sha256 <> ?); -- a row means 401
 -- CreateUser: a row means refused
@@ -222,6 +224,9 @@ SELECT client_id, sub_principal, request_id FROM approvals_v2 WHERE decided_at I
 ```
 The worker's approved half uses `idx_approvals_v2_live` and `decision_status='approved' AND class='live'`. A key's row
 goes in before its client's. The v1 insert has the second query as `NOT EXISTS`: a name without a row passes.
+Without the `+`, SQLite counts the open requests over the new index and reads the client's whole v1 history at each
+insert and submit (`sqlite.go`, `hosted/approvals_v2_engine.go`; `TestMachineClientQueryPlans`,
+`TestOpenRequestsQuotaPlan`).
 
 ## 11. Go signatures
 Methods of `*DB` are in the new `sqlitestore/machine_clients.go`. They and the engine's take `ctx context.Context`
@@ -236,6 +241,9 @@ type MachineClientImport struct { Added, KeyReplaced, Revoked bool; Owner string
 type RevokedOpen struct { V2 V2Key; LegacyID, By string } // one of V2 and LegacyID is set
 type ClientUse struct { Full, All, Clients int64; Live bool } // own rows; clients not revoked; is this one of them
 func NewMachineToken() (token, sum string, err error) // 32 random bytes, base64url, 43 characters
+func TypedKeyWarning(key string) string // "" for 32 bytes in base64
+type MachineClientEvidence struct { Event, Client, Owner, By string } // section 8
+const MachineClientEventPrefix = "machine-client:" // and one constant for each event
 // methods of *DB
 ImportMachineClient(id, sum string, now time.Time) (MachineClientImport, error)
 AddMachineClient(id, sum, owner string, now time.Time) error; RotateMachineClient(id, sum string, now time.Time) error
@@ -243,7 +251,8 @@ RevokeMachineClient(id, by string, now time.Time, check func(*sql.Tx) error) err
 MachineClientByToken(sum string) (string, error); ListMachineClients() ([]MachineClient, error)
 CheckMachineTokenTx(tx *sql.Tx, id, sum string) error // ErrClientRevoked
 MachineClientOwner(tx *sql.Tx, id string) (string, error) // the stored one; tx may be nil
-ClientUseTx(tx *sql.Tx, id string) (ClientUse, error); OpenOfRevokedClients(limit int) ([]RevokedOpen, error)
+ClientUseTx(tx *sql.Tx, id string) (ClientUse, error)
+OpenOfRevokedClients(limit int) ([]RevokedOpen, error) // limit for each of v2 pending, v2 approved, v1 pending
 OverShareV2(ceiling int64, full bool) ([]V2Key, error) // full: details; else all rows, for deletion
 RecentAuditByClient(client string, limit int) ([]*store.Request, error)
 type MachineClientAudit struct { EventKey, ID, Owner string } // signerkit; json event_key, id, owner
@@ -253,6 +262,10 @@ func (l *clientRateLimiter) allow(client string, max int) bool
 checkCaller(tx *sql.Tx) error; setOwner(tx *sql.Tx, client string, flags *ap.VoteFlags) error
 endRecord(key sqlitestore.V2Key, by string) error; endRevokedClients() error
 ```
+**Errors:** an unknown client is `store.ErrNotFound`, also from `MachineClientByToken`; one that is already revoked is
+`ErrClientRevoked`; a name or key that was used, and `CreateUser` with a client's name, is `store.ErrDuplicate`. `check`
+runs before the client is looked up. Add, rotate and list refuse an older or newer database themselves.
+
 New fields: `Owner string` in `ap.VoteFlags`, `ap.Policy` and `hosted.ApprovalPolicy`; `MachineClients *sqlitestore.DB`
 in `hosted.Config`, `ApprovalEngine` and `ApprovalV2Config`, passed on by `New` and `StartApprovals`; `ClientTokenSHA256
 string` in `store.Request`, for `Insert`, never stored; `Requester` in `ap.Live` (`requester`, hosted only); `ClientID`
