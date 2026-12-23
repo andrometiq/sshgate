@@ -581,6 +581,7 @@ func readOnlyWriteErr(alias, reason string) error {
 // stat'd to distinguish a never-configured Tier-1 install from a
 // present-but-dead daemon.
 func (r *Runner) remediateSignErr(err error) error {
+	var refusal *approvalplan.Refusal
 	switch {
 	case errors.Is(err, signpkg.ErrVerdictUnknown):
 		// FAIL-SAFE: the signer reached a decision but its response never
@@ -604,6 +605,8 @@ func (r *Runner) remediateSignErr(err error) error {
 		return fmt.Errorf(
 			"tools: no signer configured (Tier-1 read-only). Writes need a Telegram signer — a human runs /sshgate:setup to install one, then re-tiers each read-only server. %s: %w",
 			retierManualPath("<alias>"), err)
+	case errors.As(err, &refusal):
+		return &refusedError{text: "tools: " + refusal.Text, cause: err}
 	default:
 		// Denials, timeouts, daemon errors: wrap once, preserve sentinel.
 		return fmt.Errorf("tools: sign: %w", err)
@@ -618,7 +621,10 @@ func (r *Runner) remediateSignErr(err error) error {
 // only. Retryable/action live in newDenial: only approval_timeout is retryable
 // among these (approval_denied / verdict_unknown are stop_do_not_retry).
 func (r *Runner) denialForSignErr(err error) *Denial {
+	var refusal *approvalplan.Refusal
 	switch {
+	case errors.As(err, &refusal):
+		return refusalDenial(refusal.Error())
 	case errors.Is(err, signpkg.ErrVerdictUnknown):
 		return newDenial(VerdictUnknown)
 	case errors.Is(err, signpkg.ErrSignerPermission):

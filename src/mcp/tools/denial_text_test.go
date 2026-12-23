@@ -18,6 +18,20 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 		summary string
 		howTo   []string
 	}{
+		VerdictServerNotEnrolled: {
+			"The signer only signs for servers on its own list, and a server in this request is not on it. Nothing was signed.",
+			[]string{
+				"Ask the user to run `sshgate servers enroll <alias>` in their own terminal and to compare the host keys on the card with the server's console. Do not run it yourself, also not from a shell.",
+				"Do not try another alias or another way to this server. Plain reads still work.",
+				"When the user says that it is done, send the request again.",
+			}},
+		VerdictServerNameMismatch: {
+			"On the signer's list this name belongs to another server or account. Nothing was signed.",
+			[]string{
+				"Stop and tell the user: servers.json may be out of date, the server may be reinstalled, or this may be an attack.",
+				"Ask them to compare servers.json with /servers in Telegram, or with the servers page. Only they can put it right.",
+				"Do not rename, add or enroll anything, and do not try other names.",
+			}},
 		VerdictSignerUnreachable: {
 			"The signer could not be reached or could not serve this request; nothing ran.",
 			[]string{"A human checks the signer (`sshgate.status`, then its service or hosted server logs); retry once it is serving."}},

@@ -3,6 +3,7 @@ package tools
 import (
 	"strings"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 )
 
@@ -67,6 +68,10 @@ const (
 	// v0.4's signing key and account checks.
 	VerdictSignerKeyNotAccepted = jobplan.ClassKeyNotAccepted
 	VerdictAccountMismatch      = jobplan.ClassAccountMismatch
+
+	// v0.4's list of servers that a signer keeps.
+	VerdictServerNotEnrolled  = approvalplan.RefusalNotEnrolled
+	VerdictServerNameMismatch = approvalplan.RefusalNameMismatch
 )
 
 // required_action values (closed enum). A Denial carries exactly one.
@@ -381,10 +386,74 @@ func newDenial(class string) *Denial {
 				`Do NOT retry: ask the user to remove the server from servers.json and run "sshgate add" again with the server's own name for the account ("id -un" shows it). The gate on the server stays as it is.`,
 			},
 		}
+	case VerdictServerNotEnrolled:
+		return &Denial{
+			VerdictClass:   VerdictServerNotEnrolled,
+			Summary:        "The signer only signs for servers on its own list, and a server in this request is not on it. Nothing was signed.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo: []string{
+				"Ask the user to run `sshgate servers enroll <alias>` in their own terminal and to compare the host keys on the card with the server's console. Do not run it yourself, also not from a shell.",
+				"Do not try another alias or another way to this server. Plain reads still work.",
+				"When the user says that it is done, send the request again.",
+			},
+		}
+	case VerdictServerNameMismatch:
+		return &Denial{
+			VerdictClass:   VerdictServerNameMismatch,
+			Summary:        "On the signer's list this name belongs to another server or account. Nothing was signed.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo: []string{
+				"Stop and tell the user: servers.json may be out of date, the server may be reinstalled, or this may be an attack.",
+				"Ask them to compare servers.json with /servers in Telegram, or with the servers page. Only they can put it right.",
+				"Do not rename, add or enroll anything, and do not try other names.",
+			},
+		}
 	default:
 		return nil
 	}
 }
+
+// refusalDenial is the Denial of a signer's refusal about its server list, or
+// nil if message is no such refusal. Nobody but a person's own command gets a
+// refusal of an enrollment, so that one has no class.
+func refusalDenial(message string) *Denial {
+	name, ok := approvalplan.ParseRefusal(message)
+	if !ok {
+		return nil
+	}
+	switch name {
+	case approvalplan.RefusalNotEnrolled, approvalplan.RefusalNameMismatch:
+		return newDenial(name)
+	case approvalplan.RefusalListChanged:
+		return newDenial(VerdictApprovalCanceled)
+	case approvalplan.RefusalListUnusable:
+		return newDenial(VerdictSignerUnreachable)
+	case approvalplan.RefusalClientTooOld:
+		return newDenial(VerdictSignerIncompatible)
+	}
+	return nil
+}
+
+// refusalSentence is the part of a refusal that a person reads, without the
+// name before it.
+func refusalSentence(message string) string {
+	if name, ok := approvalplan.ParseRefusal(message); ok {
+		return strings.TrimPrefix(message, name+": ")
+	}
+	return message
+}
+
+// refusedError shows text in place of its cause, and keeps the cause for
+// callers that ask what it was.
+type refusedError struct {
+	text  string
+	cause error
+}
+
+func (e *refusedError) Error() string { return e.text }
+func (e *refusedError) Unwrap() error { return e.cause }
 
 // v2RefusalDenial is the Denial of a step whose v2 signature the gate refused
 // for its key or its account, or nil for any other outcome.

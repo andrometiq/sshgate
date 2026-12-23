@@ -309,6 +309,11 @@ func (j *syncJob) refused(err error, call string) syncResult {
 	switch {
 	case errors.Is(err, approvalwire.ErrSignerIncompatible):
 		return j.end(VerdictSignerIncompatible, "approval request %s: the signer cannot serve this approval request (%v); nothing ran. A human updates the signer, or its hosted server, to a v2-capable version", id, err)
+	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && refusalSentence(we.Message) != we.Message:
+		// The signer says what is wrong with a server in the request. The
+		// cases below only guess at a reason, so they would mislead here.
+		return syncResult{summary: j.summary, denial: refusalDenial(we.Message), err: &refusedError{
+			text: fmt.Sprintf("tools: approval request %s: %s", id, refusalSentence(we.Message)), cause: err}}
 	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind == approvalplan.KindTransfer:
 		// A local signer refuses a transfer whose endpoint has no usable
 		// transfer key this way (A13b F1); the hosted proxy refuses every
@@ -428,6 +433,9 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 		return syncResult{summary: j.summary, denial: newDenial(VerdictApprovalDenied),
 			err: fmt.Errorf("tools: approval request %s was denied; nothing ran: %w", id, signpkg.ErrDenied)}, false
 	case approvalplan.ApprovalCanceled:
+		if j.summary.TerminalReason == approvalplan.RefusalListChanged {
+			return j.end(VerdictApprovalCanceled, "approval request %s was canceled because the signer's server list changed; nothing ran", id), false
+		}
 		return j.end(VerdictApprovalCanceled, "approval request %s was canceled before it was approved; nothing ran", id), false
 	case approvalplan.ApprovalExpired:
 		return syncResult{summary: j.summary, denial: newDenial(VerdictApprovalTimeout),
@@ -501,7 +509,7 @@ func (j *syncJob) claim(ctx context.Context, end, toW approvalplan.Held) (approv
 			res := j.end(VerdictExpiredUnexecuted, "Approval request %s was approved, but its signatures expired before the signer released them (its audit record was not written in time). Nothing ran. Do not resubmit automatically: ask the user to check the signer, then submit a fresh request, which needs a new approval.", id)
 			return sentAt, answer, j.notDispatched(ctx, res, approvalplan.StepExpiredUnexecuted, "signatures expired before the signer released them"), false
 		case answer.Status == approvalplan.ClaimMaterializationError && answer.Reason == approvalplan.MintReasonRevoked:
-			return sentAt, answer, stop(j.end(VerdictSignerUnreachable, "The approver revoked approval request %s before it ran. Nothing ran. Do not resubmit; ask the user.", id)), false
+			return sentAt, answer, stop(j.end(VerdictSignerUnreachable, "Approval request %s ended before it ran: a person revoked it or changed the signer's server list. Nothing ran. Do not resubmit; ask the user.", id)), false
 		default:
 			return sentAt, answer, stop(j.end(VerdictSignerUnreachable, "approval request %s was approved, but the signer did not release its signatures (claim answered %s %s%s); nothing ran", id, answer.Status, answer.Reason, answer.Class)), false
 		}

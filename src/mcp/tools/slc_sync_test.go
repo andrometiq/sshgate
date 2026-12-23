@@ -716,7 +716,7 @@ func TestSyncDenialMapping_RevokedAndSubmitInvalidRequest(t *testing.T) {
 		}
 		r := &Runner{Servers: servers, Sign: slcNoopSign{}, Approvals: approvals, Phased: phased, SSH: slcNoopSSH{}, Clock: clock}
 		out, err := r.Run(context.Background(), RunInput{Alias: "h1", Command: "systemctl restart app", Reason: "restart"})
-		wantMsg := "The approver revoked approval request " + reqID + " before it ran. Nothing ran. Do not resubmit; ask the user."
+		wantMsg := "Approval request " + reqID + " ended before it ran: a person revoked it or changed the signer's server list. Nothing ran. Do not resubmit; ask the user."
 		if err == nil || !strings.Contains(err.Error(), wantMsg) {
 			t.Fatalf("err = %v; want substring %q", err, wantMsg)
 		}
@@ -729,7 +729,7 @@ func TestSyncDenialMapping_RevokedAndSubmitInvalidRequest(t *testing.T) {
 
 		// RunBatch surfaces the same revoked message and denial class.
 		batchOut, err := r.RunBatch(context.Background(), RunBatchInput{Alias: "h1", Commands: []string{"rm /tmp/x"}, Reason: "clean"})
-		wantBatchMsg := "The approver revoked approval request " + reqID + " before it ran. Nothing ran. Do not resubmit; ask the user."
+		wantBatchMsg := "Approval request " + reqID + " ended before it ran: a person revoked it or changed the signer's server list. Nothing ran. Do not resubmit; ask the user."
 		if err != nil || !batchOut.Denied || !strings.Contains(batchOut.Reason, wantBatchMsg) ||
 			batchOut.Denial == nil || batchOut.Denial.VerdictClass != VerdictSignerUnreachable {
 			t.Fatalf("RunBatch revoked = %+v, %v; want %q + VerdictSignerUnreachable", batchOut, err, wantBatchMsg)
@@ -737,7 +737,7 @@ func TestSyncDenialMapping_RevokedAndSubmitInvalidRequest(t *testing.T) {
 
 		// Transfer surfaces the same revoked message and denial class.
 		xferOut, err := r.Transfer(context.Background(), TransferInput{SrcAlias: "h1", SrcPath: "/srv/a", DestAlias: "h2", DestPath: "/etc/a", Reason: "sync"})
-		wantXferMsg := "The approver revoked approval request " + reqID + " before it ran. Nothing ran. Do not resubmit; ask the user."
+		wantXferMsg := "Approval request " + reqID + " ended before it ran: a person revoked it or changed the signer's server list. Nothing ran. Do not resubmit; ask the user."
 		if err == nil || !strings.Contains(err.Error(), wantXferMsg) ||
 			xferOut.Denial == nil || xferOut.Denial.VerdictClass != VerdictSignerUnreachable {
 			t.Fatalf("Transfer revoked = %+v, %v; want %q + VerdictSignerUnreachable", xferOut, err, wantXferMsg)
