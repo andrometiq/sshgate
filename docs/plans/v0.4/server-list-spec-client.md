@@ -211,10 +211,14 @@ both commands to finish: `servers enroll`, then `xfer-register`. Test: `TestXfer
   one question to the lookup, with the stored fingerprints. If checks are on, a server is dropped if it is not `listed`,
   or its name is taken or outside the grammar: `not asked for: it is not on the signer's list`, or a text of 2.2. It
   shows under `Not done` with this reason: exit 1. A server that needs no change stays done.
-- The closing text gets `Enroll these first: sshgate servers enroll db-2 web-4`. Older signer or checks off: as today.
+- If the lookup can be asked about none of them because of their names, it is asked about another server of the file:
+  the answer also says if checks are on. So such names don't stop the servers after them.
+- The closing text gets `Enroll these first: sshgate servers enroll db-2 web-4`, each name whole, as this command takes
+  it. Older signer or checks off: as today.
   Any other lookup error: `No approval was asked for: …`, exit 1. If the list changes after the lookup, the refusal ends
   the run, as a declined card does today (`:730-733`). Tests: `TestKeysetLeavesUnlistedOut` (init and prune, 33
-  servers), `TestKeysetUnlistedButDone`, `TestKeysetTakenName`, `TestKeysetOlderSignerNoList`, `TestKeysetLookupFails`.
+  servers), `TestKeysetUnlistedButDone`, `TestKeysetTakenName`, `TestKeysetUnaskableServersAlone`,
+  `TestKeysetNamesLongServersWhole`, `TestKeysetOlderSignerNoList`, `TestKeysetLookupFails`.
 ### 4.2 Reported key ids (L6)
 - `SSHGATE_KEYSET_STATUS` already gives the ids of the keys that a gate accepts (`tools/keyset_ceremony.go:307-317`).
   They are sent with the account and the stored fingerprint, and nothing else. There are no other probes.

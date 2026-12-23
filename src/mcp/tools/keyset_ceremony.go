@@ -135,7 +135,7 @@ func KeysetCommand(ctx context.Context, ceremony KeysetCeremony, verb string, fo
 			continue
 		}
 		name := alias
-		if !aliasPattern.MatchString(alias) {
+		if !aliasPattern.MatchString(alias) && !approvalplan.ValidServerName(alias) {
 			name = fmt.Sprintf("%.40q", alias)
 		}
 		c.hosts = append(c.hosts, &keysetHost{name: name, alias: alias, entry: entry})
@@ -796,7 +796,18 @@ func (c *keysetRun) leaveUnlistedOut(ctx context.Context, hosts []*keysetHost) (
 	for _, h := range hosts {
 		list.all = append(list.all, newEnrollHost(h.alias, h.entry))
 	}
-	err := list.askList(ctx, list.all)
+	ask := list.all
+	if len(hosts) > 0 && !slices.ContainsFunc(ask, func(h *enrollHost) bool { return h.asks }) {
+		// The question can't hold their names, so ask about another server: the
+		// answer also says whether checks are on.
+		for _, h := range c.hosts {
+			if other := newEnrollHost(h.alias, h.entry); other.asks {
+				ask = []*enrollHost{other}
+				break
+			}
+		}
+	}
+	err := list.askList(ctx, ask)
 	if err != nil && !errors.Is(err, approvalwire.ErrSignerIncompatible) {
 		return nil, err
 	}
