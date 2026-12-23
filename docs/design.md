@@ -271,7 +271,8 @@ construction:
   socket `sign`/`transfer` (including signed network reads), and admin verbs
   (`SSHGATE_UPDATE`, `SSHGATE_REVOKE`, so pre-v0.4 gates remain updatable and
   revocable in band). It names no account, so it is valid for every account of
-  the host that trusts the signer, and the approval card says so.
+  the host that trusts the signer, and the approval card says so. A v0.4 gate
+  therefore runs only admin verbs and signed network reads on one.
 - **v2 (v0.4 GNK-1):** `v == 2`, `ctx` from the context table below, 16-char
   lowercase hex `kid`, a `user`, and a 22-char URL-safe base64 `nonce` (16 bytes). Signed
   bytes are `"sshgate-sig\x00" ‖ ctx ‖ "-v2\x00" ‖ u64be(len(p)) ‖ p`, where
