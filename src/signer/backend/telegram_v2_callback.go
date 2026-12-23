@@ -59,6 +59,7 @@ func (t *TelegramBackend) AttachApprovalCallbacks(runtime ApprovalCallbackRuntim
 		"cancel":   t.handleCancel,
 		"live":     t.handleLive,
 		"revoke":   t.handleRevoke,
+		"servers":  t.handleServers,
 	}
 	return nil
 }
@@ -156,6 +157,10 @@ func (t *TelegramBackend) handleApprovalCallback(cb *tgbotapi.CallbackQuery) {
 	}
 	if strings.HasPrefix(cb.Data, "v:k:") {
 		t.handleRevokeConfirm(cb)
+		return
+	}
+	if strings.HasPrefix(cb.Data, removeServerPrefix) {
+		t.handleRemoveServer(cb)
 		return
 	}
 	_, _, handle, challenge, ok := parseApprovalVoteCallback(cb.Data)
@@ -385,7 +390,7 @@ func approvalVoteAnswer(answer ap.Answer, err error, decision string) string {
 	}
 	if decision == ap.VoteApprove {
 		if answer.Enrollment != nil && answer.Enrollment.State != ap.EnrollApplied {
-			return "approved, not applied"
+			return lifecycle.DecisionNotApplied
 		}
 		return "approved"
 	}

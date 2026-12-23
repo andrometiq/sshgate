@@ -159,8 +159,8 @@ does this. While the list can't be read, an approval of an enrollment is refused
 ### 2.5 `/servers` in Telegram
 - A new entry in the command table (`src/signer/backend/telegram_v2_callback.go:55-62`). It passes the same gate as
   `/cancel`: the one allowed user, private chat, not forwarded, not redelivered (`telegram_v2_commands.go:91-129`).
-- **`/servers`** says whether checks are on, or why the list can't be read, then one line per server: `web-1 ·
-  deploy@203.0.113.7:22 · read-only`. It stops after 12 messages (`:467`) with `and 620 more`.
+- **`/servers`** says whether checks are on, or why the list can't be read (`Unusable`), then one line per server:
+  `web-1 · deploy@203.0.113.7:22 · read-only`. It stops after 12 messages (`:467`) with `and 620 more`.
 - **`/servers web-1`** shows that entry with every fingerprint, who enrolled it and when, and one button, `Remove
   web-1`. (A name may not fit into the 64 bytes of a button, `telegram_v2_callback.go:81`.) The message warns: `Its open
   requests and grants end. It gets no more signatures, except to remove its gate. If you enroll it again, the card says
@@ -170,8 +170,11 @@ does this. While the list can't be read, an approval of an enrollment is refused
   engine (`:20,137,323`). If the entry has changed since: `the list changed — send the command again`.
 - The tap calls `Engine.RemoveServer`: file, memory, sweep, `EndStale`, then the audit row. If the engine isn't serving:
   `signer recovering — try again`, as for `/revoke`. A failed audit write is logged and doesn't undo the removal.
+- With the rule off a removal ends nothing, and the message and the reply say that instead.
 - The reply: `Removed web-1. 3 open approvals ended. Signatures already handed out stop working by 12:34:56.` After an
-  uncertain write: `Outcome unknown. Send /servers web-1 to see whether it is still listed.`
+  uncertain write: `Outcome unknown. Send /servers web-1 to see whether it is still listed.` After a
+  write that failed for certain: `Not removed: the signer could not save it — send the command again`. The answer to a
+  tap holds 200 characters, so with a long name it is cut to its first sentence; the message has all of it.
 - Tests: `TestServersCommandGate`, `TestServersListParts`, `TestServersRemoveOnce`, `TestServersRemoveChangedEntry`,
   `TestServersRemoveWhileRecovering`, `TestServersCallbackFits`.
 ### 2.6 Not Linux
