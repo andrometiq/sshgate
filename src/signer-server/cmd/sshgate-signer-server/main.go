@@ -276,7 +276,6 @@ func runAs(args []string, euid int) int {
 		return 0
 	}
 	if clients.requested() {
-		clients.maxRows, clients.maxFullRows = *approvalMaxRows, *approvalMaxFullRows
 		if err := runClientCommand(context.Background(), *dbPath, clients); err != nil {
 			logf("%v", err)
 			return 1

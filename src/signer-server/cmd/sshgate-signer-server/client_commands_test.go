@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -154,91 +153,6 @@ func TestClientCommands(t *testing.T) {
 	if strings.Contains(list, notice) {
 		t.Errorf("the notice stays after the key file token is gone:\n%s", list)
 	}
-}
-
-func TestAddClientWarnsWhenOverNewShare(t *testing.T) {
-	requireNonRoot(t)
-	seedRows := func(t *testing.T, db *sqlitestore.DB, client string, count int, shed int) {
-		t.Helper()
-		tx, err := db.BeginV2(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback()
-		for i := range count {
-			id := fmt.Sprintf("a2_%s_%d_%d", client, shed, i)
-			if _, err := tx.Exec(`INSERT INTO approvals_v2 (
-				client_id, sub_principal, request_id, record_json, mint_state, claim_count,
-				audited_complete, shed, payload_bytes, submit_not_after, created_at,
-				request_expires_at, view_status, class, record_handle
-			) VALUES (?, '', ?, X'7B7D', 'none', 0, 1, ?, 2, 1, 1, 2, 'denied', 'settled', ?)`,
-				client, id, shed, id); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	t.Run("at or over total row share warns with no share left", func(t *testing.T) {
-		db, path := clientStore(t)
-		seedRows(t, db, "alice", 5, 1) // 5 shed rows; with 2 clients and max-rows=10, share is 5
-		code, stdout, stderr := runCaptured(t, "--add-client", "bob-laptop", "--client-owner", "Bob", "--approval-max-rows", "10", "--approval-max-full-rows", "10", "--db", path)
-		if code != 0 || !tokenLine.MatchString(stdout) {
-			t.Fatalf("add: %d %q %s", code, stdout, stderr)
-		}
-		for _, want := range []string{"makes every share smaller", "no share left", "alice", "--approval-max-rows", "--approval-max-age"} {
-			if !strings.Contains(strings.ToLower(stderr), strings.ToLower(want)) {
-				t.Errorf("stderr lacks %q:\n%s", want, stderr)
-			}
-		}
-	})
-
-	t.Run("over full row share warns about shedding details", func(t *testing.T) {
-		db, path := clientStore(t)
-		seedRows(t, db, "alice", 5, 0) // 5 full rows; with 2 clients and max-full-rows=8, share is 4
-		code, stdout, stderr := runCaptured(t, "--add-client", "bob-laptop", "--client-owner", "Bob", "--approval-max-full-rows", "8", "--approval-max-rows", "100", "--db", path)
-		if code != 0 || !tokenLine.MatchString(stdout) {
-			t.Fatalf("add: %d %q %s", code, stdout, stderr)
-		}
-		for _, want := range []string{"makes every share smaller", "alice", "--approval-max-full-rows"} {
-			if !strings.Contains(strings.ToLower(stderr), strings.ToLower(want)) {
-				t.Errorf("stderr lacks %q:\n%s", want, stderr)
-			}
-		}
-		if strings.Contains(strings.ToLower(stderr), "no share left") {
-			t.Errorf("stderr claims no share left when under total share:\n%s", stderr)
-		}
-	})
-
-	t.Run("under both shares prints no share warning", func(t *testing.T) {
-		db, path := clientStore(t)
-		seedRows(t, db, "alice", 3, 0) // share 4 full, 5 total
-		code, stdout, stderr := runCaptured(t, "--add-client", "bob-laptop", "--client-owner", "Bob", "--approval-max-full-rows", "8", "--approval-max-rows", "10", "--db", path)
-		if code != 0 || !tokenLine.MatchString(stdout) {
-			t.Fatalf("add: %d %q %s", code, stdout, stderr)
-		}
-		if strings.Contains(stderr, "makes every share smaller") {
-			t.Errorf("unexpected share warning:\n%s", stderr)
-		}
-	})
-
-	t.Run("README documents smaller shares and no share left", func(t *testing.T) {
-		readme, err := os.ReadFile("../../README.md")
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(readme)
-		for _, want := range []string{"makes every share smaller", "no share left", "uses the key in the key file"} {
-			if !strings.Contains(text, want) {
-				t.Errorf("README.md lacks %q", want)
-			}
-		}
-		if strings.Contains(text, "still uses the first key") {
-			t.Error("README.md still says 'still uses the first key'")
-		}
-	})
 }
 
 // A name without a stored owner, and one that never passed the name pattern.

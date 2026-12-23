@@ -555,7 +555,7 @@ func TestRowShare(t *testing.T) {
 		f.submitV2(t, laptopKey, "", 11)
 		f.requireRows(t, "02f 03f 04f", "11f")
 	})
-	t.Run("surplus skips protected rows and sheds exact count", func(t *testing.T) {
+	t.Run("a row that must stay is passed over", func(t *testing.T) {
 		t.Parallel()
 		f := fixture(t, 8, 100)
 		// Row 1 is decided but still live (approved and within pickup window),
@@ -566,8 +566,7 @@ func TestRowShare(t *testing.T) {
 			f.denied(t, "client", clientKey, id)
 		}
 		// Add two more machines -> 4 clients, full share drops to 2.
-		// client has 5 full rows; surplus is 5 - 2 + 1 = 4, so rows 2-5 must shed
-		// (leaving row 1 full) so the new row 6 fits at share 2.
+		// Rows 2-5 must go, so that the new row 6 fits beside row 1.
 		f.add(t, "m3", "key-m3", "other")
 		f.add(t, "m4", "key-m4", "other")
 		f.submitV2(t, clientKey, "", 6)
