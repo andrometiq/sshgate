@@ -800,7 +800,12 @@ func liveItemLine(index int, item ap.Live) string {
 		parts = append(parts, "cap "+formatLiveCap(item.ValidityCapSeconds))
 	}
 	if len(item.Aliases) > 0 {
-		parts = append(parts, excerptText(strings.Join(item.Aliases, ","), 20))
+		names, unlisted := strings.CutPrefix(strings.Join(item.Aliases, ","), ap.UnlistedPrefix)
+		names = excerptText(names, 20)
+		if unlisted {
+			names = ap.UnlistedPrefix + names
+		}
+		parts = append(parts, names)
 	}
 	if item.Headline != "" {
 		parts = append(parts, excerptText(item.Headline, 36))
