@@ -123,12 +123,12 @@ func TestDecide_Matrix(t *testing.T) {
 			want:  hosted.DecisionPending,
 		},
 		{
-			name: "self_approve off, requester deny ignored under veto -> not denied, pending",
+			name: "self_approve off, requester deny counts under veto -> denied",
 			policy: hosted.ApprovalPolicy{
 				RequiredApprovals: 1, DenyVeto: true, AllowSelfApprove: false, Requester: "alice",
 			},
 			votes: votes(dn("alice")),
-			want:  hosted.DecisionPending,
+			want:  hosted.DecisionDenied,
 		},
 		{
 			name: "self_approve off, requester+other -> only other counts -> approved at N=1",

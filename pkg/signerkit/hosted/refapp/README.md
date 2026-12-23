@@ -29,6 +29,13 @@ Approved v2 records show their execution view on the request page,
 labelled `client-reported` (from the executor's claim or final report) or
 `signer-derived` (expired unclaimed, not executable, or unreported).
 
+The clients page lists the machines from `GET /ui/clients` and revokes one with
+`POST /ui/clients/{id}/revoke`. A click on Revoke opens a panel that says what
+ends; the revoke itself always sends a fresh code or passkey proof. The page
+can't add a machine or change a key. When the detail response of a request
+carries `viewer_approval_ignored`, it is the viewer's own machine: Approve is
+disabled, a line says why, and Deny stays.
+
 Run `make test-refapp-js` for the browser adapter and page tests. They use a DOM
 stub that rejects HTML insertion and a same-origin fetch stub; no network is used.
 

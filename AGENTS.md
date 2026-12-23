@@ -129,6 +129,10 @@ Replacing the signer's signing key is human-only too (v0.4, unreleased): `--rota
 signer's machine and `sshgate keyset init | switch | prune`. Never run either yourself, also not
 from a shell. Ask the user, and point them to `docs/install-step-by-step.md`, "Replace the signing key".
 
+The hosted signer's machine keys are human-only as well (v0.4, unreleased): never run `--add-client`
+or `--rotate-client` on `sshgate-signer-server`, as whoever sees the printed key is that machine.
+Point the user to `src/signer-server/README.md`, "One key per machine".
+
 ## Tiers and write denials
 
 - **Read-only (Tier-1):** gate deployed, no signer pubkey (`gate.pub` absent), every write

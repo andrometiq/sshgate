@@ -51,7 +51,11 @@ func (e *ApprovalV2Engine) flushLegacyAudit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var calls []signerkit.AuditCall
+	type event struct {
+		key  string
+		call signerkit.AuditCall
+	}
+	var events []event
 	count := 0
 	cursor := e.legacyAuditCursor
 	for rows.Next() {
@@ -66,6 +70,13 @@ func (e *ApprovalV2Engine) flushLegacyAudit(ctx context.Context) error {
 		}
 		cursor = metadata.EventKey
 		call.Time = time.Unix(at, 0).UTC()
+		if strings.HasPrefix(cursor, sqlitestore.MachineClientEventPrefix) {
+			if err := machineClientCall(&call, cursor, evidence); err != nil {
+				e.config.Logger.Printf("machine client audit evidence malformed; flushed as evidence_malformed: event_key=%q", cursor)
+			}
+			events = append(events, event{cursor, call})
+			continue
+		}
 		metadata.ResolvedAt = call.Time
 		metadata.Votes = []signerkit.LegacyExpiryAuditVote{}
 		call.Lifecycle = "legacy-expired"
@@ -95,7 +106,7 @@ func (e *ApprovalV2Engine) flushLegacyAudit(ctx context.Context) error {
 			}
 		}
 		call.LegacyExpiry = &metadata
-		calls = append(calls, call)
+		events = append(events, event{cursor, call})
 	}
 	err = rows.Err()
 	rows.Close()
@@ -103,18 +114,18 @@ func (e *ApprovalV2Engine) flushLegacyAudit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, call := range calls {
+	for _, event := range events {
 		if e.config.AuditSink == nil {
 			return errors.New("hosted: legacy expiry audit sink unavailable")
 		}
-		if err := e.config.AuditSink.Call(ctx, call); err != nil {
+		if err := e.config.AuditSink.Call(ctx, event.call); err != nil {
 			return err
 		}
 		tx, err := e.config.Store.BeginV2(ctx)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM legacy_expiry_outbox WHERE event_key=?`, call.LegacyExpiry.EventKey)
+		_, err = tx.ExecContext(ctx, `DELETE FROM legacy_expiry_outbox WHERE event_key=?`, event.key)
 		if err == nil {
 			err = tx.Commit()
 		}
@@ -127,6 +138,31 @@ func (e *ApprovalV2Engine) flushLegacyAudit(ctx context.Context) error {
 	e.legacyAuditCursor = cursor
 	if count < 256 {
 		e.legacyAuditCursor = ""
+	}
+	return nil
+}
+
+// machineClientCall fills in the audit line of a client event. Evidence that
+// doesn't fit its key still makes a line, marked, so it can neither block the
+// outbox nor vanish.
+func machineClientCall(call *signerkit.AuditCall, key string, evidence []byte) error {
+	name, _, _ := strings.Cut(strings.TrimPrefix(key, sqlitestore.MachineClientEventPrefix), ":")
+	call.Lifecycle = "client-" + name
+	call.MachineClient = &signerkit.MachineClientAudit{EventKey: key}
+	var event sqlitestore.MachineClientEvidence
+	err := decodeStrictJSON(evidence, &event)
+	if err == nil && (event.Event != name || event.Client == "" || event.By == "") {
+		err = errors.New("evidence doesn't fit its key")
+	}
+	if err != nil {
+		call.Reason = "evidence_malformed"
+		return err
+	}
+	call.MachineClient.ID, call.MachineClient.Owner = event.Client, event.Owner
+	if event.Event == sqlitestore.MachineClientRevoked {
+		call.Operator = &signerkit.Operator{ID: event.By, DisplayName: event.By, Verified: true}
+	} else {
+		call.Reason = event.By
 	}
 	return nil
 }

@@ -56,7 +56,7 @@ func (server *Server) AttachPolicy(config *PolicyAPIConfig) error {
 	if server.policy != nil {
 		return errors.New("hosted: AttachPolicy: policy plane already attached")
 	}
-	machine := server.policyMachineDispatch(server.policyReady(config.Engine.Readiness(), server.withAuth(server.policyMachineLimit(config.Handler))))
+	machine := server.policyMachineDispatch(server.policyReady(config.Engine.Readiness(), server.withAuth(server.configuredClientOnly(server.policyMachineLimit(config.Handler)))))
 	humanHandler, err := newPolicyHumanHandler(config.Engine, config.Archive, server.Human)
 	if err != nil {
 		return fmt.Errorf("hosted: AttachPolicy: human handler: %w", err)
@@ -71,6 +71,17 @@ func (server *Server) AttachPolicy(config *PolicyAPIConfig) error {
 	server.policyHuman = human
 	server.policy = config
 	return nil
+}
+
+// policyRequester names the one client that may make policy requests, "" while
+// the policy plane isn't mounted.
+func (server *Server) policyRequester() string {
+	server.policyMu.Lock()
+	defer server.policyMu.Unlock()
+	if server.policy == nil {
+		return ""
+	}
+	return server.MachineClientID
 }
 
 func (server *Server) policyMachineDispatch(next http.Handler) http.Handler {
@@ -101,12 +112,9 @@ func (server *Server) policyMachineLimit(next http.Handler) http.Handler {
 		if request.Method == http.MethodGet {
 			limiter, maximum = server.policyGetLimit, 600
 		}
-		if !limiter.allow(maximum) {
-			writer.Header().Set("Retry-After", "60")
-			writeJSONError(writer, http.StatusTooManyRequests, "too many requests")
-			return
+		if allowMachine(writer, request, limiter, maximum, "too many requests") {
+			next.ServeHTTP(writer, request)
 		}
-		next.ServeHTTP(writer, request)
 	})
 }
 

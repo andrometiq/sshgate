@@ -106,6 +106,13 @@ func (store *policyDB) PrepareVote(ctx context.Context, input policystore.VoteIn
 		if err := store.validateFence(request, input.Now); err != nil {
 			return policystore.VoteResult{}, err
 		}
+		// Before the vote cast earlier: repeating that one would carry the
+		// request on.
+		if request.State == policystore.StatePending {
+			if err := refuseRevokedRequester(ctx, transaction, request.Principal); err != nil {
+				return policystore.VoteResult{}, err
+			}
+		}
 		existing, err := loadPolicyVote(ctx, transaction, request.Key(), input.Operator)
 		if err == nil {
 			if request.State != policystore.StatePending {

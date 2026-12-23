@@ -288,6 +288,21 @@ func (s *DB) Close() error {
 	return s.closeErr
 }
 
+// insertRequestSQL checks the machine client and the queue in the statement that
+// stores the row, so neither can change in between. The + keeps SQLite off
+// idx_requests_client, where it would read the client's whole history to count
+// its few pending rows.
+const insertRequestSQL = `
+		INSERT INTO requests (request_id, status, client_id, commands, signatures, created_at, resolved_at, approved_by, required_approvals, request_expires_at, terminal_reason)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL
+		WHERE NOT EXISTS (` + callerRefusedSQL + `) AND (? <> ? OR (
+			((SELECT COUNT(*) FROM requests WHERE status = ?) +
+			 (SELECT COUNT(*) FROM approvals_v2 WHERE ` + liveV2Predicate + `)) < ?
+			AND ((SELECT COUNT(*) FROM requests WHERE status = ? AND +client_id = ?) +
+			 (SELECT COUNT(*) FROM approvals_v2 WHERE client_id = ? AND ` + liveV2Predicate + `)) < ?
+		))
+	`
+
 // Insert implements Store.Insert. The UNIQUE constraint on request_id
 // surfaces a duplicate insert as ErrDuplicateID; other errors wrap
 // the underlying driver message.
@@ -322,19 +337,11 @@ func (s *DB) Insert(ctx context.Context, r *store.Request) error {
 	if reqApprovals <= 0 {
 		reqApprovals = 1
 	}
-	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO requests (request_id, status, client_id, commands, signatures, created_at, resolved_at, approved_by, required_approvals, request_expires_at, terminal_reason)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL
-		WHERE ? <> ? OR (
-			((SELECT COUNT(*) FROM requests WHERE status = ?) +
-			 (SELECT COUNT(*) FROM approvals_v2 WHERE `+liveV2Predicate+`)) < ?
-			AND ((SELECT COUNT(*) FROM requests WHERE status = ? AND client_id = ?) +
-			 (SELECT COUNT(*) FROM approvals_v2 WHERE client_id = ? AND `+liveV2Predicate+`)) < ?
-		)
-	`,
+	res, err := s.db.ExecContext(ctx, insertRequestSQL,
 		r.RequestID, string(r.Status), r.ClientID, string(r.Commands),
 		nullableString(r.Signatures), r.CreatedAt.Unix(),
 		nullableTime(r.ResolvedAt), nullableEmpty(r.ApprovedBy), reqApprovals, nullableTime(expiresAt),
+		r.ClientID, r.ClientTokenSHA256,
 		string(r.Status), string(store.StatusPending), string(store.StatusPending), maxPendingGlobal,
 		string(store.StatusPending), r.ClientID, r.ClientID, maxPendingPerClient,
 	)
@@ -353,6 +360,17 @@ func (s *DB) Insert(ctx context.Context, r *store.Request) error {
 		return fmt.Errorf("insert rows affected: %w", err)
 	}
 	if rows == 0 {
+		// First of all reasons: a client that is shut out learns nothing else.
+		// The answer can't have changed since the statement, as a revocation is
+		// final and a replaced token never comes back.
+		var one int
+		err := s.db.QueryRowContext(ctx, callerRefusedSQL, r.ClientID, r.ClientTokenSHA256).Scan(&one)
+		if err == nil {
+			return store.ErrClientRevoked
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check rejected insert: %w", err)
+		}
 		var exists int
 		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM requests WHERE request_id = ?`, r.RequestID).Scan(&exists); err != nil {
 			return fmt.Errorf("check rejected insert: %w", err)

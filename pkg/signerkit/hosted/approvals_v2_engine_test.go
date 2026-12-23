@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -730,5 +731,35 @@ func TestApprovalV2DeleteDoesNotAdvanceClock(t *testing.T) {
 				t.Fatal("protected Delete changed record")
 			}
 		})
+	}
+}
+
+// The quota runs in every submit, so it must not read a client's whole history.
+func TestOpenRequestsQuotaPlan(t *testing.T) {
+	t.Parallel()
+	tx, err := openHostedTemplateDB(t, "plan.db").BeginV2(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query("EXPLAIN QUERY PLAN "+openRequestsSQL, "client", "client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintln(&plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plan.String(), "idx_requests_client") || !strings.Contains(plan.String(), "idx_requests_status (status=?)") {
+		t.Fatalf("plan:\n%s", &plan)
 	}
 }

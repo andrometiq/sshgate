@@ -41,7 +41,10 @@ func (s *DB) SetRequiredApprovals(ctx context.Context, requestID string, n int) 
 	return nil
 }
 
-// CreateUser implements Store.CreateUser.
+// CreateUser implements Store.CreateUser. It also refuses the name of a machine
+// client, in any case, with ErrDuplicate: the approvals of that person would not
+// count. The client from the key file is the exception, as it is meant to carry
+// its operator's exact name.
 func (s *DB) CreateUser(ctx context.Context, u *store.User) error {
 	if u == nil {
 		return errors.New("store: CreateUser: nil user")
@@ -55,14 +58,23 @@ func (s *DB) CreateUser(ctx context.Context, u *store.User) error {
 	if u.CreatedAt.IsZero() {
 		u.CreatedAt = time.Now().UTC()
 	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO users (id, username, role, created_at) VALUES (?, ?, ?, ?)
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO users (id, username, role, created_at) SELECT ?1, ?2, ?3, ?4
+		WHERE NOT EXISTS (SELECT 1 FROM machine_clients
+			WHERE id = ?1 COLLATE NOCASE AND NOT (id = ?1 AND key_file_sha256 IS NOT NULL))
 	`, u.ID, u.Username, string(u.Role), u.CreatedAt.Unix())
 	if err != nil {
 		if isUniqueConstraintErr(err) {
 			return fmt.Errorf("%w: user %s/%s", store.ErrDuplicate, u.ID, u.Username)
 		}
 		return fmt.Errorf("create user: %w", err)
+	}
+	created, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("create user: rows affected: %w", err)
+	}
+	if created == 0 {
+		return fmt.Errorf("%w: %s is the name of a machine client", store.ErrDuplicate, u.ID)
 	}
 	return nil
 }

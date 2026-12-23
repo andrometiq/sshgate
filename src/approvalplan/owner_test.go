@@ -23,7 +23,8 @@ func TestOwnerApprovalDoesNotCount(t *testing.T) {
 			t.Fatalf("%s: vote not recorded: %+v", op, ans)
 		}
 		if h.status() != ap.ApprovalPending {
-			t.Fatalf("%s approved their own machine's request", op)
+			t.Logf("%s approved their own machine's request", op)
+			t.Fatal("MUTATION-EFFECT owner-approved-own")
 		}
 		h.vote("bob", ap.VoteApprove, flags)
 		if d := h.rec.Header.Decision; d == nil || d.Status != ap.ApprovalApproved || d.DecidedBy != "bob" {
@@ -65,6 +66,10 @@ func TestOwnerDenyCounts(t *testing.T) {
 		h := newHosted(t, 2, "")
 		h.vote("bob", ap.VoteApprove, flags)
 		h.vote(op, ap.VoteDeny, flags)
+		if h.status() == ap.ApprovalPending {
+			t.Logf("%s denied in vain", op)
+			t.Fatal("MUTATION-EFFECT owner-deny-ignored")
+		}
 		if d := h.rec.Header.Decision; d == nil || d.Status != ap.ApprovalDenied || d.DecidedBy != op {
 			t.Fatalf("%s: decision %+v, want denied by them", op, d)
 		}

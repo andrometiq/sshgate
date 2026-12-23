@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 )
 
@@ -79,6 +80,11 @@ type HostedCore interface {
 type ApprovalEngine struct {
 	Store store.Store
 	Core  HostedCore
+	// MachineClients is where the owner of a requesting machine is read: the
+	// same database as Store, or nil when machines have no owner. It isn't an
+	// optional method of Store, as one that lacks it would switch the
+	// self-approval rule off without a word.
+	MachineClients *sqlitestore.DB
 }
 
 // NewApprovalEngine constructs an engine. Both dependencies are required: an
@@ -98,19 +104,21 @@ func NewApprovalEngine(st store.Store, core HostedCore) (*ApprovalEngine, error)
 
 // SubmitVote records one operator's vote and advances the request's
 // state machine. policy carries the per-server flags (DenyVeto,
-// AllowSelfApprove, Requester) — the mechanism's inputs, never defaulted
-// here. RequiredApprovals in policy is IGNORED in favour of the stored
+// AllowSelfApprove) — the mechanism's inputs, never defaulted here.
+// RequiredApprovals in policy is IGNORED in favour of the stored
 // request's required_approvals column, so the threshold cannot be
 // changed out from under a request mid-flight by passing a different N;
 // the column is the source of truth (settable beforehand via
-// SetRequiredApprovals).
+// SetRequiredApprovals). Requester and Owner in policy are IGNORED too:
+// the one is the request's client, the other is read from MachineClients.
 //
 // authnMethod is recorded on the vote for the audit trail (e.g.
 // "webauthn", "totp"); it does not affect the decision.
 //
 // Flow:
 //  1. Read the request. ErrNotFound -> store.ErrNotFound. Non-pending
-//     -> ErrAlreadyResolved (vote is a no-op).
+//     -> ErrAlreadyResolved (vote is a no-op). Read the machine's owner; a
+//     failure records nothing.
 //  2. PrepareVote claims an immutable, initially-unaudited vote. An
 //     opposite-decision duplicate is rejected without an audit write.
 //  3. Audit the canonical stored vote, then MarkVoteAudited. ListVotes cannot
@@ -148,6 +156,16 @@ func (e *ApprovalEngine) SubmitVote(
 		// Vote after a terminal decision: no-op. Do not record.
 		return VoteOutcome{}, ErrAlreadyResolved
 	}
+
+	// The machine-plane bearer identity stored with the request is the only
+	// authoritative requester. Never trust a caller-supplied policy.Requester:
+	// doing so lets route wiring accidentally disable the self-approval ban.
+	effPolicy, err := e.policyFor(ctx, policy, req.ClientID)
+	if err != nil {
+		return VoteOutcome{}, err
+	}
+	// The request's stored N, not whatever was passed in policy.
+	effPolicy.RequiredApprovals = req.RequiredApprovals
 
 	// Claim the immutable vote before touching the external audit sink. The
 	// store persists it as unaudited and hides it from ListVotes until the
@@ -194,15 +212,7 @@ func (e *ApprovalEngine) SubmitVote(
 		}
 	}
 
-	// Recompute the decision over the FULL vote set, using the request's
-	// stored N (not whatever was passed in policy).
-	effPolicy := policy
-	effPolicy.RequiredApprovals = req.RequiredApprovals
-	// The machine-plane bearer identity stored with the request is the only
-	// authoritative requester. Never trust a caller-supplied policy.Requester:
-	// doing so lets route wiring accidentally disable the self-approval ban.
-	effPolicy.Requester = req.ClientID
-
+	// Recompute the decision over the FULL vote set.
 	voteRows, err := e.Store.ListVotes(ctx, requestID)
 	if err != nil {
 		return VoteOutcome{}, fmt.Errorf("list votes: %w", err)
@@ -227,6 +237,21 @@ func (e *ApprovalEngine) SubmitVote(
 	default:
 		return VoteOutcome{Decision: DecisionPending, Flipped: false}, nil
 	}
+}
+
+// policyFor returns policy with the people whose approval doesn't count for the
+// requests of client: the operator with its name, and its owner.
+func (e *ApprovalEngine) policyFor(ctx context.Context, policy ApprovalPolicy, client string) (ApprovalPolicy, error) {
+	policy.Requester, policy.Owner = client, ""
+	if e == nil || e.MachineClients == nil {
+		return policy, nil
+	}
+	owner, err := e.MachineClients.MachineClientOwner(ctx, nil, client)
+	if err != nil {
+		return ApprovalPolicy{}, fmt.Errorf("read the machine's owner: %w", err)
+	}
+	policy.Owner = owner
+	return policy, nil
 }
 
 // persistedOutcome prevents a losing approve-vs-deny racer from reporting a

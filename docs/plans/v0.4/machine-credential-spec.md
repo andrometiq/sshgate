@@ -1,9 +1,9 @@
 # v0.4 slice 3, machine credential spec: one key per machine on the hosted signer
 
-Status: M1 built, the rest is spec; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It lands first
-and takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`, `sqlitestore/`,
-`policystore/`, `store/` are in `pkg/signerkit/`, `approvalplan/` and `approvalwire/` in `src/`; `main.go` is in
-`src/signer-server/cmd/sshgate-signer-server/`; `deploy.sh` and `README.md` are that program's.
+Status: M1 to M6 built; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It
+lands first and takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`,
+`sqlitestore/`, `policystore/`, `store/` are in `pkg/signerkit/`, `approvalplan/` and `approvalwire/` in `src/`;
+`main.go` is in `src/signer-server/cmd/sshgate-signer-server/`; `deploy.sh` and `README.md` are that program's.
 
 ## 1. What is wrong today, and what changes
 All machines send one key, and the signer calls every caller by one configured name (`hosted/server.go:349-366`). So:
@@ -20,7 +20,8 @@ After this step a **client** is one machine: a name, the hash of its key (the **
 - **`machine_client_keys`** remembers every hash that was ever a token or a file key. Otherwise a retired shared key
   still in the key file could come back to life under a new name, for everyone who ever held it.
 - **Plain SHA-256 is enough** for 32 random bytes. A typed key can be guessed from a copy of the database, so start-up
-  warns when the file key isn't 32 bytes in base64: the 44 characters of `deploy.sh:157`, or a token's 43.
+  warns when the file key isn't 32 bytes in base64: the 44 characters of `deploy.sh:157`, or a token's 43. The text is
+  the store's `TypedKeyWarning`.
 - Tests: `TestMigration12` (fresh, from 11, run twice), `TestMachineClientConstraints`, `TestTypedKeyWarning`.
 
 ## 3. The configured key becomes the first client
@@ -41,10 +42,13 @@ SQL can't know the key, so `hosted.New` does the import at each start, in one tr
   key in the key file was used before, by client "alice". Put a new one there: openssl rand -base64 32.`
 - No owner happens only without `--ui`, where nobody can vote: with it, NAME must be an operator (`main.go:1006-1021`).
   **Where an owner is shown,** it is the stored one, else the operator with the client's name, else `no owner`.
-- Each start logs `machine clients: alice (owner alice, from the key file), ...`. While a token is the key from the
-  file, start-up, the page and `--list-clients` add: `alice still uses the first key: everyone who holds it counts as
-  this client, and other people can approve their own requests. Give each machine its own, then rotate this one.`
-- Start-up only warns if a client's owner leaves too few voters (`sqlitestore/operators.go:89-107`, minus the owner).
+- Each start logs `machine clients: alice (owner alice, from the key file), ...`, the first 32 that aren't revoked and
+  how many more. `hosted.New` writes this line, the text for a revoked NAME, the notice below (`FirstKeyNotice`) and
+  the warning of section 2. While a token is the key from the file, start-up, the page and `--list-clients` add:
+  `alice still uses the first key: everyone who holds it counts as this client, and other people can approve their own
+  requests. Give each machine its own, then rotate this one.`
+- The program's start-up only warns if a client's owner leaves too few voters (`sqlitestore/operators.go:89-107`,
+  minus the owner).
 - Tests: `TestImport` (each line of the table and both texts; rotate, revoke, new name, same file; a rotation after line
   5), `TestFirstKeyNotice`, `TestUpgradeKeepsOpenRecords` (pending, approved and claimed, v1 and v2, from version 11).
 
@@ -63,9 +67,11 @@ SQL can't know the key, so `hosted.New` does the import at each start, in one tr
   `TestWaitsCheckAgain`, `TestAuditOwnRequestsOnly`, `TestSameUIDTwoClients`, `TestLimitsPerClient`.
 ### 4.2 Programs that embed `hosted`, and the policy plane
 - `Config.MachineClients` is new; the shipped program sets it to its database. **Nil means today's behaviour,** except
-  that every deny counts and the page shows its hint (section 5). `APIKey` and `MachineClientID` keep their meaning.
+  that every deny counts and the page shows its hint (section 5) to the operator with the client's name. The two routes
+  of 7.1 then answer 404. `APIKey` and `MachineClientID` keep their meaning.
 - **It must be the database behind the rest,** as the checks inside the transactions look there. `hosted.New` refuses
-  one that isn't the same `*DB` as `Store` (so also a wrapped store), `StartApprovals` one that isn't its `database`.
+  one that isn't the same `*DB` as `Store` (so also a wrapped store), `StartApprovals` one that isn't its `database`,
+  and `AttachApprovals` an engine that doesn't have the same one: each with `ErrMachineClientsStore`.
 - Only the configured client may use `/v2/policy`; others: 404. The authority fixes its requester for good
   (`main.go:694-724`), and its voter list leaves out that name (`sqlitestore/policy_begin.go:419`), the owner's.
 - **Revoking that client ends `/v2/policy` here for good.** `PrepareVote` refuses votes on its open requests, in its
@@ -79,8 +85,9 @@ All share 4096 requests with details and 200,000 rows, so one stolen token could
 - **Submit** counts the client's own rows in `admit` (`hosted/approvals_v2_engine.go:363-369`). Under both shares it is
   always admitted, whatever the total; otherwise `queue_full`. So after an `--add-client` the total can pass a ceiling.
 - **Making room** (`hosted/approvals_v2_worker.go:218-257`) sheds details, oldest first, never those of a client under
-  its share. A client at its share sheds its own until it is under. One under its share sheds only while the total is at
-  the ceiling, from clients at or over theirs. `reclaim` (`:185-202`) judges the row's client again in its transaction.
+  its share. A client at its share sheds its own until it is under. One under its share sheds only while the total is
+  at the ceiling, from clients at or over theirs. `reclaim` (`:185-202`) judges the row's client again in its
+  transaction, and the total too, unless the row is the caller's own. A caller who is shut out by then sheds nothing.
 - **No rows are deleted for a share.** Today's deletion under pressure, only with `--approval-max-age` above 0, picks
   rows by the same rule. The hourly warning (`:118-129`) names each client that has reached its share of all rows.
 - Tests: `TestRowShare` (one at both ceilings, the other unharmed; after a revoke; alone), `TestShedRechecksShare`.
@@ -104,7 +111,8 @@ All share 4096 requests with details and 200,000 rows, so one stolen token could
 - **The page says it,** or they would spend their one vote. Both detail answers carry `viewer_approval_ignored` for
   these two, unless self-approval is allowed. `request.js` then disables Approve and says: `This is your own machine.
   Another operator must approve; you can deny.` `buildTally` (`hosted/human_handlers.go:885-908`) counts approvals with
-  `ApprovingOperators`, so "1 of 2" leaves such a vote out.
+  `ApprovingOperators`, so "1 of 2" leaves such a vote out, in the list and on the page; the voters still show it. When
+  the owner can't be read, the detail answers are 500 and the list shows no count.
 - Tests: `TestVoteRoomWithOwner`, `TestOwnerApprovalDoesNotCount` and `TestOwnerDenyCounts` (v1 and v2, owner and same
   name, `decided_by`, a second machine, an old request), `TestOwnerReadFailureRefusesVote` (v1, v2, `Vote`),
   `TestOwnerNeverLoosens` (random votes), `TestLocalVotesUnchanged`, `TestOwnVoteHint` (v1, v2, both counts),
@@ -113,7 +121,8 @@ All share 4096 requests with details and 200,000 rows, so one stolen token could
 ## 6. Commands on the signer's machine
 Beside `--clear-totp-lock` (`main.go:131,249-257`), run as the service account, safe while the service runs:
 - `--add-client NAME --client-owner OPERATOR` and `--rotate-client NAME` print the new token, alone on one line.
-  `--list-clients` prints name, owner, token date, open requests, who revoked it and when, and the notice of section 3.
+  `--list-clients` prints name, owner, token date, open requests, who revoked it and when, and the notice of section 3,
+  on stdout. A name that doesn't fit the pattern is quoted there, and left out of the lines below (`NAME`).
 - **The token appears once:** never logged, never an argument. Everything else goes to stderr. Lost it: rotate again.
 - **Bringing it to the machine.** A redirect onto the key file empties it before the command runs. `README.md` and
   stderr give these lines for the machine, without `ssh -t`, which mixes both outputs:
@@ -143,7 +152,9 @@ Beside `--clear-totp-lock` (`main.go:131,249-257`), run as the service account, 
   Session, Origin, rate by `withSessionAuthLimit`; the role read in the transaction (`:1967`). Else 404, 409
   `already_revoked`.
 - **It always needs a fresh code or passkey** (`requireFactorStepUp`, `:332-362`), also without `--require-step-up`. A
-  cancel's five-minute grace doesn't cover it: a stolen session could lock out every machine. Role and state come first.
+  cancel's five-minute grace doesn't cover it: a stolen session could lock out every machine. Role and state come first,
+  so a refusal by them spends no code, and are checked again in the transaction. A busy database answers 503, and the
+  text says whether the code is spent, as for votes.
 - The confirm text: `Revoke bob-laptop? It is locked out at once and its 3 open requests end. This can't be undone.` For
   the configured client, with the policy plane mounted: `Policy requests end for good: only this client can make them.`
 - The page can't add, rotate or un-revoke. A machine's token opens no `/ui` route: they need a session cookie.
@@ -170,8 +181,9 @@ Beside `--clear-totp-lock` (`main.go:131,249-257`), run as the service account, 
   the change. EVENT is `imported`, `added`, `key-replaced`, `rotated` or `revoked`. The key is
   `machine-client:EVENT:<sha256 of the name, hex>:<16 random hex>`; `request_id` is empty. The evidence is
   `{"event","client","owner","by"}`, `by` being `key file`, `command` or the person.
-- The flusher gets a branch for this prefix: lifecycle `client-EVENT`, `MachineClient` filled, `LegacyExpiry` nil, `by`
-  in `Operator` for a revoke, else in `Reason`. It deletes by the key it scanned (`:119`).
+- The flusher gets a branch for this prefix: lifecycle `client-EVENT`, `MachineClient` filled, `LegacyExpiry` nil,
+  `by` in `Operator` for a revoke, else in `Reason`. It deletes by the key it scanned (`:119`). Evidence that doesn't
+  fit its key is sent all the same, with `evidence_malformed` as `Reason`.
 - **On the machine** a 401 on v2 looks like a restarting signer (`approvalwire/hosted.go:356-363`). So the local program
   logs, once a minute at most: `the hosted signer refused this machine's key (401): put the new one in <file>, restart.`
 - Tests: `TestClientNameShown` (each place, and not in the reviewer's input), `TestClientAuditRows` (each event, two
@@ -206,6 +218,7 @@ CREATE TABLE IF NOT EXISTS machine_clients (
   CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)), CHECK (owner IS NOT NULL OR key_file_sha256 IS NOT NULL));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_machine_clients_name ON machine_clients(id COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_requests_client ON requests(client_id, created_at); -- for /v1/audit
+SELECT count(*) FROM requests WHERE status='pending' AND +client_id=?; -- both quotas: the + keeps them off that index
 SELECT id FROM machine_clients WHERE token_sha256 = ? AND revoked_at IS NULL; -- at every request
 SELECT 1 FROM machine_clients WHERE id = ? AND (revoked_at IS NOT NULL OR token_sha256 <> ?); -- a row means 401
 -- CreateUser: a row means refused
@@ -222,6 +235,9 @@ SELECT client_id, sub_principal, request_id FROM approvals_v2 WHERE decided_at I
 ```
 The worker's approved half uses `idx_approvals_v2_live` and `decision_status='approved' AND class='live'`. A key's row
 goes in before its client's. The v1 insert has the second query as `NOT EXISTS`: a name without a row passes.
+Without the `+`, SQLite counts the open requests over the new index and reads the client's whole v1 history at each
+insert and submit (`sqlite.go`, `hosted/approvals_v2_engine.go`; `TestMachineClientQueryPlans`,
+`TestOpenRequestsQuotaPlan`).
 
 ## 11. Go signatures
 Methods of `*DB` are in the new `sqlitestore/machine_clients.go`. They and the engine's take `ctx context.Context`
@@ -236,6 +252,9 @@ type MachineClientImport struct { Added, KeyReplaced, Revoked bool; Owner string
 type RevokedOpen struct { V2 V2Key; LegacyID, By string } // one of V2 and LegacyID is set
 type ClientUse struct { Full, All, Clients int64; Live bool } // own rows; clients not revoked; is this one of them
 func NewMachineToken() (token, sum string, err error) // 32 random bytes, base64url, 43 characters
+func TypedKeyWarning(key string) string // "" for 32 bytes in base64
+type MachineClientEvidence struct { Event, Client, Owner, By string } // section 8
+const MachineClientEventPrefix = "machine-client:" // and one constant for each event
 // methods of *DB
 ImportMachineClient(id, sum string, now time.Time) (MachineClientImport, error)
 AddMachineClient(id, sum, owner string, now time.Time) error; RotateMachineClient(id, sum string, now time.Time) error
@@ -243,7 +262,8 @@ RevokeMachineClient(id, by string, now time.Time, check func(*sql.Tx) error) err
 MachineClientByToken(sum string) (string, error); ListMachineClients() ([]MachineClient, error)
 CheckMachineTokenTx(tx *sql.Tx, id, sum string) error // ErrClientRevoked
 MachineClientOwner(tx *sql.Tx, id string) (string, error) // the stored one; tx may be nil
-ClientUseTx(tx *sql.Tx, id string) (ClientUse, error); OpenOfRevokedClients(limit int) ([]RevokedOpen, error)
+ClientUseTx(tx *sql.Tx, id string) (ClientUse, error)
+OpenOfRevokedClients(limit int) ([]RevokedOpen, error) // limit for each of v2 pending, v2 approved, v1 pending
 OverShareV2(ceiling int64, full bool) ([]V2Key, error) // full: details; else all rows, for deletion
 RecentAuditByClient(client string, limit int) ([]*store.Request, error)
 type MachineClientAudit struct { EventKey, ID, Owner string } // signerkit; json event_key, id, owner
@@ -253,16 +273,21 @@ func (l *clientRateLimiter) allow(client string, max int) bool
 checkCaller(tx *sql.Tx) error; setOwner(tx *sql.Tx, client string, flags *ap.VoteFlags) error
 endRecord(key sqlitestore.V2Key, by string) error; endRevokedClients() error
 ```
+**Errors:** an unknown client is `store.ErrNotFound`, also from `MachineClientByToken`; one that is already revoked is
+`ErrClientRevoked`; a name or key that was used, and `CreateUser` with a client's name, is `store.ErrDuplicate`. `check`
+runs before the client is looked up. Add, rotate and list refuse an older or newer database themselves.
+
 New fields: `Owner string` in `ap.VoteFlags`, `ap.Policy` and `hosted.ApprovalPolicy`; `MachineClients *sqlitestore.DB`
 in `hosted.Config`, `ApprovalEngine` and `ApprovalV2Config`, passed on by `New` and `StartApprovals`; `ClientTokenSHA256
 string` in `store.Request`, for `Insert`, never stored; `Requester` in `ap.Live` (`requester`, hosted only); `ClientID`
 and `MachineClient *MachineClientAudit` in `signerkit.AuditCall` (`client_id`, `machine_client`), all with `omitempty`.
 
 ## 12. Files and conflicts
-**New:** `sqlitestore/{migration12,machine_clients}.go`, `hosted/{machine_clients,human_clients}.go`, and
-`clients.{html,js}` in `hosted/refapp/assets/`. **Changed:**
-`sqlitestore/{migrations,sqlite,operators,policy_lifecycle}.go`, `store/store.go`, `policystore/model.go`,
-`approvalplan/{decide,apply,live}.go`, `approvalwire/{wire,hosted}.go`, `pkg/signerkit/audit_sink.go`,
+**New:** `sqlitestore/{migration12,machine_clients}.go`, `hosted/{machine_clients,human_clients}.go`,
+`client_commands.go` beside `main.go` (section 6 and the start-up warning), and `clients.{html,js}` in
+`hosted/refapp/assets/`. **Changed:** `sqlitestore/{migrations,sqlite,operators,policy_lifecycle}.go`, `store/store.go`,
+`policystore/model.go`, `approvalplan/{decide,apply,live}.go`, `approvalwire/{wire,hosted}.go`,
+`pkg/signerkit/audit_sink.go`,
 `hosted/{config,server,handlers,approval,approval_engine,policy_runtime,policy_human_handlers,human_handlers}.go`,
 `hosted/approvals_v2_{engine,handlers,worker,legacy}.go`, `{request,pending,audit}.js`, the page menus, `main.go`,
 `deploy.sh` (closing text), `README.md`, `docs/THREAT-MODEL.md`, the local signer's `main.go` (log line).
@@ -290,8 +315,10 @@ and `MachineClient *MachineClientAudit` in `signerkit.AuditCall` (`client_id`, `
 3. **M3. Machine plane.** Import, token check, own requests only, limits, shares, revocation checks, sweep, owner in the
    votes, v1's `Decide` (`hosted/approval.go`) with its frozen test, audit rows, policy plane. Tests of 3, 4, 5, 7.2,
    audit rows of 8. It is the trust boundary: two fresh reviews.
-4. **M4. Program.** The field, start-up lines, three commands, `deploy.sh`, `README.md`. Tests of 6.
+4. **M4. Program.** The field, the start-up warning about voters, three commands, `deploy.sh`, `README.md`. Tests of 6.
 5. **M5. Page and names.** `/ui/clients`, revoke, the owner's hint, names. Tests of 7.1, the rest of 5 and 8.
 6. **M6. The machine's log line, the threat model, the tests of 9,** and one deliberate fault per rule: skip the check
    in submit, claim, report or after a wait; compare only `revoked_at`; let the owner's approval count; ignore their
-   deny; read no owner on v1; let a used key in; let the grace cover a revoke; shed below a share.
+   deny; read no owner on v1; let a used key in; let the grace cover a revoke; shed below a share. The set is
+   `scripts/srcmut/sets/v04-mcl.json`. It also breaks: whose request `/v1/poll` answers, the owner on v2, a restart
+   that brings a rotated-out key back, and the machine's log line.

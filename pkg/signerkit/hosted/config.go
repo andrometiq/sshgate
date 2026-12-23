@@ -58,15 +58,22 @@ type Config struct {
 	// exercises.
 	Store store.Store
 
-	// APIKey is the machine-plane bearer token. REQUIRED non-empty — "" yields
-	// ErrNoAPIKey.
+	// APIKey is the bearer token of the client MachineClientID. REQUIRED
+	// non-empty — "" yields ErrNoAPIKey.
 	APIKey string
 
-	// MachineClientID is the immutable requester identity bound to APIKey.
-	// POST /v1/sign must carry this exact client_id. For the current single-key
-	// deployment, set it to the same stable operator ID used at bootstrap when
-	// self-approval must be prohibited. Per-client credentials are future work.
+	// MachineClientID is the name of the client that APIKey belongs to. Set it to
+	// an operator ID when self-approval must be prohibited: that operator is the
+	// client's owner. It is the only client that may use the policy plane.
+	// Without MachineClients, POST /v1/sign must carry this exact client_id.
 	MachineClientID string
+
+	// MachineClients gives each machine its own token, name and owner. It must
+	// be the same *sqlitestore.DB as Store, else New returns
+	// ErrMachineClientsStore. New takes APIKey as MachineClientID's token there,
+	// once for each new key, and refuses to start when that isn't possible. Nil
+	// means that APIKey is the only token.
+	MachineClients *sqlitestore.DB
 
 	// RequiredApprovals is the immutable quorum threshold copied onto every
 	// request at intake. The maximum is approvalplan.MaxRequiredApprovals;
@@ -121,6 +128,14 @@ func New(cfg Config) (*Server, error) {
 	if cfg.RequiredApprovals > approvalplan.MaxRequiredApprovals {
 		return nil, ErrInvalidRequiredApprovals
 	}
+	if cfg.MachineClients != nil {
+		if cfg.Store != store.Store(cfg.MachineClients) {
+			return nil, ErrMachineClientsStore
+		}
+		if cfg.MachineClientID == "" {
+			return nil, ErrNoMachineClientID
+		}
+	}
 	if cfg.Auth.RPID != "" {
 		if cfg.MachineClientID == "" {
 			return nil, ErrNoMachineClientID
@@ -135,6 +150,7 @@ func New(cfg Config) (*Server, error) {
 	// which we have already rejected above with a typed error.
 	s := NewServer(cfg.APIKey, cfg.Store, cfg.Logger)
 	s.Signer = cfg.Core
+	s.machineClients = cfg.MachineClients
 	if cfg.MachineClientID != "" {
 		s.MachineClientID = cfg.MachineClientID
 	}
@@ -157,6 +173,7 @@ func New(cfg Config) (*Server, error) {
 		if err != nil {
 			return nil, fmt.Errorf("hosted: New: approval engine: %w", err)
 		}
+		engine.MachineClients = cfg.MachineClients
 		s.AttachHuman(&HumanAPI{
 			Auth:   am,
 			Engine: engine,
@@ -167,6 +184,11 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Policy != nil {
 		if err := s.AttachPolicy(cfg.Policy); err != nil {
 			return nil, fmt.Errorf("hosted: New: policy: %w", err)
+		}
+	}
+	if s.machineClients != nil {
+		if err := s.importMachineClient(context.Background()); err != nil {
+			return nil, fmt.Errorf("hosted: New: %w", err)
 		}
 	}
 
@@ -247,8 +269,11 @@ func (s *Server) StartApprovals(database *sqlitestore.DB, core *signerkit.Servic
 	if s.MachineClientID == "" {
 		return ErrNoMachineClientID
 	}
+	if s.machineClients != nil && s.machineClients != database {
+		return ErrMachineClientsStore
+	}
 	config := ApprovalV2Config{
-		Store: database, LegacyStore: database, Clock: elapsed.Real(),
+		Store: database, MachineClients: s.machineClients, LegacyStore: database, Clock: elapsed.Real(),
 		Freezer: ordinaryFreezer{c.Validity, core.CheckKeysetJob}, SnapshotBuilder: ordinarySnapshot{},
 		Minter: ApprovalV2Minter{Core: core}, AuditSink: audit, Logger: s.Logger,
 		RequiredApprovals: s.RequiredApprovals, AssistTimeout: c.AssistTimeout,

@@ -1,0 +1,556 @@
+[
+  {
+    "id": "P-MCL-CALLER",
+    "name": "mcl-submit-skips-the-check",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "if err := e.checkCaller(ctx, tx); err != nil {\n\t\t\treturn nil, ap.Inputs{}, err\n\t\t}\n\t\tcommand := ap.Submit{",
+    "new": "if err := e.checkCaller(ctx, tx); false {\n\t\t\treturn nil, ap.Inputs{}, err\n\t\t}\n\t\tcommand := ap.Submit{",
+    "red": [
+      {
+        "test": "TestCallerCheckedInside/submit_revoked",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/submit_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/repeated_submit_revoked",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/repeated_submit_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      }
+    ],
+    "green": [
+      "TestCallerCheckedInside/claim_revoked"
+    ]
+  },
+  {
+    "id": "P-MCL-CALLER",
+    "name": "mcl-claim-skips-the-check",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "// Signatures minted above are dropped with this error.\n\t\t\tif err := e.checkCaller(ctx, tx); err != nil {",
+    "new": "// Signatures minted above are dropped with this error.\n\t\t\tif err := e.checkCaller(ctx, tx); false {",
+    "red": [
+      {
+        "test": "TestCallerCheckedInside/claim_revoked",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/claim_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/repeated_claim_revoked",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/repeated_claim_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/between_signing_and_commit_revoked",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/between_signing_and_commit_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      }
+    ],
+    "green": [
+      "TestCallerCheckedInside/submit_revoked"
+    ]
+  },
+  {
+    "id": "P-MCL-CALLER",
+    "name": "mcl-report-skips-the-check",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "return report, ap.Inputs{}, e.checkCaller(ctx, tx)",
+    "new": "return report, ap.Inputs{}, nil",
+    "red": [
+      {
+        "test": "TestCallerCheckedInside/report_revoked",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/report_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      }
+    ],
+    "green": [
+      "TestCallerCheckedInside/claim_revoked"
+    ]
+  },
+  {
+    "id": "P-MCL-CALLER",
+    "name": "mcl-v1-insert-skips-the-check",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/sqlite.go",
+    "old": "WHERE NOT EXISTS (` + callerRefusedSQL + `) AND",
+    "new": "WHERE (1 OR EXISTS (` + callerRefusedSQL + `)) AND",
+    "red": [
+      {
+        "test": "TestCallerCheckedInside/v1_insert_revoked",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/v1_insert_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      }
+    ],
+    "green": [
+      "TestCallerCheckedInside/submit_revoked"
+    ]
+  },
+  {
+    "id": "P-MCL-CALLER",
+    "name": "mcl-v1-poll-not-rechecked",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/handlers.go",
+    "old": "if err := s.recheckCaller(r.Context()); err != nil {",
+    "new": "if err := s.recheckCaller(r.Context()); false {",
+    "red": [
+      {
+        "test": "TestWaitsCheckAgain/revoked",
+        "markers": [
+          "poll-not-rechecked"
+        ]
+      },
+      {
+        "test": "TestWaitsCheckAgain/rotated",
+        "markers": [
+          "poll-not-rechecked"
+        ]
+      }
+    ],
+    "green": [
+      "TestClientByToken"
+    ]
+  },
+  {
+    "id": "P-MCL-CALLER",
+    "name": "mcl-v2-wait-not-rechecked",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_handlers.go",
+    "old": "callerErr := s.recheckCaller(r.Context()); callerErr != nil",
+    "new": "callerErr := s.recheckCaller(r.Context()); false",
+    "red": [
+      {
+        "test": "TestWaitsCheckAgain/revoked",
+        "markers": [
+          "wait-not-rechecked"
+        ]
+      },
+      {
+        "test": "TestWaitsCheckAgain/rotated",
+        "markers": [
+          "wait-not-rechecked"
+        ]
+      }
+    ],
+    "green": [
+      "TestClientByToken"
+    ]
+  },
+  {
+    "id": "P-MCL-CALLER",
+    "name": "mcl-only-revoked-at-compared",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "(revoked_at IS NOT NULL OR token_sha256 <> ?)`",
+    "new": "(revoked_at IS NOT NULL OR ? IS NULL)`",
+    "red": [
+      {
+        "test": "TestCheckMachineTokenTx",
+        "markers": [
+          "shut-out-token-passes"
+        ]
+      },
+      {
+        "test": "TestInsertChecksMachineClient",
+        "markers": [
+          "shut-out-token-inserts"
+        ]
+      }
+    ],
+    "green": [
+      "TestImportMachineClient/a_rotated_token_stays"
+    ]
+  },
+  {
+    "id": "P-MCL-CALLER",
+    "name": "mcl-only-revoked-at-compared-hosted",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "(revoked_at IS NOT NULL OR token_sha256 <> ?)`",
+    "new": "(revoked_at IS NOT NULL OR ? IS NULL)`",
+    "red": [
+      {
+        "test": "TestCallerCheckedInside/submit_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/claim_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/report_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/v1_insert_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      }
+    ],
+    "green": [
+      "TestCallerCheckedInside/submit_revoked"
+    ]
+  },
+  {
+    "id": "P-MCL-CALLER",
+    "name": "mcl-poll-serves-every-client",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/handlers.go",
+    "old": "err != nil || row.ClientID != caller.Client {",
+    "new": "err != nil || row.ClientID == \"\" && caller.Client == \"\" {",
+    "red": [
+      {
+        "test": "TestPollOwnRequestsOnly",
+        "markers": [
+          "foreign-poll"
+        ]
+      }
+    ],
+    "green": [
+      "TestClientByToken"
+    ]
+  },
+  {
+    "id": "P-MCL-OWNER",
+    "name": "mcl-owner-approval-counts",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/decide.go",
+    "old": "return operator != \"\" && (operator == p.Requester || operator == p.Owner)",
+    "new": "return operator != \"\" && operator == p.Requester",
+    "red": [
+      {
+        "test": "TestOwnerApprovalDoesNotCount",
+        "markers": [
+          "owner-approved-own"
+        ]
+      }
+    ],
+    "green": [
+      "TestOwnerDenyCounts"
+    ]
+  },
+  {
+    "id": "P-MCL-OWNER",
+    "name": "mcl-v1-owner-approval-counts",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approval.go",
+    "old": "return operator != \"\" && (operator == p.Requester || operator == p.Owner)",
+    "new": "return operator != \"\" && operator == p.Requester",
+    "red": [
+      {
+        "test": "TestOwnerApprovalDoesNotCount/page_vote",
+        "markers": [
+          "owner-approved-own-v1"
+        ]
+      }
+    ],
+    "green": [
+      "TestOwnerApprovalDoesNotCount/engine_vote",
+      "TestOwnerDenyCounts"
+    ]
+  },
+  {
+    "id": "P-MCL-OWNER",
+    "name": "mcl-own-deny-ignored",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/decide.go",
+    "old": "\t\t\tdeny = true",
+    "new": "\t\t\tdeny = deny || p.AllowSelfApprove || !p.ownVote(v.Operator)",
+    "red": [
+      {
+        "test": "TestOwnerDenyCounts",
+        "markers": [
+          "owner-deny-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestOwnerApprovalDoesNotCount"
+    ]
+  },
+  {
+    "id": "P-MCL-OWNER",
+    "name": "mcl-v1-own-deny-ignored",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approval.go",
+    "old": "\t\t\thasDeny = true",
+    "new": "\t\t\thasDeny = hasDeny || !policy.ignoresApproval(operator)",
+    "red": [
+      {
+        "test": "TestOwnerDenyCounts",
+        "markers": [
+          "owner-deny-ignored-v1"
+        ]
+      }
+    ],
+    "green": [
+      "TestOwnerApprovalDoesNotCount/page_vote"
+    ]
+  },
+  {
+    "id": "P-MCL-OWNER",
+    "name": "mcl-v1-reads-no-owner",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approval_engine.go",
+    "old": "\tpolicy.Owner = owner\n\treturn policy, nil",
+    "new": "\t_ = owner\n\treturn policy, nil",
+    "red": [
+      {
+        "test": "TestOwnerApprovalDoesNotCount/page_vote",
+        "markers": [
+          "owner-approved-own-v1"
+        ]
+      }
+    ],
+    "green": [
+      "TestOwnerApprovalDoesNotCount/engine_vote"
+    ]
+  },
+  {
+    "id": "P-MCL-OWNER",
+    "name": "mcl-v2-reads-no-owner",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/machine_clients.go",
+    "old": "\tflags.Owner = owner\n",
+    "new": "\t_ = owner\n",
+    "red": [
+      {
+        "test": "TestOwnerApprovalDoesNotCount/page_vote",
+        "markers": [
+          "owner-approved-own-v2"
+        ]
+      },
+      {
+        "test": "TestOwnerApprovalDoesNotCount/engine_vote",
+        "markers": [
+          "owner-approved-own-v2"
+        ]
+      }
+    ],
+    "green": [
+      "TestOwnerDenyCounts"
+    ]
+  },
+  {
+    "id": "P-MCL-KEY",
+    "name": "mcl-used-key-imported",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "\t\t} else if user != \"\" {\n\t\t\treturn fmt.Errorf(\"the key in the key file was used before, by client %q. Put a new one there: openssl rand -base64 32.\", user)\n\t\t}\n\t\tif err := rememberMachineKey(ctx, tx, sum, id); err != nil {\n\t\t\treturn err\n\t\t}",
+    "new": "\t\t} else if user == \"\" {\n\t\t\tif err := rememberMachineKey(ctx, tx, sum, id); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t}",
+    "red": [
+      {
+        "test": "TestImport/a_key_used_before",
+        "markers": [
+          "used-key-let-in"
+        ]
+      }
+    ],
+    "green": [
+      "TestImport/a_new_key_in_the_file"
+    ]
+  },
+  {
+    "id": "P-MCL-KEY",
+    "name": "mcl-used-key-added",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "\t\treturn fmt.Errorf(\"%w: this key was used before, by client %q\", store.ErrDuplicate, user)",
+    "new": "\t\treturn nil",
+    "red": [
+      {
+        "test": "TestAddRotateRevokeMachineClient",
+        "markers": [
+          "used-key-added"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckMachineTokenTx"
+    ]
+  },
+  {
+    "id": "P-MCL-KEY",
+    "name": "mcl-restart-brings-the-old-key-back",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "\t\tcase known && fileKey.String == sum:\n\t\t\treturn nil",
+    "new": "\t\tcase known && fileKey.String == sum:\n\t\t\t_, err := tx.ExecContext(ctx, `UPDATE machine_clients SET token_sha256 = ? WHERE id = ?`, sum, id)\n\t\t\treturn err",
+    "red": [
+      {
+        "test": "TestImport/same_file_again",
+        "markers": [
+          "retired-key-opens"
+        ]
+      },
+      {
+        "test": "TestImport/the_current_token,_then_a_rotation",
+        "markers": [
+          "retired-key-opens"
+        ]
+      }
+    ],
+    "green": [
+      "TestImport/a_new_key_in_the_file"
+    ]
+  },
+  {
+    "id": "P-MCL-REVOKE",
+    "name": "mcl-grace-covers-a-revoke",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_clients.go",
+    "old": "if !h.requireFactorStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn) {",
+    "new": "if !h.cancelStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn, true) {",
+    "red": [
+      {
+        "test": "TestClientRevokeIgnoresGrace",
+        "markers": [
+          "grace-covers-revoke"
+        ]
+      }
+    ],
+    "green": [
+      "TestUIClientsList"
+    ]
+  },
+  {
+    "id": "P-MCL-SHARE",
+    "name": "mcl-shed-below-a-share",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_worker.go",
+    "old": "pressure = room.ownFull && (own || room.full)",
+    "new": "pressure = own || room.full",
+    "red": [
+      {
+        "test": "TestShedRechecksShare/total_at_the_ceiling,_under_a_new_share",
+        "markers": [
+          "shed-below-share"
+        ]
+      },
+      {
+        "test": "TestShedRechecksShare/under_its_share,_for_itself",
+        "markers": [
+          "shed-below-share"
+        ]
+      }
+    ],
+    "green": [
+      "TestShedRechecksShare/total_at_the_ceiling,_at_its_share"
+    ]
+  },
+  {
+    "id": "P-MCL-SHARE",
+    "name": "mcl-delete-below-a-share",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_worker.go",
+    "old": "pressure = room.ownRows && (own || room.rows)",
+    "new": "pressure = own || room.rows",
+    "red": [
+      {
+        "test": "TestShedRechecksShare/total_at_the_ceiling,_under_a_new_share",
+        "markers": [
+          "deleted-below-share"
+        ]
+      },
+      {
+        "test": "TestShedRechecksShare/under_its_share,_for_itself",
+        "markers": [
+          "deleted-below-share"
+        ]
+      }
+    ],
+    "green": [
+      "TestShedRechecksShare/total_at_the_ceiling,_at_its_share"
+    ]
+  },
+  {
+    "id": "P-MCL-LOG",
+    "name": "mcl-refused-key-not-logged",
+    "package": "./src/signer/cmd/sshgate-signer-telegram",
+    "file": "src/signer/cmd/sshgate-signer-telegram/main.go",
+    "old": "if errors.Is(err, approvalwire.ErrCredentialRefused) && f.due() {",
+    "new": "if errors.Is(err, approvalwire.ErrSignerIncompatible) && f.due() {",
+    "red": [
+      {
+        "test": "TestRefusedKeyLogLine/once_a_minute",
+        "markers": [
+          "refused-key-log"
+        ]
+      }
+    ],
+    "green": []
+  },
+  {
+    "id": "P-MCL-LOG",
+    "name": "mcl-refused-key-floods-the-log",
+    "package": "./src/signer/cmd/sshgate-signer-telegram",
+    "file": "src/signer/cmd/sshgate-signer-telegram/main.go",
+    "old": "if f.logged && now-f.last < refusedKeyInterval {",
+    "new": "if f.logged && now < f.last {",
+    "red": [
+      {
+        "test": "TestRefusedKeyLogLine/once_a_minute",
+        "markers": [
+          "refused-key-log"
+        ]
+      }
+    ],
+    "green": []
+  }
+]

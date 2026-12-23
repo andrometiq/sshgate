@@ -210,7 +210,7 @@ func TestClearTOTPLockNewerSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(`INSERT INTO schema_migrations(version,name,applied_at) VALUES(12,'future',1)`); err != nil {
+	if _, err := tx.Exec(`INSERT INTO schema_migrations(version,name,applied_at) SELECT max(version)+1,'future',1 FROM schema_migrations`); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

@@ -29,7 +29,7 @@ async function load() {
   for (const row of v2Rows) {
     const card = el('article', {class: 'card'});
     card.appendChild(el('a', {class: 'rid', href: 'request.html?h=' + encodeURIComponent(row.record_handle), text: row.record_handle}));
-    for (const line of [row.sub_principal, row.decision, fmtTime(row.decided_at), row.decided_by, row.rationale_redacted]) {
+    for (const line of [row.client_id && 'from ' + row.client_id, row.sub_principal, row.decision, fmtTime(row.decided_at), row.decided_by, row.rationale_redacted]) {
       if (line) card.appendChild(el('p', {text: line}));
     }
     const assist = row.assist_bound || {};

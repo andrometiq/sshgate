@@ -44,7 +44,7 @@ import (
 // planes and they never cross:
 //
 //   - the MACHINE plane (/v1/sign, /v1/poll, /healthz) is gated by the
-//     bearer APIKey via withAuth. It is BYTE-FROZEN (the wire contract in
+//     bearer token of a machine via withAuth. It is BYTE-FROZEN (the wire contract in
 //     src/signer/backend/hosted.go) and Phase E does not touch it.
 //   - the HUMAN plane (/auth/*, /ui/*) is gated by a server-side session
 //     via withSession. The bearer key is NEVER accepted here; a UI
@@ -81,13 +81,15 @@ type HumanAPI struct {
 
 	legacyRedactor func(string, [32]byte, []redact.Rule) (string, bool)
 	ordinaryEngine func() *ApprovalV2Engine
-	voteMACKey     *[32]byte
-	logger         *log.Logger
-	limitOnce      sync.Once
-	limits         *authRateLimiter // public: keys any request can add (addresses, typed names)
-	signedInLimits *authRateLimiter // signed in: one key per account and scope, added only behind a session
-	cancelGrace    cancelGrace
-	denyAll        hostedDenyAllStore
+	// policyRequester names the client of the policy plane, "" without one.
+	policyRequester func() string
+	voteMACKey      *[32]byte
+	logger          *log.Logger
+	limitOnce       sync.Once
+	limits          *authRateLimiter // public: keys any request can add (addresses, typed names)
+	signedInLimits  *authRateLimiter // signed in: one key per account and scope, added only behind a session
+	cancelGrace     cancelGrace
+	denyAll         hostedDenyAllStore
 }
 
 // HumanAPIConfig is the per-deploy POLICY the human plane applies. Every
@@ -249,6 +251,8 @@ func (h *HumanAPI) registerHumanRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /ui/request/{id}/deny", h.withSessionMutation(h.handleUIDeny))
 	mux.Handle("POST /ui/request/{id}/cancel", h.withSessionMutation(h.handleUICancel))
 	mux.Handle("GET /ui/audit", h.withSession(h.handleUIAudit))
+	mux.Handle("GET /ui/clients", h.withSession(h.handleUIClients))
+	mux.Handle("POST /ui/clients/{id}/revoke", h.withSessionAuthLimit(h.handleUIClientRevoke))
 }
 
 // ---------------------------------------------------------------------
@@ -331,7 +335,8 @@ func (h *HumanAPI) verifyWebAuthnStepUp(ctx context.Context, userID string, payl
 
 // requireFactorStepUp verifies a fresh factor proof (TOTP or passkey) for
 // factor-management routes (totp/enroll, webauthn/register/begin,
-// webauthn/credentials/{id}/delete). Cancel grace NEVER covers factor changes.
+// webauthn/credentials/{id}/delete) and for revoking a machine. Cancel grace
+// NEVER covers these.
 func (h *HumanAPI) requireFactorStepUp(w http.ResponseWriter, r *http.Request, userID, totpCode string, webauthn *webAuthnStepUpPayload) bool {
 	if totpCode != "" && webauthn != nil {
 		writeJSONError(w, http.StatusBadRequest, "supply only one step-up method")
@@ -765,6 +770,9 @@ type uiRequestSummary struct {
 	// ViewerHasPasskey is set only by the HTTP handler wrapper (never inside
 	// summarizeWithSalt) so the UI knows whether to offer passkey step-up.
 	ViewerHasPasskey bool `json:"viewer_has_passkey,omitempty"`
+	// ViewerApprovalIgnored is the detail view's hint that this is the viewer's
+	// own machine, so that they don't spend their one vote on an approval.
+	ViewerApprovalIgnored bool `json:"viewer_approval_ignored,omitempty"`
 }
 
 // uiCommand is the per-command render-integrity view. It surfaces the
@@ -790,7 +798,7 @@ type uiCommand struct {
 // cast, never a fabricated eligible count.
 type uiTally struct {
 	Required  int       `json:"required"`  // N (mirror of required_approvals)
-	Approvals int       `json:"approvals"` // count of approve votes
+	Approvals int       `json:"approvals"` // count of the approve votes that count
 	Denials   int       `json:"denials"`   // count of deny votes
 	Voters    []uiVoter `json:"voters"`    // who voted (detail view only)
 }
@@ -882,17 +890,17 @@ func summarizeWithRedactor(r *store.Request, salt [32]byte, redactor func(string
 // multi-request vote query is a v2.1 optimisation. On a ListVotes error we
 // return nil (the tally is simply omitted) rather than failing the whole
 // summary — the render-integrity fields still render.
-func (h *HumanAPI) buildTally(ctx context.Context, requestID string, required int, includeVoters bool) *uiTally {
-	votes, err := h.Store.ListVotes(ctx, requestID)
+//
+// policy is votePolicy's for the row's client. An approval that doesn't count
+// under it is in the voter list but not in the count.
+func (h *HumanAPI) buildTally(ctx context.Context, row *store.Request, policy ApprovalPolicy, includeVoters bool) *uiTally {
+	votes, err := h.Store.ListVotes(ctx, row.RequestID)
 	if err != nil {
 		return nil
 	}
-	t := &uiTally{Required: required, Voters: []uiVoter{}}
+	t := &uiTally{Required: row.RequiredApprovals, Approvals: len(ApprovingOperators(policy, derefVotes(votes))), Voters: []uiVoter{}}
 	for _, v := range votes {
-		switch v.Decision {
-		case store.DecisionApprove:
-			t.Approvals++
-		case store.DecisionDeny:
+		if v.Decision == store.DecisionDeny {
 			t.Denials++
 		}
 		if includeVoters {
@@ -905,6 +913,12 @@ func (h *HumanAPI) buildTally(ctx context.Context, requestID string, required in
 		}
 	}
 	return t
+}
+
+// votePolicy is the deployment's policy with the people whose approval doesn't
+// count for client's requests.
+func (h *HumanAPI) votePolicy(ctx context.Context, client string) (ApprovalPolicy, error) {
+	return h.Engine.policyFor(ctx, h.Cfg.ApprovalPolicy, client)
 }
 
 // handleUIPending lists the pending requests awaiting human decision.
@@ -950,12 +964,22 @@ func (h *HumanAPI) handleUIPending(w http.ResponseWriter, r *http.Request, userI
 	if hasMore {
 		rows = rows[:pageSize]
 	}
+	policies := map[string]*ApprovalPolicy{} // by client; nil: unreadable
 	out := make([]uiRequestSummary, 0, len(rows))
 	for _, row := range rows {
 		sum := h.summarize(row)
 		// Counts-only tally per row (Voters omitted). One ListVotes per
 		// row — O(rows), acceptable at v2.0 scale (see buildTally).
-		sum.Tally = h.buildTally(r.Context(), row.RequestID, row.RequiredApprovals, false)
+		policy, known := policies[row.ClientID]
+		if !known {
+			if read, err := h.votePolicy(r.Context(), row.ClientID); err == nil {
+				policy = &read
+			}
+			policies[row.ClientID] = policy
+		}
+		if policy != nil {
+			sum.Tally = h.buildTally(r.Context(), row, *policy, false)
+		}
 		out = append(out, sum)
 	}
 	_, isAdmin := h.viewerRole(r.Context(), userID)
@@ -992,9 +1016,14 @@ func (h *HumanAPI) handleUIRequest(w http.ResponseWriter, r *http.Request, userI
 		writeJSONError(w, http.StatusInternalServerError, "get request")
 		return
 	}
+	policy, err := h.votePolicy(r.Context(), row.ClientID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "get request")
+		return
+	}
 	sum := h.summarize(row)
 	// Full tally including the voter list on the detail view.
-	sum.Tally = h.buildTally(r.Context(), row.RequestID, row.RequiredApprovals, true)
+	sum.Tally = h.buildTally(r.Context(), row, policy, true)
 	if sum.Tally != nil {
 		for _, vote := range sum.Tally.Voters {
 			if vote.Operator == userID {
@@ -1017,6 +1046,7 @@ func (h *HumanAPI) handleUIRequest(w http.ResponseWriter, r *http.Request, userI
 	sum.ViewerCanCancel = row.Status == store.StatusPending && isAdmin
 	if row.Status == store.StatusPending {
 		sum.ViewerHasPasskey = h.viewerHasPasskey(r.Context(), userID)
+		sum.ViewerApprovalIgnored = canVote && policy.ignoresApproval(userID)
 	}
 	writeJSON(w, http.StatusOK, sum)
 }
@@ -1076,6 +1106,8 @@ type uiV2Request struct {
 	ValidityCapSeconds int                  `json:"validity_cap_seconds,omitempty"`
 	MintedAt           *time.Time           `json:"minted_at,omitempty"`
 	RevokedAt          *time.Time           `json:"revoked_at,omitempty"`
+	// ViewerApprovalIgnored is as in uiRequestSummary.
+	ViewerApprovalIgnored bool `json:"viewer_approval_ignored,omitempty"`
 }
 
 // uiV2Execution is the E49 execution view. Label says where it came from:
@@ -1139,6 +1171,12 @@ func (h *HumanAPI) handleUIV2Request(w http.ResponseWriter, r *http.Request, use
 	out.ViewerCanCancel = isAdmin
 	if row.Record.Header.Decision == nil {
 		out.ViewerHasPasskey = h.viewerHasPasskey(r.Context(), userID)
+		policy, err := h.votePolicy(r.Context(), row.Key.ClientID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "get request")
+			return
+		}
+		out.ViewerApprovalIgnored = canVote && policy.ignoresApproval(userID)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1356,12 +1394,15 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 	if isV2 {
 		// Probe with Apply under the writer lock, but commit only Clock or a refusal.
 		// A replay with a valid view belongs to step 7, after step-up.
-		checked, answer, err := engine.transact(ctx, row.Key, func(_ *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
+		checked, answer, err := engine.transact(ctx, row.Key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
 			if before == nil {
 				return nil, ap.Inputs{}, &ap.CodeError{Code: ap.CodeNotFound}
 			}
 			inputs := ap.Inputs{Epoch: engine.epoch, Settings: engine.config.Settings}
 			probe := vote
+			if err := engine.setOwner(ctx, tx, row.Key.ClientID, &probe.Flags); err != nil {
+				return nil, ap.Inputs{}, err
+			}
 			probe.Hosted = &ap.HostedTap{Refusal: h.verifyVoteChallenge(ctx, binding, req.Challenge, now.Wall), PlanHash: binding.PlanHash, Revision: binding.AssistRevision, Digest: binding.AssistDigest, Actions: binding.AllowedActions}
 			_, answer := ap.Apply(before, probe, now, inputs)
 			after, _ := ap.Apply(before, ap.Tick{}, now, inputs)
@@ -1431,6 +1472,9 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 			}
 			if err != nil {
 				return nil, ap.Inputs{}, approvalTransactionError(err)
+			}
+			if err := engine.setOwner(ctx, tx, row.Key.ClientID, &vote.Flags); err != nil {
+				return nil, ap.Inputs{}, err
 			}
 			vote.Hosted.Refusal = h.verifyVoteChallenge(ctx, binding, req.Challenge, now.Wall)
 			return vote, ap.Inputs{}, nil
@@ -2000,6 +2044,7 @@ func (h *HumanAPI) handleUILive(w http.ResponseWriter, r *http.Request, userID s
 		return
 	}
 	for i := range items {
+		items[i].Requester = approvalreview.NeutralizeText(items[i].Requester)
 		items[i].DecidedBy = approvalreview.NeutralizeText(items[i].DecidedBy)
 		if len(items[i].Aliases) > 0 {
 			aliases := make([]string, len(items[i].Aliases))
@@ -2237,6 +2282,7 @@ func (h *HumanAPI) pendingV2(r *http.Request, userID string) ([]uiV2Request, boo
 
 type uiV2AuditEntry struct {
 	RecordHandle      string            `json:"record_handle"`
+	ClientID          string            `json:"client_id"`
 	SubPrincipal      string            `json:"sub_principal"`
 	Decision          ap.ApprovalStatus `json:"decision"`
 	DecidedAt         time.Time         `json:"decided_at"`
@@ -2273,7 +2319,7 @@ func (h *HumanAPI) auditV2(r *http.Request, userID string) ([]uiV2AuditEntry, er
 			votes = append(votes, vote)
 		}
 		out = append(out, uiV2AuditEntry{
-			RecordHandle: row.RecordHandle, SubPrincipal: approvalreview.NeutralizeText(header.SubPrincipal),
+			RecordHandle: row.RecordHandle, ClientID: approvalreview.NeutralizeText(row.Key.ClientID), SubPrincipal: approvalreview.NeutralizeText(header.SubPrincipal),
 			Decision: decision.Status, DecidedAt: decision.DecidedAt, DecidedBy: approvalreview.NeutralizeText(decision.DecidedBy),
 			Votes: votes, RationaleRedacted: header.RationaleRedacted, AssistBound: decision.AssistBound,
 		})

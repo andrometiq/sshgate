@@ -40,6 +40,7 @@ type ApprovalV2Store interface {
 // run inside Submit's transaction and must not query the database outside it.
 type ApprovalV2Config struct {
 	Store              ApprovalV2Store
+	MachineClients     *sqlitestore.DB // the database behind Store; nil means one client
 	Minter             lifecycle.Minter
 	Clock              elapsed.Clock
 	Freezer            lifecycle.Freezer
@@ -303,7 +304,7 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 		if err := ap.CheckSubmitWindow(e.now().Wall, draft.SubmitNotAfter, ap.HostedSkew); err != nil {
 			return ap.Summary{}, err
 		}
-		if err := e.reclaimForSubmit(ctx); err != nil {
+		if err := e.reclaimForSubmit(ctx, client); err != nil {
 			return ap.Summary{}, err
 		}
 	} else if err != nil {
@@ -311,6 +312,9 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 	}
 	isNew := false
 	after, _, err := e.transact(ctx, key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
+		if err := e.checkCaller(ctx, tx); err != nil {
+			return nil, ap.Inputs{}, err
+		}
 		command := ap.Submit{Draft: draft, Allowance: ap.HostedSkew}
 		if before != nil {
 			return command, ap.Inputs{}, nil
@@ -346,25 +350,33 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 	return e.view(after, e.now()), nil
 }
 
+// openRequestsSQL counts the open requests of both planes: all, and one client's.
+// A9 exposes row counts but no transactional mixed-quota reader. liveV2SQL is
+// E52's slot predicate, shared in meaning with v1 Insert (never cached class).
+// The + keeps SQLite off idx_requests_client, a client's whole v1 history.
+const (
+	liveV2SQL       = `(decision_status IS NULL OR (decision_status='approved' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
+	openRequestsSQL = `SELECT
+ (SELECT count(*) FROM requests WHERE status='pending') + (SELECT count(*) FROM approvals_v2 WHERE ` + liveV2SQL + `),
+ (SELECT count(*) FROM requests WHERE status='pending' AND +client_id=?) + (SELECT count(*) FROM approvals_v2 WHERE client_id=? AND ` + liveV2SQL + `)`
+)
+
+// admit judges a client by its own share, not by the total: under it the client
+// is let in even when others, or a client added since, have filled the ceiling.
 func (e *ApprovalV2Engine) admit(ctx context.Context, tx *sql.Tx, client string) error {
-	// A9 exposes row counts but no transactional mixed-quota reader. This is
-	// E52's slot predicate, shared in meaning with v1 Insert (never cached class).
-	const live = `(decision_status IS NULL OR (decision_status='approved' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
 	var global, principal int64
-	err := tx.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM requests WHERE status='pending') + (SELECT count(*) FROM approvals_v2 WHERE `+live+`),
- (SELECT count(*) FROM requests WHERE status='pending' AND client_id=?) + (SELECT count(*) FROM approvals_v2 WHERE client_id=? AND `+live+`)`, client, client).Scan(&global, &principal)
+	err := tx.QueryRowContext(ctx, openRequestsSQL, client, client).Scan(&global, &principal)
 	if err != nil {
 		return approvalTransactionError(err)
 	}
 	if global >= 1000 || principal >= 100 {
 		return &ap.CodeError{Code: ap.CodeQueueFull}
 	}
-	counts, err := e.config.Store.CountV2(ctx, tx)
+	room, err := e.rowRoom(ctx, tx, client)
 	if err != nil {
-		return approvalTransactionError(err)
+		return err
 	}
-	if counts.Full >= e.config.MaxFullRows || counts.All >= e.config.MaxRows {
+	if room.ownFull || room.ownRows {
 		return &ap.CodeError{Code: ap.CodeQueueFull}
 	}
 	return nil
@@ -517,6 +529,9 @@ func (e *ApprovalV2Engine) Vote(ctx context.Context, key sqlitestore.V2Key, vote
 		return ap.Answer{}, &ap.CodeError{Code: ap.CodeInvalidRequest}
 	}
 	_, answer, err := e.transact(ctx, key, func(tx *sql.Tx, _ *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
+		if err := e.setOwner(ctx, tx, key.ClientID, &vote.Flags); err != nil {
+			return nil, ap.Inputs{}, err
+		}
 		var role string
 		err := tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id = ?", vote.Operator).Scan(&role)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && role != "operator") {
@@ -532,7 +547,9 @@ func (e *ApprovalV2Engine) Vote(ctx context.Context, key sqlitestore.V2Key, vote
 
 // Report acknowledges only a confirmed commit, including token refusals.
 func (e *ApprovalV2Engine) Report(ctx context.Context, key sqlitestore.V2Key, report ap.Report) (ap.Answer, error) {
-	_, answer, err := e.mutate(ctx, key, report, ap.Inputs{})
+	_, answer, err := e.transact(ctx, key, func(tx *sql.Tx, _ *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
+		return report, ap.Inputs{}, e.checkCaller(ctx, tx)
+	})
 	return answer, err
 }
 
@@ -622,7 +639,11 @@ func (e *ApprovalV2Engine) claimOnce(ctx context.Context, key sqlitestore.V2Key,
 				}
 			}
 		}
-		_, answer, err := e.transact(ctx, key, func(_ *sql.Tx, current *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
+		_, answer, err := e.transact(ctx, key, func(tx *sql.Tx, current *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
+			// Signatures minted above are dropped with this error.
+			if err := e.checkCaller(ctx, tx); err != nil {
+				return nil, ap.Inputs{}, err
+			}
 			// Never apply material from a replaced record to a different approval.
 			if probe.MintRequired && current != nil && (current.Header.PlanHash != row.Record.Header.PlanHash ||
 				current.Header.Decision == nil || *current.Header.Decision != *row.Record.Header.Decision) {

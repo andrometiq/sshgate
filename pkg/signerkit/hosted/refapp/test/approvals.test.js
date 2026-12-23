@@ -1016,3 +1016,35 @@ test('validity cap selection survives 409 view-changed reload, validates option,
   await pDeny.run("vote('deny')");
   assert.equal(pDeny.storage.has('sshgate:validity-cap:HANDLE'), false);
 });
+
+test('the owner of the machine can deny but not approve, and is told why', async () => {
+  const v1 = {status: 'pending', command_details: [{cmd: 'echo ok'}], vote_challenge: challenge};
+  for (const [search, row] of [['?h=HANDLE', detail()], ['?id=r_test', v1]]) {
+    const p = await page('request.js', {...row, viewer_approval_ignored: true}, search);
+    assert.equal(p.nodes.get('approve').disabled, true);
+    assert.equal(p.nodes.get('deny').disabled, false);
+    const hint = p.nodes.get('own-machine');
+    assert.equal(hint.hidden, false);
+    assert.equal(hint.textContent, 'This is your own machine. Another operator must approve; you can deny.');
+    await p.run("vote('approve')");
+    assert.equal(p.posts.length, 0);
+    await p.run("vote('deny')");
+    assert.equal(p.posts.length, 1);
+
+    const other = await page('request.js', row, search);
+    assert.equal(other.nodes.get('approve').disabled, false);
+    assert.equal(other.nodes.get('own-machine').hidden, true);
+  }
+  // Nothing is left to say once the request is decided.
+  const done = await page('request.js', detail({approval_status: 'approved', viewer_approval_ignored: true}));
+  assert.equal(done.nodes.get('own-machine').hidden, true);
+  assert.ok(fs.readFileSync(path.join(assets, 'request.html'), 'utf8').includes('id="own-machine"'));
+});
+
+test('live approvals and v2 audit rows name the machine that asked', async () => {
+  const live = [{record_handle: '0123456789abcdef', requester: 'bobs-laptop', aliases: ['srv'], decided_by: 'op-1', decided_at: '2026-12-22T10:00:00Z', state: 'signed', time_left_seconds: 5}];
+  const p = await page('pending.js', {pending: [], v2_pending: []}, '', live);
+  assert.match(p.nodes.get('live-list').textContent, /from bobs-laptop · approved by op-1/);
+  const a = await page('audit.js', {entries: [], v2_entries: [{record_handle: 'HANDLE', client_id: 'bobs-laptop', sub_principal: '', decision: 'approved', assist_bound: {}, votes: []}]});
+  assert.match(a.nodes.get('list').textContent, /from bobs-laptop/);
+});

@@ -8,6 +8,7 @@ let voteChallenge = null;
 let resolved = false;
 let displayFailed = false;
 let voted = false;
+let approvalIgnored = false; // the viewer's own machine: only their deny counts
 let submitting = false;
 let canCancel = false;
 let cancelArmed = false;
@@ -74,9 +75,12 @@ function populateValidityCap(restore) {
 function updateVoteControls() {
   const disabled = resolved || voted || submitting || !voteChallenge;
   const actions = voteChallenge && voteChallenge.allowed_actions || [];
-  document.getElementById('approve').disabled = disabled || displayFailed || !actions.includes('approve');
+  document.getElementById('approve').disabled = disabled || displayFailed || approvalIgnored || !actions.includes('approve');
   document.getElementById('deny').disabled = disabled || !actions.includes('deny');
   document.getElementById('actions').hidden = resolved || voted;
+  const ownMachine = document.getElementById('own-machine');
+  ownMachine.hidden = resolved || voted || !approvalIgnored;
+  ownMachine.textContent = ownMachine.hidden ? '' : 'This is your own machine. Another operator must approve; you can deny.';
   const hasCapPresets = isV2 && pickupSeconds > 0 && v2CapPresets(maxStepTTL).length > 0;
   const capRow = document.getElementById('validity-cap-row');
   if (capRow) capRow.hidden = resolved || voted || !hasCapPresets || !actions.includes('approve');
@@ -94,6 +98,7 @@ function updateVoteControls() {
 
 async function load() {
   voteChallenge = null;
+  approvalIgnored = false;
   canCancel = false;
   cancelArmed = false;
   viewerHasPasskey = false;
@@ -130,6 +135,7 @@ async function load() {
   resolved = terminal(request.approval_status || request.status) || Boolean(request.terminal_reason);
   voted = voted || Boolean(request.viewer_vote);
   voteChallenge = request.vote_challenge || null;
+  approvalIgnored = Boolean(request.viewer_approval_ignored);
   canCancel = Boolean(request.viewer_can_cancel);
   viewerHasPasskey = Boolean(request.viewer_has_passkey);
   planHash = typeof request.plan_hash === 'string' ? request.plan_hash : '';
@@ -142,7 +148,7 @@ async function load() {
 }
 
 async function vote(decision, stepUpWebAuthn) {
-  if ((decision === 'approve' && displayFailed) || resolved || voted || submitting || !voteChallenge || !voteChallenge.allowed_actions.includes(decision)) return;
+  if ((decision === 'approve' && displayFailed) || (decision === 'approve' && approvalIgnored) || resolved || voted || submitting || !voteChallenge || !voteChallenge.allowed_actions.includes(decision)) return;
   const approvedPickupSeconds = pickupSeconds;
   const code = document.getElementById('step-up-code').value.trim();
   const body = {challenge: voteChallenge.challenge};

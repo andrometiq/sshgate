@@ -445,6 +445,9 @@ var (
 	ErrLeaseLost         = errors.New("policy store: recovery lease lost")
 	ErrUnauditedVote     = errors.New("policy store: unaudited vote")
 	ErrAuthorityMismatch = errors.New("policy store: authority mismatch")
+	// ErrRequesterRevoked: the machine client that made the request is revoked,
+	// so nobody could collect the result.
+	ErrRequesterRevoked = errors.New("policy store: requester is revoked")
 )
 
 // ErrNotEligible preserves the historical unavailable classification while

@@ -69,6 +69,10 @@ type Request struct {
 	// is a product/policy decision set by a caller, never defaulted by
 	// the store to anything but the column fallback of 1.
 	RequiredApprovals int
+	// ClientTokenSHA256 is the hash of the token the request came with, in
+	// lower-case hex. Insert refuses the row when ClientID is a machine client
+	// that was revoked or has another token now. It is never stored.
+	ClientTokenSHA256 string
 }
 
 // Role is an operator's free-form authorization role. The store does
@@ -375,6 +379,10 @@ var ErrQueueFull = errors.New("store: pending request queue full")
 // keeps its own ErrDuplicateID for backward compatibility; new ops use
 // ErrDuplicate. Both are checked with errors.Is.
 var ErrDuplicate = errors.New("store: duplicate row")
+
+// ErrClientRevoked means the machine client was revoked, or its key replaced,
+// since the request was let in.
+var ErrClientRevoked = errors.New("store: machine client revoked or its key replaced")
 
 // ErrVoteConflict means an operator already prepared an immutable vote with
 // the opposite decision. The stored vote remains authoritative and unchanged.
