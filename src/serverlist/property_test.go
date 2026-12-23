@@ -341,9 +341,15 @@ func TestPropertyListStaysValid(t *testing.T) {
 		}
 		// Once applied, the client learns that there is nothing left to do.
 		there.save(card)
+		onCard := func(name string) bool {
+			return slices.ContainsFunc(card.Servers, func(s ap.EnrollServer) bool { return s.Name == name })
+		}
 		for _, line := range card.Servers {
+			// Another account that isn't on the card can know only some of the
+			// host keys. The next run asks for it.
+			alone := !slices.ContainsFunc(line.Effect.SharesKeyWith, func(n string) bool { return !onCard(n) })
 			listed, listedAs, taken, differs, details := Answer(after, there.keys, line.ServerEntry)
-			if !listed || listedAs != "" || taken || details || (differs && len(line.Effect.SharesKeyWith) == 0) {
+			if !listed || listedAs != "" || taken || details || (differs && alone) {
 				t.Fatalf("%s after its approval: %v, %q, %v, %v, %v\nkeys %v", line.Name, listed, listedAs, taken, differs, details, there)
 			}
 		}

@@ -72,9 +72,9 @@ and the account. `byName` is the entry with that name.
   a line out if `servers.json` still has both names.
 - **Conflicts between lines refuse the whole card** (`enroll_refused`, naming the lines): the same name twice; a shared
   fingerprint with the same account; two lines that touch one entry; two accounts with one fingerprint whose effects
-  (2.7) leave different transfer keys under it, as only one pair can be saved. Also refused: a line that matches two
-  entries, a list over 1024, and a card that changes nothing and doesn't turn the rule on. An effect on transfer keys
-  (2.7) is a change too.
+  (2.7) leave different transfer keys under it, or under the host keys of either: only one pair can be saved. Also
+  refused: a line that matches two entries, a list over 1024, and a card that changes nothing and doesn't turn the rule
+  on. An effect on transfer keys (2.7) is a change too.
 - Tests: `TestEnrollChanges` (each row), `TestEnrollLineConflicts`, `TestEnrollNothingToDo`, `TestEnrollClone`.
 ### 1.5 "The list still says what the card showed"
 - While the rule is on, the plan carries `server_check`: per target the names shown, and one digest over each target's
