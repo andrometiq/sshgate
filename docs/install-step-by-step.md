@@ -890,8 +890,9 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
   `revoke_server` still work.
 - **Older client, v0.4 gate:** the gate refuses writes, reveals and transfers with
   exit 65, after the approval, and says `this gate no longer accepts old-style
-  signatures for commands and transfers`. Nothing ran. Upgrade that client and
-  its signer. Its plain reads, `network: true` reads, `update_gate` and `revoke_server`
+  signatures for commands and transfers`. Nothing ran. For a transfer the older
+  client may show only `exit 65` and `the signed leg failed to parse`; the cause is
+  the same. Upgrade that client and its signer, then ask again. Its plain reads, `network: true` reads, `update_gate` and `revoke_server`
   still work.
 - **Older client, v0.4 signer, older gate:** everything works. These approvals are
   not bound to one account: the signature is valid for every account of that server

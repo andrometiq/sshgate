@@ -16,7 +16,8 @@
 //	65 — EX_DATAERR: bad signature, bad signed-envelope format, expired sig,
 //	     not yet valid, validity window too long, unknown signing key id, a
 //	     signing context that does not fit the command, a signature for
-//	     another account of this host, or a signed network grant this build
+//	     another account of this host, an old-style (v1) signature on a command
+//	     or transfer, or a signed network grant this build
 //	     cannot honour; a signature the nonce ledger refuses
 //	     (already used, or older than a ledger floor), which may have run
 //	     before; also a SSHGATE_UPDATE refusal (malformed hash,

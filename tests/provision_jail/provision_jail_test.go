@@ -14,7 +14,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -322,7 +322,7 @@ func (e *provEnv) signedWriteOverSSH(t *testing.T, st *localProvState, writeCmd 
 		Cmd:   writeCmd,
 		TS:    now,
 		Exp:   now + 60,
-		Nonce: hex.EncodeToString(nonce[:]),
+		Nonce: base64.RawURLEncoding.EncodeToString(nonce[:]),
 		Host:  e.hostFP,
 		V:     sigwire.EnvelopeV2,
 		Ctx:   string(sigwire.ContextExec),

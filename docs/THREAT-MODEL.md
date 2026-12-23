@@ -815,9 +815,9 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     again (v0.4).
   - A grant that names an account covers only drafts with `mint_at_pickup`, whose
     signatures name that account too. A grant from an older client names none. Its
-    card says so, only the digest binds it, and it can still sign v1 envelopes,
-    which are valid for every account of that server that trusts the signer
-    (T2(i)).
+    card says so, only the digest binds it, and it can still sign v1 envelopes.
+    A v0.4 gate runs no command on one; on an older gate it is valid for every
+    account of that server that trusts the signer (T2(i)).
   - A v2 grant covers only its own principal (local uid or hosted client) and
     **never** covers a v1 request, a secret-reveal, an admin verb
     (`update_gate`, `revoke_server`), or a `transfer`. A write approved by a

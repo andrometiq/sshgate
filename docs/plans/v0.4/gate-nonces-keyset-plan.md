@@ -678,7 +678,7 @@ old MCPs ignore it. This is the netroute precedent (`net_grants`).
 |---|---|---|---|
 | v0.4 | v0.4 (pickup) | v0.4 | v2 for exec and xfer, v1 for admin; every signature single-use |
 | v0.4 | v0.4 | v0.2.0 / v0.1.6 | Writes, reveals and transfers are refused **before Submit**, because the `sig_v2` probe answered false; no tap is spent. If the probe could not run, the gate refuses the v2 envelope with exit 65 (`unknown field "v"`) and nothing runs. `update_gate` and `revoke_server` (v1) still work. Signed network reads (v1) run as today and are not single-use on that gate. |
-| v0.4 | v0.3 (legacy drafts) | any | v1 envelopes, byte-identical; single-use on a v0.4 gate |
+| v0.4 | v0.3 (legacy drafts) | any | v1 envelopes, byte-identical. Changed: a v0.4 gate refuses them for commands and transfers ([`key-rotation-plan.md`](key-rotation-plan.md) §14) |
 | v0.3 | v0.4 | any | Submit refused (slice 1's signer-first rule) |
 | slice-1-only (never released, R3) | v0.4 | any | Submit accepted, v1 minted at Claim; the client refuses `signer_incompatible` at Claim, after the tap |
 | v0.4 | v0.4 receives v1 for a pickup exec step, or v2 for a legacy or admin step | any | client refuses `signer_incompatible`; nothing is sent |
@@ -1414,7 +1414,8 @@ report it: that is a plan defect.
   - A lease key can sign nothing the gate admits.
 - **T4. v1 stays accepted on v0.4 gates, and is single-use there.** v1 signatures carry no
   context, but they were only ever command payloads, and no new signed object can be read as v1.
-  Retiring v1 is F2.
+  Retiring v1 is F2. Changed: for commands and transfers v0.4 gates refuse v1
+  ([`key-rotation-plan.md`](key-rotation-plan.md) §14).
 - **T5. A pre-v0.4 binary on a keyset host bricks it to the probes** (exit 70) until it is
   re-provisioned by hand. The in-band `update_gate` path refuses such a binary (§3.3 guard).
   An old gate and a first key set that arrive together could still pass each other here. Slice 2b
