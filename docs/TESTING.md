@@ -374,6 +374,11 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   (`make test-srcmut SRCMUT=P-GNK-LEDGER,P-GNK-GATE`; §13.3).
 - `scripts/srcmut/sets/v04-rot.json` does the same for the replacement of the signing
   key, the account in a signature, and grants (`SRCMUT=P-ROT-GATE` and the like).
+- `scripts/srcmut/sets/v04-mcl.json` does it for one key per machine on the hosted
+  signer (`SRCMUT=P-MCL-CALLER,P-MCL-OWNER,P-MCL-KEY,P-MCL-REVOKE,P-MCL-SHARE,P-MCL-LOG`).
+- `src/signer-server/cmd/sshgate-signer-server/upgrade_test.go` runs the real signer
+  as its own process, takes its database back to the version before one key per
+  machine, and upgrades it with open requests: one machine, and three on a shared key.
 
 ### 4.5 Executor caveat: real `/bin/sh` + coreutils
 

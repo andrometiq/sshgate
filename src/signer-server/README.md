@@ -170,6 +170,8 @@ test -s new.key && sudo install -m 0600 -o sshgatesigner -g sshgatesigner new.ke
 
 Don't redirect onto the key file itself: that empties it before the command runs. Don't use `ssh -t`: it mixes the messages into the file. If `sudo` on the server asks for a password, run the command there and carry the key over yourself.
 
+While a machine still sends an old or revoked key, its MCP only reports that the signer can't be reached. The local signer's log says why, at most once a minute: `the hosted signer refused this machine's key (401): put the new one in KEYFILE, restart.`
+
 **Machines that share one key.** Before this version every machine used `api-key.txt`. After the upgrade they still work, but they count as one machine with one owner, so the other people can approve their own requests. To separate three machines:
 
 1. Add the second and bring its key onto it with the lines above. Do the same for the third.

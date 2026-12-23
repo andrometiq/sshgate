@@ -64,6 +64,11 @@ Status 2026-12-23: built, in final review, not released, tracked in [`docs/plans
 - **Account binding:** envelope v2 and the key set update name the login account, and the gate checks it. v1 signatures name none, so the gate accepts v1 only for admin verbs and signed network reads (added after the slice; plan §14).
 - **It changes the gate too:** the account check, `account` in both probes, the low-order key rule, and the lock between an older gate and a first key set. No v0.4 gate is released yet, so the fleet still takes a single gate update, at the v0.4 release cut (G13).
 
+### Release v0.4, slice 3: The signer's own server list
+
+Status 2026-12-24: not released; the first part is built, the server list is not. Specs: [`docs/plans/v0.4/server-list-plan.md`](plans/v0.4/server-list-plan.md) and [`docs/plans/v0.4/machine-credential-spec.md`](plans/v0.4/machine-credential-spec.md) (steps **M1–M6 built**):
+- **One key per machine on the hosted signer:** a name, a key and an owner for each machine, migration 12, no approval for one's own machine, revoke on the page "Clients", `--add-client`, `--rotate-client`, `--list-clients`, fault set `scripts/srcmut/sets/v04-mcl.json`.
+
 ### Release v0.3: Tier 3 (`sshgate-signer-server`) release readiness — status 2026-12-21
 
 **`v0.2.0` shipped** on `1947980` (GitHub Release + Official MCP Registry `io.github.andrometiq/sshgate` v0.2.0), followed by the CI/test parallelization overhaul (`ee41ef8` / `2a3d823`) on `main`.

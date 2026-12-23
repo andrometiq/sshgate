@@ -1,6 +1,6 @@
 # v0.4 slice 3, machine credential spec: one key per machine on the hosted signer
 
-Status: M1 to M5 built, M6 is spec; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It
+Status: M1 to M6 built; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It
 lands first and takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`,
 `sqlitestore/`, `policystore/`, `store/` are in `pkg/signerkit/`, `approvalplan/` and `approvalwire/` in `src/`;
 `main.go` is in `src/signer-server/cmd/sshgate-signer-server/`; `deploy.sh` and `README.md` are that program's.
@@ -319,4 +319,6 @@ and `MachineClient *MachineClientAudit` in `signerkit.AuditCall` (`client_id`, `
 5. **M5. Page and names.** `/ui/clients`, revoke, the owner's hint, names. Tests of 7.1, the rest of 5 and 8.
 6. **M6. The machine's log line, the threat model, the tests of 9,** and one deliberate fault per rule: skip the check
    in submit, claim, report or after a wait; compare only `revoked_at`; let the owner's approval count; ignore their
-   deny; read no owner on v1; let a used key in; let the grace cover a revoke; shed below a share.
+   deny; read no owner on v1; let a used key in; let the grace cover a revoke; shed below a share. The set is
+   `scripts/srcmut/sets/v04-mcl.json`. It also breaks: whose request `/v1/poll` answers, the owner on v2, a restart
+   that brings a rotated-out key back, and the machine's log line.

@@ -111,8 +111,8 @@ the classifier and the jail are both discussed honestly below.
   `--bootstrap-admin`); there is no HTTP sign-up or first-factor enrollment.
   Admins can cancel pending requests but never approve, deny or count toward
   N; with step-up on, a cancel takes a fresh code as a vote does, and one code
-  covers that session's cancels for five minutes. (`design.md` §"Install
-  tiers", `src/signer-server/README.md`,
+  covers that session's cancels for five minutes. Each machine has its own key
+  and owner (T9). (`design.md` §"Install tiers", `src/signer-server/README.md`,
   `plans/v0.2/hosted-admin-bootstrap.md`.)
 
 ## The kernel read jail (profile `ro-v1`)
@@ -766,6 +766,40 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
   - **The switch takes effect when the signer restarts,** and any restart ends
     every live standing grant. A signature that the old key made just before is
     admissible for up to 330 s where the old key is still accepted.
+- **T9 — One machine among several on a hosted signer.** Each machine has a name,
+  its own key and an owner, who is an operator. The key alone says which machine
+  asks. The steps are in
+  [`src/signer-server/README.md`](../src/signer-server/README.md#one-key-per-machine).
+  What a stolen or misused machine can do, and what is left open:
+  - **Whoever holds a machine's key is that machine,** so also an agent that can
+    read the key file, or that watches while a key is made. Such a caller can send
+    requests in the machine's name, read the machine's last requests, and pick up
+    what a human approved for it. They approve nothing, and see or change nothing
+    of another machine. Limits on requests and on stored rows are per machine.
+  - **Nobody approves for their own machine.** An approval by its owner, or by the
+    operator whose name it has, doesn't count, unless `--allow-self-approve` is
+    set. Their deny always counts, as every deny does. An owner can still get
+    around this with a second operator account or on somebody else's machine.
+  - **Machines on one shared key count as one,** and its owner is the owner of all.
+    So the other people can approve their own requests until the machines are
+    separated. Start-up and `--list-clients` say so as long as the first key is in
+    use.
+  - **Any operator or admin can revoke any machine,** always with a fresh code or
+    passkey. So one stolen session can't lock machines out, but one person can.
+    A revoke is final and ends the machine's open requests. It can't take back a
+    signature that was already picked up, which a gate accepts for up to 330 s, nor
+    stop a command that runs. A new key (`--rotate-client`) ends no requests, so
+    for a stolen machine it isn't enough.
+  - **A copy of the database is worth an operator's sign-in.** It holds the TOTP
+    secrets and the session ids as they are. Machine keys are in it only as
+    hashes, which protects random keys but not one that somebody typed. Keep every
+    copy as you keep the signing key. After a leak, end all sessions and replace
+    every account's TOTP factor.
+  - **A restored copy brings back revoked machines and old keys.** List the
+    machines, then revoke or rotate again. The program before v0.4 refuses the
+    upgraded database, so going back always means a restored copy.
+  - **The permanent-policy plane serves only the first machine.** Revoking that one
+    ends it for good.
 
 ## Approval lifecycle, standing grants, and async execution
 
@@ -835,9 +869,10 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     gap on v1-created grants (where v1 `matchGrant` did not check host
     fingerprints) in this release and leaves it only in older signers.
 - **Principal scoping and record handles (E19, SA-2, SA-6.6).** On the hosted
-  plane, `sub_principal` (`requester_sub`) partitions local uids behind a shared
-  bearer credential / proxy; it is a **partition inside one hosted client, not
-  an authentication boundary**. Because a bare `request_id` is unique only per
+  plane, the machine's key names the hosted client (T9), and `sub_principal`
+  (`requester_sub`) partitions the local uids behind it. That is a **partition
+  inside one hosted client, not an authentication boundary**: the machine says
+  itself which uid asks. Because a bare `request_id` is unique only per
   principal, operator surfaces (`/pending`, `/live`, `/revoke`, cards,
   `/cancel`, `/renotify`, and hosted `/ui/live`, `/ui/v2/request/{handle}`, and
   `POST /ui/v2/request/{handle}/revoke`) address v2 records by derived record

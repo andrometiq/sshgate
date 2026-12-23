@@ -126,6 +126,8 @@ lines omit dates; tagged releases carry ISO dates.
   - **The machine's name is also shown** on live approvals, on the audit page's
     v2 rows and in the audit log's v1 submits (`client_id`). The page of a request
     tells the machine's owner that only their deny counts.
+  - **A machine whose key is refused says so in the local signer's log,** with the
+    file to change. To the agent it looks like a signer that can't be reached.
   - The steps are in `src/signer-server/README.md`, "One key per machine".
 
 ### Upgrade & Compatibility
