@@ -212,6 +212,8 @@ CREATE INDEX IF NOT EXISTS idx_approvals_v2_pending
 	{Version: 11, Name: "approvals_v2_live_index", SQL: approvalMigration11SQL},
 	// The machines that may ask the hosted signer, and every key they ever had.
 	{Version: 12, Name: "machine_clients", SQL: approvalMigration12SQL},
+	// The servers that the signer signs for.
+	{Version: 13, Name: "server_list", SQL: approvalMigration13SQL},
 }
 
 // applyMigration2 makes the one non-idempotent part of migration 2 safe to

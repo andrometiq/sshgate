@@ -384,6 +384,9 @@ var ErrDuplicate = errors.New("store: duplicate row")
 // since the request was let in.
 var ErrClientRevoked = errors.New("store: machine client revoked or its key replaced")
 
+// ErrListChanged means the server list is not the one that was shown.
+var ErrListChanged = errors.New("store: the server list changed")
+
 // ErrVoteConflict means an operator already prepared an immutable vote with
 // the opposite decision. The stored vote remains authoritative and unchanged.
 var ErrVoteConflict = errors.New("store: conflicting duplicate vote")
