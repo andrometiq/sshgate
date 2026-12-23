@@ -289,12 +289,12 @@ func openRotation(keyPath, pubPath string) (*keyRotation, error) {
 // create makes the new key in slot next, or finishes an interrupted create.
 func (r *keyRotation) create() error {
 	next, old := siblingPath(r.keyPath, slotNext), siblingPath(r.keyPath, slotOld)
-	const giveUp = `run --rotate-key=destroy-next, then "sshgate keyset prune"`
+	const giveUp = `run --rotate-key=destroy-next, then "sshgate keyset prune" on every machine and login that uses this signer`
 	var key ed25519.PrivateKey
 	var err error
 	switch {
 	case r.present[old]:
-		return fmt.Errorf(`the last rotation is not finished: %s exists; run "sshgate keyset prune", then --rotate-key=destroy-old`, old)
+		return fmt.Errorf(`the last rotation is not finished: %s exists; run "sshgate keyset prune" on every machine and login that uses this signer, then --rotate-key=destroy-old`, old)
 	case r.present[next]:
 		if key, err = LoadKey(next); err != nil {
 			return fmt.Errorf("the new key is unusable: %w; %s", err, giveUp)

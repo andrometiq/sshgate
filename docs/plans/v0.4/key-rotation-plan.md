@@ -606,7 +606,8 @@ key set both finish. That old process has neither check.
 
 ## 4. Where it can stop, repeat or race
 
-The named command goes on from there. Only rows 20, 24 and 25 can need work by hand; each has a warning before it.
+The named command goes on from there. Only rows 20, 24 and 25, and giving up B while
+a host accepts only B, can need work by hand; each has a warning before it.
 
 | # | Event | What survives | Then |
 |---|---|---|---|

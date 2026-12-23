@@ -92,9 +92,10 @@ lines omit dates; tagged releases carry ISO dates.
     `docs/install-step-by-step.md`, "Replace the signing key".
   - **An approval is for one account:** the signature of a v0.4 client names the
     login account, and the gate of another account on that server refuses it.
-    Signatures of older clients, gate updates, revokes and signed network reads
-    name none. Their approval card now says that the signature is valid for every
-    account of that server that trusts the signer.
+    Gate updates, revokes, signed network reads and requests in the older form
+    name none. Older clients use that form, and any program that may use the
+    signer can still ask for it. The approval card of these now says that the
+    signature is valid for every account of that server that trusts the signer.
   - **A standing grant covers one server entry and its account:** after an edit
     of `servers.json` a human is asked again. The card shows the account.
   - **Two MCP denials:** `account_mismatch` refuses, before anyone is asked to
