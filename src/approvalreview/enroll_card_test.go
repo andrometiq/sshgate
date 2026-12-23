@@ -70,7 +70,7 @@ func TestEnrollNamesWhatIsMisnamed(t *testing.T) {
 	r := render(t, mustSnapshot(t, enrollPlan(t, listOf(false), req, nil, recent, nil)), unusedAssist())
 	for _, want := range []string{
 		`⚠️ These will stop working until you enroll them: "old-db".`,
-		`⚠️ A machine uses these names for other servers than your list does. Rename them there, or its requests are refused: "web".`,
+		`⚠️ Recent requests used these names for other servers than your list does. If a machine still does, rename them there, or its requests are refused: "web".`,
 	} {
 		if !slices.Contains(r.view.Headlines, want) {
 			t.Errorf("no line %q:\n%s", want, strings.Join(r.view.Headlines, "\n"))

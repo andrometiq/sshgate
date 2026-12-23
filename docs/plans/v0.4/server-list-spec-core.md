@@ -247,18 +247,27 @@ carry somebody else's keys, or old ones.
 | yes | others | `replaces`: the same |
 | no, but another line brings some for one of its fingerprints | any | nothing: that line says what it does |
 | no | different pairs | `drops`: none is kept; `sshgate xfer-rotate` makes new ones |
+| no | one pair, under the line's name, but the entry that it replaces has another account and shares a host key with it | `drops` with `xfer_old_account`: none is kept |
 | no | one pair, of another account | nothing if every fingerprint has it, or gets it from another line; else `uses` with `xfer_from`: that pair under every fingerprint, labelled with the name in `xfer_from` |
-| no | one pair, under every fingerprint, labelled as entries that have it; the server is listed | nothing |
+| no | one pair, under every fingerprint, labelled as the line and maybe also as other accounts of its machine; the server is listed | nothing |
 | no | one pair in any other case | `uses`: that pair under every fingerprint, labelled with the line's name |
 
 - **`serverlist.SavedKeys(card)` is this table's last column:** per fingerprint, the keys and the label to save, or that
   the keys go. The signers save exactly that.
-- **An entry that has it** means the list after the card, so a rename moves the label too. `xfer_label` is set only if a
+- **The labels** are compared with the list after the card, so a rename moves the label too. `xfer_label` is set only if a
   label isn't the line's name, in the form of `CalledAs`; an empty label becomes `?`.
 - **One host key has one pair, but each account's gate has its own.** So a pair belongs to one account: the one that its
   label names. A line that `uses` a pair without `xfer_from` claims it, and a person checks it as that account. For any
   other account of the machine the pair is settled: its card neither shows it as its own nor asks to check it. Two lines
   can't claim one pair: the card is refused, and one of them goes first.
+- **After an account change** the pair under the line's name is the old account's, and the new account's gate has its own:
+  a check there would always fail. So the card drops it and says so. `sshgate xfer-rotate <name>` logs in as the account
+  that `servers.json` has and registers its new keys, once the person has opened the plain key line there, which it asks
+  for. A pair under a third name is still shown and checked.
+- **A pair of an account that the signer doesn't know** is shown as the line's own, with the name that it was registered
+  under. If that is another account of the machine, the check fails each time, so the card says to enroll that one first
+  (3.2). The card says it of every name but the line's own old one: also of a server that is listed with other host keys,
+  which enrolling again puts right.
 - **The card says whose keys change.** For every entry of the new list, on the card or not, the pair under each host key
   is compared before and after. If it changes, the entry is named: by its own line's effect, or in `xfer_servers` of the
   line that changes it. `NO CHANGE` never stands for such a server.
@@ -267,8 +276,10 @@ carry somebody else's keys, or old ones.
   never moves on to a server that shares no host key with its owner, and nobody claims one that is labelled as another
   account of the machine, which the list has without that host key. Else the card is refused, and the text (2.6) says
   what to do.
-- Tests: `TestPropertyListStaysValid` (these rules, over random lists, keys and cards), `TestEnrollLineConflicts`,
-  `TestPropertyOneMachineCanBeEnrolled` (all accounts of a machine on one card), `TestEnrollNamesChangedXferKeys`.
+- Tests: `TestPropertyListStaysValid` (these rules, over random lists, keys and cards, with the lines in any order),
+  `TestPropertyOneMachineCanBeEnrolled` (all accounts of a machine on one card, or one after the other, also after an
+  account change), `TestEnrollLineConflicts`, `TestEnrollNamesChangedXferKeys`, `TestEnrollOtherAccountDropsTheOldKeys`,
+  `TestEnrollOtherAccountFirst`, `TestEnrollLeavesAThirdServerSettled`.
 - **The older `register_xfer_key`** stays for `xfer-register` and `xfer-rotate`. While the rule is on, it saves the keys
   in one write under every fingerprint of the matching entries. The label is the client's if it is one of the matching
   names, else the first match. While the rule is off, it writes one fingerprint and the client's label, as today.
@@ -352,7 +363,7 @@ Check the keys in each server's part. On each server's own console, not over SSH
 The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
 CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
 ⚠️ These will stop working until you enroll them: "old-db", "test" and 2 more.
-⚠️ A machine uses these names for other servers than your list does. Rename them there, or its requests are refused: "db".
+⚠️ Recent requests used these names for other servers than your list does. If a machine still does, rename them there, or its requests are refused: "db".
 ⚠️ ENDS 1 live grant and 2 open requests: web-1, db-1.
 ```
 The line for each change, suspicious ones first, in this order; then the other lines:
@@ -362,12 +373,16 @@ The line for each change, suspicious ones first, in this order; then the other l
 ⚠️ HOST KEYS CHANGED: web-1. 1 added, 1 removed.
 ⚠️ SAME HOST KEY as production: web-1 (root). One machine, two accounts?
 ⚠️ LOOKS LIKE web-1: web-l (deploy). Check the spelling.
-⚠️ USES transfer keys registered earlier as "staging": web-1.
+⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first.
+⚠️ USES transfer keys registered earlier as "web-1": front-1.                              (its own old name, after RENAMED)
 ⚠️ REPLACES the transfer keys of web-1.
 ⚠️ REPLACES the transfer keys of production. The new ones come from web-1.
 ⚠️ DROPS the transfer keys of web-1: its host keys had different ones. Then run: sshgate xfer-rotate web-1
 ⚠️ DROPS the transfer keys of production, web-1: the host keys of web-1 had different ones. Then run: sshgate xfer-rotate web-1
+⚠️ DROPS the transfer keys of web-1: they belong to its old account. Then run: sshgate xfer-rotate web-1
+⚠️ DROPS the transfer keys of production, web-1: they belong to the old account of web-1. Then run: sshgate xfer-rotate web-1
 ⚠️ ADDS transfer keys for production. They come from web-1.
+⚠️ ADDS transfer keys for web-1. They come from production, which now has them under all its host keys.
 ⚠️ ADDS transfer keys for web-1.
 ⚠️ USES the transfer keys registered earlier for web-1.
 OTHER ACCOUNT: web-1 was deploy, becomes root.
@@ -440,7 +455,8 @@ type EnrollServers struct { // o: all but Servers. A field of ApprovalDraft, App
 type EnrollEffect struct { // o: all but Changes (values of 1.4, in card order)
 	Changes []string; Was *ServerEntry; SharesKeyWith, LooksLike []string
 	XferKeys, XferLabel, XferFrom, UsesBoxPub, UsesIDPub string // XferKeys: "adds", "replaces", "uses", "drops" (2.7)
-	XferServers []string } // the other servers whose transfer keys the line changes
+	XferServers []string // the other servers whose transfer keys the line changes
+	XferOldAccount bool } // the dropped keys belong to the account that the server had before
 type CheckedServer struct { Step int; Names []string; CalledAs string; ReadOnly bool } // o: CalledAs, ReadOnly
 type ServerCheck struct { Targets []CheckedServer; Digest string } // a field of ApprovalPlanV1 and FreezeInputs (o)
 type EnrollOutcome struct { State, Reason string; At time.Time } // o: Reason

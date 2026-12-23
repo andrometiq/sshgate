@@ -129,9 +129,10 @@ func (x xferCard) useStored(i int) (from string, refusal *ap.Refusal) {
 	line := x.lines[i]
 	var found []XferKeys
 	own, unclear := false, "" // unclear: an account of this machine that is listed without the host key
-	// Settled: it was on the list, and each host key has keys, under the name
-	// of a server that has it.
-	settled := x.before[i].Account == line.Account && shareKey(x.before[i], line.ServerEntry)
+	same := shareKey(x.before[i], line.ServerEntry)
+	// Settled: it was on the list, and each host key has keys, under its name or
+	// that of another account of its machine.
+	settled := same && x.before[i].Account == line.Account
 	for _, fp := range line.Fingerprints {
 		k, ok := x.keys(fp)
 		if !ok {
@@ -140,11 +141,10 @@ func (x xferCard) useStored(i int) (from string, refusal *ap.Refusal) {
 		}
 		found = append(found, k)
 		switch owner := x.owner(fp, k.Label); {
+		case owner == "" && x.shareKey(k.Label, line.ServerEntry):
+			unclear = k.Label
 		case owner == "":
 			settled = false
-			if x.shareKey(k.Label, line.ServerEntry) {
-				unclear = k.Label
-			}
 		case owner == line.Name:
 			own = true
 			settled = settled && sameName(k.Label, line.Name)
@@ -157,6 +157,10 @@ func (x xferCard) useStored(i int) (from string, refusal *ap.Refusal) {
 		return "", nil
 	case slices.ContainsFunc(found, func(k XferKeys) bool { return !k.samePair(found[0]) }):
 		line.Effect.XferKeys = ap.XferDrops
+		return "", nil
+	case own && same && x.before[i].Account != line.Account:
+		// The list had the name for the old account, so the pair is that one's.
+		line.Effect.XferKeys, line.Effect.XferOldAccount = ap.XferDrops, true
 		return "", nil
 	case from != "" && !own:
 		return from, nil

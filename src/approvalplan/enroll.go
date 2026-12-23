@@ -283,6 +283,8 @@ func (e *EnrollEffect) validateXfer(brings bool) error {
 		return invalid("xfer_from", "must be a name on the list, only for %q and without xfer_label", XferUses)
 	case len(e.XferServers) > 0 && e.XferKeys == "" || !validListNames(e.XferServers):
 		return invalid("xfer_servers", "must be names on the list, only for a line that changes transfer keys")
+	case e.XferOldAccount && (e.XferKeys != XferDrops || !slices.Contains(e.Changes, ChangeAccount)):
+		return invalid("xfer_old_account", "goes only with %q and another account", XferDrops)
 	}
 	return nil
 }
@@ -360,6 +362,9 @@ type EnrollEffect struct {
 	// XferServers are the other servers whose transfer keys the line changes, as
 	// they share a host key with it.
 	XferServers []string `json:"xfer_servers,omitempty"`
+	// XferOldAccount is set if the dropped keys belong to the account that the
+	// server had before.
+	XferOldAccount bool `json:"xfer_old_account,omitempty"`
 }
 
 // Values of EnrollEffect.Changes, in the order in which a line carries them.

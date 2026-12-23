@@ -270,6 +270,9 @@ func TestEnrollCardBounds(t *testing.T) {
 		{"adds keys", brings(XferAdds), ""},
 		{"replaces keys", brings(XferReplaces), ""},
 		{"drops keys", effect(func(e *EnrollEffect) { e.XferKeys, e.XferLabel, e.UsesBoxPub, e.UsesIDPub = XferDrops, "", "", "" }), ""},
+		{"drops the keys of the old account", effect(func(e *EnrollEffect) {
+			*e = EnrollEffect{Changes: []string{ChangeAccount}, Was: e.Was, XferKeys: XferDrops, XferOldAccount: true}
+		}), ""},
 		{"no effect on keys", effect(func(e *EnrollEffect) {
 			e.XferKeys, e.XferLabel, e.UsesBoxPub, e.UsesIDPub, e.XferServers = "", "", "", "", nil
 		}), ""},
@@ -308,6 +311,12 @@ func TestEnrollCardBounds(t *testing.T) {
 			*e = EnrollEffect{Changes: e.Changes, Was: e.Was, XferServers: []string{"web-2"}}
 		}), "servers[0].effect.xfer_servers"},
 		{"free text as another server", effect(func(e *EnrollEffect) { e.XferServers = []string{"no server"} }), "servers[0].effect.xfer_servers"},
+		{"an old account, but the same one", effect(func(e *EnrollEffect) {
+			*e = EnrollEffect{Changes: []string{ChangeHostKeys}, Was: e.Was, XferKeys: XferDrops, XferOldAccount: true}
+		}), "servers[0].effect.xfer_old_account"},
+		{"an old account, but nothing dropped", effect(func(e *EnrollEffect) {
+			*e = EnrollEffect{Changes: []string{ChangeAccount}, Was: e.Was, XferOldAccount: true}
+		}), "servers[0].effect.xfer_old_account"},
 		{"too many other servers", effect(func(e *EnrollEffect) { e.XferServers = names(MaxCardNames + 1) }), "servers"},
 
 		{"no checks", func(e *EnrollServers) { e.Checks = "" }, "checks"},

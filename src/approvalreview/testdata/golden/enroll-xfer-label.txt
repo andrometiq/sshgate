@@ -1,9 +1,9 @@
 === buttons: ✓ CHECK THE WARNINGS: enroll web-1 | ✗ Deny
-=== part 1/1 (1130 bytes)
+=== part 1/1 (1213 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 599086fcb5dc08c5
 ENROLL 1 SERVER on your signer's list:
-⚠️ USES transfer keys registered earlier as "staging": web-1.
+⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first.
 NEW: web-1 · deploy@203.0.113.7:22
 SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
@@ -21,9 +21,9 @@ Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
 Program-generated reason (sshgate CLI; requester not authenticated as human):
 │ Server enrollment requested via sshgate CLI
-=== decision card, preparing (1318 bytes)
+=== decision card, preparing (1484 bytes)
 ENROLL 1 SERVER on your signer's list:
-⚠️ USES transfer keys registered earlier as "staging": web-1.
+⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first.
 NEW: web-1 · deploy@203.0.113.7:22
 SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
@@ -46,10 +46,10 @@ Contents: enrollment of 1 server(s)
 AI advisory: preparing. Approve appears once it is ready or unavailable.
 
 ENROLL 1 SERVER on your signer's list:
-⚠️ USES transfer keys registered earlier as "staging": web-1.
-=== decision card, ready (1335 bytes)
+⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first.
+=== decision card, ready (1501 bytes)
 ENROLL 1 SERVER on your signer's list:
-⚠️ USES transfer keys registered earlier as "staging": web-1.
+⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first.
 NEW: web-1 · deploy@203.0.113.7:22
 SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
@@ -73,7 +73,7 @@ AI advisory: unavailable. Approve on your own review. Reason:
 │ not used for enrollment
 
 ENROLL 1 SERVER on your signer's list:
-⚠️ USES transfer keys registered earlier as "staging": web-1.
+⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -82,7 +82,7 @@ ENROLL 1 SERVER on your signer's list:
   "legacy": false,
   "headlines": [
     "ENROLL 1 SERVER on your signer's list:",
-    "⚠️ USES transfer keys registered earlier as \"staging\": web-1.",
+    "⚠️ USES transfer keys registered earlier as \"staging\": web-1. If \"staging\" is another account of the same machine, tap Deny and enroll it first.",
     "NEW: web-1 · deploy@203.0.113.7:22",
     "SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g",
     "Check the host keys. On the server's own console, not over SSH, run:",
@@ -108,7 +108,7 @@ ENROLL 1 SERVER on your signer's list:
   },
   "closing": [
     "ENROLL 1 SERVER on your signer's list:",
-    "⚠️ USES transfer keys registered earlier as \"staging\": web-1."
+    "⚠️ USES transfer keys registered earlier as \"staging\": web-1. If \"staging\" is another account of the same machine, tap Deny and enroll it first."
   ],
   "approve_label": "✓ CHECK THE WARNINGS: enroll web-1",
   "deny_label": "✗ Deny"

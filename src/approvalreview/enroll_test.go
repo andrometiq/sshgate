@@ -202,7 +202,7 @@ func enrollChanges() []struct {
 		{"looks-like", web, line(entry("web-l", "deploy", b)), nil,
 			"⚠️ LOOKS LIKE web-1: web-l (deploy). Check the spelling.", warn + "web-l"},
 		{"xfer-label", nil, line(entry("web-1", "deploy", a)), keyring{a: xferPair("staging")},
-			`⚠️ USES transfer keys registered earlier as "staging": web-1.`, warn + "web-1"},
+			`⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first.`, warn + "web-1"},
 		{"xfer-replaces", web, brings, keyring{a: xferPair("web-1")},
 			"⚠️ REPLACES the transfer keys of web-1.", warn + "web-1"},
 		{"xfer-drops", nil, line(entry("web-1", "deploy", a, b)), keyring{a: xferPair("web-1"), b: xferPair("other")},
@@ -216,6 +216,8 @@ func enrollChanges() []struct {
 			"USES the transfer keys registered earlier for web-1.", plain + "web-1"},
 		{"xfer-others", []approvalplan.ServerEntry{entry("production", "root", a)}, brings, keyring{a: xferPair("production")},
 			"⚠️ REPLACES the transfer keys of production. The new ones come from web-1.", warn + "web-1"},
+		{"xfer-old-account", web, line(entry("web-1", "root", a)), keyring{a: xferPair("web-1")},
+			"⚠️ DROPS the transfer keys of web-1: they belong to its old account. Then run: sshgate xfer-rotate web-1", warn + "web-1"},
 		{"xfer-from", []approvalplan.ServerEntry{entry("production", "root", a)}, line(entry("web-1", "deploy", a, b)), keyring{a: xferPair("production")},
 			"⚠️ ADDS transfer keys for web-1. They come from production.", warn + "web-1"},
 	}

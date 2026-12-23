@@ -1,6 +1,7 @@
 package approvalreview
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -93,6 +94,30 @@ func TestEnrollNamesChangedXferKeys(t *testing.T) {
 			list: []approvalplan.ServerEntry{entry("production", "root", a)}, req: lines(scratch), keys: keyring{a: theirs},
 			want: []string{"⚠️ ADDS transfer keys for scratch. They come from production."},
 		},
+		"the other account has them under one host key": {
+			list: []approvalplan.ServerEntry{production}, req: lines(scratch), keys: keyring{a: theirs},
+			want: []string{"⚠️ ADDS transfer keys for scratch. They come from production, which now has them under all its host keys."},
+		},
+		"a third account gets them too": {
+			list: []approvalplan.ServerEntry{entry("api", "www", b), production}, req: lines(scratch), keys: keyring{a: theirs},
+			want: []string{"⚠️ ADDS transfer keys for scratch, api. They come from production, which now has them under all its host keys."},
+		},
+		"another account": {
+			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b)}, req: lines(scratch), keys: keyring{a: own, b: own},
+			want: []string{"⚠️ DROPS the transfer keys of scratch: they belong to its old account. Then run: sshgate xfer-rotate scratch"},
+		},
+		"another account, a second one used the same keys": {
+			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b), production}, req: lines(scratch, production), keys: keyring{a: own, b: own},
+			want: []string{"⚠️ DROPS the transfer keys of production, scratch: they belong to the old account of scratch. Then run: sshgate xfer-rotate scratch"},
+		},
+		"another account that takes no writes": {
+			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b)}, req: lines(readOnlyEntry(scratch)), keys: keyring{a: own, b: own},
+			want: []string{"⚠️ DROPS the transfer keys of scratch: they belong to its old account."},
+		},
+		"another account that brings its keys": {
+			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b)}, req: bringing(lines(scratch), own), keys: keyring{a: theirs, b: theirs},
+			want: []string{"⚠️ REPLACES the transfer keys of scratch."}, checked: []string{"deploy"},
+		},
 		"more host keys": {
 			list: []approvalplan.ServerEntry{entry("scratch", "deploy", a)}, req: lines(entry("scratch", "deploy", a, c)), keys: keyring{a: own},
 			want: []string{"⚠️ USES the transfer keys registered earlier for scratch."}, checked: []string{"deploy"},
@@ -134,5 +159,44 @@ func TestEnrollNamesChangedXferKeys(t *testing.T) {
 				t.Error("keys on the card without a check")
 			}
 		})
+	}
+}
+
+// TestEnrollOtherAccountFirst: if the keys of an account that the signer
+// doesn't know are stored for its machine, a card for another account asks to
+// check them there, which fails. It says what to do, and that works.
+func TestEnrollOtherAccountFirst(t *testing.T) {
+	t.Parallel()
+	a, b := hostKey("a"), hostKey("b")
+	deploy, root := entry("web", "deploy", a, b), entry("web-root", "root", a, b)
+	const advice = `⚠️ USES transfer keys registered earlier as "web-root": web. If "web-root" is another account of the same machine, tap Deny and enroll it first.`
+	list, keys := listOf(true), keyring{b: xferPair("web-root")}
+	for i, step := range []struct {
+		line   approvalplan.ServerEntry
+		advice bool
+		check  bool // with genkeys, that the card's keys are the account's own
+	}{{deploy, true, true}, {root, false, true}, {deploy, false, false}} {
+		v, err := BuildView(mustSnapshot(t, enrollPlan(t, list, lines(step.line), keys, nil, nil)), unusedAssist())
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := strings.Join(v.Headlines, "\n")
+		if slices.Contains(v.Headlines, advice) != step.advice || slices.Contains(v.Closing, advice) != step.advice || strings.Contains(all, "gate genkeys") != step.check {
+			t.Errorf("card %d:\n%s", i+1, all)
+		}
+		if step.advice {
+			continue // denied
+		}
+		card, after, err := serverlist.Enroll(list, lines(step.line), keys.lookup, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		maps.Copy(keys, serverlist.SavedKeys(card))
+		list = after
+	}
+	// A server's own old name is no other account.
+	r := render(t, mustSnapshot(t, enrollPlan(t, listOf(true, deploy), lines(entry("front", "deploy", a, b)), keyring{a: xferPair("web")}, nil, nil)), unusedAssist())
+	if want := `⚠️ USES transfer keys registered earlier as "web": front.`; !slices.Contains(r.view.Headlines, want) {
+		t.Errorf("no line %q:\n%s", want, strings.Join(r.view.Headlines, "\n"))
 	}
 }

@@ -409,6 +409,9 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 	}
 	from := func(name string) ap.EnrollEffect { e := uses(""); e.XferFrom = name; return e }
 	reaches := func(e ap.EnrollEffect, names ...string) ap.EnrollEffect { e.XferServers = names; return e }
+	dropsOld := func(others ...string) ap.EnrollEffect {
+		return ap.EnrollEffect{XferKeys: "drops", XferOldAccount: true, XferServers: others}
+	}
 	for _, c := range []struct {
 		name       string
 		l          List
@@ -440,6 +443,14 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 		{"listed, under another label", listed, bare, store{fp(1): pair("staging", 1), fp(2): pair("staging", 1)}, uses("staging"), true},
 		{"settled, but not listed", List{}, bare, store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, uses(""), false},
 		{"renamed", listed, request(server("front", "deploy", 1, 2)), store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, uses("web"), true},
+		{"other account", listOf(t, server("web", "old", 1)), bare, store{fp(1): pair("WEB", 1)}, dropsOld(), true},
+		{"other account, a second one is listed", listOf(t, server("web", "old", 1, 2), root), bare, store{fp(1): pair("web", 1), fp(2): pair("web", 1)}, dropsOld("web-root"), true},
+		{"other account, and brings its keys", listOf(t, server("web", "old", 1)), brings, store{fp(1): pair("web", 2)}, ap.EnrollEffect{XferKeys: "replaces"}, true},
+		{"other account, no keys there", listOf(t, server("web", "old", 1)), bare, store{}, ap.EnrollEffect{}, false},
+		{"other account, different pairs", listOf(t, server("web", "old", 1)), bare, store{fp(1): pair("web", 1), fp(2): pair("web", 2)}, ap.EnrollEffect{XferKeys: "drops"}, true},
+		{"other account, keys of the second one", listOf(t, server("web", "old", 1, 2), root), bare, store{fp(1): pair("web-root", 1), fp(2): pair("web-root", 1)}, ap.EnrollEffect{}, false},
+		{"other account, keys under a third name", listOf(t, server("web", "old", 1)), bare, store{fp(1): pair("staging", 1)}, uses("staging"), true},
+		{"other account on another machine", listOf(t, server("web", "old", 3)), bare, store{fp(1): pair("web", 1)}, uses(""), true},
 	} {
 		l := c.l
 		l.On = false
@@ -449,7 +460,7 @@ func TestEnrollTransferKeyEffects(t *testing.T) {
 			continue
 		}
 		e := *card.Servers[0].Effect
-		got := ap.EnrollEffect{XferKeys: e.XferKeys, XferLabel: e.XferLabel, XferFrom: e.XferFrom, UsesBoxPub: e.UsesBoxPub, UsesIDPub: e.UsesIDPub, XferServers: e.XferServers}
+		got := ap.EnrollEffect{XferKeys: e.XferKeys, XferLabel: e.XferLabel, XferFrom: e.XferFrom, UsesBoxPub: e.UsesBoxPub, UsesIDPub: e.UsesIDPub, XferServers: e.XferServers, XferOldAccount: e.XferOldAccount}
 		alone := got // without what else is suspicious in the line
 		if alone.Changes = []string{ap.ChangeSame}; e.Changes[0] == ap.ChangeNew {
 			alone.Changes[0] = ap.ChangeNew
@@ -633,5 +644,55 @@ func TestEnrollSecondAccountBringsKeys(t *testing.T) {
 				t.Errorf("%s: %s still differs after the approval", name, line.Name)
 			}
 		}
+	}
+}
+
+// After an account change nothing is left of the old account's keys, and once
+// the new account's are registered there is nothing to ask for.
+func TestEnrollOtherAccountDropsTheOldKeys(t *testing.T) {
+	t.Parallel()
+	other := pair("other", 3)
+	there := store{fp(1): pair("web", 1), fp(2): pair("web", 1), fp(9): other}
+	now := server("web", "www", 1, 2)
+	card, after := mustEnroll(t, listOf(t, server("web", "deploy", 1, 2)), request(now), there.keys)
+	if got, want := SavedKeys(card), (map[string]XferKeys{fp(1): {}, fp(2): {}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("saves %v, want %v", got, want)
+	}
+	there.save(card)
+	if want := (store{fp(9): other}); !reflect.DeepEqual(there, want) {
+		t.Errorf("left are %v, want %v", there, want)
+	}
+	there[fp(1)], there[fp(2)] = pair("web", 2), pair("web", 2)
+	if _, _, _, differs, _ := Answer(after, there.keys, now); differs {
+		t.Error("the new account's own keys differ")
+	}
+}
+
+// A line that takes another account's keys saves them under that account's name,
+// also for a host key that the account doesn't have. A third server with that
+// host key stays settled: its keys are the same.
+func TestEnrollLeavesAThirdServerSettled(t *testing.T) {
+	t.Parallel()
+	w, n := server("w", "deploy", 2, 3), server("n", "www", 1, 3, 4)
+	l := listOf(t, server("r", "root", 1, 2), w)
+	there := store{fp(1): pair("r", 1), fp(2): pair("w", 1), fp(3): pair("w", 1)}
+	card, after := mustEnroll(t, l, request(n), there.keys)
+	there.save(card)
+	if got := there[fp(3)]; got != pair("r", 1) {
+		t.Fatalf("n's card leaves %+v: the test proves nothing", got)
+	}
+	for _, e := range after.Entries {
+		if _, _, _, differs, _ := Answer(after, there.keys, e); differs {
+			t.Errorf("%s differs after the card for n", e.Name)
+		}
+		_, _, err := Enroll(after, request(e), there.keys, nil, nil)
+		if msg := wantRefusal(t, err, ap.RefusalEnroll); !strings.Contains(msg, "exactly like this already") {
+			t.Errorf("%s: %s", e.Name, msg)
+		}
+	}
+	// A name that nobody on the list has still needs a check.
+	there[fp(3)] = pair("staging", 1)
+	if _, _, _, differs, _ := Answer(after, there.keys, w); !differs {
+		t.Error("w is settled with keys under a third name")
 	}
 }

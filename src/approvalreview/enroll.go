@@ -52,7 +52,12 @@ var warningLines = []lineChange{
 		if e.Effect.XferKeys != approvalplan.XferUses || e.Effect.XferLabel == "" {
 			return ""
 		}
-		return `⚠️ USES transfer keys registered earlier as "` + e.Effect.XferLabel + `": ` + e.Name + "."
+		line := `⚠️ USES transfer keys registered earlier as "` + e.Effect.XferLabel + `": ` + e.Name + "."
+		if was := e.Effect.Was; was != nil && strings.EqualFold(was.Name, e.Effect.XferLabel) {
+			return line // its own old name
+		}
+		// Then the check of the keys fails on this account, however often it is asked.
+		return line + ` If "` + e.Effect.XferLabel + `" is another account of the same machine, tap Deny and enroll it first.`
 	},
 	replacesLine, dropsLine, givesLine,
 	func(e approvalplan.EnrollServer) string {
@@ -99,10 +104,17 @@ func dropsLine(e approvalplan.EnrollServer) string {
 	if e.Effect.XferKeys != approvalplan.XferDrops {
 		return ""
 	}
-	line := "⚠️ DROPS the transfer keys of " + e.Name + ": its host keys had different ones."
-	if others := e.Effect.XferServers; len(others) > 0 {
-		line = "⚠️ DROPS the transfer keys of " + strings.Join(others, ", ") + ", " + e.Name + ": the host keys of " + e.Name + " had different ones."
+	names := append(slices.Clone(e.Effect.XferServers), e.Name)
+	why := "its host keys had different ones."
+	switch alone := len(names) == 1; {
+	case e.Effect.XferOldAccount && alone:
+		why = "they belong to its old account."
+	case e.Effect.XferOldAccount:
+		why = "they belong to the old account of " + e.Name + "."
+	case !alone:
+		why = "the host keys of " + e.Name + " had different ones."
 	}
+	line := "⚠️ DROPS the transfer keys of " + strings.Join(names, ", ") + ": " + why
 	if !e.ReadOnly {
 		line += " Then run: sshgate xfer-rotate " + e.Name
 	}
@@ -113,9 +125,12 @@ func dropsLine(e approvalplan.EnrollServer) string {
 // machine.
 func givesLine(e approvalplan.EnrollServer) string {
 	names, from := e.Effect.XferServers, e.Name
-	switch {
-	case e.Effect.XferFrom != "":
-		names, from = append([]string{e.Name}, names...), e.Effect.XferFrom
+	switch source := e.Effect.XferFrom; {
+	case source != "":
+		names, from = append([]string{e.Name}, names...), source
+		if i := slices.Index(names, source); i > 0 {
+			names, from = slices.Delete(names, i, i+1), source+", which now has them under all its host keys"
+		}
 	case e.Effect.XferKeys != approvalplan.XferAdds && e.Effect.XferKeys != approvalplan.XferUses || len(names) == 0:
 		return ""
 	}
@@ -300,7 +315,7 @@ func enrollLines(e *approvalplan.EnrollServers, d detail) []string {
 		out = append(out, "⚠️ These will stop working until you enroll them: "+quotedNames(e.StopsWorking)+andMore(e.StopsMore)+".")
 	}
 	if len(e.Misnamed) > 0 {
-		out = append(out, "⚠️ A machine uses these names for other servers than your list does. Rename them there, or its requests are refused: "+
+		out = append(out, "⚠️ Recent requests used these names for other servers than your list does. If a machine still does, rename them there, or its requests are refused: "+
 			quotedNames(e.Misnamed)+andMore(e.MisnamedMore)+".")
 	}
 	if line := endsLine(e); line != "" {
