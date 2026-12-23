@@ -419,3 +419,16 @@ func TestApprovalV2StartupRejectsCorruptRecord(t *testing.T) {
 		})
 	}
 }
+
+func (e *ApprovalV2Engine) approvalCounts(ctx context.Context) (sqlitestore.V2Counts, error) {
+	tx, err := e.config.Store.BeginV2(ctx)
+	if err != nil {
+		return sqlitestore.V2Counts{}, approvalReadError(err)
+	}
+	defer tx.Rollback()
+	counts, err := e.config.Store.CountV2(ctx, tx)
+	if err != nil {
+		return counts, approvalTransactionError(err)
+	}
+	return counts, nil
+}

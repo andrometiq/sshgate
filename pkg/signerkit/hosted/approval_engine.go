@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 )
 
@@ -79,6 +80,11 @@ type HostedCore interface {
 type ApprovalEngine struct {
 	Store store.Store
 	Core  HostedCore
+	// MachineClients is where the owner of a requesting machine is read: the
+	// same database as Store, or nil when machines have no owner. It isn't an
+	// optional method of Store, as one that lacks it would switch the
+	// self-approval rule off without a word.
+	MachineClients *sqlitestore.DB
 }
 
 // NewApprovalEngine constructs an engine. Both dependencies are required: an
@@ -98,19 +104,21 @@ func NewApprovalEngine(st store.Store, core HostedCore) (*ApprovalEngine, error)
 
 // SubmitVote records one operator's vote and advances the request's
 // state machine. policy carries the per-server flags (DenyVeto,
-// AllowSelfApprove, Requester) — the mechanism's inputs, never defaulted
-// here. RequiredApprovals in policy is IGNORED in favour of the stored
+// AllowSelfApprove) — the mechanism's inputs, never defaulted here.
+// RequiredApprovals in policy is IGNORED in favour of the stored
 // request's required_approvals column, so the threshold cannot be
 // changed out from under a request mid-flight by passing a different N;
 // the column is the source of truth (settable beforehand via
-// SetRequiredApprovals).
+// SetRequiredApprovals). Requester and Owner in policy are IGNORED too:
+// the one is the request's client, the other is read from MachineClients.
 //
 // authnMethod is recorded on the vote for the audit trail (e.g.
 // "webauthn", "totp"); it does not affect the decision.
 //
 // Flow:
 //  1. Read the request. ErrNotFound -> store.ErrNotFound. Non-pending
-//     -> ErrAlreadyResolved (vote is a no-op).
+//     -> ErrAlreadyResolved (vote is a no-op). Read the machine's owner; a
+//     failure records nothing.
 //  2. PrepareVote claims an immutable, initially-unaudited vote. An
 //     opposite-decision duplicate is rejected without an audit write.
 //  3. Audit the canonical stored vote, then MarkVoteAudited. ListVotes cannot
@@ -147,6 +155,13 @@ func (e *ApprovalEngine) SubmitVote(
 	if req.Status != store.StatusPending {
 		// Vote after a terminal decision: no-op. Do not record.
 		return VoteOutcome{}, ErrAlreadyResolved
+	}
+
+	owner := ""
+	if e.MachineClients != nil {
+		if owner, err = e.MachineClients.MachineClientOwner(ctx, nil, req.ClientID); err != nil {
+			return VoteOutcome{}, fmt.Errorf("read the machine's owner: %w", err)
+		}
 	}
 
 	// Claim the immutable vote before touching the external audit sink. The
@@ -202,6 +217,7 @@ func (e *ApprovalEngine) SubmitVote(
 	// authoritative requester. Never trust a caller-supplied policy.Requester:
 	// doing so lets route wiring accidentally disable the self-approval ban.
 	effPolicy.Requester = req.ClientID
+	effPolicy.Owner = owner
 
 	voteRows, err := e.Store.ListVotes(ctx, requestID)
 	if err != nil {

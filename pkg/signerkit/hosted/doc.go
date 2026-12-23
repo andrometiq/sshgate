@@ -23,7 +23,7 @@
 //     so an attacker who owns the box cannot rewrite the record of what it signed.
 //
 // Plane separation is structural, not advisory. The machine plane authenticates
-// ONLY a Bearer token (constant-time compared, see withAuth); the human plane
+// ONLY the Bearer token of a machine (see withAuth); the human plane
 // authenticates ONLY a server-side session cookie (see withSession). A wrong
 // credential at the wrong plane is 401 by construction — AttachMachine and
 // AttachHuman mount the two planes on the shared mux, and TestPlaneSeparation

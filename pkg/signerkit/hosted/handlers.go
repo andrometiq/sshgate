@@ -132,9 +132,16 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "client_id is required")
 		return
 	}
-	if s.MachineClientID != "" && req.ClientID != s.MachineClientID {
-		writeJSONError(w, http.StatusForbidden, "client_id is not bound to this credential")
-		return
+	// The token names the client. A machine sends the name from its own
+	// configuration, which may be another one.
+	caller, _ := machineCallerFromContext(r.Context())
+	client := caller.Client
+	if s.machineClients == nil {
+		if s.MachineClientID != "" && req.ClientID != s.MachineClientID {
+			writeJSONError(w, http.StatusForbidden, "client_id is not bound to this credential")
+			return
+		}
+		client = req.ClientID
 	}
 	if len(req.Commands) == 0 {
 		writeJSONError(w, http.StatusBadRequest, "commands must be non-empty")
@@ -231,7 +238,8 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 		ins := &store.Request{
 			RequestID:         rid,
 			Status:            store.StatusPending,
-			ClientID:          req.ClientID,
+			ClientID:          client,
+			ClientTokenSHA256: caller.TokenSHA256,
 			Commands:          blob,
 			CreatedAt:         time.Now().UTC(),
 			RequiredApprovals: s.RequiredApprovals,
@@ -243,6 +251,10 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 		expires := ins.CreatedAt.Add(ttl)
 		ins.ExpiresAt = &expires
 		if err := s.Store.Insert(insertCtx, ins); err != nil {
+			if errors.Is(err, store.ErrClientRevoked) {
+				s.writeCallerError(w, err)
+				return
+			}
 			if errors.Is(err, store.ErrQueueFull) {
 				w.Header().Set("Retry-After", "60")
 				writeJSONError(w, http.StatusTooManyRequests, "pending request queue full")
@@ -287,6 +299,18 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.machineClients != nil {
+		// Before the wait: a delay would show that another client's id exists.
+		row, err := s.Store.GetByID(r.Context(), rid)
+		if err != nil && !isNotFound(err) {
+			writeJSONError(w, http.StatusInternalServerError, "get request")
+			return
+		}
+		if caller, _ := machineCallerFromContext(r.Context()); err != nil || row.ClientID != caller.Client {
+			writeJSONError(w, http.StatusNotFound, "unknown request_id")
+			return
+		}
+	}
 	res, err := s.Store.WaitForResolution(r.Context(), rid, s.PollWait)
 	if err != nil {
 		// Distinguish not-found (the only well-defined error in
@@ -298,6 +322,11 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 		// ctx cancellation surfaces as context.Canceled — the
 		// client has gone, so writing a response is best-effort.
 		writeJSONError(w, http.StatusInternalServerError, "wait: "+err.Error())
+		return
+	}
+
+	if err := s.recheckCaller(r.Context()); err != nil {
+		s.writeCallerError(w, err)
 		return
 	}
 
@@ -321,14 +350,25 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handleAudit returns the recent audit list. When Store is nil the
-// handler returns an empty list (commit-1 fallback).
+// handleAudit returns the recent audit list; with machine clients only the
+// caller's own rows. When Store is nil the handler returns an empty list
+// (commit-1 fallback).
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	if s.Store == nil {
 		writeJSON(w, http.StatusOK, auditResponse{Entries: []auditEntry{}})
 		return
 	}
-	rows, err := s.Store.RecentAudit(r.Context(), 100)
+	var rows []*store.Request
+	var err error
+	if s.machineClients == nil {
+		rows, err = s.Store.RecentAudit(r.Context(), 100)
+	} else {
+		if !allowMachine(w, r, s.machineAuditLimit, 600, "too many machine requests") {
+			return
+		}
+		caller, _ := machineCallerFromContext(r.Context())
+		rows, err = s.machineClients.RecentAuditByClient(r.Context(), caller.Client, 100)
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "audit: "+err.Error())
 		return

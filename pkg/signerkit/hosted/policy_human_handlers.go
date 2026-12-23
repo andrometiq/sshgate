@@ -342,6 +342,8 @@ func (handler *policyHumanHandler) vote(writer http.ResponseWriter, request *htt
 			writeJSONError(writer, http.StatusForbidden, "not eligible")
 		case errors.Is(err, policystore.ErrVoteConflict), errors.Is(err, policystore.ErrConflict):
 			writeJSONError(writer, http.StatusConflict, "vote_conflict")
+		case errors.Is(err, policystore.ErrRequesterRevoked):
+			writeJSONError(writer, http.StatusConflict, "requester_revoked")
 		default:
 			writePolicyHumanUnavailable(writer)
 		}

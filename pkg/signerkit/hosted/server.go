@@ -3,7 +3,6 @@ package hosted
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"log"
 	"net/http"
 	"path"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
@@ -27,15 +27,19 @@ import (
 // http.Server or httptest. cmd/signer-server wires the production
 // server; handlers_test.go wires an httptest.Server in-process.
 type Server struct {
-	// APIKey is the single bearer token for v1 and v2 machine routes. The current
-	// release uses one shared key file (managed by ops). Per-client machine keys
-	// are future work; WebAuthn/TOTP protect the separate human surface today.
+	// APIKey is the bearer token of the configured client, for the v1 and v2
+	// machine routes. With machine clients it only is what New took that client's
+	// first token from: requests are checked against the database.
 	APIKey string
 
-	// MachineClientID is the immutable requester identity bound to APIKey.
-	// Empty preserves the low-level NewServer compatibility surface; hosted.New
-	// requires and sets it for production composition.
+	// MachineClientID is the name of the configured client. Empty preserves the
+	// low-level NewServer compatibility surface; hosted.New requires and sets it
+	// for production composition.
 	MachineClientID string
+
+	// machineClients holds one token per machine. New sets it; nil means that
+	// APIKey is the only token.
+	machineClients *sqlitestore.DB
 
 	// RequiredApprovals is copied onto each accepted request. Zero preserves
 	// low-level compatibility and is treated as one; hosted.New requires a
@@ -96,8 +100,9 @@ type Server struct {
 	// AttachHuman. Set true the first time AttachMachine registers the
 	// /v1/* + /healthz routes.
 	machineAttached    bool
-	machineSubmitLimit *machineRateLimiter
-	machinePollLimit   *machineRateLimiter
+	machineSubmitLimit *clientRateLimiter
+	machinePollLimit   *clientRateLimiter
+	machineAuditLimit  *clientRateLimiter
 
 	ordinaryMu     sync.Mutex
 	ordinaryEngine *ApprovalV2Engine
@@ -116,8 +121,8 @@ type Server struct {
 	policyRosterTick <-chan time.Time
 	policyMachine    http.Handler
 	policyHuman      http.Handler
-	policyPostLimit  *machineRateLimiter
-	policyGetLimit   *machineRateLimiter
+	policyPostLimit  *clientRateLimiter
+	policyGetLimit   *clientRateLimiter
 }
 
 // NewServer builds a Server with routes registered. The Server's
@@ -140,10 +145,11 @@ func NewServer(auth string, st store.Store, logger *log.Logger) *Server {
 		PollWait:           30 * time.Second,
 		Logger:             logger,
 		mux:                http.NewServeMux(),
-		machineSubmitLimit: &machineRateLimiter{},
-		machinePollLimit:   &machineRateLimiter{},
-		policyPostLimit:    &machineRateLimiter{},
-		policyGetLimit:     &machineRateLimiter{},
+		machineSubmitLimit: &clientRateLimiter{},
+		machinePollLimit:   &clientRateLimiter{},
+		machineAuditLimit:  &clientRateLimiter{},
+		policyPostLimit:    &clientRateLimiter{},
+		policyGetLimit:     &clientRateLimiter{},
 		policyRosterWait:   policyRosterSweepInterval,
 	}
 	rand.Read(s.voteMACKey[:])
@@ -182,36 +188,11 @@ func (s *Server) AttachMachine() {
 	s.mux.Handle("GET /v1/audit", s.withAuth(http.HandlerFunc(s.handleAudit)))
 }
 
-type machineRateLimiter struct {
-	mu          sync.Mutex
-	windowStart time.Time
-	count       int
-}
-
-func (l *machineRateLimiter) allow(max int) bool {
-	now := time.Now().UTC()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.windowStart.IsZero() || now.Sub(l.windowStart) >= time.Minute {
-		l.windowStart = now
-		l.count = 1
-		return true
-	}
-	if l.count >= max {
-		return false
-	}
-	l.count++
-	return true
-}
-
-func (s *Server) withMachineLimit(limiter *machineRateLimiter, max int, next http.Handler) http.Handler {
+func (s *Server) withMachineLimit(limiter *clientRateLimiter, max int, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !limiter.allow(max) {
-			w.Header().Set("Retry-After", "60")
-			writeJSONError(w, http.StatusTooManyRequests, "too many machine requests")
-			return
+		if allowMachine(w, r, limiter, max, "too many machine requests") {
+			next.ServeHTTP(w, r)
 		}
-		next.ServeHTTP(w, r)
 	})
 }
 
@@ -334,33 +315,22 @@ func isPolicyHumanPath(path, escapedPath string) bool {
 	return false
 }
 
-type machinePrincipalContextKey struct{}
-
-func machinePrincipalFromContext(ctx context.Context) (string, bool) {
-	principal, ok := ctx.Value(machinePrincipalContextKey{}).(string)
-	return principal, ok && principal != ""
-}
-
-// withAuth wraps next with a bearer-token check. On a missing or
-// mismatching token it writes 401 with a JSON {"error":"unauthorized"}
-// body. The token comparison uses crypto/subtle to defeat timing
-// attacks; the difference is negligible at v2.0's QPS but it's the
-// right reflex.
+// withAuth wraps next with the bearer-token check and puts the caller into the
+// request context. A missing or unknown token gets a 401 with the JSON body
+// {"error":"unauthorized"}. The token is looked up for every request, so a
+// revocation counts at once.
 func (s *Server) withAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hdr := r.Header.Get("Authorization")
-		const prefix = "Bearer "
-		if !strings.HasPrefix(hdr, prefix) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok {
 			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		got := hdr[len(prefix):]
-		// Equal-length compare via subtle: if lengths differ, fail
-		// without touching the token bytes.
-		if len(got) != len(s.APIKey) || subtle.ConstantTimeCompare([]byte(got), []byte(s.APIKey)) != 1 {
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		caller, err := s.callerByToken(r.Context(), token)
+		if err != nil {
+			s.writeCallerError(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), machinePrincipalContextKey{}, s.MachineClientID)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), machineCallerContextKey{}, caller)))
 	})
 }

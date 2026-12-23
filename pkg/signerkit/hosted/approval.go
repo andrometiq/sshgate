@@ -44,24 +44,29 @@ type ApprovalPolicy struct {
 	RequiredApprovals int
 
 	// DenyVeto models the deny rule as a single clear flag. When true, a
-	// single eligible deny vote drives the request to DecisionDenied
+	// single deny vote drives the request to DecisionDenied
 	// (one operator can veto). When false, deny votes are recorded but
 	// do not by themselves deny the request — it can still reach
 	// DecisionApproved if enough approvals accrue.
 	DenyVeto bool
 
-	// AllowSelfApprove governs whether the requester's OWN vote counts.
-	// When false, the requester's vote (matched by Requester) is ignored
-	// for BOTH the approve tally and the deny rule — a requester can
-	// neither approve nor veto their own request. When true, the
-	// requester is treated like any other operator.
+	// AllowSelfApprove governs whether an approval of one's OWN request
+	// counts. When false, an approval by Requester or Owner is ignored. Their
+	// deny always counts: they know the machine best, and stopping it is safe.
+	// When true, they are treated like any other operator.
 	AllowSelfApprove bool
 
-	// Requester is the identity of the operator who submitted the
-	// request. It is compared against each vote's operator to apply
-	// AllowSelfApprove. Empty means "no requester identity supplied", in
-	// which case no vote is ever treated as a self-vote.
+	// Requester is the client that submitted the request, compared against
+	// each vote's operator to apply AllowSelfApprove. Owner is the operator
+	// who owns that machine. The engine fills in both. Empty means that there
+	// is none, and no vote is a self-vote because of it.
 	Requester string
+	Owner     string
+}
+
+// ownVote reports whether operator's approval would approve their own request.
+func (p ApprovalPolicy) ownVote(operator string) bool {
+	return operator != "" && (operator == p.Requester || operator == p.Owner)
 }
 
 // Decide computes the decision for a request from its policy and the
@@ -75,13 +80,12 @@ type ApprovalPolicy struct {
 //     input: if the same operator appears twice, the FIRST occurrence
 //     wins (votes are immutable and append-only, so the earliest is the
 //     real one; ListVotes returns oldest-first).
-//  2. Drop the requester's self-vote entirely when AllowSelfApprove is
-//     false — it counts for neither approve nor deny.
-//  3. Apply the deny rule: if DenyVeto and at least one eligible deny
-//     remains, the decision is DecisionDenied. Deny is evaluated BEFORE
-//     approve so a veto wins a tie (a request that simultaneously has
-//     enough approvals AND an eligible veto is DENIED — the safe
-//     direction).
+//  2. Drop the approval of the requester and of the owner when
+//     AllowSelfApprove is false. A deny of theirs counts.
+//  3. Apply the deny rule: if DenyVeto and there is at least one deny, the
+//     decision is DecisionDenied. Deny is evaluated BEFORE approve so a
+//     veto wins a tie (a request that simultaneously has enough approvals
+//     AND a veto is DENIED — the safe direction).
 //  4. Otherwise, if the count of DISTINCT eligible APPROVE operators is
 //     >= N, the decision is DecisionApproved.
 //  5. Otherwise DecisionPending.
@@ -107,22 +111,20 @@ func Decide(policy ApprovalPolicy, votes []store.Vote) ApprovalDecision {
 	}
 
 	approvers := 0
-	hasEligibleDeny := false
+	hasDeny := false
 	for operator, decision := range seen {
-		// Skip the requester's own vote unless self-approval is allowed.
-		if !policy.AllowSelfApprove && policy.Requester != "" && operator == policy.Requester {
-			continue
-		}
 		switch decision {
 		case store.DecisionApprove:
-			approvers++
+			if policy.AllowSelfApprove || !policy.ownVote(operator) {
+				approvers++
+			}
 		case store.DecisionDeny:
-			hasEligibleDeny = true
+			hasDeny = true
 		}
 	}
 
 	// Deny rule first: a veto wins ties, the safe direction.
-	if policy.DenyVeto && hasEligibleDeny {
+	if policy.DenyVeto && hasDeny {
 		return DecisionDenied
 	}
 	if approvers >= n {
@@ -149,7 +151,7 @@ func ApprovingOperators(policy ApprovalPolicy, votes []store.Vote) []string {
 	}
 	out := make([]string, 0, len(order))
 	for _, operator := range order {
-		if !policy.AllowSelfApprove && policy.Requester != "" && operator == policy.Requester {
+		if !policy.AllowSelfApprove && policy.ownVote(operator) {
 			continue
 		}
 		if seen[operator] == store.DecisionApprove {

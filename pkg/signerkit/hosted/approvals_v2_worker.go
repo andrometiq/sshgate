@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
@@ -116,12 +117,12 @@ func (e *ApprovalV2Engine) Run(ctx context.Context) error {
 			hasLoggedMetrics = true
 		}
 		if e.config.Settings.MaxAge == 0 && (!hasWarned || now.Elapsed-warned >= time.Hour) {
-			full, err := e.rowCeiling(ctx)
+			warning, err := e.rowCeilingWarning(ctx)
 			if err != nil && ctx.Err() == nil {
 				e.config.Logger.Printf("approval ceiling check: %v", err)
 			}
-			if err == nil && full {
-				e.config.Logger.Print("approval row ceiling: raise --approval-max-rows or set --approval-max-age")
+			if err == nil && warning != "" {
+				e.config.Logger.Print(warning)
 				warned = now.Elapsed
 				hasWarned = true
 			}
@@ -134,9 +135,27 @@ func (e *ApprovalV2Engine) Run(ctx context.Context) error {
 	}
 }
 
-func (e *ApprovalV2Engine) rowCeiling(ctx context.Context) (bool, error) {
-	counts, err := e.approvalCounts(ctx)
-	return counts.All >= e.config.MaxRows, err
+// rowCeilingWarning is the warning that new requests are or will be refused
+// because no rows are left, with the clients that have used up their share.
+func (e *ApprovalV2Engine) rowCeilingWarning(ctx context.Context) (string, error) {
+	tx, err := e.config.Store.BeginV2(ctx)
+	if err != nil {
+		return "", approvalReadError(err)
+	}
+	defer tx.Rollback()
+	counts, err := e.config.Store.CountV2(ctx, tx)
+	if err != nil {
+		return "", approvalTransactionError(err)
+	}
+	clients, err := e.clientsAtShare(ctx, tx)
+	if err != nil || counts.All < e.config.MaxRows && len(clients) == 0 {
+		return "", err
+	}
+	warning := "approval row ceiling: raise --approval-max-rows or set --approval-max-age"
+	if len(clients) > 0 {
+		warning += "; no share left: " + strings.Join(clients, ", ")
+	}
+	return warning, nil
 }
 
 func (e *ApprovalV2Engine) reconcile(ctx context.Context) error {
@@ -155,6 +174,10 @@ func (e *ApprovalV2Engine) reconcile(ctx context.Context) error {
 		}
 	}
 	if err := e.expireLegacy(ctx); err != nil {
+		result = errors.Join(result, err)
+	}
+	// Last, so that an overdue request is expired and not canceled.
+	if err := e.endRevokedClients(ctx); err != nil {
 		result = errors.Join(result, err)
 	}
 	return result
@@ -192,18 +215,23 @@ func (e *ApprovalV2Engine) reconcileRow(ctx context.Context, key sqlitestore.V2K
 	return err
 }
 
-// A concurrent reclaimer may already have made room. Judge pressure under the
-// same writer lock as the deletion/shedding, rather than using the earlier count.
+// A concurrent reclaimer may already have made room, or the shares may have
+// grown. Judge pressure under the same writer lock as the deletion/shedding,
+// rather than using the earlier count. The row's client must have no room left
+// in its share; and either it asks for room itself, or the total is at the
+// ceiling.
 func (e *ApprovalV2Engine) reclaim(ctx context.Context, key sqlitestore.V2Key, remove, pressure bool) (ap.R1, ap.Answer, error) {
 	return e.transact(ctx, key, func(tx *sql.Tx, _ *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
 		if pressure {
-			counts, err := e.config.Store.CountV2(ctx, tx)
+			room, err := e.rowRoom(ctx, tx, key.ClientID)
 			if err != nil {
-				return nil, ap.Inputs{}, approvalTransactionError(err)
+				return nil, ap.Inputs{}, err
 			}
-			pressure = counts.Full >= e.config.MaxFullRows
+			caller, _ := machineCallerFromContext(ctx)
+			own := caller.Client == key.ClientID
+			pressure = room.ownFull && (own || room.full)
 			if remove {
-				pressure = counts.All >= e.config.MaxRows
+				pressure = room.ownRows && (own || room.rows)
 			}
 		}
 		if remove {
@@ -215,7 +243,7 @@ func (e *ApprovalV2Engine) reclaim(ctx context.Context, key sqlitestore.V2Key, r
 
 // X5 applies due Clock facts before the final quota count. Pressure candidates
 // are oldest first; every candidate is re-read and judged by Apply in its own tx.
-func (e *ApprovalV2Engine) reclaimForSubmit(ctx context.Context) error {
+func (e *ApprovalV2Engine) reclaimForSubmit(ctx context.Context, client string) error {
 	due, err := e.approvalKeys(ctx, `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE next_due_at<=? ORDER BY client_id,sub_principal,request_id`, e.now().Wall.Unix())
 	if err != nil {
 		return err
@@ -226,30 +254,16 @@ func (e *ApprovalV2Engine) reclaimForSubmit(ctx context.Context) error {
 			return err
 		}
 	}
-	counts, err := e.approvalCounts(ctx)
-	if err != nil {
-		return err
-	}
-	full, all := counts.Full >= e.config.MaxFullRows, counts.All >= e.config.MaxRows
-	if !full && !all {
-		return nil
-	}
-	keys, err := e.approvalKeys(ctx, `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE decided_at IS NOT NULL AND ((? AND shed=0) OR ?) ORDER BY decided_at,client_id,sub_principal,request_id`, full, all && e.config.Settings.MaxAge > 0)
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
-		if !full && !all {
-			break
+	// Whole rows first, as each frees its details too.
+	for _, wholeRows := range []bool{true, false} {
+		if wholeRows && e.config.Settings.MaxAge == 0 {
+			continue
 		}
-		if err := e.reconcileRow(ctx, key, full, all); err != nil && !isMissingApproval(err) {
-			return err
+		for _, own := range []bool{true, false} {
+			if err := e.makeRoom(ctx, client, wholeRows, own); err != nil {
+				return err
+			}
 		}
-		counts, err = e.approvalCounts(ctx)
-		if err != nil {
-			return err
-		}
-		full, all = counts.Full >= e.config.MaxFullRows, counts.All >= e.config.MaxRows
 	}
 	return nil
 }
@@ -257,19 +271,6 @@ func (e *ApprovalV2Engine) reclaimForSubmit(ctx context.Context) error {
 func isMissingApproval(err error) bool {
 	var coded *ap.CodeError
 	return errors.As(err, &coded) && coded.Code == ap.CodeNotFound
-}
-
-func (e *ApprovalV2Engine) approvalCounts(ctx context.Context) (sqlitestore.V2Counts, error) {
-	tx, err := e.config.Store.BeginV2(ctx)
-	if err != nil {
-		return sqlitestore.V2Counts{}, approvalReadError(err)
-	}
-	defer tx.Rollback()
-	counts, err := e.config.Store.CountV2(ctx, tx)
-	if err != nil {
-		return counts, approvalTransactionError(err)
-	}
-	return counts, nil
 }
 
 func (e *ApprovalV2Engine) runFlusher(ctx context.Context) {

@@ -196,10 +196,10 @@ func TestApprovalHTTPLimiter(t *testing.T) {
 	s, _, db := approvalHTTPFixture(t)
 	// Neither v1 bucket consumes the approvals budget.
 	for i := 0; i < 120; i++ {
-		s.machineSubmitLimit.allow(120)
+		s.machineSubmitLimit.allow("client", 120)
 	}
 	for i := 0; i < 600; i++ {
-		s.machinePollLimit.allow(600)
+		s.machinePollLimit.allow("client", 600)
 	}
 	for i := 0; i < 600; i++ {
 		approvalHTTPError(t, approvalHTTPRequest(s, "GET", aw.HostedRoot+"/"+statetest.ID(1), nil), ap.CodeNotFound)

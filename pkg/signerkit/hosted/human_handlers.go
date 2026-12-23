@@ -44,7 +44,7 @@ import (
 // planes and they never cross:
 //
 //   - the MACHINE plane (/v1/sign, /v1/poll, /healthz) is gated by the
-//     bearer APIKey via withAuth. It is BYTE-FROZEN (the wire contract in
+//     bearer token of a machine via withAuth. It is BYTE-FROZEN (the wire contract in
 //     src/signer/backend/hosted.go) and Phase E does not touch it.
 //   - the HUMAN plane (/auth/*, /ui/*) is gated by a server-side session
 //     via withSession. The bearer key is NEVER accepted here; a UI
@@ -1356,12 +1356,15 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 	if isV2 {
 		// Probe with Apply under the writer lock, but commit only Clock or a refusal.
 		// A replay with a valid view belongs to step 7, after step-up.
-		checked, answer, err := engine.transact(ctx, row.Key, func(_ *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
+		checked, answer, err := engine.transact(ctx, row.Key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
 			if before == nil {
 				return nil, ap.Inputs{}, &ap.CodeError{Code: ap.CodeNotFound}
 			}
 			inputs := ap.Inputs{Epoch: engine.epoch, Settings: engine.config.Settings}
 			probe := vote
+			if err := engine.setOwner(ctx, tx, row.Key.ClientID, &probe.Flags); err != nil {
+				return nil, ap.Inputs{}, err
+			}
 			probe.Hosted = &ap.HostedTap{Refusal: h.verifyVoteChallenge(ctx, binding, req.Challenge, now.Wall), PlanHash: binding.PlanHash, Revision: binding.AssistRevision, Digest: binding.AssistDigest, Actions: binding.AllowedActions}
 			_, answer := ap.Apply(before, probe, now, inputs)
 			after, _ := ap.Apply(before, ap.Tick{}, now, inputs)
@@ -1431,6 +1434,9 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 			}
 			if err != nil {
 				return nil, ap.Inputs{}, approvalTransactionError(err)
+			}
+			if err := engine.setOwner(ctx, tx, row.Key.ClientID, &vote.Flags); err != nil {
+				return nil, ap.Inputs{}, err
 			}
 			vote.Hosted.Refusal = h.verifyVoteChallenge(ctx, binding, req.Challenge, now.Wall)
 			return vote, ap.Inputs{}, nil

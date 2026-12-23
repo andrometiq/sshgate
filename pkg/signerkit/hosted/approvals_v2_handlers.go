@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
 )
@@ -25,18 +26,25 @@ func (s *Server) AttachApprovals(engine *ApprovalV2Engine) error {
 	if s.approvalsMachine != nil {
 		return errors.New("hosted: approvals already attached")
 	}
-	limiter := &machineRateLimiter{}
+	if s.machineClients != nil && engine.config.MachineClients != s.machineClients {
+		return ErrMachineClientsStore
+	}
+	limiter := &clientRateLimiter{}
 	s.approvalsMachine = s.withAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		kind, id := approvalRoute(r)
 		if kind == "" {
 			writeApprovalResponse(w, aw.KindGet, aw.ErrorResponse(ap.CodeNotFound, ""))
 			return
 		}
-		if !limiter.allow(600) {
+		if client, _ := machinePrincipalFromContext(r.Context()); !limiter.allow(client, 600) {
 			writeApprovalResponse(w, kind, aw.ErrorResponse(ap.CodeBusy, ""))
 			return
 		}
 		response, err := s.dispatchApprovalHTTP(r, engine, kind, id)
+		if errors.Is(err, store.ErrClientRevoked) {
+			s.writeCallerError(w, err)
+			return
+		}
 		if err != nil {
 			code := ap.CodeStorageUncertain
 			var coded *ap.CodeError
@@ -168,6 +176,9 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 	case aw.HostedWaitBody:
 		result, waitErr := engine.WaitMany(r.Context(), client, body.RequesterSub, body.RequestIDs, time.Duration(body.WaitSeconds)*time.Second)
 		response.Summaries, err = result.Summaries, waitErr
+		if callerErr := s.recheckCaller(r.Context()); callerErr != nil {
+			return response, callerErr
+		}
 	case aw.HostedClaimBody:
 		key.SubPrincipal = body.RequesterSub
 		token, _ := hex.DecodeString(body.ClaimToken) // The wire decoder validated the token.

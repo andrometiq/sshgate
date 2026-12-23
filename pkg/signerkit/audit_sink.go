@@ -63,7 +63,8 @@ type DurableAuditSink interface {
 // an incoming hosted sign request on the machine plane, before any human has
 // voted; RequestID, HostKeyFP, and Command carry that request. A non-empty
 // Lifecycle starting with "approval-" is an approval lifecycle event;
-// "legacy-expired" and "legacy-canceled" carry terminal vote evidence in LegacyExpiry. Other
+// "legacy-expired" and "legacy-canceled" carry terminal vote evidence in LegacyExpiry;
+// one starting with "client-" is a change of the machine client in MachineClient. Other
 // non-empty values are custody transitions ("lock", "unlock", or "rotate"); Reason and
 // Operator carry the authorization context and the request fields are empty.
 // Existing AuditSink implementations that only understand hosted calls remain
@@ -96,6 +97,16 @@ type AuditCall struct {
 	Recovery     *AuditRecoveryMetadata      `json:"recovery,omitempty"`
 	Approval     *approvalplan.AuditMetadata `json:"approval,omitempty"`
 	LegacyExpiry *LegacyExpiryAuditMetadata  `json:"legacy_expiry,omitempty"`
+	// MachineClient is non-nil only for the "client-" lifecycle events.
+	MachineClient *MachineClientAudit `json:"machine_client,omitempty"`
+}
+
+// MachineClientAudit names the machine client that an event is about, and its
+// owner, empty for none.
+type MachineClientAudit struct {
+	EventKey string `json:"event_key"`
+	ID       string `json:"id"`
+	Owner    string `json:"owner"`
 }
 
 // LegacyExpiryAuditMetadata snapshots terminal evidence, including unaudited votes.
