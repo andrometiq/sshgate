@@ -57,6 +57,7 @@ var mutationRouteGuards = map[string]routeGuard{
 	"POST /ui/v2/request/{handle}/deny":            guardStepUp,
 	"POST /ui/v2/request/{handle}/cancel":          guardStepUp,
 	"POST /ui/v2/request/{handle}/revoke":          guardStepUp,
+	"POST /ui/clients/{id}/revoke":                 guardStepUp,
 	"POST /ui/v2/deny-all/snapshot":                guardChallenge,
 	"POST /ui/v2/deny-all/confirm":                 guardStepUp,
 	"POST /ui/policy/requests/{review_id}/approve": guardStepUp,
@@ -203,6 +204,7 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "closure.db"), lockoutStart())
 	h.admin()
 	h.user("id-op", "op")
+	h.attachClients()
 	operator, admin := h.session("id-op"), h.session("root")
 	// Register a real passkey for operator so stepup/begin returns 200 and
 	// credentials/{id}/delete reaches its step-up gate on a real credential.
@@ -289,6 +291,7 @@ func TestHumanMutationRoutesAllTakeStepUp(t *testing.T) {
 		"POST /ui/v2/request/{handle}/deny":           post(operator, v2Path+"/deny", v2Vote),
 		"POST /ui/v2/request/{handle}/cancel":         post(admin, v2Path+"/cancel", map[string]string{"plan_hash": record.Record.Header.PlanHash}),
 		"POST /ui/v2/request/{handle}/revoke":         post(operator, "/ui/v2/request/"+liveRecord.RecordHandle+"/revoke", map[string]string{}),
+		"POST /ui/clients/{id}/revoke":                post(operator, "/ui/clients/laptop/revoke", map[string]string{}),
 		"POST /ui/v2/deny-all/confirm":                post(admin, "/ui/v2/deny-all/confirm", map[string]string{"snapshot_id": denyAllSnap.SnapshotID, "challenge": denyAllSnap.Challenge}),
 	}
 	for _, decision := range []string{"approve", "deny"} {

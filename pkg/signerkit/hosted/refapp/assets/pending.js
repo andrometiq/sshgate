@@ -318,7 +318,7 @@ function renderLiveList(items) {
     card.appendChild(el('div', {class: 'meta', text: parts.join(' · ')}));
     card.appendChild(el('div', {
       class: 'meta',
-      text: 'approved by ' + String(item.decided_by || '—') + ' · ' + fmtTime(item.decided_at),
+      text: (item.requester ? 'from ' + String(item.requester) + ' · ' : '') + 'approved by ' + String(item.decided_by || '—') + ' · ' + fmtTime(item.decided_at),
     }));
     if (item.headline) {
       card.appendChild(el('div', {class: 'mono', text: String(item.headline)}));

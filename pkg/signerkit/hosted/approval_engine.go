@@ -157,12 +157,15 @@ func (e *ApprovalEngine) SubmitVote(
 		return VoteOutcome{}, ErrAlreadyResolved
 	}
 
-	owner := ""
-	if e.MachineClients != nil {
-		if owner, err = e.MachineClients.MachineClientOwner(ctx, nil, req.ClientID); err != nil {
-			return VoteOutcome{}, fmt.Errorf("read the machine's owner: %w", err)
-		}
+	// The machine-plane bearer identity stored with the request is the only
+	// authoritative requester. Never trust a caller-supplied policy.Requester:
+	// doing so lets route wiring accidentally disable the self-approval ban.
+	effPolicy, err := e.policyFor(ctx, policy, req.ClientID)
+	if err != nil {
+		return VoteOutcome{}, err
 	}
+	// The request's stored N, not whatever was passed in policy.
+	effPolicy.RequiredApprovals = req.RequiredApprovals
 
 	// Claim the immutable vote before touching the external audit sink. The
 	// store persists it as unaudited and hides it from ListVotes until the
@@ -209,16 +212,7 @@ func (e *ApprovalEngine) SubmitVote(
 		}
 	}
 
-	// Recompute the decision over the FULL vote set, using the request's
-	// stored N (not whatever was passed in policy).
-	effPolicy := policy
-	effPolicy.RequiredApprovals = req.RequiredApprovals
-	// The machine-plane bearer identity stored with the request is the only
-	// authoritative requester. Never trust a caller-supplied policy.Requester:
-	// doing so lets route wiring accidentally disable the self-approval ban.
-	effPolicy.Requester = req.ClientID
-	effPolicy.Owner = owner
-
+	// Recompute the decision over the FULL vote set.
 	voteRows, err := e.Store.ListVotes(ctx, requestID)
 	if err != nil {
 		return VoteOutcome{}, fmt.Errorf("list votes: %w", err)
@@ -243,6 +237,21 @@ func (e *ApprovalEngine) SubmitVote(
 	default:
 		return VoteOutcome{Decision: DecisionPending, Flipped: false}, nil
 	}
+}
+
+// policyFor returns policy with the people whose approval doesn't count for the
+// requests of client: the operator with its name, and its owner.
+func (e *ApprovalEngine) policyFor(ctx context.Context, policy ApprovalPolicy, client string) (ApprovalPolicy, error) {
+	policy.Requester, policy.Owner = client, ""
+	if e == nil || e.MachineClients == nil {
+		return policy, nil
+	}
+	owner, err := e.MachineClients.MachineClientOwner(ctx, nil, client)
+	if err != nil {
+		return ApprovalPolicy{}, fmt.Errorf("read the machine's owner: %w", err)
+	}
+	policy.Owner = owner
+	return policy, nil
 }
 
 // persistedOutcome prevents a losing approve-vs-deny racer from reporting a

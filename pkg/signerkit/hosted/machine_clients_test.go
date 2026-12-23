@@ -236,8 +236,7 @@ func reportBody(t *testing.T, claim ap.Claim) []byte {
 		Report: aw.Report{ReportSequence: 1, Steps: report.Steps, Class: report.Class, ExecutedOrdinals: report.ExecutedOrdinals, Partial: report.Partial, ResultDigest: report.ResultDigest}})
 }
 
-// vote sends operator's vote through the page's route, with a session.
-func (f machineFixture) vote(t *testing.T, operator, decision, path string, binding ap.ChallengeBinding, expires time.Time) *httptest.ResponseRecorder {
+func (f machineFixture) session(t *testing.T, operator string) *store.Session {
 	t.Helper()
 	ctx := context.Background()
 	// The store compares sessions with the real time, the server with the clock's.
@@ -247,7 +246,14 @@ func (f machineFixture) vote(t *testing.T, operator, decision, path string, bind
 			t.Fatal(err)
 		}
 	}
-	challenge, err := f.s.Human.issueVoteChallenge(context.WithValue(ctx, voteSessionContextKey{}, voteSession{ID: session.ID, ExpiresAt: session.ExpiresAt}), binding, expires)
+	return session
+}
+
+// vote sends operator's vote through the page's route, with a session.
+func (f machineFixture) vote(t *testing.T, operator, decision, path string, binding ap.ChallengeBinding, expires time.Time) *httptest.ResponseRecorder {
+	t.Helper()
+	session := f.session(t, operator)
+	challenge, err := f.s.Human.issueVoteChallenge(context.WithValue(context.Background(), voteSessionContextKey{}, voteSession{ID: session.ID, ExpiresAt: session.ExpiresAt}), binding, expires)
 	if err != nil {
 		t.Fatal(err)
 	}

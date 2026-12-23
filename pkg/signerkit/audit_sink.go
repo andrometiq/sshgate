@@ -61,7 +61,7 @@ type DurableAuditSink interface {
 
 // AuditCall is a backwards-compatible discriminated union. Lifecycle == "" is
 // an incoming hosted sign request on the machine plane, before any human has
-// voted; RequestID, HostKeyFP, and Command carry that request. A non-empty
+// voted; RequestID, ClientID, HostKeyFP, and Command carry that request. A non-empty
 // Lifecycle starting with "approval-" is an approval lifecycle event;
 // "legacy-expired" and "legacy-canceled" carry terminal vote evidence in LegacyExpiry;
 // one starting with "client-" is a change of the machine client in MachineClient. Other
@@ -72,8 +72,10 @@ type DurableAuditSink interface {
 type AuditCall struct {
 	Time      time.Time `json:"time"`
 	RequestID string    `json:"request_id,omitempty"`
-	HostKeyFP string    `json:"host_key_fp,omitempty"`
-	Command   string    `json:"command,omitempty"`
+	// ClientID is the machine that asked, as the signer stored it.
+	ClientID  string `json:"client_id,omitempty"`
+	HostKeyFP string `json:"host_key_fp,omitempty"`
+	Command   string `json:"command,omitempty"`
 	// CommandSHA256 is the hosted submission fingerprint. Production callers
 	// use it instead of Command so command-embedded secrets never reach the
 	// append-only system journal.

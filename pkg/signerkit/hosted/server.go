@@ -219,6 +219,7 @@ func (s *Server) AttachHuman(h *HumanAPI) {
 		panic("hosted: AttachHuman: RequiredApprovals must be greater than zero")
 	}
 	h.ordinaryEngine = s.currentOrdinaryEngine
+	h.policyRequester = s.policyRequester
 	h.voteMACKey = &s.voteMACKey
 	h.logger = s.Logger
 	s.Human = h

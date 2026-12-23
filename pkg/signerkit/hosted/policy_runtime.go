@@ -73,6 +73,17 @@ func (server *Server) AttachPolicy(config *PolicyAPIConfig) error {
 	return nil
 }
 
+// policyRequester names the one client that may make policy requests, "" while
+// the policy plane isn't mounted.
+func (server *Server) policyRequester() string {
+	server.policyMu.Lock()
+	defer server.policyMu.Unlock()
+	if server.policy == nil {
+		return ""
+	}
+	return server.MachineClientID
+}
+
 func (server *Server) policyMachineDispatch(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Cache-Control", "no-store")

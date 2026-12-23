@@ -120,6 +120,12 @@ lines omit dates; tagged releases carry ISO dates.
   - **`--add-client`, `--rotate-client` and `--list-clients`** on
     `sshgate-signer-server`. A new key is printed once, on stdout only. Start-up
     warns when a machine's owner leaves too few operators to approve for it.
+  - **The new page "Clients" lists the machines, and any operator or admin can
+    revoke one there,** always with a fresh code or passkey. A revoked machine is
+    locked out at once and its open requests end; it can't be undone.
+  - **The machine's name is also shown** on live approvals, on the audit page's
+    v2 rows and in the audit log's v1 submits (`client_id`). The page of a request
+    tells the machine's owner that only their deny counts.
   - The steps are in `src/signer-server/README.md`, "One key per machine".
 
 ### Upgrade & Compatibility

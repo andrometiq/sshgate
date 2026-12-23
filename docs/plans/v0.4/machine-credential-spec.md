@@ -1,6 +1,6 @@
 # v0.4 slice 3, machine credential spec: one key per machine on the hosted signer
 
-Status: M1 to M4 built, the rest is spec; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It
+Status: M1 to M5 built, M6 is spec; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It
 lands first and takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`,
 `sqlitestore/`, `policystore/`, `store/` are in `pkg/signerkit/`, `approvalplan/` and `approvalwire/` in `src/`;
 `main.go` is in `src/signer-server/cmd/sshgate-signer-server/`; `deploy.sh` and `README.md` are that program's.
@@ -67,7 +67,8 @@ SQL can't know the key, so `hosted.New` does the import at each start, in one tr
   `TestWaitsCheckAgain`, `TestAuditOwnRequestsOnly`, `TestSameUIDTwoClients`, `TestLimitsPerClient`.
 ### 4.2 Programs that embed `hosted`, and the policy plane
 - `Config.MachineClients` is new; the shipped program sets it to its database. **Nil means today's behaviour,** except
-  that every deny counts and the page shows its hint (section 5). `APIKey` and `MachineClientID` keep their meaning.
+  that every deny counts and the page shows its hint (section 5) to the operator with the client's name. The two routes
+  of 7.1 then answer 404. `APIKey` and `MachineClientID` keep their meaning.
 - **It must be the database behind the rest,** as the checks inside the transactions look there. `hosted.New` refuses
   one that isn't the same `*DB` as `Store` (so also a wrapped store), `StartApprovals` one that isn't its `database`,
   and `AttachApprovals` an engine that doesn't have the same one: each with `ErrMachineClientsStore`.
@@ -110,7 +111,8 @@ All share 4096 requests with details and 200,000 rows, so one stolen token could
 - **The page says it,** or they would spend their one vote. Both detail answers carry `viewer_approval_ignored` for
   these two, unless self-approval is allowed. `request.js` then disables Approve and says: `This is your own machine.
   Another operator must approve; you can deny.` `buildTally` (`hosted/human_handlers.go:885-908`) counts approvals with
-  `ApprovingOperators`, so "1 of 2" leaves such a vote out.
+  `ApprovingOperators`, so "1 of 2" leaves such a vote out, in the list and on the page; the voters still show it. When
+  the owner can't be read, the detail answers are 500 and the list shows no count.
 - Tests: `TestVoteRoomWithOwner`, `TestOwnerApprovalDoesNotCount` and `TestOwnerDenyCounts` (v1 and v2, owner and same
   name, `decided_by`, a second machine, an old request), `TestOwnerReadFailureRefusesVote` (v1, v2, `Vote`),
   `TestOwnerNeverLoosens` (random votes), `TestLocalVotesUnchanged`, `TestOwnVoteHint` (v1, v2, both counts),
@@ -150,7 +152,9 @@ Beside `--clear-totp-lock` (`main.go:131,249-257`), run as the service account, 
   Session, Origin, rate by `withSessionAuthLimit`; the role read in the transaction (`:1967`). Else 404, 409
   `already_revoked`.
 - **It always needs a fresh code or passkey** (`requireFactorStepUp`, `:332-362`), also without `--require-step-up`. A
-  cancel's five-minute grace doesn't cover it: a stolen session could lock out every machine. Role and state come first.
+  cancel's five-minute grace doesn't cover it: a stolen session could lock out every machine. Role and state come first,
+  so a refusal by them spends no code, and are checked again in the transaction. A busy database answers 503, and the
+  text says whether the code is spent, as for votes.
 - The confirm text: `Revoke bob-laptop? It is locked out at once and its 3 open requests end. This can't be undone.` For
   the configured client, with the policy plane mounted: `Policy requests end for good: only this client can make them.`
 - The page can't add, rotate or un-revoke. A machine's token opens no `/ui` route: they need a session cookie.

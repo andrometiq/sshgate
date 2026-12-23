@@ -82,10 +82,9 @@ documented in
 
 The local and hosted signers use the same signer core. The hosted signer is the
 approval surface for the current Tier 3 foundation; its policy-authority
-corrections are release blockers, while hosted Telegram, per-client
-credentials, grants, secret reveal, and transfer are intentionally deferred or
-fail closed as documented in the [roadmap](ROADMAP.md) and hosted guide. For
-command approvals, Tier 3 also provides v0.4 signer live control: sign-at-pickup
+corrections are release blockers, while hosted Telegram, grants, secret
+reveal, and transfer are intentionally deferred or fail closed as documented in
+the [roadmap](ROADMAP.md) and hosted guide. For command approvals, Tier 3 also provides v0.4 signer live control: sign-at-pickup
 within the 60 s pickup window (with bounded pre-minting), a shorter-validity
 selector on pickup review pages (`15` / `30` / `60` / `120` s presets; deciding
 quorum minimum), `/ui/live` listing live approved requests, and

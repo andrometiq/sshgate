@@ -325,6 +325,22 @@ func TestPlaneSeparation(t *testing.T) {
 		}
 	}
 
+	// Nor may it list or revoke the machines, its own one included.
+	for _, route := range []string{"GET /ui/clients", "POST /ui/clients/client-1/revoke"} {
+		method, path, _ := strings.Cut(route, " ")
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("bearer->%s: %v", route, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("bearer key accepted on %s: status %d; want 401", route, resp.StatusCode)
+		}
+	}
+
 	// Direction 2: a UI session must NOT authenticate a machine-plane
 	// route. We log in (obtaining a session cookie) and replay that cookie
 	// against /v1/sign and /v1/poll — both must 401 (the bearer-gated

@@ -69,6 +69,11 @@ func (p ApprovalPolicy) ownVote(operator string) bool {
 	return operator != "" && (operator == p.Requester || operator == p.Owner)
 }
 
+// ignoresApproval reports whether an approval from operator doesn't count.
+func (p ApprovalPolicy) ignoresApproval(operator string) bool {
+	return !p.AllowSelfApprove && p.ownVote(operator)
+}
+
 // Decide computes the decision for a request from its policy and the
 // full vote set. It is pure and deterministic: same inputs -> same
 // output, no clock, no randomness, no I/O.
@@ -115,7 +120,7 @@ func Decide(policy ApprovalPolicy, votes []store.Vote) ApprovalDecision {
 	for operator, decision := range seen {
 		switch decision {
 		case store.DecisionApprove:
-			if policy.AllowSelfApprove || !policy.ownVote(operator) {
+			if !policy.ignoresApproval(operator) {
 				approvers++
 			}
 		case store.DecisionDeny:
@@ -151,7 +156,7 @@ func ApprovingOperators(policy ApprovalPolicy, votes []store.Vote) []string {
 	}
 	out := make([]string, 0, len(order))
 	for _, operator := range order {
-		if !policy.AllowSelfApprove && policy.ownVote(operator) {
+		if policy.ignoresApproval(operator) {
 			continue
 		}
 		if seen[operator] == store.DecisionApprove {

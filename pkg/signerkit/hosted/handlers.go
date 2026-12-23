@@ -218,6 +218,7 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 		if err := s.Signer.Call(r.Context(), signerkit.AuditCall{
 			Time:           time.Now().UTC(),
 			RequestID:      rid,
+			ClientID:       client,
 			CommandsSHA256: hex.EncodeToString(commandsHash[:]),
 			CommandCount:   len(req.Commands),
 			HostKeyFPs:     hostFPs,

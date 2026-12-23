@@ -156,6 +156,7 @@ The commands run on the server as the service account, and the service may go on
 - The owner must be an operator: for a shared machine, the person responsible for it. The owner can't be changed later.
 - A name can't be the name of an operator, an admin or another machine, in upper or lower case, and can never be used again.
 - `--rotate-client` stops the old key at once. The machine's open requests stay and work with the new key. For a stolen machine that isn't enough: revoke it, which also ends its requests.
+- **To revoke a machine,** open the page "Clients" (`/clients.html`) as any operator or admin, not only as its owner. It always needs a fresh code or passkey. The machine is locked out at once, its open requests end within seconds, and it can't be undone: a machine that comes back gets a new name. Signatures it already holds work until they end, at most 330 seconds. Revoking the first machine also ends permanent-policy requests on this server for good.
 - Start-up warns when a machine's owner leaves too few operators to approve its requests.
 
 To bring a key onto a machine, add the machine on the server, then run these lines **on the machine**. They make a fresh key, and the one that `--add-client` printed is never copied. `SIGNER` is this server and `KEYFILE` is `api_key_file` in the machine's signer configuration.
@@ -178,7 +179,7 @@ Open requests stay with the first machine. Until the last step, start-up and `--
 
 **The key file.** `api-key.txt` is read at each start. As long as its content doesn't change, the machine's own key counts, also one made by `--rotate-client`. A new content becomes the first machine's key at the next restart; a key that was ever used before is refused.
 
-**Going back and restored copies.** An older program refuses the upgraded database: stop the service, put back the copy from before the upgrade, then start the old program. It knows only the key in `api-key.txt`, so put a new one there first if the shared key was rotated out. Any restored copy brings back old keys and revoked machines: list the machines, then revoke or rotate again. If a copy of the database leaks, end all sessions and replace every account's TOTP factor.
+**Going back and restored copies.** An older program refuses the upgraded database: stop the service, put back the copy from before the upgrade, then start the old program. It knows only the key in `api-key.txt`, so put a new one there first if the shared key was rotated out. Any restored copy brings back old keys and revoked machines: open the page "Clients", then revoke or rotate again. If a copy of the database leaks, end all sessions and replace every account's TOTP factor.
 
 ## Offline policy maintenance
 
@@ -382,9 +383,10 @@ record erases the signer's copy (`signer_copy_erased`; delivered envelopes
 remain admissible at the offline gate until `exp` + 30 s skew). With
 `--require-step-up` (the installer's default) both cancel and revoke need a
 fresh TOTP or passkey proof, as a vote does, and one proof covers that session's
-cancels and revokes for the next five minutes (no-op checks for unknown or
+cancels and revokes of requests for the next five minutes (no-op checks for unknown or
 already-not-live records run first so they spend no code); a restart ends that
-window. A
+window. Revoking a machine always needs its own fresh proof, whatever
+`--require-step-up` says. A
 cancel or revoke then depends on the server clock and on the account's code
 bucket: with
 the clock off by more than about 90 seconds, or the bucket empty, no cancel or

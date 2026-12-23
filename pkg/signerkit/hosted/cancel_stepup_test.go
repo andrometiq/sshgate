@@ -81,7 +81,7 @@ func (h *cancelStepUpHarness) legacyRow(status store.Status, expires time.Time) 
 	h.t.Helper()
 	h.legacy++
 	id := fmt.Sprintf("r-cancel-%d", h.legacy)
-	if err := h.db.Insert(context.Background(), &store.Request{RequestID: id, ClientID: "client-1", Status: status,
+	if err := h.db.Insert(context.Background(), &store.Request{RequestID: id, ClientID: "client-1", ClientTokenSHA256: tokenSHA256("test-key"), Status: status,
 		Commands: []byte(`[{"server":"web","cmd":"true","ttl_seconds":60}]`), CreatedAt: h.now, ExpiresAt: &expires, RequiredApprovals: 1}); err != nil {
 		h.t.Fatal(err)
 	}
