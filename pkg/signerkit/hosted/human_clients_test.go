@@ -114,7 +114,7 @@ func TestUIClientsList(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := h.now.Format(time.RFC3339)
-	want := `[{"id":"client-1","owner":"","created_at":"` + at + `","token_at":"` + at + `","open_requests":0,"notice":"client-1 still uses the first key: everyone who holds it counts as this client, and other people can approve their own requests. Give each machine its own, then rotate this one."},` +
+	want := `[{"id":"client-1","owner":"","created_at":"` + at + `","token_at":"` + at + `","open_requests":0,"notice":"client-1 uses the key in the key file. Other machines that have that key count as this client, and other people can approve their own requests. If any do, give each its own key, then rotate this one."},` +
 		`{"id":"desk","owner":"operator","created_at":"` + at + `","token_at":"` + at + `","open_requests":0,"revoked_at":"` + at + `","revoked_by":"root"},` +
 		`{"id":"laptop","owner":"operator","created_at":"` + at + `","token_at":"` + at + `","open_requests":1}]`
 	list := func(session string) string {
@@ -141,7 +141,7 @@ func TestUIClientsList(t *testing.T) {
 
 	// Only with the policy plane does revoking the configured client end it.
 	h.srv.policy = &PolicyAPIConfig{}
-	if got := list(bob); strings.Count(got, `"policy_requester":true`) != 1 || !strings.Contains(got, `"open_requests":0,"policy_requester":true,"notice":"client-1 still`) {
+	if got := list(bob); strings.Count(got, `"policy_requester":true`) != 1 || !strings.Contains(got, `"open_requests":0,"policy_requester":true,"notice":"client-1 uses`) {
 		t.Errorf("with the policy plane: %s", got)
 	}
 	h.srv.policy = nil

@@ -306,8 +306,9 @@ fi
 
 log "done."
 log ""
-log "API key of the first machine, '${MACHINE_CLIENT_ID}' (for that machine only):"
+log "First key of '${MACHINE_CLIENT_ID}' (for that machine only):"
 log "  ${API_KEY_FILE}"
+log "  If '${MACHINE_CLIENT_ID}' was rotated since, its own key counts and this file is out of date."
 log "Every other machine gets its own key and an operator as its owner:"
 log "  sudo -u ${SERVICE_USER} ${INSTALL_DIR}/sshgate-signer-server --db ${DB_PATH} --add-client NAME --client-owner OPERATOR"
 log "  (README.md, One key per machine: how the key gets onto the machine)"

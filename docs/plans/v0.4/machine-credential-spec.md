@@ -44,9 +44,9 @@ SQL can't know the key, so `hosted.New` does the import at each start, in one tr
   **Where an owner is shown,** it is the stored one, else the operator with the client's name, else `no owner`.
 - Each start logs `machine clients: alice (owner alice, from the key file), ...`, the first 32 that aren't revoked and
   how many more. `hosted.New` writes this line, the text for a revoked NAME, the notice below (`FirstKeyNotice`) and
-  the warning of section 2. While a token is the key from the file, start-up, the page and `--list-clients` add:
-  `alice still uses the first key: everyone who holds it counts as this client, and other people can approve their own
-  requests. Give each machine its own, then rotate this one.`
+  the warning of section 2. While a token is the key in the key file, start-up, the page and `--list-clients` add:
+  `alice uses the key in the key file. Other machines that have that key count as this client, and other people can
+  approve their own requests. If any do, give each its own key, then rotate this one.`
 - The program's start-up only warns if a client's owner leaves too few voters (`sqlitestore/operators.go:89-107`,
   minus the owner).
 - Tests: `TestImport` (each line of the table and both texts; rotate, revoke, new name, same file; a rotation after line
@@ -93,6 +93,8 @@ All share 4096 requests with details and 200,000 rows, so one stolen token could
   transaction, and the total too, unless the row is the caller's own. A caller who is shut out by then sheds nothing.
 - **No rows are deleted for a share.** Today's deletion under pressure, only with `--approval-max-age` above 0, picks
   rows by the same rule. The hourly warning (`:118-129`) names each client that has reached its share of all rows.
+  `--add-client` also warns on stderr when adding a machine leaves any live client at its share of `--approval-max-rows`
+  (`no share left`) or over its share of `--approval-max-full-rows`.
 - Tests: `TestRowShare` (one at both ceilings, the other unharmed; after a revoke; alone), `TestShedRechecksShare`.
 
 ## 5. The owner and self-approval
@@ -272,6 +274,7 @@ MachineClientOwner(tx *sql.Tx, id string) (string, error) // the stored one; tx 
 ClientUseTx(tx *sql.Tx, id string) (ClientUse, error)
 OpenOfRevokedClients(limit int) ([]RevokedOpen, error) // limit for each of v2 pending, v2 approved, v1 pending
 OverShareV2(ceiling int64, full bool) ([]V2Key, error) // full: details; else all rows, for deletion
+ClientsAtRowShare(maxRows int64) ([]string, error); ClientsOverFullShare(maxFullRows int64) ([]string, error)
 RecentAuditByClient(client string, limit int) ([]*store.Request, error)
 type MachineClientAudit struct { EventKey, ID, Owner string } // signerkit; json event_key, id, owner
 type machineCaller struct { Client, TokenSHA256 string } // hosted, as the rest; the value in the request context

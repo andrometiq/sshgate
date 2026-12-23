@@ -20,8 +20,9 @@ import (
 
 // clientCommand is one of --add-client, --rotate-client and --list-clients.
 type clientCommand struct {
-	add, owner, rotate string
-	list               bool
+	add, owner, rotate   string
+	list                 bool
+	maxRows, maxFullRows int64
 }
 
 func (c clientCommand) requested() bool { return c.add != "" || c.rotate != "" || c.list }
@@ -89,7 +90,50 @@ The new key is on stdout, this one time. If it didn't go into a file on that mac
 %s
 SIGNER is this server. KEYFILE is api_key_file in the machine's signer configuration. Don't use ssh -t: it mixes these lines into the file.
 `, done, clientKeyLines(dbPath, name))
+	if command.add != "" {
+		warnClientsOverShare(ctx, db, command.maxRows, command.maxFullRows)
+	}
 	return nil
+}
+
+// warnClientsOverShare warns on stderr when adding a machine leaves any live
+// client at or over its smaller share of stored approval rows.
+func warnClientsOverShare(ctx context.Context, db *sqlitestore.DB, maxRows, maxFullRows int64) {
+	seen := map[string]bool{}
+	if maxRows > 0 {
+		if clients, err := db.ClientsAtRowShare(ctx, maxRows); err == nil && len(clients) > 0 {
+			for _, id := range clients {
+				seen[id] = true
+			}
+			fmt.Fprintf(log.Writer(), "warning: each added machine makes every share smaller. No share left of --approval-max-rows: %s. Raise --approval-max-rows or set --approval-max-age.\n", formatClientList(clients))
+		}
+	}
+	if maxFullRows > 0 {
+		if clients, err := db.ClientsOverFullShare(ctx, maxFullRows); err == nil && len(clients) > 0 {
+			var onlyFull []string
+			for _, id := range clients {
+				if !seen[id] {
+					onlyFull = append(onlyFull, id)
+				}
+			}
+			if len(onlyFull) > 0 {
+				fmt.Fprintf(log.Writer(), "warning: each added machine makes every share smaller. Over the share of --approval-max-full-rows: %s. Older request details will be shed sooner unless you raise --approval-max-full-rows.\n", formatClientList(onlyFull))
+			}
+		}
+	}
+}
+
+func formatClientList(clients []string) string {
+	limit := min(len(clients), ownerWarningsShown)
+	shown := make([]string, limit)
+	for i := range limit {
+		shown[i] = shownName(clients[i])
+	}
+	line := strings.Join(shown, ", ")
+	if len(clients) > limit {
+		line += fmt.Sprintf(" and %d more", len(clients)-limit)
+	}
+	return line
 }
 
 // shellWord matches what a shell on both ends of an ssh reads as one word.

@@ -28,7 +28,7 @@ type MachineClient struct {
 	RevokedAt *time.Time
 	// FromKeyFile: the client was taken from the signer's key file.
 	FromKeyFile bool
-	// FirstKey: its token still is the key from that file.
+	// FirstKey: its token is the key in that file.
 	FirstKey bool
 	// Open counts the requests that revoking the client would end.
 	Open int
@@ -478,6 +478,44 @@ func (s *DB) OverShareV2(ctx context.Context, ceiling int64, full bool) ([]V2Key
 		return nil, fmt.Errorf("approvals over a share: %w", err)
 	}
 	return keys, nil
+}
+
+// ClientsAtRowShare returns live clients that have reached or passed their
+// equal share of maxRows total v2 rows.
+func (s *DB) ClientsAtRowShare(ctx context.Context, maxRows int64) ([]string, error) {
+	return s.queryClientIDs(ctx, `SELECT c.id FROM machine_clients c WHERE c.revoked_at IS NULL
+		AND (SELECT count(*) FROM approvals_v2 a WHERE a.client_id = c.id) >=
+			max(1, ? / max(1, (SELECT count(*) FROM machine_clients WHERE revoked_at IS NULL)))
+		ORDER BY c.id`, maxRows)
+}
+
+// ClientsOverFullShare returns live clients that hold more than their equal
+// share of maxFullRows v2 rows with details.
+func (s *DB) ClientsOverFullShare(ctx context.Context, maxFullRows int64) ([]string, error) {
+	return s.queryClientIDs(ctx, `SELECT c.id FROM machine_clients c WHERE c.revoked_at IS NULL
+		AND (SELECT count(*) FROM approvals_v2 a INDEXED BY idx_approvals_v2_full WHERE a.shed = 0 AND a.client_id = c.id) >
+			max(1, ? / max(1, (SELECT count(*) FROM machine_clients WHERE revoked_at IS NULL)))
+		ORDER BY c.id`, maxFullRows)
+}
+
+func (s *DB) queryClientIDs(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("machine clients over share: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("machine clients over share: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("machine clients over share: %w", err)
+	}
+	return ids, nil
 }
 
 const recentAuditByClientSQL = `

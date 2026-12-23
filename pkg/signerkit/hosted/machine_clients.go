@@ -208,13 +208,13 @@ func machineClientsLine(clients []sqlitestore.MachineClient) string {
 	return line
 }
 
-// FirstKeyNotice is the text for a client whose token still is the key from the
-// key file, which every machine may hold, else "".
+// FirstKeyNotice is the text for a client whose token is the key in the key
+// file, else "".
 func FirstKeyNotice(client sqlitestore.MachineClient) string {
 	if !client.FirstKey || client.RevokedAt != nil {
 		return ""
 	}
-	return client.ID + " still uses the first key: everyone who holds it counts as this client, and other people can approve their own requests. Give each machine its own, then rotate this one."
+	return client.ID + " uses the key in the key file. Other machines that have that key count as this client, and other people can approve their own requests. If any do, give each its own key, then rotate this one."
 }
 
 // checkCaller returns store.ErrClientRevoked if the caller was revoked, or its

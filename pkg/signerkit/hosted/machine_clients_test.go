@@ -369,7 +369,7 @@ func TestImport(t *testing.T) {
 			s.start("client", "k1", "")
 			s.opens("k1", "client")
 			must(t, s.db.RotateMachineClient(ctx, "client", tokenSHA256("rotated"), now))
-			if out := s.start("client", "k1", ""); strings.Contains(out, "first key") {
+			if out := s.start("client", "k1", ""); strings.Contains(out, "uses the key in the key file") {
 				t.Errorf("notice after the rotation: %s", out)
 			}
 			s.opens("rotated", "client")
@@ -438,7 +438,7 @@ func TestImport(t *testing.T) {
 func TestFirstKeyNotice(t *testing.T) {
 	t.Parallel()
 	revoked := statetest.T0
-	want := "alice still uses the first key: everyone who holds it counts as this client, and other people can approve their own requests. Give each machine its own, then rotate this one."
+	want := "alice uses the key in the key file. Other machines that have that key count as this client, and other people can approve their own requests. If any do, give each its own key, then rotate this one."
 	for _, tc := range []struct {
 		client sqlitestore.MachineClient
 		want   string
@@ -462,13 +462,30 @@ func TestFirstKeyNotice(t *testing.T) {
 	if _, err := New(config); err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"client still uses the first key", "laptop (owner other)", "client (owner client, from the key file)", "isn't 32 random bytes"} {
+	for _, part := range []string{"client uses the key in the key file", "laptop (owner other)", "client (owner client, from the key file)", "isn't 32 random bytes"} {
 		if strings.Count(out.String(), part) != 1 {
 			t.Errorf("log lacks %q once:\n%s", part, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "laptop still") {
+	if strings.Contains(out.String(), "still uses the first key") {
+		t.Errorf("log still claims first key:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "laptop uses") {
 		t.Error("the notice is for keys from the file only")
+	}
+
+	// After rotating and putting the rotated key in the key file, the notice stays accurate.
+	if err := db.RotateMachineClient(context.Background(), "client", tokenSHA256("rotated-key"), revoked); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	rotatedCfg := machineConfig(t, db, "rotated-key")
+	rotatedCfg.Logger = log.New(&out, "", 0)
+	if _, err := New(rotatedCfg); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "client uses the key in the key file") || strings.Contains(out.String(), "still uses the first key") {
+		t.Errorf("after writing rotated key to key file:\n%s", out.String())
 	}
 }
 
