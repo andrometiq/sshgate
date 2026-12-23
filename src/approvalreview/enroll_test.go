@@ -305,6 +305,7 @@ func TestEnrollEndsLine(t *testing.T) {
 		"⚠️ ENDS 2 live grants: web-1.":    {EndsGrants: 2, EndsNames: []string{"web-1"}},
 		`⚠️ ENDS 1 open request: "web,1".`: {EndsRequests: 1, EndsNames: []string{"web,1"}},
 		"⚠️ ENDS 1 live grant.":            {EndsGrants: 1},
+		"⚠️ ENDS 9 live grants: web-1 and 3 more.": {EndsGrants: 9, EndsNames: []string{"web-1"}, EndsMore: 3},
 	} {
 		if got := endsLine(&e); got != want {
 			t.Errorf("%q, want %q", got, want)

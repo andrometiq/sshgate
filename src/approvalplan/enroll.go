@@ -15,7 +15,7 @@ const (
 	MaxServerKeys      = 8
 	MaxServerNameBytes = 64
 	// MaxEnrollNames bounds each list of names that only informs the reader:
-	// StopsWorking and EndsNames.
+	// StopsWorking, Misnamed and EndsNames.
 	MaxEnrollNames = 10
 	// MaxCardNames bounds the other server names on one card, all lines or
 	// targets together, so that the record keeps its room to grow.
@@ -130,6 +130,11 @@ type EnrollServers struct {
 	EndsGrants   int            `json:"ends_grants,omitempty"`
 	EndsRequests int            `json:"ends_requests,omitempty"`
 	EndsNames    []string       `json:"ends_names,omitempty"`
+	EndsMore     int            `json:"ends_more,omitempty"`
+	// Misnamed are names in recent requests that the list has for another
+	// server.
+	Misnamed     []string `json:"misnamed,omitempty"`
+	MisnamedMore int      `json:"misnamed_more,omitempty"`
 }
 
 // validateEnrollRequest refuses what would put an agent's words or a signature
@@ -176,7 +181,8 @@ func (e *EnrollServers) validate(frozen bool) error {
 		return codeErr(CodeRequestTooLarge, "servers", "%d other names; maximum is %d", names, MaxCardNames)
 	}
 	if !frozen {
-		if e.Checks != "" || len(e.StopsWorking) > 0 || e.StopsMore != 0 || e.EndsGrants != 0 || e.EndsRequests != 0 || len(e.EndsNames) > 0 {
+		if e.Checks != "" || len(e.StopsWorking) > 0 || e.StopsMore != 0 || len(e.Misnamed) > 0 || e.MisnamedMore != 0 ||
+			e.EndsGrants != 0 || e.EndsRequests != 0 || len(e.EndsNames) > 0 || e.EndsMore != 0 {
 			return invalid("", "only the signer says what an enrollment does")
 		}
 		return nil
@@ -195,6 +201,12 @@ func (e *EnrollServers) validateHints() error {
 		return invalid("stops_working", "must be at most %d names, on the card that turns the checks on", MaxEnrollNames)
 	case e.StopsMore < 0 || e.StopsMore > 0 && len(e.StopsWorking) < MaxEnrollNames:
 		return invalid("stops_more", "counts what stops_working has no room for")
+	case len(e.Misnamed) > 0 && e.Checks != ChecksTurnsOn || !validShownNames(e.Misnamed):
+		return invalid("misnamed", "must be at most %d names, on the card that turns the checks on", MaxEnrollNames)
+	case e.MisnamedMore < 0 || e.MisnamedMore > 0 && len(e.Misnamed) < MaxEnrollNames:
+		return invalid("misnamed_more", "counts what misnamed has no room for")
+	case e.EndsMore < 0 || e.EndsMore > 0 && len(e.EndsNames) < MaxEnrollNames:
+		return invalid("ends_more", "counts what ends_names has no room for")
 	case e.EndsGrants < 0 || e.EndsRequests < 0 || len(e.EndsNames) > 0 && e.EndsGrants == 0 && e.EndsRequests == 0 || !validShownNames(e.EndsNames):
 		return invalid("ends_names", "must be at most %d names of the servers whose grants or requests end", MaxEnrollNames)
 	}
@@ -298,7 +310,7 @@ func cloneEntry(e ServerEntry) ServerEntry {
 }
 
 func cloneEnrollment(e EnrollServers) EnrollServers {
-	e.StopsWorking, e.EndsNames = slices.Clone(e.StopsWorking), slices.Clone(e.EndsNames)
+	e.StopsWorking, e.Misnamed, e.EndsNames = slices.Clone(e.StopsWorking), slices.Clone(e.Misnamed), slices.Clone(e.EndsNames)
 	e.Servers = slices.Clone(e.Servers)
 	for i := range e.Servers {
 		line := &e.Servers[i]

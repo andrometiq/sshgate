@@ -283,8 +283,49 @@ func TestEnrollTurnOnNamesWhatStops(t *testing.T) {
 		recent = append(recent, target(1, fmt.Sprintf("s%d", i), "root", 100+i))
 	}
 	card, _, _ = Enroll(List{}, turnOn(request(server("web", "deploy", 1))), nil, recent, nil)
+	if card.Misnamed != nil {
+		t.Errorf("misnamed %q", card.Misnamed)
+	}
 	if len(card.StopsWorking) != 10 || card.StopsWorking[0] != "s0" || card.StopsWorking[9] != "s9" || card.StopsMore != 3 {
 		t.Errorf("stops %q and %d more", card.StopsWorking, card.StopsMore)
+	}
+}
+
+// A name that the new list has for another server stops a request too, and the
+// removal of a gate as well. Enrolling doesn't help there.
+func TestEnrollTurnOnNamesWhatIsMisnamed(t *testing.T) {
+	t.Parallel()
+	web, db := server("web", "deploy", 1), server("db", "deploy", 2)
+	recent := []Target{
+		target(1, "web", "deploy", 2),
+		target(1, "WEB", "deploy", 50),
+		target(1, "db", "deploy", 2),
+		removal(target(1, "db", "deploy", 51)),
+		target(1, "other", "deploy", 1),
+		target(1, "gone", "deploy", 50),
+	}
+	card, after, err := Enroll(List{}, turnOn(request(web, db)), nil, recent, nil)
+	if err != nil || !slices.Equal(card.Misnamed, []string{"web", "db"}) || card.MisnamedMore != 0 || !slices.Equal(card.StopsWorking, []string{"gone"}) {
+		t.Errorf("misnamed %q, stops %q (%v)", card.Misnamed, card.StopsWorking, err)
+	}
+	// The card says it of exactly the requests that are refused from then on.
+	for i, refused := range []bool{true, true, false, true, false, true} {
+		if _, err := Lookup(after, recent[i:i+1]); (err != nil) != refused {
+			t.Errorf("request %d: %v", i, err)
+		}
+	}
+	var req ap.EnrollServers
+	recent = nil
+	for i := range 12 {
+		name := fmt.Sprintf("s%d", i)
+		req.Servers = append(req.Servers, ap.EnrollServer{ServerEntry: server(name, "deploy", 100+i)})
+		recent = append(recent, target(1, name, "deploy", 101+i))
+	}
+	if card, _, err = Enroll(List{}, turnOn(req), nil, recent, nil); err != nil || len(card.Misnamed) != 10 || card.MisnamedMore != 2 {
+		t.Errorf("misnamed %q and %d more (%v)", card.Misnamed, card.MisnamedMore, err)
+	}
+	if card, _, err = Enroll(List{On: true}, turnOn(req), nil, recent, nil); err != nil || card.Misnamed != nil {
+		t.Errorf("checks are on already: misnamed %q (%v)", card.Misnamed, err)
 	}
 }
 
@@ -327,8 +368,8 @@ func TestEnrollSaysWhatEnds(t *testing.T) {
 		many = append(many, open(off(l), false, target(1, fmt.Sprintf("s%d", i), "root", 100+i)))
 	}
 	card, _, _ := Enroll(off(l), turnOn(request(web)), nil, nil, many)
-	if card.EndsRequests != 12 || len(card.EndsNames) != 10 {
-		t.Errorf("ends %d requests, %q", card.EndsRequests, card.EndsNames)
+	if card.EndsRequests != 12 || len(card.EndsNames) != 10 || card.EndsMore != 2 {
+		t.Errorf("ends %d requests, %q and %d more", card.EndsRequests, card.EndsNames, card.EndsMore)
 	}
 }
 

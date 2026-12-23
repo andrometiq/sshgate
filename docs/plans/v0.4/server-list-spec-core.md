@@ -25,7 +25,8 @@ works out goes in through `FreezeInputs`, as for transfer keys (`src/approvalpla
   has 1..32 lines, a list up to 1024 entries. Requests keep the looser `ValidFingerprint` (`bounds.go:196-199`).
 - **Look-alike:** two different names whose folded forms are equal. Folding, in this order: lower case; drop `.` `_` `@`
   `-` `:`; `0`→`o`; `1` `i`→`l`; `5`→`s`; `8`→`b`; `2`→`z`; `rn`→`m`; `vv`→`w`. So `web1`, `web-1` and `web.1` warn,
-  `web-1` and `web-2` don't. It never refuses. A line is compared with the names on the list, not with other lines.
+  `web-1` and `web-2` don't. It never refuses. A line is compared with the names on the list and with the other lines:
+  the first card is where most names enter the list.
 - Tests: `TestServerEntryBounds`, `TestServerNameGrammar`, `TestListValidateUnique`, `TestLooksLike`.
 ### 1.3 Lookup
 `Lookup` takes the list and the targets of one request. A target is a signed step, a grant, one end of a transfer, or a
@@ -52,8 +53,8 @@ key registration; never an unsigned read. While the rule is off it returns nothi
   `TestLookupMismatchBeatsRemoval`, `TestLookupNamesEveryFailure`, `TestTargets` (every kind),
   `TestOlderSignTakesNetOnly`.
 ### 1.4 What an enrollment changes
-Every line is compared with the list as it is, never with another line. `byKey` is the entry that shares a fingerprint
-and the account. `byName` is the entry with that name.
+Every line is compared with the list as it is. Other lines count only for look-alikes and shared host keys. `byKey` is
+the entry that shares a fingerprint and the account. `byName` is the entry with that name.
 | `byKey` | `byName` | Change |
 |---|---|---|
 | none | none | `new` |
@@ -91,8 +92,8 @@ and the account. `byName` is the entry with that name.
 - Tests: `TestServerCheckDigestGolden`, `TestHoldsAfterEachChange`, `TestHoldsAddressChangeKeepsApproval`,
   `TestHoldsRuleTurnedOn`, `TestListChangeEndsPendingApprovedAndGrant`, `TestNoSignatureAfterRemoval`.
 - **What an enrollment ends** goes on its card: `Enroll` runs `Holds` with the new list over the open v2 records and
-  counts the live grants and open requests that fail. A hint, not compared at the tap. Test: `TestEnrollSaysWhatEnds`
-  (turn-on, change, none).
+  counts the live grants and open requests that fail, and the servers whose names don't fit (`ends_more`). A hint, not
+  compared at the tap. Tests: `TestEnrollSaysWhatEnds` (turn-on, change, none), `TestEnrollSaysWhatElseEnds`.
 
 ## 2. The wire
 ### 2.1 The kind `enroll_servers`
@@ -124,8 +125,10 @@ The payload in a draft, wrapped here for reading (one line on the wire):
 - `turn_on` turns the rule on. The client sets it on its last card, sent when the earlier ones are applied.
 - The plan adds `effect` to each line, `checks` (`on`, `turns_on`, `stays_off`) and what ends (1.5). A turn-on card gets
   `stops_working` (10 names at most) and `stops_more`: servers of recent **approved** v2 requests that are not on the
-  list, newest first, one place per fingerprint and account. A draft that sets one of the signer's fields is refused.
-  Test: `TestEnrollTurnOnNamesWhatStops` (no pending or denied record).
+  list, newest first, one place per fingerprint and account. It also gets `misnamed` (10 at most) and `misnamed_more`:
+  names in those requests that the new list has for another server. Such a request is refused from then on
+  (`server_name_mismatch`), and enrolling doesn't help. A draft that sets one of the signer's fields is refused. Tests:
+  `TestEnrollTurnOnNamesWhatStops` (no pending or denied record), `TestEnrollNamesWhatIsMisnamed`.
 - The plan must hold the draft's lines, apart from what the signer works out: the case of a name (a listed server keeps
   its spelling) and transfer keys that are already stored. Test: `TestSubmitComparesEnrollment`.
 - The other server names on one card, or in one `server_check`, are 256 at most in total (`MaxCardNames`), or the record
@@ -324,6 +327,7 @@ Check the keys in each server's part. On each server's own console, not over SSH
 The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
 CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
 ⚠️ These will stop working until you enroll them: "old-db", "test" and 2 more.
+⚠️ A machine uses these names for other servers than your list does. Rename them there, or its requests are refused: "db".
 ⚠️ ENDS 1 live grant and 2 open requests: web-1, db-1.
 ```
 The line for each change, suspicious ones first, in this order; then the other lines:
@@ -347,7 +351,8 @@ Checks stay OFF after this card.
   read-only`. `REPLACES` heads its keys with `New transfer keys for web-1:`, `USES` with `Transfer keys of web-1:`. With
   several servers, the card also has `ADDS transfer keys for web-1.`, and each part has the whole check of its server.
   An account or host with a character other than letters, digits and `._-@:$%` stands in quotes, or `root),web-2(root`
-  would read as two servers; so does a name in ENDS that no list could have. A transfer key must have its one canonical
+  would read as two servers; so does a name in ENDS that no list could have. Names that ENDS has no
+  room for are counted: `… and 2 more.` A transfer key must have its one canonical
   form, or the card is refused: a person compares it with a console.
 - **The check goes both ways:** with a key that the list lacks but the gate accepts, somebody could ask for the removal
   of that gate, or enroll the server under another name. So HOST KEYS CHANGED also prints the removed keys, next to the
@@ -397,7 +402,7 @@ type ServerEntry struct { Name, Account string; ReadOnly bool; Host string; Port
 type EnrollServer struct { ServerEntry; BoxPub, IDPub string; Effect *EnrollEffect } // o: BoxPub, IDPub, Effect
 type EnrollServers struct { // o: all but Servers. A field of ApprovalDraft, ApprovalPlanV1 and FreezeInputs (o)
 	Servers []EnrollServer; TurnOn bool; Checks string; StopsWorking []string; StopsMore, EndsGrants, EndsRequests int
-	EndsNames []string } // at most 10 names, as StopsWorking
+	EndsNames []string; EndsMore int; Misnamed []string; MisnamedMore int } // at most 10 names each, as StopsWorking
 type EnrollEffect struct { // o: all but Changes (values of 1.4, in card order)
 	Changes []string; Was *ServerEntry; SharesKeyWith, LooksLike []string
 	XferKeys, XferLabel, UsesBoxPub, UsesIDPub string } // XferKeys: "adds", "replaces", "uses", "drops" (2.7)

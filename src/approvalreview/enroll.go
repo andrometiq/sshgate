@@ -236,15 +236,11 @@ func enrollLines(e *approvalplan.EnrollServers, d detail) []string {
 		out = append(out, "CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.")
 	}
 	if len(e.StopsWorking) > 0 {
-		names := make([]string, len(e.StopsWorking))
-		for i, name := range e.StopsWorking {
-			names[i] = `"` + name + `"`
-		}
-		line := "⚠️ These will stop working until you enroll them: " + strings.Join(names, ", ")
-		if e.StopsMore > 0 {
-			line += fmt.Sprintf(" and %d more", e.StopsMore)
-		}
-		out = append(out, line+".")
+		out = append(out, "⚠️ These will stop working until you enroll them: "+quotedNames(e.StopsWorking)+andMore(e.StopsMore)+".")
+	}
+	if len(e.Misnamed) > 0 {
+		out = append(out, "⚠️ A machine uses these names for other servers than your list does. Rename them there, or its requests are refused: "+
+			quotedNames(e.Misnamed)+andMore(e.MisnamedMore)+".")
 	}
 	if line := endsLine(e); line != "" {
 		out = append(out, line)
@@ -253,6 +249,15 @@ func enrollLines(e *approvalplan.EnrollServers, d detail) []string {
 		out = append(out, "Checks stay OFF after this card.")
 	}
 	return out
+}
+
+func quotedNames(names []string) string { return `"` + strings.Join(names, `", "`) + `"` }
+
+func andMore(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" and %d more", n)
 }
 
 func endsLine(e *approvalplan.EnrollServers) string {
@@ -275,7 +280,7 @@ func endsLine(e *approvalplan.EnrollServers) string {
 		}
 	}
 	if len(names) > 0 {
-		line += ": " + strings.Join(names, ", ")
+		line += ": " + strings.Join(names, ", ") + andMore(e.EndsMore)
 	}
 	return line + "."
 }
@@ -398,7 +403,7 @@ func (b *builder) enroll(e *approvalplan.EnrollServers) *approvalplan.EnrollServ
 		b.xferKeys(field, line.BoxPub, line.IDPub)
 		b.xferKeys(field+".effect", line.Effect.UsesBoxPub, line.Effect.UsesIDPub)
 	}
-	for _, name := range slices.Concat(e.StopsWorking, e.EndsNames) {
+	for _, name := range slices.Concat(e.StopsWorking, e.Misnamed, e.EndsNames) {
 		b.identity("enroll_servers.names", name)
 	}
 	return e

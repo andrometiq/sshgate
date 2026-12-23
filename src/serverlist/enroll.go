@@ -73,11 +73,11 @@ func Enroll(l List, req ap.EnrollServers, keys Keys, recent []Target, open []Ope
 		card.Checks = ap.ChecksOn
 	case req.TurnOn:
 		card.Checks = ap.ChecksTurnsOn
-		card.StopsWorking, card.StopsMore = stops(after, recent)
+		card.StopsWorking, card.StopsMore, card.Misnamed, card.MisnamedMore = stops(after, recent)
 	default:
 		card.Checks = ap.ChecksStaysOff
 	}
-	card.EndsGrants, card.EndsRequests, card.EndsNames = ends(l, after, open)
+	card.EndsGrants, card.EndsRequests, card.EndsNames, card.EndsMore = ends(l, after, open)
 	return card, after, nil
 }
 
@@ -165,23 +165,22 @@ func effect(l, after List, lines []ap.EnrollServer, i, old int, keys Keys) *ap.E
 			e.Was = &was
 		}
 	}
-	shares := func(o ap.ServerEntry) {
+	compare := func(o ap.ServerEntry) {
 		if o.Account != line.Account && shareKey(o, line.ServerEntry) {
 			e.SharesKeyWith = addName(e.SharesKeyWith, o.Name)
 		}
+		if looksLike(o.Name, line.Name) {
+			e.LooksLike = addName(e.LooksLike, o.Name)
+		}
 	}
 	for j, o := range l.Entries {
-		if j == old {
-			continue
-		}
-		shares(o)
-		if looksLike(o.Name, line.Name) {
-			e.LooksLike = append(e.LooksLike, o.Name)
+		if j != old {
+			compare(o)
 		}
 	}
 	for j, o := range lines {
 		if j != i {
-			shares(o.ServerEntry)
+			compare(o.ServerEntry)
 		}
 	}
 	xferEffect(&e, after, line, listed, keys)
@@ -307,29 +306,39 @@ func oneResultPerKey(lines []ap.EnrollServer, keys Keys) *ap.Refusal {
 }
 
 // stops names the servers of recent requests that the list doesn't have, one
-// place per host key and account.
-func stops(after List, recent []Target) (names []string, more int) {
+// place per host key and account, and the names that the requests use for
+// another server than the list does. Enrolling helps only the first.
+func stops(after List, recent []Target) (names []string, more int, misnamed []string, misnamedMore int) {
 	type server struct{ fingerprint, account string }
-	seen := map[server]bool{}
+	seen, seenName := map[server]bool{}, map[string]bool{}
 	for _, t := range recent {
-		s := server{t.Fingerprint, t.Account}
+		s, entries := server{t.Fingerprint, t.Account}, matches(after, t)
+		switch {
+		case takenByAnother(after, t.Name, entries):
+			if name := lower(t.Name); !seenName[name] {
+				seenName[name] = true
+				misnamed, misnamedMore = shown(misnamed, misnamedMore, ap.CalledAs(t.Name))
+			}
 		// The removal of a gate stays allowed.
-		if t.RemovesGate || seen[s] || len(matches(after, t)) > 0 {
-			continue
+		case !t.RemovesGate && !seen[s] && len(entries) == 0:
+			seen[s] = true
+			names, more = shown(names, more, ap.CalledAs(t.Name))
 		}
-		seen[s] = true
-		if len(names) == ap.MaxEnrollNames {
-			more++
-			continue
-		}
-		names = append(names, ap.CalledAs(t.Name))
 	}
-	return names, more
+	return names, more, misnamed, misnamedMore
+}
+
+// shown adds a name to those on the card, or counts it if they are full.
+func shown(names []string, more int, name string) ([]string, int) {
+	if len(names) == ap.MaxEnrollNames {
+		return names, more + 1
+	}
+	return append(names, name), more
 }
 
 // ends counts the open records that no longer hold once the list is after, and
 // names their servers: by the list's names, or by the client's if it has none.
-func ends(l, after List, open []OpenRecord) (grants, requests int, names []string) {
+func ends(l, after List, open []OpenRecord) (grants, requests int, names []string, more int) {
 	for _, r := range open {
 		if Holds(after, r.Check, r.Targets) == nil {
 			continue
@@ -352,7 +361,8 @@ func ends(l, after List, open []OpenRecord) (grants, requests int, names []strin
 			}
 		}
 	}
-	return grants, requests, names[:min(len(names), ap.MaxEnrollNames)]
+	room := min(len(names), ap.MaxEnrollNames)
+	return grants, requests, names[:room], len(names) - room
 }
 
 // Answer says how the list knows a server that a client describes. differs and
