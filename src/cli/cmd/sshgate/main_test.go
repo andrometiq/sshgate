@@ -6,9 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
+	"github.com/karthikeyan5/sshgate/src/mcp/registry"
+	"github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
@@ -24,6 +28,9 @@ func TestParseUserHostPort(t *testing.T) {
 		{"deploy@host.example.com:2222", "deploy", "host.example.com", 2222, false},
 		{"u@10.0.0.5", "u", "10.0.0.5", 22, false},
 		{"u@10.0.0.5:22", "u", "10.0.0.5", 22, false},
+		// An account can be user@domain; a host never holds an @.
+		{"user@example.com@host.example.org", "user@example.com", "host.example.org", 22, false},
+		{"user@example.com@10.0.0.5:2222", "user@example.com", "10.0.0.5", 2222, false},
 		// Errors.
 		{"host.example.com", "", "", 0, true}, // no user@
 		{"@host", "", "", 0, true},            // empty user
@@ -48,6 +55,64 @@ func TestParseUserHostPort(t *testing.T) {
 		if user != c.wantUser || host != c.wantHost || port != c.wantPort {
 			t.Errorf("parseUserHostPort(%q) = (%q,%q,%d); want (%q,%q,%d)",
 				c.in, user, host, port, c.wantUser, c.wantHost, c.wantPort)
+		}
+	}
+}
+
+// accountSSH is a server whose gate calls the login by another name.
+type accountSSH struct{ account string }
+
+func (s accountSSH) Run(context.Context, string, string, int, string) ([]byte, []byte, int, error) {
+	return []byte(`{"v":1,"sig_v2":true,"account":"` + s.account + `"}`), nil, 0, nil
+}
+
+// The command that the account_mismatch text prints, fed back to "sshgate add",
+// registers the account the server named.
+func TestAccountRemedyParses(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	provision := provisionAddFn
+	t.Cleanup(func() { provisionAddFn = provision })
+	printed := regexp.MustCompile(`run "sshgate add (\S+) (\S+)"`)
+	for _, account := range []string{"user@example.com", "First.Last", "0abc", strings.Repeat("a", 64)} {
+		for _, host := range []string{"host.example.org", "10.0.0.5", "2001:db8::5"} {
+			servers, err := registry.New(filepath.Join(t.TempDir(), "servers.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := servers.Add("web", registry.Entry{Host: host, Port: 2222, User: "deploy", Fingerprint: "SHA256:x", AddedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			runner := &tools.Runner{Servers: servers, Sign: &sign.Client{}, SSH: accountSSH{account}}
+			_, err = runner.Run(context.Background(), tools.RunInput{Alias: "web", Command: "touch /tmp/x", Reason: "test"})
+			if err == nil {
+				t.Fatal("the write was not refused")
+			}
+			command := printed.FindStringSubmatch(err.Error())
+			if command == nil {
+				t.Fatalf("no command in %q", err)
+			}
+			targets := map[string]int{command[2]: 2222}
+			if !strings.Contains(host, ":") { // a bare IPv6 address needs its port
+				targets[strings.TrimSuffix(command[2], ":2222")] = 22
+			}
+			for target, port := range targets {
+				var got tools.ProvisionInput
+				var provisionErr error
+				provisionAddFn = func(ctx context.Context, cfg tools.ProvisionConfig, in tools.ProvisionInput) (tools.ProvisionOutput, error) {
+					got = in
+					out, err := provision(ctx, cfg, in)
+					provisionErr = err
+					return out, err
+				}
+				run([]string{"add", command[1], target})
+				if got.Alias != "web" || got.User != account || got.Host != host || got.Port != port {
+					t.Errorf("add %s = %+v; want %s on %s port %d", target, got, account, host, port)
+				}
+				// Past validation, provisioning stops at the missing SSH key.
+				if provisionErr == nil || !strings.Contains(provisionErr.Error(), "sshgate pubkey") {
+					t.Errorf("add %s: %v; want it past validation", target, provisionErr)
+				}
+			}
 		}
 	}
 }

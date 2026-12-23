@@ -52,7 +52,7 @@ func TestAdminOutcomeRows(t *testing.T) {
 	}{
 		{"A1", "revoke", revokeOK, 137, failed, AnnRevokeReceiptNonZeroExit, ""},
 		{"A1/refusal-exit", "revoke", "x SSHGATE_REVOKED\n", 77, failed, AnnRevokeReceiptNonZeroExit, ""},
-		{"A2a/65", "revoke", "", 65, failed, AnnRevokeRefused, `tools: gate did not confirm revoke (stdout="" stderr="boom" exit=65)`},
+		{"A2a/65", "revoke", "", 65, failed, AnnRevokeRefused, `tools: gate did not confirm revoke (stdout="" stderr="boom" exit=65)` + ". " + RepeatedRefusalAdvice},
 		{"A2a/77", "revoke", "", 77, failed, AnnRevokeRefused, `tools: gate did not confirm revoke (stdout="" stderr="boom" exit=77)`},
 		{"A2b/overflow-65", "revoke", strings.Repeat("p", evidenceHeadBytes+1), 65, failed, AnnRevokeFailedPartway, ""},
 		{"A2b/overflow-77", "revoke", strings.Repeat("p", evidenceHeadBytes+1), 77, failed, AnnRevokeFailedPartway, ""},

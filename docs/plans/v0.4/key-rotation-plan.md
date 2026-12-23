@@ -954,3 +954,8 @@ package: stop and say why before going on.
   while a control variable from the same client arrived. `TestSSHDSetsLogname` (R13) makes this permanent.
 - **R2, one more golden.** The "v2 digest" of `src/gate/ledger_test.go` is the hash of a v2 payload, so it moves with
   the goldens that R2 names. The new value was computed outside Go. No v1 golden changed.
+- **R3, the send leg's status.** A send leg that the gate refuses for its key or account is stored as
+  `failed_not_started`, not as `failed`. That is the status of every refused send leg, because RECV was never
+  dispatched, and the job record refuses a `failed` step without an exit code. Class, note and denial are as planned.
+- **R3, one more v1 text.** `otherStepsRanNote` and its copy in `server.go` are exit-65 texts too, so they carry the
+  sentence of §5. They still forbid a resubmission.

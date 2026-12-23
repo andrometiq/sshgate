@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -40,6 +41,7 @@ func (r *Runner) cachedCap(alias string) (cap *hostCap, ok bool) {
 type capProbe struct {
 	routing         *hostCap
 	answered, sigV2 bool
+	account         *string // what the host calls the login; nil when it did not say
 }
 
 // probeCap asks the gate and caches the routing it reports. With keepFailure it
@@ -55,7 +57,7 @@ func (r *Runner) probeCap(ctx context.Context, alias string, entry registry.Entr
 	case err != nil:
 	case exit == 0:
 		probe.routing = parseCap(stdout)
-		probe.sigV2, probe.answered = capability.ParseSigV2(stdout)
+		probe.sigV2, probe.account, probe.answered = capability.ParseSigV2(stdout)
 	case exit == 77:
 		probe.answered = true // a gate older than the verb denies it as a write
 	}
@@ -75,7 +77,8 @@ func (r *Runner) probeCap(ctx context.Context, alias string, entry registry.Entr
 const sigV2ProbeTimeout = 30 * time.Second
 
 // requireSigV2 refuses, before any human is asked, a request whose v2
-// signatures alias's gate is too old to accept (v0.4 §3.5). It asks the gate
+// signatures alias's gate is too old to accept (v0.4 §3.5), or would refuse
+// because it runs as another account than the registered one. It asks the gate
 // every time: another process, or a human, may have replaced the gate since an
 // earlier answer. When the probe could not run the request goes on, and an old
 // gate still refuses it.
@@ -89,12 +92,32 @@ func (r *Runner) requireSigV2(ctx context.Context, alias string, entry registry.
 	probe := r.probeCap(ctx, alias, entry, false)
 	switch {
 	case probe.sigV2:
-		return nil, nil
+		if probe.account != nil {
+			return accountDenial(alias, entry, *probe.account)
+		}
 	case !probe.answered:
 		return nil, nil
 	}
 	return newDenial(VerdictGateUpdateRequired), fmt.Errorf(
 		"tools: the gate on server %q is older than v0.4 and cannot run this signed request; nothing was submitted for approval and nothing ran. Ask the user to approve sshgate.update_gate for %q, then retry", alias, alias)
+}
+
+// accountDenial refuses when the host calls the login account and the registry
+// calls it something else: a v2 signature is for the registered name, so the
+// gate would refuse it. account comes from the host and is shown only if
+// "sshgate add" accepts it.
+func accountDenial(alias string, entry registry.Entry, account string) (*Denial, error) {
+	if account == entry.User {
+		return nil, nil
+	}
+	denial := newDenial(VerdictAccountMismatch)
+	if !usernamePattern.MatchString(account) {
+		const text = "The server calls this account by a name that SSHGate can't register. v0.4 can't run writes there: use another account."
+		denial.HowTo = []string{text}
+		return denial, errors.New("tools: " + text)
+	}
+	return denial, fmt.Errorf("tools: The server calls this account %q, but SSHGate has it registered as %q. Nothing was submitted. Ask the user to remove %s from servers.json and run \"sshgate add %s %s@%s:%d\". The gate on the server stays as it is.",
+		account, entry.User, alias, alias, account, entry.Host, entry.Port)
 }
 
 func (r *Runner) invalidateCap(alias string) {

@@ -94,6 +94,69 @@ func IsSignatureReused(annotation string) bool {
 	return false
 }
 
+// The verdict classes of a v2 signature that the gate refused for its key or
+// for its account (v0.4 slice 2b).
+const (
+	ClassKeyNotAccepted  = "signer_key_not_accepted"
+	ClassAccountMismatch = "account_mismatch"
+)
+
+// RepeatedRefusalAdvice goes with "retry once" after a refused v1 signature: a
+// gate that no longer trusts the signer's key gives the same answer as for a
+// damaged one.
+const RepeatedRefusalAdvice = `If this happens again, the server may not accept the signer's current key: ask the user to run "sshgate keyset init".`
+
+// v2Refusals are the gate's two refusals of a v2 signature that a retry cannot
+// change. No text says that nothing ran: a signed step's stderr is no evidence
+// for that. A transfer's annotation also names the leg.
+var v2Refusals = []struct{ gateText, class, annotation, note string }{
+	{sigwire.GateDenyUnknownKid, ClassKeyNotAccepted, "the gate does not accept the signer's current key",
+		`The gate says it does not accept the signer's current key. Do not retry: ask the user to run "sshgate keyset init".`},
+	{sigwire.GateDenyAccount, ClassAccountMismatch, "the gate runs as another account than the registered one",
+		`The gate says the signature is for another account than the one it runs as: the server calls this account by another name than SSHGate has registered. Do not retry: ask the user to remove the server from servers.json and run "sshgate add" again with the server's own name for it ("id -un" shows it).`},
+}
+
+const sourceLeg, destinationLeg = "source leg: ", "destination leg: "
+
+// V2Refusal is the class and the do-not-retry note of a signed step that the
+// gate refused with exit 65 and one of v2Refusals in stderr, or empty. It also
+// knows its own note, which outlives the gate's line in a cut stderr.
+func V2Refusal(exit int, stderr string) (class, note string) {
+	if exit != 65 {
+		return "", ""
+	}
+	for _, r := range v2Refusals {
+		if strings.Contains(stderr, r.gateText) || strings.Contains(stderr, r.note) {
+			return r.class, r.note
+		}
+	}
+	return "", ""
+}
+
+// V2RefusalAnnotation is V2Refusal for a stored result, which has only the
+// annotation.
+func V2RefusalAnnotation(annotation string) (class, note string) {
+	annotation = strings.TrimPrefix(strings.TrimPrefix(annotation, sourceLeg), destinationLeg)
+	for _, r := range v2Refusals {
+		if annotation == r.annotation {
+			return r.class, r.note
+		}
+	}
+	return "", ""
+}
+
+// refusedV2 is the outcome of a step of kind that V2Refusal recognises.
+func refusedV2(kind StepKind, exit int, stderr string) (Outcome, bool) {
+	class, note := V2Refusal(exit, stderr)
+	for _, r := range v2Refusals {
+		if r.class == class {
+			leg := map[StepKind]string{XferSend: sourceLeg, XferRecv: destinationLeg}[kind]
+			return Outcome{Status: approvalplan.StepFailed, Annotation: leg + r.annotation, VerdictClass: class, Message: note}, true
+		}
+	}
+	return Outcome{}, false
+}
+
 // reusedAnnotation is the fixed annotation of a refused reuse on a signed kind.
 func reusedAnnotation(kind StepKind) string {
 	switch kind {
@@ -156,6 +219,9 @@ func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outco
 	if note := SignatureReuseNote(exit, stderr); note != "" && kind != UnsignedRead {
 		return Outcome{Status: approvalplan.StepIndeterminate, Annotation: reusedAnnotation(kind), VerdictClass: ClassSignatureReused, Message: note}
 	}
+	if refused, ok := refusedV2(kind, exit, stderr); ok && kind != UnsignedRead {
+		return refused
+	}
 	switch kind {
 	case SignedWrite, SignedReveal:
 		if exit == 65 || exit == 77 {
@@ -169,6 +235,9 @@ func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outco
 			if outcome.Retryable {
 				outcome.Message += " Retry once."
 			}
+			if exit == 65 {
+				outcome.Message += " " + RepeatedRefusalAdvice
+			}
 		}
 	case AdminRevoke:
 		format := "tools: gate did not confirm revoke (stdout=%q stderr=%q exit=%d)"
@@ -176,6 +245,9 @@ func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outco
 			format = "tools: gate did not confirm revoke; the server may have been partly revoked and may be unreachable; check it before any retry (stdout=%q stderr=%q exit=%d)"
 		}
 		outcome.Message = fmt.Sprintf(format, strings.TrimSpace(string(phased.Stdout)), strings.TrimSpace(stderr), exit)
+		if exit == 65 {
+			outcome.Message += ". " + RepeatedRefusalAdvice
+		}
 	case AdminUpdate:
 		outcome.Message = updateExitNote(exit, strings.TrimSpace(string(phased.Stdout)), strings.TrimSpace(stderr))
 	case XferSend:
@@ -220,7 +292,7 @@ func updateExitNote(exit int, outStr, errStr string) string {
 	switch exit {
 	case 65:
 		return fmt.Sprintf(
-			"tools: gate refused the update — either the signature failed the gate's verification (bad signature, another host, or outside its time window, which clock skew can cause) or the streamed binary failed a gate check (hash mismatch / not an ELF / wrong architecture / size violation); the old gate is unchanged. The gate's stderr says which; fix that cause before any re-run. (exit=%d stdout=%q stderr=%q)",
+			"tools: gate refused the update — either the signature failed the gate's verification (bad signature, another host, or outside its time window, which clock skew can cause) or the streamed binary failed a gate check (hash mismatch / not an ELF / wrong architecture / size violation); the old gate is unchanged. The gate's stderr says which; fix that cause before any re-run. "+RepeatedRefusalAdvice+" (exit=%d stdout=%q stderr=%q)",
 			exit, outStr, errStr)
 	case 70:
 		return fmt.Sprintf(

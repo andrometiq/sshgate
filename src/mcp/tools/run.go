@@ -520,6 +520,9 @@ func (r *Runner) runWrite(ctx context.Context, alias string, e registry.Entry, c
 			out.Denial = denialForGateExit(out.ExitCode)
 			return out, fmt.Errorf("tools: %s", gateDenyNote(out.ExitCode))
 		}
+		if out.Denial = v2RefusalDenial(step.Outcome); out.Denial != nil {
+			return out, fmt.Errorf("tools: approval request %s: %s", id, step.Outcome.Message)
+		}
 		return out, nil
 	}
 	if step.Outcome.VerdictClass == VerdictSignatureAlreadyUsed {
@@ -538,6 +541,9 @@ const reusedSignatureExit = 65
 func stepEnding(id string, step jobplan.StepExecution) (*Denial, error) {
 	if step.Outcome.VerdictClass == VerdictSignatureAlreadyUsed {
 		return reusedSignatureDenial(step.Outcome.Message), fmt.Errorf("tools: approval request %s: %s", id, step.Outcome.Message)
+	}
+	if denial := v2RefusalDenial(step.Outcome); denial != nil { // a transfer's send leg
+		return denial, fmt.Errorf("tools: approval request %s: %s", id, step.Outcome.Message)
 	}
 	result := step.Result
 	switch result.Status {
@@ -673,7 +679,7 @@ func gateDenyNote(exit int) string {
 	case 77:
 		return "gate denied this write (exit 77): the server has no signer pubkey (read-only / Tier-1) OR the signature was missing. Check sshgate.status. " + retierManualPath("<alias>")
 	case 65:
-		return "gate rejected the signature (exit 65): expired or invalid — usually clock skew or a stale approval; retry."
+		return "gate rejected the signature (exit 65): expired or invalid — usually clock skew or a stale approval; retry once. " + jobplan.RepeatedRefusalAdvice
 	default:
 		return ""
 	}

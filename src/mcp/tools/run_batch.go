@@ -358,6 +358,9 @@ func (r *Runner) runBatchSync(ctx context.Context, in RunBatchInput, entry regis
 func batchStepEnd(step jobplan.StepExecution, exit, k int, id string, executed []int) (*Denial, string, error) {
 	outcome := step.Outcome
 	others := slices.ContainsFunc(executed, func(o int) bool { return o != k })
+	if denial := v2RefusalDenial(outcome); denial != nil {
+		return denial, outcome.Message, nil
+	}
 	switch {
 	case outcome.VerdictClass == VerdictSignatureAlreadyUsed:
 		return reusedSignatureDenial(outcome.Message), outcome.Message, fmt.Errorf("tools: approval request %s: step %d: %s (executed_ordinals %v)", id, k, outcome.Message, executed)
@@ -412,7 +415,11 @@ func (r *Runner) batchRefusalReason(res syncResult) string {
 // otherStepsRanNote is a signature refusal's note once other steps of the
 // batch ran: no retry advice, since a resubmit would run them again.
 func otherStepsRanNote(exit int) string {
-	return fmt.Sprintf("gate refused (signature) (exit %d); other steps of this batch ran: check sshgate.status and the host's signature configuration. Do not resubmit the batch: that would run those steps again.", exit)
+	advice := ""
+	if exit == 65 {
+		advice = " " + jobplan.RepeatedRefusalAdvice
+	}
+	return fmt.Sprintf("gate refused (signature) (exit %d); other steps of this batch ran: check sshgate.status and the host's signature configuration.%s Do not resubmit the batch: that would run those steps again.", exit, advice)
 }
 
 // classifySignErr maps a sign-layer error to one of {"denied",

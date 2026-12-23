@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 
 const (
 	oldGateReply = `{"v":1,"enforcement":"kernel","pinned":true,"net":true,"net_grants":true,"label":"ready","reason":""}`
-	newGateReply = `{"v":1,"enforcement":"kernel","pinned":true,"net":true,"net_grants":true,"label":"ready","reason":"","sig_v2":true}`
+	newGateReply = `{"v":1,"enforcement":"kernel","pinned":true,"net":true,"net_grants":true,"label":"ready","reason":"","sig_v2":true,"account":"$LOGNAME"}`
 )
 
 // jailReply is one answer to an SSHGATE_JAIL probe.
@@ -22,7 +23,8 @@ type jailReply struct {
 }
 
 // jailSSH answers each port's SSHGATE_JAIL probes in order, repeating the
-// last, and records every other command.
+// last, and records every other command. A "$LOGNAME" in an answer is the
+// account that asked.
 type jailSSH struct {
 	mu      sync.Mutex
 	replies map[int][]jailReply
@@ -30,7 +32,7 @@ type jailSSH struct {
 	others  []string
 }
 
-func (s *jailSSH) Run(_ context.Context, _, _ string, port int, cmd string) ([]byte, []byte, int, error) {
+func (s *jailSSH) Run(_ context.Context, _, user string, port int, cmd string) ([]byte, []byte, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cmd != "SSHGATE_JAIL" {
@@ -43,7 +45,7 @@ func (s *jailSSH) Run(_ context.Context, _, _ string, port int, cmd string) ([]b
 	if len(queue) > 1 {
 		s.replies[port] = queue[1:]
 	}
-	return []byte(reply.out), nil, reply.exit, reply.err
+	return []byte(strings.ReplaceAll(reply.out, "$LOGNAME", user)), nil, reply.exit, reply.err
 }
 
 func (s *jailSSH) set(port int, replies ...jailReply) {
@@ -257,7 +259,7 @@ func TestUpdateGateForgetsTheCachedCapability(t *testing.T) {
 	t.Parallel()
 	fx, probe, _, _ := updateFixture(t)
 	reply := newGateReply
-	probe.jail = func(int) []byte { return []byte(reply) }
+	probe.jail = func(int) []byte { return []byte(strings.ReplaceAll(reply, "$LOGNAME", "u")) }
 	receipt := fx.phased.stdout
 	if out, err := fx.runner.Run(context.Background(), syncWrite()); err != nil {
 		t.Fatalf("write before the update = %+v, %v", out, err)

@@ -372,22 +372,25 @@ func ParseRouting(stdout []byte) *Routing {
 	}
 }
 
-// ParseSigV2 reads whether the gate accepts v2 signature envelopes. answered
+// ParseSigV2 reads whether the gate accepts v2 signature envelopes, and the
+// account it runs as: nil when the reply names none, as from a gate that
+// accepts v2 but does not check the account. The name is the host's word. answered
 // is false when stdout is no SSHGATE_JAIL reply, or its sig_v2 is no boolean.
 // It ignores every other field: gates older than net_grants have no Routing,
 // and their answer still means false.
-func ParseSigV2(stdout []byte) (sigV2, answered bool) {
+func ParseSigV2(stdout []byte) (sigV2 bool, account *string, answered bool) {
 	line, ok := extractSingleLine(stdout)
 	if !ok {
-		return false, false
+		return false, nil, false
 	}
 	var wire struct {
-		SigV2 bool `json:"sig_v2"`
+		SigV2   bool    `json:"sig_v2"`
+		Account *string `json:"account"`
 	}
 	if json.Unmarshal(line, &wire) != nil {
-		return false, false
+		return false, nil, false
 	}
-	return wire.SigV2, true
+	return wire.SigV2, wire.Account, true
 }
 
 // ParseSnapshot parses SSHGATE_JAIL stdout under Phase 5's rich completeness

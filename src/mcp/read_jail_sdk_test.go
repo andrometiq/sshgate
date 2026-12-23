@@ -264,7 +264,7 @@ func TestReadEnforcementUnknownSDK(t *testing.T) {
 	sshFake := &scriptSSH{
 		fn: func(_, cmd string) ([]byte, []byte, int, error) {
 			if cmd == "SSHGATE_JAIL" {
-				return []byte(`{"v":1,"enforcement":"kernel","pinned":true,"net":true,"net_grants":true,"sig_v2":true,"label":"kernel-jailed (network open — not read-only)","unmet":[]}`), nil, 0, nil
+				return []byte(`{"v":1,"enforcement":"kernel","pinned":true,"net":true,"net_grants":true,"sig_v2":true,"account":"u","label":"kernel-jailed (network open — not read-only)","unmet":[]}`), nil, 0, nil
 			}
 			return []byte("ok\n"), nil, 0, nil
 		},

@@ -14,6 +14,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // The drift test (spec A13b c7; wave3-lanes.md:684-689): the classes the
@@ -32,7 +33,7 @@ func TestOutcomeDrift_EveryJobplanClassIsAToolClass(t *testing.T) {
 	t.Parallel()
 	errs := []error{nil, errors.New("transport"), &gatessh.PhasedError{Class: "failed_not_started"},
 		&gatessh.PhasedError{Class: "guard_refused"}, &gatessh.PhasedError{Class: "indeterminate"}}
-	stderrs := []string{"", "gate: something else\n", gateReadJailMarker + "\n", gateReadJailMarker + ": the jail failed after the read may have started\n"}
+	stderrs := []string{"", "gate: something else\n", "gate: " + sigwire.GateDenyUnknownKid + "\n", "gate: " + sigwire.GateDenyAccount + "\n", gateReadJailMarker + "\n", gateReadJailMarker + ": the jail failed after the read may have started\n"}
 	seen := map[string]bool{}
 	for _, kind := range stepKinds {
 		for _, earlier := range []bool{false, true} {
@@ -50,7 +51,7 @@ func TestOutcomeDrift_EveryJobplanClassIsAToolClass(t *testing.T) {
 	}
 	delete(seen, "")
 	for _, class := range []string{VerdictBadSignature, VerdictMissingSignature, VerdictReadJailUnavailable,
-		VerdictExpiredUnexecuted, VerdictExecutionIndeterminate} {
+		VerdictExpiredUnexecuted, VerdictExecutionIndeterminate, VerdictSignerKeyNotAccepted, VerdictAccountMismatch} {
 		if !seen[class] {
 			t.Errorf("jobplan never names %q; the tools' switch on it is dead", class)
 		}

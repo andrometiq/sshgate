@@ -47,7 +47,7 @@ var (
 
 	// ErrAccountMismatch means a v2 envelope was approved for another account
 	// than the one this gate runs as, or the gate cannot tell its account.
-	ErrAccountMismatch = errors.New("signed payload account does not match this gate's account")
+	ErrAccountMismatch = errors.New(sigwire.GateDenyAccount)
 
 	// ErrNetUnsupported means VerifySigned verified a payload that carries a
 	// signed network grant (Net). VerifySigned's callers do not honour the
@@ -56,7 +56,7 @@ var (
 
 	// ErrUnknownKid means a v2 SSHGATE_SIG envelope named a key identifier
 	// (kid) that is not present in the gate's loaded key set.
-	ErrUnknownKid = errors.New("unknown signing key id")
+	ErrUnknownKid = errors.New(sigwire.GateDenyUnknownKid)
 
 	// ErrContext means a v2 SSHGATE_SIG envelope carried a signing context
 	// disallowed in SSHGATE_SIG, mismatched against its inner command, or

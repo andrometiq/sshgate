@@ -138,10 +138,11 @@ var aliasPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
 // via parseHostLiteral below.
 var hostnamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
 
-// usernamePattern matches a POSIX-style username: starts with lowercase
-// letter or underscore, followed by up to 31 lowercase letters / digits
-// / underscores / hyphens (32 char max — `useradd` upstream cap).
-var usernamePattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+// usernamePattern matches the account names SSHGate can register: a login name
+// or user@domain, up to 64 bytes. It stays inside the rule for an account in a
+// signed envelope (sigwire.ValidUser), and it holds no shell character because
+// RevokeGuide prints the name in ~<user> paths.
+var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$`)
 
 // validateHost rejects Host strings that are neither a DNS hostname
 // nor a bare IPv4/IPv6 literal. The check is case-insensitive on the
@@ -165,8 +166,7 @@ func validateHost(host string) error {
 	return nil
 }
 
-// validateUser rejects User strings that don't look like POSIX
-// usernames. Unicode, embedded whitespace, and shell metacharacters
+// validateUser rejects User strings outside usernamePattern. Unicode, embedded whitespace, and shell metacharacters
 // are rejected at this boundary so they never reach the audit log
 // or an SSH ClientConfig.
 func validateUser(user string) error {
@@ -175,7 +175,7 @@ func validateUser(user string) error {
 		return errors.New("user is empty")
 	}
 	if !usernamePattern.MatchString(user) {
-		return fmt.Errorf("user %q is not a valid POSIX username (regex %s)", user, usernamePattern)
+		return fmt.Errorf("user %q is not a supported account name (regex %s)", user, usernamePattern)
 	}
 	return nil
 }

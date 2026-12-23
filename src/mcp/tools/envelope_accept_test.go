@@ -150,6 +150,19 @@ func TestNetworkReadWithAReusedSignatureIsNotRetried(t *testing.T) {
 	}
 }
 
+// The network-read part of TestV1BadSignatureNamesTheKey.
+func TestV1BadSignatureOnANetworkReadNamesTheKey(t *testing.T) {
+	r, _, ssh := networkRunner(t, false, networkCap(false, false))
+	ssh.exit, ssh.stderr = 65, "gate: signature verification failed\n"
+	out, err := r.Run(context.Background(), networkInput())
+	if err == nil || networkVerdict(out) != VerdictBadSignature || !strings.Contains(strings.Join(out.Denial.HowTo, " "), jobplan.RepeatedRefusalAdvice) {
+		t.Fatalf("%+v, %v; want bad_signature that names the key", out, err)
+	}
+	if !strings.Contains(err.Error(), "retry once. "+jobplan.RepeatedRefusalAdvice) {
+		t.Errorf("error %q", err)
+	}
+}
+
 // The boot form's advice reaches the denial; every other form's does not.
 func TestReusedSignatureDenialCarriesTheBootAdvice(t *testing.T) {
 	t.Parallel()

@@ -63,6 +63,10 @@ const (
 	// v0.4's single-use signatures (GNK-6).
 	VerdictGateUpdateRequired   = "gate_update_required"
 	VerdictSignatureAlreadyUsed = "signature_already_used"
+
+	// v0.4's signing key and account checks.
+	VerdictSignerKeyNotAccepted = jobplan.ClassKeyNotAccepted
+	VerdictAccountMismatch      = jobplan.ClassAccountMismatch
 )
 
 // required_action values (closed enum). A Denial carries exactly one.
@@ -182,6 +186,7 @@ func newDenial(class string) *Denial {
 			HowTo: []string{
 				"Resubmit the run/run_batch call ONCE to obtain a fresh signature.",
 				"If it fails again, check the host clock and sshgate.status.",
+				jobplan.RepeatedRefusalAdvice,
 				"If the gate's stderr says `unknown field \"v\"`, the gate is older than v0.4: ask the user to approve `sshgate.update_gate(alias, reason)` first.",
 			},
 		}
@@ -356,9 +361,39 @@ func newDenial(class string) *Denial {
 				"The gate refused a signature it had already seen; the command may already have run. Check the host state with a read and ask the user before submitting again.",
 			},
 		}
+	// Neither says that nothing ran: the gate's line on a signed step is no
+	// evidence for that.
+	case VerdictSignerKeyNotAccepted:
+		return &Denial{
+			VerdictClass:   VerdictSignerKeyNotAccepted,
+			Summary:        "The gate says it does not accept the signer's current key.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo:          []string{`Do NOT retry: ask the user to run "sshgate keyset init".`},
+		}
+	case VerdictAccountMismatch:
+		return &Denial{
+			VerdictClass:   VerdictAccountMismatch,
+			Summary:        "The server calls this account by another name than SSHGate has registered, so its gate does not accept signed commands for it.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo: []string{
+				`Do NOT retry: ask the user to remove the server from servers.json and run "sshgate add" again with the server's own name for the account ("id -un" shows it). The gate on the server stays as it is.`,
+			},
+		}
 	default:
 		return nil
 	}
+}
+
+// v2RefusalDenial is the Denial of a step whose v2 signature the gate refused
+// for its key or its account, or nil for any other outcome.
+func v2RefusalDenial(o jobplan.Outcome) *Denial {
+	switch o.VerdictClass {
+	case VerdictSignerKeyNotAccepted, VerdictAccountMismatch:
+		return newDenial(o.VerdictClass)
+	}
+	return nil
 }
 
 // reusedSignatureDenial is the signature_already_used Denial for a refusal

@@ -710,17 +710,20 @@ func gateDenyNoteFor(r tools.CommandResult, othersExecuted bool) string {
 	if note := jobplan.SignatureReuseNote(r.ExitCode, r.Stderr); note != "" {
 		return note
 	}
+	if _, note := jobplan.V2Refusal(r.ExitCode, r.Stderr); note != "" {
+		return note
+	}
 	if r.ExitCode == 77 && strings.Contains(r.Stderr, "gate: read jail unavailable") {
 		return "gate reported its read jail unavailable (exit 77): the command may have run; do not retry it. Ask a human to run `~/.sshgate-gate/gate doctor` on the host."
 	}
 	if r.ExitCode == 65 && othersExecuted {
-		return "gate refused (signature) (exit 65); other steps of this batch ran: check sshgate.status and the host's signature configuration. Do not resubmit the batch: that would run those steps again."
+		return "gate refused (signature) (exit 65); other steps of this batch ran: check sshgate.status and the host's signature configuration. " + jobplan.RepeatedRefusalAdvice + " Do not resubmit the batch: that would run those steps again."
 	}
 	switch r.ExitCode {
 	case 77:
 		return "gate denied (exit 77): no signer pubkey (read-only / Tier-1) or missing signature — check sshgate.status. Re-tiering a read-only server is a manual human step (there is no in-place flip, #17, and no signed remote revoke works on a Tier-1 gate): on the host, swap SSHGate's forced command=\"...\" line back to the plain `sshgate pubkey` line and remove ~/.sshgate-gate, drop the alias from the registry (~/.config/sshgate/servers.json), then re-run `sshgate add <alias> <user@host>` at the desired tier (run /sshgate:setup first if no signer is configured yet)."
 	case 65:
-		return "gate rejected the signature (exit 65): expired or invalid — usually clock skew or a stale approval; retry."
+		return "gate rejected the signature (exit 65): expired or invalid — usually clock skew or a stale approval; retry once. " + jobplan.RepeatedRefusalAdvice
 	default:
 		return ""
 	}

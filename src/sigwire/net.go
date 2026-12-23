@@ -37,6 +37,12 @@ const (
 	// GateDenyFloor is printed by the gate on exit 65 when a signed message
 	// predates a boot, damage, or rebuild ledger floor.
 	GateDenyFloor = "signature predates a ledger reset"
+	// GateDenyUnknownKid is printed by the gate on exit 65 when a v2 envelope
+	// names a signing key that its key set does not hold.
+	GateDenyUnknownKid = "unknown signing key id"
+	// GateDenyAccount is printed by the gate on exit 65 when a v2 envelope is
+	// for another account than the one the gate runs as.
+	GateDenyAccount = "signed payload account does not match this gate's account"
 )
 
 // SignerNetUnsupported prefixes a signer's refusal of a sign request that

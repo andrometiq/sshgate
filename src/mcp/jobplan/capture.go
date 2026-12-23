@@ -34,6 +34,7 @@ type capture struct {
 	tail             string
 	jail, afterStart bool
 	reused, boot     bool   // the gate's refusal of a signature reuse, and its boot-floor form
+	refused          string // the gate's text of a refused v2 key or account
 	head             []byte // receipt evidence; nil unless keepEvidence was called
 }
 
@@ -63,7 +64,12 @@ func (c *capture) Write(p []byte) (int, error) {
 	c.afterStart = c.afterStart || strings.Contains(joined, afterLine)
 	c.reused = c.reused || strings.Contains(joined, sigwire.GateDenyReplay) || strings.Contains(joined, sigwire.GateDenyFloor)
 	c.boot = c.boot || strings.Contains(joined, gateBootFloor)
-	c.tail = strings.Clone(joined[max(0, len(joined)-max(len(afterLine), len(gateBootFloor))+1):])
+	for _, r := range v2Refusals {
+		if c.refused == "" && strings.Contains(joined, r.gateText) {
+			c.refused = r.gateText
+		}
+	}
+	c.tail = strings.Clone(joined[max(0, len(joined)-max(len(afterLine), len(gateBootFloor), len(sigwire.GateDenyAccount))+1):])
 	keep := int64(len(p))
 	if c.budget != nil {
 		c.budget.Lock()
@@ -88,7 +94,7 @@ func (c *capture) finish() ([]byte, bool) {
 func outputDigest(body []byte) string { sum := sha256.Sum256(body); return hex.EncodeToString(sum[:]) }
 
 func (c *capture) outcomeBytes(body []byte) []byte {
-	if !c.jail && !c.reused {
+	if !c.jail && !c.reused && c.refused == "" {
 		return body
 	}
 	var text string
@@ -103,6 +109,9 @@ func (c *capture) outcomeBytes(body []byte) []byte {
 		text += "\n" + gateBootFloor
 	case c.reused:
 		text += "\n" + sigwire.GateDenyReplay
+	}
+	if c.refused != "" {
+		text += "\n" + c.refused
 	}
 	return []byte(text)
 }

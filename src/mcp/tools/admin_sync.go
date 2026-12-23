@@ -62,6 +62,7 @@ func (r *Runner) adminJob(ctx context.Context, reason string, body []byte, build
 	case approvalplan.StepSucceeded:
 		return ex, step, nil
 	case approvalplan.StepFailed:
+		ex.Denial = v2RefusalDenial(step.Outcome)
 		if step.Outcome.Message != "" {
 			return ex, step, errors.New(step.Outcome.Message)
 		}

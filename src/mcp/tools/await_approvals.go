@@ -238,7 +238,7 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 			item.Steps[i] = string(s)
 		}
 	}
-	var readJailDenial, reusedDenial *Denial
+	var readJailDenial, reusedDenial, v2Denial *Denial
 	if len(job.Results) > 0 {
 		item.Results = make([]AwaitStepResult, len(job.Results))
 		for i, sr := range job.Results {
@@ -267,6 +267,12 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 					readJailDenial = newDenial(VerdictReadJailUnavailable)
 				}
 			}
+			if class, note := jobplan.V2RefusalAnnotation(sr.Annotation); class != "" {
+				ar.Remediation = note
+				if v2Denial == nil {
+					v2Denial = newDenial(class)
+				}
+			}
 			if jobplan.IsSignatureReused(sr.Annotation) {
 				reusedDenial = reusedSignatureDenial(jobplan.SignatureReuseNote(reusedSignatureExit, ar.Stderr))
 			}
@@ -291,6 +297,9 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 	}
 	if item.Denial == nil && readJailDenial != nil {
 		item.Denial = readJailDenial
+	}
+	if item.Denial == nil && v2Denial != nil {
+		item.Denial = v2Denial
 	}
 	if item.Denial == nil && job.Outcome != nil {
 		switch job.Outcome.Kind {

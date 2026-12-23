@@ -278,7 +278,7 @@ func TestOldGateProbesDoNotOfferV2Signatures(t *testing.T) {
 	for _, release := range append(oldGates(t), gateRelease{"this tree", treeGateBytes(t)}) {
 		t.Run(release.name, func(t *testing.T) {
 			code, stdout, stderr := installGate(t, release.binary, pub).run(t, "SSHGATE_JAIL", nil)
-			offersV2, answered := mcpcapability.ParseSigV2([]byte(stdout))
+			offersV2, _, answered := mcpcapability.ParseSigV2([]byte(stdout))
 			if code != 0 || !answered || offersV2 != (release.name == "this tree") {
 				t.Errorf("exit %d stdout %q stderr %q: answered %v, sig_v2 %v", code, stdout, stderr, answered, offersV2)
 			}

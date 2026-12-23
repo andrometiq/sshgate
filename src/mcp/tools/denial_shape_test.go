@@ -53,9 +53,12 @@ func TestNewDenial_ShapePinned(t *testing.T) {
 		// v0.4's single-use signature classes (GNK-6; named bump 27 -> 29).
 		{VerdictGateUpdateRequired, ActionEscalateToHuman, false},
 		{VerdictSignatureAlreadyUsed, ActionStopDoNotRetry, false},
+		// v0.4's signing key and account classes (named bump 29 -> 31).
+		{VerdictSignerKeyNotAccepted, ActionEscalateToHuman, false},
+		{VerdictAccountMismatch, ActionEscalateToHuman, false},
 	}
-	if len(cases) != 29 {
-		t.Fatalf("expected 29 verdict classes pinned; got %d", len(cases))
+	if len(cases) != 31 {
+		t.Fatalf("expected 31 verdict classes pinned; got %d", len(cases))
 	}
 	pinned := make(map[string]bool, len(cases))
 	for _, tc := range cases {

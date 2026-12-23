@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // The class-level texts A13b adds or rewords (E11, E26, S:1984-1985, §5 Q4,
@@ -76,6 +79,12 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 		VerdictSignatureAlreadyUsed: {
 			"The gate refused the signature as already used, or as older than a reset of its record of used signatures; what it signed may already have run.",
 			[]string{"The gate refused a signature it had already seen; the command may already have run. Check the host state with a read and ask the user before submitting again."}},
+		VerdictSignerKeyNotAccepted: {
+			"The gate says it does not accept the signer's current key.",
+			[]string{`Do NOT retry: ask the user to run "sshgate keyset init".`}},
+		VerdictAccountMismatch: {
+			"The server calls this account by another name than SSHGate has registered, so its gate does not accept signed commands for it.",
+			[]string{`Do NOT retry: ask the user to remove the server from servers.json and run "sshgate add" again with the server's own name for the account ("id -un" shows it). The gate on the server stays as it is.`}},
 	}
 	for class, want := range pins {
 		d := newDenial(class)
@@ -102,5 +111,37 @@ func TestNewDenial_ExecutedClassesNeverClaimNothingRan(t *testing.T) {
 	d := newDenial(VerdictExecutionIndeterminate)
 	if !strings.Contains(d.Summary, "may have run") || !slices.Contains(d.HowTo, "Do NOT re-run it.") {
 		t.Errorf("execution_indeterminate must say the command may have run and forbid a re-run: %+v", d)
+	}
+}
+
+// A signed step's stderr is no evidence that it did not run, so no text about a
+// refused key, account or signature says so.
+func TestRefusalNeverSaysNothingRan(t *testing.T) {
+	t.Parallel()
+	var texts []string
+	for _, class := range []string{VerdictSignerKeyNotAccepted, VerdictAccountMismatch, VerdictBadSignature} {
+		d := newDenial(class)
+		texts = append(append(texts, d.Summary), d.HowTo...)
+	}
+	texts = append(texts, gateDenyNote(65))
+	for _, line := range []string{sigwire.GateDenyUnknownKid, sigwire.GateDenyAccount} {
+		refused := jobplan.PhasedResult{ExitCode: 65, Stderr: []byte("gate: " + line + "\n")}
+		for _, kind := range []jobplan.StepKind{jobplan.SignedWrite, jobplan.SignedReveal} {
+			o := jobplan.StepOutcome(kind, false, refused)
+			texts = append(texts, o.Annotation, o.Message)
+		}
+		send, _ := jobplan.TransferStepOutcome(refused, false, jobplan.PhasedResult{}, jobplan.Evidence{}, "")
+		recv, _ := jobplan.TransferStepOutcome(jobplan.PhasedResult{}, true, refused, jobplan.Evidence{}, "")
+		texts = append(texts, send.Annotation, send.Message, recv.Annotation, recv.Message)
+	}
+	for _, text := range texts {
+		if text == "" {
+			t.Error("a text is empty")
+		}
+		for _, claim := range []string{"nothing ran", "nothing was", "did not run", "not executed", "never ran"} {
+			if strings.Contains(strings.ToLower(text), claim) {
+				t.Errorf("%q says %q", text, claim)
+			}
+		}
 	}
 }

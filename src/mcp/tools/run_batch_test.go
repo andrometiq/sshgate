@@ -75,12 +75,12 @@ type sshResponse struct {
 	err    error
 }
 
-func (f *batchSSH) Run(_ context.Context, _, _ string, _ int, cmd string) ([]byte, []byte, int, error) {
+func (f *batchSSH) Run(_ context.Context, _, user string, _ int, cmd string) ([]byte, []byte, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if cmd == "SSHGATE_JAIL" {
 		f.probes++
-		return []byte(`{"v":1,"sig_v2":true}`), nil, 0, nil
+		return []byte(`{"v":1,"sig_v2":true,"account":"` + user + `"}`), nil, 0, nil
 	}
 	f.calls = append(f.calls, cmd)
 	for _, r := range f.byContains {

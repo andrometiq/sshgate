@@ -59,7 +59,7 @@ func TestValidateHost(t *testing.T) {
 	}
 }
 
-// TestValidateUser covers POSIX-username shape validation per Mi9.
+// TestValidateUser covers the account names SSHGate can register.
 func TestValidateUser(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -73,19 +73,25 @@ func TestValidateUser(t *testing.T) {
 		{"digits after start", "user01", false},
 		{"hyphen interior", "deploy-bot", false},
 		{"underscore interior", "deploy_bot", false},
-		{"max 32 chars", strings.Repeat("a", 32), false},
+		{"starts with digit", "1user", false},
+		{"contains uppercase", "Ubuntu", false},
+		{"contains dot", "foo.bar", false},
+		{"user@domain", "user@example.com", false},
+		{"33 chars", strings.Repeat("a", 33), false},
+		{"max 64 chars", strings.Repeat("a", 64), false},
 
 		// Invalid
 		{"empty", "", true},
 		{"whitespace only", "   ", true},
-		{"starts with digit", "1user", true},
+		{"starts with dot", ".user", true},
+		{"starts with at sign", "@user", true},
 		{"starts with hyphen", "-user", true},
-		{"contains uppercase", "Ubuntu", true},
+		{"contains backslash", `DOMAIN\user`, true},
 		{"contains space", "two words", true},
-		{"contains dot", "foo.bar", true},
+		{"contains slash", "user/x", true},
 		{"contains shell metachar", "user;rm -rf", true},
 		{"unicode", "userя", true},
-		{"33 chars (over cap)", strings.Repeat("a", 33), true},
+		{"65 chars (over cap)", strings.Repeat("a", 65), true},
 		{"trailing newline", "user\necho", true},
 	}
 

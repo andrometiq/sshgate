@@ -174,7 +174,8 @@ func TransferStepOutcome(send PhasedResult, envelope bool, recv PhasedResult, ev
 		return o, nil
 	}
 	o := StepOutcome(XferRecv, false, recv)
-	if o.VerdictClass == ClassSignatureReused {
+	switch o.VerdictClass {
+	case ClassSignatureReused, ClassKeyNotAccepted, ClassAccountMismatch:
 		return o, nil
 	}
 	switch o.Status {
@@ -212,7 +213,11 @@ func TransferStepOutcome(send PhasedResult, envelope bool, recv PhasedResult, ev
 // RECV may be dispatched.
 func sendOutcome(send PhasedResult, envelope bool) (o Outcome, ended bool) {
 	o = StepOutcome(XferSend, false, send)
-	if o.VerdictClass == ClassSignatureReused {
+	switch o.VerdictClass {
+	case ClassSignatureReused:
+		return o, true
+	case ClassKeyNotAccepted, ClassAccountMismatch:
+		o.Status = approvalplan.StepFailedNotStarted // T6: RECV was never dispatched
 		return o, true
 	}
 	notStarted := func(annotation string) (Outcome, bool) {

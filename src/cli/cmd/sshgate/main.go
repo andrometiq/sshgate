@@ -316,11 +316,12 @@ func runAdd(args []string) int {
 }
 
 // parseUserHostPort parses "user@host[:port]" into its parts. Port defaults to
-// 22. IPv6 literals are not bracket-handled here (the registry/host validator
+// 22. The user ends at the last @: an account can be user@domain, a host never
+// holds one. IPv6 literals are not bracket-handled here (the registry/host validator
 // accepts bare IPv6, but ":port" parsing on a bare IPv6 is ambiguous — use a
 // hostname or IPv4 for now, matching the MCP add surface).
 func parseUserHostPort(s string) (user, host string, port int, err error) {
-	at := strings.IndexByte(s, '@')
+	at := strings.LastIndexByte(s, '@')
 	if at <= 0 || at == len(s)-1 {
 		return "", "", 0, fmt.Errorf("target %q is not user@host[:port]", s)
 	}
