@@ -394,7 +394,7 @@ func TestEnrollHalvesLargeCard(t *testing.T) {
 	f := newEnrollFleet(t, manyHosts(33)...)
 	fits(f, 10, "")
 	f.wantRun("enroll", 0, []string{enrollNamesOf(manyHosts(8)), "s08 s09 s10 s11 s12 s13 s14 s15", "s16 s17 s18 s19 s20 s21 s22 s23", "s24 s25 s26 s27 s28 s29 s30 s31 s32 +on"},
-		"The signer can't show so many servers on one card. Asking for fewer at a time.\nAsking for approval, card 1 of 5", "card 2 of 5", "card 3 of 5", "card 4 of 4")
+		"The signer can't show so many servers on one card. Asking for fewer at a time.\nThis turns checks on.\nAsking for approval, card 1 of 5", "card 2 of 5", "card 3 of 5", "card 4 of 4")
 	// A server that is too large alone holds back nobody else.
 	f = newEnrollFleet(t, fleetHosts("a", "b", "c")...)
 	fits(f, 32, "c")

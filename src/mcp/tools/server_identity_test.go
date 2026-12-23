@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -336,11 +338,11 @@ func TestEachCardIsPlannedAnew(t *testing.T) {
 			"", 1, []string{first32, "s00 +on"}, []string{"This has changed:\n  s32: not done: the list has another server or account under this name."}},
 		{"another login enrolls it by another name", manyHosts(33), nil, false, other(1, listedAs("prod-32", "deploy", "s32")),
 			"", 0, []string{first32, "s00 +on"}, []string{"This has changed:\n  s32: on the list as prod-32\n", "Checks are on: "}},
-		{"a card settles a server of the next one", slices.Concat([]fleetHost{{alias: "a-deploy", keys: []string{"box"}}}, manyHosts(31), []fleetHost{{alias: "z-root", account: "root", keys: []string{"box"}}, {alias: "zz"}}),
+		{"the other account of a machine comes along", slices.Concat([]fleetHost{{alias: "a-deploy", keys: []string{"box"}}}, manyHosts(31), []fleetHost{{alias: "z-root", account: "root", keys: []string{"box"}}, {alias: "zz"}}),
 			[]ap.ServerEntry{listedAs("z-root", "root", "box")}, true, func(f *enrollFleet) {
 				old := ownKeys("old")
 				f.signer.xfer[madeFingerprint("box")] = serverlist.XferKeys{Label: "old", BoxPub: old.BoxPub, IDPub: old.IDPub}
-			}, "", 0, []string{"a-deploy " + enrollNamesOf(manyHosts(31)), "zz"}, []string{"  z-root: to enroll, 1 host key\n", "This has changed:\n  z-root: on the list\n", "!Nothing from this card"}},
+			}, "", 0, []string{"a-deploy z-root " + enrollNamesOf(manyHosts(30)), "s30 zz"}, []string{"  z-root: to enroll, 1 host key\n", "!This has changed", "!Nothing from this card"}},
 		{"the new server is taken off the list", append(manyHosts(32), fleetHost{alias: "web-1"}), nil, false, during(2, func(f *enrollFleet) { f.signer.drop("web-1") }),
 			"web-1", int(AddedNotDone), []string{"web-1 " + enrollNamesOf(manyHosts(31)), "s31 +on"},
 			[]string{"This has changed:\n  web-1: " + gone, "Not enrolled yet: web-1\n", "To enroll it later: sshgate servers enroll web-1\n"}},
@@ -463,4 +465,130 @@ func TestEnrollNamesFoldLikeTheList(t *testing.T) {
 	f := newEnrollFleet(t, fleetHost{alias: "web-\u212a", host: "h1"}, fleetHost{alias: "web-k", host: "h2"})
 	f.signer.has(true)
 	f.wantRun("enroll", 1, []string{"web-k"}, "  web-k: to enroll, 1 host key\n", "On the signer's list now: web-k\n")
+}
+
+// A servers.json that can't be used says nothing about which servers there are.
+func TestUnusableServersFileStopsTheRun(t *testing.T) {
+	t.Parallel()
+	for name, spoil := range map[string]func(path string) error{
+		"not readable":        func(path string) error { return os.Chmod(path, 0) },
+		"writable by others":  func(path string) error { return os.Chmod(path, 0o666) },
+		"not a list any more": func(path string) error { return os.WriteFile(path, []byte("{corrupt"), 0o600) },
+	} {
+		for _, add := range []bool{false, true} {
+			t.Run(fmt.Sprint(name, add), func(t *testing.T) {
+				t.Parallel()
+				if os.Geteuid() == 0 && name == "not readable" {
+					t.Skip("root reads every file")
+				}
+				f := newEnrollFleet(t, manyHosts(33)...)
+				f.signer.person = func(int, ap.EnrollServers) cardVerdict {
+					if err := spoil(f.ceremony.Runner.Servers.Path()); err != nil {
+						t.Error(err)
+					}
+					return approveCard
+				}
+				var got int
+				var out string
+				if add {
+					ending, text := f.add(ownKeys("s00"))
+					got, out = int(ending), text
+				} else {
+					got, out = f.run("enroll")
+				}
+				if len(f.signer.cards) != 1 || f.signer.list.On || got == 0 {
+					t.Errorf("result %d, cards %q, checks %v:\n%s", got, f.signer.cardNames(), f.signer.list.On, out)
+				}
+				wantTexts(t, out, []string{"servers.json can't be used: ", "!The signer did not say", "!Checks are"})
+			})
+		}
+	}
+}
+
+// Keys of a card that nobody approved aren't at the signer, whatever became of
+// the server meanwhile.
+func TestDeclinedKeysAreNotDone(t *testing.T) {
+	t.Parallel()
+	for _, verdict := range []cardVerdict{declineCard, approveNoResult} {
+		f := newEnrollFleet(t, fleetHosts("web-1")...)
+		f.signer.has(true)
+		f.signer.person = func(int, ap.EnrollServers) cardVerdict {
+			_ = f.ceremony.Runner.Servers.Remove("web-1")
+			return verdict
+		}
+		if got, out := f.add(ownKeys("web-1")); got != AddedNotDone {
+			t.Errorf("verdict %d: ending %d, want %d:\n%s", verdict, got, AddedNotDone, out)
+		}
+	}
+}
+
+// What nobody is asked about turns nothing on.
+func TestTurnOnIsSaidOnlyWithItsCard(t *testing.T) {
+	t.Parallel()
+	tooLarge := func(f *enrollFleet, names ...string) {
+		f.signer.answer = func(kind string, _ int) error {
+			if kind == "Submit" && slices.ContainsFunc(f.signer.next.EnrollServers.Servers, func(l ap.EnrollServer) bool { return slices.Contains(names, l.Name) }) {
+				return &ap.CodeError{Code: ap.CodeRequestTooLarge, Msg: "too large"}
+			}
+			return nil
+		}
+	}
+	f := newEnrollFleet(t, fleetHosts("ok", "web-1")...)
+	tooLarge(f, "ok")
+	_, out := f.add(ownKeys("web-1"))
+	wantTexts(t, out, []string{"!This turns checks on", "Checks stay off."})
+	f = newEnrollFleet(t, fleetHosts("a", "b")...)
+	f.signer.has(false, listedAs("a", "deploy", "a"), listedAs("b", "deploy", "b"))
+	tooLarge(f, "a", "b")
+	f.wantRun("enroll", 1, nil, "!This turns checks on", "No server can go on a card.\n")
+	tooLarge(f, "a")
+	f.wantRun("enroll", 0, []string{"b +on"}, "This turns checks on.\n", "Checks are on: ")
+}
+
+// The signer has one pair of transfer keys for all accounts of a machine.
+func TestAccountsOfOneMachineShareACard(t *testing.T) {
+	t.Parallel()
+	machines := func(n int, accounts ...string) (hosts []fleetHost) {
+		for _, account := range accounts {
+			for i := range n {
+				hosts = append(hosts, fleetHost{alias: fmt.Sprintf("%s-%02d", account, i), account: account, host: fmt.Sprintf("m%02d", i), keys: []string{fmt.Sprintf("m%02d", i)}})
+			}
+		}
+		return hosts
+	}
+	for _, c := range []struct {
+		name     string
+		hosts    []fleetHost
+		most     int // lines that the signer can show
+		together bool
+	}{
+		{"cut at the maximum", machines(20, "deploy", "root"), 32, true},
+		{"halved", machines(10, "deploy", "root"), 11, true},
+		{"halved with three", machines(5, "deploy", "root", "www"), 4, true},
+		{"one machine is too much", machines(3, "deploy", "root", "www"), 2, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newEnrollFleet(t, c.hosts...)
+			f.signer.answer = func(kind string, _ int) error {
+				if kind == "Submit" && len(f.signer.next.EnrollServers.Servers) > c.most {
+					return &ap.CodeError{Code: ap.CodeRequestTooLarge, Msg: "too large"}
+				}
+				return nil
+			}
+			code, out := f.run("enroll")
+			if code != 0 || !f.signer.list.On || len(f.signer.list.Entries) != len(c.hosts) {
+				t.Fatalf("exit %d, checks %v, %d listed:\n%s", code, f.signer.list.On, len(f.signer.list.Entries), out)
+			}
+			cardOf := map[string]int{}
+			for i, card := range f.signer.cards {
+				for _, line := range card.Servers {
+					if before, ok := cardOf[line.Host]; ok && before != i && c.together {
+						t.Errorf("%s is on cards %d and %d: %q", line.Host, before+1, i+1, f.signer.cardNames())
+					}
+					cardOf[line.Host] = i
+				}
+			}
+		})
+	}
 }

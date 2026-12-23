@@ -130,8 +130,15 @@ it was on a card of this run already, and the list has changed since
 - 32 servers to a card (`MaxEnrollServers`), one card at a time. If the signer answers `request_too_large`, nobody has
   seen the card: the next one holds half as many, and the command says once `The signer can't show so many servers on one
   card. Asking for fewer at a time.` After a saved card the number doubles again. One server that is too large alone is
-  not done, with the signer's text, and the next card holds 32 again. `card 1 of 3` counts the cards that a person was
+  not done, with the signer's text, and the next card holds 32 again. A card that only turns checks on tries the next
+  listed server then. `card 1 of 3` counts the cards that a person was
   asked about, and those still to come if nothing changes.
+- **The accounts of one machine (servers that share a host key) go on one card,** also if that makes it hold more than
+  half of the refused one, and 32 at most. The signer keeps one pair of transfer keys for all of them, so with one
+  account alone the card would ask the person to compare it with another account's keys. Only if one machine alone is
+  too large for a card is it cut.
+- **If `servers.json` can't be read during a run,** no further card goes out: it can't be known which servers would lose
+  their signatures. The text is `servers.json can't be used: <why>`.
 - **Without names, the last card always carries `turn_on`** if checks are off. If no server needs a line, one that
   is on the list under this name and could be read carries it; so a run after a lost last card finishes the job. If no
   server can go on a card, checks stay off: `No server can go on a card.` A run that leaves checks off ends with `Checks
@@ -147,7 +154,8 @@ it was on a card of this run already, and the list has changed since
   300 seconds (`tools/sync.go:27`), too short to open 32 consoles. A signer may shorten it.
 - Tests: `TestEnrollBatches` (1, 32, 33, 65), `TestEachCardIsPlannedAnew` (what others do while a card is open, for both
   commands), `TestEnrollHalvesLargeCard`, `TestTooLargeServerSplitsLittle`, `TestTurnOnOnlyOnLastCard`,
-  `TestTurnOnNamesUncovered`, `TestTurnOnWithoutLines`, `TestNamesLeaveRuleAlone`, `TestEnrollValidity`.
+  `TestTurnOnNamesUncovered`, `TestTurnOnWithoutLines`, `TestAccountsOfOneMachineShareACard`,
+  `TestUnusableServersFileStopsTheRun`, `TestDeclinedKeysAreNotDone`, `TestTurnOnIsSaidOnlyWithItsCard`, `TestNamesLeaveRuleAlone`, `TestEnrollValidity`.
 ### 2.4 Waiting, and what the answers mean
 - It uses `newSyncJob`, `submit` and `wait` (`tools/sync.go:68,236,353`), but not `execute` (`:189`), which stops after
   310 seconds. Claim token and coordinator are emptied, as for grants (`tools/request_grant.go:105-109`). It waits until

@@ -127,6 +127,7 @@ type enrollRun struct {
 	cards    int               // that a person was asked about
 	carried  bool              // one of them only turned checks on
 	most     int               // servers on the next card
+	split    bool              // the accounts of one machine were too many for a card
 	fewer    bool              // the person knows that cards hold fewer than they could
 }
 
@@ -272,9 +273,22 @@ func counted(n int, one string) string {
 // machine knows: the person must hear if it would get no signature.
 func (c *enrollRun) look(ctx context.Context) error {
 	c.known = false
-	for c.readServers(ctx) { // reading host keys takes a while, and somebody may add a server meanwhile
+	for again := true; again; { // reading host keys takes a while, and somebody may add a server meanwhile
+		// List alone would go on with what it read before.
+		if err := c.Runner.Servers.Load(); err != nil {
+			return &serversFileError{err}
+		}
+		again = c.readServers(ctx)
 	}
 	return c.askList(ctx, c.hosts)
+}
+
+// serversFileError is why servers.json can't be used. The signer has no part in
+// it.
+type serversFileError struct{ err error }
+
+func (e *serversFileError) Error() string {
+	return "servers.json can't be used: " + capability.BoundError(e.err.Error())
 }
 
 // readServers reads servers.json, and the host keys that this run doesn't have
@@ -644,7 +658,7 @@ func (c *enrollRun) sendCards(ctx context.Context) error {
 			goOn = c.settle(card, end, err)
 		}
 		switch {
-		case err != nil && c.cards > 0 && c.adding():
+		case err != nil && c.cards > 0 && c.adding() && !errors.As(err, new(*serversFileError)):
 			c.tell("The signer did not say which servers are on its list: %s", addedCause(err))
 		case err != nil && c.cards > 0:
 			c.tell("%s", listRefusal(err))
@@ -660,10 +674,6 @@ func (c *enrollRun) sendCards(ctx context.Context) error {
 		if card = c.nextCard(); card == nil {
 			return nil
 		}
-		if text := c.turnOnText(); c.turnsOn() && !c.on && (card.turnOn || !c.adding()) && text != c.warned {
-			c.tell("%s", text)
-			c.warned = text
-		}
 		end = c.askForCard(ctx, card)
 		switch {
 		case end.kind == cardNotAsked:
@@ -672,11 +682,7 @@ func (c *enrollRun) sendCards(ctx context.Context) error {
 		case end.kind == cardUnknown && ctx.Err() != nil:
 			c.tell(enrollUnknownEnd)
 			return ctx.Err()
-		case end.kind != cardTooLarge:
-		case !card.hosts[0].send:
-			c.tell("No server can go on a card.")
-			return nil
-		default:
+		case end.kind == cardTooLarge:
 			c.shrink(card, end.text)
 			card = nil
 		}
@@ -689,9 +695,11 @@ func (c *enrollRun) shrink(card *enrollCard, why string) {
 	n := len(card.hosts)
 	if n == 1 {
 		c.tooLarge[card.hosts[0].alias] = why
-		c.most = ap.MaxEnrollServers
+		c.most, c.split = ap.MaxEnrollServers, false
 		return
 	}
+	_, others := oneMachine(card.hosts)
+	c.split = len(others) == 0
 	if !c.fewer {
 		c.fewer = true
 		c.tell("The signer can't show so many servers on one card. Asking for fewer at a time.")
@@ -711,10 +719,12 @@ func (c *enrollRun) nextCard() *enrollCard {
 		return nil
 	}
 	send := slices.DeleteFunc(slices.Clone(c.hosts), func(h *enrollHost) bool { return !h.send })
-	n := min(len(send), c.most)
-	card := &enrollCard{hosts: send[:n], turnOn: c.turnsOn() && !c.on && n == len(send) && (!c.adding() || len(c.uncovered()) == 0)}
-	if n > 0 {
-		card.left = (len(send) - 1) / c.most
+	hosts, rest := c.cut(send)
+	card := &enrollCard{hosts: hosts, turnOn: c.turnsOn() && !c.on && len(rest) == 0 && (!c.adding() || len(c.uncovered()) == 0)}
+	if len(hosts) > 0 {
+		for ; len(rest) > 0; card.left++ {
+			_, rest = c.cut(rest)
+		}
 		return card
 	}
 	if !card.turnOn || c.carried {
@@ -729,12 +739,50 @@ func (c *enrollRun) nextCard() *enrollCard {
 	return card
 }
 
+// cut takes the servers for one card off the front. The accounts of one machine
+// stay together, also if they are more than c.most: the signer keeps one pair of
+// transfer keys for all of them, so a card with some would ask the person to
+// compare it with another account's.
+func (c *enrollRun) cut(send []*enrollHost) (card, rest []*enrollHost) {
+	for rest = send; len(rest) > 0; {
+		machine, others := oneMachine(rest)
+		if len(card) > 0 && len(card)+len(machine) > c.most {
+			break
+		}
+		card, rest = append(card, machine...), others
+	}
+	most := ap.MaxEnrollServers
+	if c.split {
+		most = c.most
+	}
+	if len(card) > most {
+		card, rest = card[:most], slices.Concat(card[most:], rest)
+	}
+	return card, rest
+}
+
+// oneMachine parts the first server, and all that share a host key with it,
+// from the others.
+func oneMachine(hosts []*enrollHost) (machine, others []*enrollHost) {
+	machine, others = []*enrollHost{hosts[0]}, slices.Clone(hosts[1:])
+	for i := 0; i < len(machine); i++ {
+		others = slices.DeleteFunc(others, func(o *enrollHost) bool {
+			same := slices.ContainsFunc(o.line.Fingerprints, func(key string) bool { return slices.Contains(machine[i].line.Fingerprints, key) })
+			if same {
+				machine = append(machine, o)
+			}
+			return same
+		})
+	}
+	return machine, others
+}
+
 // carrier is a server that is on the list already and can go on a card that
 // only turns checks on.
 func (c *enrollRun) carrier() *enrollHost {
 	var found *enrollHost
 	for _, h := range c.hosts {
-		if h.cause == "" && h.listed != "" && h.state.ListedAs == "" && (found == nil || found.state.Details && !h.state.Details) {
+		if h.cause == "" && h.listed != "" && h.state.ListedAs == "" && c.tooLarge[h.alias] == "" && (found == nil || found.state.Details && !h.state.Details) {
 			found = h
 		}
 	}
@@ -779,6 +827,10 @@ func (c *enrollRun) askForCard(ctx context.Context, card *enrollCard) cardEnd {
 		if refused = refusedCardEnd(res); refused.kind == cardTooLarge {
 			return refused
 		}
+	}
+	if text := c.turnOnText(); c.turnsOn() && !c.on && (card.turnOn || !c.adding()) && text != c.warned {
+		c.tell("%s", text)
+		c.warned = text
 	}
 	c.cards++
 	c.tell("Asking for approval, card %d of %d: %s", c.cards, c.cards+card.left, enrollNames(card.hosts, ", ", nil))
@@ -860,7 +912,7 @@ func (c *enrollRun) settle(card *enrollCard, end cardEnd, err error) bool {
 		case err != nil:
 		case h == nil || h.id() != was.id(): // gone from servers.json, so nobody asked the list
 			shown = shown && end.kind == cardSaved
-			c.saved[was.alias] = true
+			c.saved[was.alias] = c.saved[was.alias] || was.send && end.kind == cardSaved
 		case !h.state.Listed || !strings.EqualFold(h.listedName(), was.line.Name) || h.state.Differs || h.state.Details:
 			shown = false
 		case was.send && end.kind != cardNotSaved:
@@ -875,7 +927,7 @@ func (c *enrollRun) settle(card *enrollCard, end cardEnd, err error) bool {
 	if len(now) > 0 {
 		c.tell("On the signer's list now: %s", strings.Join(now, ", "))
 	}
-	c.most = min(2*c.most, ap.MaxEnrollServers)
+	c.most, c.split = min(2*c.most, ap.MaxEnrollServers), false
 	switch {
 	case end.kind == cardNotSaved:
 		c.tell("Nothing from this card was saved: %s", end.text)
@@ -939,6 +991,8 @@ func listRefusal(err error) string {
 	var wire *aw.WireError
 	isWire := errors.As(err, &wire)
 	switch {
+	case errors.As(err, new(*serversFileError)):
+		return err.Error()
 	case errors.Is(err, aw.ErrSignerIncompatible) && isWire:
 		// The forwarder on this machine answered: it knows the request.
 		return "The signer server is older than v0.4 and keeps no server list. Update the signer server, then run this command again."
