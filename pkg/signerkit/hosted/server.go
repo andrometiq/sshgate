@@ -220,6 +220,9 @@ func (s *Server) AttachHuman(h *HumanAPI) {
 	if s.RequiredApprovals <= 0 {
 		panic("hosted: AttachHuman: RequiredApprovals must be greater than zero")
 	}
+	if s.machineClients != nil && (h.Engine == nil || h.Engine.MachineClients != s.machineClients) {
+		panic(ErrMachineClientsStore)
+	}
 	h.ordinaryEngine = s.currentOrdinaryEngine
 	h.policyRequester = s.policyRequester
 	h.refuseOlder = s.refuseOlder

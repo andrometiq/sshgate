@@ -198,13 +198,19 @@ func (s *DB) DeleteV2(ctx context.Context, tx *sql.Tx, key V2Key) error {
 	return err
 }
 
+// Count full rows through the partial index and all rows through a covering
+// index so admission never scans record_json blobs.
+const countV2SQL = `SELECT
+	(SELECT count(*) FROM approvals_v2 INDEXED BY idx_approvals_v2_full WHERE shed = 0),
+	(SELECT count(*) FROM approvals_v2)`
+
 // CountV2 counts full and all rows in the same admission transaction as PutV2.
 func (s *DB) CountV2(ctx context.Context, tx *sql.Tx) (V2Counts, error) {
 	var counts V2Counts
 	if tx == nil {
 		return counts, errors.New("sqlitestore: CountV2 requires a transaction")
 	}
-	err := tx.QueryRowContext(ctx, `SELECT count(CASE WHEN shed=0 THEN 1 END),count(*) FROM approvals_v2`).Scan(&counts.Full, &counts.All)
+	err := tx.QueryRowContext(ctx, countV2SQL).Scan(&counts.Full, &counts.All)
 	return counts, err
 }
 

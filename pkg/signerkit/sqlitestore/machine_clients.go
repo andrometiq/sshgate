@@ -28,7 +28,7 @@ type MachineClient struct {
 	RevokedAt *time.Time
 	// FromKeyFile: the client was taken from the signer's key file.
 	FromKeyFile bool
-	// FirstKey: its token still is the key from that file.
+	// FirstKey: its token is the key in that file.
 	FirstKey bool
 	// Open counts the requests that revoking the client would end.
 	Open int
@@ -376,16 +376,21 @@ func (s *DB) MachineClientOwner(ctx context.Context, tx *sql.Tx, id string) (str
 	return owner, nil
 }
 
+// Count full rows through the partial index (bounded by the full-row ceiling)
+// and all rows of the client through a covering index on client_id.
+const clientUseSQL = `SELECT
+	(SELECT count(*) FROM approvals_v2 INDEXED BY idx_approvals_v2_full WHERE shed = 0 AND client_id = ?1),
+	(SELECT count(*) FROM approvals_v2 WHERE client_id = ?1),
+	(SELECT count(*) FROM machine_clients WHERE revoked_at IS NULL),
+	EXISTS (SELECT 1 FROM machine_clients WHERE id = ?1 AND revoked_at IS NULL)`
+
 // ClientUseTx counts one client's v2 rows under the caller's write lock.
 func (s *DB) ClientUseTx(ctx context.Context, tx *sql.Tx, id string) (ClientUse, error) {
 	var use ClientUse
 	if tx == nil {
 		return use, errors.New("sqlitestore: ClientUseTx requires a transaction")
 	}
-	err := tx.QueryRowContext(ctx, `SELECT count(CASE WHEN shed = 0 THEN 1 END), count(*),
-		(SELECT count(*) FROM machine_clients WHERE revoked_at IS NULL),
-		EXISTS (SELECT 1 FROM machine_clients WHERE id = ?1 AND revoked_at IS NULL)
-		FROM approvals_v2 WHERE client_id = ?1`, id).
+	err := tx.QueryRowContext(ctx, clientUseSQL, id).
 		Scan(&use.Full, &use.All, &use.Clients, &use.Live)
 	if err != nil {
 		return ClientUse{}, fmt.Errorf("machine client use: %w", err)
@@ -441,18 +446,20 @@ func (s *DB) OpenOfRevokedClients(ctx context.Context, limit int) ([]RevokedOpen
 func (s *DB) OverShareV2(ctx context.Context, ceiling int64, full bool) ([]V2Key, error) {
 	// Rows with details are few and have an index of their own, which SQLite
 	// uses only for this literal condition.
-	counted := "1"
+	counted, from, outer := "1", "approvals_v2 a", "approvals_v2"
 	if full {
 		counted = "shed = 0"
+		from = "approvals_v2 a INDEXED BY idx_approvals_v2_full"
+		outer = "approvals_v2 INDEXED BY idx_approvals_v2_full"
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		WITH live(n) AS (SELECT max(1, count(*)) FROM machine_clients WHERE revoked_at IS NULL),
 		over(id) AS (
-			SELECT a.client_id FROM approvals_v2 a
+			SELECT a.client_id FROM `+from+`
 			LEFT JOIN machine_clients c ON c.id = a.client_id AND c.revoked_at IS NULL
 			WHERE `+counted+` GROUP BY a.client_id
 			HAVING c.id IS NULL OR count(*) >= max(1, ? / (SELECT n FROM live)))
-		SELECT client_id, sub_principal, request_id FROM approvals_v2
+		SELECT client_id, sub_principal, request_id FROM `+outer+`
 		WHERE decided_at IS NOT NULL AND `+counted+` AND client_id IN (SELECT id FROM over)
 		ORDER BY decided_at, client_id, sub_principal, request_id`, ceiling)
 	if err != nil {

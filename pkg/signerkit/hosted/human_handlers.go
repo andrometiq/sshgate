@@ -896,13 +896,24 @@ func summarizeWithRedactor(r *store.Request, salt [32]byte, redactor func(string
 // summary — the render-integrity fields still render.
 //
 // policy is votePolicy's for the row's client. An approval that doesn't count
-// under it is in the voter list but not in the count.
+// under it is in the voter list but not in the count. An approved row counts
+// those that approved it, whatever the settings are today.
 func (h *HumanAPI) buildTally(ctx context.Context, row *store.Request, policy ApprovalPolicy, includeVoters bool) *uiTally {
 	votes, err := h.Store.ListVotes(ctx, row.RequestID)
 	if err != nil {
 		return nil
 	}
-	t := &uiTally{Required: row.RequiredApprovals, Approvals: len(ApprovingOperators(policy, derefVotes(votes))), Voters: []uiVoter{}}
+	approvals := 0
+	if row.Status == store.StatusApproved && row.ApprovedBy != "" {
+		for _, v := range votes {
+			if v.Decision == store.DecisionApprove && strings.Contains(","+row.ApprovedBy+",", ","+v.Operator+",") {
+				approvals++
+			}
+		}
+	} else {
+		approvals = len(ApprovingOperators(policy, derefVotes(votes)))
+	}
+	t := &uiTally{Required: row.RequiredApprovals, Approvals: approvals, Voters: []uiVoter{}}
 	for _, v := range votes {
 		if v.Decision == store.DecisionDeny {
 			t.Denials++
@@ -1020,10 +1031,13 @@ func (h *HumanAPI) handleUIRequest(w http.ResponseWriter, r *http.Request, userI
 		writeJSONError(w, http.StatusInternalServerError, "get request")
 		return
 	}
-	policy, err := h.votePolicy(r.Context(), row.ClientID)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "get request")
-		return
+	var policy ApprovalPolicy
+	if row.Status != store.StatusApproved || row.ApprovedBy == "" {
+		policy, err = h.votePolicy(r.Context(), row.ClientID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "get request")
+			return
+		}
 	}
 	sum := h.summarize(row)
 	// Full tally including the voter list on the detail view.

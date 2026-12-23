@@ -437,7 +437,7 @@ func TestUpgradeOneMachine(t *testing.T) {
 	d.approve("bob", pathV2(next))
 	laptop.pickUp(next)
 	list := listClientsText(t, d.db)
-	if !strings.HasPrefix(listedRow(t, list, "alice"), "alice alice ") || !strings.Contains(list, "alice still uses the first key") {
+	if !strings.HasPrefix(listedRow(t, list, "alice"), "alice alice ") || !strings.Contains(list, "alice uses the key in the key file") {
 		t.Errorf("list:\n%s", list)
 	}
 }
@@ -508,7 +508,7 @@ func TestSplitThreeMachines(t *testing.T) {
 			t.Errorf("%s isn't %s's:\n%s", name, owner, list)
 		}
 	}
-	if strings.Contains(list, "still uses the first key") {
+	if strings.Contains(list, "uses the key in the key file") {
 		t.Errorf("the notice stays:\n%s", list)
 	}
 }

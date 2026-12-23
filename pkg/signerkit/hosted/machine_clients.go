@@ -208,13 +208,13 @@ func machineClientsLine(clients []sqlitestore.MachineClient) string {
 	return line
 }
 
-// FirstKeyNotice is the text for a client whose token still is the key from the
-// key file, which every machine may hold, else "".
+// FirstKeyNotice is the text for a client whose token is the key in the key
+// file, else "".
 func FirstKeyNotice(client sqlitestore.MachineClient) string {
 	if !client.FirstKey || client.RevokedAt != nil {
 		return ""
 	}
-	return client.ID + " still uses the first key: everyone who holds it counts as this client, and other people can approve their own requests. Give each machine its own, then rotate this one."
+	return client.ID + " uses the key in the key file. Other machines that have that key count as this client, and other people can approve their own requests. If any do, give each its own key, then rotate this one."
 }
 
 // checkCaller returns store.ErrClientRevoked if the caller was revoked, or its
@@ -312,7 +312,10 @@ func (e *ApprovalV2Engine) makeRoom(ctx context.Context, client string, wholeRow
 	var keys []sqlitestore.V2Key
 	switch {
 	case own:
-		query, args := `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE decided_at IS NOT NULL AND (shed=0 OR ?)`, []any{wholeRows}
+		query, args := `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE decided_at IS NOT NULL`, []any(nil)
+		if !wholeRows {
+			query = ownDetailsSQL
+		}
 		if e.config.MachineClients != nil {
 			query, args = query+` AND client_id=?`, append(args, client)
 		}
@@ -335,6 +338,11 @@ func (e *ApprovalV2Engine) makeRoom(ctx context.Context, client string, wholeRow
 	}
 	return nil
 }
+
+// ownDetailsSQL picks decided rows with details. Without the hint SQLite reads
+// all old rows of a client.
+const ownDetailsSQL = `SELECT client_id,sub_principal,request_id FROM approvals_v2 INDEXED BY idx_approvals_v2_full
+ WHERE decided_at IS NOT NULL AND shed=0`
 
 // clientsAtShareSQL names the clients that have used up their share of all rows.
 const clientsAtShareSQL = `SELECT c.id FROM machine_clients c WHERE c.revoked_at IS NULL

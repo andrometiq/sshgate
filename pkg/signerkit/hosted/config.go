@@ -71,9 +71,11 @@ type Config struct {
 
 	// MachineClients gives each machine its own token, name and owner. It must
 	// be the same *sqlitestore.DB as Store, else New returns
-	// ErrMachineClientsStore. New takes APIKey as MachineClientID's token there,
-	// once for each new key, and refuses to start when that isn't possible. Nil
-	// means that APIKey is the only token.
+	// ErrMachineClientsStore. If Auth is empty and AttachHuman mounts the human
+	// plane later, its ApprovalEngine.MachineClients must be this same database,
+	// else AttachHuman panics with ErrMachineClientsStore. New takes APIKey as
+	// MachineClientID's token there, once for each new key, and refuses to start
+	// when that isn't possible. Nil means that APIKey is the only token.
 	MachineClients *sqlitestore.DB
 
 	// RequiredApprovals is the immutable quorum threshold copied onto every

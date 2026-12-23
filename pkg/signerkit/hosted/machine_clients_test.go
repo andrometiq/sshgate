@@ -369,7 +369,7 @@ func TestImport(t *testing.T) {
 			s.start("client", "k1", "")
 			s.opens("k1", "client")
 			must(t, s.db.RotateMachineClient(ctx, "client", tokenSHA256("rotated"), now))
-			if out := s.start("client", "k1", ""); strings.Contains(out, "first key") {
+			if out := s.start("client", "k1", ""); strings.Contains(out, "uses the key in the key file") {
 				t.Errorf("notice after the rotation: %s", out)
 			}
 			s.opens("rotated", "client")
@@ -438,7 +438,7 @@ func TestImport(t *testing.T) {
 func TestFirstKeyNotice(t *testing.T) {
 	t.Parallel()
 	revoked := statetest.T0
-	want := "alice still uses the first key: everyone who holds it counts as this client, and other people can approve their own requests. Give each machine its own, then rotate this one."
+	want := "alice uses the key in the key file. Other machines that have that key count as this client, and other people can approve their own requests. If any do, give each its own key, then rotate this one."
 	for _, tc := range []struct {
 		client sqlitestore.MachineClient
 		want   string
@@ -462,13 +462,30 @@ func TestFirstKeyNotice(t *testing.T) {
 	if _, err := New(config); err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"client still uses the first key", "laptop (owner other)", "client (owner client, from the key file)", "isn't 32 random bytes"} {
+	for _, part := range []string{"client uses the key in the key file", "laptop (owner other)", "client (owner client, from the key file)", "isn't 32 random bytes"} {
 		if strings.Count(out.String(), part) != 1 {
 			t.Errorf("log lacks %q once:\n%s", part, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "laptop still") {
+	if strings.Contains(out.String(), "still uses the first key") {
+		t.Errorf("log still claims first key:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "laptop uses") {
 		t.Error("the notice is for keys from the file only")
+	}
+
+	// After rotating and putting the rotated key in the key file, the notice stays accurate.
+	if err := db.RotateMachineClient(context.Background(), "client", tokenSHA256("rotated-key"), revoked); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	rotatedCfg := machineConfig(t, db, "rotated-key")
+	rotatedCfg.Logger = log.New(&out, "", 0)
+	if _, err := New(rotatedCfg); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "client uses the key in the key file") || strings.Contains(out.String(), "still uses the first key") {
+		t.Errorf("after writing rotated key to key file:\n%s", out.String())
 	}
 }
 
@@ -865,6 +882,58 @@ func TestMachineClientsMustBeStore(t *testing.T) {
 	if e := s.currentOrdinaryEngine(); e.config.MachineClients != db || s.Human.Engine.MachineClients != db {
 		t.Error("the engines don't know the clients")
 	}
+
+	machineOnlyCfg := machineConfig(t, db, clientKey)
+	machineOnlyCfg.Auth = AuthConfig{}
+	am, err := NewAuthManager(db, machineConfig(t, db, clientKey).Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1WithoutClients, err := NewApprovalEngine(db, core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1OtherDB, err := NewApprovalEngine(db, core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1OtherDB.MachineClients = other
+	for name, engine := range map[string]*ApprovalEngine{
+		"nil engine":           nil,
+		"engine without DB":    v1WithoutClients,
+		"engine on another DB": v1OtherDB,
+	} {
+		machineOnly, err := New(machineOnlyCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { machineOnly.Close() })
+		var panicked any
+		func() {
+			defer func() { panicked = recover() }()
+			machineOnly.AttachHuman(&HumanAPI{Auth: am, Engine: engine, Store: db})
+		}()
+		err, ok := panicked.(error)
+		if !ok || !errors.Is(err, ErrMachineClientsStore) {
+			t.Errorf("AttachHuman with %s: panic = %v (%T); want ErrMachineClientsStore", name, panicked, panicked)
+		}
+		if machineOnly.Human != nil {
+			t.Errorf("AttachHuman with %s mounted human plane despite refusal", name)
+		}
+		if name == "engine without DB" && engine.MachineClients != nil {
+			t.Errorf("AttachHuman silently repaired Engine.MachineClients")
+		}
+	}
+	machineOnly, err := New(machineOnlyCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { machineOnly.Close() })
+	v1WithoutClients.MachineClients = db
+	machineOnly.AttachHuman(&HumanAPI{Auth: am, Engine: v1WithoutClients, Store: db})
+	if machineOnly.Human == nil || machineOnly.Human.Engine.MachineClients != db {
+		t.Error("AttachHuman with matching MachineClients failed to mount")
+	}
 }
 
 // --- The policy plane ---
@@ -968,5 +1037,103 @@ func TestPolicyVoteRefusedAfterRevoke(t *testing.T) {
 	}
 	if page, err := policies.ListVotes(ctx, begin.Request.Key(), nil, 10); err != nil || len(page.Votes) != 0 {
 		t.Errorf("votes: %+v, %v", page.Votes, err)
+	}
+}
+
+type hookBodyReader struct {
+	reader io.Reader
+	once   sync.Once
+	hook   func()
+}
+
+func (r *hookBodyReader) Read(p []byte) (int, error) {
+	r.once.Do(r.hook)
+	return r.reader.Read(p)
+}
+
+func TestPolicyPostRechecksCaller(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		hook       func(t *testing.T, db *sqlitestore.DB, now time.Time)
+		wantStatus int
+		wantAdmit  bool
+	}{
+		"revoked while reading body": {
+			hook: func(t *testing.T, db *sqlitestore.DB, now time.Time) {
+				if err := db.RevokeMachineClient(context.Background(), "machine", "voter", now, nil); err != nil {
+					t.Error(err)
+				}
+			},
+			wantStatus: http.StatusUnauthorized,
+		},
+		"rotated while reading body": {
+			hook: func(t *testing.T, db *sqlitestore.DB, now time.Time) {
+				if err := db.RotateMachineClient(context.Background(), "machine", tokenSHA256("rotated"), now); err != nil {
+					t.Error(err)
+				}
+			},
+			wantStatus: http.StatusUnauthorized,
+		},
+		"database unavailable while reading body": {
+			hook: func(t *testing.T, db *sqlitestore.DB, _ time.Time) {
+				execSQL(t, db, `ALTER TABLE machine_clients RENAME TO gone`)
+			},
+			wantStatus: http.StatusServiceUnavailable,
+		},
+		"still valid": {
+			hook:       func(*testing.T, *sqlitestore.DB, time.Time) {},
+			wantStatus: http.StatusAccepted,
+			wantAdmit:  true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			database, policies, core, audit, input := newHostedPolicyHarness(t, 1)
+			ctx := context.Background()
+			if _, err := database.ImportMachineClient(ctx, "machine", tokenSHA256("secret"), input.Now); err != nil {
+				t.Fatal(err)
+			}
+			engine := newTestEngine(t, policies, core, audit, input.Now, nil)
+			if err := engine.Readiness().SetReady(ctx); err != nil {
+				t.Fatal(err)
+			}
+			lease, archive := testPolicyArchive(t)
+			t.Cleanup(func() { _ = archive.Close() })
+			t.Cleanup(func() { _ = lease.Close() })
+			handler, err := NewPolicyMachineHandler(engine, archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := NewServer("secret", database, log.New(io.Discard, "", 0))
+			server.MachineClientID = "machine"
+			server.machineClients = database
+			server.Human = &HumanAPI{}
+			if err := server.AttachPolicy(&PolicyAPIConfig{Engine: engine, Handler: handler, Archive: archive, Lease: lease, DurableAudit: audit}); err != nil {
+				t.Fatal(err)
+			}
+			body := &hookBodyReader{
+				reader: bytes.NewReader(input.CanonicalRequest),
+				hook:   func() { tc.hook(t, database, input.Now) },
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v2/policy/base-manifests", body)
+			req.Header.Set("Authorization", "Bearer secret")
+			w := httptest.NewRecorder()
+			server.ServeHTTP(w, req)
+			if tc.wantStatus == http.StatusUnauthorized {
+				requirePlain401(t, w)
+			} else if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d %s; want %d", w.Code, w.Body, tc.wantStatus)
+			}
+			if name == "database unavailable while reading body" {
+				execSQL(t, database, `ALTER TABLE gone RENAME TO machine_clients`)
+			}
+			_, err = policies.Fetch(ctx, input.Key)
+			if tc.wantAdmit && err != nil {
+				t.Fatalf("Fetch after valid POST: %v", err)
+			}
+			if !tc.wantAdmit && !errors.Is(err, policystore.ErrNotFound) {
+				t.Fatalf("Fetch after refused POST: %v; want ErrNotFound", err)
+			}
+		})
 	}
 }

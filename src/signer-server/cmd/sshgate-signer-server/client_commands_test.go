@@ -127,7 +127,7 @@ func TestClientCommands(t *testing.T) {
 	for _, client := range clients {
 		when[client.ID] = client.TokenAt.Format("2006-01-02 15:04 MST")
 	}
-	const notice = "alice still uses the first key: everyone who holds it counts as this client"
+	const notice = "alice uses the key in the key file. Other machines that have that key count as this client"
 	list := listClientsText(t, path)
 	if got, want := listedRow(t, list, "bob-laptop"), "bob-laptop Bob "+when["bob-laptop"]+" 1 -"; got != want {
 		t.Errorf("listed %q, want %q", got, want)
@@ -136,7 +136,7 @@ func TestClientCommands(t *testing.T) {
 		t.Errorf("listed %q, want %q", got, want)
 	}
 	if !strings.Contains(list, notice) {
-		t.Errorf("no notice about the first key:\n%s", list)
+		t.Errorf("no notice about the key file:\n%s", list)
 	}
 
 	first := rotateClient(t, path, "alice")
@@ -151,7 +151,7 @@ func TestClientCommands(t *testing.T) {
 		t.Errorf("listed %q, want ...%q", got, want)
 	}
 	if strings.Contains(list, notice) {
-		t.Errorf("the notice stays after the first key is gone:\n%s", list)
+		t.Errorf("the notice stays after the key file token is gone:\n%s", list)
 	}
 }
 
