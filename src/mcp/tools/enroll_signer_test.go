@@ -350,6 +350,11 @@ func (s *listSigner) has(on bool, entries ...ap.ServerEntry) {
 	}
 }
 
+// add puts a server on the list, as another login can at any time.
+func (s *listSigner) add(e ap.ServerEntry) {
+	s.has(s.list.On, append(slices.Clone(s.list.Entries), e)...)
+}
+
 // drop takes a server off the list, as another person can at any time.
 func (s *listSigner) drop(name string) { s.list, _ = serverlist.Remove(s.list, name) }
 
@@ -492,6 +497,8 @@ func (f *enrollFleet) register(h fleetHost) {
 	if err := f.ceremony.Runner.Servers.Add(h.alias, entry); err != nil {
 		f.t.Fatal(err)
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.shows[h.host] = h.shows
 }
 

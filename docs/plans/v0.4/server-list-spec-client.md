@@ -48,10 +48,10 @@ unknown one gives exit 1 before anything is asked: `unknown server "x": it is no
 `tools.ServersCommand` (as `cli/keyset.go:20-65`) in `tools/server_enroll.go`.
 ### 2.2 `enroll`: what goes on a card
 1. Read the host keys of the chosen servers: the named ones, or all, read-only ones too.
-2. Ask `server_lookup_v2` about them, each a whole entry with its address, 32 at a time, but never about a name outside
-   the list's grammar: that refuses the whole question (core 2.4). An older signer: `The signer is older than v0.4 and
-   keeps no server list. Update the signer, then run this command again.` If the hosted server behind the forwarder is
-   the older one, both places say `signer server`. Other errors: as `signingKeysRefusal`
+2. Ask `server_lookup_v2` about them, each a whole entry with its address and always under its own alias, 32 at a time,
+   but never about a name outside the list's grammar: that refuses the whole question (core 2.4). An older signer: `The
+   signer is older than v0.4 and keeps no server list. Update the signer, then run this command again.` If the hosted
+   server behind the forwarder is the older one, both places say `signer server`. Other errors: as `signingKeysRefusal`
    (`tools/keyset_ceremony.go:164-184`), a named refusal in the signer's words, and for the rest `The signer did not say
    which servers are on its list: <cause>. Check the signer, then run this command again.` No card, exit 1. If a server
    shows several keys and they aren't exactly those of one entry, a second question asks about each key alone. `listed`,
@@ -95,6 +95,7 @@ it is on the list as front-1, and the list has another server as web-1. Rename o
 it shows a host key that the list has for db-1, but this machine knows it by another one. It may be posing as db-1. Only if the two are one server, run this, and compare the card with db-1's own console: sshgate servers enroll web-1
 it shows a host key that the list has for db-1, and the list has another server as web-1. It may be posing as db-1. If the two are one server, call it db-1 in servers.json too
 it shows host keys that the list has for db-1 and web-1. It may be posing as one of them. If all are one server, take all but one off the list: /servers in Telegram, or the servers page
+it was on a card of this run already, and the list has changed since
 ```
 - **To send:** `to enroll, 3 host keys`, or `to enroll under its name on the list, production, 3 host keys`. If it was
   named and shows a listed server's key: `to enroll, 3 host keys. The list has production with some of them: the card
@@ -111,10 +112,26 @@ it shows host keys that the list has for db-1 and web-1. It may be posing as one
   rows, `check` and `add`, with the card's warnings), `TestPrintedKeyBlocksNobodyElse`, `TestEnrollLeavesOut` (each text
   about one server), `TestEnrollDuplicateAcrossCards`, `TestEnrollNamesFoldLikeTheList`, `TestEnrollOlderSigner`.
 ### 2.3 Cards, and when the rule turns on
-- 32 servers to a card (`MaxEnrollServers`), one card at a time. The next goes out only after `applied`. If the signer
-  answers `request_too_large`, nobody has seen the card yet: the command cuts it into two halves and asks again: `The
-  signer can't show so many servers on one card. Asking for them on two.` One server that is too large alone is not
-  done, with the signer's text.
+- **One loop, for `servers enroll` and `sshgate add` alike:** read `servers.json`, and the host keys that this run
+  doesn't have yet, until none is missing; ask the list about every server of the run; place them all from scratch
+  (2.2); send one card; start again. It ends when nothing is left to send, or when a card is not saved. A card can be
+  open for an hour, and other logins enroll meanwhile, so nothing worked out before a card counts after it. Only this is
+  kept: the host keys that were read, which servers were on a saved card, which are too large, how many fit on a card,
+  and what was said.
+- **Each server goes on one saved card of a run at most.** At most one more card only turns checks on; it carries no
+  transfer keys. A server that another login takes off the list or changes after its card is not asked for again.
+- **What a person was told and is no longer so gets a new line,** under `This has changed:`, with the texts of 2.2. So
+  do servers that are new in `servers.json`; for one that is gone the text is `no longer in servers.json`.
+  ```
+  This has changed:
+    db-9: on the list
+    web-3: to enroll, 1 host key
+  ```
+- 32 servers to a card (`MaxEnrollServers`), one card at a time. If the signer answers `request_too_large`, nobody has
+  seen the card: the next one holds half as many, and the command says once `The signer can't show so many servers on one
+  card. Asking for fewer at a time.` After a saved card the number doubles again. One server that is too large alone is
+  not done, with the signer's text, and the next card holds 32 again. `card 1 of 3` counts the cards that a person was
+  asked about, and those still to come if nothing changes.
 - **Without names, the last card always carries `turn_on`** if checks are off. If no server needs a line, one that
   is on the list under this name and could be read carries it; so a run after a lost last card finishes the job. If no
   server can go on a card, checks stay off: `No server can go on a card.` A run that leaves checks off ends with `Checks
@@ -123,12 +140,13 @@ it shows host keys that the list has for db-1 and web-1. It may be posing as one
   and turn them on: sshgate servers enroll`.
 - **Before the first card that leads to turning on,** the terminal names every server in `servers.json` that takes
   writes and is not covered: neither on a card of this run, nor on the list under a usable name in an entry that no card
-  of this run takes away. It reads `servers.json` again before every card, as a card can be open for an hour. `This
-  turns checks on. After it these get no signature until you enroll them: db-9`, or only `This turns checks on.`
-  Read-only servers get none anyway. The card names only what the signer has seen.
+  of this run takes away. It says so again if that has changed. `This turns checks on. After it these get no signature
+  until you enroll them: db-9`, or only `This turns checks on.` Read-only servers get none anyway. The card names only
+  what the signer has seen.
 - **Validity: one hour** (the bounds allow it, `src/approvalplan/bounds.go:23-25`). Other synchronous requests ask for
   300 seconds (`tools/sync.go:27`), too short to open 32 consoles. A signer may shorten it.
-- Tests: `TestEnrollBatches` (1, 32, 33, 65), `TestEnrollHalvesLargeCard`, `TestTurnOnOnlyOnLastCard`,
+- Tests: `TestEnrollBatches` (1, 32, 33, 65), `TestEachCardIsPlannedAnew` (what others do while a card is open, for both
+  commands), `TestEnrollHalvesLargeCard`, `TestTooLargeServerSplitsLittle`, `TestTurnOnOnlyOnLastCard`,
   `TestTurnOnNamesUncovered`, `TestTurnOnWithoutLines`, `TestNamesLeaveRuleAlone`, `TestEnrollValidity`.
 ### 2.4 Waiting, and what the answers mean
 - It uses `newSyncJob`, `submit` and `wait` (`tools/sync.go:68,236,353`), but not `execute` (`:189`), which stops after
@@ -140,6 +158,7 @@ it shows host keys that the list has for db-1 and web-1. It may be posing as one
 - **What the list says is told only as it was read after the last card.** If that question got no answer, or Ctrl-C came
   first, the command says nothing about checks or missing servers, but: `The signer's list was not read after the last
   card. To see what it says now: sshgate servers check`, exit 1.
+- `On the signer's list now:` names the servers of the card, one with another name there as `web-1 as production`.
 - **Every ending but `applied` stops the command.** Servers from earlier cards stay enrolled, and the same command goes
   on from there. It never sends a new card by itself: a person who declined must not be asked again.
 - **The text** is `Nothing from this card was saved:` and then: `it was declined.` · `it expired before anyone approved
@@ -204,13 +223,16 @@ held on the server while a person decides. Only a fresh add of a server that tak
 - **With checks off,** the last card carries `turn_on` only if, when it is sent, every server that takes writes is on
   the list as the card leaves it, or on this card (2.3). So it is worked out again before each card. Otherwise `add`
   names the servers that are not on the list by then and says: `Checks stay off. To turn them on, run: sshgate servers
-  enroll`. Adding one server must not stop another. They are named so: `Not on the signer's list: db-9`.
+  enroll`. Adding one server must not stop another. They are named so: `Not on the signer's list: db-9`. If the new
+  server can't go on a card, no other one is asked for.
+- **The transfer keys go out once,** on the card that enrolls the server. Newer ones may have come since.
 - **The texts:** `Not on the signer's list: <cause>`, `The signer's list was not read: <cause>`, or for a listed server
   that no card can hold `No card goes out for web-1: <cause>`. Then `To enroll it later: sshgate servers enroll web-1`,
   without the name if it has another one on the list, as naming it would rename it. The line is left out if the cause
   ends with this command, or if the list can't have the name or the entry. · `A read-only server needs no signature. To
   put it on the signer's list too: sshgate servers enroll web-1` · `web-1 is already on the signer's list`, or `… as
-  production`. If the list has it with other host keys, it goes on a card under its listed name.
+  production`. If the list has it with other host keys, it goes on a card under its listed name. · `web-1 is no longer
+  in <path>`.
 - **If the list could not be read after the last card,** `add` ends with the text of 2.4 instead of all this. The cause
   comes first, without "run this command again", which would add the server twice: `The signer did not say which servers
   are on its list: <cause>`.
@@ -224,6 +246,7 @@ held on the server while a person decides. Only a fresh add of a server that tak
 - **Cost:** a server that takes writes stays at one tap, a read-only one at none.
 - Tests: `TestAddEndings` (each row, all three ways), `TestAddReadOnlyAsksNothing`, `TestAddTurnsOnOnlyIfAllCovered`,
   `TestAddLeavesNoServerBehind` (every way to lose one between two cards), `TestAddNamesTheRightCommand`,
+  `TestAddSendsTransferKeysOnce` (also after they were rotated), `TestEachCardIsPlannedAnew`,
   `TestAddHostedSecondQuestionFails`, `TestAddFirstEnrollmentCoversAll` (the seventh server of plan §10),
   `TestAddCardLostKeepsServer`, `TestAddFallsBackOnOlderSigner`, `TestAddHostedKeepsKeysOut`.
 ### 3.2 `xfer-register` and `xfer-rotate`

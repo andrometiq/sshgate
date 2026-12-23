@@ -4,10 +4,12 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
 // Only the key that the SSH handshake has shown says who a server is. What else
@@ -168,12 +170,12 @@ func TestAddLeavesNoServerBehind(t *testing.T) {
 	}{
 		{"it only prints a listed server's key", []fleetHost{{alias: "evil", keys: []string{"evil", "production"}}, {alias: "production"}}, []ap.ServerEntry{listedAs("production", "deploy", "production")}, nil,
 			[]string{"web-1"}, false, []string{"Not on the signer's list: evil\nChecks stay off."}},
-		{"the new server is too large", fleetHosts("ok"), nil, tooLarge("web-1"), []string{"ok"}, false,
-			[]string{"Not on the signer's list: web-1\nChecks stay off. To turn them on, run: sshgate servers enroll\nTo enroll it later: sshgate servers enroll web-1\n"}},
+		{"the new server is too large", fleetHosts("ok"), nil, tooLarge("web-1"), nil, false,
+			[]string{"Not on the signer's list: ", "too large\nTo enroll it later: sshgate servers enroll web-1\n"}},
 		{"another one is too large", fleetHosts("ok"), nil, tooLarge("ok"), []string{"web-1"}, false, []string{"Not on the signer's list: ok\nChecks stay off."}},
 		{"a read-only one is too large", []fleetHost{{alias: "ro", readOnly: true}}, nil, tooLarge("ro"), []string{"web-1", "web-1 +on"}, true, []string{"Checks are on: "}},
 		{"it takes the entry of another server", fleetHosts("x"), []ap.ServerEntry{listedAs("web-1", "deploy", "x")}, nil,
-			[]string{"web-1"}, false, []string{"  x: on the list as web-1\n", "Not on the signer's list: x\nChecks stay off."}},
+			[]string{"web-1", "x +on"}, true, []string{"  x: on the list as web-1\n", "This has changed:\n  x: to enroll, 1 host key\n", "Checks are on: "}},
 		{"a server is added meanwhile", manyHosts(33), nil, func(f *enrollFleet) {
 			f.signer.person = func(n int, _ ap.EnrollServers) cardVerdict {
 				if n == 1 {
@@ -181,7 +183,7 @@ func TestAddLeavesNoServerBehind(t *testing.T) {
 				}
 				return approveCard
 			}
-		}, []string{"web-1 " + enrollNamesOf(manyHosts(31)), "s31 s32"}, false, []string{"Not on the signer's list: late\nChecks stay off."}},
+		}, []string{"web-1 " + enrollNamesOf(manyHosts(31)), "late s31 s32 +on"}, true, []string{"This has changed:\n  late: to enroll, 1 host key\n", "Checks are on: "}},
 		{"another card takes one off the list", manyHosts(33), nil, func(f *enrollFleet) {
 			f.signer.person = func(n int, _ ap.EnrollServers) cardVerdict {
 				if n == 2 {
@@ -251,12 +253,173 @@ func TestStateIsReadAfterTheLastCard(t *testing.T) {
 	}
 	f.wantRun("enroll", 1, []string{enrollNamesOf(manyHosts(32)), "s32 +on"}, "Checks are on: ", "Not enrolled yet: s00\n")
 
+	// Only the first half of the list was read.
+	f = newEnrollFleet(t, manyHosts(33)...)
+	f.signer.answer = func(kind string, n int) error {
+		if kind == "ServerLookup" && n >= 4 {
+			return errDrop
+		}
+		return nil
+	}
+	f.wantRun("enroll", 1, []string{enrollNamesOf(manyHosts(32))}, unread, "!does not show that", "!On the signer's list now", "!Checks are")
+
 	// The signer's word and its list don't agree.
 	f = newEnrollFleet(t, fleetHosts("a")...)
 	f.ceremony.Lookup = func(context.Context, []aw.ServerQuery) (aw.ServerLookup, error) {
 		return aw.ServerLookup{Servers: make([]aw.ServerState, 1)}, nil
 	}
 	f.wantRun("enroll", 1, []string{"a +on"}, "The signer says that it saved this card, but its list does not show that. To see what it says: sshgate servers check\n", "Checks are still off.")
+}
+
+// A card can be open for an hour. What others do meanwhile counts for the next
+// one, whether the first look had it or not.
+func TestEachCardIsPlannedAnew(t *testing.T) {
+	t.Parallel()
+	first32, posing := enrollNamesOf(manyHosts(32)), fleetHost{alias: "z-evil", keys: []string{"z-evil", "production"}}
+	during := func(card int, change func(*enrollFleet)) func(*enrollFleet) {
+		return func(f *enrollFleet) {
+			f.signer.person = func(n int, _ ap.EnrollServers) cardVerdict {
+				if n == card {
+					change(f)
+				}
+				return approveCard
+			}
+		}
+	}
+	other := func(card int, entries ...ap.ServerEntry) func(*enrollFleet) {
+		return during(card, func(f *enrollFleet) {
+			for _, e := range entries {
+				f.signer.add(e)
+			}
+		})
+	}
+	reading := func(f *enrollFleet) {
+		var once sync.Once
+		f.shows["b.example.net"] = func() (string, int, error) {
+			once.Do(func() { f.register(fleetHost{alias: "a-new"}) })
+			return madeKeyLines("b"), 0, nil
+		}
+	}
+	const posed = "This has changed:\n  z-evil: not done: it shows a host key that the list has for production, but this machine knows it by another one."
+	const gone = "not done: it was on a card of this run already, and the list has changed since\n"
+	for _, c := range []struct {
+		name   string
+		hosts  []fleetHost
+		list   []ap.ServerEntry
+		on     bool
+		setup  func(*enrollFleet)
+		add    string // sshgate add for this one, else sshgate servers enroll
+		result int    // the exit code or the ending
+		cards  []string
+		texts  []string
+	}{
+		{"newcomers that sort first", manyHosts(65), nil, false, during(1, func(f *enrollFleet) {
+			f.register(fleetHost{alias: "a-late1"})
+			f.register(fleetHost{alias: "a-late2"})
+		}), "", 0, []string{first32, "a-late1 a-late2 " + strings.TrimPrefix(enrollNamesOf(manyHosts(62)), first32+" "), "s62 s63 s64 +on"},
+			[]string{"This has changed:\n  a-late1: to enroll, 1 host key\n  a-late2: to enroll, 1 host key\n", "card 2 of 3", "!does not show that"}},
+		{"a newcomer while host keys are read", fleetHosts("b", "c", "d"), nil, false, reading, "", 0, []string{"a-new b c d +on"},
+			[]string{"  a-new: to enroll, 1 host key\n", "This turns checks on.\n", "!This has changed"}},
+		{"the same at the end of add", fleetHosts("b", "c", "d"), nil, false, reading, "c", int(AddedDone), []string{"c a-new b d +on"},
+			[]string{"Checks are on: ", "!Not enrolled yet"}},
+		{"a newcomer while the last card is open", fleetHosts("b", "c", "d"), nil, false, during(1, func(f *enrollFleet) { f.register(fleetHost{alias: "a-new"}) }),
+			"", 0, []string{"b c d +on", "a-new"}, []string{"On the signer's list now: b, c, d\n", "On the signer's list now: a-new\nChecks are on: ", "!Not enrolled yet"}},
+		{"another login enrolls the newcomer", manyHosts(33), nil, false, during(1, func(f *enrollFleet) {
+			f.register(fleetHost{alias: "late"})
+			f.signer.add(listedAs("late", "deploy", "late"))
+		}), "s00", int(AddedDone), []string{first32, "s32 +on"}, []string{"  late: on the list\n", "Checks are on: ", "!Not on the signer's list"}},
+		{"another login enrolls the server that is copied", append(manyHosts(32), posing), nil, false, other(1, listedAs("production", "deploy", "production")),
+			"", 1, []string{first32, "s00 +on"}, []string{posed, "This turns checks on. After it these get no signature until you enroll them: z-evil\n", "Not enrolled yet: z-evil\n"}},
+		{"it is copied at the end of add", append(manyHosts(32), posing), nil, false, other(1, listedAs("production", "deploy", "production")),
+			"s00", int(AddedDone), []string{first32}, []string{posed, "Not on the signer's list: z-evil\nChecks stay off."}},
+		{"another login takes the name", manyHosts(33), nil, false, other(1, listedAs("s32", "deploy", "other")),
+			"", 1, []string{first32, "s00 +on"}, []string{"This has changed:\n  s32: not done: the list has another server or account under this name."}},
+		{"another login enrolls it by another name", manyHosts(33), nil, false, other(1, listedAs("prod-32", "deploy", "s32")),
+			"", 0, []string{first32, "s00 +on"}, []string{"This has changed:\n  s32: on the list as prod-32\n", "Checks are on: "}},
+		{"a card settles a server of the next one", slices.Concat([]fleetHost{{alias: "a-deploy", keys: []string{"box"}}}, manyHosts(31), []fleetHost{{alias: "z-root", account: "root", keys: []string{"box"}}, {alias: "zz"}}),
+			[]ap.ServerEntry{listedAs("z-root", "root", "box")}, true, func(f *enrollFleet) {
+				old := ownKeys("old")
+				f.signer.xfer[madeFingerprint("box")] = serverlist.XferKeys{Label: "old", BoxPub: old.BoxPub, IDPub: old.IDPub}
+			}, "", 0, []string{"a-deploy " + enrollNamesOf(manyHosts(31)), "zz"}, []string{"  z-root: to enroll, 1 host key\n", "This has changed:\n  z-root: on the list\n", "!Nothing from this card"}},
+		{"the new server is taken off the list", append(manyHosts(32), fleetHost{alias: "web-1"}), nil, false, during(2, func(f *enrollFleet) { f.signer.drop("web-1") }),
+			"web-1", int(AddedNotDone), []string{"web-1 " + enrollNamesOf(manyHosts(31)), "s31 +on"},
+			[]string{"This has changed:\n  web-1: " + gone, "Not enrolled yet: web-1\n", "To enroll it later: sshgate servers enroll web-1\n"}},
+		{"its name goes to another server", []fleetHost{{alias: "web-1", keys: []string{"web-1", "web-1b"}}}, []ap.ServerEntry{listedAs("production", "deploy", "web-1")}, true, other(1, listedAs("web-1", "deploy", "other")),
+			"", 1, []string{"production"}, []string{"On the signer's list now: web-1 as production\nThis has changed:\n  web-1: not done: it is on the list as production, and the list has another server as web-1.", "Not enrolled yet: web-1\n"}},
+		{"a server leaves servers.json", manyHosts(33), nil, false, during(1, func(f *enrollFleet) { _ = f.ceremony.Runner.Servers.Remove("s32") }),
+			"", 0, []string{first32, "s00 +on"}, []string{"This has changed:\n  s32: no longer in servers.json\n", "Checks are on: "}},
+		{"the new server leaves it", fleetHosts("web-1"), nil, true, during(1, func(f *enrollFleet) { _ = f.ceremony.Runner.Servers.Remove("web-1") }),
+			"web-1", int(AddedDone), []string{"web-1"}, []string{"!To enroll it later", "!does not show that"}},
+		{"a server is registered again with another key", manyHosts(2), nil, true, during(1, func(f *enrollFleet) {
+			_ = f.ceremony.Runner.Servers.Remove("s01")
+			f.register(fleetHost{alias: "s01", keys: []string{"new"}})
+		}), "", 1, []string{"s00 s01"}, []string{"On the signer's list now: s00\nThis has changed:\n  s01: not done: the list has another server", "Not enrolled yet: s01\n"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newEnrollFleet(t, c.hosts...)
+			f.signer.has(c.on, c.list...)
+			c.setup(f)
+			var got int
+			var out string
+			if c.add != "" {
+				ending, text := f.add(ownKeys(c.add))
+				got, out = int(ending), text
+			} else {
+				got, out = f.run("enroll")
+			}
+			if cards := f.signer.cardNames(); got != c.result || !slices.Equal(cards, c.cards) {
+				t.Errorf("result %d, cards %q; want %d, %q:\n%s", got, cards, c.result, c.cards, out)
+			}
+			wantTexts(t, out, c.texts)
+			seen := map[string]bool{}
+			for _, card := range f.signer.cards {
+				for _, line := range card.Servers {
+					if seen[line.Name] && !(card.TurnOn && len(card.Servers) == 1) {
+						t.Errorf("%s was on two cards", line.Name)
+					}
+					seen[line.Name] = true
+				}
+			}
+		})
+	}
+}
+
+// The transfer keys go out once. Others that came since must stay.
+func TestAddSendsTransferKeysOnce(t *testing.T) {
+	t.Parallel()
+	f := newEnrollFleet(t, fleetHost{alias: "ro", readOnly: true}, fleetHost{alias: "web-1"})
+	rotated := ownKeys("rotated")
+	f.signer.answer = func(kind string, _ int) error {
+		if kind != "Submit" || f.signer.next.EnrollServers.Servers[0].Name != "ro" && len(f.signer.next.EnrollServers.Servers) == 1 {
+			return nil
+		}
+		if len(f.signer.cards) == 1 {
+			f.signer.xfer[madeFingerprint("web-1")] = serverlist.XferKeys{Label: "web-1", BoxPub: rotated.BoxPub, IDPub: rotated.IDPub}
+		}
+		return &ap.CodeError{Code: ap.CodeRequestTooLarge, Msg: "too large"}
+	}
+	ending, out := f.add(ownKeys("web-1"))
+	if ending != AddedDone || !slices.Equal(f.signer.cardNames(), []string{"web-1", "web-1 +on"}) {
+		t.Fatalf("ending %d, cards %q:\n%s", ending, f.signer.cardNames(), out)
+	}
+	if line := f.signer.cards[1].Servers[0]; line.BoxPub != "" || line.Effect.XferKeys != "" || f.signer.xfer[madeFingerprint("web-1")].BoxPub != rotated.BoxPub {
+		t.Errorf("the second card has %+v, the signer keeps %+v", line, f.signer.xfer)
+	}
+}
+
+// One server that no card can hold costs the person few cards more.
+func TestTooLargeServerSplitsLittle(t *testing.T) {
+	t.Parallel()
+	f := newEnrollFleet(t, manyHosts(32)...)
+	f.signer.answer = func(kind string, _ int) error {
+		if kind == "Submit" && slices.ContainsFunc(f.signer.next.EnrollServers.Servers, func(l ap.EnrollServer) bool { return l.Name == "s05" }) {
+			return &ap.CodeError{Code: ap.CodeRequestTooLarge, Msg: "too large"}
+		}
+		return nil
+	}
+	f.wantRun("enroll", 1, []string{"s00 s01 s02 s03", "s04", strings.TrimPrefix(enrollNamesOf(manyHosts(32)), "s00 s01 s02 s03 s04 s05 ") + " +on"},
+		"This has changed:\n  s05: not done: ", "Checks are on: ", "Not enrolled yet: s05\n")
 }
 
 func TestAddNamesTheRightCommand(t *testing.T) {

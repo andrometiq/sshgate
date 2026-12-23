@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -26,7 +27,8 @@ import (
 // This file is the work of the human-only `sshgate servers` command and of the
 // last step of `sshgate add`: they propose servers for the list of the signer. A
 // person approves each card. No MCP tool may reach it (TestNoToolSubmitsEnroll).
-// It stores nothing: each run asks the servers and the signer again.
+// It stores nothing: each run asks the servers and the signer again, and after
+// each card it reads servers.json and the signer's list anew.
 
 const (
 	// hostKeyCommand shows the keys for which the gate accepts a signature. It
@@ -63,41 +65,69 @@ const (
 	AddedNotDone                         // the server isn't on the list, so the signer takes no keys for it
 )
 
+// enrollHost is one server as the last look at servers.json and at the signer's
+// list shows it. It is made anew for each look.
 type enrollHost struct {
 	alias  string
 	name   string // alias, safe to print
 	entry  registry.Entry
-	named  bool            // the person named this server
 	line   ap.EnrollServer // what a card says about it
 	asks   bool            // the signer can be asked about it
 	cause  string          // why its host keys are not known
 	state  aw.ServerState  // Listed, ListedAs and NameTaken are about the stored host key alone
 	claims []string        // listed servers, by name, that have another key which h prints
-	added  bool            // sshgate add has just registered it, and it isn't listed
-	send   bool            // it goes on a card
-	left   string          // why it doesn't, though it should
-	listed string          // how the list has it
+
+	// One of these, once it is placed:
+	send   bool   // it goes on a card
+	left   string // why it doesn't, though it should
+	listed string // how the list has it
+}
+
+// serverID is what a server is known by here. Registered again it is another.
+type serverID struct {
+	alias, account, host, fingerprint string
+	port                              int
+	readOnly                          bool
+}
+
+func (h *enrollHost) id() serverID {
+	return serverID{h.alias, h.entry.User, h.entry.Host, h.entry.Fingerprint, h.entry.Port, h.entry.ReadOnly}
+}
+
+type hostKeys struct {
+	fingerprints []string
+	cause        string // why there are none
 }
 
 // enrolled reports whether the signer signs for h by this name.
 func (h *enrollHost) enrolled() bool { return h.state.Listed && !h.state.NameTaken }
 
 // listedName is the name that the list has for h, if it has h.
-func (h *enrollHost) listedName() string { return cmp.Or(h.state.ListedAs, h.line.Name) }
-
-// settled reports whether a card for h would change nothing.
-func (h *enrollHost) settled() bool {
-	return h.enrolled() && h.state.ListedAs == "" && !h.state.Differs && !h.state.Details
-}
+func (h *enrollHost) listedName() string { return cmp.Or(h.state.ListedAs, h.alias) }
 
 type enrollRun struct {
 	ServersCeremony
+	names []string    // the servers that this command is about; none: all, and the last card turns checks on
+	named bool        // the person chose them for enroll
+	added AddedServer // the one that sshgate add has just registered
+
+	// What the last look showed.
 	all       []*enrollHost // every server in servers.json, by alias
-	hosts     []*enrollHost // those that this command is about
-	adding    bool          // this is the end of sshgate add
-	known     bool          // the signer has answered, and no card went out since
+	hosts     []*enrollHost // those of this command, the added one first
+	known     bool          // the signer has answered
 	on        bool          // it checks server names
 	keepsKeys bool          // it keeps transfer keys
+
+	// What can't change any more in this run.
+	keys     map[serverID]hostKeys
+	saved    map[string]bool   // servers, by alias, that were on a saved card
+	tooLarge map[string]string // servers that no card can hold, and why
+	said     map[string]string // the last line about each server
+	warned   string            // the last line about what turning checks on does
+	cards    int               // that a person was asked about
+	carried  bool              // one of them only turned checks on
+	most     int               // servers on the next card
+	fewer    bool              // the person knows that cards hold fewer than they could
 }
 
 // ServersCommand runs `sshgate servers enroll` or `check` for the named
@@ -108,39 +138,28 @@ func ServersCommand(ctx context.Context, ceremony ServersCeremony, verb string, 
 		c.tell("unknown servers command %q", verb)
 		return 2
 	}
+	registered := c.Runner.Servers.List()
 	for _, name := range names {
-		h := c.enrollHost(name)
-		if h == nil {
+		if _, ok := registered[name]; !ok {
 			c.tell("unknown server %.40q: it is not in %s", name, c.Runner.Servers.Path())
 			return 1
 		}
-		h.named = true
 	}
-	c.hosts = c.all
-	if len(names) > 0 {
-		c.hosts = slices.DeleteFunc(slices.Clone(c.all), func(h *enrollHost) bool { return !h.named })
-	}
-	if len(c.hosts) == 0 {
+	if len(registered) == 0 {
 		c.tell("No server is registered in %s. If you expected some, check that path.", c.Runner.Servers.Path())
 		return 1
 	}
-	if err := c.lookAtServers(ctx, c.hosts); err != nil {
-		c.tell("%s", listRefusal(err))
-		return 1
-	}
+	c.names = names
 	if verb == "check" {
-		return c.checkServers(len(names) > 0)
+		return c.checkServers(ctx)
 	}
-	return c.enrollServers(ctx, len(names) > 0)
+	c.named = len(names) > 0
+	return c.enrollServers(ctx)
 }
 
 func newEnrollRun(ceremony ServersCeremony) *enrollRun {
-	c := &enrollRun{ServersCeremony: ceremony}
-	for alias, entry := range c.Runner.Servers.List() {
-		c.all = append(c.all, newEnrollHost(alias, entry))
-	}
-	slices.SortFunc(c.all, func(a, b *enrollHost) int { return strings.Compare(a.alias, b.alias) })
-	return c
+	return &enrollRun{ServersCeremony: ceremony, most: ap.MaxEnrollServers,
+		keys: map[serverID]hostKeys{}, saved: map[string]bool{}, tooLarge: map[string]string{}, said: map[string]string{}}
 }
 
 func newEnrollHost(alias string, entry registry.Entry) *enrollHost {
@@ -177,7 +196,7 @@ func (h *enrollHost) nameTaken() string {
 // claimed says why no card goes out for a server that prints the host key of
 // another server on the list, or "". A person may ask for a card by h's name if
 // the signer takes one: it then says what becomes of the listed server.
-func (h *enrollHost) claimed() string {
+func (h *enrollHost) claimed(named bool) string {
 	names := h.claims
 	if h.state.Listed {
 		names = append([]string{h.listedName()}, names...)
@@ -188,9 +207,9 @@ func (h *enrollHost) claimed() string {
 	case len(names) > 1:
 		return "it shows host keys that the list has for " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] +
 			". It may be posing as one of them. If all are one server, take all but one off the list: /servers in Telegram, or the servers page"
-	case names[0] != h.line.Name && h.state.NameTaken:
+	case names[0] != h.alias && h.state.NameTaken:
 		return fmt.Sprintf("it shows a host key that the list has for %[1]s, and the list has another server as %[2]s. It may be posing as %[1]s. If the two are one server, call it %[1]s in servers.json too", names[0], h.name)
-	case !h.named:
+	case !named:
 		return fmt.Sprintf("it shows a host key that the list has for %[1]s, but this machine knows it by another one. It may be posing as %[1]s. Only if the two are one server, run this, and compare the card with %[1]s's own console: sshgate servers enroll %[2]s", names[0], h.name)
 	}
 	return ""
@@ -204,7 +223,7 @@ func (h *enrollHost) replaces() string {
 	case h.state.Listed:
 		return h.listedName()
 	case h.state.NameTaken:
-		return h.line.Name
+		return h.alias
 	}
 	return ""
 }
@@ -217,11 +236,16 @@ func fieldError(err error) string {
 	return capability.BoundError(err.Error())
 }
 
+func (c *enrollRun) adding() bool { return c.added.Alias != "" }
+
+func (c *enrollRun) turnsOn() bool { return len(c.names) == 0 }
+
 func (c *enrollRun) tell(format string, args ...any) { fmt.Fprintf(c.Out, format+"\n", args...) }
 
-func (c *enrollRun) enrollHost(alias string) *enrollHost {
-	if i := slices.IndexFunc(c.all, func(h *enrollHost) bool { return h.alias == alias }); i >= 0 {
-		return c.all[i]
+// host is a server of this command as the last look showed it, or nil.
+func (c *enrollRun) host(alias string) *enrollHost {
+	if i := slices.IndexFunc(c.hosts, func(h *enrollHost) bool { return h.alias == alias }); i >= 0 {
+		return c.hosts[i]
 	}
 	return nil
 }
@@ -243,26 +267,59 @@ func counted(n int, one string) string {
 	return fmt.Sprintf("%d %ss", n, one)
 }
 
-// lookAtServers reads the host keys of hosts and asks the signer about them. A
-// server that can't be read is asked about by the key that this machine knows:
-// the person must hear if it would get no signature.
-func (c *enrollRun) lookAtServers(ctx context.Context, hosts []*enrollHost) error {
-	ask := slices.DeleteFunc(slices.Clone(hosts), func(h *enrollHost) bool { return h.cause != "" })
-	if len(ask) > 0 {
-		c.tell("Reading the host keys of %s...", counted(len(ask), "server"))
+// look reads servers.json and asks the signer about every server of this
+// command. A server that can't be read is asked about by the key that this
+// machine knows: the person must hear if it would get no signature.
+func (c *enrollRun) look(ctx context.Context) error {
+	c.known = false
+	for c.readServers(ctx) { // reading host keys takes a while, and somebody may add a server meanwhile
 	}
-	probeEach(ask, func(h *enrollHost) {
+	return c.askList(ctx, c.hosts)
+}
+
+// readServers reads servers.json, and the host keys that this run doesn't have
+// yet. It reports whether there were any: then it must run again.
+func (c *enrollRun) readServers(ctx context.Context) bool {
+	c.all, c.hosts = nil, nil
+	for alias, entry := range c.Runner.Servers.List() {
+		c.all = append(c.all, newEnrollHost(alias, entry))
+	}
+	slices.SortFunc(c.all, func(a, b *enrollHost) int { return strings.Compare(a.alias, b.alias) })
+	var unread []*enrollHost
+	for _, h := range c.all {
+		if len(c.names) > 0 && !slices.Contains(c.names, h.alias) {
+			continue
+		}
+		if h.alias == c.added.Alias {
+			c.hosts = slices.Insert(c.hosts, 0, h)
+		} else {
+			c.hosts = append(c.hosts, h)
+		}
+		if read, ok := c.keys[h.id()]; ok {
+			h.line.Fingerprints, h.cause = read.fingerprints, read.cause
+		} else if h.cause == "" {
+			unread = append(unread, h)
+		}
+	}
+	if len(unread) == 0 {
+		return false
+	}
+	c.tell("Reading the host keys of %s...", counted(len(unread), "server"))
+	probeEach(unread, func(h *enrollHost) {
 		out, exit, err := askGate(ctx, c.Runner.Phased, h.entry, hostKeyCommand, maxHostKeyText)
 		if err != nil {
 			h.cause = fmt.Sprintf("unreachable: %.200q", capability.BoundError(err.Error()))
 			return
 		}
-		var keys []string
-		if keys, h.cause = hostKeysFromOutput(out, h.entry.Fingerprint, exit); h.cause == "" {
-			h.line.Fingerprints = keys
+		var shown []string
+		if shown, h.cause = hostKeysFromOutput(out, h.entry.Fingerprint, exit); h.cause == "" {
+			h.line.Fingerprints = shown
 		}
 	})
-	return c.askList(ctx, hosts)
+	for _, h := range unread {
+		c.keys[h.id()] = hostKeys{h.line.Fingerprints, h.cause}
+	}
+	return true
 }
 
 // hostKeysFromOutput finds the fingerprints that a card can show in what
@@ -376,17 +433,17 @@ func (h *enrollHost) answered(key string, s aw.ServerState) {
 	case key == h.entry.Fingerprint:
 		h.state.Listed, h.state.ListedAs, h.state.NameTaken = s.Listed, s.ListedAs, s.NameTaken
 	case s.Listed:
-		h.claims = append(h.claims, cmp.Or(s.ListedAs, h.line.Name))
+		h.claims = append(h.claims, cmp.Or(s.ListedAs, h.alias))
 	}
 }
 
-// placeServers decides for each host whether it goes on a card. Without its
-// name on the command line a server neither takes another server's name nor
-// gives up its own: a second login may know both by other names.
-func (c *enrollRun) placeServers(hosts []*enrollHost) {
-	for _, h := range hosts {
-		s := h.state
-		as := ""
+// place decides for each server whether it goes on a card. Without its name on
+// the command line a server neither takes another server's name nor gives up
+// its own: a second login may know both by other names.
+func (c *enrollRun) place() {
+	for _, h := range c.hosts {
+		s, saved, added := h.state, c.saved[h.alias], h.alias == c.added.Alias
+		named, as := c.named && !saved, ""
 		if s.ListedAs != "" {
 			as = " as " + s.ListedAs
 		}
@@ -395,28 +452,32 @@ func (c *enrollRun) placeServers(hosts []*enrollHost) {
 			h.listed = "on the list" + as + ", but not compared: " + h.cause
 		case h.cause != "":
 			h.left = h.cause
-		case h.claimed() != "":
-			h.left = h.claimed()
-		case s.NameTaken && (s.Listed || !h.named && !h.added):
+		case h.claimed(named) != "":
+			h.left = h.claimed(named)
+		case s.NameTaken && (s.Listed || saved || !named && !added):
 			h.left = h.nameTaken()
-		case !s.Listed || h.named && !h.settled():
-			h.send = true
-		case s.Differs:
-			h.send = true
-			if s.ListedAs != "" {
-				h.line.Name = s.ListedAs
-			}
-		case s.ListedAs != "":
+		case s.Listed && !s.Differs && !(named && (as != "" || s.Details)):
 			h.listed = "on the list" + as
-		case s.Details:
-			h.listed = "on the list, with another address or read-only setting"
+			if s.Details && as == "" {
+				h.listed = "on the list, with another address or read-only setting"
+			}
+		case saved:
+			h.left = "it was on a card of this run already, and the list has changed since"
+		case c.tooLarge[h.alias] != "":
+			h.left = c.tooLarge[h.alias]
 		default:
-			h.listed = "on the list"
+			h.send = true
+			if s.Listed && !named {
+				h.line.Name = h.listedName()
+			}
+			if added && c.keepsKeys {
+				h.line.BoxPub, h.line.IDPub = c.added.BoxPub, c.added.IDPub
+			}
 		}
 	}
 	// On two cards the second name for one server would read as a rename.
 	clash := map[*enrollHost]string{}
-	for _, h := range hosts {
+	for _, h := range c.hosts {
 		for _, o := range c.all {
 			if h == o || !h.send || clash[h] != "" {
 				continue
@@ -460,48 +521,74 @@ func sameServer(h, o *enrollHost) string {
 	return ""
 }
 
-func (c *enrollRun) printPlaces(hosts []*enrollHost) {
-	for _, h := range hosts {
-		keys := counted(len(h.line.Fingerprints), "host key")
-		if len(h.claims) > 0 {
-			keys += ". The list has " + h.claims[0] + " with some of them: the card changes that server"
-			if h.claims[0] != h.line.Name {
-				keys += " and renames it"
-			}
+// placeText says what becomes of h.
+func (h *enrollHost) placeText() string {
+	switch {
+	case h.left != "":
+		return "not done: " + h.left
+	case !h.send:
+		return h.listed
+	}
+	text, keys := "to enroll, ", counted(len(h.line.Fingerprints), "host key")
+	if h.line.Name != h.alias {
+		text = "to enroll under its name on the list, " + h.line.Name + ", "
+	}
+	if len(h.claims) > 0 {
+		keys += ". The list has " + h.claims[0] + " with some of them: the card changes that server"
+		if h.claims[0] != h.alias {
+			keys += " and renames it"
 		}
-		switch {
-		case h.send && h.line.Name != h.alias:
-			c.tell("  %s: to enroll under its name on the list, %s, %s", h.name, h.line.Name, keys)
-		case h.send:
-			c.tell("  %s: to enroll, %s", h.name, keys)
-		case h.left != "":
-			c.tell("  %s: not done: %s", h.name, h.left)
-		default:
-			c.tell("  %s: %s", h.name, h.listed)
+	}
+	return text + keys
+}
+
+// sayPlaces prints a line about each server, and later only what is new. What a
+// saved card did is no news.
+func (c *enrollRun) sayPlaces() {
+	var lines []string
+	add := func(name, text string) { lines = append(lines, "  "+name+": "+text) }
+	first := len(c.said) == 0
+	for _, h := range c.hosts {
+		text := h.placeText()
+		if c.said[h.alias] != text && !(c.saved[h.alias] && h.listed != "") {
+			add(h.name, text)
 		}
+		c.said[h.alias] = text
+	}
+	for _, alias := range slices.Sorted(maps.Keys(c.said)) {
+		if c.host(alias) == nil {
+			add(newEnrollHost(alias, registry.Entry{}).name, "no longer in servers.json")
+			delete(c.said, alias)
+		}
+	}
+	if len(lines) > 0 && !first {
+		c.tell("This has changed:")
+	}
+	for _, line := range lines {
+		c.tell("%s", line)
 	}
 }
 
-func (c *enrollRun) enrollServers(ctx context.Context, named bool) int {
-	c.placeServers(c.hosts)
-	c.printPlaces(c.hosts)
-	if !c.known {
-		return 1 // not one server that the list could have
-	}
-	c.sendCards(ctx, !named)
+func (c *enrollRun) enrollServers(ctx context.Context) int {
+	err := c.sendCards(ctx)
 	switch {
-	case !c.known:
+	case err != nil && c.cards == 0:
+		c.tell("%s", listRefusal(err))
+		return 1
+	case !c.known && c.cards == 0:
+		return 1 // not one server that the list could have
+	case err != nil || !c.known:
 		c.tell(enrollUnread)
 		return 1
 	case c.on:
-		c.sayChecksOn(!named)
-	case named:
+		c.sayChecksOn(!c.named)
+	case c.named:
 		c.tell("Checks are still off. To enroll the rest and turn them on: sshgate servers enroll")
 	default:
 		c.tell("Checks are still off. To go on: sshgate servers enroll")
 	}
-	todo := slices.ContainsFunc(c.hosts, func(h *enrollHost) bool { return h.send || h.left != "" || !h.enrolled() })
-	return exitUnless(!todo && (named || c.on))
+	todo := slices.ContainsFunc(c.hosts, func(h *enrollHost) bool { return h.listed == "" })
+	return exitUnless(!todo && (c.named || c.on))
 }
 
 func (c *enrollRun) sayChecksOn(everyLogin bool) {
@@ -515,36 +602,17 @@ func (c *enrollRun) sayChecksOn(everyLogin bool) {
 	}
 }
 
-// uncovered lists the servers that get no signature once the cards are saved
-// and checks are on, though this machine asks for some. A read-only server gets
-// none anyway.
+// uncovered lists the servers that get no signature once the servers to send are
+// saved and checks are on, though this machine asks for some. A read-only server
+// gets none anyway.
 func (c *enrollRun) uncovered() []*enrollHost {
-	return slices.DeleteFunc(slices.Clone(c.all), func(h *enrollHost) bool {
-		dropped := slices.ContainsFunc(c.all, func(o *enrollHost) bool {
+	return slices.DeleteFunc(slices.Clone(c.hosts), func(h *enrollHost) bool {
+		dropped := slices.ContainsFunc(c.hosts, func(o *enrollHost) bool {
 			return o != h && o.send && strings.EqualFold(o.replaces(), h.listedName()) &&
 				(o.entry.User != h.entry.User || !slices.Contains(o.line.Fingerprints, h.entry.Fingerprint))
 		})
 		return h.entry.ReadOnly || h.send || h.enrolled() && !dropped
 	})
-}
-
-// findNewcomers adds the servers that were registered since the last look: a
-// card can be open for an hour. One that the signer doesn't know, or doesn't
-// answer about, counts as uncovered.
-func (c *enrollRun) findNewcomers(ctx context.Context) {
-	var found []*enrollHost
-	for alias, entry := range c.Runner.Servers.List() {
-		if !slices.ContainsFunc(c.all, func(h *enrollHost) bool {
-			return h.alias == alias && h.entry.User == entry.User && h.entry.Fingerprint == entry.Fingerprint && h.entry.ReadOnly == entry.ReadOnly
-		}) {
-			found = append(found, newEnrollHost(alias, entry))
-		}
-	}
-	if len(found) > 0 {
-		_ = c.askList(ctx, found)
-		c.all = append(c.all, found...)
-		slices.SortStableFunc(c.all, func(a, b *enrollHost) int { return strings.Compare(a.alias, b.alias) })
-	}
 }
 
 func (c *enrollRun) turnOnText() string {
@@ -554,61 +622,111 @@ func (c *enrollRun) turnOnText() string {
 	return "This turns checks on."
 }
 
-// sendCards asks for one approval per card, until one is not saved. With turnOn
-// the last card also turns checks on: earlier, the servers on the cards after it
-// would lose their signatures. sshgate add turns them on only if no server in
-// use loses its own.
-func (c *enrollRun) sendCards(ctx context.Context, turnOn bool) {
-	var queue [][]*enrollHost
-	send := slices.DeleteFunc(slices.Clone(c.hosts), func(h *enrollHost) bool { return !h.send })
-	for batch := range slices.Chunk(send, ap.MaxEnrollServers) {
-		queue = append(queue, batch)
-	}
-	warned := ""
-	for saved := 0; ; {
-		if turnOn && !c.on {
-			c.findNewcomers(ctx)
+// enrollCard is one card: servers to send, or one that is listed already and
+// only carries the turn of the checks.
+type enrollCard struct {
+	hosts  []*enrollHost
+	left   int // cards after it
+	turnOn bool
+}
+
+// sendCards asks for one card after the other, until nothing is left to send or
+// a card is not saved. A card can be open for an hour, so each turn of the loop
+// looks at servers.json and at the list again and decides from that alone. Each
+// server goes on one saved card at most. The error says why the list could not
+// be read.
+func (c *enrollRun) sendCards(ctx context.Context) error {
+	var card *enrollCard
+	var end cardEnd
+	for {
+		goOn, err := true, c.look(ctx)
+		if card != nil {
+			goOn = c.settle(card, end, err)
 		}
-		turnsOn := turnOn && !c.on && (!c.adding || len(queue) < 2 && len(c.uncovered()) == 0)
-		if turnsOn && len(queue) == 0 {
-			if carrier := c.carrier(); carrier != nil {
-				queue = append(queue, []*enrollHost{carrier})
-			} else {
-				c.tell("No server can go on a card.")
-			}
+		switch {
+		case err != nil && c.cards > 0 && c.adding():
+			c.tell("The signer did not say which servers are on its list: %s", addedCause(err))
+		case err != nil && c.cards > 0:
+			c.tell("%s", listRefusal(err))
 		}
-		if len(queue) == 0 {
-			return
+		if err != nil {
+			return err
 		}
-		if text := c.turnOnText(); turnsOn && text != warned {
+		c.place()
+		if !goOn {
+			return nil
+		}
+		c.sayPlaces()
+		if card = c.nextCard(); card == nil {
+			return nil
+		}
+		if text := c.turnOnText(); c.turnsOn() && !c.on && (card.turnOn || !c.adding()) && text != c.warned {
 			c.tell("%s", text)
-			warned = text
+			c.warned = text
 		}
-		batch, last := queue[0], len(queue) == 1
-		c.tell("Asking for approval, card %d of %d: %s", saved+1, saved+len(queue), enrollNames(batch, ", ", nil))
-		turnsOn = turnsOn && last
-		end := c.askForCard(ctx, batch, turnsOn)
-		queue = queue[1:]
-		if end.kind == cardTooLarge {
-			// Nobody has seen this card.
-			if half := len(batch) / 2; half > 0 {
-				c.tell("The signer can't show so many servers on one card. Asking for them on two.")
-				queue = slices.Insert(queue, 0, batch[:half], batch[half:])
-				continue
-			}
-			if batch[0].send {
-				batch[0].send, batch[0].left = false, end.text
-				c.printPlaces(batch)
-				continue
-			}
+		end = c.askForCard(ctx, card)
+		switch {
+		case end.kind == cardNotAsked:
+			c.tell("No approval was asked for: %s", end.text)
+			return nil
+		case end.kind == cardUnknown && ctx.Err() != nil:
+			c.tell(enrollUnknownEnd)
+			return ctx.Err()
+		case end.kind != cardTooLarge:
+		case !card.hosts[0].send:
 			c.tell("No server can go on a card.")
-			return
+			return nil
+		default:
+			c.shrink(card, end.text)
+			card = nil
 		}
-		if !c.settleCard(ctx, batch, turnsOn, end) || last {
-			return
-		}
-		saved++
 	}
+}
+
+// shrink answers a card that was too large, which nobody has seen: the next one
+// holds half as many servers. One that is too large alone is left out.
+func (c *enrollRun) shrink(card *enrollCard, why string) {
+	n := len(card.hosts)
+	if n == 1 {
+		c.tooLarge[card.hosts[0].alias] = why
+		c.most = ap.MaxEnrollServers
+		return
+	}
+	if !c.fewer {
+		c.fewer = true
+		c.tell("The signer can't show so many servers on one card. Asking for fewer at a time.")
+	}
+	c.most = n / 2
+}
+
+// nextCard is the card to ask for now, or nil. Earlier than on the last one,
+// checks would take their signatures from the servers on the cards after it.
+// sshgate add turns them on only if no server in use loses its own, and asks for
+// no other server if the new one can't go on a card.
+func (c *enrollRun) nextCard() *enrollCard {
+	if !c.known {
+		return nil
+	}
+	if added := c.host(c.added.Alias); c.adding() && !c.saved[c.added.Alias] && (added == nil || !added.send) {
+		return nil
+	}
+	send := slices.DeleteFunc(slices.Clone(c.hosts), func(h *enrollHost) bool { return !h.send })
+	n := min(len(send), c.most)
+	card := &enrollCard{hosts: send[:n], turnOn: c.turnsOn() && !c.on && n == len(send) && (!c.adding() || len(c.uncovered()) == 0)}
+	if n > 0 {
+		card.left = (len(send) - 1) / c.most
+		return card
+	}
+	if !card.turnOn || c.carried {
+		return nil
+	}
+	carrier := c.carrier()
+	if carrier == nil {
+		c.tell("No server can go on a card.")
+		return nil
+	}
+	card.hosts = []*enrollHost{carrier}
+	return card
 }
 
 // carrier is a server that is on the list already and can go on a card that
@@ -616,7 +734,7 @@ func (c *enrollRun) sendCards(ctx context.Context, turnOn bool) {
 func (c *enrollRun) carrier() *enrollHost {
 	var found *enrollHost
 	for _, h := range c.hosts {
-		if h.cause == "" && h.left == "" && h.enrolled() && h.state.ListedAs == "" && (found == nil || found.state.Details && !h.state.Details) {
+		if h.cause == "" && h.listed != "" && h.state.ListedAs == "" && (found == nil || found.state.Details && !h.state.Details) {
 			found = h
 		}
 	}
@@ -639,14 +757,14 @@ const (
 )
 
 // askForCard asks for one approval and waits until it is settled or can't be
-// approved any more.
-func (c *enrollRun) askForCard(ctx context.Context, batch []*enrollHost, turnOn bool) cardEnd {
-	lines := make([]ap.EnrollServer, len(batch))
-	for i, h := range batch {
+// approved any more. It prints nothing about a card that is too large.
+func (c *enrollRun) askForCard(ctx context.Context, card *enrollCard) cardEnd {
+	lines := make([]ap.EnrollServer, len(card.hosts))
+	for i, h := range card.hosts {
 		lines[i] = h.line
 	}
 	job, _, err := c.Runner.newSyncJob("", func(o jobplan.DraftOptions) (ap.ApprovalDraft, error) {
-		return jobplan.BuildEnrollServers(o, lines, turnOn)
+		return jobplan.BuildEnrollServers(o, lines, card.turnOn)
 	})
 	if err != nil {
 		var ce *ap.CodeError
@@ -655,8 +773,17 @@ func (c *enrollRun) askForCard(ctx context.Context, batch []*enrollHost, turnOn 
 		}
 		return cardEnd{cardNotAsked, fieldError(err)}
 	}
-	if res, ok := job.submit(ctx); !ok {
-		return refusedCardEnd(res)
+	res, taken := job.submit(ctx)
+	var refused cardEnd
+	if !taken {
+		if refused = refusedCardEnd(res); refused.kind == cardTooLarge {
+			return refused
+		}
+	}
+	c.cards++
+	c.tell("Asking for approval, card %d of %d: %s", c.cards, c.cards+card.left, enrollNames(card.hosts, ", ", nil))
+	if !taken {
+		return refused
 	}
 	expires := job.summary.RequestExpiresAt
 	c.tell("Before you approve, compare the host keys on the card with each server's own console. Waiting until %s.", expires.Local().Format("15:04"))
@@ -721,62 +848,57 @@ func decidedCardEnd(s ap.Summary) cardEnd {
 	return cardEnd{cardNotSaved, "the signer restarted."}
 }
 
-// settleCard asks the list about all servers of this run, as a card can also
-// change what the list has for others: its answer is the result, and the card's
-// end only gives the reason. It reports whether the next card may go out. After
-// a card that somebody declined none may.
-func (c *enrollRun) settleCard(ctx context.Context, batch []*enrollHost, turnOn bool, end cardEnd) bool {
-	if end.kind == cardNotAsked {
-		c.tell("No approval was asked for: %s", end.text)
-		return false
-	}
-	c.known = false
-	if ctx.Err() != nil && end.kind == cardUnknown {
-		c.tell(enrollUnknownEnd)
-		return false
-	}
-	err := c.askList(ctx, c.hosts)
-	c.known = err == nil
-	saved := err == nil && (!turnOn || c.on)
-	var now []*enrollHost
-	for _, h := range batch {
+// settle prints what became of a card, and reports whether the next one may go
+// out. What the list says now is the result, the card's end only gives the
+// reason. After a card that somebody declined none may.
+func (c *enrollRun) settle(card *enrollCard, end cardEnd, err error) bool {
+	shown := err == nil && (!card.turnOn || c.on)
+	var now []string
+	for _, was := range card.hosts {
+		h := c.host(was.alias)
 		switch {
-		case err != nil || !h.settled():
-			saved = false
-		case h.send:
-			h.send, h.listed = false, "on the list"
-			now = append(now, h)
+		case err != nil:
+		case h == nil || h.id() != was.id(): // gone from servers.json, so nobody asked the list
+			shown = shown && end.kind == cardSaved
+			c.saved[was.alias] = true
+		case !h.state.Listed || !strings.EqualFold(h.listedName(), was.line.Name) || h.state.Differs || h.state.Details:
+			shown = false
+		case was.send && end.kind != cardNotSaved:
+			c.saved[h.alias] = true
+			if was.line.Name != h.alias {
+				now = append(now, h.name+" as "+was.line.Name)
+			} else {
+				now = append(now, h.name)
+			}
 		}
 	}
 	if len(now) > 0 {
-		c.tell("On the signer's list now: %s", enrollNames(now, ", ", nil))
+		c.tell("On the signer's list now: %s", strings.Join(now, ", "))
 	}
+	c.most = min(2*c.most, ap.MaxEnrollServers)
 	switch {
 	case end.kind == cardNotSaved:
 		c.tell("Nothing from this card was saved: %s", end.text)
-	case saved:
+	case shown:
+		c.carried = c.carried || !card.hosts[0].send
 		return true
 	case end.kind == cardUnknown:
 		c.tell(enrollUnknownEnd)
-	case err == nil:
+	case err == nil && c.known:
 		c.tell("The signer says that it saved this card, but its list does not show that. To see what it says: sshgate servers check")
-	}
-	switch {
-	case err != nil && c.adding:
-		c.tell("The signer did not say which servers are on its list: %s", addedCause(err))
-	case err != nil:
-		c.tell("%s", listRefusal(err))
 	}
 	return false
 }
 
 // checkServers prints what the list says about each server. It asks for no
 // approval.
-func (c *enrollRun) checkServers(named bool) int {
-	for _, h := range c.hosts {
-		h.named = false // a rename is for enroll to offer, not to demand
+func (c *enrollRun) checkServers(ctx context.Context) int {
+	if err := c.look(ctx); err != nil {
+		c.tell("%s", listRefusal(err))
+		return 1
 	}
-	c.placeServers(c.hosts)
+	c.place()
+	named := len(c.names) > 0
 	todo, rename, send := false, false, false
 	for _, h := range c.hosts {
 		text := h.listed
@@ -838,115 +960,102 @@ func listRefusal(err error) string {
 // server stays registered whatever that is.
 func EnrollAddedServer(ctx context.Context, ceremony ServersCeremony, added AddedServer) AddedEnding {
 	c := newEnrollRun(ceremony)
-	c.adding = true
-	h := c.enrollHost(added.Alias)
-	if h == nil {
+	c.added, c.names = added, []string{added.Alias}
+	entry, ok := c.Runner.Servers.Get(added.Alias)
+	if !ok {
 		c.tell("The signer's list was not read: %.40q is not in %s", added.Alias, c.Runner.Servers.Path())
 		return AddedNotDone
 	}
-	if h.entry.ReadOnly {
+	h := newEnrollHost(added.Alias, entry)
+	if entry.ReadOnly {
 		c.tell("A read-only server needs no signature. To put it on the signer's list too: sshgate servers enroll %s", h.name)
 		return AddedDone
 	}
-	const enroll = "sshgate servers enroll "
-	forLater := func() {
-		if h.state.ListedAs != "" || h.line.Name != h.alias || len(h.claims) > 0 {
-			c.tell("To enroll it later: sshgate servers enroll") // by its own name it would be renamed
-		} else {
-			c.tell("To enroll it later: %s", enroll+h.name)
-		}
-	}
-	later := func(what, cause string) {
-		c.tell("%s: %s", what, cause)
-		if h.asks && !strings.HasSuffix(cause, enroll+h.name) {
-			forLater()
-		}
-	}
-	const unread, unlisted = "The signer's list was not read", "Not on the signer's list"
-	register, missed := AddedDone, AddedNotDone
+	// register is the ending when the signer takes the keys without a card,
+	// notDone the one when it doesn't, or when a person declined: the older
+	// request would ask again.
+	register, notDone := AddedDone, AddedNotDone
 	if added.BoxPub != "" {
 		register = AddedRegisterKeys
 	}
 	if !h.asks {
-		later(unlisted, h.cause)
+		c.tell("Not on the signer's list: %s", h.cause)
 		return register
 	}
-	err := c.lookAtServers(ctx, []*enrollHost{h})
-	switch {
-	case errors.Is(err, aw.ErrSignerIncompatible):
+	err := c.look(ctx)
+	if errors.Is(err, aw.ErrSignerIncompatible) {
 		return register
-	case err != nil:
-		later(unread, addedCause(err))
-		return missed
 	}
-	if added.BoxPub != "" && c.keepsKeys {
-		h.line.BoxPub, h.line.IDPub = added.BoxPub, added.IDPub
-	} else if added.BoxPub != "" {
-		c.tell("This signer keeps no transfer keys, so no transfers with %s are possible.", h.name)
-		register, missed = AddedDone, AddedDone
-	}
-	if !c.on {
-		missed = register // the older request is not checked against the list
-	}
-	// notAsked is the ending without a card: a signer that just gave no answer,
-	// or a person who declined, isn't asked again by the older request.
-	notAsked := func() AddedEnding {
-		if missed == AddedRegisterKeys {
-			return AddedNotDone
+	if err == nil {
+		if added.BoxPub != "" && !c.keepsKeys {
+			c.tell("This signer keeps no transfer keys, so no transfers with %s are possible.", h.name)
+			register, notDone = AddedDone, AddedDone
 		}
-		return missed
-	}
-	leftOut := func() AddedEnding {
-		if h.state.Listed {
-			later("No card goes out for "+h.name, h.left)
-			return register
+		c.place()
+		if now := c.host(added.Alias); now != nil && now.send {
+			if !c.on {
+				c.names = nil
+			}
+			err = c.sendCards(ctx)
 		}
-		later(unlisted, h.left)
-		return missed
 	}
-	h.added = !h.state.Listed
-	c.hosts = []*enrollHost{h}
-	c.placeServers(c.hosts)
+
+	now := c.host(added.Alias)
+	if now != nil {
+		h = now
+	}
+	later := func(what, cause string) {
+		if cause != "" {
+			c.tell("%s: %s", what, cause)
+		}
+		switch command := "sshgate servers enroll"; {
+		case strings.HasSuffix(cause, command+" "+h.name):
+		case h.state.ListedAs != "" || len(h.claims) > 0: // by its own name it would be renamed
+			c.tell("To enroll it later: %s", command)
+		default:
+			c.tell("To enroll it later: %s %s", command, h.name)
+		}
+	}
 	switch {
-	case h.listed != "":
+	case err != nil && c.cards == 0:
+		later("The signer's list was not read", addedCause(err))
+		return notDone
+	case c.cards == 0 && now == nil:
+		c.tell("%s is no longer in %s", h.name, c.Runner.Servers.Path())
+		return notDone
+	case err != nil || !c.known:
+		c.tell(enrollUnread)
+		if c.saved[h.alias] {
+			return AddedDone
+		}
+		return notDone
+	case c.cards == 0 && h.listed != "":
 		c.tell("%s is already %s", h.name, strings.Replace(h.listed, "the list", "the signer's list", 1))
 		return register
-	case h.left != "":
-		return leftOut()
-	}
-	if !c.on {
-		others := slices.DeleteFunc(slices.Clone(c.all), func(o *enrollHost) bool { return o == h })
-		if err := c.lookAtServers(ctx, others); err != nil {
-			later(unread, addedCause(err))
-			return notAsked()
+	case c.cards == 0 && h.left != "" && h.state.Listed:
+		later("No card goes out for "+h.name, h.left)
+		return register
+	case c.cards == 0 && h.left != "":
+		later("Not on the signer's list", h.left)
+		if !c.on {
+			return register // the older request is not checked against the list
 		}
-		c.hosts = append(c.hosts, others...)
-		c.placeServers(c.hosts)
-	}
-	c.printPlaces(c.hosts)
-	if h.left != "" { // the others' keys can show that it is one of them
-		return leftOut()
-	}
-	wasOn := c.on
-	c.sendCards(ctx, true)
-	switch {
-	case !c.known:
-		c.tell(enrollUnread)
-	case c.on && !wasOn:
+		return notDone
+	case c.on && c.turnsOn():
 		c.sayChecksOn(true)
 	case !c.on:
-		if open := enrollNames(c.all, ", ", func(o *enrollHost) bool { return !o.entry.ReadOnly && !o.enrolled() }); open != "" {
+		if open := enrollNames(c.hosts, ", ", func(o *enrollHost) bool { return !o.entry.ReadOnly && !o.enrolled() }); open != "" {
 			c.tell("Not on the signer's list: %s", open)
 		}
 		c.tell("Checks stay off. To turn them on, run: sshgate servers enroll")
 	}
-	if !h.send && h.left == "" {
+	switch {
+	case now != nil && h.listed == "":
+		later("", "")
+	case c.saved[h.alias]:
 		return AddedDone
 	}
-	if c.known {
-		forLater()
-	}
-	return notAsked()
+	return notDone
 }
 
 // addedCause is why the signer did not answer, for a command that has done its

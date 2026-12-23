@@ -393,8 +393,8 @@ func TestEnrollHalvesLargeCard(t *testing.T) {
 	}
 	f := newEnrollFleet(t, manyHosts(33)...)
 	fits(f, 10, "")
-	f.wantRun("enroll", 0, []string{enrollNamesOf(manyHosts(8)), "s08 s09 s10 s11 s12 s13 s14 s15", "s16 s17 s18 s19 s20 s21 s22 s23", "s24 s25 s26 s27 s28 s29 s30 s31", "s32 +on"},
-		"card 1 of 2", "The signer can't show so many servers on one card. Asking for them on two.", "card 1 of 3", "card 1 of 4", "card 2 of 4", "card 3 of 5", "card 5 of 5")
+	f.wantRun("enroll", 0, []string{enrollNamesOf(manyHosts(8)), "s08 s09 s10 s11 s12 s13 s14 s15", "s16 s17 s18 s19 s20 s21 s22 s23", "s24 s25 s26 s27 s28 s29 s30 s31 s32 +on"},
+		"The signer can't show so many servers on one card. Asking for fewer at a time.\nAsking for approval, card 1 of 5", "card 2 of 5", "card 3 of 5", "card 4 of 4")
 	// A server that is too large alone holds back nobody else.
 	f = newEnrollFleet(t, fleetHosts("a", "b", "c")...)
 	fits(f, 32, "c")
@@ -806,7 +806,7 @@ func TestAddEndings(t *testing.T) {
 		{"listed, checks off", func(f *enrollFleet) { f.signer.has(false, web) }, nil, AddedRegisterKeys, []string{"web-1 is already on the signer's list\n"}},
 		{"listed as another", func(f *enrollFleet) { f.signer.has(true, prod) }, nil, AddedRegisterKeys, []string{"web-1 is already on the signer's list as production\n"}},
 		{"listed as another with other host keys", func(f *enrollFleet) { f.signer.has(true, listedAs("production", "deploy", "web-1", "x")) }, []string{"production"}, AddedDone,
-			[]string{"to enroll under its name on the list, production", "On the signer's list now: web-1\n"}},
+			[]string{"to enroll under its name on the list, production", "On the signer's list now: web-1 as production\n"}},
 		{"name and server listed apart", func(f *enrollFleet) { f.signer.has(true, prod, listedAs("web-1", "deploy", "old")) }, nil, AddedRegisterKeys,
 			[]string{"No card goes out for web-1: it is on the list as production, and the list has another server as web-1. Rename one of them\nTo enroll it later: sshgate servers enroll\n"}},
 		{"can't be read, checks on", func(f *enrollFleet) { f.signer.has(true); f.register(fleetHost{alias: "web-1", down: true}) }, nil, AddedNotDone,
