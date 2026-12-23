@@ -22,6 +22,7 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalreview"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 	"github.com/karthikeyan5/sshgate/src/xfer"
 	"github.com/karthikeyan5/sshgate/src/xferwire"
@@ -676,6 +677,13 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 			var keys SigningKeys
 			keys, err = d.signingKeys()
 			response = aw.Response{ApprovalProto: aw.Proto, OK: true, SigningKeys: &keys}
+		case meta.Kind == aw.KindServerLookup: // neither does this one
+			var list serverlist.List
+			list, err = d.ServerList.List()
+			if err == nil {
+				answer := AnswerServerLookup(list, d.XferRegistry.keys(), request.(aw.ServerLookupRequest).Servers)
+				response = aw.Response{ApprovalProto: aw.Proto, OK: true, ServerLookup: &answer}
+			}
 		default:
 			var engine *lifecycle.Engine
 			engine, err = caller.runtime.Current()
@@ -792,11 +800,32 @@ func approvalPage(engine *lifecycle.Engine, principal string, request aw.ListReq
 	return page, next, nil
 }
 
-// legacyServers is what the card of an older request shows of the server list.
-// It is empty while the rule is off, and for a grant, which signs nothing.
+// legacyServers is what the server list says about an older request. It is empty
+// while the rule is off, and for a grant, which signs nothing.
 type legacyServers struct {
 	check    *ap.ServerCheck
-	replaces []string // the servers whose transfer keys a registration replaces
+	targets  []serverlist.Target
+	replaces []string        // the servers whose transfer keys a registration replaces
+	list     serverlist.List // as it was on arrival
+	holds    func() error    // nil: the list has no say
+}
+
+// lookupServers checks an older request against the server list, before a
+// person is asked. targets names its servers, and can refuse it.
+func (d *Daemon) lookupServers(targets func(serverlist.List) ([]serverlist.Target, error)) (legacyServers, error) {
+	list, err := d.ServerList.List()
+	if err != nil {
+		return legacyServers{}, err
+	}
+	wanted, err := targets(list)
+	if err != nil {
+		return legacyServers{}, err
+	}
+	check, err := serverlist.Lookup(list, wanted)
+	if err != nil {
+		return legacyServers{}, err
+	}
+	return legacyServers{check: check, targets: wanted, list: list, holds: func() error { return d.ServerList.Holds(check, wanted) }}, nil
 }
 
 // legacyApprove preserves the direct backend path unless a local legacy notifier
@@ -854,6 +883,8 @@ func (d *Daemon) legacyApprove(ctx context.Context, request any, transferCommand
 		result.Status = StatusApproved
 	case "denied":
 		result.Status = StatusDenied
+	case lifecycle.LegacyListChanged:
+		result.Error = ap.RefuseListChanged().Error()
 	}
 	ch := make(chan Result, 1)
 	ch <- result
@@ -944,7 +975,7 @@ func (d *Daemon) prepareLegacy(ctx context.Context, caller approvalCaller, reque
 		return nil, nil, err
 	}
 	legacy := caller.runtime.Legacy()
-	reservation, err := legacy.ReserveLegacy(ctx, lifecycle.LegacyInstance{ID: instance, UID: caller.uid, RequestID: req.RequestID, RedactionFailed: redactionFailed}, encoded, input)
+	reservation, err := legacy.ReserveLegacy(ctx, lifecycle.LegacyInstance{ID: instance, UID: caller.uid, RequestID: req.RequestID, RedactionFailed: redactionFailed, Holds: servers.holds}, encoded, input)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1030,7 +1061,7 @@ func renderLegacy(instance string, inputs []ap.LegacySignInput, snapshot approva
 	return lifecycle.NewPreparedLegacyApproval(lifecycle.LegacyPreparedData{Instance: instance, Inputs: inputs, SignDigest: snapshot.SignDigest, Snapshot: reservation.Snapshot(), Context: render, Payload: payload})
 }
 
-func (d *Daemon) respondLegacy(conn io.Writer, req signRequest, result Result, artifact *lifecycle.PreparedLegacyApproval) error {
+func (d *Daemon) respondLegacy(conn io.Writer, req signRequest, result Result, artifact *lifecycle.PreparedLegacyApproval, servers legacyServers) error {
 	if artifact != nil && result.Status == StatusApproved {
 		data := artifact.Data()
 		commands := make([]signRequestCmd, len(data.Inputs))
@@ -1042,5 +1073,5 @@ func (d *Daemon) respondLegacy(conn io.Writer, req signRequest, result Result, a
 		}
 		req.Commands = commands
 	}
-	return d.respond(conn, req, result)
+	return d.respond(conn, req, result, servers)
 }

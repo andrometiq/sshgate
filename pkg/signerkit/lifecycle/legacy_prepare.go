@@ -20,6 +20,10 @@ type LegacyInstance struct {
 	RequestID string
 	// RedactionFailed skips the provider and freezes an unavailable advisory.
 	RedactionFailed bool
+	// Holds fails with an *ap.Refusal once the server list no longer says what it
+	// said about the request; nil if the list has no say. It is called under the
+	// service's lock, so it must not call the service or an engine.
+	Holds func() error
 }
 
 // LegacyReservation is a preparation capability bound to one legacy service/request.
@@ -70,7 +74,7 @@ func (e *LegacyService) ReserveLegacy(ctx context.Context, instance LegacyInstan
 		e.mu.Unlock()
 		return nil, err
 	}
-	r.instance = instance.ID
+	r.instance, r.holds = instance.ID, instance.Holds
 	reservation := &LegacyReservation{service: e, request: r, instance: instance.ID, snapshot: bytes.Clone(snapshot), render: LegacyRenderContext{Handle: handle, Challenge: challenge}}
 	deadline := e.config.Clock.Wall().Add(e.config.AssistTimeout)
 	e.joined.Add(1)
@@ -206,6 +210,8 @@ func (e *LegacyService) DeliverLegacy(reservation *LegacyReservation, artifact *
 	r.live = true
 	close(r.ready)
 	r.ready = nil
+	// EndStale passes over a card that is not out yet.
+	e.endIfStaleLocked(r)
 	e.mu.Unlock()
 	return nil
 }

@@ -23,6 +23,13 @@ import (
 
 const LegacyTapRefused = "expired or already resolved"
 
+// LegacyListChanged is the status of a request whose card the server list has
+// overtaken.
+const LegacyListChanged = "list_changed"
+
+// legacyListUnusable answers an approval while the server list can't be read.
+const legacyListUnusable = "not recorded: the signer can't read its server list"
+
 // LegacyResult is the single v1 resolution. Signing and the ordinary v1 audit
 // remain the caller's responsibility, at response time.
 type LegacyResult struct {
@@ -39,6 +46,7 @@ type LegacyRequest struct {
 	deliveryDone, editDone chan struct{}
 	handle, challengeHash  string
 	artifact               *PreparedLegacyApproval
+	holds                  func() error
 	live                   bool
 	ctx                    context.Context
 	cancel                 context.CancelFunc
@@ -297,6 +305,45 @@ func (e *LegacyService) resolveLegacyLocked(r *LegacyRequest, result LegacyResul
 	close(r.done)
 }
 
+// EndStale ends every request whose card is out and whose server the list no
+// longer has as the card said, and returns how many. Else a tap would answer
+// "approved" to a request that then signs nothing.
+func (e *LegacyService) EndStale() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ended := 0
+	for _, r := range e.requests {
+		if r.live && e.endIfStaleLocked(r) {
+			ended++
+		}
+	}
+	return ended
+}
+
+// endIfStaleLocked ends nothing while the list can't be read: it may come back.
+func (e *LegacyService) endIfStaleLocked(r *LegacyRequest) bool {
+	if refusal := r.stillHolds(); refusal == nil || refusal.Name == ap.RefusalListUnusable {
+		return false
+	}
+	e.resolveLegacyLocked(r, LegacyResult{Status: LegacyListChanged})
+	return true
+}
+
+func (r *LegacyRequest) stillHolds() *ap.Refusal {
+	if r.holds == nil {
+		return nil
+	}
+	err := r.holds()
+	if err == nil {
+		return nil
+	}
+	var refusal *ap.Refusal
+	if !errors.As(err, &refusal) {
+		return ap.RefuseListUnusable()
+	}
+	return refusal
+}
+
 func (e *LegacyService) expireLegacyLocked(now ap.Now) {
 	for _, r := range e.requests {
 		if r.ctx.Err() != nil || now.Elapsed >= r.deadline {
@@ -353,6 +400,11 @@ func (e *LegacyService) legacyVoteLocked(vote ap.CastVote, now ap.Now) (LegacyTa
 		owner, noise = r.owner, &r.noise
 		if !r.live || subtle.ConstantTimeCompare([]byte(hash), []byte(r.challengeHash)) != 1 {
 			transition = "legacy_vote_refused{stale_challenge}"
+		} else if err := r.stillHolds(); vote.Decision == ap.VoteApprove && err != nil {
+			if !e.endIfStaleLocked(r) {
+				result.Answer = legacyListUnusable
+			}
+			transition = "legacy_vote_refused{" + err.Name + "}"
 		} else {
 			status := "approved"
 			if vote.Decision == ap.VoteDeny {

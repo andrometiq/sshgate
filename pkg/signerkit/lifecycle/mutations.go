@@ -26,7 +26,35 @@ func (e *Engine) Vote(vote ap.CastVote) (ap.Answer, error) {
 		return ap.Answer{}, err
 	}
 	vote.Flags = ap.LocalVoteFlags
-	return e.mutateLocked(key, vote)
+	before, err := e.load(key)
+	if err != nil {
+		return ap.Answer{}, err
+	}
+	if before != nil && before.Header.Kind == ap.KindEnrollServers && before.Header.Decision == nil && vote.Decision == ap.VoteApprove {
+		// Nobody may approve what can't be carried out.
+		if e.config.Servers == nil {
+			return ap.Answer{}, ErrNoServerList
+		}
+		if _, err := e.config.Servers.List(); err != nil {
+			return ap.Answer{}, unavailable()
+		}
+	}
+	now := e.now()
+	after, answer, err := e.commitLocked(key, before, vote, now, ap.Inputs{})
+	if err != nil {
+		return ap.Answer{}, err
+	}
+	if err := answerError(answer); err != nil {
+		return answer, err
+	}
+	// Only the vote that decides carries it out, never a later tap.
+	if before != nil && before.Header.Decision == nil && unsettled(after.Header) {
+		answer.Enrollment, err = e.enrollLocked(key, after, vote.Operator, now)
+		if err != nil {
+			return ap.Answer{}, err
+		}
+	}
+	return answer, nil
 }
 
 // AdminCancel accepts an authenticated admin's snapshot-bound cancellation.
@@ -247,6 +275,23 @@ func (e *Engine) Claim(ctx context.Context, principal, requestID string, claim a
 	return e.claimLocked(ctx, principal, key, claim)
 }
 
+// claimableLocked ends a record that the server list no longer allows, before
+// the claim can answer from it: a repeat claim hands out stored signatures. It
+// returns the record to claim.
+func (e *Engine) claimableLocked(key string, rec *ap.R1, now ap.Now) (*ap.R1, error) {
+	if !e.checksServers(rec) {
+		return rec, nil
+	}
+	holds, err := e.serverHolds(rec)
+	if err != nil {
+		return nil, err
+	}
+	if holds {
+		return rec, nil
+	}
+	return e.endLocked(key, rec, now)
+}
+
 func (e *Engine) claimLocked(ctx context.Context, principal, key string, claim ap.Claim) (ap.Answer, error) {
 	if err := e.availabilityLocked(); err != nil {
 		return ap.Answer{}, err
@@ -257,6 +302,10 @@ func (e *Engine) claimLocked(ctx context.Context, principal, key string, claim a
 	}
 	now := e.now()
 	in := ap.Inputs{}
+	before, err = e.claimableLocked(key, before, now)
+	if err != nil {
+		return ap.Answer{}, err
+	}
 	_, answer, err := e.commitLocked(key, before, claim, now, in)
 	if err != nil {
 		return ap.Answer{}, err
@@ -275,8 +324,13 @@ func (e *Engine) claimLocked(ctx context.Context, principal, key string, claim a
 		}
 		in.Grant = &ap.GrantRef{}
 		if grant != nil {
+			// The sweep may not have reached a grant that no longer holds.
+			holds, err := e.serverHolds(grant)
+			if err != nil {
+				return ap.Answer{}, err
+			}
 			in.Grant.Record = *grant
-			in.Grant.Live = e.projections.grants[grantKey] != nil
+			in.Grant.Live = holds && e.projections.grants[grantKey] != nil
 		}
 	}
 	if transfer := before.Payload.Plan.Transfer; transfer != nil {

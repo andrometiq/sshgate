@@ -875,7 +875,7 @@ func TestPreparedLegacySigningInputMismatch(t *testing.T) {
 		artifact := h.notifier.delivered[0]
 		request.Commands[0].Cmd = "cat /other"
 		var response bytes.Buffer
-		if err := h.service.daemon.respondLegacy(&response, request, Result{Status: StatusApproved, ApprovedBy: st.Operator}, artifact); err != nil {
+		if err := h.service.daemon.respondLegacy(&response, request, Result{Status: StatusApproved, ApprovedBy: st.Operator}, artifact, legacyServers{}); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(response.String(), "net_unsupported:") {
