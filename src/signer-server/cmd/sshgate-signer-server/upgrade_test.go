@@ -279,9 +279,20 @@ func (m machine) v1(method, path, body string) (int, string) {
 	return m.d.do(http.DefaultClient, req)
 }
 
+// auditBusy tells a refusal of the audit writer, which takes one entry at a
+// time and turns away a v1 request or vote that comes during another write.
+func auditBusy(status int, body string) bool {
+	return status == http.StatusInternalServerError && (strings.Contains(body, "audit call") || strings.Contains(body, "submit vote"))
+}
+
 func (m machine) submitV1() string {
 	m.d.t.Helper()
-	status, body := m.v1("POST", "/v1/sign", `{"client_id":"alice","commands":[{"server":"web","cmd":"true","ttl_seconds":60,"host_key_fp":"SHA256:x"}]}`)
+	var status int
+	var body string
+	m.d.eventually("the audit writer", func() bool {
+		status, body = m.v1("POST", "/v1/sign", `{"client_id":"alice","commands":[{"server":"web","cmd":"true","ttl_seconds":60,"host_key_fp":"SHA256:x"}]}`)
+		return !auditBusy(status, body)
+	})
 	var accepted struct {
 		RequestID string `json:"request_id"`
 	}
@@ -387,7 +398,7 @@ func (d *deployment) approve(who, path string) {
 			return false // the page is still being prepared
 		}
 		status, body = d.page(who, "POST", path+"/approve", map[string]string{"challenge": view.VoteChallenge.Challenge})
-		if status != http.StatusOK && status != http.StatusConflict {
+		if status != http.StatusOK && status != http.StatusConflict && !auditBusy(status, body) {
 			d.t.Fatalf("%s approves %s: %d %s", who, path, status, body)
 		}
 		return status == http.StatusOK
