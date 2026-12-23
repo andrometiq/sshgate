@@ -482,7 +482,7 @@ func TestDecidedV1TallyCountsAtDecision(t *testing.T) {
 		if status != "approved" || req != 1 || app != 1 || den != 0 || voters != 1 {
 			t.Fatalf("got status=%q %d/%d denials=%d voters=%d; want approved 1/1 denials=0 voters=1", status, app, req, den, voters)
 		}
-		// A decided row no longer needs to read the owner.
+		// An approved row needs no owner.
 		f.exec(t, `ALTER TABLE machine_clients RENAME COLUMN owner TO gone`)
 		status, req, app, den, voters = readTally(t, f, "laptop")
 		if status != "approved" || req != 1 || app != 1 || den != 0 || voters != 1 {
@@ -508,23 +508,21 @@ func TestDecidedV1TallyCountsAtDecision(t *testing.T) {
 		}
 	})
 
-	t.Run("denied after owner approve under self-approval on, viewed with it off", func(t *testing.T) {
+	t.Run("not approved: an ignored vote is still left out", func(t *testing.T) {
 		t.Parallel()
 		f := ownedRequests(t)
 		if err := f.db.SetRequiredApprovals(context.Background(), "laptop", 2); err != nil {
 			t.Fatal(err)
 		}
-		f.s.Human.Cfg.ApprovalPolicy.AllowSelfApprove = true
 		if w := f.voteV1(t, "other", "approve", "laptop"); w.Code != 200 {
 			t.Fatalf("owner approve: %d %s", w.Code, w.Body)
 		}
 		if w := f.voteV1(t, "operator", "deny", "laptop"); w.Code != 200 {
 			t.Fatalf("operator deny: %d %s", w.Code, w.Body)
 		}
-		f.s.Human.Cfg.ApprovalPolicy.AllowSelfApprove = false
 		status, req, app, den, voters := readTally(t, f, "laptop")
-		if status != "denied" || req != 2 || app != 1 || den != 1 || voters != 2 {
-			t.Fatalf("got status=%q %d/%d denials=%d voters=%d; want denied 1/2 denials=1 voters=2", status, app, req, den, voters)
+		if status != "denied" || req != 2 || app != 0 || den != 1 || voters != 2 {
+			t.Fatalf("got status=%q %d/%d denials=%d voters=%d; want denied 0/2 denials=1 voters=2", status, app, req, den, voters)
 		}
 	})
 }

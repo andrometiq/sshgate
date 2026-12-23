@@ -113,11 +113,10 @@ All share 4096 requests with details and 200,000 rows, so one stolen token could
   `Decide` skips approvals only (`hosted/approval.go:111-122`); `ApprovingOperators` also skips the owner (`:151-157`).
 - **The page says it,** or they would spend their one vote. Both detail answers carry `viewer_approval_ignored` for
   these two, unless self-approval is allowed. `request.js` then disables Approve and says: `This is your own machine.
-  Another operator must approve; you can deny.` While a row is pending, `buildTally` (`hosted/human_handlers.go:885-908`)
-  counts approvals with `ApprovingOperators`, so "1 of 2" leaves such a vote out, in the list and on the page; the
-  voters still show it. For a decided row it counts the votes as they counted at the decision (the names in
-  `approved_by` on an approved row, else all approve votes), not by today's self-approval setting. When the owner can't
-  be read for a pending request, the detail answers are 500 and the list shows no count.
+  Another operator must approve; you can deny.` `buildTally` (`hosted/human_handlers.go:885-908`) counts
+  approvals with `ApprovingOperators`, so "1 of 2" leaves such a vote out, in the list and on the page; the voters still
+  show it. An approved row counts those in `approved_by`, whatever the settings are today. When the owner of any other
+  row can't be read, the detail answers are 500 and the list shows no count.
 - Tests: `TestVoteRoomWithOwner`, `TestOwnerApprovalDoesNotCount` and `TestOwnerDenyCounts` (v1 and v2, owner and same
   name, `decided_by`, a second machine, an old request), `TestOwnerReadFailureRefusesVote` (v1, v2, `Vote`),
   `TestOwnerNeverLoosens` (random votes), `TestLocalVotesUnchanged`, `TestOwnVoteHint` (v1, v2, both counts),
