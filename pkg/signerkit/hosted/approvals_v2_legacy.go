@@ -11,9 +11,14 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 )
 
-func (e *ApprovalV2Engine) expireLegacy(ctx context.Context) error {
+// expireLegacy ends the overdue v1 requests. While server names are checked it
+// ends the others too, in the name of listChanger, who changed the list last:
+// a v1 request names no account, so the list can't be asked about it.
+// listChanger is empty while they are not checked.
+func (e *ApprovalV2Engine) expireLegacy(ctx context.Context, listChanger string) error {
 	if e.config.LegacyStore == nil {
 		return nil
 	}
@@ -28,6 +33,12 @@ func (e *ApprovalV2Engine) expireLegacy(ctx context.Context) error {
 			end = *row.ExpiresAt
 		}
 		if now.Before(end) {
+			if listChanger == "" {
+				continue
+			}
+			if _, _, err := e.config.LegacyStore.CancelLegacy(ctx, row.RequestID, now, listChanger); err != nil {
+				return err
+			}
 			continue
 		}
 		if _, _, err := e.config.LegacyStore.ExpireLegacy(ctx, row.RequestID, now); err != nil {
@@ -73,6 +84,13 @@ func (e *ApprovalV2Engine) flushLegacyAudit(ctx context.Context) error {
 		if strings.HasPrefix(cursor, sqlitestore.MachineClientEventPrefix) {
 			if err := machineClientCall(&call, cursor, evidence); err != nil {
 				e.config.Logger.Printf("machine client audit evidence malformed; flushed as evidence_malformed: event_key=%q", cursor)
+			}
+			events = append(events, event{cursor, call})
+			continue
+		}
+		if strings.HasPrefix(cursor, sqlitestore.ServerRemovedEventPrefix) {
+			if err := serverRemovedCall(&call, cursor, evidence); err != nil {
+				e.config.Logger.Printf("server removal audit evidence malformed; flushed as evidence_malformed: event_key=%q", cursor)
 			}
 			events = append(events, event{cursor, call})
 			continue
@@ -164,6 +182,31 @@ func machineClientCall(call *signerkit.AuditCall, key string, evidence []byte) e
 	} else {
 		call.Reason = event.By
 	}
+	return nil
+}
+
+// serverRemovedCall fills in the audit line of a server that was taken off the
+// list, under the same rule for bad evidence as machineClientCall.
+func serverRemovedCall(call *signerkit.AuditCall, key string, evidence []byte) error {
+	metadata := &ap.AuditMetadata{Transition: "server_removed", EventKey: key}
+	call.Approval = metadata
+	var event sqlitestore.ServerRemovedEvidence
+	err := decodeStrictJSON(evidence, &event)
+	if err == nil {
+		err = event.Server.Validate()
+	}
+	if err == nil && !ap.ValidOperatorID(event.By) {
+		err = errors.New("no operator")
+	}
+	if err != nil {
+		call.Lifecycle, call.Reason = "approval-server_removed", "evidence_malformed"
+		return err
+	}
+	metadata.Transition += "{" + event.Server.Name + "}"
+	call.Lifecycle = "approval-" + metadata.Transition
+	call.Reason = "account " + event.Server.Account
+	call.HostKeyFPs = event.Server.Fingerprints
+	call.Operator = &signerkit.Operator{ID: event.By, DisplayName: event.By, Verified: true}
 	return nil
 }
 

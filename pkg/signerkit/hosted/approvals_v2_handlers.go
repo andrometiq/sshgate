@@ -30,6 +30,7 @@ func (s *Server) AttachApprovals(engine *ApprovalV2Engine) error {
 	if s.machineClients != nil && engine.config.MachineClients != s.machineClients {
 		return ErrMachineClientsStore
 	}
+	s.serverList = engine.config.Store
 	limiter := &clientRateLimiter{}
 	s.approvalsMachine = s.withAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		kind, id := approvalRoute(r)
@@ -81,6 +82,9 @@ func approvalRoute(r *http.Request) (string, string) {
 	}
 	if len(parts) == 1 && parts[0] == "signing-keys" && r.Method == http.MethodGet {
 		return aw.KindSigningKeys, ""
+	}
+	if len(parts) == 1 && parts[0] == "server-lookup" && r.Method == http.MethodPost {
+		return aw.KindServerLookup, ""
 	}
 	if !ap.ValidRequestID(parts[0]) {
 		return "", ""
@@ -169,6 +173,20 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 		}
 		summary, submitErr := engine.Submit(r.Context(), client, body.RequesterSub, body.Draft)
 		response.Summary, err = &summary, submitErr
+		var refusal *ap.Refusal
+		if errors.As(submitErr, &refusal) && engine.config.AuditSink != nil {
+			if err := auditRefusal(r.Context(), engine.config.AuditSink.Call, engine.now().Wall, client, body.Draft.RequestID, body.Draft.Kind, refusal.Name); err != nil {
+				s.Logger.Printf("audit of a refused request: %v", err)
+			}
+		}
+	case aw.HostedServerLookupBody:
+		list, _, listErr := engine.config.Store.ServerList(r.Context(), nil)
+		if listErr != nil {
+			return response, approvalReadError(listErr)
+		}
+		// This signer keeps no transfer keys.
+		answer := signerkit.AnswerServerLookup(list, nil, body.Servers)
+		response.ServerLookup = &answer
 	case aw.HostedWaitBody:
 		result, waitErr := engine.WaitMany(r.Context(), client, body.RequesterSub, body.RequestIDs, time.Duration(body.WaitSeconds)*time.Second)
 		response.Summaries, err = result.Summaries, waitErr

@@ -173,11 +173,20 @@ func (e *ApprovalV2Engine) reconcile(ctx context.Context) error {
 			result = errors.Join(result, err)
 		}
 	}
-	if err := e.expireLegacy(ctx); err != nil {
+	list, state, err := e.config.Store.ServerList(ctx, nil)
+	e.noteListTrouble(ctx, err)
+	listChanger := ""
+	if err == nil && list.On {
+		listChanger = state.ChangedBy
+	}
+	if err := e.expireLegacy(ctx, listChanger); err != nil {
 		result = errors.Join(result, err)
 	}
 	// Last, so that an overdue request is expired and not canceled.
 	if err := e.endRevokedClients(ctx); err != nil {
+		result = errors.Join(result, err)
+	}
+	if err := e.sweepServerList(ctx, state); err != nil {
 		result = errors.Join(result, err)
 	}
 	return result

@@ -669,7 +669,7 @@ func TestWaitsCheckAgain(t *testing.T) {
 			if err := f.db.UpdateStatus(context.Background(), v1, store.StatusApproved, []byte(`[{"cmd":"true","sig":"secret-signature"}]`), "operator"); err != nil {
 				t.Fatal(err)
 			}
-			if err := f.e.endRecord(context.Background(), f.read(t, "laptop", 1).Key, "root"); err != nil {
+			if err := f.e.endRecord(context.Background(), f.read(t, "laptop", 1).Key, "root", ""); err != nil {
 				t.Fatal(err)
 			}
 			done.Wait()

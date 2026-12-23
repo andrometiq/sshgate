@@ -85,18 +85,6 @@ func TestHostedOnlyRefusalTextLeavesTheSigner(t *testing.T) {
 	}
 }
 
-// Nobody may be asked to approve an enrollment that no list would hold.
-func TestHostedEnrollmentNeedsAServerList(t *testing.T) {
-	t.Parallel()
-	s, e, db := approvalHTTPFixture(t)
-	e.config.Freezer = ordinaryFreezer{validity: time.Hour, checkKeyset: func(*ap.CommandJob) error { return nil }}
-	body := submitBody(t, statetest.EnrollDraft(statetest.ID(1), statetest.T0, true, "web-1"))
-	approvalHTTPError(t, approvalHTTPRequest(s, "POST", aw.HostedRoot, body), ap.CodeInvalidRequest)
-	if _, err := db.ReadV2(context.Background(), approvalKey(1)); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("the enrollment was stored: %v", err)
-	}
-}
-
 func commitEnrollment(t *testing.T, e *ApprovalV2Engine, id int) ap.R1 {
 	t.Helper()
 	submit := statetest.SubmitOf(statetest.EnrollDraft(statetest.ID(id), statetest.T0, true, "web-1"), "client", statetest.T0, time.Hour)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -118,6 +119,16 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 // operator votes. Low-level machine-only composition may deliberately leave
 // them pending for an external policy actor.
 func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
+	if refusal := s.refuseOlder(r.Context(), ap.RefuseClientTooOld()); refusal != nil {
+		caller, _ := machineCallerFromContext(r.Context())
+		if s.Signer != nil {
+			if err := auditRefusal(r.Context(), s.Signer.Call, time.Now().UTC(), caller.Client, "", "", refusal.Name); err != nil {
+				s.Logger.Printf("audit of a refused request: %v", err)
+			}
+		}
+		writeJSONError(w, olderStatus(refusal, http.StatusBadRequest), refusal.Error())
+		return
+	}
 	var req signRequest
 	body, err := readLimited(r.Body, maxMachineBody)
 	if err != nil {
@@ -328,6 +339,13 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.recheckCaller(r.Context()); err != nil {
 		s.writeCallerError(w, err)
+		return
+	}
+
+	// After the row was read, so that a rule which is on by now always wins.
+	// While it is on, no v1 row says what a person decided about a server.
+	if refusal := s.refuseOlder(r.Context(), ap.RefuseListChanged()); refusal != nil {
+		writeJSON(w, http.StatusOK, pollResponse{RequestID: res.RequestID, Status: string(store.StatusError), Error: refusal.Error()})
 		return
 	}
 
