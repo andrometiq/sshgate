@@ -6,6 +6,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
 // AuditWriter confirms an audit event reached the sink. Repeated event keys
@@ -22,10 +23,24 @@ type Minter interface {
 	Mint(context.Context, approvalplan.ApprovalPlanV1, approvalplan.MintSpec) ([]string, error)
 }
 
+// ServerView is what a freeze sees of the signer's own server list. The engine
+// reads it under the lock or in the transaction that commits the request, so
+// that the card and the record rest on one list. Recent and Open only feed the
+// hints on an enrollment's card.
+type ServerView struct {
+	List   serverlist.List
+	Recent []serverlist.Target     // of approved requests, newest first
+	Open   []serverlist.OpenRecord // what a change of the list can end
+}
+
+// ErrNoServerList refuses an enrollment at a signer that keeps no server list:
+// a person must not be asked to approve what can't be saved.
+var ErrNoServerList error = &approvalplan.CodeError{Code: approvalplan.CodeInvalidRequest, Field: "kind", Msg: "this signer keeps no server list"}
+
 // Freezer supplies authoritative identity and registry facts. now is the same
 // wall reading passed to Apply, never a fresh reading inside the adapter.
 type Freezer interface {
-	Freeze(context.Context, approvalplan.ApprovalDraft, string, string, time.Time) (approvalplan.ApprovalPlanV1, error)
+	Freeze(ctx context.Context, draft approvalplan.ApprovalDraft, principal, sub string, now time.Time, servers ServerView) (approvalplan.ApprovalPlanV1, error)
 }
 
 // SnapshotBuilder returns encoded review bytes and the display-redacted reason.

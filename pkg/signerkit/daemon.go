@@ -515,6 +515,13 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 	case "approval_submit_v2", "approval_get_v2", "approval_list_v2",
 		"approval_wait_v2", "approval_claim_v2", "approval_report_v2", "signing_keys_v2":
 		return d.handleApproval(ctx, conn, line)
+	case "server_lookup_v2", "server_report_v2":
+		// Only the signer that signs has a list. One that keeps none answers like
+		// a signer from before these kinds, and the client knows what that means.
+		if caller, _ := ctx.Value(approvalCallerKey{}).(approvalCaller); caller.runtime != nil && caller.runtime.config.Forwarder != nil {
+			return d.handleApproval(ctx, conn, line)
+		}
+		return d.respondError(conn, peek.Kind, fmt.Sprintf("unsupported kind %q", peek.Kind))
 	case "request_grant":
 		return d.handleRequestGrant(ctx, conn, line)
 	case "revoke_grant":
@@ -632,7 +639,7 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 		}
 	}
 
-	resultCh, prepared, err := d.legacyApprove(ctx, apReq, nil)
+	resultCh, prepared, err := d.legacyApprove(ctx, apReq, nil, legacyServers{})
 	if err != nil {
 		return d.respondError(conn, req.RequestID, fmt.Sprintf("backend: %v", err))
 	}
@@ -855,7 +862,7 @@ func (d *Daemon) handleRequestGrant(ctx context.Context, conn io.ReadWriter, lin
 		Scope:     req.Scope,
 		Commands:  req.Commands,
 		Duration:  duration,
-	}, nil)
+	}, nil, legacyServers{})
 	if err != nil {
 		return d.respondGrantError(conn, req.RequestID, fmt.Sprintf("backend: %v", err))
 	}
@@ -1219,7 +1226,7 @@ func (d *Daemon) handleTransfer(ctx context.Context, conn io.ReadWriter, line []
 		DestFP:    req.DestFP,
 		DestPath:  req.DestPath,
 		Mode:      req.Mode,
-	}, []string{sendCmd, recvCmd})
+	}, []string{sendCmd, recvCmd}, legacyServers{})
 	if err != nil {
 		return d.respondTransferError(conn, req.RequestID, fmt.Sprintf("backend: %v", err))
 	}
@@ -1402,7 +1409,7 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 		Label:     req.Label,
 		BoxPub:    req.BoxPub,
 		IDPub:     req.IDPub,
-	}, nil)
+	}, nil, legacyServers{})
 	if err != nil {
 		return d.respondRegisterXferKeyError(conn, req.RequestID, fmt.Sprintf("backend: %v", err))
 	}

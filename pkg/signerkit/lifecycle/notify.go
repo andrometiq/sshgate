@@ -479,7 +479,8 @@ func (e *Engine) CallbackReadiness(handle, challenge string) (CallbackReadiness,
 
 // statusLabel is E49's label for a display state (ap.DisplayState): executing
 // and the six final classes come from the executor, expired_unclaimed,
-// not_executable and unreported from the signer, and approval terminals have none.
+// not_executable and unreported from the signer. Approval terminals and the
+// outcomes of an enrollment have none: the signer decided or did it itself.
 func statusLabel(state string) string {
 	switch {
 	case state == string(ap.ExecutionExecuting) || ap.JobClass(state).Valid():

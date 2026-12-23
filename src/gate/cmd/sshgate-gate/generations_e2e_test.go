@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/hostkey"
 	mcpcapability "github.com/karthikeyan5/sshgate/src/mcp/capability"
@@ -76,7 +77,7 @@ func (s signerForHost) draftOptions(t *testing.T) jobplan.DraftOptions {
 func (s signerForHost) mint(t *testing.T, draft approvalplan.ApprovalDraft) string {
 	t.Helper()
 	now := time.Now().UTC()
-	plan, err := s.service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, "local-uid:1", "", now)
+	plan, err := s.service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, "local-uid:1", "", now, lifecycle.ServerView{})
 	if err != nil {
 		t.Fatalf("freeze the draft: %v", err)
 	}

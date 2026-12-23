@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
@@ -107,7 +108,7 @@ func TestOrdinaryRequestedValidity(t *testing.T) {
 			draft.RequestedValiditySeconds = &seconds
 			want = min(want, time.Duration(seconds)*time.Second)
 		}
-		plan, err := (ordinaryFreezer{24 * time.Hour, func(*ap.CommandJob) error { return nil }}).Freeze(context.Background(), draft, "client", "", time.Now().UTC())
+		plan, err := (ordinaryFreezer{24 * time.Hour, func(*ap.CommandJob) error { return nil }}).Freeze(context.Background(), draft, "client", "", time.Now().UTC(), lifecycle.ServerView{})
 		if err != nil {
 			t.Fatal(err)
 		}

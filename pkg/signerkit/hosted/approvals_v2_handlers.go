@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -51,7 +52,7 @@ func (s *Server) AttachApprovals(engine *ApprovalV2Engine) error {
 			if errors.As(err, &coded) {
 				code = coded.Code
 			}
-			response = aw.ErrorResponse(code, string(code))
+			response = aw.ErrorResponse(code, signerkit.RefusalMessage(code, err))
 		}
 		writeApprovalResponse(w, kind, response)
 	}))
@@ -163,13 +164,8 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 	}
 	switch body := body.(type) {
 	case aw.HostedSubmitBody:
-		if body.Draft.Kind != ap.KindCommandJob {
-			return response, &ap.CodeError{Code: ap.CodeInvalidRequest}
-		}
-		for _, step := range body.Draft.CommandJob.Steps {
-			if step.Route == ap.RouteSignedReveal {
-				return response, &ap.CodeError{Code: ap.CodeInvalidRequest}
-			}
+		if err := signerkit.CheckHostedDraft(body.Draft); err != nil {
+			return response, err
 		}
 		summary, submitErr := engine.Submit(r.Context(), client, body.RequesterSub, body.Draft)
 		response.Summary, err = &summary, submitErr
@@ -223,9 +219,23 @@ func approvalHTTPPage(r *http.Request, engine *ApprovalV2Engine, client string, 
 		}
 		cursor = &sqlitestore.V2Cursor{CreatedAt: time.Unix(value.Created, 0).UTC(), RequestID: value.ID}
 	}
-	summaries, err := engine.List(r.Context(), client, q.RequesterSub, cursor, q.Limit+1)
-	if err != nil {
-		return nil, "", err
+	var summaries []ap.Summary
+	for {
+		batch, err := engine.List(r.Context(), client, q.RequesterSub, cursor, q.Limit+1)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, s := range batch {
+			// An older client refuses a whole page that holds a kind it doesn't know.
+			if s.Kind != ap.KindEnrollServers {
+				summaries = append(summaries, s)
+			}
+		}
+		if len(batch) <= q.Limit || len(summaries) > q.Limit {
+			break
+		}
+		last := batch[len(batch)-1]
+		cursor = &sqlitestore.V2Cursor{CreatedAt: last.CreatedAt, RequestID: last.RequestID}
 	}
 	next := ""
 	if len(summaries) > q.Limit {

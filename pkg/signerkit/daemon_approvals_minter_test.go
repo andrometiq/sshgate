@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
@@ -98,7 +99,7 @@ func TestApprovalMinterRoutePayloads(t *testing.T) {
 
 	transferService, draft := adapterTransfer(t, at)
 	daemon.XferRegistry = transferService.daemon.XferRegistry
-	plan, err := transferService.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", at)
+	plan, err := transferService.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", at, lifecycle.ServerView{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
@@ -276,7 +277,7 @@ func hostedTransferPlan(t *testing.T) ap.ApprovalPlanV1 {
 	draft.Kind, draft.CommandJob = ap.KindTransfer, nil
 	draft.Transfer = &ap.Transfer{Source: endpoint("web-1", "/etc/secret", 1), Destination: endpoint("db-1", "/srv/secret", 2),
 		Mode: ap.TransferMode, SignatureTTLSeconds: 60}
-	plan, err := core.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, "client", "", statetest.T0)
+	plan, err := core.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, "client", "", statetest.T0, lifecycle.ServerView{})
 	if err != nil {
 		t.Fatal(err)
 	}

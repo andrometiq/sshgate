@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	"github.com/karthikeyan5/sshgate/src/gate"
@@ -257,7 +258,7 @@ func pickupPlans(t *testing.T) (*Service, map[string]ap.ApprovalPlanV1) {
 	t.Helper()
 	service, transferDraft := adapterTransfer(t, st.T0)
 	transferDraft.MintAtPickup = true
-	transfer, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), transferDraft, st.PrincipalA, "", st.T0)
+	transfer, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), transferDraft, st.PrincipalA, "", st.T0, lifecycle.ServerView{})
 	if err != nil {
 		t.Fatal(err)
 	}

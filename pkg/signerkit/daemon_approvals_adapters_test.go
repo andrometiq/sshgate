@@ -58,7 +58,7 @@ func TestApprovalAdaptersFreezeAndDigests(t *testing.T) {
 	ctx := context.Background()
 	service, draft := adapterTransfer(t, st.T0)
 	freezer := service.ApprovalFreezer(time.Hour)
-	plan, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0)
+	plan, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0, lc.ServerView{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestApprovalAdaptersFreezeAndDigests(t *testing.T) {
 	if err != nil || digests.Source != transfer.Source.KeyEntryDigest || digests.Destination != transfer.Destination.KeyEntryDigest {
 		t.Fatalf("digests: %+v %v", digests, err)
 	}
-	second, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0)
+	second, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0, lc.ServerView{})
 	if err != nil || second.Transfer.TransferID == transfer.TransferID {
 		t.Fatal("transfer id reused")
 	}
@@ -101,7 +101,7 @@ func TestApprovalAdaptersFreezeAndDigests(t *testing.T) {
 			if _, err := service.ApprovalXferDigests().Current(ctx, *transfer); err == nil {
 				t.Fatal("missing enrollment accepted")
 			}
-			_, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0)
+			_, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0, lc.ServerView{})
 			assertNotEnrolled(t, err, "missing enrollment")
 		})
 	}
@@ -121,12 +121,12 @@ func TestApprovalAdaptersFreezeAndDigests(t *testing.T) {
 			registry.servers[st.Fingerprint(tc.alias)] = broken
 			registry.mu.Unlock()
 			defer func() { registry.mu.Lock(); registry.servers[st.Fingerprint(tc.alias)] = saved; registry.mu.Unlock() }()
-			_, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0)
+			_, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0, lc.ServerView{})
 			assertNotEnrolled(t, err, "malformed enrollment")
 		})
 	}
 	t.Run("no-registry", func(t *testing.T) {
-		_, err := (&Service{daemon: &Daemon{Signer: service.daemon.Signer}}).ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalB, "", st.T0)
+		_, err := (&Service{daemon: &Daemon{Signer: service.daemon.Signer}}).ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalB, "", st.T0, lc.ServerView{})
 		assertNotEnrolled(t, err, "no transfer registry")
 	})
 }
@@ -166,7 +166,7 @@ func TestApprovalAdaptersMinterRefusals(t *testing.T) {
 	for _, alias := range []string{"web-1", "db-1"} {
 		t.Run("rotated-"+alias, func(t *testing.T) {
 			service, draft := adapterTransfer(t, st.T0)
-			plan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0)
+			plan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0, lc.ServerView{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -235,13 +235,13 @@ func TestApprovalAdaptersSnapshotAndAudit(t *testing.T) {
 func TestApprovalAdaptersCanceledAndUnavailable(t *testing.T) {
 	t.Parallel()
 	service, draft := adapterTransfer(t, st.T0)
-	plan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0)
+	plan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0, lc.ServerView{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := service.ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalA, "", st.T0); !errors.Is(err, context.Canceled) {
+	if _, err := service.ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalA, "", st.T0, lc.ServerView{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if _, err := service.ApprovalMinter().Mint(ctx, plan, planMintSpec(plan, st.T0)); !errors.Is(err, context.Canceled) {
@@ -257,7 +257,7 @@ func TestApprovalAdaptersCanceledAndUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	service.daemon.XferRegistry = nil
-	if _, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0); err == nil {
+	if _, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0, lc.ServerView{}); err == nil {
 		t.Fatal("nil registry frozen")
 	}
 	if _, err := service.ApprovalXferDigests().Current(context.Background(), *plan.Transfer); err == nil {
@@ -324,7 +324,7 @@ func TestApprovalAdaptersFreezeCommandsAndGrants(t *testing.T) {
 		st.JobDraft(st.ID(1), ap.CoordinatorExecutor, st.T0, st.Write("touch /tmp/a", 60)),
 		st.GrantDraft(st.ID(2), "web-1", time.Hour, st.T0, "touch /tmp/a"),
 	} {
-		plan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalB, "", st.T0)
+		plan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalB, "", st.T0, lc.ServerView{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -332,7 +332,7 @@ func TestApprovalAdaptersFreezeCommandsAndGrants(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(plan, want) {
 			t.Fatal("adapter differs from shared freeze")
 		}
-		if _, err := service.ApprovalFreezer(time.Second).Freeze(context.Background(), draft, st.PrincipalB, "", st.T0); err == nil {
+		if _, err := service.ApprovalFreezer(time.Second).Freeze(context.Background(), draft, st.PrincipalB, "", st.T0, lc.ServerView{}); err == nil {
 			t.Fatal("invalid validity accepted")
 		}
 	}
@@ -341,7 +341,7 @@ func TestApprovalAdaptersFreezeCommandsAndGrants(t *testing.T) {
 		st.JobDraft(st.ID(1), ap.CoordinatorExecutor, st.T0, st.StepSpec{Route: ap.RouteSignedAdmin, Command: "SSHGATE_REVOKE", TTL: 60, Alias: "web-1"}, st.Write("touch /tmp/a", 60)),
 		st.GrantDraft(st.ID(2), "web-1", time.Hour, st.T0, "SSHGATE_REVOKE"),
 	} {
-		if _, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0); err == nil {
+		if _, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0, lc.ServerView{}); err == nil {
 			t.Fatal("reserved command or mixed admin accepted")
 		}
 	}
@@ -381,7 +381,7 @@ func TestApprovalAdaptersMinterCorruptTransfer(t *testing.T) {
 	for _, leg := range []string{"send", "receive", "recipient-key", "sender-key", "send-id", "recv-id", "send-dest", "recv-src", "recv-dest", "send-path", "recv-path", "mode", "frozen-source-key", "frozen-dest-key"} {
 		t.Run(leg, func(t *testing.T) {
 			service, draft := adapterTransfer(t, st.T0)
-			plan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0)
+			plan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0, lc.ServerView{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -516,7 +516,7 @@ func TestApprovalAdaptersClaimEnrollmentRotation(t *testing.T) {
 				service, draft := adapterTransfer(t, st.T0)
 				draft.RequestID = st.ID(1)
 				draft.ExecutorClaimTokenHash = ap.ClaimTokenHash(st.Token(st.ID(1)))
-				plan, err := service.ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalA, "", st.T0)
+				plan, err := service.ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalA, "", st.T0, lc.ServerView{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -598,7 +598,7 @@ func TestApprovalClaimMissingTransferEnrollmentIsStale(t *testing.T) {
 			service, draft := adapterTransfer(t, st.T0)
 			draft.RequestID = st.ID(1)
 			draft.ExecutorClaimTokenHash = ap.ClaimTokenHash(st.Token(st.ID(1)))
-			plan, err := service.ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalA, "", st.T0)
+			plan, err := service.ApprovalFreezer(time.Hour).Freeze(ctx, draft, st.PrincipalA, "", st.T0, lc.ServerView{})
 			if err != nil {
 				t.Fatal(err)
 			}

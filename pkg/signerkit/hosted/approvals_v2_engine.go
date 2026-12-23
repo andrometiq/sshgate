@@ -325,7 +325,11 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 		if err := e.admit(ctx, tx, client); err != nil {
 			return nil, ap.Inputs{}, err
 		}
-		plan, err := e.config.Freezer.Freeze(ctx, draft, client, sub, now.Wall)
+		servers, err := e.serverView(ctx, tx, draft.Kind)
+		if err != nil {
+			return nil, ap.Inputs{}, err
+		}
+		plan, err := e.config.Freezer.Freeze(ctx, draft, client, sub, now.Wall, servers)
 		if err != nil {
 			return nil, ap.Inputs{}, err
 		}
@@ -348,6 +352,15 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 		e.startAssist(key, after)
 	}
 	return e.view(after, e.now()), nil
+}
+
+// serverView is the server list for the freeze of a new request, as tx sees it.
+// This engine keeps none: no name is checked and nothing can be enrolled.
+func (e *ApprovalV2Engine) serverView(_ context.Context, _ *sql.Tx, kind ap.Kind) (lifecycle.ServerView, error) {
+	if kind == ap.KindEnrollServers {
+		return lifecycle.ServerView{}, lifecycle.ErrNoServerList
+	}
+	return lifecycle.ServerView{}, nil
 }
 
 // openRequestsSQL counts the open requests of both planes: all, and one client's.

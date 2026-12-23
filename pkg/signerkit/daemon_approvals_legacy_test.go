@@ -99,7 +99,7 @@ func (m *legacyTestMinter) Mint(context.Context, ap.ApprovalPlanV1, ap.MintSpec)
 
 type legacyTestFreezer struct{ calls int }
 
-func (f *legacyTestFreezer) Freeze(context.Context, ap.ApprovalDraft, string, string, time.Time) (ap.ApprovalPlanV1, error) {
+func (f *legacyTestFreezer) Freeze(context.Context, ap.ApprovalDraft, string, string, time.Time, lc.ServerView) (ap.ApprovalPlanV1, error) {
 	f.calls++
 	return ap.ApprovalPlanV1{}, errors.New("must not authorize")
 }
@@ -769,11 +769,11 @@ func testPreparedLegacySwappedSnapshots(t *testing.T) {
 		b.RequestID = "two"
 		b.Commands = append([]CommandReq(nil), a.Commands...)
 		b.Commands[0].Cmd = "cat /etc/resolv.conf"
-		p1, r1, err := h.service.daemon.prepareLegacy(context.Background(), caller, a, nil)
+		p1, r1, err := h.service.daemon.prepareLegacy(context.Background(), caller, a, nil, legacyServers{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		p2, r2, err := h.service.daemon.prepareLegacy(context.Background(), caller, b, nil)
+		p2, r2, err := h.service.daemon.prepareLegacy(context.Background(), caller, b, nil, legacyServers{})
 		if err != nil {
 			t.Fatal(err)
 		}

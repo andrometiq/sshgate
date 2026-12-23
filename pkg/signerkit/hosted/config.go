@@ -13,6 +13,7 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/elapsed"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -310,21 +311,25 @@ type ordinaryFreezer struct {
 	checkKeyset func(*approvalplan.CommandJob) error
 }
 
-func (f ordinaryFreezer) Freeze(ctx context.Context, draft approvalplan.ApprovalDraft, client, sub string, now time.Time) (approvalplan.ApprovalPlanV1, error) {
+func (f ordinaryFreezer) Freeze(ctx context.Context, draft approvalplan.ApprovalDraft, client, sub string, now time.Time, servers lifecycle.ServerView) (approvalplan.ApprovalPlanV1, error) {
 	if err := ctx.Err(); err != nil {
 		return approvalplan.ApprovalPlanV1{}, err
 	}
 	if err := draft.Validate(); err != nil {
 		return approvalplan.ApprovalPlanV1{}, err
 	}
+	inputs := approvalplan.FreezeInputs{RequesterPrincipal: client, RequesterSub: sub, Now: now, Validity: f.validity}
+	// This signer keeps no transfer keys.
+	if err := signerkit.FreezeServers(draft, servers, nil, &inputs); err != nil {
+		return approvalplan.ApprovalPlanV1{}, err
+	}
 	if err := f.checkKeyset(draft.CommandJob); err != nil {
 		return approvalplan.ApprovalPlanV1{}, err
 	}
-	validity := f.validity
 	if seconds := draft.RequestedValiditySeconds; seconds != nil {
-		validity = min(validity, time.Duration(*seconds)*time.Second)
+		inputs.Validity = min(inputs.Validity, time.Duration(*seconds)*time.Second)
 	}
-	return approvalplan.FreezeDraft(draft, approvalplan.FreezeInputs{RequesterPrincipal: client, RequesterSub: sub, Now: now, Validity: validity})
+	return approvalplan.FreezeDraft(draft, inputs)
 }
 
 type ordinarySnapshot struct{}

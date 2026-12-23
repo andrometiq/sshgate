@@ -21,6 +21,9 @@ const (
 	ReasonRedaction = "redaction unavailable"
 	ReasonFailed    = "assist failed"
 	ReasonCanceled  = "assist canceled"
+	// ReasonEnrollment: a person compares host keys with a console, and an
+	// assessment next to them would only distract. Nothing goes to a provider.
+	ReasonEnrollment = "not used for enrollment"
 )
 
 type redactionError string

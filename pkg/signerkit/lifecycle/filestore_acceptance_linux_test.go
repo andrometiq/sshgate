@@ -339,7 +339,7 @@ import (
 type adapters struct{}
 func(adapters)Wall()time.Time{return st.T0}
 func(adapters)Elapsed()time.Duration{return 0}
-func(adapters)Freeze(context.Context,ap.ApprovalDraft,string,string,time.Time)(ap.ApprovalPlanV1,error){panic("unexpected freeze")}
+func(adapters)Freeze(context.Context,ap.ApprovalDraft,string,string,time.Time,lc.ServerView)(ap.ApprovalPlanV1,error){panic("unexpected freeze")}
 func(adapters)BuildSnapshot(context.Context,ap.ApprovalPlanV1)([]byte,string,error){panic("unexpected snapshot")}
 func main(){
  start:=time.Now()

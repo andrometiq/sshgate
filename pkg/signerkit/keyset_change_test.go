@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	"github.com/karthikeyan5/sshgate/src/keyset"
@@ -111,7 +112,7 @@ func keysetDraft(commands ...string) ap.ApprovalDraft {
 // Submit and the signature of the local and of the hosted pickup.
 func keysetAttempts(service *Service, command string) (lines []string, failures []error) {
 	const user, ttl = keysetUpdateUser, 300
-	_, submit := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), keysetDraft(command), st.PrincipalA, "", st.T0)
+	_, submit := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), keysetDraft(command), st.PrincipalA, "", st.T0, lifecycle.ServerView{})
 	local, localErr := service.daemon.signAtV([]signRequestCmd{{Cmd: command, Host: keysetUpdateHost, User: user, TTLSec: ttl}}, st.T0.Unix(), true)
 	hosted, hostedErr := service.SignApprovedV([]HostedSignCommand{{Cmd: command, HostKeyFP: keysetUpdateHost, User: user, TTLSeconds: ttl}}, st.T0, true)
 	for _, signature := range local {

@@ -53,7 +53,7 @@ func (a commandLifecycleAdapter) Report(c context.Context, id, h string, token [
 
 type commandFreezer struct{}
 
-func (commandFreezer) Freeze(c context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time) (ap.ApprovalPlanV1, error) {
+func (commandFreezer) Freeze(c context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time, _ lifecycle.ServerView) (ap.ApprovalPlanV1, error) {
 	return st.Freeze(d, principal, now, time.Hour), nil
 }
 func (commandFreezer) BuildSnapshot(c context.Context, p ap.ApprovalPlanV1) ([]byte, string, error) {

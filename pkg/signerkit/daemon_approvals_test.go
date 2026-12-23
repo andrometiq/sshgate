@@ -52,7 +52,7 @@ func (s *runtimeStore) Commit(key string, rec ap.R1) error {
 
 type runtimeFreezer struct{}
 
-func (runtimeFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time) (ap.ApprovalPlanV1, error) {
+func (runtimeFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time, _ lifecycle.ServerView) (ap.ApprovalPlanV1, error) {
 	return ap.FreezeDraft(d, ap.FreezeInputs{RequesterPrincipal: principal, RequesterSub: sub, Now: now, Validity: time.Hour})
 }
 
@@ -283,7 +283,7 @@ func TestApprovalMinterCustodyAndDecisionTime(t *testing.T) {
 	service := &Service{daemon: &Daemon{Key: key, NowFunc: func() time.Time { return st.T0.Add(365 * 24 * time.Hour) }}}
 	now := st.T0
 	draft := st.JobDraft(st.ID(1), ap.CoordinatorExecutor, now, st.Write("w", 60))
-	plan, err := (runtimeFreezer{}).Freeze(context.Background(), draft, st.PrincipalA, "", now)
+	plan, err := (runtimeFreezer{}).Freeze(context.Background(), draft, st.PrincipalA, "", now, lifecycle.ServerView{})
 	if err != nil {
 		t.Fatal(err)
 	}

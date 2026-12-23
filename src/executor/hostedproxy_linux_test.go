@@ -128,7 +128,7 @@ func holdWriter(database string) (func() error, error) {
 
 type proxyFreezer struct{}
 
-func (proxyFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, client, sub string, now time.Time) (ap.ApprovalPlanV1, error) {
+func (proxyFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, client, sub string, now time.Time, _ lifecycle.ServerView) (ap.ApprovalPlanV1, error) {
 	return ap.FreezeDraft(d, ap.FreezeInputs{RequesterPrincipal: client, RequesterSub: sub, Now: now, Validity: ap.ValidityMin})
 }
 

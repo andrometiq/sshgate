@@ -2,10 +2,11 @@
 
 Status: built are step L1 (section 1, the pure rules of 2.7, their types) and L2a: the kind, its payload checks and its
 outcome in `src/approvalplan` (2.1 to 2.3), the two requests of 2.4 and 2.5 on the wire and in the client, and the card
-texts (section 3). No signer answers the requests or fills in a check yet: until L2b, L3 and L4, every card says `SERVER
-NAMES NOT CHECKED`. The rest has no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the
-plan"). "v0.3" means `2a3d823`, the last commit before slice 1. The signer and client specs (storage, `/servers`, the
-servers page, the CLI) build on section 6. Plan section 9 says which step owns which file.
+texts (section 3). L2b built what both signers share (signers 1.1). No signer keeps a list, answers the requests or
+fills in a check yet: until L3 and L4, every card says `SERVER NAMES NOT CHECKED`. The rest has no code yet. Code read
+at `564741a`. The rules come from `server-list-plan.md` ("the plan"). "v0.3" means `2a3d823`, the last commit before
+slice 1. The signer and client specs (storage, `/servers`, the servers page, the CLI) build on section 6. Plan section 9
+says which step owns which file.
 
 ## 1. The rules package
 `src/serverlist`: pure, no clock, no files. It imports `approvalplan` and `sigwire`. Only the signers call it. Payload,

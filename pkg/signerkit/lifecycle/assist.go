@@ -8,7 +8,13 @@ import (
 // startAssistLocked is called only after a new Submit's confirmed commit.
 // The engine owns the pool and cancels it at Close.
 func (e *Engine) startAssistLocked(key string, rec ap.R1) (ap.R1, error) {
-	if e.config.AssistPool == nil || rec.Header.Assist != nil || rec.Payload == nil {
+	if rec.Header.Assist != nil || rec.Payload == nil {
+		return rec, nil
+	}
+	if rec.Header.Kind == ap.KindEnrollServers {
+		return e.finishAssistLocked(key, assist.Snapshot{Reason: assist.ReasonEnrollment})
+	}
+	if e.config.AssistPool == nil {
 		return rec, nil
 	}
 	input, inputErr := e.config.AssistInputBuilder.BuildAssistInput(rec.Payload.Plan)

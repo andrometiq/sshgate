@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -26,7 +27,7 @@ import (
 
 type approvalTestFreezer struct{ calls atomic.Int32 }
 
-func (f *approvalTestFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, client, sub string, now time.Time) (ap.ApprovalPlanV1, error) {
+func (f *approvalTestFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, client, sub string, now time.Time, _ lifecycle.ServerView) (ap.ApprovalPlanV1, error) {
 	f.calls.Add(1)
 	return ap.FreezeDraft(d, ap.FreezeInputs{RequesterPrincipal: client, RequesterSub: sub, Now: now, Validity: ap.ValidityMin})
 }

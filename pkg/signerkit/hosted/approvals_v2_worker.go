@@ -579,7 +579,8 @@ func (s *Server) closeOrdinaryWorkers() {
 }
 
 func (e *ApprovalV2Engine) startAssist(key sqlitestore.V2Key, rec ap.R1) {
-	if e.config.AssistPool == nil || rec.Header.Assist != nil || rec.Payload == nil {
+	enrollment := rec.Header.Kind == ap.KindEnrollServers
+	if e.config.AssistPool == nil && !enrollment || rec.Header.Assist != nil || rec.Payload == nil {
 		return
 	}
 	e.assistMu.Lock()
@@ -590,6 +591,10 @@ func (e *ApprovalV2Engine) startAssist(key sqlitestore.V2Key, rec ap.R1) {
 	e.assistJobs.Add(1)
 	e.assistMu.Unlock()
 	defer e.assistJobs.Done()
+	if enrollment {
+		e.finishAssist(key, rec.Header.AssistDeadline, assist.Snapshot{Reason: assist.ReasonEnrollment})
+		return
+	}
 	input, inputErr := e.config.AssistInputBuilder.BuildAssistInput(rec.Payload.Plan)
 	assessor := e.config.Assessor
 	if inputErr != nil {

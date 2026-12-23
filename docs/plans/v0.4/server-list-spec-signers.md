@@ -1,10 +1,10 @@
 # v0.4 slice 3, signer spec: the local and the hosted signer (steps L3 and L4)
 
-Status: spec, no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). Types, texts
-and rules come from `server-list-spec-core.md` ("core"). Short paths: `lifecycle/`, `hosted/`, `sqlitestore/` and
-`store/` are in `pkg/signerkit/`. A file without a folder is in `pkg/signerkit/` (sections 1, 2 and 4) or `hosted/` (3.2
-to 3.4), or in the folder last given for it. `telegram_v2_*` is in `src/signer/backend/`. `main.go` is the signer's own
-(`src/signer/cmd/…`, `src/signer-server/cmd/…`).
+Status: built is step L2b (section 1.1). The rest has no code yet. Code read at `564741a`. The rules come from
+`server-list-plan.md` ("the plan"). Types, texts and rules come from `server-list-spec-core.md` ("core"). Short paths:
+`lifecycle/`, `hosted/`, `sqlitestore/` and `store/` are in `pkg/signerkit/`. A file without a folder is in
+`pkg/signerkit/` (sections 1, 2 and 4) or `hosted/` (3.2 to 3.4), or in the folder last given for it. `telegram_v2_*` is
+in `src/signer/backend/`. `main.go` is the signer's own (`src/signer/cmd/…`, `src/signer-server/cmd/…`).
 
 ## 1. What both signers share
 ### 1.1 What step L2b leaves ready
@@ -17,13 +17,23 @@ L3 and L4 are built at the same time, so L2b builds everything that both need, a
   `serverlist.Enroll`, every other kind to `serverlist.Lookup`. Its tests run on hand-made views.
 
 **L3 and L4 only fill the view.** The local engine reads the list under its lock, the hosted one in the submit
-transaction, so the hosted freezer still queries nothing itself. `Recent` and `Open` feed two hints of an enrollment:
+transaction, so the hosted freezer still queries nothing itself. The places are `Engine.serverViewLocked`
+(`lifecycle/engine.go`) and `ApprovalV2Engine.serverView` (`hosted/approvals_v2_engine.go`), both asked right before
+`Freeze`. An engine that keeps no list refuses an enrollment there (`ErrNoServerList`, on the wire `invalid_request`
+without a text, as before L2b): else a person approves what nobody saves. L3 keeps that for a nil `Servers`. `Recent`
+and `Open` feed two hints of an enrollment:
 - `Recent`: approved v2 requests, newest first. Local: the records still held with their payload, at most 512
   (`src/approvalplan/bounds.go:111`). Hosted: from the newest 256 decided rows, read before the transaction
   (`sqlitestore/approvals_v2.go:230`).
 - `Open`: v2 records that are pending, or approved and not finished, without enrollments. Hosted reads them before the
   transaction too. Tests: `TestFreezeServers` (L2b); for each signer `TestFreezeChecksServers`,
   `TestTurnOnNamesApprovedOnly`, `TestEnrollCardSaysWhatEnds`.
+**Ready besides these:** the refusal's text on the wire and its name in the local audit, enrollments through both
+`command_job` gates (`CheckHostedDraft`), lists without enrollments, "not used for enrollment", the forwarding of
+`server_lookup_v2` and `server_report_v2`, the lookup's answer (`AnswerServerLookup`), and the check on the cards of
+older requests (`legacyServers`, a parameter of `Daemon.legacyApprove`; its four callers pass an empty one until L3).
+A local signer answers the two requests as an unknown kind until L3 and L6 build them, the hosted one as an unknown
+route.
 ### 1.2 Ending what no longer holds
 A **sweep** runs core's `Holds` over every open record and ends those that fail (`apply.go`: `src/approvalplan/`):
 | Record | Ended by | What the client sees |
@@ -287,6 +297,8 @@ One lock decides each of them. Local: `Engine.mu`, and the list lock for older r
 ```go
 // pkg/signerkit/lifecycle. Servers is a field of Config; nil: no list, the rule is off
 type ServerView struct { List serverlist.List; Recent []serverlist.Target; Open []serverlist.OpenRecord } // L2b
+var ErrNoServerList error // L2b: refuses an enrollment at a signer without a list
+// Freezer.Freeze takes the ServerView as its last argument (L2b)
 type ListChange struct { Ended int; SignedUntil time.Time }
 type Servers interface {
 	Reload()                          // startup only; a bad file makes List fail
@@ -299,8 +311,12 @@ func (e *Engine) RemoveServer(shown ap.ServerEntry, by string) (ListChange, erro
 func (s *Snapshots) RemoveServer(e *Engine, admin string, shown ap.ServerEntry) (id, challenge string, err error)
 func (s *Snapshots) ConfirmRemoveServer(admin, id, challenge string) (ListChange, error)
 func (e *LegacyService) EndStale() int // LegacyInstance gets Holds func() error
-// pkg/signerkit. FreezeServers comes with L2b. StoredReport is aw.ServerReport with By and At
+// pkg/signerkit. The first four come with L2b. StoredReport is aw.ServerReport with By and At
 func FreezeServers(d ap.ApprovalDraft, v lifecycle.ServerView, keys serverlist.Keys, in *ap.FreezeInputs) error
+func AnswerServerLookup(l serverlist.List, keys serverlist.Keys, servers []aw.ServerQuery) aw.ServerLookup
+func CheckHostedDraft(d ap.ApprovalDraft) error          // command jobs without a reveal, and enrollments
+func RefusalMessage(code ap.Code, err error) string      // an *ap.Refusal's text, else only the code
+func (r *XferRegistry) keys() serverlist.Keys            // L2b; nil without a registry
 func LoadServerList(path string, keys *XferRegistry) *ServerList // implements lifecycle.Servers
 func (l *ServerList) While(was *ap.ServerCheck, targets []serverlist.Target, sign func() error) error
 func (r *XferRegistry) RegisterAll(set []XferEntry, drop []string) error

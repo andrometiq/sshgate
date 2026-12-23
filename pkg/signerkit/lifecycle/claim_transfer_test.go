@@ -14,7 +14,7 @@ import (
 type transferFreezer struct{}
 
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
-func (transferFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time) (ap.ApprovalPlanV1, error) {
+func (transferFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time, _ ServerView) (ap.ApprovalPlanV1, error) {
 	p := st.Freeze(d, principal, now, time.Hour)
 	tr := *d.Transfer
 	identity := "sshgate-id-pub-v1 ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8="

@@ -24,7 +24,7 @@ import (
 
 type clockFreezer struct{}
 
-func (clockFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, _ string, now time.Time) (ap.ApprovalPlanV1, error) {
+func (clockFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, _ string, now time.Time, _ lifecycle.ServerView) (ap.ApprovalPlanV1, error) {
 	return st.Freeze(d, principal, now, time.Hour), nil
 }
 

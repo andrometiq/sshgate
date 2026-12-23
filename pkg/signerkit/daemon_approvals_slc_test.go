@@ -450,7 +450,7 @@ func TestSLCApprovalMinterSpecValidation(t *testing.T) {
 	t.Parallel()
 	service, draft := adapterTransfer(t, st.T0)
 	cmdPlan := st.Freeze(st.JobDraft(st.ID(1), ap.CoordinatorExecutor, st.T0, st.Write("touch /tmp/a", 60)), st.PrincipalA, st.T0, time.Hour)
-	xferPlan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0)
+	xferPlan, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0, lc.ServerView{})
 	if err != nil {
 		t.Fatal(err)
 	}

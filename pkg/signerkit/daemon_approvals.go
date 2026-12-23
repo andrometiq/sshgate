@@ -265,13 +265,8 @@ func (r *ApprovalRuntime) forward(ctx context.Context, principal string, request
 	defer cancel()
 	// The wire validator has already checked E71 and the claim-token hash.
 	if submit, ok := request.(aw.SubmitRequest); ok {
-		if submit.Draft.Kind != ap.KindCommandJob {
-			return aw.Response{}, &ap.CodeError{Code: ap.CodeInvalidRequest}
-		}
-		for _, step := range submit.Draft.CommandJob.Steps {
-			if step.Route == ap.RouteSignedReveal {
-				return aw.Response{}, &ap.CodeError{Code: ap.CodeInvalidRequest}
-			}
+		if err := CheckHostedDraft(submit.Draft); err != nil {
+			return aw.Response{}, err
 		}
 	}
 	result, err := r.config.Forwarder.RequestApproval(ctx, principal, request)
@@ -525,21 +520,23 @@ type approvalFreezer struct {
 	checkKeyset func(*ap.CommandJob) error
 }
 
-func (f approvalFreezer) Freeze(ctx context.Context, draft ap.ApprovalDraft, principal, sub string, now time.Time) (ap.ApprovalPlanV1, error) {
+func (f approvalFreezer) Freeze(ctx context.Context, draft ap.ApprovalDraft, principal, sub string, now time.Time, servers lifecycle.ServerView) (ap.ApprovalPlanV1, error) {
 	if err := ctx.Err(); err != nil {
 		return ap.ApprovalPlanV1{}, err
 	}
 	if err := draft.Validate(); err != nil {
 		return ap.ApprovalPlanV1{}, err
 	}
+	inputs := ap.FreezeInputs{RequesterPrincipal: principal, RequesterSub: sub, Now: now, Validity: f.validity}
+	if err := FreezeServers(draft, servers, f.registry.keys(), &inputs); err != nil {
+		return ap.ApprovalPlanV1{}, err
+	}
 	if err := f.checkKeyset(draft.CommandJob); err != nil {
 		return ap.ApprovalPlanV1{}, err
 	}
-	validity := f.validity
 	if seconds := draft.RequestedValiditySeconds; seconds != nil {
-		validity = min(validity, time.Duration(*seconds)*time.Second)
+		inputs.Validity = min(inputs.Validity, time.Duration(*seconds)*time.Second)
 	}
-	inputs := ap.FreezeInputs{RequesterPrincipal: principal, RequesterSub: sub, Now: now, Validity: validity}
 	if draft.Transfer != nil {
 		transfer, err := f.freezeTransfer(*draft.Transfer)
 		if err != nil {
@@ -696,8 +693,7 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 		if errors.Is(err, aw.ErrSignerIncompatible) {
 			code = ap.CodeSignerIncompatible
 		}
-		// Never reflect internal errors or requester-controlled parser text.
-		response = aw.ErrorResponse(code, string(code))
+		response = aw.ErrorResponse(code, RefusalMessage(code, err))
 	}
 	frame, marshalErr := aw.MarshalLocalResponse(meta.Kind, response)
 	if marshalErr != nil {
@@ -709,7 +705,13 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 		writeErr = io.ErrShortWrite
 	}
 	if err != nil && !recorded {
-		metadata := ap.AuditMetadata{Kind: ap.Kind(meta.Kind), RequestID: meta.RequestID, Principal: caller.principal, Transition: "refused{" + string(response.Error.Code) + "}"}
+		// A wrong server name is what an attack looks like, so the row says more
+		// than invalid_request.
+		refused := string(response.Error.Code)
+		if name, ok := ap.ParseRefusal(response.Error.Message); ok {
+			refused = name
+		}
+		metadata := ap.AuditMetadata{Kind: ap.Kind(meta.Kind), RequestID: meta.RequestID, Principal: caller.principal, Transition: "refused{" + refused + "}"}
 		if auditErr := d.Audit.Write(AuditEvent{TS: d.now(), RequestID: meta.RequestID, Status: "error", Approval: &metadata}); auditErr != nil {
 			fmt.Fprintf(os.Stderr, "signer: audit write failed: %v\n", auditErr)
 		}
@@ -774,6 +776,8 @@ func approvalPage(engine *lifecycle.Engine, principal string, request aw.ListReq
 	if err != nil {
 		return nil, "", err
 	}
+	// An older client refuses a whole page that holds a kind it doesn't know.
+	summaries = slices.DeleteFunc(summaries, func(s ap.Summary) bool { return s.Kind == ap.KindEnrollServers })
 	slices.SortFunc(summaries, func(a, b ap.Summary) int { return strings.Compare(a.RequestID, b.RequestID) })
 	start := 0
 	for start < len(summaries) && summaries[start].RequestID <= after {
@@ -788,9 +792,16 @@ func approvalPage(engine *lifecycle.Engine, principal string, request aw.ListReq
 	return page, next, nil
 }
 
+// legacyServers is what the card of an older request shows of the server list.
+// It is empty while the rule is off, and for a grant, which signs nothing.
+type legacyServers struct {
+	check    *ap.ServerCheck
+	replaces []string // the servers whose transfer keys a registration replaces
+}
+
 // legacyApprove preserves the direct backend path unless a local legacy notifier
 // is attached. Synthesized plans exist only inside legacyAssistInput.
-func (d *Daemon) legacyApprove(ctx context.Context, request any, transferCommands []string) (<-chan Result, *lifecycle.PreparedLegacyApproval, error) {
+func (d *Daemon) legacyApprove(ctx context.Context, request any, transferCommands []string, servers legacyServers) (<-chan Result, *lifecycle.PreparedLegacyApproval, error) {
 	caller, _ := ctx.Value(approvalCallerKey{}).(approvalCaller)
 	if caller.runtime == nil || caller.runtime.config.PrepareLegacy == nil {
 		var ch <-chan Result
@@ -818,7 +829,7 @@ func (d *Daemon) legacyApprove(ctx context.Context, request any, transferCommand
 	}
 	ctx, cancel := context.WithTimeout(ctx, submitted.Add(sigwire.ApprovalWindow).Sub(d.now()))
 	defer cancel()
-	artifact, reservation, err := d.prepareLegacy(ctx, caller, request, transferCommands)
+	artifact, reservation, err := d.prepareLegacy(ctx, caller, request, transferCommands, servers)
 	if err != nil {
 		return legacyPreparationFailure(ctx, err)
 	}
@@ -878,7 +889,7 @@ func legacySignInputs(commands []CommandReq) []ap.LegacySignInput {
 	return inputs
 }
 
-func (d *Daemon) prepareLegacy(ctx context.Context, caller approvalCaller, request any, transferCommands []string) (*lifecycle.PreparedLegacyApproval, *lifecycle.LegacyReservation, error) {
+func (d *Daemon) prepareLegacy(ctx context.Context, caller approvalCaller, request any, transferCommands []string, servers legacyServers) (*lifecycle.PreparedLegacyApproval, *lifecycle.LegacyReservation, error) {
 	var instanceBytes [16]byte
 	if _, err := rand.Read(instanceBytes[:]); err != nil {
 		return nil, nil, err
@@ -890,7 +901,7 @@ func (d *Daemon) prepareLegacy(ctx context.Context, caller approvalCaller, reque
 	}
 	defer clear(salt[:])
 	submitted := d.now()
-	req := approvalreview.LegacyRequest{Requester: caller.principal, SubmittedAt: submitted, ExpiresAt: submitted.Add(sigwire.ApprovalWindow)}
+	req := approvalreview.LegacyRequest{Requester: caller.principal, SubmittedAt: submitted, ExpiresAt: submitted.Add(sigwire.ApprovalWindow), Check: servers.check, Replaces: servers.replaces}
 	var inputs []ap.LegacySignInput
 	switch r := request.(type) {
 	case ApprovalRequest:
@@ -913,7 +924,7 @@ func (d *Daemon) prepareLegacy(ctx context.Context, caller approvalCaller, reque
 	var err error
 	snapshotSalt := salt
 	if len(inputs) > 0 {
-		snapshot, err = approvalreview.BuildPreparedSignSnapshot(instance, inputs, approvalreview.LegacyMeta{RequestID: req.RequestID, Requester: req.Requester, SubmittedAt: req.SubmittedAt, ExpiresAt: req.ExpiresAt}, nil, &snapshotSalt, d.RedactRules)
+		snapshot, err = approvalreview.BuildPreparedSignSnapshot(instance, inputs, approvalreview.LegacyMeta{RequestID: req.RequestID, Requester: req.Requester, SubmittedAt: req.SubmittedAt, ExpiresAt: req.ExpiresAt}, servers.check, &snapshotSalt, d.RedactRules)
 	} else {
 		snapshot, err = approvalreview.BuildLegacySnapshot(req, &snapshotSalt, d.RedactRules)
 	}

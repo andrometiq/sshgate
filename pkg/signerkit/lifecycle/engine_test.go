@@ -18,7 +18,7 @@ type freezer struct {
 	wrongOwner bool
 }
 
-func (f *freezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time) (ap.ApprovalPlanV1, error) {
+func (f *freezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time, _ ServerView) (ap.ApprovalPlanV1, error) {
 	f.calls++
 	if f.wrongOwner {
 		principal = st.PrincipalB

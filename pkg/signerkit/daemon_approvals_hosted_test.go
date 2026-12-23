@@ -285,7 +285,7 @@ func TestHostedForwarderLegacyGrantsAndNet(t *testing.T) {
 		t.Fatal("legacy grant survived revoke")
 	}
 	// Legacy Net remains on the backend and must fail before any HTTP request.
-	_, _, err := svc.daemon.legacyApprove(context.WithValue(context.Background(), approvalCallerKey{}, approvalCaller{runtime: r}), ApprovalRequest{Commands: []CommandReq{{Cmd: "cat /etc/hosts", Net: true}}}, nil)
+	_, _, err := svc.daemon.legacyApprove(context.WithValue(context.Background(), approvalCallerKey{}, approvalCaller{runtime: r}), ApprovalRequest{Commands: []CommandReq{{Cmd: "cat /etc/hosts", Net: true}}}, nil, legacyServers{})
 	if err == nil || !strings.HasPrefix(err.Error(), "net_unsupported:") || calls != 0 {
 		t.Fatalf("net err %v calls %d", err, calls)
 	}

@@ -171,7 +171,7 @@ func draft(now time.Time) ap.ApprovalDraft {
 
 type freezer struct{}
 
-func (freezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time) (ap.ApprovalPlanV1, error) {
+func (freezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, sub string, now time.Time, _ lc.ServerView) (ap.ApprovalPlanV1, error) {
 	return st.Freeze(d, principal, now, time.Hour), nil
 }
 
