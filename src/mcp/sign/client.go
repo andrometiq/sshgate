@@ -9,10 +9,12 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/internal/lineframe"
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/policywire"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
@@ -253,7 +255,7 @@ func (c *Client) Sign(ctx context.Context, requestID string, cmds []CmdReq) (Sig
 		if resp.Error == "" {
 			return SignResult{}, fmt.Errorf("sign: daemon reported error (no detail)")
 		}
-		return SignResult{}, fmt.Errorf("sign: daemon error: %s", resp.Error)
+		return SignResult{}, daemonError("sign", resp.Error)
 	}
 	if resp.RequestID != requestID {
 		return SignResult{}, fmt.Errorf("sign: response request_id %q != %q", resp.RequestID, requestID)
@@ -276,10 +278,20 @@ func (c *Client) Sign(ctx context.Context, requestID string, cmds []CmdReq) (Sig
 		if resp.Error == "" {
 			return SignResult{}, fmt.Errorf("sign: daemon reported error (no detail)")
 		}
-		return SignResult{}, fmt.Errorf("sign: daemon error: %s", resp.Error)
+		return SignResult{}, daemonError("sign", resp.Error)
 	default:
 		return SignResult{}, fmt.Errorf("sign: unknown status %q", resp.Status)
 	}
+}
+
+// daemonError is a daemon's error answer to one of the older requests. What the
+// signer says about its server list keeps its type, so that callers can tell it
+// from every other error.
+func daemonError(request, message string) error {
+	if name, ok := approvalplan.ParseRefusal(message); ok {
+		return &approvalplan.Refusal{Name: name, Text: strings.TrimPrefix(message, name+": ")}
+	}
+	return fmt.Errorf("%s: daemon error: %s", request, message)
 }
 
 // dialWithCtx wraps net.Dialer.DialContext with a "unix" network so

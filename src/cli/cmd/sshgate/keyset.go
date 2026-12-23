@@ -4,11 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"time"
 
-	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	"github.com/karthikeyan5/sshgate/src/mcp/sign"
-	"github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
@@ -49,15 +46,14 @@ func runKeyset(args []string) int {
 		return 1
 	}
 	cfg := provisionConfig(root)
-	servers, err := registry.New(cfg.ServersPath)
+	runner, err := ceremonyRunner(cfg)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "sshgate keyset: registry: %v\n", err)
+		fmt.Fprintf(os.Stderr, "sshgate keyset: %v\n", err)
 		return 1
 	}
-	client := &ssh.Client{KeyPath: cfg.SSHGateKeyPath, KnownHostsPath: cfg.KnownHostsPath, Timeout: 30 * time.Second}
 	return keysetCommandFn(context.Background(), tools.KeysetCeremony{
-		Runner: &tools.Runner{Servers: servers, Phased: client,
-			Approvals: &sign.ApprovalClient{SocketPath: signerSockPath()}, SignerSockPath: signerSockPath()},
+		Runner:      runner,
+		Lookup:      serverLookup,
 		SigningKeys: cfg.SigningKeys,
 		GatePubPath: cfg.GatePubPath,
 		Out:         os.Stdout,

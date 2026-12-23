@@ -115,24 +115,26 @@ var _ tools.ApprovalClient = (*fakeApprovals)(nil)
 // With expire set, a pending record expires once the clock reaches
 // request_expires_at + expireLag (the signer's reconcile), inside a Wait too.
 type fakeApprovals struct {
-	mu          sync.Mutex
-	decision    approvalplan.ApprovalStatus
-	fail        func(kind string, n int) error
-	lose        func(n int) bool
-	claimStatus approvalplan.ClaimStatus
-	authMode    string
-	clock       *elapsedtest.Fake
-	garble      func(kind string, n int) error
-	cost        func(kind string) time.Duration
-	validity    time.Duration
-	expire      bool
-	expireLag   time.Duration
-	instantWait bool
-	xferBox     *xfer.BoxKey
-	xferIdent   *xfer.IDKey
-	edit        func(leg int, p *sigwire.SigPayload)
-	claimShift  time.Duration
-	answerID    string
+	mu           sync.Mutex
+	decision     approvalplan.ApprovalStatus
+	fail         func(kind string, n int) error
+	lose         func(n int) bool
+	claimStatus  approvalplan.ClaimStatus
+	claimReason  string // with claimStatus
+	cancelReason string // the terminal reason of a canceled decision
+	authMode     string
+	clock        *elapsedtest.Fake
+	garble       func(kind string, n int) error
+	cost         func(kind string) time.Duration
+	validity     time.Duration
+	expire       bool
+	expireLag    time.Duration
+	instantWait  bool
+	xferBox      *xfer.BoxKey
+	xferIdent    *xfer.IDKey
+	edit         func(leg int, p *sigwire.SigPayload)
+	claimShift   time.Duration
+	answerID     string
 
 	calls   []string
 	drafts  []approvalplan.ApprovalDraft
@@ -314,6 +316,9 @@ func (f *fakeApprovals) nowLocked() time.Time {
 func (f *fakeApprovals) decideLocked(status approvalplan.ApprovalStatus) {
 	now := f.nowLocked()
 	f.summary.ApprovalStatus, f.summary.DecidedAt = status, &now
+	if status == approvalplan.ApprovalCanceled {
+		f.summary.TerminalReason = f.cancelReason
+	}
 	if status == approvalplan.ApprovalApproved {
 		f.summary.AuthMode = cmp.Or(f.authMode, "human")
 		if f.plan != nil && f.plan.StandingGrant != nil {
@@ -384,7 +389,7 @@ func (f *fakeApprovals) Claim(_ context.Context, requestID, planHash string, tok
 		return approvalwire.ClaimAnswer{}, err
 	}
 	if f.claimStatus != "" {
-		return approvalwire.ClaimAnswer{Status: f.claimStatus}, f.done("claim")
+		return approvalwire.ClaimAnswer{Status: f.claimStatus, Reason: f.claimReason}, f.done("claim")
 	}
 	switch f.summary.ApprovalStatus {
 	case approvalplan.ApprovalPending:

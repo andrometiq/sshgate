@@ -315,8 +315,16 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 			}
 		}
 	}
+	if o := job.Outcome; o != nil && o.Kind == ap.OutcomeJobError && o.Code == ap.CodeInvalidRequest && item.Hint == "" {
+		// The executor keeps only the code, not the signer's sentence.
+		item.Hint = refusedJobHint
+	}
 	return item
 }
+
+// refusedJobHint names the likeliest reason why a signer refuses a request
+// that this client built, and the command that shows whether it is the one.
+const refusedJobHint = "The signer refused this request and nothing ran. A server in it may be missing from the signer's list. Ask the user to run: sshgate servers check"
 
 func renderSignerSummaryItem(sum ap.Summary) AwaitApprovalItem {
 	created := sum.CreatedAt

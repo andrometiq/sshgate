@@ -248,6 +248,7 @@ func TestDocsCLISubcommandsExist(t *testing.T) {
 		"xfer-rotate":   true,
 		"xfer-status":   true,
 		"keyset":        true,
+		"servers":       true,
 		"help":          true,
 		"-h":            true,
 		"--help":        true,

@@ -85,7 +85,7 @@ func (c *Client) RegisterXferKey(ctx context.Context, requestID string, req Regi
 		if resp.Error == "" {
 			return fmt.Errorf("register_xfer_key: daemon reported error (no detail)")
 		}
-		return fmt.Errorf("register_xfer_key: daemon error: %s", resp.Error)
+		return daemonError("register_xfer_key", resp.Error)
 	}
 	if resp.RequestID != requestID {
 		return fmt.Errorf("register_xfer_key: response request_id %q != %q", resp.RequestID, requestID)
@@ -102,7 +102,7 @@ func (c *Client) RegisterXferKey(ctx context.Context, requestID string, req Regi
 		if resp.Error == "" {
 			return fmt.Errorf("register_xfer_key: daemon reported error (no detail)")
 		}
-		return fmt.Errorf("register_xfer_key: daemon error: %s", resp.Error)
+		return daemonError("register_xfer_key", resp.Error)
 	default:
 		return fmt.Errorf("register_xfer_key: unknown status %q", resp.Status)
 	}

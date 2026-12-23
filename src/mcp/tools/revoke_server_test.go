@@ -66,7 +66,7 @@ func TestRevokeServer_HappyPath(t *testing.T) {
 		t.Fatalf("RevokeServer: %v", err)
 	}
 	if !out.RemoteCleaned || !out.RegistryRemoved || out.Alias != "h1" || out.ExecutionStatus != "succeeded" ||
-		!slices.Equal(out.ExecutedOrdinals, []int{1}) || out.Message != "SSHGATE_REVOKED lines=1 dir=removed" || out.Denial != nil {
+		!slices.Equal(out.ExecutedOrdinals, []int{1}) || !strings.HasPrefix(out.Message, "SSHGATE_REVOKED lines=1 dir=removed\n") || out.Denial != nil {
 		t.Fatalf("output = %+v", out)
 	}
 	a := fx.approvals

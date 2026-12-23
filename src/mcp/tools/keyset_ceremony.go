@@ -56,6 +56,8 @@ type SigningKeys = approvalwire.SigningKeys
 type KeysetCeremony struct {
 	Runner      *Runner
 	SigningKeys func(context.Context) (SigningKeys, error)
+	// Lookup asks what the signer's server list says about servers.
+	Lookup      func(context.Context, []approvalwire.ServerQuery) (approvalwire.ServerLookup, error)
 	GatePubPath string // the staged key that `sshgate add` installs
 	Out         io.Writer
 }
@@ -92,6 +94,8 @@ type keysetHost struct {
 	seq   uint64
 	keys  []ed25519.PublicKey // in the server's order
 	why   string              // why the last change did not reach it
+	// unlisted: a card for the signer's server list has to come first.
+	unlisted bool
 }
 
 type keysetRun struct {
@@ -172,15 +176,25 @@ func signingKeysRefusal(err error) string {
 		return "The signer server is older than v0.4 and can't replace its key. Update the signer server, then run this command again."
 	case errors.Is(err, approvalwire.ErrSignerIncompatible):
 		return "The signer is older than v0.4 and can't replace its key. Update the signer, then run this command again."
-	case !errors.As(err, &wire):
-	case wire.Code == approvalplan.CodeNotFound:
-		return "This login isn't allowed to use the signer. Add its uid to allowed_uids in the signer's config and restart the signer, then run this command again."
-	case wire.Code == approvalplan.CodeInvalidRequest:
+	case wireCode(err, approvalplan.CodeInvalidRequest):
 		return "Key rotation is off: the signer doesn't know the file of its signing key. Set it (key under [paths], or --signing-key-file on a signer server) and restart the signer, then run this command again."
-	case wire.Code == approvalplan.CodeLifecycleUnavailable:
-		return "The signer runs without its approval store or without an Ed25519 signing key, or it can't reach the signer server (down, or a wrong API key). Fix that, then run this command again."
+	}
+	if text := signerAccessRefusal(err); text != "" {
+		return text
 	}
 	return "The signer did not say which keys it has: " + capability.BoundError(err.Error()) + ". Check the signer, then run this command again."
+}
+
+// signerAccessRefusal is the answer to a login or a setup that the signer
+// serves no question at all, or "".
+func signerAccessRefusal(err error) string {
+	switch {
+	case wireCode(err, approvalplan.CodeNotFound):
+		return "This login isn't allowed to use the signer. Add its uid to allowed_uids in the signer's config and restart the signer, then run this command again."
+	case wireCode(err, approvalplan.CodeLifecycleUnavailable):
+		return "The signer runs without its approval store or without an Ed25519 signing key, or it can't reach the signer server (down, or a wrong API key). Fix that, then run this command again."
+	}
+	return ""
 }
 
 func (c *keysetRun) say(format string, args ...any) { fmt.Fprintf(c.Out, format+"\n", args...) }
@@ -265,35 +279,51 @@ func refuseRetiredStagedKey(ctx context.Context, signingKeys func(context.Contex
 
 // probeKeysets asks each host which keys it accepts and classifies the answer.
 func (c *keysetRun) probeKeysets(ctx context.Context, hosts []*keysetHost) {
+	probeEach(hosts, func(h *keysetHost) {
+		stdout, exit, err := askGate(ctx, c.Runner.Phased, h.entry, keyset.StatusVerb, capability.MaxWireLineBytes)
+		c.classifyKeyset(h, stdout, exit, err)
+	})
+}
+
+// probeEach runs probe for every host, a few at a time.
+func probeEach[H any](hosts []H, probe func(H)) {
 	slots := make(chan struct{}, keysetProbes)
 	var wg sync.WaitGroup
 	for _, h := range hosts {
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			ctx, cancel := context.WithTimeout(ctx, keysetProbeTimeout)
-			defer cancel()
-			stdout, stderr := &keysetAnswer{tooLong: cancel}, &keysetAnswer{tooLong: cancel}
-			exit, err := c.Runner.Phased.RunPhasedTo(ctx, h.entry.Host, h.entry.User, h.entry.Port, keyset.StatusVerb, nil, nil, stdout, stderr)
-			if max(stdout.kept.Len(), stderr.kept.Len()) > capability.MaxWireLineBytes {
-				err = fmt.Errorf("it answered the check with more than %d bytes", capability.MaxWireLineBytes)
-			}
-			c.classifyKeyset(h, stdout.kept.Bytes(), exit, err)
+			probe(h)
 		})
 	}
 	wg.Wait()
 }
 
-// keysetAnswer keeps one byte more than a server may answer and drops the rest:
+// askGate runs one command that needs no signature. A compromised server can
+// neither hold the caller for long nor fill its memory: an answer of more than
+// limit bytes is an error.
+func askGate(ctx context.Context, phased jobplan.PhasedRunner, server registry.Entry, command string, limit int) (stdout []byte, exit int, err error) {
+	ctx, cancel := context.WithTimeout(ctx, keysetProbeTimeout)
+	defer cancel()
+	out, errOut := &gateAnswer{limit: limit, tooLong: cancel}, &gateAnswer{limit: limit, tooLong: cancel}
+	exit, err = phased.RunPhasedTo(ctx, server.Host, server.User, server.Port, command, nil, nil, out, errOut)
+	if max(out.kept.Len(), errOut.kept.Len()) > limit {
+		err = fmt.Errorf("it answered the check with more than %d bytes", limit)
+	}
+	return out.kept.Bytes(), exit, err
+}
+
+// gateAnswer keeps one byte more than a server may answer and drops the rest:
 // a compromised server can send without end. tooLong then ends the read.
-type keysetAnswer struct {
+type gateAnswer struct {
 	kept    bytes.Buffer
+	limit   int
 	tooLong func()
 }
 
-func (a *keysetAnswer) Write(p []byte) (int, error) {
-	a.kept.Write(p[:min(len(p), capability.MaxWireLineBytes+1-a.kept.Len())])
-	if a.kept.Len() > capability.MaxWireLineBytes {
+func (a *gateAnswer) Write(p []byte) (int, error) {
+	a.kept.Write(p[:min(len(p), a.limit+1-a.kept.Len())])
+	if a.kept.Len() > a.limit {
 		a.tooLong()
 	}
 	return len(p), nil
@@ -430,6 +460,15 @@ func (c *keysetRun) printKeysetsLeft(hosts []*keysetHost) {
 	}
 	if slices.ContainsFunc(hosts, func(h *keysetHost) bool { return h.class == keysetUnreachable }) {
 		c.say("sshgate.ping says why a server is unreachable.")
+	}
+	var unlisted []string
+	for _, h := range hosts {
+		if h.unlisted {
+			unlisted = append(unlisted, h.name)
+		}
+	}
+	if len(unlisted) > 0 {
+		c.say("Enroll these first: sshgate servers enroll %s", strings.Join(unlisted, " "))
 	}
 }
 
@@ -705,6 +744,11 @@ func (c *keysetRun) changeKeysets(ctx context.Context, hosts []*keysetHost, key 
 		}
 		return err != nil
 	})
+	hosts, err := c.leaveUnlistedOut(ctx, hosts)
+	if err != nil {
+		c.say("No approval was asked for: %s", addedCause(err))
+		return false
+	}
 	for batch := range slices.Chunk(hosts, approvalplan.MaxSteps) {
 		for len(batch) > 0 {
 			job, err := c.keysetJob(batch, key, add)
@@ -743,6 +787,39 @@ func (c *keysetRun) changeKeysets(ctx context.Context, hosts []*keysetHost, key 
 		}
 	}
 	return true
+}
+
+// leaveUnlistedOut drops the hosts that the signer signs nothing for: one of
+// them would refuse the others' request.
+func (c *keysetRun) leaveUnlistedOut(ctx context.Context, hosts []*keysetHost) ([]*keysetHost, error) {
+	list := &enrollRun{ServersCeremony: ServersCeremony{Runner: c.Runner, Out: c.Out, Lookup: c.Lookup}}
+	for _, h := range hosts {
+		list.all = append(list.all, newEnrollHost(h.alias, h.entry))
+	}
+	err := list.askList(ctx, list.all)
+	if err != nil && !errors.Is(err, approvalwire.ErrSignerIncompatible) {
+		return nil, err
+	}
+	if err != nil || !list.on {
+		return hosts, nil // no list, or nobody checks it
+	}
+	var rest []*keysetHost
+	for i, h := range hosts {
+		on := list.all[i]
+		why := on.cause
+		switch {
+		case on.state.NameTaken:
+			why = on.nameTaken()
+		case on.asks && !on.state.Listed:
+			why, h.unlisted = "it is not on the signer's list", true
+		}
+		if why == "" {
+			rest = append(rest, h)
+			continue
+		}
+		h.why = "not asked for: " + why
+	}
+	return rest, nil
 }
 
 // keysetStepEnding is why step i left its host without the change.

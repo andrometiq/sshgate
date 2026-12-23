@@ -29,6 +29,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -59,6 +60,8 @@ type keysetFleet struct {
 	probe     map[int]func() (stdout string, exit int, err error) // replaces the status answer
 	drafts    []approvalplan.ApprovalDraft
 	probes    atomic.Int32
+	list      serverlist.List // of the signer
+	lookups   []int           // the servers of each question about it
 }
 
 func (f *keysetFleet) statusLine(port int, user string) string {
@@ -113,7 +116,7 @@ func newKeysetFleet(t *testing.T, keys SigningKeys, servers ...string) *keysetFl
 		gates: &ceremonyHosts{t: t, clock: clock, sets: map[int]*keyset.Keyset{}, hosts: map[int]approvalplan.RouteSnapshot{}, answer: map[int]func(io.Writer) (int, error){}, started: time.Now()}}
 	for i, holds := range servers {
 		port := 3001 + i
-		entry := registry.Entry{Host: "127.0.0.1", Port: port, User: "ops", Fingerprint: "SHA256:" + strings.Repeat("C", 43), AddedAt: t0}
+		entry := registry.Entry{Host: "127.0.0.1", Port: port, User: "ops", Fingerprint: madeFingerprint(fmt.Sprint(port)), AddedAt: t0}
 		switch holds {
 		case "old":
 			f.probe[port] = func() (string, int, error) { return "", 77, nil }
@@ -158,10 +161,35 @@ func newKeysetFleet(t *testing.T, keys SigningKeys, servers ...string) *keysetFl
 		Runner: &Runner{Servers: reg, Phased: f, Approvals: f.approvals, Clock: clock,
 			SyncSleep: func(_ context.Context, d time.Duration) error { clock.Advance(d); return nil }},
 		SigningKeys: func(context.Context) (SigningKeys, error) { return keys, nil },
+		Lookup:      f.lookup,
 		GatePubPath: filepath.Join(dir, "pubkey-distrib", "gate.pub"),
 		Out:         &f.out,
 	}
 	return f
+}
+
+// lookup answers for the fleet's list by the signer's own rules.
+func (f *keysetFleet) lookup(_ context.Context, servers []approvalwire.ServerQuery) (approvalwire.ServerLookup, error) {
+	f.lookups = append(f.lookups, len(servers))
+	answer := approvalwire.ServerLookup{Checks: f.list.On}
+	for _, q := range servers {
+		var state approvalwire.ServerState
+		state.Listed, state.ListedAs, state.NameTaken, state.Differs, state.Details = serverlist.Answer(f.list, nil, approvalplan.ServerEntry(q))
+		answer.Servers = append(answer.Servers, state)
+	}
+	return answer, nil
+}
+
+// enlist turns checks on and puts the servers on the list.
+func (f *keysetFleet) enlist(aliases ...string) {
+	f.list = serverlist.List{On: true}
+	for _, alias := range aliases {
+		entry, ok := f.ceremony.Runner.Servers.Get(alias)
+		if !ok {
+			f.t.Fatalf("no server %s", alias)
+		}
+		f.list.Entries = append(f.list.Entries, newEnrollHost(alias, entry).line.ServerEntry)
+	}
 }
 
 // run gives the exit code and what was printed since the last run.
@@ -917,4 +945,120 @@ func TestKeysetSplitsAt32(t *testing.T) {
 	}
 	// One server that can't be asked for does not stop the others.
 	wantTexts(t, out, []string{"Not done: 1 of 35", `"Bad alias\x1b[2J"`, "not asked for: "})
+}
+
+// A batch with one server that isn't on the signer's list would be refused as a
+// whole, so such servers stay out and the others get their change.
+func TestKeysetLeavesUnlistedOut(t *testing.T) {
+	t.Parallel()
+	for verb, c := range map[string]struct{ state, holds, before, after string }{
+		"init":  {"S1", "A", "A", "AB"},
+		"prune": {"S2", "AB", "AB", "B"},
+	} {
+		f := newKeysetFleet(t, fleetStates[c.state], slices.Repeat([]string{c.holds}, 35)...)
+		var listed []string
+		for i := range 35 {
+			if i != 1 && i != 3 {
+				listed = append(listed, fmt.Sprintf("h%d", i+1))
+			}
+		}
+		f.enlist(listed...)
+		exit, out := f.run(verb, false)
+		if exit != 1 || len(f.drafts) != 2 || len(f.drafts[0].CommandJob.Steps) != 32 || len(f.drafts[1].CommandJob.Steps) != 1 || !slices.Equal(f.lookups, []int{32, 3}) {
+			t.Fatalf("%s: exit %d, %d approvals, questions %v:\n%s", verb, exit, len(f.drafts), f.lookups, out)
+		}
+		for i, holds := range strings.Fields(f.holds()) {
+			want := c.after
+			if i == 1 || i == 3 {
+				want = c.before
+			}
+			if holds != want {
+				t.Errorf("%s: h%d holds %s; want %s", verb, i+1, holds, want)
+			}
+		}
+		wantTexts(t, out, []string{"Not done: 2 of 35\n", "  h2: ", "    not asked for: it is not on the signer's list\n", "  h4: ",
+			"Enroll these first: sshgate servers enroll h2 h4\n", "Then run: sshgate keyset " + verb + "\n"})
+	}
+}
+
+func TestKeysetUnlistedButDone(t *testing.T) {
+	t.Parallel()
+	f := newKeysetFleet(t, fleetStates["S1"], "AB", "A")
+	f.enlist("h2")
+	exit, out := f.run("init", false)
+	if exit != 0 || len(f.drafts) != 1 || !slices.Equal(f.lookups, []int{1}) {
+		t.Errorf("exit %d, %d approvals, questions %v:\n%s", exit, len(f.drafts), f.lookups, out)
+	}
+	wantTexts(t, out, []string{"!Enroll these first", "!not asked for"})
+}
+
+func TestKeysetTakenName(t *testing.T) {
+	t.Parallel()
+	f := newKeysetFleet(t, fleetStates["S1"], "A", "A", "A", "A")
+	f.enlist("h1", "h2", "h3")
+	other := madeFingerprint("other")
+	f.list.Entries[1].Fingerprints = []string{other} // another server is h2 there
+	f.list.Entries[2].Name = "front"                 // h3 has this name, and another server is h3
+	taken := f.list.Entries[1]
+	taken.Name, taken.Fingerprints = "h3", []string{madeFingerprint("third")}
+	f.list.Entries = append(f.list.Entries, taken)
+	h4, _ := f.ceremony.Runner.Servers.Get("h4")
+	if err := errors.Join(f.ceremony.Runner.Servers.Remove("h4"), f.ceremony.Runner.Servers.Add("h4-", h4)); err != nil {
+		t.Fatal(err)
+	}
+	exit, out := f.run("init", false)
+	if exit != 1 || len(f.drafts) != 1 || f.holds() != "AB A A A" {
+		t.Errorf("exit %d, %d approvals, servers hold %q", exit, len(f.drafts), f.holds())
+	}
+	wantTexts(t, out, []string{
+		"not asked for: the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll h2\n",
+		"not asked for: it is on the list as front, and the list has another server as h3. Rename one of them\n",
+		"not asked for: its name can't be on the list: only letters", "!Enroll these first"})
+
+	// Known on the list by another name alone, a server gets its change.
+	f = newKeysetFleet(t, fleetStates["S1"], "A")
+	f.enlist("h1")
+	f.list.Entries[0].Name = "front"
+	if exit, out := f.run("init", false); exit != 0 || f.holds() != "AB" {
+		t.Errorf("exit %d, servers hold %q:\n%s", exit, f.holds(), out)
+	}
+}
+
+func TestKeysetOlderSignerNoList(t *testing.T) {
+	t.Parallel()
+	for name, err := range map[string]error{"checks off": nil, "older": approvalwire.ErrSignerIncompatible,
+		"older hosted": &approvalwire.WireError{Code: approvalplan.CodeSignerIncompatible}} {
+		f := newKeysetFleet(t, fleetStates["S1"], "A", "A")
+		if err != nil {
+			f.ceremony.Lookup = func(context.Context, []approvalwire.ServerQuery) (approvalwire.ServerLookup, error) {
+				return approvalwire.ServerLookup{}, err
+			}
+		}
+		if exit, out := f.run("init", false); exit != 0 || len(f.drafts) != 1 || f.holds() != "AB AB" {
+			t.Errorf("%s: exit %d, %d approvals, servers hold %q:\n%s", name, exit, len(f.drafts), f.holds(), out)
+		}
+	}
+}
+
+func TestKeysetLookupFails(t *testing.T) {
+	t.Parallel()
+	for text, err := range map[string]error{
+		"the signer can't be reached": signpkg.ErrUnreachable,
+		"the signer can't read its server list, so it signs nothing. A person must repair it there.": refusalError(approvalplan.RefuseListUnusable()),
+		"approval: no answer": errors.New("approval: no answer"),
+	} {
+		f := newKeysetFleet(t, fleetStates["S1"], "A", "B")
+		f.ceremony.Lookup = func(context.Context, []approvalwire.ServerQuery) (approvalwire.ServerLookup, error) {
+			return approvalwire.ServerLookup{}, err
+		}
+		exit, out := f.run("init", false)
+		if exit != 1 || len(f.drafts) != 0 || f.holds() != "A B" {
+			t.Errorf("exit %d, %d approvals, servers hold %q", exit, len(f.drafts), f.holds())
+		}
+		wantTexts(t, out, []string{"No approval was asked for: " + text + "\n", "Not done: 2 of 2\n", "!Enroll these first"})
+	}
+}
+
+func refusalError(r *approvalplan.Refusal) error {
+	return &approvalwire.WireError{Code: approvalplan.CodeInvalidRequest, Message: r.Error()}
 }

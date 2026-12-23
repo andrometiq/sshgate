@@ -3,10 +3,12 @@ package sign_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
@@ -160,5 +162,34 @@ func TestSign_NonEmptyRequestIDErrorSurfacesReason(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "some real reason") {
 		t.Errorf("matched-id error did not surface reason; got: %v", err)
+	}
+}
+
+// What the signer says about its server list reaches the caller as its own
+// type, from both older requests and with or without a request id.
+func TestServerListRefusalKeepsItsType(t *testing.T) {
+	t.Parallel()
+	const text = "web-1 is not on the signer's list."
+	for _, id := range []string{"r1", ""} {
+		for message, want := range map[string]bool{
+			approvalplan.RefusalNotEnrolled + ": " + text:               true,
+			"backend: " + approvalplan.RefusalNotEnrolled + ": " + text: false,
+		} {
+			path, _, stop := startFakeSigner(t, func(map[string]any) string {
+				return fmt.Sprintf(`{"request_id":%q,"status":"error","error":%q}`, id, message)
+			})
+			c := &sign.Client{SocketPath: path, Timeout: 2 * time.Second}
+			_, signErr := c.Sign(context.Background(), "r1", []sign.CmdReq{{Server: "web-1", Cmd: "x", TTLSec: 60}})
+			registerErr := c.RegisterXferKey(context.Background(), "r1", sign.RegisterXferKeyReq{HostFP: "f", Label: "web-1", BoxPub: "b", IDPub: "i"})
+			stop()
+			for name, err := range map[string]error{"sign": signErr, "register_xfer_key": registerErr} {
+				var refusal *approvalplan.Refusal
+				if got := errors.As(err, &refusal); got != want || err == nil {
+					t.Errorf("%s, id %q, %q: %v", name, id, message, err)
+				} else if want && (refusal.Name != approvalplan.RefusalNotEnrolled || refusal.Text != text) {
+					t.Errorf("%s, id %q: refusal %+v", name, id, refusal)
+				}
+			}
+		}
 	}
 }

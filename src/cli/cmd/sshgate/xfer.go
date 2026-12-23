@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	"github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
@@ -103,7 +104,10 @@ func lookupServer(root, alias string) (registry.Entry, error) {
 // describeSignerError maps a signer/dial error to an actionable one-liner. The
 // two dial conditions match what the MCP already documents.
 func describeSignerError(err error) string {
+	var refusal *approvalplan.Refusal
 	switch {
+	case errors.As(err, &refusal):
+		return refusal.Text
 	case errors.Is(err, sign.ErrSignerPermission):
 		return "cannot reach the signer socket (permission denied) — your shell is not in the sshgatesigner group; log out/in and retry, or run this on the machine where the signer is installed"
 	case errors.Is(err, sign.ErrUnreachable):
@@ -291,6 +295,12 @@ func runXferRotate(args []string) int {
 	fmt.Fprintf(os.Stdout, "  id:  %s\n", out.XferIDPub)
 	if err := registerWithSigner(context.Background(), out.Fingerprint, alias, out.XferBoxPub, out.XferIDPub); err != nil {
 		fmt.Fprintf(os.Stderr, "sshgate xfer-rotate: keys rotated on host but registration NOT completed (%s).\n", describeSignerError(err))
+		var refusal *approvalplan.Refusal
+		if errors.As(err, &refusal) && refusal.Name == approvalplan.RefusalNotEnrolled {
+			// Registering again fails as long as the server isn't on the list.
+			fmt.Fprintf(os.Stderr, "To finish, run:\n  sshgate servers enroll %s\n  sshgate xfer-register %s --box-pub '%s' --id-pub '%s'\n", alias, alias, out.XferBoxPub, out.XferIDPub)
+			return 1
+		}
 		fmt.Fprintf(os.Stderr, "To finish, re-run:\n  sshgate xfer-register %s --box-pub '%s' --id-pub '%s'\n", alias, out.XferBoxPub, out.XferIDPub)
 		return 1
 	}

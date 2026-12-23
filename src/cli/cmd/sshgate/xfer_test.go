@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	"github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
@@ -251,4 +252,47 @@ func captureStdout(t *testing.T, fn func()) string {
 	os.Stdout = orig
 	_ = r.Close()
 	return sb.String()
+}
+
+// captureStderr is captureStdout for what goes to stderr.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	stdout, stderr := os.Stdout, os.Stderr
+	defer func() { os.Stderr = stderr }()
+	return captureStdout(t, func() {
+		os.Stderr, os.Stdout = os.Stdout, stdout
+		fn()
+		os.Stdout, os.Stderr = os.Stderr, stderr
+	})
+}
+
+// A server that isn't on the signer's list can't get transfer keys: the person
+// reads the signer's sentence, and after a rotation every command that is left.
+func TestXferNotEnrolled(t *testing.T) {
+	seedConfigRoot(t, map[string]registry.Entry{
+		"prod": {Host: "h", Port: 22, User: "u", AddedAt: time.Now(), Fingerprint: "SHA256:prodfp"},
+	})
+	box, id := freshXferLines(t)
+	refusal := &approvalplan.Refusal{Name: approvalplan.RefusalNotEnrolled, Text: "prod is not on the signer's list."}
+	installFakeRegister(t, refusal)
+
+	code := 0
+	text := captureStderr(t, func() {
+		code = run([]string{"xfer-register", "prod", "--box-pub", box, "--id-pub", id})
+	})
+	if want := "sshgate xfer-register: " + refusal.Text + "\n"; code != 1 || text != want {
+		t.Errorf("xfer-register: exit %d, %q; want 1, %q", code, text, want)
+	}
+
+	rotate := rotateXferKeysFn
+	t.Cleanup(func() { rotateXferKeysFn = rotate })
+	rotateXferKeysFn = func(context.Context, tools.ProvisionConfig, tools.RotateInput) (tools.RotateOutput, error) {
+		return tools.RotateOutput{Fingerprint: "SHA256:prodfp", XferBoxPub: box, XferIDPub: id}, nil
+	}
+	text = captureStderr(t, func() { code = run([]string{"xfer-rotate", "prod"}) })
+	want := "sshgate xfer-rotate: keys rotated on host but registration NOT completed (" + refusal.Text + ").\n" +
+		"To finish, run:\n  sshgate servers enroll prod\n  sshgate xfer-register prod --box-pub '" + box + "' --id-pub '" + id + "'\n"
+	if code != 1 || text != want {
+		t.Errorf("xfer-rotate: exit %d\n%s\nwant 1\n%s", code, text, want)
+	}
 }

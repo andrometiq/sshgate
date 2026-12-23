@@ -33,6 +33,10 @@ type RevokeServerOutput struct {
 	AdminExecution
 }
 
+// stillListedNote closes a revoke's message: the signer's list is a person's
+// to change, so no tool offers it.
+const stillListedNote = "The server may still be on the signer's list; the user can remove it there with /servers."
+
 // RevokeServer runs SSHGATE_REVOKE as a one-step signed_admin job through
 // the v2 synchronous coordinator (spec A13b c5): Submit, Wait, Claim, the
 // jobplan runner (registry re-read, pre-start guard), one report. The step
@@ -74,7 +78,8 @@ func (r *Runner) RevokeServer(ctx context.Context, in RevokeServerInput) (Revoke
 	if err != nil {
 		return out, err
 	}
-	out.RemoteCleaned, out.Message = true, strings.TrimSpace(string(step.Result.Stdout))
+	out.RemoteCleaned = true
+	out.Message = strings.TrimSpace(strings.TrimSpace(string(step.Result.Stdout)) + "\n" + stillListedNote)
 
 	// Get reloads servers.json, so an alias another process added while the
 	// request ran survives the Remove (P3-11, narrowed; design §6.3).

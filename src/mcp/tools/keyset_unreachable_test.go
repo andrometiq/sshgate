@@ -166,3 +166,56 @@ func referencePath(refs map[string]map[string]bool, from []string, target string
 	}
 	return nil
 }
+
+// Only a person at a terminal asks to put a server on the signer's list. No
+// tool that the MCP server offers speaks of it, and no function of the server
+// refers, over any number of steps, to what builds or sends such a request.
+func TestNoToolSubmitsEnroll(t *testing.T) {
+	t.Parallel()
+	for _, tool := range servedTools(t) {
+		text, err := json.Marshal(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(string(text)), "enroll") {
+			t.Errorf("tool %s speaks of enrolling: %s", tool.Name, text)
+		}
+	}
+
+	refs, declared := sourceReferences(t, "../../..", "src/mcp")
+	cliRefs, _ := sourceReferences(t, "../../..", "src/mcp", "src/cli")
+	server := append(declared["src/mcp"], declared["src/mcp/cmd/sshgate-mcp"]...)
+	names := []string{"ServersCommand", "EnrollAddedServer", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"}
+	for _, name := range names {
+		if path := referencePath(refs, server, name); path != nil {
+			t.Errorf("the MCP server reaches %s: %s", name, strings.Join(path, " > "))
+		}
+	}
+	// The same search finds the ways of the person's commands, so it is not blind.
+	for from, reached := range map[string][]string{
+		"runServers": {"ServersCommand", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"},
+		"runAdd":     {"EnrollAddedServer", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"},
+	} {
+		for _, name := range reached {
+			if referencePath(cliRefs, []string{from}, name) == nil {
+				t.Errorf("no way from %s to %s: this test no longer sees calls", from, name)
+			}
+		}
+	}
+	// It also finds a tool that starts to use one of them.
+	for _, tool := range []string{"RevokeServer", "ListServers", "RequestGrant"} {
+		if referencePath(refs, server, tool) == nil {
+			t.Fatalf("the MCP server doesn't reach its tool %s", tool)
+		}
+		for _, name := range names[:4] {
+			had := refs[tool][name]
+			refs[tool][name] = true
+			if referencePath(refs, server, name) == nil || referencePath(refs, server, "KindEnrollServers") == nil && name != "ServersCeremony" {
+				t.Errorf("%s uses %s, and this test doesn't see it", tool, name)
+			}
+			if !had {
+				delete(refs[tool], name)
+			}
+		}
+	}
+}

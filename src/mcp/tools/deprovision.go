@@ -118,7 +118,12 @@ func RevokeGuide(in RevokeGuideInput) string {
 	fmt.Fprintf(&b, "  Or edit %s by hand and delete the top-level \"%s\": { ... } object (the registry\n", in.ServersPath, in.Alias)
 	fmt.Fprintf(&b, "  is a bare alias->server JSON map; leave the surrounding braces well-formed).\n\n")
 
-	// STEP 3 — tier-aware note.
+	// STEP 3 — the signer's list, which only a person can change.
+	fmt.Fprintf(&b, "STEP 3: if the signer has a server list, take the server off it: /servers in Telegram,\n")
+	fmt.Fprintf(&b, "or the servers page. Leave it there if you will add the server again: then the card\n")
+	fmt.Fprintf(&b, "tells you if its host key is different.\n\n")
+
+	// Tier-aware note.
 	if in.ReadOnly {
 		fmt.Fprintf(&b, "NOTE (Tier-1): this manual strip is the ONLY way to de-provision %q. Its gate has\n", in.Alias)
 		fmt.Fprintf(&b, "no signer pubkey, so a signed SSHGATE_REVOKE can never be verified — the agent's\n")
