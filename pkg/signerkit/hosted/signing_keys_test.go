@@ -194,6 +194,13 @@ func TestHostedSigningKeys(t *testing.T) {
 	ask(s, want)
 	k.rotate(t, signerkit.RotateKeyUseNext)
 	ask(s, aw.SigningKeys{Active: want.Active, Restart: true})
+	if err := os.Chmod(k.path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ask(s, aw.SigningKeys{Active: want.Active, Unusable: true})
+	if err := os.Chmod(k.path, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	// Without key files, or attached by an embedder, rotation is off.
 	off, _ := startedServer(t, k.start(t, ""))

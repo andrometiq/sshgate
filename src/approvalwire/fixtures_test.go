@@ -183,6 +183,7 @@ func localResponses() map[string]answer {
 		"report-ok":                   {approvalwire.KindReport, ok()},
 		"signing-keys":                {approvalwire.KindSigningKeys, signingKeysAnswer(approvalwire.SigningKeys{Active: keyOf("a", 32), Other: keyOf("b", 32), OtherSlot: "next", OtherPrivate: true})},
 		"signing-keys-restart":        {approvalwire.KindSigningKeys, signingKeysAnswer(approvalwire.SigningKeys{Active: keyOf("a", 32), Restart: true})},
+		"signing-keys-unusable":       {approvalwire.KindSigningKeys, signingKeysAnswer(approvalwire.SigningKeys{Active: keyOf("a", 32), Unusable: true})},
 	}
 	for _, s := range []approvalplan.ClaimStatus{approvalplan.ClaimNotReady, approvalplan.ClaimDenied, approvalplan.ClaimCanceled, approvalplan.ClaimExpired, approvalplan.ClaimError} {
 		out["claim-"+strings.ReplaceAll(string(s), "_", "-")] = answer{approvalwire.KindClaim, claim(approvalwire.ClaimAnswer{Status: s})}

@@ -39,6 +39,8 @@ func TestSigningKeysAnswerIsStrict(t *testing.T) {
 		"slot, no other":    signingKeysAnswer(approvalwire.SigningKeys{Active: a, OtherSlot: "old"}),
 		"private, no other": signingKeysAnswer(approvalwire.SigningKeys{Active: a, OtherPrivate: true}),
 		"restart and other": signingKeysAnswer(approvalwire.SigningKeys{Active: a, Other: b, OtherSlot: "old", Restart: true}),
+		"unusable, other":   signingKeysAnswer(approvalwire.SigningKeys{Active: a, Other: b, OtherSlot: "old", Unusable: true}),
+		"unusable, restart": signingKeysAnswer(approvalwire.SigningKeys{Active: a, Restart: true, Unusable: true}),
 	}
 	good := signingKeysAnswer(approvalwire.SigningKeys{Active: a, Other: b, OtherSlot: "next", OtherPrivate: true})
 	summary := pendingSummary(idOne)

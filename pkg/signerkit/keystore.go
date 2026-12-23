@@ -22,6 +22,9 @@ import (
 // owner. Refusing on permissions catches install-time mistakes before
 // they become "the master key is world-readable" incidents.
 //
+// It also refuses a file whose public half doesn't belong to its seed: no gate
+// would accept a signature of that key.
+//
 // Errors are wrapped with %w; callers may use errors.Is(err, fs.ErrNotExist)
 // to detect a missing file specifically.
 func LoadKey(path string) (ed25519.PrivateKey, error) {
@@ -64,6 +67,9 @@ func LoadKey(path string) (ed25519.PrivateKey, error) {
 	}
 	out := make(ed25519.PrivateKey, ed25519.PrivateKeySize)
 	copy(out, data)
+	if !out.Equal(ed25519.NewKeyFromSeed(out.Seed())) {
+		return nil, fmt.Errorf("private key %s is damaged: its public half does not belong to its seed", path)
+	}
 	return out, nil
 }
 

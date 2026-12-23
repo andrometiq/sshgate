@@ -22,19 +22,20 @@ type SigningKeys = approvalwire.SigningKeys
 func (s *Service) SigningKeys() (SigningKeys, error) { return s.daemon.signingKeys() }
 
 func (d *Daemon) signingKeys() (SigningKeys, error) {
-	files, restart, err := d.signingKeyFiles()
+	files, disk, err := d.signingKeyFiles()
 	if err != nil {
 		return SigningKeys{}, err
 	}
 	return SigningKeys{
 		Active: base64.StdEncoding.EncodeToString(files.Active), Other: base64.StdEncoding.EncodeToString(files.Other),
-		OtherSlot: files.OtherSlot, OtherPrivate: files.OtherPrivate, Restart: restart,
+		OtherSlot: files.OtherSlot, OtherPrivate: files.OtherPrivate,
+		Restart: disk == diskOther, Unusable: disk == diskUnusable,
 	}, nil
 }
 
 // SigningKeysLine is the line that a signer logs at startup.
 func (s *Service) SigningKeysLine() string {
-	files, restart, err := s.daemon.signingKeyFiles()
+	files, disk, err := s.daemon.signingKeyFiles()
 	if err != nil {
 		return "signing keys: " + err.Error()
 	}
@@ -45,8 +46,11 @@ func (s *Service) SigningKeysLine() string {
 			line += " (public half only)"
 		}
 	}
-	if restart {
-		line += "; the key on disk is another one or unusable"
+	switch disk {
+	case diskOther:
+		line += "; another key is on disk and signs after a restart"
+	case diskUnusable:
+		line += "; the key file is missing or unusable: repair it before a restart"
 	}
 	return line
 }
@@ -55,33 +59,48 @@ func refuseKeyset(format string, args ...any) error {
 	return &ap.CodeError{Code: ap.CodeInvalidRequest, Field: "exact_command", Msg: fmt.Sprintf(format, args...)}
 }
 
+// diskKey says what the key file holds, compared with the running signer.
+type diskKey int
+
+const (
+	diskSame     diskKey = iota // the key that signs now
+	diskOther                   // another key, which a restart loads
+	diskUnusable                // none: LoadKey, which the start uses, refuses it
+)
+
 // signingKeyFiles reads the key files anew; Active is the key of the running
-// signer. With restart, the key on disk is another one or unusable. Its second
-// key is then left out: it can be the running key itself.
-func (d *Daemon) signingKeyFiles() (files KeyFiles, restart bool, err error) {
+// signer. If the disk holds another key or none, the second key is left out: it
+// can be the running key itself.
+func (d *Daemon) signingKeyFiles() (files KeyFiles, disk diskKey, err error) {
 	if d.signingKeyPath == "" {
-		return KeyFiles{}, false, refuseKeyset("key rotation is off on this signer")
+		return KeyFiles{}, diskSame, refuseKeyset("key rotation is off on this signer")
 	}
 	active, err := d.activePublicKey()
 	if err != nil {
-		return KeyFiles{}, false, &ap.CodeError{Code: ap.CodeLifecycleUnavailable, Msg: err.Error()}
+		return KeyFiles{}, diskSame, &ap.CodeError{Code: ap.CodeLifecycleUnavailable, Msg: err.Error()}
 	}
 	files, err = ReadKeyFiles(d.signingKeyPath)
-	if err != nil || !files.Active.Equal(active) {
-		return KeyFiles{Active: active}, true, nil
+	switch {
+	case err != nil: // it names the path, so it goes no further
+		return KeyFiles{Active: active}, diskUnusable, nil
+	case !files.Active.Equal(active):
+		return KeyFiles{Active: active}, diskOther, nil
 	}
-	return files, false, nil
+	return files, diskSame, nil
 }
 
 // checkKeysetChange allows only changes between the signer's own two keys that
 // keep the running one. It returns the files it judged by.
 func (d *Daemon) checkKeysetChange(change ap.KeysetChange) (KeyFiles, error) {
-	files, restart, err := d.signingKeyFiles()
+	files, disk, err := d.signingKeyFiles()
 	if err != nil {
 		return KeyFiles{}, err
 	}
-	if restart {
+	switch disk {
+	case diskOther:
 		return KeyFiles{}, refuseKeyset("the key on disk is not the one this signer signs with; restart the signer")
+	case diskUnusable:
+		return KeyFiles{}, refuseKeyset("the signer can't read its key file; don't restart it, it would not start; repair the file or put it back from the backup first")
 	}
 	for _, key := range slices.Concat(change.From, change.To) {
 		if !key.Equal(files.Active) && !key.Equal(files.Other) {
@@ -201,7 +220,7 @@ func (d *Daemon) signKeysetChange(cmd, host, user string, at, ttl int64) (string
 	}
 	var second []crypto.Signer
 	if holdsKey(change.To, files.Other) {
-		key, err := loadCheckedKey(siblingPath(d.signingKeyPath, files.OtherSlot))
+		key, err := LoadKey(siblingPath(d.signingKeyPath, files.OtherSlot))
 		if err != nil {
 			return "", err
 		}

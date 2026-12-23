@@ -981,7 +981,8 @@ asks for no approval, so use it to see where you are.
 
    The new key is now in `gate.key` and the old one in `gate.key.old`. The running
    signer still signs with the old one. From here **any** restart, a reboot too,
-   completes the switch.
+   completes the switch, as long as `gate.key` is intact. If that file is damaged or
+   gone, don't restart the signer: it would not start. Put the file back first.
 4. **Restart the signer.** The new key signs from now on, and live standing grants
    are gone:
 

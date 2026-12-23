@@ -224,11 +224,14 @@ type SigningKeys struct {
 	Other        string `json:"other,omitempty"`         // absent in S0; in S3 the destroyed key
 	OtherSlot    string `json:"other_slot,omitempty"`    // "next" or "old"
 	OtherPrivate bool   `json:"other_private,omitempty"` // Other can sign, so a set may include it
-	Restart      bool   `json:"restart,omitempty"`       // K on disk is not Active
+	Restart      bool   `json:"restart,omitempty"`       // K on disk is another good key
+	Unusable     bool   `json:"unusable,omitempty"`      // K on disk is missing or bad
 }
 ```
 
-- `Active` is the key of the running process. `Restart` is true when `K` on disk is another key, or can't be read.
+- `Active` is the key of the running process. `Restart` is true when `K` on disk is another key that a
+  restart would load. `Unusable` is true when `K` is missing, damaged or refused by the loader that the start uses:
+  after a restart the signer could not sign. With either one, `Other` is left out and key set requests are refused.
 - If a sibling's private file is damaged, unreadable or gone, `Other` comes from its `.pub`, with `OtherPrivate`
   false. That key can be removed from hosts, not added. S3 is the normal case of this.
 - A bad sibling never stops the signer or an ordinary signature. It logs one line at startup: `signing key <kid>
@@ -306,7 +309,7 @@ SSHGATE_KEYSET <b64url(payload)> <kid>:<b64url(sig)>[ <kid>:<b64url(sig)>]
 
 **The checks** run at Submit, so that a bad request never reaches a human, and again at pickup, because the files
 may have changed:
-1. `SigningKeyPath` is set and `Restart` is false;
+1. `SigningKeyPath` is set and `Restart` and `Unusable` are false;
 2. every key in `from` and `to` is `Active` or `Other`;
 3. `Active` is in `to`;
 4. if `Other` is in `to`, its private half is here (it must sign, as authority or as the added key);
@@ -612,7 +615,7 @@ The named command goes on from there. Only rows 20, 24 and 25 can need work by h
 | 9 | Two accounts on one host | separate `gate.pub` files and locks | two steps; `user` keeps each update to its own |
 | 10 | Crash in `use-next` before the rename | S1' | `use-next` again; meanwhile A signs |
 | 11 | Crash in `use-next` after the rename | S2 with stale public files | `use-next` again repairs them; the signer reads only `K` |
-| 12 | Switched on disk, not restarted | A signs; ordinary writes go on | key set requests are refused; the CLI says "restart". Any restart completes the switch |
+| 12 | Switched on disk, not restarted | A signs; ordinary writes go on | key set requests are refused; the CLI says "restart". Any restart completes the switch, but only while `K` is a good key: with `Unusable` (§3.3), repair `K` before a restart |
 | 13 | Switched while a v0.4 host has only A | it refuses new writes; reads work | `init`: A is in slot `old` and gives the authority |
 | 14 | Switched while a host has a pre-v0.4 gate | it knows only A and has no key set verb | `use-old`, restart, update the gate, `init`, `use-next`, restart |
 | 15 | Signed by A just before the restart | valid at most 300 s | runs where A is still accepted; refused after a prune |

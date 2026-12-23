@@ -439,6 +439,50 @@ func TestRotateKeyReportsASwitchThatHappened(t *testing.T) {
 	}
 }
 
+// TestRotateKeyRetryStillReportsTheState: the public directory becomes
+// read-only in the switch, so the retry can't even remove gate.pub.tmp.
+func TestRotateKeyRetryStillReportsTheState(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: every directory is writable")
+	}
+	d := newKeyDirectory(t, RotateKeyNew)
+	before, elsewhere := d.read(), t.TempDir()
+	pub := filepath.Join(elsewhere, "gate.pub")
+	if err := os.WriteFile(pub, before.Active, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mode := func(mode os.FileMode) {
+		if err := os.Chmod(elsewhere, mode); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { mode(0o755) })
+	setRotationHook(t, func(operation, path string) {
+		if operation == "rename" && path == pub+".tmp" {
+			mode(0o555)
+		}
+	})
+	for _, state := range []string{"the switch is done", "this run did not switch the signing key"} {
+		result, err := RotateKeyFiles(d.key(), pub, RotateKeyUseNext)
+		if !result.Active.Equal(before.Other) || !result.Other.Equal(before.Active) || !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("%+v, %v", result, err)
+		}
+		for _, want := range []string{state, "after a restart " + keyText(before.Other) + " signs", "run the same command again"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("no %q in the error %v", want, err)
+			}
+		}
+	}
+	rotationHook = func(string, string) {}
+	mode(0o755)
+	if result, err := RotateKeyFiles(d.key(), pub, RotateKeyUseNext); err != nil || !result.AlreadyDone {
+		t.Errorf("after the cause is gone: %+v, %v", result, err)
+	}
+	if public, err := readPublicFile(pub); err != nil || !public.Equal(before.Other) {
+		t.Errorf("the public file: %v", err)
+	}
+}
+
 // A crash between the switch and the new public file, and then any action.
 func TestEveryRotateKeyActionCorrectsThePublicFile(t *testing.T) {
 	crashes := 0

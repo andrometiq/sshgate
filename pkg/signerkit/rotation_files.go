@@ -2,7 +2,6 @@ package signerkit
 
 import (
 	"bytes"
-	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -50,7 +49,7 @@ type KeyFiles struct {
 	Active       ed25519.PublicKey // the key in K: it signs after a restart
 	Other        ed25519.PublicKey // the second key; nil if there is none
 	OtherSlot    string            // "next" or "old"; empty if there is none
-	OtherPrivate bool              // Other's private file is here and passes loadCheckedKey
+	OtherPrivate bool              // Other's private file is here and passes LoadKey
 }
 
 // KeyFilesResult is the state an action leaves behind.
@@ -75,10 +74,10 @@ var (
 // K.old.pub. A bad sibling is no error: Other then comes from its public file,
 // with OtherPrivate false. The error means that K itself is unusable.
 //
-// To sign with Other, load loadCheckedKey(siblingPath(keyPath, OtherSlot)) and
-// compare it with Other: the files may have changed since.
+// To sign with Other, call LoadKey(siblingPath(keyPath, OtherSlot)) and
+// compare the key with Other: the files may have changed since.
 func ReadKeyFiles(keyPath string) (KeyFiles, error) {
-	key, err := loadCheckedKey(keyPath)
+	key, err := LoadKey(keyPath)
 	if err != nil {
 		return KeyFiles{}, err
 	}
@@ -95,19 +94,6 @@ func ReadKeyFiles(keyPath string) (KeyFiles, error) {
 func siblingPath(keyPath, slot string) string { return keyPath + "." + slot }
 
 func publicHalf(key ed25519.PrivateKey) ed25519.PublicKey { return key.Public().(ed25519.PublicKey) }
-
-// loadCheckedKey is LoadKey plus the check that the stored public half belongs
-// to the seed.
-func loadCheckedKey(path string) (ed25519.PrivateKey, error) {
-	key, err := LoadKey(path)
-	if err != nil {
-		return nil, err
-	}
-	if !key.Equal(ed25519.NewKeyFromSeed(key.Seed())) {
-		return nil, fmt.Errorf("private key %s is damaged: its public half does not belong to its seed", path)
-	}
-	return key, nil
-}
 
 func readPublicFile(path string) (ed25519.PublicKey, error) {
 	info, err := os.Lstat(path)
@@ -131,7 +117,7 @@ func readPublicFile(path string) (ed25519.PublicKey, error) {
 // public file counts when the private one is gone, damaged or a duplicate.
 func readSlot(keyPath, slot string, active ed25519.PublicKey) (ed25519.PublicKey, bool) {
 	path := siblingPath(keyPath, slot)
-	if key, err := loadCheckedKey(path); err == nil && !publicHalf(key).Equal(active) {
+	if key, err := LoadKey(path); err == nil && !publicHalf(key).Equal(active) {
 		return publicHalf(key), true
 	}
 	if public, err := readPublicFile(path + ".pub"); err == nil && !public.Equal(active) {
@@ -245,9 +231,12 @@ func openRotation(keyPath, pubPath string) (*keyRotation, error) {
 	for _, path := range append(siblingPaths(keyPath), pubPath) {
 		r.remove(path + ".tmp")
 	}
-	key, err := loadCheckedKey(keyPath)
-	if err = cmp.Or(r.err, err); err != nil {
-		return nil, err
+	key, err := LoadKey(keyPath)
+	if err != nil {
+		return nil, errors.Join(r.err, err)
+	}
+	if r.err != nil {
+		return r, nil // RotateKeyFiles reports it with the state of the files
 	}
 	info, err := os.Lstat(keyPath)
 	if err != nil {
@@ -274,7 +263,7 @@ func openRotation(keyPath, pubPath string) (*keyRotation, error) {
 		var public ed25519.PublicKey
 		if strings.HasSuffix(path, ".pub") {
 			public, _ = readPublicFile(path)
-		} else if key, err := loadCheckedKey(path); err == nil {
+		} else if key, err := LoadKey(path); err == nil {
 			public = publicHalf(key)
 		}
 		if public.Equal(r.active) {
@@ -307,7 +296,7 @@ func (r *keyRotation) create() error {
 	case r.present[old]:
 		return fmt.Errorf(`the last rotation is not finished: %s exists; run "sshgate keyset prune", then --rotate-key=destroy-old`, old)
 	case r.present[next]:
-		if key, err = loadCheckedKey(next); err != nil {
+		if key, err = LoadKey(next); err != nil {
 			return fmt.Errorf("the new key is unusable: %w; %s", err, giveUp)
 		}
 	case r.present[next+".pub"]:
@@ -338,7 +327,7 @@ func (r *keyRotation) use(from, to string) (alreadyDone bool, err error) {
 	default:
 		return false, fmt.Errorf("there is no old key in %s: it was destroyed, or there was no switch", source)
 	}
-	key, err := loadCheckedKey(source)
+	key, err := LoadKey(source)
 	if err != nil {
 		return false, fmt.Errorf("cannot switch: %w", err)
 	}

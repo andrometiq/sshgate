@@ -298,39 +298,82 @@ func TestDestroyedKeyStillRemovable(t *testing.T) {
 	}
 }
 
-func TestKeysetRefusedWhileRestartPending(t *testing.T) {
-	t.Parallel()
-	refusesAll := func(name string, d keyDirectory, keys rotationKeys, service *Service, signer *countingApprovalSigner) {
-		t.Helper()
-		reported, err := service.SigningKeys()
-		if want := (SigningKeys{Active: base64.StdEncoding.EncodeToString(keys['A']), Restart: true}); err != nil || reported != want {
-			t.Errorf("%s: SigningKeys = %+v, %v; want %+v", name, reported, err, want)
-		}
-		for _, change := range keysetChanges() {
-			requireKeysetRefused(t, service, signer, keys.change(5, change), "restart the signer")
-		}
-		// Ordinary commands are still signed.
-		if signed, err := service.daemon.signAtV([]signRequestCmd{{Cmd: "touch /tmp/a", Host: keysetUpdateHost, User: "deploy", TTLSec: 60}}, st.T0.Unix(), true); err != nil || len(signed) != 1 {
-			t.Errorf("%s: ordinary command: %v", name, err)
+// requireRotationStopped: the signer reports want, refuses every change with
+// refusal, names no path, and still signs ordinary commands.
+func requireRotationStopped(t *testing.T, d keyDirectory, keys rotationKeys, service *Service, signer *countingApprovalSigner, want SigningKeys, refusal, line string) {
+	t.Helper()
+	want.Active = keyText(keys['A'])
+	if reported, err := service.SigningKeys(); err != nil || reported != want {
+		t.Errorf("SigningKeys = %+v, %v; want %+v", reported, err, want)
+	}
+	if got := service.SigningKeysLine(); got != "signing key "+sigwire.KeyID(keys['A'])+" active; "+line {
+		t.Errorf("line %q", got)
+	}
+	for _, change := range keysetChanges() {
+		command := keys.change(5, change)
+		requireKeysetRefused(t, service, signer, command, refusal)
+		_, failures := keysetAttempts(service, command)
+		if text := errors.Join(failures...).Error(); strings.Contains(text, d.path) {
+			t.Fatalf("a refusal names the path: %s", text)
 		}
 	}
+	if signed, err := service.daemon.signAtV([]signRequestCmd{{Cmd: "touch /tmp/a", Host: keysetUpdateHost, User: "deploy", TTLSec: 60}}, st.T0.Unix(), true); err != nil || len(signed) != 1 {
+		t.Errorf("ordinary command: %v", err)
+	}
+}
 
+func TestKeysetRefusedWhileRestartPending(t *testing.T) {
+	t.Parallel()
 	d, keys := newRotation(t, rotNew)
 	service, signer := keysetService(t, d)
 	requireKeysetSigned(t, service, keys, 0, "A>AB")
 	d.rotate(rotUseNext)
-	refusesAll("switched", d, keys, service, signer)
-	service, _ = keysetService(t, d) // the restart
+	requireRotationStopped(t, d, keys, service, signer, SigningKeys{Restart: true}, "; restart the signer", "another key is on disk and signs after a restart")
+	service, _ = keysetService(t, d) // the restart: LoadKey takes the key
 	requireKeysetSigned(t, service, keys, 1, "AB>B")
+}
 
-	d, keys = newRotation(t, rotNew)
-	service, signer = keysetService(t, d)
-	d.put("gate.key", []byte("damaged"), 0o600)
-	refusesAll("damaged", d, keys, service, signer)
-	if err := os.Remove(d.key()); err != nil {
-		t.Fatal(err)
+// TestKeysetRefusedWithUnusableKeyFile: the running signer holds the last good
+// copy of its key, so nothing may tell the operator to restart it.
+func TestKeysetRefusedWithUnusableKeyFile(t *testing.T) {
+	t.Parallel()
+	for name, damage := range map[string]func(keyDirectory) error{
+		"damaged":   func(d keyDirectory) error { d.put("gate.key", []byte("damaged"), 0o600); return nil },
+		"gone":      func(d keyDirectory) error { return os.Remove(d.key()) },
+		"open mode": func(d keyDirectory) error { return os.Chmod(d.key(), 0o644) },
+		// As with another owner: this user can't open the file.
+		"no access": func(d keyDirectory) error { return os.Chmod(d.key(), 0) },
+		"symbolic link": func(d keyDirectory) error {
+			return errors.Join(os.Rename(d.key(), d.name("moved")), os.Symlink("moved", d.key()))
+		},
+		"damaged after a switch": func(d keyDirectory) error {
+			d.rotate(rotUseNext)
+			d.put("gate.key", d.load("gate.key")[:40], 0o600)
+			return nil
+		},
+		"seed damaged": func(d keyDirectory) error {
+			key := d.load("gate.key")
+			key[0] ^= 1
+			d.put("gate.key", key, 0o600)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if name == "no access" && os.Geteuid() == 0 {
+				t.Skip("root opens every file")
+			}
+			d, keys := newRotation(t, rotNew)
+			service, signer := keysetService(t, d)
+			if err := damage(d); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadKey(d.key()); err == nil {
+				t.Fatal("the start's loader takes the file")
+			}
+			requireRotationStopped(t, d, keys, service, signer, SigningKeys{Unusable: true}, "can't read its key file; don't restart it", "the key file is missing or unusable: repair it before a restart")
+		})
 	}
-	refusesAll("gone", d, keys, service, signer)
 }
 
 // TestKeysetRefusedWithoutKeyFiles covers an embedder with its own Signer.

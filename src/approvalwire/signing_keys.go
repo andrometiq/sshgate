@@ -25,7 +25,10 @@ type SigningKeys struct {
 	Other        string `json:"other,omitempty"`         // the second key; a destroyed one stays named
 	OtherSlot    string `json:"other_slot,omitempty"`    // "next" or "old"
 	OtherPrivate bool   `json:"other_private,omitempty"` // Other can sign, so a set may include it
-	Restart      bool   `json:"restart,omitempty"`       // the key on disk is not Active; Other is then left out
+
+	// At most one of these is set, and Other is then left out.
+	Restart  bool `json:"restart,omitempty"`  // another good key is on disk: a restart loads it
+	Unusable bool `json:"unusable,omitempty"` // the key file is missing or bad: the signer would not start again
 }
 
 func validateSigningKeys(k SigningKeys) error {
@@ -37,8 +40,8 @@ func validateSigningKeys(k SigningKeys) error {
 		return errors.New("signing_keys names one key twice")
 	case hasOther != (k.OtherSlot == "next" || k.OtherSlot == "old") || !hasOther && (k.OtherSlot != "" || k.OtherPrivate):
 		return errors.New("signing_keys other_slot and other_private belong to other")
-	case hasOther && k.Restart:
-		return errors.New("signing_keys names no other key while a restart is pending")
+	case k.Restart && k.Unusable || hasOther && (k.Restart || k.Unusable):
+		return errors.New("signing_keys restart, unusable and other exclude each other")
 	}
 	return nil
 }
