@@ -196,9 +196,9 @@ func quietLines(e *approvalplan.EnrollServers, shown int) []string {
 		case rest == 0:
 			out = append(out, group.head+strings.Join(group.names, ", "))
 		case n == 0:
-			out = append(out, group.head+serverCount(rest)+", in the parts above")
+			out = append(out, group.head+serverCount(rest)+", see the parts")
 		default:
-			out = append(out, fmt.Sprintf("%s%s and %d more, in the parts above", group.head, strings.Join(group.names[:n], ", "), rest))
+			out = append(out, fmt.Sprintf("%s%s and %d more, see the parts", group.head, strings.Join(group.names[:n], ", "), rest))
 		}
 	}
 	return out
@@ -229,7 +229,7 @@ func enrollLines(e *approvalplan.EnrollServers, d detail) []string {
 		out = append(out, changeLines(e.Servers, addsLine)...)
 		out = append(out, quietLines(e, d.names)...)
 		out = append(out,
-			"Check the keys in the parts above. On each server's own console, not over SSH, run:", keyListCommand,
+			"Check the keys in each server's part. On each server's own console, not over SSH, run:", keyListCommand,
 			"The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.")
 	}
 	if e.Checks == approvalplan.ChecksTurnsOn {

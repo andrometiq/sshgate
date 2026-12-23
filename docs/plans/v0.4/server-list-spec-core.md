@@ -288,9 +288,9 @@ If this key is not in the output, tap Deny.
   production and 1 more`. Only names are cut, to 24 bytes with `…`. With the rule off, and in the rows for a shorter
   validity, the texts stay.
 - **Fit** (under 3900 bytes, `telegram.go:13-26,250`): the SERVERS line stays whole. Then come at most three "calls X"
-  lines, as many as fit, and `⚠️ and 29 more names differ, see the parts above.` (if none fits: `⚠️ 32 names differ, see
-  the parts above.`). With the rule off the names are the client's, and those that don't fit become `and 7 more, see the
-  parts above`. A key set change of 32 servers must always fit, because `sshgate keyset` sends 32 at a time.
+  lines, as many as fit, and `⚠️ and 29 more names differ, see the parts.` (if none fits: `⚠️ 32 names differ, see
+  the parts.`). With the rule off the names are the client's, and those that don't fit become `and 7 more, see the
+  parts`. A key set change of 32 servers must always fit, because `sshgate keyset` sends 32 at a time.
 - **Room.** The freeze keeps 250 bytes free on every card for the lines that a surface adds (record, pickup). So that
   the new lines refuse no request that fitted before them, a whole review may have 130 KiB, not 128. An older request
   with one server name of more than 2565 bytes no longer fits its card.
@@ -320,7 +320,7 @@ ENROLL 4 SERVERS on your signer's list:
 ⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
 NEW: db-1 (root), web-1 (deploy, read-only)
 NO CHANGE: cache-1
-Check the keys in the parts above. On each server's own console, not over SSH, run:      (the same command)
+Check the keys in each server's part. On each server's own console, not over SSH, run:   (the same command)
 The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
 CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
 ⚠️ These will stop working until you enroll them: "old-db", "test" and 2 more.
@@ -361,8 +361,9 @@ Checks stay OFF after this card.
   displayed command" becomes "every server line". **After the tap:** `Approval: approved. The server list is saved.` or
   `Approval: approved, but NOT applied.` with `The list changed: ask again.`, `The signer could not save it: ask again.`
   or `The signer restarted: ask again.`
-- **Fit:** `NEW` and `NO CHANGE` names that don't fit become `and 7 more, in the parts above`, or `NEW: 30 servers, in
-  the parts above`. Before that, the last lines give up their warnings. Other lines are never cut; if they don't fit:
+- **Fit:** `NEW` and `NO CHANGE` names that don't fit become `and 7 more, see the parts`, or `NEW: 30 servers, see the
+  parts`. No text says that the parts are above: they come after these lines in the first part and on the hosted page.
+  Before that, the last lines give up their warnings. Other lines are never cut; if they don't fit:
   `request_too_large` (`telegram.go:311-336`), and the client sends smaller cards. Tests: `TestEnrollCardGolden` (each
   text, both surfaces), `TestEnrollCardShowsTransferKeys`, `TestEnrollCardRemovedKeys`, `TestEnrollCardLimit` (the
   largest card that fits, and the refusal of the next).

@@ -143,7 +143,7 @@ It must print exactly these two keys. If not, tap Deny.`
 ⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
 NEW: db-1 (root), web-1 (deploy, read-only)
 NO CHANGE: cache-1
-Check the keys in the parts above. On each server's own console, not over SSH, run:
+Check the keys in each server's part. On each server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly the keys in that server's part, no more and no fewer. If not, tap Deny.
 CHECKS TURN ON with this approval. After it, a server that is not on your list gets no signature.
@@ -473,7 +473,7 @@ func TestEnrollCardLimit(t *testing.T) {
 	}
 	r := render(t, mustSnapshot(t, enrollPlan(t, listOf(false), req, nil, recent, open)), unusedAssist())
 	checkTelegramShape(t, r)
-	if !strings.Contains(r.ready, " more, in the parts above\n") {
+	if !strings.Contains(r.ready, " more, see the parts\n") {
 		t.Errorf("the names are not cut:\n%s", r.ready)
 	}
 	all := strings.Join(r.parts, "\n")
@@ -525,10 +525,10 @@ func TestEnrollQuietNamesAreCutLast(t *testing.T) {
 	list := listOf(true, entry("x1", "a", hostKey("x1")), entry("x2", "a", hostKey("x2")))
 	card := enrollPlan(t, list, lines(entry("x1", "a", hostKey("x1")), entry("x3", "b", hostKey("x3")), entry("x4", "b", hostKey("x4")), entry("x2", "a", hostKey("x2"))), nil, nil, nil).EnrollServers
 	for shown, want := range []string{
-		"NEW: 2 servers, in the parts above|NO CHANGE: 2 servers, in the parts above",
-		"NEW: x3 (b) and 1 more, in the parts above|NO CHANGE: 2 servers, in the parts above",
-		"NEW: x3 (b), x4 (b)|NO CHANGE: 2 servers, in the parts above",
-		"NEW: x3 (b), x4 (b)|NO CHANGE: x1 and 1 more, in the parts above",
+		"NEW: 2 servers, see the parts|NO CHANGE: 2 servers, see the parts",
+		"NEW: x3 (b) and 1 more, see the parts|NO CHANGE: 2 servers, see the parts",
+		"NEW: x3 (b), x4 (b)|NO CHANGE: 2 servers, see the parts",
+		"NEW: x3 (b), x4 (b)|NO CHANGE: x1 and 1 more, see the parts",
 		"NEW: x3 (b), x4 (b)|NO CHANGE: x1, x2",
 	} {
 		if got := strings.Join(quietLines(card, shown), "|"); got != want {
