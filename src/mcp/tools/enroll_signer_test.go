@@ -326,16 +326,11 @@ func (s *listSigner) decide(r *enrollRecord, wait time.Duration) {
 
 func (s *listSigner) save(card ap.EnrollServers, after serverlist.List) {
 	s.list = after
-	for _, line := range card.Servers {
-		for _, f := range line.Fingerprints {
-			switch line.Effect.XferKeys {
-			case ap.XferAdds, ap.XferReplaces:
-				s.xfer[f] = serverlist.XferKeys{Label: line.Name, BoxPub: line.BoxPub, IDPub: line.IDPub}
-			case ap.XferUses:
-				s.xfer[f] = serverlist.XferKeys{Label: line.Name, BoxPub: line.Effect.UsesBoxPub, IDPub: line.Effect.UsesIDPub}
-			case ap.XferDrops:
-				delete(s.xfer, f)
-			}
+	for fingerprint, keys := range serverlist.SavedKeys(card) {
+		if keys == (serverlist.XferKeys{}) {
+			delete(s.xfer, fingerprint)
+		} else {
+			s.xfer[fingerprint] = keys
 		}
 	}
 }
