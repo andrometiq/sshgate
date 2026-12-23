@@ -389,6 +389,8 @@ func TestAddRotateRevokeMachineClient(t *testing.T) {
 	wantToken(t, db, "k2", "laptop")
 	addClient(t, db, "gone", "k3", "bob")
 	revokeClient(t, db, "gone")
+	addClient(t, db, "desk", "retired", "bob")
+	rotateClient(t, db, "desk", "k6")
 
 	before := clientRows(t, db)
 	for _, add := range []struct{ name, key, owner, want string }{
@@ -396,8 +398,14 @@ func TestAddRotateRevokeMachineClient(t *testing.T) {
 		{"bob", "n", "bob", "account of a person"}, {"BOB", "n", "alice", "account of a person"}, {"Root", "n", "bob", "account of a person"},
 		{"new", "n", "nobody", "no operator"}, {"new", "n", "", "no operator"}, {"new", "n", "root", "must be an operator"},
 		{"new", "k1", "bob", `used before, by client "alice"`}, {"new", "k3", "bob", `used before, by client "gone"`}, {"", "n", "bob", "name"},
+		{"new", "retired", "bob", `used before, by client "desk"`},
 	} {
-		if err := db.AddMachineClient(ctx, add.name, keySum(add.key), add.owner, clientT0); err == nil || !strings.Contains(err.Error(), add.want) {
+		err := db.AddMachineClient(ctx, add.name, keySum(add.key), add.owner, clientT0)
+		if err == nil {
+			t.Logf("added %+v", add)
+			t.Fatal("MUTATION-EFFECT used-key-added")
+		}
+		if !strings.Contains(err.Error(), add.want) {
 			t.Errorf("add %+v: %v", add, err)
 		}
 	}
@@ -412,7 +420,7 @@ func TestAddRotateRevokeMachineClient(t *testing.T) {
 			t.Errorf("revoke %s: %v", id, err)
 		}
 	}
-	for _, key := range []string{"k1", "k2", "k3"} {
+	for _, key := range []string{"k1", "k2", "k3", "retired"} {
 		if err := db.RotateMachineClient(ctx, "laptop", keySum(key), clientT0); err == nil {
 			t.Errorf("rotated to the used key %s", key)
 		}
@@ -445,7 +453,7 @@ func TestAddRotateRevokeMachineClient(t *testing.T) {
 		t.Fatalf("revoked: %+v", c)
 	}
 	want := []MachineClientEvidence{{"imported", "alice", "alice", "key file"}, {"added", "laptop", "bob", "command"}, {"added", "gone", "bob", "command"},
-		{"revoked", "gone", "bob", "root"}, {"rotated", "laptop", "bob", "command"}, {"rotated", "laptop", "bob", "command"}, {"revoked", "laptop", "bob", "root"}}
+		{"revoked", "gone", "bob", "root"}, {"added", "desk", "bob", "command"}, {"rotated", "desk", "bob", "command"}, {"rotated", "laptop", "bob", "command"}, {"rotated", "laptop", "bob", "command"}, {"revoked", "laptop", "bob", "root"}}
 	if got := clientEvents(t, db); !slices.Equal(got, want) {
 		t.Fatalf("events: %+v", got)
 	}
@@ -534,7 +542,12 @@ func TestCheckMachineTokenTx(t *testing.T) {
 		{"laptop", "k1", nil}, {"rotated", "r2", nil}, {"no row", "k1", nil},
 		{"rotated", "r1", store.ErrClientRevoked}, {"revoked", "v1", store.ErrClientRevoked}, {"laptop", "r2", store.ErrClientRevoked},
 	} {
-		if err := db.CheckMachineTokenTx(ctx, tx, tc.id, keySum(tc.key)); !errors.Is(err, tc.want) {
+		err := db.CheckMachineTokenTx(ctx, tx, tc.id, keySum(tc.key))
+		if err == nil && tc.want != nil {
+			t.Logf("%s with %s", tc.id, tc.key)
+			t.Fatal("MUTATION-EFFECT shut-out-token-passes")
+		}
+		if !errors.Is(err, tc.want) {
 			t.Errorf("%s with %s: %v; want %v", tc.id, tc.key, err, tc.want)
 		}
 	}
@@ -569,7 +582,12 @@ func TestInsertChecksMachineClient(t *testing.T) {
 		{"revoked", "revoked", "n3", keySum("v1")},
 		{"revoked, a repeated id", "revoked", "open", keySum("v1")},
 	} {
-		if err := insert(tc.client, tc.id, tc.sum); !errors.Is(err, store.ErrClientRevoked) {
+		err := insert(tc.client, tc.id, tc.sum)
+		if err == nil {
+			t.Log(tc.name)
+			t.Fatal("MUTATION-EFFECT shut-out-token-inserts")
+		}
+		if !errors.Is(err, store.ErrClientRevoked) {
 			t.Errorf("%s: %v; want ErrClientRevoked", tc.name, err)
 		}
 		if tc.id == "open" {

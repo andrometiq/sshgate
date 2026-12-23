@@ -156,6 +156,14 @@ func (f machineFixture) do(key, method, target string, body []byte) *httptest.Re
 	return w
 }
 
+// mutationEffect ends the test with the marker by which scripts/srcmut knows
+// that the test failed for the right reason.
+func mutationEffect(t *testing.T, marker, format string, args ...any) {
+	t.Helper()
+	t.Logf(format, args...)
+	t.Fatalf("MUTATION-EFFECT %s", marker)
+}
+
 func requirePlain401(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
 	if w.Code != 401 || strings.TrimSpace(w.Body.String()) != clientAuth {
@@ -402,7 +410,10 @@ func TestImport(t *testing.T) {
 				config.MachineClientID, config.Logger = name, log.New(&out, "", 0)
 				s, err := New(config)
 				if wantErr != "" {
-					if err == nil || !strings.Contains(err.Error(), wantErr) || s != nil {
+					if err == nil {
+						mutationEffect(t, "used-key-let-in", "started as %s; want %s", name, wantErr)
+					}
+					if !strings.Contains(err.Error(), wantErr) || s != nil {
 						t.Errorf("start as %s: %v, %v; want %s", name, s, err, wantErr)
 					}
 				} else if err != nil {
@@ -413,6 +424,9 @@ func TestImport(t *testing.T) {
 			run(t, state{start: start, db: db, opens: func(key, want string) {
 				t.Helper()
 				got, err := db.MachineClientByToken(ctx, tokenSHA256(key))
+				if want == "" && got != "" {
+					mutationEffect(t, "retired-key-opens", "%s opens %q", key, got)
+				}
 				if got != want || (want == "") != errors.Is(err, store.ErrNotFound) {
 					t.Errorf("%s opens %q, %v; want %q", key, got, err, want)
 				}
@@ -608,6 +622,9 @@ func TestPollOwnRequestsOnly(t *testing.T) {
 	for _, id := range []string{pending, approved} {
 		begin := time.Now()
 		w := f.do(laptopKey, "GET", "/v1/poll/"+id, nil)
+		if w.Code == 200 {
+			mutationEffect(t, "foreign-poll", "another client's request: %s", w.Body)
+		}
 		if w.Code != 404 || w.Body.String() != unknown.Body.String() || !reflect.DeepEqual(w.Header(), unknown.Header()) {
 			t.Errorf("another client's request: %d %s; unknown: %d %s", w.Code, w.Body, unknown.Code, unknown.Body)
 		}
@@ -657,6 +674,9 @@ func TestWaitsCheckAgain(t *testing.T) {
 			}
 			done.Wait()
 			for i, w := range answers {
+				if w.Code == 200 {
+					mutationEffect(t, []string{"poll-not-rechecked", "wait-not-rechecked"}[i], "after the wait: %s", w.Body)
+				}
 				if name != "error" {
 					requirePlain401(t, w)
 				} else if w.Code != 503 {

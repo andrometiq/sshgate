@@ -52,6 +52,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -62,6 +63,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/redact"
 	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 	"github.com/karthikeyan5/sshgate/src/signer/backend"
@@ -163,6 +165,40 @@ func (b approvalAssistInput) BuildAssistInput(plan ap.ApprovalPlanV1) (assist.In
 	return assist.RedactForProvider(plan, salt, b.rules)
 }
 
+// refusedKeyLogger forwards to the hosted signer and writes to the log when it
+// refuses this machine's key. The caller sees only a failed transport, as from a
+// signer that restarts, so nothing else would name the cause.
+type refusedKeyLogger struct {
+	signerkit.ApprovalForwarder
+	keyFile string
+	clock   elapsed.Clock
+
+	mu     sync.Mutex
+	logged bool
+	last   time.Duration // elapsed, at the last line
+}
+
+const refusedKeyInterval = time.Minute
+
+func (f *refusedKeyLogger) RequestApproval(ctx context.Context, sub string, request any) (signerkit.HostedApprovalResponse, error) {
+	response, err := f.ApprovalForwarder.RequestApproval(ctx, sub, request)
+	if errors.Is(err, approvalwire.ErrCredentialRefused) && f.due() {
+		logf("the hosted signer refused this machine's key (401): put the new one in %s, restart.", f.keyFile)
+	}
+	return response, err
+}
+
+func (f *refusedKeyLogger) due() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.clock.Elapsed()
+	if f.logged && now-f.last < refusedKeyInterval {
+		return false
+	}
+	f.logged, f.last = true, now
+	return true
+}
+
 // Hosted mode attaches a stateless forwarder; local mode runs startup recovery
 // over store, which the caller acquired and this call owns on every path.
 // Polling and socket admission must follow this call, even with obsolete disabled switches.
@@ -176,7 +212,10 @@ func attachApprovals(svc *signerkit.Service, bk signerkit.Backend, cfg tomlConfi
 		if store != nil {
 			return nil, errors.New("hosted forwarder cannot own a local approval store")
 		}
-		runtime, err := signerkit.NewApprovalRuntime(signerkit.ApprovalRuntimeConfig{Forwarder: hosted, AllowedUIDs: cfg.Approvals.AllowedUIDs})
+		runtime, err := signerkit.NewApprovalRuntime(signerkit.ApprovalRuntimeConfig{
+			Forwarder:   &refusedKeyLogger{ApprovalForwarder: hosted, keyFile: cfg.Backend.Hosted.APIKeyFile, clock: elapsed.Real()},
+			AllowedUIDs: cfg.Approvals.AllowedUIDs,
+		})
 		if err != nil {
 			return nil, err
 		}

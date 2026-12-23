@@ -110,6 +110,9 @@ func TestCallerCheckedInside(t *testing.T) {
 						}
 						return
 					}
+					if w.Code != 401 {
+						mutationEffect(t, "shut-out-caller-answered", "shut out before transaction %d: %d %s", n, w.Code, w.Body)
+					}
 					requirePlain401(t, w)
 					after, err := f.db.ReadV2(context.Background(), sqlitestore.V2Key{ClientID: "laptop", RequestID: statetest.ID(1)})
 					if before == nil && !errors.Is(err, store.ErrNotFound) || before != nil && !bytes.Equal(before.RecordJSON, after.RecordJSON) {
@@ -132,7 +135,11 @@ func TestCallerCheckedInside(t *testing.T) {
 				end(t, f)
 				return []string{approvalHTTPSignature}, nil
 			})
-			requirePlain401(t, f.do(laptopKey, "POST", target+"/claim", claimBody(t, claim)))
+			w := f.do(laptopKey, "POST", target+"/claim", claimBody(t, claim))
+			if w.Code != 401 {
+				mutationEffect(t, "shut-out-caller-answered", "shut out while it was signed: %d %s", w.Code, w.Body)
+			}
+			requirePlain401(t, w)
 			if signed != 1 || !bytes.Equal(before, f.read(t, "laptop", 1).RecordJSON) {
 				t.Errorf("signed %d times; the signatures must not be stored", signed)
 			}
@@ -141,7 +148,11 @@ func TestCallerCheckedInside(t *testing.T) {
 			t.Parallel()
 			f := newMachineFixture(t)
 			f.s.Store = hookedInsert{f.db, func() { end(t, f) }}
-			requirePlain401(t, f.do(laptopKey, "POST", "/v1/sign", []byte(v1Body)))
+			w := f.do(laptopKey, "POST", "/v1/sign", []byte(v1Body))
+			if w.Code != 401 {
+				mutationEffect(t, "shut-out-caller-answered", "shut out before the insert: %d %s", w.Code, w.Body)
+			}
+			requirePlain401(t, w)
 			if rows, err := f.db.RecentAudit(context.Background(), 10); err != nil || len(rows) != 0 {
 				t.Errorf("stored: %+v, %v", rows, err)
 			}
@@ -581,12 +592,20 @@ func TestShedRechecksShare(t *testing.T) {
 			if _, _, err := f.e.reclaim(tc.ctx, key, false, true); err != nil {
 				t.Fatal(err)
 			}
-			if got := f.read(t, "client", 1).Record.Header.Shed; got != tc.shed {
+			got := f.read(t, "client", 1).Record.Header.Shed
+			if got && !tc.shed {
+				mutationEffect(t, "shed-below-share", "the details are gone")
+			}
+			if got != tc.shed {
 				t.Errorf("shed %v, want %v", got, tc.shed)
 			}
 			f.e.config.Settings.MaxAge = 30 * 24 * time.Hour
 			f.clock.Advance(25 * time.Hour)
-			if _, answer, err := f.e.reclaim(tc.ctx, key, true, true); err != nil || answer.Removed != tc.shed {
+			_, answer, err := f.e.reclaim(tc.ctx, key, true, true)
+			if answer.Removed && !tc.shed {
+				mutationEffect(t, "deleted-below-share", "the row is gone")
+			}
+			if err != nil || answer.Removed != tc.shed {
 				t.Errorf("removed %v, want %v: %v", answer.Removed, tc.shed, err)
 			}
 		})
@@ -645,31 +664,41 @@ var ownerOf = map[string]string{"client": "client", "laptop": "other", "desk": "
 
 func TestOwnerApprovalDoesNotCount(t *testing.T) {
 	t.Parallel()
-	f := ownedRequests(t)
-	for client, owner := range ownerOf {
-		if w := f.voteV2(t, owner, "approve", client, 1); w.Code != 200 || f.read(t, client, 1).Record.Header.Decision != nil {
-			t.Errorf("v2 %s: the owner's approval counted: %d %s", client, w.Code, w.Body)
+	t.Run("page vote", func(t *testing.T) {
+		f := ownedRequests(t)
+		for client, owner := range ownerOf {
+			w := f.voteV2(t, owner, "approve", client, 1)
+			if f.read(t, client, 1).Record.Header.Decision != nil {
+				mutationEffect(t, "owner-approved-own-v2", "%s: %s", client, w.Body)
+			}
+			if w.Code != 200 {
+				t.Errorf("v2 %s: %d %s", client, w.Code, w.Body)
+			}
+			w = f.voteV1(t, owner, "approve", client)
+			if f.v1(t, client).Status != store.StatusPending {
+				mutationEffect(t, "owner-approved-own-v1", "%s: %s", client, w.Body)
+			}
+			if w.Code != 200 {
+				t.Errorf("v1 %s: %d %s", client, w.Code, w.Body)
+			}
 		}
-		if w := f.voteV1(t, owner, "approve", client); w.Code != 200 || f.v1(t, client).Status != store.StatusPending {
-			t.Errorf("v1 %s: the owner's approval counted: %d %s", client, w.Code, w.Body)
+		// An operator who owns another machine is no owner here.
+		for client := range ownerOf {
+			voter := "operator"
+			if client == "client" {
+				voter = "other"
+			}
+			if w := f.voteV2(t, voter, "approve", client, 1); w.Code != 200 {
+				t.Errorf("v2 %s: %d %s", client, w.Code, w.Body)
+			}
+			if decision := f.read(t, client, 1).Record.Header.Decision; decision == nil || decision.Status != ap.ApprovalApproved || decision.DecidedBy != voter {
+				t.Errorf("v2 %s: %+v", client, decision)
+			}
+			if w := f.voteV1(t, voter, "approve", client); w.Code != 200 || f.v1(t, client).Status != store.StatusApproved || f.v1(t, client).ApprovedBy != voter {
+				t.Errorf("v1 %s: %d %s: %+v", client, w.Code, w.Body, f.v1(t, client).Status)
+			}
 		}
-	}
-	// An operator who owns another machine is no owner here.
-	for client := range ownerOf {
-		voter := "operator"
-		if client == "client" {
-			voter = "other"
-		}
-		if w := f.voteV2(t, voter, "approve", client, 1); w.Code != 200 {
-			t.Errorf("v2 %s: %d %s", client, w.Code, w.Body)
-		}
-		if decision := f.read(t, client, 1).Record.Header.Decision; decision == nil || decision.Status != ap.ApprovalApproved || decision.DecidedBy != voter {
-			t.Errorf("v2 %s: %+v", client, decision)
-		}
-		if w := f.voteV1(t, voter, "approve", client); w.Code != 200 || f.v1(t, client).Status != store.StatusApproved || f.v1(t, client).ApprovedBy != voter {
-			t.Errorf("v1 %s: %d %s: %+v", client, w.Code, w.Body, f.v1(t, client).Status)
-		}
-	}
+	})
 	t.Run("engine vote", func(t *testing.T) {
 		f := newMachineFixture(t)
 		f.submitV2(t, laptopKey, "", 1)
@@ -679,8 +708,12 @@ func TestOwnerApprovalDoesNotCount(t *testing.T) {
 		if _, err := f.e.Vote(context.Background(), f.read(t, "laptop", 1).Key, vote); err != nil {
 			t.Fatal(err)
 		}
-		if after := f.read(t, "laptop", 1).Record.Header; after.Decision != nil || len(after.Votes) != 1 {
-			t.Errorf("decision %+v, %d votes", after.Decision, len(after.Votes))
+		after := f.read(t, "laptop", 1).Record.Header
+		if after.Decision != nil {
+			mutationEffect(t, "owner-approved-own-v2", "decision %+v", after.Decision)
+		}
+		if len(after.Votes) != 1 {
+			t.Errorf("%d votes", len(after.Votes))
 		}
 	})
 	t.Run("self-approval allowed", func(t *testing.T) {
@@ -734,7 +767,11 @@ func TestOwnerDenyCounts(t *testing.T) {
 		if decision := f.read(t, client, 1).Record.Header.Decision; decision == nil || decision.Status != ap.ApprovalDenied || decision.DecidedBy != owner {
 			t.Errorf("v2 %s: %+v", client, decision)
 		}
-		if w := f.voteV1(t, owner, "deny", client); w.Code != 200 || f.v1(t, client).Status != store.StatusDenied {
+		w := f.voteV1(t, owner, "deny", client)
+		if w.Code == 200 && f.v1(t, client).Status == store.StatusPending {
+			mutationEffect(t, "owner-deny-ignored-v1", "%s: %s", client, w.Body)
+		}
+		if w.Code != 200 || f.v1(t, client).Status != store.StatusDenied {
 			t.Errorf("v1 %s: %d %s: %+v", client, w.Code, w.Body, f.v1(t, client).Status)
 		}
 	}

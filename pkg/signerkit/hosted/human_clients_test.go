@@ -309,7 +309,11 @@ func TestClientRevokeIgnoresGrace(t *testing.T) {
 	if w := h.target("v1").send(root, ""); w.Code != 200 {
 		t.Fatalf("the grace doesn't cover a second cancel, so this test proves nothing: %d %s", w.Code, w.Body)
 	}
-	if w := h.revokeClient(root, "laptop", ""); w.Code != 401 || w.Body.String() != factorStepUpBody || h.revokedBy() != "client-1: laptop: desk:" {
+	w := h.revokeClient(root, "laptop", "")
+	if w.Code == 200 {
+		mutationEffect(t, "grace-covers-revoke", "revoked without a code: %s", h.revokedBy())
+	}
+	if w.Code != 401 || w.Body.String() != factorStepUpBody || h.revokedBy() != "client-1: laptop: desk:" {
 		t.Fatalf("revoke in the grace: %d %s, %s", w.Code, w.Body, h.revokedBy())
 	}
 	// Nor does a revoke open the grace.
