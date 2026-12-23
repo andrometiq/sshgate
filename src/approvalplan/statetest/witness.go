@@ -56,7 +56,7 @@ func (m *Model) witnesses() {
 	m.ids++
 	gid := ID(m.ids)
 	gkey := ap.RecordKey(PrincipalA, gid)
-	s.Submit(PrincipalA, GrantDraft(gid, "web-1", time.Hour, m.Clock.Wall))
+	s.Submit(PrincipalA, OlderClient(GrantDraft(gid, "web-1", time.Hour, m.Clock.Wall)))
 	m.approve(gkey)
 	for _, foreign := range []bool{true, false} {
 		m.ids++

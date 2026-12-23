@@ -130,7 +130,7 @@ func TestNotificationCarriesPickupSecondsAndMinEffTTL(t *testing.T) {
 	e, _, store, _ := engineFixture(t)
 	submitPickupJobAs(t, e, st.PrincipalA, 1, st.Read("uptime"), st.Write("touch /tmp/a", 45), st.Write("touch /tmp/b", 60))
 	submitJob(t, e, 2)
-	submitGrant(t, e, 3, st.PrincipalA)
+	submitAccountGrant(t, e, 3, st.PrincipalA)
 
 	pickupRec, err := store.Load(ap.RecordKey(st.PrincipalA, st.ID(1)))
 	if err != nil {
@@ -239,7 +239,7 @@ func TestRevokeRecordBeforeAndAfterClaimAndGrant(t *testing.T) {
 	checkCode(t, err, ap.CodeInvalidRequest)
 
 	// 4. Live standing grant revoked by handle drops from ListGrants and blocks unclaimed grant-decided job.
-	grant := submitGrant(t, e, 4, st.PrincipalA)
+	grant := submitAccountGrant(t, e, 4, st.PrincipalA)
 	voteApproveFor(t, e, st.PrincipalA, 4, 0)
 	covered := submitPickupJobAs(t, e, st.PrincipalA, 5)
 	if covered.ApprovalStatus != ap.ApprovalApproved {
@@ -294,7 +294,7 @@ func TestListLiveAcrossTwoPrincipalsAndPureClock(t *testing.T) {
 		t.Fatalf("revoke: %+v %v", res, err)
 	}
 
-	aGrant := submitGrant(t, e, 3, st.PrincipalA)
+	aGrant := submitAccountGrant(t, e, 3, st.PrincipalA)
 	voteApproveFor(t, e, st.PrincipalA, 3, 0)
 
 	// Principal B (reuses request IDs 1 and 2 to prove cross-principal listing):
@@ -395,7 +395,7 @@ func TestRevokeSnapshotMultiUsePerItemAndExpiry(t *testing.T) {
 			t.Fatalf("claim second: %+v %v", ans, err)
 		}
 
-		third := submitGrant(t, e, 3, st.PrincipalB)
+		third := submitAccountGrant(t, e, 3, st.PrincipalB)
 		voteApproveFor(t, e, st.PrincipalB, 3, 0)
 
 		snap, err := s.Revoke(e, st.Admin, 20)
@@ -490,9 +490,9 @@ func TestRevokeSnapshotMultiUsePerItemAndExpiry(t *testing.T) {
 	} {
 		t.Run("expiry/"+row.name, func(t *testing.T) {
 			e2, clock2, _, _ := engineFixture(t)
-			g1 := submitGrant(t, e2, 1, st.PrincipalA)
+			g1 := submitAccountGrant(t, e2, 1, st.PrincipalA)
 			voteApproveFor(t, e2, st.PrincipalA, 1, 0)
-			g2 := submitGrant(t, e2, 2, st.PrincipalB)
+			g2 := submitAccountGrant(t, e2, 2, st.PrincipalB)
 			voteApproveFor(t, e2, st.PrincipalB, 2, 0)
 			s2 := NewSnapshots()
 			rs, err := s2.Revoke(e2, st.Admin, 20)
@@ -529,9 +529,9 @@ func TestRevokeSnapshotCountsAsOneTowardSnapshotsPerAdminAndIsolatesCancel(t *te
 	voteApproveFor(t, e, st.PrincipalA, 3, 0)
 	// One pending record so DenyAll snapshots can be taken alongside.
 	pending := submitJobAs(t, e, st.PrincipalA, 4)
-	g1 := submitGrant(t, e, 1, st.PrincipalA)
+	g1 := submitAccountGrant(t, e, 1, st.PrincipalA)
 	voteApproveFor(t, e, st.PrincipalA, 1, 0)
-	g2 := submitGrant(t, e, 2, st.PrincipalB)
+	g2 := submitAccountGrant(t, e, 2, st.PrincipalB)
 	voteApproveFor(t, e, st.PrincipalB, 2, 0)
 
 	s := NewSnapshots()
@@ -582,7 +582,7 @@ func TestRevokeSnapshotCountsAsOneTowardSnapshotsPerAdminAndIsolatesCancel(t *te
 func TestRevokeSnapshotConcurrentSingleConsumePerItem(t *testing.T) {
 	t.Parallel()
 	e, _, store, _ := engineFixture(t)
-	g1 := submitGrant(t, e, 1, st.PrincipalA)
+	g1 := submitAccountGrant(t, e, 1, st.PrincipalA)
 	voteApproveFor(t, e, st.PrincipalA, 1, 0)
 	s := NewSnapshots()
 	snap, err := s.Revoke(e, st.Admin, 20)
@@ -823,7 +823,7 @@ func TestListLiveGrantsFirstAboveRevokeSnapshotLimit(t *testing.T) {
 	e, _, _, _ := engineFixture(t)
 
 	// One 4 h standing grant plus 25 short 60 s pickup jobs auto-approved by it.
-	grant := submitGrant(t, e, 100, st.PrincipalA)
+	grant := submitAccountGrant(t, e, 100, st.PrincipalA)
 	voteApproveFor(t, e, st.PrincipalA, 100, 0)
 	for id := 1; id <= 25; id++ {
 		sum := submitPickupJobAs(t, e, st.PrincipalA, id, st.Write(fmt.Sprintf("touch /tmp/job-%d", id), 60))

@@ -17,7 +17,7 @@ func TestRevokeGrantLiveAndEventBytes(t *testing.T) {
 		r := newRig(t)
 		grantKey := r.grant(st.ID(1), st.PrincipalA, time.Hour)
 		// Submit a grant-covered write before revoking the grant.
-		coveredKey := r.submit(st.ID(2), ap.CoordinatorExecutor, st.Write("systemctl restart app", 60))
+		coveredKey := submitPickupJob(t, r, st.ID(2), ap.CoordinatorExecutor, st.Write("systemctl restart app", 60))
 		r.s.FlushPass()
 
 		beforeSeq := r.rec(grantKey).Header.OutboxSeq
@@ -361,7 +361,7 @@ func TestRevokeNonLiveAndValidation(t *testing.T) {
 		r := newRig(t)
 		// grant_not_live
 		grantKey := r.grant(st.ID(1), st.PrincipalA, time.Hour)
-		coveredKey := r.submit(st.ID(2), ap.CoordinatorExecutor, st.Write("w", 60))
+		coveredKey := submitPickupJob(t, r, st.ID(2), ap.CoordinatorExecutor, st.Write("w", 60))
 		r.s.FlushPass()
 		r.s.RevokeAlias("web-1")
 		if a := r.claim(coveredKey, st.ID(2)); a.Claim != ap.ClaimMaterializationError || a.Reason != ap.MintReasonGrantNotLive {

@@ -28,7 +28,9 @@ func AcquireGrant(rec R1, now Now) Held {
 // command_job of the grant's own principal (E9, E24). The byte refusal is
 // outermost: an SSHGATE_ command, a reveal or an admin step is never covered.
 // Every signed step must have the grant's registry entry, so an edit of its
-// account, address or port ends the coverage, and the account the grant names.
+// account, address or port ends the coverage. A grant that names an account
+// covers only that account, and only a pickup record: any other yields a v1
+// signature, which is valid for every account of the server.
 // Coverage needs the grant's payload; a shed grant covers nothing.
 func GrantCovers(grant, rec R1) bool {
 	g, h := grant.Header, rec.Header
@@ -48,7 +50,10 @@ func GrantCovers(grant, rec R1) bool {
 		if s.Target.ServerAlias != g.GrantAlias || s.Target.TrustedHostFingerprint != g.GrantHostFP {
 			return false
 		}
-		if s.RegistryEntryDigest != scope.RegistryEntryDigest || (scope.ResolvedUser != "" && s.Target.ResolvedUser != scope.ResolvedUser) {
+		if s.RegistryEntryDigest != scope.RegistryEntryDigest {
+			return false
+		}
+		if scope.ResolvedUser != "" && (s.Target.ResolvedUser != scope.ResolvedUser || !rec.Payload.Plan.MintAtPickup) {
 			return false
 		}
 		if scope.Scope != GrantScopeAll && !slices.Contains(scope.Commands, s.ExactCommand) {

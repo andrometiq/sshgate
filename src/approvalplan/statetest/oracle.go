@@ -70,6 +70,9 @@ func independentCoverage(grant, rec ap.R1) bool {
 		if step.Route == ap.RouteUnsignedRead {
 			continue
 		}
+		if rec.Header.PickupSeconds == 0 && g.ResolvedUser != "" {
+			return false
+		}
 		if step.Target.Digest() != g.RegistryEntryDigest || g.ResolvedUser != "" && step.Target.ResolvedUser != g.ResolvedUser {
 			return false
 		}

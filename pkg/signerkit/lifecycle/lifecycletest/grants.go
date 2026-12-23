@@ -19,7 +19,7 @@ func grants(t *testing.T, factory StoreFactory) {
 			f.config.Notifier = n
 			f.config.AuditWriter = auditFunc(func(context.Context, ap.AuditMetadata) error { return nil })
 			f.open()
-			if _, err := f.engine.Submit(context.Background(), st.PrincipalA, st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0)); err != nil {
+			if _, err := f.engine.Submit(context.Background(), st.PrincipalA, st.OlderClient(st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0))); err != nil {
 				t.Fatal(err)
 			}
 			f.clock.Advance(5 * time.Second)

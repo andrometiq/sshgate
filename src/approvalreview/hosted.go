@@ -40,7 +40,7 @@ const (
 	// which no longer auto-signs anything (OQ3 (b)).
 	HeadlineGrantLegacy = "⚠️ STANDING GRANT — Older client: this grant will not auto-sign. Each write still asks for approval."
 	headlineKeyset      = "⚠️ SIGNING KEY CHANGE — approving this makes %d server(s) %s. Only approve a rotation you started."
-	lineGrantNoAccount  = "Account: the requester named none. The grant covers only the registry entry with this digest, whatever account that entry holds."
+	lineGrantNoAccount  = "Account: the requester named none. The grant covers only the registry entry with this digest, whatever account that entry holds. A signature under it may be valid for every account of this server that trusts this signer."
 	keysetCompareLine   = "It must be one of the two keys that --rotate-key printed on the signer's machine."
 	// LineNoAccount stands on every approval of commands or a transfer that
 	// yields v1 envelopes: v1 names no account.

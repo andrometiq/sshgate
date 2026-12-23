@@ -308,7 +308,7 @@ func TestLateReportWithOutstandingClockWrites(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	gid := st.ID(1)
-	if a := r.s.Submit(st.PrincipalA, st.GrantDraft(gid, "web-1", time.Hour, r.clock.Wall)); a.Code != "" {
+	if a := r.s.Submit(st.PrincipalA, st.OlderClient(st.GrantDraft(gid, "web-1", time.Hour, r.clock.Wall))); a.Code != "" {
 		t.Fatal(a)
 	}
 	r.approve(ap.RecordKey(st.PrincipalA, gid))
@@ -376,7 +376,7 @@ func TestCorruptFirstClaimDiscardsDueAssist(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.grant(st.ID(1), st.PrincipalA, time.Hour)
-	key := r.submit(st.ID(2), ap.CoordinatorExecutor, st.Write("w", 60))
+	key := submitPickupJob(t, r, st.ID(2), ap.CoordinatorExecutor, st.Write("w", 60))
 	r.s.FlushPass()
 	bad := r.rec(key)
 	if bad.Header.Decision == nil || bad.Header.Decision.DecidedBy != ap.GrantDecidedPrefix+st.ID(1) || bad.Header.Assist != nil {

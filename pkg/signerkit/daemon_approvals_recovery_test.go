@@ -574,7 +574,7 @@ func TestApprovalRuntimeCommandFaultMatrix(t *testing.T) {
 						}
 					case "revoke":
 						var answer ap.Answer
-						seed, answer = ap.Apply(nil, st.SubmitOf(st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0), st.PrincipalA, st.T0, time.Hour), ap.Now{Wall: st.T0}, ap.Inputs{Epoch: st.Epoch(1), Settings: ap.LocalSettings})
+						seed, answer = ap.Apply(nil, st.SubmitOf(st.OlderClient(st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0)), st.PrincipalA, st.T0, time.Hour), ap.Now{Wall: st.T0}, ap.Inputs{Epoch: st.Epoch(1), Settings: ap.LocalSettings})
 						if answer.Code != "" {
 							t.Fatal(answer)
 						}

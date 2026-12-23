@@ -24,7 +24,7 @@ func (r *rig) grant(id, principal string, d time.Duration) string {
 func (r *rig) covered(n int, principal string) bool {
 	r.t.Helper()
 	id := st.ID(n)
-	r.s.Submit(principal, st.JobDraft(id, ap.CoordinatorExecutor, r.clock.Wall, st.Write("w", 60)))
+	r.s.Submit(principal, st.AtPickup(st.JobDraft(id, ap.CoordinatorExecutor, r.clock.Wall, st.Write("w", 60))))
 	d := r.rec(ap.RecordKey(principal, id)).Header.Decision
 	return d != nil && strings.HasPrefix(d.DecidedBy, ap.GrantDecidedPrefix)
 }
@@ -165,12 +165,13 @@ func TestGrantAccountIsValidated(t *testing.T) {
 func TestGrantCoverageBindings(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"matching", "fingerprint", "reveal", "admin route", "admin bytes", "outside scope", "sub principal", "principal", "shed",
-		"other account", "other address", "no account named", "no account named, other account", "digest of another account"} {
+		"other account", "other address", "no account named", "no account named, other account", "digest of another account",
+		"no pickup", "no account named, no pickup"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			gkey := r.grant(st.ID(1), st.PrincipalA, time.Hour)
 			g := r.rec(gkey)
-			key := r.submit(st.ID(2), ap.CoordinatorExecutor, st.Write("w", 60))
+			key := submitPickupJob(t, r, st.ID(2), ap.CoordinatorExecutor, st.Write("w", 60))
 			rec := r.rec(key)
 			step := &rec.Payload.Plan.CommandJob.Steps[0]
 			switch name {
@@ -203,9 +204,14 @@ func TestGrantCoverageBindings(t *testing.T) {
 			case "digest of another account":
 				step.Target.ResolvedUser = "root"
 				g.Payload.Plan.StandingGrant.RegistryEntryDigest = step.Target.Digest()
+			case "no pickup":
+				rec.Payload.Plan.MintAtPickup, rec.Header.PickupSeconds = false, 0
+			case "no account named, no pickup":
+				g.Payload.Plan.StandingGrant.ResolvedUser = ""
+				rec.Payload.Plan.MintAtPickup, rec.Header.PickupSeconds = false, 0
 			}
 			step.RegistryEntryDigest = step.Target.Digest()
-			if got := ap.GrantCovers(g, rec); got != (name == "matching" || name == "no account named") {
+			if got := ap.GrantCovers(g, rec); got != (name == "matching" || name == "no account named" || name == "no account named, no pickup") {
 				t.Fatalf("coverage=%v", got)
 			}
 		})
@@ -217,7 +223,7 @@ func TestGrantCoverageBindings(t *testing.T) {
 			if name == "expired" {
 				r.clock.Advance(50 * time.Second)
 			}
-			key := r.submit(st.ID(2), ap.CoordinatorExecutor, st.Write("w", 60))
+			key := submitPickupJob(t, r, st.ID(2), ap.CoordinatorExecutor, st.Write("w", 60))
 			r.s.FlushPass()
 			if r.rec(key).Header.Decision == nil {
 				t.Fatal("not grant decided")

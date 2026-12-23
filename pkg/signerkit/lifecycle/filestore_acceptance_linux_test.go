@@ -281,7 +281,7 @@ func TestFileStoreGrantStress(t *testing.T) {
 			}
 			defer e.Close()
 			// Cover the entire simulated hour, including its last request.
-			draft := st.GrantDraft(st.ID(10000), "web-1", 2*time.Hour, clock.Wall())
+			draft := st.OlderClient(st.GrantDraft(st.ID(10000), "web-1", 2*time.Hour, clock.Wall()))
 			if _, err := e.Submit(context.Background(), st.PrincipalA, draft); err != nil {
 				t.Fatal(err)
 			}

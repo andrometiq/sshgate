@@ -102,7 +102,7 @@ func TestGrantDeletionDoesNotReviveOlder(t *testing.T) {
 	}
 	// R-2 permits a new ID after wall rollback, but never revives a grant.
 	m.Clock.StepWall(-26 * time.Hour)
-	d := JobDraft(ID(3), ap.CoordinatorExecutor, m.Clock.Wall, Write("w", 60))
+	d := AtPickup(JobDraft(ID(3), ap.CoordinatorExecutor, m.Clock.Wall, Write("w", 60)))
 	s.Submit(PrincipalA, d)
 	if s.Store[ap.RecordKey(PrincipalA, d.RequestID)].Header.Decision != nil {
 		t.Fatal("deleted newest grant revived older grant")
@@ -140,7 +140,7 @@ func TestLateReportFailedSinkSchedule(t *testing.T) {
 	m := NewModel(0)
 	s, e := m.Signer, m.Exec
 	gid, id := ID(1), ID(2)
-	if a := s.Submit(PrincipalA, GrantDraft(gid, "web-1", time.Hour, m.Clock.Wall)); a.Code != "" {
+	if a := s.Submit(PrincipalA, OlderClient(GrantDraft(gid, "web-1", time.Hour, m.Clock.Wall))); a.Code != "" {
 		t.Fatal(a)
 	}
 	m.approve(ap.RecordKey(PrincipalA, gid))

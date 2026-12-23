@@ -59,9 +59,20 @@ func engineFixture(t *testing.T) (*Engine, *elapsedtest.Fake, *failingStore, *fr
 	}
 	return e, clock, store, f
 }
+
+// submitGrant submits an older client's grant, which names no account. It pairs
+// with submitJob; submitAccountGrant pairs with submitPickupJobAs.
 func submitGrant(t *testing.T, e *Engine, id int, principal string) ap.Summary {
 	t.Helper()
-	sum, err := e.Submit(context.Background(), principal, st.GrantDraft(st.ID(id), "web-1", time.Hour, e.config.Clock.Wall()))
+	return submitDraft(t, e, principal, st.OlderClient(st.GrantDraft(st.ID(id), "web-1", time.Hour, e.config.Clock.Wall())))
+}
+func submitAccountGrant(t *testing.T, e *Engine, id int, principal string) ap.Summary {
+	t.Helper()
+	return submitDraft(t, e, principal, st.GrantDraft(st.ID(id), "web-1", time.Hour, e.config.Clock.Wall()))
+}
+func submitDraft(t *testing.T, e *Engine, principal string, d ap.ApprovalDraft) ap.Summary {
+	t.Helper()
+	sum, err := e.Submit(context.Background(), principal, d)
 	if err != nil {
 		t.Fatal(err)
 	}

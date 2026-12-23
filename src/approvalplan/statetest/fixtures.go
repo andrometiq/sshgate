@@ -108,6 +108,21 @@ func GrantDraft(id, alias string, duration time.Duration, now time.Time, command
 	}
 }
 
+// AtPickup is d, a JobDraft, as a client that names a grant's account sends it.
+func AtPickup(d ap.ApprovalDraft) ap.ApprovalDraft {
+	d.MintAtPickup = true
+	return d
+}
+
+// OlderClient is d, a GrantDraft, as a client that sends its jobs without
+// mint_at_pickup sends it: it names no account.
+func OlderClient(d ap.ApprovalDraft) ap.ApprovalDraft {
+	grant := *d.StandingGrant
+	grant.ResolvedUser = ""
+	d.StandingGrant = &grant
+	return d
+}
+
 // Freeze is the plan a signer freezes from d at now, valid for validity.
 func Freeze(d ap.ApprovalDraft, principal string, now time.Time, validity time.Duration) ap.ApprovalPlanV1 {
 	return ap.ApprovalPlanV1{

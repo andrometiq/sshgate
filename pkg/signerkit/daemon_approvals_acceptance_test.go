@@ -106,6 +106,9 @@ func grantAcceptanceHarness(t *testing.T, edits ...func(*ap.StandingGrant)) *app
 	return h
 }
 
+// olderClientGrant pairs with submitAcceptance, whose jobs have no pickup.
+func olderClientGrant(g *ap.StandingGrant) { g.ResolvedUser = "" }
+
 func (h *approvalDispatchHarness) submitAcceptance(t *testing.T, id int, route ap.Route, command string, uid *uint32) aw.Response {
 	t.Helper()
 	draft := approvalDispatchDraft(st.ID(id), ap.CoordinatorExecutor, st.T0, st.Write(command, 60))
@@ -119,7 +122,7 @@ func acceptanceClaim(id int, hash string) aw.ClaimRequest {
 
 func TestApprovalReservedVerbsWithLiveGrant(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := grantAcceptanceHarness(t)
+		h := grantAcceptanceHarness(t, olderClientGrant)
 		for i, route := range []ap.Route{ap.RouteUnsignedRead, ap.RouteSignedWrite, ap.RouteSignedReveal, ap.RouteSignedAdmin} {
 			draft := approvalDispatchDraft(st.ID(20+i), ap.CoordinatorExecutor, st.T0, st.Write("SSHGATE_XFER_SEND forbidden", 60))
 			draft.CommandJob.Steps[0].Route = route
@@ -198,7 +201,7 @@ func (b *grantBoundaryBackend) Request(ctx context.Context, request ApprovalRequ
 
 func TestApprovalGrantSigningBoundaries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := grantAcceptanceHarness(t)
+		h := grantAcceptanceHarness(t, olderClientGrant)
 		backend := &grantBoundaryBackend{}
 		h.service.daemon.Backend = backend
 		// The legacy backend denies; any accidental grant shortcut would release a signature.

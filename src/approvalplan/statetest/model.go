@@ -162,7 +162,13 @@ func (m *Model) op() {
 		m.ids++
 		principal := []string{PrincipalA, PrincipalB}[m.rnd.IntN(2)]
 		m.log("grant %s by %s", ID(m.ids), principal)
-		s.Submit(principal, GrantDraft(ID(m.ids), "web-1", time.Duration(1+m.rnd.IntN(60))*time.Minute, m.Clock.Wall))
+		grant := GrantDraft(ID(m.ids), "web-1", time.Duration(1+m.rnd.IntN(60))*time.Minute, m.Clock.Wall)
+		// The model's jobs have no pickup, so only an older client's grant covers
+		// them. The oracle fails the model if one that names an account does.
+		if m.ids%2 == 0 {
+			grant = OlderClient(grant)
+		}
+		s.Submit(principal, grant)
 	case n < 30 && haveKey:
 		decision := []string{ap.VoteApprove, ap.VoteDeny}[m.rnd.IntN(4)/3]
 		valid := m.rnd.IntN(5) > 0
