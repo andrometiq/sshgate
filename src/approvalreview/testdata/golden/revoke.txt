@@ -1,7 +1,8 @@
 === buttons: ✓ Approve all displayed commands | ✗ Deny
-=== part 1/1 (757 bytes)
+=== part 1/1 (864 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 8a816cd12d025510
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
@@ -15,7 +16,8 @@ Route (requester's registry; signer-unverified)
 db-1 → deploy@db-1.example.net:22 fp=SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8
 Exact command (no hidden bytes):
 │ SSHGATE_REVOKE
-=== decision card, preparing (612 bytes)
+=== decision card, preparing (719 bytes)
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -26,7 +28,8 @@ Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (818 bytes)
+=== decision card, ready (925 bytes)
+Not bound to one account: the signature is valid for every account of this server that trusts this signer.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -51,6 +54,9 @@ Effects:
   "plan_hash": "8a816cd12d0255109ca0c25318b6deda9314466840ea7aa22236ab6e0e1c3d9c",
   "kind": "command_job",
   "legacy": false,
+  "headlines": [
+    "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
+  ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",
   "expires_at": "2026-10-16T09:30:00Z",

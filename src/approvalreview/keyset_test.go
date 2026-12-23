@@ -267,7 +267,8 @@ func TestV1CardNamesTheAccountGap(t *testing.T) {
 	t.Parallel()
 	const line = "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
 	for _, c := range goldenCases(t) {
-		want := c.name == "legacy-sign" || c.name == "legacy-update-malformed" || c.name == "legacy-transfer"
+		want := c.name == "legacy-sign" || c.name == "legacy-update-malformed" || c.name == "legacy-transfer" ||
+			c.name == "update" || c.name == "revoke"
 		r := render(t, c.snap, readyAssist())
 		for name, text := range map[string]string{"part 1": r.parts[0], "decision card": r.ready, "hosted view": strings.Join(r.view.Headlines, "\n")} {
 			if got := strings.Count(text, line); (got == 1) != want || got > 1 {

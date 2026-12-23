@@ -83,7 +83,9 @@ type CommandJob struct {
 	MaxOutputBytes int64      `json:"max_output_bytes"`
 }
 
-// StandingGrant asks for a host-bound grant (E24).
+// StandingGrant asks for a grant bound to one registry entry (E24).
+// ResolvedUser is that entry's account; an older client sends none, and then
+// only RegistryEntryDigest binds the account.
 type StandingGrant struct {
 	Alias                  string     `json:"alias"`
 	Scope                  GrantScope `json:"scope"`
@@ -91,6 +93,7 @@ type StandingGrant struct {
 	DurationSeconds        int        `json:"duration_seconds"`
 	TrustedHostFingerprint string     `json:"trusted_host_fingerprint"`
 	RegistryEntryDigest    string     `json:"registry_entry_digest"`
+	ResolvedUser           string     `json:"resolved_user,omitempty"`
 }
 
 // TransferEndpoint is one side of a transfer. The requester supplies the
@@ -462,6 +465,9 @@ func (g *StandingGrant) validate() error {
 	}
 	if !ValidSHA256Hex(g.RegistryEntryDigest) {
 		return invalid("registry_entry_digest", "must be 64 lowercase hex")
+	}
+	if g.ResolvedUser != "" && !isRouteToken(g.ResolvedUser, MaxUserBytes) {
+		return invalid("resolved_user", "must be 1..%d plain ASCII bytes", MaxUserBytes)
 	}
 	return nil
 }

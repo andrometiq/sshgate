@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -135,7 +136,7 @@ func approvalViewWithSnapshot(n lifecycle.Notification) (ar.View, ar.ReviewSnaps
 	view.Headlines = append(view.Headlines, "Record: "+ap.RecordHandle(ap.RecordKey(snapshot.Requester, snapshot.RequestID)))
 	if n.PickupSeconds > 0 && snapshot.Kind.ExecutionApplicable() {
 		view.Headlines = append(view.Headlines, pickupLine(n, snapshot))
-	} else if snapshot.Kind.ExecutionApplicable() {
+	} else if snapshot.Kind.ExecutionApplicable() && !slices.Contains(view.Headlines, ar.LineNoAccount) {
 		view.Headlines = append(view.Headlines, ar.LineNoAccount)
 	}
 	return view, snapshot, nil

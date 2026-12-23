@@ -36,7 +36,7 @@ func planNotification(t *testing.T, plan ap.ApprovalPlanV1) lc.Notification {
 
 func TestV1CardNamesTheAccountGap(t *testing.T) {
 	t.Parallel()
-	const line = "\nNot bound to one account: the signature is valid for every account of this server that trusts this signer.\n"
+	const line = "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
 	for _, c := range []struct {
 		plan   string
 		pickup bool
@@ -44,6 +44,7 @@ func TestV1CardNamesTheAccountGap(t *testing.T) {
 	}{
 		{"write", false, true}, {"reveal", false, true}, {"update", false, true}, {"transfer", false, true},
 		{"write", true, false}, {"reveal", true, false}, {"transfer", true, false},
+		{"update", true, true}, {"revoke", false, true}, {"revoke", true, true},
 		{"grant-all", false, false},
 	} {
 		plan := slcLoadPlan(t, c.plan)
@@ -62,8 +63,8 @@ func TestV1CardNamesTheAccountGap(t *testing.T) {
 			t.Fatal(err)
 		}
 		for name, text := range map[string]string{"card": card, "part 1": parts[0]} {
-			if strings.Contains(text, line) != c.want {
-				t.Errorf("%s, pickup=%v: the %s carries the account line: %v, want %v\n%s", c.plan, c.pickup, name, !c.want, c.want, text)
+			if n := strings.Count(text, line); (n == 1) != c.want || n > 1 {
+				t.Errorf("%s, pickup=%v: the %s carries the account line %d times, want it: %v\n%s", c.plan, c.pickup, name, n, c.want, text)
 			}
 			if strings.Contains(text, "picks it up") != c.pickup {
 				t.Errorf("%s, pickup=%v: wrong pickup line on the %s", c.plan, c.pickup, name)
@@ -87,6 +88,9 @@ func TestKeysetCardOnTelegram(t *testing.T) {
 	card, keyboard, err := approvalCard(planNotification(t, plan))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(card, ar.LineNoAccount) {
+		t.Errorf("a key set step is bound to its account, but the card says it is not:\n%s", card)
 	}
 	for _, want := range []string{
 		"⚠️ SIGNING KEY CHANGE — approving this makes 1 server(s) ACCEPT a new signing key. Only approve a rotation you started.\nADD key: " + b + "\n",

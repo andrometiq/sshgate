@@ -260,6 +260,9 @@ func TestGrantNeverCoversKeyset(t *testing.T) {
 	listed := *grantListed.StandingGrant
 	listed.Commands = append(slices.Clone(listed.Commands), cmd)
 	grantListed.StandingGrant = &listed
+	for _, g := range []*StandingGrant{&all, &listed} {
+		g.RegistryEntryDigest = route("web-1", fpA).Digest()
+	}
 	if err := grantListed.Validate(); codeOf(err) != CodeReservedVerb {
 		t.Errorf("a grant that lists the verb: %v, want reserved_verb", err)
 	}

@@ -105,7 +105,9 @@ func slcLegacyJobDraft(id int, now time.Time, specs ...st.StepSpec) ap.ApprovalD
 
 func slcGrantDraft(id int, alias string, dur time.Duration, now time.Time) ap.ApprovalDraft {
 	draft := st.GrantDraft(st.ID(id), alias, dur, now)
-	draft.StandingGrant.TrustedHostFingerprint = "SHA256:" + strings.Repeat("A", 43)
+	target := st.Route(alias)
+	target.TrustedHostFingerprint = "SHA256:" + strings.Repeat("A", 43)
+	draft.StandingGrant.TrustedHostFingerprint, draft.StandingGrant.RegistryEntryDigest = target.TrustedHostFingerprint, target.Digest()
 	return draft
 }
 

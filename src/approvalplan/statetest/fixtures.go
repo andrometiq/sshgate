@@ -103,6 +103,7 @@ func GrantDraft(id, alias string, duration time.Duration, now time.Time, command
 		StandingGrant: &ap.StandingGrant{
 			Alias: alias, Scope: scope, Commands: commands, DurationSeconds: int(duration / time.Second),
 			TrustedHostFingerprint: Fingerprint(alias), RegistryEntryDigest: Route(alias).Digest(),
+			ResolvedUser: Route(alias).ResolvedUser,
 		},
 	}
 }

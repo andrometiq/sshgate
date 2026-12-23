@@ -76,6 +76,10 @@ func goldenCases(t *testing.T) []goldenCase {
 	unicodePlan := withReason(t, withSteps(t,
 		signed("echo 'café' \x1b[31mred\x1b[0m \u202Eevil\u202C zero\u200Bwidth \u0430dmin ⟦hidden 0 bytes⟧ \\x41 tab\there")),
 		"Fix the d\u0435ploy \u200Bscript ⟦hidden 0 bytes⟧ ✓ Approve")
+	accountPlan := loadPlan(t, "grant-commands")
+	account := *accountPlan.StandingGrant
+	account.ResolvedUser = "deploy"
+	accountPlan.StandingGrant = &account
 	return []goldenCase{
 		{"write", mustSnapshot(t, loadPlan(t, "write"))},
 		{"mixed-batch", mustSnapshot(t, loadPlan(t, "mixed-batch"))},
@@ -85,6 +89,7 @@ func goldenCases(t *testing.T) []goldenCase {
 		{"revoke", mustSnapshot(t, loadPlan(t, "revoke"))},
 		{"escaped", mustSnapshot(t, loadPlan(t, "escaped"))},
 		{"grant-v2-commands", mustSnapshot(t, loadPlan(t, "grant-commands"))},
+		{"grant-v2-account", mustSnapshot(t, accountPlan)},
 		{"grant-v2-all", mustSnapshot(t, loadPlan(t, "grant-all"))},
 		{"transfer", mustSnapshot(t, loadPlan(t, "transfer"))},
 		{"register-key", mustSnapshot(t, registerPlan)},

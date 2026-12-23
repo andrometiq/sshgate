@@ -598,6 +598,13 @@ test('only an approval that yields v1 envelopes names the account gap', async ()
     const list = await page('pending.js', {pending: [], v2_pending: [row]});
     assert.equal(count(list.nodes.get('list').textContent), want);
   }
+  // A gate update or a revoke is always v1: the review's headlines carry the line.
+  for (const extra of [{}, {pickup_seconds: 60}]) {
+    const row = withKind('command_job', extra);
+    row.review.headlines = ['GATE BINARY UPDATE', noAccount];
+    const p = await page('request.js', row);
+    assert.equal(count(p.nodes.get('integrity').textContent), 1);
+  }
   const v1 = await page('request.js', {status: 'pending', command_details: [{cmd: 'a'}, {cmd: 'b'}], vote_challenge: challenge}, '?id=r_v1');
   assert.equal(count(v1.nodes.get('integrity').textContent), 2);
 });

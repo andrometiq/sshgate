@@ -148,9 +148,24 @@ func TestHeldPair(t *testing.T) {
 	}
 }
 
+func TestGrantAccountIsValidated(t *testing.T) {
+	t.Parallel()
+	for user, ok := range map[string]bool{
+		"": true, "deploy": true, strings.Repeat("a", ap.MaxUserBytes): true,
+		strings.Repeat("a", ap.MaxUserBytes+1): false, "a b": false, "a\nb": false, "<b>": false, "d\u00e9ploy": false,
+	} {
+		d := st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0)
+		d.StandingGrant.ResolvedUser = user
+		if err := d.Validate(); (err == nil) != ok {
+			t.Errorf("account %q: %v, want accepted=%v", user, err, ok)
+		}
+	}
+}
+
 func TestGrantCoverageBindings(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"matching", "fingerprint", "reveal", "admin route", "admin bytes", "outside scope", "sub principal", "principal", "shed"} {
+	for _, name := range []string{"matching", "fingerprint", "reveal", "admin route", "admin bytes", "outside scope", "sub principal", "principal", "shed",
+		"other account", "other address", "no account named", "no account named, other account", "digest of another account"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			gkey := r.grant(st.ID(1), st.PrincipalA, time.Hour)
@@ -176,8 +191,21 @@ func TestGrantCoverageBindings(t *testing.T) {
 				rec.Header.Principal = st.PrincipalB
 			case "shed":
 				g = ap.Shed(g)
+			case "other account":
+				step.Target.ResolvedUser = "root"
+			case "other address":
+				step.Target.ResolvedHost = "other.example.net"
+			case "no account named":
+				g.Payload.Plan.StandingGrant.ResolvedUser = ""
+			case "no account named, other account":
+				g.Payload.Plan.StandingGrant.ResolvedUser = ""
+				step.Target.ResolvedUser = "root"
+			case "digest of another account":
+				step.Target.ResolvedUser = "root"
+				g.Payload.Plan.StandingGrant.RegistryEntryDigest = step.Target.Digest()
 			}
-			if got := ap.GrantCovers(g, rec); got != (name == "matching") {
+			step.RegistryEntryDigest = step.Target.Digest()
+			if got := ap.GrantCovers(g, rec); got != (name == "matching" || name == "no account named") {
 				t.Fatalf("coverage=%v", got)
 			}
 		})

@@ -676,7 +676,12 @@ No text says that nothing ran: a signed step's stderr is not evidence for that.
     (`src/approvalplan/plan.go:150`, `src/sigwire/context.go:146-149`) or through the legacy socket request. v0.3
     clients need these paths, so this slice can't close them.
   - An agent can thus still get an approval for `deploy` and also run it as `root` on the same host, if both
-    accounts trust the signer. The card says so (§3.6). Retiring v1 (F2 of GNK §11) closes it.
+    accounts trust the signer. The card says so (§3.6). A grant for `deploy` auto-signs such a v1 write too.
+    Retiring v1 (F2 of GNK §11) closes both.
+  - In v2 the account is the one the requester's registry names. No signer can check it, so a human must see it: the
+    card of a write shows it, and so does the card of a grant. A grant covers only writes with its registry entry
+    and its account, so after an edit of `servers.json` a human is asked again. A grant from an older client names no
+    account. Its card says so, and only the digest binds it.
 - **Backups** from before the switch bring A back as the active key. Those from before `new` don't hold B.
 
 ## 7. Ruled calls

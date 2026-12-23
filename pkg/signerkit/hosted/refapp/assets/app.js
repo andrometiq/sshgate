@@ -99,6 +99,7 @@ function fact(label, value) {
 }
 
 // A signature without a pickup window is a v1 envelope, which names no account.
+// The review's own headlines carry this line for commands that are always v1.
 const NO_ACCOUNT_TEXT = 'Not bound to one account: the signature is valid for every account of this server that trusts this signer.';
 
 function renderCommand(command, options) {
@@ -320,7 +321,8 @@ function v2CapPresets(maxTTL) {
 
 function v2PickupText(row) {
   if (!row || !Number.isInteger(row.pickup_seconds) || row.pickup_seconds <= 0) {
-    const kind = row && row.review ? row.review.kind : '';
+    const review = (row && row.review) || {};
+    const kind = (review.headlines || []).includes(NO_ACCOUNT_TEXT) ? '' : review.kind;
     return kind === 'command_job' || kind === 'transfer' ? NO_ACCOUNT_TEXT : '';
   }
   const cap = Number.isInteger(row.validity_cap_seconds) && row.validity_cap_seconds > 0 ? row.validity_cap_seconds : 0;

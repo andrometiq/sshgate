@@ -70,7 +70,7 @@ func approvalRefusalBytes(t *testing.T, h *approvalDispatchHarness) [][]byte {
 	return rows
 }
 
-func grantAcceptanceHarness(t *testing.T) *approvalDispatchHarness {
+func grantAcceptanceHarness(t *testing.T, edits ...func(*ap.StandingGrant)) *approvalDispatchHarness {
 	t.Helper()
 	n := &grantSurfaceNotifier{Notifier: lct.NewNotifier(nil), cards: make(chan lc.Notification, 100)}
 	h := newApprovalDispatchHarness(t, true, func(c *lc.Config) {
@@ -79,7 +79,11 @@ func grantAcceptanceHarness(t *testing.T) *approvalDispatchHarness {
 		c.AssistInputBuilder = lct.AssistBuilder{}
 	})
 	draft := st.GrantDraft(st.ID(10), "web-1", time.Hour, st.T0)
-	draft.StandingGrant.TrustedHostFingerprint = approvalDispatchDraft(st.ID(90), ap.CoordinatorExecutor, st.T0, st.Write("true", 60)).CommandJob.Steps[0].Target.TrustedHostFingerprint
+	target := approvalDispatchDraft(st.ID(90), ap.CoordinatorExecutor, st.T0, st.Write("true", 60)).CommandJob.Steps[0].Target
+	draft.StandingGrant.TrustedHostFingerprint, draft.StandingGrant.RegistryEntryDigest = target.TrustedHostFingerprint, target.Digest()
+	for _, edit := range edits {
+		edit(draft.StandingGrant)
+	}
 	approvalResponse(t, aw.KindSubmit, h.socket(t, approvalRequestFrame(t, aw.SubmitRequest{ApprovalProto: 1, Kind: aw.KindSubmit, Draft: draft}), nil), "")
 	synctest.Wait()
 	var card lc.Notification

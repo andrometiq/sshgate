@@ -123,7 +123,8 @@ func BuildGrant(options DraftOptions, target approvalplan.RouteSnapshot, scope a
 	draft := newDraft(options, approvalplan.KindStandingGrant)
 	draft.StandingGrant = &approvalplan.StandingGrant{Alias: target.ServerAlias, Scope: scope,
 		Commands: append([]string(nil), commands...), DurationSeconds: durationSeconds,
-		TrustedHostFingerprint: target.TrustedHostFingerprint, RegistryEntryDigest: target.Digest()}
+		TrustedHostFingerprint: target.TrustedHostFingerprint, RegistryEntryDigest: target.Digest(),
+		ResolvedUser: target.ResolvedUser}
 	return validateDraft(draft)
 }
 

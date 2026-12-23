@@ -104,6 +104,7 @@ type Grant struct {
 	DurationSeconds     int64     `json:"duration_seconds"`
 	Fingerprint         string    `json:"fingerprint,omitempty"`
 	RegistryEntryDigest string    `json:"registry_entry_digest,omitempty"`
+	User                string    `json:"user,omitempty"`
 	AutoSigns           bool      `json:"auto_signs"`
 }
 
@@ -437,6 +438,9 @@ func (b *builder) grant(g *approvalplan.StandingGrant) *Grant {
 	out := &Grant{
 		Alias: b.identity("grant.alias", g.Alias), Scope: string(g.Scope), DurationSeconds: int64(g.DurationSeconds),
 		Fingerprint: b.fingerprint("grant.fingerprint", g.TrustedHostFingerprint), RegistryEntryDigest: g.RegistryEntryDigest, AutoSigns: true,
+	}
+	if g.ResolvedUser != "" {
+		out.User = b.identity("grant.user", g.ResolvedUser)
 	}
 	for i, c := range g.Commands {
 		out.Commands = append(out.Commands, b.command(fmt.Sprintf("exact_allowed_commands[%d]", i), c))

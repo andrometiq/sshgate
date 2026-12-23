@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // Renderer-authored labels and lines. The approvalplan labels are the
@@ -39,9 +40,10 @@ const (
 	// which no longer auto-signs anything (OQ3 (b)).
 	HeadlineGrantLegacy = "⚠️ STANDING GRANT — Older client: this grant will not auto-sign. Each write still asks for approval."
 	headlineKeyset      = "⚠️ SIGNING KEY CHANGE — approving this makes %d server(s) %s. Only approve a rotation you started."
+	lineGrantNoAccount  = "Account: the requester named none. The grant covers only the registry entry with this digest, whatever account that entry holds."
 	keysetCompareLine   = "It must be one of the two keys that --rotate-key printed on the signer's machine."
 	// LineNoAccount stands on every approval of commands or a transfer that
-	// yields v1 envelopes without a pickup window: v1 names no account.
+	// yields v1 envelopes: v1 names no account.
 	LineNoAccount    = "Not bound to one account: the signature is valid for every account of this server that trusts this signer."
 	headlineTransfer = "⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext."
 	headlineRegister = "⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned."
@@ -198,10 +200,17 @@ func headlines(s ReviewSnapshot) []string {
 	case s.Register != nil:
 		out = append(out, headlineRegister)
 	}
-	if s.Legacy && s.Kind.ExecutionApplicable() {
+	if (s.Legacy && s.Kind.ExecutionApplicable()) || slices.ContainsFunc(s.Steps, alwaysV1) {
 		out = append(out, LineNoAccount)
 	}
 	return out
+}
+
+// alwaysV1 reports whether the signer mints a v1 envelope for step even at a
+// pickup. A key set step gets no envelope: its payload names the account.
+func alwaysV1(step Step) bool {
+	version, _ := sigwire.ExpectedEnvelope(renderDisplay(step.Command), true)
+	return step.Route.Signed() && !step.KeysetChange && version == sigwire.EnvelopeV1
 }
 
 // keysetChange parses a step's displayed command.
@@ -385,6 +394,12 @@ func grantItems(g Grant) []Item {
 	}
 	if g.RegistryEntryDigest != "" {
 		head.Notes = append(head.Notes, "Registry entry digest: "+g.RegistryEntryDigest)
+	}
+	switch {
+	case g.User != "":
+		head.Notes = append(head.Notes, "Account: "+g.User)
+	case g.AutoSigns:
+		head.Notes = append(head.Notes, lineGrantNoAccount)
 	}
 	switch g.Scope {
 	case string(approvalplan.GrantScopeAll):
