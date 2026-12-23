@@ -3,13 +3,9 @@ package signerkit
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
-	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 )
 
 const (
@@ -68,18 +64,16 @@ func TestLegacySignRefusesKeyset(t *testing.T) {
 }
 
 // TestCommandSigningRefusesKeysetVerb calls every function that mints command
-// envelopes. The pickup half holds until a pickup is given its key set line.
+// envelopes, on a signer that signs the first verb as a key set change. Only
+// a pickup of key set changes alone may do that.
 func TestCommandSigningRefusesKeysetVerb(t *testing.T) {
 	t.Parallel()
-	key, _ := goldenSignerKey()
-	signer := &countingApprovalSigner{Signer: key}
-	svc, err := New(Config{Signer: signer, Backend: NewMockBackend(), Audit: mustMemAudit(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	d, keys := newRotation(t, RotateKeyNew)
+	svc, signer := keysetService(t, d)
+	change := keys.change(0, "A>AB")
 	at := time.Unix(goldenNowUnix, 0)
-	for _, verb := range keysetVerbs {
-		for _, cmds := range [][]string{{verb}, {"uptime", verb}, {verb, "uptime"}} {
+	for _, verb := range append([]string{change}, keysetVerbs[1:]...) {
+		for _, cmds := range [][]string{{verb}, {"uptime", verb}, {verb, "uptime"}, {change, verb + " "}} {
 			var local []signRequestCmd
 			var hosted []HostedSignCommand
 			for _, cmd := range cmds {
@@ -94,6 +88,9 @@ func TestCommandSigningRefusesKeysetVerb(t *testing.T) {
 				"SignApprovedV":        func() (int, error) { s, err := svc.SignApprovedV(hosted, at, false); return len(s), err },
 				"SignApprovedV pickup": func() (int, error) { s, err := svc.SignApprovedV(hosted, at, true); return len(s), err },
 			} {
+				if strings.HasSuffix(name, "pickup") && len(cmds) == 1 && verb == change {
+					continue // TestKeysetSignsOnlyLegalChanges
+				}
 				if n, err := sign(); err != errKeysetVerb || n != 0 {
 					t.Errorf("%s(%q) = %d signatures, %v", name, cmds, n, err)
 				}
@@ -116,24 +113,4 @@ func mustMemAudit(t *testing.T) *AuditLog {
 	}
 	t.Cleanup(func() { audit.Close() })
 	return audit
-}
-
-// TestApprovedKeysetRecordIsNotSignedAsCommand takes key set records through
-// submit, a human approval and the claim: nothing is signed.
-func TestApprovedKeysetRecordIsNotSignedAsCommand(t *testing.T) {
-	t.Parallel()
-	step := st.StepSpec{Route: ap.RouteSignedAdmin, Command: keysetTestAdd, TTL: 300, Alias: "web-1"}
-	for _, n := range []int{1, 2} {
-		draft := approvalDispatchDraft(st.ID(1), ap.CoordinatorInProcessSync, st.T0, slices.Repeat([]st.StepSpec{step}, n)...)
-		draft.MintAtPickup, draft.CommandJob.StopPolicy = true, ap.StopNever
-		h := newSLCHarness(t, st.T0, nil, nil)
-		summary := h.seedApprovedRecord(t, draft, "aaaaaaaaaaaa", 0)
-		raw, resp := h.claimSocket(t, draft.RequestID, summary.PlanHash)
-		if resp.Claim == nil || resp.Claim.Status != ap.ClaimMaterializationError || resp.Claim.Reason != ap.MintReasonSigningFailed || len(resp.Claim.Signatures) != 0 {
-			t.Errorf("%d steps: claim = %s", n, raw)
-		}
-		if h.signer.calls != 0 {
-			t.Errorf("%d steps: the key signed %d times", n, h.signer.calls)
-		}
-	}
 }

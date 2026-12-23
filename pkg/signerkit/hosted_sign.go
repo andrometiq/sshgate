@@ -61,7 +61,8 @@ func (s *Service) SignApproved(cmds []HostedSignCommand, approvedAt time.Time) (
 }
 
 // SignApprovedV is SignApproved with each envelope version chosen by
-// sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup.
+// sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup. Key set changes
+// get an SSHGATE_KEYSET line instead, at pickup only.
 func (s *Service) SignApprovedV(cmds []HostedSignCommand, at time.Time, pickup bool) ([]HostedSignResult, error) {
 	return s.daemon.signApproved(cmds, at, pickup)
 }
@@ -71,7 +72,20 @@ func (d *Daemon) signApproved(cmds []HostedSignCommand, approvedAt time.Time, pi
 		return nil, errors.New("signerkit: no commands to sign")
 	}
 	if slices.ContainsFunc(cmds, func(c HostedSignCommand) bool { return isKeysetVerb(c.Cmd) }) {
-		return nil, errKeysetVerb
+		// Before custodyMu below: see signKeysetChanges.
+		changes := make([]signRequestCmd, len(cmds))
+		for i, c := range cmds {
+			changes[i] = signRequestCmd{Cmd: c.Cmd, Host: c.HostKeyFP, User: c.User, TTLSec: c.TTLSeconds}
+		}
+		lines, err := d.signKeysetChanges(changes, approvedAt.Unix(), pickup)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]HostedSignResult, len(lines))
+		for i, line := range lines {
+			out[i] = HostedSignResult(line)
+		}
+		return out, nil
 	}
 	ts := approvedAt.Unix()
 	maxSecs := int64(sigwire.MaxSigValidity / time.Second)

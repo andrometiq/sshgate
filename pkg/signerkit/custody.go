@@ -71,7 +71,6 @@ type Operator struct {
 func (d *Daemon) resolveSignerLocked() (crypto.Signer, error) {
 	locked := d.locked
 	reason := d.lockReason
-	rot := d.rotSigner
 
 	if locked {
 		if reason == "" {
@@ -79,8 +78,14 @@ func (d *Daemon) resolveSignerLocked() (crypto.Signer, error) {
 		}
 		return nil, fmt.Errorf("%w: %s", ErrLocked, reason)
 	}
-	if rot != nil {
-		return rot, nil
+	return d.identityLocked()
+}
+
+// identityLocked is resolveSignerLocked without the lock check. Only its public
+// half may be used: signing goes through resolveSignerLocked.
+func (d *Daemon) identityLocked() (crypto.Signer, error) {
+	if d.rotSigner != nil {
+		return d.rotSigner, nil
 	}
 	if d.Signer != nil {
 		return d.Signer, nil
@@ -283,6 +288,17 @@ func (d *Daemon) MaterializeBaseManifest(expectedSignerKeyID, expectedHost strin
 		SignerKeyID: keyID,
 		Envelope:    append([]byte(nil), envelope...),
 	}, nil
+}
+
+// activePublicKey is the key that signs once no Lock is held.
+func (d *Daemon) activePublicKey() (ed25519.PublicKey, error) {
+	d.custodyMu.RLock()
+	defer d.custodyMu.RUnlock()
+	signer, err := d.identityLocked()
+	if err != nil {
+		return nil, err
+	}
+	return exactEd25519PublicKey(signer)
 }
 
 func exactEd25519PublicKey(signer crypto.Signer) (ed25519.PublicKey, error) {

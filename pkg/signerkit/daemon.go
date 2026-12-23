@@ -144,6 +144,9 @@ type Daemon struct {
 	// handleRegisterXferKey fail closed on nil rather than nil-panicking.
 	XferRegistry *XferRegistry
 
+	// signingKeyPath is Config.SigningKeyPath.
+	signingKeyPath string
+
 	// policySink and policyJournal are the dedicated fail-closed authority
 	// plane. Ordinary sign/grant/transfer audit and wire paths never use them.
 	// policyJournal is one owner-only atomic snapshot; nil means the optional
@@ -1525,10 +1528,11 @@ func (d *Daemon) signAt(cmds []signRequestCmd, now int64) ([]signResponseSig, er
 }
 
 // signAtV is signAt with each envelope version chosen by
-// sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup.
+// sigwire.ExpectedEnvelope; pickup is the record's MintAtPickup. Key set changes
+// get an SSHGATE_KEYSET line instead, at pickup only.
 func (d *Daemon) signAtV(cmds []signRequestCmd, now int64, pickup bool) ([]signResponseSig, error) {
 	if slices.ContainsFunc(cmds, func(c signRequestCmd) bool { return isKeysetVerb(c.Cmd) }) {
-		return nil, errKeysetVerb
+		return d.signKeysetChanges(cmds, now, pickup)
 	}
 	out := make([]signResponseSig, len(cmds))
 	for i, c := range cmds {

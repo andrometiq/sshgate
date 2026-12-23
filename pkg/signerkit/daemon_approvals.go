@@ -516,12 +516,13 @@ func transferDigestsLocked(registry *XferRegistry, transfer ap.Transfer) (ap.Xfe
 // the configured limit. Route snapshots remain requester-supplied; transfer
 // keys come only from the signer.
 func (s *Service) ApprovalFreezer(validity time.Duration) lifecycle.Freezer {
-	return approvalFreezer{s.daemon.XferRegistry, validity}
+	return approvalFreezer{s.daemon.XferRegistry, validity, s.CheckKeysetJob}
 }
 
 type approvalFreezer struct {
-	registry *XferRegistry
-	validity time.Duration
+	registry    *XferRegistry
+	validity    time.Duration
+	checkKeyset func(*ap.CommandJob) error
 }
 
 func (f approvalFreezer) Freeze(ctx context.Context, draft ap.ApprovalDraft, principal, sub string, now time.Time) (ap.ApprovalPlanV1, error) {
@@ -529,6 +530,9 @@ func (f approvalFreezer) Freeze(ctx context.Context, draft ap.ApprovalDraft, pri
 		return ap.ApprovalPlanV1{}, err
 	}
 	if err := draft.Validate(); err != nil {
+		return ap.ApprovalPlanV1{}, err
+	}
+	if err := f.checkKeyset(draft.CommandJob); err != nil {
 		return ap.ApprovalPlanV1{}, err
 	}
 	validity := f.validity

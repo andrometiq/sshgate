@@ -41,6 +41,10 @@ type Config struct {
 	// every transfer fails closed at lookup (today's behavior for a daemon with
 	// no registry configured).
 	XferRegistry *XferRegistry
+	// SigningKeyPath is the file that Signer was loaded from. It turns key
+	// rotation on: the files beside it hold the second key, and are read at each
+	// use. Empty, for a signer without a key file, refuses every key set change.
+	SigningKeyPath string
 	// PolicyJournalRoot enables the dedicated local policy authority journal.
 	// Empty preserves compatibility for hosted-only/legacy constructors; the
 	// shipped local front-end always supplies its configured or safe default.
@@ -99,14 +103,15 @@ func New(cfg Config) (*Service, error) {
 		return nil, ErrNoAudit
 	}
 	d := &Daemon{
-		Signer:        cfg.Signer,
-		Backend:       cfg.Backend,
-		NowFunc:       cfg.NowFunc,
-		RedactSalt:    cfg.RedactSalt,
-		RedactRules:   cfg.RedactRules,
-		XferRegistry:  cfg.XferRegistry,
-		lifecycleSink: cfg.Audit,
-		policySink:    cfg.Audit,
+		Signer:         cfg.Signer,
+		Backend:        cfg.Backend,
+		NowFunc:        cfg.NowFunc,
+		RedactSalt:     cfg.RedactSalt,
+		RedactRules:    cfg.RedactRules,
+		XferRegistry:   cfg.XferRegistry,
+		signingKeyPath: cfg.SigningKeyPath,
+		lifecycleSink:  cfg.Audit,
+		policySink:     cfg.Audit,
 	}
 	// The concrete local-audit path (socket daemon: sign/grant/transfer rows)
 	// writes AuditEvents through a *AuditLog, which stays concrete and is NOT

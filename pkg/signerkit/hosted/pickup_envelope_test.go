@@ -303,17 +303,55 @@ func TestHostedPickupRefusals(t *testing.T) {
 	}
 }
 
-// TestHostedKeysetRecordIsNotSignedAsCommand holds until the hosted pickup
-// mints key set lines.
-func TestHostedKeysetRecordIsNotSignedAsCommand(t *testing.T) {
+// TestHostedKeysetPickup claims a key set record over HTTP. A signer with its
+// key files answers with a line that the host's gate accepts, and one without
+// them signs nothing.
+func TestHostedKeysetPickup(t *testing.T) {
 	t.Parallel()
-	f := newSLCHostedFixture(t, false)
-	step := adminStep("SSHGATE_KEYSET seq=0 from=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA= " +
-		"to=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=,QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A=")
-	draft := hostedStepDraft(step, true)
+	keyPath := filepath.Join(t.TempDir(), "gate.key")
+	if err := signerkit.GenerateKeyPair(keyPath, keyPath+".pub"); err != nil {
+		t.Fatal(err)
+	}
+	files, err := signerkit.RotateKeyFiles(keyPath, keyPath+".pub", signerkit.RotateKeyNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := signerkit.LoadKey(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := ap.KeysetChange{From: []ed25519.PublicKey{files.Active}, To: []ed25519.PublicKey{files.Active, files.Other}}
+	draft := hostedStepDraft(adminStep(change.String()), true)
 	draft.Coordinator, draft.CommandJob.StopPolicy, draft.CommandJob.MaxOutputBytes = ap.CoordinatorInProcessSync, ap.StopNever, 0
-	claim := f.approveAndClaim(t, draft, func() { f.clock.Advance(10 * time.Second) })
-	if claim == nil || claim.Status != ap.ClaimMaterializationError || claim.Reason != ap.MintReasonSigningFailed || len(claim.Signatures) != 0 {
+	claimFrom := func(keyPath string) (*slcHostedFixture, *aw.ClaimAnswer) {
+		core, err := signerkit.New(signerkit.Config{Signer: key, Audit: signerkit.NewAppendOnlySink(io.Discard), SigningKeyPath: keyPath})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := newSLCHostedFixture(t, false)
+		f.e.config.Minter = ApprovalV2Minter{Core: core}
+		return f, f.approveAndClaim(t, draft, func() { f.clock.Advance(10 * time.Second) })
+	}
+
+	f, claim := claimFrom(keyPath)
+	if claim == nil || claim.Status != ap.ClaimSignatures || len(claim.Signatures) != 1 {
 		t.Fatalf("claim = %+v", claim)
+	}
+	update, err := keyset.ParseUpdateLine(claim.Signatures[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := keyset.FromLegacyPubKey(files.Active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := draft.CommandJob.Steps[0].Target
+	next, err := keyset.VerifyUpdate(current, update, f.clock.Wall(), []string{target.TrustedHostFingerprint}, target.ResolvedUser)
+	if err != nil || next.Seq != 1 || len(next.Keys) != 2 || !next.Keys[1].Pub.Equal(files.Other) {
+		t.Fatalf("key set = %+v, %v", next, err)
+	}
+
+	if _, claim := claimFrom(""); claim == nil || claim.Status != ap.ClaimMaterializationError || claim.Reason != ap.MintReasonSigningFailed || len(claim.Signatures) != 0 {
+		t.Fatalf("claim without key files = %+v", claim)
 	}
 }
