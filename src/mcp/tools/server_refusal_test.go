@@ -212,8 +212,31 @@ func TestRevokedTextNamesList(t *testing.T) {
 	fx.approvals.claimReason = approvalplan.MintReasonRevoked
 	out, err := fx.runner.Run(context.Background(), syncWrite())
 	want := "Approval request " + out.RequestID + " ended before it ran: a person revoked it or changed the signer's server list. Nothing ran. Do not resubmit; ask the user."
-	if err == nil || !strings.HasSuffix(err.Error(), want) || fx.phased.count() != 0 {
+	if err == nil || !strings.HasSuffix(err.Error(), want) || verdict(out) != tools.VerdictApprovalCanceled || fx.phased.count() != 0 {
 		t.Fatalf("%+v, %v", out, err)
+	}
+}
+
+// A claim answered with materialization_error{revoked} gives approval_canceled
+// (stop_do_not_retry, not retryable) for both run and run_batch.
+func TestRevokedClaimVerdict(t *testing.T) {
+	t.Parallel()
+	fx := newSyncFixture(t)
+	fx.approvals.claimStatus = approvalplan.ClaimMaterializationError
+	fx.approvals.claimReason = approvalplan.MintReasonRevoked
+	out, err := fx.runner.Run(context.Background(), syncWrite())
+	if err == nil || out.Denial == nil || out.Denial.VerdictClass != tools.VerdictApprovalCanceled ||
+		out.Denial.RequiredAction != tools.ActionStopDoNotRetry || out.Denial.Retryable || fx.phased.count() != 0 {
+		t.Errorf("run: %+v, %v", out, err)
+	}
+
+	b := newBatchFixture(t)
+	b.approvals.claimStatus = approvalplan.ClaimMaterializationError
+	b.approvals.claimReason = approvalplan.MintReasonRevoked
+	batch, err := b.runner.RunBatch(context.Background(), batchInput("systemctl restart a"))
+	if err != nil || !batch.Denied || batch.Denial == nil || batch.Denial.VerdictClass != tools.VerdictApprovalCanceled ||
+		batch.Denial.RequiredAction != tools.ActionStopDoNotRetry || batch.Denial.Retryable || len(b.ssh.calls) != 0 {
+		t.Errorf("run_batch: %+v, %v", batch, err)
 	}
 }
 

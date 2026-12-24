@@ -414,7 +414,7 @@ When a command does not run, `run` and `run_batch` return a structured
 | `network_requires_confinement` | Network read requires a working kernel read jail | Escalate: a human runs `~/.sshgate-gate/gate doctor` and restores confinement. |
 | `request_too_large` | Too many steps or command/request bytes exceed approval display limits | Split the work into smaller requests and submit one at a time. |
 | `request_unrenderable` | Command cannot be displayed safely for approval | Restructure the command (e.g. use `transfer` for key material) and resubmit. |
-| `approval_canceled` | Operator canceled the pending request (`/cancel` or `/deny_all`) | Don't resubmit; ask the user why it was canceled. |
+| `approval_canceled` | A person canceled or revoked the request before it ran, or changed the signer's server list | Don't resubmit; ask the user. |
 | `stale_target` | Registry entry changed or became unreadable after the request was built | Check `sshgate.list_servers` (and `executed_ordinals`); confirm with a human before submitting a fresh request. |
 | `executor_unavailable` | Local `sshgate-executor` unavailable, untrusted, unsupported OS, or full | Run synchronously (omit `async`), collect finished jobs via `await_approvals` if full, or ask a human to check `sshgate.status` / `scripts/install-executor.sh`. |
 
