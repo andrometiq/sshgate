@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
@@ -160,20 +161,26 @@ func (e *ApprovalV2Engine) rowCeilingWarning(ctx context.Context) (string, error
 
 func (e *ApprovalV2Engine) reconcile(ctx context.Context) error {
 	e.expireGrants(e.now())
-	var result error
-	rows, err := e.config.Store.DueV2(ctx, e.now().Wall, ap.FlushBatch)
+	var result, damaged error
+	// Damaged rows stay due, so the limit leaves them out.
+	keys, err := e.config.Store.DueKeysV2(ctx, e.now().Wall, ap.FlushBatch+e.damaged.len())
 	if err != nil {
-		// One record that can't be decoded must not hold up what follows.
 		result = approvalReadError(err)
 	}
-	for _, row := range rows {
+	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := e.reconcileRow(ctx, row.Key, false, false); err != nil {
+		if e.damaged.has(key) {
+			continue
+		}
+		if err := e.reconcileRow(ctx, key, false, false); e.isDamaged(key, err) {
+			damaged = err
+		} else if err != nil {
 			result = errors.Join(result, err)
 		}
 	}
+	result = errors.Join(result, damaged) // one for all: each has its own log line
 	list, state, err := e.config.Store.ServerList(ctx, nil)
 	e.noteListTrouble(ctx, err)
 	listChanger := ""
@@ -254,13 +261,16 @@ func (e *ApprovalV2Engine) reclaim(ctx context.Context, key sqlitestore.V2Key, r
 // X5 applies due Clock facts before the final quota count. Pressure candidates
 // are oldest first; every candidate is re-read and judged by Apply in its own tx.
 func (e *ApprovalV2Engine) reclaimForSubmit(ctx context.Context, client string) error {
-	due, err := e.approvalKeys(ctx, `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE next_due_at<=? ORDER BY client_id,sub_principal,request_id`, e.now().Wall.Unix())
+	due, err := e.config.Store.DueKeysV2(ctx, e.now().Wall, -1)
 	if err != nil {
-		return err
+		return approvalReadError(err)
 	}
 	// Complete X5 before selecting history: Clock may create a new decision.
 	for _, key := range due {
-		if err := e.reconcileRow(ctx, key, false, false); err != nil && !isMissingApproval(err) {
+		if e.damaged.has(key) {
+			continue
+		}
+		if err := e.reconcileRow(ctx, key, false, false); err != nil && !isMissingApproval(err) && !e.isDamaged(key, err) {
 			return err
 		}
 	}
@@ -307,30 +317,58 @@ func (e *ApprovalV2Engine) runFlusher(ctx context.Context) {
 	}
 }
 
-func (e *ApprovalV2Engine) isFlushQuarantined(key sqlitestore.V2Key) bool {
-	e.flushQuarantineMu.Lock()
-	defer e.flushQuarantineMu.Unlock()
-	_, ok := e.flushQuarantined[key]
+// keySet remembers rows to pass over. The zero value is empty.
+type keySet struct {
+	mu   sync.Mutex
+	keys map[sqlitestore.V2Key]struct{}
+}
+
+func (s *keySet) has(key sqlitestore.V2Key) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.keys[key]
 	return ok
 }
 
-func (e *ApprovalV2Engine) quarantineFlushKey(key sqlitestore.V2Key) bool {
-	e.flushQuarantineMu.Lock()
-	defer e.flushQuarantineMu.Unlock()
-	if e.flushQuarantined == nil {
-		e.flushQuarantined = make(map[sqlitestore.V2Key]struct{})
-	}
-	if _, exists := e.flushQuarantined[key]; exists {
+// add reports whether key is new.
+func (s *keySet) add(key sqlitestore.V2Key) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.keys[key]; exists {
 		return false
 	}
-	e.flushQuarantined[key] = struct{}{}
+	if s.keys == nil {
+		s.keys = make(map[sqlitestore.V2Key]struct{})
+	}
+	s.keys[key] = struct{}{}
 	return true
 }
 
-func (e *ApprovalV2Engine) flushQuarantineCount() int {
-	e.flushQuarantineMu.Lock()
-	defer e.flushQuarantineMu.Unlock()
-	return len(e.flushQuarantined)
+func (s *keySet) remove(key sqlitestore.V2Key) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.keys, key)
+}
+
+func (s *keySet) len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.keys)
+}
+
+// isDamaged reports whether err says that the row at key can't be read. Such a
+// row is logged once and then passed over by the worker and by submits, so it
+// doesn't hold up the others. It is left as it is: no request can use it, and
+// it keeps counting toward the limits.
+func (e *ApprovalV2Engine) isDamaged(key sqlitestore.V2Key, err error) bool {
+	var coded *ap.CodeError
+	if !errors.As(err, &coded) || coded.Code != ap.CodeRecordCorrupt {
+		return false
+	}
+	if e.damaged.add(key) {
+		e.config.Logger.Printf("damaged approval record skipped: client=%q request=%q: %v. Nothing can be approved or signed from it, and it still counts toward the limits. Restoring the database from a backup repairs it.", key.ClientID, key.RequestID, err)
+	}
+	return true
 }
 
 // Only runFlusher calls this in production. Sink I/O never holds a transaction.
@@ -339,7 +377,7 @@ func (e *ApprovalV2Engine) flushPass(ctx context.Context) bool {
 	if e.config.AuditSink == nil {
 		return true
 	}
-	keys, err := e.config.Store.UnflushedKeysV2(ctx, ap.FlushBatch+e.flushQuarantineCount())
+	keys, err := e.config.Store.UnflushedKeysV2(ctx, ap.FlushBatch+e.flushQuarantine.len())
 	if err != nil {
 		e.config.Logger.Printf("approval flush list: %v", approvalReadError(err))
 		return true
@@ -348,7 +386,7 @@ func (e *ApprovalV2Engine) flushPass(ctx context.Context) bool {
 		if ctx.Err() != nil {
 			return true
 		}
-		if e.isFlushQuarantined(key) {
+		if e.flushQuarantine.has(key) {
 			continue
 		}
 		row, err := e.config.Store.ReadV2(ctx, key)
@@ -360,7 +398,7 @@ func (e *ApprovalV2Engine) flushPass(ctx context.Context) bool {
 				e.config.Logger.Printf("approval flush read: %v", approvalReadError(err))
 				return true
 			}
-			if e.quarantineFlushKey(key) {
+			if e.flushQuarantine.add(key) {
 				e.config.Logger.Printf("approval flush read (quarantined key=%s/%s): %v", key.ClientID, key.RequestID, approvalReadError(err))
 			}
 			continue
@@ -422,7 +460,7 @@ func hostedApprovalMetadata(key sqlitestore.V2Key, h ap.R1Header, event ap.Outbo
 // Cached deadlines belong to the previous settings and cannot select startup work.
 func (e *ApprovalV2Engine) reconcileStartup(ctx context.Context) error {
 	var cursor *sqlitestore.V2Key
-	var result error
+	var result, damaged error
 	futureDated := 0
 	for {
 		rows, err := e.startupRows(ctx, cursor)
@@ -435,8 +473,15 @@ func (e *ApprovalV2Engine) reconcileStartup(ctx context.Context) error {
 			}
 			rec, err := ap.DecodeR1(row.RecordJSON)
 			row.RecordJSON = nil
-			if err != nil || row.Key != (sqlitestore.V2Key{ClientID: rec.Header.Principal, SubPrincipal: rec.Header.SubPrincipal, RequestID: rec.Header.RequestID}) {
-				result = errors.Join(result, &ap.CodeError{Code: ap.CodeRecordCorrupt})
+			if err == nil && row.Key != (sqlitestore.V2Key{ClientID: rec.Header.Principal, SubPrincipal: rec.Header.SubPrincipal, RequestID: rec.Header.RequestID}) {
+				err = &ap.CodeError{Code: ap.CodeRecordCorrupt, Msg: "stored approval key does not match record"}
+			}
+			if err != nil {
+				// Reported once: the next pass is done if there is nothing else.
+				if !e.damaged.has(row.Key) {
+					e.isDamaged(row.Key, err)
+					damaged = err
+				}
 				continue
 			}
 			now := e.now()
@@ -453,7 +498,7 @@ func (e *ApprovalV2Engine) reconcileStartup(ctx context.Context) error {
 		}
 		if len(rows) < ap.FlushBatch {
 			e.setFutureDatedStartup(futureDated)
-			return result
+			return errors.Join(result, damaged)
 		}
 		next := rows[len(rows)-1].Key
 		cursor = &next

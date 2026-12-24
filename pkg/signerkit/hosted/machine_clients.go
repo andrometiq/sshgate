@@ -336,7 +336,10 @@ func (e *ApprovalV2Engine) makeRoom(ctx context.Context, client string, wholeRow
 		return approvalReadError(err)
 	}
 	for _, key := range keys {
-		if err := e.reconcileRow(ctx, key, !wholeRows, wholeRows); err != nil && !isMissingApproval(err) {
+		if e.damaged.has(key) {
+			continue
+		}
+		if err := e.reconcileRow(ctx, key, !wholeRows, wholeRows); err != nil && !isMissingApproval(err) && !e.isDamaged(key, err) {
 			return err
 		}
 		if need, err := needed(); err != nil || !need {
@@ -402,11 +405,11 @@ func (e *ApprovalV2Engine) endRevokedClients(ctx context.Context) error {
 	if e.config.MachineClients == nil {
 		return nil
 	}
-	open, err := e.config.MachineClients.OpenOfRevokedClients(ctx, ap.FlushBatch)
+	open, err := e.config.MachineClients.OpenOfRevokedClients(ctx, ap.FlushBatch+e.damaged.len())
 	if err != nil {
 		return err
 	}
-	var result error
+	var result, damaged error
 	for _, request := range open {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -414,11 +417,18 @@ func (e *ApprovalV2Engine) endRevokedClients(ctx context.Context) error {
 		if request.LegacyID != "" {
 			_, _, err = e.config.MachineClients.CancelLegacy(ctx, request.LegacyID, e.now().Wall, request.By)
 		} else {
+			if e.damaged.has(request.V2) {
+				continue
+			}
 			err = e.endRecord(ctx, request.V2, request.By, "")
+			if e.isDamaged(request.V2, err) {
+				damaged = err
+				continue
+			}
 		}
 		if err != nil && !isMissingApproval(err) {
 			result = errors.Join(result, err)
 		}
 	}
-	return result
+	return errors.Join(result, damaged)
 }

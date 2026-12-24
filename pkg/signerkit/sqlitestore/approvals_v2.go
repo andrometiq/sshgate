@@ -171,7 +171,7 @@ func scanV2(scanner interface{ Scan(...any) error }) (*V2Row, error) {
 		return nil, err
 	}
 	if row.Key != keyV2(rec) {
-		return nil, errors.New("sqlitestore: stored approval key does not match record")
+		return nil, &ap.CodeError{Code: ap.CodeRecordCorrupt, Msg: "stored approval key does not match record"}
 	}
 	row.Record = rec
 	if due.Valid {
@@ -256,8 +256,11 @@ func (s *DB) ListV2(ctx context.Context, client, sub string, cursor *V2Cursor, l
 	return s.queryV2(ctx, query, append(args, limitV2(limit))...)
 }
 
-func (s *DB) DueV2(ctx context.Context, now time.Time, limit int) ([]*V2Row, error) {
-	return s.queryV2(ctx, selectV2+` WHERE next_due_at<=? ORDER BY next_due_at,`+orderV2+` LIMIT ?`, now.Unix(), limitV2(limit))
+// DueKeysV2 returns the keys of the rows whose deadline has come, longest due
+// first, without decoding them: a damaged row must not hide the others. A
+// negative limit returns all.
+func (s *DB) DueKeysV2(ctx context.Context, now time.Time, limit int) ([]V2Key, error) {
+	return s.queryKeysV2(ctx, `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE next_due_at<=? ORDER BY next_due_at,`+orderV2+` LIMIT ?`, now.Unix(), limit)
 }
 
 const unflushedV2Query = selectV2 + ` WHERE audited_complete=0 ORDER BY next_due_at ASC NULLS LAST,` + orderV2 + ` LIMIT ?`
@@ -279,7 +282,11 @@ func (s *DB) UnflushedKeysV2(ctx context.Context, limit int) ([]V2Key, error) {
 	if limit > 4096 {
 		limit = 4096
 	}
-	rows, err := s.db.QueryContext(ctx, unflushedKeysV2Query, limit)
+	return s.queryKeysV2(ctx, unflushedKeysV2Query, limit)
+}
+
+func (s *DB) queryKeysV2(ctx context.Context, query string, args ...any) ([]V2Key, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

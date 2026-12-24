@@ -435,11 +435,12 @@ const (
 
 // OpenOfRevokedClients returns what is still open of revoked clients: v2
 // pending, v2 approved with something left to revoke, and v1 pending. limit is
-// for each kind, so that one that can't be ended doesn't hold up the others.
+// for each kind, so that one that can't be ended doesn't hold up the others. The
+// caller adds the damaged rows it knows, which stay in the answer.
 func (s *DB) OpenOfRevokedClients(ctx context.Context, limit int) ([]RevokedOpen, error) {
 	var open []RevokedOpen
 	for _, query := range []string{revokedPendingV2SQL, revokedLiveV2SQL, revokedPendingV1SQL} {
-		rows, err := s.db.QueryContext(ctx, query, limitV2(limit))
+		rows, err := s.db.QueryContext(ctx, query, limit)
 		if err != nil {
 			return nil, fmt.Errorf("open requests of revoked clients: %w", err)
 		}

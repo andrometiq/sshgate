@@ -32,7 +32,7 @@ type ApprovalV2Store interface {
 	CountV2(context.Context, *sql.Tx) (sqlitestore.V2Counts, error)
 	ReadV2(context.Context, sqlitestore.V2Key) (*sqlitestore.V2Row, error)
 	ListV2(context.Context, string, string, *sqlitestore.V2Cursor, int) ([]*sqlitestore.V2Row, error)
-	DueV2(context.Context, time.Time, int) ([]*sqlitestore.V2Row, error)
+	DueKeysV2(context.Context, time.Time, int) ([]sqlitestore.V2Key, error)
 	UnflushedV2(context.Context, int) ([]*sqlitestore.V2Row, error)
 	UnflushedKeysV2(context.Context, int) ([]sqlitestore.V2Key, error)
 	ServerList(context.Context, *sql.Tx) (serverlist.List, sqlitestore.ListState, error)
@@ -89,8 +89,8 @@ type ApprovalV2Engine struct {
 	running              bool
 	legacyAuditCursor    string
 	listTrouble          string // used only by reconcile
-	flushQuarantineMu    sync.Mutex
-	flushQuarantined     map[sqlitestore.V2Key]struct{}
+	flushQuarantine      keySet // rows that the flusher can't read
+	damaged              keySet // rows that the worker and submits can't read
 	assistContext        context.Context
 	assistCancel         context.CancelFunc
 	assistMu             sync.Mutex     // serializes effect registration with cancellation
@@ -151,8 +151,7 @@ func NewApprovalV2Engine(c ApprovalV2Config) (*ApprovalV2Engine, error) {
 		assistContext: assistContext, assistCancel: assistCancel,
 		config: c, epoch: epoch, epochStart: c.Clock.Wall().UTC().Round(0), writerAdmission: make(chan struct{}, 1), commit: func(tx *sql.Tx) error { return tx.Commit() },
 		waiters: make(map[sqlitestore.V2Key]map[chan struct{}]struct{}), flushNudge: make(chan struct{}, 1),
-		flushQuarantined: make(map[sqlitestore.V2Key]struct{}),
-		newest:           make(map[approvalGrantOwner]sqlitestore.V2Key), grants: make(map[sqlitestore.V2Key]ap.Held),
+		newest: make(map[approvalGrantOwner]sqlitestore.V2Key), grants: make(map[sqlitestore.V2Key]ap.Held),
 	}, nil
 }
 
@@ -219,6 +218,7 @@ func (e *ApprovalV2Engine) transact(ctx context.Context, key sqlitestore.V2Key, 
 	var before *ap.R1
 	if row != nil {
 		before = &row.Record
+		e.damaged.remove(key)
 	}
 	now := e.now()
 	e.expireGrants(now)

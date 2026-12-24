@@ -3,6 +3,8 @@ package hosted
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"log"
 	"strings"
 	"sync"
@@ -156,26 +158,20 @@ func (b *syncLogBuffer) String() string {
 	return b.buf.String()
 }
 
+// noTransactions fails every startup pass and leaves the plain reads working.
+type noTransactions struct{ *sqlitestore.DB }
+
+func (noTransactions) BeginV2(context.Context) (*sql.Tx, error) {
+	return nil, errors.New("no transactions")
+}
+
 func TestApprovalV2RunLogsMetricsAtCadenceWhenStartupFails(t *testing.T) {
 	t.Parallel()
 	e, db, clk := approvalEngineFixture(t, false)
+	e.config.Store = noTransactions{db}
 	var logBuf syncLogBuffer
 	e.config.Logger = log.New(&logBuf, "", 0)
 	e.config.MetricsLogInterval = 5 * time.Minute
-
-	// Seed a corrupt record_json row so reconcileStartup returns CodeRecordCorrupt on every pass.
-	submitApproval(t, e, 1)
-	tx, err := db.BeginV2(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(context.Background(), `UPDATE approvals_v2 SET record_json = '{corrupt'`); err != nil {
-		_ = tx.Rollback()
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

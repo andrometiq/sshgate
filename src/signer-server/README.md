@@ -324,7 +324,15 @@ runs with or without the policy plane. It expires requests, sheds settled
 payloads, flushes durable audit events, logs E59 structured queue metrics
 (`approval queue metrics: ...`) on startup and every 5 minutes (no new HTTP
 endpoint is added), and deletes eligible rows only when maximum age is enabled.
-Shutdown stops and joins it and the advisory pool before closing SQLite. With `--ui`, operators and admins view and act on v2 records via
+Shutdown stops and joins it and the advisory pool before closing SQLite.
+
+A damaged record in the database holds up neither the worker nor new requests.
+It is logged once per start as `damaged approval record skipped`, and the metrics
+line counts them as `damaged=`. Nobody can approve, claim or sign anything from
+such a record, and it keeps its place under the limits. To repair it, stop the
+signer and restore the database from a backup.
+
+With `--ui`, operators and admins view and act on v2 records via
 handle-addressed `/ui/v2/request/{handle}` routes, inspect live approved
 requests on `GET /ui/live` (shown in the "Live approvals" section of
 `pending.html`, backed by SQLite Migration 11 `idx_approvals_v2_live` and
