@@ -384,10 +384,13 @@ func (m approvalMinter) Mint(ctx context.Context, plan ap.ApprovalPlanV1, spec a
 		if registry == nil {
 			return nil, &lifecycle.StaleEnrollmentError{}
 		}
+		list, err := m.daemon.ServerList.List()
+		if err != nil {
+			return nil, err
+		}
 		registry.mu.RLock()
 		defer registry.mu.RUnlock()
-		source, sourceErr := registry.snapshotLocked(transfer.Source.Target.TrustedHostFingerprint)
-		destination, destinationErr := registry.snapshotLocked(transfer.Destination.Target.TrustedHostFingerprint)
+		source, destination, sourceErr, destinationErr := registry.pickBothLocked(list, *transfer, plan.ServerCheck != nil)
 		if sourceErr != nil || destinationErr != nil || source.EntryDigest != transfer.Source.KeyEntryDigest || destination.EntryDigest != transfer.Destination.KeyEntryDigest {
 			return nil, &lifecycle.StaleEnrollmentError{Digests: ap.XferDigests{Source: source.EntryDigest, Destination: destination.EntryDigest}}
 		}
@@ -483,25 +486,28 @@ func (w approvalAuditWriter) WriteApproval(ctx context.Context, metadata ap.Audi
 
 // ApprovalXferDigests reads both enrollments from the same registry generation.
 func (s *Service) ApprovalXferDigests() lifecycle.XferDigests {
-	return approvalXferDigests{s.daemon.XferRegistry}
+	return approvalXferDigests{s.daemon.XferRegistry, s.daemon.ServerList}
 }
 
-type approvalXferDigests struct{ registry *XferRegistry }
+type approvalXferDigests struct {
+	registry *XferRegistry
+	servers  *ServerList
+}
 
-func (d approvalXferDigests) Current(ctx context.Context, transfer ap.Transfer) (ap.XferDigests, error) {
+func (d approvalXferDigests) Current(ctx context.Context, plan ap.ApprovalPlanV1) (ap.XferDigests, error) {
 	if err := ctx.Err(); err != nil {
 		return ap.XferDigests{}, err
 	}
-	if d.registry == nil {
+	if d.registry == nil || plan.Transfer == nil {
 		return ap.XferDigests{}, &lifecycle.StaleEnrollmentError{}
+	}
+	list, err := d.servers.List()
+	if err != nil {
+		return ap.XferDigests{}, err
 	}
 	d.registry.mu.RLock()
 	defer d.registry.mu.RUnlock()
-	return transferDigestsLocked(d.registry, transfer)
-}
-func transferDigestsLocked(registry *XferRegistry, transfer ap.Transfer) (ap.XferDigests, error) {
-	source, sourceErr := registry.snapshotLocked(transfer.Source.Target.TrustedHostFingerprint)
-	destination, destinationErr := registry.snapshotLocked(transfer.Destination.Target.TrustedHostFingerprint)
+	source, destination, sourceErr, destinationErr := d.registry.pickBothLocked(list, *plan.Transfer, plan.ServerCheck != nil)
 	if sourceErr != nil || destinationErr != nil {
 		return ap.XferDigests{}, &lifecycle.StaleEnrollmentError{Digests: ap.XferDigests{Source: source.EntryDigest, Destination: destination.EntryDigest}}
 	}
@@ -539,7 +545,7 @@ func (f approvalFreezer) Freeze(ctx context.Context, draft ap.ApprovalDraft, pri
 		inputs.Validity = min(inputs.Validity, time.Duration(*seconds)*time.Second)
 	}
 	if draft.Transfer != nil {
-		transfer, err := f.freezeTransfer(*draft.Transfer)
+		transfer, err := f.freezeTransfer(servers.List, *draft.Transfer, inputs.ServerCheck != nil)
 		if err != nil {
 			return ap.ApprovalPlanV1{}, err
 		}
@@ -557,19 +563,17 @@ func notEnrolled(end string) error {
 	return &ap.CodeError{Code: ap.CodeInvalidRequest, Field: "transfer." + end, Msg: "server not registered for transfer"}
 }
 
-func (f approvalFreezer) freezeTransfer(transfer ap.Transfer) (*ap.TransferFreezeInputs, error) {
+func (f approvalFreezer) freezeTransfer(list serverlist.List, transfer ap.Transfer, checked bool) (*ap.TransferFreezeInputs, error) {
 	if f.registry == nil {
 		return nil, notEnrolled("source")
 	}
 	f.registry.mu.RLock()
-	source, err := f.registry.snapshotLocked(transfer.Source.Target.TrustedHostFingerprint)
-	if err != nil {
-		f.registry.mu.RUnlock()
+	source, destination, sourceErr, destinationErr := f.registry.pickBothLocked(list, transfer, checked)
+	f.registry.mu.RUnlock()
+	if sourceErr != nil {
 		return nil, notEnrolled("source")
 	}
-	destination, err := f.registry.snapshotLocked(transfer.Destination.Target.TrustedHostFingerprint)
-	f.registry.mu.RUnlock()
-	if err != nil {
+	if destinationErr != nil {
 		return nil, notEnrolled("destination")
 	}
 	id, err := newXferID()
@@ -593,8 +597,8 @@ func (f approvalFreezer) freezeTransfer(transfer ap.Transfer) (*ap.TransferFreez
 		return nil, err
 	}
 	return &ap.TransferFreezeInputs{
-		Source:      ap.TransferKeySnapshot{HostFingerprint: transfer.Source.Target.TrustedHostFingerprint, Label: source.Label, PublicKey: source.IDPub, EntryDigest: source.EntryDigest},
-		Destination: ap.TransferKeySnapshot{HostFingerprint: transfer.Destination.Target.TrustedHostFingerprint, Label: destination.Label, PublicKey: destination.BoxPub, EntryDigest: destination.EntryDigest},
+		Source:      ap.TransferKeySnapshot{HostFingerprint: transfer.Source.Target.TrustedHostFingerprint, Label: source.Label, PublicKey: source.IDPub, EntryDigest: source.EntryDigest, Note: source.Note},
+		Destination: ap.TransferKeySnapshot{HostFingerprint: transfer.Destination.Target.TrustedHostFingerprint, Label: destination.Label, PublicKey: destination.BoxPub, EntryDigest: destination.EntryDigest, Note: destination.Note},
 		TransferID:  id, SendCommand: send, RecvCommand: recv,
 	}, nil
 }
@@ -803,11 +807,10 @@ func approvalPage(engine *lifecycle.Engine, principal string, request aw.ListReq
 // legacyServers is what the server list says about an older request. It is empty
 // while the rule is off, and for a grant, which signs nothing.
 type legacyServers struct {
-	check    *ap.ServerCheck
-	targets  []serverlist.Target
-	replaces []string        // the servers whose transfer keys a registration replaces
-	list     serverlist.List // as it was on arrival
-	holds    func() error    // nil: the list has no say
+	check   *ap.ServerCheck
+	targets []serverlist.Target
+	list    serverlist.List // as it was on arrival
+	holds   func() error    // nil: the list has no say
 }
 
 // lookupServers checks an older request against the server list, before a
@@ -932,7 +935,7 @@ func (d *Daemon) prepareLegacy(ctx context.Context, caller approvalCaller, reque
 	}
 	defer clear(salt[:])
 	submitted := d.now()
-	req := approvalreview.LegacyRequest{Requester: caller.principal, SubmittedAt: submitted, ExpiresAt: submitted.Add(sigwire.ApprovalWindow), Check: servers.check, Replaces: servers.replaces}
+	req := approvalreview.LegacyRequest{Requester: caller.principal, SubmittedAt: submitted, ExpiresAt: submitted.Add(sigwire.ApprovalWindow), Check: servers.check}
 	var inputs []ap.LegacySignInput
 	switch r := request.(type) {
 	case ApprovalRequest:
@@ -944,10 +947,11 @@ func (d *Daemon) prepareLegacy(ctx context.Context, caller approvalCaller, reque
 		req.Grant = &approvalreview.LegacyGrant{Alias: r.Alias, Scope: r.Scope, Commands: slices.Clone(r.Commands), Duration: r.Duration}
 	case TransferApprovalRequest:
 		req.RequestID = r.RequestID
-		req.Transfer = &approvalreview.LegacyTransfer{TransferID: r.XferID, SourceLabel: r.SrcLabel, SourceFingerprint: r.SrcFP, SourcePath: r.SrcPath, DestLabel: r.DestLabel, DestFingerprint: r.DestFP, DestPath: r.DestPath, Mode: r.Mode}
+		req.Transfer = &approvalreview.LegacyTransfer{TransferID: r.XferID, SourceLabel: r.SrcLabel, SourceFingerprint: r.SrcFP, SourcePath: r.SrcPath, DestLabel: r.DestLabel, DestFingerprint: r.DestFP, DestPath: r.DestPath, Mode: r.Mode, KeyNote: r.KeyNote}
 	case RegisterApprovalRequest:
 		req.RequestID = r.RequestID
-		req.Register = &ap.RegisterTransferKey{HostFingerprint: r.HostFP, Label: r.Label, BoxPub: r.BoxPub, IDPub: r.IDPub}
+		req.Register = &ap.RegisterTransferKey{HostFingerprint: r.HostFP, Account: r.Account, Label: r.Label, BoxPub: r.BoxPub, IDPub: r.IDPub}
+		req.Effect = r.Effect
 	default:
 		return nil, nil, errors.New("unsupported legacy approval")
 	}

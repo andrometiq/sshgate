@@ -1,7 +1,7 @@
 === buttons: ✓ Enroll web-1 | ✗ Deny
-=== part 1/1 (1117 bytes)
+=== part 1/1 (1151 bytes)
 🔐 SSHGate approval review — PART 1/1
-Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: e5f6fc33f4b839c0
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: ea754ed6463c5b97
 ENROLL 1 SERVER on your signer's list:
 USES the transfer keys registered earlier for web-1.
 NEW: web-1 · deploy@203.0.113.7:22
@@ -14,14 +14,14 @@ Transfer keys of web-1:
 sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=
 sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=
 On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
-It must print exactly these two keys. If not, tap Deny.
+It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1
 Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
 Program-generated reason (sshgate CLI; requester not authenticated as human):
 │ Server enrollment requested via sshgate CLI
-=== decision card, preparing (1239 bytes)
+=== decision card, preparing (1273 bytes)
 ENROLL 1 SERVER on your signer's list:
 USES the transfer keys registered earlier for web-1.
 NEW: web-1 · deploy@203.0.113.7:22
@@ -34,11 +34,11 @@ Transfer keys of web-1:
 sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=
 sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=
 On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
-It must print exactly these two keys. If not, tap Deny.
+It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every server line.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
-Plan hash: e5f6fc33f4b839c0d43b761eddfea467e7010af1f893e617d14ff035982b422a
+Plan hash: ea754ed6463c5b97cd5d28bb8e3407cc15e295428d87c9a5c2b2a89042fd6ef3
 Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -46,7 +46,7 @@ Contents: enrollment of 1 server(s)
 AI advisory: preparing. Approve appears once it is ready or unavailable.
 
 ENROLL 1 SERVER on your signer's list.
-=== decision card, ready (1256 bytes)
+=== decision card, ready (1290 bytes)
 ENROLL 1 SERVER on your signer's list:
 USES the transfer keys registered earlier for web-1.
 NEW: web-1 · deploy@203.0.113.7:22
@@ -59,11 +59,11 @@ Transfer keys of web-1:
 sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=
 sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=
 On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
-It must print exactly these two keys. If not, tap Deny.
+It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every server line.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
-Plan hash: e5f6fc33f4b839c0d43b761eddfea467e7010af1f893e617d14ff035982b422a
+Plan hash: ea754ed6463c5b97cd5d28bb8e3407cc15e295428d87c9a5c2b2a89042fd6ef3
 Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -75,7 +75,7 @@ ENROLL 1 SERVER on your signer's list.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
-  "plan_hash": "e5f6fc33f4b839c0d43b761eddfea467e7010af1f893e617d14ff035982b422a",
+  "plan_hash": "ea754ed6463c5b97cd5d28bb8e3407cc15e295428d87c9a5c2b2a89042fd6ef3",
   "kind": "enroll_servers",
   "legacy": false,
   "headlines": [
@@ -91,7 +91,7 @@ ENROLL 1 SERVER on your signer's list.
     "sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=",
     "sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=",
     "On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys",
-    "It must print exactly these two keys. If not, tap Deny."
+    "It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1"
   ],
   "requester": "local-uid:0",
   "submitted_at": "2026-10-15T09:30:00Z",

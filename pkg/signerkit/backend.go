@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/approvalreview"
 	"github.com/karthikeyan5/sshgate/src/policywire"
 )
 
@@ -58,6 +59,7 @@ type TransferApprovalRequest struct {
 	DestFP    string
 	DestPath  string
 	Mode      string
+	KeyNote   string // how far the labels can be trusted: an ap.TransferEndpoint.KeyNote
 }
 
 // RegisterApprovalRequest is the unit of work submitted to a Backend's
@@ -66,13 +68,15 @@ type TransferApprovalRequest struct {
 // control that populates the transfer trust anchor; there is deliberately no
 // MCP tool for it, and even this human path always prompts. Label is the
 // display name; BoxPub/IDPub are the canonical PublicText key lines the operator
-// confirms.
+// confirms. Account is empty if the request names none.
 type RegisterApprovalRequest struct {
 	RequestID string
 	HostFP    string
+	Account   string
 	Label     string
 	BoxPub    string
 	IDPub     string
+	Effect    approvalreview.RegisterEffect
 }
 
 // BaseManifestApprovalRequest is the dedicated, always-human-reviewed policy

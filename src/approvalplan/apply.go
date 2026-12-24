@@ -495,7 +495,7 @@ func planMatchesDraft(p ApprovalPlanV1, d ApprovalDraft, now time.Time) error {
 		t := *p.Transfer
 		t.TransferID, t.SendCommand, t.SendCommandSHA256, t.RecvCommand, t.RecvCommandSHA256 = "", "", "", "", ""
 		for _, e := range []*TransferEndpoint{&t.Source, &t.Destination} {
-			e.KeyLabel, e.PublicKey, e.PublicKeySHA256, e.KeyEntryDigest = "", "", "", ""
+			e.KeyLabel, e.PublicKey, e.PublicKeySHA256, e.KeyEntryDigest, e.KeyNote = "", "", "", "", ""
 		}
 		planPart, draftPart = &t, d.Transfer
 	case KindEnrollServers:

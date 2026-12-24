@@ -52,17 +52,17 @@ func (l List) Validate() error {
 	return nil
 }
 
-// Fingerprints returns all host keys of the entries that have fingerprint,
-// sorted. Transfer keys are saved under each of them.
-func Fingerprints(l List, fingerprint string) []string {
-	var out []string
-	for _, e := range l.Entries {
-		if hasKey(e, fingerprint) {
-			out = append(out, e.Fingerprints...)
-		}
+// NameOf is the name of the entry with that host key and account, or "".
+func NameOf(l List, fingerprint, account string) string {
+	for _, e := range matches(l, Target{Fingerprint: fingerprint, Account: account}) {
+		return e.Name
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	return ""
+}
+
+// HasHostKey reports whether any entry has that host key.
+func HasHostKey(l List, fingerprint string) bool {
+	return slices.ContainsFunc(l.Entries, func(e ap.ServerEntry) bool { return hasKey(e, fingerprint) })
 }
 
 // Remove takes the entry with that name off the list. The rule stays as it is.

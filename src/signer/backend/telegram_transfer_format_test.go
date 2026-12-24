@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalreview"
 )
 
 // TestFormatTransferApprovalMessage_LabelsFromRegistry: the banner renders the
@@ -110,5 +112,38 @@ func TestFormatRegisterApprovalMessage(t *testing.T) {
 	msg2 := formatRegisterApprovalMessage(req, 5*time.Minute)
 	if strings.Contains(msg2, "FORGEDKEY") {
 		t.Errorf("malformed key leaked into the register banner\n%s", msg2)
+	}
+}
+
+// Without the review parts this message is all that a person sees, so it says
+// the same about the keys.
+func TestFormatXferKeysOfAccount(t *testing.T) {
+	t.Parallel()
+	const check = "On the server's own console, not over SSH, as "
+	for _, c := range []struct {
+		req        signerkit.RegisterApprovalRequest
+		says, lets []string
+	}{
+		{signerkit.RegisterApprovalRequest{}, []string{"this ADDS a box", "Account: not named by the request\n", check + "the account that ran the command, run: "}, []string{"REPLACES", "deleted", "Your list"}},
+		{signerkit.RegisterApprovalRequest{Account: "root", Effect: approvalreview.RegisterEffect{Replaces: "web-1", SavedAs: "production", Forgets: "old"}},
+			[]string{"this REPLACES the transfer keys of web-1.", "Account: root\n", "Your list has this server as production.", `registered earlier as "old" without an account, are deleted.`, check + "root, run: "}, []string{"ADDS"}},
+		{signerkit.RegisterApprovalRequest{Account: "root\nFORGED", Effect: approvalreview.RegisterEffect{Replaces: "a\nFORGED"}}, []string{"<malformed>"}, []string{"FORGED"}},
+	} {
+		msg := formatRegisterApprovalMessage(c.req, time.Minute)
+		for _, want := range c.says {
+			if !strings.Contains(msg, want) {
+				t.Errorf("no %q in\n%s", want, msg)
+			}
+		}
+		for _, not := range c.lets {
+			if strings.Contains(msg, not) {
+				t.Errorf("%q in\n%s", not, msg)
+			}
+		}
+	}
+	for note, says := range map[string]bool{"": false, ap.KeyNoAccount: true} {
+		if msg := formatTransferApprovalMessage(signerkit.TransferApprovalRequest{KeyNote: note}, time.Minute, [32]byte{}, nil); strings.Contains(msg, "for no account") != says {
+			t.Errorf("note %q:\n%s", note, msg)
+		}
 	}
 }

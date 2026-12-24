@@ -44,21 +44,18 @@ func Enroll(l List, req ap.EnrollServers, keys Keys, recent []Target, open []Ope
 		return ap.EnrollServers{}, List{}, ap.RefuseListUnusable()
 	}
 
-	before := make([]ap.ServerEntry, len(card.Servers))
 	for i, old := range replaced {
+		line := &card.Servers[i]
+		line.Effect = effect(l, card.Servers, i, old)
+		if keys == nil {
+			continue
+		}
+		var was ap.ServerEntry
 		if old >= 0 {
-			before[i] = l.Entries[old]
+			was = l.Entries[old]
 		}
-		card.Servers[i].Effect = effect(l, card.Servers, i, old)
-	}
-	if keys != nil {
-		x := xferCard{after, card.Servers, before, keys, map[string]int{}}
-		if refusal := x.fill(); refusal != nil {
-			return ap.EnrollServers{}, List{}, refusal
-		}
-		if refusal := x.nameServers(); refusal != nil {
-			return ap.EnrollServers{}, List{}, refusal
-		}
+		xferEffect(l, was, *line, keys)
+		line.Effect.XferUnused = unusedKeys(l, card.Servers, *line, keys)
 	}
 	changes := !l.On && req.TurnOn || slices.ContainsFunc(card.Servers, func(line ap.EnrollServer) bool {
 		return line.Effect.XferKeys != "" || line.Effect.Changes[0] != ap.ChangeSame
@@ -214,14 +211,14 @@ func stops(after List, recent []Target) (names []string, more int, misnamed []st
 	seen, seenName := map[server]bool{}, map[string]bool{}
 	for _, t := range recent {
 		s, entries := server{t.Fingerprint, t.Account}, matches(after, t)
+		mismatched, unlisted := misses(after, t, entries)
 		switch {
-		case takenByAnother(after, t.Name, entries):
+		case mismatched:
 			if name := lower(t.Name); !seenName[name] {
 				seenName[name] = true
 				misnamed, misnamedMore = shown(misnamed, misnamedMore, ap.CalledAs(t.Name))
 			}
-		// The removal of a gate stays allowed.
-		case !t.RemovesGate && !seen[s] && len(entries) == 0:
+		case unlisted && !seen[s]:
 			seen[s] = true
 			names, more = shown(names, more, ap.CalledAs(t.Name))
 		}
@@ -294,24 +291,37 @@ func Answer(l List, keys Keys, e ap.ServerEntry) (listed bool, listedAs string, 
 			differs = true
 		}
 	}
-	if keys != nil {
+	// A read-only server's keys are not checked, whoever says that it is one.
+	if keys != nil && !old.ReadOnly {
 		line := ap.EnrollServer{ServerEntry: e, Effect: &ap.EnrollEffect{}}
-		x := xferCard{l, []ap.EnrollServer{line}, []ap.ServerEntry{old}, keys, map[string]int{}}
-		differs = x.fill() != nil || line.Effect.XferKeys != "" || differs
+		xferEffect(l, old, line, keys)
+		differs = differs || line.Effect.XferKeys != ""
 	}
 	return true, listedAs, nameTaken, differs, details
 }
 
 // SameEffect reports whether an enrollment worked out again still changes what
-// its card showed. What stops working and what ends may differ.
+// its card showed. The hints may differ: what stops working, what ends, and the
+// transfer keys that nobody uses.
 func SameEffect(card, now ap.EnrollServers) bool {
 	type decided struct {
 		Servers []ap.EnrollServer
 		TurnOn  bool
 		Checks  string
 	}
-	a, errA := ap.Canonical(decided{card.Servers, card.TurnOn, card.Checks})
-	b, errB := ap.Canonical(decided{now.Servers, now.TurnOn, now.Checks})
+	canonical := func(c ap.EnrollServers) ([]byte, error) {
+		servers := slices.Clone(c.Servers)
+		for i := range servers {
+			if servers[i].Effect != nil {
+				effect := *servers[i].Effect
+				effect.XferUnused = ""
+				servers[i].Effect = &effect
+			}
+		}
+		return ap.Canonical(decided{servers, c.TurnOn, c.Checks})
+	}
+	a, errA := canonical(card)
+	b, errB := canonical(now)
 	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
 
@@ -321,7 +331,7 @@ func SameEffect(card, now ap.EnrollServers) bool {
 func Suspicious(e ap.EnrollEffect) bool {
 	return slices.Contains(e.Changes, ap.ChangeHostKey) || slices.Contains(e.Changes, ap.ChangeRenamed) ||
 		slices.Contains(e.Changes, ap.ChangeHostKeys) || len(e.SharesKeyWith) > 0 || len(e.LooksLike) > 0 ||
-		e.XferKeys == ap.XferReplaces || e.XferKeys == ap.XferDrops || e.XferLabel != "" || e.XferFrom != "" || len(e.XferServers) > 0 ||
+		e.XferKeys == ap.XferReplaces || e.XferKeys == ap.XferDrops ||
 		e.XferKeys != "" && !slices.Contains(e.Changes, ap.ChangeNew)
 }
 

@@ -1,157 +1,100 @@
 package approvalreview
 
 import (
-	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
-	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
-func bringing(line approvalplan.EnrollServers, pair serverlist.XferKeys) approvalplan.EnrollServers {
+func bringing(line approvalplan.EnrollServers, label string) approvalplan.EnrollServers {
+	pair := xferPair(label)
 	line.Servers[0].BoxPub, line.Servers[0].IDPub = pair.BoxPub, pair.IDPub
 	return line
 }
 
-func joined(cards ...approvalplan.EnrollServers) (all approvalplan.EnrollServers) {
-	for _, card := range cards {
-		all.Servers = append(all.Servers, card.Servers...)
-	}
-	return all
-}
-
 func readOnlyEntry(e approvalplan.ServerEntry) approvalplan.ServerEntry { e.ReadOnly = true; return e }
 
-// TestEnrollNamesChangedXferKeys: a card names every server whose transfer keys
-// change, also one that is not on it, and never says NO CHANGE for one. A pair
-// is shown and checked only on the account that it belongs to.
-func TestEnrollNamesChangedXferKeys(t *testing.T) {
+// TestEnrollSaysWhatHappensToXferKeys: a card for two accounts of one machine
+// says of each what happens to its own transfer keys, and has a pair checked on
+// the account that it belongs to.
+func TestEnrollSaysWhatHappensToXferKeys(t *testing.T) {
 	t.Parallel()
-	a, b, c := hostKey("a"), hostKey("b"), hostKey("c")
+	a, b := hostKey("a"), hostKey("b")
 	production, scratch := entry("production", "root", a, b), entry("scratch", "deploy", a, b)
-	theirs, own := xferPair("production"), xferPair("scratch")
-	checkAs := func(account string) string {
-		return "On the same console, as " + account + ", run: ~/.sshgate-gate/gate genkeys"
+	both := []approvalplan.ServerEntry{production, scratch}
+	with := func(req approvalplan.EnrollServers, other approvalplan.ServerEntry) approvalplan.EnrollServers {
+		req.Servers = append(req.Servers, lines(other).Servers...)
+		return req
 	}
+	const other = `Other transfer keys, registered earlier as "scratch" without an account, are deleted.`
 	for name, test := range map[string]struct {
-		list    []approvalplan.ServerEntry
-		req     approvalplan.EnrollServers
-		keys    keyring
-		want    []string // lines on the card, all of them warnings
-		checked []string // accounts that a person runs genkeys as
+		list     []approvalplan.ServerEntry
+		req      approvalplan.EnrollServers
+		keys     keyring
+		warnings []string
+		notes    []string // in the part of scratch
+		checked  []string // accounts that a person runs genkeys as
+		same     bool     // scratch stands under NO CHANGE
 	}{
-		"a listed server loses its keys": {
-			list: []approvalplan.ServerEntry{production}, req: bringing(lines(scratch), own), keys: keyring{a: theirs, b: theirs},
-			want:    []string{"⚠️ REPLACES the transfer keys of production. The new ones come from scratch."},
-			checked: []string{"deploy"},
+		"one brings keys, the other has some": {
+			list: both, req: with(bringing(lines(scratch), "new"), production), keys: keyring{slot(a, "root"): xferPair("p"), slot(b, "root"): xferPair("p")},
+			warnings: []string{"⚠️ ADDS transfer keys for scratch."}, checked: []string{"deploy"},
 		},
-		"the same with both on the card": {
-			list: []approvalplan.ServerEntry{production}, req: joined(bringing(lines(scratch), own), lines(production)), keys: keyring{a: theirs, b: theirs},
-			want:    []string{"⚠️ REPLACES the transfer keys of production. The new ones come from scratch."},
-			checked: []string{"deploy"},
+		"both have one registered earlier": {
+			req: lines(scratch, production), keys: keyring{slot(a, ""): xferPair("scratch"), slot(b, ""): xferPair("production")},
+			notes: []string{"USES the transfer keys registered earlier for scratch."}, checked: []string{"root", "deploy"},
 		},
-		"both lose their keys": {
-			list: []approvalplan.ServerEntry{production, scratch}, req: bringing(lines(scratch), own), keys: keyring{a: theirs, b: theirs},
-			want:    []string{"⚠️ REPLACES the transfer keys of production, scratch. The new ones come from scratch."},
-			checked: []string{"deploy"},
+		"one drops its own": {
+			list: both, req: lines(scratch, production), keys: keyring{slot(a, "deploy"): xferPair("1"), slot(b, "deploy"): xferPair("2"), slot(a, "root"): xferPair("p"), slot(b, "root"): xferPair("p")},
+			warnings: []string{"⚠️ DROPS the transfer keys of scratch: the signer has different pairs for it. Then run: sshgate xfer-rotate scratch"},
 		},
-		"a listed server gets keys": {
-			list: []approvalplan.ServerEntry{production}, req: bringing(lines(scratch), own),
-			want:    []string{"⚠️ ADDS transfer keys for production. They come from scratch."},
-			checked: []string{"deploy"},
+		"own ones are settled, another goes": {
+			list: both, req: with(bringing(lines(production), "new"), scratch),
+			keys:     keyring{slot(a, "deploy"): xferPair("1"), slot(b, "deploy"): xferPair("1"), slot(a, ""): xferPair("scratch")},
+			warnings: []string{"⚠️ ADDS transfer keys for production."}, notes: []string{other}, checked: []string{"root"},
 		},
-		"a listed server brings its first keys": {
-			list: []approvalplan.ServerEntry{scratch}, req: bringing(lines(scratch), own),
-			want: []string{"⚠️ ADDS transfer keys for scratch."}, checked: []string{"deploy"},
+		"own ones are settled": {
+			list: both, req: with(bringing(lines(production), "new"), scratch), keys: keyring{slot(a, "deploy"): xferPair("1"), slot(b, "deploy"): xferPair("1")},
+			warnings: []string{"⚠️ ADDS transfer keys for production."}, checked: []string{"root"}, same: true,
 		},
-		"a listed server loses its keys to a drop": {
-			list: []approvalplan.ServerEntry{entry("production", "root", a)}, req: lines(scratch), keys: keyring{a: theirs, b: own},
-			want: []string{"⚠️ DROPS the transfer keys of production, scratch: the host keys of scratch had different ones. Then run: sshgate xfer-rotate scratch"},
+		"replaces its own, and another goes": {
+			list: both, req: with(bringing(lines(scratch), "new"), production), keys: keyring{slot(a, "deploy"): xferPair("1"), slot(b, ""): xferPair("scratch")},
+			warnings: []string{"⚠️ REPLACES the transfer keys of scratch."}, notes: []string{other}, checked: []string{"deploy"},
 		},
-		"a read-only server can't get new ones": {
-			req: lines(readOnlyEntry(scratch)), keys: keyring{a: theirs, b: own},
-			want: []string{"⚠️ DROPS the transfer keys of scratch: its host keys had different ones."},
-		},
-		"both on the first card, one has keys": {
-			req: lines(scratch, production), keys: keyring{a: theirs},
-			want:    []string{"⚠️ ADDS transfer keys for scratch. They come from production."},
-			checked: []string{"root"},
-		},
-		"both on the first card, both have keys": {
-			req: lines(scratch, production), keys: keyring{a: theirs, b: own},
-			want: []string{
-				"⚠️ DROPS the transfer keys of scratch: its host keys had different ones. Then run: sshgate xfer-rotate scratch",
-				"⚠️ DROPS the transfer keys of production: its host keys had different ones. Then run: sshgate xfer-rotate production",
-			},
-		},
-		"the other account is listed and has keys": {
-			list: []approvalplan.ServerEntry{production}, req: lines(scratch), keys: keyring{a: theirs, b: theirs},
-			want: []string{},
-		},
-		"the other account is listed with fewer host keys": {
-			list: []approvalplan.ServerEntry{entry("production", "root", a)}, req: lines(scratch), keys: keyring{a: theirs},
-			want: []string{"⚠️ ADDS transfer keys for scratch. They come from production."},
-		},
-		"the other account has them under one host key": {
-			list: []approvalplan.ServerEntry{production}, req: lines(scratch), keys: keyring{a: theirs},
-			want: []string{"⚠️ ADDS transfer keys for scratch. They come from production, which now has them under all its host keys."},
-		},
-		"a third account gets them too": {
-			list: []approvalplan.ServerEntry{entry("api", "www", b), production}, req: lines(scratch), keys: keyring{a: theirs},
-			want: []string{"⚠️ ADDS transfer keys for scratch, api. They come from production, which now has them under all its host keys."},
-		},
-		"another account": {
-			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b)}, req: lines(scratch), keys: keyring{a: own, b: own},
-			want: []string{"⚠️ DROPS the transfer keys of scratch: its account changes. Then run: sshgate xfer-rotate scratch"},
-		},
-		"another account, a second one used the same keys": {
-			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b), production}, req: lines(scratch, production), keys: keyring{a: own, b: own},
-			want: []string{"⚠️ DROPS the transfer keys of production, scratch: the account of scratch changes. Then run: sshgate xfer-rotate scratch"},
-		},
-		"another account that takes no writes": {
-			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b)}, req: lines(readOnlyEntry(scratch)), keys: keyring{a: own, b: own},
-			want: []string{"⚠️ DROPS the transfer keys of scratch: its account changes."},
-		},
-		"another account that brings its keys": {
-			list: []approvalplan.ServerEntry{entry("scratch", "old", a, b)}, req: bringing(lines(scratch), own), keys: keyring{a: theirs, b: theirs},
-			want: []string{"⚠️ REPLACES the transfer keys of scratch."}, checked: []string{"deploy"},
-		},
-		"more host keys": {
-			list: []approvalplan.ServerEntry{entry("scratch", "deploy", a)}, req: lines(entry("scratch", "deploy", a, c)), keys: keyring{a: own},
-			want: []string{"⚠️ USES the transfer keys registered earlier for scratch."}, checked: []string{"deploy"},
+		"read-only": {
+			req: lines(readOnlyEntry(scratch), production), keys: keyring{slot(a, "deploy"): xferPair("1"), slot(b, ""): xferPair("scratch")},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := render(t, mustSnapshot(t, enrollPlan(t, listOf(true, test.list...), test.req, test.keys, nil, nil)), unusedAssist())
 			checkTelegramShape(t, r)
-			all := strings.Join(append(slices.Clone(r.parts), r.ready), "\n")
 			var got []string
 			for _, line := range r.view.Headlines {
 				if strings.Contains(line, "transfer keys") && strings.HasPrefix(line, "⚠️ ") {
 					got = append(got, line)
 				}
 			}
-			if strings.Join(got, "\n") != strings.Join(test.want, "\n") {
-				t.Errorf("the card says\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(test.want, "\n"))
+			if !slices.Equal(got, test.warnings) {
+				t.Errorf("the card warns\n%s", strings.Join(got, "\n"))
 			}
-			for _, line := range test.want {
-				if !slices.Contains(r.view.Closing, line) {
-					t.Errorf("the last lines lack %q", line)
+			i := slices.IndexFunc(r.view.Items, func(item Item) bool { return strings.HasSuffix(item.Heading, ": scratch") })
+			part := r.view.Items[i].Notes
+			for _, note := range test.notes {
+				if !slices.Contains(part, note) {
+					t.Errorf("the part lacks %q:\n%s", note, strings.Join(part, "\n"))
 				}
-				if strings.Contains(line, "production") && strings.Contains(all, "NO CHANGE: production") {
-					t.Error("the card says that production doesn't change")
-				}
-				for _, item := range r.view.Items {
-					_, named, _ := strings.Cut(item.Heading, ": ")
-					if about, _, _ := strings.Cut(line, "."); strings.Contains(about, named) && !slices.Contains(item.Notes, line) {
-						t.Errorf("the part of %s lacks %q", named, line)
-					}
-				}
+			}
+			if slices.Contains(part, other) != slices.Contains(test.notes, other) {
+				t.Errorf("the part on another pair that goes:\n%s", strings.Join(part, "\n"))
+			}
+			all := strings.Join(append(slices.Clone(r.parts), r.ready), "\n")
+			if got := strings.Contains(all, "NO CHANGE: scratch"); got != test.same {
+				t.Errorf("NO CHANGE: %v", got)
 			}
 			for _, account := range []string{"root", "deploy"} {
-				if strings.Contains(all, checkAs(account)) != slices.Contains(test.checked, account) {
+				if strings.Contains(all, "On the same console, as "+account+", run: ~/.sshgate-gate/gate genkeys") != slices.Contains(test.checked, account) {
 					t.Errorf("checked as %s: %v", account, !slices.Contains(test.checked, account))
 				}
 			}
@@ -159,44 +102,5 @@ func TestEnrollNamesChangedXferKeys(t *testing.T) {
 				t.Error("keys on the card without a check")
 			}
 		})
-	}
-}
-
-// TestEnrollOtherAccountFirst: if the keys of an account that the signer
-// doesn't know are stored for its machine, a card for another account asks to
-// check them there, which fails. It says what to do, and that works.
-func TestEnrollOtherAccountFirst(t *testing.T) {
-	t.Parallel()
-	a, b := hostKey("a"), hostKey("b")
-	deploy, root := entry("web", "deploy", a, b), entry("web-root", "root", a, b)
-	const advice = `⚠️ USES transfer keys registered earlier as "web-root": web. If "web-root" is another account of the same machine, tap Deny and enroll it first. If you no longer use it, tap Deny and run: sshgate xfer-rotate web`
-	list, keys := listOf(true), keyring{b: xferPair("web-root")}
-	for i, step := range []struct {
-		line   approvalplan.ServerEntry
-		advice bool
-		check  bool // with genkeys, that the card's keys are the account's own
-	}{{deploy, true, true}, {root, false, true}, {deploy, false, false}} {
-		v, err := BuildView(mustSnapshot(t, enrollPlan(t, list, lines(step.line), keys, nil, nil)), unusedAssist())
-		if err != nil {
-			t.Fatal(err)
-		}
-		all := strings.Join(v.Headlines, "\n")
-		if slices.Contains(v.Headlines, advice) != step.advice || slices.Contains(v.Closing, advice) != step.advice || strings.Contains(all, "gate genkeys") != step.check {
-			t.Errorf("card %d:\n%s", i+1, all)
-		}
-		if step.advice {
-			continue // denied
-		}
-		card, after, err := serverlist.Enroll(list, lines(step.line), keys.lookup, nil, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		maps.Copy(keys, serverlist.SavedKeys(card))
-		list = after
-	}
-	// A server's own old name is no other account.
-	r := render(t, mustSnapshot(t, enrollPlan(t, listOf(true, deploy), lines(entry("front", "deploy", a, b)), keyring{a: xferPair("web")}, nil, nil)), unusedAssist())
-	if want := `⚠️ USES transfer keys registered earlier as "web": front.`; !slices.Contains(r.view.Headlines, want) {
-		t.Errorf("no line %q:\n%s", want, strings.Join(r.view.Headlines, "\n"))
 	}
 }

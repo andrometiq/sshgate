@@ -28,6 +28,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/hostkey"
 	"github.com/karthikeyan5/sshgate/src/redact"
 	"github.com/karthikeyan5/sshgate/src/redact/rules"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 	"github.com/karthikeyan5/sshgate/src/xfer"
 )
 
@@ -828,7 +829,7 @@ func TestAddEndings(t *testing.T) {
 			wantTexts(t, out, c.texts)
 			if len(c.cards) == 1 {
 				line := f.signer.cards[0].Servers[0]
-				if keys != (line.BoxPub != "") || keys && (line.BoxPub != added.BoxPub || f.signer.xfer[madeFingerprint("web-1")].IDPub != added.IDPub) {
+				if keys != (line.BoxPub != "") || keys && (line.BoxPub != added.BoxPub || f.signer.xfer[serverlist.XferSlot{Fingerprint: madeFingerprint("web-1"), Account: "deploy"}].IDPub != added.IDPub) {
 					t.Errorf("%s, new keys %v: the card has %q, the signer keeps %+v", c.name, keys, line.BoxPub, f.signer.xfer)
 				}
 			}

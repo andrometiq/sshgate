@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,8 +111,10 @@ type Grant struct {
 
 // TransferEnd is one side of a transfer. Label and PublicKeySHA256 come
 // from the signer's transfer registry; Target and Path from the requester.
+// KeyNote is that of approvalplan.TransferEndpoint.
 type TransferEnd struct {
 	Label           string  `json:"label"`
+	KeyNote         string  `json:"key_note,omitempty"`
 	Fingerprint     string  `json:"fingerprint"`
 	Target          *Route  `json:"target,omitempty"`
 	Path            Display `json:"path"`
@@ -133,9 +136,28 @@ type Transfer struct {
 // Register is a transfer-key enrollment. The keys are public.
 type Register struct {
 	HostFingerprint string `json:"host_fingerprint"`
+	Account         string `json:"account,omitempty"` // empty if the request names none
 	Label           string `json:"label"`
 	BoxPub          string `json:"box_pub"`
 	IDPub           string `json:"id_pub"`
+}
+
+// RegisterEffect is what a registration does to the transfer keys that the
+// signer has.
+type RegisterEffect struct {
+	// Replaces names the server whose transfer keys are replaced.
+	Replaces string `json:"replaces,omitempty"`
+	// SavedAs is the list's name for the server, if the client calls it by
+	// another one and no check of the names says so.
+	SavedAs string `json:"saved_as,omitempty"`
+	// Forgets names other transfer keys without an account that are deleted.
+	Forgets string `json:"forgets,omitempty"`
+}
+
+func (e RegisterEffect) valid(registers bool) bool {
+	return !slices.ContainsFunc([]string{e.Replaces, e.SavedAs, e.Forgets}, func(name string) bool {
+		return name != "" && (!registers || approvalplan.CalledAs(name) != name)
+	})
 }
 
 // ReviewSnapshot is what a surface renders: frozen at freeze, stored as
@@ -162,8 +184,8 @@ type ReviewSnapshot struct {
 	// Check is what the signer's own list says about the servers of any other
 	// request; nil while the signer checks no names.
 	Check *approvalplan.ServerCheck `json:"check,omitempty"`
-	// Replaces names the servers whose transfer keys a registration replaces.
-	Replaces []string `json:"replaces,omitempty"`
+	// RegisterEffect is what the signer says that a registration does.
+	RegisterEffect
 }
 
 // unrenderable is the refusal for a request no surface can display faithfully.
@@ -462,7 +484,7 @@ func (b *builder) grant(g *approvalplan.StandingGrant) *Grant {
 func (b *builder) transfer(t *approvalplan.Transfer) *Transfer {
 	end := func(field string, e approvalplan.TransferEndpoint) TransferEnd {
 		return TransferEnd{
-			Label: b.identity(field+".label", e.KeyLabel), Fingerprint: b.fingerprint(field+".fingerprint", e.Target.TrustedHostFingerprint),
+			Label: b.identity(field+".label", e.KeyLabel), KeyNote: e.KeyNote, Fingerprint: b.fingerprint(field+".fingerprint", e.Target.TrustedHostFingerprint),
 			Target: &Route{
 				Alias: b.identity(field+".alias", e.Target.ServerAlias), User: b.identity(field+".user", e.Target.ResolvedUser), Host: b.host(field+".host", e.Target.ResolvedHost),
 				Port: e.Target.ResolvedPort,
@@ -478,7 +500,8 @@ func (b *builder) transfer(t *approvalplan.Transfer) *Transfer {
 
 func (b *builder) registerOf(r approvalplan.RegisterTransferKey) *Register {
 	return &Register{
-		HostFingerprint: b.fingerprint("register.host_fingerprint", r.HostFingerprint), Label: b.identity("register.label", r.Label),
+		HostFingerprint: b.fingerprint("register.host_fingerprint", r.HostFingerprint),
+		Account:         b.identity("register.account", r.Account), Label: b.identity("register.label", r.Label),
 		BoxPub: b.publicKey("register.box_pub", r.BoxPub, true), IDPub: b.publicKey("register.id_pub", r.IDPub, false),
 	}
 }

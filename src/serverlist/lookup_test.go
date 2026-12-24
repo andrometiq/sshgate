@@ -108,6 +108,41 @@ func TestLookupV1MatchesFingerprintAlone(t *testing.T) {
 	wantRefusal(t, err, ap.RefusalNameMismatch)
 }
 
+// The signature of an older transfer names no account, but the signer picks the
+// transfer keys by it. So the account must be listed all the same.
+func TestLookupTransferNeedsItsAccount(t *testing.T) {
+	t.Parallel()
+	l := listOf(t, server("web", "deploy", 1), server("web-root", "root", 1), server("db", "root", 2))
+	for _, byFingerprint := range []bool{true, false} {
+		for _, c := range []struct{ name, account, refusal string }{
+			{"web", "deploy", ""},
+			{"web-root", "root", ""},
+			{"new", "root", ""},
+			{"web", "www", ap.RefusalNameMismatch},
+			{"db", "www", ap.RefusalNameMismatch},
+			{"new", "www", ap.RefusalNotEnrolled},
+		} {
+			end := target(1, c.name, c.account, 1)
+			end.ByFingerprint, end.TransferKeys = byFingerprint, true
+			_, err := Lookup(l, []Target{end})
+			if c.refusal != "" {
+				wantRefusal(t, err, c.refusal)
+				if card, _, err := Enroll(off(l), turnOn(request(l.Entries[0])), nil, []Target{end}, nil); err != nil || len(card.Misnamed)+len(card.StopsWorking) != 1 {
+					t.Errorf("%s (%s): misnamed %q, stops %q, %v", c.name, c.account, card.Misnamed, card.StopsWorking, err)
+				}
+			} else if err != nil {
+				t.Errorf("%s (%s): %v", c.name, c.account, err)
+			}
+		}
+	}
+	// The account leaves the list while the request is open.
+	end := target(1, "web", "deploy", 1)
+	end.ByFingerprint, end.TransferKeys = true, true
+	check := mustLookup(t, l, end)
+	without, _ := Remove(l, "web")
+	wantRefusal(t, Holds(without, check, []Target{end}), ap.RefusalListChanged)
+}
+
 func TestLookupMismatchBeatsRemoval(t *testing.T) {
 	t.Parallel()
 	l := listOf(t, server("production", "deploy", 1), server("web", "deploy", 2))
@@ -211,6 +246,9 @@ func TestTargets(t *testing.T) {
 	want := func(ordinal int, byFingerprint, removes bool) Target {
 		return Target{Step: ordinal, Name: "web", Account: "deploy", Fingerprint: fp(1), ByFingerprint: byFingerprint, RemovesGate: removes}
 	}
+	end := func(ordinal int, name, account string, key int, byFingerprint bool) Target {
+		return Target{Step: ordinal, Name: name, Account: account, Fingerprint: fp(key), ByFingerprint: byFingerprint, TransferKeys: true}
+	}
 	grant := func(user string) *ap.StandingGrant {
 		return &ap.StandingGrant{Alias: "web", TrustedHostFingerprint: fp(1), ResolvedUser: user}
 	}
@@ -238,8 +276,8 @@ func TestTargets(t *testing.T) {
 		{"key set change", job(step(1, ap.RouteSignedAdmin, keysetCommand())), nil, nil, true, []Target{want(1, false, false)}},
 		{"grant for an account", nil, grant("deploy"), nil, false, []Target{want(0, false, false)}},
 		{"grant without an account", nil, grant(""), nil, true, []Target{{Name: "web", Fingerprint: fp(1), ByFingerprint: true}}},
-		{"transfer at pickup", nil, nil, transfer, true, []Target{want(1, false, false), {Step: 2, Name: "db", Account: "root", Fingerprint: fp(2)}}},
-		{"transfer without pickup", nil, nil, transfer, false, []Target{want(1, true, false), {Step: 2, Name: "db", Account: "root", Fingerprint: fp(2), ByFingerprint: true}}},
+		{"transfer at pickup", nil, nil, transfer, true, []Target{end(1, "web", "deploy", 1, false), end(2, "db", "root", 2, false)}},
+		{"transfer without pickup", nil, nil, transfer, false, []Target{end(1, "web", "deploy", 1, true), end(2, "db", "root", 2, true)}},
 		{"nothing", nil, nil, nil, true, nil},
 	} {
 		if got := Targets(c.job, c.grant, c.transfer, c.pickup); !slices.Equal(got, c.want) {

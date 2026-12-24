@@ -134,16 +134,16 @@ func TestFreezeServersEnrollment(t *testing.T) {
 
 	t.Run("transfer keys", func(t *testing.T) {
 		asked := map[string]bool{}
-		keys := func(fingerprint string) (serverlist.XferKeys, bool) {
+		keys := func(fingerprint, account string) (serverlist.XferKeys, bool) {
 			asked[fingerprint] = true
-			return serverlist.XferKeys{Label: "old-label", BoxPub: "box k1", IDPub: "id k1"}, fingerprint == web.Fingerprints[0]
+			return serverlist.XferKeys{Label: "old-label", BoxPub: "box k1", IDPub: "id k1"}, fingerprint == web.Fingerprints[0] && account == web.Account
 		}
 		var in ap.FreezeInputs
 		if err := FreezeServers(draft, viewOf(false), keys, &in); err != nil {
 			t.Fatal(err)
 		}
 		effect := in.EnrollServers.Servers[0].Effect
-		if !asked[web.Fingerprints[0]] || effect.XferKeys != ap.XferUses || effect.XferLabel != "old-label" || effect.UsesBoxPub != "box k1" {
+		if !asked[web.Fingerprints[0]] || effect.XferKeys != ap.XferUses || effect.UsesBoxPub != "box k1" {
 			t.Fatalf("the card doesn't name the keys in use: %+v", effect)
 		}
 	})
@@ -184,6 +184,15 @@ func TestLocalFreezerAsksTheServerList(t *testing.T) {
 		return service.ApprovalFreezer(time.Hour).Freeze(context.Background(), d, st.PrincipalA, "", st.T0, v)
 	}
 	web, db := listed("web-1", "deploy", "web-1"), listed("db-1", "deploy", "db-1")
+	registry := service.daemon.XferRegistry
+	forAccount := map[serverlist.XferSlot]serverlist.XferKeys{}
+	for _, e := range []ap.ServerEntry{web, db} {
+		keys, _ := registry.keys()(e.Fingerprints[0], "")
+		forAccount[serverlist.XferSlot{Fingerprint: e.Fingerprints[0], Account: e.Account}] = keys
+	}
+	if err := saveKeys(registry, forAccount); err != nil {
+		t.Fatal(err)
+	}
 	plan, err := freeze(transfer, viewOf(true, web, db))
 	if err != nil || plan.ServerCheck == nil || len(plan.ServerCheck.Targets) != 2 {
 		t.Fatalf("plan check %+v, %v", plan.ServerCheck, err)
@@ -201,12 +210,9 @@ func TestLocalFreezerAsksTheServerList(t *testing.T) {
 
 	// The registry says which transfer keys the enrolled host has.
 	enroll := st.EnrollDraft(st.ID(1), st.T0, false, "web-1")
-	fingerprint := enroll.EnrollServers.Servers[0].Fingerprints[0]
-	keys, err := service.daemon.XferRegistry.Snapshot(st.Fingerprint("web-1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := service.daemon.XferRegistry.Register(fingerprint, "web-1", keys.BoxPub, keys.IDPub); err != nil {
+	line := enroll.EnrollServers.Servers[0]
+	keys, _ := registry.keys()(st.Fingerprint("web-1"), "")
+	if err := saveKeys(registry, map[serverlist.XferSlot]serverlist.XferKeys{{Fingerprint: line.Fingerprints[0], Account: line.Account}: keys}); err != nil {
 		t.Fatal(err)
 	}
 	if plan, err = freeze(enroll, lc.ServerView{}); err != nil {
@@ -226,7 +232,7 @@ func TestAnswerServerLookup(t *testing.T) {
 	renamed := web[0].ServerEntry
 	renamed.Name = "production"
 	list := serverlist.List{On: true, Entries: []ap.ServerEntry{renamed}}
-	none := func(string) (serverlist.XferKeys, bool) { return serverlist.XferKeys{}, false }
+	none := func(string, string) (serverlist.XferKeys, bool) { return serverlist.XferKeys{}, false }
 	asked := []aw.ServerQuery{aw.ServerQuery(web[0].ServerEntry), aw.ServerQuery(web[1].ServerEntry)}
 
 	got := AnswerServerLookup(list, none, asked)
@@ -436,7 +442,10 @@ func TestLegacyCardShowsTheServerCheck(t *testing.T) {
 				t.Fatalf("the card doesn't name the server as the list does: %s", text)
 			}
 			if name == "register" {
-				if text := snapshot(legacyServers{check: check(0), replaces: []string{"other-name"}}); !strings.Contains(text, "other-name") {
+				again := register
+				again.Effect.Replaces = "other-name"
+				c.request = again
+				if text := snapshot(legacyServers{check: check(0)}); !strings.Contains(text, "other-name") {
 					t.Fatalf("the card doesn't say whose keys it replaces: %s", text)
 				}
 			}

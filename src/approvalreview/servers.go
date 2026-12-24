@@ -367,9 +367,15 @@ func (b *builder) check(c *approvalplan.ServerCheck) *approvalplan.ServerCheck {
 // validServers checks the signer's own facts about the servers against the
 // request they are for: the lines above rely on them.
 func (s ReviewSnapshot) validServers() bool {
-	if len(s.Replaces) > 0 && s.Register == nil ||
-		slices.ContainsFunc(s.Replaces, func(name string) bool { return name == "" || approvalplan.CalledAs(name) != name }) {
+	if !s.RegisterEffect.valid(s.Register != nil) {
 		return false
+	}
+	if s.Transfer != nil {
+		for _, end := range []TransferEnd{s.Transfer.Source, s.Transfer.Destination} {
+			if !approvalplan.ValidKeyNote(end.KeyNote) || end.KeyNote == approvalplan.KeyNotListed && end.Target == nil {
+				return false
+			}
+		}
 	}
 	if s.Enroll != nil {
 		return s.Check == nil && !s.Legacy && s.Enroll.ValidateCard() == nil

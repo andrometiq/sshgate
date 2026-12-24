@@ -1,10 +1,10 @@
-=== buttons: ✓ CHECK THE WARNINGS: enroll web-1 | ✗ Deny
-=== part 1/1 (925 bytes)
+=== buttons: ✓ Enroll web-1 | ✗ Deny
+=== part 1/1 (911 bytes)
 🔐 SSHGate approval review — PART 1/1
-Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 0615ab0657c92396
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 6c2c9636ab35f16a
 ENROLL 1 SERVER on your signer's list:
-⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1
 OTHER ACCOUNT: web-1 was deploy, becomes root.
+Other transfer keys, registered earlier as "web-1" without an account, are deleted.
 ENTRY: web-1 · root@203.0.113.7:22
 SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
@@ -17,10 +17,10 @@ Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
 Program-generated reason (sshgate CLI; requester not authenticated as human):
 │ Server enrollment requested via sshgate CLI
-=== decision card, preparing (1145 bytes)
+=== decision card, preparing (1033 bytes)
 ENROLL 1 SERVER on your signer's list:
-⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1
 OTHER ACCOUNT: web-1 was deploy, becomes root.
+Other transfer keys, registered earlier as "web-1" without an account, are deleted.
 ENTRY: web-1 · root@203.0.113.7:22
 SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
@@ -30,19 +30,18 @@ Lines marked (DSA) or CERT don't count, unless their key is above.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every server line.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
-Plan hash: 0615ab0657c923964d9f289889b3b985a5a4f6c9c5b58ddb9f5caee70a704305
+Plan hash: 6c2c9636ab35f16a7e9e53f0f7d710cda480025c2ac8c4364a4e15461535211f
 Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
 AI advisory: preparing. Approve appears once it is ready or unavailable.
 
+ENROLL 1 SERVER on your signer's list.
+=== decision card, ready (1050 bytes)
 ENROLL 1 SERVER on your signer's list:
-⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1
-=== decision card, ready (1162 bytes)
-ENROLL 1 SERVER on your signer's list:
-⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1
 OTHER ACCOUNT: web-1 was deploy, becomes root.
+Other transfer keys, registered earlier as "web-1" without an account, are deleted.
 ENTRY: web-1 · root@203.0.113.7:22
 SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
@@ -52,7 +51,7 @@ Lines marked (DSA) or CERT don't count, unless their key is above.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every server line.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
-Plan hash: 0615ab0657c923964d9f289889b3b985a5a4f6c9c5b58ddb9f5caee70a704305
+Plan hash: 6c2c9636ab35f16a7e9e53f0f7d710cda480025c2ac8c4364a4e15461535211f
 Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -60,18 +59,17 @@ Contents: enrollment of 1 server(s)
 AI advisory: unavailable. Approve on your own review. Reason:
 │ not used for enrollment
 
-ENROLL 1 SERVER on your signer's list:
-⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1
+ENROLL 1 SERVER on your signer's list.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
-  "plan_hash": "0615ab0657c923964d9f289889b3b985a5a4f6c9c5b58ddb9f5caee70a704305",
+  "plan_hash": "6c2c9636ab35f16a7e9e53f0f7d710cda480025c2ac8c4364a4e15461535211f",
   "kind": "enroll_servers",
   "legacy": false,
   "headlines": [
     "ENROLL 1 SERVER on your signer's list:",
-    "⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1",
     "OTHER ACCOUNT: web-1 was deploy, becomes root.",
+    "Other transfer keys, registered earlier as \"web-1\" without an account, are deleted.",
     "ENTRY: web-1 · root@203.0.113.7:22",
     "SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g",
     "Check the host keys. On the server's own console, not over SSH, run:",
@@ -91,9 +89,8 @@ ENROLL 1 SERVER on your signer's list:
     "reason": "not used for enrollment"
   },
   "closing": [
-    "ENROLL 1 SERVER on your signer's list:",
-    "⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1"
+    "ENROLL 1 SERVER on your signer's list."
   ],
-  "approve_label": "✓ CHECK THE WARNINGS: enroll web-1",
+  "approve_label": "✓ Enroll web-1",
   "deny_label": "✗ Deny"
 }

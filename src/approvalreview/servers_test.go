@@ -163,9 +163,15 @@ func TestServerCheckMustFit(t *testing.T) {
 		t.Error("an older grant with a check is accepted")
 	}
 	s := mustSnapshot(t, loadPlan(t, "write"))
-	s.Replaces = []string{"web-1"}
+	s.Replaces = "web-1"
 	if s.validServers() {
 		t.Error("a command replaces transfer keys")
+	}
+	s = mustSnapshot(t, loadPlan(t, "transfer"))
+	for note, fits := range map[string]bool{"": true, approvalplan.KeyNotListed: true, approvalplan.KeyNoAccount: true, "fine": false} {
+		if s.Transfer.Source.KeyNote = note; s.validServers() != fits {
+			t.Errorf("key note %q: fits %v", note, !fits)
+		}
 	}
 }
 
@@ -319,7 +325,7 @@ func TestCardUsesListNameEverywhere(t *testing.T) {
 			p.StandingGrant.Alias = evil
 		case p.Transfer != nil:
 			for _, end := range []*approvalplan.TransferEndpoint{&p.Transfer.Source, &p.Transfer.Destination} {
-				end.Target.ServerAlias, end.KeyLabel = evil, evil
+				end.Target.ServerAlias, end.KeyLabel = evil, "production"
 				end.RegistryEntryDigest = end.Target.Digest()
 			}
 		}
@@ -337,7 +343,7 @@ func TestCardUsesListNameEverywhere(t *testing.T) {
 	register := legacyBase()
 	register.Register = &approvalplan.RegisterTransferKey{HostFingerprint: fpWeb, Label: evil}
 	registrationKeys(t, register.Register)
-	register.Check, register.Replaces = checkOf(is), []string{"production"}
+	register.Check, register.Effect.Replaces = checkOf(is), "production"
 	keyset := keysetPlan(t, "Rotate the signing key", keysetTargets(t, 1), addsAKey())
 	for name, s := range map[string]ReviewSnapshot{
 		"write":    mustSnapshot(t, withCheck(t, retarget(loadPlan(t, "write")), stepsOf(is))),
@@ -480,30 +486,72 @@ func TestApproveNamesServer(t *testing.T) {
 	}
 }
 
+// TestTransferNamesItsKeys: the word "registry" stands only behind a name that
+// the signer vouches for. Any other label is one that the key was once
+// registered under.
+func TestTransferNamesItsKeys(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ note, user, label, want string }{
+		{"", "deploy", "web-1", "From: key web-1 (signer registry)"},
+		{approvalplan.KeyNotListed, "root", "web-1", `From: key of account root, not on your list, registered as "web-1"`},
+		{approvalplan.KeyNotListed, "a+b", "web-1", `From: key of account "a+b", not on your list, registered as "web-1"`},
+		{approvalplan.KeyNoAccount, "deploy", `x" (signer registry)`, `From: key registered as "x??(signer?registry)", for no account`},
+	} {
+		p := loadPlan(t, "transfer")
+		p.Transfer.Source.KeyNote, p.Transfer.Source.KeyLabel, p.Transfer.Source.Target.ResolvedUser = c.note, c.label, c.user
+		p.Transfer.Source.RegistryEntryDigest = p.Transfer.Source.Target.Digest()
+		if notes := render(t, mustSnapshot(t, p), readyAssist()).view.Items[0].Notes; !slices.Contains(notes, c.want) {
+			t.Errorf("no line %q in\n%s", c.want, strings.Join(notes, "\n"))
+		}
+	}
+	req := legacyBase()
+	req.Transfer = &LegacyTransfer{TransferID: "x", SourceLabel: "web-1", SourceFingerprint: fpWeb, SourcePath: "/a", DestLabel: "db-1", DestFingerprint: fpWeb, DestPath: "/b", Mode: "0600", KeyNote: approvalplan.KeyNoAccount}
+	notes := render(t, mustLegacy(t, req), readyAssist()).view.Items[0].Notes
+	for _, want := range []string{`From: key registered as "web-1", for no account`, `To: key registered as "db-1", for no account`} {
+		if !slices.Contains(notes, want) {
+			t.Errorf("no line %q in\n%s", want, strings.Join(notes, "\n"))
+		}
+	}
+}
+
 func TestRegisterSaysReplaces(t *testing.T) {
 	t.Parallel()
 	const rest = " These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned."
-	req := legacyBase()
-	req.Register = &approvalplan.RegisterTransferKey{HostFingerprint: fpWeb, Label: "web-1"}
-	registrationKeys(t, req.Register)
+	const adds = "⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor."
+	const check, listed = "On the server's own console, not over SSH, as ", ", run: ~/.sshgate-gate/gate genkeys"
 	for _, c := range []struct {
-		check    *approvalplan.ServerCheck
-		replaces []string
-		want     string
+		golden  string
+		account string
+		check   *approvalplan.ServerCheck
+		effect  RegisterEffect
+		want    string
+		notes   []string
 	}{
-		{nil, nil, "⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor."},
-		{checkOf(checkedAs("web-1")), nil, "⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor."},
-		{checkOf(checkedAs("web-1", "web-1-root")), []string{"web-1", "web-1-root"}, "⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1, web-1-root."},
-		// Without a check the names are the client's words of an earlier day.
-		{nil, []string{"old\nname"}, `⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of "old?x0aname".`},
+		{"", "", nil, RegisterEffect{}, adds, []string{"Account: not named by the request", check + "the account that ran the command" + listed}},
+		{"legacy-register-account", "deploy", checkOf(checkedAs("web-1")), RegisterEffect{}, adds, []string{"Account: deploy", check + "deploy" + listed}},
+		{"legacy-register-replaces", "deploy", checkOf(checkedAs("web-1")), RegisterEffect{Replaces: "web-1", Forgets: "old?one"},
+			"⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1.",
+			[]string{`Other transfer keys, registered earlier as "old?one" without an account, are deleted.`}},
+		{"", "a+b", nil, RegisterEffect{SavedAs: "front-1"}, adds,
+			[]string{`Account: "a+b"`, "Your list has this server as front-1. The keys are saved under that name.", check + `"a+b"` + listed}},
+		// Without a check the name can be the client's words of an earlier day.
+		{"", "", nil, RegisterEffect{Replaces: "old\nname"}, `⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of "old?x0aname".`, nil},
 	} {
-		req.Check, req.Replaces = c.check, c.replaces
+		req := legacyBase()
+		req.Register = &approvalplan.RegisterTransferKey{HostFingerprint: fpWeb, Account: c.account, Label: "web-1"}
+		registrationKeys(t, req.Register)
+		req.Check, req.Effect = c.check, c.effect
 		r := render(t, mustLegacy(t, req), readyAssist())
 		if r.view.Headlines[1] != c.want+rest {
 			t.Errorf("headline %q, want %q", r.view.Headlines[1], c.want+rest)
 		}
-		if c.check != nil && c.replaces != nil {
-			checkGolden(t, "legacy-register-replaces", r.golden())
+		for _, note := range append(c.notes, "It must print exactly these two keys. If not, tap Deny.") {
+			if !slices.Contains(r.view.Items[0].Notes, note) {
+				t.Errorf("no line %q in\n%s", note, strings.Join(r.view.Items[0].Notes, "\n"))
+			}
+		}
+		if c.golden != "" {
+			checkGolden(t, c.golden, r.golden())
 		}
 	}
 }

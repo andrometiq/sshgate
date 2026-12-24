@@ -32,42 +32,46 @@ func (b *builder) fingerprint(field, value string) string {
 	return value
 }
 
-// publicKey identifies the parsed public bytes; only its comment is redacted.
+// publicKeyText is the one form in which genkeys prints the key, so that a
+// person can compare them.
+func publicKeyText(line string, boxKey bool) (string, error) {
+	if boxKey {
+		key, err := xfer.ParseBoxPublicText(line)
+		if err != nil {
+			return "", err
+		}
+		return xfer.BoxPublicText(key), nil
+	}
+	key, err := xfer.ParseIDPublicText(line)
+	if err != nil {
+		return "", err
+	}
+	return xfer.IDPublicText(key), nil
+}
+
+// publicKey shows the parsed key whole; only its comment is redacted.
 func (b *builder) publicKey(field, value string, boxKey bool) string {
 	fields := strings.SplitN(value, " ", 3)
 	if len(fields) < 2 {
 		b.fail(unrenderable(field, "invalid public key"))
 		return ""
 	}
-	line := fields[0] + " " + fields[1]
-	var raw []byte
-	var err error
-	if boxKey {
-		var key *[32]byte
-		key, err = xfer.ParseBoxPublicText(line)
-		if err == nil {
-			raw = key[:]
-		}
-	} else {
-		raw, err = xfer.ParseIDPublicText(line)
-	}
+	shown, err := publicKeyText(fields[0]+" "+fields[1], boxKey)
 	if err != nil {
 		b.fail(unrenderable(field, "invalid transfer public key"))
 		return ""
 	}
-	sum := sha256.Sum256(raw)
-	identity := fields[0] + " SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 	if len(fields) == 3 {
-		identity += " comment="
+		shown += " comment="
 		for _, segment := range b.display(field+".comment", fields[2], neutralizeToken).Segments {
 			if segment.Hidden > 0 {
-				identity += NeutralizeText(approvalplan.HiddenMarker(segment.Hidden, segment.RuleIDs))
+				shown += NeutralizeText(approvalplan.HiddenMarker(segment.Hidden, segment.RuleIDs))
 			} else {
-				identity += segment.Text
+				shown += segment.Text
 			}
 		}
 	}
-	return identity
+	return shown
 }
 
 // host is an identity without "@". The review writes user@host, and an account

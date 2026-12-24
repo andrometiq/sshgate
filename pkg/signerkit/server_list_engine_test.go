@@ -373,7 +373,7 @@ func TestEnrollSavesKeysUnderEveryFingerprint(t *testing.T) {
 		h.approve(1)
 		h.wantOutcome(1, ap.EnrollApplied, "")
 		for _, fp := range two.Fingerprints {
-			h.wantKeys(fp, "app-1", 1)
+			h.wantKeys(fp, "deploy", "app-1", 1)
 		}
 	})
 }
@@ -384,15 +384,15 @@ func TestEnrollKeepsKeysOfOtherAccount(t *testing.T) {
 	root.Fingerprints = []string{legacyFingerprint("web-1"), legacyFingerprint("web-1b")}
 	slices.Sort(root.Fingerprints)
 	withList(t, true, []ap.ServerEntry{root}, func(t *testing.T, h *listHarness) {
-		box, id := keyPair(1)
-		h.must(h.registry.Register(root.Fingerprints[0], root.Name, box, id))
+		h.hold(root, "deploy", 1)
 		web := newServer("web-1")
 		web.Fingerprints, web.Account = root.Fingerprints, "other"
 		h.submit(h.enrollment(1, false, web))
 		h.approve(1)
 		h.wantOutcome(1, ap.EnrollApplied, "")
 		for _, fp := range root.Fingerprints {
-			h.wantKeys(fp, "web-root", 1)
+			h.wantKeys(fp, "deploy", "web-root", 1)
+			h.wantKeys(fp, "other", "", 0)
 		}
 	})
 }
@@ -411,7 +411,7 @@ func TestEnrollOvertakenAppliesNothing(t *testing.T) {
 		if list.Entries[1].Account != "root" {
 			t.Fatalf("list %+v", list)
 		}
-		h.wantKeys(legacyFingerprint("web-1"), "", 0)
+		h.wantKeys(legacyFingerprint("web-1"), "deploy", "", 0)
 		h.wantRepeatedTap(1, "approved")
 		h.wantRepeatedTap(2, lc.DecisionNotApplied)
 		// Only the deciding tap carries it out, not a later one.
@@ -513,9 +513,9 @@ func TestEnrollCrashPoints(t *testing.T) {
 					t.Fatalf("list %+v, %v", list, err)
 				}
 				if c.keys {
-					h.wantKeys(legacyFingerprint("web-1"), "web-1", 1)
+					h.wantKeys(legacyFingerprint("web-1"), "root", "web-1", 1)
 				} else {
-					h.wantKeys(legacyFingerprint("web-1"), "", 0)
+					h.wantKeys(legacyFingerprint("web-1"), "root", "", 0)
 				}
 			})
 		})
@@ -665,7 +665,7 @@ func TestListSurvivesWithoutRecords(t *testing.T) {
 		}
 		h.recover()
 		h.wantListed("web-1")
-		h.wantKeys(legacyFingerprint("web-1"), "web-1", 1)
+		h.wantKeys(legacyFingerprint("web-1"), "deploy", "web-1", 1)
 		if list, _ := h.list.List(); !list.On {
 			t.Fatal("the rule is off")
 		}

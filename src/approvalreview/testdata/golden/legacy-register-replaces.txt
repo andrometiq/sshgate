@@ -1,9 +1,9 @@
-=== buttons: ✓ Approve on web-1 and 1 more (XFER-KEY REGISTER) | ✗ Deny
-=== part 1/1 (907 bytes)
+=== buttons: ✓ Approve on web-1 (XFER-KEY REGISTER) | ✗ Deny
+=== part 1/1 (1093 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
-SERVER: web-1, web-1-root
-⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1, web-1-root. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
+SERVER: web-1
+⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -12,13 +12,17 @@ Program-generated reason (sshgate CLI; requester not authenticated as human):
 │ Transfer-key enrollment requested via sshgate CLI
 
 Transfer-key registration
-Server on your list: web-1, web-1-root
-Host: web-1, web-1-root fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
-Box key: sshgate-xfer-box-x25519 SHA256:7t2IPaCpRRWT3Ao45YP7dw+ifbvtIJwgQE4HXmjE8Mk
-ID key: sshgate-xfer-id-ed25519 SHA256:Vkdap1RjR0wChd9dvyvKtz2mUTWIOem3dIGy6rEHcIw
-=== decision card, preparing (657 bytes)
-SERVER: web-1, web-1-root
-⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1, web-1-root. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
+Server on your list: web-1
+Host: web-1 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
+Account: deploy
+Other transfer keys, registered earlier as "old?one" without an account, are deleted.
+Box key: sshgate-xfer-box-x25519 j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8=
+ID key: sshgate-xfer-id-ed25519 A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=
+On the server's own console, not over SSH, as deploy, run: ~/.sshgate-gate/gate genkeys
+It must print exactly these two keys. If not, tap Deny.
+=== decision card, preparing (621 bytes)
+SERVER: web-1
+⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -29,10 +33,10 @@ Expires: 2026-10-15T09:35:00Z
 Contents: one transfer-key registration
 AI advisory: preparing. Approve appears once it is ready or unavailable.
 
-SERVER: web-1, web-1-root
-=== decision card, ready (909 bytes)
-SERVER: web-1, web-1-root
-⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1, web-1-root. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
+SERVER: web-1
+=== decision card, ready (873 bytes)
+SERVER: web-1
+⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6
@@ -51,15 +55,15 @@ Concerns (by severity):
 Effects:
 │ 1. Restarts nginx; open connections drop.
 
-SERVER: web-1, web-1-root
+SERVER: web-1
 === hosted view, ready
 {
   "request_id": "9f1c2e4a7b",
   "kind": "register_transfer_key",
   "legacy": true,
   "headlines": [
-    "SERVER: web-1, web-1-root",
-    "⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1, web-1-root. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned."
+    "SERVER: web-1",
+    "⚠️ XFER-KEY REGISTER — approving this REPLACES the transfer keys of web-1. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned."
   ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",
@@ -71,10 +75,14 @@ SERVER: web-1, web-1-root
     {
       "heading": "Transfer-key registration",
       "notes": [
-        "Server on your list: web-1, web-1-root",
-        "Host: web-1, web-1-root fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
-        "Box key: sshgate-xfer-box-x25519 SHA256:7t2IPaCpRRWT3Ao45YP7dw+ifbvtIJwgQE4HXmjE8Mk",
-        "ID key: sshgate-xfer-id-ed25519 SHA256:Vkdap1RjR0wChd9dvyvKtz2mUTWIOem3dIGy6rEHcIw"
+        "Server on your list: web-1",
+        "Host: web-1 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
+        "Account: deploy",
+        "Other transfer keys, registered earlier as \"old?one\" without an account, are deleted.",
+        "Box key: sshgate-xfer-box-x25519 j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8=",
+        "ID key: sshgate-xfer-id-ed25519 A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+        "On the server's own console, not over SSH, as deploy, run: ~/.sshgate-gate/gate genkeys",
+        "It must print exactly these two keys. If not, tap Deny."
       ],
       "hidden_bytes": 0
     }
@@ -92,8 +100,8 @@ SERVER: web-1, web-1-root
     ]
   },
   "closing": [
-    "SERVER: web-1, web-1-root"
+    "SERVER: web-1"
   ],
-  "approve_label": "✓ Approve on web-1 and 1 more (XFER-KEY REGISTER)",
+  "approve_label": "✓ Approve on web-1 (XFER-KEY REGISTER)",
   "deny_label": "✗ Deny"
 }

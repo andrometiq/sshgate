@@ -68,21 +68,3 @@ func RefusalMessage(code ap.Code, err error) string {
 	}
 	return string(code)
 }
-
-// keys looks up transfer keys for the server list. It is nil without a
-// registry.
-func (r *XferRegistry) keys() serverlist.Keys {
-	if r == nil {
-		return nil
-	}
-	return func(fingerprint string) (serverlist.XferKeys, bool) {
-		r.mu.RLock()
-		defer r.mu.RUnlock()
-		return r.keysLocked(fingerprint)
-	}
-}
-
-func (r *XferRegistry) keysLocked(fingerprint string) (serverlist.XferKeys, bool) {
-	e, ok := r.servers[fingerprint]
-	return serverlist.XferKeys{Label: e.label, BoxPub: e.boxPub, IDPub: e.idPub}, ok
-}

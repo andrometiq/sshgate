@@ -338,11 +338,6 @@ func TestEachCardIsPlannedAnew(t *testing.T) {
 			"", 1, []string{first32, "s00 +on"}, []string{"This has changed:\n  s32: not done: the list has another server or account under this name."}},
 		{"another login enrolls it by another name", manyHosts(33), nil, false, other(1, listedAs("prod-32", "deploy", "s32")),
 			"", 0, []string{first32, "s00 +on"}, []string{"This has changed:\n  s32: on the list as prod-32\n", "Checks are on: "}},
-		{"the other account of a machine comes along", slices.Concat([]fleetHost{{alias: "a-deploy", keys: []string{"box"}}}, manyHosts(31), []fleetHost{{alias: "z-root", account: "root", keys: []string{"box"}}, {alias: "zz"}}),
-			[]ap.ServerEntry{listedAs("z-root", "root", "box")}, true, func(f *enrollFleet) {
-				old := ownKeys("old")
-				f.signer.xfer[madeFingerprint("box")] = serverlist.XferKeys{Label: "a-deploy", BoxPub: old.BoxPub, IDPub: old.IDPub}
-			}, "", 0, []string{"a-deploy z-root " + enrollNamesOf(manyHosts(30)), "s30 zz"}, []string{"  z-root: to enroll, 1 host key\n", "!This has changed", "!Nothing from this card"}},
 		{"the new server is taken off the list", append(manyHosts(32), fleetHost{alias: "web-1"}), nil, false, during(2, func(f *enrollFleet) { f.signer.drop("web-1") }),
 			"web-1", int(AddedNotDone), []string{"web-1 " + enrollNamesOf(manyHosts(31)), "s31 +on"},
 			[]string{"This has changed:\n  web-1: " + gone, "Not enrolled yet: web-1\n", "To enroll it later: sshgate servers enroll web-1\n"}},
@@ -397,7 +392,7 @@ func TestAddSendsTransferKeysOnce(t *testing.T) {
 			return nil
 		}
 		if len(f.signer.cards) == 1 {
-			f.signer.xfer[madeFingerprint("web-1")] = serverlist.XferKeys{Label: "web-1", BoxPub: rotated.BoxPub, IDPub: rotated.IDPub}
+			f.signer.keep("web-1", "deploy", "web-1", rotated)
 		}
 		return &ap.CodeError{Code: ap.CodeRequestTooLarge, Msg: "too large"}
 	}
@@ -405,7 +400,7 @@ func TestAddSendsTransferKeysOnce(t *testing.T) {
 	if ending != AddedDone || !slices.Equal(f.signer.cardNames(), []string{"web-1", "web-1 +on"}) {
 		t.Fatalf("ending %d, cards %q:\n%s", ending, f.signer.cardNames(), out)
 	}
-	if line := f.signer.cards[1].Servers[0]; line.BoxPub != "" || line.Effect.XferKeys != "" || f.signer.xfer[madeFingerprint("web-1")].BoxPub != rotated.BoxPub {
+	if line := f.signer.cards[1].Servers[0]; line.BoxPub != "" || line.Effect.XferKeys != "" || f.signer.xfer[serverlist.XferSlot{Fingerprint: madeFingerprint("web-1"), Account: "deploy"}].BoxPub != rotated.BoxPub {
 		t.Errorf("the second card has %+v, the signer keeps %+v", line, f.signer.xfer)
 	}
 }
@@ -545,77 +540,20 @@ func TestTurnOnIsSaidOnlyWithItsCard(t *testing.T) {
 	f.wantRun("enroll", 0, []string{"b +on"}, "This turns checks on.\n", "Checks are on: ")
 }
 
-// The signer has one pair of transfer keys for all accounts of a machine.
-func TestAccountsOfOneMachineShareACard(t *testing.T) {
-	t.Parallel()
-	machines := func(n int, accounts ...string) (hosts []fleetHost) {
-		for _, account := range accounts {
-			for i := range n {
-				hosts = append(hosts, fleetHost{alias: fmt.Sprintf("%s-%02d", account, i), account: account, host: fmt.Sprintf("m%02d", i), keys: []string{fmt.Sprintf("m%02d", i)}})
-			}
-		}
-		return hosts
-	}
-	for _, c := range []struct {
-		name     string
-		hosts    []fleetHost
-		most     int // lines that the signer can show
-		together bool
-	}{
-		{"cut at the maximum", machines(20, "deploy", "root"), 32, true},
-		{"halved", machines(10, "deploy", "root"), 11, true},
-		{"halved with three", machines(5, "deploy", "root", "www"), 4, true},
-		{"one machine is too much", machines(3, "deploy", "root", "www"), 2, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			f := newEnrollFleet(t, c.hosts...)
-			for _, h := range c.hosts { // root was added last
-				if h.account == "root" {
-					stored := ownKeys(h.alias)
-					f.signer.xfer[madeFingerprint(h.keys[0])] = serverlist.XferKeys{Label: h.alias, BoxPub: stored.BoxPub, IDPub: stored.IDPub}
-				}
-			}
-			f.signer.answer = func(kind string, _ int) error {
-				if kind == "Submit" && len(f.signer.next.EnrollServers.Servers) > c.most {
-					return &ap.CodeError{Code: ap.CodeRequestTooLarge, Msg: "too large"}
-				}
-				return nil
-			}
-			code, out := f.run("enroll")
-			if code != 0 || !f.signer.list.On || len(f.signer.list.Entries) != len(c.hosts) {
-				t.Fatalf("exit %d, checks %v, %d listed:\n%s", code, f.signer.list.On, len(f.signer.list.Entries), out)
-			}
-			cardOf := map[string]int{}
-			for i, card := range f.signer.cards {
-				for _, line := range card.Servers {
-					if before, ok := cardOf[line.Host]; ok && before != i && c.together {
-						t.Errorf("%s is on cards %d and %d: %q", line.Host, before+1, i+1, f.signer.cardNames())
-					}
-					cardOf[line.Host] = i
-					// A check of root's keys as deploy fails, so an honest person would have to decline.
-					if c.together && line.Effect.XferLabel != "" {
-						t.Errorf("card %d shows the keys of %s as those of %s", i+1, line.Effect.XferLabel, line.Name)
-					}
-				}
-			}
-		})
-	}
-}
-
-// If the keys of a machine are stored under a name that no account has any more,
-// the signer can't tell whose they are. What it advises then must lead to an end.
-func TestKeysOfNobodyKnownAreClaimedAlone(t *testing.T) {
+// The accounts of a machine have their own gates and their own keys, so they
+// need no order, also if the signer has a pair that it knows no account for.
+func TestEnrollAccountsOfOneMachine(t *testing.T) {
 	t.Parallel()
 	f := newEnrollFleet(t, fleetHost{alias: "web", keys: []string{"box"}}, fleetHost{alias: "web-root", account: "root", keys: []string{"box"}}, fleetHost{alias: "db"})
-	stored := ownKeys("web")
-	f.signer.xfer[madeFingerprint("box")] = serverlist.XferKeys{Label: "old", BoxPub: stored.BoxPub, IDPub: stored.IDPub}
-	f.wantRun("enroll", 1, []string{"db web web-root +on"}, "web, web-root have the same host key, and the signer can't tell whose transfer keys it has for it. Enroll only the one they belong to, then the other.", "Checks are still off.")
-	if code, out := f.run("enroll", "web"); code != 0 {
-		t.Fatalf("exit %d:\n%s", code, out)
+	f.signer.keep("box", "", "old", ownKeys("old"))
+	f.signer.keep("box", "root", "web-root", ownKeys("web-root"))
+	f.wantRun("enroll", 0, []string{"db web web-root +on"}, "Checks are on: ")
+	for i, want := range []string{"", "", ap.XferUses} {
+		if got := f.signer.cards[0].Servers[i].Effect.XferKeys; got != want {
+			t.Errorf("line %d: %q, want %q", i+1, got, want)
+		}
 	}
-	f.wantRun("enroll", 0, []string{"db web-root +on"}, "Checks are on: ")
-	if got := f.signer.xfer[madeFingerprint("box")]; got.Label != "web" || got.BoxPub != stored.BoxPub {
-		t.Errorf("the signer keeps %+v", got)
+	if len(f.signer.xfer) != 2 {
+		t.Errorf("the signer keeps %+v", f.signer.xfer)
 	}
 }

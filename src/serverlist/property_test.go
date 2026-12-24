@@ -68,6 +68,7 @@ func randomTargets(r *rand.Rand, l List) []Target {
 		}
 		t.ByFingerprint = r.IntN(3) == 0
 		t.RemovesGate = r.IntN(6) == 0
+		t.TransferKeys = !t.RemovesGate && r.IntN(4) == 0
 		out[i] = t
 	}
 	return out
@@ -105,10 +106,20 @@ func randomRequest(r *rand.Rand, l List) ap.EnrollServers {
 	return req
 }
 
-func randomStore(r *rand.Rand) store {
+// randomStore has some pairs of accounts and some without. Half of them belong
+// to a server on the list.
+func randomStore(r *rand.Rand, l List) store {
 	s := store{}
-	for range r.IntN(4) {
-		s[fp(r.IntN(poolKeys))] = pair(pick(r, append(poolNames, poolStrange...)), r.IntN(2))
+	for range r.IntN(16) {
+		slot, name := of(pick(r, poolAccounts), r.IntN(poolKeys)), pick(r, append(poolNames, poolStrange...))
+		if len(l.Entries) > 0 && r.IntN(2) == 0 {
+			e := l.Entries[r.IntN(len(l.Entries))]
+			slot, name = XferSlot{e.Fingerprints[r.IntN(len(e.Fingerprints))], e.Account}, e.Name
+		}
+		if r.IntN(2) == 0 {
+			slot.Account = ""
+		}
+		s[slot] = pair(name, r.IntN(2))
 	}
 	return s
 }
@@ -132,6 +143,9 @@ func oracleMatches(l List, t Target) (out []ap.ServerEntry) {
 // which it equates with k.
 func oracleRefuses(l List, t Target) string {
 	matching := oracleMatches(l, t)
+	if t.TransferKeys && !slices.ContainsFunc(matching, func(e ap.ServerEntry) bool { return e.Account == t.Account }) {
+		matching = nil
+	}
 	isMatch := func(e ap.ServerEntry) bool {
 		return slices.ContainsFunc(matching, func(m ap.ServerEntry) bool { return m.Name == e.Name })
 	}
@@ -257,10 +271,12 @@ func TestPropertyLookupNamesEveryMatch(t *testing.T) {
 func TestPropertyListStaysValid(t *testing.T) {
 	t.Parallel()
 	r, counts := rand.New(rand.NewPCG(3, 4)), map[string]int{}
-	l, there := randomList(r), randomStore(r)
+	l := randomList(r)
+	there := randomStore(r, l)
 	for i := range rounds {
-		if i%20 == 0 {
-			l, there = randomList(r), randomStore(r)
+		if i%4 == 0 {
+			l = randomList(r)
+			there = randomStore(r, l)
 		}
 		before := snapshot(l)
 		if r.IntN(4) == 0 {
@@ -347,22 +363,9 @@ func TestPropertyListStaysValid(t *testing.T) {
 		was := maps.Clone(there)
 		there.save(card)
 		checkXferKeys(t, counts, l, after, card, was, there)
-		// Once applied, the client learns that there is nothing left to do. The
-		// exception can't come from real gates: one account brings the very keys
-		// that another one has already, under the name of no server with that host
-		// key.
+		// Once applied, the client learns that there is nothing left to do.
 		for _, line := range card.Servers {
 			listed, listedAs, taken, differs, details := Answer(after, there.keys, line.ServerEntry)
-			if differs && line.Effect.XferKeys == "" && slices.ContainsFunc(line.Fingerprints, func(f string) bool {
-				k, ok := there[f]
-				return ok && !slices.ContainsFunc(after.Entries, func(e ap.ServerEntry) bool {
-					return strings.EqualFold(e.Name, k.Label) && slices.Contains(e.Fingerprints, f)
-				}) &&
-					slices.ContainsFunc(card.Servers, func(o ap.EnrollServer) bool { return o.BoxPub == k.BoxPub && o.IDPub == k.IDPub })
-			}) {
-				counts["brought keys of no known server"]++
-				continue
-			}
 			if !listed || listedAs != "" || taken || details || differs {
 				t.Fatalf("%s after its approval: %v, %q, %v, %v, %v\nlist %+v\ncard %s\nkeys %v\nthen %v", line.Name, listed, listedAs, taken, differs, details, l, asJSON(t, card), was, there)
 			}
@@ -379,16 +382,12 @@ func TestPropertyListStaysValid(t *testing.T) {
 		}
 		l = after
 	}
-	atLeast(t, counts, rounds/50, "removed", "refused", "enrolled", "changed by its line", "claimed", "left to another account")
-	atLeast(t, counts, rounds/200, "changed by another line, on the card", "changed by another line, not on the card", "split and not touched", "taken from another account")
-	atLeast(t, counts, rounds/200, "other account, old keys dropped", "other account, brings its keys")
+	atLeast(t, counts, rounds/50, "removed", "refused", "enrolled", ap.XferAdds, ap.XferReplaces, ap.XferUses, "settled", "forgets")
+	atLeast(t, counts, rounds/200, ap.XferDrops, "forgets another account's", "only a hint")
 }
 
-func pairOf(k XferKeys) XferKeys { k.Label = ""; return k }
-
 // checkLineOrder: a card says and leaves the same in whatever order its lines
-// come. Only this may differ: which of several lines that leave the same keys
-// names a server that gets them, and whose name such keys are saved under.
+// come.
 func checkLineOrder(t *testing.T, r *rand.Rand, l List, req ap.EnrollServers, there store, card ap.EnrollServers, err error) {
 	t.Helper()
 	shuffled := req
@@ -398,65 +397,37 @@ func checkLineOrder(t *testing.T, r *rand.Rand, l List, req ap.EnrollServers, th
 	})
 	other, _, errOther := Enroll(l, shuffled, there.keys, nil, nil)
 	if (err == nil) != (errOther == nil) {
-		// Two gates never have the same pair. If it is stored under two names, two
-		// lines can take it from different servers, and the last one decides.
-		names := map[XferKeys][]string{}
-		for _, k := range there {
-			names[pairOf(k)] = append(names[pairOf(k)], strings.ToLower(k.Label))
-		}
-		for _, of := range names {
-			slices.Sort(of)
-			if len(slices.Compact(of)) > 1 {
-				return
-			}
-		}
 		t.Fatalf("list %+v\nkeys %v\nrequest %s: %v\nin another order %s: %v", l, there, asJSON(t, req), err, asJSON(t, shuffled), errOther)
 	}
 	type says struct {
 		Lines map[string]ap.EnrollEffect
-		Named []string
 		Then  store
 	}
-	of := func(card ap.EnrollServers) says {
-		out := says{map[string]ap.EnrollEffect{}, nil, maps.Clone(there)}
+	then := func(card ap.EnrollServers) says {
+		out := says{map[string]ap.EnrollEffect{}, maps.Clone(there)}
 		out.Then.save(card)
 		for _, line := range card.Servers {
 			e := *line.Effect
-			out.Named = append(out.Named, e.XferServers...)
-			if e.XferFrom != "" {
-				out.Named = append(out.Named, line.Name)
-				e.XferKeys, e.XferFrom, e.UsesBoxPub, e.UsesIDPub = "", "", "", ""
-			}
-			e.SharesKeyWith, e.LooksLike, e.XferServers = slices.Sorted(slices.Values(e.SharesKeyWith)), slices.Sorted(slices.Values(e.LooksLike)), nil
+			e.SharesKeyWith, e.LooksLike = slices.Sorted(slices.Values(e.SharesKeyWith)), slices.Sorted(slices.Values(e.LooksLike))
 			out.Lines[line.Name] = e
 		}
-		for f, k := range out.Then {
-			out.Then[f] = pairOf(k)
-		}
-		slices.Sort(out.Named)
-		out.Named = slices.Compact(out.Named)
 		return out
 	}
-	if a, b := of(card), of(other); !reflect.DeepEqual(a, b) {
+	if a, b := then(card), then(other); !reflect.DeepEqual(a, b) {
 		t.Fatalf("list %+v\nkeys %v\nthe card says %+v\nin another order %+v", l, there, a, b)
 	}
 }
 
-// All accounts of a machine can be enrolled on one card, whatever the list and
-// the store knew of its host keys, and a person who runs genkeys where the card
-// says so finds the keys that it shows. A card for one account alone can show
-// another's keys only if the signer doesn't know that account, and says as what
-// they were registered. If that one is enrolled first, the keys are right.
+// All accounts of a machine can be enrolled on one card, or in any order one
+// after the other, whatever the list and the store knew of its host keys. Both
+// ways end with the same list and the same pair for each account.
 func TestPropertyOneMachineCanBeEnrolled(t *testing.T) {
 	t.Parallel()
 	r, counts := rand.New(rand.NewPCG(7, 8)), map[string]int{}
 	accounts := []string{"deploy", "root", "www"}
 	for range rounds {
-		// Account i is server-i, and its gate has pair i. Some servers had another
-		// account when they were enrolled, whose gate has pair 10+i.
 		n, keys := 1+r.IntN(len(accounts)), 1+r.IntN(3)
 		machine, l, there := make([]ap.ServerEntry, n), List{On: true}, store{}
-		gate := seq(n)
 		for i := range machine {
 			machine[i] = server("server-"+strconv.Itoa(i), accounts[i], seq(keys)...)
 			if r.IntN(2) == 0 {
@@ -464,63 +435,169 @@ func TestPropertyOneMachineCanBeEnrolled(t *testing.T) {
 				known.Fingerprints = known.Fingerprints[:1+r.IntN(keys)]
 				if r.IntN(3) == 0 {
 					known.Account = "old-" + accounts[i]
-					gate[i] += 10
 				}
 				l = listAdd(l, known)
 			}
 		}
 		for _, f := range machine[0].Fingerprints {
-			if i := r.IntN(n + 1); i < n {
-				there[f] = pair(machine[i].Name, gate[i])
+			if r.IntN(3) > 0 {
+				there[XferSlot{f, ""}] = pair("server-"+strconv.Itoa(r.IntN(len(accounts))), r.IntN(2))
+			}
+			for _, e := range machine {
+				if r.IntN(4) == 0 {
+					there[XferSlot{f, e.Account}] = pair(e.Name, r.IntN(2))
+				}
 			}
 		}
-		at := func(name string) int {
-			return slices.IndexFunc(machine, func(e ap.ServerEntry) bool { return e.Name == name })
-		}
-		var check func(ap.EnrollServers) bool
-		check = func(req ap.EnrollServers) bool {
-			card, after, err := Enroll(l, req, there.keys, nil, nil)
+		enroll := func(l List, there store, lines ...ap.ServerEntry) (List, store) {
+			card, after, err := Enroll(l, request(lines...), there.keys, nil, nil)
 			if err != nil {
-				return strings.Contains(err.Error(), "exactly like this already")
+				if !strings.Contains(err.Error(), "exactly like this already") {
+					t.Fatalf("list %+v\nkeys %v\n%+v: %v", l, there, lines, err)
+				}
+				counts["nothing to do"]++
+				return l, there
 			}
-			for _, line := range card.Servers {
-				e := line.Effect
-				if e.XferOldAccount {
-					counts["keys of an old account"]++
+			there = maps.Clone(there)
+			there.save(card)
+			return after, there
+		}
+		own := func(s store) store {
+			s = maps.Clone(s)
+			maps.DeleteFunc(s, func(slot XferSlot, _ XferKeys) bool { return slot.Account == "" })
+			return s
+		}
+		together, keysTogether := enroll(l, there, machine...)
+		one, keysOne := l, there
+		for _, i := range r.Perm(n) {
+			one, keysOne = enroll(one, keysOne, machine[i])
+		}
+		if !reflect.DeepEqual(together, one) || !reflect.DeepEqual(own(keysTogether), own(keysOne)) {
+			t.Fatalf("list %+v\nkeys %v\ntogether %+v, %v\none by one %+v, %v", l, there, together, keysTogether, one, keysOne)
+		}
+		if len(own(keysOne)) > 0 {
+			counts["with keys"]++
+		}
+	}
+	atLeast(t, counts, rounds/50, "nothing to do", "with keys")
+}
+
+// An honest person works through the servers of some machines with the three
+// commands that there are, and denies each card whose transfer keys aren't
+// those that the gate prints. Whatever the signer had before, every server gets
+// onto the list, and one xfer-rotate gives it the pair of its gate.
+//
+// Two texts ask for something else and are left out: two servers that the list
+// has under each other's names, and one that it has twice.
+func TestPropertyNobodyGetsStuck(t *testing.T) {
+	t.Parallel()
+	r, counts := rand.New(rand.NewPCG(9, 10)), map[string]int{}
+	type login struct {
+		entry ap.ServerEntry // as the server is now
+		known int            // the host key that the laptop has
+		gate  int            // the pair that the gate prints
+	}
+	for range rounds {
+		l := randomList(r)
+		there := randomStore(r, l)
+		l.On = r.IntN(2) == 0
+		// Two machines, each with some host keys and up to two accounts.
+		var logins []*login
+		pairs := 10
+		newPair := func() int { pairs++; return pairs }
+		for m, all := range [][]int{{0, 1, 2}, {3, 4}} {
+			for i, account := range poolAccounts[:1+r.IntN(2)] {
+				names := []string{"web-1", "db", "production", "front"}
+				logins = append(logins, &login{server(names[2*m+i], account, all...), all[r.IntN(len(all))], newPair()})
+			}
+		}
+		stuck := func(format string, args ...any) {
+			t.Helper()
+			t.Fatalf(format+"\nlist %+v\nkeys %v", append(args, l, there)...)
+		}
+		// card enrolls one server. keys says that the line has those of the gate. It
+		// returns false if the text asks for something else.
+		var card func(s *login, keys bool) bool
+		rotate := func(s *login) bool {
+			// The client asks the lookup before it changes the keys of the gate.
+			s.gate = newPair()
+			k := pair("", s.gate)
+			got, err := Register(l, ap.RegisterTransferKey{HostFingerprint: fp(s.known), Account: s.entry.Account, Label: s.entry.Name, BoxPub: k.BoxPub, IDPub: k.IDPub}, there.keys, false)
+			if err != nil {
+				counts["rotate with a card"]++
+				return card(s, true)
+			}
+			counts["rotate"]++
+			for slot, k := range got.Saved() {
+				if there[slot] = k; k == (XferKeys{}) {
+					delete(there, slot)
 				}
-				if !claims(line) || e.UsesBoxPub == pair("", at(line.Name)).BoxPub {
-					continue
-				}
-				if e.XferLabel == "" || slices.Contains(names(after), e.XferLabel) {
-					t.Fatalf("list %+v\nkeys %v\nthe card shows other keys for %s than its gate: %s", l, there, line.Name, asJSON(t, card))
-				}
-				counts["keys of an account that the signer doesn't know"]++
-				first, next, err := Enroll(l, request(machine[at(e.XferLabel)]), there.keys, nil, nil)
-				if err != nil || first.Servers[0].Effect.XferLabel != "" {
-					t.Fatalf("list %+v\nkeys %v\n%s can't go first: %+v, %v", l, there, e.XferLabel, first, err)
-				}
-				there.save(first)
-				l = next
-				return check(req)
 			}
 			return true
 		}
-		if !check(request(machine...)) {
-			t.Fatalf("list %+v\nkeys %v\nthe whole machine is refused", l, there)
+		card = func(s *login, keys bool) bool {
+			req := request(s.entry)
+			if keys {
+				req = withKeys(req, 0, s.gate)
+			}
+			req.TurnOn = r.IntN(2) == 0
+			got, after, err := Enroll(l, req, there.keys, nil, nil)
+			switch {
+			case err == nil:
+			case strings.Contains(err.Error(), "exactly like this already"):
+				return true
+			case strings.Contains(err.Error(), "Rename one of them") || strings.Contains(err.Error(), "Remove one of them first"):
+				counts["asks for something else"]++
+				return false
+			default:
+				stuck("%s: %v", s.entry.Name, err)
+			}
+			if e := got.Servers[0].Effect; e.XferKeys == ap.XferUses && e.UsesBoxPub != pair("", s.gate).BoxPub {
+				counts["denied"]++ // the card says: tap Deny and run xfer-rotate
+				return rotate(s) && card(s, false)
+			}
+			there.save(got)
+			l = after
+			return true
 		}
-		one := r.IntN(n)
-		switch {
-		case !check(request(machine[one])):
-			counts["one alone refused"]++
-		case !check(withKeys(request(machine[one]), 0, one)):
-			counts["one with its keys refused"]++
-		default:
-			counts["one alone"]++
+		enrolled := func(s *login) bool {
+			listed, _, _, differs, _ := Answer(l, there.keys, s.entry)
+			return listed && !differs
 		}
+		done := true
+		for _, i := range r.Perm(len(logins)) {
+			if r.IntN(3) == 0 {
+				done = done && rotate(logins[i])
+			}
+			done = done && card(logins[i], false)
+			if !done {
+				break
+			}
+		}
+		if !done {
+			continue
+		}
+		for _, s := range logins {
+			if !enrolled(s) {
+				stuck("%s is not on the list", s.entry.Name)
+			}
+		}
+		for _, i := range r.Perm(len(logins)) {
+			if !rotate(logins[i]) {
+				stuck("%s can't rotate", logins[i].entry.Name)
+			}
+		}
+		for _, s := range logins {
+			for _, f := range s.entry.Fingerprints {
+				if k, _ := there.keys(f, s.entry.Account); !k.samePair(pair("", s.gate)) {
+					stuck("%s has %v, its gate prints %d", s.entry.Name, k, s.gate)
+				}
+			}
+		}
+		counts["all done"]++
 	}
-	t.Logf("cases: %v", counts)
-	atLeast(t, counts, rounds/2, "one alone")
-	atLeast(t, counts, rounds/100, "keys of an account that the signer doesn't know", "keys of an old account")
+	atLeast(t, counts, rounds/10, "all done", "rotate")
+	atLeast(t, counts, rounds/100, "denied", "rotate with a card", "asks for something else")
 }
 
 func seq(n int) (out []int) {
@@ -530,164 +607,107 @@ func seq(n int) (out []int) {
 	return out
 }
 
-// checkXferKeys compares the transfer keys under every host key of the new list
-// before and after a card.
+// checkXferKeys compares the transfer keys before and after a card.
 //
-//   - A pair changes only if the card names the server, and only named ones
-//     change by another line than their own.
-//   - A change for a server that was on the list needs a second look.
-//   - No server ends with two pairs, unless it had them and the card doesn't
-//     touch it.
-//   - A person is asked to check a pair only on the account that it can belong
-//     to, and one pair only on one account.
+//   - Each line's server ends with one pair under all its host keys, or with
+//     none. One that is read-only keeps what it had.
+//   - No other pair changes, except those without an account that are this
+//     server's, or that of the entry which the line replaces with another
+//     account.
+//   - The card names each pair that goes, and other keys for a server that was
+//     on the list need a second look.
 func checkXferKeys(t *testing.T, counts map[string]int, l, after List, card ap.EnrollServers, was, now store) {
 	t.Helper()
 	fail := func(format string, args ...any) {
 		t.Helper()
 		t.Fatalf(format+"\nlist %+v\ncard %s\nkeys %v\nthen %v", append(args, l, asJSON(t, card), was, now)...)
 	}
-	for _, e := range after.Entries {
-		var own *ap.EnrollEffect
-		var others []ap.EnrollEffect
-		for _, line := range card.Servers {
-			if line.Name == e.Name {
-				own = line.Effect
-			} else if slices.Contains(line.Effect.XferServers, e.Name) {
-				others = append(others, *line.Effect)
-			}
-		}
-		changed, pairs := false, map[[2]string]bool{}
-		for _, f := range e.Fingerprints {
-			changed = changed || !was[f].samePair(now[f])
-			pairs[[2]string{now[f].BoxPub, now[f].IDPub}] = true
-		}
-		byItself := own != nil && own.XferKeys != ""
-		if changed && !byItself && len(others) == 0 {
-			fail("the keys of %s change, and the card doesn't say so", e.Name)
-		}
-		if len(others) > 0 && (!changed || byItself) {
-			fail("the card says that another line changes the keys of %s", e.Name)
-		}
-		listed := slices.ContainsFunc(l.Entries, func(o ap.ServerEntry) bool { return o.Name == e.Name })
-		second := byItself && Suspicious(*own) || slices.ContainsFunc(others, Suspicious)
-		if changed && listed && !second {
-			fail("the keys of %s change without a second look", e.Name)
-		}
-		if len(pairs) > 1 && (changed || own != nil) {
-			fail("%s ends with two pairs", e.Name)
-		}
-		switch {
-		case len(pairs) > 1:
-			counts["split and not touched"]++
-		case changed && byItself:
-			counts["changed by its line"]++
-		case changed && own != nil:
-			counts["changed by another line, on the card"]++
-		case changed:
-			counts["changed by another line, not on the card"]++
-		}
-	}
-
-	names := func(e ap.ServerEntry, f, label string) bool {
-		return slices.Contains(e.Fingerprints, f) && strings.EqualFold(e.Name, label)
-	}
-	claimed := map[string]string{}
+	mayChange := map[XferSlot]bool{}
 	for _, line := range card.Servers {
-		var owners []string // of the stored pair, by its labels
+		e := line.Effect
+		// Without a "was" nothing in the entry changes, or there is none.
+		replaced := e.Was
+		if e.Changes[0] == ap.ChangeSame {
+			replaced = &line.ServerEntry
+		}
+		first := now[XferSlot{line.Fingerprints[0], line.Account}]
+		var covered, gone []XferKeys
 		for _, f := range line.Fingerprints {
-			k, ok := was[f]
-			if !ok {
+			own, without := XferSlot{f, line.Account}, XferSlot{f, ""}
+			if line.ReadOnly {
+				if e.XferKeys != "" || e.XferForgets != nil || e.XferUnused != "" {
+					fail("%s is read-only, and the card has %+v", line.Name, e)
+				}
 				continue
 			}
-			for _, e := range after.Entries {
-				if names(e, f, k.Label) {
-					owners = append(owners, e.Name)
-				}
+			if !now[own].samePair(first) {
+				fail("%s ends with two pairs", line.Name)
 			}
-			// A renamed server's keys still have its old name.
-			for _, o := range card.Servers {
-				if before := o.Effect.Was; before != nil && !slices.Contains(owners, o.Name) {
-					renamed := o.ServerEntry
-					renamed.Name = before.Name
-					if names(renamed, f, k.Label) {
-						owners = append(owners, o.Name)
-					}
+			mayChange[own] = e.XferKeys != ""
+			label := was[without].Label
+			ofListed := slices.ContainsFunc(l.Entries, func(o ap.ServerEntry) bool {
+				return slices.Contains(o.Fingerprints, f) && strings.EqualFold(o.Name, label)
+			})
+			mine := !ofListed && strings.EqualFold(label, line.Name)
+			ofReplaced := ofListed && replaced != nil && strings.EqualFold(replaced.Name, label)
+			if _, there := was[without]; there && (mine || ofReplaced) {
+				mayChange[without] = true
+				if ofReplaced && replaced.Account != line.Account {
+					counts["forgets another account's"]++
 				}
+				if _, left := now[without]; left {
+					fail("%s leaves the earlier pair under %s", line.Name, f)
+				}
+				gone = append(gone, was[without])
+				counts["forgets"]++
+			}
+			if k, there := was[own]; there {
+				covered = append(covered, k)
 			}
 		}
-		mine := slices.Contains(owners, line.Name)
-		if before := line.Effect.Was; before != nil && before.Account != line.Account && oracleShare(*before, line.ServerEntry) {
-			// Its own name on a pair means the old account.
-			old := line.Effect.XferOldAccount
-			switch {
-			case line.BoxPub != "":
-				counts["other account, brings its keys"]++
-			case old:
-				counts["other account, old keys dropped"]++
-			}
-			if old && !mine {
-				fail("the card says that the old account of %s had keys", line.Name)
-			}
-			// Unless a line brings keys for it, those are the card's.
-			for _, f := range line.Fingerprints {
-				if strings.EqualFold(was[f].Label, line.Name) && now[f].samePair(was[f]) && !broughtFor(card, line) {
-					fail("%s keeps the keys of its old account", line.Name)
-				}
-			}
-		} else if line.Effect.XferOldAccount {
-			fail("%s has no old account", line.Name)
+		if line.ReadOnly {
+			continue
 		}
-		for _, f := range line.Fingerprints {
-			if _, left := now[f]; left && line.Effect.XferKeys == ap.XferDrops {
-				fail("%s still has keys under %s", line.Name, f)
+		counts[e.XferKeys]++
+		if e.XferKeys == "" && len(covered) > 0 {
+			counts["settled"]++
+		}
+		if e.XferUnused != "" {
+			counts["only a hint"]++
+			if _, has := now[XferSlot{line.Fingerprints[0], line.Account}]; has {
+				fail("%s has transfer keys, and the card says that it gets none", line.Name)
 			}
 		}
-		switch e := line.Effect; {
-		case e.XferKeys == ap.XferUses && e.XferFrom == "":
-			counts["claimed"]++
-			if len(owners) > 0 && !mine {
-				fail("%s claims the keys of %s", line.Name, owners)
+		listed := e.Changes[0] != ap.ChangeNew
+		if e.XferKeys != "" && listed && !Suspicious(*e) {
+			fail("the keys of %s change without a second look", line.Name)
+		}
+		// What the line's own text on its keys is about: the ones it has, or those
+		// registered earlier if it has none.
+		changes := slices.ContainsFunc(covered, func(k XferKeys) bool { return !k.samePair(first) })
+		if changes && e.XferKeys != ap.XferReplaces && e.XferKeys != ap.XferDrops {
+			fail("own keys of %s go, and the card doesn't say so", line.Name)
+		}
+		for _, k := range gone {
+			if !k.samePair(first) && e.XferForgetsLabel == "" && (e.XferKeys != ap.XferReplaces && e.XferKeys != ap.XferDrops || len(covered) > 0) &&
+				!slices.ContainsFunc(covered, k.samePair) {
+				fail("the earlier keys of %s go, and the card doesn't say so", line.Name)
 			}
-			for _, f := range line.Fingerprints {
-				if other := claimed[f]; other != "" {
-					fail("%s and %s claim the same keys", other, line.Name)
-				}
-				claimed[f] = line.Name
+		}
+	}
+	for _, slots := range []store{was, now} {
+		for slot := range slots {
+			if was[slot] != now[slot] && !mayChange[slot] {
+				fail("the keys of %v change", slot)
 			}
-		case e.XferKeys == ap.XferUses:
-			counts["taken from another account"]++
-			if !slices.Contains(owners, e.XferFrom) || mine {
-				fail("%s takes keys from %s, but they belong to %s", line.Name, e.XferFrom, owners)
-			}
-		case e.XferKeys == "" && len(owners) > 0 && !mine:
-			counts["left to another account"]++
 		}
 	}
 	saves := SavedKeys(card)
-	for f, k := range saves {
-		if now[f] != k {
-			fail("SavedKeys leaves %+v under %s", k, f)
+	for slot := range mayChange {
+		if k, saved := saves[slot]; saved && now[slot] != k || !saved && now[slot] != was[slot] {
+			fail("SavedKeys says %v for %v", saves[slot], slot)
 		}
 	}
-	for f := range was {
-		if _, saved := saves[f]; !saved && now[f] != was[f] {
-			fail("SavedKeys leaves out %s", f)
-		}
-		dropped := slices.ContainsFunc(card.Servers, func(line ap.EnrollServer) bool {
-			return line.Effect.XferKeys == ap.XferDrops && slices.Contains(line.Fingerprints, f)
-		})
-		if saves[f] == (XferKeys{}) && dropped != (now[f] == XferKeys{}) {
-			fail("the keys under %s: dropped %v, left %+v", f, dropped, now[f])
-		}
-	}
-}
-
-// broughtFor reports whether a line of the card brings keys for a host key of
-// this one.
-func broughtFor(card ap.EnrollServers, line ap.EnrollServer) bool {
-	return slices.ContainsFunc(card.Servers, func(o ap.EnrollServer) bool {
-		return o.BoxPub != "" && oracleShare(o.ServerEntry, line.ServerEntry)
-	})
 }
 
 func asJSON(t *testing.T, v any) string {

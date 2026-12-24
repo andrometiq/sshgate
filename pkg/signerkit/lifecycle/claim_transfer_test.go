@@ -29,10 +29,10 @@ func (transferFreezer) Freeze(_ context.Context, d ap.ApprovalDraft, principal, 
 	return p, nil
 }
 
-type digestFunc func(context.Context, ap.Transfer) (ap.XferDigests, error)
+type digestFunc func(context.Context, ap.ApprovalPlanV1) (ap.XferDigests, error)
 
-func (f digestFunc) Current(c context.Context, tr ap.Transfer) (ap.XferDigests, error) {
-	return f(c, tr)
+func (f digestFunc) Current(c context.Context, p ap.ApprovalPlanV1) (ap.XferDigests, error) {
+	return f(c, p)
 }
 
 func TestTransferClaimChecksDigestsBeforeMint(t *testing.T) {
@@ -50,13 +50,13 @@ func TestTransferClaimChecksDigestsBeforeMint(t *testing.T) {
 			voteApprove(t, e, 1)
 			flushRecord(t, e, 1)
 			reads, mints := 0, 0
-			e.config.XferDigests = digestFunc(func(_ context.Context, tr ap.Transfer) (ap.XferDigests, error) {
+			e.config.XferDigests = digestFunc(func(_ context.Context, p ap.ApprovalPlanV1) (ap.XferDigests, error) {
 				reads++
 				if e.mu.TryLock() {
 					e.mu.Unlock()
 					t.Error("digests outside critical section")
 				}
-				got := ap.XferDigests{Source: tr.Source.KeyEntryDigest, Destination: tr.Destination.KeyEntryDigest}
+				got := ap.XferDigests{Source: p.Transfer.Source.KeyEntryDigest, Destination: p.Transfer.Destination.KeyEntryDigest}
 				switch which {
 				case "stale_source":
 					got.Source = digest("rotated")

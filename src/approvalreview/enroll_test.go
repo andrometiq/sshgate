@@ -59,11 +59,15 @@ func turnOn(e approvalplan.EnrollServers) approvalplan.EnrollServers {
 	return e
 }
 
-type keyring map[string]serverlist.XferKeys
+type keyring map[serverlist.XferSlot]serverlist.XferKeys
 
-func (k keyring) lookup(fp string) (serverlist.XferKeys, bool) {
-	pair, ok := k[fp]
+func (k keyring) lookup(fp, account string) (serverlist.XferKeys, bool) {
+	pair, ok := k[slot(fp, account)]
 	return pair, ok
+}
+
+func slot(fp, account string) serverlist.XferSlot {
+	return serverlist.XferSlot{Fingerprint: fp, Account: account}
 }
 
 // enrollPlan is what a signer with list l freezes from req.
@@ -201,27 +205,32 @@ func enrollChanges() []struct {
 			"⚠️ SAME HOST KEY as production: web-1 (root). One machine, two accounts?", warn + "web-1"},
 		{"looks-like", web, line(entry("web-l", "deploy", b)), nil,
 			"⚠️ LOOKS LIKE web-1: web-l (deploy). Check the spelling.", warn + "web-l"},
-		{"xfer-label", nil, line(entry("web-1", "deploy", a)), keyring{a: xferPair("staging")},
-			`⚠️ USES transfer keys registered earlier as "staging": web-1. If "staging" is another account of the same machine, tap Deny and enroll it first. If you no longer use it, tap Deny and run: sshgate xfer-rotate web-1`, warn + "web-1"},
-		{"xfer-replaces", web, brings, keyring{a: xferPair("web-1")},
+		{"xfer-label", web, line(entry("front-1", "deploy", a)), keyring{slot(a, ""): xferPair("web-1")},
+			`⚠️ USES transfer keys registered earlier as "web-1": front-1.`, warn + "front-1"},
+		{"xfer-replaces", web, brings, keyring{slot(a, "deploy"): xferPair("web-1")},
 			"⚠️ REPLACES the transfer keys of web-1.", warn + "web-1"},
-		{"xfer-drops", nil, line(entry("web-1", "deploy", a, b)), keyring{a: xferPair("web-1"), b: xferPair("other")},
-			"⚠️ DROPS the transfer keys of web-1: its host keys had different ones. Then run: sshgate xfer-rotate web-1", warn + "web-1"},
+		{"xfer-adds", web, brings, nil, "⚠️ ADDS transfer keys for web-1.", warn + "web-1"},
+		{"xfer-drops", nil, line(entry("web-1", "deploy", a, b)), keyring{slot(a, "deploy"): xferPair("web-1"), slot(b, "deploy"): xferPair("other")},
+			"⚠️ DROPS the transfer keys of web-1: the signer has different pairs for it. Then run: sshgate xfer-rotate web-1", warn + "web-1"},
 		{"account", web, line(entry("web-1", "root", a)), nil, "OTHER ACCOUNT: web-1 was deploy, becomes root.", plain + "web-1"},
 		{"now-writes", []approvalplan.ServerEntry{readOnly}, line(entry("web-1", "deploy", a)), nil,
 			"NOW TAKES WRITES: web-1 (deploy) was read-only.", plain + "web-1"},
 		{"now-read-only", web, line(readOnly), nil, "NOW READ-ONLY: web-1 (deploy) took writes.", plain + "web-1"},
 		{"address", web, line(moved), nil, "NEW ADDRESS: web-1 is now at 203.0.113.9:22.", plain + "web-1"},
-		{"xfer-uses", nil, line(entry("web-1", "deploy", a)), keyring{a: xferPair("web-1")},
+		{"xfer-uses", nil, line(entry("web-1", "deploy", a)), keyring{slot(a, ""): xferPair("web-1")},
 			"USES the transfer keys registered earlier for web-1.", plain + "web-1"},
-		{"xfer-others", []approvalplan.ServerEntry{entry("production", "root", a)}, brings, keyring{a: xferPair("production")},
-			"⚠️ REPLACES the transfer keys of production. The new ones come from web-1.", warn + "web-1"},
-		{"xfer-old-account", web, line(entry("web-1", "root", a)), keyring{a: xferPair("web-1")},
-			"⚠️ DROPS the transfer keys of web-1: its account changes. Then run: sshgate xfer-rotate web-1", warn + "web-1"},
-		{"xfer-from", []approvalplan.ServerEntry{entry("production", "root", a)}, line(entry("web-1", "deploy", a, b)), keyring{a: xferPair("production")},
-			"⚠️ ADDS transfer keys for web-1. They come from production.", warn + "web-1"},
+		{"xfer-uses-listed", web, line(entry("web-1", "deploy", a)), keyring{slot(a, ""): xferPair("web-1")},
+			"⚠️ USES the transfer keys registered earlier for web-1.", warn + "web-1"},
+		{"xfer-forgets", web, line(entry("web-1", "root", a)), keyring{slot(a, ""): xferPair("web-1")},
+			`Other transfer keys, registered earlier as "web-1" without an account, are deleted.`, plain + "web-1"},
+		{"xfer-unused", nil, line(entry("web-1", "deploy", a)), keyring{slot(a, ""): xferPair("old one")},
+			`web-1 gets no transfer keys from this card: those registered earlier as "old?one" are not taken over. To send files to or from it, run: sshgate xfer-rotate web-1`, plain + "web-1"},
 	}
 }
+
+// onlyInPart are the changes that warn of nothing and that a card with several
+// servers leaves to the server's part.
+var onlyInPart = []string{"xfer-forgets", "xfer-unused"}
 
 // TestEnrollCardGolden: each change has its line on the card of one server and
 // of several, in its part and on the hosted view, and what can be an attack is
@@ -241,8 +250,8 @@ func TestEnrollCardGolden(t *testing.T) {
 				"card": strings.Split(r.ready, "\n"), "hosted view": r.view.Headlines,
 				"card of two": strings.Split(both.ready, "\n"), "part of two": both.view.Items[0].Notes,
 			} {
-				if !slices.Contains(got, c.want) {
-					t.Errorf("the %s lacks %q:\n%s", name, c.want, strings.Join(got, "\n"))
+				if slices.Contains(got, c.want) == (name == "card of two" && slices.Contains(onlyInPart, c.name)) {
+					t.Errorf("the %s has or lacks %q:\n%s", name, c.want, strings.Join(got, "\n"))
 				}
 			}
 			warns := strings.HasPrefix(c.want, "⚠️")
@@ -344,25 +353,20 @@ func TestEnrollCardShowsTransferKeys(t *testing.T) {
 	shown := 0
 	for _, c := range enrollChanges() {
 		card := enrollPlan(t, listOf(true, c.list...), approvalplan.EnrollServers{Servers: []approvalplan.EnrollServer{c.line}}, c.keys, nil, nil).EnrollServers
-		block := serverBlock(card.Servers[0], card.Servers)
+		block := serverBlock(card.Servers[0])
 		at := slices.Index(block, "On the same console, as "+c.line.Account+", run: ~/.sshgate-gate/gate genkeys")
 		effect := card.Servers[0].Effect
 		var head, box, id string
+		orElse := "."
 		switch effect.XferKeys {
 		case approvalplan.XferAdds, approvalplan.XferReplaces:
 			head, box, id = "New transfer keys for web-1:", zeroBox, zeroID
+			if effect.XferKeys == approvalplan.XferAdds {
+				head = "ADDS transfer keys for web-1:"
+			}
 		case approvalplan.XferUses:
-			if effect.XferFrom != "" {
-				if at >= 0 || strings.Contains(strings.Join(block, "\n"), "sshgate-xfer-") {
-					t.Errorf("%s: another account's keys on the card:\n%s", c.name, strings.Join(block, "\n"))
-				}
-				continue
-			}
-			label := "web-1"
-			if effect.XferLabel != "" {
-				label = effect.XferLabel
-			}
-			head, box, id = "Transfer keys of web-1:", xferPair(label).BoxPub, xferPair(label).IDPub
+			head, box, id = "Transfer keys of "+c.line.Name+":", xferPair("web-1").BoxPub, xferPair("web-1").IDPub
+			orElse = " and run: sshgate xfer-rotate " + c.line.Name
 		default:
 			if at >= 0 || strings.Contains(strings.Join(block, "\n"), "sshgate-xfer-") {
 				t.Errorf("%s: keys on the card:\n%s", c.name, strings.Join(block, "\n"))
@@ -370,11 +374,11 @@ func TestEnrollCardShowsTransferKeys(t *testing.T) {
 			continue
 		}
 		shown++
-		if at < 3 || !slices.Equal(block[at-3:], []string{head, box, id, block[at], "It must print exactly these two keys. If not, tap Deny."}) {
+		if at < 3 || !slices.Equal(block[at-3:], []string{head, box, id, block[at], "It must print exactly these two keys. If not, tap Deny" + orElse}) {
 			t.Errorf("%s: want the keys and their check last:\n%s", c.name, strings.Join(block, "\n"))
 		}
 	}
-	if shown != 4 {
+	if shown != 5 {
 		t.Fatalf("%d cards with keys", shown)
 	}
 }

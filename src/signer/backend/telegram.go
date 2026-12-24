@@ -1460,25 +1460,47 @@ func formatTransferApprovalMessage(req signerkit.TransferApprovalRequest, timeou
 	fmt.Fprintf(&b, "          %s\n", bannerField(redactForDisplay(req.SrcPath, salt, rules)))
 	fmt.Fprintf(&b, "   To:    %s  (%s)\n", bannerLabel(req.DestLabel), truncFP(req.DestFP))
 	fmt.Fprintf(&b, "          %s   mode %s\n", bannerField(redactForDisplay(req.DestPath, salt, rules)), bannerMode(req.Mode))
-	fmt.Fprintf(&b, "   Xfer:  %s\n\n", bannerField(req.XferID))
-	fmt.Fprintf(&b, "Request ID: %s\n", req.RequestID)
+	fmt.Fprintf(&b, "   Xfer:  %s\n", bannerField(req.XferID))
+	if req.KeyNote == ap.KeyNoAccount {
+		b.WriteString("   The transfer keys were registered under these names, for no account.\n")
+	}
+	fmt.Fprintf(&b, "\nRequest ID: %s\n", req.RequestID)
 	fmt.Fprintf(&b, "Expires in %s\n", timeout)
 	return b.String()
 }
 
 // formatRegisterApprovalMessage renders the XFER-KEY REGISTER approval body:
-// approving it adds a box→box transfer trust anchor. It names that consequence
-// and shows the exact key lines the operator is confirming, each shape-validated
+// approving it adds a box→box transfer trust anchor or replaces the one that a
+// server has. It names that consequence, the keys that go, and the account, and
+// shows the exact key lines the operator is confirming, each shape-validated
 // so a smuggled newline cannot forge a banner line. The keys are PUBLIC, so they
 // render raw (WYSIWYG) when well-formed. Plain text, no parse-mode.
 func formatRegisterApprovalMessage(req signerkit.RegisterApprovalRequest, timeout time.Duration) string {
 	var b strings.Builder
-	b.WriteString("⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor.\n")
+	does := "ADDS a box→box transfer trust anchor."
+	if req.Effect.Replaces != "" {
+		does = "REPLACES the transfer keys of " + bannerLabel(req.Effect.Replaces) + "."
+	}
+	b.WriteString("⚠️ XFER-KEY REGISTER — approving this " + does + "\n")
 	b.WriteString("   These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.\n\n")
 	b.WriteString("🔐 SSHGate XFER-KEY REGISTER\n")
 	fmt.Fprintf(&b, "   Host:  %s  (%s)\n", bannerLabel(req.Label), truncFP(req.HostFP))
+	account, as := "not named by the request", "as the account that ran the command"
+	if req.Account != "" {
+		account = bannerField(req.Account)
+		as = "as " + account
+	}
+	fmt.Fprintf(&b, "   Account: %s\n", account)
 	fmt.Fprintf(&b, "   Box:   %s\n", bannerField(req.BoxPub))
-	fmt.Fprintf(&b, "   ID:    %s\n\n", bannerField(req.IDPub))
+	fmt.Fprintf(&b, "   ID:    %s\n", bannerField(req.IDPub))
+	if req.Effect.SavedAs != "" {
+		fmt.Fprintf(&b, "   Your list has this server as %s. The keys are saved under that name.\n", bannerLabel(req.Effect.SavedAs))
+	}
+	if req.Effect.Forgets != "" {
+		fmt.Fprintf(&b, "   Other transfer keys, registered earlier as \"%s\" without an account, are deleted.\n", bannerLabel(req.Effect.Forgets))
+	}
+	fmt.Fprintf(&b, "\nOn the server's own console, not over SSH, %s, run: ~/.sshgate-gate/gate genkeys\n", as)
+	b.WriteString("It must print exactly these two keys. If not, tap Deny.\n\n")
 	fmt.Fprintf(&b, "Request ID: %s\n", req.RequestID)
 	fmt.Fprintf(&b, "Expires in %s\n", timeout)
 	return b.String()

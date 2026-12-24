@@ -333,11 +333,11 @@ func (e *Engine) claimLocked(ctx context.Context, principal, key string, claim a
 			in.Grant.Live = holds && e.projections.grants[grantKey] != nil
 		}
 	}
-	if transfer := before.Payload.Plan.Transfer; transfer != nil {
+	if before.Payload.Plan.Transfer != nil {
 		if e.config.XferDigests == nil {
 			return ap.Answer{}, &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
 		}
-		digests, err := e.config.XferDigests.Current(ctx, *transfer)
+		digests, err := e.config.XferDigests.Current(ctx, before.Payload.Plan)
 		if err != nil {
 			var stale *StaleEnrollmentError
 			if !errors.As(err, &stale) || stale == nil {
