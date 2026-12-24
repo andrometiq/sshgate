@@ -1104,5 +1104,195 @@
       "TestAsyncRefusalHint",
       "TestRevokeGuideNamesList"
     ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-skips-unreported",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "\tif last.At.IsZero() {\n\t\treturn \"never reported\"\n\t}",
+    "new": "\tif last.At.IsZero() {\n\t\treturn \"\"\n\t}",
+    "red": [
+      {
+        "test": "TestDestroyOldForce",
+        "markers": [
+          "destroy-old-skips-unreported"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldChecksReportedReadOnly",
+      "TestDestroyOldNothingChecked/no_list"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-accepts-before-switch",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "\tcase last.At.Unix() <= since.Unix():",
+    "new": "\tcase false && last.At.Unix() <= since.Unix():",
+    "red": [
+      {
+        "test": "TestDestroyOldTimeEdge",
+        "markers": [
+          "destroy-old-accepts-before-switch"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldChecksReportedReadOnly",
+      "TestDestroyOldForce"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-accepts-without-new-key",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "\tcase !accepts:",
+    "new": "\tcase false && !accepts:",
+    "red": [
+      {
+        "test": "TestDestroyOldTimeEdge",
+        "markers": [
+          "destroy-old-accepts-without-new-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldForce",
+      "TestDestroyOldNothingChecked/no_list"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-skips-reported-readonly",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "\t\tif e.ReadOnly && !slices.ContainsFunc(reports, func(r serverlist.Report) bool { return isAbout(r, e) }) {",
+    "new": "\t\tif e.ReadOnly {",
+    "red": [
+      {
+        "test": "TestDestroyOldChecksReportedReadOnly",
+        "markers": [
+          "destroy-old-not-stopped"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldTimeEdge",
+      "TestDestroyOldListsUnreported"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-nothing-checked-ok",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "func nothingChecked(cause error) error { return fmt.Errorf(\"Nothing was checked: %w.\", cause) }",
+    "new": "func nothingChecked(cause error) error { _ = cause; return nil }",
+    "red": [
+      {
+        "test": "TestDestroyOldNothingChecked/no_list",
+        "markers": [
+          "destroy-old-not-stopped"
+        ]
+      },
+      {
+        "test": "TestDestroyOldNothingChecked/only_read-only",
+        "markers": [
+          "destroy-old-not-stopped"
+        ]
+      },
+      {
+        "test": "TestDestroyOldNothingChecked/unreadable",
+        "markers": [
+          "destroy-old-not-stopped"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldListsUnreported",
+      "TestDestroyOldChecksReportedReadOnly"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-local-survives-removal",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/server_reports.go",
+    "old": "\treturn r.Account == s.Account && slices.Contains(s.Fingerprints, r.Fingerprint) && r.EnrolledAt.Equal(s.EnrolledAt)",
+    "new": "\treturn r.Account == s.Account && slices.Contains(s.Fingerprints, r.Fingerprint)",
+    "red": [
+      {
+        "test": "TestServerReportEndsWithItsEntry",
+        "markers": [
+          "report-survives-removal"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerReportStoredApart",
+      "TestServerReportUnlisted"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-hosted-survives-removal",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/migration13.go",
+    "old": " reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account),\n FOREIGN KEY (fingerprint, account) REFERENCES server_host_keys(fingerprint, account) ON DELETE CASCADE);",
+    "new": " reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account));",
+    "red": [
+      {
+        "test": "TestServerReportsFollowTheList",
+        "markers": [
+          "report-survives-removal"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerReportsNeedAUsableList"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-hosted-revoked-client",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_handlers.go",
+    "old": "if err := s.recheckCaller(r.Context()); err != nil {",
+    "new": "if err := s.recheckCaller(r.Context()); false {",
+    "red": [
+      {
+        "test": "TestServerReportUnlisted",
+        "markers": [
+          "report-client-not-signed-in"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerReportStoredApart"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-root-touches-database",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/untouched.go",
+    "old": "\t\tdsn += \"&immutable=1\"",
+    "new": "\t\t_ = inUse",
+    "red": [
+      {
+        "test": "TestReadServerReportsLeavesNoTrace/stopped",
+        "markers": [
+          "root-touches-database"
+        ]
+      }
+    ],
+    "green": [
+      "TestReadServerReportsLeavesNoTrace/running",
+      "TestReadServerReportsLeavesNoTrace/killed"
+    ]
   }
 ]

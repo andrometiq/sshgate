@@ -139,6 +139,7 @@ func TestDestroyOldTimeEdge(t *testing.T) {
 	list := serverlist.List{Entries: []ap.ServerEntry{webServer}}
 	second := switchedAt.Truncate(time.Second)
 	now := second.Add(time.Hour)
+	markedBefore, markedWithoutKey := false, false
 	for _, c := range []struct {
 		at   time.Time
 		want string
@@ -153,6 +154,10 @@ func TestDestroyOldTimeEdge(t *testing.T) {
 	} {
 		_, err := CheckDestroyOld(list, []serverlist.Report{reportAt(webServer, 0, c.at, id)}, active, switchedAt, now)
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			if c.want == "not since the switch" && err == nil && !markedBefore {
+				markedBefore = true
+				t.Log("MUTATION-EFFECT destroy-old-accepts-before-switch")
+			}
 			t.Errorf("reported at %v: %v, want %q", c.at, err, c.want)
 		}
 	}
@@ -163,6 +168,10 @@ func TestDestroyOldTimeEdge(t *testing.T) {
 	with, without := reportAt(two, 0, now, id), reportAt(two, 1, now, oneKeyID)
 	for _, reports := range [][]serverlist.Report{{with, without}, {without, with}} {
 		if _, err := CheckDestroyOld(list, reports, active, switchedAt, now); err == nil {
+			if !markedWithoutKey {
+				markedWithoutKey = true
+				t.Log("MUTATION-EFFECT destroy-old-accepts-without-new-key")
+			}
 			t.Errorf("%+v pass", reports)
 		}
 	}
@@ -172,6 +181,10 @@ func TestDestroyOldTimeEdge(t *testing.T) {
 	}
 	without.By, without.KeyIDs = "a\nb", nil
 	if _, err := CheckDestroyOld(list, []serverlist.Report{without}, active, switchedAt, now); err == nil || !strings.Contains(err.Error(), `by "a\nb" at`) {
+		if err == nil && !markedWithoutKey {
+			markedWithoutKey = true
+			t.Log("MUTATION-EFFECT destroy-old-accepts-without-new-key")
+		}
 		t.Errorf("a name with a line break: %v", err)
 	}
 }
@@ -219,7 +232,10 @@ func TestDestroyOldNothingChecked(t *testing.T) {
 func TestDestroyOldForce(t *testing.T) {
 	d, _ := switched(t)
 	list := serverlist.List{Entries: []ap.ServerEntry{webServer, dbServer}}
-	stopped, _ := d.destroyOld(false, list, nil, nil)
+	stopped, err := d.destroyOld(false, list, nil, nil)
+	if err == nil {
+		t.Fatalf("MUTATION-EFFECT destroy-old-skips-unreported\ndestroyed old key with no reports:\n%s", stopped)
+	}
 	forced, err := d.destroyOld(true, list, nil, nil)
 	if err != nil {
 		t.Fatal(err)
