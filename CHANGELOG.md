@@ -179,6 +179,11 @@ lines omit dates; tagged releases carry ISO dates.
     (neither retryable), plus a refusal hint on async `invalid_request` jobs in
     `await_approvals`.
 
+### Fixed
+
+- **Hosted signer:** a `/v1/sign` request, or a vote on one, that arrives while
+  another audit line is being written waits for its turn, up to 5 s. It got a 500.
+
 ### Upgrade & Compatibility
 
 - **v0.4 upgrade order (signer, clients, enroll, gates):**

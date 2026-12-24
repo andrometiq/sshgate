@@ -372,8 +372,9 @@ salt. No salt is persisted.
 
 Ordinary audit JSON lines and diagnostics share one process-owned stderr
 transport, including HTTP errors and the default logger. Regular files, pipes,
-and journald are supported without changing descriptor flags. A stalled writer
-bounds audit waits to five seconds; a bounded diagnostic queue counts dropped
+and journald are supported without changing descriptor flags. Audit lines are written one at a
+time, and a request or vote that needs one waits for its turn. A stalled writer
+bounds that wait to five seconds; a bounded diagnostic queue counts dropped
 lines. Audit failures leave durable outbox events pending for retry. Delivery
 is at least once: deduplicate by `event_key`. The installer uses journald;
 configure collection and retention on the host. The separate permanent-policy

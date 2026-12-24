@@ -178,17 +178,7 @@ func auditRefusal(ctx context.Context, sink func(context.Context, signerkit.Audi
 	call := signerkit.AuditCall{Time: at, Lifecycle: "approval-" + metadata.Transition, Approval: metadata}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	for {
-		err := sink(ctx, call)
-		if !errors.Is(err, ErrAuditBusy) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
+	return sink(ctx, call)
 }
 
 // serverLister is a store that keeps the server list.
