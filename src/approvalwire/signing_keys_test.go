@@ -95,7 +95,7 @@ func TestSigningKeysOldHostedServer(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = approvalwire.ClassifyHostedResponse(kind, status, "application/json", body)
-			later := kind == approvalwire.KindSigningKeys || kind == approvalwire.KindServerLookup || kind == approvalwire.KindServerReport
+			later := kind == approvalwire.KindSigningKeys || kind == approvalwire.KindServerLookup || kind == approvalwire.KindServerReport || kind == approvalwire.KindReadLease
 			old := later && status == http.StatusNotFound
 			if errors.Is(err, approvalwire.ErrSignerIncompatible) != old {
 				t.Errorf("%s answered %s: %v", kind, code, err)

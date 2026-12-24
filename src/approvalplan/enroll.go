@@ -544,7 +544,8 @@ func CalledAs(raw string) string {
 	return string(out)
 }
 
-// Names of the refusals that come from the signer's server list.
+// Names of the refusals that come from the signer's server list, and of the one
+// for a read lease while the person has stopped reads.
 const (
 	RefusalNotEnrolled  = "server_not_enrolled"
 	RefusalNameMismatch = "server_name_mismatch"
@@ -552,11 +553,12 @@ const (
 	RefusalListUnusable = "server_list_unusable"
 	RefusalClientTooOld = "client_too_old"
 	RefusalEnroll       = "enroll_refused"
+	RefusalReadsStopped = "reads_stopped"
 )
 
 var refusalNames = []string{
 	RefusalNotEnrolled, RefusalNameMismatch, RefusalListChanged,
-	RefusalListUnusable, RefusalClientTooOld, RefusalEnroll,
+	RefusalListUnusable, RefusalClientTooOld, RefusalEnroll, RefusalReadsStopped,
 }
 
 // Refusal is the one error whose text may leave the signer. Its message is
@@ -588,6 +590,11 @@ func RefuseListUnusable() *Refusal {
 // current client sends.
 func RefuseClientTooOld() *Refusal {
 	return &Refusal{RefusalClientTooOld, "this client is too old for the signer's server list. Nothing was signed. A person must update it."}
+}
+
+// RefuseReadsStopped answers a request for a read lease after "Stop reads".
+func RefuseReadsStopped() *Refusal {
+	return &Refusal{RefusalReadsStopped, "the user stopped reads at the signer. Only they can allow them again."}
 }
 
 // ParseRefusal finds the refusal's name in a message. It accepts only a message

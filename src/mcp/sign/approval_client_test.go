@@ -1,6 +1,7 @@
 package sign
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -123,10 +124,12 @@ func allApprovalCalls(t *testing.T, ctx context.Context, c *ApprovalClient) map[
 	_, keysErr := c.SigningKeys(ctx)
 	_, lookupErr := c.ServerLookup(ctx, serverQueries())
 	_, storedErr := c.ServerReport(ctx, serverReports())
+	_, leaseErr := askLease(ctx, c)
 	_, waitErr := c.Wait(ctx, []string{approvalIDOne}, time.Second) // last: its deadline may spend ctx
 	return map[string]error{
 		approvalwire.KindSigningKeys: keysErr, approvalwire.KindServerLookup: lookupErr, approvalwire.KindServerReport: storedErr,
-		approvalwire.KindSubmit: submitErr, approvalwire.KindGet: getErr, approvalwire.KindList: listErr,
+		approvalwire.KindReadLease: leaseErr,
+		approvalwire.KindSubmit:    submitErr, approvalwire.KindGet: getErr, approvalwire.KindList: listErr,
 		approvalwire.KindWait: waitErr, approvalwire.KindClaim: claimErr, approvalwire.KindReport: reportErr,
 	}
 }
@@ -486,6 +489,66 @@ func TestApprovalClientServerReport(t *testing.T) {
 		t.Fatalf("%v, %v", got, err)
 	}
 	checkSentGolden(t, d, "request-server-report.json")
+}
+
+const leaseHolder = "6e45386daeb0b86da1ac4c609001d1e973f90314f0b709175264865c42dc6ba7"
+
+// askLease asks for the lease of approvalwire's golden.
+func askLease(ctx context.Context, c *ApprovalClient) (approvalwire.ReadLease, error) {
+	return c.ReadLease(ctx, "deploy", "SHA256:"+strings.Repeat("A", 43), leaseHolder)
+}
+
+func TestApprovalClientReadLease(t *testing.T) {
+	d := installFakeDaemon(t, reply(wireGolden(t, "response-read-lease.json")))
+	got, err := askLease(context.Background(), approvalClient())
+	want := approvalwire.ReadLease{Lease: "eyJ2IjoxfQ.c2lnbmF0dXJl-_", Key: "e19a8a3330cf41ab629a4bbc81fe5c9300a1a7e827bc3673fac0674c27bdfc0c"}
+	if err != nil || got != want {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	checkSentGolden(t, d, "request-read-lease.json")
+	if _, err := approvalClient().ReadLease(context.Background(), "deploy", "SHA256:"+strings.Repeat("A", 43), ""); err == nil || d.dials != 1 {
+		t.Errorf("a request without a key: %v, %d dials", err, d.dials)
+	}
+}
+
+// TestReadLeaseRefusals: a caller can tell a signer that is too old, an account
+// or machine that it doesn't accept, and the reasons that it names.
+func TestReadLeaseRefusals(t *testing.T) {
+	refused := func(err error) []byte {
+		var ce *approvalplan.CodeError
+		if !errors.As(err, &ce) {
+			t.Fatal(err)
+		}
+		frame, marshalErr := approvalwire.MarshalLocalResponse(approvalwire.KindReadLease, approvalwire.ErrorResponse(ce.Code, err.Error()))
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		return frame
+	}
+	notAccepted := refused(&approvalplan.CodeError{Code: approvalplan.CodeNotFound})
+	for name, tc := range map[string]struct {
+		frame   []byte
+		tooOld  bool
+		code    approvalplan.Code // "" if the daemon itself is too old
+		refusal string
+	}{
+		"old daemon":        {[]byte(`{"request_id":"read_lease_v2","status":"error","error":"unsupported kind \"read_lease_v2\"","proto_version":1}`), true, "", ""},
+		"old hosted server": {wireGolden(t, "response-signer-incompatible.json"), true, approvalplan.CodeSignerIncompatible, ""},
+		"not accepted":      {notAccepted, false, approvalplan.CodeNotFound, ""},
+		"reads stopped":     {refused(approvalplan.RefuseReadsStopped()), false, approvalplan.CodeInvalidRequest, approvalplan.RefusalReadsStopped},
+		"not on the list":   {refused(&approvalplan.Refusal{Name: approvalplan.RefusalNotEnrolled, Text: "x"}), false, approvalplan.CodeInvalidRequest, approvalplan.RefusalNotEnrolled},
+	} {
+		installFakeDaemon(t, reply(append(bytes.TrimSpace(tc.frame), '\n')))
+		got, err := askLease(context.Background(), approvalClient())
+		var wire approvalwire.WireError
+		if we := (*approvalwire.WireError)(nil); errors.As(err, &we) {
+			wire = *we
+		}
+		refusal, _ := approvalplan.ParseRefusal(wire.Message)
+		if err == nil || got != (approvalwire.ReadLease{}) || errors.Is(err, approvalwire.ErrSignerIncompatible) != tc.tooOld || wire.Code != tc.code || refusal != tc.refusal {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
 }
 
 // TestServerAnswersMatchTheRequest: the values are told apart only by their

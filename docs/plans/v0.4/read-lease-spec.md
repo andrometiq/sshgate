@@ -177,6 +177,10 @@ pass the whole line without its lease, so inside an envelope the host key comman
 New request `read_lease_v2 {account, fingerprint, pub}` with the answer `{lease, key}` (`key`: the signer's public lease key),
 built like `server_report_v2` (`src/approvalwire/servers.go`, `pkg/signerkit/daemon_approvals.go:684`): no approval engine, no
 tap. A local daemon that forwards passes it on with the machine's key.
+- `pub` and `key` are 64 lowercase hex characters, as in `lease.pub`. `lease` has at most 1024 characters: base64url and dots.
+- Refusals: `not_found` (locally): this account or machine isn't accepted. `invalid_request` with a named reason: `reads_stopped` (new),
+  `server_not_enrolled` or `server_list_unusable`. `signer_incompatible`, or the old "unsupported kind": the signer is too old.
+  The hosted server never answers `not_found` once it serves the request, because there it means an older server.
 
 The signer gives a lease if all of this is true:
 1. The caller is allowed today. Local: the socket's peer, and `allowed_uids` if set (`daemon_approvals.go:676`). Hosted: the
@@ -255,7 +259,7 @@ In `src/mcp/ssh` (one client for the MCP, the executor and the CLI), with one ne
 | Cause | Text |
 |---|---|
 | Signer unreachable | Reads on `web-1` need a lease, and the signer does not answer. Writes are off too. |
-| Machine revoked | The signer no longer accepts this machine. (Needs one mapping: today a forwarding daemon turns that answer into "unavailable", `daemon_approvals.go:703`.) |
+| Machine revoked | The signer no longer accepts this machine. (Needs one mapping: today a forwarding daemon turns that answer into "unavailable", `daemon_approvals.go:703`. For this request it becomes `not_found`.) |
 | Reads stopped | The user stopped reads at the signer. |
 | Not on the list | `web-1` is not on the signer's list: ask the user to run `sshgate servers enroll web-1`. |
 | Refused by the gate | The gate's own text (clock, other account, other key, "issued before the last revoke: run it again"). |
@@ -289,7 +293,7 @@ A1 and B come first, side by side: they fix the contracts. Then A2, C and E side
 |---|---|---|---|
 | A1 wire | `src/sigwire/{lease,context,net}.go` | Make, bind to a command, cut off and verify a lease; `NeedsLease` and the host key command; the gate's texts | 115 |
 | A2 gate | `src/gate/cmd/sshgate-gate/{main,readjail,keyset,update,caps}.go`, new `lease.go`; `src/gate/audit.go` | Cut the prefix, `lease.pub`, check, `lease.cut`, end at `exp`, status field, `lease_by`, downgrade guard | 135 |
-| B request | `src/approvalwire`, `src/mcp/sign`, `pkg/signerkit/hosted_v2_client.go` | `read_lease_v2`, local and hosted route, client call | 120 |
+| B request | `src/approvalwire`, `src/approvalplan/enroll.go`, `src/mcp/sign`, `pkg/signerkit/hosted_v2_client.go` | `read_lease_v2`, local and hosted route, client call | 120 |
 | C signers | `pkg/signerkit/read_lease.go`, `daemon*.go`, `hosted/approvals_v2_*.go`, `sqlitestore/machine_clients.go`, both `main.go` | Rules, key file, `reads-stopped`, time of the last revoke, who reads, audit, the 401 mapping | 165 |
 | D Telegram | `src/signer/backend/telegram_v2_commands.go`, `_callback.go` | `/live` line and two buttons | 60 |
 | E client | new `src/mcp/ssh/lease.go`, `client.go`, `phased.go`; `src/mcp/jobplan/outcome.go`; `src/mcp/tools/{run,run_batch,netroute,denial}.go`; the three places that build the client | Ask, cache, renew, prefix, texts, batch outcome, errors without the prefix | 145 |

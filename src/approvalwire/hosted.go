@@ -22,6 +22,7 @@ import (
 //	GET  /v2/approvals/signing-keys       keys    (HostedGetQuery)
 //	POST /v2/approvals/server-lookup      lookup  (HostedServerLookupBody)
 //	POST /v2/approvals/server-report      keys of a server's gate (HostedServerReportBody)
+//	POST /v2/approvals/read-lease         lease   (HostedReadLeaseBody)
 //
 // Every answer is a Response with the HTTP status HTTPStatus gives it.
 const HostedRoot = "/v2/approvals"
@@ -147,6 +148,8 @@ func HostedRoute(kind, requestID string) (method, path string, err error) {
 		return http.MethodPost, HostedRoot + "/server-lookup", nil
 	case KindServerReport:
 		return http.MethodPost, HostedRoot + "/server-report", nil
+	case KindReadLease:
+		return http.MethodPost, HostedRoot + "/read-lease", nil
 	}
 	return "", "", fmt.Errorf("approvalwire: unknown kind %q", kind)
 }
@@ -166,6 +169,8 @@ func hostedBodyKind(body any) (string, bool) {
 		return KindServerLookup, true
 	case HostedServerReportBody:
 		return KindServerReport, true
+	case HostedReadLeaseBody:
+		return KindReadLease, true
 	}
 	return "", false
 }
@@ -205,6 +210,8 @@ func DecodeHostedBody(kind string, body []byte) (any, error) {
 		return decodeRequest[HostedServerLookupBody](body)
 	case KindServerReport:
 		return decodeRequest[HostedServerReportBody](body)
+	case KindReadLease:
+		return decodeRequest[HostedReadLeaseBody](body)
 	}
 	return nil, fmt.Errorf("approvalwire: %q has no hosted body", kind)
 }
@@ -363,8 +370,8 @@ func hostedStatusOf(resp Response) int {
 //   - a non-envelope 404 (an older server: the policy plane's
 //     {"error":"not found"} or the mux's text 404) → ErrSignerIncompatible
 //     (E69); a not_found envelope stays a *WireError not_found, except for
-//     signing_keys_v2, server_lookup_v2 and server_report_v2, where it too
-//     means an older server;
+//     signing_keys_v2, server_lookup_v2, server_report_v2 and read_lease_v2,
+//     where it too means an older server;
 //   - a non-envelope 401 (the signer checks the credential before any route)
 //     → ErrCredentialRefused, which is an ErrTransport too;
 //   - any other non-envelope answer, a 503 from a reverse proxy included →
