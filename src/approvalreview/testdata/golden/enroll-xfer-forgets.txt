@@ -1,5 +1,5 @@
 === buttons: ✓ Enroll web-1 | ✗ Deny
-=== part 1/1 (911 bytes)
+=== part 1/1 (986 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 6c2c9636ab35f16a
 ENROLL 1 SERVER on your signer's list:
@@ -10,14 +10,14 @@ SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
-Lines marked (DSA) or CERT don't count, unless their key is above.
+Only lines that end in (RSA), (ECDSA) or (ED25519) count. Others, such as (MLDSA44-ED25519), (DSA) or CERT, count only if their key is above.
 Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
 Program-generated reason (sshgate CLI; requester not authenticated as human):
 │ Server enrollment requested via sshgate CLI
-=== decision card, preparing (1033 bytes)
+=== decision card, preparing (1108 bytes)
 ENROLL 1 SERVER on your signer's list:
 OTHER ACCOUNT: web-1 was deploy, becomes root.
 Other transfer keys, registered earlier as "web-1" without an account, are deleted.
@@ -26,7 +26,7 @@ SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
-Lines marked (DSA) or CERT don't count, unless their key is above.
+Only lines that end in (RSA), (ECDSA) or (ED25519) count. Others, such as (MLDSA44-ED25519), (DSA) or CERT, count only if their key is above.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every server line.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -38,7 +38,7 @@ Contents: enrollment of 1 server(s)
 AI advisory: preparing. Approve appears once it is ready or unavailable.
 
 ENROLL 1 SERVER on your signer's list.
-=== decision card, ready (1050 bytes)
+=== decision card, ready (1125 bytes)
 ENROLL 1 SERVER on your signer's list:
 OTHER ACCOUNT: web-1 was deploy, becomes root.
 Other transfer keys, registered earlier as "web-1" without an account, are deleted.
@@ -47,7 +47,7 @@ SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
-Lines marked (DSA) or CERT don't count, unless their key is above.
+Only lines that end in (RSA), (ECDSA) or (ED25519) count. Others, such as (MLDSA44-ED25519), (DSA) or CERT, count only if their key is above.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every server line.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -75,7 +75,7 @@ ENROLL 1 SERVER on your signer's list.
     "Check the host keys. On the server's own console, not over SSH, run:",
     "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
     "The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.",
-    "Lines marked (DSA) or CERT don't count, unless their key is above."
+    "Only lines that end in (RSA), (ECDSA) or (ED25519) count. Others, such as (MLDSA44-ED25519), (DSA) or CERT, count only if their key is above."
   ],
   "requester": "local-uid:0",
   "submitted_at": "2026-10-15T09:30:00Z",

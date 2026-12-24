@@ -359,7 +359,7 @@ func serverBlock(e approvalplan.EnrollServer) []string {
 		exactly = fmt.Sprintf("The output must show exactly these %d keys. If one is missing, or there is another one, tap Deny.", n)
 	}
 	out = append(out, "Check the host keys. On the server's own console, not over SSH, run:", keyListCommand, exactly,
-		"Lines marked (DSA) or CERT don't count, unless their key is above.")
+		"Only lines that end in (RSA), (ECDSA) or (ED25519) count. Others, such as (MLDSA44-ED25519), (DSA) or CERT, count only if their key is above.")
 	if removed := removedKeys(e); len(removed) > 0 {
 		out = append(out, "REMOVED. These must NOT be in the output. If one is, tap Deny:")
 		out = append(out, removed...)

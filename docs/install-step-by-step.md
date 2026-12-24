@@ -917,9 +917,10 @@ transfers are refused.
    ```
 
    The comparison goes **both ways**: every key on the card must appear in the
-   output, and no extra key may appear there that is missing from the card
-   (`(DSA)` and `CERT` lines do not count unless listed on the card). If the
-   card shows transfer keys, compare them on the same console with
+   output, and no extra key may appear there that is missing from the card. Only
+   lines that end in `(RSA)`, `(ECDSA)` or `(ED25519)` count, unless the card lists
+   another one: SSHGate doesn't use the other types, for example the
+   `(MLDSA44-ED25519)` key that OpenSSH 10.6 adds. If the card shows transfer keys, compare them on the same console with
    `~/.sshgate-gate/gate genkeys`, logged in as the account that the card names:
    each account of a machine has its own keys. If they differ, tap Deny and run
    `sshgate xfer-rotate <alias>`. The last card also lists servers from recent
@@ -938,7 +939,7 @@ transfers are refused.
    Check the host keys. On the server's own console, not over SSH, run:
    grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
    The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
-   Lines marked (DSA) or CERT don't count, unless their key is above.
+   Only lines that end in (RSA), (ECDSA) or (ED25519) count. Others, such as (MLDSA44-ED25519), (DSA) or CERT, count only if their key is above.
    Transfer keys of web-1:
    sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=
    sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=

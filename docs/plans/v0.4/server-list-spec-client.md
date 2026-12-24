@@ -33,7 +33,8 @@ a server is listed, under which name it is sent, or that a name is free (2.2).
 - Each line that parses gives one fingerprint, by the gate's own function (`src/hostkey/fingerprint.go:40`). Other lines
   are skipped. A non-zero exit is fine if a key came: one unreadable file must not hide the rest.
 - **Left out:** host certificates (`ssh-keygen` prints another fingerprint for them than the gate uses) and `ssh-dss` (a
-  new `ssh-keygen` skips it), unless the DSA key is the stored one. A request with such a fingerprint is refused, which
+  new `ssh-keygen` skips it), unless the DSA key is the stored one. Also types that `x/crypto` can't parse: OpenSSH 10.6
+  adds an `ssh-mldsa44-ed25519` host key, which `ssh-keygen` prints (seen in the VM, 24 Dec 2026). A request with such a fingerprint is refused, which
   is the safe side. The card says that such lines don't count (core 3.2).
 - The stored fingerprint (`src/mcp/registry/servers.go:71-73`) must be among them. If the redactor cut a line, the
   stored one is added, because the handshake has shown it.

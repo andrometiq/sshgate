@@ -161,6 +161,7 @@ func TestHostKeysFromOutput(t *testing.T) {
 		{"two, one twice", madeKeyLines("a", "b", "a"), a, 0, []string{a, b}, ""},
 		{"exit 2 with a key", madeKeyLines("a"), a, 2, []string{a}, ""},
 		{"garbage around it", "\x00\xff\n# no key\nssh-ed25519 AAAA\n" + madeKeyLines("a") + "ssh-ed25519", a, 0, []string{a}, ""},
+		{"a type that OpenSSH 10.6 adds", "ssh-mldsa44-ed25519 AAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAEAAAAAA== root@host\n" + madeKeyLines("a"), a, 0, []string{a}, ""},
 		{"nothing", "", a, 2, nil, noKey},
 		{"only garbage", "Permission denied\n", a, 2, nil, noKey},
 		{"another key", madeKeyLines("b"), a, 0, nil, other},

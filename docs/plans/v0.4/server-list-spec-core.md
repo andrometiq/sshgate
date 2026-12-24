@@ -295,7 +295,7 @@ SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 Check the host keys. On the server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
-Lines marked (DSA) or CERT don't count, unless their key is above.
+Only lines that end in (RSA), (ECDSA) or (ED25519) count. Others, such as (MLDSA44-ED25519), (DSA) or CERT, count only if their key is above.
 ADDS transfer keys for web-1:
 sshgate-xfer-box-x25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 sshgate-xfer-id-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

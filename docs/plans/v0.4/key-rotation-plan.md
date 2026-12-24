@@ -1051,7 +1051,7 @@ package: stop and say why before going on.
   - The answer to the status check is cut off after 8192 bytes, on stdout and on stderr.
   - When an approval's window ends in a batch, the text names the server whose turn it was as the one that ended it.
 - **R12, an answer that no gate can give** (no key, a key twice, too long) is *unreachable*, not *foreign*.
-- **R13, `TestSSHDSetsLogname` passes** with OpenSSH 10.6 and `UsePAM no`. `UsePAM yes` was not tested. An sshd with
+- **R13, `TestSSHDSetsLogname` passes** with OpenSSH 10.6 and `UsePAM no`. `UsePAM yes` was tried by hand on 24 Dec 2026, same result. An sshd with
   `SetEnv LOGNAME` has its v2 writes refused.
 - **R13, what is not real.** The network, the human's tap, and crashes inside an action on the key files, which the test
   makes by hand in the order of §3.2. `sshgate add` is not run, and the race of row 22 is tested only as an order of processes.

@@ -690,8 +690,8 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     both accounts trust the signer. Update the gate of every account.
   - **What the account check rests on:** the gate reads its account from
     `LOGNAME`, which sshd sets to the login name. A client that sends its own
-    `LOGNAME` does not change it; this was tested with OpenSSH 10.6 and
-    `UsePAM no`. `UsePAM yes` was not tested. An empty or different `LOGNAME`, for
+    `LOGNAME` does not change it; this was tested with OpenSSH 10.6,
+    with `UsePAM no` and `UsePAM yes`. An empty or different `LOGNAME`, for
     example from `SetEnv LOGNAME=…` in the server's sshd configuration, makes the
     gate refuse every write; gate updates and revokes (v1) still work. `LOGNAME` can only refuse: it has to match the
     account in a signature that a human approved, and whoever can set it for an
