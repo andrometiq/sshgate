@@ -141,12 +141,10 @@ func validateServerReports(reports []ServerReport) error {
 	}
 	for i, r := range reports {
 		field := fmt.Sprintf("reports[%d]", i)
-		switch {
-		case !approvalplan.ValidServerAccount(r.Account):
-			return invalid(field+".account", "must be 1..%d plain ASCII bytes", approvalplan.MaxUserBytes)
-		case !approvalplan.ValidListFingerprint(r.Fingerprint):
-			return invalid(field+".fingerprint", "must be SHA256: and 43 base64 characters")
-		case len(r.KeyIDs) < 1 || len(r.KeyIDs) > MaxReportKeys:
+		if err := validateServerAccount(field+".", r.Account, r.Fingerprint); err != nil {
+			return err
+		}
+		if len(r.KeyIDs) < 1 || len(r.KeyIDs) > MaxReportKeys {
 			return invalid(field+".key_ids", "must hold 1..%d key ids", MaxReportKeys)
 		}
 		for j, id := range r.KeyIDs {
@@ -154,6 +152,18 @@ func validateServerReports(reports []ServerReport) error {
 				return invalid(field+".key_ids", "must each be %d lowercase hex digits, without repeats", KeyIDLen)
 			}
 		}
+	}
+	return nil
+}
+
+// validateServerAccount checks an account and one host key; prefix is the path of
+// the object that holds them.
+func validateServerAccount(prefix, account, fingerprint string) error {
+	if !approvalplan.ValidServerAccount(account) {
+		return invalid(prefix+"account", "must be 1..%d plain ASCII bytes", approvalplan.MaxUserBytes)
+	}
+	if !approvalplan.ValidListFingerprint(fingerprint) {
+		return invalid(prefix+"fingerprint", "must be SHA256: and 43 base64 characters")
 	}
 	return nil
 }

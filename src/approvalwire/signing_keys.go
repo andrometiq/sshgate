@@ -56,7 +56,7 @@ func validPublicKey(s string) bool {
 // are as old as the plane, and their not_found is about a request ID.
 func lacksKind(kind string, resp Response) bool {
 	switch kind {
-	case KindSigningKeys, KindServerLookup, KindServerReport:
+	case KindSigningKeys, KindServerLookup, KindServerReport, KindReadLease:
 		return !resp.OK && resp.Error.Code == approvalplan.CodeNotFound
 	}
 	return false

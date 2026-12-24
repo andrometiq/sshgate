@@ -24,13 +24,14 @@ func hostedBodies(t *testing.T) map[string]any {
 		"report":        approvalwire.HostedReportBody{ApprovalProto: 1, RequesterSub: sub, ClaimToken: tokenAHex, PlanHash: planHash, Report: report()},
 		"server-lookup": approvalwire.HostedServerLookupBody{ApprovalProto: 1, RequesterSub: sub, Servers: serverQueries()},
 		"server-report": approvalwire.HostedServerReportBody{ApprovalProto: 1, RequesterSub: sub, Reports: serverReports()},
+		"read-lease":    leaseBody(leaseRequest()),
 	}
 }
 
 var bodyKinds = map[string]string{
 	"submit": approvalwire.KindSubmit, "submit-direct": approvalwire.KindSubmit,
 	"wait": approvalwire.KindWait, "claim": approvalwire.KindClaim, "report": approvalwire.KindReport,
-	"server-lookup": approvalwire.KindServerLookup, "server-report": approvalwire.KindServerReport,
+	"server-lookup": approvalwire.KindServerLookup, "server-report": approvalwire.KindServerReport, "read-lease": approvalwire.KindReadLease,
 }
 
 func TestGoldenHostedBodies(t *testing.T) {

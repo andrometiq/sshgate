@@ -58,6 +58,7 @@ func TestHostedApprovalRoutes(t *testing.T) {
 		{"signing-keys", "GET", "/signing-keys", "requester_sub=local-uid%3A1000", "", "signing-keys"},
 		{"server-lookup", "POST", "/server-lookup", "", "body-server-lookup.json", "server-lookup"},
 		{"server-report", "POST", "/server-report", "", "body-server-report.json", "server-report"},
+		{"read-lease", "POST", "/read-lease", "", "body-read-lease.json", "read-lease"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -106,7 +107,7 @@ func TestHostedApprovalRefusals(t *testing.T) {
 	for _, kind := range aw.Kinds {
 		for _, code := range []ap.Code{ap.CodeBusy, ap.CodeStorageUncertain, ap.CodeNotFound, ap.CodeConflict, ap.CodeQueueFull} {
 			t.Run(kind+"/"+string(code), func(t *testing.T) {
-				names := map[string]string{aw.KindSubmit: "submit-write", aw.KindGet: "get", aw.KindList: "list-first", aw.KindWait: "wait", aw.KindClaim: "claim", aw.KindReport: "report", aw.KindSigningKeys: "signing-keys", aw.KindServerLookup: "server-lookup", aw.KindServerReport: "server-report"}
+				names := map[string]string{aw.KindSubmit: "submit-write", aw.KindGet: "get", aw.KindList: "list-first", aw.KindWait: "wait", aw.KindClaim: "claim", aw.KindReport: "report", aw.KindSigningKeys: "signing-keys", aw.KindServerLookup: "server-lookup", aw.KindServerReport: "server-report", aw.KindReadLease: "read-lease"}
 				response := aw.ErrorResponse(code, "request refused")
 				status, b, err := aw.MarshalHostedResponse(kind, response)
 				if err != nil {
@@ -121,7 +122,7 @@ func TestHostedApprovalRefusals(t *testing.T) {
 					w.Write(b)
 				})
 				got, err := h.RequestApproval(context.Background(), "", approvalRequestFixture(t, names[kind]))
-				newer := kind == aw.KindSigningKeys || kind == aw.KindServerLookup || kind == aw.KindServerReport
+				newer := kind == aw.KindSigningKeys || kind == aw.KindServerLookup || kind == aw.KindServerReport || kind == aw.KindReadLease
 				if newer && code == ap.CodeNotFound { // a server without the route
 					if !errors.Is(err, aw.ErrSignerIncompatible) || calls != 1 {
 						t.Fatalf("got %+v, %v, calls %d", got, err, calls)

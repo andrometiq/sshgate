@@ -165,6 +165,22 @@ func (c *ApprovalClient) ServerReport(ctx context.Context, reports []approvalwir
 	return resp.ServerReport.Stored, nil
 }
 
+// ReadLease asks for a lease to read as account on the server with the host key
+// fingerprint. pub is the public key, in lowercase hex, whose private half signs
+// each read. A signer that is too old is approvalwire.ErrSignerIncompatible, as
+// for SigningKeys. Every other refusal is an *approvalwire.WireError: not_found
+// means that the signer doesn't accept this account or machine, and what
+// approvalplan.ParseRefusal finds in the message is reads_stopped,
+// server_not_enrolled or server_list_unusable.
+func (c *ApprovalClient) ReadLease(ctx context.Context, account, fingerprint, pub string) (approvalwire.ReadLease, error) {
+	req := approvalwire.ReadLeaseRequest{ApprovalProto: approvalwire.Proto, Kind: approvalwire.KindReadLease, Account: account, Fingerprint: fingerprint, Pub: pub}
+	resp, err := c.call(ctx, approvalwire.KindReadLease, req, c.callTimeout())
+	if err != nil {
+		return approvalwire.ReadLease{}, err
+	}
+	return *resp.ReadLease, nil
+}
+
 func (c *ApprovalClient) callTimeout() time.Duration {
 	if c.CallTimeout > 0 {
 		return c.CallTimeout
