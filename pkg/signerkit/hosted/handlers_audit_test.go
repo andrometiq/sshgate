@@ -151,7 +151,8 @@ func TestOlderRequestsWaitForAuditTurn(t *testing.T) {
 	}
 	select {
 	case result := <-results:
-		t.Fatalf("answered while the audit log hangs: %s", result)
+		t.Logf("answered while the audit log hangs: %s", result)
+		t.Fatal("MUTATION-EFFECT older-request-skips-audit-turn")
 	case <-time.After(300 * time.Millisecond):
 	}
 	go io.Copy(io.Discard, reader)

@@ -1,0 +1,180 @@
+[
+  {
+    "id": "P-OLH-ROTATION",
+    "name": "olh-server-names-its-keys-of-the-start",
+    "package": "./tests/integration",
+    "tags": "integration",
+    "file": "pkg/signerkit/hosted/config.go",
+    "old": "\t\ts.signingKeys = core.SigningKeys\n",
+    "new": "\t\tkeys, keysErr := core.SigningKeys()\n\t\ts.signingKeys = func() (signerkit.SigningKeys, error) { return keys, keysErr }\n",
+    "red": [
+      {
+        "test": "TestRotationHosted",
+        "markers": [
+          "hosted-rotation-keeps-the-first-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestSLCLocalLifecycleGrantStaysNonPickup"
+    ]
+  },
+  {
+    "id": "P-OLH-AUDIT",
+    "name": "olh-audit-entry-refused-while-one-is-written",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_audit.go",
+    "old": "\tcase <-ctx.Done():\n\t\treturn fmt.Errorf(\"%w: %w\", ErrAuditBusy, ctx.Err())\n",
+    "new": "\tdefault:\n\t\treturn ErrAuditBusy\n",
+    "red": [
+      {
+        "test": "TestOlderRequestsWaitForAuditTurn",
+        "markers": [
+          "older-request-skips-audit-turn"
+        ]
+      }
+    ],
+    "green": [
+      "TestSign_AuditsBeforeQueueing"
+    ]
+  },
+  {
+    "id": "P-OLH-DAMAGED",
+    "name": "olh-damaged-row-stops-submits",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_worker.go",
+    "old": "!isMissingApproval(err) && !e.isDamaged(key, err) {",
+    "new": "!isMissingApproval(err) {",
+    "red": [
+      {
+        "test": "TestDamagedRowsHoldUpNothing/submit",
+        "markers": [
+          "damaged-row-stops-submits"
+        ]
+      }
+    ],
+    "green": [
+      "TestOpenRequestsQuotaPlan",
+      "TestRoomCandidates"
+    ]
+  },
+  {
+    "id": "P-OLH-DAMAGED",
+    "name": "olh-damaged-rows-fill-the-list",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_worker.go",
+    "old": "ap.FlushBatch+e.damaged.len())",
+    "new": "ap.FlushBatch)",
+    "red": [
+      {
+        "test": "TestDamagedRowsHoldUpNothing/worker",
+        "markers": [
+          "damaged-rows-starve-others"
+        ]
+      }
+    ],
+    "green": [
+      "TestOpenRequestsQuotaPlan",
+      "TestRoomCandidates"
+    ]
+  },
+  {
+    "id": "P-OLH-DAMAGED",
+    "name": "olh-damaged-row-stops-making-room",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/machine_clients.go",
+    "old": "!isMissingApproval(err) && !e.isDamaged(key, err) {",
+    "new": "!isMissingApproval(err) {",
+    "red": [
+      {
+        "test": "TestDamagedRowDoesNotStopMakingRoom",
+        "markers": [
+          "damaged-row-stops-making-room"
+        ]
+      }
+    ],
+    "green": [
+      "TestOpenRequestsQuotaPlan",
+      "TestRoomCandidates"
+    ]
+  },
+  {
+    "id": "P-OLH-LOAD",
+    "name": "olh-submits-of-one-client-not-in-turn",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "\tcase turn <- struct{}{}:\n\t\treturn func() { <-turn }, nil\n",
+    "new": "\tdefault:\n\t\treturn func() {}, nil\n",
+    "red": [
+      {
+        "test": "TestClientSubmitsInTurn",
+        "markers": [
+          "client-submits-out-of-turn"
+        ]
+      }
+    ],
+    "green": [
+      "TestOpenRequestsQuotaPlan",
+      "TestRoomCandidates"
+    ]
+  },
+  {
+    "id": "P-OLH-LOAD",
+    "name": "olh-over-limit-client-takes-room",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_worker.go",
+    "old": "return e.checkOpenLimits(ctx, tx, client) })",
+    "new": "return nil })",
+    "red": [
+      {
+        "test": "TestOverLimitTakesNoRoom",
+        "markers": [
+          "over-limit-takes-room"
+        ]
+      }
+    ],
+    "green": [
+      "TestOpenRequestsQuotaPlan",
+      "TestRoomCandidates"
+    ]
+  },
+  {
+    "id": "P-OLH-LOAD",
+    "name": "olh-open-count-reads-all",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/migration13.go",
+    "old": "ON approvals_v2(client_id)\n WHERE (",
+    "new": "ON approvals_v2(client_id)\n WHERE NOT (",
+    "red": [
+      {
+        "test": "TestOpenRequestsQuotaPlan",
+        "markers": [
+          "open-count-reads-all"
+        ]
+      }
+    ],
+    "green": [
+      "TestRoomCandidates"
+    ]
+  },
+  {
+    "id": "P-OLH-LOAD",
+    "name": "olh-limits-not-counted-again-on-entry",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "\tif err := e.checkOpenLimits(ctx, tx, client); err != nil {\n\t\treturn err\n\t}\n\troom, err",
+    "new": "\troom, err",
+    "red": [
+      {
+        "test": "TestOpenLimitCountedOnEntry",
+        "markers": [
+          "open-limit-passed"
+        ]
+      }
+    ],
+    "green": [
+      "TestOpenRequestsQuotaPlan",
+      "TestRoomCandidates"
+    ]
+  }
+]

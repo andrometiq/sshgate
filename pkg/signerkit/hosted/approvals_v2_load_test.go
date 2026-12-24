@@ -2,6 +2,7 @@ package hosted
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sync"
 	"testing"
@@ -100,14 +101,42 @@ func TestOpenLimitsUnderLoad(t *testing.T) {
 			}
 			wg.Wait()
 			full := fmt.Sprint(&ap.CodeError{Code: ap.CodeQueueFull})
-			if got["<nil>"] > 3 {
-				mutationEffect(t, "open-limit-passed", "answers %v", got)
-			}
 			if len(got) != 2 || got["<nil>"] != 3 || got[full] != 9 {
 				t.Errorf("answers %v, want 3 taken and 9 %q", got, full)
 			}
 		})
 	}
+}
+
+// placeTaken runs take before the second transaction.
+type placeTaken struct {
+	ApprovalV2Store
+	begun int
+	take  func()
+}
+
+func (s *placeTaken) BeginV2(ctx context.Context) (*sql.Tx, error) {
+	if s.begun++; s.begun == 2 {
+		s.take()
+	}
+	return s.ApprovalV2Store.BeginV2(ctx)
+}
+
+// Another server can take the last place after the first look at the limits, so
+// they count again where the request is stored.
+func TestOpenLimitCountedOnEntry(t *testing.T) {
+	t.Parallel()
+	f := newMachineFixture(t)
+	f.openCopies(t, "laptop", laptopKey, maxOpenPerClient)
+	f.exec(t, `UPDATE approvals_v2 SET client_id='client' WHERE request_id='copy-1'`)
+	f.e.config.Store = &placeTaken{ApprovalV2Store: f.db, take: func() {
+		f.exec(t, `UPDATE approvals_v2 SET client_id='laptop' WHERE request_id='copy-1'`)
+	}}
+	err := f.sendAs(f.e, "laptop", 2)
+	if err == nil {
+		mutationEffect(t, "open-limit-passed", "a request came in over the limit")
+	}
+	requireApprovalCode(t, err, ap.CodeQueueFull)
 }
 
 // Requests that can't lose their row or details yet are not tried one by one.

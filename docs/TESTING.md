@@ -378,6 +378,9 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   signer (`SRCMUT=P-MCL-CALLER,P-MCL-OWNER,P-MCL-KEY,P-MCL-REVOKE,P-MCL-SHARE,P-MCL-LOG`).
 - `scripts/srcmut/sets/v04-list.json` does it for the signer's own server list
   (`SRCMUT=P-LST-RULES,P-LST-ENROLL,P-LST-CARD,P-LST-KEYS,P-LST-LOCAL,P-LST-HOSTED,P-LST-CLIENT,P-LST-REPORT`).
+- `scripts/srcmut/sets/v04-old-hosted.json` does it for a key replacement with a hosted
+  signer, and for that signer under load, with damaged records and with a busy audit log
+  (`SRCMUT=P-OLH-ROTATION,P-OLH-AUDIT,P-OLH-DAMAGED,P-OLH-LOAD`).
 - `src/signer-server/cmd/sshgate-signer-server/upgrade_test.go` runs the real signer
   as its own process, takes its database back to the version before one key per
   machine, and upgrades it with open requests: one machine, and three on a shared key.
