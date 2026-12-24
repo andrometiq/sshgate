@@ -260,7 +260,7 @@
     ],
     "green": [
       "TestEnrollTurnOnNamesWhatStops",
-      "TestSameEffect"
+      "TestEnrollClone"
     ]
   },
   {
@@ -429,7 +429,7 @@
     "package": "./src/serverlist",
     "file": "src/serverlist/xferkeys.go",
     "old": "\t\tif cause >= 0 && split && (changed || at >= 0) {",
-    "new": "\t\tif cause >= 0 && split && at >= 0 {",
+    "new": "\t\tif cause >= 0 && split && (false && changed || at >= 0) {",
     "red": [
       {
         "test": "TestEnrollLineConflicts/replaces_half_of_the_keys_of_a_server_that_is_not_on_the_card",
@@ -556,26 +556,14 @@
     "new": "func (l *ServerList) listLocked() (serverlist.List, error) {\n\treturn l.list, nil\n}",
     "red": [
       {
-        "test": "TestServerListRefusesBadFile/no_on",
-        "markers": [
-          "local-unusable-turns-checks-off"
-        ]
-      },
-      {
-        "test": "TestServerListRefusesBadFile/bad_entry",
-        "markers": [
-          "local-unusable-turns-checks-off"
-        ]
-      },
-      {
-        "test": "TestServerListRefusesBadFile/group_can_read",
+        "test": "TestUnusableListRefusesEverySignature",
         "markers": [
           "local-unusable-turns-checks-off"
         ]
       }
     ],
     "green": [
-      "TestServerListRefusesBadFile/good",
+      "TestServerListFileRoundTrip",
       "TestMissingListIsOff"
     ]
   },
@@ -751,7 +739,7 @@
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/hosted/server_list.go",
     "old": "\tdone := ap.EnrollDone{Applied: err == nil && serverlist.SameEffect(card, again)}",
-    "new": "\tdone := ap.EnrollDone{Applied: err == nil}",
+    "new": "\tdone := ap.EnrollDone{Applied: err == nil && (true || serverlist.SameEffect(card, again))}",
     "red": [
       {
         "test": "TestRaceRemovalEnroll/removal_first_true",

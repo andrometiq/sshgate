@@ -29,7 +29,6 @@ func TestPrintedKeysDecideNothing(t *testing.T) {
 	several := func(names string) string {
 		return "it shows host keys that the list has for " + names + ". It may be posing as one of them. If all are one server, take all but one off the list: /servers in Telegram, or the servers page"
 	}
-	marked := false
 	for _, c := range []struct {
 		name     string
 		host     fleetHost
@@ -78,11 +77,16 @@ func TestPrintedKeysDecideNothing(t *testing.T) {
 			if c.signed {
 				unlisted = "!Not enrolled yet"
 			}
-			f.wantRun(command, 1, nil, text, unlisted, "!To enroll what is missing")
-			if !marked && len(f.signer.cards) > 0 {
-				marked = true
-				t.Log("MUTATION-EFFECT client-printed-key-claims-listed")
+			f.signer.drafts = nil
+			words := strings.Fields(command)
+			got, out := f.run(words[0], words[1:]...)
+			if sent := f.signer.cardNames(); got != 1 || len(sent) != 0 {
+				if command == "enroll" && len(sent) > 0 {
+					t.Fatalf("MUTATION-EFFECT client-printed-key-claims-listed\n%s: exit %d, cards %q; want 1, []; printed:\n%s", command, got, sent, out)
+				}
+				t.Errorf("%s: exit %d, cards %q; want 1, []; printed:\n%s", command, got, sent, out)
 			}
+			wantTexts(t, out, []string{text, unlisted, "!To enroll what is missing"})
 			wantEntries(t, c.name, f.signer.list.Entries, before)
 		}
 		f := newEnrollFleet(t, c.host)

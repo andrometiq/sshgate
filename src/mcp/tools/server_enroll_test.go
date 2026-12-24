@@ -238,10 +238,16 @@ func TestEnrollPicksServers(t *testing.T) {
 				if strings.HasPrefix(text, "not done") {
 					exit = 1
 				}
-				f.wantRun(command, exit, cards, "  web-1: "+text+"\n")
-				if !named && len(cards) == 0 && len(f.signer.cards) > 0 && strings.HasPrefix(c.name, "name taken") {
-					t.Log("MUTATION-EFFECT client-taken-name-sent-unnamed")
+				f.signer.drafts = nil
+				words := strings.Fields(command)
+				got, out := f.run(words[0], words[1:]...)
+				if sent := f.signer.cardNames(); got != exit || !slices.Equal(sent, cards) {
+					if !named && len(cards) == 0 && len(sent) > 0 && strings.HasPrefix(c.name, "name taken") {
+						t.Fatalf("MUTATION-EFFECT client-taken-name-sent-unnamed\n%s: exit %d, cards %q; want %d, %q; printed:\n%s", command, got, sent, exit, cards, out)
+					}
+					t.Errorf("%s: exit %d, cards %q; want %d, %q; printed:\n%s", command, got, sent, exit, cards, out)
 				}
+				wantTexts(t, out, []string{"  web-1: " + text + "\n"})
 				if want := c.listed; !named && f.signer.names() != want {
 					t.Errorf("list %s; want %s", f.signer.names(), want)
 				}

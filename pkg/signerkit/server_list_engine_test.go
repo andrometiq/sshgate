@@ -238,6 +238,9 @@ func TestUnusableListRefusesEverySignature(t *testing.T) {
 		h.restart()
 		for _, n := range []int{1, 3, 4, 5} {
 			got, err := h.claim(n)
+			if err == nil {
+				t.Fatalf("MUTATION-EFFECT local-unusable-turns-checks-off\nclaim %d succeeded with unusable list: %+v", n, got)
+			}
 			wantCode(t, err, ap.CodeLifecycleUnavailable)
 			if len(got.Signatures) > 0 {
 				t.Fatalf("request %d got signatures", n)

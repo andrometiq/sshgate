@@ -177,9 +177,6 @@ func TestServerListRefusesBadFile(t *testing.T) {
 				}
 				return
 			}
-			if err == nil {
-				t.Fatalf("MUTATION-EFFECT local-unusable-turns-checks-off\nbad list %q accepted as %+v", name, list)
-			}
 			requireRefusal(t, err, ap.RefusalListUnusable)
 			if l.Unusable() == nil {
 				t.Fatal("nothing says why")
