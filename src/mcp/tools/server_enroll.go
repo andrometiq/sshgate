@@ -373,7 +373,7 @@ func hostKeysFromOutput(out []byte, stored string, exit int) (fingerprints []str
 	case len(fingerprints) == 0:
 		return nil, fmt.Sprintf("it showed no host key (exit %d)", exit)
 	case !slices.Contains(fingerprints, stored):
-		return nil, "it doesn't show the host key that this machine knows it by. Signed commands fail there too"
+		return nil, "it doesn't show the host key that this machine knows it by. Signed commands fail there too. If its sshd uses a HostKey from another folder, copy that .pub file to /etc/ssh/ssh_host_extra_key.pub on its own console"
 	case len(fingerprints) > ap.MaxServerKeys:
 		return nil, fmt.Sprintf("it has more than %d host keys", ap.MaxServerKeys)
 	}

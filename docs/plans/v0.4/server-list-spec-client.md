@@ -82,7 +82,7 @@ CHANGED` with the stored key as added. `sshgate add` counts as naming only for a
 unreachable: "dial tcp: i/o timeout"
 it showed no host key (exit 2)
 no host key is stored for it. Remove it from servers.json, then run: sshgate add
-it doesn't show the host key that this machine knows it by. Signed commands fail there too
+it doesn't show the host key that this machine knows it by. Signed commands fail there too. If its sshd uses a HostKey from another folder, copy that .pub file to /etc/ssh/ssh_host_extra_key.pub on its own console
 it is known here by a host certificate, which can't be compared on a card
 it has more than 8 host keys
 its name can't be on the list: only letters, digits and . _ @ - : with a letter or digit at both ends. Rename it

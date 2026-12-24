@@ -301,6 +301,8 @@ type localShellHost struct {
 	homeDir     string
 	sshgatePub  ssh.PublicKey
 	fingerprint string
+	// hostKeys is what the host's /etc/ssh/ssh_host_*.pub files hold.
+	hostKeys func() (out string, err error)
 
 	mu          sync.Mutex
 	events      []hostEvent
@@ -309,7 +311,8 @@ type localShellHost struct {
 	onDial      func(ctx context.Context, host string, port int) error
 }
 
-func newLocalShellHost(t *testing.T, sshgatePub ssh.PublicKey, fp string) *localShellHost {
+// newLocalShellHost makes a host with the host key madeHostKey(hostKey).
+func newLocalShellHost(t *testing.T, sshgatePub ssh.PublicKey, hostKey string) *localShellHost {
 	t.Helper()
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
@@ -319,7 +322,8 @@ func newLocalShellHost(t *testing.T, sshgatePub ssh.PublicKey, fp string) *local
 		t:           t,
 		homeDir:     home,
 		sshgatePub:  sshgatePub,
-		fingerprint: fp,
+		fingerprint: madeFingerprint(hostKey),
+		hostKeys:    func() (string, error) { return madeKeyLines(hostKey), nil },
 	}
 }
 
@@ -444,6 +448,10 @@ func (s *localShellSession) runInternal(ctx context.Context, kind, cmdStr string
 	}
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
+	}
+	if cmdStr == hostKeyCommand { // never the files of the machine that runs the test
+		out, err := s.host.hostKeys()
+		return []byte(out), nil, err
 	}
 
 	var c *exec.Cmd

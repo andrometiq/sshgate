@@ -10,7 +10,7 @@ import (
 )
 
 // seedServer writes a servers.json under cfg.ServersPath with one alias.
-func seedServer(t *testing.T, cfg provisionCfg, alias, fp string, readOnly bool) {
+func seedServer(t *testing.T, cfg provisionCfg, alias, hostKey string, readOnly bool) {
 	t.Helper()
 	reg, err := registry.New(cfg.ServersPath)
 	if err != nil {
@@ -18,7 +18,7 @@ func seedServer(t *testing.T, cfg provisionCfg, alias, fp string, readOnly bool)
 	}
 	if err := reg.Add(alias, registry.Entry{
 		Host: "h.example.com", Port: 22, User: "u",
-		AddedAt: time.Now(), Fingerprint: fp, ReadOnly: readOnly,
+		AddedAt: time.Now(), Fingerprint: madeFingerprint(hostKey), ReadOnly: readOnly,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestRotateXferKeys_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RotateXferKeys: %v", err)
 	}
-	if out.Fingerprint != "SHA256:rot" {
+	if out.Fingerprint != madeFingerprint("SHA256:rot") {
 		t.Errorf("Fingerprint = %q; want the unchanged servers.json fp", out.Fingerprint)
 	}
 	if out.XferBoxPub != wantBox || out.XferIDPub != wantID {
@@ -75,7 +75,7 @@ func TestRotateXferKeys_StillLockedRefused(t *testing.T) {
 		catAuthKeys:     plainPastedLine(t, pub),
 		versionProbeOut: []byte("SSHGATE_VERSION rev=abc123\n"), // a gate answers
 	}
-	installFakeBootstrapSession(t, sess, "SHA256:rot")
+	installFakeBootstrapSession(t, sess, madeFingerprint("SHA256:rot"))
 
 	_, err := RotateXferKeys(context.Background(), cfg, RotateInput{Alias: "prod"})
 	if err == nil {

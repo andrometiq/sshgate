@@ -1373,6 +1373,16 @@ reinstalled: delete the lines for that server from `~/.config/sshgate/known_host
 the alias is still registered, `sshgate revoke <alias>` prints how to remove it
 first.
 
+**`sshgate add` says that the gate would refuse every write.**
+The gate finds the server's host keys only in `/etc/ssh/ssh_host_*.pub`, and
+sshd showed a key that is not there, usually because of a `HostKey` line for
+another folder in its configuration. Nothing was changed on the server. On its
+own console, list the keys that sshd uses with `sudo sshd -T | grep -i '^hostkey '`
+and compare them (`ssh-keygen -lf <file>.pub`) with the key in the message. If
+one is the same, copy its `.pub` file to `/etc/ssh/ssh_host_extra_key.pub` and run
+`sshgate add` again. If none is, another machine may have answered: don't add it.
+With `--read-only` a server is added without this check, as it takes no writes.
+
 **`go build` fails with "cannot find module".**
 You're not in the SSHGate repo root. `cd` to the directory containing
 `go.mod` and re-run.
