@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -463,7 +464,11 @@ func TestHostedPendingCancellationRemainsResumableAndRepostsSameID(t *testing.T)
 		t.Fatalf("canceled hosted pending response=%q err=%v", conn.out.Bytes(), err)
 	}
 	record, err := service.daemon.policyJournal.record("pm_55000000000000000000000000000001")
-	if err != nil || record.State != policyStatePending || record.Mode != policyModeHosted {
+	// The recovery worker may start only now. Then it has sent the request again, and
+	// the state is any step on the way to the approval.
+	resent := backend.requestCount() == 2 && slices.Contains([]policyRequestState{policyStateApprovalReceived,
+		policyStateApprovedMaterializing, policyStateApprovedUnexposed, policyStateApproved}, record.State)
+	if err != nil || record.State != policyStatePending && !resent || record.Mode != policyModeHosted {
 		t.Fatalf("hosted pending was synthesized away: %#v, %v", record, err)
 	}
 	response, err := runPolicyRequest(t, service, line)

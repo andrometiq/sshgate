@@ -186,7 +186,7 @@ func TestRevokeEmptiesReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stored, err := db.SaveServerReports(ctx, []serverlist.Report{revoked}); !errors.Is(err, store.ErrClientRevoked) {
-		t.Errorf("MUTATION-EFFECT report-saved-after-revoke\nstored %v, %v", stored, err)
+		t.Fatalf("MUTATION-EFFECT report-saved-after-revoke\nstored %v, %v", stored, err)
 	}
 	revoked.KeyIDs = []string{}
 	if _, reports := readReports(t, path); !reflect.DeepEqual(reports, []serverlist.Report{revoked, kept}) {
