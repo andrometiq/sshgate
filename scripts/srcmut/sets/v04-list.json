@@ -695,22 +695,22 @@
   },
   {
     "id": "P-LST-LOCAL",
-    "name": "lst-local-telegram-remove-skips-user",
+    "name": "lst-local-telegram-remove-allows-group",
     "package": "./src/signer/backend",
     "file": "src/signer/backend/telegram_v2_servers.go",
-    "old": "\tcase cb.From == nil || cb.From.ID != t.allowedUserID:",
-    "new": "\tcase cb.From == nil:",
+    "old": "\tcase cb.Message == nil || cb.Message.Chat == nil || cb.Message.Chat.ID != t.allowedUserID || !cb.Message.Chat.IsPrivate():",
+    "new": "\tcase cb.Message == nil || cb.Message.Chat == nil:",
     "red": [
       {
-        "test": "TestServersCommandGate/wrong_user",
+        "test": "TestServersCommandGate/group",
         "markers": [
-          "telegram-remove-skips-user"
+          "telegram-remove-allows-group"
         ]
       }
     ],
     "green": [
-      "TestServersCommandGate/no_user",
-      "TestServersCommandGate/group"
+      "TestServersCommandGate/no_message",
+      "TestServersCommandGate/challenge"
     ]
   },
   {
