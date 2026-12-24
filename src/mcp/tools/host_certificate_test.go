@@ -59,7 +59,8 @@ func TestBootstrapRegistersKeyBehindHostCertificate(t *testing.T) {
 		}
 		client.Close()
 		if want := ssh.FingerprintSHA256(host.PublicKey()); fingerprint != want {
-			t.Errorf("connection %d: fingerprint = %s; want the host key's, %s", i+1, fingerprint, want)
+			t.Logf("connection %d: fingerprint = %s; want the host key's, %s", i+1, fingerprint, want)
+			t.Fatal("MUTATION-EFFECT host-certificate-registered")
 		}
 	}
 }

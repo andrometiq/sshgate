@@ -143,7 +143,8 @@ func TestHostCertificateVouchesForNoOtherKey(t *testing.T) {
 			s.pin(t, stored)
 			err := s.connect()
 			if !errors.Is(err, sshpkg.ErrHostKeyChanged) {
-				t.Fatalf("err = %v; want ErrHostKeyChanged", err)
+				t.Logf("err = %v; want ErrHostKeyChanged", err)
+				t.Fatal("MUTATION-EFFECT host-certificate-vouches")
 			}
 			if !strings.Contains(err.Error(), sshpkg.Fingerprint(other.PublicKey())) {
 				t.Errorf("err names no fingerprint that ssh-keygen would show: %v", err)
