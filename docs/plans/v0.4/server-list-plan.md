@@ -1,7 +1,9 @@
 # v0.4 slice 3: the signer's own server list
 
-Status: plan, nothing built. Base `564741a`. Builds on slices 1, 2 and 2b. The wire, schema and card texts are in
-`server-list-spec-core.md`, `-signers.md` and `-client.md`. Where they are more exact, they count.
+Status: built on this branch are steps M, L1, L2a, L2b, L3, L4, L5 and the documents of L7; step L6 (reported key ids
+and the check in `--rotate-key=destroy-old`) and the fault/end-to-end tests of L7 are not on this branch yet. Base
+`564741a`. Builds on slices 1, 2 and 2b. The wire, schema and card texts are in `server-list-spec-core.md`,
+`-signers.md` and `-client.md`. Where they are more exact, they count.
 
 ## 1. The problem
 The approval card names the server with facts the requesting machine sent. The signer checks none of them

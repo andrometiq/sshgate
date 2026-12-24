@@ -129,29 +129,69 @@ lines omit dates; tagged releases carry ISO dates.
   - **A machine whose key is refused says so in the local signer's log,** with the
     file to change. To the agent it looks like a signer that can't be reached.
   - The steps are in `src/signer-server/README.md`, "One key per machine".
+- **The signer's own server list (v0.4 slice 3):**
+  - **Signer-owned server names:** each signing signer keeps its own list of
+    server accounts and all of each server's host key fingerprints
+    (`server-list.json` beside the signing key on the local signer; SQLite
+    Migration 13 `server_list` on the hosted signer). Once checks are turned on,
+    every approval card leads with the signer's own name for the server, repeats
+    it at the end and on the Approve button (which now gets its own row), and
+    warns if the requesting machine calls it something else. Unlisted servers
+    are refused (`server_not_enrolled`), except a gate removal (`SSHGATE_REVOKE`),
+    whose card warns `NOT ON YOUR LIST`; a name belonging to another listed
+    server is refused (`server_name_mismatch`). Any change to an entry, removal
+    or turning checks on ends affected open requests, unused approvals and live
+    grants.
+  - **Human-only enrollment and removal:** `sshgate servers enroll [name...]`
+    and `sshgate servers check [name...]`, plus automatic enrollment (and
+    transfer-key enrollment on the same card) at the end of `sshgate add`
+    without `--read-only`. Up to 32 servers per card; each card shows every host
+    key and transfer key and the console commands to compare them both ways.
+    Removing a server happens only via `/servers` in Telegram
+    (`src/signer/backend/telegram-commands.md`) or the hosted "Servers" page
+    (`/servers.html`). No MCP tool can enroll or remove servers.
+  - **Older requests while checks are on:** local `sign` accepts only network
+    reads; local `transfer` and hosted `POST /v1/sign` are refused
+    (`client_too_old`), and open `/v1` requests end.
+  - **Key rotation integration:** `sshgate keyset` leaves unlisted servers out
+    of its batches and lists them under `Not done`. `sshgate keyset` and
+    `sshgate servers check` send each writable server's accepted key ids to the
+    signer (`server_report_v2`), and `--rotate-key=destroy-old` lists writable
+    listed servers not reported on the active key since the switch and stops
+    unless `--force` is passed.
+  - **Two MCP denials:** `server_not_enrolled` and `server_name_mismatch`
+    (neither retryable), plus a refusal hint on async `invalid_request` jobs in
+    `await_approvals`.
 
 ### Upgrade & Compatibility
 
-- **Signer-first upgrade required for v0.4:** upgrade and restart
-  `sshgate-signer-telegram` (or `sshgate-signer-server` on hosted, after taking
-  a SQLite backup for the migrations 11 and 12) *before* upgrading `sshgate-mcp` and
-  `sshgate-executor`. A v0.4 MCP refuses to submit against a v0.3 signer (fails
-  closed with `invalid_request` and signer-first upgrade guidance; no fallback).
+- **v0.4 upgrade order (signer, clients, enroll, gates):**
+  1. Upgrade and restart `sshgate-signer-telegram` (or stop every old
+     `sshgate-signer-server` process first, back up its SQLite database for
+     Migrations 11–13, then upgrade and start it).
+  2. Upgrade `sshgate-mcp`, `sshgate-executor` and `sshgate` together and
+     restart every MCP client. A v0.4 MCP refuses to submit against a v0.3
+     signer (fails closed with `invalid_request`; no fallback).
+  3. Check account names (`id -un` vs `servers.json`; a v0.4 gate refuses writes
+     if they differ or if sshd sets another `LOGNAME`) and run
+     `sshgate servers enroll` on **every machine and login** that uses the
+     signer so gate-update cards show the signer's names.
+  4. Update the gate on every signed-write server with `sshgate.update_gate`.
+     A v0.4 `sshgate-mcp` sends writes, reveals and transfers only to v0.4
+     gates, and a v0.4 gate refuses writes, reveals and transfers from older
+     clients (exit 65; plain reads, network reads, gate updates and revokes
+     still work). The gate committed in `dist/gate` is still v0.2.0 until v0.4
+     is released, so don't use this source tree on real servers before then.
   See `docs/install-step-by-step.md` §"Upgrading to v0.4: signer first".
-- **Gate update required for writes:** a v0.4 `sshgate-mcp` sends writes,
-  reveals and transfers only to v0.4 gates. After the signer and the clients, run
-  `sshgate.update_gate` on every signed-write server. **Upgrade every computer
-  that sends requests to a server before you update its gate:** a v0.4 gate
-  refuses the writes, reveals and transfers of older clients (exit 65). Their plain
-  reads, network reads, gate updates and revokes still work. The gate committed in `dist/gate` is still v0.2.0 until v0.4
-  is released, so don't use this source tree on real servers before then.
-- **Check account names before the gate update:** compare `id -un` on each server
-  with the registered user. A v0.4 gate refuses the writes of a v0.4 client if they
-  differ, or if the server's sshd sets another `LOGNAME`.
 - **No signer downgrade while v0.4 records are live:** v0.3 signers cannot load
   records carrying `pickup_seconds`, `minted_at`, `validity_cap_seconds`,
-  `revoked_at` on execution kinds, `mint_at_pickup`, `resolved_user` on a standing
-  grant, or mint reason `revoked`.
+  `revoked_at` on execution kinds, `mint_at_pickup`, `resolved_user` on a
+  standing grant, mint reason `revoked`, or server-list fields
+  (`enroll_servers`, `server_check`, `enrollment`). An older hosted binary
+  refuses a database migrated to Migrations 11–13 (roll back only by stopping
+  the service and restoring a pre-upgrade backup). A downgraded local signer
+  ignores `server-list.json` and stops checking server names until upgraded
+  again.
 
 ## [0.2.0] - 2026-12-19
 
