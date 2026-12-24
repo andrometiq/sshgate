@@ -346,7 +346,8 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- key_ids is a JSON list, reported_
   (`operators.go:474-487`) and reads in one transaction. The path is `--db`.
 - **How that is known without root:** the tests compare inode, owner, mode, size, content, modification and change time
   of every file, and watch the folder for new ones, with a service that runs, has stopped or was killed; and the read
-  works in a folder and on files that the reader may not write. Tests: `TestReadServerReportsLeavesNoTrace`,
+  works in a folder and on files that the reader may not write. Tried once as real root beside the installed service (VM,
+  24 Dec 2026): no file of root's, and the service went on writing. Tests: `TestReadServerReportsLeavesNoTrace`,
   `TestReadServerReportsNeedsNoWriting`, `TestReadServerReportsWhileServiceStartsOrStops`.
 - **It lists** each entry that takes writes and has no report, made after the switch, with the key id of the active key
   (`sigwire.KeyID`, `src/sigwire/context.go:128`). The time of the switch is the modification time of `K.old.pub`, which
