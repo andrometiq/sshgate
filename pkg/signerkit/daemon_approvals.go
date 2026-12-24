@@ -677,7 +677,13 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 			var keys SigningKeys
 			keys, err = d.signingKeys()
 			response = aw.Response{ApprovalProto: aw.Proto, OK: true, SigningKeys: &keys}
-		case meta.Kind == aw.KindServerLookup: // neither does this one
+		case meta.Kind == aw.KindServerReport: // neither do these two
+			var stored []bool
+			stored, err = d.ServerList.StoreReports(request.(aw.ServerReportRequest).Reports, caller.principal, d.now())
+			if err == nil {
+				response = aw.Response{ApprovalProto: aw.Proto, OK: true, ServerReport: &aw.ServerReportAnswer{Stored: stored}}
+			}
+		case meta.Kind == aw.KindServerLookup:
 			var list serverlist.List
 			list, err = d.ServerList.List()
 			if err == nil {

@@ -36,6 +36,8 @@ type ServerList struct {
 	keys  *XferRegistry
 	write func(path string, data []byte, mode os.FileMode) error // atomicWrite; tests make it fail
 
+	reports sync.Mutex // the file of the reported key ids; taken before mu
+
 	mu     sync.RWMutex
 	broken error // the file can't be read, or nobody knows which one is on disk
 	on     bool
@@ -105,53 +107,69 @@ func (l *ServerList) setLocked(on bool, last listChange, listed []listedServer) 
 
 func readServerList(path string) (serverListFile, error) {
 	var f serverListFile
+	err := readStateFile(path, &f)
+	return f, err
+}
+
+// readStateFile reads a file that only this signer writes, and checks it with
+// f.decode. A file that somebody else can read or change is an error.
+func readStateFile(path string, f interface{ decode(data []byte) error }) error {
 	before, err := os.Lstat(path)
 	if err != nil {
-		return f, err
+		return err
 	}
 	// Opening a pipe would block, and a link could point to a file that others
 	// can write.
 	if !before.Mode().IsRegular() {
-		return f, errors.New("not a regular file")
+		return errors.New("not a regular file")
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return f, err
+		return err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return f, err
+		return err
 	}
 	if !os.SameFile(before, info) {
-		return f, errors.New("the file was replaced while it was opened")
+		return errors.New("the file was replaced while it was opened")
 	}
 	if mode := info.Mode().Perm(); mode&0o077 != 0 {
-		return f, fmt.Errorf("insecure mode %#o (group and other bits must be off)", mode)
+		return fmt.Errorf("insecure mode %#o (group and other bits must be off)", mode)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxServerListBytes+1))
 	if err != nil {
-		return f, err
+		return err
 	}
 	if len(data) > maxServerListBytes {
-		return f, fmt.Errorf("larger than %d bytes", maxServerListBytes)
+		return fmt.Errorf("larger than %d bytes", maxServerListBytes)
 	}
 	if err := f.decode(data); err != nil {
-		return f, err
+		return err
 	}
 	// The file may come from a write that failed right before this step. What a
 	// restart concludes from it must stay true after a power cut.
-	return f, syncDir(filepath.Dir(path))
+	return syncDir(filepath.Dir(path))
 }
 
-func (f *serverListFile) decode(data []byte) error {
+// decodeState decodes a state file strictly: no unknown field, and nothing after
+// the JSON.
+func decodeState(data []byte, f any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(f); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("there is something after the list")
+		return errors.New("there is something after the JSON")
+	}
+	return nil
+}
+
+func (f *serverListFile) decode(data []byte) error {
+	if err := decodeState(data, f); err != nil {
+		return err
 	}
 	if f.Version != serverListVersion {
 		return fmt.Errorf("version %d; this signer reads version %d", f.Version, serverListVersion)

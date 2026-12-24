@@ -38,6 +38,7 @@ type ApprovalV2Store interface {
 	ServerList(context.Context, *sql.Tx) (serverlist.List, sqlitestore.ListState, error)
 	SaveServerList(ctx context.Context, tx *sql.Tx, old, new serverlist.List, by string, at time.Time) error
 	MarkServerListSwept(context.Context, int64) error
+	SaveServerReports(context.Context, []serverlist.Report) (stored []bool, err error)
 	EachOpenV2(context.Context, func(*sqlitestore.V2Row)) (unreadable int, err error)
 	EachRecentDecidedV2(context.Context, int, func(*sqlitestore.V2Row)) (unreadable int, err error)
 }

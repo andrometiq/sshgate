@@ -16,6 +16,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
 // AttachApprovals mounts the machine adapter before serving. Worker ownership is
@@ -85,6 +86,9 @@ func approvalRoute(r *http.Request) (string, string) {
 	}
 	if len(parts) == 1 && parts[0] == "server-lookup" && r.Method == http.MethodPost {
 		return aw.KindServerLookup, ""
+	}
+	if len(parts) == 1 && parts[0] == "server-report" && r.Method == http.MethodPost {
+		return aw.KindServerReport, ""
 	}
 	if !ap.ValidRequestID(parts[0]) {
 		return "", ""
@@ -187,6 +191,20 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 		// This signer keeps no transfer keys.
 		answer := signerkit.AnswerServerLookup(list, nil, body.Servers)
 		response.ServerLookup = &answer
+	case aw.HostedServerReportBody:
+		// The body can take a while to arrive.
+		if err := s.recheckCaller(r.Context()); err != nil {
+			return response, err
+		}
+		reports := make([]serverlist.Report, len(body.Reports))
+		for i, r := range body.Reports {
+			reports[i] = serverlist.Report{Account: r.Account, Fingerprint: r.Fingerprint, KeyIDs: r.KeyIDs, By: client, At: engine.now().Wall}
+		}
+		stored, storeErr := engine.config.Store.SaveServerReports(r.Context(), reports)
+		if storeErr != nil {
+			return response, approvalReadError(storeErr)
+		}
+		response.ServerReport = &aw.ServerReportAnswer{Stored: stored}
 	case aw.HostedWaitBody:
 		result, waitErr := engine.WaitMany(r.Context(), client, body.RequesterSub, body.RequestIDs, time.Duration(body.WaitSeconds)*time.Second)
 		response.Summaries, err = result.Summaries, waitErr
