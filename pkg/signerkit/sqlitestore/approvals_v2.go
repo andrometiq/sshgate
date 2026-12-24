@@ -233,8 +233,10 @@ func (s *DB) ByHandleV2(ctx context.Context, handle string) (*V2Row, error) {
 	return rows[0], nil
 }
 
+const recentDecidedV2SQL = selectV2 + ` WHERE decided_at IS NOT NULL ORDER BY decided_at DESC,` + orderV2 + ` LIMIT ?`
+
 func (s *DB) RecentDecidedV2(ctx context.Context, limit int) ([]*V2Row, error) {
-	return s.queryV2(ctx, selectV2+` WHERE decided_at IS NOT NULL ORDER BY decided_at DESC,`+orderV2+` LIMIT ?`, limitV2(limit))
+	return s.queryV2(ctx, recentDecidedV2SQL, limitV2(limit))
 }
 
 // ListLiveV2 reads committed approved rows whose cached class is live, ordered

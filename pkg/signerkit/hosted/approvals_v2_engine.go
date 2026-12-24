@@ -19,6 +19,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
 // ApprovalV2Store separates plain committed reads from BEGIN IMMEDIATE mutations.
@@ -34,6 +35,11 @@ type ApprovalV2Store interface {
 	DueV2(context.Context, time.Time, int) ([]*sqlitestore.V2Row, error)
 	UnflushedV2(context.Context, int) ([]*sqlitestore.V2Row, error)
 	UnflushedKeysV2(context.Context, int) ([]sqlitestore.V2Key, error)
+	ServerList(context.Context, *sql.Tx) (serverlist.List, sqlitestore.ListState, error)
+	SaveServerList(ctx context.Context, tx *sql.Tx, old, new serverlist.List, by string, at time.Time) error
+	MarkServerListSwept(context.Context, int64) error
+	EachOpenV2(context.Context, func(*sqlitestore.V2Row)) (unreadable int, err error)
+	EachRecentDecidedV2(context.Context, int, func(*sqlitestore.V2Row)) (unreadable int, err error)
 }
 
 // ApprovalV2Config contains only signer-owned inputs. Freezer and SnapshotBuilder
@@ -61,6 +67,7 @@ type ApprovalV2Config struct {
 	LegacyStore interface {
 		ListPending(context.Context) ([]*store.Request, error)
 		ExpireLegacy(context.Context, string, time.Time) (bool, []*store.Vote, error)
+		CancelLegacy(ctx context.Context, id string, now time.Time, admin string) (bool, []*store.Vote, error)
 	}
 }
 
@@ -80,6 +87,7 @@ type ApprovalV2Engine struct {
 	runMu                sync.Mutex
 	running              bool
 	legacyAuditCursor    string
+	listTrouble          string // used only by reconcile
 	flushQuarantineMu    sync.Mutex
 	flushQuarantined     map[sqlitestore.V2Key]struct{}
 	assistContext        context.Context
@@ -245,6 +253,11 @@ func (e *ApprovalV2Engine) transact(ctx context.Context, key sqlitestore.V2Key, 
 	if !answer.Changed && !answer.Removed && !refresh {
 		return after, answer, approvalAnswerError(answer)
 	}
+	if after.Header.Kind == ap.KindEnrollServers && !decidedApproved(before) && decidedApproved(&after) {
+		if after, answer, err = e.applyEnrollment(ctx, tx, after, answer, now, inputs); err != nil {
+			return ap.R1{}, ap.Answer{}, err
+		}
+	}
 	if answer.Removed {
 		err = e.config.Store.DeleteV2(ctx, tx, key)
 	} else {
@@ -310,6 +323,15 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 	} else if err != nil {
 		return ap.Summary{}, approvalReadError(err)
 	}
+	var recent []serverlist.Target
+	var open []serverlist.OpenRecord
+	if draft.Kind == ap.KindEnrollServers {
+		// Before the transaction: a store with one connection can't read inside.
+		var err error
+		if recent, open, err = e.enrollmentHints(ctx); err != nil {
+			return ap.Summary{}, err
+		}
+	}
 	isNew := false
 	after, _, err := e.transact(ctx, key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
 		if err := e.checkCaller(ctx, tx); err != nil {
@@ -325,11 +347,11 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 		if err := e.admit(ctx, tx, client); err != nil {
 			return nil, ap.Inputs{}, err
 		}
-		servers, err := e.serverView(ctx, tx, draft.Kind)
+		list, _, err := e.config.Store.ServerList(ctx, tx)
 		if err != nil {
-			return nil, ap.Inputs{}, err
+			return nil, ap.Inputs{}, approvalTransactionError(err)
 		}
-		plan, err := e.config.Freezer.Freeze(ctx, draft, client, sub, now.Wall, servers)
+		plan, err := e.config.Freezer.Freeze(ctx, draft, client, sub, now.Wall, lifecycle.ServerView{List: list, Recent: recent, Open: open})
 		if err != nil {
 			return nil, ap.Inputs{}, err
 		}
@@ -354,21 +376,14 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 	return e.view(after, e.now()), nil
 }
 
-// serverView is the server list for the freeze of a new request, as tx sees it.
-// This engine keeps none: no name is checked and nothing can be enrolled.
-func (e *ApprovalV2Engine) serverView(_ context.Context, _ *sql.Tx, kind ap.Kind) (lifecycle.ServerView, error) {
-	if kind == ap.KindEnrollServers {
-		return lifecycle.ServerView{}, lifecycle.ErrNoServerList
-	}
-	return lifecycle.ServerView{}, nil
-}
-
 // openRequestsSQL counts the open requests of both planes: all, and one client's.
 // A9 exposes row counts but no transactional mixed-quota reader. liveV2SQL is
-// E52's slot predicate, shared in meaning with v1 Insert (never cached class).
-// The + keeps SQLite off idx_requests_client, a client's whole v1 history.
+// E52's slot predicate, shared in meaning with v1 Insert. The cached class only
+// leaves out what its approval has settled: an enrollment gets no mint and no
+// report, so its slots would look open for good. The + keeps SQLite off
+// idx_requests_client, a client's whole v1 history.
 const (
-	liveV2SQL       = `(decision_status IS NULL OR (decision_status='approved' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
+	liveV2SQL       = `(decision_status IS NULL OR (decision_status='approved' AND class<>'settled' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
 	openRequestsSQL = `SELECT
  (SELECT count(*) FROM requests WHERE status='pending') + (SELECT count(*) FROM approvals_v2 WHERE ` + liveV2SQL + `),
  (SELECT count(*) FROM requests WHERE status='pending' AND +client_id=?) + (SELECT count(*) FROM approvals_v2 WHERE client_id=? AND ` + liveV2SQL + `)`
@@ -614,7 +629,10 @@ func (e *ApprovalV2Engine) Claim(ctx context.Context, key sqlitestore.V2Key, cla
 }
 
 func (e *ApprovalV2Engine) claimOnce(ctx context.Context, key sqlitestore.V2Key, claim ap.Claim) (ap.Answer, error) {
-	for attempt := 0; attempt < 2; attempt++ {
+	reminted := false
+	// At most three rounds: one with a mint that came too late, one that ends
+	// the record, and the one that answers.
+	for range 3 {
 		row, err := e.config.Store.ReadV2(ctx, key)
 		if err != nil {
 			return ap.Answer{}, approvalReadError(err)
@@ -624,7 +642,13 @@ func (e *ApprovalV2Engine) claimOnce(ctx context.Context, key sqlitestore.V2Key,
 		if probe.Code == ap.CodeRecordCorrupt {
 			return ap.Answer{}, approvalAnswerError(probe)
 		}
-		if probe.MintRequired {
+		// Only the check in the transaction decides. This one saves a signature
+		// that would be dropped there.
+		_, stale, err := e.claimIsStale(ctx, nil, row.Record, claim, e.now())
+		if err != nil {
+			return ap.Answer{}, err
+		}
+		if probe.MintRequired && !stale {
 			if e.config.Minter == nil {
 				return ap.Answer{}, &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
 			}
@@ -652,10 +676,22 @@ func (e *ApprovalV2Engine) claimOnce(ctx context.Context, key sqlitestore.V2Key,
 				}
 			}
 		}
-		_, answer, err := e.transact(ctx, key, func(tx *sql.Tx, current *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
+		ended := false
+		_, answer, err := e.transact(ctx, key, func(tx *sql.Tx, current *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
 			// Signatures minted above are dropped with this error.
 			if err := e.checkCaller(ctx, tx); err != nil {
 				return nil, ap.Inputs{}, err
+			}
+			if current != nil {
+				by, stale, err := e.claimIsStale(ctx, tx, *current, claim, now)
+				if err != nil {
+					return nil, ap.Inputs{}, err
+				}
+				if stale {
+					// A signature minted above is dropped here too.
+					ended = true
+					return ap.Revoke{By: by}, ap.Inputs{}, nil
+				}
 			}
 			// Never apply material from a replaced record to a different approval.
 			if probe.MintRequired && current != nil && (current.Header.PlanHash != row.Record.Header.PlanHash ||
@@ -664,8 +700,12 @@ func (e *ApprovalV2Engine) claimOnce(ctx context.Context, key sqlitestore.V2Key,
 			}
 			return claim, inputs, nil
 		})
+		if err == nil && ended {
+			continue
+		}
 		if err == nil && answer.MintRequired && answer.MintStale {
-			if attempt == 0 {
+			if !reminted {
+				reminted = true
 				continue
 			}
 			return ap.Answer{}, &ap.CodeError{Code: ap.CodeBusy}

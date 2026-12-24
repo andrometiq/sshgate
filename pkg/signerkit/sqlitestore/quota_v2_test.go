@@ -9,9 +9,12 @@ import (
 
 func checkLivePredicate(t *testing.T, db *DB, rec ap.R1, now ap.Now) {
 	t.Helper()
-	// Hosted has no standing grants or transfer-key registration requests.
+	want := ap.Class(rec, now, statetest.ModelSettings, false) == ap.ClassLive
+	// The slots alone decide about work that an executor claims. A decision
+	// settles every other kind for good.
+	class := ap.ClassLive
 	if !rec.Header.Kind.ExecutionApplicable() {
-		return
+		class = ap.Class(rec, now, statetest.ModelSettings, false)
 	}
 	var decision, final any
 	if rec.Header.Decision != nil {
@@ -31,13 +34,12 @@ func checkLivePredicate(t *testing.T, db *DB, rec ap.R1, now ap.Now) {
 		}
 	}
 	var live bool
-	err := db.db.QueryRow(`SELECT `+liveV2Predicate+` FROM (SELECT ? AS decision_status, ? AS mint_state, ? AS final_class)`, decision, mint, final).Scan(&live)
+	err := db.db.QueryRow(`SELECT `+liveV2Predicate+` FROM (SELECT ? AS decision_status, ? AS mint_state, ? AS final_class, ? AS class)`, decision, mint, final, string(class)).Scan(&live)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ap.Class(rec, now, statetest.ModelSettings, false) == ap.ClassLive
 	if live != want {
-		t.Fatalf("decision=%v mint=%s final=%v: SQL live=%v Class live=%v", decision, mint, final, live, want)
+		t.Fatalf("%s: decision=%v mint=%s final=%v: SQL live=%v Class live=%v", rec.Header.Kind, decision, mint, final, live, want)
 	}
 }
 
@@ -68,6 +70,11 @@ func TestLiveV2PredicateMatchesClass(t *testing.T) {
 				checkLivePredicate(t, db, rec, ap.Now{Wall: statetest.T0})
 			}
 		}
+	}
+	for _, decision := range []*ap.Decision{nil, {Status: ap.ApprovalApproved}, {Status: ap.ApprovalDenied}} {
+		rec := ap.R1{}
+		rec.Header.Kind, rec.Header.Decision = ap.KindEnrollServers, decision
+		checkLivePredicate(t, db, rec, ap.Now{Wall: statetest.T0})
 	}
 	for _, snapshot := range generatedV2Snapshots(t) {
 		checkLivePredicate(t, db, snapshot.record, snapshot.now)

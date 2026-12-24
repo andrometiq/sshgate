@@ -83,13 +83,15 @@ type HumanAPI struct {
 	ordinaryEngine func() *ApprovalV2Engine
 	// policyRequester names the client of the policy plane, "" without one.
 	policyRequester func() string
-	voteMACKey      *[32]byte
-	logger          *log.Logger
-	limitOnce       sync.Once
-	limits          *authRateLimiter // public: keys any request can add (addresses, typed names)
-	signedInLimits  *authRateLimiter // signed in: one key per account and scope, added only behind a session
-	cancelGrace     cancelGrace
-	denyAll         hostedDenyAllStore
+	// refuseOlder is Server.refuseOlder.
+	refuseOlder    func(context.Context, *ap.Refusal) *ap.Refusal
+	voteMACKey     *[32]byte
+	logger         *log.Logger
+	limitOnce      sync.Once
+	limits         *authRateLimiter // public: keys any request can add (addresses, typed names)
+	signedInLimits *authRateLimiter // signed in: one key per account and scope, added only behind a session
+	cancelGrace    cancelGrace
+	denyAll        hostedDenyAllStore
 }
 
 // HumanAPIConfig is the per-deploy POLICY the human plane applies. Every
@@ -253,6 +255,8 @@ func (h *HumanAPI) registerHumanRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /ui/audit", h.withSession(h.handleUIAudit))
 	mux.Handle("GET /ui/clients", h.withSession(h.handleUIClients))
 	mux.Handle("POST /ui/clients/{id}/revoke", h.withSessionAuthLimit(h.handleUIClientRevoke))
+	mux.Handle("GET /ui/servers", h.withSession(h.handleUIServers))
+	mux.Handle("POST /ui/servers/{name}/remove", h.withSessionMutation(h.handleUIServerRemove))
 }
 
 // ---------------------------------------------------------------------
@@ -1120,6 +1124,7 @@ type uiV2Request struct {
 	ValidityCapSeconds int                  `json:"validity_cap_seconds,omitempty"`
 	MintedAt           *time.Time           `json:"minted_at,omitempty"`
 	RevokedAt          *time.Time           `json:"revoked_at,omitempty"`
+	Enrollment         *ap.EnrollOutcome    `json:"enrollment,omitempty"`
 	// ViewerApprovalIgnored is as in uiRequestSummary.
 	ViewerApprovalIgnored bool `json:"viewer_approval_ignored,omitempty"`
 }
@@ -1241,6 +1246,7 @@ func renderUIV2(row *sqlitestore.V2Row) (uiV2Request, error) {
 		at := *header.RevokedAt
 		out.RevokedAt = &at
 	}
+	out.Enrollment = header.Enrollment
 	for _, vote := range header.Votes {
 		vote.Operator = approvalreview.NeutralizeText(vote.Operator)
 		out.Votes = append(out.Votes, vote)
@@ -1381,6 +1387,17 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 		writeJSONError(w, http.StatusForbidden, "operator role required")
 		return
 	}
+	if !isV2 && h.refuseOlder != nil {
+		if refusal := h.refuseOlder(ctx, ap.RefuseListChanged()); refusal != nil {
+			h.auditLegacyVote(ctx, legacy, userID, decision, authn, "vote_refused{"+refusal.Name+"}")
+			message := "server list changed"
+			if refusal.Name == ap.RefusalListUnusable {
+				message = refusal.Error()
+			}
+			writeJSONError(w, olderStatus(refusal, http.StatusConflict), message)
+			return
+		}
+	}
 	var req voteRequest
 	if r.ContentLength != 0 && !decodeJSON(w, r, &req) {
 		return
@@ -1517,7 +1534,12 @@ func (h *HumanAPI) handleVote(w http.ResponseWriter, r *http.Request, userID str
 		if after.Header.Decision != nil {
 			result = string(after.Header.Decision.Status)
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"request_id": row.Key.RequestID, "decision": result, "flipped": after.Header.Decision != nil})
+		response := map[string]interface{}{"request_id": row.Key.RequestID, "decision": result, "flipped": after.Header.Decision != nil}
+		if after.Header.Enrollment != nil {
+			// An approved enrollment can still have changed nothing.
+			response["enrollment"] = after.Header.Enrollment
+		}
+		writeJSON(w, http.StatusOK, response)
 		return
 	}
 	votes, err := h.Store.ListVotes(ctx, legacy.RequestID)
@@ -1627,6 +1649,7 @@ func (h *HumanAPI) voteV2Error(w http.ResponseWriter, err error, spentAuthn stri
 		return false
 	}
 	var coded *ap.CodeError
+	var refusal *ap.Refusal
 	if errors.Is(err, errVoteOperatorRole) {
 		writeJSONError(w, http.StatusForbidden, "operator role required")
 	} else if errors.As(err, &coded) && coded.Code == ap.CodeBusy {
@@ -1643,6 +1666,9 @@ func (h *HumanAPI) voteV2Error(w http.ResponseWriter, err error, spentAuthn stri
 		writeJSONError(w, http.StatusServiceUnavailable, "storage uncertain — retry")
 	} else if errors.As(err, &coded) && coded.Code == ap.CodeNotFound {
 		writeJSONError(w, http.StatusNotFound, "unknown handle")
+	} else if errors.As(err, &refusal) {
+		// The list can't be read, so an enrollment can't change it.
+		writeJSONError(w, http.StatusServiceUnavailable, refusal.Error())
 	} else if errors.As(err, &coded) && coded.Code == ap.CodeInvalidRequest {
 		writeJSONError(w, http.StatusBadRequest, "invalid vote request")
 	} else {
@@ -2304,6 +2330,8 @@ type uiV2AuditEntry struct {
 	Votes             []ap.Vote         `json:"votes"`
 	RationaleRedacted string            `json:"rationale_redacted"`
 	AssistBound       ap.AssistBound    `json:"assist_bound"`
+	// Enrollment is what an approved enrollment came to.
+	Enrollment *ap.EnrollOutcome `json:"enrollment,omitempty"`
 }
 
 func (h *HumanAPI) auditV2(r *http.Request, userID string) ([]uiV2AuditEntry, error) {
@@ -2335,7 +2363,7 @@ func (h *HumanAPI) auditV2(r *http.Request, userID string) ([]uiV2AuditEntry, er
 		out = append(out, uiV2AuditEntry{
 			RecordHandle: row.RecordHandle, ClientID: approvalreview.NeutralizeText(row.Key.ClientID), SubPrincipal: approvalreview.NeutralizeText(header.SubPrincipal),
 			Decision: decision.Status, DecidedAt: decision.DecidedAt, DecidedBy: approvalreview.NeutralizeText(decision.DecidedBy),
-			Votes: votes, RationaleRedacted: header.RationaleRedacted, AssistBound: decision.AssistBound,
+			Votes: votes, RationaleRedacted: header.RationaleRedacted, AssistBound: decision.AssistBound, Enrollment: header.Enrollment,
 		})
 	}
 	return out, nil

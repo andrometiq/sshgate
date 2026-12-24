@@ -160,11 +160,12 @@ func (e *ApprovalV2Engine) rowCeilingWarning(ctx context.Context) (string, error
 
 func (e *ApprovalV2Engine) reconcile(ctx context.Context) error {
 	e.expireGrants(e.now())
+	var result error
 	rows, err := e.config.Store.DueV2(ctx, e.now().Wall, ap.FlushBatch)
 	if err != nil {
-		return approvalReadError(err)
+		// One record that can't be decoded must not hold up what follows.
+		result = approvalReadError(err)
 	}
-	var result error
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -173,11 +174,20 @@ func (e *ApprovalV2Engine) reconcile(ctx context.Context) error {
 			result = errors.Join(result, err)
 		}
 	}
-	if err := e.expireLegacy(ctx); err != nil {
+	list, state, err := e.config.Store.ServerList(ctx, nil)
+	e.noteListTrouble(ctx, err)
+	listChanger := ""
+	if err == nil && list.On {
+		listChanger = state.ChangedBy
+	}
+	if err := e.expireLegacy(ctx, listChanger); err != nil {
 		result = errors.Join(result, err)
 	}
 	// Last, so that an overdue request is expired and not canceled.
 	if err := e.endRevokedClients(ctx); err != nil {
+		result = errors.Join(result, err)
+	}
+	if err := e.sweepServerList(ctx, state); err != nil {
 		result = errors.Join(result, err)
 	}
 	return result

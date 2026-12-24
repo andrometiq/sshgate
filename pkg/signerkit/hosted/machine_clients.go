@@ -372,15 +372,16 @@ func (e *ApprovalV2Engine) clientsAtShare(ctx context.Context, tx *sql.Tx) ([]st
 	return clients, nil
 }
 
-// endRecord ends one open request in by's name: a pending one is canceled, an
-// approved one revoked, which leaves alone what was already used.
-func (e *ApprovalV2Engine) endRecord(ctx context.Context, key sqlitestore.V2Key, by string) error {
+// endRecord ends one open request in by's name: a pending one is canceled, for
+// reason if there is one, an approved one revoked, which leaves alone what was
+// already used.
+func (e *ApprovalV2Engine) endRecord(ctx context.Context, key sqlitestore.V2Key, by, reason string) error {
 	_, _, err := e.transact(ctx, key, func(_ *sql.Tx, before *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
 		switch {
 		case before == nil:
 			return nil, ap.Inputs{}, &ap.CodeError{Code: ap.CodeNotFound}
 		case before.Header.Decision == nil:
-			return ap.AdminCancel{PlanHash: before.Header.PlanHash, Admin: by}, ap.Inputs{}, nil
+			return ap.AdminCancel{PlanHash: before.Header.PlanHash, Admin: by, Reason: reason}, ap.Inputs{}, nil
 		}
 		return ap.Revoke{By: by}, ap.Inputs{}, nil
 	})
@@ -406,7 +407,7 @@ func (e *ApprovalV2Engine) endRevokedClients(ctx context.Context) error {
 		if request.LegacyID != "" {
 			_, _, err = e.config.MachineClients.CancelLegacy(ctx, request.LegacyID, e.now().Wall, request.By)
 		} else {
-			err = e.endRecord(ctx, request.V2, request.By)
+			err = e.endRecord(ctx, request.V2, request.By, "")
 		}
 		if err != nil && !isMissingApproval(err) {
 			result = errors.Join(result, err)

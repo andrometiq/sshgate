@@ -121,6 +121,7 @@ async function load() {
     integrity.appendChild(renderV2Review(request));
     if (request.revoked_at) integrity.appendChild(el('p', {text: 'Revoked: ' + fmtTime(request.revoked_at)}));
     if (request.execution) integrity.appendChild(renderExecution(request.execution));
+    if (request.enrollment) integrity.appendChild(el('p', {text: enrollmentText(request.enrollment)}));
   } else integrity.appendChild(el('p', {text: neutralize(request.legacy_label || 'Legacy v1 request')}));
   if (displayFailed) integrity.appendChild(el('p', {text: 'Command display unavailable; approval refused.'}));
   if (request.terminal_reason) integrity.appendChild(el('p', {text: neutralize(request.terminal_reason)}));
@@ -143,8 +144,13 @@ async function load() {
   if (resolved || voted) clearSavedValidityCap();
   populateValidityCap(!resolved && !voted);
   updateVoteControls();
-  if (resolved) setStatus('This request is already ' + neutralize(request.terminal_reason || request.approval_status || request.status) + '.', '');
+  if (isV2 && request.enrollment) setEnrollmentStatus(request.enrollment);
+  else if (resolved) setStatus('This request is already ' + neutralize(request.terminal_reason || request.approval_status || request.status) + '.', '');
   else if (voted) setStatus(request.viewer_vote ? 'Your ' + neutralize(request.viewer_vote) + ' vote is recorded.' : 'Your vote is recorded.', '');
+}
+
+function setEnrollmentStatus(outcome) {
+  setStatus(enrollmentText(outcome), outcome.state === 'applied' ? 'ok' : 'error');
 }
 
 async function vote(decision, stepUpWebAuthn) {
@@ -205,9 +211,11 @@ async function vote(decision, stepUpWebAuthn) {
     pendingStepUpAction = null;
     voted = true;
     const decisionState = result.data.decision;
+    const enrollment = result.data.enrollment;
     await load();
     const effPickup = pickupSeconds || approvedPickupSeconds;
-    if (decisionState === 'approved') {
+    if (enrollment) setEnrollmentStatus(enrollment);
+    else if (decisionState === 'approved') {
       setStatus(isV2
         ? (effPickup > 0
           ? 'Approved — will be signed when the agent picks it up (within ' + String(effPickup) + ' s).'

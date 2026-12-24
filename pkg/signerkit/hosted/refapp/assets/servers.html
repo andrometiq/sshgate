@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Servers · SSHGate Signer</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <span class="brand">SSHGate Signer</span>
+    <nav><a href="pending.html">Pending</a><a href="audit.html">Audit</a><a href="clients.html">Clients</a><a class="active" href="servers.html">Servers</a><a href="account.html">Passkeys</a><a href="#" id="logout">Log out</a></nav>
+  </header>
+  <main>
+    <h1>Servers</h1>
+    <p class="sub">The signer's own list. A server gets onto it by an approved enrollment.</p>
+    <p id="checks"></p>
+    <p class="status" id="status" aria-live="polite"></p>
+    <section class="card" id="remove-panel" hidden>
+      <h2>Remove a server</h2>
+      <p id="remove-summary"></p>
+      <p id="remove-effect"></p>
+      <p>If you enroll it again, the card says NEW, not DIFFERENT HOST KEY: check its host keys.</p>
+      <div id="remove-code-row">
+        <label for="remove-code">Step-up confirmation code</label>
+        <input id="remove-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+      </div>
+      <div class="actions">
+        <button class="danger" id="remove-server" type="button">Remove with code</button>
+        <button class="danger" id="remove-with-passkey" type="button" hidden>Remove with passkey</button>
+        <button id="remove-cancel" type="button">Cancel</button>
+      </div>
+    </section>
+    <div id="list"></div>
+  </main>
+  <script src="app.js"></script>
+  <script src="servers.js"></script>
+</body>
+</html>

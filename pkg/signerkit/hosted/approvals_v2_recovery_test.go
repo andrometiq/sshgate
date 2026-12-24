@@ -220,7 +220,7 @@ func TestApprovalV2LegacyAuditRecovery(t *testing.T) {
 				return nil
 			})
 			clock.Advance(2 * time.Second)
-			if err := e.expireLegacy(context.Background()); err != nil {
+			if err := e.expireLegacy(context.Background(), ""); err != nil {
 				t.Fatal(err)
 			}
 			if !e.flushPass(context.Background()) {

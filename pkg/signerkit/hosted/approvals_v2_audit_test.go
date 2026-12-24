@@ -459,7 +459,7 @@ func TestApprovalV2BlockedLegacyDeliveryKeepsClockRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.Advance(2 * time.Second)
-	if err := e.expireLegacy(ctx); err != nil {
+	if err := e.expireLegacy(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	entered, release := make(chan string, 1), make(chan struct{})

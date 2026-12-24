@@ -94,6 +94,8 @@ type Server struct {
 	approvalsMachine http.Handler
 	// signingKeys answers signing_keys_v2; StartApprovals sets it.
 	signingKeys func() (signerkit.SigningKeys, error)
+	// serverList is the store behind the attached approvals.
+	serverList serverLister
 
 	// machineAttached guards AttachMachine against a double-attach — the
 	// machine plane's counterpart to the s.Human != nil guard in
@@ -223,6 +225,7 @@ func (s *Server) AttachHuman(h *HumanAPI) {
 	}
 	h.ordinaryEngine = s.currentOrdinaryEngine
 	h.policyRequester = s.policyRequester
+	h.refuseOlder = s.refuseOlder
 	h.voteMACKey = &s.voteMACKey
 	h.logger = s.Logger
 	s.Human = h

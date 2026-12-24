@@ -1,10 +1,10 @@
 # v0.4 slice 3, signer spec: the local and the hosted signer (steps L3 and L4)
 
-Status: built are step L2b (section 1.1) and step L3 (1.2, 1.3 and 2, and the local half of 4.2). The rest has no code
-yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). Types, texts and rules come from
-`server-list-spec-core.md` ("core"). Short paths: `lifecycle/`, `hosted/`, `sqlitestore/` and `store/` are in
-`pkg/signerkit/`. A file without a folder is in `pkg/signerkit/` (sections 1, 2 and 4) or `hosted/` (3.2 to 3.4), or in
-the folder last given for it. `telegram_v2_*` is in `src/signer/backend/`. `main.go` is the signer's own
+Status: built are L2b (section 1.1), L3 (section 2) and L4 (section 3), with their halves of 1.2, 1.3 and 4.2. Step L6
+(4.1) has no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). Types, texts and
+rules come from `server-list-spec-core.md` ("core"). Short paths: `lifecycle/`, `hosted/`, `sqlitestore/` and `store/`
+are in `pkg/signerkit/`. A file without a folder is in `pkg/signerkit/` (sections 1, 2 and 4) or `hosted/` (3.2 to 3.4),
+or in the folder last given for it. `telegram_v2_*` is in `src/signer/backend/`. `main.go` is the signer's own
 (`src/signer/cmd/…`, `src/signer-server/cmd/…`).
 
 ## 1. What both signers share
@@ -19,13 +19,13 @@ L3 and L4 are built at the same time, so L2b builds everything that both need, a
 
 **L3 and L4 only fill the view.** The local engine reads the list under its lock, the hosted one in the submit
 transaction, so the hosted freezer still queries nothing itself. The places are `Engine.serverViewLocked`
-(`lifecycle/engine.go`) and `ApprovalV2Engine.serverView` (`hosted/approvals_v2_engine.go`), both asked right before
-`Freeze`. An engine that keeps no list refuses an enrollment there (`ErrNoServerList`, on the wire `invalid_request`
-without a text, as before L2b): else a person approves what nobody saves. L3 keeps that for a nil `Servers`. `Recent`
-and `Open` feed two hints of an enrollment:
+(`lifecycle/engine.go`) and `ApprovalV2Engine.Submit` (`hosted/approvals_v2_engine.go`), both right before `Freeze`. An
+engine that keeps no list refuses an enrollment there (`ErrNoServerList`, on the wire `invalid_request` without a text,
+as before L2b): else a person approves what nobody saves. L3 keeps that for a nil `Servers`. `Recent` and `Open` feed
+two hints of an enrollment:
 - `Recent`: approved v2 requests, newest first. Local: the records still held with their payload, at most 512
   (`src/approvalplan/bounds.go:111`). Hosted: from the newest 256 decided rows, read before the transaction
-  (`sqlitestore/approvals_v2.go:230`).
+  (`EachRecentDecidedV2`; a row that can't be read is left out).
 - `Open`: v2 records that are pending, or approved and not finished, without enrollments. Hosted reads them before the
   transaction too. Tests: `TestFreezeServers` (L2b); for each signer `TestFreezeChecksServers`,
   `TestTurnOnNamesApprovedOnly`, `TestEnrollCardSaysWhatEnds`.
@@ -34,7 +34,7 @@ and `Open` feed two hints of an enrollment:
 `server_lookup_v2` and `server_report_v2`, the lookup's answer (`AnswerServerLookup`), and the check on the cards of
 older requests (`legacyServers`, a parameter of `Daemon.legacyApprove`; its four callers pass an empty one until L3).
 A local signer without a list answers the two requests as an unknown kind; with one it answers the lookup, and from L6
-on the report. The hosted one answers them as an unknown route until L4 and L6 build them.
+on the report. The hosted one answers the report as an unknown route until L6.
 ### 1.2 Ending what no longer holds
 A **sweep** runs core's `Holds` over every open record and ends those that fail (`apply.go`: `src/approvalplan/`):
 | Record | Ended by | What the client sees |
@@ -51,8 +51,9 @@ A **sweep** runs core's `Holds` over every open record and ends those that fail 
   longer holds ends it in the same way first, then goes on.
 - Signatures already handed out work until they end, at most 330 s (`src/sigwire/payload.go:20-25`). An unreadable list
   ends nothing, as it may be repaired. Until then a claim answers `lifecycle_unavailable`, which the clients retry (core
-  2.6), so no async job is lost. Tests: `TestSweepEndsEachKind`, `TestSweepKeepsEnrollments`, `TestClaimEndsStaleFirst`,
-  `TestUnusableListEndsNothing` (an async job waits and then runs).
+  2.6), so an async job isn't lost if the list is repaired before its pickup window (60 s) ends. Tests:
+  `TestSweepEndsEachKind`, `TestSweepKeepsEnrollments`, `TestClaimEndsStaleFirst`, `TestUnusableListEndsNothing` (an
+  async job waits and then runs).
 ### 1.3 Audit rows
 | Event | Row |
 |---|---|
@@ -63,7 +64,9 @@ A **sweep** runs core's `Holds` over every open record and ends those that fail 
 | refused at arrival | the refusal's name in place of the bare code: `refused{server_name_mismatch}` |
 | older key registration, approved (local) | every host key saved, the list's name, the client's label if it differs |
 
-A wrong name is what an attack looks like, so both signers write the refusal. Tests: `TestServerAuditRows`,
+A wrong name is what an attack looks like, so both signers write the refusal. The hosted signer writes it when it
+answers: the refused request has no record whose outbox could carry it. There the row of a removed server has its
+account in `reason` (`account deploy`), as the audit row has no field for one. Tests: `TestServerAuditRows`,
 `TestRefusalAuditNamesReason` (every entry point of 2.4 and 3.3), `TestRegisterAuditSaysWhatIsSaved`.
 
 ## 2. Local signer (L3)
@@ -221,7 +224,7 @@ CREATE TABLE IF NOT EXISTS server_host_keys (
  fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 50 AND fingerprint GLOB 'SHA256:*'),
  account TEXT NOT NULL, name_key TEXT NOT NULL, PRIMARY KEY (fingerprint, account),
  FOREIGN KEY (name_key, account) REFERENCES servers(name_key, account) ON DELETE CASCADE);
-CREATE INDEX IF NOT EXISTS idx_server_host_keys_name ON server_host_keys(name_key, account);
+CREATE INDEX IF NOT EXISTS idx_server_host_keys_name ON server_host_keys(name_key, account, fingerprint);
 CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
  fingerprint TEXT NOT NULL, account TEXT NOT NULL, key_ids TEXT NOT NULL,
  reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account),
@@ -229,6 +232,8 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
 ```
 - Foreign keys are on (`sqlitestore/sqlite.go:200`). No table name starts with `policy_`: that check reads every such
   object (`policy_migration.go:989`). `List.Validate` runs on every read; a failure is `server_list_unusable`.
+- The index on the names holds the fingerprint too. Without it SQLite builds its own index at every read, on the account
+  alone, and a full list takes a second to read. Test: `TestFullServerListIsReadByIndex`.
 - Three tests insert version 12 as "a future version": `policy_migration_test.go:171`, `totp_lockout_test.go:684` and
   `clear_totp_lock_test.go:213`. They must use the latest version + 1, not a number; step M does it. Tests:
   `TestMigration13FromEveryVersion`, `TestMigration13Twice`, `TestMigration13Constraints`.
@@ -239,14 +244,21 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
   of it commits with the vote, or none of it, also after an uncertain COMMIT (`:255-259`). So an approved enrollment
   always has an outcome, and `write_failed` and `restart` don't occur here.
 - Only rows that differ are written: first the deletes, then the inserts, so a key can move between entries. A changed
-  entry loses its reports, which is the safe side. Each change adds 1 to `revision`. The answer to the vote gets
-  `enrollment` with state and reason, so the page never shows "approved" alone.
+  entry loses its reports, which is the safe side. Each change adds 1 to `revision`. The answer to the vote, the request
+  page and the audit page get `enrollment` with state and reason, so no page shows "approved" alone
+  (`TestAuditPageShowsEnrollmentOutcome`).
+- **An approved enrollment is not open.** It has no mint and no report, so by its slots it would count against the 100
+  open requests of its machine and the 1000 of all for good. Both counts leave out what is `settled` (`liveV2SQL`,
+  `liveV2Predicate`). Test: `TestApprovedEnrollmentsAreNotOpen`.
 - **The sweep** runs in the worker, which ticks every second (`approvals_v2_worker.go:82`), when `swept_revision` is
   behind `revision`. It ends one record per transaction, with `endRecord` of step M, and then sets `swept_revision`;
-  after an error or a crash it starts again. L4 gives `endRecord` a `reason` for `AdminCancel`: here
-  `server_list_changed`, at M's caller empty. (One transaction for all would rewrite up to 1000 records under the write
-  lock.) The checks in 3.3 cover the second in between. Tests: `TestHostedEnrollSameTransaction` (a fault at every
-  statement), `TestHostedEnrollUncertainCommit`, `TestHostedSweepResumes`, `TestTwoProcessesOneList`.
+  after an error or a crash it starts again. A record that can't be decoded doesn't hold it up, also when that record is
+  due and the worker reports it (`TestSweepPassesDamagedDueRecord`): it is logged and gets no signature. The sweep reads
+  the state, then the records, then the list, and marks only the revision it read first, so a change in between is swept
+  again. L4 gives `endRecord` a `reason` for `AdminCancel`: here `server_list_changed`, at M's caller empty. (One
+  transaction for all would rewrite up to 1000 records under the write lock.) The checks in 3.3 cover the second in
+  between. Tests: `TestHostedEnrollSameTransaction` (a fault at every statement), `TestHostedEnrollUncertainCommit`,
+  `TestHostedSweepResumes`, `TestTwoProcessesOneList`.
 ### 3.3 Where it checks
 | Step | Place | If it fails |
 |---|---|---|
@@ -254,8 +266,14 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
 | v2 claim | before `Mint` (`approvals_v2_engine.go:605`), again in the transaction (`:625`) | ended first (1.2) |
 | `POST /v1/sign` | rule on: refused, before the body is read | 400, `client_too_old`; no row |
 | v1 vote | rule on: refused, before the step-up (`human_handlers.go:1394`) | 409 `server list changed` |
-| `GET /v1/poll` | rule on: after the row is read (`handlers.go:290`) | `server_list_changed`, no signatures |
+| `GET /v1/poll` | rule on, row pending or approved: after it is read (`handlers.go:290`) | `server_list_changed`, no signatures |
 | `server_lookup_v2` | beside the signing keys (`approvals_v2_handlers.go:127`), a plain read | |
+- **An unusable list has its own answers,** as a client must not take it for a decision: submit `invalid_request` with
+  the text, claim `lifecycle_unavailable`, `/v1/sign`, the votes and the servers page 503 with the text, `/v1/poll` 200
+  with status `error` and the text.
+- `/v1/poll` holds back the status too, not only the signatures: `approved` without signatures says nothing useful. A
+  row that is denied or expired keeps its own answer, as "ask again" would hide a person's denial. That goes for a
+  pending row that the rule has ended, too: it reads `denied`. Test: `TestPollKeepsEndedRows`.
 - The second claim check decides: the mint runs outside the transaction (`approvals_v2_engine.go:228`), so a removal can
   land in between. The fresh signature is then dropped, the record ended, and the claim tried once more. A list that
   can't be read answers `lifecycle_unavailable`.
@@ -272,8 +290,9 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
 - **Review page:** `renderV2Review` (`hosted/refapp/assets/app.js:368`) draws a fixed set of fields. It now prints
   `closing` last, after the model's text. Test in `hosted/refapp/test/approvals.test.js`: after the last effect.
 - **Servers page:** `servers.html` and `servers.js` in the embedded pages (`hosted/refapp/refapp.go:18`), in the menu.
-- `GET /ui/servers`: checks on or off, `revision`, every entry with fingerprints, who enrolled it and when. For
-  operators and admins, as the other lists (`human_handlers.go:1920`). The machine credential can't reach `/ui`.
+- `GET /ui/servers`: checks on or off, `revision`, every entry with fingerprints, who enrolled it and when; also
+  `step_up` and `viewer_has_passkey`, so that the page asks for a proof only where one is needed. For operators and
+  admins, as the other lists (`human_handlers.go:1920`). The machine credential can't reach `/ui`.
 - `POST /ui/servers/{name}/remove` with `revision` and the step-up proof, behind the same session and origin check as
   revoke (`human_handlers.go:243`). If `revision` has moved: 409 `view changed`.
 - **Who may enroll:** operators, by voting. Quorum, self-approval, deny veto and step-up apply. Admins never vote.
@@ -284,6 +303,10 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
   (`human_deny_all.go:387-390`): a removal stops a server for good and takes away the "different host key" warning.
 - The audit row goes through the same outbox, key `server-removed:<revision>`, in the transaction of the removal. The
   page shows the warning of 2.5 and says that open approvals end within a second or so.
+- **With the rule off** a removal ends nothing, and the question and the result say that instead.
+- **Another listed account of the same machine** (a shared host key) stays, and signatures that name no account (core
+  1.3) match by the host key alone. So the question names those entries and says that such signatures still work for the
+  removed one. The page finds them by the fingerprints it has. Tests: `hosted/refapp/test/servers.test.js`.
 - Tests: `TestServersPageRoles`, `TestServersRemoveNeedsFreshStepUp`, `TestServersRemoveStaleRevision`,
   `TestServersRemoveAuditInSameTransaction`, `TestMachineKeyCannotReachServers`.
 ### 3.5 Downgrade
@@ -362,9 +385,16 @@ func LoadServerList(path string, keys *XferRegistry) *ServerList // implements l
 func (l *ServerList) While(was *ap.ServerCheck, targets []serverlist.Target, sign func() error) error
 func (r *XferRegistry) RegisterAll(set []XferEntry, drop []string) error
 func CheckDestroyOld(l serverlist.List, reports []StoredReport, active ed25519.PublicKey, since time.Time) error
-// pkg/signerkit/sqlitestore. ListState has Revision, SweptRevision, ChangedBy, ChangedAt. A nil tx is a plain read
+// pkg/signerkit/sqlitestore. ListState has Revision, SweptRevision, ChangedBy, ChangedAt, and who enrolled each entry
+// and when. A nil tx is a plain read. unreadable counts the rows that can't be decoded
 func (s *DB) ServerList(ctx context.Context, tx *sql.Tx) (serverlist.List, ListState, error)
 func (s *DB) SaveServerList(ctx context.Context, tx *sql.Tx, old, new serverlist.List, by string, at time.Time) error
+// RemoveServer fails with store.ErrListChanged or store.ErrNotFound; check runs first, in the same transaction
+func (s *DB) RemoveServer(ctx context.Context, name string, revision int64, by string, at time.Time,
+	check func(*sql.Tx) error) (ap.ServerEntry, error)
+func (s *DB) MarkServerListSwept(ctx context.Context, revision int64) error
+func (s *DB) EachOpenV2(ctx context.Context, each func(*V2Row)) (unreadable int, err error)
+func (s *DB) EachRecentDecidedV2(ctx context.Context, limit int, each func(*V2Row)) (unreadable int, err error)
 // pkg/signerkit/hosted: endRecord of step M gets the reason
 func (e *ApprovalV2Engine) endRecord(ctx context.Context, key sqlitestore.V2Key, by, reason string) error
 ```
