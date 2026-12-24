@@ -298,6 +298,29 @@ func (j *syncJob) undelivered(cause error) syncResult {
 		id, cause, id)}}
 }
 
+// What a signer that doesn't serve a kind of request leaves the agent to do. The
+// class's own text is about a signer that gave no usable answer.
+const (
+	transferRefusedSummary = "The signer refused this transfer: a server in it has no transfer keys registered with a local signer, or the signer is a hosted one, which serves no transfers. Nothing was transferred."
+	transferRefusedHowTo   = "Do NOT retry yet. Ask the user to run `sshgate xfer-status`, then `sshgate xfer-register <alias>` for a server whose keys are not registered. With a hosted signer no transfer is possible."
+	grantRefusedSummary    = "The signer refused this standing grant: a hosted signer serves none. No grant is live from it."
+	grantRefusedHowTo      = "Do NOT retry. Ask for approval of each write instead (`run_batch` puts several on one card)."
+	revealRefusedSummary   = "The signer refused this secret reveal: a hosted signer signs none. Nothing ran."
+	revealRefusedHowTo     = "Do NOT retry. Ask the user to read the secret on the server themselves, or work without it: the same read without reveal=true returns the output redacted."
+	olderSignerHowTo       = "If the signer is a local one, it may be older than this MCP: ask the user to upgrade the signer first."
+)
+
+// refusedKind ends a request of a kind that the signer doesn't serve.
+func (j *syncJob) refusedKind(summary, howTo, format string, args ...any) syncResult {
+	res := j.end(VerdictSignerIncompatible, format, args...)
+	res.denial.Summary, res.denial.HowTo = summary, []string{howTo, olderSignerHowTo}
+	return res
+}
+
+func isReveal(job *approvalplan.CommandJob) bool {
+	return job != nil && slices.ContainsFunc(job.Steps, func(s approvalplan.Step) bool { return s.Route == approvalplan.RouteSignedReveal })
+}
+
 func (j *syncJob) tooBusy() syncResult {
 	return j.end(VerdictSignerUnreachable, "The signer was too busy to accept approval request %s before its submit window closed. Nothing was submitted and nothing ran. Ask the user to check the signer before retrying.", j.draft.RequestID)
 }
@@ -320,12 +343,15 @@ func (j *syncJob) refused(err error, call string) syncResult {
 		// transfer the same way (E32, A12). The code cannot tell them apart,
 		// so the text names the remedy for the local case and the hosted one.
 		src, dst := j.draft.Transfer.Source.Target.ServerAlias, j.draft.Transfer.Destination.Target.ServerAlias
-		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user re-runs `sshgate xfer-register <alias>` on their machine for each of them (with `--box-pub '<line>' --id-pub '<line>'` from `sshgate add`, or `sshgate xfer-rotate <alias>` if those lines were not saved; `sshgate xfer-status` shows whether a server holds transfer keys), then you retry. A hosted signer serves no transfers. If the signer is older than this client (v0.4), upgrade the signer first.", id, we.Code, src, dst)
+		return j.refusedKind(transferRefusedSummary, transferRefusedHowTo, "approval request %s: the signer refused this transfer request (%s); nothing was transferred. A local signer answers this way when %s or %s is not registered with it for transfer: the user re-runs `sshgate xfer-register <alias>` on their machine for each of them (with `--box-pub '<line>' --id-pub '<line>'` from `sshgate add`, or `sshgate xfer-rotate <alias>` if those lines were not saved; `sshgate xfer-status` shows whether a server holds transfer keys), then you retry. A hosted signer serves no transfers. If the signer is older than this client (v0.4), upgrade the signer first.", id, we.Code, src, dst)
 	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind != approvalplan.KindCommandJob:
 		// The draft passed the signer's own validation here, so this signer
 		// does not serve the kind: the hosted proxy refuses transfers and
 		// grants (E32, A12).
-		return j.end(VerdictSignerIncompatible, "approval request %s: the signer refused this %s request (%s); nothing ran. A hosted signer serves no transfers or standing grants, and a local signer serves a transfer only between servers registered with it for transfer. If the signer is older than this client (v0.4), upgrade the signer first.", id, j.draft.Kind, we.Code)
+		return j.refusedKind(grantRefusedSummary, grantRefusedHowTo, "approval request %s: the signer refused this %s request (%s); nothing ran. A hosted signer serves no transfers or standing grants, and a local signer serves a transfer only between servers registered with it for transfer. If the signer is older than this client (v0.4), upgrade the signer first.", id, j.draft.Kind, we.Code)
+	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && isReveal(j.draft.CommandJob):
+		// The hosted signer refuses each reveal; the code doesn't say why.
+		return j.refusedKind(revealRefusedSummary, revealRefusedHowTo, "approval request %s: the signer refused this secret reveal (%s); nothing ran and no secret was read. A hosted signer signs no reveals. Ask the user to read the secret on the server themselves, or to use a local Telegram signer for it. If the signer is older than this client (v0.4), upgrade the signer first.", id, we.Code)
 	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit":
 		return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: the signer refused the %s (%s); nothing ran: %w. If the signer is older than this client (v0.4), upgrade the signer first.", id, call, we.Code, err)}
 	case errors.As(err, &we):

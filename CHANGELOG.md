@@ -184,6 +184,7 @@ lines omit dates; tagged releases carry ISO dates.
 - **Servers with an SSH host certificate:** SSHGate now stores and compares the host key inside the certificate. Before, every connection after the first failed with `no authorities for hostname`.
 - **Changed host key:** the refusal now names both keys, the `known_hosts` file and the check that a person must make on the server's console before removing the old line.
 - **`sshgate add` with a host key outside `/etc/ssh`:** a signed-write add now stops before it changes the server if the gate could not find the server's host key, as every write would be refused; `--read-only` works as before.
+- **Clearer signer refusals:** a secret reveal that a hosted signer refuses, a transfer without registered transfer keys and a refused standing grant now each say what is wrong and what to do.
 
 ### Upgrade & Compatibility
 

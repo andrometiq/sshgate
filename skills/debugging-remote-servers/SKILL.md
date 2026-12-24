@@ -406,7 +406,7 @@ When a command does not run, `run` and `run_batch` return a structured
 | `no_signer_configured` | No signer installed yet | The user runs `/sshgate:setup`. |
 | `signer_permission` | The signer runs, but this session isn't in the `sshgatesigner` group yet (normal right after the first setup) | Stop. The user logs out and back in, restarts Claude Code fully and runs `/mcp`. The daemon is not dead. |
 | `signer_unreachable` | The signer socket exists but doesn't answer | Stop. The user checks `systemctl status sshgate-signer-telegram` and `journalctl -u sshgate-signer-telegram -n 50`. |
-| `signer_incompatible` | Signer answered in an incompatible format (older pre-v0.2 signer or mismatched signed legs) | Don't retry. Check `sshgate.status`; a human upgrades the signer before the MCP. |
+| `signer_incompatible` | The signer does not serve this request: a hosted signer takes no reveals, transfers or standing grants, a local one no transfer without registered transfer keys, and an older one no v0.4 request. Or it answered in an incompatible format | Don't retry. Follow the denial: its `summary` and `how_to` name the cause for this kind of request. |
 | `reason_required` | Approval-gated call missing a valid one-line `reason` (1–500 bytes) | Resend with a clear one-line `reason`. |
 | `reveal_needs_reason` | `reveal=true` without a reason | Resend with a real reason. |
 | `network_needs_reason` | `network=true` without a valid one-line `reason` | Resend `run` with `network=true` and a one-line `reason`. |

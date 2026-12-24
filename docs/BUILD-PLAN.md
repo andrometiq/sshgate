@@ -145,8 +145,8 @@ named, or to whoever next edits that code.
   class sweep does not cover `TransferStepOutcome`.
 - C-61 is driven through `run` only; the spec also names `run_batch`.
 - `invalid_request` at Submit becomes `signer_incompatible` for every non-command kind; the
-  transfer text names both causes (D71), the `request_grant` text only the hosted one. A reveal
-  through the hosted proxy gets no typed Denial.
+  transfer text names both causes (D71), the `request_grant` text only the hosted one. (Done: a reveal
+  refused by the hosted proxy gets the same class, and each kind has its own Denial text.)
 - `transfer`'s no-key refusal carries no Denial; the other tools give `no_signer_configured`.
 - `request_grant` reports success from `grant_id` and `grant_expires_at` alone, without the live
   class.

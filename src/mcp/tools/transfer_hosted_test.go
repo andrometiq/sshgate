@@ -101,6 +101,36 @@ func TestHostedProxy_RefusesTransferAndGrant(t *testing.T) {
 		verdictOf(grant.Denial) != tools.VerdictSignerIncompatible || grant.GrantID != "" {
 		t.Fatalf("request_grant: err = %v, out %+v", err, grant)
 	}
+	// Each refusal says what this kind of request needs, not that the signer gave
+	// no usable answer, which is the class's own text.
+	f := newSyncFixture(t)
+	f.runner.Approvals = client
+	reveal, err := f.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "cat /etc/app.env", Reveal: true, Reason: "r"})
+	if err == nil || !strings.Contains(err.Error(), "the signer refused this secret reveal (invalid_request)") {
+		t.Errorf("run with reveal: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		denial *tools.Denial
+		want   []string
+	}{
+		"transfer": {out.Denial, []string{"no transfer keys registered", "Nothing was transferred", "sshgate xfer-register <alias>"}},
+		"grant":    {grant.Denial, []string{"a hosted signer serves none", "run_batch"}},
+		"reveal":   {reveal.Denial, []string{"a hosted signer signs none", "Nothing ran", "read the secret on the server themselves"}},
+	} {
+		if verdictOf(tc.denial) != tools.VerdictSignerIncompatible || tc.denial.Retryable {
+			t.Errorf("%s: denial %+v", name, tc.denial)
+			continue
+		}
+		text := tc.denial.Summary + " " + strings.Join(tc.denial.HowTo, " ")
+		for _, want := range tc.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: %q lacks %q", name, text, want)
+			}
+		}
+		if strings.Contains(text, "did not answer in a form") {
+			t.Errorf("%s: the denial names another cause: %q", name, text)
+		}
+	}
 	if n := requests.Load(); n != 0 {
 		t.Errorf("%d requests reached the hosted server; want none", n)
 	}
