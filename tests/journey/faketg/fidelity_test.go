@@ -27,7 +27,7 @@ func TestMessageLimits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t)
 			f.policy("approve_now")
-			markup := fmt.Sprintf(`{"inline_keyboard":[[{"text":"Approve","callback_data":%q},{"text":"Deny","callback_data":"no"}]]}`, tc.data)
+			markup := fmt.Sprintf(`{"inline_keyboard":[[{"text":"✓ Approve","callback_data":%q},{"text":"✗ Deny","callback_data":"no"}]]}`, tc.data)
 			status := 400
 			if tc.valid {
 				status = 200

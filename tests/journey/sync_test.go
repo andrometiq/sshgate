@@ -163,12 +163,11 @@ func cards(events []faketg.Event) map[int]journeyCard {
 				if strings.HasPrefix(data, "approve:") {
 					legacyReqID = strings.TrimPrefix(data, "approve:")
 				}
-				label := strings.ToLower(button.Text)
-				if strings.Contains(label, "approve") {
+				switch faketg.Action(button.Text) {
+				case "approve":
 					approve = true
 					approveData = data
-				}
-				if strings.Contains(label, "deny") {
+				case "deny":
 					deny = true
 					denyData = data
 				}
@@ -490,8 +489,8 @@ p.write_text(json.dumps(data))
 PY`)
 	r.telegramAdmin(t, "/policy", `{"policy":"approve_now"}`)
 	enrollment := r.operator(t, "SSHGATE_GATE_BIN=$HOME/src/SSHGate/bin/sshgate-gate-linux-amd64 sshgate add web1 user@target-a --accept-classifier-only")
-	if !strings.Contains(enrollment, `transfer:    registered (label "web1")`) {
-		t.Fatal("web1 transfer enrollment failed")
+	if !strings.Contains(enrollment, "On the signer's list now: web1") {
+		t.Fatal("web1 was not enrolled")
 	}
 	r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
 	// update_gate tests the candidate on the already enrolled second target.

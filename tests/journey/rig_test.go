@@ -220,8 +220,8 @@ with open('/var/lib/sshgatesigner/config/peer.json') as peer:
 	// A new login is also used for every subsequent MCP process.
 	output := r.operator(t, "sshgate add web2 user@target-b --accept-classifier-only")
 	r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
-	if !strings.Contains(output, `transfer:    registered (label "web2")`) {
-		t.Fatal("web2 transfer enrollment did not succeed")
+	if !strings.Contains(output, "On the signer's list now: web2") {
+		t.Fatal("web2 was not enrolled")
 	}
 	r.exec(t, "controller", "python3", "-c", `import json, urllib.request
 with urllib.request.urlopen('http://127.0.0.1:18081/events', timeout=5) as response:
