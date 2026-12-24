@@ -240,7 +240,16 @@ func (l *ServerList) Enroll(card ap.EnrollServers, planHash, by string, at time.
 	if err != nil || !serverlist.SameEffect(card, now) {
 		return ap.EnrollDone{Reason: ap.EnrollListChanged}, nil
 	}
-	if set, drop := xferChanges(now); len(set)+len(drop) > 0 {
+	var set []XferEntry
+	var drop []string
+	for fp, keys := range serverlist.SavedKeys(now) {
+		if keys == (serverlist.XferKeys{}) {
+			drop = append(drop, fp)
+		} else {
+			set = append(set, XferEntry{Fingerprint: fp, Label: keys.Label, BoxPub: keys.BoxPub, IDPub: keys.IDPub})
+		}
+	}
+	if len(set)+len(drop) > 0 {
 		if err := l.keys.RegisterAll(set, drop); err != nil {
 			slog.Error("signer: an approved enrollment's transfer keys can't be saved", "err", err)
 			return ap.EnrollDone{Reason: ap.EnrollWriteFailed}, nil
@@ -265,28 +274,6 @@ func (l *ServerList) Enroll(card ap.EnrollServers, planHash, by string, at time.
 		return ap.EnrollDone{Reason: ap.EnrollWriteFailed}, nil
 	}
 	return ap.EnrollDone{Applied: true}, nil
-}
-
-// xferChanges is what a card does to the transfer keys. Every host key of a
-// server holds the same keys, under its name on the list.
-func xferChanges(card ap.EnrollServers) (set []XferEntry, drop []string) {
-	for _, line := range card.Servers {
-		box, id := line.BoxPub, line.IDPub
-		switch line.Effect.XferKeys {
-		case ap.XferAdds, ap.XferReplaces:
-		case ap.XferUses:
-			box, id = line.Effect.UsesBoxPub, line.Effect.UsesIDPub
-		case ap.XferDrops:
-			drop = append(drop, line.Fingerprints...)
-			continue
-		default:
-			continue
-		}
-		for _, fp := range line.Fingerprints {
-			set = append(set, XferEntry{Fingerprint: fp, Label: line.Name, BoxPub: box, IDPub: id})
-		}
-	}
-	return set, drop
 }
 
 // Remove takes a server off the list, if it is still the one that was shown.

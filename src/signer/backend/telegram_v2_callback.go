@@ -309,7 +309,7 @@ func (t *TelegramBackend) castApprovalCallback(cb *tgbotapi.CallbackQuery, refus
 			t.refuseUnavailableCallback(cb, vote)
 			return
 		}
-		t.answerApprovalCallback(cb, approvalVoteAnswer(ap.Answer{}, lookupErr, decision))
+		t.answerApprovalCallback(cb, notVotedAnswer(lookupErr, decision))
 		return
 	}
 	if legacy.HasHandle(handle) && knownV2 {
@@ -333,7 +333,7 @@ func (t *TelegramBackend) castApprovalCallback(cb *tgbotapi.CallbackQuery, refus
 		refuse = true
 	}
 	if engineErr != nil {
-		t.answerApprovalCallback(cb, approvalVoteAnswer(ap.Answer{}, engineErr, decision))
+		t.answerApprovalCallback(cb, notVotedAnswer(engineErr, decision))
 		return
 	}
 	if deadline != nil && legacy.CallbackElapsed() >= *deadline {
@@ -375,6 +375,15 @@ func (t *TelegramBackend) refuseUnavailableCallback(cb *tgbotapi.CallbackQuery, 
 	if err != nil {
 		t.answerApprovalCallback(cb, approvalVoteAnswer(ap.Answer{}, err, vote.Decision))
 	}
+}
+
+// notVotedAnswer answers a tap that never became a vote. While the engine is
+// down nobody knows whether an earlier tap was recorded, so it doesn't say.
+func notVotedAnswer(err error, decision string) string {
+	if callbackUnavailable(err) {
+		return "signer recovering — tap again"
+	}
+	return approvalVoteAnswer(ap.Answer{}, err, decision)
 }
 
 func approvalVoteAnswer(answer ap.Answer, err error, decision string) string {

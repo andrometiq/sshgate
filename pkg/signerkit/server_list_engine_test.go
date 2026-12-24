@@ -378,6 +378,25 @@ func TestEnrollSavesKeysUnderEveryFingerprint(t *testing.T) {
 	})
 }
 
+// Keys of another account of the machine stay under that account's name.
+func TestEnrollKeepsKeysOfOtherAccount(t *testing.T) {
+	root := newServer("web-root")
+	root.Fingerprints = []string{legacyFingerprint("web-1"), legacyFingerprint("web-1b")}
+	slices.Sort(root.Fingerprints)
+	withList(t, true, []ap.ServerEntry{root}, func(t *testing.T, h *listHarness) {
+		box, id := keyPair(1)
+		h.must(h.registry.Register(root.Fingerprints[0], root.Name, box, id))
+		web := newServer("web-1")
+		web.Fingerprints, web.Account = root.Fingerprints, "other"
+		h.submit(h.enrollment(1, false, web))
+		h.approve(1)
+		h.wantOutcome(1, ap.EnrollApplied, "")
+		for _, fp := range root.Fingerprints {
+			h.wantKeys(fp, "web-root", 1)
+		}
+	})
+}
+
 // A tap applies only what the card showed.
 func TestEnrollOvertakenAppliesNothing(t *testing.T) {
 	withList(t, true, bothServers, func(t *testing.T, h *listHarness) {

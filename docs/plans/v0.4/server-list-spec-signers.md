@@ -120,6 +120,7 @@ does this. While the list can't be read, an approval of an enrollment is refused
   before it serves anybody. The change itself stands, and the operator is told so (`ListChange.Unfinished`).
 - **The approval is saved, its outcome is not** (the two cases above, and an uncertain list write): the vote fails with
   `ErrEnrollOutcomeUnknown`, and the tap is told `approved, outcome not known yet`, never that it was not recorded.
+  Further taps are told `signer recovering — tap again` until the engine is back.
   While there is no outcome, the message says `Approval: approved. Not known yet whether the list was saved.` Tests:
   `TestEnrollTapWithoutOutcome` (through the Telegram adapter), `TestEnrollStatusStates`.
 - **Another tap on a decided enrollment** answers `approved` only if it was applied. Else `approved, not applied`, or
@@ -162,14 +163,15 @@ does this. While the list can't be read, an approval of an enrollment is refused
   that then signs nothing. `LegacyInstance` (`lifecycle/legacy_prepare.go:17-23`) gets a `Holds` function, and
   `LegacyService.EndStale` resolves each request that fails (`lifecycle/legacy.go:260`) with a new status. The client
   gets `server_list_changed` through a new `Result.Error` (`backend.go:259`), and the card says `Approval: canceled. The
-  server list changed: ask again.` `EditStatus` refuses unknown words today
+  server list or the transfer keys changed: ask again.` `EditStatus` refuses unknown words today
   (`src/signer/backend/telegram_v2_legacy.go:233-237`), so it learns this one. `EndStale` passes over a card that isn't
   out yet, so `DeliverLegacy` asks `Holds` once more, and so does an approving tap. While the list can't be read, such a
   tap isn't recorded and the card stays open.
 - **The card of a key registration** also ends when the transfer keys changed since, because it says whose keys it
   replaces. That is worked out again on the list and the keys in force: in `Holds`, so at an approving tap and after an
   applied enrollment, and once more at the save, together with the write under the registry's lock, as two registrations
-  can be approved at once. It is the same with the rule off and without a list. Tests: `TestRegisterCardOvertaken`,
+  can be approved at once. It is the same with the rule off and without a list. The client gets `server_list_changed`
+  too, with a text that names both reasons, as does the card of any older request. Tests: `TestRegisterCardOvertaken`,
   `TestRegisterHoldsBeforeSaving`, `TestRegisterTwiceAtOnce`, `TestRegisterAllLooksAndWritesInOneStep`.
 - Tests: `TestLocalCheckPoints` (each cell), `TestRepeatClaimAfterRemoval`, `TestJobUnderStaleGrantNotSigned`,
   `TestOlderSignHoldsBeforeSigning`, `TestOlderCardEndsOnListChange` (also an older transfer when the rule turns on),

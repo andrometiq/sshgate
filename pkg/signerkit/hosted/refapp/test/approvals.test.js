@@ -1051,7 +1051,7 @@ test('live approvals and v2 audit rows name the machine that asked', async () =>
 test('an audit row says what an approved enrollment came to', async () => {
   const row = (enrollment) => ({record_handle: 'HANDLE', client_id: 'laptop', sub_principal: '', decision: 'approved', assist_bound: {}, votes: [], enrollment});
   for (const [enrollment, want] of [
-    [{state: 'applied'}, 'Approved. The signer\'s list has the change.'],
+    [{state: 'applied'}, 'Approved, and the signer\'s list was changed.'],
     [{state: 'failed', reason: 'list_changed'}, 'Approved, but NOTHING was enrolled: the list changed after this request was made. Ask again.'],
     [undefined, 'approved'],
   ]) {
@@ -1072,7 +1072,7 @@ test('the closing comes after everything of the model, as text', async () => {
 });
 test('a vote on an enrollment shows its outcome, never the approval alone', async () => {
   for (const [enrollment, message, kind] of [
-    [{state: 'applied', at: '2026-01-01T00:00:00Z'}, /list has the change/, 'ok'],
+    [{state: 'applied', at: '2026-01-01T00:00:00Z'}, /list was changed/, 'ok'],
     [{state: 'failed', reason: 'list_changed', at: '2026-01-01T00:00:00Z'}, /NOTHING was enrolled: the list changed/, 'error'],
     [{state: 'failed', reason: 'write_failed', at: '2026-01-01T00:00:00Z'}, /NOTHING was enrolled/, 'error'],
   ]) {

@@ -163,6 +163,10 @@ func TestEnrollTapWithoutOutcome(t *testing.T) {
 		if d := f.record(t).Header.Decision; d == nil || d.Status != ap.ApprovalApproved || f.record(t).Header.Enrollment != nil || f.names(t) != "web-1" {
 			t.Fatalf("decision %+v, list %q", d, f.names(t))
 		}
+		// Until the signer has recovered, no answer denies that it was recorded.
+		if got := f.tap(t, cb); !slices.Equal(got, []string{"signer recovering — tap again"}) {
+			t.Fatalf("answers to another tap %q", got)
+		}
 	})
 }
 

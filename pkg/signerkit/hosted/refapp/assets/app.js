@@ -412,7 +412,7 @@ function renderV2Review(row) {
 // no outcome. The approval alone changes nothing on the list.
 function enrollmentText(outcome) {
   if (!outcome) return '';
-  if (outcome.state === 'applied') return 'Approved. The signer\'s list has the change.';
+  if (outcome.state === 'applied') return 'Approved, and the signer\'s list was changed.';
   if (outcome.reason === 'list_changed') return 'Approved, but NOTHING was enrolled: the list changed after this request was made. Ask again.';
   return 'Approved, but NOTHING was enrolled. Ask again.';
 }

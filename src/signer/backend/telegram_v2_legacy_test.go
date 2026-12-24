@@ -367,7 +367,7 @@ func TestLegacyNotifierStatusGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := api.snapshot()
-	if text := calls[len(calls)-1].form.Get("text"); !strings.HasSuffix(text, "\nApproval: canceled. The server list changed: ask again.") {
+	if text := calls[len(calls)-1].form.Get("text"); !strings.HasSuffix(text, "\nApproval: canceled. The server list or the transfer keys changed: ask again.") {
 		t.Fatalf("card says %q", text)
 	}
 	api.hook = func(*http.Request, int) (string, error) {

@@ -1513,7 +1513,7 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 			list = d.ServerList.list
 		}
 		if !slices.Equal(replacedServers(servers.check != nil, list, entries, keys), servers.replaces) {
-			return ap.RefuseListChanged()
+			return errRegisterOvertaken
 		}
 		return nil
 	}
@@ -1544,6 +1544,9 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 		result = Result{Status: StatusTimeout}
 	}
 
+	if result.Error == ap.RefuseListChanged().Error() {
+		result.Error = errRegisterOvertaken.Error() // The card ended for one of the two reasons.
+	}
 	if result.Error != "" {
 		return d.refuseRegister(conn, req, result.Error)
 	}
@@ -1609,6 +1612,10 @@ func registeredKeys(servers legacyServers, req registerXferKeyRequest) (label st
 	}
 	return label, entries
 }
+
+// errRegisterOvertaken ends a registration whose card no longer says what an
+// approval does.
+var errRegisterOvertaken = &ap.Refusal{Name: ap.RefusalListChanged, Text: "the signer's list or this server's transfer keys changed after this request was made. Nothing was saved. Ask again."}
 
 // replacedServers names every server that a registration takes other transfer
 // keys from. checked says that the names come from the list.
