@@ -359,7 +359,7 @@ func (h *listHarness) failWrites(landed, uncertain bool) {
 	}
 }
 
-func (h *listHarness) audits(want string) []AuditEvent {
+func (h *listHarness) auditRows() []AuditEvent {
 	h.t.Helper()
 	data, err := os.ReadFile(h.auditPath)
 	h.must(err)
@@ -367,11 +367,16 @@ func (h *listHarness) audits(want string) []AuditEvent {
 	for line := range strings.Lines(string(data)) {
 		var e AuditEvent
 		h.must(json.Unmarshal([]byte(line), &e))
-		if e.Approval != nil && strings.HasPrefix(e.Approval.Transition, want) {
-			out = append(out, e)
-		}
+		out = append(out, e)
 	}
 	return out
+}
+
+func (h *listHarness) audits(want string) []AuditEvent {
+	h.t.Helper()
+	return slices.DeleteFunc(h.auditRows(), func(e AuditEvent) bool {
+		return e.Approval == nil || !strings.HasPrefix(e.Approval.Transition, want)
+	})
 }
 
 // frame sends one request on the socket path and returns where its answer
@@ -405,8 +410,13 @@ func (h *listHarness) answered(request any) string {
 // tapOlder is a tap on the last card of an older request.
 func (h *listHarness) tapOlder(decision string) lc.LegacyTapResult {
 	h.t.Helper()
+	return h.tapOlderCard(len(h.older.delivered)-1, decision)
+}
+
+func (h *listHarness) tapOlderCard(card int, decision string) lc.LegacyTapResult {
+	h.t.Helper()
 	h.older.mu.Lock()
-	data := h.older.delivered[len(h.older.delivered)-1].Data()
+	data := h.older.delivered[card].Data()
 	h.older.mu.Unlock()
 	got, err := h.runtime.Legacy().VoteLegacy(ap.CastVote{Operator: st.Operator, Decision: decision, Card: &ap.CardTap{Handle: data.Context.Handle, Challenge: data.Context.Challenge}}, func(lc.LegacyTapResult) {})
 	h.must(err)

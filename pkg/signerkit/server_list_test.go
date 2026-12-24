@@ -342,6 +342,40 @@ func TestRegisterAllFailureKeepsMemory(t *testing.T) {
 	}
 }
 
+// The last look at the keys in use and the write are one step: no other write
+// can come in between, and what the look refuses changes nothing.
+func TestRegisterAllLooksAndWritesInOneStep(t *testing.T) {
+	t.Parallel()
+	r, err := LoadXferRegistry(filepath.Join(t.TempDir(), "xfer-registry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, id := keyPair(1)
+	set := []XferEntry{{"fp-1", "web-1", box, id}}
+	var answer error
+	look := func(keys serverlist.Keys) error {
+		if _, ok := keys("fp-1"); ok {
+			t.Error("the keys are in use already")
+		}
+		if r.mu.TryLock() {
+			r.mu.Unlock()
+			t.Error("another write could come in here")
+		}
+		return answer
+	}
+	answer = ap.RefuseListChanged()
+	if err := r.registerAll(set, nil, look); !errors.Is(err, answer) {
+		t.Fatalf("refused with %v", err)
+	}
+	answer = nil
+	if err := r.registerAll(set, nil, look); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.keys()("fp-1"); got.BoxPub != box {
+		t.Fatalf("keys %+v", got)
+	}
+}
+
 // Readers, signers and changes at once. Whoever signs in While sees one list
 // from the check to the signature. Run with -race.
 func TestServerListConcurrentUse(t *testing.T) {

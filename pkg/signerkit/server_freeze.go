@@ -78,7 +78,11 @@ func (r *XferRegistry) keys() serverlist.Keys {
 	return func(fingerprint string) (serverlist.XferKeys, bool) {
 		r.mu.RLock()
 		defer r.mu.RUnlock()
-		e, ok := r.servers[fingerprint]
-		return serverlist.XferKeys{Label: e.label, BoxPub: e.boxPub, IDPub: e.idPub}, ok
+		return r.keysLocked(fingerprint)
 	}
+}
+
+func (r *XferRegistry) keysLocked(fingerprint string) (serverlist.XferKeys, bool) {
+	e, ok := r.servers[fingerprint]
+	return serverlist.XferKeys{Label: e.label, BoxPub: e.boxPub, IDPub: e.idPub}, ok
 }

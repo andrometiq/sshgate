@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	lc "github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
@@ -351,6 +352,208 @@ func TestRegisterUnderSecondHostKeySaysReplaces(t *testing.T) {
 		h.wantKeys(legacyFingerprint("web-1"), "web-1", 9)
 		h.wantKeys(legacyFingerprint("web-1b"), "web-1", 9)
 	})
+}
+
+// registration asks to save the keys n for the host key of web-1.
+func (h *listHarness) registration(id string, n byte) registerXferKeyRequest {
+	r := h.olderRequests()["register"].(registerXferKeyRequest)
+	r.RequestID = id
+	r.BoxPub, r.IDPub = keyPair(n)
+	return r
+}
+
+// A person approves what the card says about the transfer keys in use. If they
+// changed since, the card ends, whoever changed them, and also while the signer
+// checks no names or keeps no list.
+func TestRegisterCardOvertaken(t *testing.T) {
+	register := func(h *listHarness) {
+		got, done := h.frame(h.registration("first", 7))
+		h.tapOlder(ap.VoteApprove)
+		h.must(<-done)
+		if !strings.Contains(got.String(), `"status":"approved"`) {
+			h.t.Fatal(got)
+		}
+	}
+	enroll := func(e ap.ServerEntry) func(h *listHarness) {
+		return func(h *listHarness) {
+			d := h.enrollment(1, false, e)
+			d.EnrollServers.Servers[0].BoxPub, d.EnrollServers.Servers[0].IDPub = keyPair(7)
+			h.submit(d)
+			h.approve(1)
+			h.wantOutcome(1, ap.EnrollApplied, "")
+		}
+	}
+	drop := func(h *listHarness) { h.must(h.registry.RegisterAll(nil, webServer.Fingerprints)) }
+	for _, c := range []struct {
+		name    string
+		on      bool
+		entries []ap.ServerEntry
+		noList  bool
+		before  byte // the keys in use when the card goes out
+		change  func(h *listHarness)
+		after   byte
+	}{
+		{name: "on, registration", on: true, entries: bothServers, change: register, after: 7},
+		{name: "on, enrollment that only brings keys", on: true, entries: bothServers, change: enroll(webServer), after: 7},
+		{name: "off, registration", entries: bothServers, change: register, after: 7},
+		{name: "off, enrollment of a listed server", entries: bothServers, change: enroll(moved(webServer, "root")), after: 7},
+		{name: "off, enrollment of a new server", change: enroll(webServer), after: 7},
+		{name: "no list, registration", noList: true, change: register, after: 7},
+		{name: "on, keys dropped", on: true, entries: bothServers, before: 7, change: drop},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			withList(t, c.on, c.entries, func(t *testing.T, h *listHarness) {
+				if c.noList {
+					h.service.daemon.ServerList = nil
+				}
+				if c.before != 0 {
+					box, id := keyPair(c.before)
+					h.must(h.registry.Register(webServer.Fingerprints[0], "web-1", box, id))
+				}
+				got, done := h.frame(h.registration("overtaken", 9))
+				if card := h.lastOlderCard(); strings.Contains(card, "REPLACES") != (c.before != 0) {
+					t.Fatalf("card:\n%s", card)
+				}
+				c.change(h)
+				if tap := h.tapOlderCard(0, ap.VoteApprove); tap.Resolved || tap.Answer != lc.LegacyTapRefused {
+					t.Fatalf("tap: %+v", tap)
+				}
+				h.must(<-done)
+				if !strings.Contains(got.String(), saysChanged) {
+					t.Fatal(got)
+				}
+				if last := h.older.statuses[len(h.older.statuses)-1]; last != lc.LegacyListChanged {
+					t.Fatalf("card says %q", h.older.statuses)
+				}
+				h.wantKeys(webServer.Fingerprints[0], "web-1", c.after)
+			})
+		})
+	}
+	// The other order: the enrollment's card is the one that is overtaken.
+	t.Run("enrollment after a registration", func(t *testing.T) {
+		withList(t, true, bothServers, func(t *testing.T, h *listHarness) {
+			d := h.enrollment(1, false, moved(webServer, "root"))
+			d.EnrollServers.Servers[0].BoxPub, d.EnrollServers.Servers[0].IDPub = keyPair(9)
+			h.submit(d)
+			register(h)
+			h.approve(1)
+			h.wantOutcome(1, ap.EnrollFailed, ap.EnrollListChanged)
+			h.wantKeys(webServer.Fingerprints[0], "web-1", 7)
+		})
+	})
+	// The keys stay, but they belong to one more server now, which the card doesn't
+	// name.
+	t.Run("one more server", func(t *testing.T) {
+		two := webServer
+		two.Fingerprints = []string{legacyFingerprint("web-1"), legacyFingerprint("web-1b")}
+		slices.Sort(two.Fingerprints)
+		withList(t, true, []ap.ServerEntry{two}, func(t *testing.T, h *listHarness) {
+			box, id := keyPair(7)
+			h.must(h.registry.RegisterAll([]XferEntry{{two.Fingerprints[0], "web-1", box, id}, {two.Fingerprints[1], "web-1", box, id}}, nil))
+			got, done := h.frame(h.registration("overtaken", 9))
+			other := moved(newServer("web-1-root"), "root")
+			other.Fingerprints = []string{legacyFingerprint("web-1b")}
+			h.submit(h.enrollment(1, false, other))
+			h.approve(1)
+			h.wantOutcome(1, ap.EnrollApplied, "")
+			h.tapOlder(ap.VoteApprove)
+			h.must(<-done)
+			if !strings.Contains(got.String(), saysChanged) {
+				t.Fatal(got)
+			}
+		})
+	})
+	// Nothing that the card says has changed.
+	t.Run("same keys", func(t *testing.T) {
+		withList(t, true, bothServers, func(t *testing.T, h *listHarness) {
+			got, done := h.frame(h.registration("again", 7))
+			register(h)
+			h.tapOlderCard(0, ap.VoteApprove)
+			h.must(<-done)
+			if !strings.Contains(got.String(), `"status":"approved"`) {
+				t.Fatal(got)
+			}
+		})
+	})
+}
+
+// The keys change after the person said yes and before they are saved.
+func TestRegisterHoldsBeforeSaving(t *testing.T) {
+	for name, on := range map[string]bool{"on": true, "off": false, "no list": false} {
+		t.Run(name, func(t *testing.T) {
+			withList(t, on, bothServers, func(t *testing.T, h *listHarness) {
+				box, id := keyPair(7)
+				h.service = h.withoutRuntime(func() { h.must(h.registry.Register(webServer.Fingerprints[0], "web-1", box, id)) })
+				if name == "no list" {
+					h.service.daemon.ServerList = nil
+				}
+				if got := h.answered(h.registration("older", 9)); !strings.Contains(got, saysChanged) {
+					t.Fatal(got)
+				}
+				h.wantKeys(webServer.Fingerprints[0], "web-1", 7)
+			})
+		})
+	}
+}
+
+// Two registrations are approved at once. The second finds the keys of the
+// first, which its card did not name.
+func TestRegisterTwiceAtOnce(t *testing.T) {
+	withList(t, true, bothServers, func(t *testing.T, h *listHarness) {
+		var both sync.WaitGroup
+		h.service = h.withoutRuntime(func() { both.Done(); both.Wait() })
+		for range 20 {
+			h.must(h.registry.RegisterAll(nil, webServer.Fingerprints))
+			both.Add(2)
+			a, doneA := h.frame(h.registration("a", 7))
+			b, doneB := h.frame(h.registration("b", 9))
+			h.must(<-doneA)
+			h.must(<-doneB)
+			saved := byte(7)
+			if strings.Contains(a.String(), saysChanged) {
+				a, b, saved = b, a, 9
+			}
+			if !strings.Contains(a.String(), `"status":"approved"`) || !strings.Contains(b.String(), saysChanged) {
+				t.Fatalf("%s%s", a, b)
+			}
+			h.wantKeys(webServer.Fingerprints[0], "web-1", saved)
+		}
+	})
+}
+
+// The row of an approved registration says what was saved, so that a search for
+// the server finds it.
+func TestRegisterAuditSaysWhatIsSaved(t *testing.T) {
+	two := webServer
+	two.Fingerprints = []string{legacyFingerprint("web-1"), legacyFingerprint("web-1b")}
+	slices.Sort(two.Fingerprints)
+	asked := `register_xfer_key host=` + legacyFingerprint("web-1") + ` label=scratch box`
+	askedFor := []string{legacyFingerprint("web-1")}
+	for _, c := range []struct {
+		name, decision, status string
+		on                     bool
+		want                   string
+		servers                []string
+	}{
+		{"on", ap.VoteApprove, "approved", true, `register_xfer_key host=` + strings.Join(two.Fingerprints, ",") + ` label=web-1 client_label="scratch box"`, two.Fingerprints},
+		{"off", ap.VoteApprove, "approved", false, asked, askedFor},
+		{"denied", ap.VoteDeny, "denied", true, asked, askedFor},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			withList(t, c.on, []ap.ServerEntry{two}, func(t *testing.T, h *listHarness) {
+				request := h.registration("older", 9)
+				request.Label = "scratch box"
+				_, done := h.frame(request)
+				h.tapOlder(c.decision)
+				h.must(<-done)
+				rows := h.auditRows()
+				row := rows[len(rows)-1]
+				if row.Status != c.status || row.ApprovedBy != st.Operator || !slices.Equal(row.Commands, []string{c.want}) || !slices.Equal(row.Servers, c.servers) {
+					t.Fatalf("row %+v\nwant %s", row, c.want)
+				}
+			})
+		})
+	}
 }
 
 // A changed host key takes the transfer keys of the old one away.

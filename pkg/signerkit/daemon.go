@@ -1503,7 +1503,23 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 		return d.refuseRegister(conn, req, err.Error())
 	}
 	label, entries := registeredKeys(servers, req)
-	servers.replaces = d.replacedServers(servers, entries)
+	servers.replaces = replacedServers(servers.check != nil, servers.list, entries, d.XferRegistry.keys())
+	// The transfer keys are not on the list, so the list's own check doesn't see
+	// that they changed while the card was open. asShown does; it runs inside
+	// While, which holds the list's lock.
+	asShown := func(keys serverlist.Keys) error {
+		var list serverlist.List
+		if d.ServerList != nil {
+			list = d.ServerList.list
+		}
+		if !slices.Equal(replacedServers(servers.check != nil, list, entries, keys), servers.replaces) {
+			return ap.RefuseListChanged()
+		}
+		return nil
+	}
+	servers.holds = func() error {
+		return d.ServerList.While(servers.check, servers.targets, func() error { return asShown(d.XferRegistry.keys()) })
+	}
 
 	resultCh, _, err := d.legacyApprove(ctx, RegisterApprovalRequest{
 		RequestID: req.RequestID,
@@ -1543,7 +1559,9 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 
 	// Approved: mutate the registry (persisted atomically at 0600). Overwrite is
 	// an authorised rotation — this write is human-approved.
-	err = d.ServerList.While(servers.check, servers.targets, func() error { return d.XferRegistry.RegisterAll(entries, nil) })
+	// Two registrations can get here at once, so the last look at the keys in use
+	// and the write are one step.
+	err = d.ServerList.While(servers.check, servers.targets, func() error { return d.XferRegistry.registerAll(entries, nil, asShown) })
 	if err != nil {
 		// Post-approval failure (fold-in b): the human APPROVED but the registry
 		// write failed, so audit "approved-error" (not the bare "error" that
@@ -1551,7 +1569,7 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 		// records the human tap, matching the "approved-undelivered" precedent.
 		// respondRegisterXferKeyError hardcodes "error" + empty approvedBy, so we
 		// write the error response inline here.
-		row := d.registerRow(req, "approved-error", result.ApprovedBy)
+		row := d.savedKeysRow(req, entries, "approved-error", result.ApprovedBy)
 		reason := postApprovalError("register", err)
 		row.Approval = refusalMetadata("register_xfer_key", req.RequestID, reason)
 		resp := registerXferKeyResponse{RequestID: req.RequestID, Status: "error", Error: reason, ProtoVersion: sigwire.ProtoVersion}
@@ -1564,10 +1582,10 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 	}
 	resp := registerXferKeyResponse{RequestID: req.RequestID, Status: "approved", ProtoVersion: sigwire.ProtoVersion}
 	if err := writeJSONLine(conn, resp); err != nil {
-		d.auditRegisterXferKey(req, "approved-undelivered", result.ApprovedBy)
+		d.writeAudit(d.savedKeysRow(req, entries, "approved-undelivered", result.ApprovedBy))
 		return fmt.Errorf("write register-xfer-key response: %w", err)
 	}
-	d.auditRegisterXferKey(req, "approved", result.ApprovedBy)
+	d.writeAudit(d.savedKeysRow(req, entries, "approved", result.ApprovedBy))
 	return nil
 }
 
@@ -1593,28 +1611,27 @@ func registeredKeys(servers legacyServers, req registerXferKeyRequest) (label st
 }
 
 // replacedServers names every server that a registration takes other transfer
-// keys from.
-func (d *Daemon) replacedServers(servers legacyServers, entries []XferEntry) []string {
+// keys from. checked says that the names come from the list.
+func replacedServers(checked bool, list serverlist.List, entries []XferEntry, keys serverlist.Keys) []string {
 	var names []string
 	add := func(name string) {
 		if !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
-	keys := d.XferRegistry.keys()
 	for _, e := range entries {
 		was, ok := keys(e.Fingerprint)
 		if !ok || was.BoxPub == e.BoxPub && was.IDPub == e.IDPub {
 			continue
 		}
-		if servers.check == nil {
+		if !checked {
 			if was.Label == "" {
 				was.Label = "?" // an empty name can't be shown
 			}
 			add(was.Label)
 			continue
 		}
-		for _, listed := range servers.list.Entries {
+		for _, listed := range list.Entries {
 			if slices.Contains(listed.Fingerprints, e.Fingerprint) {
 				add(listed.Name)
 			}
@@ -1665,6 +1682,22 @@ func (d *Daemon) registerRow(req registerXferKeyRequest, status, approvedBy stri
 		ApprovedBy: approvedBy,
 		AuthMode:   authMode(strings.HasPrefix(status, "approved"), approvedBy),
 	}
+}
+
+// savedKeysRow is the row of an approved registration. It names what the approval
+// saves, which can be more host keys and another name than the client sent.
+func (d *Daemon) savedKeysRow(req registerXferKeyRequest, entries []XferEntry, status, approvedBy string) AuditEvent {
+	row := d.registerRow(req, status, approvedBy)
+	row.Servers = nil
+	for _, e := range entries {
+		row.Servers = append(row.Servers, e.Fingerprint)
+	}
+	desc := fmt.Sprintf("register_xfer_key host=%s label=%s", strings.Join(row.Servers, ","), entries[0].Label)
+	if req.Label != entries[0].Label {
+		desc += fmt.Sprintf(" client_label=%q", req.Label)
+	}
+	row.Commands = []string{desc}
+	return row
 }
 
 // isAdminVerb identifies the gate admin prefix for the lone-admin rule and

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 	"github.com/karthikeyan5/sshgate/src/xfer"
 )
 
@@ -155,6 +156,12 @@ type XferEntry struct{ Fingerprint, Label, BoxPub, IDPub string }
 // a restart, and what a person approved must not work without having been saved.
 // After an uncertain write the new keys are in use, as the new file is in place.
 func (r *XferRegistry) RegisterAll(set []XferEntry, drop []string) error {
+	return r.registerAll(set, drop, func(serverlist.Keys) error { return nil })
+}
+
+// registerAll is RegisterAll if holds still agrees with the keys in use. No
+// other write can come between that look and this one.
+func (r *XferRegistry) registerAll(set []XferEntry, drop []string, holds func(serverlist.Keys) error) error {
 	for _, e := range set {
 		if e.Fingerprint == "" {
 			return errors.New("register: empty host fingerprint")
@@ -168,6 +175,9 @@ func (r *XferRegistry) RegisterAll(set []XferEntry, drop []string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := holds(r.keysLocked); err != nil {
+		return err
+	}
 	servers := make(map[string]xferEntry, len(r.servers)+len(set))
 	maps.Copy(servers, r.servers)
 	for _, fp := range drop {
