@@ -31,6 +31,8 @@
 }
 
 * { box-sizing: border-box; }
+/* A class that sets display, such as .actions, would show a hidden element. */
+[hidden] { display: none !important; }
 body {
   margin: 0;
   background: var(--bg);

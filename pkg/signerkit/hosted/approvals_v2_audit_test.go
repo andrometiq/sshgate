@@ -168,8 +168,10 @@ func TestProcessAuditSinkOutstandingAndDiagnostics(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if err := sink.Call(context.Background(), signerkit.AuditCall{}); !errors.Is(err, ErrAuditBusy) {
-		t.Fatalf("outstanding not busy: %v", err)
+	waiting, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer stop()
+	if err := sink.Call(waiting, signerkit.AuditCall{Lifecycle: "gave up"}); !errors.Is(err, ErrAuditBusy) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("no turn while a write is outstanding: %v", err)
 	}
 	for i := 0; i < 100; i++ {
 		log.New(sink, "", 0).Print("diagnostic")
@@ -204,8 +206,10 @@ func TestProcessAuditSinkFiveSecondCap(t *testing.T) {
 		case <-time.After(6 * time.Second):
 			t.Fatal("unbounded wait")
 		}
-		if err := sink.Call(context.Background(), signerkit.AuditCall{}); !errors.Is(err, ErrAuditBusy) {
-			t.Fatal(err)
+		// The writer still holds the turn, so the next caller waits as long.
+		start := time.Now()
+		if err := sink.Call(context.Background(), signerkit.AuditCall{}); !errors.Is(err, ErrAuditBusy) || time.Since(start) != 5*time.Second {
+			t.Fatalf("after %s: %v", time.Since(start), err)
 		}
 		close(release)
 		synctest.Wait()
@@ -404,7 +408,9 @@ func TestProcessAuditSinkBlockedPipeLostAcknowledgement(t *testing.T) {
 	if err = <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("blocked caller: %v", err)
 	}
-	if err = sink.Call(context.Background(), call); !errors.Is(err, ErrAuditBusy) {
+	waiting, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer stop()
+	if err = sink.Call(waiting, call); !errors.Is(err, ErrAuditBusy) {
 		t.Fatalf("blocked writer: %v", err)
 	}
 	first := make([]byte, expected.Len())
@@ -498,9 +504,9 @@ func TestApprovalV2BlockedLegacyDeliveryKeepsClockRunning(t *testing.T) {
 	}
 }
 
-// While a diagnostic write blocks, one audit frame may wait and goes next;
-// a second audit submit is refused at once (A10-AUDIT-MODEL amendment).
-func TestProcessAuditSinkOneAuditWaitsBehindDiagnostic(t *testing.T) {
+// While a diagnostic write blocks, one audit frame goes next, ahead of queued
+// diagnostics; a second one waits for its turn (A10-AUDIT-MODEL amendments).
+func TestProcessAuditSinkAuditsWaitBehindDiagnostic(t *testing.T) {
 	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -518,18 +524,24 @@ func TestProcessAuditSinkOneAuditWaitsBehindDiagnostic(t *testing.T) {
 	first := make(chan error, 1)
 	go func() { first <- sink.Call(context.Background(), signerkit.AuditCall{Lifecycle: "first"}) }()
 	awaitApprovalState(t, func() bool { sink.mu.Lock(); defer sink.mu.Unlock(); return sink.auditPending != nil })
-	if err := sink.Call(context.Background(), signerkit.AuditCall{Lifecycle: "second"}); !errors.Is(err, ErrAuditBusy) {
-		t.Fatalf("second audit not refused at once: %v", err)
+	second := make(chan error, 1)
+	go func() { second <- sink.Call(context.Background(), signerkit.AuditCall{Lifecycle: "second"}) }()
+	select {
+	case err := <-second:
+		t.Fatalf("second audit did not wait: %v", err)
+	case <-time.After(50 * time.Millisecond):
 	}
 	close(release)
-	if err := <-first; err != nil {
-		t.Fatal(err)
+	for _, done := range []chan error{first, second} {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
 	}
 	awaitApprovalState(t, func() bool { sink.mu.Lock(); defer sink.mu.Unlock(); return !sink.busy })
 	mu.Lock()
 	lines := strings.Split(strings.TrimSuffix(output.String(), "\n"), "\n")
 	mu.Unlock()
-	if len(lines) != 3 || lines[0] != "blocked diagnostic" || !strings.Contains(lines[1], `"first"`) || lines[2] != "queued diagnostic" {
+	if len(lines) != 4 || lines[0] != "blocked diagnostic" || !strings.Contains(lines[1], `"first"`) || !strings.Contains(strings.Join(lines[2:], "\n"), `"second"`) {
 		t.Fatalf("audit did not take priority: %q", lines)
 	}
 }

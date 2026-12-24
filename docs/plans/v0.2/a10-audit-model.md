@@ -46,5 +46,8 @@ Item 1's "busy while a write is outstanding" is refined:
 
 This is what stops a diagnostic flood from starving audit delivery. It stays bounded and serialized. Required test: an audit submit made while a diagnostic write is blocked. The first waits and wins priority; a second gets busy at once.
 
+## Amendment (v0.4): audit submits wait for their turn
+This replaces both "returns `ErrAuditBusy` at once" cases above. The older API has no outbox, so a `/v1/sign` request, or a vote on one, that came during another audit write got a 500 and had to be repeated. An audit submit now waits, first come first served, until the one before it is written. The 5 s cap covers the caller's whole wait, for its turn and for its write. `ErrAuditBusy` means that the turn never came and nothing of the frame is written. One frame at a time is still handed to the writer, and it still goes ahead of queued diagnostics. No caller holds a transaction while it waits.
+
 ## Moved to commit 7
 The two README paragraphs from the fix round (reconciliation, reclamation, transport priority, evidence recovery) describe wiring that lands in commit 7. They come out of commit 4 and go back in with commit 7's main.go wiring.

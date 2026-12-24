@@ -489,3 +489,62 @@ func TestDeployScriptSyntaxAndRequiredUnitWiring(t *testing.T) {
 		t.Error("deploy.sh closing text does not warn that api-key.txt is out of date after rotation")
 	}
 }
+
+// Without --db nothing runs while a database is at the old default, and nothing
+// touches it.
+func TestOldDefaultDatabaseIsNotForgotten(t *testing.T) {
+	requireNonRoot(t)
+	previous := oldDefaultDB
+	t.Cleanup(func() { oldDefaultDB = previous })
+	dir := t.TempDir()
+	oldDefaultDB = filepath.Join(dir, "state.db")
+	if err := checkOldDefaultDB(oldDefaultDB); err != nil {
+		t.Fatalf("no old database: %v", err)
+	}
+	if err := os.WriteFile(oldDefaultDB, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{nil, {"--list-clients"}, {"--clear-totp-lock", "bob"}, {"--rotate-key", "destroy-old", "--signing-key-file", filepath.Join(dir, "key")}} {
+		code, _, stderr := runCaptured(t, args...)
+		if code != 1 || !strings.Contains(stderr, "--db "+oldDefaultDB) || !strings.Contains(stderr, defaultDB) {
+			t.Errorf("%v: %d %s", args, code, stderr)
+		}
+	}
+	if got, err := os.ReadFile(oldDefaultDB); err != nil || string(got) != "old" {
+		t.Errorf("the old database: %q, %v", got, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("files beside it: %v, %v", entries, err)
+	}
+	for _, args := range [][]string{
+		{"--list-clients", "--db", filepath.Join(dir, "other.db")},
+		{"--init-signing-key", "--signing-key-file", filepath.Join(dir, "new"), "--signing-public-key-file", filepath.Join(dir, "new.pub")},
+	} {
+		if _, _, stderr := runCaptured(t, args...); strings.Contains(stderr, "default database") {
+			t.Errorf("%v: %s", args, stderr)
+		}
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := checkOldDefaultDB(oldDefaultDB); err == nil {
+		t.Error("an old place that can't be read is taken for an empty one")
+	}
+}
+
+// The binary's default is the database of the installer.
+func TestDefaultDatabaseIsTheInstallers(t *testing.T) {
+	script, err := os.ReadFile("../../install/deploy.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		`STATE_DIR="${SIGNER_SERVER_STATE_DIR:-` + filepath.Dir(defaultDB) + `}"`,
+		`DB_PATH="${SIGNER_SERVER_DB:-${STATE_DIR}/` + filepath.Base(defaultDB) + `}"`,
+	} {
+		if !strings.Contains(string(script), line) {
+			t.Errorf("deploy.sh has no %s", line)
+		}
+	}
+}

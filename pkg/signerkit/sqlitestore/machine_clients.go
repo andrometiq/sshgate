@@ -435,11 +435,12 @@ const (
 
 // OpenOfRevokedClients returns what is still open of revoked clients: v2
 // pending, v2 approved with something left to revoke, and v1 pending. limit is
-// for each kind, so that one that can't be ended doesn't hold up the others.
+// for each kind, so that one that can't be ended doesn't hold up the others. The
+// caller adds the damaged rows it knows, which stay in the answer.
 func (s *DB) OpenOfRevokedClients(ctx context.Context, limit int) ([]RevokedOpen, error) {
 	var open []RevokedOpen
 	for _, query := range []string{revokedPendingV2SQL, revokedLiveV2SQL, revokedPendingV1SQL} {
-		rows, err := s.db.QueryContext(ctx, query, limitV2(limit))
+		rows, err := s.db.QueryContext(ctx, query, limit)
 		if err != nil {
 			return nil, fmt.Errorf("open requests of revoked clients: %w", err)
 		}
@@ -460,18 +461,30 @@ func (s *DB) OpenOfRevokedClients(ctx context.Context, limit int) ([]RevokedOpen
 	return open, nil
 }
 
+// SheddableV2SQL and DeletableV2SQL leave out rows that approvalplan won't shed
+// or delete, also under pressure. Trying each of them costs every new request a
+// transaction. The rows are judged again when it is their turn. DeletableV2SQL
+// takes the latest submit_not_after.
+const (
+	SheddableV2SQL = `shed=0 AND decided_at IS NOT NULL AND audited_complete=1 AND class<>'live'`
+	DeletableV2SQL = `submit_not_after<=? AND decided_at IS NOT NULL AND audited_complete=1 AND class='settled'`
+)
+
 // OverShareV2 returns the decided rows that may make room, oldest decision
 // first: those of clients at or over their share of ceiling, and of every
 // client that has no share because it is revoked or has no row. full counts and
-// returns rows with details, to shed them; else all rows, to delete them.
-func (s *DB) OverShareV2(ctx context.Context, ceiling int64, full bool) ([]V2Key, error) {
+// returns rows with details, to shed them; else all rows, to delete those of
+// which the last submission time is no later than deletable.
+func (s *DB) OverShareV2(ctx context.Context, ceiling int64, full bool, deletable time.Time) ([]V2Key, error) {
 	// Rows with details are few and have an index of their own, which SQLite
 	// uses only for this literal condition.
-	counted, from, outer := "1", "approvals_v2 a", "approvals_v2"
+	counted, from, outer, free := "1", "approvals_v2 a", "approvals_v2 INDEXED BY idx_approvals_v2_delete", DeletableV2SQL
+	args := []any{ceiling, deletable.Unix()}
 	if full {
 		counted = "shed = 0"
 		from = "approvals_v2 a INDEXED BY idx_approvals_v2_full"
 		outer = "approvals_v2 INDEXED BY idx_approvals_v2_full"
+		free, args = SheddableV2SQL, args[:1]
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		WITH live(n) AS (SELECT max(1, count(*)) FROM machine_clients WHERE revoked_at IS NULL),
@@ -481,8 +494,8 @@ func (s *DB) OverShareV2(ctx context.Context, ceiling int64, full bool) ([]V2Key
 			WHERE `+counted+` GROUP BY a.client_id
 			HAVING c.id IS NULL OR count(*) >= max(1, ? / (SELECT n FROM live)))
 		SELECT client_id, sub_principal, request_id FROM `+outer+`
-		WHERE decided_at IS NOT NULL AND `+counted+` AND client_id IN (SELECT id FROM over)
-		ORDER BY decided_at, client_id, sub_principal, request_id`, ceiling)
+		WHERE `+free+` AND client_id IN (SELECT id FROM over)
+		ORDER BY decided_at, client_id, sub_principal, request_id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("approvals over a share: %w", err)
 	}

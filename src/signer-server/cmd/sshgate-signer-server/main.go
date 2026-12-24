@@ -25,7 +25,8 @@
 //	--addr <host:port>       Listen address (default: :8443). TLS is
 //	                          terminated upstream (Caddy/nginx) in v2.0.
 //	--db <path>              SQLite database path (default:
-//	                          /var/lib/signer-server/state.db)
+//	                          /var/lib/sshgate-signer-server/state.db,
+//	                          the installer's)
 //	--compact-policy-before <RFC3339>
 //	                          Offline archive/compact older policy terminals.
 //	--clear-policy-recovery-lease <review_id>
@@ -158,7 +159,7 @@ func runAs(args []string, euid int) int {
 	assistKeyFile := fs.String("assist-key-file", "", "Owner-only advisory API key file")
 	assistTimeout := fs.Duration("assist-timeout", 5*time.Second, "Advisory deadline (at most 5s)")
 	addr := fs.String("addr", ":8443", "Listen address (host:port). Default :8443; TLS terminated upstream.")
-	dbPath := fs.String("db", "/var/lib/signer-server/state.db", "SQLite database path")
+	dbPath := fs.String("db", defaultDB, "SQLite database path")
 	compactPolicyBefore := fs.String("compact-policy-before", "", "Offline compact policy terminals resolved before RFC3339 time")
 	clearPolicyRecoveryLease := fs.String("clear-policy-recovery-lease", "", "Offline clear of the recovery lease for one policy review ID")
 	policyAuthorityID := fs.String("policy-authority-id", "", "Canonical pauth_ policy authority ID")
@@ -192,8 +193,9 @@ func runAs(args []string, euid int) int {
 		"bootstrap-admin": "account", "bootstrap-operator": "account", "clear-totp-lock": "account",
 		"client-owner": "account", "add-client": "machine", "rotate-client": "machine",
 	}
-	blankFlag := ""
+	blankFlag, dbGiven := "", false
 	fs.Visit(func(f *flag.Flag) {
+		dbGiven = dbGiven || f.Name == "db"
 		if names[f.Name] != "" && strings.TrimSpace(f.Value.String()) == "" && blankFlag == "" {
 			blankFlag = f.Name
 		}
@@ -240,6 +242,12 @@ func runAs(args []string, euid int) int {
 	if *force && rotateKey != signerkit.RotateKeyDestroyOld {
 		logf("--force goes only with --rotate-key=destroy-old")
 		return 1
+	}
+	if !dbGiven && !*initSigningKey {
+		if err := checkOldDefaultDB(oldDefaultDB); err != nil {
+			logf("%v", err)
+			return 1
+		}
 	}
 	// Before assertNonRoot: only root can write the service's key directory.
 	if rotateKey != "" {
@@ -1134,6 +1142,25 @@ func rotateKeyFiles(keyPath, pubPath, dbPath string, action signerkit.RotateKeyA
 		}
 		return list, reports, err
 	})
+}
+
+const defaultDB = "/var/lib/sshgate-signer-server/state.db"
+
+// oldDefaultDB was the default of --db before v0.4. A variable for the tests.
+var oldDefaultDB = "/var/lib/signer-server/state.db"
+
+// checkOldDefaultDB refuses to go on without --db while there may be a database
+// at the old default: the new one would be empty, or another signer's.
+func checkOldDefaultDB(old string) error {
+	_, err := os.Lstat(old)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	found := "there is a database at " + old
+	if err != nil {
+		found = "can't tell whether there is a database at the old place: " + err.Error()
+	}
+	return fmt.Errorf("the default database is now %s, but %s; nothing was changed. Name the one to use, for the old one: --db %s", defaultDB, found, old)
 }
 
 // assertNonRoot mirrors signer's check. A daemon that owns

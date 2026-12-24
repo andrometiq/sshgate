@@ -91,7 +91,7 @@ Until then that laptop refuses hosted policy approvals. Ordinary command approva
 
 ## Add an operator
 
-Run the offline bootstrap command as the service account. It creates a new operator but refuses to rotate an existing operator's factor. Always pass `--db` as shown: the binary's built-in default (`/var/lib/signer-server/state.db`) is not the path the installer uses.
+Run the offline bootstrap command as the service account. It creates a new operator but refuses to rotate an existing operator's factor. Without `--db` it uses the installer's database, the one shown here. Until v0.4 the default was `/var/lib/signer-server/state.db`; if a database is still there, the binary refuses to run without `--db` and says so.
 
 ```bash
 sudo -u sshgate-signer-server \
@@ -324,7 +324,19 @@ runs with or without the policy plane. It expires requests, sheds settled
 payloads, flushes durable audit events, logs E59 structured queue metrics
 (`approval queue metrics: ...`) on startup and every 5 minutes (no new HTTP
 endpoint is added), and deletes eligible rows only when maximum age is enabled.
-Shutdown stops and joins it and the advisory pool before closing SQLite. With `--ui`, operators and admins view and act on v2 records via
+Shutdown stops and joins it and the advisory pool before closing SQLite.
+
+A damaged record in the database holds up neither the worker nor new requests.
+It is logged once per start as `damaged approval record skipped`, and the metrics
+line counts them as `damaged=`. Nobody can approve, claim or sign anything from
+such a record, and it keeps its place under the limits. To repair it, stop the
+signer and restore the database from a backup.
+
+The signer takes one new request of each machine at a time, so a machine that
+sends on many connections doesn't hold up the others. Its further requests wait,
+and after 5 seconds get `busy`; sending them again is safe.
+
+With `--ui`, operators and admins view and act on v2 records via
 handle-addressed `/ui/v2/request/{handle}` routes, inspect live approved
 requests on `GET /ui/live` (shown in the "Live approvals" section of
 `pending.html`, backed by SQLite Migration 11 `idx_approvals_v2_live` and
@@ -372,8 +384,9 @@ salt. No salt is persisted.
 
 Ordinary audit JSON lines and diagnostics share one process-owned stderr
 transport, including HTTP errors and the default logger. Regular files, pipes,
-and journald are supported without changing descriptor flags. A stalled writer
-bounds audit waits to five seconds; a bounded diagnostic queue counts dropped
+and journald are supported without changing descriptor flags. Audit lines are written one at a
+time, and a request or vote that needs one waits for its turn. A stalled writer
+bounds that wait to five seconds; a bounded diagnostic queue counts dropped
 lines. Audit failures leave durable outbox events pending for retry. Delivery
 is at least once: deduplicate by `event_key`. The installer uses journald;
 configure collection and retention on the host. The separate permanent-policy
@@ -385,9 +398,19 @@ Migration 12 (`machine_clients`) and Migration 13 (`server_list`). Stop every
 old process first: the version is checked only when the database is opened, so
 an old process that keeps running signs without any look at the server list.
 Back up the database before upgrade; do not run an older binary against the migrated
-database or downgrade while v0.4-shaped approvals are live. Upgrade the signer
-before its clients (`docs/install-step-by-step.md` §"Upgrading to v0.4: signer
-first").
+database or downgrade while v0.4-shaped approvals are live.
+
+The rest follows in this order; `docs/install-step-by-step.md` §"Upgrading to
+v0.4: signer first" has each step:
+
+1. This signer server.
+2. On every laptop that uses it, the local signer `sshgate-signer-telegram`,
+   which forwards the requests to this server. An older one refuses those of v0.4
+   programs.
+3. On every laptop, `sshgate-mcp`, `sshgate-executor` and `sshgate` together, then
+   a restart of every MCP client.
+4. `sshgate servers enroll`, on every machine and login.
+5. Every gate.
 
 ## Roles
 

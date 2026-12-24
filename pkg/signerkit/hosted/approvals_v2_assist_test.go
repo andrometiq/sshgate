@@ -923,8 +923,8 @@ type assistStartupStore struct {
 	once       sync.Once
 }
 
-func (s *assistStartupStore) DueV2(ctx context.Context, now time.Time, limit int) ([]*sqlitestore.V2Row, error) {
-	rows, err := s.ApprovalV2Store.DueV2(ctx, now, limit)
+func (s *assistStartupStore) DueKeysV2(ctx context.Context, now time.Time, limit int) ([]sqlitestore.V2Key, error) {
+	rows, err := s.ApprovalV2Store.DueKeysV2(ctx, now, limit)
 	s.once.Do(func() { close(s.reconciled) })
 	return rows, err
 }

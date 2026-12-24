@@ -151,7 +151,6 @@ func TestV2PlainReadsUnderWriter(t *testing.T) {
 	check(db.ByHandleV2(ctx, handle))
 	for _, read := range []func() ([]*V2Row, error){
 		func() ([]*V2Row, error) { return db.ListV2(ctx, "client", "local-uid:1", nil, 10) },
-		func() ([]*V2Row, error) { return db.DueV2(ctx, statetest.T0.Add(48*time.Hour), 10) },
 		func() ([]*V2Row, error) { return db.UnflushedV2(ctx, 10) },
 	} {
 		rows, err := read()
@@ -159,6 +158,10 @@ func TestV2PlainReadsUnderWriter(t *testing.T) {
 			t.Fatalf("plain list length=%d: %v", len(rows), err)
 		}
 		check(rows[0], nil)
+	}
+	due, err := db.DueKeysV2(ctx, statetest.T0.Add(48*time.Hour), 10)
+	if err != nil || len(due) != 1 || due[0] != keyV2(rec) {
+		t.Fatalf("due: %v %v", due, err)
 	}
 	rows, err := db.RecentDecidedV2(ctx, 10)
 	if err != nil || len(rows) != 0 {
@@ -237,8 +240,9 @@ func TestV2RejectsCorruptRecords(t *testing.T) {
 	if _, err := db.db.Exec(`UPDATE approvals_v2 SET sub_principal='other'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ReadV2(ctx, wrong); err == nil {
-		t.Fatal("returned mismatched stored identity")
+	var coded *ap.CodeError
+	if _, err := db.ReadV2(ctx, wrong); !errors.As(err, &coded) || coded.Code != ap.CodeRecordCorrupt {
+		t.Fatalf("mismatched stored identity: %v", err)
 	}
 	if _, err := db.db.Exec(`UPDATE approvals_v2 SET record_json='{}'`); err != nil {
 		t.Fatal(err)
@@ -332,9 +336,12 @@ func TestV2UnflushedOrderAndIndex(t *testing.T) {
 			t.Fatal("wrong flush order")
 		}
 	}
-	rows, err = db.DueV2(ctx, time.Unix(10, 0), 10)
-	if err != nil || len(rows) != 2 || rows[1].Key.RequestID != statetest.ID(3) {
-		t.Fatalf("due boundary: %v %v", rows, err)
+	due, err := db.DueKeysV2(ctx, time.Unix(10, 0), -1)
+	if err != nil || len(due) != 2 || due[1].RequestID != statetest.ID(3) {
+		t.Fatalf("due boundary: %v %v", due, err)
+	}
+	if first, err := db.DueKeysV2(ctx, time.Unix(10, 0), 1); err != nil || len(first) != 1 || first[0] != due[0] {
+		t.Fatalf("due limit: %v %v", first, err)
 	}
 	plan, err := db.db.Query(`EXPLAIN QUERY PLAN `+unflushedV2Query, 10)
 	if err != nil {

@@ -137,8 +137,8 @@ type approvalLists struct {
 	due, unflushed atomic.Int64
 }
 
-func (s *approvalLists) DueV2(ctx context.Context, now time.Time, n int) ([]*sqlitestore.V2Row, error) {
-	rows, err := s.ApprovalV2Store.DueV2(ctx, now, n)
+func (s *approvalLists) DueKeysV2(ctx context.Context, now time.Time, n int) ([]sqlitestore.V2Key, error) {
+	rows, err := s.ApprovalV2Store.DueKeysV2(ctx, now, n)
 	s.due.Add(int64(len(rows)))
 	return rows, err
 }
@@ -383,7 +383,7 @@ func TestApprovalV2WorkerRetentionAndHorizon(t *testing.T) {
 	if r.Class != ap.ClassSettled || r.ViewStatus != "unreported" || !bytes.Equal(before, r.RecordJSON) {
 		t.Fatalf("horizon: class=%s status=%s unchanged=%v", r.Class, r.ViewStatus, bytes.Equal(before, r.RecordJSON))
 	}
-	rows, err := db.DueV2(context.Background(), clock.Wall(), 256)
+	rows, err := db.DueKeysV2(context.Background(), clock.Wall(), 256)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("horizon selected again: %d %v", len(rows), err)
 	}

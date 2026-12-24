@@ -735,7 +735,7 @@ func TestApprovalV2DeleteDoesNotAdvanceClock(t *testing.T) {
 	}
 }
 
-// The quota runs in every submit, so it must not read a client's whole history.
+// The quota runs in every submit, so it must read only open requests.
 func TestOpenRequestsQuotaPlan(t *testing.T) {
 	t.Parallel()
 	tx, err := openHostedTemplateDB(t, "plan.db").BeginV2(context.Background())
@@ -759,6 +759,9 @@ func TestOpenRequestsQuotaPlan(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Count(plan.String(), "idx_approvals_v2_open") != 2 {
+		mutationEffect(t, "open-count-reads-all", "plan:\n%s", &plan)
 	}
 	if strings.Contains(plan.String(), "idx_requests_client") || !strings.Contains(plan.String(), "idx_requests_status (status=?)") {
 		t.Fatalf("plan:\n%s", &plan)

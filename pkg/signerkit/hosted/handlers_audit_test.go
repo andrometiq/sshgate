@@ -8,17 +8,22 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/hosted"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 )
 
 type callCaptureSink struct {
@@ -99,6 +104,71 @@ func TestSign_AuditsBeforeQueueing(t *testing.T) {
 	}
 	if rows[0].RequiredApprovals != 2 {
 		t.Fatalf("stored required approvals = %d; want configured 2", rows[0].RequiredApprovals)
+	}
+}
+
+// Requests and votes of the older API that come while the audit log is being
+// written wait for their turn.
+func TestOlderRequestsWaitForAuditTurn(t *testing.T) {
+	t.Parallel()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	writer.Fd() // blocking, as inherited stderr is
+	// Fill the pipe, so that the first audit line hangs.
+	size, _, errno := syscall.Syscall(syscall.SYS_FCNTL, writer.Fd(), syscall.F_GETPIPE_SZ, 0)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, err := writer.Write(make([]byte, size)); err != nil {
+		t.Fatal(err)
+	}
+	sink, err := hosted.NewProcessAuditSink(writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts, _ := signAuditFixture(t, sink)
+	engine, db := engineWithAuditSink(t, sink)
+	seedRequest(t, db, "voted", 2, cmdJSON{Server: "prod", Cmd: "uptime", TTLSeconds: 60})
+
+	const signs, votes = 3, 2
+	results := make(chan string, signs+votes)
+	for range signs {
+		go func() {
+			resp := postAuditedSign(t, ts)
+			defer resp.Body.Close()
+			results <- resp.Status
+		}()
+	}
+	for i := range votes {
+		go func() {
+			_, err := engine.SubmitVote(context.Background(), "voted", fmt.Sprintf("operator-%d", i), store.DecisionApprove, "totp", hosted.ApprovalPolicy{})
+			results <- fmt.Sprint(err)
+		}()
+	}
+	select {
+	case result := <-results:
+		t.Logf("answered while the audit log hangs: %s", result)
+		t.Fatal("MUTATION-EFFECT older-request-skips-audit-turn")
+	case <-time.After(300 * time.Millisecond):
+	}
+	go io.Copy(io.Discard, reader)
+	accepted, voted := 0, 0
+	for range signs + votes {
+		switch result := <-results; result {
+		case "202 Accepted":
+			accepted++
+		case "<nil>":
+			voted++
+		default:
+			t.Errorf("refused: %s", result)
+		}
+	}
+	if accepted != signs || voted != votes {
+		t.Fatalf("accepted %d of %d requests, %d of %d votes", accepted, signs, voted, votes)
 	}
 }
 
