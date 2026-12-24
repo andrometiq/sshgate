@@ -251,9 +251,13 @@ Admin (`revoke_server`, `update_gate`) and `transfer` results carry `execution_s
 transferred, and a `revoke_server` that failed partway may have left the server unreachable.
 
 Adding a server is **not** an agent tool. Provisioning uses the human-only `sshgate` CLI
-(`sshgate pubkey`, `sshgate add`), so the agent can never widen its own reach. Standing grants,
-gate updates, secret reveals and transfers each get their own approval banner, and a standing
-grant never auto-signs a gate update, a reveal or a transfer.
+(`sshgate pubkey`, `sshgate add`), so the agent can never widen its own reach. In v0.4
+(unreleased), the signer also keeps its own server list: `sshgate add` (without `--read-only`)
+asks for an approval card that enrolls the server and its transfer keys after you compare its
+host keys with its console, and `sshgate servers enroll` enrolls existing servers and turns
+server-name checks on ([install guide](docs/install-step-by-step.md#upgrading-to-v04-signer-first)).
+Standing grants, gate updates, secret reveals and transfers each get their own approval banner,
+and a standing grant never auto-signs a gate update, a reveal or a transfer.
 
 Claude Code also gets slash commands: `/sshgate:setup`, `/sshgate:status`, `/sshgate:run`,
 `/sshgate:run_batch` and `/sshgate:revoke`. Tool details: [docs/design.md](docs/design.md).

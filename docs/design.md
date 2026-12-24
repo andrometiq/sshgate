@@ -459,7 +459,14 @@ reach and **operating** within those machines.
   3. `sshgate add <alias> <user@host>[:port] [--read-only]` connects with
      SSHGate's own key, installs the gate, and rewrites the pasted plain line
      into the locked `command="~/.sshgate-gate/gate"` forced-command entry. The
-     alias is recorded in the local server registry that the MCP reads.
+     alias is recorded in the local server registry that the MCP reads. In v0.4
+     (unreleased), a signed-write `sshgate add` ends with an enrollment approval
+     card for the server and its transfer keys (or all of `servers.json` while
+     server-name checks are off), and `sshgate add --read-only` asks for nothing
+     and prints `sshgate servers enroll <alias>`. Existing servers are enrolled
+     with the human-only `sshgate servers enroll` command, and servers are
+     removed from the signer's list only at the signer (`/servers` in Telegram
+     or the hosted Servers page).
 
   Keeping provisioning off the agent surface means the agent can never expand its
   own reach. It only ever operates within boundaries a human established.

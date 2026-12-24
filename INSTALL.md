@@ -281,7 +281,10 @@ Tell the user:
 > explicitly pass `--accept-classifier-only` on a genuine unpinned Absent host (for example a stock
 > Ubuntu 24.04 host before an AppArmor profile is installed). On Tier 1 you must pass `--read-only`,
 > because there is no signer key to install yet. The alias is lowercase letters, digits and dashes,
-> starting with a letter.
+> starting with a letter. In v0.4 (unreleased), a Tier 2 `sshgate add` ends with an approval card
+> to put the server and its transfer keys on the signer's list — compare the host keys on the card
+> with the server's own console before approving (`sshgate add --read-only` asks for nothing and
+> prints `sshgate servers enroll <alias>`).
 >
 > **Check the read jail and capability.** `/sshgate:status` (and `sshgate.ping`) refresh each
 > host's read-jail capability (`host_capability` + `probed_at`, or a separate `capability_error`
@@ -312,6 +315,8 @@ Tell the user:
 > - `/sshgate:revoke`: remove the gate from a Tier 2 server (needs approval)
 > - `sshgate revoke <alias>`: prints the exact manual steps to remove a server; this is the only
 >   way for a Tier 1 server, and it changes nothing itself
+> - `sshgate servers enroll` / `sshgate servers check` *(v0.4, unreleased)*: enroll registered servers
+>   on the signer's own list (and turn server-name checks on) or check their list status
 >
 > For the manual flow and troubleshooting, see `docs/install-step-by-step.md`."
 
