@@ -320,7 +320,7 @@ func TestCommandJobRevokedBeforePickupIsCanceled(t *testing.T) {
 			}
 			job := waitCommand(t, s, request.Input.RequestID, commandFinal)
 			if job.Outcome == nil || *job.Outcome != (ap.JobOutcome{Kind: want}) || job.Steps[0].Marker != nil || job.Steps[0].Result != nil || job.ReportResult != nil {
-				t.Fatalf("MUTATION-EFFECT old-async-revoked-as-error\noutcome %+v, want %s", job.Outcome, want)
+				t.Fatalf("MUTATION-EFFECT async-revoke-outcome\noutcome %+v, want %s", job.Outcome, want)
 			}
 		})
 	}
