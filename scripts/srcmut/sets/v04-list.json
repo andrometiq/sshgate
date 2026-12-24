@@ -405,11 +405,31 @@
   },
   {
     "id": "P-LST-KEYS",
+    "name": "lst-keys-enroll-takes-other-account",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/xferkeys.go",
+    "old": "\treturn was.Account == line.Account, was.Account != line.Account",
+    "new": "\treturn true, false",
+    "red": [
+      {
+        "test": "TestEnrollOtherAccountDropsTheOldKeys",
+        "markers": [
+          "keys-enroll-takes-other-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollClone",
+      "TestLookupSeesTransferKeys"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
     "name": "lst-keys-account-change-keeps-old",
     "package": "./src/serverlist",
     "file": "src/serverlist/xferkeys.go",
-    "old": "\tcase own && same && x.before[i].Account != line.Account:",
-    "new": "\tcase false && own && same && x.before[i].Account != line.Account:",
+    "old": "\t\te.XferForgets = append(e.XferForgets, fp)",
+    "new": "\t\t_ = fp",
     "red": [
       {
         "test": "TestEnrollOtherAccountDropsTheOldKeys",
@@ -419,60 +439,60 @@
       }
     ],
     "green": [
-      "TestEnrollSecondAccountBringsKeys",
-      "TestEnrollLeavesAThirdServerSettled"
+      "TestEnrollClone",
+      "TestLookupSeesTransferKeys"
     ]
   },
   {
     "id": "P-LST-KEYS",
-    "name": "lst-keys-allows-split-on-other-server",
-    "package": "./src/serverlist",
-    "file": "src/serverlist/xferkeys.go",
-    "old": "\t\tif cause >= 0 && split && (changed || at >= 0) {",
-    "new": "\t\tif cause >= 0 && split && (false && changed || at >= 0) {",
+    "name": "lst-keys-transfer-fallback-while-on",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/xferregistry.go",
+    "old": "\tif _, own := r.entryLocked(fp, account); !own && !checked {",
+    "new": "\tif _, own := r.entryLocked(fp, account); !own {",
     "red": [
       {
-        "test": "TestEnrollLineConflicts/replaces_half_of_the_keys_of_a_server_that_is_not_on_the_card",
+        "test": "TestTransferPicksPairOfAccount/on,_no_own_pair",
         "markers": [
-          "keys-allows-split-on-other-server"
-        ]
-      },
-      {
-        "test": "TestEnrollLineConflicts/drops_half_of_them",
-        "markers": [
-          "keys-allows-split-on-other-server"
-        ]
-      },
-      {
-        "test": "TestEnrollLineConflicts/gives_it_keys_under_half_of_its_host_keys",
-        "markers": [
-          "keys-allows-split-on-other-server"
+          "keys-transfer-fallback-while-on"
         ]
       }
     ],
     "green": [
-      "TestEnrollLineConflicts/one_line_replaces_half_of_the_other's_keys",
-      "TestEnrollSecondAccountBringsKeys"
+      "TestTransferPicksPairOfAccount/off,_no_own_pair",
+      "TestTransferPicksPairOfAccount/on,_own_pair"
     ]
   },
   {
     "id": "P-LST-KEYS",
-    "name": "lst-keys-register-one-fp-only",
+    "name": "lst-keys-older-transfer-allows-known-account",
     "package": "./pkg/signerkit",
     "file": "pkg/signerkit/daemon.go",
-    "old": "\t\tfingerprints = serverlist.Fingerprints(servers.list, req.HostFP)",
-    "new": "\t\t_ = serverlist.Fingerprints(servers.list, req.HostFP)",
+    "old": "\tif r.accountKnownLocked(l, req.SrcFP) || r.accountKnownLocked(l, req.DestFP) {",
+    "new": "\tif false && (r.accountKnownLocked(l, req.SrcFP) || r.accountKnownLocked(l, req.DestFP)) {",
     "red": [
       {
-        "test": "TestRegisterWritesEveryFingerprint",
+        "test": "TestOlderTransferEndsWhenKeysChange/an_account_is_known_on_arrival",
         "markers": [
-          "keys-register-one-fp-only"
+          "keys-older-transfer-allows-known-account"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/an_account_is_known,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/it_is_listed,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
         ]
       }
     ],
     "green": [
-      "TestRegisterRefusedAfterRemoval",
-      "TestRegisterLabelFromList"
+      "TestOlderTransferEndsWhenKeysChange/the_same_pairs",
+      "TestOlderTransferEndsWhenKeysChange/another_pair,_before_signing"
     ]
   },
   {
@@ -480,8 +500,8 @@
     "name": "lst-keys-register-skips-overtaken",
     "package": "./pkg/signerkit",
     "file": "pkg/signerkit/daemon.go",
-    "old": "\terr = d.ServerList.While(servers.check, servers.targets, func() error { return d.XferRegistry.registerAll(entries, nil, asShown) })",
-    "new": "\terr = d.ServerList.While(servers.check, servers.targets, func() error { return d.XferRegistry.RegisterAll(entries, nil) })",
+    "old": "\t\treturn d.XferRegistry.change(func() (map[serverlist.XferSlot]serverlist.XferKeys, error) { return shown.Saved(), asShownLocked() })",
+    "new": "\t\treturn d.XferRegistry.change(func() (map[serverlist.XferSlot]serverlist.XferKeys, error) { return shown.Saved(), nil })",
     "red": [
       {
         "test": "TestRegisterHoldsBeforeSaving/on",
@@ -509,11 +529,91 @@
   },
   {
     "id": "P-LST-KEYS",
+    "name": "lst-keys-digest-omits-account",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/xferregistry.go",
+    "old": "\t\t}{account, out.Note, e.onDisk()}",
+    "new": "\t\t}{\"\", out.Note, e.onDisk()}",
+    "red": [
+      {
+        "test": "TestTransferDigestCoversAccount",
+        "markers": [
+          "keys-digest-omits-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestTransferDigestUnchanged",
+      "TestXferRegistryBothLists"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-register-one-fp-only",
+    "package": "./pkg/signerkit",
+    "file": "src/serverlist/xferkeys.go",
+    "old": "\t\tline.Name, line.Fingerprints = was.Name, was.Fingerprints",
+    "new": "\t\tline.Name = was.Name",
+    "red": [
+      {
+        "test": "TestRegisterWritesEveryFingerprint",
+        "markers": [
+          "keys-register-one-fp-only"
+        ]
+      }
+    ],
+    "green": [
+      "TestRegisterRefusedAfterRemoval",
+      "TestRegisterLabelFromList"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-rotate-sends-servers-account",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/xfer.go",
+    "old": "\tif route.Account != \"\" {\n\t\troute.Account = out.Account\n\t}",
+    "new": "\tif route.Account != \"\" {\n\t\tif e, lookErr := lookupServer(root, alias); lookErr == nil {\n\t\t\troute.Account = e.User\n\t\t}\n\t}",
+    "red": [
+      {
+        "test": "TestXferRotateSendsLoginAccount",
+        "markers": [
+          "keys-rotate-sends-servers-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestXferRegister_HappyPath",
+      "TestXferRotateLookupFirst"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-rotate-changes-before-lookup",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/xfer.go",
+    "old": "\troute, err := planXferKeys(context.Background(), cfg, alias, in.User)\n\tif err != nil {\n\t\tfmt.Fprintf(os.Stderr, \"sshgate xfer-rotate: %v\\nNo key was changed.\\n\", err)\n\t\treturn 1\n\t}\n\tout, err := rotateXferKeysFn(context.Background(), cfg, in)\n\tif err != nil {\n\t\tfmt.Fprintf(os.Stderr, \"sshgate xfer-rotate: %v\\n\", err)\n\t\tif errors.Is(err, tools.ErrProvisionBusy) {\n\t\t\treturn 75\n\t\t}\n\t\treturn 1\n\t}",
+    "new": "\tout, err := rotateXferKeysFn(context.Background(), cfg, in)\n\tif err != nil {\n\t\tfmt.Fprintf(os.Stderr, \"sshgate xfer-rotate: %v\\n\", err)\n\t\tif errors.Is(err, tools.ErrProvisionBusy) {\n\t\t\treturn 75\n\t\t}\n\t\treturn 1\n\t}\n\troute, err := planXferKeys(context.Background(), cfg, alias, in.User)\n\tif err != nil {\n\t\tfmt.Fprintf(os.Stderr, \"sshgate xfer-rotate: %v\\nNo key was changed.\\n\", err)\n\t\treturn 1\n\t}",
+    "red": [
+      {
+        "test": "TestXferRotateLookupFirst",
+        "markers": [
+          "keys-rotate-changes-before-lookup"
+        ]
+      }
+    ],
+    "green": [
+      "TestXferRegister_HappyPath",
+      "TestXferRotateSendsLoginAccount"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
     "name": "lst-keys-replaced-ignores-idpub",
     "package": "./pkg/signerkit",
-    "file": "pkg/signerkit/daemon.go",
-    "old": "\t\tif !ok || was.BoxPub == e.BoxPub && was.IDPub == e.IDPub {",
-    "new": "\t\tif !ok || was.BoxPub == e.BoxPub {",
+    "file": "src/serverlist/xferkeys.go",
+    "old": "func (k XferKeys) samePair(o XferKeys) bool { return k.BoxPub == o.BoxPub && k.IDPub == o.IDPub }",
+    "new": "func (k XferKeys) samePair(o XferKeys) bool { return k.BoxPub == o.BoxPub }",
     "red": [
       {
         "test": "TestRegisterReplacedDetectsIDPubOnlyChange",
@@ -532,11 +632,11 @@
     "name": "lst-keys-register-all-mutates-on-fail",
     "package": "./pkg/signerkit",
     "file": "pkg/signerkit/xferregistry.go",
-    "old": "\tvar uncertain *uncertainWriteError\n\tif err == nil || errors.As(err, &uncertain) {\n\t\tr.servers = servers\n\t}",
-    "new": "\tvar uncertain *uncertainWriteError\n\t_ = uncertain\n\tr.servers = servers",
+    "old": "\tvar uncertain *uncertainWriteError\n\tif err == nil || errors.As(err, &uncertain) {\n\t\tr.servers, r.accounts = servers, accounts\n\t}",
+    "new": "\tvar uncertain *uncertainWriteError\n\t_ = uncertain\n\tr.servers, r.accounts = servers, accounts",
     "red": [
       {
-        "test": "TestRegisterAllFailureKeepsMemory",
+        "test": "TestXferRegistryFailureKeepsMemory",
         "markers": [
           "keys-register-all-mutates-on-fail"
         ]

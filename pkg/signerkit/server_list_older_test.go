@@ -366,6 +366,7 @@ func TestRegisterWritesEveryFingerprint(t *testing.T) {
 	two := webServer
 	two.Fingerprints = []string{legacyFingerprint("web-1"), legacyFingerprint("web-1b")}
 	slices.Sort(two.Fingerprints)
+	marked := false
 	for _, on := range []bool{true, false} {
 		withList(t, on, []ap.ServerEntry{two, dbServer}, func(t *testing.T, h *listHarness) {
 			got, done := h.frame(h.olderRequests()["register"])
@@ -375,6 +376,13 @@ func TestRegisterWritesEveryFingerprint(t *testing.T) {
 				t.Fatal(got)
 			}
 			h.wantKeys(legacyFingerprint("web-1"), "deploy", "web-1", 9)
+			if _, ok := h.registry.keys()(legacyFingerprint("web-1b"), "deploy"); !ok {
+				if !marked {
+					marked = true
+					t.Log("MUTATION-EFFECT keys-register-one-fp-only")
+				}
+				t.Fatal("second host key got no transfer keys")
+			}
 			h.wantKeys(legacyFingerprint("web-1b"), "deploy", "web-1", 9)
 		})
 	}
