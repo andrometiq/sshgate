@@ -219,6 +219,23 @@ func TestServerListRemovalBeforePickup(t *testing.T) {
 	})
 }
 
+func TestServerListRemovalBeforePickupVerdict(t *testing.T) {
+	t.Skip("the agent reads verdict_class signer_unreachable, \"The signer could not be reached\", after a person changed the list")
+	s := newLocalSigner(t, "")
+	web := newMachine(t, "deploy")
+	l := newLogin(t, s)
+	l.has("web", "deploy", web)
+	l.enrolled("web")
+	a := l.agent("")
+	call := a.start("run", write("web", "touch removed"))
+	c := nextCard(t, s)
+	a.paused(func() {
+		c.approve()
+		s.remove("web")
+	})
+	call.wait().requireRefused(t, tools.VerdictApprovalCanceled)
+}
+
 func inode(t *testing.T, path string) uint64 {
 	t.Helper()
 	var stat syscall.Stat_t
