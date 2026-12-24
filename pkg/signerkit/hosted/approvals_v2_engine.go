@@ -378,10 +378,12 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 
 // openRequestsSQL counts the open requests of both planes: all, and one client's.
 // A9 exposes row counts but no transactional mixed-quota reader. liveV2SQL is
-// E52's slot predicate, shared in meaning with v1 Insert (never cached class).
-// The + keeps SQLite off idx_requests_client, a client's whole v1 history.
+// E52's slot predicate, shared in meaning with v1 Insert. The cached class only
+// leaves out what its approval has settled: an enrollment gets no mint and no
+// report, so its slots would look open for good. The + keeps SQLite off
+// idx_requests_client, a client's whole v1 history.
 const (
-	liveV2SQL       = `(decision_status IS NULL OR (decision_status='approved' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
+	liveV2SQL       = `(decision_status IS NULL OR (decision_status='approved' AND class<>'settled' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
 	openRequestsSQL = `SELECT
  (SELECT count(*) FROM requests WHERE status='pending') + (SELECT count(*) FROM approvals_v2 WHERE ` + liveV2SQL + `),
  (SELECT count(*) FROM requests WHERE status='pending' AND +client_id=?) + (SELECT count(*) FROM approvals_v2 WHERE client_id=? AND ` + liveV2SQL + `)`

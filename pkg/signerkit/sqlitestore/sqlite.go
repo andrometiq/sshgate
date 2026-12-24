@@ -43,8 +43,10 @@ const (
 	maxPendingPerClient = 100
 )
 
-// liveV2Predicate reads authoritative slots, never the worker's cached class.
-const liveV2Predicate = `(decision_status IS NULL OR (decision_status = 'approved' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
+// liveV2Predicate reads authoritative slots. The cached class only leaves out
+// what its approval has settled: an enrollment gets no mint and no report, so its
+// slots would look open for good.
+const liveV2Predicate = `(decision_status IS NULL OR (decision_status = 'approved' AND class <> 'settled' AND mint_state IN ('none','bytes') AND final_class IS NULL))`
 
 // memoryDBSeq gives each Open(":memory:") call a private shared-cache URI.
 // Shared cache keeps the schema visible if the driver ever uses another

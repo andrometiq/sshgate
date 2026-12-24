@@ -630,6 +630,65 @@ func TestHostedEnrollSameTransaction(t *testing.T) {
 	}
 }
 
+// An approved enrollment has nothing left to do. If it counted as open, a
+// machine that enrolls its servers one by one would shut itself out for good.
+func TestApprovedEnrollmentsAreNotOpen(t *testing.T) {
+	t.Parallel()
+	// accepted sends one request of each kind and plane.
+	accepted := func(t *testing.T, what string, f machineFixture, id int) {
+		t.Helper()
+		for kind, draft := range map[string]ap.ApprovalDraft{"job": f.jobFor(id, "web-1"), "enrollment": f.enrollDraft(id+1, false, fmt.Sprintf("web-%d", id+1))} {
+			if w := f.send(t, draft); w.Code != 200 {
+				t.Errorf("%s, %s: %d %s", what, kind, w.Code, w.Body)
+			}
+		}
+		if w := f.do(laptopKey, "POST", "/v1/sign", []byte(v1Body)); w.Code != 202 {
+			t.Errorf("%s, v1: %d %s", what, w.Code, w.Body)
+		}
+	}
+	enroll := func(t *testing.T, f machineFixture, n int) {
+		t.Helper()
+		for id := 1; id <= n; id++ {
+			f.approve(t, id, f.enrollDraft(id, false, fmt.Sprintf("web-%d", id)))
+		}
+	}
+	t.Run("open requests", func(t *testing.T) {
+		t.Parallel()
+		f := newListFixture(t)
+		enroll(t, f, 100)
+		accepted(t, "100 of one machine", f, 101)
+		clients, err := f.db.ListMachineClients(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, client := range clients {
+			if client.ID == "laptop" && client.Open != 3 {
+				t.Errorf("the clients page counts %d open requests, want 3", client.Open)
+			}
+		}
+		// The same rows under ten more names are over 1000 in total.
+		const columns = `sub_principal,request_id,record_json,decision_status,decided_at,mint_state,claim_count,audited_complete,shed,payload_bytes,submit_not_after,created_at,request_expires_at,view_status,class,next_due_at,record_handle`
+		f.exec(t, `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<10)
+ INSERT INTO approvals_v2(client_id,`+columns+`) SELECT 'machine-'||x,`+columns+` FROM approvals_v2, n WHERE decision_status='approved'`)
+		accepted(t, "1100 of all machines", f, 103)
+	})
+	t.Run("rows", func(t *testing.T) {
+		t.Parallel()
+		f := newListFixture(t)
+		f.e.config.MaxFullRows = 8 // a share of 4
+		enroll(t, f, 9)
+		accepted(t, "past the ceiling", f, 10)
+		f.requireRows(t, "", "01s 02s 03s 04s 05s 06s 07s 08f 09f 10f 11f")
+		if open, err := f.db.OpenOfRevokedClients(context.Background(), 100); err != nil || len(open) != 0 {
+			t.Errorf("open of revoked clients: %+v, %v", open, err)
+		}
+		f.revoke(t, "laptop")
+		if open, err := f.db.OpenOfRevokedClients(context.Background(), 100); err != nil || len(open) != 3 {
+			t.Errorf("a revoke ends %+v, %v; want the job, the enrollment and the v1 request", open, err)
+		}
+	})
+}
+
 func TestHostedEnrollUncertainCommit(t *testing.T) {
 	t.Parallel()
 	for _, lands := range []bool{false, true} {
@@ -699,6 +758,39 @@ func TestHostedSweepResumes(t *testing.T) {
 	}
 	if decision := f.read(t, "laptop", 2).Record.Header.Decision; decision == nil || decision.DecidedBy != "root" {
 		t.Errorf("after the restart: %+v", decision)
+	}
+	if _, state := readServerList(t, f.db); state.SweptRevision != state.Revision {
+		t.Errorf("swept %d of %d", state.SweptRevision, state.Revision)
+	}
+}
+
+// One record that can't be read holds up neither the sweep nor what comes
+// before it, and the error is still reported.
+func TestSweepPassesDamagedDueRecord(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t)
+	f.setList(t, true, "web-1", "web-2")
+	f.mustSend(t, f.jobFor(1, "web-1"))
+	f.mustSend(t, f.jobFor(2, "web-1"))
+	f.add(t, "old", "key-old", "other")
+	f.submitV2(t, "key-old", "", 3)
+	f.putV1(t, "v1", "laptop", laptopKey)
+	f.reconcile(t)
+	f.exec(t, fmt.Sprintf(`UPDATE approvals_v2 SET record_json = '{}', next_due_at = 1 WHERE request_id = '%s'`, statetest.ID(1)))
+	f.removeServer(t, "web-1")
+	f.revoke(t, "old")
+	var coded *ap.CodeError
+	if err := f.e.reconcile(context.Background()); !errors.As(err, &coded) || coded.Code != ap.CodeRecordCorrupt {
+		t.Errorf("the damaged record isn't reported: %v", err)
+	}
+	if decision := f.read(t, "laptop", 2).Record.Header.Decision; decision == nil || decision.Status != ap.ApprovalCanceled {
+		t.Errorf("the other request for the removed server: %+v", decision)
+	}
+	if decision := f.read(t, "old", 3).Record.Header.Decision; decision == nil || decision.Status != ap.ApprovalCanceled {
+		t.Errorf("the request of the revoked machine: %+v", decision)
+	}
+	if row := f.v1(t, "v1"); row.Status != store.StatusDenied {
+		t.Errorf("the v1 request: %+v", row)
 	}
 	if _, state := readServerList(t, f.db); state.SweptRevision != state.Revision {
 		t.Errorf("swept %d of %d", state.SweptRevision, state.Revision)

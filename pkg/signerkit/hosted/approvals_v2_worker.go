@@ -160,11 +160,12 @@ func (e *ApprovalV2Engine) rowCeilingWarning(ctx context.Context) (string, error
 
 func (e *ApprovalV2Engine) reconcile(ctx context.Context) error {
 	e.expireGrants(e.now())
+	var result error
 	rows, err := e.config.Store.DueV2(ctx, e.now().Wall, ap.FlushBatch)
 	if err != nil {
-		return approvalReadError(err)
+		// One record that can't be decoded must not hold up what follows.
+		result = approvalReadError(err)
 	}
-	var result error
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return err

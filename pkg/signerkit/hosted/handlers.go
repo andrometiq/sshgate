@@ -342,11 +342,14 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// After the row was read, so that a rule which is on by now always wins.
-	// While it is on, no v1 row says what a person decided about a server.
-	if refusal := s.refuseOlder(r.Context(), ap.RefuseListChanged()); refusal != nil {
-		writeJSON(w, http.StatusOK, pollResponse{RequestID: res.RequestID, Status: string(store.StatusError), Error: refusal.Error()})
-		return
+	// After the row was read, so that a rule which is on by now always wins. A
+	// row that ended without a signature keeps its own answer: a denial must not
+	// read as "ask again".
+	if res.Status == store.StatusPending || res.Status == store.StatusApproved {
+		if refusal := s.refuseOlder(r.Context(), ap.RefuseListChanged()); refusal != nil {
+			writeJSON(w, http.StatusOK, pollResponse{RequestID: res.RequestID, Status: string(store.StatusError), Error: refusal.Error()})
+			return
+		}
 	}
 
 	resp := pollResponse{

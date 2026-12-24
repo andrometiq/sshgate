@@ -244,7 +244,9 @@ func TestV1StaleInsertIsEnded(t *testing.T) {
 	if !strings.Contains(evidence, `"root"`) {
 		t.Errorf("not in the name of who changed the list: %s", evidence)
 	}
-	requirePollRefused(t, "ended", f.poll(id), ap.RefuseListChanged())
+	if w := f.poll(id); !strings.Contains(w.Body.String(), `"status":"denied"`) || strings.Contains(w.Body.String(), "operator") {
+		t.Errorf("poll of the ended row: %d %s", w.Code, w.Body)
+	}
 }
 
 type hookedWait struct {
@@ -280,6 +282,34 @@ func TestPollWhileOn(t *testing.T) {
 	f.reconcile(t)
 	if row := f.v1(t, "after"); row.Status != store.StatusApproved {
 		t.Errorf("the approved row: %+v", row)
+	}
+}
+
+// A person's denial must not reach the client as "ask again", nor a deadline.
+func TestPollKeepsEndedRows(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t)
+	for _, id := range []string{"denied", "expired"} {
+		f.putV1(t, id, "laptop", laptopKey)
+	}
+	if err := f.db.UpdateStatus(context.Background(), "denied", store.StatusDenied, nil, "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if ended, _, err := f.db.ExpireLegacy(context.Background(), "expired", f.clock.Wall().Add(2*time.Hour)); err != nil || !ended {
+		t.Fatalf("expire: %v, %v", ended, err)
+	}
+	before := map[string]string{"denied": f.poll("denied").Body.String(), "expired": f.poll("expired").Body.String()}
+	if !strings.Contains(before["denied"], `"status":"denied","approved_by_user":"operator"`) || !strings.Contains(before["expired"], `"status":"error"`) {
+		t.Fatalf("with the rule off: %v", before)
+	}
+	f.setList(t, true, "web-1")
+	for _, state := range []string{"on", "unusable"} {
+		for id, want := range before {
+			if w := f.poll(id); w.Code != 200 || w.Body.String() != want {
+				t.Errorf("rule %s, %s row: %d %s, want %s", state, id, w.Code, w.Body, want)
+			}
+		}
+		f.exec(t, breakList)
 	}
 }
 
