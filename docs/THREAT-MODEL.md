@@ -840,6 +840,14 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     signatures (gate updates, revokes and signed network reads, which match by
     host key alone) working while another account of that machine stays on the
     list; the removal prompt names those remaining accounts.
+  - **Transfer keys are kept per host key and account.** A wrong key there means
+    that a file is encrypted to somebody else. While checks are on, a transfer
+    uses only the pair of the listed account that it names. A pair from before
+    v0.4 names no account; the signer never guesses one, and an enrollment takes
+    such a pair over only on a card that shows it for comparison with `gate
+    genkeys` on the server's own console. While checks are off, a pair without an
+    account still serves every account of its host key, and the card says so
+    (`for no account`) once the list has entries.
   - **Scope and residuals.** The list does not stop unsigned reads (which never
     contact the signer) and does not authenticate reported key ids for
     `destroy-old`. Already-delivered signatures stay valid at the offline gate

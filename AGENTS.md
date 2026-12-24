@@ -121,7 +121,9 @@ the `sshgate` CLI (installed to `~/go/bin/sshgate` by `make install-local`):
    automatically — inspect `~/.sshgate-provision.lock/owner.json` on the host.
 
 Transfer keys are enrolled the same way: `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'`
-(`xfer-rotate <alias>` to re-key an existing host, `xfer-status` for tier, on-host keys and fingerprint). If asked to add a server or enrol
+(`xfer-rotate <alias>` to re-key an existing host, `xfer-status` for tier, on-host keys and fingerprint). In v0.4
+(unreleased) the signer keeps them per host key and account, both commands ask its list before anything changes, and an
+unlisted server gets an enrollment card with the new keys on it. If asked to add a server or enrol
 a transfer key, don't try; give the user these CLI steps. If `sshgate add` fails on their side,
 have them check the host's `/var/log/auth.log` and that the key line was pasted first.
 
@@ -215,7 +217,8 @@ server from the list happens only via `/servers` in Telegram or the hosted Serve
   signer that endpoint has no transfer key yet (hosted signers serve no transfers). The user runs
   `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'` (or `sshgate xfer-rotate <alias>`
   on an existing host; `sshgate xfer-status` checks), then you retry. (In v0.4, an unlisted or
-  misnamed endpoint returns `server_not_enrolled` or `server_name_mismatch` instead; enroll it first.)
+  misnamed endpoint returns `server_not_enrolled` or `server_name_mismatch` instead; enroll it first.
+  Each account of a machine has its own transfer key, so another account's key doesn't count.)
 
 ## Signer problems: when to stop
 

@@ -300,6 +300,7 @@ metadata (`xfer_id`, byte count) and `execution_status`.
   `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'` (or
   `sshgate xfer-rotate <alias>` on an already-provisioned host;
   `sshgate xfer-status` shows which servers hold transfer keys); then retry.
+  In v0.4 (unreleased) each account of a machine needs its own key.
 - **Outcome rules:** a refused send means nothing was transferred (`failed_not_started`).
   If `execution_status` is `indeterminate`, the write may have landed — do not
   re-run; ask a human to check the destination host (`sshgate.status`).
