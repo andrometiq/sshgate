@@ -151,6 +151,8 @@ type Daemon struct {
 	// keeps no list, so it checks no name.
 	ServerList *ServerList
 
+	readLeases *ReadLeases // Config.ReadLeases
+
 	// signingKeyPath is Config.SigningKeyPath.
 	signingKeyPath string
 
@@ -523,10 +525,10 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 	case "approval_submit_v2", "approval_get_v2", "approval_list_v2",
 		"approval_wait_v2", "approval_claim_v2", "approval_report_v2", "signing_keys_v2":
 		return d.handleApproval(ctx, conn, line)
-	case aw.KindServerLookup, aw.KindServerReport:
-		// Only the signer that signs has a list. One that keeps none answers like
-		// a signer from before these kinds, and the client knows what that means.
-		if d.ServerList != nil {
+	case aw.KindServerLookup, aw.KindServerReport, aw.KindReadLease:
+		// Only the signer that signs has a list and a lease key. One without answers
+		// like a signer from before these kinds, and the client knows what that means.
+		if d.ServerList != nil && (peek.Kind != aw.KindReadLease || d.readLeases != nil) {
 			return d.handleApproval(ctx, conn, line)
 		}
 		if caller, _ := ctx.Value(approvalCallerKey{}).(approvalCaller); caller.runtime != nil && caller.runtime.config.Forwarder != nil {

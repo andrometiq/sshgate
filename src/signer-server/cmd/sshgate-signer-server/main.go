@@ -398,9 +398,16 @@ func runAs(args []string, euid int) int {
 		logf("load signing key: %v", err)
 		return 1
 	}
+	// Beside the database: the service can't write into its key directory.
+	readLeases, err := signerkit.OpenReadLeases(filepath.Dir(*dbPath))
+	if err != nil {
+		logf("%v", err)
+		return 1
+	}
 	core, err := signerkit.New(signerkit.Config{
 		Signer:         signingKey,
 		Audit:          transport,
+		ReadLeases:     readLeases,
 		SigningKeyPath: *signingKeyFile,
 	})
 	if err != nil {

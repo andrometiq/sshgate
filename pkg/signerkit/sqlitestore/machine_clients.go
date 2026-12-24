@@ -309,6 +309,14 @@ func (s *DB) MachineClientByToken(ctx context.Context, sum string) (string, erro
 	return id, nil
 }
 
+// LastClientRevoke is when a client was last revoked, in Unix seconds, or 0. A
+// revoke that lies ahead of now, from before the clock was set back, doesn't
+// count yet: no lease could be newer.
+func (s *DB) LastClientRevoke(ctx context.Context, now time.Time) (at int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT coalesce(max(revoked_at), 0) FROM machine_clients WHERE revoked_at <= ?`, now.Unix()).Scan(&at)
+	return at, err
+}
+
 // ListMachineClients returns every client, revoked ones too, oldest first.
 func (s *DB) ListMachineClients(ctx context.Context) ([]MachineClient, error) {
 	if err := requireMachineClientSchema(ctx, s.db); err != nil {

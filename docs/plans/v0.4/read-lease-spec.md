@@ -187,6 +187,7 @@ The signer gives a lease if all of this is true:
    machine's key, looked up on every request, so a revoke counts at once.
 2. Host key and account are on the signer's server list, also while name checks are off. Read-only servers too.
 3. Reads are not stopped, and the list can be read.
+4. The signer is not locked (its kill switch): it signs no lease then either.
 
 **It gives no access by itself.** The caller still needs an SSH key line on the server. So there is no list of which machine may
 read which server; the key lines are that list. A stolen SSH key alone now reads nothing.
@@ -194,7 +195,8 @@ read which server; the key lines are that list. A stolen SSH key alone now reads
 - **Rate limit:** hosted: the existing 600 requests a minute per machine (`pkg/signerkit/hosted/approvals_v2_handlers.go:42`).
   Local: none; a signature is cheap and a renewal writes nothing to disk.
 - **Log:** one audit row when a machine starts to read a server (it had no live lease there), and one per refusal. No row for a
-  renewal. For this and for `/live` the signer keeps "who, which server, until when" in memory.
+  renewal, nor for a revoked or unknown machine key: the hosted server answers 401 before it knows who asks, and that is only in
+  its request log. For this and for `/live` the signer keeps "who, which server, until when" in memory.
 
 | Signer | See | Cut |
 |---|---|---|
@@ -209,7 +211,8 @@ the column exists). The gate keeps the latest one that it has seen in `lease.cut
   server. A client that is reading gets a new one every minute.
 - **At once, everywhere:** run `sshgate servers check` on another machine. It does one leased read per server.
 - The other machines' older leases are refused too; their next read gets a new one. The signer never issues a lease that isn't
-  newer than its own cut.
+  newer than its own cut: in the second of the revoke, the lease is dated one second ahead.
+- A revoke time ahead of the signer's clock (the clock was set back) doesn't count until the clock gets there.
 - If `lease.cut` can't be read or written, the cut counts for this command only, and the 15 minutes hold.
 - A read that is already running ends with its lease, not at the cut.
 

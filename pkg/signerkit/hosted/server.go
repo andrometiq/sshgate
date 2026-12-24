@@ -15,6 +15,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
 // Server is the hosted signer-server HTTP handler. It owns the route
@@ -94,6 +95,8 @@ type Server struct {
 	approvalsMachine http.Handler
 	// signingKeys answers signing_keys_v2; StartApprovals sets it.
 	signingKeys func() (signerkit.SigningKeys, error)
+	// readLease answers read_lease_v2; StartApprovals sets it.
+	readLease func(ctx context.Context, by string, req aw.ReadLeaseRequest, list serverlist.List, at time.Time, lastRevoke int64) (*aw.ReadLease, error)
 	// serverList is the store behind the attached approvals.
 	serverList serverLister
 

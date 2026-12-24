@@ -289,7 +289,7 @@ func (s *Server) StartApprovals(database *sqlitestore.DB, core *signerkit.Servic
 	}
 	engine, err := NewApprovalV2Engine(config)
 	if err == nil {
-		s.signingKeys = core.SigningKeys
+		s.signingKeys, s.readLease = core.SigningKeys, core.ReadLease
 		err = s.AttachApprovals(engine)
 	}
 	if err == nil {

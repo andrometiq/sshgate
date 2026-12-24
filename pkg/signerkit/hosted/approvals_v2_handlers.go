@@ -2,6 +2,7 @@ package hosted
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -90,6 +91,9 @@ func approvalRoute(r *http.Request) (string, string) {
 	if len(parts) == 1 && parts[0] == "server-report" && r.Method == http.MethodPost {
 		return aw.KindServerReport, ""
 	}
+	if len(parts) == 1 && parts[0] == "read-lease" && r.Method == http.MethodPost {
+		return aw.KindReadLease, ""
+	}
 	if !ap.ValidRequestID(parts[0]) {
 		return "", ""
 	}
@@ -177,12 +181,7 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 		}
 		summary, submitErr := engine.Submit(r.Context(), client, body.RequesterSub, body.Draft)
 		response.Summary, err = &summary, submitErr
-		var refusal *ap.Refusal
-		if errors.As(submitErr, &refusal) && engine.config.AuditSink != nil {
-			if err := auditRefusal(r.Context(), engine.config.AuditSink.Call, engine.now().Wall, client, body.Draft.RequestID, body.Draft.Kind, refusal.Name); err != nil {
-				s.Logger.Printf("audit of a refused request: %v", err)
-			}
-		}
+		s.auditRefused(r.Context(), engine, client, body.Draft.RequestID, body.Draft.Kind, submitErr)
 	case aw.HostedServerLookupBody:
 		list, _, listErr := engine.config.Store.ServerList(r.Context(), nil)
 		if listErr != nil {
@@ -207,6 +206,8 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 			return response, approvalReadError(storeErr)
 		}
 		response.ServerReport = &aw.ServerReportAnswer{Stored: stored}
+	case aw.HostedReadLeaseBody:
+		response.ReadLease, err = s.answerReadLease(r.Context(), engine, client, body)
 	case aw.HostedWaitBody:
 		result, waitErr := engine.WaitMany(r.Context(), client, body.RequesterSub, body.RequestIDs, time.Duration(body.WaitSeconds)*time.Second)
 		response.Summaries, err = result.Summaries, waitErr
@@ -236,6 +237,44 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 		_, err = engine.Report(r.Context(), key, ap.Report{Token: [32]byte(token), PlanHash: body.PlanHash, Body: ap.FinalReport{Class: report.Class, Steps: report.Steps, ExecutedOrdinals: report.ExecutedOrdinals, Partial: report.Partial, ResultDigest: report.ResultDigest}})
 	}
 	return response, err
+}
+
+// auditRefused writes the audit row of a request if err is a refusal.
+func (s *Server) auditRefused(ctx context.Context, engine *ApprovalV2Engine, client, requestID string, kind ap.Kind, err error) {
+	var refusal *ap.Refusal
+	if errors.As(err, &refusal) && engine.config.AuditSink != nil {
+		if err := auditRefusal(ctx, engine.config.AuditSink.Call, engine.now().Wall, client, requestID, kind, refusal.Name); err != nil {
+			s.Logger.Printf("audit of a refused request: %v", err)
+		}
+	}
+}
+
+// answerReadLease never answers not_found: to the client that is a signer from
+// before this kind.
+func (s *Server) answerReadLease(ctx context.Context, engine *ApprovalV2Engine, client string, body aw.HostedReadLeaseBody) (*aw.ReadLease, error) {
+	if s.readLease == nil { // as a core without a lease key answers
+		return nil, &ap.CodeError{Code: ap.CodeInvalidRequest}
+	}
+	// The time and the last revoke come before the check, see
+	// signerkit.Service.ReadLease. The body can take a while to arrive.
+	now := engine.now().Wall
+	var lastRevoke int64
+	if s.machineClients != nil {
+		var err error
+		if lastRevoke, err = s.machineClients.LastClientRevoke(ctx, now); err != nil {
+			return nil, approvalReadError(err)
+		}
+	}
+	if err := s.recheckCaller(ctx); err != nil {
+		return nil, err
+	}
+	list, _, err := engine.config.Store.ServerList(ctx, nil)
+	var lease *aw.ReadLease
+	if err == nil {
+		lease, err = s.readLease(ctx, client, aw.ReadLeaseRequest{Account: body.Account, Fingerprint: body.Fingerprint, Pub: body.Pub}, list, now, lastRevoke)
+	}
+	s.auditRefused(ctx, engine, client, "", aw.KindReadLease, err)
+	return lease, approvalReadError(err)
 }
 
 type approvalHTTPCursor struct {

@@ -677,11 +677,14 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 			err = &ap.CodeError{Code: ap.CodeNotFound}
 		case caller.runtime.config.Forwarder != nil:
 			response, err = caller.runtime.forward(ctx, caller.principal, request)
+			if meta.Kind == aw.KindReadLease && errors.Is(err, aw.ErrCredentialRefused) {
+				err = &ap.CodeError{Code: ap.CodeNotFound} // revoked, not a signer that is down
+			}
 		case meta.Kind == aw.KindSigningKeys: // needs no lifecycle engine
 			var keys SigningKeys
 			keys, err = d.signingKeys()
 			response = aw.Response{ApprovalProto: aw.Proto, OK: true, SigningKeys: &keys}
-		case meta.Kind == aw.KindServerReport: // neither do these two
+		case meta.Kind == aw.KindServerReport: // neither do these three
 			var stored []bool
 			stored, err = d.ServerList.StoreReports(request.(aw.ServerReportRequest).Reports, caller.principal, d.now())
 			if err == nil {
@@ -693,6 +696,13 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 			if err == nil {
 				answer := AnswerServerLookup(list, d.XferRegistry.keys(), request.(aw.ServerLookupRequest).Servers)
 				response = aw.Response{ApprovalProto: aw.Proto, OK: true, ServerLookup: &answer}
+			}
+		case meta.Kind == aw.KindReadLease:
+			at := d.now()
+			var list serverlist.List
+			if list, err = d.ServerList.List(); err == nil {
+				response = aw.Response{ApprovalProto: aw.Proto, OK: true}
+				response.ReadLease, err = d.readLease(ctx, caller.principal, request.(aw.ReadLeaseRequest), list, at, 0)
 			}
 		default:
 			var engine *lifecycle.Engine
