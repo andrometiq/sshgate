@@ -133,6 +133,10 @@ The hosted signer's machine keys are human-only as well (v0.4, unreleased): neve
 or `--rotate-client` on `sshgate-signer-server`, as whoever sees the printed key is that machine.
 Point the user to `src/signer-server/README.md`, "One key per machine".
 
+Enrolling servers on the signer's list is human-only too (v0.4, unreleased): `sshgate servers enroll`
+and `sshgate servers check`. Never run `sshgate servers` yourself, also not from a shell. Removing a
+server from the list happens only via `/servers` in Telegram or the hosted Servers page.
+
 ## Tiers and write denials
 
 - **Read-only (Tier-1):** gate deployed, no signer pubkey (`gate.pub` absent), every write
@@ -164,6 +168,12 @@ Point the user to `src/signer-server/README.md`, "One key per machine".
   is an exit 65. `signer_key_not_accepted` (exit 65, stderr `unknown signing key id`): the server
   does not accept the signer's current key. Don't retry either one. Give the user the remedy in the
   denial: register the server again under its own account name, or run `sshgate keyset init`.
+  `server_not_enrolled`: the server is not on the signer's list (nothing signed); ask the user to
+  run `sshgate servers enroll <alias>` and compare host keys with its console (don't try another
+  alias; plain reads still work). `server_name_mismatch`: this name belongs to another listed server
+  or account (nothing signed); stop and ask the user to compare `servers.json` with `/servers` or
+  the hosted Servers page (don't rename, add, enroll, or try other names). On async `invalid_request`
+  refusals, `await_approvals` hints to ask the user to run `sshgate servers check`.
 - **A repeated plain exit 65** has a second cause in v0.4: the server may not accept the signer's
   current key. `update_gate`, `revoke_server` and signed network reads then say only `signature
   verification failed`. Don't try a third time; ask the user to run `sshgate keyset init`.
@@ -204,7 +214,8 @@ Point the user to `src/signer-server/README.md`, "One key per machine".
 - `transfer` failing with `the signer refused this transfer request (invalid_request)`: on a local
   signer that endpoint has no transfer key yet (hosted signers serve no transfers). The user runs
   `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'` (or `sshgate xfer-rotate <alias>`
-  on an existing host; `sshgate xfer-status` checks), then you retry.
+  on an existing host; `sshgate xfer-status` checks), then you retry. (In v0.4, an unlisted or
+  misnamed endpoint returns `server_not_enrolled` or `server_name_mismatch` instead; enroll it first.)
 
 ## Signer problems: when to stop
 

@@ -118,6 +118,16 @@ re-interpret it. The common cases:
 - **Denied / timed out.** The user tapped Deny, or no tap landed in the
   approval window. Do NOT re-submit a denial; for a timeout, offer to
   re-run so a fresh prompt is sent.
+- **Server not enrolled / name mismatch (v0.4, unreleased).**
+  `server_not_enrolled` means the signer checks its server list and this
+  server is not on it (nothing was signed): ask the user to run
+  `sshgate servers enroll <alias>` in their own terminal and compare the
+  host keys on the card with the server's console; never run
+  `sshgate servers` yourself or try another alias (plain reads still work).
+  `server_name_mismatch` means this name belongs to another server or
+  account on the signer's list (nothing was signed): stop and ask the user
+  to compare `servers.json` with `/servers` in Telegram or the hosted
+  Servers page; do not rename, add, enroll, or try other names.
 - **Unknown alias.** Surface verbatim; suggest `/sshgate:status` or
   the `list_servers` tool to see what is registered.
 

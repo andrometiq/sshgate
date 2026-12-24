@@ -106,14 +106,25 @@ approval to a separate system after that deployment's release gates close.
 - A channel verdict never replaces the Ed25519 signature; every remote gate
   verifies the signature itself.
 - Provisioning remains human-only, so an agent cannot add a new server to its
-  own reach.
+  own reach. In v0.4 (unreleased), putting servers on the signer's own list
+  (`sshgate servers enroll` and the end of `sshgate add`) also requires a human
+  approval tap after comparing host keys with the server's console, and removing
+  a server happens only at the signer (`/servers` in Telegram or the hosted
+  Servers page).
 - Tier 2 is a single-operator phone-tap flow. Tier 3 supports its own
   authenticated multi-operator policy.
 - A denial, timeout, unsupported hosted capability, or absent signing key
   fails closed.
-- Signers upgrade before clients: v0.4 clients require a v0.4 signer (failing
-  closed against older signers with no fallback), and signers must not be
-  downgraded while v0.4-shaped records are live.
+- **Upgrade order and downgrade (v0.4, unreleased):** upgrade and restart
+  signers first, then client programs (`sshgate-mcp`, `sshgate-executor`,
+  `sshgate`), then enroll servers on every machine and login
+  (`sshgate servers enroll`), then update the remote gates. v0.4 clients fail
+  closed against older signers with no fallback. Do not downgrade a signer
+  while v0.4 records (including enrollments or `server_check` plans) are live,
+  and do not run an older hosted binary against a migrated SQLite database
+  (Migrations 11–13; roll back only by restoring a pre-upgrade backup). A
+  downgraded local signer ignores `server-list.json` and stops checking server
+  names until upgraded again.
 - Revocation is complete before pickup/claim (nothing signed) and for live
   grants' future auto-signs; envelopes already signed and delivered stay subject
   to the offline gate's expiry window ([THREAT-MODEL.md](THREAT-MODEL.md)).

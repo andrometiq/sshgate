@@ -75,8 +75,8 @@ The last row that fits counts. **Why a taken name must be named:** a second logi
 its whole-file run must not take the name from the first. **Why a server that shows a listed server's key must be
 named:** it may be posing as that one. In the honest case the list knows the server by a key that this machine doesn't
 use. The card for it replaces the listed entry, and says so: `RENAMED` if the name is another one, and `HOST KEYS
-CHANGED` with the stored key as added. `sshgate add` doesn't count as naming here. **Not done, with the text after the
-name:**
+CHANGED` with the stored key as added. `sshgate add` counts as naming only for a taken name, and only for the server that it adds.
+**Not done, with the text after the name:**
 ```
 unreachable: "dial tcp: i/o timeout"
 it showed no host key (exit 2)

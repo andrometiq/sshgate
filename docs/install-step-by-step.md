@@ -664,7 +664,10 @@ then run `sshgate add <alias> <user@host>` **without** `--read-only`, which now
 finds the staged `gate.pub` and deploys signed-write. `sshgate revoke <alias>`
 prints the exact commands for one alias. (Servers you provision fresh from
 here on pick up `gate.pub` automatically. An in-place read-only→write upgrade
-was rejected for security, as explained in Tier 1 step 4.)
+was rejected for security, as explained in Tier 1 step 4.) In v0.4 (unreleased),
+`sshgate add` without `--read-only` also asks for an approval card that puts the
+server and its transfer keys on the signer's list (see
+[step 6 of the v0.4 upgrade](#upgrading-to-v04-signer-first)).
 
 ### 4. Activate the sshgatesigner group, relaunch Claude Code (REQUIRED before writes)
 
@@ -821,25 +824,31 @@ real servers before it.** Until then the gate in `dist/gate` is still v0.2.0,
 which a v0.4 `sshgate-mcp` cannot send writes to.
 
 v0.4 adds sign-at-pickup, shorter approver validity caps, live approval listing
-and revocation, and gates that run each signature only once. The order is
-**signer, then `sshgate-mcp` and `sshgate-executor`, then every gate**, with
-**no client fallback**. Plan the gates for the same sitting: from step 3 until a
-server's gate is updated, its writes, secret reveals and transfers are refused.
+and revocation, gates that run each signature only once, and the signer's own
+server list. The order is **signer, then `sshgate-mcp`, `sshgate-executor` and
+`sshgate`, then `sshgate servers enroll` on every machine and login, then every
+gate**, with **no client fallback**. Plan the gates for the same sitting: from
+step 3 until a server's gate is updated, its writes, secret reveals and
+transfers are refused.
 
 1. **Upgrade the signer first:**
    - **Local (Tier 2):** in the clone, check out the v0.4 release and run
      `make install-local`, then `sudo ./scripts/install.sh`, which also restarts
      the signer. `make install-local` puts the new `sshgate-mcp` on disk too, so
      don't restart your MCP client before step 3.
-   - **Hosted (Tier 3):** back up `/var/lib/sshgate-signer-server/state.db`
-     first (v0.4 applies the SQLite migrations 11, `approvals_v2_live_index`, and 12,
-     `machine_clients`), then upgrade `sshgate-signer-server`. Afterwards give
+   - **Hosted (Tier 3):** stop every old `sshgate-signer-server` process first
+     (the schema version is checked only when the database is opened, so an old
+     process left running would sign without checking the server list), back up
+     `/var/lib/sshgate-signer-server/state.db` (v0.4 applies SQLite migrations
+     11 `approvals_v2_live_index`, 12 `machine_clients` and 13 `server_list`),
+     then upgrade `sshgate-signer-server`. Afterwards give
      [each machine its own key](../src/signer-server/README.md#one-key-per-machine).
 2. **Restart the signer** (`sudo systemctl restart sshgate-signer-telegram` or
    `sudo systemctl restart sshgate-signer-server`) and verify it is healthy.
    Older clients keep working with a v0.4 signer, as long as the gate is old too.
-3. **Then upgrade `sshgate-mcp` and `sshgate-executor` together** (on Linux,
-   re-run `scripts/install-executor.sh` if you use the async executor service),
+3. **Then upgrade `sshgate-mcp`, `sshgate-executor` and `sshgate` together**
+   (`make install-local` installs all three; on Linux, re-run
+   `scripts/install-executor.sh` if you use the async executor service),
    and fully restart every open MCP client, so that each spawns the v0.4
    `sshgate-mcp`. One left running with a v0.4 executor doesn't check the gate
    before it asks for an async approval, and a gate not yet updated then refuses
@@ -875,7 +884,89 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
    in its configuration, the gate refuses every write of a v0.4 client, with the
    denial `account_mismatch`. Don't register the name from that message: take the
    setting out of the sshd configuration.
-6. **Update the gate on every signed-write server** with
+6. **Enroll your servers on the signer's list**, before you update their gates,
+   so the gate update cards show the names from your list. Run this yourself on
+   **every machine and login** that uses this signer, in one sitting (an agent
+   has no tool for it, and must never run it):
+
+   ```bash
+   sshgate servers enroll
+   ```
+
+   Without server names, it reads every server in `servers.json` (read-only
+   servers too), sends up to 32 servers per card, and turns server-name checks
+   on with the last card. Once checks are on, the signer signs only for servers
+   on its list (except a gate removal, whose card warns `NOT ON YOUR LIST`), so
+   servers known only to another machine or login get no signature until you run
+   `sshgate servers enroll` there too. A server entry in `servers.json` without
+   a stored host key fingerprint cannot be enrolled: remove it from
+   `servers.json` and run `sshgate add` again.
+
+   Before you tap Approve on an enrollment card, compare **every** host key
+   fingerprint on the card with the server's own console (not over SSH):
+
+   ```bash
+   grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+   ```
+
+   The comparison goes **both ways**: every key on the card must appear in the
+   output, and no extra key may appear there that is missing from the card
+   (`(DSA)` and `CERT` lines do not count unless listed on the card). If the
+   card shows transfer keys, compare them on the same console with
+   `~/.sshgate-gate/gate genkeys`. The last card also lists servers from recent
+   approved v2 requests that are not on the list (they stop working until
+   enrolled) and counts live grants and open requests that end when checks turn
+   on.
+
+   Example enrollment card (for one server; multi-server cards put each server's
+   keys in its numbered part above the decision card):
+
+   ```text
+   ENROLL 1 SERVER on your signer's list:
+   USES the transfer keys registered earlier for web-1.
+   NEW: web-1 · deploy@203.0.113.7:22
+   SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
+   Check the host keys. On the server's own console, not over SSH, run:
+   grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
+   The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
+   Lines marked (DSA) or CERT don't count, unless their key is above.
+   Transfer keys of web-1:
+   sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=
+   sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=
+   On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
+   It must print exactly these two keys. If not, tap Deny.
+   🔐 SSHGate approval — DECISION CARD
+   Review the 1 numbered part(s) above before deciding; Approve covers every server line.
+   Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
+   Plan hash: e5f6fc33f4b839c0d43b761eddfea467e7010af1f893e617d14ff035982b422a
+   Requester: local-uid:0
+   Submitted: 2026-10-15T09:30:00Z
+   Expires: 2026-10-15T09:35:00Z
+   Contents: enrollment of 1 server(s)
+   AI advisory: unavailable. Approve on your own review. Reason:
+   │ not used for enrollment
+
+   ENROLL 1 SERVER on your signer's list.
+
+   [✓ Enroll web-1]
+   [✗ Deny]
+   ```
+
+   To check which servers are enrolled without asking for approval, run
+   `sshgate servers check [name...]`. To enroll or update specific servers
+   without changing whether checks are on, run `sshgate servers enroll <name...>`.
+   After the upgrade, `sshgate add` without `--read-only` asks for one approval
+   card covering the new server and its transfer keys (if checks are still off,
+   it sends all of `servers.json` and turns checks on only if every writable
+   server is covered); `sshgate add --read-only` asks for nothing and prints the
+   enroll command.
+
+   To remove a server from the signer's list, use `/servers` in Telegram on a
+   local signer ([`telegram-commands.md`](../src/signer/backend/telegram-commands.md))
+   or the **Servers** page on a hosted signer
+   ([`src/signer-server/README.md`](../src/signer-server/README.md#the-server-list)).
+   No agent or CLI command can remove a server from the list.
+7. **Update the gate on every signed-write server** with
    `sshgate.update_gate(alias, reason)`. Approve only if the SHA-256 on the card
    is the one from step 4. Then send one harmless write to that server to
    confirm it. A read-only server cannot be updated this way; its old gate keeps
@@ -885,6 +976,9 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
 
 - **v0.4 `sshgate-mcp`, older signer:** every request for approval is refused
   with `invalid_request`. There is no fallback; upgrade and restart the signer.
+  `sshgate servers` reports that the signer is older than v0.4 and keeps no
+  server list; `sshgate add` falls back to registering transfer keys on the
+  older request.
 - **v0.4 `sshgate-mcp`, older gate:** writes, reveals, transfers and new standing
   grants are refused with `gate_update_required` before anyone is asked to
   approve, also under an existing grant. Plain reads, `network: true` reads, `update_gate` and
@@ -895,10 +989,15 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
   client may show only `exit 65` and `the signed leg failed to parse`; the cause is
   the same. Upgrade that client and its signer, then ask again. Its plain reads, `network: true` reads, `update_gate` and `revoke_server`
   still work.
-- **Older client, v0.4 signer, older gate:** everything works. These approvals are
-  not bound to one account: the signature is valid for every account of that server
-  that trusts the signer, and the card says so. Approvals of gate updates, revokes
-  and `network: true` reads are always of this kind.
+- **Older client, v0.4 signer, older gate:** while server-name checks are off,
+  everything works and cards say `SERVER NAMES NOT CHECKED`. Once checks are on,
+  listed servers still work on v2 requests (matched by fingerprint alone, since
+  their envelopes name no account), while older local `sign` accepts only
+  network reads, and older local `transfer` and hosted `/v1/sign` are refused
+  with `client_too_old`. Approvals that yield v1 envelopes are not bound to one
+  account: the signature is valid for every account of that server that trusts
+  the signer, and the card says so. Approvals of gate updates, revokes and
+  `network: true` reads are always of this kind.
 
 **Going back**
 
@@ -911,9 +1010,18 @@ server's gate is updated, its writes, secret reveals and transfers are refused.
 - **Signer:** do not downgrade it while v0.4 approvals are live. A v0.3 signer
   cannot load records carrying `pickup_seconds`, `minted_at`,
   `validity_cap_seconds`, `revoked_at` on execution kinds, `mint_at_pickup`,
-  `resolved_user` on a standing grant, or mint reason `revoked` (nor a hosted SQLite database after Migration 11 or 12). Wait
-  until all v0.4 records have retired (or restore a pre-upgrade hosted database
-  backup) before rolling back a signer binary.
+  `resolved_user` on a standing grant, mint reason `revoked`, or server-list
+  fields (`enroll_servers`, `server_check`, `enrollment`), nor a hosted SQLite
+  database after Migration 11, 12 or 13. Wait until all v0.4 records have
+  retired (or stop the hosted signer and restore a pre-upgrade database backup)
+  before rolling back a signer binary. A downgraded local signer ignores
+  `server-list.json` and stops checking server names; upgrading again restores
+  the list.
+- **Turning server-name checks off:** there is no command to turn checks off
+  while keeping the list. On a local signer, moving `server-list.json` away
+  (beside `gate.key`) and restarting turns checks off and forgets every enrolled
+  server. On a hosted signer, only restoring a backup from before checks were
+  turned on does so.
 
 ---
 
@@ -934,6 +1042,10 @@ commands and paths from
 - The signer, the clients and the gate of every signed-write server must be v0.4
   ([upgrade](#upgrading-to-v04-signer-first)). An older gate can't hold two keys.
   After the switch it refuses everything signed, its own update included.
+- **Enroll your writable servers on the signer's list first** (when server-name
+  checks are on). `sshgate keyset` leaves unlisted servers out of its batches
+  and lists them under `Not done`, so one unlisted server does not block the
+  rest; run `sshgate servers enroll` for them before retrying.
 - You need `sudo` on the signer's machine, and every client machine that has
   servers registered. `sshgate keyset` reaches only the servers in the
   `servers.json` of the login that runs it. "Each client machine" below means each
@@ -1034,6 +1146,19 @@ asks for no approval, so use it to see where you are.
    sudo -u sshgatesigner /usr/local/bin/sshgate-signer-telegram \
        --config /var/lib/sshgatesigner/config/config.toml --rotate-key=destroy-old
    ```
+
+   `sshgate keyset` and `sshgate servers check` send the signer the key ids each
+   writable server's gate reports accepting (unsigned hints, never permissions).
+   Before deleting the old key, `--rotate-key=destroy-old` reads the signer's
+   server list and those reports: it lists any writable server on the list that
+   nobody has reported on the active key since the switch (the modification time
+   of `gate.key.old.pub`, or `signing-key.ed25519.old.pub` on hosted) and stops.
+   If the list is empty, missing or unreadable, or the old public key file is
+   missing (or on hosted, the database is missing or older than version 13), it
+   stops with "nothing was checked". Pass `--force` to proceed anyway (for
+   example after `sshgate keyset prune --force-prune` for a server that is gone
+   for good). Still run `sshgate keyset prune` on every other machine and login:
+   the list cannot know about unlisted servers.
 
    Only its public half stays (`gate.key.old.pub`), so that a server that comes back
    late can still drop it. The file is deleted, not overwritten on the disk.

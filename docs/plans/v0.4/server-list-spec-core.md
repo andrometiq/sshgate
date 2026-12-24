@@ -397,8 +397,8 @@ NEW ADDRESS: web-1 is now at 203.0.113.9:22.
 USES the transfer keys registered earlier for web-1.
 Checks stay OFF after this card.
 ```
-- **Details.** A line that is on the list already has `ENTRY:` before its address, a read-only one ends in ` ·
-  read-only`. `REPLACES` heads its keys with `New transfer keys for web-1:`, `USES` with `Transfer keys of web-1:`. With
+- **Details.** A line that is on the list already has `ENTRY:` before its address, or `NO CHANGE:` if nothing changes. A
+  read-only one ends in ` · read-only`. `REPLACES` heads its keys with `New transfer keys for web-1:`, `USES` with `Transfer keys of web-1:`. With
   several servers, the card also has `ADDS transfer keys for web-1.`, and each part has the whole check of its server.
 - **Transfer keys of other servers.** `REPLACES … of production` names the servers whose keys go, the line's own only if
   it was on the list too. The same lines stand in the parts of the servers that they name. `ADDS` and `USES` for one

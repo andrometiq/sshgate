@@ -744,7 +744,14 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     misses that server. If the server never got the new key, it refuses writes once
     the old key is gone, until someone re-keys it by hand. If it accepts both, it
     goes on trusting the old key, which matters if a copy of that key exists.
-    `prune` therefore names every server that it checked: read that list.
+    `sshgate keyset` and `sshgate servers check` also send the signer the key ids
+    that each writable server's gate reports accepting (unsigned hints, never
+    permissions), and `--rotate-key=destroy-old` checks the signer's server list
+    and stops if any writable listed server was not reported on the active key
+    since the switch (or stops with "nothing was checked" if the list is empty,
+    missing or unreadable), unless `--force` is passed. Because reports pass
+    through a client and the list cannot know unlisted servers, still read
+    `prune`'s list and run `prune` on every machine and login.
   - **The same agent can replace the staged `gate.pub`** that `sshgate add`
     installs, and a server added after that trusts the agent's key. `add`
     compares the file with the signer's current key, but goes on if the signer
@@ -800,6 +807,47 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     upgraded database, so going back always means a restored copy.
   - **The permanent-policy plane serves only the first machine.** Revoking that one
     ends it for good.
+- **T10 — The signer's own server list (v0.4, unreleased).** Each signing signer
+  keeps its own list of enrolled servers (`server-list.json` on the local
+  signer; SQLite Migration 13 on the hosted signer). Once checks are turned on,
+  the signer signs only for servers on its list, leads every card (and repeats
+  at the end and on the Approve button) with its own name for the server, warns
+  when the requesting machine calls it something else, and refuses unlisted
+  servers (`server_not_enrolled`, except a gate removal whose card warns
+  `NOT ON YOUR LIST`) and misnamed servers (`server_name_mismatch`). Changes to
+  an entry, removals and turning checks on end affected open requests, unused
+  approvals and live grants. Removing a server happens only at the signer
+  (`/servers` in Telegram or the hosted Servers page). What it leaves open:
+  - **A client can propose a wrong name or wrong keys.** Enrollment is proposed
+    by a client (`sshgate servers enroll` or `sshgate add`), and an agent under
+    the same login can reach the same signer socket; the human tap is the
+    control. A hostile server can also print another server's keys when the
+    client reads `/etc/ssh/ssh_host_*.pub` (the client trusts only its
+    handshake-verified stored key to decide identity and puts all read keys on
+    the card for human comparison). An enrollment is therefore only as
+    trustworthy as the **two-way console comparison**: every key on the card
+    must appear on the server's own console, and no extra key may be missing
+    from the card, because the gate accepts any key in
+    `/etc/ssh/ssh_host_*.pub`.
+  - **A wrongly approved enrollment defeats the name check for that entry.**
+    Approving a forged or mistaken enrollment binds the signer's trusted name to
+    the wrong server or host key (or attaches another server's key to a listed
+    name, or replaces or drops transfer keys). Later approval cards then show
+    that trusted name while signing for the wrong key or server.
+  - **Clones and multiple accounts sharing one host key.** The list cannot tell
+    apart two machines that share a host key; each machine needs its own host
+    keys. If several accounts of one machine are listed, removing one leaves v1
+    signatures (gate updates, revokes and signed network reads, which match by
+    host key alone) working while another account of that machine stays on the
+    list; the removal prompt names those remaining accounts.
+  - **Scope and residuals.** The list does not stop unsigned reads (which never
+    contact the signer) and does not authenticate reported key ids for
+    `destroy-old`. Already-delivered signatures stay valid at the offline gate
+    until expiry (at most 330 s) after a removal or list change. While checks
+    are off, cards say `SERVER NAMES NOT CHECKED` and any server name is
+    accepted. Moving `server-list.json` away (local) or restoring a pre-upgrade
+    backup (hosted) turns checks off again. An unreadable or damaged list fails
+    closed and signs nothing until repaired.
 
 ## Approval lifecycle, standing grants, and async execution
 
@@ -830,8 +878,13 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   `Build:` metadata displayed on approval cards come from the requester and are
   **not** verified by the signer. The gate enforces what is signed: the command
   bytes (for `update_gate` with the SHA-256), the host key fingerprint and, in a
-  v2 envelope, the account. No signer can check that the alias on the card belongs
-  to that host and account, so the approver has to read them.
+  v2 envelope, the account. While the signer's server list check is off (and on
+  pre-v0.4 signers), no signer can check that the alias on the card belongs to
+  that host and account, so the approver has to read them. Once the server list
+  check is on (v0.4, unreleased; T10), the signer supplies the server name from
+  its own list and refuses unlisted or mismatched servers, while the displayed
+  address, agent `reason` and `Build:` metadata remain requester-supplied and
+  unverified.
 - **Reserved control verbs checked at intake and mint (E71).** `SSHGATE_REVOKE`,
   `SSHGATE_UPDATE`, `SSHGATE_KEYSET*`, `SSHGATE_XFER_*`, and read-envelope
   control verbs are rejected on command bytes at every intake, freeze, and

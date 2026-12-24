@@ -115,6 +115,14 @@ re-interpret it as a command failure:
   user must log out and back in AND relaunch Claude Code so the group is
   active. `newgrp` in a side terminal does NOT fix the already-running
   session. Re-run after relaunch.
+- **server not enrolled / name mismatch (v0.4, unreleased)** (full sentence;
+  `denial.verdict_class` is `server_not_enrolled` or `server_name_mismatch`) —
+  nothing was signed. For `server_not_enrolled`, ask the user to run
+  `sshgate servers enroll <alias>` in their terminal and compare host keys
+  with the server's console (never run `sshgate servers` yourself or try
+  another alias; plain reads still work). For `server_name_mismatch`, stop
+  and ask the user to compare `servers.json` with `/servers` in Telegram or
+  the hosted Servers page; do not rename, add, enroll, or try other names.
 
 The `denial` object has a stable `verdict_class`, a one-line `summary`,
 `required_action`, `retryable`, and ordered `how_to` steps. Show its

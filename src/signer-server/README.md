@@ -273,7 +273,7 @@ requests, which must only be set. The two policy fields work only on the first
 machine, and there `client_id` must be the server's
 `SIGNER_SERVER_MACHINE_CLIENT_ID`: the policy authority has one fixed requester.
 
-The gate on every writable server must trust the hosted signer's public key. Place the generated public-key file at `~/.config/sshgate/pubkey-distrib/gate.pub` on the laptop before running the human-only `sshgate add` flow, which installs it on each server it provisions without `--read-only`.
+The gate on every writable server must trust the hosted signer's public key. Place the generated public-key file at `~/.config/sshgate/pubkey-distrib/gate.pub` on the laptop before running the human-only `sshgate add` flow, which installs it on each server it provisions without `--read-only`. In v0.4 (unreleased), `sshgate add` without `--read-only` then asks for an enrollment approval on this signer (omitting transfer keys, which the hosted signer does not keep); while [the server list](#the-server-list) check is off, it proposes all of `servers.json` and turns checks on only if every writable server is covered. `sshgate add --read-only` asks for nothing and prints `sshgate servers enroll <alias>`.
 
 ## HTTP planes
 
@@ -281,10 +281,12 @@ The credentials are structurally separated:
 
 | Plane | Routes | Authentication |
 |---|---|---|
-| Machine | `POST /v1/sign`, `GET /v1/poll/{id}`, `GET /v1/audit` | The machine's bearer key; each machine sees only its own requests |
+| Machine | `POST /v1/sign`, `GET /v1/poll/{id}`, `GET /v1/audit`, `/v2/approvals/*` | The machine's bearer key; each machine sees only its own requests |
 | Human | `/auth/*`, `/ui/*` | Opaque HttpOnly session cookie; mutations also require the exact configured Origin and JSON content type |
 | Static UI | `/`, `/*.html`, `/*.js`, `/app.css` | Login page is public; data APIs remain session-gated |
 | Health | `GET /healthz` | Public liveness only |
+
+While [the server list](#the-server-list) check is on (v0.4, unreleased), `POST /v1/sign` is refused before its body is read (`400`, `client_too_old`), and open `/v1` requests end without signatures: `GET /v1/poll/{id}` answers `error` (`server_list_changed`), and `denied` once the signer has ended the request. Current clients use `/v2/approvals/*` (including `POST /v2/approvals/server-lookup` and `POST /v2/approvals/server-report`).
 
 The policy human surface is five session-only JSON routes under
 `/ui/policy`: the full pending queue, request detail, approve, deny, and audit.

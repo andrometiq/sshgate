@@ -583,7 +583,11 @@ re-provision.
 > without `--read-only` (with the signer already set up), which finds the
 > staged `gate.pub` and deploys signed-write. `sshgate revoke <alias>`
 > prints the exact strip + forget commands for one alias; it changes
-> nothing itself.
+> nothing itself. In v0.4 (unreleased), `sshgate add` without `--read-only`
+> also asks for an approval card to enroll the server and its transfer keys
+> on the signer's list (compare host keys with the server's console), and
+> `sshgate servers enroll` enrolls registered servers and turns server-name
+> checks on (`docs/install-step-by-step.md`).
 
 Do not claim an alias is upgraded until the user has completed those manual
 steps for that alias. If the user does not want to re-provision an alias now,
