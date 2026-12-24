@@ -151,7 +151,8 @@ The payload in a draft, wrapped here for reading (one line on the wire):
   without an outcome becomes `applied` if its hash is that one, else `failed`, `restart`.
 - Keys go first: alone they sign nothing. If the list then can't be saved, they stay, and asking again repairs it.
 - **Display states:** `enroll_applied`, `enroll_list_changed`, `enroll_write_failed`, `enroll_restart`; before that
-  `approved`.
+  `enroll_no_outcome`, as a bare `approved` would read as if the server were on the list. Only the Telegram message
+  shows them.
 - **Frozen tests that change once:** `bounds.txt`, its hash in `TestA1aGoldensUnchanged`
   (`src/approvalplan/network_test.go:174`) and the number in `TestOutboxMax` (`record_test.go:474-478`), for the new
   event; `CheckTransition` (`statetest/invariants.go:97-110`), `stripR1MutableHeader` and `grownR1`
@@ -247,8 +248,10 @@ carry somebody else's keys, or old ones.
   in one write under every fingerprint of the matching entries. The label is the client's if it is one of the matching
   names, else the first match. While the rule is off, it writes one fingerprint and the client's label, as today.
 - That card says REPLACES when one of those fingerprints has other keys, and names every such server. Today nothing says
-  so (`daemon.go:1432-1434`). Tests: `TestEnrollTransferKeyEffects`, `TestEnrollSavesKeysUnderEveryFingerprint`,
-  `TestRegisterUnderSecondHostKeySaysReplaces`, `TestRotateLeavesNoOldKey`, `TestRegisterLabelFromList`.
+  so (`daemon.go:1432-1434`). If other servers lose their keys by the time of the tap or of the save, the card ends with
+  `server_list_changed` (signers 2.4). Tests: `TestEnrollTransferKeyEffects`,
+  `TestEnrollSavesKeysUnderEveryFingerprint`, `TestRegisterUnderSecondHostKeySaysReplaces`,
+  `TestRotateLeavesNoOldKey`, `TestRegisterLabelFromList`.
 
 ## 3. Card texts
 ### 3.1 Every card
@@ -361,7 +364,8 @@ Checks stay OFF after this card.
   line and as many suspicious lines as fit, then `⚠️ 3 more warnings at the top of this card.` "Approve covers every
   displayed command" becomes "every server line". **After the tap:** `Approval: approved. The server list is saved.` or
   `Approval: approved, but NOT applied.` with `The list changed: ask again.`, `The signer could not save it: ask again.`
-  or `The signer restarted: ask again.`
+  or `The signer restarted: ask again.` Until there is an outcome: `Approval: approved. Not known yet whether the list
+  was saved.`
 - **Fit:** `NEW` and `NO CHANGE` names that don't fit become `and 7 more, in the parts above`, or `NEW: 30 servers, in
   the parts above`. Before that, the last lines give up their warnings. Other lines are never cut; if they don't fit:
   `request_too_large` (`telegram.go:311-336`), and the client sends smaller cards. Tests: `TestEnrollCardGolden` (each
