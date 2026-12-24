@@ -651,6 +651,7 @@ func TestV2WireConstants(t *testing.T) {
 		{"ContextXfer", string(ContextXfer), "xfer"},
 		{"ContextKeyset", string(ContextKeyset), "keyset"},
 		{"ContextLease", string(ContextLease), "lease"},
+		{"ContextLeaseUse", string(ContextLeaseUse), "lease-use"},
 		{"ContextManifest", string(ContextManifest), "manifest"},
 	}
 	for _, tc := range cases {

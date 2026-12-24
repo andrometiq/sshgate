@@ -49,6 +49,23 @@ const (
 	GateDenyOldEnvelope = "this gate no longer accepts old-style signatures for commands and transfers: update SSHGate where the request came from, and its signer, then ask again"
 )
 
+// The gate's texts about read leases, all on exit 77. After a refusal, which
+// starts with GateDenyLease, the read did not start and the lease is of no use.
+// GateLeaseEnded comes from a read that did run, until its lease ended.
+const (
+	GateDenyLease        = "read lease refused: "
+	GateDenyLeaseMissing = GateDenyLease + "this server runs a read only with a lease from the signer, and this command has none. Update SSHGate where it came from and restart it there; for plain ssh, see: sshgate lease"
+	GateDenyLeaseFile    = GateDenyLease + "this server's lease.pub is damaged, or others can write it. No unsigned read runs until the user repairs it"
+	GateDenyLeaseInvalid = GateDenyLease + "the lease is damaged, good for more than 15 minutes, or of a form that this gate does not know"
+	GateDenyLeaseKey     = GateDenyLease + "it is not signed with a lease key of this server: another signer, or the key was replaced"
+	GateDenyLeaseUse     = GateDenyLease + "it was given to another program or for another command"
+	GateDenyLeaseHost    = GateDenyLease + "it is for a server with another host key"
+	GateDenyLeaseAccount = GateDenyLease + "it is for another account of this server"
+	GateDenyLeaseCut     = GateDenyLease + "it was issued before the last revoke: run it again"
+	gateDenyLeaseClock   = GateDenyLease + "it is good from %s to %s UTC, and this server's clock says %s UTC: the lease is old, or the clock of the signer or of this server is wrong"
+	GateLeaseEnded       = "read stopped: its lease ended; run long jobs as an approved write into a file and read that"
+)
+
 // SignerNetUnsupported prefixes a signer's refusal of a sign request that
 // asks for network.
 const SignerNetUnsupported = "net_unsupported:"

@@ -44,8 +44,10 @@ const (
 	ContextXfer Context = "xfer"
 	// ContextKeyset signs SSHGATE_KEYSET update payloads (never SSHGATE_SIG).
 	ContextKeyset Context = "keyset"
-	// ContextLease is reserved for read leases (refused inside SSHGATE_SIG).
+	// ContextLease signs read leases (refused inside SSHGATE_SIG).
 	ContextLease Context = "lease"
+	// ContextLeaseUse signs one command by the holder of a lease; not Valid in a v2 payload.
+	ContextLeaseUse Context = "lease-use"
 	// ContextManifest is reserved for signed manifests (refused inside SSHGATE_SIG).
 	ContextManifest Context = "manifest"
 )
@@ -63,7 +65,7 @@ const (
 	xferVerbPrefix = "SSHGATE_XFER_"
 )
 
-// Valid reports whether c is one of the defined signing contexts.
+// Valid reports whether c is one of the contexts that a v2 payload can name.
 func (c Context) Valid() bool {
 	switch c {
 	case ContextExec, ContextAdmin, ContextXfer, ContextKeyset, ContextLease, ContextManifest:

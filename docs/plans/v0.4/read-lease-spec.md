@@ -46,14 +46,17 @@ Payload: `{"v":1,"host":"SHA256:...","user":"deploy","by":"laptop","pub":"...","
 
 - **Two signatures.** The signer signs `domainSigningBytes("lease", payload)`; the context is reserved already
   (`src/sigwire/context.go:48`), so a lease never passes as a write signature, nor the other way round. The holder signs the
-  payload and the exact command after the space, under a new context `lease-use`.
+  payload and the exact command after the space, under a new context `lease-use`: `domainSigningBytes("lease-use", payload)`, then
+  the command. That context can't be named in an `SSHGATE_SIG` payload.
 - **Why the holder signs.** The prefix stands in the environment of the login shell and the gate. On a server without the kernel
   read jail (stock Ubuntu 24.04 until root adds a profile, `docs/THREAT-MODEL.md:198`) any read of the same account can see it
   there. With a plain pass, a revoked machine could take the next machine's pass, again and again. With this one it can only
   repeat the very same command. Cost: about 35 lines.
-- The gate checks the signatures over the bytes that it received, and refuses unknown fields.
-- **Size, measured:** 456 characters for `deploy` on `laptop`, at most 611. No spaces, nothing that a shell changes. One signature
-  check takes 0.1 ms.
+- The gate checks the signatures over the bytes that it received. It refuses a payload that isn't exactly what our own encoder
+  writes: unknown and repeated fields, and anything behind the JSON. In it, `pub` is standard base64.
+- **Size, measured:** 456 characters for `deploy` on `laptop`, at most 696: an account of 64 and a machine name of 128 characters, as
+  `--add-client` takes them (a longer first `--machine-client-id` gets no lease). No spaces, nothing that a shell changes. One
+  signature check takes 0.1 ms.
 - **No key id:** the gate tries its lease keys, four at most. **No counter:** a signer restored from a backup would count from too
   low and lock everybody out. A time doesn't have that problem.
 
@@ -81,7 +84,8 @@ forwards with the machine's hosted key.
 
 **In the gate:** the prefix is cut off right after the command is read (`main.go:194`), before the empty probe and the log. The rest
 is handled exactly as today, so the audit log and the child never see the lease; the record gets `lease_by`. A lease that
-nobody demands is ignored.
+nobody demands is ignored. A prefix with no command after it is not cut off: the gate refuses that line as an unknown command, because
+an empty command would answer `SSHGATE_OK`.
 
 ## 4. The key, and why a gate trusts it (question 3)
 
@@ -164,8 +168,9 @@ v0.4 gate update. Otherwise every server needs a second one.
 
 **Gate:** every read goes through `execRead` (`src/gate/cmd/sshgate-gate/readjail.go:201`), called at `main.go:280` (read-only),
 `main.go:387` (writable) and `envelope.go:75`. If the approval is `unsigned` and `lease.pub` exists, a valid lease is needed.
-**Client:** one shared function `NeedsLease(line)` gives the same answer, so `ping` and `status` never wait for a dead signer. The
-host key command becomes a constant in `src/hostkey` that both sides use.
+**Client:** one shared function `NeedsLease(line)` gives the same answer, so `ping` and `status` never wait for a dead signer. Both
+pass the whole line without its lease, so inside an envelope the host key command does need one. That command becomes a constant in
+`src/sigwire`, not in `src/hostkey`, which would bring the ssh library into both signers.
 
 ## 7. Who gets a lease, and how it is cut (question 6)
 
@@ -194,7 +199,8 @@ read which server; the key lines are that list. A stolen SSH key alone now reads
 | Both | | Take one server off the list (`/servers`, Servers page): its writes and its reads end |
 
 **The cut, for the hosted signer.** Each lease carries the time of the last machine revoke (`max(revoked_at)`, not in the future;
-the column exists). The gate keeps the latest one that it has seen in `lease.cut`, and refuses leases that are not newer.
+the column exists). The gate keeps the latest one that it has seen in `lease.cut`, and refuses leases that are not newer
+(`iat <= cut`).
 - So the first lease that another machine gets after the revoke, and uses there, ends the revoked machine's new reads on that
   server. A client that is reading gets a new one every minute.
 - **At once, everywhere:** run `sshgate servers check` on another machine. It does one leased read per server.
@@ -254,7 +260,8 @@ In `src/mcp/ssh` (one client for the MCP, the executor and the CLI), with one ne
 | Not on the list | `web-1` is not on the signer's list: ask the user to run `sshgate servers enroll web-1`. |
 | Refused by the gate | The gate's own text (clock, other account, other key, "issued before the last revoke: run it again"). |
 
-Every text ends with: "Do not try to get around it, and do not turn the lease off."
+Each refusal by the gate starts with `read lease refused: ` (`sigwire.GateDenyLease`), and the client knows it by that. Every text for
+the agent ends with: "Do not try to get around it, and do not turn the lease off."
 
 ## 10. What a lease does not protect against (question 9)
 
@@ -280,8 +287,8 @@ A1 and B come first, side by side: they fix the contracts. Then A2, C and E side
 
 | Lane | Files | What | Lines |
 |---|---|---|---|
-| A1 wire | `src/sigwire/{lease,context,net}.go` | Make, bind to a command, cut off and verify a lease; `NeedsLease`; the gate's texts | 115 |
-| A2 gate | `src/gate/cmd/sshgate-gate/{main,readjail,keyset,update,caps}.go`, new `lease.go`; `src/gate/audit.go`; `src/hostkey` | Cut the prefix, `lease.pub`, check, `lease.cut`, end at `exp`, status field, `lease_by`, downgrade guard | 135 |
+| A1 wire | `src/sigwire/{lease,context,net}.go` | Make, bind to a command, cut off and verify a lease; `NeedsLease` and the host key command; the gate's texts | 115 |
+| A2 gate | `src/gate/cmd/sshgate-gate/{main,readjail,keyset,update,caps}.go`, new `lease.go`; `src/gate/audit.go` | Cut the prefix, `lease.pub`, check, `lease.cut`, end at `exp`, status field, `lease_by`, downgrade guard | 135 |
 | B request | `src/approvalwire`, `src/mcp/sign`, `pkg/signerkit/hosted_v2_client.go` | `read_lease_v2`, local and hosted route, client call | 120 |
 | C signers | `pkg/signerkit/read_lease.go`, `daemon*.go`, `hosted/approvals_v2_*.go`, `sqlitestore/machine_clients.go`, both `main.go` | Rules, key file, `reads-stopped`, time of the last revoke, who reads, audit, the 401 mapping | 165 |
 | D Telegram | `src/signer/backend/telegram_v2_commands.go`, `_callback.go` | `/live` line and two buttons | 60 |
