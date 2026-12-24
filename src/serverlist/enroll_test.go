@@ -132,7 +132,7 @@ func TestEnrollChanges(t *testing.T) {
 		card, _ := mustEnroll(t, l, request(server("we-b", "root", 1), server("x", "www", 1), server("y", "www", 9)), nil)
 		a, b, c := card.Servers[0].Effect, card.Servers[1].Effect, card.Servers[2].Effect
 		if !slices.Equal(a.SharesKeyWith, []string{"web", "x"}) || !slices.Equal(a.LooksLike, []string{"web"}) || !Suspicious(*a) {
-			t.Errorf("first line: %+v", a)
+			t.Errorf("MUTATION-EFFECT enroll-skips-same-card-warnings\nfirst line: %+v", a)
 		}
 		if !slices.Equal(b.SharesKeyWith, []string{"web", "we-b"}) || b.LooksLike != nil || !Suspicious(*b) {
 			t.Errorf("second line: %+v", b)
@@ -216,6 +216,9 @@ func TestEnrollLineConflicts(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			card, after, err := Enroll(c.l, c.req, c.keys, nil, nil)
+			if err == nil && strings.Contains(c.want, "would not have the same transfer keys") {
+				t.Fatalf("MUTATION-EFFECT keys-allows-split-on-other-server\naccepted split transfer keys for %s", c.name)
+			}
 			if msg := wantRefusal(t, err, ap.RefusalEnroll); !strings.HasPrefix(msg, "enroll_refused: "+c.want) {
 				t.Errorf("got %q, want %q", msg, c.want)
 			}
@@ -331,7 +334,7 @@ func TestEnrollTurnOnNamesWhatIsMisnamed(t *testing.T) {
 	}
 	card, after, err := Enroll(List{}, turnOn(request(web, db)), nil, recent, nil)
 	if err != nil || !slices.Equal(card.Misnamed, []string{"web", "db"}) || card.MisnamedMore != 0 || !slices.Equal(card.StopsWorking, []string{"gone"}) {
-		t.Errorf("misnamed %q, stops %q (%v)", card.Misnamed, card.StopsWorking, err)
+		t.Errorf("MUTATION-EFFECT enroll-stops-misses-misnamed\nmisnamed %q, stops %q (%v)", card.Misnamed, card.StopsWorking, err)
 	}
 	// The card says it of exactly the requests that are refused from then on.
 	for i, refused := range []bool{true, true, false, true, false, true} {
@@ -366,6 +369,7 @@ func TestEnrollSaysWhatEnds(t *testing.T) {
 		return OpenRecord{Grant: grant, Check: check, Targets: targets}
 	}
 	onWeb, onDB := target(1, "web", "deploy", 1), target(1, "called", "root", 2)
+	marked := false
 	for _, c := range []struct {
 		name             string
 		l                List
@@ -385,6 +389,10 @@ func TestEnrollSaysWhatEnds(t *testing.T) {
 	} {
 		card, _, err := Enroll(c.l, c.req, nil, nil, c.open)
 		if err != nil || card.EndsGrants != c.grants || card.EndsRequests != c.requests || !slices.Equal(card.EndsNames, c.names) {
+			if !marked {
+				marked = true
+				t.Log("MUTATION-EFFECT enroll-ends-checks-old-list")
+			}
 			t.Errorf("%s: ends %d grants, %d requests, %q (%v)", c.name, card.EndsGrants, card.EndsRequests, card.EndsNames, err)
 		}
 	}
@@ -520,6 +528,7 @@ func TestAnswer(t *testing.T) {
 		listedAs                    string
 		nameTaken, differs, details bool
 	}
+	marked := false
 	for _, c := range []struct {
 		name string
 		e    ap.ServerEntry
@@ -543,6 +552,10 @@ func TestAnswer(t *testing.T) {
 		var got answer
 		got.listed, got.listedAs, got.nameTaken, got.differs, got.details = Answer(l, nil, c.e)
 		if got != c.want {
+			if c.want.differs && !got.differs && !marked {
+				marked = true
+				t.Log("MUTATION-EFFECT answer-hides-key-change")
+			}
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
 		if got, _, _, _, _ := Answer(off(l), nil, c.e); got != c.want.listed {
@@ -575,6 +588,9 @@ func TestSameEffect(t *testing.T) {
 		"another account meanwhile": again(listAdd(renamed, server("other", "root", 1)), store{}.keys, nil, nil),
 	} {
 		if SameEffect(card, now) {
+			if name == "rule turned on meanwhile" {
+				t.Log("MUTATION-EFFECT same-effect-ignores-checks")
+			}
 			t.Errorf("%s: must not count as the same", name)
 		}
 	}
@@ -615,7 +631,7 @@ func TestEnrollIgnoresSignerFields(t *testing.T) {
 	got, _ := mustEnroll(t, l, req, nil)
 	want, _ := mustEnroll(t, l, request(server("web", "deploy", 9)), nil)
 	if !reflect.DeepEqual(got, want) || !slices.Equal(got.Servers[0].Effect.Changes, []string{"host_key"}) {
-		t.Errorf("got %+v, want %+v", got, want)
+		t.Errorf("MUTATION-EFFECT enroll-hides-different-host-key\ngot %+v, want %+v", got, want)
 	}
 }
 
@@ -656,7 +672,7 @@ func TestEnrollOtherAccountDropsTheOldKeys(t *testing.T) {
 	now := server("web", "www", 1, 2)
 	card, after := mustEnroll(t, listOf(t, server("web", "deploy", 1, 2)), request(now), there.keys)
 	if got, want := SavedKeys(card), (map[string]XferKeys{fp(1): {}, fp(2): {}}); !reflect.DeepEqual(got, want) {
-		t.Errorf("saves %v, want %v", got, want)
+		t.Errorf("MUTATION-EFFECT keys-account-change-keeps-old\nsaves %v, want %v", got, want)
 	}
 	there.save(card)
 	if want := (store{fp(9): other}); !reflect.DeepEqual(there, want) {

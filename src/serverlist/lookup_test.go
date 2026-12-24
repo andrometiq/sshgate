@@ -103,6 +103,9 @@ func TestLookupV1MatchesFingerprintAlone(t *testing.T) {
 	}
 	// With the account in the signature, the same unknown account is refused.
 	_, err := Lookup(l, []Target{target(1, "staging", "nobody", 1)})
+	if err == nil {
+		t.Fatal("MUTATION-EFFECT lookup-ignores-account\nunknown account accepted on a listed host key")
+	}
 	wantRefusal(t, err, ap.RefusalNotEnrolled)
 	_, err = Lookup(l, []Target{byKey(target(1, "web", "deploy", 1))})
 	wantRefusal(t, err, ap.RefusalNameMismatch)
@@ -118,6 +121,9 @@ func TestLookupMismatchBeatsRemoval(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Lookup(l, []Target{target})
+			if err == nil {
+				t.Fatalf("MUTATION-EFFECT mismatch-skipped-for-removal\nremoval %s accepted despite name mismatch", name)
+			}
 			wantRefusal(t, err, ap.RefusalNameMismatch)
 		})
 	}
@@ -218,6 +224,7 @@ func TestTargets(t *testing.T) {
 		Source:      ap.TransferEndpoint{Target: route("web", "deploy", 1)},
 		Destination: ap.TransferEndpoint{Target: route("db", "root", 2)},
 	}
+	marked := false
 	for _, c := range []struct {
 		name     string
 		job      *ap.CommandJob
@@ -243,6 +250,10 @@ func TestTargets(t *testing.T) {
 		{"nothing", nil, nil, nil, true, nil},
 	} {
 		if got := Targets(c.job, c.grant, c.transfer, c.pickup); !slices.Equal(got, c.want) {
+			if c.transfer != nil && len(got) == 1 && !marked {
+				marked = true
+				t.Log("MUTATION-EFFECT transfer-skips-destination")
+			}
 			t.Errorf("%s:\n got %+v\nwant %+v", c.name, got, c.want)
 		}
 	}
@@ -265,6 +276,9 @@ func TestOlderSignTakesNetOnly(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			targets, err := SignTargets(l, inputs)
+			if err == nil {
+				t.Fatalf("MUTATION-EFFECT older-sign-allows-write\n%s accepted: %+v", name, targets)
+			}
 			wantRefusal(t, err, ap.RefusalClientTooOld)
 			if targets != nil {
 				t.Error("a refusal must come without targets")
@@ -363,7 +377,11 @@ func TestHoldsRuleTurnedOn(t *testing.T) {
 	if err := Holds(off(l), nil, targets); err != nil {
 		t.Errorf("a request without a check must hold while the rule is off: %v", err)
 	}
-	wantRefusal(t, Holds(l, nil, targets), ap.RefusalListChanged)
+	if err := Holds(l, nil, targets); err == nil {
+		t.Fatal("MUTATION-EFFECT holds-ignores-turn-on\nunchecked request still held after rule turned on")
+	} else {
+		wantRefusal(t, err, ap.RefusalListChanged)
+	}
 	wantRefusal(t, Holds(off(l), mustLookup(t, l, targets...), targets), ap.RefusalListChanged)
 	wantRefusal(t, Holds(l, nil, nil), ap.RefusalListChanged)
 }

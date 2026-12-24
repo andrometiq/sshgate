@@ -29,6 +29,7 @@ func TestPrintedKeysDecideNothing(t *testing.T) {
 	several := func(names string) string {
 		return "it shows host keys that the list has for " + names + ". It may be posing as one of them. If all are one server, take all but one off the list: /servers in Telegram, or the servers page"
 	}
+	marked := false
 	for _, c := range []struct {
 		name     string
 		host     fleetHost
@@ -78,6 +79,10 @@ func TestPrintedKeysDecideNothing(t *testing.T) {
 				unlisted = "!Not enrolled yet"
 			}
 			f.wantRun(command, 1, nil, text, unlisted, "!To enroll what is missing")
+			if !marked && len(f.signer.cards) > 0 {
+				marked = true
+				t.Log("MUTATION-EFFECT client-printed-key-claims-listed")
+			}
 			wantEntries(t, c.name, f.signer.list.Entries, before)
 		}
 		f := newEnrollFleet(t, c.host)
@@ -271,6 +276,25 @@ func TestStateIsReadAfterTheLastCard(t *testing.T) {
 		return aw.ServerLookup{Servers: make([]aw.ServerState, 1)}, nil
 	}
 	f.wantRun("enroll", 1, []string{"a +on"}, "The signer says that it saved this card, but its list does not show that. To see what it says: sshgate servers check\n", "Checks are still off.")
+}
+
+// If a card asked to turn checks on and the signer's list read afterward still
+// has checks off, settle must report the disagreement and stop.
+func TestSettleChecksTurnOnAfterCard(t *testing.T) {
+	t.Parallel()
+	f := newEnrollFleet(t, fleetHosts("a")...)
+	f.signer.has(false, listedAs("a", "deploy", "a"))
+	f.ceremony.Lookup = func(context.Context, []aw.ServerQuery) (aw.ServerLookup, error) {
+		return aw.ServerLookup{Checks: false, Servers: []aw.ServerState{{Listed: true}}}, nil
+	}
+	code, out := f.run("enroll")
+	const want = "The signer says that it saved this card, but its list does not show that. To see what it says: sshgate servers check"
+	if !strings.Contains(out, want) {
+		t.Fatalf("MUTATION-EFFECT client-settle-ignores-checks-off\nexit %d, output:\n%s", code, out)
+	}
+	if code != 1 {
+		t.Errorf("exit %d; want 1:\n%s", code, out)
+	}
 }
 
 // A card can be open for an hour. What others do meanwhile counts for the next

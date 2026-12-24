@@ -192,12 +192,17 @@ func TestParseRefusal(t *testing.T) {
 	if len(slices.Compact(slices.Sorted(slices.Values(refusalNames)))) != 6 {
 		t.Error("want six different refusals")
 	}
+	marked := false
 	for _, bad := range []string{
 		"", "server_not_enrolled", "server_not_enrolled:", "server_not_enrolled: ", "server_not_enrolled:x",
 		" server_not_enrolled: x", "error: server_not_enrolled: x", "the server said \"server_not_enrolled: x\"",
 		"Server_not_enrolled: x", "server_unknown: x", "invalid_request: x",
 	} {
 		if name, ok := ParseRefusal(bad); ok || name != "" {
+			if !marked {
+				marked = true
+				t.Log("MUTATION-EFFECT parse-refusal-accepts-prefix")
+			}
 			t.Errorf("ParseRefusal(%q) = %q, %v; want nothing", bad, name, ok)
 		}
 	}

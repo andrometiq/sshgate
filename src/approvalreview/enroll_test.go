@@ -159,7 +159,7 @@ CHECKS TURN ON with this approval. After it, a server that is not on your list g
 		t.Errorf("last lines:\n%s\nwant:\n%s", got, want)
 	}
 	if got := enrollLabel(&several); got != "✓ DIFFERENT HOST KEY, CHECKS ON: enroll 4 servers" {
-		t.Errorf("button %q", got)
+		t.Errorf("MUTATION-EFFECT enroll-button-hides-host-key\nbutton %q", got)
 	}
 }
 
@@ -388,7 +388,7 @@ func TestEnrollCardRemovedKeys(t *testing.T) {
 	must, mustNot, ok := strings.Cut(head, "\nREMOVED. These must NOT be in the output. If one is, tap Deny:\n")
 	if !ok || mustNot != b || !strings.Contains(must, "\n"+strings.Join(now.Fingerprints, "\n")+"\n") || strings.Contains(must, b) ||
 		!strings.Contains(must, "The output must show exactly these 2 keys. If one is missing, or there is another one, tap Deny.") {
-		t.Errorf("removed key:\n%s", head)
+		t.Errorf("MUTATION-EFFECT card-hides-removed-keys\nremoved key:\n%s", head)
 	}
 	// Adding a key removes none, and a server with another key has no old one to look for.
 	for _, now := range []approvalplan.ServerEntry{entry("web-1", "deploy", a, b, c), entry("web-1", "deploy", c)} {
