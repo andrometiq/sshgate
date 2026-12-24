@@ -198,6 +198,7 @@ func TestLeaseClock(t *testing.T) {
 func TestIssueLeaseRefusesWhatNoGateAccepts(t *testing.T) {
 	t.Parallel()
 	for name, f := range map[string]func(*Lease){
+		"host":          func(l *Lease) { l.Host = "" },
 		"account":       func(l *Lease) { l.User = "two words" },
 		"machine":       func(l *Lease) { l.By = "" },
 		"holder key":    func(l *Lease) { l.Pub = nil },
@@ -279,7 +280,12 @@ func TestLeaseLargestSize(t *testing.T) {
 
 func TestBindLeaseRefusesOtherAnswers(t *testing.T) {
 	t.Parallel()
-	for _, answer := range []string{"abc rm.AAAA", "AAAA.AA rm -rf /", "AAAA.AAAA.AAAA"} {
+	signature := strings.Repeat("A", 86)
+	if _, err := BindLease("AAAA."+signature, leaseHolder, "df -h"); err != nil {
+		t.Fatal(err) // else the rows below show nothing
+	}
+	for _, answer := range []string{"abc rm.AAAA", "AAAA.AA rm -rf /", "AAAA.AAAA.AAAA",
+		"", ".", "AAAA", "AAAA.AAAA", "." + signature, "AAAA\nreboot." + signature, "AAAA." + signature + "\n"} {
 		if got, err := BindLease(answer, leaseHolder, "df -h"); err == nil || got != "" {
 			t.Errorf("%q became %q, %v", answer, got, err)
 		}

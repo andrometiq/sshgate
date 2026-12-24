@@ -37,7 +37,7 @@ type Lease struct {
 }
 
 func (l Lease) valid() bool {
-	return l.V == 1 && ValidUser(l.User) && l.By != "" && len(l.By) <= maxLeaseBy && len(l.Pub) == ed25519.PublicKeySize &&
+	return l.V == 1 && l.Host != "" && ValidUser(l.User) && l.By != "" && len(l.By) <= maxLeaseBy && len(l.Pub) == ed25519.PublicKeySize &&
 		l.Cut >= 0 && l.IssuedAt > l.Cut && l.Exp > l.IssuedAt && l.Exp-l.IssuedAt <= int64(MaxLeaseLife/time.Second)
 }
 
@@ -58,7 +58,9 @@ func IssueLease(key ed25519.PrivateKey, l Lease) (string, error) {
 func BindLease(lease string, holder ed25519.PrivateKey, command string) (string, error) {
 	encoded, signature, _ := strings.Cut(lease, ".")
 	payload, err := sigEncoding.DecodeString(encoded)
-	if _, sigErr := sigEncoding.DecodeString(signature); err != nil || sigErr != nil {
+	made, sigErr := sigEncoding.DecodeString(signature)
+	// The decoder skips line breaks.
+	if err != nil || sigErr != nil || len(payload) == 0 || len(made) != ed25519.SignatureSize || strings.ContainsAny(lease, "\r\n") {
 		return "", errors.New("the signer's answer is not a read lease")
 	}
 	use := ed25519.Sign(holder, leaseUseBytes(payload, command))
