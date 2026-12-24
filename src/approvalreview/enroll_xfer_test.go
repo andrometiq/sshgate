@@ -141,7 +141,7 @@ func TestEnrollNamesChangedXferKeys(t *testing.T) {
 					t.Errorf("the last lines lack %q", line)
 				}
 				if strings.Contains(line, "production") && strings.Contains(all, "NO CHANGE: production") {
-					t.Error("the card says that production doesn't change")
+					t.Error("MUTATION-EFFECT card-marks-xfer-changed-no-change\nthe card says that production doesn't change")
 				}
 				for _, item := range r.view.Items {
 					_, named, _ := strings.Cut(item.Heading, ": ")

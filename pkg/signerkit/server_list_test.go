@@ -315,7 +315,7 @@ func TestRegisterAllFailureKeepsMemory(t *testing.T) {
 		t.Fatal("the failure of Register is hidden")
 	}
 	if !has(r, "fp-1") || has(r, "fp-2") {
-		t.Fatal("keys that were not saved are in use")
+		t.Fatal("MUTATION-EFFECT keys-register-all-mutates-on-fail\nkeys that were not saved are in use")
 	}
 	// After the rename the new file is in place, so the new keys are in use.
 	r.write = func(path string, data []byte, mode os.FileMode) error {

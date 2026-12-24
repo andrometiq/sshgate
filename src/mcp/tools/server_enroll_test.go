@@ -238,7 +238,16 @@ func TestEnrollPicksServers(t *testing.T) {
 				if strings.HasPrefix(text, "not done") {
 					exit = 1
 				}
-				f.wantRun(command, exit, cards, "  web-1: "+text+"\n")
+				f.signer.drafts = nil
+				words := strings.Fields(command)
+				got, out := f.run(words[0], words[1:]...)
+				if sent := f.signer.cardNames(); got != exit || !slices.Equal(sent, cards) {
+					if !named && len(cards) == 0 && len(sent) > 0 && strings.HasPrefix(c.name, "name taken") {
+						t.Fatalf("MUTATION-EFFECT client-taken-name-sent-unnamed\n%s: exit %d, cards %q; want %d, %q; printed:\n%s", command, got, sent, exit, cards, out)
+					}
+					t.Errorf("%s: exit %d, cards %q; want %d, %q; printed:\n%s", command, got, sent, exit, cards, out)
+				}
+				wantTexts(t, out, []string{"  web-1: " + text + "\n"})
 				if want := c.listed; !named && f.signer.names() != want {
 					t.Errorf("list %s; want %s", f.signer.names(), want)
 				}
@@ -407,8 +416,13 @@ func TestTurnOnOnlyOnLastCard(t *testing.T) {
 	t.Parallel()
 	f := newEnrollFleet(t, manyHosts(70)...)
 	f.run("enroll")
+	marked := false
 	for i, card := range f.signer.cards {
 		if card.TurnOn != (i == 2) {
+			if !marked {
+				marked = true
+				t.Log("MUTATION-EFFECT client-turn-on-before-last-card")
+			}
 			t.Errorf("card %d of %d turns checks on: %v", i+1, len(f.signer.cards), card.TurnOn)
 		}
 	}
@@ -452,7 +466,11 @@ func TestTurnOnWithoutLines(t *testing.T) {
 	// The unreachable one can't be compared, so it can't go on a card.
 	f = newEnrollFleet(t, fleetHost{alias: "a", down: true}, fleetHost{alias: "b"})
 	f.signer.has(false, listedAs("a", "deploy", "a"), at(listedAs("prod", "deploy", "b"), "b.example.net"))
-	f.wantRun("enroll", 1, nil, "No server can go on a card.\nChecks are still off.", "!This turns checks on")
+	got, out := f.run("enroll")
+	if got != 1 || len(f.signer.cards) != 0 {
+		t.Errorf("MUTATION-EFFECT client-enroll-exits-zero-checks-off\nenroll: exit %d, cards %q; want 1, []:\n%s", got, f.signer.cardNames(), out)
+	}
+	wantTexts(t, out, []string{"No server can go on a card.\nChecks are still off.", "!This turns checks on"})
 	if f.signer.list.On {
 		t.Error("checks are on")
 	}

@@ -106,7 +106,17 @@ func (*listNotifier) MarkIncomplete(context.Context, int64) error               
 // statusNotifier also keeps the last status of the cards of older requests.
 type statusNotifier struct {
 	*legacyTestNotifier
-	statuses []string
+	statuses  []string
+	onDeliver func()
+}
+
+func (n *statusNotifier) Deliver(ctx context.Context, p *lc.PreparedLegacyApproval) (lc.LegacyDelivery, error) {
+	if n.onDeliver != nil {
+		fn := n.onDeliver
+		n.onDeliver = nil
+		fn()
+	}
+	return n.legacyTestNotifier.Deliver(ctx, p)
 }
 
 func (n *statusNotifier) EditStatus(_ context.Context, _ *lc.PreparedLegacyApproval, status string) error {

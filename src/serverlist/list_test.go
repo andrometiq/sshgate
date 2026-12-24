@@ -92,6 +92,9 @@ func TestListValidateUnique(t *testing.T) {
 		{"one too many", List{Entries: many}, false},
 	} {
 		if err := c.l.Validate(); (err == nil) != c.ok {
+			if c.name == "one host key and account" && err == nil {
+				t.Log("MUTATION-EFFECT list-allows-dup-key-account")
+			}
 			t.Errorf("%s: Validate() = %v", c.name, err)
 		}
 	}

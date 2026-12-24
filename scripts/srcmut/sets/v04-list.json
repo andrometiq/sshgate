@@ -1,0 +1,1008 @@
+[
+  {
+    "id": "P-LST-RULES",
+    "name": "lst-mismatch-skipped-for-removal",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/lookup.go",
+    "old": "\t\tcase takenByAnother(l, t.Name, entries):",
+    "new": "\t\tcase takenByAnother(l, t.Name, entries) && !t.RemovesGate:",
+    "red": [
+      {
+        "test": "TestLookupMismatchBeatsRemoval/unlisted_server",
+        "markers": [
+          "mismatch-skipped-for-removal"
+        ]
+      },
+      {
+        "test": "TestLookupMismatchBeatsRemoval/listed_server",
+        "markers": [
+          "mismatch-skipped-for-removal"
+        ]
+      },
+      {
+        "test": "TestLookupMismatchBeatsRemoval/no_host_key",
+        "markers": [
+          "mismatch-skipped-for-removal"
+        ]
+      }
+    ],
+    "green": [
+      "TestEmptyFingerprintNeverMatches",
+      "TestServerCheckDigestGolden"
+    ]
+  },
+  {
+    "id": "P-LST-RULES",
+    "name": "lst-lookup-ignores-account",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/lookup.go",
+    "old": "\t\tif hasKey(e, t.Fingerprint) && (t.ByFingerprint || e.Account == t.Account) {",
+    "new": "\t\tif hasKey(e, t.Fingerprint) {",
+    "red": [
+      {
+        "test": "TestLookupV1MatchesFingerprintAlone",
+        "markers": [
+          "lookup-ignores-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestEmptyFingerprintNeverMatches",
+      "TestServerCheckDigestGolden"
+    ]
+  },
+  {
+    "id": "P-LST-RULES",
+    "name": "lst-older-sign-allows-writes",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/lookup.go",
+    "old": "\t\tif l.On && !c.Net {\n\t\t\treturn nil, ap.RefuseClientTooOld()\n\t\t}",
+    "new": "\t\tif false && l.On && !c.Net {\n\t\t\treturn nil, ap.RefuseClientTooOld()\n\t\t}",
+    "red": [
+      {
+        "test": "TestOlderSignTakesNetOnly/write",
+        "markers": [
+          "older-sign-allows-write"
+        ]
+      },
+      {
+        "test": "TestOlderSignTakesNetOnly/removal",
+        "markers": [
+          "older-sign-allows-write"
+        ]
+      },
+      {
+        "test": "TestOlderSignTakesNetOnly/write_after_a_network_read",
+        "markers": [
+          "older-sign-allows-write"
+        ]
+      }
+    ],
+    "green": [
+      "TestEmptyFingerprintNeverMatches",
+      "TestTargets"
+    ]
+  },
+  {
+    "id": "P-LST-RULES",
+    "name": "lst-holds-ignores-turn-on",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/lookup.go",
+    "old": "\tif err != nil || (was == nil) != (now == nil) || (was != nil && was.Digest != now.Digest) {",
+    "new": "\tif err != nil || (was != nil && now != nil && was.Digest != now.Digest) {",
+    "red": [
+      {
+        "test": "TestHoldsRuleTurnedOn",
+        "markers": [
+          "holds-ignores-turn-on"
+        ]
+      }
+    ],
+    "green": [
+      "TestHoldsAddressChangeKeepsApproval",
+      "TestServerCheckDigestGolden"
+    ]
+  },
+  {
+    "id": "P-LST-RULES",
+    "name": "lst-transfer-skips-dest",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/lookup.go",
+    "old": "\t\tout = append(out,\n\t\t\trouteTarget(1, transfer.Source.Target, ap.TransferVerbPrefix, pickup),\n\t\t\trouteTarget(2, transfer.Destination.Target, ap.TransferVerbPrefix, pickup))",
+    "new": "\t\tout = append(out,\n\t\t\trouteTarget(1, transfer.Source.Target, ap.TransferVerbPrefix, pickup))",
+    "red": [
+      {
+        "test": "TestTargets",
+        "markers": [
+          "transfer-skips-destination"
+        ]
+      }
+    ],
+    "green": [
+      "TestEmptyFingerprintNeverMatches",
+      "TestHoldsAddressChangeKeepsApproval"
+    ]
+  },
+  {
+    "id": "P-LST-RULES",
+    "name": "lst-list-allows-dup-key-account",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/list.go",
+    "old": "\t\t\tif other, taken := owner[k]; taken {",
+    "new": "\t\t\tif other, taken := owner[k]; false && taken {",
+    "red": [
+      {
+        "test": "TestListValidateUnique",
+        "markers": [
+          "list-allows-dup-key-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestLooksLike",
+      "TestRemove"
+    ]
+  },
+  {
+    "id": "P-LST-RULES",
+    "name": "lst-parse-refusal-accepts-prefix",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/enroll.go",
+    "old": "func ParseRefusal(message string) (name string, ok bool) {\n\tname, text, ok := strings.Cut(message, \": \")\n\tif !ok || text == \"\" || !slices.Contains(refusalNames, name) {\n\t\treturn \"\", false\n\t}\n\treturn name, true\n}",
+    "new": "func ParseRefusal(message string) (name string, ok bool) {\n\tfor _, n := range refusalNames {\n\t\tif _, text, ok := strings.Cut(message, n+\": \"); ok && text != \"\" {\n\t\t\treturn n, true\n\t\t}\n\t}\n\treturn \"\", false\n}",
+    "red": [
+      {
+        "test": "TestParseRefusal",
+        "markers": [
+          "parse-refusal-accepts-prefix"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerNameGrammar",
+      "TestRefusalFixedTexts"
+    ]
+  },
+  {
+    "id": "P-LST-ENROLL",
+    "name": "lst-enroll-hides-different-host-key",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/enroll.go",
+    "old": "\tkept := shareKey(was, now)",
+    "new": "\tkept := true",
+    "red": [
+      {
+        "test": "TestEnrollIgnoresSignerFields",
+        "markers": [
+          "enroll-hides-different-host-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollClone",
+      "TestEnrollCopies"
+    ]
+  },
+  {
+    "id": "P-LST-ENROLL",
+    "name": "lst-enroll-skips-same-card-warnings",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/enroll.go",
+    "old": "\tfor j, o := range lines {\n\t\tif j != i {\n\t\t\tcompare(o.ServerEntry)\n\t\t}\n\t}",
+    "new": "\tfor j, o := range lines {\n\t\tif false && j != i {\n\t\t\tcompare(o.ServerEntry)\n\t\t}\n\t}",
+    "red": [
+      {
+        "test": "TestEnrollChanges/shares_and_looks",
+        "markers": [
+          "enroll-skips-same-card-warnings"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollClone",
+      "TestEnrollSaysWhatEnds"
+    ]
+  },
+  {
+    "id": "P-LST-ENROLL",
+    "name": "lst-enroll-same-effect-ignores-checks",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/enroll.go",
+    "old": "\ta, errA := ap.Canonical(decided{card.Servers, card.TurnOn, card.Checks})\n\tb, errB := ap.Canonical(decided{now.Servers, now.TurnOn, now.Checks})",
+    "new": "\ta, errA := ap.Canonical(decided{card.Servers, card.TurnOn, \"\"})\n\tb, errB := ap.Canonical(decided{now.Servers, now.TurnOn, \"\"})",
+    "red": [
+      {
+        "test": "TestSameEffect",
+        "markers": [
+          "same-effect-ignores-checks"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollClone",
+      "TestEnrollTurnOnNamesWhatStops"
+    ]
+  },
+  {
+    "id": "P-LST-ENROLL",
+    "name": "lst-enroll-stops-misses-misnamed",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/enroll.go",
+    "old": "\t\tcase takenByAnother(after, t.Name, entries):",
+    "new": "\t\tcase false && takenByAnother(after, t.Name, entries):",
+    "red": [
+      {
+        "test": "TestEnrollTurnOnNamesWhatIsMisnamed",
+        "markers": [
+          "enroll-stops-misses-misnamed"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollTurnOnNamesWhatStops",
+      "TestEnrollSaysWhatEnds"
+    ]
+  },
+  {
+    "id": "P-LST-ENROLL",
+    "name": "lst-enroll-ends-checks-old-list",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/enroll.go",
+    "old": "\t\tif Holds(after, r.Check, r.Targets) == nil {",
+    "new": "\t\tif Holds(l, r.Check, r.Targets) == nil {",
+    "red": [
+      {
+        "test": "TestEnrollSaysWhatEnds",
+        "markers": [
+          "enroll-ends-checks-old-list"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollTurnOnNamesWhatStops",
+      "TestEnrollClone"
+    ]
+  },
+  {
+    "id": "P-LST-ENROLL",
+    "name": "lst-enroll-answer-hides-key-change",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/enroll.go",
+    "old": "\t\tcase ap.ChangeAddress, ap.ChangeNowWrites, ap.ChangeNowReadOnly:\n\t\t\tdetails = true",
+    "new": "\t\tcase ap.ChangeAddress, ap.ChangeNowWrites, ap.ChangeNowReadOnly, ap.ChangeHostKeys:\n\t\t\tdetails = true",
+    "red": [
+      {
+        "test": "TestAnswer",
+        "markers": [
+          "answer-hides-key-change"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollClone",
+      "TestSameEffect"
+    ]
+  },
+  {
+    "id": "P-LST-CARD",
+    "name": "lst-card-uses-client-name",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/servers.go",
+    "old": "func nameOr(t *approvalplan.CheckedServer, unchecked string) string {\n\tif t == nil || len(t.Names) == 0 {\n\t\treturn unchecked\n\t}\n\treturn strings.Join(t.Names, \", \")\n}",
+    "new": "func nameOr(t *approvalplan.CheckedServer, unchecked string) string {\n\treturn unchecked\n}",
+    "red": [
+      {
+        "test": "TestCardUsesListNameEverywhere",
+        "markers": [
+          "card-uses-client-name"
+        ]
+      }
+    ],
+    "green": [
+      "TestCardNamesNotChecked",
+      "TestCardClosingLines"
+    ]
+  },
+  {
+    "id": "P-LST-CARD",
+    "name": "lst-card-button-omits-server",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/hosted.go",
+    "old": "\tcase s.Check != nil:\n\t\treturn approveServers(s)",
+    "new": "\tcase false && s.Check != nil:\n\t\treturn approveServers(s)",
+    "red": [
+      {
+        "test": "TestCardUnlistedRemoval",
+        "markers": [
+          "card-button-omits-server"
+        ]
+      }
+    ],
+    "green": [
+      "TestCardNamesNotChecked",
+      "TestEnrollCardTexts"
+    ]
+  },
+  {
+    "id": "P-LST-CARD",
+    "name": "lst-card-drops-closing",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/servers.go",
+    "old": "\t\tv.Headlines, v.Closing = headlines(s, d), closing(s, d)",
+    "new": "\t\tv.Headlines, v.Closing = headlines(s, d), nil",
+    "red": [
+      {
+        "test": "TestCardClosingLines",
+        "markers": [
+          "card-drops-closing"
+        ]
+      }
+    ],
+    "green": [
+      "TestCardServerLine",
+      "TestEnrollEndsLine"
+    ]
+  },
+  {
+    "id": "P-LST-CARD",
+    "name": "lst-card-hides-removed-keys",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/enroll.go",
+    "old": "\tif removed := removedKeys(e); len(removed) > 0 {",
+    "new": "\tif removed := removedKeys(e); false && len(removed) > 0 {",
+    "red": [
+      {
+        "test": "TestEnrollCardRemovedKeys",
+        "markers": [
+          "card-hides-removed-keys"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollCardTexts",
+      "TestEnrollEndsLine"
+    ]
+  },
+  {
+    "id": "P-LST-CARD",
+    "name": "lst-card-enroll-button-hides-host-key",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/enroll.go",
+    "old": "\tcase slices.ContainsFunc(e.Servers, func(l approvalplan.EnrollServer) bool {\n\t\treturn slices.Contains(l.Effect.Changes, approvalplan.ChangeHostKey)\n\t}):\n\t\tfirst = append(first, \"DIFFERENT HOST KEY\")",
+    "new": "\tcase false && slices.ContainsFunc(e.Servers, func(l approvalplan.EnrollServer) bool {\n\t\treturn slices.Contains(l.Effect.Changes, approvalplan.ChangeHostKey)\n\t}):\n\t\tfirst = append(first, \"DIFFERENT HOST KEY\")",
+    "red": [
+      {
+        "test": "TestEnrollCardTexts",
+        "markers": [
+          "enroll-button-hides-host-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollCardRemovedKeys",
+      "TestEnrollEndsLine"
+    ]
+  },
+  {
+    "id": "P-LST-CARD",
+    "name": "lst-card-marks-xfer-changed-no-change",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/enroll.go",
+    "old": "\tcase e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == \"\" && len(changesKeysOf(e, all)) == 0:",
+    "new": "\tcase e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == \"\":",
+    "red": [
+      {
+        "test": "TestEnrollNamesChangedXferKeys/the_same_with_both_on_the_card",
+        "markers": [
+          "card-marks-xfer-changed-no-change"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollNamesChangedXferKeys/a_listed_server_loses_its_keys",
+      "TestEnrollCardRemovedKeys"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-account-change-keeps-old",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/xferkeys.go",
+    "old": "\tcase own && same && x.before[i].Account != line.Account:",
+    "new": "\tcase false && own && same && x.before[i].Account != line.Account:",
+    "red": [
+      {
+        "test": "TestEnrollOtherAccountDropsTheOldKeys",
+        "markers": [
+          "keys-account-change-keeps-old"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollSecondAccountBringsKeys",
+      "TestEnrollLeavesAThirdServerSettled"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-allows-split-on-other-server",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/xferkeys.go",
+    "old": "\t\tif cause >= 0 && split && (changed || at >= 0) {",
+    "new": "\t\tif cause >= 0 && split && (false && changed || at >= 0) {",
+    "red": [
+      {
+        "test": "TestEnrollLineConflicts/replaces_half_of_the_keys_of_a_server_that_is_not_on_the_card",
+        "markers": [
+          "keys-allows-split-on-other-server"
+        ]
+      },
+      {
+        "test": "TestEnrollLineConflicts/drops_half_of_them",
+        "markers": [
+          "keys-allows-split-on-other-server"
+        ]
+      },
+      {
+        "test": "TestEnrollLineConflicts/gives_it_keys_under_half_of_its_host_keys",
+        "markers": [
+          "keys-allows-split-on-other-server"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollLineConflicts/one_line_replaces_half_of_the_other's_keys",
+      "TestEnrollSecondAccountBringsKeys"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-register-one-fp-only",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon.go",
+    "old": "\t\tfingerprints = serverlist.Fingerprints(servers.list, req.HostFP)",
+    "new": "\t\t_ = serverlist.Fingerprints(servers.list, req.HostFP)",
+    "red": [
+      {
+        "test": "TestRegisterWritesEveryFingerprint",
+        "markers": [
+          "keys-register-one-fp-only"
+        ]
+      }
+    ],
+    "green": [
+      "TestRegisterRefusedAfterRemoval",
+      "TestRegisterLabelFromList"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-register-skips-overtaken",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon.go",
+    "old": "\terr = d.ServerList.While(servers.check, servers.targets, func() error { return d.XferRegistry.registerAll(entries, nil, asShown) })",
+    "new": "\terr = d.ServerList.While(servers.check, servers.targets, func() error { return d.XferRegistry.RegisterAll(entries, nil) })",
+    "red": [
+      {
+        "test": "TestRegisterHoldsBeforeSaving/on",
+        "markers": [
+          "keys-register-skips-overtaken"
+        ]
+      },
+      {
+        "test": "TestRegisterHoldsBeforeSaving/off",
+        "markers": [
+          "keys-register-skips-overtaken"
+        ]
+      },
+      {
+        "test": "TestRegisterHoldsBeforeSaving/no_list",
+        "markers": [
+          "keys-register-skips-overtaken"
+        ]
+      }
+    ],
+    "green": [
+      "TestRegisterRefusedAfterRemoval",
+      "TestRegisterWritesEveryFingerprint"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-replaced-ignores-idpub",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon.go",
+    "old": "\t\tif !ok || was.BoxPub == e.BoxPub && was.IDPub == e.IDPub {",
+    "new": "\t\tif !ok || was.BoxPub == e.BoxPub {",
+    "red": [
+      {
+        "test": "TestRegisterReplacedDetectsIDPubOnlyChange",
+        "markers": [
+          "keys-replaced-ignores-idpub"
+        ]
+      }
+    ],
+    "green": [
+      "TestRegisterUnderSecondHostKeySaysReplaces",
+      "TestRegisterWritesEveryFingerprint"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-register-all-mutates-on-fail",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/xferregistry.go",
+    "old": "\tvar uncertain *uncertainWriteError\n\tif err == nil || errors.As(err, &uncertain) {\n\t\tr.servers = servers\n\t}",
+    "new": "\tvar uncertain *uncertainWriteError\n\t_ = uncertain\n\tr.servers = servers",
+    "red": [
+      {
+        "test": "TestRegisterAllFailureKeepsMemory",
+        "markers": [
+          "keys-register-all-mutates-on-fail"
+        ]
+      }
+    ],
+    "green": [
+      "TestRegisterRefusedAfterRemoval",
+      "TestMissingListIsOff"
+    ]
+  },
+  {
+    "id": "P-LST-LOCAL",
+    "name": "lst-local-unusable-turns-checks-off",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/server_list.go",
+    "old": "func (l *ServerList) listLocked() (serverlist.List, error) {\n\tif l.broken != nil {\n\t\treturn serverlist.List{}, ap.RefuseListUnusable()\n\t}\n\treturn l.list, nil\n}",
+    "new": "func (l *ServerList) listLocked() (serverlist.List, error) {\n\treturn l.list, nil\n}",
+    "red": [
+      {
+        "test": "TestUnusableListRefusesEverySignature",
+        "markers": [
+          "local-unusable-turns-checks-off"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerListFileRoundTrip",
+      "TestMissingListIsOff"
+    ]
+  },
+  {
+    "id": "P-LST-LOCAL",
+    "name": "lst-local-claim-skips-server-recheck",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/mutations.go",
+    "old": "\tbefore, err = e.claimableLocked(key, before, now)\n\tif err != nil {\n\t\treturn ap.Answer{}, err\n\t}",
+    "new": "\tif false {\n\t\tbefore, err = e.claimableLocked(key, before, now)\n\t\tif err != nil {\n\t\t\treturn ap.Answer{}, err\n\t\t}\n\t}",
+    "red": [
+      {
+        "test": "TestClaimEndsStaleFirst",
+        "markers": [
+          "local-claim-skips-recheck"
+        ]
+      }
+    ],
+    "green": [
+      "TestSweepKeepsEnrollments",
+      "TestFreezeChecksServers"
+    ]
+  },
+  {
+    "id": "P-LST-LOCAL",
+    "name": "lst-local-claim-skips-grant-recheck",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/mutations.go",
+    "old": "\t\t\tin.Grant.Live = holds && e.projections.grants[grantKey] != nil",
+    "new": "\t\t\tin.Grant.Live = (holds || true) && e.projections.grants[grantKey] != nil",
+    "red": [
+      {
+        "test": "TestJobUnderStaleGrantNotSigned",
+        "markers": [
+          "local-claim-skips-grant-recheck"
+        ]
+      }
+    ],
+    "green": [
+      "TestClaimEndsStaleFirst",
+      "TestSweepKeepsEnrollments"
+    ]
+  },
+  {
+    "id": "P-LST-LOCAL",
+    "name": "lst-local-settle-ignores-unusable",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/servers.go",
+    "old": "func (e *Engine) settleLocked(keys []string, now ap.Now) error {\n\tif e.config.Servers == nil {\n\t\treturn nil\n\t}\n\tif _, err := e.config.Servers.List(); err != nil {\n\t\treturn nil\n\t}",
+    "new": "func (e *Engine) settleLocked(keys []string, now ap.Now) error {\n\tif e.config.Servers == nil {\n\t\treturn nil\n\t}",
+    "red": [
+      {
+        "test": "TestEnrollOutcomeWaitsForReadableList",
+        "markers": [
+          "local-settle-ignores-unusable"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollSavesKeysUnderEveryFingerprint",
+      "TestSweepKeepsEnrollments"
+    ]
+  },
+  {
+    "id": "P-LST-LOCAL",
+    "name": "lst-local-older-sign-skips-while",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon.go",
+    "old": "\t\t\terr := d.ServerList.While(servers.check, servers.targets, func() (err error) {\n\t\t\t\tlocalSigs, err = d.signAll(req.Commands)\n\t\t\t\treturn err\n\t\t\t})",
+    "new": "\t\t\tvar err error\n\t\t\tlocalSigs, err = d.signAll(req.Commands)",
+    "red": [
+      {
+        "test": "TestOlderSignHoldsBeforeSigning/sign",
+        "markers": [
+          "local-older-sign-skips-while"
+        ]
+      },
+      {
+        "test": "TestOlderSignHoldsBeforeSigning/sign,_rule_turns_on",
+        "markers": [
+          "local-older-sign-skips-while"
+        ]
+      }
+    ],
+    "green": [
+      "TestOlderSignHoldsBeforeSigning/register",
+      "TestOlderSignRefusal"
+    ]
+  },
+  {
+    "id": "P-LST-LOCAL",
+    "name": "lst-local-deliver-skips-stale-check",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/legacy_prepare.go",
+    "old": "\t// EndStale passes over a card that is not out yet.\n\te.endIfStaleLocked(r)",
+    "new": "\t// EndStale passes over a card that is not out yet.",
+    "red": [
+      {
+        "test": "TestOlderCardRemovedDuringDeliveryEnds",
+        "markers": [
+          "local-deliver-skips-stale-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestOlderCardEndsOnListChange/sign,_removal",
+      "TestOlderCardEndsOnListChange/other_server"
+    ]
+  },
+  {
+    "id": "P-LST-LOCAL",
+    "name": "lst-local-legacy-deny-blocked-unusable",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/legacy.go",
+    "old": "\t\t} else if err := r.stillHolds(); vote.Decision == ap.VoteApprove && err != nil {",
+    "new": "\t\t} else if err := r.stillHolds(); err != nil {",
+    "red": [
+      {
+        "test": "TestOlderCardDenyWorksWhileListUnusable",
+        "markers": [
+          "local-legacy-deny-blocked-unusable"
+        ]
+      }
+    ],
+    "green": [
+      "TestOlderCardEndsOnListChange/unusable",
+      "TestOlderCardEndsOnListChange/without_a_sweep"
+    ]
+  },
+  {
+    "id": "P-LST-LOCAL",
+    "name": "lst-local-telegram-remove-allows-group",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram_v2_servers.go",
+    "old": "\tcase cb.Message == nil || cb.Message.Chat == nil || cb.Message.Chat.ID != t.allowedUserID || !cb.Message.Chat.IsPrivate():",
+    "new": "\tcase cb.Message == nil || cb.Message.Chat == nil:",
+    "red": [
+      {
+        "test": "TestServersCommandGate/group",
+        "markers": [
+          "telegram-remove-allows-group"
+        ]
+      }
+    ],
+    "green": [
+      "TestServersCommandGate/no_message",
+      "TestServersCommandGate/challenge"
+    ]
+  },
+  {
+    "id": "P-LST-HOSTED",
+    "name": "lst-hosted-claim-skips-tx-recheck",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "\t\t\t\tif stale {\n\t\t\t\t\t// A signature minted above is dropped here too.\n\t\t\t\t\tended = true\n\t\t\t\t\treturn ap.Revoke{By: by}, ap.Inputs{}, nil\n\t\t\t\t}",
+    "new": "\t\t\t\tif false && stale {\n\t\t\t\t\t// A signature minted above is dropped here too.\n\t\t\t\t\tended = true\n\t\t\t\t\treturn ap.Revoke{By: by}, ap.Inputs{}, nil\n\t\t\t\t}",
+    "red": [
+      {
+        "test": "TestHostedMintDroppedAfterRemoval/removed",
+        "markers": [
+          "stale-signature-sent"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedMintDroppedAfterRemoval/unusable",
+      "TestFreezeChecksServers"
+    ]
+  },
+  {
+    "id": "P-LST-HOSTED",
+    "name": "lst-hosted-enroll-skips-same-effect",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/server_list.go",
+    "old": "\tdone := ap.EnrollDone{Applied: err == nil && serverlist.SameEffect(card, again)}",
+    "new": "\tdone := ap.EnrollDone{Applied: err == nil && (true || serverlist.SameEffect(card, again))}",
+    "red": [
+      {
+        "test": "TestRaceRemovalEnroll/removal_first_true",
+        "markers": [
+          "enroll-unchecked"
+        ]
+      }
+    ],
+    "green": [
+      "TestRaceRemovalEnroll/removal_first_false",
+      "TestSweepKeepsEnrollments"
+    ]
+  },
+  {
+    "id": "P-LST-HOSTED",
+    "name": "lst-hosted-poll-serves-approved-while-on",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/handlers.go",
+    "old": "\tif res.Status == store.StatusPending || res.Status == store.StatusApproved {",
+    "new": "\tif res.Status == store.StatusPending {",
+    "red": [
+      {
+        "test": "TestHostedCheckPoints/GET_/v1/poll,_not_allowed",
+        "markers": [
+          "poll-hands-out-signature"
+        ]
+      },
+      {
+        "test": "TestHostedCheckPoints/GET_/v1/poll,_unusable",
+        "markers": [
+          "poll-hands-out-signature"
+        ]
+      }
+    ],
+    "green": [
+      "TestPollKeepsEndedRows",
+      "TestV1UnchangedWhileOff"
+    ]
+  },
+  {
+    "id": "P-LST-HOSTED",
+    "name": "lst-hosted-sweep-reads-list-before-records",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/server_list.go",
+    "old": "\tvar open []record\n\tunreadable, err := e.config.Store.EachOpenV2(ctx, func(row *sqlitestore.V2Row) {\n\t\tif row.Record.Header.Kind != ap.KindEnrollServers && row.Record.Payload != nil {\n\t\t\topen = append(open, record{row.Key, openRecord(row.Record.Payload.Plan)})\n\t\t}\n\t})\n\tif err != nil {\n\t\treturn approvalReadError(err)\n\t}\n\t// After the records: none of them may be judged by a list older than itself.\n\tlist, latest, err := e.config.Store.ServerList(ctx, nil)\n\tif err != nil {\n\t\treturn approvalReadError(err)\n\t}",
+    "new": "\tlist, latest, err := e.config.Store.ServerList(ctx, nil)\n\tif err != nil {\n\t\treturn approvalReadError(err)\n\t}\n\tvar open []record\n\tunreadable, err := e.config.Store.EachOpenV2(ctx, func(row *sqlitestore.V2Row) {\n\t\tif row.Record.Header.Kind != ap.KindEnrollServers && row.Record.Payload != nil {\n\t\t\topen = append(open, record{row.Key, openRecord(row.Record.Payload.Plan)})\n\t\t}\n\t})\n\tif err != nil {\n\t\treturn approvalReadError(err)\n\t}",
+    "red": [
+      {
+        "test": "TestSweepJudgesRecordsByLaterList",
+        "markers": [
+          "sweep-cancels-newer-request"
+        ]
+      }
+    ],
+    "green": [
+      "TestSweepDoesNotSkipConcurrentRemoval",
+      "TestSweepKeepsEnrollments"
+    ]
+  },
+  {
+    "id": "P-LST-HOSTED",
+    "name": "lst-hosted-sweep-marks-latest-revision",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/server_list.go",
+    "old": "\treturn approvalReadError(e.config.Store.MarkServerListSwept(ctx, state.Revision))",
+    "new": "\treturn approvalReadError(e.config.Store.MarkServerListSwept(ctx, latest.Revision))",
+    "red": [
+      {
+        "test": "TestSweepDoesNotSkipConcurrentRemoval",
+        "markers": [
+          "sweep-skips-concurrent-removal"
+        ]
+      }
+    ],
+    "green": [
+      "TestSweepJudgesRecordsByLaterList",
+      "TestHostedSweepResumes"
+    ]
+  },
+  {
+    "id": "P-LST-HOSTED",
+    "name": "lst-hosted-remove-uses-grace-stepup",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_servers.go",
+    "old": "\t\tif !h.allowSignedIn(w, userID, \"vote\") || !h.requireFactorStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn) {",
+    "new": "\t\tif !h.allowSignedIn(w, userID, \"vote\") || !h.cancelStepUp(w, r, userID, req.StepUpTOTP, req.StepUpWebAuthn, true) {",
+    "red": [
+      {
+        "test": "TestServersRemoveNeedsFreshStepUp",
+        "markers": [
+          "server-removed-without-code"
+        ]
+      }
+    ],
+    "green": [
+      "TestServersPageRoles",
+      "TestServersRemoveStaleRevision"
+    ]
+  },
+  {
+    "id": "P-LST-HOSTED",
+    "name": "lst-hosted-missing-state-row-reads-as-off",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/server_list.go",
+    "old": "\tif !found {\n\t\treturn unusable(errors.New(\"server_list_state has no row\"))\n\t}",
+    "new": "\t_ = found",
+    "red": [
+      {
+        "test": "TestServerListUnusable/no_state_row",
+        "markers": [
+          "missing-state-row-reads-as-off"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerListUnusable/a_server_without_a_key",
+      "TestServerListRoundTrip"
+    ]
+  },
+  {
+    "id": "P-LST-HOSTED",
+    "name": "lst-hosted-enrollments-count-as-open",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/sqlite.go",
+    "old": "const liveV2Predicate = `(decision_status IS NULL OR (decision_status = 'approved' AND class <> 'settled' AND mint_state IN ('none','bytes') AND final_class IS NULL))`",
+    "new": "const liveV2Predicate = `(decision_status IS NULL OR (decision_status = 'approved' AND mint_state IN ('none','bytes') AND final_class IS NULL))`",
+    "red": [
+      {
+        "test": "TestApprovedEnrollmentsAreNotOpen/open_requests",
+        "markers": [
+          "enrollments-count-as-open"
+        ]
+      }
+    ],
+    "green": [
+      "TestFreezeChecksServers",
+      "TestSweepKeepsEnrollments"
+    ]
+  },
+  {
+    "id": "P-LST-CLIENT",
+    "name": "lst-client-printed-key-claims-listed",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/server_enroll.go",
+    "old": "\t\tif h := q.h; h.state.Listed && h.state.Differs && len(h.line.Fingerprints) > 1 {",
+    "new": "\t\tif h := q.h; false && h.state.Listed && h.state.Differs && len(h.line.Fingerprints) > 1 {",
+    "red": [
+      {
+        "test": "TestPrintedKeysDecideNothing",
+        "markers": [
+          "client-printed-key-claims-listed"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollBatches",
+      "TestServersCheck"
+    ]
+  },
+  {
+    "id": "P-LST-CLIENT",
+    "name": "lst-client-taken-name-sent-unnamed",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/server_enroll.go",
+    "old": "\t\tcase s.NameTaken && (s.Listed || saved || !named && !added):",
+    "new": "\t\tcase s.NameTaken && (s.Listed || saved):",
+    "red": [
+      {
+        "test": "TestEnrollPicksServers/name_taken_by_a_server",
+        "markers": [
+          "client-taken-name-sent-unnamed"
+        ]
+      },
+      {
+        "test": "TestEnrollPicksServers/name_taken_by_an_account",
+        "markers": [
+          "client-taken-name-sent-unnamed"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollPicksServers/listed",
+      "TestEnrollPicksServers/not_listed"
+    ]
+  },
+  {
+    "id": "P-LST-CLIENT",
+    "name": "lst-client-turn-on-before-last-card",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/server_enroll.go",
+    "old": "\tcard := &enrollCard{hosts: hosts, turnOn: c.turnsOn() && !c.on && len(rest) == 0 && (!c.adding() || len(c.uncovered()) == 0)}",
+    "new": "\tcard := &enrollCard{hosts: hosts, turnOn: c.turnsOn() && !c.on && (!c.adding() || len(c.uncovered()) == 0)}",
+    "red": [
+      {
+        "test": "TestTurnOnOnlyOnLastCard",
+        "markers": [
+          "client-turn-on-before-last-card"
+        ]
+      }
+    ],
+    "green": [
+      "TestTurnOnWithoutLines",
+      "TestNamesLeaveRuleAlone"
+    ]
+  },
+  {
+    "id": "P-LST-CLIENT",
+    "name": "lst-client-settle-ignores-checks-off",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/server_enroll.go",
+    "old": "\tshown := err == nil && (!card.turnOn || c.on)",
+    "new": "\tshown := err == nil",
+    "red": [
+      {
+        "test": "TestSettleChecksTurnOnAfterCard",
+        "markers": [
+          "client-settle-ignores-checks-off"
+        ]
+      }
+    ],
+    "green": [
+      "TestStateIsReadAfterTheLastCard",
+      "TestTurnOnWithoutLines"
+    ]
+  },
+  {
+    "id": "P-LST-CLIENT",
+    "name": "lst-client-enroll-exits-zero-checks-off",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/server_enroll.go",
+    "old": "\treturn exitUnless(!todo && (c.named || c.on))",
+    "new": "\treturn exitUnless(!todo)",
+    "red": [
+      {
+        "test": "TestTurnOnWithoutLines",
+        "markers": [
+          "client-enroll-exits-zero-checks-off"
+        ]
+      }
+    ],
+    "green": [
+      "TestNamesLeaveRuleAlone",
+      "TestTurnOnOnlyOnLastCard"
+    ]
+  },
+  {
+    "id": "P-LST-CLIENT",
+    "name": "lst-client-mismatch-advises-enroll",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/denial.go",
+    "old": "\tcase approvalplan.RefusalNotEnrolled, approvalplan.RefusalNameMismatch:\n\t\treturn newDenial(name)",
+    "new": "\tcase approvalplan.RefusalNotEnrolled, approvalplan.RefusalNameMismatch:\n\t\treturn newDenial(approvalplan.RefusalNotEnrolled)",
+    "red": [
+      {
+        "test": "TestRefusalDenial",
+        "markers": [
+          "client-mismatch-advises-enroll"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsyncRefusalHint",
+      "TestRevokeGuideNamesList"
+    ]
+  }
+]

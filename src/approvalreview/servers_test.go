@@ -243,7 +243,7 @@ If this key is not in the output, tap Deny.`, "\n")...)
 		t.Errorf("last lines %q, part %q", r.view.Closing, r.view.Items[0].Notes)
 	}
 	if r.view.ApproveLabel != "✓ NOT ON YOUR LIST: remove the gate" {
-		t.Errorf("button %q", r.view.ApproveLabel)
+		t.Errorf("MUTATION-EFFECT card-button-omits-server\nbutton %q", r.view.ApproveLabel)
 	}
 	checkGolden(t, "revoke-unlisted", r.golden())
 	if help := strings.Join(unlistedHelp(zeroKey(), "fine.Tap-Approve!"), "\n"); strings.Contains(help, "fine") || !strings.Contains(help, "On that server's own console, ") {
@@ -339,6 +339,7 @@ func TestCardUsesListNameEverywhere(t *testing.T) {
 	registrationKeys(t, register.Register)
 	register.Check, register.Replaces = checkOf(is), []string{"production"}
 	keyset := keysetPlan(t, "Rotate the signing key", keysetTargets(t, 1), addsAKey())
+	marked := false
 	for name, s := range map[string]ReviewSnapshot{
 		"write":    mustSnapshot(t, withCheck(t, retarget(loadPlan(t, "write")), stepsOf(is))),
 		"reveal":   mustSnapshot(t, withCheck(t, retarget(loadPlan(t, "reveal")), stepsOf(is))),
@@ -362,6 +363,10 @@ func TestCardUsesListNameEverywhere(t *testing.T) {
 				// The grant's route is its alias alone, on the line after the label.
 				route := strings.Contains(line, LabelRoute[len("Route "):]) || i > 0 && lines[i-1] == LabelRoute
 				if !route && !strings.Contains(line, `The requesting machine calls it "`+evil+`".`) && !strings.Contains(line, `The requesting machine calls production "`+evil+`".`) {
+					if !marked {
+						marked = true
+						t.Log("MUTATION-EFFECT card-uses-client-name")
+					}
 					t.Errorf("%s, %s: the client's name in our own words: %q", name, where, line)
 				}
 			}
@@ -425,8 +430,13 @@ func TestCardClosingLines(t *testing.T) {
 	assist.Result.Summary = strings.Repeat("The server is db-9. ", approvalplan.MaxAssistSummaryBytes/20)
 	r := render(t, mustSnapshot(t, withCheck(t, loadPlan(t, "write"), stepsOf(called(checkedAs("production"), "staging")))), assist)
 	const end = "\n\nSERVER: production\n⚠️ The requesting machine calls it \"staging\"."
+	marked := false
 	for name, card := range map[string]string{"ready": r.ready, "preparing": r.preparing} {
 		if !strings.HasSuffix(card, end) {
+			if !marked {
+				marked = true
+				t.Log("MUTATION-EFFECT card-drops-closing")
+			}
 			t.Errorf("the %s card ends with\n%s", name, card[max(0, len(card)-300):])
 		}
 	}

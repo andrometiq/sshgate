@@ -77,7 +77,16 @@ func TestPrintedKeysDecideNothing(t *testing.T) {
 			if c.signed {
 				unlisted = "!Not enrolled yet"
 			}
-			f.wantRun(command, 1, nil, text, unlisted, "!To enroll what is missing")
+			f.signer.drafts = nil
+			words := strings.Fields(command)
+			got, out := f.run(words[0], words[1:]...)
+			if sent := f.signer.cardNames(); got != 1 || len(sent) != 0 {
+				if command == "enroll" && len(sent) > 0 {
+					t.Fatalf("MUTATION-EFFECT client-printed-key-claims-listed\n%s: exit %d, cards %q; want 1, []; printed:\n%s", command, got, sent, out)
+				}
+				t.Errorf("%s: exit %d, cards %q; want 1, []; printed:\n%s", command, got, sent, out)
+			}
+			wantTexts(t, out, []string{text, unlisted, "!To enroll what is missing"})
 			wantEntries(t, c.name, f.signer.list.Entries, before)
 		}
 		f := newEnrollFleet(t, c.host)
@@ -271,6 +280,25 @@ func TestStateIsReadAfterTheLastCard(t *testing.T) {
 		return aw.ServerLookup{Servers: make([]aw.ServerState, 1)}, nil
 	}
 	f.wantRun("enroll", 1, []string{"a +on"}, "The signer says that it saved this card, but its list does not show that. To see what it says: sshgate servers check\n", "Checks are still off.")
+}
+
+// If a card asked to turn checks on and the signer's list read afterward still
+// has checks off, settle must report the disagreement and stop.
+func TestSettleChecksTurnOnAfterCard(t *testing.T) {
+	t.Parallel()
+	f := newEnrollFleet(t, fleetHosts("a")...)
+	f.signer.has(false, listedAs("a", "deploy", "a"))
+	f.ceremony.Lookup = func(context.Context, []aw.ServerQuery) (aw.ServerLookup, error) {
+		return aw.ServerLookup{Checks: false, Servers: []aw.ServerState{{Listed: true}}}, nil
+	}
+	code, out := f.run("enroll")
+	const want = "The signer says that it saved this card, but its list does not show that. To see what it says: sshgate servers check"
+	if !strings.Contains(out, want) {
+		t.Fatalf("MUTATION-EFFECT client-settle-ignores-checks-off\nexit %d, output:\n%s", code, out)
+	}
+	if code != 1 {
+		t.Errorf("exit %d; want 1:\n%s", code, out)
+	}
 }
 
 // A card can be open for an hour. What others do meanwhile counts for the next

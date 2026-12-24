@@ -137,7 +137,9 @@ func TestClaimEndsStaleFirst(t *testing.T) {
 		h.submit(h.job(1, "web-1"), h.transfer(2))
 		h.approve(1, 2)
 		h.save(true, moved(webServer, "root"), dbServer)
-		h.wantClaim(1, ap.ClaimMaterializationError, ap.MintReasonRevoked)
+		if got, err := h.claim(1); err != nil || got.Claim != ap.ClaimMaterializationError || got.Reason != ap.MintReasonRevoked || len(got.Signatures) != 0 {
+			t.Fatalf("MUTATION-EFFECT local-claim-skips-recheck\nclaim 1: %s %q with %d signatures, %v", got.Claim, got.Reason, len(got.Signatures), err)
+		}
 		h.wantClaim(2, ap.ClaimMaterializationError, ap.MintReasonRevoked)
 		if h.signer.calls != 0 {
 			t.Fatalf("%d signatures", h.signer.calls)
@@ -183,7 +185,7 @@ func TestJobUnderStaleGrantNotSigned(t *testing.T) {
 		}
 		got, err := h.claim(2)
 		if err == nil && (got.Claim == ap.ClaimSignatures || len(got.Signatures) > 0) || h.signer.calls != 0 {
-			t.Fatalf("signed under a stale grant: %+v, %v", got, err)
+			t.Fatalf("MUTATION-EFFECT local-claim-skips-grant-recheck\nsigned under a stale grant: %+v, %v", got, err)
 		}
 	})
 }
@@ -236,6 +238,9 @@ func TestUnusableListRefusesEverySignature(t *testing.T) {
 		h.restart()
 		for _, n := range []int{1, 3, 4, 5} {
 			got, err := h.claim(n)
+			if err == nil {
+				t.Fatalf("MUTATION-EFFECT local-unusable-turns-checks-off\nclaim %d succeeded with unusable list: %+v", n, got)
+			}
 			wantCode(t, err, ap.CodeLifecycleUnavailable)
 			if len(got.Signatures) > 0 {
 				t.Fatalf("request %d got signatures", n)
@@ -533,6 +538,9 @@ func TestEnrollOutcomeWaitsForReadableList(t *testing.T) {
 		}
 		good := h.breakList()
 		h.recover()
+		if got := h.record(1).Header.Enrollment; got != nil {
+			t.Fatalf("MUTATION-EFFECT local-settle-ignores-unusable\nsettled enrollment while list unusable: %+v", got)
+		}
 		h.wantOutcome(1, "", "")
 		h.wantRepeatedTap(1, lc.DecisionNoOutcome)
 		// Another tap doesn't carry it out a second time, with or without the list.

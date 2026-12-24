@@ -28,6 +28,9 @@ func TestRefusalDenial(t *testing.T) {
 			got = d.VerdictClass
 		}
 		if got != class {
+			if class == VerdictServerNameMismatch && got == VerdictServerNotEnrolled {
+				t.Log("MUTATION-EFFECT client-mismatch-advises-enroll")
+			}
 			t.Errorf("%q: class %q; want %q", message, got, class)
 		}
 	}
