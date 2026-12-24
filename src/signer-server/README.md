@@ -286,7 +286,7 @@ The credentials are structurally separated:
 | Static UI | `/`, `/*.html`, `/*.js`, `/app.css` | Login page is public; data APIs remain session-gated |
 | Health | `GET /healthz` | Public liveness only |
 
-While [the server list](#the-server-list) check is on (v0.4, unreleased), `POST /v1/sign` is refused before its body is read (`400`, `client_too_old`), pending `/v1` rows are canceled, and `GET /v1/poll/{id}` returns `error` (`server_list_changed`) with no signatures. Current clients use `/v2/approvals/*` (including `POST /v2/approvals/server-lookup` and `POST /v2/approvals/server-report`).
+While [the server list](#the-server-list) check is on (v0.4, unreleased), `POST /v1/sign` is refused before its body is read (`400`, `client_too_old`), and open `/v1` requests end without signatures: `GET /v1/poll/{id}` answers `error` (`server_list_changed`), and `denied` once the signer has ended the request. Current clients use `/v2/approvals/*` (including `POST /v2/approvals/server-lookup` and `POST /v2/approvals/server-report`).
 
 The policy human surface is five session-only JSON routes under
 `/ui/policy`: the full pending queue, request detail, approve, deny, and audit.
