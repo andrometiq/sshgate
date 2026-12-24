@@ -1,8 +1,8 @@
 # v0.4 slice 3: transfer keys per login
 
 Status: design, nothing built. Base `7584278`. It replaces section 2.7 of `server-list-spec-core.md` and the transfer key
-texts of its 3.2, and the passages on older registrations in `server-list-spec-signers.md` 2.4. Only the local signer
-keeps transfer keys, so the hosted one doesn't change, and neither does the gate.
+texts of its 3.2, the passages on older registrations and transfers in `server-list-spec-signers.md` 2.4, and section 3.2
+of `server-list-spec-client.md`. Only the local signer keeps transfer keys, so the hosted one and the gate don't change.
 
 ## 1. The problem
 The signer keeps one pair of transfer keys per host key. But each account of a machine has its own gate, and each gate
@@ -11,40 +11,52 @@ has its own pair. With two accounts on one machine the signer can't tell whose p
 person to enroll in a certain order. It also means that only one account of a machine can send or receive files.
 
 **Now a pair belongs to a host key and an account.** What was registered before has no account. It keeps working as it
-does today while checks are off, and enrolling gives it one.
+does today while checks are off, and enrolling gives it one. Two rules hold everywhere:
+- **The signer never guesses an account.** A request that names none is refused as soon as an account is known.
+- **A card, a registration or a transfer never touches or uses the pair of another account than the one it shows.**
 
 ## 2. What the signer keeps
 - `xfer-registry.json` gets a second list, `accounts`: `fingerprint`, `account`, `label`, `box_pub`, `id_pub`, `added_at`.
   `servers` stays as it is and holds only pairs without an account. `version` stays 1.
-- A repeated fingerprint and account, an account that `ValidAccount` refuses, or a bad key stops the start, as a bad key
-  does today. Mode, size and the way of writing don't change. Both lists are saved in one write.
-- `label` is the name at the time of saving. No rule reads it for a pair with an account.
-- **Going back to v0.3:** that signer reads `servers` only, and drops `accounts` at its next save. Then transfers are
-  refused until `sshgate xfer-rotate` or `xfer-register`. Nothing is sent to a wrong key.
+- A repeated fingerprint and account, an account that `ValidServerAccount` refuses, or a bad key stops the start, as a bad
+  key does today. Mode, size and the way of writing don't change. Both lists are saved in one write.
+- `label` is the name at the time of saving. No rule reads it for a pair with an account. **Every card shows the name of
+  the list entry that has the host key and account of the pair, also while checks are off.** The stored label is shown
+  only if there is no such entry.
 - `serverlist.Keys` becomes `func(fingerprint, account string) (XferKeys, bool)`. An empty account asks for the pair
   without one.
+- **Going back to v0.3:** that signer reads `servers` only, and drops `accounts` at its next save. Servers with a moved
+  pair are refused until the keys are registered again. A pair that is left without an account is used for every account
+  of its machine, as v0.3 always did. So after going back, run `sshgate xfer-rotate` for each server that sends or
+  receives files.
 
 ## 3. Which pair a transfer uses
 | Request | Checks on | Checks off |
 |---|---|---|
-| names the account (v2) | the pair of that host key and account, else refused | the same, else the pair without an account |
-| names none (older `transfer`) | refused already (`client_too_old`) | the pair without an account, else that of the only account that has one; with several, refused |
+| names the account (v2) | the pair of that host key and account | the same, else the pair without an account |
+| names none (older `transfer`) | refused already | the pairs without an account; refused with `client_too_old` if an account is known for one of the host keys |
 
-- "Checks on" is `server_check` in the plan. The freeze and the claim read the same field, so they pick by the same rule,
-  and a change of the switch ends the request anyway (`Holds`).
+- **An account is known** for a host key if a list entry has both, or a pair is stored for both.
+- **While checks are on, each end's account must be listed.** An older client's transfer has no `mint_at_pickup`, so its
+  signatures name no account and the list compares only the host key. That is not enough to pick a key: the client could
+  name an account that was taken off the list and still has a pair, and the card would call it by the listed name. So
+  one of the entries found must have the account that the request names, else `server_not_enrolled`. `Holds` checks the
+  same. The key line of the card names that one entry, not all accounts of the host key.
+- "Checks on" is `server_check` in the plan. One function picks the pair for the freeze, the digests and the claim, from
+  the plan. A change of the switch ends the request anyway (`Holds`).
 - The digest of a pair without an account doesn't change, so requests that are open during the upgrade stay valid. The
   digest of a pair with one also covers the account.
-- The refusal is the one of today for a server without keys. The client's advice (`sshgate xfer-rotate <name>`) stays.
+- A server without keys is refused as today, with the client's advice to run `sshgate xfer-rotate`.
 - An older transfer looks its two pairs up again at the tap and before it signs, and ends if one is another. Until now
-  it kept the keys of its arrival, so a key that was replaced meanwhile was still used.
+  it kept the keys of its arrival, so a key that was replaced meanwhile was still used. Its text: `the transfer keys
+  changed after this request was made. Nothing was signed. Ask again.`, with the name `server_list_changed`.
 
 ## 4. What an enrollment does
-For a line with account A and its host keys:
+For a line with account A that takes writes:
 - **own**: the pairs of its host keys with account A.
-- **earlier**: the pairs of its host keys without an account that are this server's. The label decides: if the list
-  before the card has an entry with that host key and that name, the pair is that entry's, and it is this line's only if
-  the line replaces that entry with the same account. Otherwise it is this line's if the label is the line's name.
-  Upper and lower case count as the same.
+- **earlier**: the pairs of its host keys without an account that are this server's. If the list before the card has an
+  entry with that host key and the label as its name, the pair is that entry's, and it is this line's if the line replaces
+  that entry with the same account. Otherwise it is this line's if the label is the line's name. Case doesn't count.
 - It takes own if there is any, else earlier.
 
 | The line brings keys | It takes | Effect | An approval saves for A, under every host key of the line |
@@ -56,16 +68,19 @@ For a line with account A and its host keys:
 | no | one pair, otherwise | `uses`: the card shows it, a person checks it | that pair |
 | no | different pairs | `drops` | none: they go |
 
-- An approval of a line with an effect also deletes its *earlier* pairs. All other pairs stay.
-- **`xfer_unused`** is a hint, not an effect: the label of a pair that is there for one of the host keys but isn't used
-  for this server. It is set only if the server takes writes and has no pair after the approval, and only for a pair
-  without an account that is nobody's by the rule above (no listed entry and no line of the card has it), or for the pair
-  of the account that this line replaces. An empty or unreadable label becomes `?`, in the form of `CalledAs`.
+- **A read-only line takes no pair:** no effect, no hint, no check, and its stored pairs stay. It neither sends nor
+  receives files, and `genkeys` there would only make new keys.
+- **`xfer_forgets`**: the host keys of the line whose pair without an account goes. These are its *earlier* pairs, also if
+  it took own ones or brings some, and those of the entry that it replaces with another account. `SavedKeys(card)` reads
+  them from there: it stays the one place that says what is saved, as a map by fingerprint and account. A line with
+  only `xfer_forgets` counts as a change to approve only through what else it changes.
+- **`xfer_unused`** is a hint: the label of a pair without an account that is there for one of the host keys and is
+  nobody's: no listed entry with that host key and no line of the card has the label as its name. The first host key in
+  list order counts. It is set only if the server has no pair after the approval. An empty or unreadable label becomes
+  `?`, in the form of `CalledAs`. `SameEffect` leaves it out.
 - A hint is no change. A listed server without keys is `on the list` for `servers enroll` and `servers check`, and a card
-  with nothing else is refused as today. So nobody gets stuck, and no order is asked for.
-- **No line can change the keys of another server.** `xfer_from`, `xfer_servers` and `xfer_old_account` go, and so do the
-  refusals about whose keys they are. `SavedKeys(card)` stays the one place that says what is saved: a map by
-  fingerprint and account, with the pairs without an account that go as zero values.
+  with nothing else is refused as today.
+- `xfer_from`, `xfer_servers` and `xfer_old_account` go, and so do the refusals about whose keys they are.
 - An account that leaves the list, or a gate that is removed, keeps its pair. If the server comes back, the card shows
   the pair as `uses` and asks for the check, as today.
 
@@ -73,39 +88,61 @@ For a line with account A and its host keys:
 | Case | Text |
 |---|---|
 | `adds`, `replaces`, `uses` | as today, always about the line's own server |
-| `drops` | `⚠️ DROPS the transfer keys of web-1: the signer has two different pairs for it. Then run: sshgate xfer-rotate web-1.` |
-| `xfer_unused` | `No transfer keys for web-1 yet. Those registered earlier as "old" are not used for it. To send files to or from web-1, run: sshgate xfer-rotate web-1.` |
+| the check of a `uses` line | `It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1` |
+| `drops` | `⚠️ DROPS the transfer keys of web-1: the signer has different pairs for it. Then run: sshgate xfer-rotate web-1` |
+| a pair goes that isn't the one the line leaves | `Other transfer keys, registered earlier as "web-1" without an account, are deleted.` |
+| `xfer_unused` | `No transfer keys for web-1: those registered earlier as "old" are not used. To send files to or from it, run: sshgate xfer-rotate web-1` |
 
-`uses` keeps `xfer_label` for one case: the server is renamed by this card, and the pair has the old name. The hint has
-no warning sign and isn't suspicious: nothing gets keys that it didn't have.
+- `uses` keeps `xfer_label` for one case: the server is renamed by this card, and the pair has the old name.
+- The last two have no warning sign and aren't suspicious. With several servers they stand only in the server's part.
+- `drops` with an account change doesn't occur any more: `OTHER ACCOUNT` stands there, and the new account has no pair.
 
 ## 6. `register_xfer_key`
-- **The request may name the account** (`account`, checked like `resolved_user`). v0.4 clients always send it:
-  `xfer-register`, `xfer-rotate`, and `sshgate add` where it registers this way. They ask the lookup first; a signer that
-  doesn't know the lookup gets the request without an account, as an older one would refuse the field.
-- **With an account:** while checks are on, the listed entry with that host key and account gets the pair under all its
-  host keys, and no other. While they are off, the entry too if there is one, else the one host key.
-- **Without an account** (older clients) the signer looks for the account: the listed entries with that host key, and the
-  accounts that have a pair for it. The one whose name or label is the request's label; else, while checks are on, the
-  only one. Else, while checks are on, it refuses: `web-1 and web-root share this host key. Upgrade sshgate on this
-  machine, then run it again.` While they are off, it saves the pair without an account, as today.
-- An approval also deletes the pairs without an account that the server had (*earlier* of section 4).
-- The card shows the account, or `any account (the request names none)`. It says REPLACES only of the server whose pair
-  changes. What is shown is worked out again at the tap and at the save, as today.
+- **The request may name the account** (`account`, checked by `ValidServerAccount`). v0.4 clients always send it. It is
+  **the account that the command logged in as**, where `genkeys` ran: `xfer-rotate web-1 root@host` sends `root`, whatever
+  `servers.json` says, so `RotateOutput` carries it. `xfer-register` sends the account of `servers.json`.
+- **With an account:** the listed entry with that host key and account gets the pair under all its host keys, under its
+  list name, with checks on or off. No such entry: refused while checks are on, else saved for the one host key and that
+  account, with the client's label.
+- **Without an account** (older clients): refused with `client_too_old` while checks are on, or if an account is known for
+  the host key. Else it is saved without an account, as today.
+- An approval with an account also deletes the *earlier* pairs of that server, as in section 4.
+- The card shows the account: `Account: deploy`, or `Account: not named by the request`. It says REPLACES of this server
+  if its pair changes, and has the check of an enrollment (`genkeys` on the console, as that account).
+- At the tap and at the save the signer works out the account, the host keys, the name, the pair that is replaced and the
+  pairs that go once more, and ends the card if one differs.
+- **A server that isn't listed while checks are on** can't be registered. There `xfer-register` and `xfer-rotate` ask for
+  the enrollment card with the new keys on the line, as the end of `sshgate add` does (`EnrollAddedServer`). So a server
+  whose stored pair is old can always be enrolled.
+- **The client asks the lookup first,** and `xfer-rotate` before it changes keys on the server. Only a signer that doesn't
+  know the lookup (`ErrSignerIncompatible`) gets the request without an account. Any other error ends the command.
 
-## 7. What a person has to do
+## 7. The laptop command
+All accounts of a machine shared a card because the signer had one pair for them. That reason is gone: `oneMachine`,
+`split` and their part of `cut` go, with their lines in the client spec.
+
+## 8. What a person has to do
 Nothing new. `sshgate servers enroll` moves each earlier pair to its account, after the check that the card asks for. A
 second account of a machine that wants to send files needs one `sshgate xfer-rotate`, which it needed before too, only
-that it then took the keys from the first one.
+that it then took the keys from the first one. Clients of before v0.4 can't register keys for an enrolled server: the
+upgrade order (signer, clients, enroll) already puts them first.
 
-## 8. Tests
-- `TestEnrollTransferKeyEffects`: each row of section 4; `TestPropertyListStaysValid`: after an approval each server on
-  the card has one pair under all its host keys, or none; no pair of any other account changes; the card names each pair
-  that changes.
+## 9. Tests
+- `TestEnrollTransferKeyEffects`: each row and each bullet of section 4.
+- `TestPropertyListStaysValid`: after an approval each line's server has one pair under all its host keys, or none, or it
+  is read-only; no pair of another account or of nobody changes; the card names each pair that goes or changes; right
+  after it, the lookup says of each line that it doesn't differ.
 - `TestPropertyOneMachineCanBeEnrolled`: all accounts of a machine on one card, or in any order one after the other,
-  without a refusal, and the same pairs at the end.
-- `TestTransferPicksPairOfAccount`: two accounts of one machine, each row of section 3, freeze and claim.
-- `TestOlderTransferEndsWhenKeysChange`; `TestRegisterWithAccount`, `TestRegisterWithoutAccount` (each case of 6).
+  without a refusal, and the same own pairs at the end.
+- `TestPropertyNobodyGetsStuck`: from random states an honest person who uses only `servers enroll`, `xfer-rotate` and
+  `xfer-register`, and denies each wrong check, gets each server on the list with the pair that its gate has. Excepted: a
+  name that the list has for another account.
+- `TestTransferPicksPairOfAccount`: each row of section 3, freeze and claim; an older client that names an account that
+  isn't listed but has a pair; two listed accounts, and the card names the right one.
+- `TestTransferCardNameAfterRename`: names swapped by three cards, then a transfer with checks off.
+- `TestOlderTransferEndsWhenKeysChange`; `TestRegisterWithAccount`, `TestRegisterWithoutAccount`, `TestRegisterOvertaken`
+  (each compared field).
 - `TestXferRegistryBothLists`: round trip, each refused file, a file of v0.3 unchanged in meaning, one write.
-- `TestTransferDigestUnchanged`: the digest of an earlier pair is that of v0.3.
-- Client: `TestXferRegisterSendsAccount`, `TestXferRegisterOlderSigner`. The test signer keeps pairs per account.
+- `TestTransferDigestUnchanged`: the digest of a pair without an account is that of v0.3.
+- Client: `TestXferRotateSendsLoginAccount` (with `user@host`), `TestXferRegisterOlderSigner`,
+  `TestXferRotateLookupFirst`, `TestXferRegisterUnlistedEnrolls`. The test signer keeps pairs per account.
