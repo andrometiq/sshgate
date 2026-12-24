@@ -871,11 +871,13 @@ type RotateInput struct {
 }
 
 // RotateOutput carries the fingerprint the caller must re-register under (the
-// SAME servers.json fingerprint — rotation never changes host identity) and the
-// two freshly-generated PUBLIC transfer lines.
+// SAME servers.json fingerprint — rotation never changes host identity), the
+// account whose gate made the keys, and the two freshly-generated PUBLIC
+// transfer lines.
 type RotateOutput struct {
 	Alias          string
 	Fingerprint    string
+	Account        string
 	XferBoxPub     string
 	XferIDPub      string
 	CleanupPending string
@@ -1070,6 +1072,7 @@ func RotateXferKeys(ctx context.Context, cfg provisionCfg, in RotateInput) (Rota
 	return RotateOutput{
 		Alias:          in.Alias,
 		Fingerprint:    e.Fingerprint,
+		Account:        user,
 		XferBoxPub:     boxPubLine,
 		XferIDPub:      idPubLine,
 		CleanupPending: cleanupPending,

@@ -185,7 +185,7 @@ func TestNoToolSubmitsEnroll(t *testing.T) {
 	refs, declared := sourceReferences(t, "../../..", "src/mcp")
 	cliRefs, _ := sourceReferences(t, "../../..", "src/mcp", "src/cli")
 	server := append(declared["src/mcp"], declared["src/mcp/cmd/sshgate-mcp"]...)
-	names := []string{"ServersCommand", "EnrollAddedServer", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"}
+	names := []string{"ServersCommand", "EnrollAddedServer", "PlanXferKeys", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"}
 	for _, name := range names {
 		if path := referencePath(refs, server, name); path != nil {
 			t.Errorf("the MCP server reaches %s: %s", name, strings.Join(path, " > "))
@@ -193,8 +193,10 @@ func TestNoToolSubmitsEnroll(t *testing.T) {
 	}
 	// The same search finds the ways of the person's commands, so it is not blind.
 	for from, reached := range map[string][]string{
-		"runServers": {"ServersCommand", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"},
-		"runAdd":     {"EnrollAddedServer", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"},
+		"runXferRegister": {"PlanXferKeys", "BuildEnrollServers", "KindEnrollServers"},
+		"runXferRotate":   {"PlanXferKeys", "BuildEnrollServers", "KindEnrollServers"},
+		"runServers":      {"ServersCommand", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"},
+		"runAdd":          {"EnrollAddedServer", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"},
 	} {
 		for _, name := range reached {
 			if referencePath(cliRefs, []string{from}, name) == nil {
@@ -207,7 +209,7 @@ func TestNoToolSubmitsEnroll(t *testing.T) {
 		if referencePath(refs, server, tool) == nil {
 			t.Fatalf("the MCP server doesn't reach its tool %s", tool)
 		}
-		for _, name := range names[:4] {
+		for _, name := range names[:5] {
 			had := refs[tool][name]
 			refs[tool][name] = true
 			if referencePath(refs, server, name) == nil || referencePath(refs, server, "KindEnrollServers") == nil && name != "ServersCeremony" {

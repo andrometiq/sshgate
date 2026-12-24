@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
@@ -124,28 +126,56 @@ func describeSignerError(err error) string {
 }
 
 // registerWithSigner dials the signer (via the seam) and requests a
-// register_xfer_key for fp/label/boxPub/idPub. It returns the raw sign error so
-// the caller can interpret approved/denied/etc. honestly.
-func registerWithSigner(ctx context.Context, fp, label, boxPub, idPub string) error {
+// register_xfer_key for the account and label of route. It returns the raw sign
+// error so the caller can interpret approved/denied/etc. honestly.
+func registerWithSigner(ctx context.Context, fp string, route tools.XferRoute, boxPub, idPub string) error {
 	reqID, err := newRequestID()
 	if err != nil {
 		return err
 	}
 	return registerXferKey(ctx, signerSockPath(), reqID, sign.RegisterXferKeyReq{
-		HostFP: fp, Label: label, BoxPub: boxPub, IDPub: idPub,
+		HostFP: fp, Account: route.Account, Label: route.Label, BoxPub: boxPub, IDPub: idPub,
 	})
+}
+
+// planXferKeys asks the signer how it will take new transfer keys.
+func planXferKeys(ctx context.Context, cfg tools.ProvisionConfig, alias, login string) (tools.XferRoute, error) {
+	ceremony, err := serversCeremony(cfg)
+	if err != nil {
+		return tools.XferRoute{}, err
+	}
+	return planXferKeysFn(ctx, ceremony, alias, login)
+}
+
+// deliverXferKeys brings the keys to the signer on that route and prints what
+// became of them, except why a card was not saved, which its own lines say.
+func deliverXferKeys(ctx context.Context, fp string, route tools.XferRoute, boxPub, idPub string) error {
+	if route.Enroll != nil {
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+		defer stop()
+		if !route.Enroll(ctx, boxPub, idPub) {
+			return errors.New("the enrollment card was not saved")
+		}
+		fmt.Fprintln(os.Stdout, "  transfer:    registered with the enrollment")
+		return nil
+	}
+	if err := registerWithSigner(ctx, fp, route, boxPub, idPub); err != nil {
+		return errors.New(describeSignerError(err))
+	}
+	fmt.Fprintf(os.Stdout, "  transfer:    registered (label %q)\n", route.Label)
+	return nil
 }
 
 // runXferRegister implements
 // `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>' [--label <s>]`.
-// It (re)sends register_xfer_key to the signer under the fp from servers.json —
-// the standalone / recovery path (no host contact).
+// It (re)sends register_xfer_key to the signer under the fp and the account from
+// servers.json — the standalone / recovery path. It contacts the host only if the
+// signer first needs the server on its list: the card shows all its host keys.
 func runXferRegister(args []string) int {
 	var (
 		positional    []string
 		boxPub, idPub string
 		label         string
-		labelSet      bool
 	)
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -171,7 +201,6 @@ func runXferRegister(args []string) int {
 			}
 			i++
 			label = args[i]
-			labelSet = true
 		case "-h", "--help":
 			fmt.Fprintln(os.Stdout, "usage: sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>' [--label <s>]")
 			return 0
@@ -217,26 +246,31 @@ func runXferRegister(args []string) int {
 		fmt.Fprintf(os.Stderr, "sshgate xfer-register: invalid --id-pub line\n")
 		return 2
 	}
-	if !labelSet || label == "" {
-		label = alias
-	}
 	if len(label) > maxXferLabelLen {
 		fmt.Fprintf(os.Stderr, "sshgate xfer-register: --label too long (max %d bytes)\n", maxXferLabelLen)
 		return 2
 	}
 
 	fmt.Fprintf(os.Stdout, "registering transfer keys for %q (fp %s) with the signer…\n", alias, e.Fingerprint)
-	if err := registerWithSigner(context.Background(), e.Fingerprint, label, boxPub, idPub); err != nil {
-		fmt.Fprintf(os.Stderr, "sshgate xfer-register: %s\n", describeSignerError(err))
+	route, err := planXferKeys(context.Background(), provisionConfig(root), alias, "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sshgate xfer-register: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(os.Stdout, "registered (label %q)\n", label)
+	if label != "" {
+		route.Label = label
+	}
+	if err := deliverXferKeys(context.Background(), e.Fingerprint, route, boxPub, idPub); err != nil {
+		fmt.Fprintf(os.Stderr, "sshgate xfer-register: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
 // runXferRotate implements `sshgate xfer-rotate <alias> [user@host[:port]]`. It
 // regenerates the host's transfer keys (over a re-opened plain bootstrap window)
-// and re-registers them under the SAME fingerprint.
+// and re-registers them under the SAME fingerprint, for the account that it
+// logged in as.
 func runXferRotate(args []string) int {
 	var positional []string
 	for _, a := range args {
@@ -279,6 +313,11 @@ func runXferRotate(args []string) int {
 	// gave the operator two overlapping instruction blocks.
 	fmt.Fprintf(os.Stdout, "Rotating transfer keys for %q.\n", alias)
 
+	route, err := planXferKeys(context.Background(), cfg, alias, in.User)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sshgate xfer-rotate: %v\nNo key was changed.\n", err)
+		return 1
+	}
 	out, err := rotateXferKeysFn(context.Background(), cfg, in)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sshgate xfer-rotate: %v\n", err)
@@ -293,18 +332,18 @@ func runXferRotate(args []string) int {
 	fmt.Fprintf(os.Stdout, "transfer keys regenerated on host; re-registering with the signer…\n")
 	fmt.Fprintf(os.Stdout, "  box: %s\n", out.XferBoxPub)
 	fmt.Fprintf(os.Stdout, "  id:  %s\n", out.XferIDPub)
-	if err := registerWithSigner(context.Background(), out.Fingerprint, alias, out.XferBoxPub, out.XferIDPub); err != nil {
-		fmt.Fprintf(os.Stderr, "sshgate xfer-rotate: keys rotated on host but registration NOT completed (%s).\n", describeSignerError(err))
-		var refusal *approvalplan.Refusal
-		if errors.As(err, &refusal) && refusal.Name == approvalplan.RefusalNotEnrolled {
-			// Registering again fails as long as the server isn't on the list.
-			fmt.Fprintf(os.Stderr, "To finish, run:\n  sshgate servers enroll %s\n  sshgate xfer-register %s --box-pub '%s' --id-pub '%s'\n", alias, alias, out.XferBoxPub, out.XferIDPub)
-			return 1
+	if route.Account != "" {
+		route.Account = out.Account
+	}
+	if err := deliverXferKeys(context.Background(), out.Fingerprint, route, out.XferBoxPub, out.XferIDPub); err != nil {
+		finish := fmt.Sprintf("sshgate xfer-register %s --box-pub '%s' --id-pub '%s'", alias, out.XferBoxPub, out.XferIDPub)
+		if e, lookErr := lookupServer(root, alias); lookErr == nil && e.User != out.Account {
+			// xfer-register would send the account of servers.json.
+			finish = "sshgate xfer-rotate " + strings.Join(positional, " ")
 		}
-		fmt.Fprintf(os.Stderr, "To finish, re-run:\n  sshgate xfer-register %s --box-pub '%s' --id-pub '%s'\n", alias, out.XferBoxPub, out.XferIDPub)
+		fmt.Fprintf(os.Stderr, "sshgate xfer-rotate: keys rotated on host but registration NOT completed (%v).\nTo finish, run:\n  %s\n", err, finish)
 		return 1
 	}
-	fmt.Fprintf(os.Stdout, "  transfer:    re-registered (label %q)\n", alias)
 	return 0
 }
 
