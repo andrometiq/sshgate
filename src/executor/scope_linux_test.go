@@ -78,29 +78,31 @@ func startAutoApprover(t *testing.T, engine *lifecycle.Engine, notifier *autoApp
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		// The engine ignores a tap until SendCard has returned, so a card is tried
+		// again. An edit replaces the card of its own request, never another's.
+		pending := map[string]autoApproveCard{}
 		for {
+			var retry <-chan time.Time
+			if len(pending) > 0 {
+				retry = time.After(time.Millisecond)
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case card := <-notifier.cards:
-				for {
-					ans, err := engine.Vote(ap.CastVote{
-						Operator: st.Operator,
-						Decision: ap.VoteApprove,
-						Authn:    "telegram",
-						Flags:    ap.LocalVoteFlags,
-						Card:     &ap.CardTap{Handle: card.handle, Challenge: card.challenge, MsgID: card.msgID},
-					})
-					if err == nil && !ans.Noise {
-						break
-					}
-					select {
-					case <-ctx.Done():
-						return
-					case next := <-notifier.cards:
-						card = next
-					case <-time.After(time.Millisecond):
-					}
+				pending[card.handle] = card
+			case <-retry:
+			}
+			for handle, card := range pending {
+				ans, err := engine.Vote(ap.CastVote{
+					Operator: st.Operator,
+					Decision: ap.VoteApprove,
+					Authn:    "telegram",
+					Flags:    ap.LocalVoteFlags,
+					Card:     &ap.CardTap{Handle: card.handle, Challenge: card.challenge, MsgID: card.msgID},
+				})
+				if err == nil && !ans.Noise {
+					delete(pending, handle)
 				}
 			}
 		}
