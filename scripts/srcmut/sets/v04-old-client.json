@@ -1,0 +1,173 @@
+[
+  {
+    "id": "P-OLD-CERT",
+    "name": "certificate-vouches-for-any-key",
+    "package": "./src/mcp/ssh",
+    "file": "src/mcp/ssh/known_hosts.go",
+    "old": "return ok && bytes.Equal(HostKey(known.Key).Marshal(), HostKey(presented).Marshal())",
+    "new": "return ok || bytes.Equal(HostKey(known.Key).Marshal(), HostKey(presented).Marshal())",
+    "red": [
+      {
+        "test": "TestHostCertificateVouchesForNoOtherKey/certificate_stored",
+        "markers": [
+          "host-certificate-vouches"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostCertificateVouchesForNoOtherKey/plain_key_stored",
+      "TestHostCertificateVouchesForNoOtherKey/authority_stored",
+      "TestHostCertificateCountsAsItsKey/a_stored_certificate_also_matches_the_plain_key"
+    ]
+  },
+  {
+    "id": "P-OLD-CERT",
+    "name": "certificate-fingerprint-registered",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/add_server.go",
+    "old": "sshpkg.Fingerprint(sshpkg.HostKey(key))",
+    "new": "sshpkg.Fingerprint(key)",
+    "red": [
+      {
+        "test": "TestBootstrapRegistersKeyBehindHostCertificate",
+        "markers": [
+          "host-certificate-registered"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionRefusesHostKeyThatGateCannotFind/read-only,_no_files"
+    ]
+  },
+  {
+    "id": "P-OLD-HOSTKEY",
+    "name": "host-key-that-the-gate-lacks-accepted",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/provision.go",
+    "old": "\t\t\terr = refuseUnknownHostKey(ctx, bootSess, hostFingerprint)",
+    "new": "\t\t\t_ = refuseUnknownHostKey(ctx, bootSess, hostFingerprint)",
+    "red": [
+      {
+        "test": "TestProvisionRefusesHostKeyThatGateCannotFind/other_keys",
+        "markers": [
+          "host-key-not-checked: the server was added"
+        ]
+      },
+      {
+        "test": "TestProvisionRefusesHostKeyThatGateCannotFind/no_files",
+        "markers": [
+          "host-key-not-checked: the server was added"
+        ]
+      },
+      {
+        "test": "TestProvisionRefusesHostKeyThatGateCannotFind/connection_lost",
+        "markers": [
+          "host-key-not-checked: the server was added"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionRefusesHostKeyThatGateCannotFind/one_file_is_unreadable",
+      "TestProvisionRefusesHostKeyThatGateCannotFind/read-only,_other_keys"
+    ]
+  },
+  {
+    "id": "P-OLD-EXIT65",
+    "name": "any-exit-65-is-the-gates",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/jobplan/outcome.go",
+    "old": "if exit == 77 || SignatureRefused(exit, string(phased.Stdout), stderr) {",
+    "new": "if exit == 77 || exit == 65 {",
+    "red": [
+      {
+        "test": "TestWriteThatExits65ItselfIsNotRetried/silent",
+        "markers": [
+          "own-exit-65-run",
+          "own-exit-65-batch"
+        ]
+      },
+      {
+        "test": "TestWriteThatExits65ItselfIsNotRetried/own_text",
+        "markers": [
+          "own-exit-65-run",
+          "own-exit-65-batch"
+        ]
+      },
+      {
+        "test": "TestWriteThatExits65ItselfIsNotRetried/output_before",
+        "markers": [
+          "own-exit-65-run",
+          "own-exit-65-batch"
+        ]
+      },
+      {
+        "test": "TestWriteThatExits65ItselfIsNotRetried/more_than_one_line",
+        "markers": [
+          "own-exit-65-run",
+          "own-exit-65-batch"
+        ]
+      }
+    ],
+    "green": [
+      "TestRun_WriteGateDeny65_Annotated"
+    ]
+  },
+  {
+    "id": "P-OLD-EXIT65",
+    "name": "refusal-line-after-output-trusted",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/jobplan/outcome.go",
+    "old": "return exit == 65 && ok && stdout == \"\" && !strings",
+    "new": "return exit == 65 && ok && !strings",
+    "red": [
+      {
+        "test": "TestWriteThatExits65ItselfIsNotRetried/output_before",
+        "markers": [
+          "own-exit-65-run",
+          "own-exit-65-batch"
+        ]
+      }
+    ],
+    "green": [
+      "TestWriteThatExits65ItselfIsNotRetried/silent",
+      "TestRun_WriteGateDeny65_Annotated"
+    ]
+  },
+  {
+    "id": "P-OLD-EXIT65",
+    "name": "network-exit-65-is-the-gates",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/netroute.go",
+    "old": "if exit != 65 || jobplan.SignatureRefused(exit, string(stdout), string(stderr)) {",
+    "new": "if exit != 65 || len(stdout) == 0 {",
+    "red": [
+      {
+        "test": "TestNetworkReadThatExits65ItselfIsNotRetried/silent",
+        "markers": [
+          "own-exit-65-network"
+        ]
+      },
+      {
+        "test": "TestNetworkReadThatExits65ItselfIsNotRetried/own_text",
+        "markers": [
+          "own-exit-65-network"
+        ]
+      },
+      {
+        "test": "TestNetworkReadThatExits65ItselfIsNotRetried/two_lines",
+        "markers": [
+          "own-exit-65-network"
+        ]
+      },
+      {
+        "test": "TestNetworkReadThatExits65ItselfIsNotRetried/another's_line",
+        "markers": [
+          "own-exit-65-network"
+        ]
+      }
+    ],
+    "green": [
+      "TestRunNetworkClockSkew"
+    ]
+  }
+]

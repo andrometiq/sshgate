@@ -28,12 +28,20 @@ func TestSignatureRefusedKnowsTheGatesTexts(t *testing.T) {
 
 // The command of an approved network read has its own exit 65 too.
 func TestNetworkReadThatExits65ItselfIsNotRetried(t *testing.T) {
-	for _, stderr := range []string{"", "curl: bad data\n", "waiting\ngate: signature expired\n", "gate: closed for the day\n"} {
-		r, _, ssh := networkRunner(t, false, networkCap(false, false))
-		ssh.exit, ssh.stderr = 65, stderr
-		out, err := r.Run(context.Background(), networkInput())
-		if err != nil || out.Denial != nil || out.ExitCode != 65 {
-			t.Errorf("%q: MUTATION-EFFECT own-exit-65-network: %+v, %v; want the command's own result", stderr, out, err)
-		}
+	for name, stderr := range map[string]string{
+		"silent":         "",
+		"own text":       "curl: bad data\n",
+		"two lines":      "waiting\ngate: signature expired\n",
+		"another's line": "gate: closed for the day\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _, ssh := networkRunner(t, false, networkCap(false, false))
+			ssh.exit, ssh.stderr = 65, stderr
+			out, err := r.Run(context.Background(), networkInput())
+			if err != nil || out.Denial != nil || out.ExitCode != 65 {
+				t.Logf("%+v, %v; want the command's own result", out, err)
+				t.Error("MUTATION-EFFECT own-exit-65-network")
+			}
+		})
 	}
 }

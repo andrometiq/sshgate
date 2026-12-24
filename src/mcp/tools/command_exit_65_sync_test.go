@@ -23,12 +23,14 @@ func TestWriteThatExits65ItselfIsNotRetried(t *testing.T) {
 			fx.phased.stdout, fx.phased.stderr, fx.phased.exit = own.stdout, own.stderr, 65
 			out, err := fx.runner.Run(context.Background(), syncWrite())
 			if err != nil || out.Denial != nil || out.ExitCode != 65 || out.ExecutionStatus != "failed" || len(out.ExecutedOrdinals) != 1 || out.Stderr != own.stderr {
-				t.Errorf("MUTATION-EFFECT own-exit-65: run = %+v, %v; want the command's own result", out, err)
+				t.Logf("run = %+v, %v; want the command's own result", out, err)
+				t.Error("MUTATION-EFFECT own-exit-65-run")
 			}
 			batch := newBatchFixture(t, sshResponse{match: "restart app", exit: 65, stdout: own.stdout, stderr: own.stderr})
 			got, err := batch.runner.RunBatch(context.Background(), batchInput("systemctl restart app", "systemctl restart web"))
 			if err != nil || got.Denial != nil || got.Results[0].ExitCode != 65 || got.Results[0].SignatureRefused || strings.Contains(fmt.Sprintf("%+v", got), "retry") {
-				t.Errorf("MUTATION-EFFECT own-exit-65: run_batch = %+v, %v; want the command's own result", got, err)
+				t.Logf("run_batch = %+v, %v; want the command's own result", got, err)
+				t.Error("MUTATION-EFFECT own-exit-65-batch")
 			}
 		})
 	}

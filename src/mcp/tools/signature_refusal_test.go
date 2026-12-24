@@ -62,7 +62,8 @@ func TestUnknownKeyNoteNeverSaysRetry(t *testing.T) {
 				fx.phased.stdout, fx.phased.stderr, fx.phased.exit = "", refusal.line, 65
 				out, err := fx.runner.Run(ctx, in)
 				if err == nil {
-					t.Fatalf("Run = %+v without an error", out)
+					t.Logf("Run = %+v without an error", out)
+					t.Fatal("MUTATION-EFFECT v2-refusal-not-final")
 				}
 				assertRefusalIsFinal(t, refusal.class, refusal.remedy, out.Denial, err.Error())
 				if out.ExitCode != 65 || out.ExecutionStatus != "failed" || !slices.Equal(out.ExecutedOrdinals, []int{1}) {
