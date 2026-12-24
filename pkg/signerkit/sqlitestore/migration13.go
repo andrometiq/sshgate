@@ -10,6 +10,10 @@ package sqlitestore
 // key it reported under. The index on the names holds all of server_host_keys:
 // without the fingerprint in it, SQLite builds an index on the account alone at
 // every read of the list.
+//
+// idx_approvals_v2_open holds the open approvals, which every new request
+// counts. SQLite uses it only for a condition that is written like this one:
+// liveV2Predicate, and its copy in the hosted package.
 const approvalMigration13SQL = `
 CREATE TABLE IF NOT EXISTS server_list_state (
  id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
@@ -31,4 +35,6 @@ CREATE TABLE IF NOT EXISTS server_reports (
  fingerprint TEXT NOT NULL, account TEXT NOT NULL, key_ids TEXT NOT NULL,
  reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account),
  FOREIGN KEY (fingerprint, account) REFERENCES server_host_keys(fingerprint, account) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS idx_approvals_v2_open ON approvals_v2(client_id)
+ WHERE (decision_status IS NULL OR (decision_status='approved' AND class<>'settled' AND mint_state IN ('none','bytes') AND final_class IS NULL));
 `

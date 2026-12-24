@@ -766,6 +766,7 @@ func TestClientShare(t *testing.T) {
 			next++
 			rec := decidedV2(t, next, client, ap.VoteDeny)
 			putV2(t, db, rec)
+			migration7Exec(t, db.db, `UPDATE approvals_v2 SET audited_complete = 1 WHERE request_id = ?`, rec.Header.RequestID)
 			if i >= count-shed {
 				migration7Exec(t, db.db, `UPDATE approvals_v2 SET shed = 1 WHERE request_id = ?`, rec.Header.RequestID)
 			}
@@ -773,7 +774,7 @@ func TestClientShare(t *testing.T) {
 	}
 	over := func(ceiling int64, full bool) string {
 		t.Helper()
-		keys, err := db.OverShareV2(ctx, ceiling, full)
+		keys, err := db.OverShareV2(ctx, ceiling, full, time.Unix(1<<40, 0))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -909,7 +910,7 @@ func TestMachineClientQueryPlans(t *testing.T) {
 		}
 		rows.Close()
 		if joined := strings.Join(plan, "\n"); !strings.Contains(joined, tc.index) || strings.Contains(joined, "TEMP B-TREE") ||
-			tc.query == insertRequestSQL && strings.Contains(joined, "idx_requests_client") {
+			tc.query == insertRequestSQL && (strings.Contains(joined, "idx_requests_client") || strings.Count(joined, "idx_approvals_v2_open") != 2) {
 			t.Errorf("%s\nplan:\n%s\nwant %s", tc.query, joined, tc.index)
 		}
 		if tc.query == countV2SQL || tc.query == clientUseSQL {

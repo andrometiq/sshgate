@@ -274,6 +274,10 @@ func (e *ApprovalV2Engine) reclaimForSubmit(ctx context.Context, client string) 
 			return err
 		}
 	}
+	// A client over its limit is refused before anyone's rows make room for it.
+	if err := e.withCaller(ctx, func(tx *sql.Tx) error { return e.checkOpenLimits(ctx, tx, client) }); err != nil {
+		return err
+	}
 	// Whole rows first, as each frees its details too.
 	for _, wholeRows := range []bool{true, false} {
 		if wholeRows && e.config.Settings.MaxAge == 0 {
@@ -546,11 +550,11 @@ func (e *ApprovalV2Engine) startupRows(ctx context.Context, cursor *sqlitestore.
 }
 
 func (e *ApprovalV2Engine) approvalKeys(ctx context.Context, query string, args ...any) ([]sqlitestore.V2Key, error) {
-	tx, err := e.config.Store.BeginV2(ctx)
+	tx, end, err := e.begin(ctx)
 	if err != nil {
-		return nil, approvalReadError(err)
+		return nil, err
 	}
-	defer tx.Rollback()
+	defer end()
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, approvalTransactionError(err)

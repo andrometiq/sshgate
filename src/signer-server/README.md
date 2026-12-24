@@ -332,6 +332,10 @@ line counts them as `damaged=`. Nobody can approve, claim or sign anything from
 such a record, and it keeps its place under the limits. To repair it, stop the
 signer and restore the database from a backup.
 
+The signer takes one new request of each machine at a time, so a machine that
+sends on many connections doesn't hold up the others. Its further requests wait,
+and after 5 seconds get `busy`; sending them again is safe.
+
 With `--ui`, operators and admins view and act on v2 records via
 handle-addressed `/ui/v2/request/{handle}` routes, inspect live approved
 requests on `GET /ui/live` (shown in the "Live approvals" section of

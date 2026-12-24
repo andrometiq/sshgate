@@ -82,6 +82,8 @@ type ApprovalV2Engine struct {
 	waiters              map[sqlitestore.V2Key]map[chan struct{}]struct{}
 	flushNudge           chan struct{}
 	writerAdmission      chan struct{}
+	submitTurnsMu        sync.Mutex
+	submitTurns          map[string]chan struct{} // by client; as many as there are clients
 	grantsMu             sync.Mutex
 	newest               map[approvalGrantOwner]sqlitestore.V2Key
 	grants               map[sqlitestore.V2Key]ap.Held
@@ -151,7 +153,8 @@ func NewApprovalV2Engine(c ApprovalV2Config) (*ApprovalV2Engine, error) {
 		assistContext: assistContext, assistCancel: assistCancel,
 		config: c, epoch: epoch, epochStart: c.Clock.Wall().UTC().Round(0), writerAdmission: make(chan struct{}, 1), commit: func(tx *sql.Tx) error { return tx.Commit() },
 		waiters: make(map[sqlitestore.V2Key]map[chan struct{}]struct{}), flushNudge: make(chan struct{}, 1),
-		newest: make(map[approvalGrantOwner]sqlitestore.V2Key), grants: make(map[sqlitestore.V2Key]ap.Held),
+		submitTurns: make(map[string]chan struct{}),
+		newest:      make(map[approvalGrantOwner]sqlitestore.V2Key), grants: make(map[sqlitestore.V2Key]ap.Held),
 	}, nil
 }
 
@@ -197,20 +200,57 @@ func (e *ApprovalV2Engine) view(rec ap.R1, now ap.Now) ap.Summary {
 	return ap.View(rec, now, e.epoch, e.config.Settings, e.grantLive(rec))
 }
 
+// begin starts a transaction when it is this caller's turn, first come first
+// served. SQLite itself lets those who wait for its lock in at random. end rolls
+// back what wasn't committed.
+func (e *ApprovalV2Engine) begin(ctx context.Context) (tx *sql.Tx, end func(), err error) {
+	select {
+	case e.writerAdmission <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, approvalReadError(ctx.Err())
+	}
+	tx, err = e.config.Store.BeginV2(ctx)
+	if err != nil {
+		<-e.writerAdmission
+		return nil, nil, approvalReadError(err)
+	}
+	return tx, func() { _ = tx.Rollback(); <-e.writerAdmission }, nil
+}
+
+// submitWait bounds how long a request waits for the others of its client.
+const submitWait = 5 * time.Second
+
+// submitTurn lets one request of each client in at a time, so that a client
+// with many connections takes no more turns at the database than any other. A
+// request whose turn doesn't come is answered busy, and nothing of it is stored.
+func (e *ApprovalV2Engine) submitTurn(ctx context.Context, client string) (end func(), err error) {
+	e.submitTurnsMu.Lock()
+	turn := e.submitTurns[client]
+	if turn == nil {
+		turn = make(chan struct{}, 1)
+		e.submitTurns[client] = turn
+	}
+	e.submitTurnsMu.Unlock()
+	timer := time.NewTimer(submitWait)
+	defer timer.Stop()
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, approvalReadError(ctx.Err())
+	case <-timer.C:
+		return nil, &ap.CodeError{Code: ap.CodeBusy}
+	}
+}
+
 // transact is the sole mutation path. Preparation resolves inputs using tx;
 // Apply owns Clock ordering, including Delete's exception. Effects follow COMMIT.
 func (e *ApprovalV2Engine) transact(ctx context.Context, key sqlitestore.V2Key, prepare func(*sql.Tx, *ap.R1, ap.Now) (ap.Command, ap.Inputs, error)) (ap.R1, ap.Answer, error) {
-	select {
-	case e.writerAdmission <- struct{}{}:
-		defer func() { <-e.writerAdmission }()
-	case <-ctx.Done():
-		return ap.R1{}, ap.Answer{}, approvalReadError(ctx.Err())
-	}
-	tx, err := e.config.Store.BeginV2(ctx)
+	tx, end, err := e.begin(ctx)
 	if err != nil {
-		return ap.R1{}, ap.Answer{}, approvalReadError(err)
+		return ap.R1{}, ap.Answer{}, err
 	}
-	defer tx.Rollback()
+	defer end()
 	row, readErr := e.config.Store.GetV2(ctx, tx, key)
 	if readErr != nil && !errors.Is(readErr, store.ErrNotFound) {
 		return ap.R1{}, ap.Answer{}, approvalTransactionError(readErr)
@@ -313,16 +353,33 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 		return ap.Summary{}, err
 	}
 	key := sqlitestore.V2Key{ClientID: client, SubPrincipal: sub, RequestID: draft.RequestID}
+	after, isNew, err := e.submit(ctx, key, draft)
+	if err != nil {
+		return ap.Summary{}, err
+	}
+	if isNew {
+		e.startAssist(key, after)
+	}
+	return e.view(after, e.now()), nil
+}
+
+func (e *ApprovalV2Engine) submit(ctx context.Context, key sqlitestore.V2Key, draft ap.ApprovalDraft) (after ap.R1, isNew bool, err error) {
+	client, sub := key.ClientID, key.SubPrincipal
+	end, err := e.submitTurn(ctx, client)
+	if err != nil {
+		return ap.R1{}, false, err
+	}
+	defer end()
 	// Reclamation is outside the admission transaction. Recheck all caps inside it.
 	if _, err := e.config.Store.ReadV2(ctx, key); errors.Is(err, store.ErrNotFound) {
 		if err := ap.CheckSubmitWindow(e.now().Wall, draft.SubmitNotAfter, ap.HostedSkew); err != nil {
-			return ap.Summary{}, err
+			return ap.R1{}, false, err
 		}
 		if err := e.reclaimForSubmit(ctx, client); err != nil {
-			return ap.Summary{}, err
+			return ap.R1{}, false, err
 		}
 	} else if err != nil {
-		return ap.Summary{}, approvalReadError(err)
+		return ap.R1{}, false, approvalReadError(err)
 	}
 	var recent []serverlist.Target
 	var open []serverlist.OpenRecord
@@ -330,11 +387,10 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 		// Before the transaction: a store with one connection can't read inside.
 		var err error
 		if recent, open, err = e.enrollmentHints(ctx); err != nil {
-			return ap.Summary{}, err
+			return ap.R1{}, false, err
 		}
 	}
-	isNew := false
-	after, _, err := e.transact(ctx, key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
+	after, _, err = e.transact(ctx, key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {
 		if err := e.checkCaller(ctx, tx); err != nil {
 			return nil, ap.Inputs{}, err
 		}
@@ -368,13 +424,7 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 		command.RequiredApprovals, command.AssistDeadline = e.config.RequiredApprovals, now.Wall.Add(e.config.AssistTimeout)
 		return command, ap.Inputs{}, nil
 	})
-	if err != nil {
-		return ap.Summary{}, err
-	}
-	if isNew {
-		e.startAssist(key, after)
-	}
-	return e.view(after, e.now()), nil
+	return after, isNew, err
 }
 
 // openRequestsSQL counts the open requests of both planes: all, and one client's.
@@ -393,19 +443,32 @@ const (
 // admit judges a client by its own share, not by the total: under it the client
 // is let in even when others, or a client added since, have filled the ceiling.
 func (e *ApprovalV2Engine) admit(ctx context.Context, tx *sql.Tx, client string) error {
-	var global, principal int64
-	err := tx.QueryRowContext(ctx, openRequestsSQL, client, client).Scan(&global, &principal)
-	if err != nil {
-		return approvalTransactionError(err)
-	}
-	if global >= 1000 || principal >= 100 {
-		return &ap.CodeError{Code: ap.CodeQueueFull}
+	if err := e.checkOpenLimits(ctx, tx, client); err != nil {
+		return err
 	}
 	room, err := e.rowRoom(ctx, tx, client)
 	if err != nil {
 		return err
 	}
 	if room.ownFull || room.ownRows {
+		return &ap.CodeError{Code: ap.CodeQueueFull}
+	}
+	return nil
+}
+
+const (
+	maxOpen          = 1000
+	maxOpenPerClient = 100
+)
+
+// checkOpenLimits refuses a new request while too many are open.
+func (e *ApprovalV2Engine) checkOpenLimits(ctx context.Context, tx *sql.Tx, client string) error {
+	var global, principal int64
+	err := tx.QueryRowContext(ctx, openRequestsSQL, client, client).Scan(&global, &principal)
+	if err != nil {
+		return approvalTransactionError(err)
+	}
+	if global >= maxOpen || principal >= maxOpenPerClient {
 		return &ap.CodeError{Code: ap.CodeQueueFull}
 	}
 	return nil

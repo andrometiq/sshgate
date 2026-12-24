@@ -189,6 +189,10 @@ lines omit dates; tagged releases carry ISO dates.
   the expiry of the others. It is skipped, logged once and counted (`damaged=` in
   the metrics line). Nothing can be approved or signed from it, and it still
   counts toward the limits.
+- **Hosted signer:** a machine that sends many requests at once, or thousands of
+  stored requests, no longer slow down the other machines. With 5000 stored
+  requests and one machine on 50 connections, another waited 3 to 5 s, or got
+  `busy`; now it waits about 0.1 s.
 
 ### Upgrade & Compatibility
 
