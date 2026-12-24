@@ -220,7 +220,6 @@ func TestServerListRemovalBeforePickup(t *testing.T) {
 }
 
 func TestServerListRemovalBeforePickupVerdict(t *testing.T) {
-	t.Skip("the agent reads verdict_class signer_unreachable, \"The signer could not be reached\", after a person changed the list")
 	s := newLocalSigner(t, "")
 	web := newMachine(t, "deploy")
 	l := newLogin(t, s)
@@ -253,7 +252,7 @@ func TestServerListEndsEarlierGrant(t *testing.T) {
 	l.has("web", "deploy", web)
 	a := l.agent("")
 	grant := a.start("request_grant", map[string]any{"alias": "web", "scope": "all", "duration_hours": 1, "reason": "a night of work"})
-	nextCard(t, s).requireCard(t, nextCard(t, s).button, "SERVER NAMES NOT CHECKED.").approve()
+	nextCard(t, s).requireCard(t, "✓ Approve all displayed commands (STANDING GRANT)", "SERVER NAMES NOT CHECKED.").approve()
 	if got := grant.wait(); got.failed {
 		t.Fatalf("the grant: %s", got.text)
 	}
@@ -285,7 +284,12 @@ func TestServerListEndsEarlierPoll(t *testing.T) {
 		eventually(t, "the audit writer", func() bool {
 			status, answer = s.machine("POST", "/v1/sign", map[string]any{"client_id": "laptop", "commands": []map[string]any{
 				{"server": "web", "cmd": "touch polled", "ttl_seconds": 60, "host_key_fp": web.fingerprints()[0]}}})
-			return status != http.StatusInternalServerError
+			// The v1 audit writer takes one entry at a time.
+			if status == http.StatusInternalServerError && strings.Contains(answer, "audit call") {
+				t.Logf("retrying POST /v1/sign after %d %s", status, strings.TrimSpace(answer))
+				return false
+			}
+			return true
 		})
 		var accepted struct {
 			ID string `json:"request_id"`

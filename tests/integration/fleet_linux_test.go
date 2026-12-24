@@ -661,7 +661,14 @@ func (l *login) agent(version string) *agent {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	l.t.Cleanup(func() { _ = session.Close() })
+	l.t.Cleanup(func() {
+		// End any tool call still waiting for approval so cleanup does not wait
+		// for its approval window.
+		if command.Process != nil {
+			_ = command.Process.Kill()
+		}
+		_ = session.Close()
+	})
 	return &agent{l.t, command, session}
 }
 

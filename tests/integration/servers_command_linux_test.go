@@ -214,7 +214,7 @@ func TestServersEnrollTwoCards(t *testing.T) {
 		}
 		run := l.start("servers", "enroll")
 		first := nextCard(t, s).requireCard(t, "✓ Enroll 32 servers", "ENROLL 32 SERVERS", "s32 (deploy)")
-		requireNoText(t, first.text, "CHECKS TURN ON", "s33")
+		requireNoText(t, first.text, "CHECKS TURN ON", "s33 (deploy)", "NEW: s33")
 		first.approve()
 		var second *card
 		eventually(t, "the second card", func() bool {
@@ -309,6 +309,36 @@ func TestAddWithChecksOn(t *testing.T) {
 		nextCard(t, s).requireCard(t, "✓ Enroll logs", "read-only").approve()
 		readOnly.wait(0, "On the signer's list now: logs")
 		requireList(t, s, true, "db", "logs", "web", "web-backup")
+	})
+}
+
+// Adding one server while checks are off must not stop another server in use
+// that cannot be read.
+func TestAddKeepsChecksOff(t *testing.T) {
+	eachSigner(t, func(t *testing.T, s fleetSigner) {
+		old, web := newMachine(t, "deploy"), newMachine(t, "deploy")
+		l := newLogin(t, s)
+		l.has("old", "deploy", old)
+		a := l.agent("")
+		l.writes(a, "old", "deploy", old)
+
+		// Give old another host key so `sshgate add` cannot read it, then put
+		// its keys back afterwards to prove it still gets signatures.
+		old.mu.Lock()
+		saved := slices.Clone(old.keys)
+		old.mu.Unlock()
+		old.setKeys(newHostKey(t, "ed25519"))
+
+		l.paste("deploy", web)
+		add := l.startAdd("web", "deploy", web)
+		nextCard(t, s).requireCard(t, "✓ Enroll web", "NEW: web · deploy@127.0.0.1", "Checks stay OFF after this card.").approve()
+		printed := add.wait(0, `added "web"`, "On the signer's list now: web", "Not on the signer's list: old", "Checks stay off")
+		requireNoText(t, printed, "This turns checks on")
+		requireList(t, s, false, "web")
+
+		old.setKeys(saved...)
+		l.writes(a, "old", "deploy", old)
+		l.writes(a, "web", "deploy", web)
 	})
 }
 

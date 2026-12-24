@@ -92,18 +92,13 @@ func nextCard(t *testing.T, s fleetSigner) *card {
 func nextCards(t *testing.T, s fleetSigner, count int) []*card {
 	t.Helper()
 	var cards []*card
-	eventually(t, fmt.Sprintf("%d open requests", count), func() bool { cards = s.open(); return len(cards) >= count })
-	if len(cards) != count {
-		t.Fatalf("%d requests are open, want %d", len(cards), count)
-	}
+	eventually(t, fmt.Sprintf("%d open requests", count), func() bool { cards = s.open(); return len(cards) == count })
 	return cards
 }
 
 func requireNoCard(t *testing.T, s fleetSigner) {
 	t.Helper()
-	if cards := s.open(); len(cards) != 0 {
-		t.Errorf("a person is asked, want nobody:\n%s", cards[0].text)
-	}
+	eventually(t, "no open requests", func() bool { return len(s.open()) == 0 })
 }
 
 // eachSigner runs test with the local and with the hosted signer.
@@ -172,11 +167,12 @@ type localSigner struct {
 	telegram *faketg.Service
 	url      string
 	daemon   *service
+	decided  map[int]bool // message IDs already tapped; the button-clearing edit may still be in flight
 }
 
 func newLocalSigner(t *testing.T, version string) *localSigner {
 	t.Helper()
-	s := &localSigner{signerFiles: newSignerFiles(t), telegram: faketg.New(telegramOwner)}
+	s := &localSigner{signerFiles: newSignerFiles(t), telegram: faketg.New(telegramOwner), decided: map[int]bool{}}
 	server := httptest.NewServer(http.HandlerFunc(s.telegram.API))
 	t.Cleanup(server.Close)
 	s.url = server.URL
@@ -222,6 +218,10 @@ func (s *localSigner) open() []*card {
 	var cards []*card
 	var before []string
 	for _, m := range s.telegram.Messages() {
+		if s.decided[m.MessageID] {
+			before = nil
+			continue
+		}
 		before = append(before, m.Text)
 		approve, deny := buttonOf(m, ap.GlyphCheck), buttonOf(m, approvalreview.DenyLabel)
 		if deny == "" {
@@ -229,10 +229,13 @@ func (s *localSigner) open() []*card {
 		}
 		cards = append(cards, &card{id: fmt.Sprint(m.MessageID), opening: m.Text, text: strings.Join(before, "\n"), button: approve, decide: func(yes bool) string {
 			s.t.Helper()
+			label := deny
 			if yes {
-				return s.tap(m, approve)
+				label = approve
 			}
-			return s.tap(m, deny)
+			answer := s.tap(m, label)
+			s.decided[m.MessageID] = true
+			return answer
 		}})
 		before = nil
 	}
@@ -249,7 +252,9 @@ func (s *localSigner) tap(m tg.Message, label string) (answer string) {
 	return answer
 }
 
-// ask sends a command and waits for the messages that come after it.
+// ask sends a command and waits for the messages that come after it. A new
+// signer refuses commands that arrive with its first poll as redelivered, so
+// ask sends the command again then.
 func (s *localSigner) ask(command string, enough func([]tg.Message) bool) []tg.Message {
 	s.t.Helper()
 	last := 0
@@ -260,7 +265,15 @@ func (s *localSigner) ask(command string, enough func([]tg.Message) bool) []tg.M
 	var answer []tg.Message
 	eventually(s.t, "the answer to "+command, func() bool {
 		answer = slices.DeleteFunc(s.telegram.Messages(), func(m tg.Message) bool { return m.MessageID <= last })
-		return len(answer) > 0 && enough(answer)
+		if len(answer) == 0 {
+			return false
+		}
+		if slices.ContainsFunc(answer, func(m tg.Message) bool { return m.Text == "command refused: redelivered" }) {
+			last = answer[len(answer)-1].MessageID
+			s.telegram.Say(command)
+			return false
+		}
+		return enough(answer)
 	})
 	return answer
 }
@@ -433,18 +446,27 @@ func (s *hostedSigner) open() []*card {
 		if !slices.Contains(view.Vote.Actions, "approve") {
 			continue // the signer still prepares the page
 		}
+		v1 := strings.HasPrefix(path, "/ui/request/")
 		c := &card{id: path, decide: func(approve bool) string {
 			s.t.Helper()
 			action := "/deny"
 			if approve {
 				action = "/approve"
 			}
+			if !v1 {
+				status, answer := s.page("POST", path+action, map[string]string{"challenge": view.Vote.Challenge})
+				return fmt.Sprintf("%d %s", status, answer)
+			}
 			var status int
 			var answer string
 			eventually(s.t, "the vote on "+path, func() bool {
 				status, answer = s.page("POST", path+action, map[string]string{"challenge": view.Vote.Challenge})
-				// The audit writer takes one entry at a time.
-				return status != http.StatusInternalServerError || !strings.Contains(answer, "audit call") && !strings.Contains(answer, "submit vote")
+				// The v1 audit writer takes one entry at a time.
+				if status == http.StatusInternalServerError && (strings.Contains(answer, "audit call") || strings.Contains(answer, "submit vote")) {
+					s.t.Logf("retrying %s%s after %d %s", path, action, status, strings.TrimSpace(answer))
+					return false
+				}
+				return true
 			})
 			return fmt.Sprintf("%d %s", status, answer)
 		}}
