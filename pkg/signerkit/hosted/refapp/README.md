@@ -49,6 +49,9 @@ show the outcome, because an approved enrollment can still have changed nothing.
 The review ends with the plan's `closing` lines under "From the signer", after
 the model's text.
 
+Pages hide elements with the `hidden` attribute only. `app.css` makes it beat every
+class that sets `display`; don't override that rule.
+
 Run `make test-refapp-js` for the browser adapter and page tests. They use a DOM
 stub that rejects HTML insertion and a same-origin fetch stub; no network is used.
 

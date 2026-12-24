@@ -183,6 +183,8 @@ lines omit dates; tagged releases carry ISO dates.
 
 - **Hosted signer:** a `/v1/sign` request, or a vote on one, that arrives while
   another audit line is being written waits for its turn, up to 5 s. It got a 500.
+- **Hosted pages:** buttons that don't apply, such as the admin's Cancel on an
+  operator's page, are hidden. They showed, though the signer refused them.
 
 ### Upgrade & Compatibility
 
