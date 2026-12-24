@@ -118,6 +118,9 @@ func TestServerReportEndsWithItsEntry(t *testing.T) {
 		t.Helper()
 		_, reports, err := ReadServerReports(path)
 		if err != nil || len(reports) != len(servers) {
+			if err == nil && len(reports) > len(servers) {
+				t.Fatalf("MUTATION-EFFECT report-survives-removal\n%s: %+v", step, reports)
+			}
 			t.Fatalf("%s: %+v, %v", step, reports, err)
 		}
 		for i, s := range servers {

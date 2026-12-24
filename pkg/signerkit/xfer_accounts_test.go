@@ -131,6 +131,31 @@ func TestTransferDigestUnchanged(t *testing.T) {
 	}
 }
 
+// Identical transfer keys for two accounts must still have different digests.
+func TestTransferDigestCoversAccount(t *testing.T) {
+	t.Parallel()
+	box, id := keyPair(1)
+	entry := xferEntry{label: "web-1", boxPub: box, idPub: id, addedAt: "2026-01-02T03:04:05Z"}
+	r := &XferRegistry{
+		servers: map[string]xferEntry{},
+		accounts: map[serverlist.XferSlot]xferEntry{
+			{Fingerprint: "fp-1", Account: "deploy"}: entry,
+			{Fingerprint: "fp-1", Account: "root"}:   entry,
+		},
+	}
+	deploy, err := r.pickLocked(serverlist.List{}, ap.RouteSnapshot{TrustedHostFingerprint: "fp-1", ResolvedUser: "deploy"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := r.pickLocked(serverlist.List{}, ap.RouteSnapshot{TrustedHostFingerprint: "fp-1", ResolvedUser: "root"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deploy.EntryDigest == root.EntryDigest {
+		t.Fatalf("MUTATION-EFFECT keys-digest-omits-account\nsame digest %s for deploy and root", deploy.EntryDigest)
+	}
+}
+
 // transferAs is a transfer from web-1's host as that account to db-1 as deploy.
 func (h *listHarness) transferAs(n int, alias, account string) ap.ApprovalDraft {
 	d := h.transfer(n)
@@ -188,7 +213,7 @@ func TestTransferPicksPairOfAccount(t *testing.T) {
 				}
 				if c.keys == 0 {
 					if _, err := h.engine().Submit(t.Context(), st.PrincipalA, h.transferAs(1, alias, c.account)); err == nil {
-						t.Fatal("accepted")
+						t.Fatal("MUTATION-EFFECT keys-transfer-fallback-while-on\naccepted")
 					}
 					return
 				}
@@ -303,7 +328,7 @@ func TestOlderTransferEndsWhenKeysChange(t *testing.T) {
 				h.registerBothAs("")
 				h.service = h.withoutRuntime(func() { change(h) })
 				if got := h.answered(h.olderRequests()["transfer"]); !strings.Contains(got, saysKeys) || h.signer.calls != 0 {
-					t.Fatalf("%s, %d signatures", got, h.signer.calls)
+					t.Fatalf("MUTATION-EFFECT keys-older-transfer-allows-known-account\n%s, %d signatures", got, h.signer.calls)
 				}
 			})
 		})
@@ -327,14 +352,25 @@ func TestOlderTransferEndsWhenKeysChange(t *testing.T) {
 	t.Run("an account is known on arrival", func(t *testing.T) {
 		withList(t, false, []ap.ServerEntry{dbServer}, func(t *testing.T, h *listHarness) {
 			h.registerBothAs("")
-			if got := h.answered(h.olderRequests()["transfer"]); !strings.Contains(got, saysTooOld) {
-				t.Fatal(got)
+			checkRefused := func() {
+				t.Helper()
+				got, done := h.frame(h.olderRequests()["transfer"])
+				select {
+				case err := <-done:
+					h.must(err)
+					if !strings.Contains(got.String(), saysTooOld) {
+						t.Fatalf("MUTATION-EFFECT keys-older-transfer-allows-known-account\n%s", got)
+					}
+				default:
+					h.tapOlder(ap.VoteDeny)
+					<-done
+					t.Fatal("MUTATION-EFFECT keys-older-transfer-allows-known-account\nolder transfer reached a card while an account is known")
+				}
 			}
+			checkRefused()
 			h.save(false)
 			h.hold(webServer, "root", 5)
-			if got := h.answered(h.olderRequests()["transfer"]); !strings.Contains(got, saysTooOld) {
-				t.Fatal(got)
-			}
+			checkRefused()
 		})
 	})
 }

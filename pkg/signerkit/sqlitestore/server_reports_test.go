@@ -66,7 +66,7 @@ func TestServerReportsFollowTheList(t *testing.T) {
 	saveList(t, db, gone, "alice", at)
 	saveList(t, db, both, "alice", at)
 	if _, reports := readReports(t, path); len(reports) != 1 || reports[0].Fingerprint != listFP("c") {
-		t.Fatalf("after a removal and a new enrollment: %+v", reports)
+		t.Fatalf("MUTATION-EFFECT report-survives-removal\nafter a removal and a new enrollment: %+v", reports)
 	}
 	moved := listOf(true, both.Entries[0], both.Entries[1])
 	moved.Entries[0].Host = "203.0.113.8"
@@ -183,6 +183,6 @@ func TestRevokeDeletesReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, reports := readReports(t, path); !reflect.DeepEqual(reports, []serverlist.Report{kept}) {
-		t.Errorf("after the revoke: %+v", reports)
+		t.Errorf("MUTATION-EFFECT report-survives-revoke\nafter the revoke: %+v", reports)
 	}
 }

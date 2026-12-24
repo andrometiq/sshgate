@@ -421,8 +421,8 @@
     "name": "adml-clear-blank",
     "package": "./src/signer-server/cmd/sshgate-signer-server",
     "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
-    "old": "if (f.Name == \"bootstrap-admin\" || f.Name == \"bootstrap-operator\" || f.Name == \"clear-totp-lock\") && strings.TrimSpace(f.Value.String()) == \"\" && blankBootstrapFlag == \"\" {",
-    "new": "if (f.Name == \"bootstrap-admin\" || f.Name == \"bootstrap-operator\") && strings.TrimSpace(f.Value.String()) == \"\" && blankBootstrapFlag == \"\" {",
+    "old": "\"bootstrap-admin\": \"account\", \"bootstrap-operator\": \"account\", \"clear-totp-lock\": \"account\",",
+    "new": "\"bootstrap-admin\": \"account\", \"bootstrap-operator\": \"account\",",
     "red": [
       {
         "test": "TestClearTOTPLockRefusals/blank",

@@ -4,8 +4,8 @@
     "name": "lst-mismatch-skipped-for-removal",
     "package": "./src/serverlist",
     "file": "src/serverlist/lookup.go",
-    "old": "\t\tcase takenByAnother(l, t.Name, entries):",
-    "new": "\t\tcase takenByAnother(l, t.Name, entries) && !t.RemovesGate:",
+    "old": "\totherName = takenByAnother(l, t.Name, entries)",
+    "new": "\totherName = takenByAnother(l, t.Name, entries) && !t.RemovesGate",
     "red": [
       {
         "test": "TestLookupMismatchBeatsRemoval/unlisted_server",
@@ -108,8 +108,8 @@
     "name": "lst-transfer-skips-dest",
     "package": "./src/serverlist",
     "file": "src/serverlist/lookup.go",
-    "old": "\t\tout = append(out,\n\t\t\trouteTarget(1, transfer.Source.Target, ap.TransferVerbPrefix, pickup),\n\t\t\trouteTarget(2, transfer.Destination.Target, ap.TransferVerbPrefix, pickup))",
-    "new": "\t\tout = append(out,\n\t\t\trouteTarget(1, transfer.Source.Target, ap.TransferVerbPrefix, pickup))",
+    "old": "\t\tfor i, end := range []ap.TransferEndpoint{transfer.Source, transfer.Destination} {",
+    "new": "\t\tfor i, end := range []ap.TransferEndpoint{transfer.Source} {",
     "red": [
       {
         "test": "TestTargets",
@@ -208,8 +208,8 @@
     "name": "lst-enroll-same-effect-ignores-checks",
     "package": "./src/serverlist",
     "file": "src/serverlist/enroll.go",
-    "old": "\ta, errA := ap.Canonical(decided{card.Servers, card.TurnOn, card.Checks})\n\tb, errB := ap.Canonical(decided{now.Servers, now.TurnOn, now.Checks})",
-    "new": "\ta, errA := ap.Canonical(decided{card.Servers, card.TurnOn, \"\"})\n\tb, errB := ap.Canonical(decided{now.Servers, now.TurnOn, \"\"})",
+    "old": "\t\treturn ap.Canonical(decided{servers, c.TurnOn, c.Checks})",
+    "new": "\t\treturn ap.Canonical(decided{servers, c.TurnOn, \"\"})",
     "red": [
       {
         "test": "TestSameEffect",
@@ -228,8 +228,8 @@
     "name": "lst-enroll-stops-misses-misnamed",
     "package": "./src/serverlist",
     "file": "src/serverlist/enroll.go",
-    "old": "\t\tcase takenByAnother(after, t.Name, entries):",
-    "new": "\t\tcase false && takenByAnother(after, t.Name, entries):",
+    "old": "\t\tcase mismatched:",
+    "new": "\t\tcase false && mismatched:",
     "red": [
       {
         "test": "TestEnrollTurnOnNamesWhatIsMisnamed",
@@ -388,19 +388,39 @@
     "name": "lst-card-marks-xfer-changed-no-change",
     "package": "./src/approvalreview",
     "file": "src/approvalreview/enroll.go",
-    "old": "\tcase e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == \"\" && len(changesKeysOf(e, all)) == 0:",
+    "old": "\tcase e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == \"\" && len(e.Effect.XferForgets) == 0:",
     "new": "\tcase e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == \"\":",
     "red": [
       {
-        "test": "TestEnrollNamesChangedXferKeys/the_same_with_both_on_the_card",
+        "test": "TestEnrollSaysWhatHappensToXferKeys/own_ones_are_settled,_another_goes",
         "markers": [
           "card-marks-xfer-changed-no-change"
         ]
       }
     ],
     "green": [
-      "TestEnrollNamesChangedXferKeys/a_listed_server_loses_its_keys",
+      "TestEnrollSaysWhatHappensToXferKeys/own_ones_are_settled",
       "TestEnrollCardRemovedKeys"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-enroll-takes-other-account",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/xferkeys.go",
+    "old": "\treturn was.Account == line.Account, was.Account != line.Account",
+    "new": "\treturn true, false",
+    "red": [
+      {
+        "test": "TestEnrollOtherAccountDropsTheOldKeys",
+        "markers": [
+          "keys-enroll-takes-other-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollClone",
+      "TestLookupSeesTransferKeys"
     ]
   },
   {
@@ -408,8 +428,8 @@
     "name": "lst-keys-account-change-keeps-old",
     "package": "./src/serverlist",
     "file": "src/serverlist/xferkeys.go",
-    "old": "\tcase own && same && x.before[i].Account != line.Account:",
-    "new": "\tcase false && own && same && x.before[i].Account != line.Account:",
+    "old": "\t\te.XferForgets = append(e.XferForgets, fp)",
+    "new": "\t\t_ = fp",
     "red": [
       {
         "test": "TestEnrollOtherAccountDropsTheOldKeys",
@@ -419,60 +439,60 @@
       }
     ],
     "green": [
-      "TestEnrollSecondAccountBringsKeys",
-      "TestEnrollLeavesAThirdServerSettled"
+      "TestEnrollClone",
+      "TestLookupSeesTransferKeys"
     ]
   },
   {
     "id": "P-LST-KEYS",
-    "name": "lst-keys-allows-split-on-other-server",
-    "package": "./src/serverlist",
-    "file": "src/serverlist/xferkeys.go",
-    "old": "\t\tif cause >= 0 && split && (changed || at >= 0) {",
-    "new": "\t\tif cause >= 0 && split && (false && changed || at >= 0) {",
+    "name": "lst-keys-transfer-fallback-while-on",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/xferregistry.go",
+    "old": "\tif _, own := r.entryLocked(fp, account); !own && !checked {",
+    "new": "\tif _, own := r.entryLocked(fp, account); !own {",
     "red": [
       {
-        "test": "TestEnrollLineConflicts/replaces_half_of_the_keys_of_a_server_that_is_not_on_the_card",
+        "test": "TestTransferPicksPairOfAccount/on,_no_own_pair",
         "markers": [
-          "keys-allows-split-on-other-server"
-        ]
-      },
-      {
-        "test": "TestEnrollLineConflicts/drops_half_of_them",
-        "markers": [
-          "keys-allows-split-on-other-server"
-        ]
-      },
-      {
-        "test": "TestEnrollLineConflicts/gives_it_keys_under_half_of_its_host_keys",
-        "markers": [
-          "keys-allows-split-on-other-server"
+          "keys-transfer-fallback-while-on"
         ]
       }
     ],
     "green": [
-      "TestEnrollLineConflicts/one_line_replaces_half_of_the_other's_keys",
-      "TestEnrollSecondAccountBringsKeys"
+      "TestTransferPicksPairOfAccount/off,_no_own_pair",
+      "TestTransferPicksPairOfAccount/on,_own_pair"
     ]
   },
   {
     "id": "P-LST-KEYS",
-    "name": "lst-keys-register-one-fp-only",
+    "name": "lst-keys-older-transfer-allows-known-account",
     "package": "./pkg/signerkit",
     "file": "pkg/signerkit/daemon.go",
-    "old": "\t\tfingerprints = serverlist.Fingerprints(servers.list, req.HostFP)",
-    "new": "\t\t_ = serverlist.Fingerprints(servers.list, req.HostFP)",
+    "old": "\tif r.accountKnownLocked(l, req.SrcFP) || r.accountKnownLocked(l, req.DestFP) {",
+    "new": "\tif false && (r.accountKnownLocked(l, req.SrcFP) || r.accountKnownLocked(l, req.DestFP)) {",
     "red": [
       {
-        "test": "TestRegisterWritesEveryFingerprint",
+        "test": "TestOlderTransferEndsWhenKeysChange/an_account_is_known_on_arrival",
         "markers": [
-          "keys-register-one-fp-only"
+          "keys-older-transfer-allows-known-account"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/an_account_is_known,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/it_is_listed,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
         ]
       }
     ],
     "green": [
-      "TestRegisterRefusedAfterRemoval",
-      "TestRegisterLabelFromList"
+      "TestOlderTransferEndsWhenKeysChange/the_same_pairs",
+      "TestOlderTransferEndsWhenKeysChange/another_pair,_before_signing"
     ]
   },
   {
@@ -480,8 +500,8 @@
     "name": "lst-keys-register-skips-overtaken",
     "package": "./pkg/signerkit",
     "file": "pkg/signerkit/daemon.go",
-    "old": "\terr = d.ServerList.While(servers.check, servers.targets, func() error { return d.XferRegistry.registerAll(entries, nil, asShown) })",
-    "new": "\terr = d.ServerList.While(servers.check, servers.targets, func() error { return d.XferRegistry.RegisterAll(entries, nil) })",
+    "old": "\t\treturn d.XferRegistry.change(func() (map[serverlist.XferSlot]serverlist.XferKeys, error) { return shown.Saved(), asShownLocked() })",
+    "new": "\t\treturn d.XferRegistry.change(func() (map[serverlist.XferSlot]serverlist.XferKeys, error) { return shown.Saved(), nil })",
     "red": [
       {
         "test": "TestRegisterHoldsBeforeSaving/on",
@@ -509,11 +529,91 @@
   },
   {
     "id": "P-LST-KEYS",
+    "name": "lst-keys-digest-omits-account",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/xferregistry.go",
+    "old": "\t\t}{account, out.Note, e.onDisk()}",
+    "new": "\t\t}{\"\", out.Note, e.onDisk()}",
+    "red": [
+      {
+        "test": "TestTransferDigestCoversAccount",
+        "markers": [
+          "keys-digest-omits-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestTransferDigestUnchanged",
+      "TestXferRegistryBothLists"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-register-one-fp-only",
+    "package": "./pkg/signerkit",
+    "file": "src/serverlist/xferkeys.go",
+    "old": "\t\tline.Name, line.Fingerprints = was.Name, was.Fingerprints",
+    "new": "\t\tline.Name = was.Name",
+    "red": [
+      {
+        "test": "TestRegisterWritesEveryFingerprint",
+        "markers": [
+          "keys-register-one-fp-only"
+        ]
+      }
+    ],
+    "green": [
+      "TestRegisterRefusedAfterRemoval",
+      "TestRegisterLabelFromList"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-rotate-sends-servers-account",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/xfer.go",
+    "old": "\tif route.Account != \"\" {\n\t\troute.Account = out.Account\n\t}",
+    "new": "\tif route.Account != \"\" {\n\t\tif e, lookErr := lookupServer(root, alias); lookErr == nil {\n\t\t\troute.Account = e.User\n\t\t}\n\t}",
+    "red": [
+      {
+        "test": "TestXferRotateSendsLoginAccount",
+        "markers": [
+          "keys-rotate-sends-servers-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestXferRegister_HappyPath",
+      "TestXferRotateLookupFirst"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
+    "name": "lst-keys-rotate-changes-before-lookup",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/xfer.go",
+    "old": "\troute, err := planXferKeys(context.Background(), cfg, alias, in.User)\n\tif err != nil {\n\t\tfmt.Fprintf(os.Stderr, \"sshgate xfer-rotate: %v\\nNo key was changed.\\n\", err)\n\t\treturn 1\n\t}\n\tout, err := rotateXferKeysFn(context.Background(), cfg, in)\n\tif err != nil {\n\t\tfmt.Fprintf(os.Stderr, \"sshgate xfer-rotate: %v\\n\", err)\n\t\tif errors.Is(err, tools.ErrProvisionBusy) {\n\t\t\treturn 75\n\t\t}\n\t\treturn 1\n\t}",
+    "new": "\tout, err := rotateXferKeysFn(context.Background(), cfg, in)\n\tif err != nil {\n\t\tfmt.Fprintf(os.Stderr, \"sshgate xfer-rotate: %v\\n\", err)\n\t\tif errors.Is(err, tools.ErrProvisionBusy) {\n\t\t\treturn 75\n\t\t}\n\t\treturn 1\n\t}\n\troute, err := planXferKeys(context.Background(), cfg, alias, in.User)\n\tif err != nil {\n\t\tfmt.Fprintf(os.Stderr, \"sshgate xfer-rotate: %v\\nNo key was changed.\\n\", err)\n\t\treturn 1\n\t}",
+    "red": [
+      {
+        "test": "TestXferRotateLookupFirst",
+        "markers": [
+          "keys-rotate-changes-before-lookup"
+        ]
+      }
+    ],
+    "green": [
+      "TestXferRegister_HappyPath",
+      "TestXferRotateSendsLoginAccount"
+    ]
+  },
+  {
+    "id": "P-LST-KEYS",
     "name": "lst-keys-replaced-ignores-idpub",
     "package": "./pkg/signerkit",
-    "file": "pkg/signerkit/daemon.go",
-    "old": "\t\tif !ok || was.BoxPub == e.BoxPub && was.IDPub == e.IDPub {",
-    "new": "\t\tif !ok || was.BoxPub == e.BoxPub {",
+    "file": "src/serverlist/xferkeys.go",
+    "old": "func (k XferKeys) samePair(o XferKeys) bool { return k.BoxPub == o.BoxPub && k.IDPub == o.IDPub }",
+    "new": "func (k XferKeys) samePair(o XferKeys) bool { return k.BoxPub == o.BoxPub }",
     "red": [
       {
         "test": "TestRegisterReplacedDetectsIDPubOnlyChange",
@@ -532,11 +632,11 @@
     "name": "lst-keys-register-all-mutates-on-fail",
     "package": "./pkg/signerkit",
     "file": "pkg/signerkit/xferregistry.go",
-    "old": "\tvar uncertain *uncertainWriteError\n\tif err == nil || errors.As(err, &uncertain) {\n\t\tr.servers = servers\n\t}",
-    "new": "\tvar uncertain *uncertainWriteError\n\t_ = uncertain\n\tr.servers = servers",
+    "old": "\tvar uncertain *uncertainWriteError\n\tif err == nil || errors.As(err, &uncertain) {\n\t\tr.servers, r.accounts = servers, accounts\n\t}",
+    "new": "\tvar uncertain *uncertainWriteError\n\t_ = uncertain\n\tr.servers, r.accounts = servers, accounts",
     "red": [
       {
-        "test": "TestRegisterAllFailureKeepsMemory",
+        "test": "TestXferRegistryFailureKeepsMemory",
         "markers": [
           "keys-register-all-mutates-on-fail"
         ]
@@ -880,6 +980,25 @@
     ]
   },
   {
+    "id": "P-LST-HOSTED",
+    "name": "lst-hosted-vote-after-revoke",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/machine_clients.go",
+    "old": "RequireNotRevokedTx(ctx, tx, client); errors.Is(err, store.ErrClientRevoked) {\n\t\treturn err\n",
+    "new": "RequireNotRevokedTx(ctx, tx, client); errors.Is(err, store.ErrClientRevoked) {\n\t\treturn nil\n",
+    "red": [
+      {
+        "test": "TestVoteAfterRevoke",
+        "markers": [
+          "enroll-vote-after-revoke"
+        ]
+      }
+    ],
+    "green": [
+      "TestEnrollCardSaysWhatEnds"
+    ]
+  },
+  {
     "id": "P-LST-CLIENT",
     "name": "lst-client-printed-key-claims-listed",
     "package": "./src/mcp/tools",
@@ -1003,6 +1122,215 @@
     "green": [
       "TestAsyncRefusalHint",
       "TestRevokeGuideNamesList"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-skips-unreported",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "\tif last.At.IsZero() {\n\t\treturn \"never reported\"\n\t}",
+    "new": "\tif last.At.IsZero() {\n\t\treturn \"\"\n\t}",
+    "red": [
+      {
+        "test": "TestDestroyOldForce",
+        "markers": [
+          "destroy-old-skips-unreported"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldChecksReportedReadOnly",
+      "TestDestroyOldNothingChecked/no_list"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-accepts-before-switch",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "\tcase last.At.Unix() <= since.Unix():",
+    "new": "\tcase false && last.At.Unix() <= since.Unix():",
+    "red": [
+      {
+        "test": "TestDestroyOldTimeEdge",
+        "markers": [
+          "destroy-old-accepts-before-switch"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldChecksReportedReadOnly",
+      "TestDestroyOldForce"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-accepts-without-new-key",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "\tcase !accepts:",
+    "new": "\tcase false && !accepts:",
+    "red": [
+      {
+        "test": "TestDestroyOldTimeEdge",
+        "markers": [
+          "destroy-old-accepts-without-new-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldForce",
+      "TestDestroyOldNothingChecked/no_list"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-skips-reported-readonly",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "\t\tif e.ReadOnly && !slices.ContainsFunc(reports, func(r serverlist.Report) bool { return isAbout(r, e) }) {",
+    "new": "\t\tif e.ReadOnly {",
+    "red": [
+      {
+        "test": "TestDestroyOldChecksReportedReadOnly",
+        "markers": [
+          "destroy-old-not-stopped"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldTimeEdge",
+      "TestDestroyOldListsUnreported"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-destroy-nothing-checked-ok",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/rotation_files_destroy.go",
+    "old": "func nothingChecked(cause error) error { return fmt.Errorf(\"Nothing was checked: %w.\", cause) }",
+    "new": "func nothingChecked(cause error) error { _ = cause; return nil }",
+    "red": [
+      {
+        "test": "TestDestroyOldNothingChecked/no_list",
+        "markers": [
+          "destroy-old-not-stopped"
+        ]
+      },
+      {
+        "test": "TestDestroyOldNothingChecked/only_read-only",
+        "markers": [
+          "destroy-old-not-stopped"
+        ]
+      },
+      {
+        "test": "TestDestroyOldNothingChecked/unreadable",
+        "markers": [
+          "destroy-old-not-stopped"
+        ]
+      }
+    ],
+    "green": [
+      "TestDestroyOldListsUnreported",
+      "TestDestroyOldChecksReportedReadOnly"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-local-survives-removal",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/server_reports.go",
+    "old": "\treturn r.Account == s.Account && slices.Contains(s.Fingerprints, r.Fingerprint) && r.EnrolledAt.Equal(s.EnrolledAt)",
+    "new": "\treturn r.Account == s.Account && slices.Contains(s.Fingerprints, r.Fingerprint)",
+    "red": [
+      {
+        "test": "TestServerReportEndsWithItsEntry",
+        "markers": [
+          "report-survives-removal"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerReportStoredApart",
+      "TestServerReportUnlisted"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-hosted-survives-removal",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/migration13.go",
+    "old": " reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account),\n FOREIGN KEY (fingerprint, account) REFERENCES server_host_keys(fingerprint, account) ON DELETE CASCADE);",
+    "new": " reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account));",
+    "red": [
+      {
+        "test": "TestServerReportsFollowTheList",
+        "markers": [
+          "report-survives-removal"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerReportsNeedAUsableList"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-hosted-revoked-client",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_handlers.go",
+    "old": "if err := s.recheckCaller(r.Context()); err != nil {",
+    "new": "if err := s.recheckCaller(r.Context()); false {",
+    "red": [
+      {
+        "test": "TestServerReportUnlisted",
+        "markers": [
+          "report-client-not-signed-in"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerReportStoredApart"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-root-touches-database",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/untouched.go",
+    "old": "\t\tdsn += \"&immutable=1\"",
+    "new": "\t\t_ = inUse",
+    "red": [
+      {
+        "test": "TestReadServerReportsLeavesNoTrace/stopped",
+        "markers": [
+          "root-touches-database"
+        ]
+      }
+    ],
+    "green": [
+      "TestReadServerReportsLeavesNoTrace/running",
+      "TestReadServerReportsLeavesNoTrace/killed"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-survives-revoke",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "`DELETE FROM server_reports WHERE reported_by = ?`",
+    "new": "`DELETE FROM server_reports WHERE reported_by = ? AND 0`",
+    "red": [
+      {
+        "test": "TestRevokeDeletesReports",
+        "markers": [
+          "report-survives-revoke"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerReportsFollowTheList"
     ]
   }
 ]

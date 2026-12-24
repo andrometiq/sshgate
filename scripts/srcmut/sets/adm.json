@@ -23,7 +23,7 @@
     "name": "blank-flag-falls-through",
     "package": "./src/signer-server/cmd/sshgate-signer-server",
     "file": "src/signer-server/cmd/sshgate-signer-server/main.go",
-    "old": "if blankBootstrapFlag != \"\" {",
+    "old": "if blankFlag != \"\" {",
     "new": "if false {",
     "red": [
       {

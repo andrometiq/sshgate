@@ -130,6 +130,6 @@ func TestServerReportUnlisted(t *testing.T) {
 	}
 	requirePlain401(t, f.report(t, "00000000000000bb", "web-2"))
 	if after := f.reports(t); len(after) != 0 {
-		t.Errorf("a revoked client stored %q", after)
+		t.Errorf("MUTATION-EFFECT report-client-not-signed-in\na revoked client stored %q", after)
 	}
 }

@@ -197,9 +197,6 @@ func TestEnrollLineConflicts(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			card, after, err := Enroll(c.l, c.req, c.keys, nil, nil)
-			if err == nil && strings.Contains(c.want, "would not have the same transfer keys") {
-				t.Fatalf("MUTATION-EFFECT keys-allows-split-on-other-server\naccepted split transfer keys for %s", c.name)
-			}
 			if msg := wantRefusal(t, err, ap.RefusalEnroll); !strings.HasPrefix(msg, "enroll_refused: "+c.want) {
 				t.Errorf("got %q, want %q", msg, c.want)
 			}
@@ -728,7 +725,11 @@ func TestEnrollOtherAccountDropsTheOldKeys(t *testing.T) {
 	there := store{early(1): pair("web", 1), early(2): pair("web", 1), early(9): other, of("deploy", 1): old}
 	now := server("web", "www", 1, 2)
 	card, after := mustEnroll(t, listOf(t, server("web", "deploy", 1, 2)), request(now), there.keys)
-	if got, want := SavedKeys(card), (map[XferSlot]XferKeys{early(1): {}, early(2): {}}); !reflect.DeepEqual(got, want) {
+	got := SavedKeys(card)
+	if got[of("www", 1)] != (XferKeys{}) || got[of("www", 2)] != (XferKeys{}) {
+		t.Fatalf("MUTATION-EFFECT keys-enroll-takes-other-account\nsaves %v", got)
+	}
+	if want := (map[XferSlot]XferKeys{early(1): {}, early(2): {}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("MUTATION-EFFECT keys-account-change-keeps-old\nsaves %v, want %v", got, want)
 	}
 	there.save(card)

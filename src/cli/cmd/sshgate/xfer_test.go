@@ -404,6 +404,7 @@ func TestXferRotateSendsLoginAccount(t *testing.T) {
 		"prod": {Host: "h", Port: 22, User: "u", AddedAt: time.Now(), Fingerprint: "SHA256:prodfp"},
 	})
 	box, id := freshXferLines(t)
+	marked := false
 	for command, want := range map[string]sign.RegisterXferKeyReq{
 		"xfer-rotate prod":        {Account: "u", Label: "prod"},
 		"xfer-rotate prod root@h": {Account: "root", Label: "prod-root"},
@@ -418,6 +419,10 @@ func TestXferRotateSendsLoginAccount(t *testing.T) {
 		installFakeRotate(t, box, id)
 		want.HostFP, want.BoxPub, want.IDPub = "SHA256:prodfp", box, id
 		if code := run(strings.Fields(command)); code != 0 || asked.called != 1 || asked.req != want {
+			if asked.called == 1 && asked.req.Account != want.Account && !marked {
+				marked = true
+				t.Log("MUTATION-EFFECT keys-rotate-sends-servers-account")
+			}
 			t.Errorf("%s: exit %d, %d requests, %+v; want %+v", command, code, asked.called, asked.req, want)
 		}
 	}
@@ -441,8 +446,13 @@ func TestXferRotateLookupFirst(t *testing.T) {
 	installFakePlan(t, func(string, string) (tools.XferRoute, error) { return tools.XferRoute{}, errors.New("not now") })
 	rotated := installFakeRotate(t, box, id)
 	code := 0
+	marked := false
 	text := captureStderr(t, func() { code = run([]string{"xfer-rotate", "prod"}) })
 	if want := "sshgate xfer-rotate: not now\nNo key was changed.\n"; code != 1 || text != want || *rotated != 0 || asked.called != 0 {
+		if *rotated != 0 && !marked {
+			marked = true
+			t.Log("MUTATION-EFFECT keys-rotate-changes-before-lookup")
+		}
 		t.Errorf("exit %d, %d rotations, %d requests:\n%s", code, *rotated, asked.called, text)
 	}
 
@@ -451,6 +461,10 @@ func TestXferRotateLookupFirst(t *testing.T) {
 		var got []string
 		installFakePlan(t, func(string, string) (tools.XferRoute, error) {
 			if *rotated != 0 {
+				if !marked {
+					marked = true
+					t.Log("MUTATION-EFFECT keys-rotate-changes-before-lookup")
+				}
 				t.Error("the keys were changed before the question")
 			}
 			return tools.XferRoute{Account: "u", Label: "prod", Enroll: func(_ context.Context, boxPub, idPub string) bool {

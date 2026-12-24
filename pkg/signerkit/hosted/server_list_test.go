@@ -641,7 +641,7 @@ func TestVoteAfterRevoke(t *testing.T) {
 	f.revoke(t, "laptop")
 	for _, decision := range []string{ap.VoteApprove, ap.VoteDeny} {
 		if answer, err := f.tap(t, "operator", 1, decision); !errors.Is(err, store.ErrClientRevoked) {
-			t.Errorf("%s: %+v, %v", decision, answer.Enrollment, err)
+			mutationEffect(t, "enroll-vote-after-revoke", "%s: %+v, %v", decision, answer.Enrollment, err)
 		}
 	}
 	afterList, afterState := readServerList(t, f.db)

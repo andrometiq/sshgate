@@ -189,11 +189,20 @@ func TestReadServerReportsLeavesNoTrace(t *testing.T) {
 					t.Fatalf("read %+v and %+v", list, reports)
 				}
 			}
+			marked := false
+			mark := func() {
+				if !marked {
+					marked = true
+					t.Log("MUTATION-EFFECT root-touches-database")
+				}
+			}
 			if names := changed(); names != nil {
-				t.Errorf("MUTATION-EFFECT root-touches-database\nthe read made or changed %q", names)
+				mark()
+				t.Errorf("the read made or changed %q", names)
 			}
 			if after := filesIn(t, filepath.Dir(path)); !maps.Equal(before, after) {
-				t.Errorf("MUTATION-EFFECT root-touches-database\nbefore %+v\nafter %+v", before, after)
+				mark()
+				t.Errorf("before %+v\nafter %+v", before, after)
 			}
 			if name == "running" {
 				s.do("0") // the service goes on
