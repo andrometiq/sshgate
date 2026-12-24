@@ -319,6 +319,10 @@ func (a *commandActor) call(job ap.R2, action ap.JobAction) (bool, bool, error) 
 			faultpoint.Exit("executor.before-claim")
 			claim, err = s.commandSigner.Claim(ctx, job.RequestID, job.SignerAck, token)
 			answer.Claim, answer.Class = claim.Status, claim.Class
+			if claim.Status == ap.ClaimMaterializationError && claim.Reason == ap.MintReasonRevoked {
+				// Only an approval that nobody claimed answers this, so nothing ran.
+				answer.Claim = ap.ClaimCanceled
+			}
 			if err == nil && claim.Status == ap.ClaimSignatures {
 				if !a.acceptSignatures(job, claim, &answer) {
 					answer.Code = ap.CodeSignerIncompatible

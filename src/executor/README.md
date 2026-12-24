@@ -28,6 +28,7 @@ pre-Start signature-window guard. A confirmed marker precedes Start. An orphan
 marker becomes indeterminate without another dispatch. Signature envelopes stay
 in memory and are released at the last signed Start, a window refusal, or finality.
 An unsigned tail does not require another Claim.
+An approval that was revoked before its first Claim ends the job as `canceled`.
 
 Results and their completion time commit before the canonical final report.
 A result's stdout and stderr are written first, each to its own file in

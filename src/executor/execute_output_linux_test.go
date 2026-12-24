@@ -299,6 +299,33 @@ func TestCommandJobClaimTerminalStatuses(t *testing.T) {
 	}
 }
 
+// An approval that a person revoked before the pickup ends the job as canceled,
+// which clients show as approval_canceled. Any other reason stays an error.
+func TestCommandJobRevokedBeforePickupIsCanceled(t *testing.T) {
+	t.Parallel()
+	for reason, want := range map[string]string{
+		ap.MintReasonRevoked:       ap.OutcomeCanceled,
+		ap.MintReasonSigningFailed: ap.OutcomeJobError,
+	} {
+		t.Run(reason, func(t *testing.T) {
+			s, _, signer, request := commandFixture(t)
+			signer.claim = func(context.Context, string, string, [32]byte) (approvalwire.ClaimAnswer, error) {
+				return approvalwire.ClaimAnswer{Status: ap.ClaimMaterializationError, Reason: reason}, nil
+			}
+			if err := s.StartCommandJobs(signer, commandSSHFunc(func(context.Context, string, func() error, io.Writer, io.Writer) (int, error) {
+				t.Error("a command ran without a signature")
+				return 0, nil
+			})); err != nil {
+				t.Fatal(err)
+			}
+			job := waitCommand(t, s, request.Input.RequestID, commandFinal)
+			if job.Outcome == nil || *job.Outcome != (ap.JobOutcome{Kind: want}) || job.Steps[0].Marker != nil || job.Steps[0].Result != nil || job.ReportResult != nil {
+				t.Fatalf("MUTATION-EFFECT old-async-revoked-as-error\noutcome %+v, want %s", job.Outcome, want)
+			}
+		})
+	}
+}
+
 func TestCommandJobClaimNotReadyRetries(t *testing.T) {
 	t.Parallel()
 	s, _, signer, request := commandFixture(t)

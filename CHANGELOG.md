@@ -179,6 +179,10 @@ lines omit dates; tagged releases carry ISO dates.
     (neither retryable), plus a refusal hint on async `invalid_request` jobs in
     `await_approvals`.
 
+### Fixed
+
+- **An async request that a person revokes before it starts** now ends as `canceled` (`approval_canceled`: nothing ran, ask the user). It ended as an error without a reason.
+
 ### Upgrade & Compatibility
 
 - **v0.4 upgrade order (signer, clients, enroll, gates):**
