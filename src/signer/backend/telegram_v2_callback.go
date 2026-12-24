@@ -378,6 +378,13 @@ func (t *TelegramBackend) refuseUnavailableCallback(cb *tgbotapi.CallbackQuery, 
 }
 
 func approvalVoteAnswer(answer ap.Answer, err error, decision string) string {
+	if errors.Is(err, lifecycle.ErrEnrollOutcomeUnknown) {
+		return lifecycle.DecisionNoOutcome
+	}
+	var refusal *ap.Refusal
+	if errors.As(err, &refusal) && refusal.Name == ap.RefusalListUnusable {
+		return lifecycle.TapListUnusable
+	}
 	var code *ap.CodeError
 	if errors.As(err, &code) && (code.Code == ap.CodeStorageUncertain || code.Code == ap.CodeLifecycleUnavailable) {
 		return "not recorded yet — tap again"

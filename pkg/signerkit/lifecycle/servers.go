@@ -41,6 +41,10 @@ type Servers interface {
 // list as it was shown.
 var ErrServerChanged = errors.New("lifecycle: the listed server changed since it was shown")
 
+// ErrEnrollOutcomeUnknown says of a failed vote that its approval of an
+// enrollment is saved, and that nobody knows yet whether the list is.
+var ErrEnrollOutcomeUnknown = errors.New("lifecycle: the enrollment is approved, its outcome is not known")
+
 // sweepOperator is who ends a record when the list names nobody: its file was
 // deleted, say. An admin cancel needs a name.
 const sweepOperator = "server-list"

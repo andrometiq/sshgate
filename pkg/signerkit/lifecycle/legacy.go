@@ -27,8 +27,8 @@ const LegacyTapRefused = "expired or already resolved"
 // overtaken.
 const LegacyListChanged = "list_changed"
 
-// legacyListUnusable answers an approval while the server list can't be read.
-const legacyListUnusable = "not recorded: the signer can't read its server list"
+// TapListUnusable answers an approval while the server list can't be read.
+const TapListUnusable = "not recorded: the signer can't read its server list, see /servers"
 
 // LegacyResult is the single v1 resolution. Signing and the ordinary v1 audit
 // remain the caller's responsibility, at response time.
@@ -402,7 +402,7 @@ func (e *LegacyService) legacyVoteLocked(vote ap.CastVote, now ap.Now) (LegacyTa
 			transition = "legacy_vote_refused{stale_challenge}"
 		} else if err := r.stillHolds(); vote.Decision == ap.VoteApprove && err != nil {
 			if !e.endIfStaleLocked(r) {
-				result.Answer = legacyListUnusable
+				result.Answer = TapListUnusable
 			}
 			transition = "legacy_vote_refused{" + err.Name + "}"
 		} else {

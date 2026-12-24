@@ -526,13 +526,16 @@ func (t *TelegramBackend) retryEdit(budget context.Context, edit tgbotapi.Chatta
 	}
 }
 
-// enrollStatusTexts say what became of an approved enrollment. The signer wrote
-// the list itself, so they name no source.
-var enrollStatusTexts = map[string]string{
+// listStatusTexts say what became of an approved enrollment, or that a change of
+// the list ended a request. The signer did it itself, so they name no source.
+var listStatusTexts = map[string]string{
 	ap.StateEnrollApplied:     "Approval: approved. The server list is saved.",
 	ap.StateEnrollListChanged: "Approval: approved, but NOT applied. The list changed: ask again.",
 	ap.StateEnrollWriteFailed: "Approval: approved, but NOT applied. The signer could not save it: ask again.",
 	ap.StateEnrollRestart:     "Approval: approved, but NOT applied. The signer restarted: ask again.",
+	ap.StateEnrollNoOutcome:   "Approval: approved. Not known yet whether the list was saved.",
+
+	ap.StateCanceledListChanged: "Approval: canceled. The server list changed: ask again.",
 }
 
 // approvalStatusText renders E49's display states. An execution state shows
@@ -547,11 +550,11 @@ func approvalStatusText(display lifecycle.StatusDisplay) (string, error) {
 			return "", errors.New("telegram: approval terminal " + strconv.Quote(state) + " carries a source label")
 		}
 		return "Approval: " + state, nil
-	case enrollStatusTexts[state] != "":
+	case listStatusTexts[state] != "":
 		if display.Label != "" {
-			return "", errors.New("telegram: enrollment outcome " + strconv.Quote(state) + " carries a source label")
+			return "", errors.New("telegram: server list state " + strconv.Quote(state) + " carries a source label")
 		}
-		return enrollStatusTexts[state], nil
+		return listStatusTexts[state], nil
 	case state == string(ap.ExecutionExecuting) || ap.JobClass(state).Valid():
 		text, label = state, lifecycle.LabelClientReported
 	case state == string(ap.ExecutionExpiredUnclaimed):

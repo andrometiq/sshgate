@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	ar "github.com/karthikeyan5/sshgate/src/approvalreview"
 	"github.com/karthikeyan5/sshgate/src/serverlist"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // removeServerPrefix starts the data of a button that removes a server:
@@ -77,14 +79,14 @@ func (t *TelegramBackend) handleServers(m *tgbotapi.Message) {
 	}
 	for _, entry := range list.Entries {
 		if strings.EqualFold(entry.Name, name) {
-			t.offerRemoval(engine, list.On, entry)
+			t.offerRemoval(engine, list, entry)
 			return
 		}
 	}
 	t.refuseCommand("servers", excerptText(name, 80)+" is not on the list — send /servers to see it", "not_found")
 }
 
-func (t *TelegramBackend) offerRemoval(engine *lifecycle.Engine, on bool, entry ap.ServerEntry) {
+func (t *TelegramBackend) offerRemoval(engine *lifecycle.Engine, list serverlist.List, entry ap.ServerEntry) {
 	snapshots, admin := t.approvalCallbacks.runtime.Snapshots(), t.approvalOperator()
 	id, challenge, err := snapshots.RemoveServer(engine, admin, entry)
 	switch {
@@ -96,7 +98,7 @@ func (t *TelegramBackend) offerRemoval(engine *lifecycle.Engine, on bool, entry 
 		return
 	}
 	by, at := engine.ServerEnrolled(entry.Name)
-	text := serverText(on, entry, by, at)
+	text := serverText(list, entry, by, at)
 	button := tgbotapi.NewInlineKeyboardButtonData("Remove "+entry.Name, removeServerPrefix+id+":"+challenge)
 	t.queueBurst("send server", "Could not show the server — send the command again.", func(ctx context.Context, b *approvalBurst, chat int64) error {
 		message := tgbotapi.NewMessage(chat, text)
@@ -156,15 +158,33 @@ func addressWord(s string) string {
 	return s
 }
 
-func serverText(on bool, e ap.ServerEntry, by string, at time.Time) string {
+// sameMachine names the other servers on the list that share a host key with e.
+func sameMachine(list serverlist.List, e ap.ServerEntry) string {
+	const most = 10 // The message has room for them, however long they are.
+	var names []string
+	for _, other := range list.Entries {
+		if other.Name != e.Name && slices.ContainsFunc(other.Fingerprints, func(fp string) bool { return slices.Contains(e.Fingerprints, fp) }) {
+			names = append(names, other.Name)
+		}
+	}
+	if len(names) > most {
+		return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
+	}
+	return strings.Join(names, ", ")
+}
+
+func serverText(list serverlist.List, e ap.ServerEntry, by string, at time.Time) string {
 	lines := []string{serverLine(e), "", "Host keys:"}
 	lines = append(lines, e.Fingerprints...)
 	if by != "" {
 		lines = append(lines, "", fmt.Sprintf("Enrolled by %s at %s UTC.", ar.NeutralizeText(by), at.UTC().Format("2006-01-02 15:04:05")))
 	}
 	warning := "Remove it? Its open requests and grants end. It gets no more signatures, except to remove its gate. "
-	if !on {
+	if !list.On {
 		warning = "Remove it? Server names are not checked, so this ends nothing, and it still gets signatures. "
+	}
+	if others := sameMachine(list, e); others != "" {
+		warning += "Note: the same machine stays on the list as " + others + ", so signatures that name no account still work for " + e.Name + " until its gate is removed. "
 	}
 	return strings.Join(append(lines, "", warning+"If you enroll it again, the card says NEW, not DIFFERENT HOST KEY: check its host keys.",
 		"", fmt.Sprintf("The button works once, within %d minutes.", lifecycle.SnapshotTTL/time.Minute)), "\n")
@@ -256,7 +276,7 @@ func removalAnswer(change lifecycle.ListChange, err error) (text, reason string)
 	}
 	text = "Removed " + name + "."
 	if change.SignedUntil.IsZero() {
-		return text + " Server names are not checked, so nothing else ended.", ""
+		return text + " Server names are not checked, so nothing else ended, and it still gets signatures.", ""
 	}
 	noun := "approvals"
 	if change.Ended == 1 {
@@ -266,7 +286,8 @@ func removalAnswer(change lifecycle.ListChange, err error) (text, reason string)
 	if change.Unfinished {
 		text += " The signer is recovering and ends the rest before it goes on."
 	}
-	return text + " Signatures already handed out stop working by " + change.SignedUntil.UTC().Format("15:04:05") + ".", ""
+	return text + fmt.Sprintf(" Signatures already handed out stop working by %s UTC (at most %d s).",
+		change.SignedUntil.UTC().Format("15:04:05"), (sigwire.MaxSigValidity+sigwire.MaxClockSkew)/time.Second), ""
 }
 
 // auditRemoval records who took which server off the list. The removal stands

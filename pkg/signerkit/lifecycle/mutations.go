@@ -36,7 +36,7 @@ func (e *Engine) Vote(vote ap.CastVote) (ap.Answer, error) {
 			return ap.Answer{}, ErrNoServerList
 		}
 		if _, err := e.config.Servers.List(); err != nil {
-			return ap.Answer{}, unavailable()
+			return ap.Answer{}, err // Another tap doesn't help before somebody repairs the list.
 		}
 	}
 	now := e.now()
@@ -51,7 +51,7 @@ func (e *Engine) Vote(vote ap.CastVote) (ap.Answer, error) {
 	if before != nil && before.Header.Decision == nil && unsettled(after.Header) {
 		answer.Enrollment, err = e.enrollLocked(key, after, vote.Operator, now)
 		if err != nil {
-			return ap.Answer{}, err
+			return ap.Answer{}, errors.Join(ErrEnrollOutcomeUnknown, err)
 		}
 	}
 	return answer, nil

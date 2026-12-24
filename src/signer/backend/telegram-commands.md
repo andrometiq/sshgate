@@ -137,10 +137,17 @@ once, for five minutes, only for the allowed user in the private chat, and only
 while the server is still exactly as the message showed it: after any change it
 answers "the list changed — send the command again".
 
-A removal ends every open request and grant that names the server. The answer
-says how many, and when the last signature handed out before stops working (at
-most 330 seconds later). While the signer checks no names, a removal ends
-nothing. After a write whose result the signer doesn't know, it answers "Outcome
+While the signer checks server names, a removal ends every open request and
+grant that names the server. The answer says how many, and until when (UTC) a
+signature handed out before can still work, at most 330 seconds. While it checks
+no names, a removal ends nothing and the server still gets signatures; the
+message with the button and the answer say so.
+
+If another account of the same machine (the same host key) stays on the list,
+the message names it: signatures that name no account still work for the removed
+one until its gate is removed.
+
+After a write whose result the signer doesn't know, it answers "Outcome
 unknown. Send /servers web-1 to see whether it is still listed."; after one that
 failed for certain, the server is still listed.
 

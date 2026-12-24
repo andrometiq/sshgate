@@ -243,7 +243,7 @@ func TestUnusableListRefusesEverySignature(t *testing.T) {
 		}
 		h.settle()
 		_, err := h.vote(6, ap.VoteApprove)
-		wantCode(t, err, ap.CodeLifecycleUnavailable)
+		requireRefusal(t, err, ap.RefusalListUnusable)
 		if h.record(6).Header.Decision != nil {
 			t.Fatal("an enrollment was approved that can't be carried out")
 		}
@@ -418,25 +418,25 @@ func TestEnrollCrashPoints(t *testing.T) {
 	for _, c := range []struct {
 		name          string
 		arrange       func(h *listHarness)
-		noTap         bool // the engine stops, and the tap is told nothing
+		unknown       bool // the engine stops, and the tap is told that nobody knows the outcome
 		stops         bool // the engine stops after it answered the tap
 		applied, keys bool
 		reason        string
 	}{
 		{name: "none", applied: true, keys: true},
-		{name: "vote is saved, list is not", arrange: func(h *listHarness) { h.failWrites(false, true) }, noTap: true, keys: true, reason: ap.EnrollRestart},
+		{name: "vote is saved, list is not", arrange: func(h *listHarness) { h.failWrites(false, true) }, unknown: true, keys: true, reason: ap.EnrollRestart},
 		{name: "list write fails", arrange: func(h *listHarness) { h.failWrites(false, false) }, keys: true, reason: ap.EnrollWriteFailed},
 		{name: "transfer key write fails", arrange: func(h *listHarness) {
 			h.registry.write = func(string, []byte, os.FileMode) error { return errors.New("disk full") }
 		}, reason: ap.EnrollWriteFailed},
-		{name: "list is saved, answer uncertain", arrange: func(h *listHarness) { h.failWrites(true, true) }, noTap: true, applied: true, keys: true},
-		{name: "outcome uncertain, lost", arrange: func(h *listHarness) { h.crash(false, false, hasOutcome) }, noTap: true, applied: true, keys: true},
-		{name: "outcome uncertain, saved", arrange: func(h *listHarness) { h.crash(true, false, hasOutcome) }, noTap: true, applied: true, keys: true},
-		{name: "outcome fails cleanly", arrange: func(h *listHarness) { h.crash(false, true, hasOutcome) }, noTap: true, applied: true, keys: true},
+		{name: "list is saved, answer uncertain", arrange: func(h *listHarness) { h.failWrites(true, true) }, unknown: true, applied: true, keys: true},
+		{name: "outcome uncertain, lost", arrange: func(h *listHarness) { h.crash(false, false, hasOutcome) }, unknown: true, applied: true, keys: true},
+		{name: "outcome uncertain, saved", arrange: func(h *listHarness) { h.crash(true, false, hasOutcome) }, unknown: true, applied: true, keys: true},
+		{name: "outcome fails cleanly", arrange: func(h *listHarness) { h.crash(false, true, hasOutcome) }, unknown: true, applied: true, keys: true},
 		{name: "failed outcome fails cleanly", arrange: func(h *listHarness) {
 			h.failWrites(false, false)
 			h.crash(false, true, hasOutcome)
-		}, noTap: true, keys: true, reason: ap.EnrollRestart},
+		}, unknown: true, keys: true, reason: ap.EnrollRestart},
 		{name: "sweep fails", arrange: func(h *listHarness) { h.crash(false, true, isEnded) }, stops: true, applied: true, keys: true},
 		{name: "sweep uncertain", arrange: func(h *listHarness) { h.crash(false, false, isEnded) }, stops: true, applied: true, keys: true},
 	} {
@@ -452,13 +452,13 @@ func TestEnrollCrashPoints(t *testing.T) {
 				}
 				engine := h.engine()
 				answer, err := h.vote(4, ap.VoteApprove)
-				if c.noTap != (err != nil) {
+				if c.unknown != (err != nil) || c.unknown != errors.Is(err, lc.ErrEnrollOutcomeUnknown) {
 					t.Fatalf("tap: %+v, %v", answer, err)
 				}
 				if err == nil && (answer.Enrollment == nil || (answer.Enrollment.State == ap.EnrollApplied) != c.applied) {
 					t.Fatalf("tap: %+v", answer)
 				}
-				if c.stops || c.noTap {
+				if c.stops || c.unknown {
 					_, err := h.claimFrom(engine, 3)
 					wantCode(t, err, ap.CodeStorageUncertain)
 				}

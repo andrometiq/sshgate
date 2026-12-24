@@ -1,15 +1,19 @@
 package backend
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -34,6 +38,20 @@ type serversFixture struct {
 	list  *signerkit.ServerList
 	path  string
 	audit *commandAudit
+	full  *atomic.Bool // no outcome of an enrollment can be saved
+}
+
+// fullStore is a store whose disk is full once an enrollment has an outcome.
+type fullStore struct {
+	lc.MemStore
+	full atomic.Bool
+}
+
+func (s *fullStore) Commit(key string, rec ap.R1) error {
+	if s.full.Load() && rec.Header.Enrollment != nil {
+		return errors.New("no space left on device")
+	}
+	return s.MemStore.Commit(key, rec)
 }
 
 // newServersFixture is a bot whose engine keeps the list that is saved in a
@@ -43,8 +61,10 @@ func newServersFixture(t *testing.T, on bool, entries ...ap.ServerEntry) *server
 	f := &serversFixture{callbackFixture: newCallbackFixture(t), path: filepath.Join(t.TempDir(), "server-list.json"), audit: &commandAudit{}}
 	f.write(t, on, entries...)
 	f.list = signerkit.LoadServerList(f.path, nil)
+	store := &fullStore{}
+	f.store, f.full = &store.MemStore, &store.full
 	engine, err := lc.New(lc.Config{
-		Store: &lc.MemStore{}, Clock: f.clock, Freezer: approvalTestFreezer{}, SnapshotBuilder: approvalTestSnapshotter{},
+		Store: store, Clock: f.clock, Freezer: approvalTestFreezer{}, SnapshotBuilder: approvalTestSnapshotter{},
 		Notifier: f.backend, LegacyService: f.runtime.legacy, Servers: f.list,
 	})
 	if err != nil {
@@ -102,6 +122,20 @@ func (f *serversFixture) removeButton(t *testing.T) *tgbotapi.CallbackQuery {
 	return &tgbotapi.CallbackQuery{ID: "remove", From: &tgbotapi.User{ID: 42}, Message: &tgbotapi.Message{MessageID: 7, Chat: &tgbotapi.Chat{ID: 42, Type: "private"}}, Data: data}
 }
 
+// enroll sends an enrollment of web-1 that turns the rule on, and returns a tap
+// on its card. The test's freezer makes the card for an empty list.
+func (f *serversFixture) enroll(t *testing.T) *tgbotapi.CallbackQuery {
+	t.Helper()
+	if _, err := f.engine.Submit(t.Context(), st.PrincipalA, st.EnrollDraft(st.ID(1), f.clock.Wall(), true, "web-1")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.engine.Run(context.Background()) }()
+	t.Cleanup(func() { f.engine.Close(); <-done })
+	synctest.Wait()
+	return f.card(t)
+}
+
 func (f *serversFixture) names(t *testing.T) string {
 	t.Helper()
 	list, err := f.list.List()
@@ -113,6 +147,47 @@ func (f *serversFixture) names(t *testing.T) string {
 		names = append(names, e.Name)
 	}
 	return strings.Join(names, " ")
+}
+
+// The approval and the list are saved, only the outcome isn't. Whoever tapped must
+// not read that the approval didn't count.
+func TestEnrollTapWithoutOutcome(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newServersFixture(t, false)
+		cb := f.enroll(t)
+		f.full.Store(true)
+		if got := f.tap(t, cb); !slices.Equal(got, []string{"approved, outcome not known yet"}) {
+			t.Fatalf("answers %q", got)
+		}
+		if d := f.record(t).Header.Decision; d == nil || d.Status != ap.ApprovalApproved || f.record(t).Header.Enrollment != nil || f.names(t) != "web-1" {
+			t.Fatalf("decision %+v, list %q", d, f.names(t))
+		}
+	})
+}
+
+// Nobody can approve an enrollment while the list can't be read, and the answer
+// says where the cause is. Another tap would not help. A denial counts.
+func TestEnrollTapWhileListUnusable(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newServersFixture(t, false)
+		cb := f.enroll(t)
+		if err := os.WriteFile(f.path, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.list.Reload()
+		if got := f.tap(t, cb); !slices.Equal(got, []string{"not recorded: the signer can't read its server list, see /servers"}) {
+			t.Fatalf("answers %q", got)
+		}
+		if d := f.record(t).Header.Decision; d != nil {
+			t.Fatalf("decision %+v", d)
+		}
+		cb.Data = strings.Replace(cb.Data, "v:a:", "v:d:", 1)
+		if got := f.tap(t, cb); !slices.Equal(got, []string{"denied"}) {
+			t.Fatalf("answers to Deny %q", got)
+		}
+	})
 }
 
 func TestServersCommandGate(t *testing.T) {
@@ -257,6 +332,36 @@ func TestServersOne(t *testing.T) {
 	}
 }
 
+// A signature without an account is good for every account of the machine. So the
+// question names the ones that stay on the list, and while the signer checks no
+// names it promises no end at all.
+func TestServersRemovalQuestion(t *testing.T) {
+	t.Parallel()
+	root := listedServer("web-1-root")
+	root.Account, root.Fingerprints = "root", listedServer("web-1").Fingerprints
+	const (
+		ends    = "Remove it? Its open requests and grants end. It gets no more signatures, except to remove its gate."
+		nothing = "Remove it? Server names are not checked, so this ends nothing, and it still gets signatures."
+		shared  = " Note: the same machine stays on the list as web-1-root, so signatures that name no account still work for web-1 until its gate is removed."
+		again   = " If you enroll it again, the card says NEW"
+	)
+	for _, c := range []struct {
+		on      bool
+		entries []ap.ServerEntry
+		want    string
+	}{
+		{true, []ap.ServerEntry{listedServer("db-1"), listedServer("web-1")}, ends + again},
+		{true, []ap.ServerEntry{listedServer("db-1"), listedServer("web-1"), root}, ends + shared + again},
+		{false, []ap.ServerEntry{listedServer("db-1"), listedServer("web-1")}, nothing + again},
+		{false, []ap.ServerEntry{listedServer("db-1"), listedServer("web-1"), root}, nothing + shared + again},
+	} {
+		f := newServersFixture(t, c.on, c.entries...)
+		if got := f.command(t, "/servers web-1"); len(got) != 1 || !strings.Contains(got[0], c.want) {
+			t.Errorf("on %v, %d listed: %q\nwant %q", c.on, len(c.entries), got, c.want)
+		}
+	}
+}
+
 func TestServersRemoveOnce(t *testing.T) {
 	t.Parallel()
 	f := newServersFixture(t, true, listedServer("db-1"), listedServer("web-1"))
@@ -266,7 +371,7 @@ func TestServersRemoveOnce(t *testing.T) {
 	}
 	f.command(t, "/servers web-1")
 	cb := f.removeButton(t)
-	want := "Removed web-1. 1 open approval ended. Signatures already handed out stop working by " + st.T0.Add(330*time.Second).UTC().Format("15:04:05") + "."
+	want := "Removed web-1. 1 open approval ended. Signatures already handed out stop working by " + st.T0.Add(330*time.Second).UTC().Format("15:04:05") + " UTC (at most 330 s)."
 	if got := f.tap(t, cb); len(got) != 1 || got[0] != want {
 		t.Fatalf("answers %q, want %q", got, want)
 	}
@@ -352,9 +457,9 @@ func TestRemovalAnswer(t *testing.T) {
 		err          error
 		text, reason string
 	}{
-		{lc.ListChange{Server: web, Ended: 3, SignedUntil: until}, nil, "Removed web-1. 3 open approvals ended. Signatures already handed out stop working by 12:34:56.", ""},
-		{lc.ListChange{Server: web, Ended: 1, SignedUntil: until, Unfinished: true}, nil, "Removed web-1. 1 open approval ended. The signer is recovering and ends the rest before it goes on. Signatures already handed out stop working by 12:34:56.", ""},
-		{lc.ListChange{Server: web}, nil, "Removed web-1. Server names are not checked, so nothing else ended.", ""},
+		{lc.ListChange{Server: web, Ended: 3, SignedUntil: until}, nil, "Removed web-1. 3 open approvals ended. Signatures already handed out stop working by 12:34:56 UTC (at most 330 s).", ""},
+		{lc.ListChange{Server: web, Ended: 1, SignedUntil: until, Unfinished: true}, nil, "Removed web-1. 1 open approval ended. The signer is recovering and ends the rest before it goes on. Signatures already handed out stop working by 12:34:56 UTC (at most 330 s).", ""},
+		{lc.ListChange{Server: web}, nil, "Removed web-1. Server names are not checked, so nothing else ended, and it still gets signatures.", ""},
 		{lc.ListChange{Server: web}, &ap.CodeError{Code: ap.CodeStorageUncertain}, "Outcome unknown. Send /servers web-1 to see whether it is still listed.", "uncertain"},
 		{lc.ListChange{Server: web}, os.ErrPermission, "Not removed: the signer could not save it — send the command again", "write_failed"},
 		{lc.ListChange{Server: longest}, &ap.CodeError{Code: ap.CodeStorageUncertain}, "Outcome unknown. Send /servers " + longest.Name + " to see whether it is still listed.", "uncertain"},
@@ -377,9 +482,16 @@ func TestServersCallbackFits(t *testing.T) {
 		entry.Fingerprints = append(entry.Fingerprints, serverKey(fmt.Sprint(i)))
 	}
 	slices.Sort(entry.Fingerprints)
-	f := newServersFixture(t, true, entry)
-	if got := f.command(t, "/servers "+name); len(got) != 1 || len(got[0]) >= 4096 {
-		t.Fatalf("%d messages", len(got))
+	entries := []ap.ServerEntry{entry}
+	for i := range 40 {
+		other := entry
+		other.Name, other.Account = fmt.Sprintf("%0*d", ap.MaxServerNameBytes, i), fmt.Sprint("user", i)
+		entries = append(entries, other)
+	}
+	slices.SortFunc(entries, func(a, b ap.ServerEntry) int { return strings.Compare(a.Name, b.Name) })
+	f := newServersFixture(t, true, entries...)
+	if got := f.command(t, "/servers "+name); len(got) != 1 || len(got[0]) >= 4096 || !strings.Contains(got[0], entries[9].Name+" and 30 more, so") {
+		t.Fatalf("%d messages: %q", len(got), got)
 	}
 	cb := f.removeButton(t)
 	if len(cb.Data) > maxTelegramCallbackBytes {
