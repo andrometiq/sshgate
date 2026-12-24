@@ -193,6 +193,10 @@ lines omit dates; tagged releases carry ISO dates.
   stored requests, no longer slow down the other machines. With 5000 stored
   requests and one machine on 50 connections, another waited 3 to 5 s, or got
   `busy`; now it waits about 0.1 s.
+- **`sshgate-signer-server` without `--db`** uses the installer's database,
+  `/var/lib/sshgate-signer-server/state.db`. The default was
+  `/var/lib/signer-server/state.db`. If a database is still there, the program
+  refuses to run without `--db` and says which one to name.
 
 ### Upgrade & Compatibility
 

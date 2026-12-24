@@ -91,7 +91,7 @@ Until then that laptop refuses hosted policy approvals. Ordinary command approva
 
 ## Add an operator
 
-Run the offline bootstrap command as the service account. It creates a new operator but refuses to rotate an existing operator's factor. Always pass `--db` as shown: the binary's built-in default (`/var/lib/signer-server/state.db`) is not the path the installer uses.
+Run the offline bootstrap command as the service account. It creates a new operator but refuses to rotate an existing operator's factor. Without `--db` it uses the installer's database, the one shown here. Until v0.4 the default was `/var/lib/signer-server/state.db`; if a database is still there, the binary refuses to run without `--db` and says so.
 
 ```bash
 sudo -u sshgate-signer-server \
