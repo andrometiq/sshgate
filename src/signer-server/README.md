@@ -398,9 +398,19 @@ Migration 12 (`machine_clients`) and Migration 13 (`server_list`). Stop every
 old process first: the version is checked only when the database is opened, so
 an old process that keeps running signs without any look at the server list.
 Back up the database before upgrade; do not run an older binary against the migrated
-database or downgrade while v0.4-shaped approvals are live. Upgrade the signer
-before its clients (`docs/install-step-by-step.md` §"Upgrading to v0.4: signer
-first").
+database or downgrade while v0.4-shaped approvals are live.
+
+The rest follows in this order; `docs/install-step-by-step.md` §"Upgrading to
+v0.4: signer first" has each step:
+
+1. This signer server.
+2. On every laptop that uses it, the local signer `sshgate-signer-telegram`,
+   which forwards the requests to this server. An older one refuses those of v0.4
+   programs.
+3. On every laptop, `sshgate-mcp`, `sshgate-executor` and `sshgate` together, then
+   a restart of every MCP client.
+4. `sshgate servers enroll`, on every machine and login.
+5. Every gate.
 
 ## Roles
 
