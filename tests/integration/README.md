@@ -45,3 +45,27 @@ under `fixtures/keys/` and are unaffected.
   stop the container via `docker compose` themselves (falling back to
   `docker-compose`, and skipping the suite when neither is available). The
   manual commands above remain useful for debugging a hung container.
+
+## The fleet, without Docker
+
+The server list tests (`serverlist_linux_test.go`, `servers_command_linux_test.go`)
+need no container. They build the CLI, the MCP server, both signers and the gate from
+this tree and run them as separate processes:
+
+- `fleet_linux_test.go` has the machines: SSH servers in the test process, each with
+  its own host keys and accounts, which start the gate as sshd does. The gate reads
+  the host keys below `/etc/ssh`, so each machine gets its own there, in a user and
+  mount namespace. Without unprivileged user namespaces (stock Ubuntu 24.04) the
+  tests are skipped.
+- `fleet_signers_linux_test.go` has the local signer with the fake Telegram of
+  `tests/journey/faketg`, and the hosted signer over HTTP. `eachSigner` runs a test
+  with both, and `card` is a request as the person sees it.
+- Tests with v0.3 programs build them from their commit, and are skipped in a clone
+  that doesn't have it.
+
+```sh
+go test -tags=integration ./tests/integration -run 'TestServerList|TestServersEnroll|TestAdd'
+```
+
+To see one of them fail, change the product code in an overlay, for the test and for
+the programs that it builds: `GOFLAGS=-overlay=/path/to/overlay.json go test …`.
