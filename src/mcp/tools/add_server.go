@@ -341,7 +341,7 @@ func dialBootstrap(ctx context.Context, host string, port int, cfg *ssh.ClientCo
 	original := cfg.HostKeyCallback
 	var captured string
 	cfg.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
-		captured = sshpkg.Fingerprint(key)
+		captured = sshpkg.Fingerprint(sshpkg.HostKey(key))
 		if original == nil {
 			return nil
 		}

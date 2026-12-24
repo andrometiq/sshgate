@@ -179,6 +179,10 @@ lines omit dates; tagged releases carry ISO dates.
     (neither retryable), plus a refusal hint on async `invalid_request` jobs in
     `await_approvals`.
 
+### Fixed
+
+- **Servers with an SSH host certificate:** SSHGate now stores and compares the host key inside the certificate. Before, every connection after the first failed with `no authorities for hostname`.
+
 ### Upgrade & Compatibility
 
 - **v0.4 upgrade order (signer, clients, enroll, gates):**

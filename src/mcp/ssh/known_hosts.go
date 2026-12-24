@@ -1,12 +1,14 @@
 package ssh
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -31,6 +33,10 @@ var ErrHostKeyChanged = errors.New("ssh: host key mismatch (possible MITM)")
 //     refuses with an error wrapping ErrHostKeyChanged that includes
 //     both fingerprints.
 //
+// A host certificate counts as the host key it certifies (HostKey), and no
+// other key: only a @cert-authority line that a person has put into the file
+// makes a certificate itself count.
+//
 // The callback serialises access internally so concurrent dials to
 // different hosts cannot race on a write.
 func TOFU(path string) ssh.HostKeyCallback {
@@ -47,15 +53,21 @@ func TOFU(path string) ssh.HostKeyCallback {
 			if err != nil {
 				return fmt.Errorf("ssh: load known_hosts %s: %w", path, err)
 			}
-			if err := cb(hostname, remote, key); err != nil {
+			err = cb(hostname, remote, key)
+			if _, ok := key.(*ssh.Certificate); ok && err != nil {
+				err = cb(hostname, remote, HostKey(key))
+			}
+			if err != nil {
 				var kerr *knownhosts.KeyError
 				if errors.As(err, &kerr) {
 					if len(kerr.Want) == 0 {
 						// Hostname not recorded yet; fall through to append.
+					} else if pinnedByCertificate(kerr.Want, key) {
+						return nil
 					} else {
 						// Mismatch: build a helpful error with both fingerprints.
 						return fmt.Errorf("%w: host=%s presented=%s expected=%s",
-							ErrHostKeyChanged, hostname, fingerprint(key), fingerprintFromKnown(kerr.Want))
+							ErrHostKeyChanged, hostname, fingerprint(HostKey(key)), fingerprintFromKnown(kerr.Want))
 					}
 				} else {
 					return fmt.Errorf("ssh: host-key verify: %w", err)
@@ -68,7 +80,7 @@ func TOFU(path string) ssh.HostKeyCallback {
 		}
 
 		// First contact (or hostname not recorded): append.
-		if err := appendKnownHost(path, hostname, key); err != nil {
+		if err := appendKnownHost(path, hostname, HostKey(key)); err != nil {
 			return fmt.Errorf("ssh: pin host key: %w", err)
 		}
 		return nil
@@ -122,5 +134,23 @@ func fingerprintFromKnown(want []knownhosts.KnownKey) string {
 	if len(want) == 0 {
 		return "(none)"
 	}
-	return fingerprint(want[0].Key)
+	return fingerprint(HostKey(want[0].Key))
+}
+
+// HostKey is the key that a server proved to hold in the handshake: key itself,
+// or for a host certificate the key inside it.
+func HostKey(key ssh.PublicKey) ssh.PublicKey {
+	if cert, ok := key.(*ssh.Certificate); ok {
+		return cert.Key
+	}
+	return key
+}
+
+// pinnedByCertificate reports whether want holds a certificate for the very key
+// that was presented: before v0.4 SSHGate stored the certificate of a first contact.
+func pinnedByCertificate(want []knownhosts.KnownKey, presented ssh.PublicKey) bool {
+	return slices.ContainsFunc(want, func(known knownhosts.KnownKey) bool {
+		_, ok := known.Key.(*ssh.Certificate)
+		return ok && bytes.Equal(HostKey(known.Key).Marshal(), HostKey(presented).Marshal())
+	})
 }

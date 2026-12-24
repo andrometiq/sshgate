@@ -373,8 +373,8 @@ command per login and one tap per 32 servers;** then the gate updates, one tap e
   (`ENDS`).
 
 ## 8. Open
-- A server whose sshd offers a host certificate can't be enrolled (2.2). From reading, `x/crypto` prefers certificates,
-  so the stored fingerprint would be the certificate's. Not tried.
+- Done: a server whose sshd offers a host certificate is now stored by the key inside it (`ssh/known_hosts.go`,
+  `HostKey`), so it can be enrolled. Only an old `servers.json` entry with a certificate's fingerprint still can't (2.2).
 - The read was run on one machine. The end-to-end test should repeat it on every distribution it uses.
 
 ## 9. Types and functions

@@ -45,14 +45,11 @@ type testServer struct {
 
 func newTestServer(t *testing.T, authKey sshlib.PublicKey, handler func(string) ([]byte, []byte, int)) *testServer {
 	t.Helper()
-	_, hostPriv, err := cryptoed.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hostSigner, err := sshlib.NewSignerFromKey(hostPriv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	return newTestServerWithHostKey(t, authKey, newHostSigner(t), handler)
+}
+
+func newTestServerWithHostKey(t *testing.T, authKey sshlib.PublicKey, hostSigner sshlib.Signer, handler func(string) ([]byte, []byte, int)) *testServer {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
