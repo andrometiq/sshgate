@@ -55,6 +55,7 @@ type listSigner struct {
 	warnings [][]string         // of each card
 	drafts   []ap.ApprovalDraft
 	asked    [][]aw.ServerQuery
+	reports  []aw.ServerReport // the stored ones
 	calls    []string
 	next     ap.ApprovalDraft // the draft of the submit that is being answered
 }
@@ -174,7 +175,7 @@ func (s *listSigner) serve(conn net.Conn) {
 	_, _ = conn.Write(frame)
 }
 
-var wireKinds = map[string]string{"ServerLookup": aw.KindServerLookup, "Submit": aw.KindSubmit, "Get": aw.KindGet, "Wait": aw.KindWait}
+var wireKinds = map[string]string{"ServerLookup": aw.KindServerLookup, "Submit": aw.KindSubmit, "Get": aw.KindGet, "Wait": aw.KindWait, "ServerReport": aw.KindServerReport}
 
 func (s *listSigner) handle(request any) (aw.Response, error) {
 	one := func(id string) ([]ap.Summary, error) {
@@ -194,6 +195,18 @@ func (s *listSigner) handle(request any) (aw.Response, error) {
 			answer.Servers = append(answer.Servers, state)
 		}
 		return aw.Response{ServerLookup: answer}, nil
+	case aw.ServerReportRequest:
+		answer := &aw.ServerReportAnswer{}
+		for _, r := range request.Reports {
+			stored := slices.ContainsFunc(s.list.Entries, func(e ap.ServerEntry) bool {
+				return e.Account == r.Account && slices.Contains(e.Fingerprints, r.Fingerprint)
+			})
+			if stored {
+				s.reports = append(s.reports, r)
+			}
+			answer.Stored = append(answer.Stored, stored)
+		}
+		return aw.Response{ServerReport: answer}, nil
 	case aw.SubmitRequest:
 		if err := s.submit(request.Draft); err != nil {
 			return aw.Response{}, err

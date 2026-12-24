@@ -95,6 +95,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/policyreview"
 	"github.com/karthikeyan5/sshgate/src/redact"
 	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
 // version is stamped from the single VERSION file at link time via
@@ -133,6 +134,7 @@ func runAs(args []string, euid int) int {
 	initSigningKey := fs.Bool("init-signing-key", false, "Generate a new signing keypair and exit; refuses to overwrite either file")
 	var rotateKey signerkit.RotateKeyAction
 	fs.Var(&rotateKey, "rotate-key", "Change the signing key files and exit: new, use-next, use-old, destroy-old or destroy-next")
+	force := fs.Bool("force", false, "With --rotate-key=destroy-old: destroy the old key although its check says that a server may still need it")
 	bootstrapAdminName := fs.String("bootstrap-admin", "", "Create a separate admin account with a TOTP factor and exit")
 	bootstrapOperatorName := fs.String("bootstrap-operator", "", "Create the first UI operator with a TOTP factor and exit")
 	clearTOTPLockName := fs.String("clear-totp-lock", "", "Offline: clear one account's TOTP wrong-code lockout, print how many buckets were cleared, and exit")
@@ -235,6 +237,10 @@ func runAs(args []string, euid int) int {
 		logf("%v", err)
 		return 1
 	}
+	if *force && rotateKey != signerkit.RotateKeyDestroyOld {
+		logf("--force goes only with --rotate-key=destroy-old")
+		return 1
+	}
 	// Before assertNonRoot: only root can write the service's key directory.
 	if rotateKey != "" {
 		if *signingKeyFile == "" {
@@ -242,7 +248,7 @@ func runAs(args []string, euid int) int {
 			return 1
 		}
 		publicKeyFile := cmp.Or(*signingPublicKeyFile, *signingKeyFile+".pub")
-		result, err := signerkit.RotateKeyFiles(*signingKeyFile, publicKeyFile, rotateKey)
+		result, err := rotateKeyFiles(*signingKeyFile, publicKeyFile, *dbPath, rotateKey, *force)
 		if err != nil {
 			logf("rotate key: %v", err)
 			return 1
@@ -1112,6 +1118,22 @@ func clearTOTPLock(ctx context.Context, dbPath, account string) (int64, error) {
 	}
 	defer func() { _ = db.Close() }()
 	return db.ClearTOTPLockout(ctx, account)
+}
+
+// rotateKeyFiles runs --rotate-key. The service may be running.
+func rotateKeyFiles(keyPath, pubPath, dbPath string, action signerkit.RotateKeyAction, force bool) (signerkit.KeyFilesResult, error) {
+	if action != signerkit.RotateKeyDestroyOld {
+		return signerkit.RotateKeyFiles(keyPath, pubPath, action)
+	}
+	return signerkit.DestroyOldKey(keyPath, pubPath, force, os.Stdout, func() (serverlist.List, []serverlist.Report, error) {
+		// This is root, and every other way to open the database can leave files
+		// there that the service may not open.
+		list, reports, err := sqlitestore.ReadServerReports(context.Background(), dbPath)
+		if err != nil {
+			err = fmt.Errorf("the server list in %s (set by --db) can't be read: %w", dbPath, err)
+		}
+		return list, reports, err
+	})
 }
 
 // assertNonRoot mirrors signer's check. A daemon that owns

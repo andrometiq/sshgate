@@ -133,7 +133,15 @@ func readSlot(keyPath, slot string, active ed25519.PublicKey) (ed25519.PublicKey
 //
 // If a file operation fails, the result still holds the key files as they now
 // are, and the error says whether the switch is done and which key signs.
+//
+// destroy-old asks nothing here: a person's command goes through DestroyOldKey.
 func RotateKeyFiles(keyPath, pubPath string, action RotateKeyAction) (KeyFilesResult, error) {
+	return rotateKeyFiles(keyPath, pubPath, action, func() error { return nil })
+}
+
+// rotateKeyFiles runs check under the lock, before it touches any file. An error
+// of check ends the action there.
+func rotateKeyFiles(keyPath, pubPath string, action RotateKeyAction, check func() error) (KeyFilesResult, error) {
 	if err := checkPublicPath(keyPath, pubPath); err != nil {
 		return KeyFilesResult{}, err
 	}
@@ -144,6 +152,9 @@ func RotateKeyFiles(keyPath, pubPath string, action RotateKeyAction) (KeyFilesRe
 	defer directory.Close() // releases the lock
 	if err := syscall.Flock(int(directory.Fd()), syscall.LOCK_EX); err != nil {
 		return KeyFilesResult{}, fmt.Errorf("lock key directory: %w", err)
+	}
+	if err := check(); err != nil {
+		return KeyFilesResult{}, err
 	}
 	r, err := openRotation(keyPath, pubPath)
 	if err != nil {

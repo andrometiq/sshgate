@@ -57,7 +57,10 @@ type KeysetCeremony struct {
 	Runner      *Runner
 	SigningKeys func(context.Context) (SigningKeys, error)
 	// Lookup asks what the signer's server list says about servers.
-	Lookup      func(context.Context, []approvalwire.ServerQuery) (approvalwire.ServerLookup, error)
+	Lookup func(context.Context, []approvalwire.ServerQuery) (approvalwire.ServerLookup, error)
+	// Report tells the signer which keys servers accept, for a person who is
+	// about to destroy the old one. nil: nobody is told.
+	Report      func(context.Context, []approvalwire.ServerReport) (stored []bool, err error)
 	GatePubPath string // the staged key that `sshgate add` installs
 	Out         io.Writer
 }
@@ -145,6 +148,7 @@ func KeysetCommand(ctx context.Context, ceremony KeysetCeremony, verb string, fo
 		c.say("Checking %d server(s)...", len(c.hosts))
 	}
 	c.probeKeysets(ctx, c.hosts)
+	defer c.reportKeys(ctx)
 	if staged, _ := os.ReadFile(c.GatePubPath); !isStagedKey(staged, c.active) {
 		if err := stageKey(c.GatePubPath, c.active); err != nil {
 			c.say("Can't write the staged signing key: %v. No server was changed. Fix this, then run this command again.", err)
@@ -424,6 +428,60 @@ func (c *keysetRun) printKeysets(readOnly int) {
 	c.say("")
 }
 
+// reportKeys sends the signer the ids of the keys that each gate accepts, as its
+// last answer shows them. An answer that doesn't prove its keys, or comes from
+// another account, is not sent: the signer then names that server before the old
+// key is destroyed. Nothing here changes what the command returns.
+func (c *keysetRun) reportKeys(ctx context.Context) {
+	if c.Report == nil || len(c.hosts) == 0 {
+		return
+	}
+	var reports []approvalwire.ServerReport
+	for _, h := range c.hosts {
+		usable := h.class == keysetBoth || h.class == keysetActive || h.class == keysetOther
+		// One that the signer's list can't hold would refuse the others' request.
+		if !usable || !approvalplan.ValidServerAccount(h.entry.User) || !approvalplan.ValidListFingerprint(h.entry.Fingerprint) {
+			continue
+		}
+		report := approvalwire.ServerReport{Account: h.entry.User, Fingerprint: h.entry.Fingerprint}
+		for _, key := range h.keys {
+			report.KeyIDs = append(report.KeyIDs, sigwire.KeyID(key))
+		}
+		reports = append(reports, report)
+	}
+	stored := 0
+	for batch := range slices.Chunk(reports, approvalplan.MaxEnrollServers) {
+		answer, err := c.Report(ctx, batch)
+		if errors.Is(err, approvalwire.ErrSignerIncompatible) {
+			return // it keeps no reports
+		}
+		if err != nil {
+			c.say("The signer took no key ids: %s.", keyReportCause(err))
+			if stored == 0 {
+				return
+			}
+			break // it took those of the batches before
+		}
+		for _, ok := range answer {
+			if ok {
+				stored++
+			}
+		}
+	}
+	c.say("Key ids reported to the signer: %d of %d servers.", stored, len(c.hosts))
+}
+
+// keyReportCause is why the signer kept no reported keys.
+func keyReportCause(err error) string {
+	switch {
+	case wireCode(err, approvalplan.CodeNotFound):
+		return "this login isn't allowed to use the signer"
+	case wireCode(err, approvalplan.CodeLifecycleUnavailable), wireCode(err, approvalplan.CodeStorageUncertain), wireCode(err, approvalplan.CodeBusy):
+		return "it can't save them now. Its log says why"
+	}
+	return strings.TrimSuffix(addedCause(err), ".")
+}
+
 // keysetsNot is every host whose class is none of classes.
 func (c *keysetRun) keysetsNot(classes ...keysetClass) []*keysetHost {
 	return slices.DeleteFunc(slices.Clone(c.hosts), func(h *keysetHost) bool { return slices.Contains(classes, h.class) })
@@ -478,7 +536,11 @@ func (c *keysetRun) sayOnSigner(action string, restart bool) {
 	if restart {
 		c.say("                  sudo systemctl restart sshgate-signer-telegram")
 	}
-	c.say("  signer server:  sudo /usr/local/bin/sshgate-signer-server --signing-key-file <key file> --rotate-key=%s", action)
+	files := "--signing-key-file <key file>"
+	if strings.HasPrefix(action, "destroy-old") {
+		files += " --db <database>" // it asks the server list
+	}
+	c.say("  signer server:  sudo /usr/local/bin/sshgate-signer-server %s --rotate-key=%s", files, action)
 	if restart {
 		c.say("                  sudo systemctl restart sshgate-signer-server")
 	}
@@ -701,7 +763,11 @@ func (c *keysetRun) sayDestroyOld() {
 	checked := c.keysetsOf(keysetActive)
 	c.say(`checked: %d servers in %s: %s. Run "sshgate keyset prune" %s first. Then destroy the old key:`,
 		len(checked), c.Runner.Servers.Path(), keysetNames(checked), keysetElsewhere)
-	c.sayOnSigner("destroy-old", false)
+	action := "destroy-old"
+	if len(checked) < len(c.hosts) {
+		action += " --force" // its own check would stop at these servers
+	}
+	c.sayOnSigner(action, false)
 	c.say("After that, take a new backup of the signer's state and delete older ones: they still hold the old key.")
 }
 

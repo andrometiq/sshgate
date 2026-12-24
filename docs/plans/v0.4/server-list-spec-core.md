@@ -1,12 +1,11 @@
 # v0.4 slice 3, core spec: rules, wire and cards (steps L1 and L2)
 
-Status: built are step L1 (section 1, the pure rules of 2.7, their types) and L2a: the kind, its payload checks and its
-outcome in `src/approvalplan` (2.1 to 2.3), the two requests of 2.4 and 2.5 on the wire and in the client, and the card
-texts (section 3). L2b built what both signers share (signers 1.1). No signer keeps a list, answers the requests or
-fills in a check yet: until L3 and L4, every card says `SERVER NAMES NOT CHECKED`. The rest has no code yet. Code read
-at `564741a`. The rules come from `server-list-plan.md` ("the plan"). "v0.3" means `2a3d823`, the last commit before
-slice 1. The signer and client specs (storage, `/servers`, the servers page, the CLI) build on section 6. Plan section 9
-says which step owns which file.
+Status: built are step L1 (section 1, the pure rules of 2.7, their types) and L2a: the kind, its payload checks and
+its outcome in `src/approvalplan` (2.1 to 2.3), the two requests of 2.4 and 2.5 on the wire and in the client, and the
+card texts (section 3). L2b built what both signers share (signers 1.1), L3 and L4 the lists, the checks and the
+answer to 2.4, and L6 the answer to 2.5. Code read at `564741a`. The rules come from `server-list-plan.md` ("the
+plan"). "v0.3" means `2a3d823`, the last commit before slice 1. The signer and client specs (storage, `/servers`, the
+servers page, the CLI) build on section 6. Plan section 9 says which step owns which file.
 
 ## 1. The rules package
 `src/serverlist`: pure, no clock, no files. It imports `approvalplan` and `sigwire`. Only the signers call it. Payload,
@@ -198,8 +197,9 @@ The payload in a draft, wrapped here for reading (one line on the wire):
   (`src/sigwire/context.go:131-137`), without repeats, as `SSHGATE_KEYSET_STATUS` gives them.
 - The signer adds who sent it and when. The answer is one `stored` per report: `false` for an unlisted server, and
   nothing is kept for it. No request returns reports: `--rotate-key` reads them on the signer's own machine.
-- L2 builds the types and the client call; the signers store and answer from L6 on. Tests: `TestServerReportBounds`,
-  `TestServerReportStoredApart` (the check digest doesn't move), `TestServerReportUnlisted`.
+- L2 built the types and the client call, L6 the storage and the answer (signers 2.1, 3.1). An unusable list refuses a
+  report too, `server_list_unusable`. Tests: `TestServerReportBounds`, and for each signer `TestServerReportStoredApart`
+  (the check digest doesn't move) and `TestServerReportUnlisted`.
 ### 2.6 Refusals
 One line, at most 512 bytes (`wire.go:47,275`): a known name, a colon, the text. `ParseRefusal` accepts only a message
 that starts that way, never one with something in front. The texts:

@@ -62,6 +62,9 @@ type keysetFleet struct {
 	probes    atomic.Int32
 	list      serverlist.List // of the signer
 	lookups   []int           // the servers of each question about it
+
+	reports   [][]approvalwire.ServerReport // each request
+	reportErr func(n int) error             // of the n-th request, from 1
 }
 
 func (f *keysetFleet) statusLine(port int, user string) string {
@@ -162,6 +165,7 @@ func newKeysetFleet(t *testing.T, keys SigningKeys, servers ...string) *keysetFl
 			SyncSleep: func(_ context.Context, d time.Duration) error { clock.Advance(d); return nil }},
 		SigningKeys: func(context.Context) (SigningKeys, error) { return keys, nil },
 		Lookup:      f.lookup,
+		Report:      f.report,
 		GatePubPath: filepath.Join(dir, "pubkey-distrib", "gate.pub"),
 		Out:         &f.out,
 	}
@@ -178,6 +182,23 @@ func (f *keysetFleet) lookup(_ context.Context, servers []approvalwire.ServerQue
 		answer.Servers = append(answer.Servers, state)
 	}
 	return answer, nil
+}
+
+// report stores what a signer with the fleet's list would.
+func (f *keysetFleet) report(_ context.Context, reports []approvalwire.ServerReport) ([]bool, error) {
+	f.reports = append(f.reports, reports)
+	if f.reportErr != nil {
+		if err := f.reportErr(len(f.reports)); err != nil {
+			return nil, err
+		}
+	}
+	stored := make([]bool, len(reports))
+	for i, r := range reports {
+		stored[i] = slices.ContainsFunc(f.list.Entries, func(e approvalplan.ServerEntry) bool {
+			return e.Account == r.Account && slices.Contains(e.Fingerprints, r.Fingerprint)
+		})
+	}
+	return stored, nil
 }
 
 func (f *keysetFleet) rename(alias, to string) {
@@ -375,7 +396,7 @@ func TestKeysetCommandsPerState(t *testing.T) {
 		{"prune", "S1", "prune", "AB A", 1, 0, "AB A", []string{"The new key does not sign yet.", "To go on: sshgate keyset switch", "sshgate keyset init\" " + keysetElsewhere + " first", newKeyLocal + "destroy-next", newKeyHost + "destroy-next", "Then run: sshgate keyset prune"}},
 		{"prune, new key lost", "lost", "prune", "AB", 1, 0, "AB", []string{"does not sign yet", newKeyLocal + "destroy-next", "!To go on"}},
 		{"prune, all", "S2", "prune", "AB BA B", 0, 1, "B B B", []string{"remove key " + fleetKeyText('A') + " on 2 server(s): h1, h2", "Checked again, accepts only the active key: h1, h2 (2 of 2)", "checked: 3 servers in ", "servers.json: h1, h2, h3. ",
-			"sshgate keyset prune\" " + keysetElsewhere + " first", newKeyLocal + "destroy-old", newKeyHost + "destroy-old", "delete older ones", "!Not done"}},
+			"sshgate keyset prune\" " + keysetElsewhere + " first", newKeyLocal + "destroy-old\n", "--signing-key-file <key file> --db <database> --rotate-key=destroy-old\n", "delete older ones", "!Not done", "!--force"}},
 		{"prune, some left", "S2", "prune", "AB down", 1, 1, "B -", []string{"Not done: 1 of 2", "h2: unreachable", "sshgate.ping says why", "--force-prune", "Then run: sshgate keyset prune", "!destroy-old"}},
 		{"prune, late server", "S2", "prune", "B A", 1, 0, "B A", []string{"h2: does not accept the active key", "Then run: sshgate keyset init", "!destroy-old", "!Back up"}},
 		{"prune, no server", "S2", "prune", "read-only", 1, 0, "-", []string{"No server that takes writes is registered in ", "nothing shows that the old key can go", "!destroy-old"}},

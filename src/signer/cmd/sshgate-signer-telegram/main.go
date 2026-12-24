@@ -66,6 +66,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/redact"
 	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 	"github.com/karthikeyan5/sshgate/src/signer/backend"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
@@ -362,6 +363,7 @@ func runContext(parent context.Context, args []string) int {
 	dev := fs.Bool("dev", false, "Dev mode: only meaningful with --init (anchors generated paths under $XDG_RUNTIME_DIR); ignored at runtime")
 	var rotateKey signerkit.RotateKeyAction
 	fs.Var(&rotateKey, "rotate-key", "Change the signing key files and exit: new, use-next, use-old, destroy-old or destroy-next")
+	force := fs.Bool("force", false, "With --rotate-key=destroy-old: destroy the old key although its check says that a server may still need it")
 	showVersion := fs.Bool("version", false, "Print version and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -374,6 +376,10 @@ func runContext(parent context.Context, args []string) int {
 
 	if *doInit && rotateKey != "" {
 		logf("--init and --rotate-key are mutually exclusive")
+		return 1
+	}
+	if *force && rotateKey != signerkit.RotateKeyDestroyOld {
+		logf("--force goes only with --rotate-key=destroy-old")
 		return 1
 	}
 	if *doInit {
@@ -413,7 +419,7 @@ func runContext(parent context.Context, args []string) int {
 			logf("rotate key: with the hosted backend this signer's own key signs no command; run --rotate-key with sshgate-signer-server on the signer server")
 			return 1
 		}
-		result, err := signerkit.RotateKeyFiles(cfg.Paths.Key, cfg.Paths.PubKey, rotateKey)
+		result, err := rotateKeyFiles(cfg, rotateKey, *force)
 		if err != nil {
 			logf("rotate key: %v", err)
 			return 1
@@ -676,7 +682,21 @@ func loadServerList(cfg tomlConfig, keys *signerkit.XferRegistry) *signerkit.Ser
 	if cfg.Backend.Type == "hosted" {
 		return nil
 	}
-	return signerkit.LoadServerList(filepath.Join(filepath.Dir(cfg.Paths.Key), "server-list.json"), keys)
+	return signerkit.LoadServerList(serverListPath(cfg), keys)
+}
+
+func serverListPath(cfg tomlConfig) string {
+	return filepath.Join(filepath.Dir(cfg.Paths.Key), "server-list.json")
+}
+
+// rotateKeyFiles runs --rotate-key. The daemon may be running.
+func rotateKeyFiles(cfg tomlConfig, action signerkit.RotateKeyAction, force bool) (signerkit.KeyFilesResult, error) {
+	if action != signerkit.RotateKeyDestroyOld {
+		return signerkit.RotateKeyFiles(cfg.Paths.Key, cfg.Paths.PubKey, action)
+	}
+	return signerkit.DestroyOldKey(cfg.Paths.Key, cfg.Paths.PubKey, force, os.Stdout, func() (serverlist.List, []serverlist.Report, error) {
+		return signerkit.ReadServerReports(serverListPath(cfg))
+	})
 }
 
 func resolvePolicyJournalRoot(cfg tomlConfig) (string, bool) {

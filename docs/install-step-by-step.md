@@ -1147,18 +1147,20 @@ asks for no approval, so use it to see where you are.
        --config /var/lib/sshgatesigner/config/config.toml --rotate-key=destroy-old
    ```
 
-   `sshgate keyset` and `sshgate servers check` send the signer the key ids each
-   writable server's gate reports accepting (unsigned hints, never permissions).
-   Before deleting the old key, `--rotate-key=destroy-old` reads the signer's
-   server list and those reports: it lists any writable server on the list that
-   nobody has reported on the active key since the switch (the modification time
-   of `gate.key.old.pub`, or `signing-key.ed25519.old.pub` on hosted) and stops.
-   If the list is empty, missing or unreadable, or the old public key file is
-   missing (or on hosted, the database is missing or older than version 13), it
-   stops with "nothing was checked". Pass `--force` to proceed anyway (for
-   example after `sshgate keyset prune --force-prune` for a server that is gone
-   for good). Still run `sshgate keyset prune` on every other machine and login:
-   the list cannot know about unlisted servers.
+   It first checks the servers on the signer's list that take writes. `sshgate keyset`
+   and `sshgate servers check` tell the signer which keys each server accepts. If
+   nobody has reported since the switch that a server accepts the new key, the command
+   names that server and why, and **destroys nothing**. It also stops with `Nothing was
+   checked`, for example when no server is enrolled on the list. Then:
+   - run `sshgate keyset prune` on the client machine that has the server, and run
+     this command again. If the server is not on the signer's list yet, run
+     `sshgate servers enroll` first;
+   - or add `--force`, if you know that the server is gone or that you will re-key it
+     by hand. It prints the same lines and destroys the key.
+
+   A server that is not on the list is not checked, so step 7 on every machine still
+   counts. A server that the list has as read-only is checked only if somebody
+   reported keys for it; the output names the others.
 
    Only its public half stays (`gate.key.old.pub`), so that a server that comes back
    late can still drop it. The file is deleted, not overwritten on the disk.
@@ -1218,7 +1220,8 @@ Read-only servers have no signing key and are skipped.
 - **A server is gone for good, so `prune` never finishes.**
   `sshgate keyset prune --force-prune` runs a normal prune, then prints how to
   finish and which servers you will have to re-key by hand if they come back. It
-  deletes nothing.
+  deletes nothing. The `destroy-old` that it prints has `--force`: without it, the
+  command would stop at that server.
 - **A server comes back after `destroy-old`.** If it accepts both keys:
   `sshgate keyset prune`. Do that before the next `--rotate-key=new`. After `new`
   the signer has forgotten the retired key, the server shows as holding an unknown

@@ -40,9 +40,14 @@ func serverLookup(ctx context.Context, servers []approvalwire.ServerQuery) (appr
 	return (&sign.ApprovalClient{SocketPath: signerSockPath()}).ServerLookup(ctx, servers)
 }
 
+// serverReport tells the signer which keys servers accept.
+func serverReport(ctx context.Context, reports []approvalwire.ServerReport) ([]bool, error) {
+	return (&sign.ApprovalClient{SocketPath: signerSockPath()}).ServerReport(ctx, reports)
+}
+
 func serversCeremony(cfg tools.ProvisionConfig) (tools.ServersCeremony, error) {
 	runner, err := ceremonyRunner(cfg)
-	return tools.ServersCeremony{Runner: runner, Lookup: serverLookup, Out: os.Stdout}, err
+	return tools.ServersCeremony{Runner: runner, Lookup: serverLookup, SigningKeys: cfg.SigningKeys, Report: serverReport, Out: os.Stdout}, err
 }
 
 // runServers implements `sshgate servers enroll | check [name...]`. Like "add",

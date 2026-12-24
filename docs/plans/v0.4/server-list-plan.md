@@ -1,9 +1,9 @@
 # v0.4 slice 3: the signer's own server list
 
-Status: built on this branch are steps M, L1, L2a, L2b, L3, L4, L5 and the documents of L7; step L6 (reported key ids
-and the check in `--rotate-key=destroy-old`) and the fault/end-to-end tests of L7 are not on this branch yet. Base
-`564741a`. Builds on slices 1, 2 and 2b. The wire, schema and card texts are in `server-list-spec-core.md`,
-`-signers.md` and `-client.md`. Where they are more exact, they count.
+Status: steps L1 to L6 and M are built, and of L7 the documents and the deliberate faults. The end-to-end tests and the
+transfer keys per login (`transfer-keys-spec.md`) are being built. Base `564741a`. Builds on slices 1, 2 and 2b. The
+wire, schema and card texts are in `server-list-spec-core.md`, `-signers.md` and `-client.md`. Where they are more
+exact, they count.
 
 ## 1. The problem
 The approval card names the server with facts the requesting machine sent. The signer checks none of them
@@ -96,7 +96,8 @@ While the rule is off, the signer works as today and the card says "server names
 
 ## 6. Reported key ids
 `sshgate keyset` and `sshgate servers check` send the ids of the keys that each gate accepts, as `SSHGATE_KEYSET_STATUS`
-gives them. Stored as "reported by X at T". They are unsigned and pass through a client: a hint, never a permission.
+gives them. Stored as "reported by X at T". They are unsigned and pass through a client: a hint, never a permission. A
+server that is removed or whose entry changes loses its reports.
 - `--rotate-key=destroy-old` lists the writable servers on the list that nobody has reported on the new key since the
   switch (the time of `K.old.pub`), and stops unless forced. With an empty list it says "nothing was checked" and stops.
 - The instruction to run `prune` on every other machine and login stays: the list can't know unlisted servers.

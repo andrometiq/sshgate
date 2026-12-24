@@ -524,7 +524,7 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 	case aw.KindServerLookup, aw.KindServerReport:
 		// Only the signer that signs has a list. One that keeps none answers like
 		// a signer from before these kinds, and the client knows what that means.
-		if peek.Kind == aw.KindServerLookup && d.ServerList != nil {
+		if d.ServerList != nil {
 			return d.handleApproval(ctx, conn, line)
 		}
 		if caller, _ := ctx.Value(approvalCallerKey{}).(approvalCaller); caller.runtime != nil && caller.runtime.config.Forwarder != nil {

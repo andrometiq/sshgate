@@ -50,6 +50,10 @@ type ServersCeremony struct {
 	Runner *Runner
 	Out    io.Writer
 	Lookup func(context.Context, []aw.ServerQuery) (aw.ServerLookup, error)
+	// check also tells the signer which keys the servers accept. A gate names
+	// them by id only, so this takes the signer's keys to check its answer.
+	SigningKeys func(context.Context) (SigningKeys, error)
+	Report      func(context.Context, []aw.ServerReport) (stored []bool, err error)
 }
 
 // AddedServer is a server that `sshgate add` has just registered. The keys are
@@ -970,6 +974,7 @@ func (c *enrollRun) checkServers(ctx context.Context) int {
 	if !c.known {
 		return 1
 	}
+	c.reportKeys(ctx)
 	if c.on {
 		c.sayChecksOn(false)
 	} else {
@@ -984,6 +989,53 @@ func (c *enrollRun) checkServers(ctx context.Context) int {
 		c.tell("To enroll what is missing or changed: sshgate servers enroll %s", enrollNames(c.hosts, " ", func(h *enrollHost) bool { return h.send }))
 	}
 	return exitUnless(!todo && (named || c.on))
+}
+
+// reportKeys asks the listed servers of this command that take writes which
+// signing keys they accept, and tells the signer.
+func (c *enrollRun) reportKeys(ctx context.Context) {
+	if c.SigningKeys == nil || c.Report == nil {
+		return
+	}
+	run := &keysetRun{KeysetCeremony: KeysetCeremony{Runner: c.Runner, Report: c.Report, Out: c.Out}}
+	var ask []*keysetHost
+	for _, h := range c.hosts {
+		if h.entry.ReadOnly {
+			continue
+		}
+		host := &keysetHost{name: h.name, alias: h.alias, entry: h.entry}
+		run.hosts = append(run.hosts, host)
+		if h.cause == "" && h.state.Listed { // it can be reached, and the signer takes a report on it
+			ask = append(ask, host)
+		}
+	}
+	if len(ask) > 0 {
+		var err error
+		run.answer, err = c.SigningKeys(ctx)
+		cause := ""
+		switch {
+		case errors.Is(err, aw.ErrSignerIncompatible):
+			return
+		case wireCode(err, ap.CodeInvalidRequest):
+			cause = "it doesn't know the file of its signing key"
+		case err != nil:
+			cause = keyReportCause(err)
+		case run.answer.Unusable:
+			cause = "it can't read its key file"
+		case run.answer.Restart:
+			cause = "it has a new key on disk but still signs with the old one. Restart it first"
+		default:
+			if err := run.readSignerAnswer(); err != nil {
+				cause = "its answer about its keys makes no sense: " + err.Error()
+			}
+		}
+		if cause != "" {
+			c.tell("The signer took no key ids: %s.", cause)
+			return
+		}
+		run.probeKeysets(ctx, ask)
+	}
+	run.reportKeys(ctx)
 }
 
 // listRefusal says why the signer did not answer about its list, and what to do.
