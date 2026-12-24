@@ -781,8 +781,11 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
   - **Whoever holds a machine's key is that machine,** so also an agent that can
     read the key file, or that watches while a key is made. Such a caller can send
     requests in the machine's name, read the machine's last requests, and pick up
-    what a human approved for it. They approve nothing, and see or change nothing
-    of another machine. Limits on requests and on stored rows are per machine.
+    what a human approved for it. They approve nothing, and see or change no
+    request of another machine. They can ask what the signer's list calls a server,
+    and report key ids for any server on it: such a report can make
+    `--rotate-key=destroy-old` pass too early (T8), so its output names who
+    reported each server. Limits on requests and on stored rows are per machine.
   - **Nobody approves for their own machine.** An approval by its owner, or by the
     operator whose name it has, doesn't count, unless `--allow-self-approve` is
     set. Their deny always counts, as every deny does. An owner can still get

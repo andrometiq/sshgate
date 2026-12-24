@@ -86,7 +86,8 @@ it is known here by a host certificate, which can't be compared on a card
 it has more than 8 host keys
 its name can't be on the list: only letters, digits and . _ @ - : with a letter or digit at both ends. Rename it
 web-1 and web-old have the same host key and account. One server: remove one name. Two: each needs its own host keys
-the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll web-1
+the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll web-1. If not, give this one another name in servers.json, then run: sshgate servers enroll <the new name>
+it is still on the list as web, and the name can't be changed now: unreachable: <cause>
 it shows the host key that this machine knows web-1 by. One server: remove one name. Two: this one may be posing as web-1
 web-1 and web-2 show the same host key, but this machine knows neither by it. One server: remove one name. Two: each needs its own host keys
 Web-1 and web-1 would be one name on the list. Rename one of them
@@ -264,8 +265,8 @@ sentence without its prefix, and `xfer-rotate` names the command that finishes. 
   the signer has a server list, take the server off it: /servers in Telegram, or the servers page. Leave it there if you
   will add the server again: then the card tells you if its host key is different.`
 - `revoke_server` works for an unlisted server (core 1.3) and adds a sentence to `message`
-  (`tools/revoke_server.go:77`): `The server may still be on the signer's list; the user can remove it there with
-  /servers.` No new field, no agent path to the removal. A read-only server stays refused on the client (`:60-63`).
+  (`tools/revoke_server.go:77`): `The server may still be on the signer's list; the user can remove it there:
+  /servers in Telegram, or the servers page.` No new field, no agent path to the removal. A read-only server stays refused on the client (`:60-63`).
 - Tests: `TestRevokeGuideNamesList`, `TestRevokeServerMessageNamesList`, `TestRevokeUnlistedServer`.
 
 ## 4. `sshgate keyset`, and the reported key ids

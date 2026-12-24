@@ -1,9 +1,9 @@
 === buttons: ✓ DIFFERENT HOST KEY: enroll web-1 | ✗ Deny
-=== part 1/1 (875 bytes)
+=== part 1/1 (921 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 67e9ea1a3fe3dc07
 ENROLL 1 SERVER on your signer's list:
-⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 ENTRY: web-1 · deploy@203.0.113.7:22
 SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ
 Check the host keys. On the server's own console, not over SSH, run:
@@ -16,9 +16,9 @@ Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
 Program-generated reason (sshgate CLI; requester not authenticated as human):
 │ Server enrollment requested via sshgate CLI
-=== decision card, preparing (1090 bytes)
+=== decision card, preparing (1182 bytes)
 ENROLL 1 SERVER on your signer's list:
-⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 ENTRY: web-1 · deploy@203.0.113.7:22
 SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ
 Check the host keys. On the server's own console, not over SSH, run:
@@ -36,10 +36,10 @@ Contents: enrollment of 1 server(s)
 AI advisory: preparing. Approve appears once it is ready or unavailable.
 
 ENROLL 1 SERVER on your signer's list:
-⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
-=== decision card, ready (1107 bytes)
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
+=== decision card, ready (1199 bytes)
 ENROLL 1 SERVER on your signer's list:
-⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 ENTRY: web-1 · deploy@203.0.113.7:22
 SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ
 Check the host keys. On the server's own console, not over SSH, run:
@@ -58,7 +58,7 @@ AI advisory: unavailable. Approve on your own review. Reason:
 │ not used for enrollment
 
 ENROLL 1 SERVER on your signer's list:
-⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -67,7 +67,7 @@ ENROLL 1 SERVER on your signer's list:
   "legacy": false,
   "headlines": [
     "ENROLL 1 SERVER on your signer's list:",
-    "⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.",
+    "⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.",
     "ENTRY: web-1 · deploy@203.0.113.7:22",
     "SHA256:feGIDlrY6lUqpqEkScrnIOBAOKFlSzF+JINA8IoLJjQ",
     "Check the host keys. On the server's own console, not over SSH, run:",
@@ -88,7 +88,7 @@ ENROLL 1 SERVER on your signer's list:
   },
   "closing": [
     "ENROLL 1 SERVER on your signer's list:",
-    "⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it."
+    "⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it."
   ],
   "approve_label": "✓ DIFFERENT HOST KEY: enroll web-1",
   "deny_label": "✗ Deny"

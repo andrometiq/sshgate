@@ -194,7 +194,8 @@ func (h *enrollHost) nameTaken() string {
 	case h.state.Listed:
 		return fmt.Sprintf("it is on the list as %s, and the list has another server as %s. Rename one of them", h.state.ListedAs, h.name)
 	}
-	return "the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll " + h.name
+	return "the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll " + h.name +
+		". If not, give this one another name in servers.json, then run: sshgate servers enroll <the new name>"
 }
 
 // claimed says why no card goes out for a server that prints the host key of
@@ -465,6 +466,8 @@ func (c *enrollRun) place() {
 			as = " as " + s.ListedAs
 		}
 		switch {
+		case h.cause != "" && h.enrolled() && named && as != "" && !added:
+			h.left = "it is still on the list" + as + ", and the name can't be changed now: " + h.cause
 		case h.cause != "" && h.enrolled():
 			h.listed = "on the list" + as + ", but not compared: " + h.cause
 		case h.cause != "":
@@ -555,6 +558,9 @@ func (h *enrollHost) placeText() string {
 		if h.claims[0] != h.alias {
 			keys += " and renames it"
 		}
+	}
+	if h.state.NameTaken && !slices.Contains(h.claims, h.line.Name) {
+		keys += ". The list has another server or account under this name: the card replaces that one. If that one is still in use, tap Deny and give this one another name in servers.json"
 	}
 	return text + keys
 }

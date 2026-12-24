@@ -841,7 +841,10 @@ transfers are refused.
      process left running would sign without checking the server list), back up
      `/var/lib/sshgate-signer-server/state.db` (v0.4 applies SQLite migrations
      11 `approvals_v2_live_index`, 12 `machine_clients` and 13 `server_list`),
-     then upgrade `sshgate-signer-server`. Afterwards give
+     then upgrade `sshgate-signer-server` and start it. Next, on **every machine
+     that uses it**, upgrade the `sshgate-signer-telegram` there with the two
+     commands above: it forwards the requests to the server, and an older one
+     refuses those of v0.4 programs. Afterwards give
      [each machine its own key](../src/signer-server/README.md#one-key-per-machine).
 2. **Restart the signer** (`sudo systemctl restart sshgate-signer-telegram` or
    `sudo systemctl restart sshgate-signer-server`) and verify it is healthy.
@@ -901,6 +904,10 @@ transfers are refused.
    `sshgate servers enroll` there too. A server entry in `servers.json` without
    a stored host key fingerprint cannot be enrolled: remove it from
    `servers.json` and run `sshgate add` again.
+
+   One name stands for one server on the list. If two machines use one name for two
+   different servers, rename one of them in its `servers.json` first. Else each
+   enrollment takes the name from the other server, whose writes then stop.
 
    Before you tap Approve on an enrollment card, compare **every** host key
    fingerprint on the card with the server's own console (not over SSH):
@@ -1028,8 +1035,11 @@ transfers are refused.
   `server-list.json` and stops checking server names; upgrading again restores
   the list. It doesn't know transfer keys that belong to an account, refuses
   transfers with those servers, and drops these keys when it next saves its file.
-  So after going back, run `sshgate xfer-rotate <alias>` for each server that
-  sends or receives files.
+  A v0.4 gate refuses the commands and transfers of a v0.3 signer. So after going
+  back, install the older client programs too and send the older gate to every
+  server with their `update_gate`. A server that has had `sshgate keyset init`
+  can't take it: [re-key it by hand](#re-key-a-server-by-hand). Then run
+  `sshgate xfer-rotate <alias>` for each server that sends or receives files.
 - **Turning server-name checks off:** there is no command to turn checks off
   while keeping the list. On a local signer, moving `server-list.json` away
   (beside `gate.key`) and restarting turns checks off and forgets every enrolled

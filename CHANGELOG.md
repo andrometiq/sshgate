@@ -184,7 +184,8 @@ lines omit dates; tagged releases carry ISO dates.
 - **v0.4 upgrade order (signer, clients, enroll, gates):**
   1. Upgrade and restart `sshgate-signer-telegram` (or stop every old
      `sshgate-signer-server` process first, back up its SQLite database for
-     Migrations 11–13, then upgrade and start it).
+     Migrations 11–13, then upgrade and start it; after that, upgrade the
+     `sshgate-signer-telegram` of every machine that forwards to it).
   2. Upgrade `sshgate-mcp`, `sshgate-executor` and `sshgate` together and
      restart every MCP client. A v0.4 MCP refuses to submit against a v0.3
      signer (fails closed with `invalid_request`; no fallback).
@@ -208,8 +209,10 @@ lines omit dates; tagged releases carry ISO dates.
   the service and restoring a pre-upgrade backup). A downgraded local signer
   ignores `server-list.json` and stops checking server names until upgraded
   again. It also drops the transfer keys that belong to an account at its next
-  save: run `sshgate xfer-rotate <alias>` for each server that sends or receives
-  files.
+  save. A v0.4 gate refuses the commands and transfers of a v0.3 signer. So after
+  going back, send the older gate to every server with the older client's
+  `update_gate`, then run `sshgate xfer-rotate <alias>` for each server that sends
+  or receives files.
 
 ## [0.2.0] - 2026-12-19
 

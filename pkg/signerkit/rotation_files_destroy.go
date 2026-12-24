@@ -32,13 +32,13 @@ const reportTimeFormat = "2006-01-02 15:04:05 MST"
 func DestroyOldKey(keyPath, pubPath string, force bool, out io.Writer, read func() (serverlist.List, []serverlist.Report, error)) (KeyFilesResult, error) {
 	return rotateKeyFiles(keyPath, pubPath, RotateKeyDestroyOld, func() error {
 		var list serverlist.List
+		var reports []serverlist.Report
 		var unasked []string
 		active, since, there, err := oldKeySince(keyPath)
 		if err == nil && !there {
 			return nil // RotateKeyFiles says that there is nothing to destroy
 		}
 		if err == nil {
-			var reports []serverlist.Report
 			if list, reports, err = read(); err != nil {
 				err = nothingChecked(err)
 			} else {
@@ -49,6 +49,12 @@ func DestroyOldKey(keyPath, pubPath string, force bool, out io.Writer, read func
 		case err == nil:
 			fmt.Fprintf(out, "Checked: every server on the signer's list that takes writes was reported since the switch (%s) as accepting the new key.\nA server that is not on the list was not checked.\n",
 				since.UTC().Format(reportTimeFormat))
+			// A report is a client's word, so the person sees whose.
+			for _, e := range list.Entries {
+				if last := lastReport(e, reports); !last.At.IsZero() {
+					fmt.Fprintf(out, "  %s: %s\n", e.Name, reportedBy(last))
+				}
+			}
 			if len(unasked) > 0 {
 				fmt.Fprintf(out, "Not checked, as the list has them as read-only and nobody reported keys for them: %s\n", strings.Join(unasked, ", "))
 			}
@@ -147,6 +153,24 @@ func CheckDestroyOld(l serverlist.List, reports []serverlist.Report, active ed25
 	return unasked, nil
 }
 
+// lastReport is the newest report on e, or the zero one.
+func lastReport(e ap.ServerEntry, reports []serverlist.Report) (last serverlist.Report) {
+	for _, r := range reports {
+		if isAbout(r, e) && !r.At.Before(last.At) {
+			last = r
+		}
+	}
+	return last
+}
+
+func reportedBy(r serverlist.Report) string {
+	by := r.By
+	if !ap.ValidOperatorID(by) {
+		by = strconv.Quote(by)
+	}
+	return fmt.Sprintf("last reported by %s at %s", by, r.At.UTC().Format(reportTimeFormat))
+}
+
 func isAbout(r serverlist.Report, e ap.ServerEntry) bool {
 	return r.Account == e.Account && slices.Contains(e.Fingerprints, r.Fingerprint)
 }
@@ -172,11 +196,7 @@ func unconfirmed(e ap.ServerEntry, reports []serverlist.Report, keyID string, si
 	if last.At.IsZero() {
 		return "never reported"
 	}
-	by := last.By
-	if !ap.ValidOperatorID(by) {
-		by = strconv.Quote(by)
-	}
-	said := fmt.Sprintf("last reported by %s at %s", by, last.At.UTC().Format(reportTimeFormat))
+	said := reportedBy(last)
 	switch {
 	case !accepts:
 		return said + ", without the new key"

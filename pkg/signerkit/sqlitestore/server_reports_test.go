@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
@@ -155,4 +156,33 @@ func dirNames(t *testing.T, path string) string {
 		names = append(names, e.Name())
 	}
 	return strings.Join(names, " ")
+}
+
+// What a revoked machine said about servers is gone, and only that.
+func TestRevokeDeletesReports(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := db.CreateUser(ctx, &store.User{ID: "root", Username: "root", Role: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"laptop", "desktop"} {
+		if err := db.AddMachineClient(ctx, id, keySum(id), "root", listT0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveList(t, db, listOf(true, listEntry("db", "deploy", "c"), listEntry("web-1", "deploy", "a")), "alice", listT0)
+	kept := reportOf("c", "deploy", "desktop", listT0, "00000000000000aa")
+	saveReports(t, db, []bool{true, true}, reportOf("a", "deploy", "laptop", listT0, "00000000000000aa"), kept)
+	if err := db.RevokeMachineClient(ctx, "laptop", "root", listT0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, reports := readReports(t, path); !reflect.DeepEqual(reports, []serverlist.Report{kept}) {
+		t.Errorf("after the revoke: %+v", reports)
+	}
 }

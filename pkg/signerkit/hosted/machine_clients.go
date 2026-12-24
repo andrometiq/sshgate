@@ -236,7 +236,9 @@ func (e *ApprovalV2Engine) checkCaller(ctx context.Context, tx *sql.Tx) error {
 }
 
 // setOwner fills in the owner of the client that asked, whose approval must not
-// count. A failed read refuses the vote.
+// count. A failed read refuses the vote. So does a revoked client: the worker
+// cancels its requests a moment later, but an approved enrollment takes effect
+// with the vote.
 func (e *ApprovalV2Engine) setOwner(ctx context.Context, tx *sql.Tx, client string, flags *ap.VoteFlags) error {
 	if e.config.MachineClients == nil {
 		return nil
@@ -246,6 +248,11 @@ func (e *ApprovalV2Engine) setOwner(ctx context.Context, tx *sql.Tx, client stri
 		return approvalTransactionError(err)
 	}
 	flags.Owner = owner
+	if err := e.config.MachineClients.RequireNotRevokedTx(ctx, tx, client); errors.Is(err, store.ErrClientRevoked) {
+		return err
+	} else if err != nil {
+		return approvalTransactionError(err)
+	}
 	return nil
 }
 

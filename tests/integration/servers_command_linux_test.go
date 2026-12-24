@@ -145,7 +145,7 @@ func TestServersEnrollChangedHostKey(t *testing.T) {
 		b := next.agent("")
 		b.call("run", write("web", "touch unknown")).requireRefused(t, tools.VerdictServerNameMismatch)
 		run = next.start("servers", "enroll", "web")
-		nextCard(t, s).requireCard(t, "✓ DIFFERENT HOST KEY: enroll web", "⚠️ DIFFERENT HOST KEY: web (deploy). It was reinstalled, or something is posing as it.").approve()
+		nextCard(t, s).requireCard(t, "✓ DIFFERENT HOST KEY: enroll web", "⚠️ DIFFERENT HOST KEY: web (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.").approve()
 		run.wait(0, "On the signer's list now: web")
 		next.writes(b, "web", "deploy", web)
 		requireList(t, s, true, "web")

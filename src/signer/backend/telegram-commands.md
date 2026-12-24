@@ -1,8 +1,9 @@
 # Telegram approval commands
 
 The local signer's bot takes four queue commands, `/pending`, `/deny_all`,
-`/cancel <handle>` and `/renotify <handle>`, and `/servers [<name>]` for the
-signer's own server list. Each one passes one gate first. The
+`/cancel <handle>` and `/renotify <handle>`, two for what is already approved,
+`/live` and `/revoke <handle>`, and `/servers [<name>]` for the signer's own
+server list. Each one passes one gate first. The
 sender must be the allowed user, in their private chat with the bot. The message
 must not be forwarded, and it must not be a redelivery: commands queued before
 the signer started are dropped while the poller drains its first batches. A
@@ -121,6 +122,18 @@ because the record was already resolved, its plan changed, or the signer was
 recovering; or "outcome unknown — check /pending" when the cancel may have
 landed. Each canceled record's card is then edited, best effort, to "Approval:
 canceled" with its buttons removed.
+
+## `/live` and `/revoke <handle>`
+
+`/live` lists what is approved and still works: standing grants, requests that
+nobody has picked up yet, and those whose signatures haven't expired. Each has a
+button that revokes it at once, without a second question. `/revoke <handle>` does
+the same for one of them, by the handle that `/live` shows, or by its `request_id`
+if that fits only one.
+"already not live" means that there is nothing left to end.
+
+A revoke stops new signatures. One that was handed out before works until it
+expires, at most 330 seconds.
 
 ## `/servers` and `/servers <name>`
 

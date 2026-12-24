@@ -35,7 +35,7 @@ type RevokeServerOutput struct {
 
 // stillListedNote closes a revoke's message: the signer's list is a person's
 // to change, so no tool offers it.
-const stillListedNote = "The server may still be on the signer's list; the user can remove it there with /servers."
+const stillListedNote = "The server may still be on the signer's list; the user can remove it there: /servers in Telegram, or the servers page."
 
 // RevokeServer runs SSHGATE_REVOKE as a one-step signed_admin job through
 // the v2 synchronous coordinator (spec A13b c5): Submit, Wait, Claim, the

@@ -1042,7 +1042,7 @@ func TestKeysetTakenName(t *testing.T) {
 		t.Errorf("exit %d, %d approvals, servers hold %q", exit, len(f.drafts), f.holds())
 	}
 	wantTexts(t, out, []string{
-		"not asked for: the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll h2\n",
+		"not asked for: the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll h2. If not, give this one another name in servers.json, then run: sshgate servers enroll <the new name>\n",
 		"not asked for: it is on the list as front, and the list has another server as h3. Rename one of them\n",
 		"not asked for: its name can't be on the list: only letters", "!Enroll these first"})
 

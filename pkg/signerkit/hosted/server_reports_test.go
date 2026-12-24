@@ -117,8 +117,8 @@ func TestServerReportUnlisted(t *testing.T) {
 	}
 	f.exec(t, repairList)
 
-	// Revoked while its request arrives, and before.
-	before := f.reports(t)
+	// Revoked while its request arrives, and before. The revoke deletes what the
+	// client reported, so nothing may be there.
 	entry := listEntry("web-2")
 	late := approvalHTTPBody(t, aw.HostedServerReportBody{ApprovalProto: 1, Reports: []aw.ServerReport{{Account: entry.Account, Fingerprint: entry.Fingerprints[0], KeyIDs: []string{"00000000000000bb"}}}})
 	r := httptest.NewRequest("POST", aw.HostedRoot+"/server-report", &lateBody{Reader: bytes.NewReader(late), arrives: func() { f.revoke(t, "laptop") }})
@@ -129,7 +129,7 @@ func TestServerReportUnlisted(t *testing.T) {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 	requirePlain401(t, f.report(t, "00000000000000bb", "web-2"))
-	if after := f.reports(t); !reflect.DeepEqual(after, before) {
+	if after := f.reports(t); len(after) != 0 {
 		t.Errorf("a revoked client stored %q", after)
 	}
 }

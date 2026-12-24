@@ -26,7 +26,7 @@ func onChange(change string, line lineChange) lineChange {
 // agree with serverlist.Suspicious.
 var warningLines = []lineChange{
 	onChange(approvalplan.ChangeHostKey, func(e approvalplan.EnrollServer) string {
-		return "⚠️ DIFFERENT HOST KEY: " + nameAccount(e) + ". It was reinstalled, or something is posing as it."
+		return "⚠️ DIFFERENT HOST KEY: " + nameAccount(e) + ". It was reinstalled, or this is another server with the same name, or something is posing as it."
 	}),
 	onChange(approvalplan.ChangeRenamed, func(e approvalplan.EnrollServer) string {
 		return "⚠️ RENAMED: " + e.Effect.Was.Name + " becomes " + e.Name + ". If these are two machines, tap Deny: each needs its own host keys."

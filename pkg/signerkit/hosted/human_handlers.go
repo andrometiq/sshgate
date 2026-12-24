@@ -1652,6 +1652,8 @@ func (h *HumanAPI) voteV2Error(w http.ResponseWriter, err error, spentAuthn stri
 	var refusal *ap.Refusal
 	if errors.Is(err, errVoteOperatorRole) {
 		writeJSONError(w, http.StatusForbidden, "operator role required")
+	} else if errors.Is(err, store.ErrClientRevoked) {
+		writeJSONError(w, http.StatusConflict, "the machine that asked was revoked, so its request ends")
 	} else if errors.As(err, &coded) && coded.Code == ap.CodeBusy {
 		message := "busy — retry"
 		switch spentAuthn {

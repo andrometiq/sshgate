@@ -205,7 +205,8 @@ func TestEnrollPicksServers(t *testing.T) {
 	same := listedAs("web-1", "deploy", "web-1", "web-1b")
 	fewer := listedAs("web-1", "deploy", "web-1")
 	prod := at(listedAs("production", "deploy", "web-1", "web-1b"), "web-1.example.net")
-	const taken = "not done: the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll web-1"
+	const taken = "not done: the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll web-1. If not, give this one another name in servers.json, then run: sshgate servers enroll <the new name>"
+	const replaces = "to enroll, 2 host keys. The list has another server or account under this name: the card replaces that one. If that one is still in use, tap Deny and give this one another name in servers.json"
 	const both = "not done: it is on the list as front-1, and the list has another server as web-1. Rename one of them"
 	for _, c := range []struct {
 		name         string
@@ -222,8 +223,8 @@ func TestEnrollPicksServers(t *testing.T) {
 		{"another name", []ap.ServerEntry{prod}, nil, []string{"web-1"}, "on the list as production", "to enroll, 2 host keys", "production"},
 		{"another name, differs", []ap.ServerEntry{at(listedAs("production", "deploy", "web-1"), "web-1.example.net")}, []string{"production"}, []string{"web-1"},
 			"to enroll under its name on the list, production, 2 host keys", "to enroll, 2 host keys", "production"},
-		{"name taken by a server", []ap.ServerEntry{listedAs("web-1", "deploy", "other")}, nil, []string{"web-1"}, taken, "to enroll, 2 host keys", "web-1"},
-		{"name taken by an account", []ap.ServerEntry{listedAs("web-1", "root", "web-1", "web-1b")}, nil, []string{"web-1"}, taken, "to enroll, 2 host keys", "web-1"},
+		{"name taken by a server", []ap.ServerEntry{listedAs("web-1", "deploy", "other")}, nil, []string{"web-1"}, taken, replaces, "web-1"},
+		{"name taken by an account", []ap.ServerEntry{listedAs("web-1", "root", "web-1", "web-1b")}, nil, []string{"web-1"}, taken, replaces, "web-1"},
 		{"listed, name taken", []ap.ServerEntry{listedAs("front-1", "deploy", "web-1"), listedAs("web-1", "deploy", "other")}, nil, nil, both, both, "front-1 web-1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -297,6 +298,11 @@ func TestEnrollLeavesOut(t *testing.T) {
 	f.signer.has(true, listedAs("web-1", "deploy", "web-1"))
 	f.wantRun("enroll", 1, nil, `  web-1: on the list, but not compared: unreachable: "dial tcp: i/o timeout"`, "Not enrolled yet: db-9\n")
 	f.wantRun("enroll web-1", 0, nil, "!Not enrolled yet")
+	// But its name there can't be changed then, which is what this command is for.
+	f = newEnrollFleet(t, fleetHost{alias: "web-1", down: true})
+	f.signer.has(true, listedAs("front", "deploy", "web-1"))
+	f.wantRun("enroll", 0, nil, `  web-1: on the list as front, but not compared: unreachable: "dial tcp: i/o timeout"`)
+	f.wantRun("enroll web-1", 1, nil, `  web-1: not done: it is still on the list as front, and the name can't be changed now: unreachable: "dial tcp: i/o timeout"`)
 	// Without one name that the list could have there is nothing to ask.
 	f = newEnrollFleet(t, fleetHost{alias: "web-1", stored: "none"})
 	f.wantRun("enroll", 1, nil, "no host key is stored", "!Checks")
@@ -747,7 +753,7 @@ func TestServersCheck(t *testing.T) {
 		"  front: on the list as production\n",
 		"  gone: NOT on the list\n",
 		"  new: NOT on the list\n",
-		"  taken: the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll taken\n",
+		"  taken: the list has another server or account under this name. If this one replaces it, run: sshgate servers enroll taken. If not, give this one another name in servers.json, then run: sshgate servers enroll <the new name>\n",
 		"  web-: its name can't be on the list",
 		"Checks are on: a server that is not on the list gets no signature. Not enrolled yet: gone, new, other, taken, web-\n",
 		"To enroll what is missing or changed: sshgate servers enroll changed gone new other\n")

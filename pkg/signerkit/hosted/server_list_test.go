@@ -630,6 +630,33 @@ func TestHostedEnrollSameTransaction(t *testing.T) {
 	}
 }
 
+// Between a revoke and the worker's next pass the request is still open. A vote
+// must not let the revoked machine change the list then.
+func TestVoteAfterRevoke(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t)
+	f.setList(t, false, "web-1")
+	f.mustSend(t, f.enrollDraft(1, true, "web-1", "web-2"))
+	list, state := readServerList(t, f.db)
+	f.revoke(t, "laptop")
+	for _, decision := range []string{ap.VoteApprove, ap.VoteDeny} {
+		if answer, err := f.tap(t, "operator", 1, decision); !errors.Is(err, store.ErrClientRevoked) {
+			t.Errorf("%s: %+v, %v", decision, answer.Enrollment, err)
+		}
+	}
+	afterList, afterState := readServerList(t, f.db)
+	if fmt.Sprint(list, state) != fmt.Sprint(afterList, afterState) || f.read(t, "laptop", 1).Record.Header.Decision != nil {
+		t.Errorf("the vote counted: list %+v %+v", afterList, afterState)
+	}
+	w := httptest.NewRecorder()
+	if !f.s.Human.voteV2Error(w, store.ErrClientRevoked, "") || w.Code != 409 || !strings.Contains(w.Body.String(), "the machine that asked was revoked") {
+		t.Errorf("answer %d %s", w.Code, w.Body)
+	}
+	if err := f.e.endRevokedClients(context.Background()); err != nil || f.read(t, "laptop", 1).Record.Header.Decision == nil {
+		t.Errorf("the worker's pass: %v", err)
+	}
+}
+
 // An approved enrollment has nothing left to do. If it counted as open, a
 // machine that enrolls its servers one by one would shut itself out for good.
 func TestApprovedEnrollmentsAreNotOpen(t *testing.T) {

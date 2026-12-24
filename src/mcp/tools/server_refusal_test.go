@@ -180,7 +180,7 @@ func TestRevokeServerMessageNamesList(t *testing.T) {
 	t.Parallel()
 	fx, _ := revokeFixture(t)
 	out, err := fx.runner.RevokeServer(context.Background(), revokeInput())
-	want := "SSHGATE_REVOKED lines=1 dir=removed\nThe server may still be on the signer's list; the user can remove it there with /servers."
+	want := "SSHGATE_REVOKED lines=1 dir=removed\nThe server may still be on the signer's list; the user can remove it there: /servers in Telegram, or the servers page."
 	if err != nil || out.Message != want {
 		t.Fatalf("message %q, %v", out.Message, err)
 	}

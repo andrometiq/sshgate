@@ -1,9 +1,9 @@
 === buttons: ✓ DIFFERENT HOST KEY, CHECKS ON: enroll 5 servers | ✗ Deny
-=== part 1/1 (3551 bytes)
+=== part 1/1 (3643 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 5fac83c75b660f53
 ENROLL 5 SERVERS on your signer's list:
-⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 ADDS transfer keys for backup-1.
 NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)
 NO CHANGE: cache-1
@@ -45,7 +45,7 @@ The output must show exactly this 1 key. If it is missing, or there is another o
 Lines marked (DSA) or CERT don't count, unless their key is above.
 
 Server 4/5: production
-⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 ENTRY: production · deploy@203.0.113.7:22
 SHA256:T49Ieg7lPUqow6tuh5N/JALvlpU8k555YNxlQhfsC00
 Check the host keys. On the server's own console, not over SSH, run:
@@ -65,9 +65,9 @@ sshgate-xfer-box-x25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 sshgate-xfer-id-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
 It must print exactly these two keys. If not, tap Deny.
-=== decision card, preparing (1399 bytes)
+=== decision card, preparing (1491 bytes)
 ENROLL 5 SERVERS on your signer's list:
-⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 ADDS transfer keys for backup-1.
 NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)
 NO CHANGE: cache-1
@@ -88,10 +88,10 @@ Contents: enrollment of 5 server(s)
 AI advisory: preparing. Approve appears once it is ready or unavailable.
 
 ENROLL 5 SERVERS on your signer's list:
-⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
-=== decision card, ready (1416 bytes)
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
+=== decision card, ready (1508 bytes)
 ENROLL 5 SERVERS on your signer's list:
-⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 ADDS transfer keys for backup-1.
 NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)
 NO CHANGE: cache-1
@@ -113,7 +113,7 @@ AI advisory: unavailable. Approve on your own review. Reason:
 │ not used for enrollment
 
 ENROLL 5 SERVERS on your signer's list:
-⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -122,7 +122,7 @@ ENROLL 5 SERVERS on your signer's list:
   "legacy": false,
   "headlines": [
     "ENROLL 5 SERVERS on your signer's list:",
-    "⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.",
+    "⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.",
     "ADDS transfer keys for backup-1.",
     "NEW: db-1 (root), web-1 (deploy, read-only), backup-1 (deploy)",
     "NO CHANGE: cache-1",
@@ -179,7 +179,7 @@ ENROLL 5 SERVERS on your signer's list:
     {
       "heading": "Server 4/5: production",
       "notes": [
-        "⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.",
+        "⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.",
         "ENTRY: production · deploy@203.0.113.7:22",
         "SHA256:T49Ieg7lPUqow6tuh5N/JALvlpU8k555YNxlQhfsC00",
         "Check the host keys. On the server's own console, not over SSH, run:",
@@ -213,7 +213,7 @@ ENROLL 5 SERVERS on your signer's list:
   },
   "closing": [
     "ENROLL 5 SERVERS on your signer's list:",
-    "⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it."
+    "⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it."
   ],
   "approve_label": "✓ DIFFERENT HOST KEY, CHECKS ON: enroll 5 servers",
   "deny_label": "✗ Deny"

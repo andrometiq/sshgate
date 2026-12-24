@@ -144,7 +144,7 @@ It must print exactly these two keys. If not, tap Deny.`
 	several.Checks, several.StopsWorking, several.StopsMore = approvalplan.ChecksTurnsOn, []string{"old-db", "test"}, 2
 	several.EndsGrants, several.EndsRequests, several.EndsNames = 1, 2, []string{"web-1", "db-1"}
 	want = `ENROLL 4 SERVERS on your signer's list:
-⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 NEW: db-1 (root), web-1 (deploy, read-only)
 NO CHANGE: cache-1
 Check the keys in each server's part. On each server's own console, not over SSH, run:
@@ -158,7 +158,7 @@ CHECKS TURN ON with this approval. After it, a server that is not on your list g
 		t.Errorf("several servers:\n%s\nwant:\n%s", got, want)
 	}
 	want = `ENROLL 4 SERVERS on your signer's list:
-⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.`
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.`
 	if got := strings.Join(enrollClosing(&several, d), "\n"); got != want {
 		t.Errorf("last lines:\n%s\nwant:\n%s", got, want)
 	}
@@ -196,7 +196,7 @@ func enrollChanges() []struct {
 		button string
 	}{
 		{"host-key", web, line(entry("web-1", "deploy", b)), nil,
-			"⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.", "✓ DIFFERENT HOST KEY: enroll web-1"},
+			"⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.", "✓ DIFFERENT HOST KEY: enroll web-1"},
 		{"renamed", web, line(entry("front-1", "deploy", a)), nil,
 			"⚠️ RENAMED: web-1 becomes front-1. If these are two machines, tap Deny: each needs its own host keys.", warn + "front-1"},
 		{"host-keys", []approvalplan.ServerEntry{entry("web-1", "deploy", a, b)}, line(entry("web-1", "deploy", a, c)), nil,

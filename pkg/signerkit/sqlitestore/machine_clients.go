@@ -285,6 +285,10 @@ func (s *DB) RevokeMachineClient(ctx context.Context, id, by string, now time.Ti
 		if _, err := tx.ExecContext(ctx, `UPDATE machine_clients SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL`, now.Unix(), by, id); err != nil {
 			return err
 		}
+		// What it said about servers no longer counts: nobody knows who held its key.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM server_reports WHERE reported_by = ?`, id); err != nil {
+			return err
+		}
 		return putMachineClientEvent(ctx, tx, MachineClientRevoked, id, by, now)
 	})
 }
@@ -374,6 +378,22 @@ func (s *DB) MachineClientOwner(ctx context.Context, tx *sql.Tx, id string) (str
 		return "", fmt.Errorf("machine client owner: %w", err)
 	}
 	return owner, nil
+}
+
+// RequireNotRevokedTx returns store.ErrClientRevoked if the client is revoked.
+// A name without a row is no revoked client.
+func (s *DB) RequireNotRevokedTx(ctx context.Context, tx *sql.Tx, id string) error {
+	if tx == nil {
+		return errors.New("sqlitestore: RequireNotRevokedTx requires a transaction")
+	}
+	revoked, err := machineClientRevoked(ctx, tx, id)
+	if err != nil {
+		return fmt.Errorf("machine client: %w", err)
+	}
+	if revoked {
+		return store.ErrClientRevoked
+	}
+	return nil
 }
 
 // Count full rows through the partial index (bounded by the full-row ceiling)
@@ -547,15 +567,20 @@ func requireLiveMachineClient(ctx context.Context, tx *sql.Tx, id string) error 
 // refuseRevokedRequester returns policystore.ErrRequesterRevoked if the machine
 // client that made a policy request is revoked.
 func refuseRevokedRequester(ctx context.Context, tx *sql.Tx, id string) error {
-	var one int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM machine_clients WHERE id = ? AND revoked_at IS NOT NULL`, id).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+	revoked, err := machineClientRevoked(ctx, tx, id)
 	if err != nil {
 		return fmt.Errorf("policy requester: %w", err)
 	}
-	return policystore.ErrRequesterRevoked
+	if revoked {
+		return policystore.ErrRequesterRevoked
+	}
+	return nil
+}
+
+func machineClientRevoked(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+	var revoked bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM machine_clients WHERE id = ? AND revoked_at IS NOT NULL)`, id).Scan(&revoked)
+	return revoked, err
 }
 
 // machineKeyUser returns the client that had the key with the hash sum, or "".

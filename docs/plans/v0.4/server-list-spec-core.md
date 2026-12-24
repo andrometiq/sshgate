@@ -303,7 +303,7 @@ On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
 It must print exactly these two keys. If not, tap Deny.
 
 ENROLL 4 SERVERS on your signer's list:
-⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: production (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 NEW: db-1 (root), web-1 (deploy, read-only)
 NO CHANGE: cache-1
 Check the keys in each server's part. On each server's own console, not over SSH, run:   (the same command)
@@ -315,7 +315,7 @@ CHECKS TURN ON with this approval. After it, a server that is not on your list g
 ```
 The line for each change, suspicious ones first, in this order; then the other lines:
 ```
-⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or something is posing as it.
+⚠️ DIFFERENT HOST KEY: web-1 (deploy). It was reinstalled, or this is another server with the same name, or something is posing as it.
 ⚠️ RENAMED: web-1 becomes front-1. If these are two machines, tap Deny: each needs its own host keys.
 ⚠️ HOST KEYS CHANGED: web-1. 1 added, 1 removed.
 ⚠️ SAME HOST KEY as production: web-1 (root). One machine, two accounts?
