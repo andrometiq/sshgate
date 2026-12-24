@@ -16,6 +16,7 @@ import (
 type XferRoute struct {
 	Account string // the login whose gate has the keys; "" for a signer that knows no accounts
 	Label   string // for a registration
+	Listed  string // the name on the signer's list, which the signer uses instead of Label
 	// Enroll asks for the card, prints what became of it, and reports whether the
 	// signer saved it with the keys. It is nil if a registration will do.
 	Enroll func(ctx context.Context, boxPub, idPub string) bool
@@ -52,10 +53,13 @@ func PlanXferKeys(ctx context.Context, ceremony ServersCeremony, alias, login st
 		return XferRoute{}, fmt.Errorf("the entry of %s in servers.json can't be used: %s", h.name, fieldError(err))
 	}
 	otherLogin := fmt.Errorf("the signer doesn't know %s as an account of %s: add %s's login under its own name first, with sshgate add", login, h.name, login)
+	if other := ceremony.Runner.Servers.AliasOf(entry.Fingerprint, login); other != "" && other != alias {
+		otherLogin = fmt.Errorf("the signer doesn't know %s as an account of %s. servers.json has that login as %s, so run: sshgate xfer-rotate %s", login, h.name, other, other)
+	}
 	route := XferRoute{Account: login, Label: alias[:min(len(alias), ap.MaxServerNameBytes)]}
 	answer, err := ceremony.Lookup(ctx, []aw.ServerQuery{aw.ServerQuery(asked)})
 	switch {
-	case errors.Is(err, aw.ErrSignerIncompatible):
+	case errors.Is(err, aw.ErrSignerIncompatible) && !errors.As(err, new(*aw.WireError)):
 		// It keeps one pair for a host key. It must be that of the account which
 		// this machine uses.
 		if login != entry.User {
@@ -71,6 +75,9 @@ func PlanXferKeys(ctx context.Context, ceremony ServersCeremony, alias, login st
 		return XferRoute{}, fmt.Errorf("this signer keeps no transfer keys, so no transfers with %s are possible", h.name)
 	}
 	h.state = answer.Servers[0]
+	if h.state.Listed {
+		route.Listed = h.listedName()
+	}
 	switch {
 	case login != entry.User:
 		if !h.state.Listed {

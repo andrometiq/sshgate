@@ -31,17 +31,18 @@ func TestPlanXferKeys(t *testing.T) {
 		list           []ap.ServerEntry
 		login          string
 		account, label string
+		listed         string
 		refused        string
 	}{
-		{name: "listed", on: true, list: []ap.ServerEntry{web}, account: "deploy", label: "web-1"},
-		{name: "listed under another name", on: true, list: []ap.ServerEntry{production}, account: "deploy", label: "web-1"},
-		{name: "listed, checks off", list: []ap.ServerEntry{web}, account: "deploy", label: "web-1"},
+		{name: "listed", on: true, list: []ap.ServerEntry{web}, account: "deploy", label: "web-1", listed: "web-1"},
+		{name: "listed under another name", on: true, list: []ap.ServerEntry{production}, account: "deploy", label: "web-1", listed: "production"},
+		{name: "listed, checks off", list: []ap.ServerEntry{web}, account: "deploy", label: "web-1", listed: "web-1"},
 		{name: "not listed, checks off", account: "deploy", label: "web-1"},
 		{name: "the name is another server's", on: true, list: []ap.ServerEntry{production, listedAs("web-1", "deploy", "other")}, refused: "Rename one of them"},
-		{name: "the name is another server's, checks off", list: []ap.ServerEntry{production, listedAs("web-1", "deploy", "other")}, account: "deploy", label: "web-1"},
-		{name: "the same login spelled out", on: true, list: []ap.ServerEntry{web}, login: "deploy", account: "deploy", label: "web-1"},
-		{name: "another login, listed", on: true, list: []ap.ServerEntry{web, webRoot}, login: "root", account: "root", label: "web-1-root"},
-		{name: "another login, listed, checks off", list: []ap.ServerEntry{webRoot}, login: "root", account: "root", label: "web-1-root"},
+		{name: "the name is another server's, checks off", list: []ap.ServerEntry{production, listedAs("web-1", "deploy", "other")}, account: "deploy", label: "web-1", listed: "production"},
+		{name: "the same login spelled out", on: true, list: []ap.ServerEntry{web}, login: "deploy", account: "deploy", label: "web-1", listed: "web-1"},
+		{name: "another login, listed", on: true, list: []ap.ServerEntry{web, webRoot}, login: "root", account: "root", label: "web-1-root", listed: "web-1-root"},
+		{name: "another login, listed, checks off", list: []ap.ServerEntry{webRoot}, login: "root", account: "root", label: "web-1-root", listed: "web-1-root"},
 		{name: "another login, not listed", on: true, list: []ap.ServerEntry{web}, login: "root", refused: "add root's login under its own name first"},
 		{name: "another login, not listed, checks off", login: "root", refused: "add root's login under its own name first"},
 		{name: "another login, listed with another host key", on: true, list: []ap.ServerEntry{listedAs("web-1-root", "root", "other")}, login: "root", refused: "add root's login under its own name first"},
@@ -56,7 +57,7 @@ func TestPlanXferKeys(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), c.refused) {
 					t.Fatalf("%+v, %v; want %q", route, err, c.refused)
 				}
-			} else if err != nil || route.Account != c.account || route.Label != c.label || route.Enroll != nil {
+			} else if err != nil || route.Account != c.account || route.Label != c.label || route.Listed != c.listed || route.Enroll != nil {
 				t.Fatalf("%+v, %v", route, err)
 			}
 			if f.reads != 0 || len(f.signer.drafts) != 0 {
@@ -80,6 +81,12 @@ func TestPlanXferKeys(t *testing.T) {
 	if _, err := f.plan("my server", ""); err == nil || !strings.Contains(err.Error(), "its name can't be on the list") {
 		t.Errorf("a name that the list can't have: %v", err)
 	}
+	// servers.json has the other login already, so adding it would be refused.
+	two := newEnrollFleet(t, fleetHost{alias: "web-1"}, fleetHost{alias: "web-1-root", account: "root", keys: []string{"web-1"}})
+	two.signer.has(true, web)
+	if _, err := two.plan("web-1", "root"); err == nil || !strings.Contains(err.Error(), "so run: sshgate xfer-rotate web-1-root") {
+		t.Errorf("another login with a name of its own: %v", err)
+	}
 	f.signer.xfer = nil
 	if _, err := f.plan("web-1", ""); err == nil || !strings.Contains(err.Error(), "keeps no transfer keys") {
 		t.Errorf("a signer without transfer keys: %v", err)
@@ -98,6 +105,12 @@ func TestXferRegisterOlderSigner(t *testing.T) {
 	}
 	if _, err := f.plan("web-1", "root"); err == nil || !strings.Contains(err.Error(), "add root's login under its own name first") {
 		t.Errorf("another login: %v", err)
+	}
+	// The signer here is new, and forwards to a server that is older. That one can
+	// never take the keys.
+	answer = &aw.WireError{Code: ap.CodeSignerIncompatible}
+	if route, err := f.plan("web-1", ""); err == nil || !strings.Contains(err.Error(), "The signer server is older than v0.4") {
+		t.Errorf("an older signer server: %+v, %v", route, err)
 	}
 	for _, answer = range []error{signpkg.ErrUnreachable, signpkg.ErrSignerPermission, errors.New("broken"), nil} {
 		if route, err := f.plan("web-1", ""); err == nil {

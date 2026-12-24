@@ -129,8 +129,9 @@ Usage:
 
   sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>' [--label <s>]
         (Re)register a server's box→box transfer keys with the signer, under the
-        fingerprint recorded in servers.json. Human-approved (Telegram tap). The
-        recovery/standalone path — no host contact.
+        fingerprint and account recorded in servers.json. Human-approved (Telegram
+        tap). It contacts the server only if the signer first needs it on its list:
+        then it reads the server's host keys and asks for the enrollment card.
 
   sshgate xfer-rotate <alias> [user@host[:port]]
         Rotate a provisioned Tier-2 host's transfer keys and re-register them.

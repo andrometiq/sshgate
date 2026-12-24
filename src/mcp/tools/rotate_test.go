@@ -87,6 +87,15 @@ func TestRotateXferKeys_StillLockedRefused(t *testing.T) {
 	if sess.ranContaining("genkeys") {
 		t.Error("genkeys ran despite the gate still being locked")
 	}
+
+	// Each account has its own file. The text for root's must not lead to that of
+	// the account in servers.json.
+	_, err = RotateXferKeys(context.Background(), cfg, RotateInput{Alias: "prod", User: "root", Host: "h.example.net", Port: 2222})
+	for _, want := range []string{"still locked for root ", "from root@h.example.net:~/.ssh/authorized_keys", "`sshgate xfer-rotate prod root@h.example.net:2222`"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("another login: %v; want %q", err, want)
+		}
+	}
 }
 
 // TestRotateXferKeys_Tier1Rejected: a read-only alias has no transfer keys.

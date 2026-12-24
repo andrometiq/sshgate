@@ -129,7 +129,7 @@ func enrollAdded(cfg tools.ProvisionConfig, out tools.ProvisionOutput) {
 			err = registerWithSigner(context.Background(), out.Fingerprint, route, out.XferBoxPub, out.XferIDPub)
 		}
 		if err == nil {
-			fmt.Fprintf(os.Stdout, "  transfer:    registered (label %q)\n", route.Label)
+			fmt.Fprintf(os.Stdout, "  transfer:    registered (label %q)\n", savedLabel(route))
 			return
 		}
 		fmt.Fprintf(os.Stdout, "  transfer:    NOT registered (%s)\n", describeSignerError(err))

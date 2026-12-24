@@ -336,6 +336,67 @@ func TestXferNotEnrolled(t *testing.T) {
 	}
 }
 
+// The finishing command registers the keys for the account whose gate has them:
+// under the name of that account, if servers.json has one.
+func TestXferRotateFinish(t *testing.T) {
+	now := time.Now()
+	seedConfigRoot(t, map[string]registry.Entry{
+		"prod":      {Host: "h", Port: 22, User: "u", AddedAt: now, Fingerprint: "SHA256:prodfp"},
+		"prod-root": {Host: "h", Port: 22, User: "root", AddedAt: now, Fingerprint: "SHA256:prodfp"},
+		"other":     {Host: "o", Port: 22, User: "ops", AddedAt: now, Fingerprint: "SHA256:otherfp"},
+		"reader":    {Host: "h", Port: 22, User: "ro", AddedAt: now, Fingerprint: "SHA256:prodfp", ReadOnly: true},
+	})
+	box, id := freshXferLines(t)
+	installFakeRegister(t, sign.ErrDenied)
+	installFakeRotate(t, box, id)
+	for command, finish := range map[string]string{
+		"xfer-rotate prod":        "xfer-register prod --box-pub '",
+		"xfer-rotate prod root@h": "xfer-register prod-root --box-pub '",
+		"xfer-rotate prod ops@h":  "xfer-rotate prod ops@h\n",
+		"xfer-rotate prod ro@h":   "xfer-rotate prod ro@h\n",
+	} {
+		if text := captureStderr(t, func() { run(strings.Fields(command)) }); !strings.Contains(text, "To finish, run:\n  sshgate "+finish) {
+			t.Errorf("%s:\n%s", command, text)
+		}
+	}
+	// A card without an answer can still be approved.
+	installFakePlan(t, func(string, string) (tools.XferRoute, error) {
+		return tools.XferRoute{Account: "u", Enroll: func(context.Context, string, string) bool { return false }}, nil
+	})
+	text := captureStderr(t, func() { run([]string{"xfer-rotate", "prod"}) })
+	if !strings.Contains(text, "(the signer has saved no enrollment card with them).\nUnless somebody still approves that card, run:\n  sshgate xfer-register prod ") {
+		t.Errorf("without an answer:\n%s", text)
+	}
+}
+
+// The signer uses its list's name, so the command doesn't claim another.
+func TestXferRegisterLabel(t *testing.T) {
+	seedConfigRoot(t, map[string]registry.Entry{
+		"prod": {Host: "h", Port: 22, User: "u", AddedAt: time.Now(), Fingerprint: "SHA256:prodfp"},
+	})
+	box, id := freshXferLines(t)
+	asked := installFakeRegister(t, nil)
+	const unused = "--label is not used"
+	register := func() string {
+		return captureStdout(t, func() { run([]string{"xfer-register", "prod", "--box-pub", box, "--id-pub", id, "--label", "mine"}) })
+	}
+	if out := register(); asked.req.Label != "mine" || strings.Contains(out, unused) || !strings.Contains(out, `registered (label "mine")`) {
+		t.Errorf("not listed: label %q sent\n%s", asked.req.Label, out)
+	}
+	installFakePlan(t, func(string, string) (tools.XferRoute, error) {
+		return tools.XferRoute{Account: "u", Label: "prod", Listed: "production"}, nil
+	})
+	if out := register(); asked.req.Label != "prod" || !strings.Contains(out, unused) || !strings.Contains(out, `registered (label "production")`) {
+		t.Errorf("listed: label %q sent\n%s", asked.req.Label, out)
+	}
+	installFakePlan(t, func(string, string) (tools.XferRoute, error) {
+		return tools.XferRoute{Account: "u", Label: "prod", Enroll: func(context.Context, string, string) bool { return true }}, nil
+	})
+	if out := register(); !strings.Contains(out, unused) || !strings.Contains(out, "registered with the enrollment") {
+		t.Errorf("with a card:\n%s", out)
+	}
+}
+
 // The keys belong to the gate of the account that the command logged in as,
 // whatever servers.json says.
 func TestXferRotateSendsLoginAccount(t *testing.T) {

@@ -137,8 +137,12 @@ For a line with account A that takes writes:
   answer after which the signer would refuse both the registration and the card. And so does a login account that isn't
   the one in `servers.json`, unless the list has it with this host key: `add root's login under its own name first`. All
   this comes before any key changes. An older signer gets no keys of another login either: it has one pair for a host key.
-- **If the last step fails,** the command prints how to finish: `xfer-register` with the new keys, or `xfer-rotate` with
-  the same `user@host` if it logged in as another account, as `xfer-register` would send the account of `servers.json`.
+- **If the last step fails,** the command prints how to finish: `xfer-register` with the new keys. That sends the account
+  of `servers.json`, so after a login as another account it names the entry that has that account. If there is none, it
+  is `xfer-rotate` with the same `user@host`. If the gate is locked again by then, the text about opening it names the
+  account and its `authorized_keys`: to open the file of the wrong account would leave a full shell open.
+- **The label:** for a server on the list the signer uses the list's name. The commands print that one, and say so if
+  `--label` was given.
 
 ## 7. The laptop command
 All accounts of a machine shared a card because the signer had one pair for them. That reason is gone: `oneMachine`,

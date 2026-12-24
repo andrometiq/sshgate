@@ -157,8 +157,8 @@ lines omit dates; tagged releases carry ISO dates.
     their server's account after the person has compared them. While checks are
     on, a transfer uses only the pair of the account that it names.
   - **`sshgate xfer-register` and `xfer-rotate` ask the signer first,** before
-    any key on the server changes. They register the keys for the account they
-    logged in as. If checks are on and the list lacks the server, they ask for an
+    any key on the server changes. `xfer-rotate` registers them for the account it
+    logged in as, `xfer-register` for the one in `servers.json`. If checks are on and the list lacks the server, they ask for an
     enrollment card with the new keys on it. The card of a registration shows the
     account and both public keys whole, to compare with `gate genkeys`. A client
     from before v0.4 can't register keys for a server with a known account

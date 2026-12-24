@@ -426,6 +426,18 @@ func (s *Servers) List() map[string]Entry {
 	return deepCloneMap(s.data)
 }
 
+// AliasOf returns the name of the server that takes writes with that host key
+// and login, or "". If there are several, it is the first by name.
+func (s *Servers) AliasOf(fingerprint, user string) string {
+	first := ""
+	for alias, e := range s.List() {
+		if e.Fingerprint == fingerprint && e.User == user && !e.ReadOnly && (first == "" || alias < first) {
+			first = alias
+		}
+	}
+	return first
+}
+
 func newRegistrationID() (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {

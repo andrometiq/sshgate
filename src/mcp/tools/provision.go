@@ -968,9 +968,15 @@ func RotateXferKeys(ctx context.Context, cfg provisionCfg, in RotateInput) (Rota
 	case versionProbeUncertain:
 		return RotateOutput{}, fmt.Errorf("initial SSHGATE_VERSION probe uncertain for %q: %w", in.Alias, probe.err)
 	case versionProbeLiveGate:
+		// Another account of the machine has an authorized_keys file of its own. To
+		// open the wrong one would leave a full shell open.
+		again := in.Alias
+		if in.User != "" {
+			again += fmt.Sprintf(" %s@%s:%d", user, host, port)
+		}
 		return RotateOutput{}, fmt.Errorf(
-			"server %q is still locked (its gate answered) — to rotate, remove the existing command=\"...\" line for the SSHGate key from %s:~/.ssh/authorized_keys, paste `sshgate pubkey`'s plain line back (this re-opens the brief full-shell window), then re-run `sshgate xfer-rotate %s`",
-			in.Alias, host, in.Alias)
+			"server %q is still locked for %s (its gate answered) — to rotate, remove the existing command=\"...\" line for the SSHGate key from %s@%s:~/.ssh/authorized_keys, paste `sshgate pubkey`'s plain line back (this re-opens the brief full-shell window), then re-run `sshgate xfer-rotate %s`",
+			in.Alias, user, user, host, again)
 	}
 
 	// Acquire account-wide ownership and revalidate existing gate state.
