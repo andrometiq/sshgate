@@ -245,8 +245,10 @@ held on the server while a person decides. Only a fresh add of a server that tak
 - **If a server can't go on a card** and the signer takes its keys all the same (checks are off, or it is listed by
   another name), they go out with a registration (3.2).
 - **Exit 0 whatever becomes of the card,** as today (`cli/main.go:302-323`): the server is added. If the card didn't go
-  through, it prints the line for later, and for new transfer keys `The server is added; to enable transfers once it is
-  enrolled, run:` with today's `xfer-register` line.
+  through, it prints the line for later, and for new transfer keys `The server is added; to enable transfers, run (it
+  enrolls the server too, if the signer needs that):` with today's `xfer-register` line. While checks are on, the line for
+  later names that command instead of `servers enroll`: a server that is added again after a revoke can still have its
+  old transfer keys on the signer, and the card of `servers enroll` would show those.
 - A signer without transfer keys (hosted, `transfer_keys: false`): they stay out of the line, and the command says
   `This signer keeps no transfer keys, so no transfers with web-1 are possible.`
 - **Cost:** a server that takes writes stays at one tap, a read-only one at none.
@@ -254,7 +256,7 @@ held on the server while a person decides. Only a fresh add of a server that tak
   `TestAddLeavesNoServerBehind` (every way to lose one between two cards), `TestAddNamesTheRightCommand`,
   `TestAddSendsTransferKeysOnce` (also after they were rotated), `TestEachCardIsPlannedAnew`,
   `TestAddHostedSecondQuestionFails`, `TestAddFirstEnrollmentCoversAll` (the seventh server of plan §10),
-  `TestAddCardLostKeepsServer`, `TestAddFallsBackOnOlderSigner`, `TestAddHostedKeepsKeysOut`.
+  `TestAddCardLostKeepsServer`, `TestAddFallsBackOnOlderSigner`, `TestAddHostedKeepsKeysOut`, `TestAddedAgainAfterRevokeWithALapsedCard`.
 ### 3.2 `xfer-register` and `xfer-rotate`
 Rules and tests are in `transfer-keys-spec.md` 6 and 9. In short: `PlanXferKeys` (`tools/xfer_enroll.go`) asks the
 lookup before anything changes on the server, and ends the command if the signer would refuse the keys. Else it says how

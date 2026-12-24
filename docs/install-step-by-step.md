@@ -974,7 +974,9 @@ transfers are refused.
    `sshgate xfer-register <alias> ...` and `sshgate xfer-rotate <alias>` ask the
    signer before anything changes on the server. If checks are on and the server
    isn't on the list, they ask for its enrollment card, with the new transfer
-   keys on it. To rotate the keys of another account of that machine, add its
+   keys on it. If the card of `sshgate add` expires, run the `xfer-register`
+   command that it printed, not `servers enroll`: the signer may still have older
+   transfer keys of that server, and that card would show them. To rotate the keys of another account of that machine, add its
    login under its own name first.
 
    To remove a server from the signer's list, use `/servers` in Telegram on a

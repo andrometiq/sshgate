@@ -836,7 +836,7 @@ func TestAddEndings(t *testing.T) {
 		{"name and server listed apart", func(f *enrollFleet) { f.signer.has(true, prod, listedAs("web-1", "deploy", "old")) }, nil, AddedRegisterKeys,
 			[]string{"No card goes out for web-1: it is on the list as production, and the list has another server as web-1. Rename one of them\nTo enroll it later: sshgate servers enroll\n"}},
 		{"can't be read, checks on", func(f *enrollFleet) { f.signer.has(true); f.register(fleetHost{alias: "web-1", down: true}) }, nil, AddedNotDone,
-			[]string{`Not on the signer's list: unreachable: "dial tcp: i/o timeout"`, "sshgate servers enroll web-1\n"}},
+			[]string{`Not on the signer's list: unreachable: "dial tcp: i/o timeout"`, "To enroll it later"}},
 		{"can't be read, checks off", func(f *enrollFleet) { f.register(fleetHost{alias: "web-1", down: true}) }, nil, AddedRegisterKeys,
 			[]string{`Not on the signer's list: unreachable: "dial tcp: i/o timeout"`, "sshgate servers enroll web-1\n"}},
 	} {
@@ -918,7 +918,11 @@ func TestAddCardLostKeepsServer(t *testing.T) {
 			if _, there := f.ceremony.Runner.Servers.Get("web-1"); got != AddedNotDone || !there || len(f.signer.cards) != 1 {
 				t.Errorf("checks %v: ending %d, registered %v, %d cards", on, got, there, len(f.signer.cards))
 			}
-			wantTexts(t, out, []string{text, "To enroll it later: sshgate servers enroll web-1\n"})
+			later := "To enroll it later: sshgate servers enroll web-1\n"
+			if on {
+				later = "To enroll it later, run the xfer-register command below: its card has the new transfer keys\n"
+			}
+			wantTexts(t, out, []string{text, later})
 		}
 	}
 }

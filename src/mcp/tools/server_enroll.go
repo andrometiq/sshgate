@@ -1082,6 +1082,10 @@ func EnrollAddedServer(ctx context.Context, ceremony ServersCeremony, added Adde
 		case strings.HasSuffix(cause, command+" "+h.name):
 		case h.state.ListedAs != "" || len(h.claims) > 0: // by its own name it would be renamed
 			c.tell("To enroll it later: %s", command)
+		case added.BoxPub != "" && c.keepsKeys && c.on && !h.state.Listed:
+			// The signer may still have the keys of an earlier install, and the card
+			// of servers enroll would show those.
+			c.tell("To enroll it later, run the xfer-register command below: its card has the new transfer keys")
 		default:
 			c.tell("To enroll it later: %s %s", command, h.name)
 		}

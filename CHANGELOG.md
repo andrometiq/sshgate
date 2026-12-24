@@ -187,6 +187,7 @@ lines omit dates; tagged releases carry ISO dates.
 - **Clearer signer refusals:** a secret reveal that a hosted signer refuses, a transfer without registered transfer keys and a refused standing grant now each say what is wrong and what to do.
 - **A command that exits 65 is no longer called a refused signature:** the gate uses 65 too, and the advice to retry once could run a write twice. That advice now comes only with the gate's own refusal line.
 - **A server can no longer fill the client's memory:** SSHGate keeps at most 64 MiB of each output stream, also with `max_output_bytes: 0`, and says how much it dropped.
+- **When the card of `sshgate add` expires,** the command now points to `xfer-register`, whose card has the new transfer keys. `servers enroll` could show the old keys of a server that was revoked and added again.
 
 ### Upgrade & Compatibility
 
