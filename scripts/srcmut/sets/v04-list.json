@@ -1319,13 +1319,32 @@
     "name": "lst-report-survives-revoke",
     "package": "./pkg/signerkit/sqlitestore",
     "file": "pkg/signerkit/sqlitestore/machine_clients.go",
-    "old": "`DELETE FROM server_reports WHERE reported_by = ?`",
-    "new": "`DELETE FROM server_reports WHERE reported_by = ? AND 0`",
+    "old": "UPDATE server_reports SET key_ids = '[]' WHERE reported_by = ?",
+    "new": "UPDATE server_reports SET key_ids = '[]' WHERE reported_by = ? AND 0",
     "red": [
       {
-        "test": "TestRevokeDeletesReports",
+        "test": "TestRevokeEmptiesReports",
         "markers": [
           "report-survives-revoke"
+        ]
+      }
+    ],
+    "green": [
+      "TestServerReportsFollowTheList"
+    ]
+  },
+  {
+    "id": "P-LST-REPORT",
+    "name": "lst-report-saved-after-revoke",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/server_reports.go",
+    "old": "if err := s.RequireNotRevokedTx(ctx, tx, r.By); err != nil {",
+    "new": "if err := s.RequireNotRevokedTx(ctx, tx, r.By); false {",
+    "red": [
+      {
+        "test": "TestRevokeEmptiesReports",
+        "markers": [
+          "report-saved-after-revoke"
         ]
       }
     ],

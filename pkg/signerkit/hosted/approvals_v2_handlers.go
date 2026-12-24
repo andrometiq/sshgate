@@ -201,7 +201,9 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 			reports[i] = serverlist.Report{Account: r.Account, Fingerprint: r.Fingerprint, KeyIDs: r.KeyIDs, By: client, At: engine.now().Wall}
 		}
 		stored, storeErr := engine.config.Store.SaveServerReports(r.Context(), reports)
-		if storeErr != nil {
+		if errors.Is(storeErr, store.ErrClientRevoked) {
+			return response, storeErr
+		} else if storeErr != nil {
 			return response, approvalReadError(storeErr)
 		}
 		response.ServerReport = &aw.ServerReportAnswer{Stored: stored}

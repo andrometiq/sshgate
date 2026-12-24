@@ -125,6 +125,9 @@ func TestDestroyOldChecksReportedReadOnly(t *testing.T) {
 	web := reportAt(webServer, 0, later, id)
 	d.stops(list, []serverlist.Report{web, reportAt(reader, 0, later, oneKeyID)}, nil,
 		"  reader (deploy@reader.example.net:22): last reported by laptop at 2026-01-02 04:04:05 UTC, without the new key; the list has it as read-only, but it holds signing keys\n")
+	// Its reporter was revoked: the report confirms nothing, but still shows the keys.
+	d.stops(list, []serverlist.Report{web, reportAt(reader, 0, later)}, nil,
+		"  reader (deploy@reader.example.net:22): last reported by laptop at 2026-01-02 04:04:05 UTC, which was revoked since; the list has it as read-only, but it holds signing keys\n")
 	out, err := d.destroyOld(false, list, []serverlist.Report{web, reportAt(reader, 0, later, id)}, nil)
 	if err != nil || strings.Contains(out, "Not checked") || !strings.Contains(out, "\n  web-1: last reported by laptop at 2026-01-02 04:04:05 UTC\n  reader: last reported by laptop at 2026-01-02 04:04:05 UTC\n") {
 		t.Fatalf("%v:\n%s", err, out)

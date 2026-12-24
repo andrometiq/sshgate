@@ -16,7 +16,9 @@ import (
 // SaveServerReports keeps reported key ids, each in place of the last report
 // under the same account and host key. It returns one value per report, in
 // order: false for a server that isn't on the list, for which nothing is kept.
-// A report goes when its server is removed or its entry changes.
+// A report goes when its server is removed or its entry changes, and loses its key
+// ids when its client is revoked. A client revoked by now stores nothing:
+// store.ErrClientRevoked.
 func (s *DB) SaveServerReports(ctx context.Context, reports []serverlist.Report) ([]bool, error) {
 	fail := func(err error) ([]bool, error) { return nil, fmt.Errorf("save server reports: %w", err) }
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -30,6 +32,9 @@ func (s *DB) SaveServerReports(ctx context.Context, reports []serverlist.Report)
 	}
 	stored := make([]bool, len(reports))
 	for i, r := range reports {
+		if err := s.RequireNotRevokedTx(ctx, tx, r.By); err != nil {
+			return fail(err)
+		}
 		stored[i] = slices.ContainsFunc(list.Entries, func(e ap.ServerEntry) bool {
 			return e.Account == r.Account && slices.Contains(e.Fingerprints, r.Fingerprint)
 		})

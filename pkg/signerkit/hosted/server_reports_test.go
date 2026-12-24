@@ -117,19 +117,29 @@ func TestServerReportUnlisted(t *testing.T) {
 	}
 	f.exec(t, repairList)
 
-	// Revoked while its request arrives, and before. The revoke deletes what the
-	// client reported, so nothing may be there.
-	entry := listEntry("web-2")
-	late := approvalHTTPBody(t, aw.HostedServerReportBody{ApprovalProto: 1, Reports: []aw.ServerReport{{Account: entry.Account, Fingerprint: entry.Fingerprints[0], KeyIDs: []string{"00000000000000bb"}}}})
-	r := httptest.NewRequest("POST", aw.HostedRoot+"/server-report", &lateBody{Reader: bytes.NewReader(late), arrives: func() { f.revoke(t, "laptop") }})
-	r.Header.Set("Authorization", "Bearer "+laptopKey)
-	w = httptest.NewRecorder()
-	f.s.ServeHTTP(w, r)
-	if w.Code == 200 {
-		t.Errorf("%d %s", w.Code, w.Body)
+	// Its key replaced or the client revoked while a request arrives, and before.
+	late := func(key string, arrives func()) {
+		t.Helper()
+		entry := listEntry("web-2")
+		body := approvalHTTPBody(t, aw.HostedServerReportBody{ApprovalProto: 1, Reports: []aw.ServerReport{{Account: entry.Account, Fingerprint: entry.Fingerprints[0], KeyIDs: []string{"00000000000000bb"}}}})
+		r := httptest.NewRequest("POST", aw.HostedRoot+"/server-report", &lateBody{Reader: bytes.NewReader(body), arrives: arrives})
+		r.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		f.s.ServeHTTP(w, r)
+		if w.Code != 401 {
+			t.Errorf("%d %s", w.Code, w.Body)
+		}
 	}
+	const nextKey = "the-next-key-of-laptop-0123456789abcdef"
+	before := f.reports(t)
+	late(laptopKey, func() { f.rotate(t, "laptop", nextKey) })
 	requirePlain401(t, f.report(t, "00000000000000bb", "web-2"))
-	if after := f.reports(t); len(after) != 0 {
-		t.Errorf("MUTATION-EFFECT report-client-not-signed-in\na revoked client stored %q", after)
+	if after := f.reports(t); !reflect.DeepEqual(after, before) {
+		t.Errorf("MUTATION-EFFECT report-client-not-signed-in\na replaced key stored %q", after)
+	}
+	late(nextKey, func() { f.revoke(t, "laptop") })
+	// The revoke takes the key ids out of the report, and nothing puts any back.
+	if after := f.reports(t); len(after) != 1 || strings.Contains(after[0], "00000000000000") {
+		t.Errorf("a revoked client stored %q", after)
 	}
 }

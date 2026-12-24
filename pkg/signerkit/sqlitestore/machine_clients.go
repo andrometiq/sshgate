@@ -285,8 +285,9 @@ func (s *DB) RevokeMachineClient(ctx context.Context, id, by string, now time.Ti
 		if _, err := tx.ExecContext(ctx, `UPDATE machine_clients SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL`, now.Unix(), by, id); err != nil {
 			return err
 		}
-		// What it said about servers no longer counts: nobody knows who held its key.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM server_reports WHERE reported_by = ?`, id); err != nil {
+		// Its reports confirm nothing any more: nobody knows who held its key. But
+		// they stay, as they show that a server holds signing keys.
+		if _, err := tx.ExecContext(ctx, `UPDATE server_reports SET key_ids = '[]' WHERE reported_by = ?`, id); err != nil {
 			return err
 		}
 		return putMachineClientEvent(ctx, tx, MachineClientRevoked, id, by, now)

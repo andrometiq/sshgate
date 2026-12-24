@@ -3,6 +3,7 @@ package sqlitestore
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -158,8 +159,9 @@ func dirNames(t *testing.T, path string) string {
 	return strings.Join(names, " ")
 }
 
-// What a revoked machine said about servers is gone, and only that.
-func TestRevokeDeletesReports(t *testing.T) {
+// What a revoked machine said about servers confirms nothing any more, and it
+// can say nothing new.
+func TestRevokeEmptiesReports(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	db, err := Open(path)
@@ -178,11 +180,16 @@ func TestRevokeDeletesReports(t *testing.T) {
 	}
 	saveList(t, db, listOf(true, listEntry("db", "deploy", "c"), listEntry("web-1", "deploy", "a")), "alice", listT0)
 	kept := reportOf("c", "deploy", "desktop", listT0, "00000000000000aa")
-	saveReports(t, db, []bool{true, true}, reportOf("a", "deploy", "laptop", listT0, "00000000000000aa"), kept)
+	revoked := reportOf("a", "deploy", "laptop", listT0, "00000000000000aa")
+	saveReports(t, db, []bool{true, true}, revoked, kept)
 	if err := db.RevokeMachineClient(ctx, "laptop", "root", listT0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, reports := readReports(t, path); !reflect.DeepEqual(reports, []serverlist.Report{kept}) {
+	if stored, err := db.SaveServerReports(ctx, []serverlist.Report{revoked}); !errors.Is(err, store.ErrClientRevoked) {
+		t.Errorf("MUTATION-EFFECT report-saved-after-revoke\nstored %v, %v", stored, err)
+	}
+	revoked.KeyIDs = []string{}
+	if _, reports := readReports(t, path); !reflect.DeepEqual(reports, []serverlist.Report{revoked, kept}) {
 		t.Errorf("MUTATION-EFFECT report-survives-revoke\nafter the revoke: %+v", reports)
 	}
 }

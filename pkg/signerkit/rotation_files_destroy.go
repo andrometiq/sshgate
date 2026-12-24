@@ -198,6 +198,8 @@ func unconfirmed(e ap.ServerEntry, reports []serverlist.Report, keyID string, si
 	}
 	said := reportedBy(last)
 	switch {
+	case len(last.KeyIDs) == 0: // every client sends one or more
+		return said + ", which was revoked since"
 	case !accepts:
 		return said + ", without the new key"
 	case last.At.Unix() <= since.Unix():

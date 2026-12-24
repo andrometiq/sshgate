@@ -358,7 +358,8 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- key_ids is a JSON list, reported_
   setting that differs sends no card by itself. Only a gate with signing keys is ever reported, so a read-only entry
   with a report is checked like the others. One without a report is passed over, and the output names it.
 - **Who reported:** also when the check passes, the output says for each server who reported it last, and when. A report
-  is only a client's word. To revoke a machine on the hosted signer deletes its reports.
+  is only a client's word. To revoke a machine on the hosted signer empties the key ids of its reports:
+  they confirm nothing any more, but still show that a server holds signing keys.
 - **It stops** if that list isn't empty. It also stops with "nothing was checked" if the server list is empty, missing
   or unreadable, if no listed server takes writes, if the reports can't be read, if the database is missing or older
   than 13, or if `K.old.pub` is missing or not the public half of `K.old`. A new flag `--force`, valid
