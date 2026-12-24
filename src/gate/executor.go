@@ -89,6 +89,7 @@ type ExecOpts struct {
 // never started.
 type ExecResult struct {
 	Transport TransportMetadata
+	// Cancelled is true when the end of the context stopped the command.
 	Cancelled bool
 	Jail      *confine.Facts
 	ExitCode  int
@@ -342,9 +343,13 @@ func runRedacted(ctx context.Context, c *exec.Cmd, jailed *confine.Jailed, what 
 	// structurally — independent of whether the classifier happens to flag a
 	// given program-from-stdin form.
 	c.Stdin = nil
+	var isCancelled atomic.Bool
 	c.Cancel = func() error {
 		if c.Process == nil {
 			return os.ErrProcessDone
+		}
+		if syscall.Kill(-c.Process.Pid, 0) == nil {
+			isCancelled.Store(true)
 		}
 		return syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
 	}
@@ -353,6 +358,11 @@ func runRedacted(ctx context.Context, c *exec.Cmd, jailed *confine.Jailed, what 
 	if err := c.Start(); err != nil {
 		// Nil-Confine path stays byte-identical to the pre-jail executor.
 		return ExecResult{ExitCode: -1, Duration: time.Since(start)}, fmt.Errorf("exec: start %s: %w", what, err)
+	}
+	// os/exec watches ctx only until the shell exits, and `tail -f x & true`
+	// writes on after it. Only the end of a read lease is a deadline.
+	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+		defer context.AfterFunc(ctx, func() { _ = c.Cancel() })()
 	}
 	waitErr := c.Wait()
 
@@ -376,6 +386,7 @@ func runRedacted(ctx context.Context, c *exec.Cmd, jailed *confine.Jailed, what 
 
 	// Metrics are read after Close so flushed tail bytes are included.
 	res = ExecResult{
+		Cancelled:   isCancelled.Load(),
 		StdoutBytes: outCount.bytes.Load(),
 		StderrBytes: errCount.bytes.Load(),
 		Lines:       outCount.lines.Load(),
