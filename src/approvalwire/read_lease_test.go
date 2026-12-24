@@ -69,7 +69,7 @@ func TestReadLeaseBounds(t *testing.T) {
 // TestReadLeaseAnswerBounds: neither side sends or accepts a lease that is too
 // long or that a shell would read as anything but one word, nor another answer.
 func TestReadLeaseAnswerBounds(t *testing.T) {
-	key, longest := hex64("lease key"), strings.Repeat("a", approvalwire.MaxLeaseBytes)
+	key, longest := hex64("lease key"), strings.Repeat("a", 1024) // clients in use count on it
 	line, err := approvalwire.MarshalLocalResponse(approvalwire.KindReadLease, leaseAnswer(longest, key))
 	if err != nil {
 		t.Fatal(err)
