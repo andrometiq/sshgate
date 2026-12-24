@@ -35,7 +35,7 @@ type SignerStatus struct {
 	// (read-only, no signer) the socket file is absent, so Configured is
 	// false and an unreachable signer is the NORMAL, expected state —
 	// not something to debug. Audit M4.
-	Configured bool   `json:"configured"`
+	Configured bool `json:"configured"`
 	// Permission is true when the socket file EXISTS but the dial was
 	// refused with a permission error — the MCP process is not in the
 	// sshgatesigner group (membership inactive until a fresh login + Claude

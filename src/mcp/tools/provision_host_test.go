@@ -304,11 +304,11 @@ type localShellHost struct {
 	// hostKeys is what the host's /etc/ssh/ssh_host_*.pub files hold.
 	hostKeys func() (out string, err error)
 
-	mu          sync.Mutex
-	events      []hostEvent
-	onRun       func(ctx context.Context, gated bool, cmd string) (handled bool, stdout, stderr []byte, err error)
-	onUpload    func(ctx context.Context, body []byte, remotePath, mode string) error
-	onDial      func(ctx context.Context, host string, port int) error
+	mu       sync.Mutex
+	events   []hostEvent
+	onRun    func(ctx context.Context, gated bool, cmd string) (handled bool, stdout, stderr []byte, err error)
+	onUpload func(ctx context.Context, body []byte, remotePath, mode string) error
+	onDial   func(ctx context.Context, host string, port int) error
 }
 
 // newLocalShellHost makes a host with the host key madeHostKey(hostKey).
