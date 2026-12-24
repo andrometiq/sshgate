@@ -163,6 +163,10 @@ func (t *TelegramBackend) handleApprovalCallback(cb *tgbotapi.CallbackQuery) {
 		t.handleRemoveServer(cb)
 		return
 	}
+	if strings.HasPrefix(cb.Data, readsPrefix) {
+		t.handleReads(cb)
+		return
+	}
 	_, _, handle, challenge, ok := parseApprovalVoteCallback(cb.Data)
 	if !ok {
 		t.answerApprovalCallback(cb, "invalid request")

@@ -308,7 +308,7 @@ func TestServersOne(t *testing.T) {
 	}
 	for _, want := range append([]string{
 		"web-1 · deploy@203.0.113.7:22", "Enrolled by telegram:7 at 2026-01-02 03:04:05 UTC.",
-		"Its open requests and grants end. It gets no more signatures, except to remove its gate. If you enroll it again, the card says NEW, not DIFFERENT HOST KEY: check its host keys.",
+		"Its open requests and grants end. It gets no more signatures, except to remove its gate, and no more read leases. If you enroll it again, the card says NEW, not DIFFERENT HOST KEY: check its host keys.",
 	}, two.Fingerprints...) {
 		if !strings.Contains(got[0], want) {
 			t.Errorf("%q isn't in:\n%s", want, got[0])
@@ -347,8 +347,8 @@ func TestServersRemovalQuestion(t *testing.T) {
 	root := listedServer("web-1-root")
 	root.Account, root.Fingerprints = "root", listedServer("web-1").Fingerprints
 	const (
-		ends    = "Remove it? Its open requests and grants end. It gets no more signatures, except to remove its gate."
-		nothing = "Remove it? Server names are not checked, so this ends nothing, and it still gets signatures."
+		ends    = "Remove it? Its open requests and grants end. It gets no more signatures, except to remove its gate, and no more read leases."
+		nothing = "Remove it? Server names are not checked, so its requests and grants stay, and it still gets signatures. It gets no more read leases."
 		shared  = " Note: the same machine stays on the list as web-1-root, so signatures that name no account still work for web-1 until its gate is removed."
 		again   = " If you enroll it again, the card says NEW"
 	)
@@ -466,7 +466,7 @@ func TestRemovalAnswer(t *testing.T) {
 	}{
 		{lc.ListChange{Server: web, Ended: 3, SignedUntil: until}, nil, "Removed web-1. 3 open approvals ended. Signatures already handed out stop working by 12:34:56 UTC (at most 330 s).", ""},
 		{lc.ListChange{Server: web, Ended: 1, SignedUntil: until, Unfinished: true}, nil, "Removed web-1. 1 open approval ended. The signer is recovering and ends the rest before it goes on. Signatures already handed out stop working by 12:34:56 UTC (at most 330 s).", ""},
-		{lc.ListChange{Server: web}, nil, "Removed web-1. Server names are not checked, so nothing else ended, and it still gets signatures.", ""},
+		{lc.ListChange{Server: web}, nil, "Removed web-1. Server names are not checked, so its requests and grants stay, and it still gets signatures. It gets no more read leases.", ""},
 		{lc.ListChange{Server: web}, &ap.CodeError{Code: ap.CodeStorageUncertain}, "Outcome unknown. Send /servers web-1 to see whether it is still listed.", "uncertain"},
 		{lc.ListChange{Server: web}, os.ErrPermission, "Not removed: the signer could not save it — send the command again", "write_failed"},
 		{lc.ListChange{Server: longest}, &ap.CodeError{Code: ap.CodeStorageUncertain}, "Outcome unknown. Send /servers " + longest.Name + " to see whether it is still listed.", "uncertain"},

@@ -219,7 +219,8 @@ the column exists). The gate keeps the latest one that it has seen in `lease.cut
 **"Stop reads", for the local signer.** The agents share one login, so it is for all of them. It is an empty file `reads-stopped`
 beside the key (any other error on reading it also means stopped), so it survives a restart and can't damage the server list.
 Our clients stop within a minute, because a refusal drops their lease; a program that ignores that, within 15 minutes. The
-answer says: "Reads stop. 2 grants are still live and can also read: revoke them above." Line and button also show when nothing
+answer is a new message with the other button: "Reads stop. Grants still live: 2. They can also read: revoke them with /live."
+An old "Allow reads" doesn't end a later stop: the button carries the time of the stop that it ends. Line and button also show when nothing
 else is live (today `/live` ends early there, `src/signer/backend/telegram_v2_commands.go`, `handleLive`).
 `/revoke <handle>` and `/deny_all` stay what they are: approvals only.
 

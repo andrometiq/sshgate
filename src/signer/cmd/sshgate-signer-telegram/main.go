@@ -607,6 +607,7 @@ func runContext(parent context.Context, args []string) int {
 	}()
 	defer func() { stop(); <-metricsDone }()
 	if tb, ok := bk.(*backend.TelegramBackend); ok {
+		tb.ReadLeases = readLeases
 		if err := tb.Run(ctx); err != nil {
 			logf("start telegram polling: %v", err)
 			return 1

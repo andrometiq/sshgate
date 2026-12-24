@@ -47,6 +47,8 @@ type TelegramBackend struct {
 	commandRefusals   commandRefusalState                // owned by the poller
 	commandDrain      bool                               // owned by the poller
 	approvalCommands  map[string]func(*tgbotapi.Message) // configured before polling
+	// ReadLeases is set before Run. Nil: /live says nothing about reads.
+	ReadLeases *signerkit.ReadLeases
 	// CommandAudit is wired to the local AuditLog before Run.
 	CommandAudit interface {
 		Write(signerkit.AuditEvent) error

@@ -291,6 +291,7 @@ type matrix struct {
 	t                           *testing.T
 	bot                         *fakeBot
 	configPath, socket, journal string
+	keyDir                      string
 	proc                        *signerProcess
 	principal                   string
 }
@@ -306,7 +307,7 @@ func newMatrix(t *testing.T, options matrixOptions) *matrix {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	m := &matrix{t: t, bot: newFakeBot(t), configPath: filepath.Join(dir, "config.toml"), socket: filepath.Join(dir, "sock"), journal: cfg.Approvals.JournalRoot, principal: fmt.Sprintf("local-uid:%d", os.Geteuid())}
+	m := &matrix{t: t, bot: newFakeBot(t), configPath: filepath.Join(dir, "config.toml"), socket: filepath.Join(dir, "sock"), journal: cfg.Approvals.JournalRoot, keyDir: filepath.Dir(cfg.Paths.Key), principal: fmt.Sprintf("local-uid:%d", os.Geteuid())}
 	token := filepath.Join(dir, "token")
 	if err := os.WriteFile(token, []byte("123:test-token"), 0o600); err != nil {
 		t.Fatal(err)
