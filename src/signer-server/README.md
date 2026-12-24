@@ -65,9 +65,10 @@ Run `--rotate-key` as root on the server. Only root can write the key directory,
 | 5. Check, and put the new key where `sshgate add` takes it from | every laptop | `sshgate keyset switch` |
 | 6. Back up `/etc/sshgate-signer-server/keys` | server | your own backup |
 | 7. Remove the old key from every server | every laptop | `sshgate keyset prune` |
-| 8. Destroy the old key, only after step 7 is done on every laptop | server | the command of step 1 with `--rotate-key=destroy-old` |
+| 8. Destroy the old key, only after step 7 is done on every laptop | server | the command of step 1 with `--db /var/lib/sshgate-signer-server/state.db --rotate-key=destroy-old` |
 | 9. Make a new backup and delete the older ones, which still hold the old key | server | your own backup |
 
+- Step 8 first reads the server list and the reported key ids from the database that `--db` names. It stops, and destroys nothing, if a server on the list that takes writes was not reported since the switch as accepting the new key, or if it can't check that. It then says why. `--force` prints the same and destroys the key all the same. A server that is not on the list is not checked. The service can keep running: the database is only read.
 - The new key is `signing-key.ed25519.next` until the switch, and the old one `signing-key.ed25519.old` after it.
 - If you keep the public key somewhere else than `signing-key.ed25519.pub` beside the private one, add `--signing-public-key-file <path>` to every `--rotate-key` command.
 - Don't run `--rotate-key` with `sshgate-signer-telegram` on a laptop. With the hosted backend its own key signs no command, and it refuses.

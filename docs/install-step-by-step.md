@@ -1035,6 +1035,20 @@ asks for no approval, so use it to see where you are.
        --config /var/lib/sshgatesigner/config/config.toml --rotate-key=destroy-old
    ```
 
+   It first checks the servers on the signer's list that take writes. `sshgate keyset`
+   and `sshgate servers check` tell the signer which keys each server accepts. If
+   nobody has reported since the switch that a server accepts the new key, the command
+   names that server and why, and **destroys nothing**. It also stops with `Nothing was
+   checked`, for example when no server is enrolled on the list. Then:
+   - run `sshgate keyset prune` on the client machine that has the server, and run
+     this command again. If the server is not on the signer's list yet, run
+     `sshgate servers enroll` first;
+   - or add `--force`, if you know that the server is gone or that you will re-key it
+     by hand. It prints the same lines and destroys the key.
+
+   A server that is not on the list is not checked, so step 7 on every machine still
+   counts.
+
    Only its public half stays (`gate.key.old.pub`), so that a server that comes back
    late can still drop it. The file is deleted, not overwritten on the disk.
 9. **Make a new backup of the signer's state, and delete the older ones.** They
@@ -1093,7 +1107,8 @@ Read-only servers have no signing key and are skipped.
 - **A server is gone for good, so `prune` never finishes.**
   `sshgate keyset prune --force-prune` runs a normal prune, then prints how to
   finish and which servers you will have to re-key by hand if they come back. It
-  deletes nothing.
+  deletes nothing. The `destroy-old` that it prints has `--force`: without it, the
+  command would stop at that server.
 - **A server comes back after `destroy-old`.** If it accepts both keys:
   `sshgate keyset prune`. Do that before the next `--rotate-key=new`. After `new`
   the signer has forgotten the retired key, the server shows as holding an unknown

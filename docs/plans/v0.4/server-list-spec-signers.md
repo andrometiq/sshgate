@@ -1,11 +1,11 @@
-# v0.4 slice 3, signer spec: the local and the hosted signer (steps L3 and L4)
+# v0.4 slice 3, signer spec: the local and the hosted signer (steps L3, L4 and L6)
 
-Status: built are L2b (section 1.1), L3 (section 2) and L4 (section 3), with their halves of 1.2, 1.3 and 4.2. Step L6
-(4.1) has no code yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). Types, texts and
-rules come from `server-list-spec-core.md` ("core"). Short paths: `lifecycle/`, `hosted/`, `sqlitestore/` and `store/`
-are in `pkg/signerkit/`. A file without a folder is in `pkg/signerkit/` (sections 1, 2 and 4) or `hosted/` (3.2 to 3.4),
-or in the folder last given for it. `telegram_v2_*` is in `src/signer/backend/`. `main.go` is the signer's own
-(`src/signer/cmd/…`, `src/signer-server/cmd/…`).
+Status: built are L2b (section 1.1), L3 (section 2) and L4 (section 3), with their halves of 1.2, 1.3 and 4.2, and L6
+(4.1, with the storage of reports in 2.1 and 3.1). Code read at `564741a`. The rules come from `server-list-plan.md`
+("the plan"). Types, texts and rules come from `server-list-spec-core.md` ("core"). Short paths: `lifecycle/`,
+`hosted/`, `sqlitestore/` and `store/` are in `pkg/signerkit/`. A file without a folder is in `pkg/signerkit/`
+(sections 1, 2 and 4) or `hosted/` (3.2 to 3.4), or in the folder last given for it. `telegram_v2_*` is in
+`src/signer/backend/`. `main.go` is the signer's own (`src/signer/cmd/…`, `src/signer-server/cmd/…`).
 
 ## 1. What both signers share
 ### 1.1 What step L2b leaves ready
@@ -33,8 +33,8 @@ two hints of an enrollment:
 `command_job` gates (`CheckHostedDraft`), lists without enrollments, "not used for enrollment", the forwarding of
 `server_lookup_v2` and `server_report_v2`, the lookup's answer (`AnswerServerLookup`), and the check on the cards of
 older requests (`legacyServers`, a parameter of `Daemon.legacyApprove`; its four callers pass an empty one until L3).
-A local signer without a list answers the two requests as an unknown kind; with one it answers the lookup, and from L6
-on the report. The hosted one answers the report as an unknown route until L6.
+A local signer without a list answers the two requests as an unknown kind, as one from before them does. A hosted one
+from before L6 answers the report as an unknown route. The client reads both as `ErrSignerIncompatible`.
 ### 1.2 Ending what no longer holds
 A **sweep** runs core's `Holds` over every open record and ends those that fail (`apply.go`: `src/approvalplan/`):
 | Record | Ended by | What the client sees |
@@ -86,9 +86,14 @@ account in `reason` (`account deploy`), as the audit row has no field for one. T
 - **Anything else wrong:** the daemon starts and signs nothing. Submit, registration and enrollment are refused with
   `server_list_unusable`; the log has the cause.
 - **Repair:** put a good copy back and restart. Without the file the rule is off (log and cards say so), every server is
-  forgotten, and records with a `server_check` end. Reported key ids go into their own file, `server-reports.json` (L6):
-  clients cause those writes. Tests: `TestServerListFileRoundTrip`, `TestServerListRefusesBadFile` (each case),
-  `TestUnusableListRefusesEverySignature`, `TestMissingListIsOff`.
+  forgotten, and records with a `server_check` end. Tests: `TestServerListFileRoundTrip`, `TestServerListRefusesBadFile`
+  (each case), `TestUnusableListRefusesEverySignature`, `TestMissingListIsOff`.
+- **Reported key ids** go into their own file beside it, `server-reports.json`: clients cause those writes. Version 1,
+  written and loaded by the same rules (`readStateFile`). Each report has `account`, `fingerprint`, `key_ids`,
+  `reported_by`, `reported_at`, and the `enrolled_at` of the entry it was made for. It counts only while the entry has
+  that same time, so a server that was removed, enrolled again or changed starts without one, whatever the clocks say.
+  The next write drops the others. A bad file is logged and starts anew at the next report; until then `destroy-old`
+  stops. Its lock is taken before the list's. Tests: `TestServerReportEndsWithItsEntry`, `TestServerReportsFileRules`.
 ### 2.2 In memory
 - `ServerList` holds the list and one read-write lock. `main.go` loads it and passes it in `signerkit.Config`, next to
   `XferRegistry` (`main.go:461,485-494`). Nil means: no list, the rule is off, enrollment is refused. A daemon with the
@@ -227,7 +232,7 @@ CREATE TABLE IF NOT EXISTS server_host_keys (
  account TEXT NOT NULL, name_key TEXT NOT NULL, PRIMARY KEY (fingerprint, account),
  FOREIGN KEY (name_key, account) REFERENCES servers(name_key, account) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS idx_server_host_keys_name ON server_host_keys(name_key, account, fingerprint);
-CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
+CREATE TABLE IF NOT EXISTS server_reports ( -- key_ids is a JSON list, reported_at Unix seconds
  fingerprint TEXT NOT NULL, account TEXT NOT NULL, key_ids TEXT NOT NULL,
  reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account),
  FOREIGN KEY (fingerprint, account) REFERENCES server_host_keys(fingerprint, account) ON DELETE CASCADE);
@@ -322,20 +327,36 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
 ## 4. Both
 ### 4.1 `--rotate-key=destroy-old` reads the list
 - It runs in its own process while the daemon may be running (local `main.go:371-384`, hosted `main.go:219-232`). The
-  check comes before `RotateKeyFiles`, and only if the old private key is still there.
+  check runs under the lock of the key directory and before the first change to a file (`DestroyOldKey`), so nobody can
+  switch keys in between. It runs only if an old private key other than the active one is still there.
 - **Local:** it reads `server-list.json` and `server-reports.json` with the loader of 2.1, and writes nothing. A rename
   swaps the whole file, so it sees the old list or the new one.
-- **Hosted:** `OpenExisting` neither creates nor migrates (`sqlitestore/sqlite.go:115-126`). It checks the ledger the
-  way `--clear-totp-lock` does (`operators.go:474-487`), then reads in one transaction. The path is `--db`.
+- **Hosted:** it runs as root, and a `-wal` or `-shm` file of root's would shut the service out of its own database.
+  SQLite makes these files whenever they are missing, also for a reader, so `OpenExisting` can't be used here, although
+  it doesn't migrate. `ReadServerReports` (`sqlitestore/untouched.go`) makes and changes no file. It holds a shared lock
+  on the database, under which the service can't delete the two files. If they are there, it opens the `-shm` file
+  read-only (`readonly_shm`). If there is no `-wal` file, the database file holds everything, and it is read as
+  `immutable`; if a `-wal` file has appeared by the end, it reads again. A `-wal` without a `-shm` file, or a
+  `-journal` file, stops it: start the service once. Then it checks the ledger the way `--clear-totp-lock` does
+  (`operators.go:474-487`) and reads in one transaction. The path is `--db`.
+- **How that is known without root:** the tests compare inode, owner, mode, size, content, modification and change time
+  of every file, and watch the folder for new ones, with a service that runs, has stopped or was killed; and the read
+  works in a folder and on files that the reader may not write. Tests: `TestReadServerReportsLeavesNoTrace`,
+  `TestReadServerReportsNeedsNoWriting`, `TestReadServerReportsWhileServiceStartsOrStops`.
 - **It lists** each entry that takes writes and has no report, made after the switch, with the key id of the active key
   (`sigwire.KeyID`, `src/sigwire/context.go:128`). The time of the switch is the modification time of `K.old.pub`, which
-  is written just before the switch (`rotation_files.go:335-338`).
+  is written just before the switch (`rotation_files.go:335-338`) and not again while `K.old` is there.
+- **What counts** is the last report under any host key of the entry. Times are compared in whole seconds, as the hosted
+  signer stores them: a report from the second of the switch doesn't count, nor does one from later than the clock here.
+  Each line gives the cause: never reported, not since the switch, without the new key, or the clock.
 - **It stops** if that list isn't empty. It also stops with "nothing was checked" if the server list is empty, missing
-  or unreadable, if the database is missing or older than 13, or if `K.old.pub` is missing. A new flag `--force`, valid
+  or unreadable, if no listed server takes writes, if the reports can't be read, if the database is missing or older
+  than 13, or if `K.old.pub` is missing or not the public half of `K.old`. A new flag `--force`, valid
   only here, prints the same lines and goes on. The check is switched on in L6: without reports it would always stop.
-  The advice to run `prune` everywhere stays (`rotation_files.go:297`).
+  The lines go to stdout: the hosted log drops a write over 64 KiB. The advice to run `prune` everywhere stays.
 - Tests: `TestDestroyOldListsUnreported`, `TestDestroyOldNothingChecked` (each case), `TestDestroyOldForce`,
-  `TestDestroyOldNeverMigrates` (the database file is byte-identical after), `TestDestroyOldWhileDaemonRuns`.
+  `TestDestroyOldTimeEdge`, `TestDestroyOldHoldsTheLock`, `TestDestroyOldNeverMigrates` (the folder of the database is
+  byte-identical after), `TestDestroyOldWhileDaemonRuns` (for each signer).
 ### 4.2 Races, by name
 One lock decides each of them. Local: `Engine.mu`, and the list lock for older requests. Hosted: SQLite's write lock.
 - **Removal against claim.** Removal first: the record is ended and a signature made meanwhile is dropped. Claim first:
@@ -351,8 +372,8 @@ One lock decides each of them. Local: `Engine.mu`, and the list lock for older r
 
 ## 5. Open
 - Only admins for removal on the hosted signer? Here also operators: an installation may have no admin account.
-- `--rotate-key` on the hosted signer runs as root (`main.go:218`), and until now root never opened the database (the
-  other commands run after that check, `:245`). L6 must show that the service can still open every file.
+- Reading the database without a trace (4.1) was tested as an ordinary user, never as root against a service of another
+  user. The end-to-end test should do that once.
 
 ## 6. Types and functions
 ```go
@@ -377,7 +398,8 @@ func (e *Engine) RemoveServer(shown ap.ServerEntry, by string) (ListChange, erro
 func (s *Snapshots) RemoveServer(e *Engine, admin string, shown ap.ServerEntry) (id, challenge string, err error)
 func (s *Snapshots) ConfirmRemoveServer(admin, id, challenge string) (ListChange, error)
 func (e *LegacyService) EndStale() int // LegacyInstance gets Holds func() error
-// pkg/signerkit. The first four come with L2b. StoredReport is aw.ServerReport with By and At
+// pkg/signerkit. The first four come with L2b. Reports are serverlist.Report: aw.ServerReport with
+// By and At. It is there because signerkit and sqlitestore may not import each other
 func FreezeServers(d ap.ApprovalDraft, v lifecycle.ServerView, keys serverlist.Keys, in *ap.FreezeInputs) error
 func AnswerServerLookup(l serverlist.List, keys serverlist.Keys, servers []aw.ServerQuery) aw.ServerLookup
 func CheckHostedDraft(d ap.ApprovalDraft) error          // command jobs without a reveal, and enrollments
@@ -386,7 +408,11 @@ func (r *XferRegistry) keys() serverlist.Keys            // L2b; nil without a r
 func LoadServerList(path string, keys *XferRegistry) *ServerList // implements lifecycle.Servers
 func (l *ServerList) While(was *ap.ServerCheck, targets []serverlist.Target, sign func() error) error
 func (r *XferRegistry) RegisterAll(set []XferEntry, drop []string) error
-func CheckDestroyOld(l serverlist.List, reports []StoredReport, active ed25519.PublicKey, since time.Time) error
+func (l *ServerList) StoreReports(reports []aw.ServerReport, by string, at time.Time) (stored []bool, err error)
+func ReadServerReports(listPath string) (serverlist.List, []serverlist.Report, error) // sqlitestore has the hosted one
+func DestroyOldKey(keyPath, pubPath string, force bool, out io.Writer, // out gets the lines, also with force
+	read func() (serverlist.List, []serverlist.Report, error)) (KeyFilesResult, error)
+func CheckDestroyOld(l serverlist.List, reports []serverlist.Report, active ed25519.PublicKey, since, now time.Time) error
 // pkg/signerkit/sqlitestore. ListState has Revision, SweptRevision, ChangedBy, ChangedAt, and who enrolled each entry
 // and when. A nil tx is a plain read. unreadable counts the rows that can't be decoded
 func (s *DB) ServerList(ctx context.Context, tx *sql.Tx) (serverlist.List, ListState, error)
@@ -394,6 +420,8 @@ func (s *DB) SaveServerList(ctx context.Context, tx *sql.Tx, old, new serverlist
 // RemoveServer fails with store.ErrListChanged or store.ErrNotFound; check runs first, in the same transaction
 func (s *DB) RemoveServer(ctx context.Context, name string, revision int64, by string, at time.Time,
 	check func(*sql.Tx) error) (ap.ServerEntry, error)
+func (s *DB) SaveServerReports(ctx context.Context, reports []serverlist.Report) (stored []bool, err error)
+func ReadServerReports(ctx context.Context, path string) (serverlist.List, []serverlist.Report, error)
 func (s *DB) MarkServerListSwept(ctx context.Context, revision int64) error
 func (s *DB) EachOpenV2(ctx context.Context, each func(*V2Row)) (unreadable int, err error)
 func (s *DB) EachRecentDecidedV2(ctx context.Context, limit int, each func(*V2Row)) (unreadable int, err error)

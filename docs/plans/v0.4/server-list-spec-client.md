@@ -1,9 +1,9 @@
 # v0.4 slice 3, client spec: enrolling, denials and reported key ids (steps L5 and L6)
 
-Status: step L5 is built (sections 1 to 3, 4.1, 5 and 6); L6 and L7 are not. Code read at `564741a`. The rules come from
-`server-list-plan.md` ("the plan"), types and wire texts from `server-list-spec-core.md` ("core"), the signer side from
-`server-list-spec-signers.md`. Short paths: `tools/`, `sign/`, `jobplan/` and `ssh/` are in `src/mcp/`, `cli/` is
-`src/cli/cmd/sshgate/`, `gate/` is `src/gate/cmd/sshgate-gate/`.
+Status: steps L5 (sections 1 to 3, 4.1, 5 and 6) and L6 (4.2) are built; L7 is not. Code read at `564741a`. The rules
+come from `server-list-plan.md` ("the plan"), types and wire texts from `server-list-spec-core.md` ("core"), the
+signer side from `server-list-spec-signers.md`. Short paths: `tools/`, `sign/`, `jobplan/` and `ssh/` are in
+`src/mcp/`, `cli/` is `src/cli/cmd/sshgate/`, `gate/` is `src/gate/cmd/sshgate-gate/`.
 
 ## 1. Can the client read a server's host keys through the gate? Yes
 The command is `grep -h . /etc/ssh/ssh_host_*.pub`, one unsigned read per server.
@@ -288,14 +288,19 @@ both commands to finish: `servers enroll`, then `xfer-register`. Test: `TestXfer
 - `SSHGATE_KEYSET_STATUS` already gives the ids of the keys that a gate accepts (`tools/keyset_ceremony.go:307-317`).
   They are sent with the account and the stored fingerprint, and nothing else. There are no other probes.
 - **When:** at the end of every `sshgate keyset` command that got as far as checking the servers, from the last check of
-  each server, and in `sshgate servers check`. Only for servers that take writes.
+  each server, and in `sshgate servers check`. Only for servers that take writes. `servers check` asks only those that
+  it reached and that are on the list, after its lines about them. A gate names its keys by id only, so `check` gets
+  the signer's keys to check the digest. 32 reports go in one request.
 - No report if the answer isn't usable: a gate before v0.4 (exit 77, `:323`), another account, a digest that doesn't
   fit. Then `--rotate-key=destroy-old` lists the server, which is the safe side.
 - Output: `Key ids reported to the signer: 5 of 6 servers.` or `The signer took no key ids: <cause>.`; nothing for an
-  older signer. The exit code never changes. Unlisted servers aren't stored and don't count.
+  older signer. The exit code never changes. The second number is every server of the command that takes writes; the
+  first is what the signer stored, so an unlisted server is only in the second. If a later request fails, both lines
+  are printed.
 - `prune --force-prune` with servers left over prints `--rotate-key=destroy-old --force` (`:651-667`). The instruction
   to run `prune` on every other machine and login stays (`:663`). Tests: `TestKeyReportFields`,
-  `TestKeyReportAfterLastCheck`, `TestKeyReportNeverChangesExit`, `TestForcePrunePrintsForce`.
+  `TestKeyReportAfterLastCheck`, `TestKeyReportNeverChangesExit`, `TestForcePrunePrintsForce`,
+  `TestServersCheckReportsKeys`.
 
 ## 5. The two denials
 ```
@@ -377,8 +382,8 @@ command per login and one tap per 32 servers;** then the gate updates, one tap e
 // src/mcp/tools/server_enroll.go and denial.go (ap is approvalplan, aw is approvalwire)
 type ServersCeremony struct { Runner *Runner; Out io.Writer // Lookup and Report: KeysetCeremony gets them too
 	Lookup func(context.Context, []aw.ServerQuery) (aw.ServerLookup, error)
-	// Report comes with step L6
-	Report func(context.Context, []aw.ServerReport) ([]bool, error) }
+	SigningKeys func(context.Context) (SigningKeys, error) // for check; nil, or a nil Report: nothing is reported
+	Report func(context.Context, []aw.ServerReport) (stored []bool, err error) }
 func ServersCommand(ctx context.Context, c ServersCeremony, verb string, names []string) int
 type AddedServer struct { Alias, BoxPub, IDPub string }
 type AddedEnding int // AddedDone, AddedRegisterKeys (the CLI sends the older request), AddedNotDone
