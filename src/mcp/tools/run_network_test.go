@@ -49,7 +49,11 @@ func (s *networkSSH) Run(_ context.Context, host, user string, port int, cmd str
 	if cmd == "SSHGATE_JAIL" {
 		return []byte(s.capability), nil, 0, nil
 	}
-	return []byte("output"), []byte(s.stderr), s.exit, s.err
+	stdout := []byte("output")
+	if s.exit == 65 {
+		stdout = nil // the gate refuses before any output
+	}
+	return stdout, []byte(s.stderr), s.exit, s.err
 }
 
 // networkApprovals is the v2 approval boundary an ordinary reveal reaches: it

@@ -23,7 +23,7 @@ func TestBatchSummaryOfARefusedKeyNeverSaysRetry(t *testing.T) {
 			}
 		}
 	}
-	if note := gateDenyNoteFor(tools.CommandResult{Kind: "write", ExitCode: 65}, false); !strings.Contains(note, "retry once. "+jobplan.RepeatedRefusalAdvice) {
+	if note := gateDenyNoteFor(tools.CommandResult{Kind: "write", ExitCode: 65, SignatureRefused: true}, false); !strings.Contains(note, "retry once. "+jobplan.RepeatedRefusalAdvice) {
 		t.Errorf("generic note %q", note)
 	}
 }

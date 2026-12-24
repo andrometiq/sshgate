@@ -168,8 +168,10 @@ them out instead of treating them as a generic command failure:
   signer that is `not configured` means a human must add a signer (if none
   yet) and re-tier the server by hand, as above. Re-run the command after
   the re-add.
-- **65 — signature rejected.** The signature was present but invalid or
-  expired — usually clock skew between laptop and remote, or a stale approval.
+- **65 with denial `bad_signature` — signature rejected.** The signature was
+  present but invalid or expired — usually clock skew between laptop and remote,
+  or a stale approval. An exit 65 without a denial is the command's own exit
+  status: it ran, so do NOT retry it; read its output.
   Retry once for a single `run` write (first executed step); if it persists,
   check the clocks on both ends. If those agree, the server may not accept the
   signer's current key: ask the user to run `sshgate keyset init`. (A pre-dispatch window expiry returns

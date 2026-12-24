@@ -702,7 +702,8 @@ func truncate(s string, max int) string {
 // actionable too. On a signed step the read-jail line selects only the
 // remediation, and retry advice is given only when no other step of the
 // batch ran (E10; ORCH ruling on F2). A refused signature reuse comes first:
-// its step may have run, so no retry text may reach the agent.
+// its step may have run, so no retry text may reach the agent. An exit 65 that
+// the gate did not name as its own gets no note.
 func gateDenyNoteFor(r tools.CommandResult, othersExecuted bool) string {
 	if r.Kind != "write" {
 		return ""
@@ -715,6 +716,9 @@ func gateDenyNoteFor(r tools.CommandResult, othersExecuted bool) string {
 	}
 	if r.ExitCode == 77 && strings.Contains(r.Stderr, "gate: read jail unavailable") {
 		return "gate reported its read jail unavailable (exit 77): the command may have run; do not retry it. Ask a human to run `~/.sshgate-gate/gate doctor` on the host."
+	}
+	if r.ExitCode == 65 && !r.SignatureRefused {
+		return "" // the command's own exit status, as far as anyone can tell
 	}
 	if r.ExitCode == 65 && othersExecuted {
 		return "gate refused (signature) (exit 65); other steps of this batch ran: check sshgate.status and the host's signature configuration. " + jobplan.RepeatedRefusalAdvice + " Do not resubmit the batch: that would run those steps again."

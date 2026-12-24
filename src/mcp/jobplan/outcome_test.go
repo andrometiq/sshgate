@@ -26,12 +26,15 @@ func TestStepOutcomeTable(t *testing.T) {
 	}{
 		{"success", 0, "", nil, approvalplan.StepSucceeded},
 		{"ordinary", 3, "", nil, approvalplan.StepFailed},
-		{"signature", 65, "", nil, approvalplan.StepFailed},
+		{"signature", 65, "gate: signature expired\n", nil, approvalplan.StepFailed},
 		{"filesystem", 70, "", nil, approvalplan.StepFailed},
 		{"denied", 77, "", nil, approvalplan.StepFailed},
 		{"jail", 77, jail, nil, approvalplan.StepFailed},
 		{"after_start", 77, after, nil, approvalplan.StepFailed},
 		{"both_lines", 77, jail + after, nil, approvalplan.StepFailed},
+		{"own_exit_65", 65, "", nil, approvalplan.StepFailed},
+		{"own_exit_65_with_text", 65, "sendmail: signature expired\n", nil, approvalplan.StepFailed},
+		{"own_exit_65_after_output", 65, "restarting\ngate: signature expired\n", nil, approvalplan.StepFailed},
 		{"ordinary_with_line", 3, jail, nil, approvalplan.StepFailed},
 		{"success_with_line", 0, after, nil, approvalplan.StepSucceeded},
 		{"not_started", 0, jail, &gatessh.PhasedError{Class: "failed_not_started"}, approvalplan.StepFailedNotStarted},
@@ -55,7 +58,7 @@ func TestStepOutcomeTable(t *testing.T) {
 					}
 					signed := kind == SignedWrite || kind == SignedReveal
 					isJail := row.err == nil && row.exit == 77 && row.stderr != "" && (signed || kind == UnsignedRead)
-					signature := row.err == nil && signed && (row.exit == 65 || row.exit == 77 && !isJail)
+					signature := row.err == nil && signed && (row.name == "signature" || row.exit == 77 && !isJail)
 					if got.Retryable != (signature && !earlier) {
 						t.Fatalf("retry: %+v", got)
 					}

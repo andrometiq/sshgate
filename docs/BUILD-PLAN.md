@@ -162,8 +162,8 @@ named, or to whoever next edits that code.
 - `request_grant` needs `Runner.Phased` set, though a grant dials nothing.
 - T1's annotation reaches neither the tool output nor the stored report (`StepReport` has no
   annotation field) (D54).
-- A single `run` of a write whose command itself exits 65 gives `bad_signature` with retry
-  advice while one step ran (E10 as written; a spec question).
+- (Done.) A write whose command itself exits 65 no longer gives `bad_signature`: only the gate's
+  own refusal line as the whole output does (`jobplan.SignatureRefused`). This narrows E10.
 - `run_batch` runs reads inside an approved batch through `RunPhasedTo` and all-read batches
   through `SSH.Run`: two read paths until C3 decides.
 - The journey edits (Q3-O15) and `replayRefused`, which matches only v1 callback data, are owed

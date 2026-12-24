@@ -24,8 +24,8 @@ func TestGateDenyNoteFor_MatchesJobplan(t *testing.T) {
 	if note := gateDenyNoteFor(tools.CommandResult{Kind: "write", ExitCode: 77, Stderr: stderr}, false); doctor == "" || !strings.Contains(note, doctor) {
 		t.Errorf("read-jail note %q; want jobplan's %q", note, doctor)
 	}
-	refused := jobplan.StepOutcome(jobplan.SignedWrite, true, jobplan.PhasedResult{ExitCode: 65})
-	note := gateDenyNoteFor(tools.CommandResult{Kind: "write", ExitCode: 65}, true)
+	refused := jobplan.StepOutcome(jobplan.SignedWrite, true, jobplan.PhasedResult{ExitCode: 65, Stderr: []byte("gate: signature expired\n")})
+	note := gateDenyNoteFor(tools.CommandResult{Kind: "write", ExitCode: 65, SignatureRefused: true}, true)
 	if !strings.HasPrefix(note, refused.Annotation+" (exit 65)") ||
 		!strings.Contains(strings.ToLower(note), strings.ToLower(strings.TrimSuffix(refused.Message, "."))) {
 		t.Errorf("other-steps-ran note %q; want jobplan's %q and %q", note, refused.Annotation, refused.Message)

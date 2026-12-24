@@ -117,7 +117,9 @@ func (r *Runner) execNetwork(ctx context.Context, entry registry.Entry, command 
 			out.Denial = reusedSignatureDenial(note)
 			return out, errors.New("tools: " + note)
 		}
-		out.Denial = denialForGateExit(exit)
+		if exit != 65 || jobplan.SignatureRefused(exit, string(stdout), string(stderr)) {
+			out.Denial = denialForGateExit(exit)
+		}
 		if out.Denial != nil {
 			if exit == 65 && strings.Contains(string(stderr), "signature not yet valid") {
 				out.Denial.HowTo = append(out.Denial.HowTo, "A human checks clock skew between signer and host; signatures allow at most 30 seconds ahead.")
