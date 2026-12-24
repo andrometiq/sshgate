@@ -56,7 +56,7 @@ this tree and run them as separate processes:
   its own host keys and accounts, which start the gate as sshd does. The gate reads
   the host keys below `/etc/ssh`, so each machine gets its own there, in a user and
   mount namespace. Without unprivileged user namespaces (stock Ubuntu 24.04) the
-  tests are skipped.
+  tests are skipped. The CI job `server-list` allows them and fails on a skip.
 - `fleet_signers_linux_test.go` has the local signer with the fake Telegram of
   `tests/journey/faketg`, and the hosted signer over HTTP. `eachSigner` runs a test
   with both, and `card` is a request as the person sees it.

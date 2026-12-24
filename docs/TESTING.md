@@ -710,10 +710,10 @@ therefore run serially and uncached in the release gate.
 The server-list end-to-end tests in `tests/integration` (`serverlist_linux_test.go`,
 `servers_command_linux_test.go`) need unprivileged user namespaces so each test
 host gets its own `/etc/ssh`; they skip themselves when user namespaces are
-restricted (as on stock Ubuntu 24.04). The `integration` CI job runs on stock
-Ubuntu 24.04 with AppArmor's user-namespace restriction enabled, so CI does not
-run them. Before a release, run them on a Linux host with unprivileged user
-namespaces enabled and confirm none are skipped:
+restricted (as on stock Ubuntu 24.04, where the `integration` CI job runs). The
+`server-list` CI job switches the restriction off on its runner, runs them, and
+fails if one is missing from the results or was skipped. By hand, on a Linux host
+with unprivileged user namespaces:
 
 ```sh
 go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestAdd'
