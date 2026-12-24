@@ -410,7 +410,10 @@ func newRotation(t *testing.T, build rotationBuild) *rotation {
 	}
 	r.runner = r.newRunner(servers, filepath.Join(build.directory, "gate"))
 	r.ceremony = tools.KeysetCeremony{Runner: r.runner, GatePubPath: filepath.Join(directory, "staged", "gate.pub"), Out: io.Discard,
-		SigningKeys: func(ctx context.Context) (tools.SigningKeys, error) { return r.approvals.SigningKeys(ctx) }}
+		SigningKeys: func(ctx context.Context) (tools.SigningKeys, error) { return r.approvals.SigningKeys(ctx) },
+		Lookup: func(ctx context.Context, servers []aw.ServerQuery) (aw.ServerLookup, error) {
+			return r.approvals.ServerLookup(ctx, servers)
+		}}
 	r.addGate("one-ops", "192.0.2.1", "ops", build.fingerprints[0])
 	r.addGate("one-web", "192.0.2.1", "web", build.fingerprints[0])
 	r.addGate("two-ops", "192.0.2.2", "ops", build.fingerprints[len(build.fingerprints)-1])
