@@ -4,8 +4,8 @@
     "name": "lst-mismatch-skipped-for-removal",
     "package": "./src/serverlist",
     "file": "src/serverlist/lookup.go",
-    "old": "\t\tcase takenByAnother(l, t.Name, entries):",
-    "new": "\t\tcase takenByAnother(l, t.Name, entries) && !t.RemovesGate:",
+    "old": "\totherName = takenByAnother(l, t.Name, entries)",
+    "new": "\totherName = takenByAnother(l, t.Name, entries) && !t.RemovesGate",
     "red": [
       {
         "test": "TestLookupMismatchBeatsRemoval/unlisted_server",
@@ -108,8 +108,8 @@
     "name": "lst-transfer-skips-dest",
     "package": "./src/serverlist",
     "file": "src/serverlist/lookup.go",
-    "old": "\t\tout = append(out,\n\t\t\trouteTarget(1, transfer.Source.Target, ap.TransferVerbPrefix, pickup),\n\t\t\trouteTarget(2, transfer.Destination.Target, ap.TransferVerbPrefix, pickup))",
-    "new": "\t\tout = append(out,\n\t\t\trouteTarget(1, transfer.Source.Target, ap.TransferVerbPrefix, pickup))",
+    "old": "\t\tfor i, end := range []ap.TransferEndpoint{transfer.Source, transfer.Destination} {",
+    "new": "\t\tfor i, end := range []ap.TransferEndpoint{transfer.Source} {",
     "red": [
       {
         "test": "TestTargets",
@@ -208,8 +208,8 @@
     "name": "lst-enroll-same-effect-ignores-checks",
     "package": "./src/serverlist",
     "file": "src/serverlist/enroll.go",
-    "old": "\ta, errA := ap.Canonical(decided{card.Servers, card.TurnOn, card.Checks})\n\tb, errB := ap.Canonical(decided{now.Servers, now.TurnOn, now.Checks})",
-    "new": "\ta, errA := ap.Canonical(decided{card.Servers, card.TurnOn, \"\"})\n\tb, errB := ap.Canonical(decided{now.Servers, now.TurnOn, \"\"})",
+    "old": "\t\treturn ap.Canonical(decided{servers, c.TurnOn, c.Checks})",
+    "new": "\t\treturn ap.Canonical(decided{servers, c.TurnOn, \"\"})",
     "red": [
       {
         "test": "TestSameEffect",
@@ -228,8 +228,8 @@
     "name": "lst-enroll-stops-misses-misnamed",
     "package": "./src/serverlist",
     "file": "src/serverlist/enroll.go",
-    "old": "\t\tcase takenByAnother(after, t.Name, entries):",
-    "new": "\t\tcase false && takenByAnother(after, t.Name, entries):",
+    "old": "\t\tcase mismatched:",
+    "new": "\t\tcase false && mismatched:",
     "red": [
       {
         "test": "TestEnrollTurnOnNamesWhatIsMisnamed",
@@ -388,18 +388,18 @@
     "name": "lst-card-marks-xfer-changed-no-change",
     "package": "./src/approvalreview",
     "file": "src/approvalreview/enroll.go",
-    "old": "\tcase e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == \"\" && len(changesKeysOf(e, all)) == 0:",
+    "old": "\tcase e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == \"\" && len(e.Effect.XferForgets) == 0:",
     "new": "\tcase e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == \"\":",
     "red": [
       {
-        "test": "TestEnrollNamesChangedXferKeys/the_same_with_both_on_the_card",
+        "test": "TestEnrollSaysWhatHappensToXferKeys/own_ones_are_settled,_another_goes",
         "markers": [
           "card-marks-xfer-changed-no-change"
         ]
       }
     ],
     "green": [
-      "TestEnrollNamesChangedXferKeys/a_listed_server_loses_its_keys",
+      "TestEnrollSaysWhatHappensToXferKeys/own_ones_are_settled",
       "TestEnrollCardRemovedKeys"
     ]
   },
