@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -456,4 +457,45 @@ func TestReadEndsWithItsLease(t *testing.T) {
 			t.Fatalf("exit %d stderr %q", code, stderr)
 		}
 	})
+}
+
+func TestUpdateRefusesAGateThatChecksNoLeases(t *testing.T) {
+	tree := treeGateBytes(t)
+	old := bytes.ReplaceAll(tree, []byte("SSHGATE_GATE_CAPS{lease1}"), []byte("SSHGATE_GATE_CAPS{later1}"))
+	if bytes.Equal(old, tree) {
+		t.Fatal("this tree's gate has no lease marker")
+	}
+	for _, update := range []struct {
+		name, leasePub string
+		binary         []byte
+		want           int
+	}{
+		{"old gate, lease on", leaseLineOf(newSigner(t)), old, exitDataErr},
+		{"old gate, lease damaged", "x", old, exitDataErr},
+		{"old gate, lease off", "", old, exitOK},
+		{"this gate, lease on", leaseLineOf(newSigner(t)), tree, exitOK},
+	} {
+		t.Run(update.name, func(t *testing.T) {
+			dir, priv := ledgerHost(t)
+			installed := filepath.Join(dir, "gate")
+			mustWrite(t, installed, "old gate", 0o755)
+			if update.leasePub != "" {
+				mustWrite(t, filepath.Join(dir, "lease.pub"), update.leasePub, 0o644)
+			}
+			code, out, stderr := runWithStdin(t, signedUpdate(t, priv, update.binary), update.binary)
+			if code != update.want {
+				t.Fatalf("exit %d stdout %q stderr %q, want %d", code, out, stderr, update.want)
+			}
+			want := update.binary
+			if update.want != exitOK {
+				want = []byte("old gate")
+				if out != "" || !strings.Contains(stderr, "lease.pub") || exists(installed+".bak") {
+					t.Errorf("stdout %q stderr %q, backup made %v", out, stderr, exists(installed+".bak"))
+				}
+			}
+			if !bytes.Equal(mustRead(t, installed), want) {
+				t.Error("the wrong gate is installed")
+			}
+		})
+	}
 }

@@ -84,7 +84,8 @@ var archMachine = map[string]elf.Machine{
 //
 //	65 (EX_DATAERR)  — malformed hash, empty/oversized/undersized stdin,
 //	                   hash mismatch, non-ELF, wrong-arch ELF, or a gate that
-//	                   cannot read this host's key set. Writes nothing.
+//	                   cannot read this host's key set or check the read leases
+//	                   that it demands. Writes nothing.
 //	70 (EX_SOFTWARE) — could not locate or replace the binary, or could not lock
 //	                   the key set for one that cannot read it. Old gate intact.
 //	0                — replaced; prints "SSHGATE_UPDATED sha256=… size=… rev=…".
@@ -181,6 +182,13 @@ func handleUpdate(audit *gate.AuditLogger, innerCmd string) int {
 	}
 	if format == keyset.FormatKeyset && !readsKeyset(body) {
 		logf("update: gate.pub is a versioned key set, which this binary cannot read — refusing")
+		auditNoExec(audit, innerCmd, "write", "signed", exitDataErr)
+		return exitDataErr
+	}
+
+	//    A gate that doesn't know leases would let every read run again.
+	if leaseKeys, err := loadLeaseKeys(); (err != nil || len(leaseKeys) != 0) && !checksLeases(body) {
+		logf("update: reads on this server need a lease (lease.pub), which this binary does not check — refusing")
 		auditNoExec(audit, innerCmd, "write", "signed", exitDataErr)
 		return exitDataErr
 	}
