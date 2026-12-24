@@ -53,7 +53,9 @@ does today while checks are off, and enrolling gives it one. Two rules hold ever
   belongs to an entry, else `server_not_enrolled`. `Holds` checks the same. The key line of the card names that one entry, not all accounts of the host key.
 - "Checks on" is `server_check` in the plan. One function picks the pair for the freeze, the digests and the claim, from
   the plan. A change of the switch ends the request anyway (`Holds`).
-- The digest of a pair without an account doesn't change, so requests that are open during the upgrade stay valid. The
+- The digest of a pair without an account doesn't change, so requests that are open during the upgrade stay valid. It
+  doesn't cover the note on the card. So a transfer that is open while the first enrollment names another machine
+  `web-1` still runs, although its card calls the key `web-1`. The keys stay right: they belong to the host key. The
   digest of a pair with one covers the account, and the name that the card shows instead of the stored label. So a rename
   ends an open transfer, as today.
 - A server without keys is refused as today, with the client's advice to run `sshgate xfer-rotate`.

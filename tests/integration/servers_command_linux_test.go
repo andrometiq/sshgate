@@ -166,7 +166,7 @@ func TestServersEnrollChangedHostKey(t *testing.T) {
 	})
 }
 
-// The accounts of one machine have one pair of transfer keys on the signer.
+// Each account of a machine has its own transfer keys on the signer.
 func TestServersEnrollTwoAccounts(t *testing.T) {
 	eachSigner(t, func(t *testing.T, s fleetSigner) {
 		box := newMachine(t, "deploy", "backup")
@@ -183,10 +183,12 @@ func TestServersEnrollTwoAccounts(t *testing.T) {
 		run := l.start("servers", "enroll")
 		lines := []string{"⚠️ SAME HOST KEY as web-backup: web (deploy). One machine, two accounts?", "⚠️ SAME HOST KEY as web: web-backup (backup). One machine, two accounts?"}
 		if local {
-			lines = append(lines, "⚠️ ADDS transfer keys for web-backup. They come from web.", "USES the transfer keys registered earlier for web.")
+			lines = append(lines, "USES the transfer keys registered earlier for web.")
 		}
 		c := nextCard(t, s).requireCard(t, "✓ CHECK THE WARNINGS, CHECKS ON: enroll 2 servers", lines...)
-		if !local {
+		if local {
+			requireNoText(t, c.text, "transfer keys for web-backup", "transfer keys registered earlier for web-backup")
+		} else {
 			requireNoText(t, c.text, "transfer keys")
 		}
 		c.approve()
@@ -292,9 +294,10 @@ func TestAddWithChecksOn(t *testing.T) {
 		second := l.startAdd("web-backup", "backup", web)
 		lines := []string{"⚠️ SAME HOST KEY as web: web-backup (backup). One machine, two accounts?"}
 		if local {
-			lines = append(lines, "⚠️ REPLACES the transfer keys of web. The new ones come from web-backup.")
+			lines = append(lines, "ADDS transfer keys for web-backup")
 		}
 		c = nextCard(t, s).requireCard(t, "✓ CHECK THE WARNINGS: enroll web-backup", lines...)
+		requireNoText(t, c.text, "REPLACES", "DROPS", "transfer keys of web.")
 		c.requireConsole(t, web, "backup", local)
 		c.approve()
 		second.wait(0, `added "web-backup"`, "On the signer's list now: web-backup")
@@ -342,31 +345,39 @@ func TestAddKeepsChecksOff(t *testing.T) {
 	})
 }
 
-// Two servers that `sshgate add` has enrolled can send each other a file.
+// Servers that `sshgate add` has enrolled can send each other a file. Two of them
+// are accounts of one machine: the keys of the second leave those of the first.
 func TestAddedServersTransfer(t *testing.T) {
 	t.Parallel()
 	s := newLocalSigner(t, "")
 	l := newLogin(t, s)
-	machines := map[string]*machine{}
-	for _, name := range []string{"from", "to"} {
-		m := newMachine(t, "deploy")
-		machines[name] = m
-		l.paste("deploy", m)
-		add := l.startAdd(name, "deploy", m)
+	shared, other := newMachine(t, "deploy", "backup"), newMachine(t, "deploy")
+	homes := map[string]string{}
+	for _, server := range []struct {
+		name, account string
+		on            *machine
+	}{{"web", "deploy", shared}, {"web-backup", "backup", shared}, {"db", "deploy", other}} {
+		l.paste(server.account, server.on)
+		add := l.startAdd(server.name, server.account, server.on)
 		nextCard(t, s).approve()
-		add.wait(0, "On the signer's list now: "+name)
+		add.wait(0, "On the signer's list now: "+server.name)
+		homes[server.name] = server.on.accounts[server.account]
 	}
-	source, target := filepath.Join(machines["from"].accounts["deploy"], "secret"), filepath.Join(machines["to"].accounts["deploy"], "secret")
-	if err := os.WriteFile(source, []byte("not for the agent"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	call := l.agent("").start("transfer", map[string]any{"src_alias": "from", "src_path": source, "dest_alias": "to", "dest_path": target, "reason": "a new home"})
-	c := nextCard(t, s).requireCard(t, "✓ Approve from → to (SECRET TRANSFER)", "FROM: from   TO: to")
-	c.approve()
-	if got := call.wait(); got.failed || strings.Contains(got.text, "not for the agent") {
-		t.Errorf("the transfer: %s%v", got.text, got.written)
-	}
-	if got := readOrEmpty(t, target); got != "not for the agent" {
-		t.Errorf("the target has %q", got)
+	a := l.agent("")
+	for i, way := range [][2]string{{"web", "db"}, {"web-backup", "db"}, {"db", "web"}, {"db", "web-backup"}} {
+		from, to := way[0], way[1]
+		secret := fmt.Sprintf("not for the agent, %d", i)
+		source, target := filepath.Join(homes[from], "secret"), filepath.Join(homes[to], fmt.Sprintf("secret-%d", i))
+		if err := os.WriteFile(source, []byte(secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		call := a.start("transfer", map[string]any{"src_alias": from, "src_path": source, "dest_alias": to, "dest_path": target, "reason": "a new home"})
+		nextCard(t, s).requireCard(t, "✓ Approve "+from+" → "+to+" (SECRET TRANSFER)", "FROM: "+from+"   TO: "+to).approve()
+		if got := call.wait(); got.failed || strings.Contains(got.text, secret) {
+			t.Errorf("%s to %s: %s%v", from, to, got.text, got.written)
+		}
+		if got := readOrEmpty(t, target); got != secret {
+			t.Errorf("%s got %q from %s", to, got, from)
+		}
 	}
 }

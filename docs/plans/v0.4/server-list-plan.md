@@ -1,9 +1,8 @@
 # v0.4 slice 3: the signer's own server list
 
-Status: steps L1 to L6 and M are built, and of L7 the documents and the deliberate faults. The end-to-end tests and the
-transfer keys per login (`transfer-keys-spec.md`) are being built. Base `564741a`. Builds on slices 1, 2 and 2b. The
-wire, schema and card texts are in `server-list-spec-core.md`, `-signers.md` and `-client.md`. Where they are more
-exact, they count.
+Status: all steps are built, with the transfer keys per login (`transfer-keys-spec.md`). Base `564741a`. Builds on
+slices 1, 2 and 2b. The wire, schema and card texts are in `server-list-spec-core.md`, `-signers.md` and `-client.md`.
+Where they are more exact, they count.
 
 ## 1. The problem
 The approval card names the server with facts the requesting machine sent. The signer checks none of them

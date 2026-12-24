@@ -133,7 +133,12 @@ func TestServerListRefusesUnlistedServer(t *testing.T) {
 		if _, local := s.(*localSigner); local { // the hosted signer has no grants and keeps no transfer keys
 			a.call("request_grant", map[string]any{"alias": "other", "scope": "all", "duration_hours": 1, "reason": "a night of work"}).requireSays(t, why)
 			box, id := transferKeys(t)
-			l.start("xfer-register", "other", "--box-pub", box, "--id-pub", id).wait(1, why)
+			// The list lacks the server, so its keys go on the card that enrolls it.
+			register := l.start("xfer-register", "other", "--box-pub", box, "--id-pub", id)
+			c := nextCard(t, s).requireCard(t, "✓ Enroll other", "NEW: other")
+			requireTexts(t, c.text, box, id)
+			c.deny()
+			register.wait(1, "Nothing from this card was saved: it was declined.")
 		}
 		requireNoCard(t, s)
 		requireFile(t, other, "deploy", "*", false)
@@ -317,21 +322,33 @@ func TestServerListEndsEarlierPoll(t *testing.T) {
 	}
 }
 
+// The keys were registered with the v0.3 signer, which knows no accounts. The
+// card shows them for the server that has their label. For another one they are
+// as good as none.
 func TestServerListNamesEarlierTransferKeys(t *testing.T) {
 	t.Parallel()
-	s := newLocalSigner(t, "")
-	web := newMachine(t, "deploy")
+	s := newLocalSigner(t, "v0.3")
 	l := newLogin(t, s)
-	l.has("web", "deploy", web)
-	box, id := transferKeys(t)
-	register := l.start("xfer-register", "web", "--box-pub", box, "--id-pub", id, "--label", "old-web")
-	nextCard(t, s).approve()
-	register.wait(0, `old-web`)
+	l.has("web", "deploy", newMachine(t, "deploy"))
+	l.has("db", "deploy", newMachine(t, "deploy"))
+	pairs := map[string][2]string{}
+	for name, label := range map[string]string{"web": "web", "db": "old-db"} {
+		box, id := transferKeys(t)
+		pairs[name] = [2]string{box, id}
+		register := l.start("xfer-register", name, "--box-pub", box, "--id-pub", id, "--label", label)
+		nextCard(t, s).approve()
+		register.wait(0, `registered (label "`+label+`")`)
+	}
+	s.stop()
+	s.start("")
 
 	run := l.start("servers", "enroll")
-	nextCard(t, s).requireCard(t, "✓ CHECK THE WARNINGS, CHECKS ON: enroll web", `⚠️ USES transfer keys registered earlier as "old-web": web.`,
-		`USES transfer keys registered earlier as "old-web": web.`).approve()
-	run.wait(0, "On the signer's list now: web", "Checks are on")
+	c := nextCard(t, s).requireCard(t, "✓ CHECKS ON: enroll 2 servers", "USES the transfer keys registered earlier for web.")
+	requireTexts(t, c.text, pairs["web"][0], pairs["web"][1])
+	requireTexts(t, c.text, `db gets no transfer keys from this card: those registered earlier as "old-db" are not taken over.`)
+	requireNoText(t, c.text, pairs["db"][0], pairs["db"][1])
+	c.approve()
+	run.wait(0, "On the signer's list now: ", "Checks are on")
 }
 
 func TestServerListOvertakesCard(t *testing.T) {
