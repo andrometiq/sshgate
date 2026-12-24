@@ -19,9 +19,10 @@ import (
 var errUntouchedAgain = errors.New("the database came into use while it was read")
 
 // readUntouched runs read in one transaction on the database at path. Unlike
-// any other way to open it, this one makes no file and changes none: root may
-// use it, and a -wal or -shm file that belongs to root would shut the service
-// out of its own database.
+// any other way to open it, this one makes no file and changes no content: root
+// may use it, and a -wal or -shm file that belongs to root would shut the
+// service out of its own database. As root, SQLite sets the owner of these two
+// files to that of the database, which is the service.
 //
 // SQLite makes those two files whenever they are missing, also for a reader. So
 // this holds a shared lock on the database from before it looks for them: the

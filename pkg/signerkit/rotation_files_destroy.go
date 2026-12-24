@@ -31,23 +31,27 @@ const reportTimeFormat = "2006-01-02 15:04:05 MST"
 // other --rotate-key can switch keys in between.
 func DestroyOldKey(keyPath, pubPath string, force bool, out io.Writer, read func() (serverlist.List, []serverlist.Report, error)) (KeyFilesResult, error) {
 	return rotateKeyFiles(keyPath, pubPath, RotateKeyDestroyOld, func() error {
+		var list serverlist.List
+		var unasked []string
 		active, since, there, err := oldKeySince(keyPath)
 		if err == nil && !there {
 			return nil // RotateKeyFiles says that there is nothing to destroy
 		}
 		if err == nil {
-			var list serverlist.List
 			var reports []serverlist.Report
 			if list, reports, err = read(); err != nil {
 				err = nothingChecked(err)
 			} else {
-				err = CheckDestroyOld(list, reports, active, since, time.Now())
+				unasked, err = CheckDestroyOld(list, reports, active, since, time.Now())
 			}
 		}
 		switch {
 		case err == nil:
 			fmt.Fprintf(out, "Checked: every server on the signer's list that takes writes was reported since the switch (%s) as accepting the new key.\nA server that is not on the list was not checked.\n",
 				since.UTC().Format(reportTimeFormat))
+			if len(unasked) > 0 {
+				fmt.Fprintf(out, "Not checked, as the list has them as read-only and nobody reported keys for them: %s\n", strings.Join(unasked, ", "))
+			}
 			return nil
 		case force:
 			fmt.Fprintf(out, "%v\nGoing on because of --force.\n", err)
@@ -106,32 +110,45 @@ func oldKeySince(keyPath string) (active ed25519.PublicKey, since time.Time, the
 // CheckDestroyOld reports which servers may still need the key that signed
 // before active: the listed ones that take writes, unless a client reported
 // since the switch that the gate accepts active. nil means that there is none.
-// The error is what a person reads, one line per server.
+// The error is what a person reads, one line per server. unasked names the
+// read-only entries that it passed over.
+//
+// The list can still have a server as read-only that was set up again to take
+// writes. Only a gate that holds signing keys is ever reported, so with a report
+// such an entry is checked like the others.
 //
 // A report is unsigned and came through a client, so nil is a hint too, no proof.
-func CheckDestroyOld(l serverlist.List, reports []serverlist.Report, active ed25519.PublicKey, since, now time.Time) error {
+func CheckDestroyOld(l serverlist.List, reports []serverlist.Report, active ed25519.PublicKey, since, now time.Time) (unasked []string, err error) {
 	if len(l.Entries) == 0 {
-		return nothingChecked(errors.New("the signer's server list is empty"))
+		return nil, nothingChecked(errors.New("the signer's server list is empty"))
 	}
 	var open []string
-	writable := 0
+	checked := 0
 	for _, e := range l.Entries {
-		if e.ReadOnly {
+		if e.ReadOnly && !slices.ContainsFunc(reports, func(r serverlist.Report) bool { return isAbout(r, e) }) {
+			unasked = append(unasked, e.Name)
 			continue
 		}
-		writable++
+		checked++
 		if why := unconfirmed(e, reports, sigwire.KeyID(active), since, now); why != "" {
+			if e.ReadOnly {
+				why += "; the list has it as read-only, but it holds signing keys"
+			}
 			open = append(open, fmt.Sprintf("  %s (%s@%s): %s", e.Name, e.Account, net.JoinHostPort(e.Host, strconv.Itoa(e.Port)), why))
 		}
 	}
 	switch {
-	case writable == 0:
-		return nothingChecked(errors.New("no server on the signer's list takes writes"))
+	case checked == 0:
+		return nil, nothingChecked(errors.New("no server on the signer's list takes writes"))
 	case len(open) > 0:
-		return fmt.Errorf("These servers may still need the old key. Nobody has reported since the switch (%s) that they accept the new one:\n%s",
+		return unasked, fmt.Errorf("These servers may still need the old key. Nobody has reported since the switch (%s) that they accept the new one:\n%s",
 			since.UTC().Format(reportTimeFormat), strings.Join(open, "\n"))
 	}
-	return nil
+	return unasked, nil
+}
+
+func isAbout(r serverlist.Report, e ap.ServerEntry) bool {
+	return r.Account == e.Account && slices.Contains(e.Fingerprints, r.Fingerprint)
 }
 
 // unconfirmed says why the last report on e doesn't show that its gate accepts
@@ -145,7 +162,7 @@ func unconfirmed(e ap.ServerEntry, reports []serverlist.Report, keyID string, si
 	var last serverlist.Report
 	accepts := false
 	for _, r := range reports {
-		if r.Account != e.Account || !slices.Contains(e.Fingerprints, r.Fingerprint) || r.At.Before(last.At) {
+		if !isAbout(r, e) || r.At.Before(last.At) {
 			continue
 		}
 		has := slices.Contains(r.KeyIDs, keyID)

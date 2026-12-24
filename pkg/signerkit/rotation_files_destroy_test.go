@@ -101,7 +101,8 @@ func TestDestroyOldListsUnreported(t *testing.T) {
 		}
 	}
 	out, err := d.destroyOld(false, list, reports, nil)
-	if err != nil || !strings.Contains(out, "Checked: every server") || !strings.Contains(out, "not on the list was not checked") {
+	if err != nil || !strings.Contains(out, "Checked: every server") || !strings.Contains(out, "not on the list was not checked") ||
+		!strings.Contains(out, "read-only and nobody reported keys for them: reader\n") {
 		t.Fatalf("%v:\n%s", err, out)
 	}
 	if files := d.read(); files.OtherPrivate || files.OtherSlot != "old" {
@@ -109,6 +110,23 @@ func TestDestroyOldListsUnreported(t *testing.T) {
 	}
 	// Nothing is left to destroy, so nobody asks the list again.
 	if out, err := d.destroyOld(false, serverlist.List{}, nil, errors.New("asked")); err != nil || out != "" {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+}
+
+// The list can have a server as read-only that was set up again to take writes.
+// A report on it shows that its gate holds signing keys.
+func TestDestroyOldChecksReportedReadOnly(t *testing.T) {
+	d, id := switched(t)
+	later := switchedAt.Add(time.Hour)
+	reader := newServer("reader")
+	reader.ReadOnly = true
+	list := serverlist.List{Entries: []ap.ServerEntry{webServer, reader}}
+	web := reportAt(webServer, 0, later, id)
+	d.stops(list, []serverlist.Report{web, reportAt(reader, 0, later, oneKeyID)}, nil,
+		"  reader (deploy@reader.example.net:22): last reported by laptop at 2026-01-02 04:04:05 UTC, without the new key; the list has it as read-only, but it holds signing keys\n")
+	out, err := d.destroyOld(false, list, []serverlist.Report{web, reportAt(reader, 0, later, id)}, nil)
+	if err != nil || strings.Contains(out, "reader") {
 		t.Fatalf("%v:\n%s", err, out)
 	}
 }
@@ -133,7 +151,7 @@ func TestDestroyOldTimeEdge(t *testing.T) {
 		{now, ""},
 		{now.Add(time.Nanosecond), "later than the clock here"},
 	} {
-		err := CheckDestroyOld(list, []serverlist.Report{reportAt(webServer, 0, c.at, id)}, active, switchedAt, now)
+		_, err := CheckDestroyOld(list, []serverlist.Report{reportAt(webServer, 0, c.at, id)}, active, switchedAt, now)
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("reported at %v: %v, want %q", c.at, err, c.want)
 		}
@@ -144,16 +162,16 @@ func TestDestroyOldTimeEdge(t *testing.T) {
 	list.Entries[0] = two
 	with, without := reportAt(two, 0, now, id), reportAt(two, 1, now, oneKeyID)
 	for _, reports := range [][]serverlist.Report{{with, without}, {without, with}} {
-		if err := CheckDestroyOld(list, reports, active, switchedAt, now); err == nil {
+		if _, err := CheckDestroyOld(list, reports, active, switchedAt, now); err == nil {
 			t.Errorf("%+v pass", reports)
 		}
 	}
 	without.KeyIDs = append(without.KeyIDs, id)
-	if err := CheckDestroyOld(list, []serverlist.Report{with, without}, active, switchedAt, now); err != nil {
+	if _, err := CheckDestroyOld(list, []serverlist.Report{with, without}, active, switchedAt, now); err != nil {
 		t.Error(err)
 	}
 	without.By, without.KeyIDs = "a\nb", nil
-	if err := CheckDestroyOld(list, []serverlist.Report{without}, active, switchedAt, now); err == nil || !strings.Contains(err.Error(), `by "a\nb" at`) {
+	if _, err := CheckDestroyOld(list, []serverlist.Report{without}, active, switchedAt, now); err == nil || !strings.Contains(err.Error(), `by "a\nb" at`) {
 		t.Errorf("a name with a line break: %v", err)
 	}
 }
@@ -189,7 +207,11 @@ func TestDestroyOldNothingChecked(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			d.stops(c.list, []serverlist.Report{reportAt(webServer, 0, switchedAt.Add(time.Hour), id)}, c.err, "Nothing was checked: ", c.want)
+			var reports []serverlist.Report
+			if name != "only read-only" {
+				reports = append(reports, reportAt(webServer, 0, switchedAt.Add(time.Hour), id))
+			}
+			d.stops(c.list, reports, c.err, "Nothing was checked: ", c.want)
 		})
 	}
 }

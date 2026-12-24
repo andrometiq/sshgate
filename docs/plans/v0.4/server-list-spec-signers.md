@@ -333,7 +333,8 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- key_ids is a JSON list, reported_
   swaps the whole file, so it sees the old list or the new one.
 - **Hosted:** it runs as root, and a `-wal` or `-shm` file of root's would shut the service out of its own database.
   SQLite makes these files whenever they are missing, also for a reader, so `OpenExisting` can't be used here, although
-  it doesn't migrate. `ReadServerReports` (`sqlitestore/untouched.go`) makes and changes no file. It holds a shared lock
+  it doesn't migrate. `ReadServerReports` (`sqlitestore/untouched.go`) makes no file and changes no content. As root,
+  SQLite sets the owner of `-wal` and `-shm` to that of the database, which is the service. It holds a shared lock
   on the database, under which the service can't delete the two files. If they are there, it opens the `-shm` file
   read-only (`readonly_shm`). If there is no `-wal` file, the database file holds everything, and it is read as
   `immutable`; if a `-wal` file has appeared by the end, it reads again. A `-wal` without a `-shm` file, or a
@@ -349,13 +350,17 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- key_ids is a JSON list, reported_
 - **What counts** is the last report under any host key of the entry. Times are compared in whole seconds, as the hosted
   signer stores them: a report from the second of the switch doesn't count, nor does one from later than the clock here.
   Each line gives the cause: never reported, not since the switch, without the new key, or the clock.
+- **Read-only entries:** the list can still have a server as read-only that was set up again to take writes, as a
+  setting that differs sends no card by itself. Only a gate with signing keys is ever reported, so a read-only entry
+  with a report is checked like the others. One without a report is passed over, and the output names it.
 - **It stops** if that list isn't empty. It also stops with "nothing was checked" if the server list is empty, missing
   or unreadable, if no listed server takes writes, if the reports can't be read, if the database is missing or older
   than 13, or if `K.old.pub` is missing or not the public half of `K.old`. A new flag `--force`, valid
   only here, prints the same lines and goes on. The check is switched on in L6: without reports it would always stop.
   The lines go to stdout: the hosted log drops a write over 64 KiB. The advice to run `prune` everywhere stays.
 - Tests: `TestDestroyOldListsUnreported`, `TestDestroyOldNothingChecked` (each case), `TestDestroyOldForce`,
-  `TestDestroyOldTimeEdge`, `TestDestroyOldHoldsTheLock`, `TestDestroyOldNeverMigrates` (the folder of the database is
+  `TestDestroyOldChecksReportedReadOnly`, `TestDestroyOldTimeEdge`, `TestDestroyOldHoldsTheLock`,
+  `TestDestroyOldNeverMigrates` (the folder of the database is
   byte-identical after), `TestDestroyOldWhileDaemonRuns` (for each signer).
 ### 4.2 Races, by name
 One lock decides each of them. Local: `Engine.mu`, and the list lock for older requests. Hosted: SQLite's write lock.

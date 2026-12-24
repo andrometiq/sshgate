@@ -113,7 +113,11 @@ func filesIn(t *testing.T, dir string) map[string]fileState {
 		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		must(t, err)
 		stat := info.Sys().(*syscall.Stat_t)
-		files[e.Name()] = fileState{stat.Ino, info.Mode(), stat.Uid, info.Size(), stat.Mtim, stat.Ctim, sha256.Sum256(data)}
+		state := fileState{stat.Ino, info.Mode(), stat.Uid, info.Size(), stat.Mtim, stat.Ctim, sha256.Sum256(data)}
+		if os.Geteuid() == 0 {
+			state.ctime = syscall.Timespec{} // SQLite sets the owner again, to the same one
+		}
+		files[e.Name()] = state
 	}
 	return files
 }
@@ -125,7 +129,11 @@ func watchDir(t *testing.T, dir string) func() []string {
 	fd, err := syscall.InotifyInit1(syscall.IN_CLOEXEC | syscall.IN_NONBLOCK)
 	must(t, err)
 	t.Cleanup(func() { _ = syscall.Close(fd) })
-	_, err = syscall.InotifyAddWatch(fd, dir, syscall.IN_CREATE|syscall.IN_DELETE|syscall.IN_MOVE|syscall.IN_ATTRIB|syscall.IN_MODIFY)
+	events := uint32(syscall.IN_CREATE | syscall.IN_DELETE | syscall.IN_MOVE | syscall.IN_MODIFY)
+	if os.Geteuid() != 0 { // see filesIn
+		events |= syscall.IN_ATTRIB
+	}
+	_, err = syscall.InotifyAddWatch(fd, dir, events)
 	must(t, err)
 	return func() (names []string) {
 		buffer := make([]byte, 64<<10)

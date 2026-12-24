@@ -294,7 +294,7 @@ both commands to finish: `servers enroll`, then `xfer-register`. Test: `TestXfer
 - No report if the answer isn't usable: a gate before v0.4 (exit 77, `:323`), another account, a digest that doesn't
   fit. Then `--rotate-key=destroy-old` lists the server, which is the safe side.
 - Output: `Key ids reported to the signer: 5 of 6 servers.` or `The signer took no key ids: <cause>.`; nothing for an
-  older signer. The exit code never changes. The second number is every server of the command that takes writes; the
+  older signer, unless there was no key id to send, as then nobody asked it. The exit code never changes. The second number is every server of the command that takes writes; the
   first is what the signer stored, so an unlisted server is only in the second. If a later request fails, both lines
   are printed.
 - `prune --force-prune` with servers left over prints `--rotate-key=destroy-old --force` (`:651-667`). The instruction
