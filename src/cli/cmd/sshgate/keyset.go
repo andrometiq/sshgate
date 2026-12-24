@@ -54,6 +54,7 @@ func runKeyset(args []string) int {
 	return keysetCommandFn(context.Background(), tools.KeysetCeremony{
 		Runner:      runner,
 		Lookup:      serverLookup,
+		Report:      serverReport,
 		SigningKeys: cfg.SigningKeys,
 		GatePubPath: cfg.GatePubPath,
 		Out:         os.Stdout,

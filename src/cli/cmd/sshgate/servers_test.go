@@ -25,7 +25,7 @@ func TestServersArguments(t *testing.T) {
 	var got []string
 	serversCommandFn = func(ctx context.Context, c tools.ServersCeremony, verb string, names []string) int {
 		got = append([]string{verb}, names...)
-		if r := c.Runner; r == nil || r.Servers == nil || r.Phased == nil || r.Approvals == nil || c.Lookup == nil || c.Out == nil || ctx.Done() == nil {
+		if r := c.Runner; r == nil || r.Servers == nil || r.Phased == nil || r.Approvals == nil || c.Lookup == nil || c.SigningKeys == nil || c.Report == nil || c.Out == nil || ctx.Done() == nil {
 			t.Errorf("incomplete ceremony %+v", c)
 		}
 		return 1
