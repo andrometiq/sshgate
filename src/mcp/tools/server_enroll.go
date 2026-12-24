@@ -131,7 +131,6 @@ type enrollRun struct {
 	cards    int               // that a person was asked about
 	carried  bool              // one of them only turned checks on
 	most     int               // servers on the next card
-	split    bool              // the accounts of one machine were too many for a card
 	fewer    bool              // the person knows that cards hold fewer than they could
 }
 
@@ -699,11 +698,9 @@ func (c *enrollRun) shrink(card *enrollCard, why string) {
 	n := len(card.hosts)
 	if n == 1 {
 		c.tooLarge[card.hosts[0].alias] = why
-		c.most, c.split = ap.MaxEnrollServers, false
+		c.most = ap.MaxEnrollServers
 		return
 	}
-	_, others := oneMachine(card.hosts)
-	c.split = len(others) == 0
 	if !c.fewer {
 		c.fewer = true
 		c.tell("The signer can't show so many servers on one card. Asking for fewer at a time.")
@@ -723,12 +720,11 @@ func (c *enrollRun) nextCard() *enrollCard {
 		return nil
 	}
 	send := slices.DeleteFunc(slices.Clone(c.hosts), func(h *enrollHost) bool { return !h.send })
-	hosts, rest := c.cut(send)
+	hosts := send[:min(c.most, len(send))]
+	rest := send[len(hosts):]
 	card := &enrollCard{hosts: hosts, turnOn: c.turnsOn() && !c.on && len(rest) == 0 && (!c.adding() || len(c.uncovered()) == 0)}
 	if len(hosts) > 0 {
-		for ; len(rest) > 0; card.left++ {
-			_, rest = c.cut(rest)
-		}
+		card.left = (len(rest) + c.most - 1) / c.most
 		return card
 	}
 	if !card.turnOn || c.carried {
@@ -741,44 +737,6 @@ func (c *enrollRun) nextCard() *enrollCard {
 	}
 	card.hosts = []*enrollHost{carrier}
 	return card
-}
-
-// cut takes the servers for one card off the front. The accounts of one machine
-// stay together, also if they are more than c.most: the signer keeps one pair of
-// transfer keys for all of them, so a card with some would ask the person to
-// compare it with another account's.
-func (c *enrollRun) cut(send []*enrollHost) (card, rest []*enrollHost) {
-	for rest = send; len(rest) > 0; {
-		machine, others := oneMachine(rest)
-		if len(card) > 0 && len(card)+len(machine) > c.most {
-			break
-		}
-		card, rest = append(card, machine...), others
-	}
-	most := ap.MaxEnrollServers
-	if c.split {
-		most = c.most
-	}
-	if len(card) > most {
-		card, rest = card[:most], slices.Concat(card[most:], rest)
-	}
-	return card, rest
-}
-
-// oneMachine parts the first server, and all that share a host key with it,
-// from the others.
-func oneMachine(hosts []*enrollHost) (machine, others []*enrollHost) {
-	machine, others = []*enrollHost{hosts[0]}, slices.Clone(hosts[1:])
-	for i := 0; i < len(machine); i++ {
-		others = slices.DeleteFunc(others, func(o *enrollHost) bool {
-			same := slices.ContainsFunc(o.line.Fingerprints, func(key string) bool { return slices.Contains(machine[i].line.Fingerprints, key) })
-			if same {
-				machine = append(machine, o)
-			}
-			return same
-		})
-	}
-	return machine, others
 }
 
 // carrier is a server that is on the list already and can go on a card that
@@ -931,7 +889,7 @@ func (c *enrollRun) settle(card *enrollCard, end cardEnd, err error) bool {
 	if len(now) > 0 {
 		c.tell("On the signer's list now: %s", strings.Join(now, ", "))
 	}
-	c.most, c.split = min(2*c.most, ap.MaxEnrollServers), false
+	c.most = min(2*c.most, ap.MaxEnrollServers)
 	switch {
 	case end.kind == cardNotSaved:
 		c.tell("Nothing from this card was saved: %s", end.text)

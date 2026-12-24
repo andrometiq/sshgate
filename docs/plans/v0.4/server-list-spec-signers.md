@@ -117,9 +117,9 @@ does this. While the list can't be read, an approval of an enrollment is refused
 - **The list is saved, but its outcome can't be committed** (a full disk, say): the engine stops in the same way. Today
   only an uncertain write stops it (`lifecycle/filestore_linux.go:294-298`). Going on would let the next change
   overwrite `last.plan_hash`, and a restart would call this enrollment failed. The same for a `failed` outcome.
-- **Transfer keys** are written once, for all lines and all fingerprints, by a new `RegisterAll`: it sets some entries,
-  removes others (core 2.7, `drops`), and changes memory only after the write. `Register` will call it. Today it changes
-  memory first (`xferregistry.go:159-165`), so an unsaved key stays in use. If this write fails after the rename, the
+- **Transfer keys** are written once, for all lines and all fingerprints, by `XferRegistry.change`: it sets some pairs,
+  removes others (core 2.7), and changes memory only after the write. The last comparison with the card and the write are
+  one step under the registry's lock. If this write fails after the rename, the
   new keys are in place and in use, and the outcome is still `write_failed`: keys alone sign nothing.
 - **The sweep after a saved change can't end everything** (a commit fails): the engine stops, and the next one sweeps
   before it serves anybody. The change itself stands, and the operator is told so (`ListChange.Unfinished`).
@@ -146,7 +146,7 @@ does this. While the list can't be read, an approval of an enrollment is refused
   While the list is unusable an enrollment keeps no outcome; the client reports no success (core 2.3).
 - Tests: `TestEnrollCrashPoints` and `TestRemoveCrashPoints` (a fault at each step, then a new engine; also an outcome
   commit that fails cleanly), `TestUncertainListWriteStopsEngine`, `TestFailedListWriteKeepsOldList`,
-  `TestRegisterAllFailureKeepsMemory`.
+  `TestXferRegistryFailureKeepsMemory`.
 ### 2.4 Where it checks
 | Request | On arrival | Before signing |
 |---|---|---|
@@ -154,8 +154,8 @@ does this. While the list can't be read, an approval of an enrollment is refused
 | v2 enrollment | the same | the vote (2.3) |
 | `server_lookup_v2` | beside `signing_keys_v2`, no engine needed (`daemon_approvals.go:678`) | |
 | older `sign` | before `daemon.go:635` | before `signAll` (`:740`) |
-| older `transfer` | before the key lookups (`:1183`); rule on: refused | before `signTransferLegs` (`:1250`) |
-| `register_xfer_key` | before `:1399`; label and fingerprints from the list | before the write (`:1434`) |
+| older `transfer` | before the key lookups; rule on, or an account is known for a host key: refused | the tap, and before `signTransferLegs`, with the pairs |
+| `register_xfer_key` | before the card; name and host keys from the list | the tap, and in one step with the write |
 | older `request_grant` | not checked: it signs nothing | |
 - **`claimLocked`** (`lifecycle/mutations.go:250`): `Holds` runs right after the record is loaded (`:254`), before the
   first commit (`:260`), because a repeat claim answers from there. For a job under a grant the grant is checked where
@@ -172,12 +172,16 @@ does this. While the list can't be read, an approval of an enrollment is refused
   (`src/signer/backend/telegram_v2_legacy.go:233-237`), so it learns this one. `EndStale` passes over a card that isn't
   out yet, so `DeliverLegacy` asks `Holds` once more, and so does an approving tap. While the list can't be read, such a
   tap isn't recorded and the card stays open.
-- **The card of a key registration** also ends when the transfer keys changed since, because it says whose keys it
-  replaces. That is worked out again on the list and the keys in force: in `Holds`, so at an approving tap and after an
-  applied enrollment, and once more at the save, together with the write under the registry's lock, as two registrations
-  can be approved at once. It is the same with the rule off and without a list. The client gets `server_list_changed`
-  too, with a text that names both reasons, as does the card of any older request. Tests: `TestRegisterCardOvertaken`,
-  `TestRegisterHoldsBeforeSaving`, `TestRegisterTwiceAtOnce`, `TestRegisterAllLooksAndWritesInOneStep`.
+- **The card of a key registration** also ends when anything that it says has changed: the account, the host keys, the
+  name, the pair that is replaced or the pairs that go. That is worked out again on the list and the keys in force: in
+  `Holds`, so at an approving tap and after an applied enrollment, and once more at the save, together with the write
+  under the registry's lock, as two registrations can be approved at once. It is the same with the rule off and
+  without a list. The client gets `server_list_changed` too, with a text that names both reasons, as does the card of any older request. Tests: `TestRegisterCardOvertaken`,
+  `TestRegisterHoldsBeforeSaving`, `TestRegisterTwiceAtOnce`, `TestXferRegistryLooksAndWritesInOneStep`,
+  `TestRegisterOvertaken`.
+- **Which transfer keys** a request uses, and when an older transfer or a registration ends because they changed:
+  `transfer-keys-spec.md` 3 and 6. An older transfer that ends for its keys says so: `the transfer keys changed after this
+  request was made. Nothing was signed. Ask again.` Test: `TestOlderTransferEndsWhenKeysChange`.
 - Tests: `TestLocalCheckPoints` (each cell), `TestRepeatClaimAfterRemoval`, `TestJobUnderStaleGrantNotSigned`,
   `TestOlderSignHoldsBeforeSigning`, `TestOlderCardEndsOnListChange` (also an older transfer when the rule turns on),
   `TestRegisterRefusedAfterRemoval`, `TestRegisterWritesEveryFingerprint`.
@@ -412,12 +416,11 @@ func RefusalMessage(code ap.Code, err error) string      // an *ap.Refusal's tex
 func (r *XferRegistry) keys() serverlist.Keys            // L2b; nil without a registry
 func LoadServerList(path string, keys *XferRegistry) *ServerList // implements lifecycle.Servers
 func (l *ServerList) While(was *ap.ServerCheck, targets []serverlist.Target, sign func() error) error
-func (r *XferRegistry) RegisterAll(set []XferEntry, drop []string) error
 func (l *ServerList) StoreReports(reports []aw.ServerReport, by string, at time.Time) (stored []bool, err error)
 func ReadServerReports(listPath string) (serverlist.List, []serverlist.Report, error) // sqlitestore has the hosted one
 func DestroyOldKey(keyPath, pubPath string, force bool, out io.Writer, // out gets the lines, also with force
 	read func() (serverlist.List, []serverlist.Report, error)) (KeyFilesResult, error)
-func CheckDestroyOld(l serverlist.List, reports []serverlist.Report, active ed25519.PublicKey, since, now time.Time) error
+func CheckDestroyOld(l serverlist.List, reports []serverlist.Report, active ed25519.PublicKey, since, now time.Time) (unasked []string, err error)
 // pkg/signerkit/sqlitestore. ListState has Revision, SweptRevision, ChangedBy, ChangedAt, and who enrolled each entry
 // and when. A nil tx is a plain read. unreadable counts the rows that can't be decoded
 func (s *DB) ServerList(ctx context.Context, tx *sql.Tx) (serverlist.List, ListState, error)

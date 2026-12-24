@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -14,8 +15,8 @@ import (
 // the list: it only takes SSHGate off that server.
 const removeGate = "SSHGATE_REVOKE"
 
-// Target is one server that a request wants a signature for. Every field but
-// ByFingerprint and RemovesGate is what the client says.
+// Target is one server that a request wants a signature for. The name, the
+// account and the host key are what the client says.
 type Target struct {
 	Step          int // the step's ordinal, 1 and 2 for a transfer's ends, 0 for a grant or a key registration
 	Name          string
@@ -23,6 +24,7 @@ type Target struct {
 	Fingerprint   string
 	ByFingerprint bool // the signature names no account, so every account of that host key counts
 	RemovesGate   bool
+	TransferKeys  bool // the signer picks the transfer keys by the account, so it must be listed
 }
 
 // Targets lists what a v2 request wants signed. An unsigned read is no target.
@@ -43,9 +45,11 @@ func Targets(job *ap.CommandJob, grant *ap.StandingGrant, transfer *ap.Transfer,
 	}
 	if transfer != nil {
 		// The signer builds the legs after this check, so the verb stands for them.
-		out = append(out,
-			routeTarget(1, transfer.Source.Target, ap.TransferVerbPrefix, pickup),
-			routeTarget(2, transfer.Destination.Target, ap.TransferVerbPrefix, pickup))
+		for i, end := range []ap.TransferEndpoint{transfer.Source, transfer.Destination} {
+			t := routeTarget(i+1, end.Target, ap.TransferVerbPrefix, pickup)
+			t.TransferKeys = true
+			out = append(out, t)
+		}
 	}
 	return out
 }
@@ -96,10 +100,10 @@ func Lookup(l List, targets []Target) (*ap.ServerCheck, error) {
 	var mismatched, unlisted []string
 	for _, t := range targets {
 		entries := matches(l, t)
-		switch {
-		case takenByAnother(l, t.Name, entries):
+		switch otherName, missing := misses(l, t, entries); {
+		case otherName:
 			mismatched = addLabel(mismatched, label(t))
-		case len(entries) == 0 && !t.RemovesGate:
+		case missing:
 			unlisted = addLabel(unlisted, label(t))
 		}
 		check.Targets = append(check.Targets, checked(t, entries))
@@ -135,6 +139,17 @@ func matches(l List, t Target) []ap.ServerEntry {
 		}
 	}
 	return out
+}
+
+// misses says why the list refuses a target with these entries, if it does: its
+// name is another server's there, or the list doesn't have it. The removal of a
+// gate stays allowed for a server that isn't listed.
+func misses(l List, t Target, entries []ap.ServerEntry) (otherName, unlisted bool) {
+	if t.TransferKeys && !slices.ContainsFunc(entries, func(e ap.ServerEntry) bool { return e.Account == t.Account }) {
+		entries = nil
+	}
+	otherName = takenByAnother(l, t.Name, entries)
+	return otherName, !otherName && len(entries) == 0 && !t.RemovesGate
 }
 
 // takenByAnother reports whether name belongs to an entry that is none of

@@ -290,7 +290,7 @@ func TestAtomicWriteTellsUncertainFailures(t *testing.T) {
 	}
 }
 
-func TestRegisterAllFailureKeepsMemory(t *testing.T) {
+func TestXferRegistryFailureKeepsMemory(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "xfer-registry.json")
 	r, err := LoadXferRegistry(path)
@@ -303,9 +303,18 @@ func TestRegisterAllFailureKeepsMemory(t *testing.T) {
 	}
 	box2, id2 := keyPair(2)
 	change := func() error {
-		return r.RegisterAll([]XferEntry{{"fp-2", "web-2", box2, id2}}, []string{"fp-1"})
+		return saveKeys(r, map[serverlist.XferSlot]serverlist.XferKeys{
+			{Fingerprint: "fp-1"}: {}, {Fingerprint: "fp-2"}: {Label: "web-2", BoxPub: box2, IDPub: id2},
+			{Fingerprint: "fp-2", Account: "deploy"}: {Label: "web-2", BoxPub: box2, IDPub: id2},
+		})
 	}
-	has := func(r *XferRegistry, fp string) bool { _, ok := r.keys()(fp); return ok }
+	has := func(r *XferRegistry, fp string) bool {
+		_, ok := r.keys()(fp, "")
+		if _, account := r.keys()(fp, "deploy"); fp == "fp-2" && account != ok {
+			t.Fatal("only one of the two lists was saved")
+		}
+		return ok
+	}
 
 	r.write = func(string, []byte, os.FileMode) error { return errors.New("disk full") }
 	if err := change(); err == nil {
@@ -337,41 +346,43 @@ func TestRegisterAllFailureKeepsMemory(t *testing.T) {
 		}
 	}
 	r.write = nil
-	if err := r.RegisterAll([]XferEntry{{"fp-3", "x", box, id}, {"", "x", box, id}}, nil); err == nil || has(r, "fp-3") {
+	good := serverlist.XferKeys{Label: "x", BoxPub: box, IDPub: id}
+	bad := map[serverlist.XferSlot]serverlist.XferKeys{{Fingerprint: "fp-3"}: good, {}: good}
+	if err := saveKeys(r, bad); err == nil || has(r, "fp-3") {
 		t.Fatalf("a bad entry was saved in part: %v", err)
 	}
 }
 
 // The last look at the keys in use and the write are one step: no other write
 // can come in between, and what the look refuses changes nothing.
-func TestRegisterAllLooksAndWritesInOneStep(t *testing.T) {
+func TestXferRegistryLooksAndWritesInOneStep(t *testing.T) {
 	t.Parallel()
 	r, err := LoadXferRegistry(filepath.Join(t.TempDir(), "xfer-registry.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	box, id := keyPair(1)
-	set := []XferEntry{{"fp-1", "web-1", box, id}}
+	slot := serverlist.XferSlot{Fingerprint: "fp-1", Account: "deploy"}
 	var answer error
-	look := func(keys serverlist.Keys) error {
-		if _, ok := keys("fp-1"); ok {
+	look := func() (map[serverlist.XferSlot]serverlist.XferKeys, error) {
+		if _, ok := r.keysLocked("fp-1", "deploy"); ok {
 			t.Error("the keys are in use already")
 		}
 		if r.mu.TryLock() {
 			r.mu.Unlock()
 			t.Error("another write could come in here")
 		}
-		return answer
+		return map[serverlist.XferSlot]serverlist.XferKeys{slot: {Label: "web-1", BoxPub: box, IDPub: id}}, answer
 	}
 	answer = ap.RefuseListChanged()
-	if err := r.registerAll(set, nil, look); !errors.Is(err, answer) {
+	if err := r.change(look); !errors.Is(err, answer) {
 		t.Fatalf("refused with %v", err)
 	}
 	answer = nil
-	if err := r.registerAll(set, nil, look); err != nil {
+	if err := r.change(look); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := r.keys()("fp-1"); got.BoxPub != box {
+	if got, _ := r.keys()("fp-1", "deploy"); got.BoxPub != box {
 		t.Fatalf("keys %+v", got)
 	}
 }

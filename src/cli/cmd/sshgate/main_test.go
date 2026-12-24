@@ -215,6 +215,7 @@ func TestRunAddProvisionBusyExit75(t *testing.T) {
 
 func TestRunXferRotateProvisionBusyExit75(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	installFakePlan(t, func(alias, _ string) (tools.XferRoute, error) { return tools.XferRoute{Label: alias}, nil })
 	orig := rotateXferKeysFn
 	t.Cleanup(func() { rotateXferKeysFn = orig })
 	rotateXferKeysFn = func(_ context.Context, _ tools.ProvisionConfig, _ tools.RotateInput) (tools.RotateOutput, error) {

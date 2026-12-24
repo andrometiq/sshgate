@@ -47,7 +47,7 @@ One entry per server account. Read-only servers are enrolled too.
 - **Several servers in one request:** every signed step and both ends of a transfer are checked. One failure refuses the
   whole request and names the servers that failed, as many as fit. Unsigned reads aren't checked, and say so.
 - **Where:** v2 jobs, grants and transfers, and transfer key registration: its label then comes from the list, and the
-  keys are saved under every host key of the entry.
+  keys are saved for its account, under every host key of the entry.
 - **Older requests while the rule is on:** `sign` takes only network reads, and `transfer` and the hosted `/v1/sign` are
   refused, as no client since v0.2.0 needs more. The older `request_grant` signs nothing and stays as it is. Policy
   manifests are out: no shipped client sends one.
@@ -85,7 +85,7 @@ While the rule is off, the signer works as today and the card says "server names
   added or removed (removed ones are printed too); renamed; **a known name with a different host key** ("reinstalled, or
   something is posing as it"), which takes the name from the old entry.
 - **Suspicious lines come first:** a known name with another key, a renamed server, changed host keys, one host key
-  under two accounts, a name that looks like a listed one, transfer keys registered earlier under another label. Naming
+  under two accounts, a name that looks like a listed one, transfer keys that are replaced or dropped. Naming
   servers leaves a bad line out.
 - **The changes are worked out again at the tap.** If they differ, nothing is applied: "the list changed, ask again".
 - The record ends as *applied* or *failed*, the answer to the tap says which, and the client reports success only on
@@ -149,7 +149,7 @@ End-to-end tests against a real gate and signer show all of these:
 - a server not on the list gets no signature, except for a gate removal, whose card says "not on your list";
 - a server removed between approval and pickup gets no signature;
 - a grant approved before the rule was on doesn't sign after it, and the hosted `/v1/poll` hands out nothing;
-- transfer keys registered earlier under another label are named on the card that turns the rule on;
+- transfer keys that were registered without an account are named on the card, or moved to it after a check;
 - an enrolment card that the list has overtaken applies nothing, and the tap says so;
 - a v0.3 client prints the reason: for a refused command job, and for a refused network read through the older `sign`;
 - a signer upgraded with six servers in use keeps signing for all six when a seventh is added.

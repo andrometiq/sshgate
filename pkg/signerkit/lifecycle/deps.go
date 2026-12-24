@@ -50,9 +50,10 @@ type SnapshotBuilder interface {
 }
 
 // XferDigests reads both authoritative transfer key-entry digests inside the
-// first Claim's critical section.
+// first Claim's critical section. Which keys a transfer uses depends on its
+// whole plan.
 type XferDigests interface {
-	Current(context.Context, approvalplan.Transfer) (approvalplan.XferDigests, error)
+	Current(context.Context, approvalplan.ApprovalPlanV1) (approvalplan.XferDigests, error)
 }
 
 // Notification contains only display inputs, never the plan or signatures.

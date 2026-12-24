@@ -42,7 +42,7 @@ type listSigner struct {
 
 	mu   sync.Mutex
 	list serverlist.List
-	xfer map[string]serverlist.XferKeys // nil: it keeps none
+	xfer map[serverlist.XferSlot]serverlist.XferKeys // nil: it keeps none
 
 	// person decides on the n-th card, from 1. Nil approves every card.
 	person func(n int, card ap.EnrollServers) cardVerdict
@@ -91,7 +91,7 @@ func newListSigner(t *testing.T, clock *elapsedtest.Fake) *listSigner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &listSigner{t: t, clock: clock, socket: filepath.Join(dir, "s"), xfer: map[string]serverlist.XferKeys{}, records: map[string]*enrollRecord{}}
+	s := &listSigner{t: t, clock: clock, socket: filepath.Join(dir, "s"), xfer: map[serverlist.XferSlot]serverlist.XferKeys{}, records: map[string]*enrollRecord{}}
 	listener, err := net.Listen("unix", s.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,10 @@ func (s *listSigner) keys() serverlist.Keys {
 	if s.xfer == nil {
 		return nil
 	}
-	return func(fingerprint string) (serverlist.XferKeys, bool) { k, ok := s.xfer[fingerprint]; return k, ok }
+	return func(fingerprint, account string) (serverlist.XferKeys, bool) {
+		k, ok := s.xfer[serverlist.XferSlot{Fingerprint: fingerprint, Account: account}]
+		return k, ok
+	}
 }
 
 func (s *listSigner) serve(conn net.Conn) {
@@ -339,13 +342,22 @@ func (s *listSigner) decide(r *enrollRecord, wait time.Duration) {
 
 func (s *listSigner) save(card ap.EnrollServers, after serverlist.List) {
 	s.list = after
-	for fingerprint, keys := range serverlist.SavedKeys(card) {
+	s.saveKeys(serverlist.SavedKeys(card))
+}
+
+func (s *listSigner) saveKeys(saves map[serverlist.XferSlot]serverlist.XferKeys) {
+	for slot, keys := range saves {
 		if keys == (serverlist.XferKeys{}) {
-			delete(s.xfer, fingerprint)
+			delete(s.xfer, slot)
 		} else {
-			s.xfer[fingerprint] = keys
+			s.xfer[slot] = keys
 		}
 	}
+}
+
+// keep saves keys for one host key and account, as an earlier approval did.
+func (s *listSigner) keep(key, account, label string, keys AddedServer) {
+	s.saveKeys(map[serverlist.XferSlot]serverlist.XferKeys{{Fingerprint: madeFingerprint(key), Account: account}: {Label: label, BoxPub: keys.BoxPub, IDPub: keys.IDPub}})
 }
 
 // has puts entries on the list, as an earlier card did.

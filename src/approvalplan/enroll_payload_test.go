@@ -29,7 +29,8 @@ func enrollCard() EnrollServers {
 	return EnrollServers{
 		Servers: []EnrollServer{{ServerEntry: testServerEntry(), Effect: &EnrollEffect{
 			Changes: []string{ChangeRenamed, ChangeNowWrites}, Was: &was, SharesKeyWith: []string{"web-2"}, LooksLike: []string{"web1"},
-			XferKeys: XferUses, XferLabel: "old", UsesBoxPub: boxText, UsesIDPub: idText, XferServers: []string{"web-3"},
+			XferKeys: XferUses, XferLabel: "DB-1", UsesBoxPub: boxText, UsesIDPub: idText,
+			XferForgets: slices.Clone(testServerEntry().Fingerprints), XferForgetsLabel: "old",
 		}}},
 		TurnOn: true, Checks: ChecksTurnsOn, StopsWorking: []string{"db-2"}, EndsGrants: 1, EndsRequests: 2, EndsNames: []string{"db-2"}, Misnamed: []string{"db-3"},
 	}
@@ -63,7 +64,7 @@ func TestEnrollDraftGolden(t *testing.T) {
 		`"account":"deploy","read_only":false,"host":"203.0.113.7","port":22,"fingerprints":["SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],` +
 		`"effect":{"changes":["renamed","now_writes"],"was":{"name":"db-1","account":"deploy","read_only":true,"host":"203.0.113.7","port":22,` +
 		`"fingerprints":["SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]},"shares_key_with":["web-2"],"looks_like":["web1"],"xfer_keys":"uses",` +
-		`"xfer_label":"old","uses_box_pub":"BOX","uses_id_pub":"KEY","xfer_servers":["web-3"]}}],"turn_on":true,"checks":"turns_on","stops_working":["db-2"],` +
+		`"xfer_label":"DB-1","uses_box_pub":"BOX","uses_id_pub":"KEY","xfer_forgets":["SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],"xfer_forgets_label":"old"}}],"turn_on":true,"checks":"turns_on","stops_working":["db-2"],` +
 		`"ends_grants":1,"ends_requests":2,"ends_names":["db-2"],"misnamed":["db-3"]}}`
 	if got := mustCanon(t, p); !bytes.HasSuffix(got, []byte(strings.NewReplacer("BOX", boxText, "KEY", idText).Replace(card))) {
 		t.Fatalf("plan\n%s", got)
@@ -176,7 +177,7 @@ func TestFreezeEnrollment(t *testing.T) {
 	}
 	line := &in.EnrollServers.Servers[0]
 	line.Fingerprints[0], line.Effect.Changes[0], line.Effect.Was.Fingerprints[0] = "x", "x", "x"
-	line.Effect.SharesKeyWith[0], line.Effect.LooksLike[0], line.Effect.XferServers[0] = "x", "x", "x"
+	line.Effect.SharesKeyWith[0], line.Effect.LooksLike[0], line.Effect.XferForgets[0] = "x", "x", "x"
 	in.EnrollServers.StopsWorking[0], in.EnrollServers.EndsNames[0], in.EnrollServers.Misnamed[0] = "x", "x", "x"
 	line.Effect.Was.Name = "x"
 	if !reflect.DeepEqual(*p.EnrollServers, enrollCard()) {
@@ -246,7 +247,15 @@ func TestEnrollCardBounds(t *testing.T) {
 		}
 	}
 	only := func(changes ...string) func(*EnrollServers) {
-		return effect(func(e *EnrollEffect) { e.Changes, e.Was = changes, nil })
+		return effect(func(e *EnrollEffect) { e.Changes, e.Was, e.XferLabel = changes, nil, "" })
+	}
+	// without starts from a line that has nothing to say about transfer keys.
+	without := func(change func(*EnrollServer)) func(*EnrollServers) {
+		return func(e *EnrollServers) {
+			line := &e.Servers[0]
+			line.Effect = &EnrollEffect{Changes: line.Effect.Changes, Was: line.Effect.Was}
+			change(line)
+		}
 	}
 	names := func(n int) []string {
 		out := make([]string, n)
@@ -270,17 +279,14 @@ func TestEnrollCardBounds(t *testing.T) {
 		{"adds keys", brings(XferAdds), ""},
 		{"replaces keys", brings(XferReplaces), ""},
 		{"drops keys", effect(func(e *EnrollEffect) { e.XferKeys, e.XferLabel, e.UsesBoxPub, e.UsesIDPub = XferDrops, "", "", "" }), ""},
-		{"drops the keys of the old account", effect(func(e *EnrollEffect) {
-			*e = EnrollEffect{Changes: []string{ChangeAccount}, Was: e.Was, XferKeys: XferDrops, XferOldAccount: true}
-		}), ""},
-		{"no effect on keys", effect(func(e *EnrollEffect) {
-			e.XferKeys, e.XferLabel, e.UsesBoxPub, e.UsesIDPub, e.XferServers = "", "", "", "", nil
-		}), ""},
+		{"no effect on keys", without(func(*EnrollServer) {}), ""},
+		{"keys that nobody uses", without(func(line *EnrollServer) { line.Effect.XferUnused = "?" }), ""},
+		{"drops keys, and nobody's are left", without(func(line *EnrollServer) { line.Effect.XferKeys, line.Effect.XferUnused = XferDrops, "old" }), ""},
+		{"read-only", without(func(line *EnrollServer) { line.ReadOnly = true }), ""},
 		{"ten stop, more follow", func(e *EnrollServers) { e.StopsWorking, e.StopsMore = names(10), 3 }, ""},
 		{"ten are misnamed, more follow", func(e *EnrollServers) { e.Misnamed, e.MisnamedMore = names(10), 3 }, ""},
 		{"ten end, more follow", func(e *EnrollServers) { e.EndsNames, e.EndsMore = names(10), 3 }, ""},
-		{"keys from another account", effect(func(e *EnrollEffect) { e.XferLabel, e.XferFrom = "", "web-2" }), ""},
-		{"keys of no other server", effect(func(e *EnrollEffect) { e.XferServers = nil }), ""},
+		{"no keys go", effect(func(e *EnrollEffect) { e.XferForgets, e.XferForgetsLabel = nil, "" }), ""},
 
 		{"no effect", func(e *EnrollServers) { e.Servers[0].Effect = nil }, "servers[0].effect"},
 		{"no change", effect(func(e *EnrollEffect) { e.Changes = nil }), "servers[0].effect.changes"},
@@ -301,23 +307,17 @@ func TestEnrollCardBounds(t *testing.T) {
 		{"uses without a pair", effect(func(e *EnrollEffect) { e.UsesIDPub = "" }), "servers[0].effect.uses_box_pub"},
 		{"a pair without uses", effect(func(e *EnrollEffect) { e.XferKeys = XferDrops }), "servers[0].effect.uses_box_pub"},
 		{"free text as a label", effect(func(e *EnrollEffect) { e.XferLabel = "web-1 is fine" }), "servers[0].effect.xfer_label"},
-
-		{"another label, but whose keys", effect(func(e *EnrollEffect) { e.XferFrom = "web-2" }), "servers[0].effect.xfer_from"},
-		{"free text as an owner", effect(func(e *EnrollEffect) { e.XferLabel, e.XferFrom = "", "web-2 is fine" }), "servers[0].effect.xfer_from"},
-		{"drops keys from another account", effect(func(e *EnrollEffect) {
-			*e = EnrollEffect{Changes: e.Changes, Was: e.Was, XferKeys: XferDrops, XferFrom: "web-2"}
-		}), "servers[0].effect.xfer_from"},
-		{"another server, but no effect", effect(func(e *EnrollEffect) {
-			*e = EnrollEffect{Changes: e.Changes, Was: e.Was, XferServers: []string{"web-2"}}
-		}), "servers[0].effect.xfer_servers"},
-		{"free text as another server", effect(func(e *EnrollEffect) { e.XferServers = []string{"no server"} }), "servers[0].effect.xfer_servers"},
-		{"an old account, but the same one", effect(func(e *EnrollEffect) {
-			*e = EnrollEffect{Changes: []string{ChangeHostKeys}, Was: e.Was, XferKeys: XferDrops, XferOldAccount: true}
-		}), "servers[0].effect.xfer_old_account"},
-		{"an old account, but nothing dropped", effect(func(e *EnrollEffect) {
-			*e = EnrollEffect{Changes: []string{ChangeAccount}, Was: e.Was, XferOldAccount: true}
-		}), "servers[0].effect.xfer_old_account"},
-		{"too many other servers", effect(func(e *EnrollEffect) { e.XferServers = names(MaxCardNames + 1) }), "servers"},
+		{"a label that is not the old name", effect(func(e *EnrollEffect) { e.XferLabel = "old" }), "servers[0].effect.xfer_label"},
+		{"the old name, but not renamed", effect(func(e *EnrollEffect) { e.Changes = []string{ChangeNowWrites} }), "servers[0].effect.xfer_label"},
+		{"drops for a read-only server", without(func(line *EnrollServer) { line.ReadOnly, line.Effect.XferKeys = true, XferDrops }), "servers[0].effect.xfer_keys"},
+		{"a read-only server forgets", without(func(line *EnrollServer) { line.ReadOnly, line.Effect.XferForgets = true, line.Fingerprints }), "servers[0].effect.xfer_forgets"},
+		{"a hint for a read-only server", without(func(line *EnrollServer) { line.ReadOnly, line.Effect.XferUnused = true, "old" }), "servers[0].effect.xfer_forgets"},
+		{"forgets another server's", effect(func(e *EnrollEffect) { e.XferForgets = []string{"SHA256:" + strings.Repeat("B", 43)} }), "servers[0].effect.xfer_forgets"},
+		{"forgets one twice", effect(func(e *EnrollEffect) { e.XferForgets = append(e.XferForgets, e.XferForgets...) }), "servers[0].effect.xfer_forgets"},
+		{"a label of nothing", effect(func(e *EnrollEffect) { e.XferForgets = nil }), "servers[0].effect.xfer_forgets_label"},
+		{"free text as a label that goes", effect(func(e *EnrollEffect) { e.XferForgetsLabel = "all is well" }), "servers[0].effect.xfer_forgets_label"},
+		{"unused keys, but it has some", effect(func(e *EnrollEffect) { e.XferUnused = "old" }), "servers[0].effect.xfer_unused"},
+		{"free text as unused keys", without(func(line *EnrollServer) { line.Effect.XferUnused = "no server" }), "servers[0].effect.xfer_unused"},
 
 		{"no checks", func(e *EnrollServers) { e.Checks = "" }, "checks"},
 		{"turns on unasked", func(e *EnrollServers) { e.TurnOn = false }, "checks"},
@@ -490,7 +490,8 @@ func worstEnrollment() ApprovalPlanV1 {
 		card.Servers = append(card.Servers, EnrollServer{ServerEntry: entry("s"), Effect: &EnrollEffect{
 			Changes: []string{ChangeRenamed, ChangeHostKeys, ChangeAccount, ChangeNowWrites, ChangeNowReadOnly, ChangeAddress}, Was: &was,
 			LooksLike: slices.Repeat([]string{was.Name}, MaxCardNames/MaxEnrollServers),
-			XferKeys:  XferUses, XferLabel: strings.Repeat("x", MaxServerNameBytes), UsesBoxPub: key, UsesIDPub: key,
+			XferKeys:  XferUses, XferLabel: was.Name, UsesBoxPub: key, UsesIDPub: key,
+			XferForgets: entry("s").Fingerprints, XferForgetsLabel: strings.Repeat("x", MaxAliasBytes),
 		}})
 	}
 	p := freeze(enrollDraft(), "x", "")

@@ -127,21 +127,6 @@ func TestLowerIsASCIIOnly(t *testing.T) {
 	}
 }
 
-func TestFingerprints(t *testing.T) {
-	t.Parallel()
-	l := listOf(t, server("web", "deploy", 1, 2), server("web-root", "root", 2, 3), server("db", "root", 4))
-	for _, c := range []struct {
-		fingerprint string
-		want        []string
-	}{
-		{fp(1), fps(1, 2)}, {fp(2), fps(1, 2, 3)}, {fp(4), fps(4)}, {fp(5), nil}, {"", nil},
-	} {
-		if got := Fingerprints(l, c.fingerprint); !slices.Equal(got, c.want) {
-			t.Errorf("Fingerprints(%s) = %v, want %v", c.fingerprint, got, c.want)
-		}
-	}
-}
-
 func TestRemove(t *testing.T) {
 	t.Parallel()
 	l := listOf(t, server("db", "root", 1), server("web", "deploy", 2))

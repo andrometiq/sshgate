@@ -913,7 +913,9 @@ transfers are refused.
    output, and no extra key may appear there that is missing from the card
    (`(DSA)` and `CERT` lines do not count unless listed on the card). If the
    card shows transfer keys, compare them on the same console with
-   `~/.sshgate-gate/gate genkeys`. The last card also lists servers from recent
+   `~/.sshgate-gate/gate genkeys`, logged in as the account that the card names:
+   each account of a machine has its own keys. If they differ, tap Deny and run
+   `sshgate xfer-rotate <alias>`. The last card also lists servers from recent
    approved v2 requests that are not on the list (they stop working until
    enrolled) and counts live grants and open requests that end when checks turn
    on.
@@ -934,7 +936,7 @@ transfers are refused.
    sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=
    sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=
    On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
-   It must print exactly these two keys. If not, tap Deny.
+   It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1
    🔐 SSHGate approval — DECISION CARD
    Review the 1 numbered part(s) above before deciding; Approve covers every server line.
    Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -961,6 +963,12 @@ transfers are refused.
    server is covered); `sshgate add --read-only` asks for nothing and prints the
    enroll command.
 
+   `sshgate xfer-register <alias> ...` and `sshgate xfer-rotate <alias>` ask the
+   signer before anything changes on the server. If checks are on and the server
+   isn't on the list, they ask for its enrollment card, with the new transfer
+   keys on it. To rotate the keys of another account of that machine, add its
+   login under its own name first.
+
    To remove a server from the signer's list, use `/servers` in Telegram on a
    local signer ([`telegram-commands.md`](../src/signer/backend/telegram-commands.md))
    or the **Servers** page on a hosted signer
@@ -977,8 +985,8 @@ transfers are refused.
 - **v0.4 `sshgate-mcp`, older signer:** every request for approval is refused
   with `invalid_request`. There is no fallback; upgrade and restart the signer.
   `sshgate servers` reports that the signer is older than v0.4 and keeps no
-  server list; `sshgate add` falls back to registering transfer keys on the
-  older request.
+  server list; `sshgate add`, `xfer-register` and `xfer-rotate` then register
+  transfer keys without an account, as v0.3 did.
 - **v0.4 `sshgate-mcp`, older gate:** writes, reveals, transfers and new standing
   grants are refused with `gate_update_required` before anyone is asked to
   approve, also under an existing grant. Plain reads, `network: true` reads, `update_gate` and
@@ -994,7 +1002,9 @@ transfers are refused.
   listed servers still work on v2 requests (matched by fingerprint alone, since
   their envelopes name no account), while older local `sign` accepts only
   network reads, and older local `transfer` and hosted `/v1/sign` are refused
-  with `client_too_old`. Approvals that yield v1 envelopes are not bound to one
+  with `client_too_old`. An older client also can't register transfer keys for a
+  server whose account the signer knows, or send files to or from it with the
+  older `transfer`. Approvals that yield v1 envelopes are not bound to one
   account: the signature is valid for every account of that server that trusts
   the signer, and the card says so. Approvals of gate updates, revokes and
   `network: true` reads are always of this kind.
@@ -1016,7 +1026,10 @@ transfers are refused.
   retired (or stop the hosted signer and restore a pre-upgrade database backup)
   before rolling back a signer binary. A downgraded local signer ignores
   `server-list.json` and stops checking server names; upgrading again restores
-  the list.
+  the list. It doesn't know transfer keys that belong to an account, refuses
+  transfers with those servers, and drops these keys when it next saves its file.
+  So after going back, run `sshgate xfer-rotate <alias>` for each server that
+  sends or receives files.
 - **Turning server-name checks off:** there is no command to turn checks off
   while keeping the list. On a local signer, moving `server-list.json` away
   (beside `gate.key`) and restarting turns checks off and forgets every enrolled

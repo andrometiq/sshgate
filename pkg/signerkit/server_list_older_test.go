@@ -64,7 +64,7 @@ func TestLocalCheckPoints(t *testing.T) {
 		app := legacyFingerprint("app-1")
 		return map[string]any{
 			"sign":     signRequest{Kind: "sign", RequestID: "older", Commands: []signRequestCmd{{Server: "web-1", Host: app, Cmd: "id", TTLSec: 60, Net: true, Reason: "check"}}},
-			"register": registerXferKeyRequest{Kind: "register_xfer_key", RequestID: "older", HostFP: app, Label: "web-1", BoxPub: box, IDPub: id},
+			"register": registerXferKeyRequest{Kind: "register_xfer_key", RequestID: "older", HostFP: app, Account: "deploy", Label: "web-1", BoxPub: box, IDPub: id},
 		}
 	}
 	t.Run("arrival", func(t *testing.T) {
@@ -127,8 +127,13 @@ func TestLocalCheckPoints(t *testing.T) {
 			h.approve(1, 2)
 			h.wantClaim(1, ap.ClaimSignatures, "")
 			h.wantClaim(2, ap.ClaimSignatures, "")
-			for kind, request := range h.olderRequests() {
-				got, done := h.frame(request)
+			// The registration names an account, and from then on no older transfer
+			// is served.
+			h.hold(webServer, "deploy", 0)
+			h.hold(dbServer, "deploy", 0)
+			h.registerBothAs("")
+			for _, kind := range []string{"sign", "transfer", "register"} {
+				got, done := h.frame(h.olderRequests()[kind])
 				h.tapOlder(ap.VoteApprove)
 				h.must(<-done)
 				if !strings.Contains(got.String(), `"status":"approved"`) {
@@ -145,23 +150,30 @@ func TestOlderSignHoldsBeforeSigning(t *testing.T) {
 	for _, c := range []struct {
 		name, kind string
 		on         bool
-	}{{"sign", "sign", true}, {"sign, rule turns on", "sign", false}, {"transfer, rule turns on", "transfer", false}, {"register", "register", true}} {
+		entries    []ap.ServerEntry
+		account    string // of the keys in use
+	}{
+		{"sign", "sign", true, bothServers, "deploy"},
+		{"sign, rule turns on", "sign", false, bothServers, "deploy"},
+		{"transfer, rule turns on", "transfer", false, nil, ""},
+		{"register", "register", true, bothServers, "deploy"},
+	} {
 		t.Run(c.name, func(t *testing.T) {
-			withList(t, c.on, bothServers, func(t *testing.T, h *listHarness) {
-				h.registerBoth()
+			withList(t, c.on, c.entries, func(t *testing.T, h *listHarness) {
+				h.registerBothAs(c.account)
 				request := h.olderRequests()[c.kind]
 				h.service = h.withoutRuntime(func() {})
 				if got := h.answered(request); !strings.Contains(got, `"status":"approved"`) {
 					t.Fatalf("without a change: %s", got)
 				}
-				h.registerBoth()
+				h.registerBothAs(c.account)
 				signed := h.signer.calls
 				h.service = h.withoutRuntime(func() { h.save(true, moved(webServer, "root"), dbServer) })
 				got := h.answered(request)
 				if !strings.Contains(got, `"status":"error"`) || !strings.Contains(got, saysChanged) || strings.Contains(got, `"sig`) || h.signer.calls != signed {
 					t.Fatalf("MUTATION-EFFECT local-older-sign-skips-while\n%s, %d signatures", got, h.signer.calls-signed)
 				}
-				h.wantKeys(legacyFingerprint("web-1"), "web-1", 7)
+				h.wantKeys(legacyFingerprint("web-1"), c.account, "web-1", 7)
 			})
 		})
 	}
@@ -215,8 +227,12 @@ func TestOlderCardEndsOnListChange(t *testing.T) {
 		{"register, rule turns on", "register", false, turnOn},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			withList(t, c.on, bothServers, func(t *testing.T, h *listHarness) {
-				h.registerBoth()
+			entries, account := bothServers, "deploy"
+			if c.kind == "transfer" { // none is served for a listed server
+				entries, account = nil, ""
+			}
+			withList(t, c.on, entries, func(t *testing.T, h *listHarness) {
+				h.registerBothAs(account)
 				h.submit(h.enrollment(1, true, newServer("app-1")))
 				got, done := h.frame(h.olderRequests()[c.kind])
 				c.change(h)
@@ -230,7 +246,7 @@ func TestOlderCardEndsOnListChange(t *testing.T) {
 				if !slices.Equal(h.older.statuses, []string{lc.LegacyListChanged}) {
 					t.Fatalf("card says %q", h.older.statuses)
 				}
-				h.wantKeys(legacyFingerprint("web-1"), "web-1", 7)
+				h.wantKeys(legacyFingerprint("web-1"), account, "web-1", 7)
 			})
 		})
 	}
@@ -340,17 +356,17 @@ func TestRegisterRefusedAfterRemoval(t *testing.T) {
 		if got := h.answered(h.olderRequests()["register"]); !strings.Contains(got, saysUnlisted) {
 			t.Fatal(got)
 		}
-		h.wantKeys(legacyFingerprint("web-1"), "", 0)
+		h.wantKeys(legacyFingerprint("web-1"), "deploy", "", 0)
 	})
 }
 
 // The keys go under every host key of the listed server, not only the one that
-// the client knows.
+// the client knows, also while no name is checked.
 func TestRegisterWritesEveryFingerprint(t *testing.T) {
 	two := webServer
 	two.Fingerprints = []string{legacyFingerprint("web-1"), legacyFingerprint("web-1b")}
 	slices.Sort(two.Fingerprints)
-	for on, second := range map[bool]byte{true: 9, false: 0} {
+	for _, on := range []bool{true, false} {
 		withList(t, on, []ap.ServerEntry{two, dbServer}, func(t *testing.T, h *listHarness) {
 			got, done := h.frame(h.olderRequests()["register"])
 			h.tapOlder(ap.VoteApprove)
@@ -358,13 +374,8 @@ func TestRegisterWritesEveryFingerprint(t *testing.T) {
 			if !strings.Contains(got.String(), `"status":"approved"`) {
 				t.Fatal(got)
 			}
-			h.wantKeys(legacyFingerprint("web-1"), "web-1", 9)
-			if on {
-				if _, ok := h.registry.keys()(legacyFingerprint("web-1b")); !ok {
-					t.Fatal("MUTATION-EFFECT keys-register-one-fp-only\nsecond host key did not receive transfer keys")
-				}
-			}
-			h.wantKeys(legacyFingerprint("web-1b"), "web-1", second)
+			h.wantKeys(legacyFingerprint("web-1"), "deploy", "web-1", 9)
+			h.wantKeys(legacyFingerprint("web-1b"), "deploy", "web-1", 9)
 		})
 	}
 }
@@ -381,19 +392,17 @@ func TestRegisterLabelFromList(t *testing.T) {
 		}
 		h.tapOlder(ap.VoteApprove)
 		h.must(<-done)
-		h.wantKeys(legacyFingerprint("web-1"), "web-1", 9)
+		h.wantKeys(legacyFingerprint("web-1"), "deploy", "web-1", 9)
 	})
 }
 
-// Two names for one machine share the transfer keys, and the card says whose
-// keys go.
+// The keys that go can be those of a host key that the client didn't name.
 func TestRegisterUnderSecondHostKeySaysReplaces(t *testing.T) {
 	two := webServer
 	two.Fingerprints = []string{legacyFingerprint("web-1"), legacyFingerprint("web-1b")}
 	slices.Sort(two.Fingerprints)
 	withList(t, true, []ap.ServerEntry{two}, func(t *testing.T, h *listHarness) {
-		box, id := keyPair(7)
-		h.must(h.registry.Register(legacyFingerprint("web-1"), "web-1", box, id))
+		h.hold(webServer, "deploy", 7)
 		request := h.olderRequests()["register"].(registerXferKeyRequest)
 		request.HostFP = legacyFingerprint("web-1b") // it has no keys yet
 		_, done := h.frame(request)
@@ -403,8 +412,8 @@ func TestRegisterUnderSecondHostKeySaysReplaces(t *testing.T) {
 		h.tapOlder(ap.VoteApprove)
 		h.must(<-done)
 		// No host key keeps the old ones.
-		h.wantKeys(legacyFingerprint("web-1"), "web-1", 9)
-		h.wantKeys(legacyFingerprint("web-1b"), "web-1", 9)
+		h.wantKeys(legacyFingerprint("web-1"), "deploy", "web-1", 9)
+		h.wantKeys(legacyFingerprint("web-1b"), "deploy", "web-1", 9)
 	})
 }
 
@@ -456,7 +465,7 @@ func TestRegisterCardOvertaken(t *testing.T) {
 			h.wantOutcome(1, ap.EnrollApplied, "")
 		}
 	}
-	drop := func(h *listHarness) { h.must(h.registry.RegisterAll(nil, webServer.Fingerprints)) }
+	drop := func(h *listHarness) { h.hold(webServer, "deploy", 0) }
 	for _, c := range []struct {
 		name    string
 		on      bool
@@ -469,7 +478,7 @@ func TestRegisterCardOvertaken(t *testing.T) {
 		{name: "on, registration", on: true, entries: bothServers, change: register, after: 7},
 		{name: "on, enrollment that only brings keys", on: true, entries: bothServers, change: enroll(webServer), after: 7},
 		{name: "off, registration", entries: bothServers, change: register, after: 7},
-		{name: "off, enrollment of a listed server", entries: bothServers, change: enroll(moved(webServer, "root")), after: 7},
+		{name: "off, enrollment of a listed server", entries: bothServers, change: enroll(webServer), after: 7},
 		{name: "off, enrollment of a new server", change: enroll(webServer), after: 7},
 		{name: "no list, registration", noList: true, change: register, after: 7},
 		{name: "on, keys dropped", on: true, entries: bothServers, before: 7, change: drop},
@@ -480,8 +489,7 @@ func TestRegisterCardOvertaken(t *testing.T) {
 					h.service.daemon.ServerList = nil
 				}
 				if c.before != 0 {
-					box, id := keyPair(c.before)
-					h.must(h.registry.Register(webServer.Fingerprints[0], "web-1", box, id))
+					h.hold(webServer, "deploy", c.before)
 				}
 				got, done := h.frame(h.registration("overtaken", 9))
 				if card := h.lastOlderCard(); strings.Contains(card, "REPLACES") != (c.before != 0) {
@@ -498,42 +506,20 @@ func TestRegisterCardOvertaken(t *testing.T) {
 				if last := h.older.statuses[len(h.older.statuses)-1]; last != lc.LegacyListChanged {
 					t.Fatalf("card says %q", h.older.statuses)
 				}
-				h.wantKeys(webServer.Fingerprints[0], "web-1", c.after)
+				h.wantKeys(webServer.Fingerprints[0], "deploy", "web-1", c.after)
 			})
 		})
 	}
 	// The other order: the enrollment's card is the one that is overtaken.
 	t.Run("enrollment after a registration", func(t *testing.T) {
 		withList(t, true, bothServers, func(t *testing.T, h *listHarness) {
-			d := h.enrollment(1, false, moved(webServer, "root"))
+			d := h.enrollment(1, false, webServer)
 			d.EnrollServers.Servers[0].BoxPub, d.EnrollServers.Servers[0].IDPub = keyPair(9)
 			h.submit(d)
 			register(h)
 			h.approve(1)
 			h.wantOutcome(1, ap.EnrollFailed, ap.EnrollListChanged)
-			h.wantKeys(webServer.Fingerprints[0], "web-1", 7)
-		})
-	})
-	// The keys stay, but they belong to one more server now, which the card doesn't
-	// name.
-	t.Run("one more server", func(t *testing.T) {
-		two := webServer
-		two.Fingerprints = []string{legacyFingerprint("web-1"), legacyFingerprint("web-1b")}
-		slices.Sort(two.Fingerprints)
-		withList(t, true, []ap.ServerEntry{two}, func(t *testing.T, h *listHarness) {
-			box, id := keyPair(7)
-			h.must(h.registry.RegisterAll([]XferEntry{{two.Fingerprints[0], "web-1", box, id}, {two.Fingerprints[1], "web-1", box, id}}, nil))
-			got, done := h.frame(h.registration("overtaken", 9))
-			other := moved(newServer("web-1-root"), "root")
-			other.Fingerprints = []string{legacyFingerprint("web-1b")}
-			h.submit(h.enrollment(1, false, other))
-			h.approve(1)
-			h.wantOutcome(1, ap.EnrollApplied, "")
-			h.tapOlder(ap.VoteApprove)
-			h.must(<-done)
-			if !strings.Contains(got.String(), saysChanged) {
-				t.Fatal(got)
-			}
+			h.wantKeys(webServer.Fingerprints[0], "deploy", "web-1", 7)
 		})
 	})
 	// Nothing that the card says has changed.
@@ -555,15 +541,14 @@ func TestRegisterHoldsBeforeSaving(t *testing.T) {
 	for name, on := range map[string]bool{"on": true, "off": false, "no list": false} {
 		t.Run(name, func(t *testing.T) {
 			withList(t, on, bothServers, func(t *testing.T, h *listHarness) {
-				box, id := keyPair(7)
-				h.service = h.withoutRuntime(func() { h.must(h.registry.Register(webServer.Fingerprints[0], "web-1", box, id)) })
+				h.service = h.withoutRuntime(func() { h.hold(webServer, "deploy", 7) })
 				if name == "no list" {
 					h.service.daemon.ServerList = nil
 				}
 				if got := h.answered(h.registration("older", 9)); !strings.Contains(got, saysChanged) {
 					t.Fatalf("MUTATION-EFFECT keys-register-skips-overtaken\n%s", got)
 				}
-				h.wantKeys(webServer.Fingerprints[0], "web-1", 7)
+				h.wantKeys(webServer.Fingerprints[0], "deploy", "web-1", 7)
 			})
 		})
 	}
@@ -576,7 +561,7 @@ func TestRegisterTwiceAtOnce(t *testing.T) {
 		var both sync.WaitGroup
 		h.service = h.withoutRuntime(func() { both.Done(); both.Wait() })
 		for range 20 {
-			h.must(h.registry.RegisterAll(nil, webServer.Fingerprints))
+			h.hold(webServer, "deploy", 0)
 			both.Add(2)
 			a, doneA := h.frame(h.registration("a", 7))
 			b, doneB := h.frame(h.registration("b", 9))
@@ -589,7 +574,7 @@ func TestRegisterTwiceAtOnce(t *testing.T) {
 			if !strings.Contains(a.String(), `"status":"approved"`) || !strings.Contains(b.String(), saysChanged) {
 				t.Fatalf("%s%s", a, b)
 			}
-			h.wantKeys(webServer.Fingerprints[0], "web-1", saved)
+			h.wantKeys(webServer.Fingerprints[0], "deploy", "web-1", saved)
 		}
 	})
 }
@@ -600,7 +585,8 @@ func TestRegisterAuditSaysWhatIsSaved(t *testing.T) {
 	two := webServer
 	two.Fingerprints = []string{legacyFingerprint("web-1"), legacyFingerprint("web-1b")}
 	slices.Sort(two.Fingerprints)
-	asked := `register_xfer_key host=` + legacyFingerprint("web-1") + ` label=scratch box`
+	saved := `register_xfer_key host=` + strings.Join(two.Fingerprints, ",") + ` label=web-1 account=deploy client_label="scratch box"`
+	asked := `register_xfer_key host=` + legacyFingerprint("web-1") + ` label=scratch box account=deploy`
 	askedFor := []string{legacyFingerprint("web-1")}
 	for _, c := range []struct {
 		name, decision, status string
@@ -608,8 +594,8 @@ func TestRegisterAuditSaysWhatIsSaved(t *testing.T) {
 		want                   string
 		servers                []string
 	}{
-		{"on", ap.VoteApprove, "approved", true, `register_xfer_key host=` + strings.Join(two.Fingerprints, ",") + ` label=web-1 client_label="scratch box"`, two.Fingerprints},
-		{"off", ap.VoteApprove, "approved", false, asked, askedFor},
+		{"on", ap.VoteApprove, "approved", true, saved, two.Fingerprints},
+		{"off", ap.VoteApprove, "approved", false, saved, two.Fingerprints},
 		{"denied", ap.VoteDeny, "denied", true, asked, askedFor},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -640,7 +626,7 @@ func TestRotateLeavesNoOldKey(t *testing.T) {
 		h.submit(d)
 		h.approve(1)
 		h.wantOutcome(1, ap.EnrollApplied, "")
-		h.wantKeys(legacyFingerprint("web-1-new"), "web-1", 9)
+		h.wantKeys(legacyFingerprint("web-1-new"), "deploy", "web-1", 9)
 		for n, fp := range map[int]string{2: "web-1", 3: "web-1-new"} {
 			transfer := h.transfer(n)
 			target := routeTo(fp)
@@ -710,11 +696,12 @@ func TestLocalServerLookup(t *testing.T) {
 		if answer.Checks || !answer.TransferKeys || !answer.Servers[0].Listed || answer.Servers[1].Listed {
 			t.Fatalf("answer %+v", answer)
 		}
-		// Another label on the transfer keys differs from what the client has.
-		box, id := keyPair(7)
-		h.must(h.registry.Register(legacyFingerprint("web-1"), "old-name", box, id))
+		// The name under which the keys were registered is of no use to the client.
+		old := webServer
+		old.Name = "old-name"
+		h.hold(old, "deploy", 7)
 		answer = approvalResponse(t, aw.KindServerLookup, []byte(h.answered(ask)), "").ServerLookup
-		if !answer.Servers[0].Differs {
+		if answer.Servers[0].Differs {
 			t.Fatalf("answer %+v", answer)
 		}
 		h.breakList()

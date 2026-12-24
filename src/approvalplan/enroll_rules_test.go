@@ -46,12 +46,16 @@ func TestRulesFreezeIntoPlans(t *testing.T) {
 				l = next
 			}
 		}
-		stored := map[string]serverlist.XferKeys{}
-		for range r.IntN(4) {
+		stored := map[serverlist.XferSlot]serverlist.XferKeys{}
+		for range r.IntN(8) {
 			box, id := pair()
-			stored[fingerprint(r.IntN(5))] = serverlist.XferKeys{Label: []string{"", "web-1", "old name", "db"}[r.IntN(4)], BoxPub: box, IDPub: id}
+			slot := serverlist.XferSlot{Fingerprint: fingerprint(r.IntN(5)), Account: []string{"", "deploy", "root"}[r.IntN(3)]}
+			stored[slot] = serverlist.XferKeys{Label: []string{"", "web-1", "old name", "db"}[r.IntN(4)], BoxPub: box, IDPub: id}
 		}
-		keys := func(fp string) (serverlist.XferKeys, bool) { k, ok := stored[fp]; return k, ok }
+		keys := func(fp, account string) (serverlist.XferKeys, bool) {
+			k, ok := stored[serverlist.XferSlot{Fingerprint: fp, Account: account}]
+			return k, ok
+		}
 
 		d := st.EnrollDraft(st.ID(1), st.T0, r.IntN(2) == 0)
 		for range 1 + r.IntN(3) {

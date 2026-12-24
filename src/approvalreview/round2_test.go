@@ -2,10 +2,9 @@ package approvalreview
 
 import (
 	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -302,11 +301,10 @@ func TestRegistrationPublicKeyIdentity(t *testing.T) {
 		return redact.RedactSpans(s, salt, rules)
 	})
 	first := render(t, mustLegacy(t, req), readyAssist())
-	for _, key := range [][32]byte{box, id} {
-		sum := sha256.Sum256(key[:])
-		fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
-		if !strings.Contains(strings.Join(first.parts, "\n"), fp) {
-			t.Fatal("missing canonical parsed-key fingerprint")
+	// The person compares them with what genkeys prints.
+	for _, key := range []string{"Box key: " + xfer.BoxPublicText(&box), "ID key: " + xfer.IDPublicText(id[:])} {
+		if !slices.Contains(strings.Split(strings.Join(first.parts, "\n"), "\n"), key) {
+			t.Fatalf("no line %q", key)
 		}
 	}
 	for _, field := range []string{"box", "id"} {

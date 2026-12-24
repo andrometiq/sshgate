@@ -18,6 +18,7 @@ type registerXferKeyRequest struct {
 	Kind      string `json:"kind"`
 	RequestID string `json:"request_id"`
 	HostFP    string `json:"host_fp"`
+	Account   string `json:"account,omitempty"`
 	Label     string `json:"label"`
 	BoxPub    string `json:"box_pub"`
 	IDPub     string `json:"id_pub"`
@@ -38,9 +39,10 @@ type registerXferKeyResponse struct {
 // RegisterXferKeyReq is the CLI-facing input to RegisterXferKey. HostFP is the
 // fingerprint the transfer legs bind to (sourced by the caller from provisioning
 // state — ProvisionOutput.Fingerprint or servers.json Entry.Fingerprint, NEVER
-// re-derived or operator-supplied); BoxPub/IDPub are the canonical PublicText
+// re-derived or operator-supplied); Account is the login whose gate made the
+// keys, empty only for a signer that knows no accounts; BoxPub/IDPub are the canonical PublicText
 // lines the gate produced (validated by the caller before dialing).
-type RegisterXferKeyReq struct{ HostFP, Label, BoxPub, IDPub string }
+type RegisterXferKeyReq struct{ HostFP, Account, Label, BoxPub, IDPub string }
 
 // RegisterXferKey asks the signer to REGISTER a server's box→box transfer keys
 // into its registry. It always prompts a human (a distinct "REGISTER TRANSFER
@@ -63,6 +65,7 @@ func (c *Client) RegisterXferKey(ctx context.Context, requestID string, req Regi
 		Kind:      "register_xfer_key",
 		RequestID: requestID,
 		HostFP:    req.HostFP,
+		Account:   req.Account,
 		Label:     req.Label,
 		BoxPub:    req.BoxPub,
 		IDPub:     req.IDPub,

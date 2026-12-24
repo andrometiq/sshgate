@@ -133,10 +133,6 @@ it was on a card of this run already, and the list has changed since
   not done, with the signer's text, and the next card holds 32 again. A card that only turns checks on tries the next
   listed server then. `card 1 of 3` counts the cards that a person was
   asked about, and those still to come if nothing changes.
-- **The accounts of one machine (servers that share a host key) go on one card,** also if that makes it hold more than
-  half of the refused one, and 32 at most. The signer keeps one pair of transfer keys for all of them, so with one
-  account alone the card would ask the person to compare it with another account's keys. Only if one machine alone is
-  too large for a card is it cut.
 - **If `servers.json` can't be read during a run,** no further card goes out: it can't be known which servers would lose
   their signatures. The text is `servers.json can't be used: <why>`.
 - **Without names, the last card always carries `turn_on`** if checks are off. If no server needs a line, one that
@@ -154,7 +150,7 @@ it was on a card of this run already, and the list has changed since
   300 seconds (`tools/sync.go:27`), too short to open 32 consoles. A signer may shorten it.
 - Tests: `TestEnrollBatches` (1, 32, 33, 65), `TestEachCardIsPlannedAnew` (what others do while a card is open, for both
   commands), `TestEnrollHalvesLargeCard`, `TestTooLargeServerSplitsLittle`, `TestTurnOnOnlyOnLastCard`,
-  `TestTurnOnNamesUncovered`, `TestTurnOnWithoutLines`, `TestAccountsOfOneMachineShareACard`,
+  `TestTurnOnNamesUncovered`, `TestTurnOnWithoutLines`, `TestEnrollAccountsOfOneMachine`,
   `TestUnusableServersFileStopsTheRun`, `TestDeclinedKeysAreNotDone`, `TestTurnOnIsSaidOnlyWithItsCard`, `TestNamesLeaveRuleAlone`, `TestEnrollValidity`.
 ### 2.4 Waiting, and what the answers mean
 - It uses `newSyncJob`, `submit` and `wait` (`tools/sync.go:68,236,353`), but not `execute` (`:189`), which stops after
@@ -223,10 +219,10 @@ held on the server while a person decides. Only a fresh add of a server that tak
 |---|---|---|
 | any, and the server was added with `--read-only` | asks for nothing; prints `sshgate servers enroll web-1` | 0 |
 | can't be reached | `The signer's list was not read: <cause>`, and the command for later | 0 |
-| older | transfer keys go out with the older request, as today (`cli/main.go:307-325`) | 0 or 1 |
+| older | transfer keys go out with a registration that names no account | 0 or 1 |
 | checks off | the whole `servers.json` as in 2.2, the new server first, with its keys | 1 per 32 |
 | checks on | this server and its transfer keys, as if it was named | 1 |
-| already has it, also under another name | not on a card, no rename; new keys go out with the older request | 0 or 1 |
+| already has it, also under another name | not on a card, no rename; new keys go out with a registration | 0 or 1 |
 | has another server with a host key that this one shows | not on a card, with the text of 2.2 | 0 or 1 |
 - **With checks off,** the last card carries `turn_on` only if, when it is sent, every server that takes writes is on
   the list as the card leaves it, or on this card (2.3). So it is worked out again before each card. Otherwise `add`
@@ -245,7 +241,7 @@ held on the server while a person decides. Only a fresh add of a server that tak
   comes first, without "run this command again", which would add the server twice: `The signer did not say which servers
   are on its list: <cause>`.
 - **If a server can't go on a card** and the signer takes its keys all the same (checks are off, or it is listed by
-  another name), they go out with the older request.
+  another name), they go out with a registration (3.2).
 - **Exit 0 whatever becomes of the card,** as today (`cli/main.go:302-323`): the server is added. If the card didn't go
   through, it prints the line for later, and for new transfer keys `The server is added; to enable transfers once it is
   enrolled, run:` with today's `xfer-register` line.
@@ -258,9 +254,11 @@ held on the server while a person decides. Only a fresh add of a server that tak
   `TestAddHostedSecondQuestionFails`, `TestAddFirstEnrollmentCoversAll` (the seventh server of plan §10),
   `TestAddCardLostKeepsServer`, `TestAddFallsBackOnOlderSigner`, `TestAddHostedKeepsKeysOut`.
 ### 3.2 `xfer-register` and `xfer-rotate`
-They keep the older request. For an unlisted server `describeSignerError` (`cli/xfer.go:105-119`) prints the signer's
-sentence without its prefix. `xfer-rotate` has changed the server's keys by then, so for an unlisted server it names
-both commands to finish: `servers enroll`, then `xfer-register`. Test: `TestXferNotEnrolled` (both).
+Rules and tests are in `transfer-keys-spec.md` 6 and 9. In short: `PlanXferKeys` (`tools/xfer_enroll.go`) asks the
+lookup before anything changes on the server, and ends the command if the signer would refuse the keys. Else it says how
+they go out: with a registration that names the account, with one that names none (older signer), or on the enrollment
+card of a server that the list lacks. If the server leaves the list after that, `describeSignerError` prints the signer's
+sentence without its prefix, and `xfer-rotate` names the command that finishes. Test: `TestXferNotEnrolled` (both).
 ### 3.3 Revoke: the entry stays on the signer's list
 - `sshgate revoke` only prints (`tools/deprovision.go:49-51`). It gets a step before the tier note (`:121`): `STEP 3: if
   the signer has a server list, take the server off it: /servers in Telegram, or the servers page. Leave it there if you
@@ -386,7 +384,7 @@ type ServersCeremony struct { Runner *Runner; Out io.Writer // Lookup and Report
 	Report func(context.Context, []aw.ServerReport) (stored []bool, err error) }
 func ServersCommand(ctx context.Context, c ServersCeremony, verb string, names []string) int
 type AddedServer struct { Alias, BoxPub, IDPub string }
-type AddedEnding int // AddedDone, AddedRegisterKeys (the CLI sends the older request), AddedNotDone
+type AddedEnding int // AddedDone, AddedRegisterKeys (the CLI registers the keys), AddedNotDone
 func EnrollAddedServer(ctx context.Context, c ServersCeremony, added AddedServer) AddedEnding
 const VerdictServerNotEnrolled, VerdictServerNameMismatch = ap.RefusalNotEnrolled, ap.RefusalNameMismatch
 func refusalDenial(message string) *Denial // nil if the message is no refusal

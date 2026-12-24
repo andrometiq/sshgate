@@ -109,7 +109,20 @@ type TransferEndpoint struct {
 	PublicKey           string        `json:"public_key,omitempty"`
 	PublicKeySHA256     string        `json:"public_key_sha256,omitempty"`
 	KeyEntryDigest      string        `json:"key_entry_digest,omitempty"`
+	// KeyNote is set if KeyLabel is only the name that the key was registered
+	// under, and not the name of a server on the signer's list.
+	KeyNote string `json:"key_note,omitempty"`
 }
+
+// Values of TransferEndpoint.KeyNote: the list has no server with the host key
+// and the account of the key, or the key belongs to no account.
+const (
+	KeyNotListed = "not_listed"
+	KeyNoAccount = "no_account"
+)
+
+// ValidKeyNote reports whether s can be a KeyNote.
+func ValidKeyNote(s string) bool { return s == "" || s == KeyNotListed || s == KeyNoAccount }
 
 // Transfer moves one file between two registered gates (E34). In a draft only
 // the endpoints' requester fields, the mode and the TTL are set; the signer
@@ -131,6 +144,7 @@ type Transfer struct {
 // complete.
 type RegisterTransferKey struct {
 	HostFingerprint string `json:"host_fingerprint"`
+	Account         string `json:"account,omitempty"` // an older client names none
 	Label           string `json:"label"`
 	BoxPub          string `json:"box_pub"`
 	IDPub           string `json:"id_pub"`
@@ -568,7 +582,7 @@ func (e TransferEndpoint) validate(frozen bool) error {
 	if !validTransferPath(e.Path) {
 		return invalid("path", "must be an absolute UTF-8 path of at most %d bytes without NUL, CR or LF", MaxTransferPathBytes)
 	}
-	keyFields := e.KeyLabel + e.PublicKey + e.PublicKeySHA256 + e.KeyEntryDigest
+	keyFields := e.KeyLabel + e.PublicKey + e.PublicKeySHA256 + e.KeyEntryDigest + e.KeyNote
 	if !frozen {
 		if keyFields != "" {
 			return invalid("public_key", "key fields come from the signer's registry, never the requester")
@@ -587,12 +601,18 @@ func (e TransferEndpoint) validate(frozen bool) error {
 	if !ValidSHA256Hex(e.KeyEntryDigest) {
 		return invalid("key_entry_digest", "must be 64 lowercase hex")
 	}
+	if !ValidKeyNote(e.KeyNote) {
+		return invalid("key_note", "%q is unknown", e.KeyNote)
+	}
 	return nil
 }
 
 func (r *RegisterTransferKey) validate() error {
 	if !ValidFingerprint(r.HostFingerprint) {
 		return invalid("host_fingerprint", "must be an OpenSSH SHA256: fingerprint")
+	}
+	if r.Account != "" && !ValidServerAccount(r.Account) {
+		return invalid("account", "must be at most %d plain ASCII bytes", MaxUserBytes)
 	}
 	if err := validText("label", r.Label, 1, MaxKeyLabelBytes); err != nil {
 		return err

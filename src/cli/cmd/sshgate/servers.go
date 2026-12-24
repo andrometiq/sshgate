@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -19,6 +20,7 @@ import (
 var (
 	serversCommandFn = tools.ServersCommand
 	enrollAddedFn    = tools.EnrollAddedServer
+	planXferKeysFn   = tools.PlanXferKeys
 )
 
 // ceremonyRunner is what a command works with that reaches the servers and the
@@ -117,14 +119,17 @@ func enrollAdded(cfg tools.ProvisionConfig, out tools.ProvisionOutput) {
 	}
 	next := "The server is added; to enable transfers once it is enrolled, run:"
 	if ending == tools.AddedRegisterKeys {
-		// Default label = alias, clamped to the friendly CLI cap so a long alias
-		// can't bounce off the daemon's authoritative 64-byte label check
-		// (mirrors runXferRegister; the label is display-only).
-		label := out.Alias[:min(len(out.Alias), maxXferLabelLen)]
 		fmt.Fprintln(os.Stdout, "registering the transfer keys with the signer…")
-		err := registerWithSigner(context.Background(), out.Fingerprint, label, out.XferBoxPub, out.XferIDPub)
+		route, err := planXferKeys(context.Background(), cfg, out.Alias, "")
+		switch {
+		case err != nil:
+		case route.Enroll != nil: // the list changed after the last step
+			err = errors.New("the server is not on the signer's list")
+		default:
+			err = registerWithSigner(context.Background(), out.Fingerprint, route, out.XferBoxPub, out.XferIDPub)
+		}
 		if err == nil {
-			fmt.Fprintf(os.Stdout, "  transfer:    registered (label %q)\n", label)
+			fmt.Fprintf(os.Stdout, "  transfer:    registered (label %q)\n", route.Label)
 			return
 		}
 		fmt.Fprintf(os.Stdout, "  transfer:    NOT registered (%s)\n", describeSignerError(err))

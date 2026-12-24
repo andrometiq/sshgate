@@ -150,6 +150,22 @@ lines omit dates; tagged releases carry ISO dates.
     Removing a server happens only via `/servers` in Telegram
     (`src/signer/backend/telegram-commands.md`) or the hosted "Servers" page
     (`/servers.html`). No MCP tool can enroll or remove servers.
+  - **Transfer keys belong to an account:** the local signer keeps one pair for
+    each host key and account (`accounts` in `xfer-registry.json`), so several
+    accounts of one machine can send and receive files. Pairs from v0.3 have no
+    account and keep working while checks are off; an enrollment moves them to
+    their server's account after the person has compared them. While checks are
+    on, a transfer uses only the pair of the account that it names.
+  - **`sshgate xfer-register` and `xfer-rotate` ask the signer first,** before
+    any key on the server changes. They register the keys for the account they
+    logged in as. If checks are on and the list lacks the server, they ask for an
+    enrollment card with the new keys on it. The card of a registration shows the
+    account and both public keys whole, to compare with `gate genkeys`. A client
+    from before v0.4 can't register keys for a server with a known account
+    (`client_too_old`).
+  - **Transfers end when their keys change:** a local `transfer` from an older
+    client is also refused once an account is known for one of its servers, and
+    its card ends if a key changes while it is open.
   - **Older requests while checks are on:** local `sign` accepts only network
     reads; local `transfer` and hosted `POST /v1/sign` are refused
     (`client_too_old`), and open `/v1` requests end.
@@ -191,7 +207,9 @@ lines omit dates; tagged releases carry ISO dates.
   refuses a database migrated to Migrations 11–13 (roll back only by stopping
   the service and restoring a pre-upgrade backup). A downgraded local signer
   ignores `server-list.json` and stops checking server names until upgraded
-  again.
+  again. It also drops the transfer keys that belong to an account at its next
+  save: run `sshgate xfer-rotate <alias>` for each server that sends or receives
+  files.
 
 ## [0.2.0] - 2026-12-19
 

@@ -30,6 +30,7 @@ type TransferKeySnapshot struct {
 	Label           string
 	PublicKey       string
 	EntryDigest     string
+	Note            string // a TransferEndpoint.KeyNote
 }
 
 // TransferFreezeInputs supplies signer-minted randomness and exact wire legs.
@@ -103,6 +104,7 @@ func FreezeDraft(d ApprovalDraft, f FreezeInputs) (ApprovalPlanV1, error) {
 			endpoint.dest.PublicKey = endpoint.key.PublicKey
 			endpoint.dest.PublicKeySHA256 = sha256Hex(endpoint.key.PublicKey)
 			endpoint.dest.KeyEntryDigest = endpoint.key.EntryDigest
+			endpoint.dest.KeyNote = endpoint.key.Note
 		}
 		transfer.TransferID = f.Transfer.TransferID
 		transfer.SendCommand = f.Transfer.SendCommand

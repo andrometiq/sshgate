@@ -1,46 +1,44 @@
 === buttons: ✓ CHECK THE WARNINGS: enroll web-1 | ✗ Deny
-=== part 1/1 (1227 bytes)
+=== part 1/1 (1160 bytes)
 🔐 SSHGate approval review — PART 1/1
-Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 8841bf1957abe7bf
+Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 7d7d43eaa7c7570e
 ENROLL 1 SERVER on your signer's list:
-⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
-⚠️ REPLACES the transfer keys of production. The new ones come from web-1.
-NEW: web-1 · deploy@203.0.113.7:22
+⚠️ USES the transfer keys registered earlier for web-1.
+ENTRY: web-1 · deploy@203.0.113.7:22
 SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
 Lines marked (DSA) or CERT don't count, unless their key is above.
-New transfer keys for web-1:
-sshgate-xfer-box-x25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-sshgate-xfer-id-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+Transfer keys of web-1:
+sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=
+sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=
 On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
-It must print exactly these two keys. If not, tap Deny.
+It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1
 Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
 Program-generated reason (sshgate CLI; requester not authenticated as human):
 │ Server enrollment requested via sshgate CLI
-=== decision card, preparing (1507 bytes)
+=== decision card, preparing (1342 bytes)
 ENROLL 1 SERVER on your signer's list:
-⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
-⚠️ REPLACES the transfer keys of production. The new ones come from web-1.
-NEW: web-1 · deploy@203.0.113.7:22
+⚠️ USES the transfer keys registered earlier for web-1.
+ENTRY: web-1 · deploy@203.0.113.7:22
 SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
 Lines marked (DSA) or CERT don't count, unless their key is above.
-New transfer keys for web-1:
-sshgate-xfer-box-x25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-sshgate-xfer-id-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+Transfer keys of web-1:
+sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=
+sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=
 On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
-It must print exactly these two keys. If not, tap Deny.
+It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every server line.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
-Plan hash: 8841bf1957abe7bfb5e12c112f35b53a1886a461e5f86fc4af8aabcd1d5f11c0
+Plan hash: 7d7d43eaa7c7570e7bc0f61573c477b91253c0287a246520e64cdd678d6114a0
 Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -48,27 +46,25 @@ Contents: enrollment of 1 server(s)
 AI advisory: preparing. Approve appears once it is ready or unavailable.
 
 ENROLL 1 SERVER on your signer's list:
-⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
-⚠️ REPLACES the transfer keys of production. The new ones come from web-1.
-=== decision card, ready (1524 bytes)
+⚠️ USES the transfer keys registered earlier for web-1.
+=== decision card, ready (1359 bytes)
 ENROLL 1 SERVER on your signer's list:
-⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
-⚠️ REPLACES the transfer keys of production. The new ones come from web-1.
-NEW: web-1 · deploy@203.0.113.7:22
+⚠️ USES the transfer keys registered earlier for web-1.
+ENTRY: web-1 · deploy@203.0.113.7:22
 SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g
 Check the host keys. On the server's own console, not over SSH, run:
 grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -
 The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.
 Lines marked (DSA) or CERT don't count, unless their key is above.
-New transfer keys for web-1:
-sshgate-xfer-box-x25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-sshgate-xfer-id-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+Transfer keys of web-1:
+sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=
+sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=
 On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys
-It must print exactly these two keys. If not, tap Deny.
+It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every server line.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
-Plan hash: 8841bf1957abe7bfb5e12c112f35b53a1886a461e5f86fc4af8aabcd1d5f11c0
+Plan hash: 7d7d43eaa7c7570e7bc0f61573c477b91253c0287a246520e64cdd678d6114a0
 Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
@@ -77,29 +73,27 @@ AI advisory: unavailable. Approve on your own review. Reason:
 │ not used for enrollment
 
 ENROLL 1 SERVER on your signer's list:
-⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?
-⚠️ REPLACES the transfer keys of production. The new ones come from web-1.
+⚠️ USES the transfer keys registered earlier for web-1.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
-  "plan_hash": "8841bf1957abe7bfb5e12c112f35b53a1886a461e5f86fc4af8aabcd1d5f11c0",
+  "plan_hash": "7d7d43eaa7c7570e7bc0f61573c477b91253c0287a246520e64cdd678d6114a0",
   "kind": "enroll_servers",
   "legacy": false,
   "headlines": [
     "ENROLL 1 SERVER on your signer's list:",
-    "⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?",
-    "⚠️ REPLACES the transfer keys of production. The new ones come from web-1.",
-    "NEW: web-1 · deploy@203.0.113.7:22",
+    "⚠️ USES the transfer keys registered earlier for web-1.",
+    "ENTRY: web-1 · deploy@203.0.113.7:22",
     "SHA256:mSfz+ABFpgh9137LY8XNXfYcNpJiQxDtaTyEV67VQ3g",
     "Check the host keys. On the server's own console, not over SSH, run:",
     "grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -",
     "The output must show exactly this 1 key. If it is missing, or there is another one, tap Deny.",
     "Lines marked (DSA) or CERT don't count, unless their key is above.",
-    "New transfer keys for web-1:",
-    "sshgate-xfer-box-x25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-    "sshgate-xfer-id-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "Transfer keys of web-1:",
+    "sshgate-xfer-box-x25519 oM3KLv9asE0RIXxA6oYzrYxIIzP0jAoI/ZAHXkQuHDg=",
+    "sshgate-xfer-id-ed25519 iBv1bQZkVtKcw64dask7QDUcAKm1HE00jOgxbTx6S9A=",
     "On the same console, as deploy, run: ~/.sshgate-gate/gate genkeys",
-    "It must print exactly these two keys. If not, tap Deny."
+    "It must print exactly these two keys. If not, tap Deny and run: sshgate xfer-rotate web-1"
   ],
   "requester": "local-uid:0",
   "submitted_at": "2026-10-15T09:30:00Z",
@@ -114,8 +108,7 @@ ENROLL 1 SERVER on your signer's list:
   },
   "closing": [
     "ENROLL 1 SERVER on your signer's list:",
-    "⚠️ SAME HOST KEY as production: web-1 (deploy). One machine, two accounts?",
-    "⚠️ REPLACES the transfer keys of production. The new ones come from web-1."
+    "⚠️ USES the transfer keys registered earlier for web-1."
   ],
   "approve_label": "✓ CHECK THE WARNINGS: enroll web-1",
   "deny_label": "✗ Deny"

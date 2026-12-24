@@ -502,12 +502,32 @@ func keyPair(n byte) (box, id string) {
 	return xfer.BoxPublicText(&b), xfer.IDPublicText(identity)
 }
 
-func (h *listHarness) wantKeys(fingerprint, label string, n byte) {
+// hold gives an account transfer keys, or takes them away if n is 0. An empty
+// account is a registration that named none.
+func (h *listHarness) hold(e ap.ServerEntry, account string, n byte) {
 	h.t.Helper()
-	got, ok := h.registry.keys()(fingerprint)
+	keys := serverlist.XferKeys{}
+	if n != 0 {
+		keys.Label = e.Name
+		keys.BoxPub, keys.IDPub = keyPair(n)
+	}
+	saves := map[serverlist.XferSlot]serverlist.XferKeys{}
+	for _, fp := range e.Fingerprints {
+		saves[serverlist.XferSlot{Fingerprint: fp, Account: account}] = keys
+	}
+	h.must(saveKeys(h.registry, saves))
+}
+
+func saveKeys(r *XferRegistry, saves map[serverlist.XferSlot]serverlist.XferKeys) error {
+	return r.change(func() (map[serverlist.XferSlot]serverlist.XferKeys, error) { return saves, nil })
+}
+
+func (h *listHarness) wantKeys(fingerprint, account, label string, n byte) {
+	h.t.Helper()
+	got, ok := h.registry.keys()(fingerprint, account)
 	if n == 0 {
 		if ok {
-			h.t.Fatalf("%s still has the keys of %q", fingerprint, got.Label)
+			h.t.Fatalf("%s of %s still has the keys of %q", account, fingerprint, got.Label)
 		}
 		return
 	}
@@ -518,7 +538,7 @@ func (h *listHarness) wantKeys(fingerprint, label string, n byte) {
 	// What is in use is also what a restart finds.
 	saved, err := LoadXferRegistry(h.registry.path)
 	h.must(err)
-	if onDisk, _ := saved.keys()(fingerprint); onDisk != got {
+	if onDisk, _ := saved.keys()(fingerprint, account); onDisk != got {
 		h.t.Fatalf("%s: saved %+v, in use %+v", fingerprint, onDisk, got)
 	}
 }
@@ -570,12 +590,14 @@ func (h *listHarness) repairList(good []byte) {
 }
 
 // registerBoth gives both listed servers transfer keys, 7 and 8.
-func (h *listHarness) registerBoth() {
+func (h *listHarness) registerBoth() { h.t.Helper(); h.registerBothAs("deploy") }
+
+// registerBothAs registers keys for both servers. An empty account is what a
+// client from before the accounts did.
+func (h *listHarness) registerBothAs(account string) {
 	h.t.Helper()
-	for i, e := range []ap.ServerEntry{webServer, dbServer} {
-		box, id := keyPair(byte(7 + i))
-		h.must(h.registry.Register(e.Fingerprints[0], e.Name, box, id))
-	}
+	h.hold(webServer, account, 7)
+	h.hold(dbServer, account, 8)
 }
 
 // olderRequests is one valid request of each older kind that depends on a
@@ -586,7 +608,7 @@ func (h *listHarness) olderRequests() map[string]any {
 	return map[string]any{
 		"sign":     signRequest{Kind: "sign", RequestID: "older", Commands: []signRequestCmd{{Server: "web-1", Host: web, Cmd: "cat /etc/hosts", TTLSec: 60, Net: true, Reason: "check"}}},
 		"transfer": transferRequest{Kind: "transfer", RequestID: "older", SrcAlias: "web-1", SrcFP: web, DestAlias: "db-1", DestFP: db, SrcPath: "/etc/secret", DestPath: "/srv/secret", Mode: "0600", TTLSec: 60},
-		"register": registerXferKeyRequest{Kind: "register_xfer_key", RequestID: "older", HostFP: web, Label: "web-1", BoxPub: box, IDPub: id},
+		"register": registerXferKeyRequest{Kind: "register_xfer_key", RequestID: "older", HostFP: web, Account: "deploy", Label: "web-1", BoxPub: box, IDPub: id},
 	}
 }
 

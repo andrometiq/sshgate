@@ -131,7 +131,7 @@ func BuildView(s ReviewSnapshot, assist Assist) (View, error) {
 	case s.Transfer != nil:
 		v.Items = transferItems(*s.Transfer, s.checked(1), s.checked(2))
 	case s.Register != nil:
-		v.Items = []Item{registerItem(*s.Register, s.checked(0))}
+		v.Items = []Item{registerItem(*s.Register, s.RegisterEffect, s.checked(0))}
 	case s.Enroll != nil:
 		v.Items = enrollItems(s.Enroll)
 	}
@@ -215,20 +215,17 @@ func headlines(s ReviewSnapshot, d detail) []string {
 	return out
 }
 
-// registerHeadline says so if servers lose the keys they have. Without a check
-// their names are only what a client once called them.
+// registerHeadline says so if the server loses the keys it has. Without a check
+// its name can be only what a client once called it.
 func registerHeadline(s ReviewSnapshot) string {
-	if len(s.Replaces) == 0 {
+	name := s.Replaces
+	if name == "" {
 		return fmt.Sprintf(headlineRegister, "ADDS a box→box transfer trust anchor")
 	}
-	names := s.Replaces
 	if s.Check == nil {
-		names = make([]string, len(s.Replaces))
-		for i, name := range s.Replaces {
-			names[i] = `"` + name + `"`
-		}
+		name = `"` + name + `"`
 	}
-	return fmt.Sprintf(headlineRegister, "REPLACES the transfer keys of "+strings.Join(names, ", "))
+	return fmt.Sprintf(headlineRegister, "REPLACES the transfer keys of "+name)
 }
 
 // alwaysV1 reports whether the signer mints a v1 envelope for step even at a
@@ -469,7 +466,7 @@ func transferItems(t Transfer, from, to *approvalplan.CheckedServer) []Item {
 		for _, note := range serverNotes(c) {
 			notes = append(notes, dir+" — "+note)
 		}
-		notes = append(notes, fmt.Sprintf("%s: key %s (signer registry)", dir, nameOr(c, e.Label)), dir+" fingerprint ("+LabelPathSupplied+"): "+e.Fingerprint)
+		notes = append(notes, dir+": "+keyName(e), dir+" fingerprint ("+LabelPathSupplied+"): "+e.Fingerprint)
 		if e.Target != nil {
 			notes = append(notes, fmt.Sprintf("%s route %s: %s", dir, strings.TrimPrefix(LabelRoute, "Route "), routeText(*e.Target)))
 		}
@@ -492,12 +489,33 @@ func transferItems(t Transfer, from, to *approvalplan.CheckedServer) []Item {
 	}
 }
 
-func registerItem(r Register, t *approvalplan.CheckedServer) Item {
-	return Item{Heading: "Transfer-key registration", Notes: append(serverNotes(t),
-		fmt.Sprintf("Host: %s fp=%s", nameOr(t, r.Label), r.HostFingerprint),
-		"Box key: "+r.BoxPub,
-		"ID key: "+r.IDPub,
-	)}
+// keyName is the signer's word for whose key a transfer uses. A name that the
+// key only was registered under must not read as a server on the list.
+func keyName(e TransferEnd) string {
+	registered := `registered as "` + calledAs(e.Label) + `"`
+	switch e.KeyNote {
+	case approvalplan.KeyNotListed:
+		return "key of account " + routeWord(e.Target.User) + ", not on your list, " + registered
+	case approvalplan.KeyNoAccount:
+		return "key " + registered + ", for no account"
+	}
+	return "key " + e.Label + " (signer registry)"
+}
+
+func registerItem(r Register, effect RegisterEffect, t *approvalplan.CheckedServer) Item {
+	account, as := "not named by the request", "as the account that ran the command"
+	if r.Account != "" {
+		account, as = routeWord(r.Account), "as "+routeWord(r.Account)
+	}
+	notes := append(serverNotes(t), fmt.Sprintf("Host: %s fp=%s", nameOr(t, r.Label), r.HostFingerprint), "Account: "+account)
+	if effect.SavedAs != "" {
+		notes = append(notes, "Your list has this server as "+effect.SavedAs+". The keys are saved under that name.")
+	}
+	if effect.Forgets != "" {
+		notes = append(notes, forgetsLine(effect.Forgets))
+	}
+	notes = append(notes, "Box key: "+r.BoxPub, "ID key: "+r.IDPub)
+	return Item{Heading: "Transfer-key registration", Notes: append(notes, keyCheck("On the server's own console, not over SSH", as, ".")...)}
 }
 
 func assistView(legacy bool, a Assist) (AssistView, error) {

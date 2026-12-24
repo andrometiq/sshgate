@@ -39,14 +39,14 @@ type LegacyTransfer struct {
 	DestFingerprint   string
 	DestPath          string
 	Mode              string
+	KeyNote           string // that of approvalplan.TransferEndpoint, for both ends
 }
 
 // LegacyRequest is a frozen v1 approval (SA-10), rendered through the
 // shared renderer with K3's legacy label, or E39's for a key registration.
 // Exactly one of Commands, Grant, Transfer and Register is set. Check is what
 // the signer's list says about its servers, nil while the signer checks no
-// names and for a grant, which signs nothing. Replaces names the servers whose
-// transfer keys a registration replaces.
+// names and for a grant, which signs nothing. Effect goes with Register.
 type LegacyRequest struct {
 	RequestID   string
 	Requester   string
@@ -57,7 +57,7 @@ type LegacyRequest struct {
 	Transfer    *LegacyTransfer
 	Register    *approvalplan.RegisterTransferKey
 	Check       *approvalplan.ServerCheck
-	Replaces    []string
+	Effect      RegisterEffect
 }
 
 // BuildLegacySnapshot renders a frozen v1 request. v1 carries no reason, so
@@ -94,7 +94,7 @@ func BuildLegacySnapshot(req LegacyRequest, salt *[32]byte, rules []redact.Rule)
 	}
 	if req.Register != nil {
 		set++
-		snap.Kind, snap.Register = approvalplan.KindRegisterTransferKey, b.legacyRegister(*req.Register)
+		snap.Kind, snap.Register = approvalplan.KindRegisterTransferKey, b.registerOf(*req.Register)
 		snap.Origin, reason = approvalplan.OriginTrustedHumanCLI, approvalplan.CLIRationaleText
 	}
 	if set != 1 {
@@ -102,8 +102,9 @@ func BuildLegacySnapshot(req LegacyRequest, salt *[32]byte, rules []redact.Rule)
 	}
 	snap.Reason = b.text("reason", reason)
 	snap.Check = b.check(req.Check)
-	for i, name := range req.Replaces {
-		snap.Replaces = append(snap.Replaces, approvalplan.CalledAs(b.identity(fmt.Sprintf("replaces[%d]", i), name)))
+	shown := func(field, name string) string { return approvalplan.CalledAs(b.identity(field, name)) }
+	snap.RegisterEffect = RegisterEffect{
+		Replaces: shown("replaces", req.Effect.Replaces), SavedAs: shown("saved_as", req.Effect.SavedAs), Forgets: shown("forgets", req.Effect.Forgets),
 	}
 	if b.err != nil {
 		return ReviewSnapshot{}, b.err
@@ -164,16 +165,12 @@ func (b *builder) legacyTransfer(t LegacyTransfer) *Transfer {
 	return &Transfer{
 		TransferID: b.identity("transfer_id", t.TransferID), Mode: b.identity("mode", t.Mode),
 		Source: TransferEnd{
-			Label: b.identity("source.label", t.SourceLabel), Fingerprint: b.fingerprint("source.fingerprint", t.SourceFingerprint),
+			Label: b.identity("source.label", t.SourceLabel), KeyNote: t.KeyNote, Fingerprint: b.fingerprint("source.fingerprint", t.SourceFingerprint),
 			Path: b.text("source_path", t.SourcePath),
 		},
 		Destination: TransferEnd{
-			Label: b.identity("destination.label", t.DestLabel), Fingerprint: b.fingerprint("destination.fingerprint", t.DestFingerprint),
+			Label: b.identity("destination.label", t.DestLabel), KeyNote: t.KeyNote, Fingerprint: b.fingerprint("destination.fingerprint", t.DestFingerprint),
 			Path: b.text("dest_path", t.DestPath),
 		},
 	}
-}
-
-func (b *builder) legacyRegister(r approvalplan.RegisterTransferKey) *Register {
-	return &Register{HostFingerprint: b.fingerprint("register.host_fingerprint", r.HostFingerprint), Label: b.identity("register.label", r.Label), BoxPub: b.publicKey("register.box_pub", r.BoxPub, true), IDPub: b.publicKey("register.id_pub", r.IDPub, false)}
 }

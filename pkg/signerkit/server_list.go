@@ -209,6 +209,15 @@ func (l *ServerList) List() (serverlist.List, error) {
 	return l.listLocked()
 }
 
+// inForce is the list for a function that While runs. While has made sure that
+// it is usable.
+func (l *ServerList) inForce() serverlist.List {
+	if l == nil {
+		return serverlist.List{}
+	}
+	return l.list
+}
+
 func (l *ServerList) listLocked() (serverlist.List, error) {
 	if l.broken != nil {
 		return serverlist.List{}, ap.RefuseListUnusable()
@@ -254,24 +263,27 @@ func (l *ServerList) Enroll(card ap.EnrollServers, planHash, by string, at time.
 	if err != nil {
 		return ap.EnrollDone{}, err
 	}
-	now, after, err := serverlist.Enroll(list, card, l.keys.keys(), nil, nil)
-	if err != nil || !serverlist.SameEffect(card, now) {
+	var after serverlist.List
+	stale := false
+	work := func(keys serverlist.Keys) (map[serverlist.XferSlot]serverlist.XferKeys, error) {
+		now, then, err := serverlist.Enroll(list, card, keys, nil, nil)
+		if stale = err != nil || !serverlist.SameEffect(card, now); stale {
+			return nil, nil
+		}
+		after = then
+		return serverlist.SavedKeys(now), nil
+	}
+	if l.keys == nil {
+		_, err = work(nil)
+	} else {
+		err = l.keys.change(func() (map[serverlist.XferSlot]serverlist.XferKeys, error) { return work(l.keys.keysLocked) })
+	}
+	switch {
+	case stale:
 		return ap.EnrollDone{Reason: ap.EnrollListChanged}, nil
-	}
-	var set []XferEntry
-	var drop []string
-	for fp, keys := range serverlist.SavedKeys(now) {
-		if keys == (serverlist.XferKeys{}) {
-			drop = append(drop, fp)
-		} else {
-			set = append(set, XferEntry{Fingerprint: fp, Label: keys.Label, BoxPub: keys.BoxPub, IDPub: keys.IDPub})
-		}
-	}
-	if len(set)+len(drop) > 0 {
-		if err := l.keys.RegisterAll(set, drop); err != nil {
-			slog.Error("signer: an approved enrollment's transfer keys can't be saved", "err", err)
-			return ap.EnrollDone{Reason: ap.EnrollWriteFailed}, nil
-		}
+	case err != nil:
+		slog.Error("signer: an approved enrollment's transfer keys can't be saved", "err", err)
+		return ap.EnrollDone{Reason: ap.EnrollWriteFailed}, nil
 	}
 	listed := make([]listedServer, len(after.Entries))
 	for i, e := range after.Entries {

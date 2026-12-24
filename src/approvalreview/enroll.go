@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
-	"github.com/karthikeyan5/sshgate/src/xfer"
 )
 
 // lineChange writes the line of one change of one server, or "".
@@ -49,21 +48,23 @@ var warningLines = []lineChange{
 		return "⚠️ LOOKS LIKE " + strings.Join(e.Effect.LooksLike, ", ") + ": " + nameAccount(e) + ". Check the spelling."
 	},
 	func(e approvalplan.EnrollServer) string {
-		if e.Effect.XferKeys != approvalplan.XferUses || e.Effect.XferLabel == "" {
+		if e.Effect.XferLabel == "" {
 			return ""
 		}
-		line := `⚠️ USES transfer keys registered earlier as "` + e.Effect.XferLabel + `": ` + e.Name + "."
-		if was := e.Effect.Was; was != nil && strings.EqualFold(was.Name, e.Effect.XferLabel) {
-			return line // its own old name
-		}
-		// Then the check of the keys fails on this account, however often it is asked.
-		line += ` If "` + e.Effect.XferLabel + `" is another account of the same machine, tap Deny and enroll it first.`
-		if !e.ReadOnly {
-			line += " If you no longer use it, tap Deny and run: sshgate xfer-rotate " + e.Name
-		}
-		return line
+		return `⚠️ USES transfer keys registered earlier as "` + e.Effect.XferLabel + `": ` + e.Name + "."
 	},
-	replacesLine, dropsLine, givesLine,
+	func(e approvalplan.EnrollServer) string {
+		if e.Effect.XferKeys != approvalplan.XferReplaces {
+			return ""
+		}
+		return "⚠️ REPLACES the transfer keys of " + e.Name + "."
+	},
+	func(e approvalplan.EnrollServer) string {
+		if e.Effect.XferKeys != approvalplan.XferDrops {
+			return ""
+		}
+		return "⚠️ DROPS the transfer keys of " + e.Name + ": the signer has different pairs for it. Then run: " + rotateCommand + e.Name
+	},
 	func(e approvalplan.EnrollServer) string {
 		if e.Effect.XferKeys != approvalplan.XferAdds || isNew(e) {
 			return ""
@@ -82,63 +83,33 @@ func isNew(e approvalplan.EnrollServer) bool {
 	return e.Effect.Changes[0] == approvalplan.ChangeNew
 }
 
-// usesItsOwn reports whether a line uses keys that were registered under its
-// own name.
+// usesItsOwn reports whether a line uses keys whose old name needs no word.
 func usesItsOwn(e approvalplan.EnrollServer) bool {
-	return e.Effect.XferKeys == approvalplan.XferUses && e.Effect.XferLabel == "" && e.Effect.XferFrom == ""
+	return e.Effect.XferKeys == approvalplan.XferUses && e.Effect.XferLabel == ""
 }
 
-// replacesLine names the servers whose keys go. A new server never had any, so
-// it is among them only if there is no other.
-func replacesLine(e approvalplan.EnrollServer) string {
-	if e.Effect.XferKeys != approvalplan.XferReplaces {
-		return ""
-	}
-	names := slices.Clone(e.Effect.XferServers)
-	if len(names) == 0 {
-		return "⚠️ REPLACES the transfer keys of " + e.Name + "."
-	}
-	if !isNew(e) {
-		names = append(names, e.Name)
-	}
-	return "⚠️ REPLACES the transfer keys of " + strings.Join(names, ", ") + ". The new ones come from " + e.Name + "."
-}
+const rotateCommand = "sshgate xfer-rotate "
 
-func dropsLine(e approvalplan.EnrollServer) string {
-	if e.Effect.XferKeys != approvalplan.XferDrops {
-		return ""
-	}
-	names := append(slices.Clone(e.Effect.XferServers), e.Name)
-	why := "its host keys had different ones."
-	switch alone := len(names) == 1; {
-	case e.Effect.XferOldAccount && alone:
-		why = "its account changes."
-	case e.Effect.XferOldAccount:
-		why = "the account of " + e.Name + " changes."
-	case !alone:
-		why = "the host keys of " + e.Name + " had different ones."
-	}
-	line := "⚠️ DROPS the transfer keys of " + strings.Join(names, ", ") + ": " + why
-	if !e.ReadOnly {
-		line += " Then run: sshgate xfer-rotate " + e.Name
-	}
-	return line
-}
-
-// givesLine is about servers that get the keys of another account of their
-// machine.
-func givesLine(e approvalplan.EnrollServer) string {
-	names, from := e.Effect.XferServers, e.Name
-	switch source := e.Effect.XferFrom; {
-	case source != "":
-		names, from = append([]string{e.Name}, names...), source
-		if i := slices.Index(names, source); i > 0 {
-			names, from = slices.Delete(names, i, i+1), source+", which now has them under all its host keys"
+// keyNotes are about transfer keys that this server doesn't use. They warn of
+// nothing, so they stand only with the server itself.
+var keyNotes = []lineChange{
+	func(e approvalplan.EnrollServer) string {
+		if e.Effect.XferForgetsLabel == "" {
+			return ""
 		}
-	case e.Effect.XferKeys != approvalplan.XferAdds && e.Effect.XferKeys != approvalplan.XferUses || len(names) == 0:
-		return ""
-	}
-	return "⚠️ ADDS transfer keys for " + strings.Join(names, ", ") + ". They come from " + from + "."
+		return forgetsLine(e.Effect.XferForgetsLabel)
+	},
+	func(e approvalplan.EnrollServer) string {
+		if e.Effect.XferUnused == "" {
+			return ""
+		}
+		return e.Name + ` gets no transfer keys from this card: those registered earlier as "` + e.Effect.XferUnused +
+			`" are not taken over. To send files to or from it, run: ` + rotateCommand + e.Name
+	},
+}
+
+func forgetsLine(label string) string {
+	return `Other transfer keys, registered earlier as "` + label + `" without an account, are deleted.`
 }
 
 // plainLines are the other changes of a server that is on the list.
@@ -219,21 +190,14 @@ func entryLine(e approvalplan.EnrollServer) string {
 }
 
 // quietKind heads a line that is new, or that changes nothing at all.
-func quietKind(e approvalplan.EnrollServer, all []approvalplan.EnrollServer) string {
+func quietKind(e approvalplan.EnrollServer) string {
 	switch {
 	case isNew(e):
 		return "NEW: "
-	case e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == "" && len(changesKeysOf(e, all)) == 0:
+	case e.Effect.Changes[0] == approvalplan.ChangeSame && e.Effect.XferKeys == "" && len(e.Effect.XferForgets) == 0:
 		return "NO CHANGE: "
 	}
 	return ""
-}
-
-// changesKeysOf returns the other lines that change the transfer keys of e.
-func changesKeysOf(e approvalplan.EnrollServer, all []approvalplan.EnrollServer) []approvalplan.EnrollServer {
-	return slices.DeleteFunc(slices.Clone(all), func(o approvalplan.EnrollServer) bool {
-		return !slices.Contains(o.Effect.XferServers, e.Name)
-	})
 }
 
 // enrollQuiet is the servers that a card with several only lists by name, the
@@ -241,7 +205,7 @@ func changesKeysOf(e approvalplan.EnrollServer, all []approvalplan.EnrollServer)
 func enrollQuiet(e *approvalplan.EnrollServers) []string {
 	var added, same []string
 	for _, line := range e.Servers {
-		switch quietKind(line, e.Servers) {
+		switch quietKind(line) {
 		case "NEW: ":
 			account := routeWord(line.Account)
 			if line.ReadOnly {
@@ -302,7 +266,7 @@ func enrollTitle(e *approvalplan.EnrollServers) string {
 func enrollLines(e *approvalplan.EnrollServers, d detail) []string {
 	out := []string{enrollTitle(e) + ":"}
 	if len(e.Servers) == 1 {
-		out = append(out, serverBlock(e.Servers[0], e.Servers)...)
+		out = append(out, serverBlock(e.Servers[0])...)
 	} else {
 		out = append(out, enrollWarnings(e)...)
 		out = append(out, changeLines(e.Servers, plainLines...)...)
@@ -378,13 +342,13 @@ func enrollClosing(e *approvalplan.EnrollServers, d detail) []string {
 }
 
 // serverBlock is everything about one line: what it changes, its keys, and how
-// a person checks them. all is every line of the card.
-func serverBlock(e approvalplan.EnrollServer, all []approvalplan.EnrollServer) []string {
+// a person checks them.
+func serverBlock(e approvalplan.EnrollServer) []string {
 	one := []approvalplan.EnrollServer{e}
 	out := changeLines(one, warningLines...)
-	out = append(out, changeLines(changesKeysOf(e, all), replacesLine, dropsLine, givesLine)...)
 	out = append(out, changeLines(one, plainLines...)...)
-	head := quietKind(e, all)
+	out = append(out, changeLines(one, keyNotes...)...)
+	head := quietKind(e)
 	if head == "" {
 		head = "ENTRY: "
 	}
@@ -400,21 +364,29 @@ func serverBlock(e approvalplan.EnrollServer, all []approvalplan.EnrollServer) [
 		out = append(out, "REMOVED. These must NOT be in the output. If one is, tap Deny:")
 		out = append(out, removed...)
 	}
-	head, box, id := "", e.BoxPub, e.IDPub
-	switch {
-	case e.Effect.XferKeys == approvalplan.XferAdds:
+	head, box, id, orElse := "", e.BoxPub, e.IDPub, "."
+	switch e.Effect.XferKeys {
+	case approvalplan.XferAdds:
 		head = "ADDS transfer keys for "
-	case e.Effect.XferKeys == approvalplan.XferReplaces:
+	case approvalplan.XferReplaces:
 		head = "New transfer keys for "
-	// The keys of another account can't be checked on this one.
-	case e.Effect.XferKeys == approvalplan.XferUses && e.Effect.XferFrom == "":
+	case approvalplan.XferUses:
 		head, box, id = "Transfer keys of ", e.Effect.UsesBoxPub, e.Effect.UsesIDPub
+		orElse = " and run: " + rotateCommand + e.Name
 	default:
 		return out
 	}
-	return append(out, head+e.Name+":", box, id,
-		"On the same console, as "+routeWord(e.Account)+", run: ~/.sshgate-gate/gate genkeys",
-		"It must print exactly these two keys. If not, tap Deny.")
+	out = append(out, head+e.Name+":", box, id)
+	return append(out, keyCheck("On the same console", "as "+routeWord(e.Account), orElse)...)
+}
+
+// keyCheck is how a person checks transfer keys: only the gate of that account
+// can say which are its own.
+func keyCheck(where, as, orElse string) []string {
+	return []string{
+		where + ", " + as + ", run: ~/.sshgate-gate/gate genkeys",
+		"It must print exactly these two keys. If not, tap Deny" + orElse,
+	}
 }
 
 // removedKeys are the keys that a server on the list loses while it keeps
@@ -442,7 +414,7 @@ func enrollItems(e *approvalplan.EnrollServers) []Item {
 	}
 	items := make([]Item, len(e.Servers))
 	for i, line := range e.Servers {
-		items[i] = Item{Heading: fmt.Sprintf("Server %d/%d: %s", i+1, len(e.Servers), line.Name), Notes: serverBlock(line, e.Servers)}
+		items[i] = Item{Heading: fmt.Sprintf("Server %d/%d: %s", i+1, len(e.Servers), line.Name), Notes: serverBlock(line)}
 	}
 	return items
 }
@@ -480,8 +452,11 @@ func (b *builder) enroll(e *approvalplan.EnrollServers) *approvalplan.EnrollServ
 		if line.Effect.Was != nil {
 			b.entry(field+".effect.was", *line.Effect.Was)
 		}
-		for _, name := range slices.Concat(line.Effect.SharesKeyWith, line.Effect.LooksLike, line.Effect.XferServers, []string{line.Effect.XferLabel, line.Effect.XferFrom}) {
+		for _, name := range slices.Concat(line.Effect.SharesKeyWith, line.Effect.LooksLike, []string{line.Effect.XferLabel, line.Effect.XferForgetsLabel, line.Effect.XferUnused}) {
 			b.identity(field+".effect", name)
+		}
+		for _, fp := range line.Effect.XferForgets {
+			b.fingerprint(field+".effect.xfer_forgets", fp)
 		}
 		b.xferKeys(field, line.BoxPub, line.IDPub)
 		b.xferKeys(field+".effect", line.Effect.UsesBoxPub, line.Effect.UsesIDPub)
@@ -505,10 +480,10 @@ func (b *builder) xferKeys(field, box, id string) {
 	if box == "" && id == "" {
 		return
 	}
-	if key, err := xfer.ParseBoxPublicText(box); err != nil || xfer.BoxPublicText(key) != box {
+	if shown, err := publicKeyText(box, true); err != nil || shown != box {
 		b.fail(unrenderable(field+".box_pub", "invalid transfer public key"))
 	}
-	if key, err := xfer.ParseIDPublicText(id); err != nil || xfer.IDPublicText(key) != id {
+	if shown, err := publicKeyText(id, false); err != nil || shown != id {
 		b.fail(unrenderable(field+".id_pub", "invalid transfer public key"))
 	}
 }

@@ -78,7 +78,7 @@ func TestApprovalAdaptersFreezeAndDigests(t *testing.T) {
 	if transfer.SendCommand != send || transfer.RecvCommand != recv {
 		t.Fatal("wrong exact wire legs")
 	}
-	digests, err := service.ApprovalXferDigests().Current(ctx, *transfer)
+	digests, err := service.ApprovalXferDigests().Current(ctx, plan)
 	if err != nil || digests.Source != transfer.Source.KeyEntryDigest || digests.Destination != transfer.Destination.KeyEntryDigest {
 		t.Fatalf("digests: %+v %v", digests, err)
 	}
@@ -98,7 +98,7 @@ func TestApprovalAdaptersFreezeAndDigests(t *testing.T) {
 			delete(registry.servers, st.Fingerprint(alias))
 			registry.mu.Unlock()
 			defer func() { registry.mu.Lock(); registry.servers[st.Fingerprint(alias)] = saved; registry.mu.Unlock() }()
-			if _, err := service.ApprovalXferDigests().Current(ctx, *transfer); err == nil {
+			if _, err := service.ApprovalXferDigests().Current(ctx, plan); err == nil {
 				t.Fatal("missing enrollment accepted")
 			}
 			_, err := freezer.Freeze(ctx, draft, st.PrincipalB, "", st.T0, lc.ServerView{})
@@ -247,7 +247,7 @@ func TestApprovalAdaptersCanceledAndUnavailable(t *testing.T) {
 	if _, err := service.ApprovalMinter().Mint(ctx, plan, planMintSpec(plan, st.T0)); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if _, err := service.ApprovalXferDigests().Current(ctx, *plan.Transfer); !errors.Is(err, context.Canceled) {
+	if _, err := service.ApprovalXferDigests().Current(ctx, plan); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if _, _, err := service.ApprovalSnapshotBuilder().BuildSnapshot(ctx, plan); !errors.Is(err, context.Canceled) {
@@ -260,7 +260,7 @@ func TestApprovalAdaptersCanceledAndUnavailable(t *testing.T) {
 	if _, err := service.ApprovalFreezer(time.Hour).Freeze(context.Background(), draft, st.PrincipalA, "", st.T0, lc.ServerView{}); err == nil {
 		t.Fatal("nil registry frozen")
 	}
-	if _, err := service.ApprovalXferDigests().Current(context.Background(), *plan.Transfer); err == nil {
+	if _, err := service.ApprovalXferDigests().Current(context.Background(), plan); err == nil {
 		t.Fatal("nil registry read")
 	}
 	if _, err := service.ApprovalMinter().Mint(context.Background(), plan, planMintSpec(plan, st.T0)); err == nil {
@@ -466,12 +466,12 @@ type rotatingApprovalDigests struct {
 	readErr  error
 }
 
-func (d *rotatingApprovalDigests) Current(ctx context.Context, transfer ap.Transfer) (ap.XferDigests, error) {
+func (d *rotatingApprovalDigests) Current(ctx context.Context, plan ap.ApprovalPlanV1) (ap.XferDigests, error) {
 	d.reads++
 	if d.readErr != nil {
 		return ap.XferDigests{}, d.readErr
 	}
-	digests, err := d.XferDigests.Current(ctx, transfer)
+	digests, err := d.XferDigests.Current(ctx, plan)
 	if d.reads == 1 {
 		d.registry.mu.Lock()
 		entry := d.registry.servers[st.Fingerprint(d.alias)]
@@ -545,7 +545,7 @@ func TestApprovalAdaptersClaimEnrollmentRotation(t *testing.T) {
 				original := registry.servers[st.Fingerprint(alias)]
 				registry.mu.RUnlock()
 				minter := &staleApprovalMinter{Minter: service.ApprovalMinter(), afterStale: func(stale *lc.StaleEnrollmentError) {
-					observed, err := service.ApprovalXferDigests().Current(ctx, *plan.Transfer)
+					observed, err := service.ApprovalXferDigests().Current(ctx, plan)
 					if err != nil || stale.Digests != observed {
 						t.Fatalf("stale evidence: got %+v, observed %+v: %v", stale.Digests, observed, err)
 					}

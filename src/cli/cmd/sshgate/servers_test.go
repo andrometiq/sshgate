@@ -137,7 +137,7 @@ func TestAddEndings(t *testing.T) {
 			if code != 0 || len(added) != 1 || added[0] != want || asked.called != asks {
 				t.Errorf("%s, %s: exit %d, step got %+v, %d older requests; want 0, %+v, %d", way, c.name, code, added, asked.called, want, asks)
 			}
-			if asks > 0 && (asked.req != sign.RegisterXferKeyReq{HostFP: fingerprint, Label: "web-1", BoxPub: box, IDPub: id}) {
+			if asks > 0 && (asked.req != sign.RegisterXferKeyReq{HostFP: fingerprint, Account: "u", Label: "web-1", BoxPub: box, IDPub: id}) {
 				t.Errorf("%s: older request %+v", c.name, asked.req)
 			}
 			_, after, _ := strings.Cut(text, "<the list>\n")

@@ -174,7 +174,7 @@ func (e *EnrollServers) validate(frozen bool) error {
 			if err := line.Effect.validate(line); err != nil {
 				return within(field+".effect", err)
 			}
-			names += len(line.Effect.SharesKeyWith) + len(line.Effect.LooksLike) + len(line.Effect.XferServers)
+			names += len(line.Effect.SharesKeyWith) + len(line.Effect.LooksLike)
 		}
 	}
 	if names > MaxCardNames {
@@ -259,34 +259,49 @@ func (e *EnrollEffect) validate(line EnrollServer) error {
 	if !validListNames(e.LooksLike) {
 		return invalid("looks_like", "must be names on the list")
 	}
-	return e.validateXfer(line.BoxPub != "")
+	return e.validateXfer(line)
 }
 
-// validateXfer: brings says that the line has transfer keys of its own.
-func (e *EnrollEffect) validateXfer(brings bool) error {
+func (e *EnrollEffect) validateXfer(line EnrollServer) error {
 	fits := false
 	switch e.XferKeys {
 	case XferAdds, XferReplaces:
-		fits = brings
-	case "", XferUses, XferDrops:
-		fits = !brings
+		fits = line.BoxPub != ""
+	case "":
+		fits = line.BoxPub == ""
+	case XferUses, XferDrops:
+		fits = line.BoxPub == "" && !line.ReadOnly
 	}
 	uses := e.XferKeys == XferUses
 	switch {
 	case !fits:
-		return invalid("xfer_keys", "%q doesn't fit the line's transfer keys", e.XferKeys)
+		return invalid("xfer_keys", "%q doesn't fit the line and its transfer keys", e.XferKeys)
 	case uses && (!validKeyText(e.UsesBoxPub) || !validKeyText(e.UsesIDPub)), !uses && (e.UsesBoxPub != "" || e.UsesIDPub != ""):
 		return invalid("uses_box_pub", "the pair of keys must be there exactly for %q", XferUses)
-	case e.XferLabel != "" && (!uses || !isRouteToken(e.XferLabel, MaxAliasBytes)):
-		return invalid("xfer_label", "must be 1..%d plain ASCII bytes, and only for %q", MaxAliasBytes, XferUses)
-	case e.XferFrom != "" && (!uses || e.XferLabel != "" || !ValidServerName(e.XferFrom)):
-		return invalid("xfer_from", "must be a name on the list, only for %q and without xfer_label", XferUses)
-	case len(e.XferServers) > 0 && e.XferKeys == "" || !validListNames(e.XferServers):
-		return invalid("xfer_servers", "must be names on the list, only for a line that changes transfer keys")
-	case e.XferOldAccount && (e.XferKeys != XferDrops || !slices.Contains(e.Changes, ChangeAccount)):
-		return invalid("xfer_old_account", "goes only with %q and another account", XferDrops)
+	case e.XferLabel != "" && (!uses || !isRouteToken(e.XferLabel, MaxAliasBytes) || !slices.Contains(e.Changes, ChangeRenamed) || !strings.EqualFold(e.XferLabel, e.Was.Name)):
+		return invalid("xfer_label", "must be the server's old name, only for %q on a line that renames it", XferUses)
+	case line.ReadOnly && (len(e.XferForgets) > 0 || e.XferUnused != ""):
+		return invalid("xfer_forgets", "a read-only server changes no transfer keys")
+	case !inOrder(e.XferForgets, line.Fingerprints):
+		return invalid("xfer_forgets", "must be host keys of the line, in its order")
+	case e.XferForgetsLabel != "" && (len(e.XferForgets) == 0 || !isRouteToken(e.XferForgetsLabel, MaxAliasBytes)):
+		return invalid("xfer_forgets_label", "must be 1..%d plain ASCII bytes, and only with xfer_forgets", MaxAliasBytes)
+	case e.XferUnused != "" && (e.XferKeys != "" && e.XferKeys != XferDrops || !isRouteToken(e.XferUnused, MaxAliasBytes)):
+		return invalid("xfer_unused", "must be 1..%d plain ASCII bytes, and only for a server without transfer keys", MaxAliasBytes)
 	}
 	return nil
+}
+
+// inOrder reports whether each of some is in all, once and in the same order.
+func inOrder(some, all []string) bool {
+	for _, s := range some {
+		at := slices.Index(all, s)
+		if at < 0 {
+			return false
+		}
+		all = all[at+1:]
+	}
+	return true
 }
 
 // askedAs is the card without what the signer worked out. A line may carry the
@@ -326,7 +341,7 @@ func cloneEnrollment(e EnrollServers) EnrollServers {
 		}
 		effect := *line.Effect
 		effect.Changes, effect.SharesKeyWith = slices.Clone(effect.Changes), slices.Clone(effect.SharesKeyWith)
-		effect.LooksLike, effect.XferServers = slices.Clone(effect.LooksLike), slices.Clone(effect.XferServers)
+		effect.LooksLike, effect.XferForgets = slices.Clone(effect.LooksLike), slices.Clone(effect.XferForgets)
 		if effect.Was != nil {
 			was := cloneEntry(*effect.Was)
 			effect.Was = &was
@@ -351,20 +366,20 @@ type EnrollEffect struct {
 	SharesKeyWith []string     `json:"shares_key_with,omitempty"`
 	LooksLike     []string     `json:"looks_like,omitempty"`
 	XferKeys      string       `json:"xfer_keys,omitempty"`
-	// XferLabel is set only if the used keys were registered under another
-	// label than the line's name.
-	XferLabel string `json:"xfer_label,omitempty"`
-	// XferFrom is set if the used keys belong to another account of the machine:
-	// its name on the list.
-	XferFrom   string `json:"xfer_from,omitempty"`
+	// XferLabel is the server's old name, if this line renames it and the used
+	// keys were registered under that name.
+	XferLabel  string `json:"xfer_label,omitempty"`
 	UsesBoxPub string `json:"uses_box_pub,omitempty"`
 	UsesIDPub  string `json:"uses_id_pub,omitempty"`
-	// XferServers are the other servers whose transfer keys the line changes, as
-	// they share a host key with it.
-	XferServers []string `json:"xfer_servers,omitempty"`
-	// XferOldAccount is set if the keys are dropped because the server's account
-	// changes: they can be the old account's.
-	XferOldAccount bool `json:"xfer_old_account,omitempty"`
+	// XferForgets are the host keys of the line under which the signer deletes
+	// the pair that was registered without an account.
+	XferForgets []string `json:"xfer_forgets,omitempty"`
+	// XferForgetsLabel is set if one of these pairs is another than those that
+	// XferKeys is about: the name that it was registered under.
+	XferForgetsLabel string `json:"xfer_forgets_label,omitempty"`
+	// XferUnused is a hint for a server that has no transfer keys after the
+	// approval: the name of a pair of its host key that belongs to nobody.
+	XferUnused string `json:"xfer_unused,omitempty"`
 }
 
 // Values of EnrollEffect.Changes, in the order in which a line carries them.

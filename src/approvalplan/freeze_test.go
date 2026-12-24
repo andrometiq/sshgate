@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -12,7 +13,7 @@ func freezeInputs(p ApprovalPlanV1) FreezeInputs {
 	f := FreezeInputs{RequesterPrincipal: p.RequesterPrincipal, RequesterSub: p.RequesterSub, Now: p.SubmittedAt, Validity: p.RequestExpiresAt.Sub(p.SubmittedAt)}
 	if p.Transfer != nil {
 		key := func(e TransferEndpoint) TransferKeySnapshot {
-			return TransferKeySnapshot{e.Target.TrustedHostFingerprint, e.KeyLabel, e.PublicKey, e.KeyEntryDigest}
+			return TransferKeySnapshot{e.Target.TrustedHostFingerprint, e.KeyLabel, e.PublicKey, e.KeyEntryDigest, e.KeyNote}
 		}
 		f.Transfer = &TransferFreezeInputs{key(p.Transfer.Source), key(p.Transfer.Destination), p.Transfer.TransferID, p.Transfer.SendCommand, p.Transfer.RecvCommand}
 	}
@@ -79,6 +80,8 @@ func TestFreezeDraftRefusals(t *testing.T) {
 		{"leg", "transfer", func(d *ApprovalDraft, f *FreezeInputs) { f.Transfer.SendCommand = "echo unsafe" }},
 		{"id", "transfer", func(d *ApprovalDraft, f *FreezeInputs) { f.Transfer.TransferID = "" }},
 		{"requester-key", "transfer", func(d *ApprovalDraft, f *FreezeInputs) { d.Transfer.Source.PublicKey = idText }},
+		{"key-note", "transfer", func(d *ApprovalDraft, f *FreezeInputs) { f.Transfer.Source.Note = "fine" }},
+		{"requester-key-note", "transfer", func(d *ApprovalDraft, f *FreezeInputs) { d.Transfer.Source.KeyNote = KeyNotListed }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,5 +190,22 @@ func TestFreezeDraftBounds(t *testing.T) {
 				t.Fatal("transfer TTL widened")
 			}
 		}
+	}
+}
+
+// The note is the signer's word on the key, so a plan with one still freezes
+// the client's draft.
+func TestFreezeDraftKeyNote(t *testing.T) {
+	t.Parallel()
+	i := slices.IndexFunc(fixtures(), func(f fixture) bool { return f.name == "transfer" })
+	fixture := fixtures()[i]
+	in := freezeInputs(fixture.plan)
+	in.Transfer.Source.Note, in.Transfer.Destination.Note = KeyNotListed, KeyNoAccount
+	p, err := FreezeDraft(*fixture.draft, in)
+	if err != nil || p.Transfer.Source.KeyNote != KeyNotListed || p.Transfer.Destination.KeyNote != KeyNoAccount {
+		t.Fatalf("froze %+v, %v", p.Transfer, err)
+	}
+	if err := planMatchesDraft(p, *fixture.draft, p.SubmittedAt); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1,5 +1,5 @@
 === buttons: ✓ Approve all displayed commands (XFER-KEY REGISTER) | ✗ Deny
-=== part 1/1 (890 bytes)
+=== part 1/1 (1082 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: f89575ea10cc7f39
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
@@ -13,8 +13,11 @@ Program-generated reason (sshgate CLI; requester not authenticated as human):
 
 Transfer-key registration
 Host: db-1 fp=SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8
-Box key: sshgate-xfer-box-x25519 SHA256:7t2IPaCpRRWT3Ao45YP7dw+ifbvtIJwgQE4HXmjE8Mk
-ID key: sshgate-xfer-id-ed25519 SHA256:Vkdap1RjR0wChd9dvyvKtz2mUTWIOem3dIGy6rEHcIw
+Account: not named by the request
+Box key: sshgate-xfer-box-x25519 j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8=
+ID key: sshgate-xfer-id-ed25519 A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=
+On the server's own console, not over SSH, as the account that ran the command, run: ~/.sshgate-gate/gate genkeys
+It must print exactly these two keys. If not, tap Deny.
 === decision card, preparing (780 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
@@ -72,8 +75,11 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
       "heading": "Transfer-key registration",
       "notes": [
         "Host: db-1 fp=SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8",
-        "Box key: sshgate-xfer-box-x25519 SHA256:7t2IPaCpRRWT3Ao45YP7dw+ifbvtIJwgQE4HXmjE8Mk",
-        "ID key: sshgate-xfer-id-ed25519 SHA256:Vkdap1RjR0wChd9dvyvKtz2mUTWIOem3dIGy6rEHcIw"
+        "Account: not named by the request",
+        "Box key: sshgate-xfer-box-x25519 j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8=",
+        "ID key: sshgate-xfer-id-ed25519 A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+        "On the server's own console, not over SSH, as the account that ran the command, run: ~/.sshgate-gate/gate genkeys",
+        "It must print exactly these two keys. If not, tap Deny."
       ],
       "hidden_bytes": 0
     }

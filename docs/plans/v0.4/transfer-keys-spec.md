@@ -1,8 +1,8 @@
 # v0.4 slice 3: transfer keys per login
 
-Status: design after two reviews, nothing built. Base `7584278`. It replaces section 2.7 of `server-list-spec-core.md` and the transfer key
-texts of its 3.2, the passages on older registrations and transfers in `server-list-spec-signers.md` 2.4, and section 3.2
-of `server-list-spec-client.md`. Only the local signer keeps transfer keys, so the hosted one and the gate don't change.
+Status: built. It holds the rules and texts for transfer keys: `server-list-spec-core.md` 2.7 and 3.2,
+`server-list-spec-signers.md` 2.4 and `server-list-spec-client.md` 3.2 point here. Only the local signer keeps transfer
+keys, so the hosted one and the gate don't change.
 
 ## 1. The problem
 The signer keeps one pair of transfer keys per host key. But each account of a machine has its own gate, and each gate
@@ -30,7 +30,8 @@ does today while checks are off, and enrolling gives it one. Two rules hold ever
 | has no account, and the list has entries | `key registered as "web-1", for no account` |
 | has no account, and the list is empty | `key web-1 (signer registry)`, as today |
 
-  So a stored label never reads as the signer's word for a listed server.
+  So a stored label never reads as the signer's word for a listed server. In the plan and the snapshot, `key_note` of a
+  transfer's end says which row it is: `not_listed`, `no_account`, or nothing. The client can't send it.
 - `serverlist.Keys` becomes `func(fingerprint, account string) (XferKeys, bool)`. An empty account asks for the pair
   without one.
 - **Going back to v0.3:** that signer reads `servers` only, and drops `accounts` at its next save. Servers with a moved
@@ -83,7 +84,8 @@ For a line with account A that takes writes:
 - **`xfer_forgets`**: the host keys of the line whose pair without an account goes. These are its *earlier* pairs, also if
   it took own ones or brings some, and those of the entry that it replaces with another account. `SavedKeys(card)` reads
   them from there: it stays the one place that says what is saved, as a map by fingerprint and account. Alone it
-  is no reason for a card, but a server that has it never stands under `NO CHANGE`.
+  is no reason for a card, but a server that has it never stands under `NO CHANGE`. `xfer_forgets_label` is there if one
+  of these pairs is neither the one that stays nor covered by `replaces` or `drops`: the label for the text of section 5.
 - **`xfer_unused`** is a hint: the label of a pair without an account that is there for one of the host keys and is
   nobody's: no listed entry with that host key and no line of the card has the label as its name. The first host key in
   list order counts. It is set only if the server has no pair after the approval. An empty or unreadable label becomes
@@ -120,7 +122,9 @@ For a line with account A that takes writes:
 - An approval with an account also deletes the *earlier* pairs of that server, as in section 4.
 - The card shows the account: `Account: deploy`, or `Account: not named by the request`. What it says of the keys is what
   section 4 says of a line that brings them: `adds` or `replaces`, and pairs that go. It has the check of an enrollment:
-  `genkeys` on the console, as that account, or `as the account that ran the command`.
+  `genkeys` on the console, as that account, or `as the account that ran the command`. So it shows both public keys
+  whole, not their SHA-256. With checks off and another name on the list, it says `Your list has this server as web-1. The
+  keys are saved under that name.` A read-only setting of the entry doesn't matter: the client asked the server's gate.
 - At the tap and at the save the signer goes through all these rules again. The card ends if the request would be refused
   now, or if the account, the host keys, the name, the pair that is replaced or the pairs that go differ.
 - **If the signer can't register the keys because checks are on and the list doesn't have this host key and account,**
@@ -132,7 +136,9 @@ For a line with account A that takes writes:
   the lookup (`ErrSignerIncompatible`) gets the request without an account. Any other error ends the command. So does an
   answer after which the signer would refuse both the registration and the card. And so does a login account that isn't
   the one in `servers.json`, unless the list has it with this host key: `add root's login under its own name first`. All
-  this comes before any key changes.
+  this comes before any key changes. An older signer gets no keys of another login either: it has one pair for a host key.
+- **If the last step fails,** the command prints how to finish: `xfer-register` with the new keys, or `xfer-rotate` with
+  the same `user@host` if it logged in as another account, as `xfer-register` would send the account of `servers.json`.
 
 ## 7. The laptop command
 All accounts of a machine shared a card because the signer had one pair for them. That reason is gone: `oneMachine`,
@@ -151,7 +157,7 @@ upgrade order (signer, clients, enroll) already puts them first.
   replaces with another account; the card names each pair that goes or changes; right
   after it, the lookup says of each line that it doesn't differ.
 - `TestPropertyOneMachineCanBeEnrolled`: all accounts of a machine on one card, or in any order one after the other,
-  without a refusal, and the same own pairs at the end.
+  without a refusal, and the same own pairs at the end. `TestEnrollAccountsOfOneMachine`: the same from the laptop.
 - `TestPropertyNobodyGetsStuck`: from random states, also where a login knows the server by a host key that the list lacks,
   an honest person who uses only `servers enroll`, `xfer-rotate` and `xfer-register`, and denies each wrong check, gets
   each server on the list, and one `xfer-rotate` gives it the pair of its gate. Excepted are the two cases whose text
@@ -164,6 +170,6 @@ upgrade order (signer, clients, enroll) already puts them first.
   (each compared field).
 - `TestXferRegistryBothLists`: round trip, each refused file, a file of v0.3 unchanged in meaning, one write.
 - `TestTransferDigestUnchanged`: the digest of a pair without an account is that of v0.3.
-- Client: `TestXferRotateSendsLoginAccount` (with `user@host`, listed and not),
+- Client: `TestPlanXferKeys` (each answer of the lookup), `TestXferRotateSendsLoginAccount` (with `user@host`),
   `TestXferRegisterOlderSigner`, `TestXferRotateLookupFirst`, `TestXferRegisterUnlistedEnrolls` (also with a host key
   that the list lacks, and under another name, from start to end). The test signer keeps pairs per account.
