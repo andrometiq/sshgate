@@ -50,8 +50,9 @@ A **sweep** runs core's `Holds` over every open record and ends those that fail 
   longer holds ends it in the same way first, then goes on.
 - Signatures already handed out work until they end, at most 330 s (`src/sigwire/payload.go:20-25`). An unreadable list
   ends nothing, as it may be repaired. Until then a claim answers `lifecycle_unavailable`, which the clients retry (core
-  2.6), so no async job is lost. Tests: `TestSweepEndsEachKind`, `TestSweepKeepsEnrollments`, `TestClaimEndsStaleFirst`,
-  `TestUnusableListEndsNothing` (an async job waits and then runs).
+  2.6), so an async job isn't lost if the list is repaired before its pickup window (60 s) ends. Tests:
+  `TestSweepEndsEachKind`, `TestSweepKeepsEnrollments`, `TestClaimEndsStaleFirst`, `TestUnusableListEndsNothing` (an
+  async job waits and then runs).
 ### 1.3 Audit rows
 | Event | Row |
 |---|---|
@@ -188,7 +189,7 @@ CREATE TABLE IF NOT EXISTS server_host_keys (
  fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 50 AND fingerprint GLOB 'SHA256:*'),
  account TEXT NOT NULL, name_key TEXT NOT NULL, PRIMARY KEY (fingerprint, account),
  FOREIGN KEY (name_key, account) REFERENCES servers(name_key, account) ON DELETE CASCADE);
-CREATE INDEX IF NOT EXISTS idx_server_host_keys_name ON server_host_keys(name_key, account);
+CREATE INDEX IF NOT EXISTS idx_server_host_keys_name ON server_host_keys(name_key, account, fingerprint);
 CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
  fingerprint TEXT NOT NULL, account TEXT NOT NULL, key_ids TEXT NOT NULL,
  reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account),
@@ -196,6 +197,8 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
 ```
 - Foreign keys are on (`sqlitestore/sqlite.go:200`). No table name starts with `policy_`: that check reads every such
   object (`policy_migration.go:989`). `List.Validate` runs on every read; a failure is `server_list_unusable`.
+- The index on the names holds the fingerprint too. Without it SQLite builds its own index at every read, on the account
+  alone, and a full list takes a second to read. Test: `TestFullServerListIsReadByIndex`.
 - Three tests insert version 12 as "a future version": `policy_migration_test.go:171`, `totp_lockout_test.go:684` and
   `clear_totp_lock_test.go:213`. They must use the latest version + 1, not a number; step M does it. Tests:
   `TestMigration13FromEveryVersion`, `TestMigration13Twice`, `TestMigration13Constraints`.
@@ -206,16 +209,21 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
   of it commits with the vote, or none of it, also after an uncertain COMMIT (`:255-259`). So an approved enrollment
   always has an outcome, and `write_failed` and `restart` don't occur here.
 - Only rows that differ are written: first the deletes, then the inserts, so a key can move between entries. A changed
-  entry loses its reports, which is the safe side. Each change adds 1 to `revision`. The answer to the vote gets
-  `enrollment` with state and reason, so the page never shows "approved" alone.
+  entry loses its reports, which is the safe side. Each change adds 1 to `revision`. The answer to the vote, the request
+  page and the audit page get `enrollment` with state and reason, so no page shows "approved" alone
+  (`TestAuditPageShowsEnrollmentOutcome`).
+- **An approved enrollment is not open.** It has no mint and no report, so by its slots it would count against the 100
+  open requests of its machine and the 1000 of all for good. Both counts leave out what is `settled` (`liveV2SQL`,
+  `liveV2Predicate`). Test: `TestApprovedEnrollmentsAreNotOpen`.
 - **The sweep** runs in the worker, which ticks every second (`approvals_v2_worker.go:82`), when `swept_revision` is
   behind `revision`. It ends one record per transaction, with `endRecord` of step M, and then sets `swept_revision`;
-  after an error or a crash it starts again. A record that can't be decoded doesn't hold it up: it is logged and gets no
-  signature. The sweep reads the state, then the records, then the list, and marks only the revision it read first, so
-  a change in between is swept again. L4 gives `endRecord` a `reason` for `AdminCancel`: here
-  `server_list_changed`, at M's caller empty. (One transaction for all would rewrite up to 1000 records under the write
-  lock.) The checks in 3.3 cover the second in between. Tests: `TestHostedEnrollSameTransaction` (a fault at every
-  statement), `TestHostedEnrollUncertainCommit`, `TestHostedSweepResumes`, `TestTwoProcessesOneList`.
+  after an error or a crash it starts again. A record that can't be decoded doesn't hold it up, also when that record is
+  due and the worker reports it (`TestSweepPassesDamagedDueRecord`): it is logged and gets no signature. The sweep reads
+  the state, then the records, then the list, and marks only the revision it read first, so a change in between is swept
+  again. L4 gives `endRecord` a `reason` for `AdminCancel`: here `server_list_changed`, at M's caller empty. (One
+  transaction for all would rewrite up to 1000 records under the write lock.) The checks in 3.3 cover the second in
+  between. Tests: `TestHostedEnrollSameTransaction` (a fault at every statement), `TestHostedEnrollUncertainCommit`,
+  `TestHostedSweepResumes`, `TestTwoProcessesOneList`.
 ### 3.3 Where it checks
 | Step | Place | If it fails |
 |---|---|---|
@@ -223,12 +231,14 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
 | v2 claim | before `Mint` (`approvals_v2_engine.go:605`), again in the transaction (`:625`) | ended first (1.2) |
 | `POST /v1/sign` | rule on: refused, before the body is read | 400, `client_too_old`; no row |
 | v1 vote | rule on: refused, before the step-up (`human_handlers.go:1394`) | 409 `server list changed` |
-| `GET /v1/poll` | rule on: after the row is read (`handlers.go:290`) | `server_list_changed`, no signatures |
+| `GET /v1/poll` | rule on, row pending or approved: after it is read (`handlers.go:290`) | `server_list_changed`, no signatures |
 | `server_lookup_v2` | beside the signing keys (`approvals_v2_handlers.go:127`), a plain read | |
 - **An unusable list has its own answers,** as a client must not take it for a decision: submit `invalid_request` with
   the text, claim `lifecycle_unavailable`, `/v1/sign`, the votes and the servers page 503 with the text, `/v1/poll` 200
   with status `error` and the text.
-- `/v1/poll` holds back the status too, not only the signatures: `approved` without signatures says nothing useful.
+- `/v1/poll` holds back the status too, not only the signatures: `approved` without signatures says nothing useful. A
+  row that is denied or expired keeps its own answer, as "ask again" would hide a person's denial. That goes for a
+  pending row that the rule has ended, too: it reads `denied`. Test: `TestPollKeepsEndedRows`.
 - The second claim check decides: the mint runs outside the transaction (`approvals_v2_engine.go:228`), so a removal can
   land in between. The fresh signature is then dropped, the record ended, and the claim tried once more. A list that
   can't be read answers `lifecycle_unavailable`.
@@ -258,6 +268,10 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- filled by L6
   (`human_deny_all.go:387-390`): a removal stops a server for good and takes away the "different host key" warning.
 - The audit row goes through the same outbox, key `server-removed:<revision>`, in the transaction of the removal. The
   page shows the warning of 2.5 and says that open approvals end within a second or so.
+- **With the rule off** a removal ends nothing, and the question and the result say that instead.
+- **Another listed account of the same machine** (a shared host key) stays, and signatures that name no account (core
+  1.3) match by the host key alone. So the question names those entries and says that such signatures still work for the
+  removed one. The page finds them by the fingerprints it has. Tests: `hosted/refapp/test/servers.test.js`.
 - Tests: `TestServersPageRoles`, `TestServersRemoveNeedsFreshStepUp`, `TestServersRemoveStaleRevision`,
   `TestServersRemoveAuditInSameTransaction`, `TestMachineKeyCannotReachServers`.
 ### 3.5 Downgrade

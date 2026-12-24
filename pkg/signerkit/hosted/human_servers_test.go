@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -93,6 +94,43 @@ func TestServersPageRoles(t *testing.T) {
 	}
 	if w := h.do("GET", "/ui/servers", bob, nil); !strings.Contains(w.Body.String(), `"servers":[]`) {
 		t.Errorf("an empty list: %s", w.Body)
+	}
+}
+
+// "approved" alone would read as enrolled.
+func TestAuditPageShowsEnrollmentOutcome(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t)
+	want := map[string]string{}
+	for id, outcome := range map[int]string{1: `{"state":"applied",`, 2: `{"state":"failed","reason":"list_changed",`, 3: ""} {
+		draft := f.jobFor(3, "web-1")
+		if id != 3 {
+			draft = f.enrollDraft(id, false, "web-1")
+		}
+		f.mustSend(t, draft)
+		want[f.read(t, "laptop", id).RecordHandle] = outcome
+	}
+	for id := 1; id <= 3; id++ { // the first one leaves nothing to do for the second
+		f.decide(t, "laptop", id, ap.VoteApprove)
+	}
+	r := httptest.NewRequest("GET", "/ui/audit", nil)
+	r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: f.session(t, "operator").ID})
+	w := httptest.NewRecorder()
+	f.s.ServeHTTP(w, r)
+	var page struct {
+		Entries []map[string]json.RawMessage `json:"v2_entries"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || len(page.Entries) != 3 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for _, entry := range page.Entries {
+		var handle string
+		if err := json.Unmarshal(entry["record_handle"], &handle); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(entry["enrollment"]); !strings.HasPrefix(got, want[handle]) || (got == "") != (want[handle] == "") {
+			t.Errorf("enrollment %s, want %s…", got, want[handle])
+		}
 	}
 }
 

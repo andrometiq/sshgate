@@ -39,9 +39,12 @@ disabled, a line says why, and Deny stays.
 The servers page lists the signer's own server list from `GET /ui/servers` and
 takes an entry off it with `POST /ui/servers/{name}/remove`. It sends the
 `revision` of the list it shows, so the signer refuses a page that is out of
-date. With step-up on, each removal sends a fresh code or passkey proof. A server
-gets onto the list only by an approved enrollment. The request page then shows
-the outcome, because an approved enrollment can still have changed nothing.
+date. With step-up on, each removal sends a fresh code or passkey proof. The
+panel before a removal and the result after it depend on `checks`: while server
+names are not checked, a removal ends nothing. The panel also names the other
+listed servers that share a host key with the chosen one. A server gets onto the
+list only by an approved enrollment. The request page and the audit page then
+show the outcome, because an approved enrollment can still have changed nothing.
 
 The review ends with the plan's `closing` lines under "From the signer", after
 the model's text.

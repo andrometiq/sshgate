@@ -1048,6 +1048,18 @@ test('live approvals and v2 audit rows name the machine that asked', async () =>
   const a = await page('audit.js', {entries: [], v2_entries: [{record_handle: 'HANDLE', client_id: 'bobs-laptop', sub_principal: '', decision: 'approved', assist_bound: {}, votes: []}]});
   assert.match(a.nodes.get('list').textContent, /from bobs-laptop/);
 });
+test('an audit row says what an approved enrollment came to', async () => {
+  const row = (enrollment) => ({record_handle: 'HANDLE', client_id: 'laptop', sub_principal: '', decision: 'approved', assist_bound: {}, votes: [], enrollment});
+  for (const [enrollment, want] of [
+    [{state: 'applied'}, 'Approved. The signer\'s list has the change.'],
+    [{state: 'failed', reason: 'list_changed'}, 'Approved, but NOTHING was enrolled: the list changed after this request was made. Ask again.'],
+    [undefined, 'approved'],
+  ]) {
+    const a = await page('audit.js', {entries: [], v2_entries: [row(enrollment)]});
+    const lines = a.nodes.get('list').children[0].children.map((n) => n.textContent);
+    assert.equal(lines[2], want);
+  }
+});
 test('the closing comes after everything of the model, as text', async () => {
   const review = {requester: 'client', headlines: ['HEAD'], items: [], assist: {state: 'ready', summary: 'model summary', concerns: ['a concern'], effects: ['first effect', 'last effect: ENROLL 9 SERVERS']},
     closing: ["ENROLL 1 SERVER on your signer's list:", 'HOST KEYS CHANGED: <img onerror=bad>'], approve_label: 'CHECK THE WARNINGS'};

@@ -2330,6 +2330,8 @@ type uiV2AuditEntry struct {
 	Votes             []ap.Vote         `json:"votes"`
 	RationaleRedacted string            `json:"rationale_redacted"`
 	AssistBound       ap.AssistBound    `json:"assist_bound"`
+	// Enrollment is what an approved enrollment came to.
+	Enrollment *ap.EnrollOutcome `json:"enrollment,omitempty"`
 }
 
 func (h *HumanAPI) auditV2(r *http.Request, userID string) ([]uiV2AuditEntry, error) {
@@ -2361,7 +2363,7 @@ func (h *HumanAPI) auditV2(r *http.Request, userID string) ([]uiV2AuditEntry, er
 		out = append(out, uiV2AuditEntry{
 			RecordHandle: row.RecordHandle, ClientID: approvalreview.NeutralizeText(row.Key.ClientID), SubPrincipal: approvalreview.NeutralizeText(header.SubPrincipal),
 			Decision: decision.Status, DecidedAt: decision.DecidedAt, DecidedBy: approvalreview.NeutralizeText(decision.DecidedBy),
-			Votes: votes, RationaleRedacted: header.RationaleRedacted, AssistBound: decision.AssistBound,
+			Votes: votes, RationaleRedacted: header.RationaleRedacted, AssistBound: decision.AssistBound, Enrollment: header.Enrollment,
 		})
 	}
 	return out, nil

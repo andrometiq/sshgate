@@ -1,7 +1,9 @@
 'use strict';
 
 let selected = null;
+let listed = [];
 let revision = 0; // of the list on the page; the signer refuses an older one
+let checks = false; // server names are checked, at that revision
 let stepUp = true;
 let viewerHasPasskey = false;
 let busy = false;
@@ -24,7 +26,24 @@ function select(server) {
   selected = server;
   document.getElementById('remove-code').value = '';
   document.getElementById('remove-summary').textContent = server ? 'Remove ' + neutralize(server.name) + ' (' + address(server) + ')?' : '';
+  document.getElementById('remove-effect').textContent = server ? removalEffect(server) : '';
   updateRemoveControls();
+}
+
+// removalEffect says what a removal does. It ends nothing while names aren't
+// checked. Some signatures name no account: they are good for every account of a
+// host key, so they go on as long as one of those is listed.
+function removalEffect(server) {
+  const name = neutralize(server.name);
+  const keys = server.fingerprints || [];
+  const same = listed.filter((other) => other.name !== server.name && (other.fingerprints || []).some((key) => keys.includes(key)));
+  let text = 'Server names are not checked, so this ends nothing: its open requests and approvals stay, and it still gets signatures once a person approves. Deny or revoke them on the Pending page.';
+  if (checks) {
+    text = 'Its open requests and grants end within a second or so. It gets no more signatures' + (same.length ? ' that name its account' : '') + ', except to remove its gate.';
+  }
+  if (!same.length) return text;
+  return text + ' ' + same.map((other) => neutralize(other.name) + ' (' + neutralize(other.account) + ')').join(', ') +
+    (same.length === 1 ? ' is the same machine and stays' : ' are the same machine and stay') + ' on the list, so signatures that name no account still work for ' + name + '.';
 }
 
 function address(server) {
@@ -62,12 +81,14 @@ async function loadServers() {
     return false;
   }
   revision = result.data.revision;
+  checks = Boolean(result.data.checks);
+  listed = Array.isArray(result.data.servers) ? result.data.servers : [];
   stepUp = result.data.step_up !== false;
   viewerHasPasskey = Boolean(result.data.viewer_has_passkey);
-  document.getElementById('checks').textContent = result.data.checks
+  document.getElementById('checks').textContent = checks
     ? 'Server names are checked: only these servers get signatures.'
     : 'Server names are NOT checked: any server gets signatures once a person approves.';
-  renderServers(Array.isArray(result.data.servers) ? result.data.servers : []);
+  renderServers(listed);
   updateRemoveControls();
   return true;
 }
@@ -81,6 +102,7 @@ const refusals = {
 async function removeSelected(usePasskey) {
   if (busy || !selected) return;
   const name = selected.name;
+  const after = checks ? ' is removed. Its open approvals end within a second or so.' : ' is removed. Server names are not checked, so nothing else ended, and it still gets signatures once a person approves.';
   const codeBox = document.getElementById('remove-code');
   const body = {revision};
   if (stepUp && !usePasskey) {
@@ -114,7 +136,7 @@ async function removeSelected(usePasskey) {
     select(null);
     const loaded = await loadServers();
     if (result.ok) {
-      setStatus(neutralize(name) + ' is removed. Its open approvals end within a second or so.' + (loaded ? '' : ' The list could not be loaded.'), loaded ? 'ok' : 'error');
+      setStatus(neutralize(name) + after + (loaded ? '' : ' The list could not be loaded.'), loaded ? 'ok' : 'error');
     } else if (loaded) {
       setStatus(refusals[error] || 'Could not remove ' + neutralize(name) + '; check the list.', 'error');
     }
