@@ -22,6 +22,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/redact"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // This file is the work of the human-only `sshgate servers` command and of the
@@ -31,9 +32,6 @@ import (
 // each card it reads servers.json and the signer's list anew.
 
 const (
-	// hostKeyCommand shows the keys for which the gate accepts a signature. It
-	// is a read for the classifier, also of older gates.
-	hostKeyCommand = "grep -h . " + hostkey.DefaultHostKeyGlob
 	maxHostKeyText = 64 << 10
 	// enrollSlack is how long the signer may take to settle a card: to save the
 	// list after an approval, or to end a request that has expired.
@@ -324,7 +322,7 @@ func (c *enrollRun) readServers(ctx context.Context) bool {
 	}
 	c.tell("Reading the host keys of %s...", counted(len(unread), "server"))
 	probeEach(unread, func(h *enrollHost) {
-		out, exit, err := askGate(ctx, c.Runner.Phased, h.entry, hostKeyCommand, maxHostKeyText)
+		out, exit, err := askGate(ctx, c.Runner.Phased, h.entry, sigwire.HostKeysCommand, maxHostKeyText)
 		if err != nil {
 			h.cause = fmt.Sprintf("unreachable: %.200q", capability.BoundError(err.Error()))
 			return
@@ -341,8 +339,8 @@ func (c *enrollRun) readServers(ctx context.Context) bool {
 }
 
 // hostKeysFromOutput finds the fingerprints that a card can show in what
-// hostKeyCommand wrote, or says why there are none. stored is the host key that
-// the SSH handshake has shown.
+// sigwire.HostKeysCommand wrote, or says why there are none. stored is the host
+// key that the SSH handshake has shown.
 func hostKeysFromOutput(out []byte, stored string, exit int) (fingerprints []string, cause string) {
 	certified := false
 	for line := range bytes.Lines(out) {

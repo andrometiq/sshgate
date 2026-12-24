@@ -30,6 +30,7 @@ import (
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/redact/rules"
 	"github.com/karthikeyan5/sshgate/src/serverlist"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 // listSigner is a signer with a server list behind a real socket: the wire, the
@@ -527,7 +528,7 @@ func (f *enrollFleet) RunPhasedTo(_ context.Context, host, _ string, _ int, wire
 	show := f.shows[host]
 	f.reads++
 	f.mu.Unlock()
-	if wire != hostKeyCommand || stdin != nil || guard != nil || show == nil {
+	if wire != sigwire.HostKeysCommand || stdin != nil || guard != nil || show == nil {
 		f.t.Errorf("sent %q to %s, stdin %v", wire, host, stdin != nil)
 		return -1, errors.New("unexpected")
 	}

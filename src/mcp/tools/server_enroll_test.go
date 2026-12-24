@@ -29,6 +29,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/redact"
 	"github.com/karthikeyan5/sshgate/src/redact/rules"
 	"github.com/karthikeyan5/sshgate/src/serverlist"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 	"github.com/karthikeyan5/sshgate/src/xfer"
 )
 
@@ -74,8 +75,8 @@ func hostKeyLines(t *testing.T) map[string]string {
 // Every gate must run the command without a signature and leave the keys whole.
 func TestHostKeyReadIsARead(t *testing.T) {
 	t.Parallel()
-	if got := classify.Classify(hostKeyCommand); got != classify.KindRead {
-		t.Fatalf("%q is classified %v", hostKeyCommand, got)
+	if got := classify.Classify(sigwire.HostKeysCommand); got != classify.KindRead {
+		t.Fatalf("%q is classified %v", sigwire.HostKeysCommand, got)
 	}
 	if classify.Classify("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub") == classify.KindRead {
 		t.Error("ssh-keygen is a read now: a card could show what the server prints for its own console")
