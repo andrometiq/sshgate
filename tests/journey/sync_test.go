@@ -489,8 +489,9 @@ p.write_text(json.dumps(data))
 PY`)
 	r.telegramAdmin(t, "/policy", `{"policy":"approve_now"}`)
 	enrollment := r.operator(t, "SSHGATE_GATE_BIN=$HOME/src/SSHGate/bin/sshgate-gate-linux-amd64 sshgate add web1 user@target-a --accept-classifier-only")
-	if !strings.Contains(enrollment, "On the signer's list now: web1") {
-		t.Fatal("web1 was not enrolled")
+	// web2's card also enrolled web1, as read-only. That setting alone sends no card.
+	if !strings.Contains(enrollment, "web1 is already on the signer's list") {
+		t.Fatalf("web1 is not on the signer's list:\n%s", enrollment)
 	}
 	r.telegramAdmin(t, "/policy", `{"policy":"hold"}`)
 	// update_gate tests the candidate on the already enrolled second target.
