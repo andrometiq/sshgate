@@ -95,6 +95,30 @@ func TestTOFU_MismatchRefuses(t *testing.T) {
 	if !strings.Contains(err.Error(), "SHA256:") {
 		t.Errorf("err should include fingerprint: %v", err)
 	}
+	for _, key := range []sshlib.PublicKey{k1, k2} {
+		if !strings.Contains(err.Error(), sshpkg.Fingerprint(key)) {
+			t.Errorf("err lacks %s: %v", sshpkg.Fingerprint(key), err)
+		}
+	}
+	checkHostKeyAdvice(t, strings.TrimPrefix(err.Error(), "ssh: "), "example.com", khPath)
+}
+
+// checkHostKeyAdvice holds the order of the text: the warning, that a person
+// must act and not an agent, the check, and only then what to delete and where.
+func checkHostKeyAdvice(t *testing.T, text, host, path string) {
+	t.Helper()
+	at := 0
+	for i, part := range []string{
+		"host key mismatch (possible MITM)", "A person must check this, not an AI agent",
+		"on the server's own console", "Only if the new key is in the output",
+		"delete the lines for " + host + " from " + path, "run sshgate add again",
+	} {
+		next := strings.Index(text[at:], part)
+		if next < 0 || i == 0 && next != 0 {
+			t.Fatalf("%q is missing or out of order in: %s", part, text)
+		}
+		at += next
+	}
 }
 
 func TestTOFU_CreatesDirIfMissing(t *testing.T) {

@@ -326,7 +326,7 @@ func (c *enrollRun) readServers(ctx context.Context) bool {
 	probeEach(unread, func(h *enrollHost) {
 		out, exit, err := askGate(ctx, c.Runner.Phased, h.entry, hostKeyCommand, maxHostKeyText)
 		if err != nil {
-			h.cause = fmt.Sprintf("unreachable: %.200q", capability.BoundError(err.Error()))
+			h.cause = unreachableText(err)
 			return
 		}
 		var shown []string

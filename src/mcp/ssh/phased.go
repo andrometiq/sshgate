@@ -62,7 +62,7 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		return 0, &PhasedError{"failed_not_started", "pre_dial", "key load failed"}
 	}
 
-	var hostKeyChanged atomic.Bool
+	var hostKeyChanged atomic.Pointer[string]
 	tofu := TOFU(c.KnownHostsPath)
 	cfg := &ssh.ClientConfig{
 		User: user,
@@ -70,7 +70,8 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 			err := tofu(hostname, remote, key)
 			if errors.Is(err, ErrHostKeyChanged) {
-				hostKeyChanged.Store(true)
+				detail := HostKeyChangedDetail(err)
+				hostKeyChanged.Store(&detail)
 			}
 			return err
 		},
@@ -94,8 +95,8 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		_ = conn.Close()
-		if hostKeyChanged.Load() || errors.Is(err, ErrHostKeyChanged) {
-			return 0, &PhasedError{"failed_not_started", "handshake", "host key mismatch (possible MITM)"}
+		if detail := hostKeyChanged.Load(); detail != nil {
+			return 0, &PhasedError{"failed_not_started", "handshake", *detail}
 		}
 		return 0, &PhasedError{"failed_not_started", "handshake", "handshake failed"}
 	}

@@ -182,6 +182,7 @@ lines omit dates; tagged releases carry ISO dates.
 ### Fixed
 
 - **Servers with an SSH host certificate:** SSHGate now stores and compares the host key inside the certificate. Before, every connection after the first failed with `no authorities for hostname`.
+- **Changed host key:** the refusal now names both keys, the `known_hosts` file and the check that a person must make on the server's console before removing the old line.
 
 ### Upgrade & Compatibility
 

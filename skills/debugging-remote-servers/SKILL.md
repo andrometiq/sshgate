@@ -421,6 +421,11 @@ When a command does not run, `run` and `run_batch` return a structured
 | `stale_target` | Registry entry changed or became unreadable after the request was built | Check `sshgate.list_servers` (and `executed_ordinals`); confirm with a human before submitting a fresh request. |
 | `executor_unavailable` | Local `sshgate-executor` unavailable, untrusted, unsupported OS, or full | Run synchronously (omit `async`), collect finished jobs via `await_approvals` if full, or ask a human to check `sshgate.status` / `scripts/install-executor.sh`. |
 
+An SSH error `host key mismatch (possible MITM)` has no class: the server shows
+another host key than before. Stop and give the user the whole message. Checking
+the new key and removing the old line from `known_hosts` is theirs alone; never
+do either yourself.
+
 In `run_batch`, a denied or timed-out approval returns `denied: true`, no
 results and the `denial` object; nothing ran. A gate refusal of one write
 inside a batch that otherwise ran shows up in that command's stderr and the

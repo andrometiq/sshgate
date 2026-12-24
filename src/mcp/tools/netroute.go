@@ -141,7 +141,7 @@ func commandFreeSSHError(err error, wire string) error {
 	case strings.HasPrefix(msg, "ssh: dial "):
 		return phased("failed_not_started", "dial", "dial failed")
 	case errors.Is(err, sshpkg.ErrHostKeyChanged):
-		return phased("failed_not_started", "handshake", "host key mismatch (possible MITM)")
+		return phased("failed_not_started", "handshake", sshpkg.HostKeyChangedDetail(err))
 	case strings.HasPrefix(msg, "ssh: handshake: "):
 		return phased("failed_not_started", "handshake", "handshake failed")
 	case strings.HasPrefix(msg, "ssh: new session: "):

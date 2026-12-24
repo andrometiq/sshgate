@@ -1362,6 +1362,17 @@ lines. Fix the host or the pin, or delete the pin (or the leftover
 `jail-floor`) to make the host unpinned: reads then run in the jail where it
 works and classifier-only where it does not.
 
+**`host key mismatch (possible MITM)`.**
+The server shows another host key than the one SSHGate stored on first contact.
+Somebody may be posing as the server, so check this yourself and don't leave it
+to an AI agent. On the server's own console, not over SSH, run
+`grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -`. Go on only if the output
+has the new key that the message names, for example because the server was
+reinstalled: delete the lines for that server from `~/.config/sshgate/known_hosts`
+(a port other than 22 is written `[host]:port`), then run `sshgate add` again. If
+the alias is still registered, `sshgate revoke <alias>` prints how to remove it
+first.
+
 **`go build` fails with "cannot find module".**
 You're not in the SSHGate repo root. `cd` to the directory containing
 `go.mod` and re-run.
