@@ -27,10 +27,9 @@ const DefaultOutputCapBytes = 256 * 1024 // 262144
 //     is never split across the truncation point.
 //
 // This lives in the TOOLS layer and is applied only to the structured
-// run/run_batch stdout/stderr. It is deliberately never applied in
-// ssh.Client, whose shared run() also carries the update_gate binary
-// readback and the box→box transfer ciphertext envelope — capping either
-// would corrupt them.
+// run/run_batch stdout/stderr. ssh.Client bounds only the memory one stream
+// may take (sshpkg.MaxOutputBytes), so for a larger stream the total in the
+// marker is that of the kept part.
 func capOutput(s string, maxBytes int) (string, bool) {
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s, false

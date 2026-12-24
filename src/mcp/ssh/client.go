@@ -1,7 +1,6 @@
 package ssh
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +38,7 @@ type Client struct {
 // The remote command's stdout and stderr are returned independently;
 // exit is the remote exit status (0 on success, the remote's reported
 // exit code on failure, or -1 if the remote terminated by signal).
+// A stream over MaxOutputBytes comes back cut, with a marker (see output).
 //
 // Run honours ctx cancellation: the dial + handshake are bounded by
 // Timeout (the deadline is cleared once the handshake completes, so
@@ -148,9 +148,9 @@ func (c *Client) run(ctx context.Context, host, user string, port int, cmd strin
 	}
 	defer sess.Close()
 
-	var stdout, stderr bytes.Buffer
-	sess.Stdout = &stdout
-	sess.Stderr = &stderr
+	stdout, stderr := &output{limit: MaxOutputBytes}, &output{limit: MaxOutputBytes}
+	sess.Stdout = stdout
+	sess.Stderr = stderr
 	// Only update_gate uses this: stream the new gate binary on the session's
 	// channel stdin. sess.Run copies stdin into the channel for us, so a plain
 	// bytes.Reader is sufficient — no StdinPipe/goroutine needed. A nil stdin

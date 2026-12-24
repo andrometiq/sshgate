@@ -35,7 +35,8 @@ reads, or `reveal_needs_reason` for `reveal:true`).
 The tool also accepts optional inputs this slash command does not set on
 its own. Use them only when the user asks:
 - `max_output_bytes` — per-call cap on each of stdout and stderr. The
-  default is 262144 (256 KiB); `0` means no cap (`0` is refused when
+  default is 262144 (256 KiB); `0` means no cap up to 64 MiB, the most that is
+  kept of a stream (`0` is refused when
   `async:true`). A capped stream ends with
   `[...truncated <dropped> of <total> bytes]`.
 - `network` + `reason` — allow network access for one read on a jailed host

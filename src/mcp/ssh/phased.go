@@ -1,7 +1,6 @@
 package ssh
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -32,8 +31,8 @@ func (e *PhasedError) Error() string {
 // Known exits win over cancellation and stream I/O errors.
 // Timeout bounds only dial and handshake.
 func (c *Client) RunPhased(ctx context.Context, host, user string, port int, cmd string, stdin io.Reader, preStart func() error) ([]byte, []byte, int, error) {
-	var stdout, stderr bytes.Buffer
-	exit, err := c.RunPhasedTo(ctx, host, user, port, cmd, stdin, preStart, &stdout, &stderr)
+	stdout, stderr := &output{limit: MaxOutputBytes}, &output{limit: MaxOutputBytes}
+	exit, err := c.RunPhasedTo(ctx, host, user, port, cmd, stdin, preStart, stdout, stderr)
 	return stdout.Bytes(), stderr.Bytes(), exit, err
 }
 

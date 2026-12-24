@@ -92,7 +92,8 @@ on a read, so the call just hangs. Always bound reads with `-n`, `--since` or
 stderr at 256 KiB by default and add a truncation marker. Prefer a narrower
 read over a bigger cap. `max_output_bytes` overrides the cap for one call
 (`0` means unlimited; use it rarely, since the whole output enters your
-context).
+context). At most 64 MiB of a stream is ever kept; a line in the output says when
+more was dropped.
 
 ## Reads run in a kernel read jail
 
