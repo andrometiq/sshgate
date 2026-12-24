@@ -182,26 +182,33 @@ type rawKey struct {
 //
 // Anything else returns a non-nil error.
 func Load(path string) (*Keyset, Format, error) {
-	info, err := os.Stat(path)
+	data, err := readKeyFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, FormatAbsent, nil
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("keyset: stat %s: %w", path, err)
+		return nil, "", err
+	}
+	return Parse(data)
+}
+
+// readKeyFile reads a file that decides what a gate runs: a regular file that
+// neither its group nor others can write.
+func readKeyFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("keyset: stat %s: %w", path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("%w: %s is not a regular file", ErrBadFormat, path)
+		return nil, fmt.Errorf("%w: %s is not a regular file", ErrBadFormat, path)
 	}
 	if mode := info.Mode().Perm(); mode&0o022 != 0 {
-		return nil, "", fmt.Errorf("keyset: %s has insecure mode %#o (group/world write must be off)", path, mode)
+		return nil, fmt.Errorf("keyset: %s has insecure mode %#o (group/world write must be off)", path, mode)
 	}
 
 	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, FormatAbsent, nil
-	}
 	if err != nil {
-		return nil, "", fmt.Errorf("keyset: open %s: %w", path, err)
+		return nil, fmt.Errorf("keyset: open %s: %w", path, err)
 	}
 	defer f.Close()
 
@@ -209,23 +216,23 @@ func Load(path string) (*Keyset, Format, error) {
 	// between os.Stat and os.Open.
 	finfo, err := f.Stat()
 	if err != nil {
-		return nil, "", fmt.Errorf("keyset: fstat %s: %w", path, err)
+		return nil, fmt.Errorf("keyset: fstat %s: %w", path, err)
 	}
 	if !finfo.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("%w: %s is not a regular file", ErrBadFormat, path)
+		return nil, fmt.Errorf("%w: %s is not a regular file", ErrBadFormat, path)
 	}
 	if mode := finfo.Mode().Perm(); mode&0o022 != 0 {
-		return nil, "", fmt.Errorf("keyset: %s has insecure mode %#o (group/world write must be off)", path, mode)
+		return nil, fmt.Errorf("keyset: %s has insecure mode %#o (group/world write must be off)", path, mode)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(f, maxLoadReadBytes+1))
 	if err != nil {
-		return nil, "", fmt.Errorf("keyset: read %s: %w", path, err)
+		return nil, fmt.Errorf("keyset: read %s: %w", path, err)
 	}
 	if len(data) > maxLoadReadBytes {
-		return nil, "", fmt.Errorf("%w: %s exceeds maximum readable size", ErrBadFormat, path)
+		return nil, fmt.Errorf("%w: %s exceeds maximum readable size", ErrBadFormat, path)
 	}
-	return Parse(data)
+	return data, nil
 }
 
 // Parse detects and parses gate.pub bytes in order: PEM, exact 32-byte raw

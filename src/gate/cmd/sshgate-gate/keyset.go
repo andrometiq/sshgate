@@ -17,7 +17,7 @@ import (
 
 const keysetLockSuffix = ".lock"
 
-// replaceFile installs a new gate or a new key set. Only tests replace it, to
+// replaceFile installs a new gate, key set or lease.cut. Only tests replace it, to
 // stop a gate between its check and its write.
 var replaceFile = gate.AtomicReplace
 
@@ -158,7 +158,8 @@ type keysetStatus struct {
 	Keys   []keysetStatusKey `json:"keys"`
 	Ledger gate.LedgerStatus `json:"ledger"`
 	// Account is the login name; empty when sshd gave none.
-	Account string `json:"account"`
+	Account string      `json:"account"`
+	Lease   leaseStatus `json:"lease"`
 }
 
 type keysetStatusKey struct {
@@ -175,7 +176,7 @@ func runKeysetStatus(account string) int {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"error": "gate.pub cannot be loaded"})
 		return exitSoftware
 	}
-	status.Account = account
+	status.Account, status.Lease = account, readLeaseStatus()
 	if json.NewEncoder(os.Stdout).Encode(status) != nil {
 		return exitSoftware
 	}

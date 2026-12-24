@@ -184,6 +184,7 @@ func readSpecBase(pin pinState, requires, grant bool) confine.Spec {
 
 type readFlags struct {
 	netGrant, envelope, expectNet bool
+	lease                         readLease
 }
 
 var readAdmittedHook func(pinState)
@@ -191,7 +192,8 @@ var readAdmittedHook func(pinState)
 // execRead runs a command the classifier called a read, on the Tier-1 and
 // signed read paths alike. Signed writes and admin verbs never reach it.
 //
-// A damaged pin denies, and so does a daemon read whose admission fails.
+// An unsigned read first needs a lease, if this server demands one. A damaged
+// pin denies, and so does a daemon read whose admission fails.
 // Every other read attempts the jail; the attempt is the probe. A daemon read
 // runs its admitted client in its own narrower jail. A setup failure that
 // never reached the command is classified, and only an Absent jail on an
@@ -199,6 +201,13 @@ var readAdmittedHook func(pinState)
 // an unconfined run: classifier-only, or the shell-free client for a daemon
 // read. Nothing that may have reached the command is ever run again.
 func execRead(audit *gate.AuditLogger, cmd, approval string, reveal bool, flags readFlags) int {
+	if approval == "unsigned" {
+		if err := flags.lease.check(); err != nil {
+			logf("%v", err)
+			auditReadDenied(audit, cmd, "lease:refused", exitNoPermVal, flags)
+			return exitNoPermVal
+		}
+	}
 	if _, matched := lane2Parse(cmd); matched && (flags.netGrant || flags.expectNet) && !jailmut.On("P-G-NET-DAEMON-READ") {
 		logf("%s", sigwire.GateDenyNetDaemonRead)
 		auditReadDenied(audit, cmd, "net:daemon-read", exitNoPermVal, flags)
@@ -226,8 +235,8 @@ func execRead(audit *gate.AuditLogger, cmd, approval string, reveal bool, flags 
 	if !matched {
 		spec := readSpec(pin, requires, grant)
 		read := &gate.ReadAudit{Enforcement: "kernel", Profile: spec.Profile, Pinned: pin.valid, AcceptFS: spec.AcceptFS, RequiresConfinement: requires}
-		return routeRead(audit, cmd, approval, reveal, pin, requires, execPlan{netGrant: flags.netGrant, envelope: flags.envelope, confine: &spec, read: read},
-			execPlan{netGrant: flags.netGrant, envelope: flags.envelope, read: &gate.ReadAudit{Enforcement: "classifier", Net: true}})
+		return routeRead(audit, cmd, approval, reveal, pin, requires, execPlan{readFlags: flags, confine: &spec, read: read},
+			execPlan{readFlags: flags, read: &gate.ReadAudit{Enforcement: "classifier", Net: true}})
 	}
 	if refusal != "" {
 		logf("daemon read refused: %s; nothing ran", refusal)
@@ -239,8 +248,8 @@ func execRead(audit *gate.AuditLogger, cmd, approval string, reveal bool, flags 
 	}
 	spec := lane2Spec(pin, requires, &plan)
 	read := &gate.ReadAudit{Enforcement: "daemon-read", Profile: spec.Profile, Pinned: pin.valid, AcceptFS: spec.AcceptFS, RequiresConfinement: requires}
-	return routeRead(audit, cmd, approval, reveal, pin, requires, execPlan{netGrant: flags.netGrant, envelope: flags.envelope, confine: &spec, lane2: plan.argv, execPath: plan.binary.path, read: read},
-		execPlan{netGrant: flags.netGrant, envelope: flags.envelope, argv: plan.argv, execPath: plan.binary.path, read: &gate.ReadAudit{Enforcement: "daemon-read", Net: true}})
+	return routeRead(audit, cmd, approval, reveal, pin, requires, execPlan{readFlags: flags, confine: &spec, lane2: plan.argv, execPath: plan.binary.path, read: read},
+		execPlan{readFlags: flags, argv: plan.argv, execPath: plan.binary.path, read: &gate.ReadAudit{Enforcement: "daemon-read", Net: true}})
 }
 
 // lane2AfterAdmitHook runs, in tests only, between a daemon read's admission
@@ -252,12 +261,16 @@ var lane2AfterAdmitHook func(*lane2Execution)
 // read ran there, the session ended, it is denied, or it falls back once to
 // the unconfined fallback plan, which never reached the command before.
 func routeRead(audit *gate.AuditLogger, cmd, approval string, reveal bool, pin pinState, requires bool, jailed, fallback execPlan) int {
-	flags := readFlags{netGrant: jailed.netGrant, envelope: jailed.envelope}
+	flags := jailed.readFlags
 	rc, res, setupErr := execAndAudit(audit, cmd, "read", approval, reveal, jailed)
 	route := routeAttempt(pin.valid, requires, res, setupErr)
 	switch {
 	case route.kernel:
 		return rc
+	case flags.lease.ended(res):
+		logf(sigwire.GateLeaseEnded)
+		auditReadDenied(audit, cmd, "lease:ended", exitNoPermVal, flags, res.Transport)
+		return exitNoPermVal
 	case route.cancelled:
 		auditReadDenied(audit, cmd, route.reason, exitCancelled, flags, res.Transport)
 		return exitCancelled

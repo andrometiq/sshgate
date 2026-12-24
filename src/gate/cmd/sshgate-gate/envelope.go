@@ -52,8 +52,8 @@ func (e envelope) String() string {
 
 var envelopeParsedHook func()
 
-func runEnvelope(audit *gate.AuditLogger, raw string) int {
-	flags := readFlags{envelope: true}
+func runEnvelope(audit *gate.AuditLogger, raw, lease string) int {
+	flags := readFlags{envelope: true, lease: readLease{line: raw, lease: lease}}
 	env, err := parseEnvelope(raw)
 	if err != nil {
 		logf("%s", sigwire.GateDenyBadEnvelope)
