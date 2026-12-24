@@ -82,6 +82,9 @@ type CommandResult struct {
 	// Error carries transport or execution error context on an attempted row
 	// when SSH failed before producing a normal exit status (ExitCode is -1).
 	Error string `json:"error,omitempty" jsonschema:"transport or execution error context on an attempted row when execution failed before a normal exit status"`
+	// SignatureRefused tells the text summary that this exit 65 is the gate's
+	// refusal and not the command's own exit status.
+	SignatureRefused bool `json:"-"`
 }
 
 // RunBatchOutput is the structured result returned to the MCP client.
@@ -334,6 +337,7 @@ func (r *Runner) runBatchSync(ctx context.Context, in RunBatchInput, entry regis
 		if d == nil && kinds[i] == classify.KindRead && step.Result.ExitCode != nil {
 			d = readJailDenialWithDiagnostic(cr.ExitCode, step.Result.Stderr)
 		}
+		cr.SignatureRefused = step.Outcome.VerdictClass == VerdictBadSignature
 		if note != "" {
 			cr.Stderr = appendNote(cr.Stderr, note)
 		}

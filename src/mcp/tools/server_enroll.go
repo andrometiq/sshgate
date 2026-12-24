@@ -324,7 +324,7 @@ func (c *enrollRun) readServers(ctx context.Context) bool {
 	probeEach(unread, func(h *enrollHost) {
 		out, exit, err := askGate(ctx, c.Runner.Phased, h.entry, sigwire.HostKeysCommand, maxHostKeyText)
 		if err != nil {
-			h.cause = fmt.Sprintf("unreachable: %.200q", capability.BoundError(err.Error()))
+			h.cause = unreachableText(err)
 			return
 		}
 		var shown []string
@@ -371,7 +371,7 @@ func hostKeysFromOutput(out []byte, stored string, exit int) (fingerprints []str
 	case len(fingerprints) == 0:
 		return nil, fmt.Sprintf("it showed no host key (exit %d)", exit)
 	case !slices.Contains(fingerprints, stored):
-		return nil, "it doesn't show the host key that this machine knows it by. Signed commands fail there too"
+		return nil, "it doesn't show the host key that this machine knows it by. Signed commands fail there too. If its sshd uses a HostKey from another folder, copy that .pub file to /etc/ssh/ssh_host_extra_key.pub on its own console"
 	case len(fingerprints) > ap.MaxServerKeys:
 		return nil, fmt.Sprintf("it has more than %d host keys", ap.MaxServerKeys)
 	}
@@ -1080,6 +1080,10 @@ func EnrollAddedServer(ctx context.Context, ceremony ServersCeremony, added Adde
 		case strings.HasSuffix(cause, command+" "+h.name):
 		case h.state.ListedAs != "" || len(h.claims) > 0: // by its own name it would be renamed
 			c.tell("To enroll it later: %s", command)
+		case added.BoxPub != "" && c.keepsKeys && c.on && !h.state.Listed:
+			// The signer may still have the keys of an earlier install, and the card
+			// of servers enroll would show those.
+			c.tell("To enroll it later, run the xfer-register command below: its card has the new transfer keys")
 		default:
 			c.tell("To enroll it later: %s %s", command, h.name)
 		}

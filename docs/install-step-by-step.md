@@ -975,7 +975,9 @@ transfers are refused.
    `sshgate xfer-register <alias> ...` and `sshgate xfer-rotate <alias>` ask the
    signer before anything changes on the server. If checks are on and the server
    isn't on the list, they ask for its enrollment card, with the new transfer
-   keys on it. To rotate the keys of another account of that machine, add its
+   keys on it. If the card of `sshgate add` expires, run the `xfer-register`
+   command that it printed, not `servers enroll`: the signer may still have older
+   transfer keys of that server, and that card would show them. To rotate the keys of another account of that machine, add its
    login under its own name first.
 
    To remove a server from the signer's list, use `/servers` in Telegram on a
@@ -1362,6 +1364,27 @@ confined). Nothing ran, unless the line says the read may have started
 lines. Fix the host or the pin, or delete the pin (or the leftover
 `jail-floor`) to make the host unpinned: reads then run in the jail where it
 works and classifier-only where it does not.
+
+**`host key mismatch (possible MITM)`.**
+The server shows another host key than the one SSHGate stored on first contact.
+Somebody may be posing as the server, so check this yourself and don't leave it
+to an AI agent. On the server's own console, not over SSH, run
+`grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf -`. Go on only if the output
+has the new key that the message names, for example because the server was
+reinstalled: delete the lines for that server from `~/.config/sshgate/known_hosts`
+(a port other than 22 is written `[host]:port`), then run `sshgate add` again. If
+the alias is still registered, `sshgate revoke <alias>` prints how to remove it
+first.
+
+**`sshgate add` says that the gate would refuse every write.**
+The gate finds the server's host keys only in `/etc/ssh/ssh_host_*.pub`, and
+sshd showed a key that is not there, usually because of a `HostKey` line for
+another folder in its configuration. Nothing was changed on the server. On its
+own console, list the keys that sshd uses with `sudo sshd -T | grep -i '^hostkey '`
+and compare them (`ssh-keygen -lf <file>.pub`) with the key in the message. If
+one is the same, copy its `.pub` file to `/etc/ssh/ssh_host_extra_key.pub` and run
+`sshgate add` again. If none is, another machine may have answered: don't add it.
+With `--read-only` a server is added without this check, as it takes no writes.
 
 **`go build` fails with "cannot find module".**
 You're not in the SSHGate repo root. `cd` to the directory containing

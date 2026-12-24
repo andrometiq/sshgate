@@ -1,7 +1,6 @@
 package ssh
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -32,8 +31,8 @@ func (e *PhasedError) Error() string {
 // Known exits win over cancellation and stream I/O errors.
 // Timeout bounds only dial and handshake.
 func (c *Client) RunPhased(ctx context.Context, host, user string, port int, cmd string, stdin io.Reader, preStart func() error) ([]byte, []byte, int, error) {
-	var stdout, stderr bytes.Buffer
-	exit, err := c.RunPhasedTo(ctx, host, user, port, cmd, stdin, preStart, &stdout, &stderr)
+	stdout, stderr := &output{limit: MaxOutputBytes}, &output{limit: MaxOutputBytes}
+	exit, err := c.RunPhasedTo(ctx, host, user, port, cmd, stdin, preStart, stdout, stderr)
 	return stdout.Bytes(), stderr.Bytes(), exit, err
 }
 
@@ -62,7 +61,7 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		return 0, &PhasedError{"failed_not_started", "pre_dial", "key load failed"}
 	}
 
-	var hostKeyChanged atomic.Bool
+	var hostKeyChanged atomic.Pointer[string]
 	tofu := TOFU(c.KnownHostsPath)
 	cfg := &ssh.ClientConfig{
 		User: user,
@@ -70,7 +69,8 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 			err := tofu(hostname, remote, key)
 			if errors.Is(err, ErrHostKeyChanged) {
-				hostKeyChanged.Store(true)
+				detail := HostKeyChangedDetail(err)
+				hostKeyChanged.Store(&detail)
 			}
 			return err
 		},
@@ -94,8 +94,8 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		_ = conn.Close()
-		if hostKeyChanged.Load() || errors.Is(err, ErrHostKeyChanged) {
-			return 0, &PhasedError{"failed_not_started", "handshake", "host key mismatch (possible MITM)"}
+		if detail := hostKeyChanged.Load(); detail != nil {
+			return 0, &PhasedError{"failed_not_started", "handshake", *detail}
 		}
 		return 0, &PhasedError{"failed_not_started", "handshake", "handshake failed"}
 	}

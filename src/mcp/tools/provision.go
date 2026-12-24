@@ -17,9 +17,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/karthikeyan5/sshgate/src/hostkey"
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 	"github.com/karthikeyan5/sshgate/src/xfer"
 )
 
@@ -405,6 +407,9 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 		if err == nil {
 			err = refuseRetiredStagedKey(ctx, cfg.SigningKeys, gatePubBytes)
 		}
+		if err == nil {
+			err = refuseUnknownHostKey(ctx, bootSess, hostFingerprint)
+		}
 		if err != nil {
 			if relErr := releaseRemoteOwnership(ctx, bootSess, own, true); relErr != nil {
 				return ProvisionOutput{}, fmt.Errorf("%w (also failed to release unused lock: %v)", err, relErr)
@@ -567,6 +572,27 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 		PolicyNote:             policyNote,
 		CleanupPending:         cleanupPending,
 	}, nil
+}
+
+// refuseUnknownHostKey refuses a server whose gate could not find the host key
+// that it showed in the handshake: a signature names that key, so the gate would
+// refuse every write. A read-only server needs no such check.
+func refuseUnknownHostKey(ctx context.Context, sess bootstrapSession, fingerprint string) error {
+	out, _, err := sess.Run(ctx, sigwire.HostKeysCommand)
+	if exit := (*RemoteExitError)(nil); err != nil && !errors.As(err, &exit) {
+		return fmt.Errorf("read the server's host keys: %w", err)
+	}
+	for line := range bytes.Lines(out) {
+		if key, _, _, _, err := ssh.ParseAuthorizedKey(line); err == nil && hostkey.Fingerprint(key) == fingerprint {
+			return nil
+		}
+	}
+	return fmt.Errorf("the server's gate would refuse every write, so nothing was changed on the server: it finds its host keys only in %[1]s, "+
+		"and %[2]s, the key that the server has shown, is not there. On the server's own console, list the keys that sshd uses: "+
+		"sudo sshd -T | grep -i '^hostkey '. If one of them is that key (ssh-keygen -lf <file>.pub), copy its .pub file to "+
+		"/etc/ssh/ssh_host_extra_key.pub and run sshgate add again. If none is, another machine may have answered in its place: don't add it. "+
+		"For reads only, add it with --read-only. If you stop here, remove the SSHGate line from ~/.ssh/authorized_keys: it still opens a full shell",
+		hostkey.DefaultHostKeyGlob, fingerprint)
 }
 
 func completeLiveGateRecovery(

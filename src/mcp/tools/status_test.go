@@ -97,9 +97,9 @@ func TestStatus_SignerReachable(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &tools.Runner{
-		Servers:           r,
-		Sign:              &fakeSign{},
-		SSH:               newTrackingSSH(),
+		Servers:        r,
+		Sign:           &fakeSign{},
+		SSH:            newTrackingSSH(),
 		SignerSockPath: sockPath,
 	}
 
@@ -129,9 +129,9 @@ func TestStatus_SignerMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &tools.Runner{
-		Servers:           r,
-		Sign:              &fakeSign{},
-		SSH:               newTrackingSSH(),
+		Servers:        r,
+		Sign:           &fakeSign{},
+		SSH:            newTrackingSSH(),
 		SignerSockPath: filepath.Join(dir, "missing.sock"),
 	}
 
@@ -171,9 +171,9 @@ func TestStatus_MixedServerReachability(t *testing.T) {
 	ssh.setErr("dead.example.com", fmt.Errorf("dial: connection refused"))
 
 	runner := &tools.Runner{
-		Servers:           r,
-		Sign:              &fakeSign{},
-		SSH:               ssh,
+		Servers:        r,
+		Sign:           &fakeSign{},
+		SSH:            ssh,
 		SignerSockPath: sockPath,
 	}
 
@@ -228,9 +228,9 @@ func TestStatus_ProbeWithoutGateOKMarkedUnreachable(t *testing.T) {
 	// Probe returns success but body is not SSHGATE_OK — treat as unreachable.
 	ssh.setOK("h1.example.com", "hello world\n")
 	runner := &tools.Runner{
-		Servers:           r,
-		Sign:              &fakeSign{},
-		SSH:               ssh,
+		Servers:        r,
+		Sign:           &fakeSign{},
+		SSH:            ssh,
 		SignerSockPath: sockPath,
 	}
 	out, err := runner.Status(context.Background(), tools.StatusInput{})

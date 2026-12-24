@@ -92,7 +92,8 @@ on a read, so the call just hangs. Always bound reads with `-n`, `--since` or
 stderr at 256 KiB by default and add a truncation marker. Prefer a narrower
 read over a bigger cap. `max_output_bytes` overrides the cap for one call
 (`0` means unlimited; use it rarely, since the whole output enters your
-context).
+context). At most 64 MiB of a stream is ever kept; a line in the output says when
+more was dropped.
 
 ## Reads run in a kernel read jail
 
@@ -393,7 +394,7 @@ When a command does not run, `run` and `run_batch` return a structured
 | `verdict_unknown` | Approval outcome could not be confirmed (v2 reconcile lost or v1 `run(network:true)` / reveal+network undelivered) | Don't auto-retry. Check `sshgate.status` and ask the user what they tapped. |
 | `expired_unexecuted` | Step's signature window closed before dispatch | Don't re-run blindly (`stop_do_not_retry`); check `executed_ordinals` first so earlier writes aren't duplicated. |
 | `execution_indeterminate` | Action may have run (`indeterminate`) | Don't re-run. Ask a human to check the host (`sshgate.status`, and for revoke the registry). |
-| `bad_signature` | Exit 65: signature expired or invalid (clock skew, stale approval) | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. If it comes back, check the clocks; the server may also not accept the signer's current key: ask the user to run `sshgate keyset init` (v0.4, unreleased). |
+| `bad_signature` | Exit 65 with the gate's own refusal as the only output (`gate: signature …`): expired or invalid (clock skew, stale approval). Any other exit 65 comes without a denial: it is the command's own exit status, so the command ran; don't retry it | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. If it comes back, check the clocks; the server may also not accept the signer's current key: ask the user to run `sshgate keyset init` (v0.4, unreleased). |
 | `signature_already_used` | Exit 65: the gate had already seen this signature, or its record of used signatures was reset after signing (v0.4, unreleased) | Don't retry: the command may already have run. Check the host with a read and ask the user. |
 | `signer_key_not_accepted` | Exit 65: the server does not accept the signer's current key, usually after the signing key was replaced (v0.4, unreleased) | Don't retry. Ask the user to run `sshgate keyset init`; never run `sshgate keyset` yourself. |
 | `account_mismatch` | The server calls the login account by another name than SSHGate has registered, or doesn't name it. Found before the tap (nothing was submitted), or by the gate (exit 65) (v0.4, unreleased) | Don't retry. Give the user the remedy in the denial. It is usually: remove the alias from `servers.json` and run `sshgate add` with the server's own name for the account (`id -un` shows it). |
@@ -406,7 +407,7 @@ When a command does not run, `run` and `run_batch` return a structured
 | `no_signer_configured` | No signer installed yet | The user runs `/sshgate:setup`. |
 | `signer_permission` | The signer runs, but this session isn't in the `sshgatesigner` group yet (normal right after the first setup) | Stop. The user logs out and back in, restarts Claude Code fully and runs `/mcp`. The daemon is not dead. |
 | `signer_unreachable` | The signer socket exists but doesn't answer | Stop. The user checks `systemctl status sshgate-signer-telegram` and `journalctl -u sshgate-signer-telegram -n 50`. |
-| `signer_incompatible` | Signer answered in an incompatible format (older pre-v0.2 signer or mismatched signed legs) | Don't retry. Check `sshgate.status`; a human upgrades the signer before the MCP. |
+| `signer_incompatible` | The signer does not serve this request: a hosted signer takes no reveals, transfers or standing grants, a local one no transfer without registered transfer keys, and an older one no v0.4 request. Or it answered in an incompatible format | Don't retry. Follow the denial: its `summary` and `how_to` name the cause for this kind of request. |
 | `reason_required` | Approval-gated call missing a valid one-line `reason` (1–500 bytes) | Resend with a clear one-line `reason`. |
 | `reveal_needs_reason` | `reveal=true` without a reason | Resend with a real reason. |
 | `network_needs_reason` | `network=true` without a valid one-line `reason` | Resend `run` with `network=true` and a one-line `reason`. |
@@ -420,6 +421,11 @@ When a command does not run, `run` and `run_batch` return a structured
 | `approval_canceled` | A person canceled or revoked the request before it ran, or changed the signer's server list (v0.4, unreleased) | Don't resubmit; ask the user. |
 | `stale_target` | Registry entry changed or became unreadable after the request was built | Check `sshgate.list_servers` (and `executed_ordinals`); confirm with a human before submitting a fresh request. |
 | `executor_unavailable` | Local `sshgate-executor` unavailable, untrusted, unsupported OS, or full | Run synchronously (omit `async`), collect finished jobs via `await_approvals` if full, or ask a human to check `sshgate.status` / `scripts/install-executor.sh`. |
+
+An SSH error `host key mismatch (possible MITM)` has no class: the server shows
+another host key than before. Stop and give the user the whole message. Checking
+the new key and removing the old line from `known_hosts` is theirs alone; never
+do either yourself.
 
 In `run_batch`, a denied or timed-out approval returns `denied: true`, no
 results and the `denial` object; nothing ran. A gate refusal of one write

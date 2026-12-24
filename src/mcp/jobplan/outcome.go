@@ -4,6 +4,7 @@ package jobplan
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -174,6 +175,31 @@ func reusedAnnotation(kind StepKind) string {
 	}
 }
 
+// signatureRefusals start the gate's other refusals of a signature
+// (src/gate/errors.go), which one fresh signature can change.
+var signatureRefusals = []string{
+	"bad signed-command format",
+	"signature verification failed",
+	"signature expired",
+	"signature not yet valid",
+	"signature validity window too long",
+	"signed payload has empty cmd",
+	"signed payload host-key binding does not match this gate",
+	"signing context or key role not permitted",
+	sigwire.GateNetUnsupported,
+}
+
+// SignatureRefused reports whether an exit 65 is the gate's refusal of the
+// signature, not the exit status of the signed command: a refusal is one line
+// of the gate, and there is no other output. Any doubt is a no, because the
+// caller advises a retry on a yes. A command that forges the line gains only a
+// second request, which needs its own approval.
+func SignatureRefused(exit int, stdout, stderr string) bool {
+	text, ok := strings.CutPrefix(strings.TrimSuffix(stderr, "\n"), "gate: ")
+	return exit == 65 && ok && stdout == "" && !strings.Contains(text, "\n") &&
+		slices.ContainsFunc(signatureRefusals, func(refusal string) bool { return strings.HasPrefix(text, refusal) })
+}
+
 // StepOutcome never uses stderr as evidence that a signed step did not run.
 // EarlierExecuted limits signature retry advice to the first executed step.
 func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outcome {
@@ -228,7 +254,7 @@ func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outco
 	}
 	switch kind {
 	case SignedWrite, SignedReveal:
-		if exit == 65 || exit == 77 {
+		if exit == 77 || SignatureRefused(exit, string(phased.Stdout), stderr) {
 			outcome.Annotation = "gate refused (signature)"
 			outcome.VerdictClass = "bad_signature"
 			if exit == 77 {

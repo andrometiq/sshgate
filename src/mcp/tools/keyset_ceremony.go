@@ -23,6 +23,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
+	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -333,6 +334,15 @@ func (a *gateAnswer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// unreachableText says why a server gave no answer. The text about a changed
+// host key stays whole, as its next step comes last.
+func unreachableText(err error) string {
+	if sshpkg.IsHostKeyChanged(err) {
+		return fmt.Sprintf("unreachable: %q", err.Error())
+	}
+	return fmt.Sprintf("unreachable: %.200q", capability.BoundError(err.Error()))
+}
+
 // classifyKeyset sets h's class from its answer; the first class that fits
 // wins. Nothing the server wrote is printed but an SSH error, quoted, and a
 // valid account name.
@@ -352,7 +362,7 @@ func (c *keysetRun) classifyKeyset(h *keysetHost, stdout []byte, exit int, err e
 	unreadable := fmt.Sprintf("unreachable: its gate gave no usable answer (exit %d)", exit)
 	switch {
 	case err != nil:
-		is(keysetUnreachable, fmt.Sprintf("unreachable: %.200q", capability.BoundError(err.Error())))
+		is(keysetUnreachable, unreachableText(err))
 		return
 	case exit == 77:
 		is(keysetOldGate, "gate is older than v0.4: update it first (sshgate.update_gate)")

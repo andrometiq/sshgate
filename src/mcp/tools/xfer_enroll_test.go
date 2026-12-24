@@ -181,3 +181,54 @@ func TestXferRegisterUnlistedEnrolls(t *testing.T) {
 	}
 	wantTexts(t, f.out.String(), []string{"Nothing from this card was saved: it was declined."})
 }
+
+// A revoked server is added again with new transfer keys, and nobody answers
+// the card of `sshgate add`. The signer still has the old pair, and a card of
+// `servers enroll` can only show that one: the command that `sshgate add` names
+// must bring the new pair, whether or not somebody approves the other card.
+func TestAddedAgainAfterRevokeWithALapsedCard(t *testing.T) {
+	t.Parallel()
+	old, fresh := ownKeys("before the revoke"), ownKeys("web-1")
+	slot := serverlist.XferSlot{Fingerprint: madeFingerprint("web-1"), Account: "deploy"}
+	for _, between := range []string{"", "declined", "approved"} {
+		f := newEnrollFleet(t, fleetHosts("web-1", "db")...)
+		f.signer.has(true, listedAs("web-1", "deploy", "web-1"), listedAs("db", "deploy", "db"))
+		f.signer.keep("web-1", "deploy", "web-1", old)
+		f.signer.drop("web-1") // the person who revoked it took it off the list
+
+		f.signer.person = func(int, ap.EnrollServers) cardVerdict { return ignoreCard }
+		ending, out := f.add(fresh)
+		if ending != AddedNotDone || f.signer.cards[0].Servers[0].BoxPub != fresh.BoxPub {
+			t.Fatalf("add: ending %d, cards %+v:\n%s", ending, f.signer.cards, out)
+		}
+		if strings.Contains(out, "servers enroll web-1") || !strings.Contains(out, "To enroll it later, run the xfer-register command below") {
+			t.Errorf("MUTATION-EFFECT lapsed-card-advice: add names the command whose card has the old keys:\n%s", out)
+		}
+		if between != "" {
+			f.signer.person = func(int, ap.EnrollServers) cardVerdict {
+				return map[string]cardVerdict{"declined": declineCard, "approved": approveCard}[between]
+			}
+			f.run("enroll", "web-1")
+			if effect := f.signer.cards[1].Servers[0].Effect; effect.UsesBoxPub != old.BoxPub {
+				t.Errorf("servers enroll, %s: %+v; want the pair that the signer has", between, effect)
+			}
+		}
+		f.signer.person = nil
+		route, err := f.plan("web-1", "")
+		if err != nil {
+			t.Fatalf("%q: xfer-register is refused: %v", between, err)
+		}
+		if between == "approved" { // on the list now, so a registration will do
+			if route.Enroll != nil || route.Listed != "web-1" || route.Account != "deploy" {
+				t.Errorf("approved: %+v", route)
+			}
+			continue
+		}
+		if route.Enroll == nil || !route.Enroll(context.Background(), fresh.BoxPub, fresh.IDPub) {
+			t.Fatalf("%q: no card was saved:\n%s", between, &f.out)
+		}
+		if got := f.signer.xfer[slot]; got.BoxPub != fresh.BoxPub || got.IDPub != fresh.IDPub || f.signer.names() != "db web-1" {
+			t.Errorf("%q: the signer keeps %+v, list %q; want the new pair", between, got, f.signer.names())
+		}
+	}
+}

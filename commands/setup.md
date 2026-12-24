@@ -226,7 +226,7 @@ Use `AskUserQuestion` with:
 Options:
 
 1. `"Verify"` / `"Re-check on-disk state, confirm sshgate-signer-telegram is active and the Telegram link works."`
-2. `"Upgrade from 0.1.x"` / `"Signer-first upgrade to v0.2.0 (rebuild binaries, update signer daemon first, relaunch client, then update remote gates)."`
+2. `"Upgrade from 0.1.x"` / `"Signer-first upgrade to the newest release (rebuild binaries, update signer daemon first, relaunch client, then update remote gates)."`
 3. `"Reconfigure Telegram"` / `"Re-prompt for the bot token and/or allowed_user_id. Useful if you rotated the bot."`
 4. `"Hosted server signer status"` / `"Tier 3 is not release-ready; open the hosted signer guide for current engineering status."`
 
@@ -234,7 +234,7 @@ Branch on the answer:
 
 - Verify → run **Verify flow**.
 - Upgrade from 0.1.x → print the signer-first upgrade sequence verbatim and walk through it step by step (do not upgrade `sshgate-mcp` before `sshgate-signer-telegram`):
-  1. `cd "$CLONE" && git pull && make install-local` (builds v0.2.0 binaries and stages the verified `dist/gate` binary).
+  1. `cd "$CLONE" && git fetch --tags && git checkout "$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- - | head -n 1)" && make install-local` (builds the newest release and stages its verified `dist/gate` binary; `git pull` would build unreleased code that may not work with that gate).
   2. In a separate terminal: `sudo "$CLONE/scripts/install.sh"` (upgrades and restarts `sshgate-signer-telegram` first; preserves keys, config, and token).
   3. If 0.1.x was linked to a Telegram group chat, open a **private DM** with the bot and send `/start` (v2 approvals require the allowed user's private chat).
   4. Fully quit and relaunch Claude Code so it spawns the updated `sshgate-mcp`, then run `/sshgate:status`.

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 )
 
 var reuseLines = map[string]string{
@@ -127,5 +128,19 @@ func TestCaptureFindsTheReuseLineInAnyChunking(t *testing.T) {
 	_, _ = plain.Write([]byte("gate: signature expired\n"))
 	if body, _ := plain.finish(); !bytes.Equal(plain.outcomeBytes(body), body) {
 		t.Error("a stream without the line lost its bytes")
+	}
+}
+
+// A sync job has no budget; a server that sends without end still fills only a
+// bounded part of memory.
+func TestCaptureWithoutABudgetIsBounded(t *testing.T) {
+	t.Parallel()
+	c := newCapture(0, nil)
+	chunk := bytes.Repeat([]byte("x"), 1<<20)
+	for range gatessh.MaxOutputBytes/len(chunk) + 1 {
+		_, _ = c.Write(chunk)
+	}
+	if body, truncated := c.finish(); len(body) != gatessh.MaxOutputBytes || !truncated || !bytes.HasSuffix(body, []byte("[...truncated]")) {
+		t.Errorf("MUTATION-EFFECT capture-unbounded: kept %d bytes, truncated %v; want %d with a marker", len(body), truncated, gatessh.MaxOutputBytes)
 	}
 }

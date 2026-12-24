@@ -227,7 +227,7 @@ func TestProvision_ReadOnlyHappyPath(t *testing.T) {
 	if !out.ReadOnlyMode {
 		t.Error("ReadOnlyMode = false; want true for tier-1")
 	}
-	if out.Fingerprint != "SHA256:ro" {
+	if out.Fingerprint != madeFingerprint("SHA256:ro") {
 		t.Errorf("Fingerprint = %q; want the captured dial fingerprint", out.Fingerprint)
 	}
 	if !out.VerifiedOK {
@@ -264,7 +264,7 @@ func TestProvision_ReadOnlyHappyPath(t *testing.T) {
 		t.Error("registry missing tier-1 alias")
 	} else if !e.ReadOnly {
 		t.Error("registry entry not marked read-only for tier-1 add")
-	} else if e.Fingerprint != "SHA256:ro" {
+	} else if e.Fingerprint != madeFingerprint("SHA256:ro") {
 		t.Errorf("registry entry Fingerprint = %q; want the pinned dial fingerprint SHA256:ro", e.Fingerprint)
 	} else if e.HostCapability == nil || !e.HostCapability.Pinned {
 		t.Errorf("registry entry missing pinned HostCapability: %+v", e.HostCapability)
@@ -340,10 +340,10 @@ func TestProvision_WriteHappyPath(t *testing.T) {
 		t.Error("registry entry marked read-only for a tier-2 add")
 	} else if e.Port != 2222 || e.User != "deploy" || e.Host != "h.example.com" {
 		t.Errorf("registry entry fields wrong: %+v", e)
-	} else if e.Fingerprint != "SHA256:rw" {
+	} else if e.Fingerprint != madeFingerprint("SHA256:rw") {
 		t.Errorf("registry entry Fingerprint = %q; want the pinned dial fingerprint SHA256:rw", e.Fingerprint)
 	}
-	if out.Fingerprint != "SHA256:rw" {
+	if out.Fingerprint != madeFingerprint("SHA256:rw") {
 		t.Errorf("output Fingerprint = %q; want SHA256:rw", out.Fingerprint)
 	}
 }
@@ -504,10 +504,10 @@ func TestProvision_ProbeIdempotent_GateAnswers(t *testing.T) {
 	}
 	if e, ok := reg.Get("readd"); !ok {
 		t.Error("registry missing alias after probe-idempotent re-run")
-	} else if e.Fingerprint != "SHA256:probeidem" {
+	} else if e.Fingerprint != madeFingerprint("SHA256:probeidem") {
 		t.Errorf("registry entry Fingerprint = %q; want the pinned dial fingerprint SHA256:probeidem", e.Fingerprint)
 	}
-	if out.Fingerprint != "SHA256:probeidem" {
+	if out.Fingerprint != madeFingerprint("SHA256:probeidem") {
 		t.Errorf("output Fingerprint = %q; want SHA256:probeidem", out.Fingerprint)
 	}
 }

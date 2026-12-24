@@ -479,7 +479,15 @@ func TestRunPhasedPreDispatchFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, _, err = s2.client.RunPhased(context.Background(), "127.0.0.1", "tester", s2.port, phasedWire, nil, func() error { return nil })
-	checkPhasedError(t, err, "failed_not_started", "handshake", "host key mismatch (possible MITM)")
+	var phased *sshpkg.PhasedError
+	if !errors.As(err, &phased) {
+		t.Fatalf("error = %v; want a PhasedError", err)
+	}
+	checkPhasedError(t, err, "failed_not_started", "handshake", phased.Detail)
+	checkHostKeyAdvice(t, phased.Detail, fmt.Sprintf("[127.0.0.1]:%d", s2.port), s2.client.KnownHostsPath)
+	if !sshpkg.IsHostKeyChanged(err) {
+		t.Error("IsHostKeyChanged = false for the phased error")
+	}
 }
 
 func FuzzRunPhasedMissingGuard(f *testing.F) {

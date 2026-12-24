@@ -106,9 +106,13 @@ func TestGateDenyNoteFor(t *testing.T) {
 		},
 		{
 			name:       "write exit 65 -> bad/expired-sig note",
-			r:          tools.CommandResult{Kind: "write", ExitCode: 65},
+			r:          tools.CommandResult{Kind: "write", ExitCode: 65, SignatureRefused: true},
 			wantNote:   true,
 			wantSubstr: "exit 65",
+		},
+		{
+			name: "write that exits 65 itself -> no note",
+			r:    tools.CommandResult{Kind: "write", ExitCode: 65, Stderr: "signature expired"},
 		},
 		{
 			name:     "write exit 0 -> no note",
@@ -158,20 +162,20 @@ func TestFormatRunBatchSummary_GateNotesFollowE10(t *testing.T) {
 	t.Parallel()
 	out := tools.RunBatchOutput{Server: "h1", Approved: true, ExecutedOrdinals: []int{1, 2}, Results: []tools.CommandResult{
 		{Command: "systemctl restart app", Kind: "write", Status: "succeeded"},
-		{Command: "systemctl restart web", Kind: "write", Status: "failed", ExitCode: 65},
+		{Command: "systemctl restart web", Kind: "write", Status: "failed", ExitCode: 65, SignatureRefused: true},
 	}}
 	got := formatRunBatchSummary(out)
 	if !strings.Contains(got, "gate refused (signature) (exit 65)") || strings.Contains(got, "retry") {
 		t.Errorf("later-step 65 summary = %q; want the refusal with no retry advice", got)
 	}
 	first := tools.RunBatchOutput{Server: "h1", Approved: true, ExecutedOrdinals: []int{1}, Results: []tools.CommandResult{
-		{Command: "systemctl restart web", Kind: "write", Status: "failed", ExitCode: 65},
+		{Command: "systemctl restart web", Kind: "write", Status: "failed", ExitCode: 65, SignatureRefused: true},
 	}}
 	if got := formatRunBatchSummary(first); !strings.Contains(got, "exit 65") || !strings.Contains(got, "retry") {
 		t.Errorf("first-step 65 summary = %q; want the retry advice", got)
 	}
 	runOn := tools.RunBatchOutput{Server: "h1", Approved: true, ExecutedOrdinals: []int{1, 2}, Results: []tools.CommandResult{
-		{Command: "systemctl restart app", Kind: "write", Status: "failed", ExitCode: 65},
+		{Command: "systemctl restart app", Kind: "write", Status: "failed", ExitCode: 65, SignatureRefused: true},
 		{Command: "systemctl restart web", Kind: "write", Status: "succeeded"},
 	}}
 	if got := formatRunBatchSummary(runOn); !strings.Contains(got, "gate refused (signature) (exit 65); other steps of this batch ran") || strings.Contains(got, "after other steps") || strings.Contains(got, "retry") {

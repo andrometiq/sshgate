@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/classify"
@@ -46,7 +49,11 @@ func (s *networkSSH) Run(_ context.Context, host, user string, port int, cmd str
 	if cmd == "SSHGATE_JAIL" {
 		return []byte(s.capability), nil, 0, nil
 	}
-	return []byte("output"), []byte(s.stderr), s.exit, s.err
+	stdout := []byte("output")
+	if s.exit == 65 {
+		stdout = nil // the gate refuses before any output
+	}
+	return stdout, []byte(s.stderr), s.exit, s.err
 }
 
 // networkApprovals is the v2 approval boundary an ordinary reveal reaches: it
@@ -536,5 +543,31 @@ func TestRunNetworkRationaleValidationAndMITM(t *testing.T) {
 		if !errors.As(got, &pe) || pe.Phase != "handshake" || !strings.Contains(pe.Detail, "host key mismatch") {
 			t.Fatalf("commandFreeSSHError(ErrHostKeyChanged) = %v; want host key mismatch detail", got)
 		}
+
+		// The real error also says what a person must do, and still nothing of
+		// the command.
+		path := filepath.Join(t.TempDir(), "known_hosts")
+		trust, addr := sshpkg.TOFU(path), &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 22}
+		if err := trust("192.0.2.1:22", addr, ceremonySSHKey(t, 1)); err != nil {
+			t.Fatal(err)
+		}
+		changed := trust("192.0.2.1:22", addr, ceremonySSHKey(t, 2))
+		got = commandFreeSSHError(fmt.Errorf("ssh: handshake SSHGATE_SIG:x:y: %w", changed), "SSHGATE_SIG:x:y cat /etc/hostname")
+		wantTexts(t, got.Error(), []string{"failed_not_started (handshake): host key mismatch (possible MITM)", "A person must check this, not an AI agent", "delete the lines for 192.0.2.1 from " + path})
+		if strings.Contains(got.Error(), "SSHGATE_SIG") {
+			t.Errorf("the signed envelope got into %v", got)
+		}
+		if text := unreachableText(got); !strings.Contains(text, path+", then run sshgate add again") {
+			t.Errorf("servers enroll cuts the step off: %s", text)
+		}
 	})
+}
+
+func ceremonySSHKey(t *testing.T, id byte) ssh.PublicKey {
+	t.Helper()
+	signer, err := ssh.NewSignerFromKey(ceremonyKey(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer.PublicKey()
 }

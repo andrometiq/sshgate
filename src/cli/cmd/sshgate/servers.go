@@ -117,7 +117,7 @@ func enrollAdded(cfg tools.ProvisionConfig, out tools.ProvisionOutput) {
 	if !newKeys || ending == tools.AddedDone {
 		return
 	}
-	next := "The server is added; to enable transfers once it is enrolled, run:"
+	next := "The server is added; to enable transfers, run (it enrolls the server too, if the signer needs that):"
 	if ending == tools.AddedRegisterKeys {
 		fmt.Fprintln(os.Stdout, "registering the transfer keys with the signer…")
 		route, err := planXferKeys(context.Background(), cfg, out.Alias, "")

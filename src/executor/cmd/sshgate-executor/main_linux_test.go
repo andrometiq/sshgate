@@ -415,29 +415,31 @@ func startTestSignerSocket(t *testing.T, base string) (sockPath string, signerPu
 	appDone := make(chan struct{})
 	go func() {
 		defer close(appDone)
+		// The engine ignores a tap until SendCard has returned, so a card is tried
+		// again. An edit replaces the card of its own request, never another's.
+		pending := map[string]mainAutoCard{}
 		for {
+			var retry <-chan time.Time
+			if len(pending) > 0 {
+				retry = time.After(time.Millisecond)
+			}
 			select {
 			case <-appCtx.Done():
 				return
 			case card := <-notifier.cards:
-				for {
-					ans, err := activeEng.Vote(ap.CastVote{
-						Operator: st.Operator,
-						Decision: ap.VoteApprove,
-						Authn:    "telegram",
-						Flags:    ap.LocalVoteFlags,
-						Card:     &ap.CardTap{Handle: card.handle, Challenge: card.challenge, MsgID: card.msgID},
-					})
-					if err == nil && !ans.Noise {
-						break
-					}
-					select {
-					case <-appCtx.Done():
-						return
-					case next := <-notifier.cards:
-						card = next
-					case <-time.After(time.Millisecond):
-					}
+				pending[card.handle] = card
+			case <-retry:
+			}
+			for handle, card := range pending {
+				ans, err := activeEng.Vote(ap.CastVote{
+					Operator: st.Operator,
+					Decision: ap.VoteApprove,
+					Authn:    "telegram",
+					Flags:    ap.LocalVoteFlags,
+					Card:     &ap.CardTap{Handle: card.handle, Challenge: card.challenge, MsgID: card.msgID},
+				})
+				if err == nil && !ans.Noise {
+					delete(pending, handle)
 				}
 			}
 		}

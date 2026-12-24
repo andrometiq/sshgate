@@ -1,12 +1,15 @@
 package ssh
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -19,6 +22,39 @@ import (
 // for a hostname has changed since the first connection.
 var ErrHostKeyChanged = errors.New("ssh: host key mismatch (possible MITM)")
 
+// hostKeyChangedError is ErrHostKeyChanged with what a person has to check. The
+// text also reaches AI agents through MCP, so the warning and who must act come
+// before the step.
+type hostKeyChangedError struct{ path, host, shown, known string }
+
+func (e *hostKeyChangedError) Unwrap() error { return ErrHostKeyChanged }
+func (e *hostKeyChangedError) Error() string {
+	return fmt.Sprintf("%v: %s shows %s, but SSHGate knows it by %s. A person must check this, not an AI agent: "+
+		"on the server's own console, run: grep -h . /etc/ssh/ssh_host_*.pub | ssh-keygen -lf - "+
+		"Only if the new key is in the output, delete the lines for %s from %s, then run sshgate add again",
+		ErrHostKeyChanged, e.host, e.shown, e.known, e.host, e.path)
+}
+
+// HostKeyChangedDetail is what a PhasedError says for an err that wraps
+// ErrHostKeyChanged. It never holds text from elsewhere in err.
+func HostKeyChangedDetail(err error) string {
+	var changed *hostKeyChangedError
+	if errors.As(err, &changed) {
+		err = changed
+	} else {
+		err = ErrHostKeyChanged
+	}
+	return strings.TrimPrefix(err.Error(), "ssh: ")
+}
+
+// IsHostKeyChanged reports whether err refused a server for a changed host key,
+// also when it is a PhasedError, which keeps no cause.
+func IsHostKeyChanged(err error) bool {
+	var phased *PhasedError
+	return errors.Is(err, ErrHostKeyChanged) ||
+		errors.As(err, &phased) && strings.HasPrefix(phased.Detail, HostKeyChangedDetail(nil))
+}
+
 // TOFU returns an ssh.HostKeyCallback that does trust-on-first-use
 // against the known_hosts-format file at path:
 //
@@ -28,8 +64,12 @@ var ErrHostKeyChanged = errors.New("ssh: host key mismatch (possible MITM)")
 //   - If the host is already recorded and the presented key matches,
 //     the callback accepts.
 //   - If the host is recorded with a different key, the callback
-//     refuses with an error wrapping ErrHostKeyChanged that includes
-//     both fingerprints.
+//     refuses with an error wrapping ErrHostKeyChanged that names both
+//     fingerprints, the file, and what a person must check.
+//
+// A host certificate counts as the host key it certifies (HostKey), and no
+// other key: only a @cert-authority line that a person has put into the file
+// makes a certificate itself count.
 //
 // The callback serialises access internally so concurrent dials to
 // different hosts cannot race on a write.
@@ -47,15 +87,20 @@ func TOFU(path string) ssh.HostKeyCallback {
 			if err != nil {
 				return fmt.Errorf("ssh: load known_hosts %s: %w", path, err)
 			}
-			if err := cb(hostname, remote, key); err != nil {
+			err = cb(hostname, remote, key)
+			if _, ok := key.(*ssh.Certificate); ok && err != nil {
+				err = cb(hostname, remote, HostKey(key))
+			}
+			if err != nil {
 				var kerr *knownhosts.KeyError
 				if errors.As(err, &kerr) {
 					if len(kerr.Want) == 0 {
 						// Hostname not recorded yet; fall through to append.
+					} else if pinnedByCertificate(kerr.Want, key) {
+						return nil
 					} else {
-						// Mismatch: build a helpful error with both fingerprints.
-						return fmt.Errorf("%w: host=%s presented=%s expected=%s",
-							ErrHostKeyChanged, hostname, fingerprint(key), fingerprintFromKnown(kerr.Want))
+						return &hostKeyChangedError{path: path, host: knownhosts.Normalize(hostname),
+							shown: fingerprint(HostKey(key)), known: fingerprintFromKnown(kerr.Want)}
 					}
 				} else {
 					return fmt.Errorf("ssh: host-key verify: %w", err)
@@ -68,7 +113,7 @@ func TOFU(path string) ssh.HostKeyCallback {
 		}
 
 		// First contact (or hostname not recorded): append.
-		if err := appendKnownHost(path, hostname, key); err != nil {
+		if err := appendKnownHost(path, hostname, HostKey(key)); err != nil {
 			return fmt.Errorf("ssh: pin host key: %w", err)
 		}
 		return nil
@@ -122,5 +167,23 @@ func fingerprintFromKnown(want []knownhosts.KnownKey) string {
 	if len(want) == 0 {
 		return "(none)"
 	}
-	return fingerprint(want[0].Key)
+	return fingerprint(HostKey(want[0].Key))
+}
+
+// HostKey is the key that a server proved to hold in the handshake: key itself,
+// or for a host certificate the key inside it.
+func HostKey(key ssh.PublicKey) ssh.PublicKey {
+	if cert, ok := key.(*ssh.Certificate); ok {
+		return cert.Key
+	}
+	return key
+}
+
+// pinnedByCertificate reports whether want holds a certificate for the very key
+// that was presented: before v0.4 SSHGate stored the certificate of a first contact.
+func pinnedByCertificate(want []knownhosts.KnownKey, presented ssh.PublicKey) bool {
+	return slices.ContainsFunc(want, func(known knownhosts.KnownKey) bool {
+		_, ok := known.Key.(*ssh.Certificate)
+		return ok && bytes.Equal(HostKey(known.Key).Marshal(), HostKey(presented).Marshal())
+	})
 }

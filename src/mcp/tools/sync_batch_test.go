@@ -249,7 +249,7 @@ func TestRunBatchSync_SignatureRefusalRetryOnlyWhenNoOtherStepRan(t *testing.T) 
 		{"first step, stop_on_error false runs the next", "restart app", &never, []string{"failed", "succeeded"}, []int{1, 2}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fx := newBatchFixture(t, sshResponse{match: tc.refused, exit: 65})
+			fx := newBatchFixture(t, sshResponse{match: tc.refused, exit: 65, stderr: "gate: signature expired\n"})
 			in := batchInput("systemctl restart app", "systemctl restart web")
 			in.StopOnError = tc.stop
 			out, err := fx.runner.RunBatch(context.Background(), in)

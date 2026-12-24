@@ -649,7 +649,8 @@ func (r *Runner) denialForSignErr(err error) *Denial {
 // Tier-2 write, so 77 means tier mismatch / stripped sig, and re-soliciting a
 // fresh tap would loop); 65 = bad/expired signature (retry once). Any other exit
 // is not a gate deny and yields nil. Callers first rule out a refused reuse
-// (jobplan.SignatureReuseNote), which is exit 65 too and never retryable.
+// (jobplan.SignatureReuseNote), which is exit 65 too and never retryable, and a
+// command that exited 65 itself (jobplan.SignatureRefused).
 func denialForGateExit(exit int) *Denial {
 	switch exit {
 	case 77:

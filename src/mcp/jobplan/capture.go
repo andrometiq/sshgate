@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -70,7 +71,8 @@ func (c *capture) Write(p []byte) (int, error) {
 		}
 	}
 	c.tail = strings.Clone(joined[max(0, len(joined)-max(len(afterLine), len(gateBootFloor), len(sigwire.GateDenyAccount))+1):])
-	keep := int64(len(p))
+	// Without a budget the caller caps the body; only memory is bounded here.
+	keep := min(int64(len(p)), gatessh.MaxOutputBytes-int64(len(c.body)))
 	if c.budget != nil {
 		c.budget.Lock()
 		keep = min(keep, max(0, c.limit-int64(len(c.body))), c.budget.remaining)
