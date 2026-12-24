@@ -57,6 +57,14 @@ bursts. Each refusal after the gate is audited as `renotify_refused{<reason>}`
 (an ambiguous id as `command_refused{ambiguous_id}`, the gate's family)
 without the command's argument, and the reply goes only to the linked DM.
 
+A signer that stopped between sending a card and recording it leaves a card whose
+buttons never count, as its message ID is not on record. The request still waits.
+A tap on that card says that the signer stopped while it sent the card, and
+points to `/renotify`. An older-style (v1) request lives in memory only, so a stop
+ends it for good. A tap on its card says that the card is closed and that the
+request must be sent again if it is still needed. The signer gives the same answer
+for any card that it no longer knows.
+
 ## `/pending`
 
 `/pending` lists what waits for a decision, oldest first, and changes

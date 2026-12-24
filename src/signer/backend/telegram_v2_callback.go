@@ -323,7 +323,14 @@ func (t *TelegramBackend) castApprovalCallback(cb *tgbotapi.CallbackQuery, refus
 		if refuse || (deadline != nil && legacy.CallbackElapsed() >= *deadline) {
 			vote.Card.Challenge = ""
 		}
-		_, err := legacy.VoteLegacy(vote, func(result lifecycle.LegacyTapResult) { t.answerApprovalCallback(cb, result.Answer) })
+		// Older requests live in memory only, so a restart leaves cards that nobody knows.
+		unknown := unknownV2 && !legacy.HasHandle(handle)
+		_, err := legacy.VoteLegacy(vote, func(result lifecycle.LegacyTapResult) {
+			if unknown && !result.Resolved {
+				result.Answer = tapUnknownCard
+			}
+			t.answerApprovalCallback(cb, result.Answer)
+		})
 		if err != nil {
 			t.answerApprovalCallback(cb, approvalVoteAnswer(ap.Answer{}, err, decision))
 		}
@@ -360,8 +367,25 @@ func (t *TelegramBackend) castApprovalCallback(cb *tgbotapi.CallbackQuery, refus
 			t.answerApprovalCallback(cb, state.Decision)
 			return
 		}
+		if sendInterrupted(readiness, answer) {
+			t.answerApprovalCallback(cb, tapInterruptedCard)
+			return
+		}
 	}
 	t.answerApprovalCallback(cb, approvalVoteAnswer(answer, err, decision))
+}
+
+// Telegram shows at most 200 characters of an answer.
+const (
+	tapUnknownCard     = "this card is closed: the request ended, or the signer restarted since. If it is still needed, send it again"
+	tapInterruptedCard = "the signer stopped while it sent this card, so its buttons don't work. For a new card, send /renotify and the handle from /pending"
+)
+
+// sendInterrupted reports whether the refused tap is on a card whose send no
+// running signer finished: its message ID is not on record and nothing is being
+// sent. The request still waits, but only /renotify gives it a card that works.
+func sendInterrupted(card lifecycle.CallbackReadiness, refused ap.Answer) bool {
+	return !card.Pending && card.MessageID == 0 && (refused.Reason == "undelivered" || refused.Reason == "stale_revision")
 }
 
 func callbackUnavailable(err error) bool {

@@ -182,6 +182,7 @@ lines omit dates; tagged releases carry ISO dates.
 ### Fixed
 
 - **An async request that a person revokes before it starts** now ends as `canceled` (`approval_canceled`: nothing ran, ask the user). It ended as an error without a reason.
+- **A tap on a card from before a signer restart** now says what to do: send `/renotify` if the signer stopped while it sent the card, or send the request again if the card is closed. It said only `expired or already resolved`.
 
 ### Upgrade & Compatibility
 
