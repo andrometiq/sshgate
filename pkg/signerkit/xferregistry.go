@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"sync"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 	"github.com/karthikeyan5/sshgate/src/xfer"
 )
 
@@ -35,6 +37,7 @@ type XferRegistry struct {
 	path    string
 	version int
 	servers map[string]xferEntry
+	write   func(path string, data []byte, mode os.FileMode) error // nil: atomicWrite; tests make it fail
 }
 
 // xferEntry is one registered server's transfer material, stored in the
@@ -142,38 +145,64 @@ func (r *XferRegistry) Lookup(fp string) (boxPub *[32]byte, idPub ed25519.Public
 // always-prompt backend and calls Register ONLY on StatusApproved), so an
 // overwrite is an authorised rotation, not a silent takeover.
 func (r *XferRegistry) Register(fp, label, boxText, idText string) error {
-	if fp == "" {
-		return errors.New("register: empty host fingerprint")
-	}
-	if _, err := xfer.ParseBoxPublicText(boxText); err != nil {
-		return fmt.Errorf("register: box key: %w", err)
-	}
-	if _, err := xfer.ParseIDPublicText(idText); err != nil {
-		return fmt.Errorf("register: id key: %w", err)
+	return r.RegisterAll([]XferEntry{{Fingerprint: fp, Label: label, BoxPub: boxText, IDPub: idText}}, nil)
+}
+
+// XferEntry is the transfer keys to save for one host key.
+type XferEntry struct{ Fingerprint, Label, BoxPub, IDPub string }
+
+// RegisterAll saves set and removes the host keys in drop, in one write. The
+// keys in use change only once the file has: an unsaved key would be gone after
+// a restart, and what a person approved must not work without having been saved.
+// After an uncertain write the new keys are in use, as the new file is in place.
+func (r *XferRegistry) RegisterAll(set []XferEntry, drop []string) error {
+	return r.registerAll(set, drop, func(serverlist.Keys) error { return nil })
+}
+
+// registerAll is RegisterAll if holds still agrees with the keys in use. No
+// other write can come between that look and this one.
+func (r *XferRegistry) registerAll(set []XferEntry, drop []string, holds func(serverlist.Keys) error) error {
+	for _, e := range set {
+		if e.Fingerprint == "" {
+			return errors.New("register: empty host fingerprint")
+		}
+		if _, err := xfer.ParseBoxPublicText(e.BoxPub); err != nil {
+			return fmt.Errorf("register: box key: %w", err)
+		}
+		if _, err := xfer.ParseIDPublicText(e.IDPub); err != nil {
+			return fmt.Errorf("register: id key: %w", err)
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.servers == nil {
-		r.servers = make(map[string]xferEntry)
+	if err := holds(r.keysLocked); err != nil {
+		return err
 	}
-	r.servers[fp] = xferEntry{
-		label:   label,
-		boxPub:  boxText,
-		idPub:   idText,
-		addedAt: time.Now().UTC().Format(time.RFC3339),
+	servers := make(map[string]xferEntry, len(r.servers)+len(set))
+	maps.Copy(servers, r.servers)
+	for _, fp := range drop {
+		delete(servers, fp)
 	}
-	return r.persistLocked()
+	addedAt := time.Now().UTC().Format(time.RFC3339)
+	for _, e := range set {
+		servers[e.Fingerprint] = xferEntry{label: e.Label, boxPub: e.BoxPub, idPub: e.IDPub, addedAt: addedAt}
+	}
+	err := r.persistLocked(servers)
+	var uncertain *uncertainWriteError
+	if err == nil || errors.As(err, &uncertain) {
+		r.servers = servers
+	}
+	return err
 }
 
-// persistLocked serialises the registry and writes it atomically at 0600 via
-// the same unexported atomicWrite the keystore uses (same package). Caller must
-// hold r.mu.
-func (r *XferRegistry) persistLocked() error {
+// persistLocked writes servers as the registry file, atomically and at 0600.
+// Caller must hold r.mu.
+func (r *XferRegistry) persistLocked(servers map[string]xferEntry) error {
 	f := xferRegistryFile{
 		Version: r.version,
-		Servers: make(map[string]xferEntryOnDisk, len(r.servers)),
+		Servers: make(map[string]xferEntryOnDisk, len(servers)),
 	}
-	for fp, e := range r.servers {
+	for fp, e := range servers {
 		f.Servers[fp] = xferEntryOnDisk{
 			Label:   e.label,
 			BoxPub:  e.boxPub,
@@ -185,7 +214,11 @@ func (r *XferRegistry) persistLocked() error {
 	if err != nil {
 		return fmt.Errorf("marshal xfer registry: %w", err)
 	}
-	if err := atomicWrite(r.path, data, 0o600); err != nil {
+	write := r.write
+	if write == nil {
+		write = atomicWrite
+	}
+	if err := write(r.path, data, 0o600); err != nil {
 		return fmt.Errorf("write xfer registry: %w", err)
 	}
 	return nil

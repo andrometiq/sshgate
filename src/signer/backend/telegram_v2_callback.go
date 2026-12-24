@@ -59,6 +59,7 @@ func (t *TelegramBackend) AttachApprovalCallbacks(runtime ApprovalCallbackRuntim
 		"cancel":   t.handleCancel,
 		"live":     t.handleLive,
 		"revoke":   t.handleRevoke,
+		"servers":  t.handleServers,
 	}
 	return nil
 }
@@ -156,6 +157,10 @@ func (t *TelegramBackend) handleApprovalCallback(cb *tgbotapi.CallbackQuery) {
 	}
 	if strings.HasPrefix(cb.Data, "v:k:") {
 		t.handleRevokeConfirm(cb)
+		return
+	}
+	if strings.HasPrefix(cb.Data, removeServerPrefix) {
+		t.handleRemoveServer(cb)
 		return
 	}
 	_, _, handle, challenge, ok := parseApprovalVoteCallback(cb.Data)
@@ -373,6 +378,13 @@ func (t *TelegramBackend) refuseUnavailableCallback(cb *tgbotapi.CallbackQuery, 
 }
 
 func approvalVoteAnswer(answer ap.Answer, err error, decision string) string {
+	if errors.Is(err, lifecycle.ErrEnrollOutcomeUnknown) {
+		return lifecycle.DecisionNoOutcome
+	}
+	var refusal *ap.Refusal
+	if errors.As(err, &refusal) && refusal.Name == ap.RefusalListUnusable {
+		return lifecycle.TapListUnusable
+	}
 	var code *ap.CodeError
 	if errors.As(err, &code) && (code.Code == ap.CodeStorageUncertain || code.Code == ap.CodeLifecycleUnavailable) {
 		return "not recorded yet — tap again"
@@ -385,7 +397,7 @@ func approvalVoteAnswer(answer ap.Answer, err error, decision string) string {
 	}
 	if decision == ap.VoteApprove {
 		if answer.Enrollment != nil && answer.Enrollment.State != ap.EnrollApplied {
-			return "approved, not applied"
+			return lifecycle.DecisionNotApplied
 		}
 		return "approved"
 	}

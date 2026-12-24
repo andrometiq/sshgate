@@ -20,9 +20,11 @@ import (
 
 	"github.com/karthikeyan5/sshgate/internal/lineframe"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/classify"
 	"github.com/karthikeyan5/sshgate/src/policywire"
 	"github.com/karthikeyan5/sshgate/src/redact"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 	"github.com/karthikeyan5/sshgate/src/xfer"
 	"github.com/karthikeyan5/sshgate/src/xferwire"
@@ -143,6 +145,10 @@ type Daemon struct {
 	// built without it (tests, legacy config) is nil; handleTransfer /
 	// handleRegisterXferKey fail closed on nil rather than nil-panicking.
 	XferRegistry *XferRegistry
+
+	// ServerList says which servers a signature may be for. Nil: this signer
+	// keeps no list, so it checks no name.
+	ServerList *ServerList
 
 	// signingKeyPath is Config.SigningKeyPath.
 	signingKeyPath string
@@ -515,9 +521,12 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 	case "approval_submit_v2", "approval_get_v2", "approval_list_v2",
 		"approval_wait_v2", "approval_claim_v2", "approval_report_v2", "signing_keys_v2":
 		return d.handleApproval(ctx, conn, line)
-	case "server_lookup_v2", "server_report_v2":
+	case aw.KindServerLookup, aw.KindServerReport:
 		// Only the signer that signs has a list. One that keeps none answers like
 		// a signer from before these kinds, and the client knows what that means.
+		if peek.Kind == aw.KindServerLookup && d.ServerList != nil {
+			return d.handleApproval(ctx, conn, line)
+		}
 		if caller, _ := ctx.Value(approvalCallerKey{}).(approvalCaller); caller.runtime != nil && caller.runtime.config.Forwarder != nil {
 			return d.handleApproval(ctx, conn, line)
 		}
@@ -639,7 +648,13 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 		}
 	}
 
-	resultCh, prepared, err := d.legacyApprove(ctx, apReq, nil, legacyServers{})
+	servers, err := d.lookupServers(func(l serverlist.List) ([]serverlist.Target, error) {
+		return serverlist.SignTargets(l, legacySignInputs(apReq.Commands))
+	})
+	if err != nil {
+		return d.refuseSign(conn, req, err.Error(), "")
+	}
+	resultCh, prepared, err := d.legacyApprove(ctx, apReq, nil, servers)
 	if err != nil {
 		return d.respondError(conn, req.RequestID, fmt.Sprintf("backend: %v", err))
 	}
@@ -656,7 +671,10 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 		result = Result{Status: StatusTimeout}
 	}
 
-	return d.respondLegacy(conn, req, result, prepared)
+	if result.Error != "" {
+		return d.refuseSign(conn, req, result.Error, result.ApprovedBy)
+	}
+	return d.respondLegacy(conn, req, result, prepared, servers)
 }
 
 // frameDeclaresPolicyKind scans only top-level object members and returns as
@@ -705,7 +723,7 @@ func (d *Daemon) respondLocalAuditRequired(conn io.Writer) error {
 // backend's verdict, writes it, and records the audit event. The
 // response/audit pair is intentionally produced inside one function so
 // the two cannot drift.
-func (d *Daemon) respond(conn io.Writer, req signRequest, result Result) error {
+func (d *Daemon) respond(conn io.Writer, req signRequest, result Result, servers legacyServers) error {
 	// AuthMode (F4) is derived from the SAME helper the audit uses, gated on
 	// the APPROVAL STATE (not ApprovedBy alone — the real Telegram backend
 	// carries the denier's name on a DENY too), so the socket response and the
@@ -744,7 +762,14 @@ func (d *Daemon) respond(conn io.Writer, req signRequest, result Result) error {
 				sigs[i] = signResponseSig{Cmd: s.Cmd, Sig: s.Sig}
 			}
 		} else {
-			localSigs, err := d.signAll(req.Commands)
+			var localSigs []signResponseSig
+			err := d.ServerList.While(servers.check, servers.targets, func() (err error) {
+				localSigs, err = d.signAll(req.Commands)
+				return err
+			})
+			if refusal := (*ap.Refusal)(nil); errors.As(err, &refusal) {
+				return d.refuseSign(conn, req, refusal.Error(), result.ApprovedBy)
+			}
 			if err != nil {
 				// A signing failure is a "we ran into the kernel's RNG
 				// being broken" event — surface as error.
@@ -801,14 +826,36 @@ func undeliveredStatus(s ResultStatus) string {
 // to the caller (the protocol level always writes a line; the caller
 // only sees a non-nil error on hard I/O failure).
 func (d *Daemon) respondError(conn io.Writer, reqID, reason string) error {
-	resp := signResponse{RequestID: reqID, Status: "error", Error: reason, ProtoVersion: sigwire.ProtoVersion}
+	return d.refuseSign(conn, signRequest{RequestID: reqID}, reason, "")
+}
+
+// refuseSign is respondError with an audit row that says what was asked for,
+// and by whom it was approved if it was. A refusal of the server list goes into
+// the row by name: a wrong server name is what an attack looks like.
+func (d *Daemon) refuseSign(conn io.Writer, req signRequest, reason, approvedBy string) error {
+	row := d.signRow(req, "error", approvedBy)
+	row.Approval = refusalMetadata("sign", req.RequestID, reason)
+	resp := signResponse{RequestID: req.RequestID, Status: "error", Error: reason, ProtoVersion: sigwire.ProtoVersion}
 	if err := writeJSONLine(conn, resp); err != nil {
-		if auditErr := d.audit(signRequest{RequestID: reqID}, "error", ""); auditErr != nil {
-			fmt.Fprintf(os.Stderr, "signer: audit write failed: %v\n", auditErr)
+		if auditErr := d.Audit.Write(row); auditErr != nil {
+			fmt.Fprintf(os.Stderr, "signer: audit write failed: audit: %v\n", auditErr)
 		}
 		return fmt.Errorf("write error response: %w", err)
 	}
-	return d.audit(signRequest{RequestID: reqID}, "error", "")
+	if err := d.Audit.Write(row); err != nil {
+		return fmt.Errorf("audit: %w", err)
+	}
+	return nil
+}
+
+// refusalMetadata is what an audit row says about a refusal of the server list,
+// nil if reason is none.
+func refusalMetadata(kind ap.Kind, reqID, reason string) *ap.AuditMetadata {
+	name, ok := ap.ParseRefusal(reason)
+	if !ok {
+		return nil
+	}
+	return &ap.AuditMetadata{Kind: kind, RequestID: reqID, Transition: "refused{" + name + "}"}
 }
 
 // handleRequestGrant processes a "request_grant" request: validate, route
@@ -1184,6 +1231,18 @@ func (d *Daemon) handleTransfer(ctx context.Context, conn io.ReadWriter, line []
 		return d.respondTransferError(conn, req.RequestID, fmt.Sprintf("ttl_seconds %d exceeds max %d", ttl, int64(sigwire.MaxSigValidity/time.Second)))
 	}
 
+	// While the signer checks server names it takes no older transfer: no client
+	// that can say which account it means still sends one.
+	servers, err := d.lookupServers(func(l serverlist.List) ([]serverlist.Target, error) {
+		if l.On {
+			return nil, ap.RefuseClientTooOld()
+		}
+		return nil, nil
+	})
+	if err != nil {
+		return d.refuseTransfer(conn, req, err.Error())
+	}
+
 	// THE anti-MITM invariant: box_pub and id_pub come ONLY from the registry,
 	// keyed by the fingerprints, NEVER from the request. An unregistered fp
 	// fails the lookup; a registered fp yields a HUMAN-registered key.
@@ -1226,7 +1285,7 @@ func (d *Daemon) handleTransfer(ctx context.Context, conn io.ReadWriter, line []
 		DestFP:    req.DestFP,
 		DestPath:  req.DestPath,
 		Mode:      req.Mode,
-	}, []string{sendCmd, recvCmd}, legacyServers{})
+	}, []string{sendCmd, recvCmd}, servers)
 	if err != nil {
 		return d.respondTransferError(conn, req.RequestID, fmt.Sprintf("backend: %v", err))
 	}
@@ -1243,6 +1302,9 @@ func (d *Daemon) handleTransfer(ctx context.Context, conn io.ReadWriter, line []
 		result = Result{Status: StatusTimeout}
 	}
 
+	if result.Error != "" {
+		return d.refuseTransfer(conn, req, result.Error)
+	}
 	if result.Status != StatusApproved {
 		resp := transferResponse{RequestID: req.RequestID, Status: result.Status.String(), ProtoVersion: sigwire.ProtoVersion}
 		if err := writeJSONLine(conn, resp); err != nil {
@@ -1254,18 +1316,25 @@ func (d *Daemon) handleTransfer(ctx context.Context, conn io.ReadWriter, line []
 	}
 
 	// Approved: sign both legs, each with its own Host binding.
-	send, recv, err := d.signTransferLegs(sendCmd, req.SrcFP, recvCmd, req.DestFP, ttl)
+	var send, recv *transferLeg
+	err = d.ServerList.While(servers.check, servers.targets, func() (err error) {
+		send, recv, err = d.signTransferLegs(sendCmd, req.SrcFP, recvCmd, req.DestFP, ttl)
+		return err
+	})
 	if err != nil {
 		// Post-approval failure (fold-in b): the human APPROVED but signing the
 		// legs failed, so audit "approved-error" (not the bare "error" that
 		// respondTransferError records) so the F4 auth-mode still records the
 		// human tap, matching the "approved-undelivered" precedent.
-		resp := transferResponse{RequestID: req.RequestID, Status: "error", Error: fmt.Sprintf("sign: %v", err), ProtoVersion: sigwire.ProtoVersion}
+		row := d.transferRow(req, xferID, "approved-error", result.ApprovedBy)
+		reason := postApprovalError("sign", err)
+		row.Approval = refusalMetadata("transfer", req.RequestID, reason)
+		resp := transferResponse{RequestID: req.RequestID, Status: "error", Error: reason, ProtoVersion: sigwire.ProtoVersion}
 		if werr := writeJSONLine(conn, resp); werr != nil {
-			d.auditTransfer(req, xferID, "approved-error", result.ApprovedBy)
+			d.writeAudit(row)
 			return fmt.Errorf("write transfer response: %w", werr)
 		}
-		d.auditTransfer(req, xferID, "approved-error", result.ApprovedBy)
+		d.writeAudit(row)
 		return nil
 	}
 	resp := transferResponse{
@@ -1333,13 +1402,36 @@ func (d *Daemon) signTransferLegsAtV(sendCmd, sendFP, sendUser, recvCmd, recvFP,
 
 // respondTransferError writes a transfer "error" response and audits it.
 func (d *Daemon) respondTransferError(conn io.Writer, reqID, reason string) error {
-	resp := transferResponse{RequestID: reqID, Status: "error", Error: reason, ProtoVersion: sigwire.ProtoVersion}
+	return d.refuseTransfer(conn, transferRequest{RequestID: reqID}, reason)
+}
+
+// refuseTransfer is respondTransferError with an audit row that says what was
+// asked for.
+func (d *Daemon) refuseTransfer(conn io.Writer, req transferRequest, reason string) error {
+	row := d.transferRow(req, "", "error", "")
+	row.Approval = refusalMetadata("transfer", req.RequestID, reason)
+	resp := transferResponse{RequestID: req.RequestID, Status: "error", Error: reason, ProtoVersion: sigwire.ProtoVersion}
 	if err := writeJSONLine(conn, resp); err != nil {
-		d.auditTransfer(transferRequest{RequestID: reqID}, "", "error", "")
+		d.writeAudit(row)
 		return fmt.Errorf("write transfer error response: %w", err)
 	}
-	d.auditTransfer(transferRequest{RequestID: reqID}, "", "error", "")
+	d.writeAudit(row)
 	return nil
+}
+
+// postApprovalError is the client's text for a failure after the approval. A
+// refusal of the server list keeps its own form, by which the client knows it.
+func postApprovalError(step string, err error) string {
+	if refusal := (*ap.Refusal)(nil); errors.As(err, &refusal) {
+		return refusal.Error()
+	}
+	return fmt.Sprintf("%s: %v", step, err)
+}
+
+func (d *Daemon) writeAudit(row AuditEvent) {
+	if err := d.Audit.Write(row); err != nil {
+		fmt.Fprintf(os.Stderr, "signer: audit write failed: %v\n", err)
+	}
 }
 
 // auditTransfer writes one audit row for a transfer request. METADATA ONLY —
@@ -1347,12 +1439,16 @@ func (d *Daemon) respondTransferError(conn io.Writer, reqID, reason string) erro
 // fingerprints, the minted xferID, and the mode. The "command" slot carries a
 // synthetic descriptor so a grep over the audit log surfaces transfers.
 func (d *Daemon) auditTransfer(req transferRequest, xferID, status, approvedBy string) {
+	d.writeAudit(d.transferRow(req, xferID, status, approvedBy))
+}
+
+func (d *Daemon) transferRow(req transferRequest, xferID, status, approvedBy string) AuditEvent {
 	desc := fmt.Sprintf("transfer src=%s dest=%s xfer=%s mode=%s", req.SrcFP, req.DestFP, xferID, req.Mode)
 	var servers []string
 	if req.SrcFP != "" || req.DestFP != "" {
 		servers = []string{req.SrcFP, req.DestFP}
 	}
-	ev := AuditEvent{
+	return AuditEvent{
 		TS:         d.now().UTC(),
 		RequestID:  req.RequestID,
 		Status:     status,
@@ -1360,9 +1456,6 @@ func (d *Daemon) auditTransfer(req transferRequest, xferID, status, approvedBy s
 		Servers:    servers,
 		ApprovedBy: approvedBy,
 		AuthMode:   authMode(strings.HasPrefix(status, "approved"), approvedBy),
-	}
-	if err := d.Audit.Write(ev); err != nil {
-		fmt.Fprintf(os.Stderr, "signer: audit write failed: %v\n", err)
 	}
 }
 
@@ -1403,13 +1496,38 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 		return d.respondRegisterXferKeyError(conn, req.RequestID, "invalid label")
 	}
 
+	servers, err := d.lookupServers(func(serverlist.List) ([]serverlist.Target, error) {
+		return []serverlist.Target{{Name: req.Label, Fingerprint: req.HostFP, ByFingerprint: true}}, nil
+	})
+	if err != nil {
+		return d.refuseRegister(conn, req, err.Error())
+	}
+	label, entries := registeredKeys(servers, req)
+	servers.replaces = replacedServers(servers.check != nil, servers.list, entries, d.XferRegistry.keys())
+	// The transfer keys are not on the list, so the list's own check doesn't see
+	// that they changed while the card was open. asShown does; it runs inside
+	// While, which holds the list's lock.
+	asShown := func(keys serverlist.Keys) error {
+		var list serverlist.List
+		if d.ServerList != nil {
+			list = d.ServerList.list
+		}
+		if !slices.Equal(replacedServers(servers.check != nil, list, entries, keys), servers.replaces) {
+			return ap.RefuseListChanged()
+		}
+		return nil
+	}
+	servers.holds = func() error {
+		return d.ServerList.While(servers.check, servers.targets, func() error { return asShown(d.XferRegistry.keys()) })
+	}
+
 	resultCh, _, err := d.legacyApprove(ctx, RegisterApprovalRequest{
 		RequestID: req.RequestID,
 		HostFP:    req.HostFP,
-		Label:     req.Label,
+		Label:     label,
 		BoxPub:    req.BoxPub,
 		IDPub:     req.IDPub,
-	}, nil, legacyServers{})
+	}, nil, servers)
 	if err != nil {
 		return d.respondRegisterXferKeyError(conn, req.RequestID, fmt.Sprintf("backend: %v", err))
 	}
@@ -1426,6 +1544,9 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 		result = Result{Status: StatusTimeout}
 	}
 
+	if result.Error != "" {
+		return d.refuseRegister(conn, req, result.Error)
+	}
 	if result.Status != StatusApproved {
 		resp := registerXferKeyResponse{RequestID: req.RequestID, Status: result.Status.String(), ProtoVersion: sigwire.ProtoVersion}
 		if err := writeJSONLine(conn, resp); err != nil {
@@ -1438,39 +1559,104 @@ func (d *Daemon) handleRegisterXferKey(ctx context.Context, conn io.ReadWriter, 
 
 	// Approved: mutate the registry (persisted atomically at 0600). Overwrite is
 	// an authorised rotation — this write is human-approved.
-	if err := d.XferRegistry.Register(req.HostFP, req.Label, req.BoxPub, req.IDPub); err != nil {
+	// Two registrations can get here at once, so the last look at the keys in use
+	// and the write are one step.
+	err = d.ServerList.While(servers.check, servers.targets, func() error { return d.XferRegistry.registerAll(entries, nil, asShown) })
+	if err != nil {
 		// Post-approval failure (fold-in b): the human APPROVED but the registry
 		// write failed, so audit "approved-error" (not the bare "error" that
 		// respondRegisterXferKeyError records) — the F4 auth-mode then still
 		// records the human tap, matching the "approved-undelivered" precedent.
 		// respondRegisterXferKeyError hardcodes "error" + empty approvedBy, so we
 		// write the error response inline here.
-		resp := registerXferKeyResponse{RequestID: req.RequestID, Status: "error", Error: fmt.Sprintf("register: %v", err), ProtoVersion: sigwire.ProtoVersion}
+		row := d.savedKeysRow(req, entries, "approved-error", result.ApprovedBy)
+		reason := postApprovalError("register", err)
+		row.Approval = refusalMetadata("register_xfer_key", req.RequestID, reason)
+		resp := registerXferKeyResponse{RequestID: req.RequestID, Status: "error", Error: reason, ProtoVersion: sigwire.ProtoVersion}
 		if werr := writeJSONLine(conn, resp); werr != nil {
-			d.auditRegisterXferKey(req, "approved-error", result.ApprovedBy)
+			d.writeAudit(row)
 			return fmt.Errorf("write register-xfer-key response: %w", werr)
 		}
-		d.auditRegisterXferKey(req, "approved-error", result.ApprovedBy)
+		d.writeAudit(row)
 		return nil
 	}
 	resp := registerXferKeyResponse{RequestID: req.RequestID, Status: "approved", ProtoVersion: sigwire.ProtoVersion}
 	if err := writeJSONLine(conn, resp); err != nil {
-		d.auditRegisterXferKey(req, "approved-undelivered", result.ApprovedBy)
+		d.writeAudit(d.savedKeysRow(req, entries, "approved-undelivered", result.ApprovedBy))
 		return fmt.Errorf("write register-xfer-key response: %w", err)
 	}
-	d.auditRegisterXferKey(req, "approved", result.ApprovedBy)
+	d.writeAudit(d.savedKeysRow(req, entries, "approved", result.ApprovedBy))
 	return nil
+}
+
+// registeredKeys is what an approved registration saves. While the signer checks
+// names, every host key of the listed servers gets the same keys, under a name
+// from the list: else another host key of the server could keep old keys.
+func registeredKeys(servers legacyServers, req registerXferKeyRequest) (label string, entries []XferEntry) {
+	label, fingerprints := req.Label, []string{req.HostFP}
+	if servers.check != nil {
+		names := servers.check.Targets[0].Names
+		label = names[0]
+		for _, name := range names {
+			if strings.EqualFold(name, req.Label) {
+				label = name
+			}
+		}
+		fingerprints = serverlist.Fingerprints(servers.list, req.HostFP)
+	}
+	for _, fp := range fingerprints {
+		entries = append(entries, XferEntry{Fingerprint: fp, Label: label, BoxPub: req.BoxPub, IDPub: req.IDPub})
+	}
+	return label, entries
+}
+
+// replacedServers names every server that a registration takes other transfer
+// keys from. checked says that the names come from the list.
+func replacedServers(checked bool, list serverlist.List, entries []XferEntry, keys serverlist.Keys) []string {
+	var names []string
+	add := func(name string) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, e := range entries {
+		was, ok := keys(e.Fingerprint)
+		if !ok || was.BoxPub == e.BoxPub && was.IDPub == e.IDPub {
+			continue
+		}
+		if !checked {
+			if was.Label == "" {
+				was.Label = "?" // an empty name can't be shown
+			}
+			add(was.Label)
+			continue
+		}
+		for _, listed := range list.Entries {
+			if slices.Contains(listed.Fingerprints, e.Fingerprint) {
+				add(listed.Name)
+			}
+		}
+	}
+	return names
 }
 
 // respondRegisterXferKeyError writes a register-xfer-key "error" response and
 // audits it.
 func (d *Daemon) respondRegisterXferKeyError(conn io.Writer, reqID, reason string) error {
-	resp := registerXferKeyResponse{RequestID: reqID, Status: "error", Error: reason, ProtoVersion: sigwire.ProtoVersion}
+	return d.refuseRegister(conn, registerXferKeyRequest{RequestID: reqID}, reason)
+}
+
+// refuseRegister is respondRegisterXferKeyError with an audit row that says what
+// was asked for.
+func (d *Daemon) refuseRegister(conn io.Writer, req registerXferKeyRequest, reason string) error {
+	row := d.registerRow(req, "error", "")
+	row.Approval = refusalMetadata("register_xfer_key", req.RequestID, reason)
+	resp := registerXferKeyResponse{RequestID: req.RequestID, Status: "error", Error: reason, ProtoVersion: sigwire.ProtoVersion}
 	if err := writeJSONLine(conn, resp); err != nil {
-		d.auditRegisterXferKey(registerXferKeyRequest{RequestID: reqID}, "error", "")
+		d.writeAudit(row)
 		return fmt.Errorf("write register-xfer-key error response: %w", err)
 	}
-	d.auditRegisterXferKey(registerXferKeyRequest{RequestID: reqID}, "error", "")
+	d.writeAudit(row)
 	return nil
 }
 
@@ -1478,12 +1664,16 @@ func (d *Daemon) respondRegisterXferKeyError(conn io.Writer, reqID, reason strin
 // key text is public; the descriptor records the host fp + label so a grep
 // surfaces trust-anchor changes.
 func (d *Daemon) auditRegisterXferKey(req registerXferKeyRequest, status, approvedBy string) {
+	d.writeAudit(d.registerRow(req, status, approvedBy))
+}
+
+func (d *Daemon) registerRow(req registerXferKeyRequest, status, approvedBy string) AuditEvent {
 	desc := fmt.Sprintf("register_xfer_key host=%s label=%s", req.HostFP, req.Label)
 	var servers []string
 	if req.HostFP != "" {
 		servers = []string{req.HostFP}
 	}
-	ev := AuditEvent{
+	return AuditEvent{
 		TS:         d.now().UTC(),
 		RequestID:  req.RequestID,
 		Status:     status,
@@ -1492,9 +1682,22 @@ func (d *Daemon) auditRegisterXferKey(req registerXferKeyRequest, status, approv
 		ApprovedBy: approvedBy,
 		AuthMode:   authMode(strings.HasPrefix(status, "approved"), approvedBy),
 	}
-	if err := d.Audit.Write(ev); err != nil {
-		fmt.Fprintf(os.Stderr, "signer: audit write failed: %v\n", err)
+}
+
+// savedKeysRow is the row of an approved registration. It names what the approval
+// saves, which can be more host keys and another name than the client sent.
+func (d *Daemon) savedKeysRow(req registerXferKeyRequest, entries []XferEntry, status, approvedBy string) AuditEvent {
+	row := d.registerRow(req, status, approvedBy)
+	row.Servers = nil
+	for _, e := range entries {
+		row.Servers = append(row.Servers, e.Fingerprint)
 	}
+	desc := fmt.Sprintf("register_xfer_key host=%s label=%s", strings.Join(row.Servers, ","), entries[0].Label)
+	if req.Label != entries[0].Label {
+		desc += fmt.Sprintf(" client_label=%q", req.Label)
+	}
+	row.Commands = []string{desc}
+	return row
 }
 
 // isAdminVerb identifies the gate admin prefix for the lone-admin rule and
@@ -1580,6 +1783,13 @@ func (d *Daemon) signAtV(cmds []signRequestCmd, now int64, pickup bool) ([]signR
 // construct one via signer.NewMemAuditLog rather than passing
 // nil — that keeps the audit code path on every test.
 func (d *Daemon) audit(req signRequest, status, approvedBy string) error {
+	if err := d.Audit.Write(d.signRow(req, status, approvedBy)); err != nil {
+		return fmt.Errorf("audit: %w", err)
+	}
+	return nil
+}
+
+func (d *Daemon) signRow(req signRequest, status, approvedBy string) AuditEvent {
 	cmds := make([]string, len(req.Commands))
 	servers := make([]string, len(req.Commands))
 	for i, c := range req.Commands {
@@ -1596,7 +1806,7 @@ func (d *Daemon) audit(req signRequest, status, approvedBy string) error {
 		cmds[i] = red
 		servers[i] = c.Server
 	}
-	ev := AuditEvent{
+	return AuditEvent{
 		TS:         d.now().UTC(),
 		RequestID:  req.RequestID,
 		Status:     status,
@@ -1613,10 +1823,6 @@ func (d *Daemon) audit(req signRequest, status, approvedBy string) error {
 		// real Telegram backend hands the denier's name through approvedBy.
 		AuthMode: authMode(strings.HasPrefix(status, "approved"), approvedBy),
 	}
-	if err := d.Audit.Write(ev); err != nil {
-		return fmt.Errorf("audit: %w", err)
-	}
-	return nil
 }
 
 func (d *Daemon) now() time.Time {

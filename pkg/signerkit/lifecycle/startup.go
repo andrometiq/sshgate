@@ -9,6 +9,9 @@ import (
 
 // startup is shared by process start and reopen: no prior engine memory survives.
 func (e *Engine) startup() error {
+	if e.config.Servers != nil {
+		e.config.Servers.Reload()
+	}
 	entries, err := e.config.Store.List()
 	if err != nil {
 		return err
@@ -55,13 +58,24 @@ func (e *Engine) startup() error {
 	}
 	e.publishStartupGrants()
 	// Build every index before any recovery commit can publish dependent work.
+	keys := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if !entry.Quarantined {
 			if err := e.reconcileLocked(entry.Key, now); err != nil {
 				return err
 			}
+			keys = append(keys, entry.Key)
 		}
 	}
+	if err := e.settleLocked(keys, now); err != nil {
+		return err
+	}
+	// The generation before may have changed the list and stopped before it had
+	// ended what no longer holds.
+	if _, err := e.sweepLocked(); err != nil {
+		return err
+	}
+	e.endStaleLegacy()
 	return nil
 }
 

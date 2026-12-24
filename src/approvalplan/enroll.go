@@ -414,13 +414,18 @@ const (
 	EnrollRestart     = "restart"      // the signer stopped before it saved the list
 )
 
-// Display states of an approved enrollment with an outcome.
+// Display states of an approved enrollment, the last one while it has no outcome.
 const (
 	StateEnrollApplied     = "enroll_applied"
 	StateEnrollListChanged = "enroll_list_changed"
 	StateEnrollWriteFailed = "enroll_write_failed"
 	StateEnrollRestart     = "enroll_restart"
+	StateEnrollNoOutcome   = "enroll_no_outcome"
 )
+
+// StateCanceledListChanged is the display state of a request that a change of
+// the server list ended before anybody decided.
+const StateCanceledListChanged = "canceled_list_changed"
 
 // EnrollOutcome is what became of an approved enrollment: the approval alone
 // changes nothing on the list.

@@ -41,6 +41,10 @@ type Config struct {
 	// every transfer fails closed at lookup (today's behavior for a daemon with
 	// no registry configured).
 	XferRegistry *XferRegistry
+	// ServerList is the signer's own server list. Optional: nil means that this
+	// signer keeps none, so it checks no server name and refuses to enroll any.
+	// The approval engine changes it, see ApprovalServers.
+	ServerList *ServerList
 	// SigningKeyPath is the file that Signer was loaded from. It turns key
 	// rotation on: the files beside it hold the second key, and are read at each
 	// use. Empty, for a signer without a key file, refuses every key set change.
@@ -109,6 +113,7 @@ func New(cfg Config) (*Service, error) {
 		RedactSalt:     cfg.RedactSalt,
 		RedactRules:    cfg.RedactRules,
 		XferRegistry:   cfg.XferRegistry,
+		ServerList:     cfg.ServerList,
 		signingKeyPath: cfg.SigningKeyPath,
 		lifecycleSink:  cfg.Audit,
 		policySink:     cfg.Audit,

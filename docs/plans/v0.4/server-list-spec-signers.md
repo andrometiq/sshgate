@@ -1,10 +1,11 @@
 # v0.4 slice 3, signer spec: the local and the hosted signer (steps L3 and L4)
 
-Status: built is step L2b (section 1.1). The rest has no code yet. Code read at `564741a`. The rules come from
-`server-list-plan.md` ("the plan"). Types, texts and rules come from `server-list-spec-core.md` ("core"). Short paths:
-`lifecycle/`, `hosted/`, `sqlitestore/` and `store/` are in `pkg/signerkit/`. A file without a folder is in
-`pkg/signerkit/` (sections 1, 2 and 4) or `hosted/` (3.2 to 3.4), or in the folder last given for it. `telegram_v2_*` is
-in `src/signer/backend/`. `main.go` is the signer's own (`src/signer/cmd/…`, `src/signer-server/cmd/…`).
+Status: built are step L2b (section 1.1) and step L3 (1.2, 1.3 and 2, and the local half of 4.2). The rest has no code
+yet. Code read at `564741a`. The rules come from `server-list-plan.md` ("the plan"). Types, texts and rules come from
+`server-list-spec-core.md` ("core"). Short paths: `lifecycle/`, `hosted/`, `sqlitestore/` and `store/` are in
+`pkg/signerkit/`. A file without a folder is in `pkg/signerkit/` (sections 1, 2 and 4) or `hosted/` (3.2 to 3.4), or in
+the folder last given for it. `telegram_v2_*` is in `src/signer/backend/`. `main.go` is the signer's own
+(`src/signer/cmd/…`, `src/signer-server/cmd/…`).
 
 ## 1. What both signers share
 ### 1.1 What step L2b leaves ready
@@ -32,8 +33,8 @@ and `Open` feed two hints of an enrollment:
 `command_job` gates (`CheckHostedDraft`), lists without enrollments, "not used for enrollment", the forwarding of
 `server_lookup_v2` and `server_report_v2`, the lookup's answer (`AnswerServerLookup`), and the check on the cards of
 older requests (`legacyServers`, a parameter of `Daemon.legacyApprove`; its four callers pass an empty one until L3).
-A local signer answers the two requests as an unknown kind until L3 and L6 build them, the hosted one as an unknown
-route.
+A local signer without a list answers the two requests as an unknown kind; with one it answers the lookup, and from L6
+on the report. The hosted one answers them as an unknown route until L4 and L6 build them.
 ### 1.2 Ending what no longer holds
 A **sweep** runs core's `Holds` over every open record and ends those that fail (`apply.go`: `src/approvalplan/`):
 | Record | Ended by | What the client sees |
@@ -44,7 +45,8 @@ A **sweep** runs core's `Holds` over every open record and ends those that fail 
 | live grant | `Revoke` (`apply.go:675-682`) | jobs under it: no signature |
 | enrollment | left alone; its own tap compares again (core 2.3) | |
 - The operator of both commands is the one whose tap changed the list. Admin cancel refuses an empty one
-  (`apply.go:651`), so the list stores `changed_by`: a sweep after a restart still has a name.
+  (`apply.go:651`), so the list stores `changed_by`: a sweep after a restart still has a name. Without a file there is
+  none (2.1, repair): then the local signer writes `server-list`.
 - The sweep tidies up; **the check before a signature leaves is what protects.** A claim that finds a record that no
   longer holds ends it in the same way first, then goes on.
 - Signatures already handed out work until they end, at most 330 s (`src/sigwire/payload.go:20-25`). An unreadable list
@@ -57,10 +59,12 @@ A **sweep** runs core's `Holds` over every open record and ends those that fail 
 | enrollment decided, applied, failed | the record's own events: decision, and `enroll` from core |
 | a record ended by a change | `canceled` or `revoked` with the operator, as today |
 | server removed | `approval-server_removed{web-1}`, with operator, account and fingerprints |
+| removal with an unknown outcome (local) | `approval-server_removal_uncertain{web-1}`, with the same |
 | refused at arrival | the refusal's name in place of the bare code: `refused{server_name_mismatch}` |
+| older key registration, approved (local) | every host key saved, the list's name, the client's label if it differs |
 
 A wrong name is what an attack looks like, so both signers write the refusal. Tests: `TestServerAuditRows`,
-`TestRefusalAuditNamesReason` (every entry point of 2.4 and 3.3).
+`TestRefusalAuditNamesReason` (every entry point of 2.4 and 3.3), `TestRegisterAuditSaysWhatIsSaved`.
 
 ## 2. Local signer (L3)
 ### 2.1 The file
@@ -73,7 +77,8 @@ A wrong name is what an attack looks like, so both signers write the refusal. Te
 - `last` is the last change. `plan_hash` is empty after a removal. An unchanged entry keeps its two `enrolled_` fields.
 - **Version rule:** exactly 1. The transfer key file accepts any version (`xferregistry.go:98-100`); this one must not.
   **Load:** no symlink, a regular file, no group or other bits (as `LoadKey`, `keystore.go:30-74`), at most 4 MiB, no
-  unknown field, nothing after the JSON, and `List.Validate` passes. Then the folder is synced (see 2.3).
+  unknown field, nothing after the JSON, `on` is there (a file without it must not turn the rule off), and
+  `List.Validate` passes. Then the folder is synced (see 2.3).
 - **Missing file:** an empty list with the rule off, as for transfer keys (`xferregistry.go:79-83`). The log says so.
 - **Anything else wrong:** the daemon starts and signs nothing. Submit, registration and enrollment are refused with
   `server_list_unusable`; the log has the cause.
@@ -91,7 +96,11 @@ A wrong name is what an attack looks like, so both signers write the refusal. Te
   Tests: `TestForwarderKeepsNoList`, `TestServerListConcurrentUse` (with `-race`).
 ### 2.3 Writing, crashes and restarts
 `Engine.Vote` (`lifecycle/mutations.go:15-30`) commits the deciding vote. For an approved enrollment it goes on under
-the same lock: `Enroll` and `SameEffect`, transfer keys, list file, memory, `EnrollDone`, sweep.
+the same lock: `Enroll` and `SameEffect`, transfer keys, list file, memory, `EnrollDone`, sweep. Only the deciding vote
+does this. While the list can't be read, an approval of an enrollment is refused before it is saved
+(`server_list_unusable`): nobody could carry it out, and another tap doesn't help. The answer is that of an older card:
+`not recorded: the signer can't read its server list, see /servers`. A denial works. Test:
+`TestEnrollTapWhileListUnusable`.
 - The write is `atomicWrite` (`keystore.go:122-166`): temp file, fsync, rename, folder sync. A failure after the rename
   (`:157-164`) gets its own error type: the new file is in place but may not survive a power cut.
 - **Failed before the rename:** memory stays as it was; outcome `failed`, `write_failed`.
@@ -102,7 +111,19 @@ the same lock: `Enroll` and `SameEffect`, transfer keys, list file, memory, `Enr
   overwrite `last.plan_hash`, and a restart would call this enrollment failed. The same for a `failed` outcome.
 - **Transfer keys** are written once, for all lines and all fingerprints, by a new `RegisterAll`: it sets some entries,
   removes others (core 2.7, `drops`), and changes memory only after the write. `Register` will call it. Today it changes
-  memory first (`xferregistry.go:159-165`), so an unsaved key stays in use.
+  memory first (`xferregistry.go:159-165`), so an unsaved key stays in use. If this write fails after the rename, the
+  new keys are in place and in use, and the outcome is still `write_failed`: keys alone sign nothing.
+- **The sweep after a saved change can't end everything** (a commit fails): the engine stops, and the next one sweeps
+  before it serves anybody. The change itself stands, and the operator is told so (`ListChange.Unfinished`).
+- **The approval is saved, its outcome is not** (the two cases above, and an uncertain list write): the vote fails with
+  `ErrEnrollOutcomeUnknown`, and the tap is told `approved, outcome not known yet`, never that it was not recorded.
+  While there is no outcome, the message says `Approval: approved. Not known yet whether the list was saved.` Tests:
+  `TestEnrollTapWithoutOutcome` (through the Telegram adapter), `TestEnrollStatusStates`.
+- **Another tap on a decided enrollment** answers `approved` only if it was applied. Else `approved, not applied`, or
+  `approved, outcome not known yet` while the list can't be read.
+- **A request that a change of the list ended before anybody decided** says so in its message, like an older card:
+  `Approval: canceled. The server list changed: ask again.` This and the state without an outcome are display states of
+  the Telegram message only; clients still read `canceled` and `approved`. Test: `TestListChangeCancelStatus`.
 
 | Crash after | On disk | What a restart does |
 |---|---|---|
@@ -130,6 +151,7 @@ the same lock: `Enroll` and `SameEffect`, transfer keys, list file, memory, `Enr
 - **`claimLocked`** (`lifecycle/mutations.go:250`): `Holds` runs right after the record is loaded (`:254`), before the
   first commit (`:260`), because a repeat claim answers from there. For a job under a grant the grant is checked where
   it is loaded (`:269-281`); if it fails, it counts as not live. An unreadable list: `lifecycle_unavailable`.
+  A grant that no longer holds isn't ended there; the sweep does that.
 - **Older `sign`**, rule on: only network reads (core 1.3). **Older requests** keep the arrival check in memory.
   `ServerList.While` runs `Holds` and the signing under one read lock, so a change comes before both or after both. A
   failure answers `"status":"error"` with the refusal text.
@@ -138,28 +160,42 @@ the same lock: `Enroll` and `SameEffect`, transfer keys, list file, memory, `Enr
   `LegacyService.EndStale` resolves each request that fails (`lifecycle/legacy.go:260`) with a new status. The client
   gets `server_list_changed` through a new `Result.Error` (`backend.go:259`), and the card says `Approval: canceled. The
   server list changed: ask again.` `EditStatus` refuses unknown words today
-  (`src/signer/backend/telegram_v2_legacy.go:233-237`), so it learns this one. Tests: `TestLocalCheckPoints` (each
-  cell), `TestRepeatClaimAfterRemoval`, `TestJobUnderStaleGrantNotSigned`, `TestOlderSignHoldsBeforeSigning`,
-  `TestOlderCardEndsOnListChange` (also an older transfer when the rule turns on), `TestRegisterRefusedAfterRemoval`,
-  `TestRegisterWritesEveryFingerprint`.
+  (`src/signer/backend/telegram_v2_legacy.go:233-237`), so it learns this one. `EndStale` passes over a card that isn't
+  out yet, so `DeliverLegacy` asks `Holds` once more, and so does an approving tap. While the list can't be read, such a
+  tap isn't recorded and the card stays open.
+- **The card of a key registration** also ends when the transfer keys changed since, because it says whose keys it
+  replaces. That is worked out again on the list and the keys in force: in `Holds`, so at an approving tap and after an
+  applied enrollment, and once more at the save, together with the write under the registry's lock, as two registrations
+  can be approved at once. It is the same with the rule off and without a list. Tests: `TestRegisterCardOvertaken`,
+  `TestRegisterHoldsBeforeSaving`, `TestRegisterTwiceAtOnce`, `TestRegisterAllLooksAndWritesInOneStep`.
+- Tests: `TestLocalCheckPoints` (each cell), `TestRepeatClaimAfterRemoval`, `TestJobUnderStaleGrantNotSigned`,
+  `TestOlderSignHoldsBeforeSigning`, `TestOlderCardEndsOnListChange` (also an older transfer when the rule turns on),
+  `TestRegisterRefusedAfterRemoval`, `TestRegisterWritesEveryFingerprint`.
 ### 2.5 `/servers` in Telegram
 - A new entry in the command table (`src/signer/backend/telegram_v2_callback.go:55-62`). It passes the same gate as
   `/cancel`: the one allowed user, private chat, not forwarded, not redelivered (`telegram_v2_commands.go:91-129`).
-- **`/servers`** says whether checks are on, or why the list can't be read, then one line per server: `web-1 ·
-  deploy@203.0.113.7:22 · read-only`. It stops after 12 messages (`:467`) with `and 620 more`.
+- **`/servers`** says whether checks are on, or why the list can't be read (`Unusable`), then one line per server:
+  `web-1 · deploy@203.0.113.7:22 · read-only`. It stops after 12 messages (`:467`) with `and 620 more`.
 - **`/servers web-1`** shows that entry with every fingerprint, who enrolled it and when, and one button, `Remove
   web-1`. (A name may not fit into the 64 bytes of a button, `telegram_v2_callback.go:81`.) The message warns: `Its open
   requests and grants end. It gets no more signatures, except to remove its gate. If you enroll it again, the card says
   NEW, not DIFFERENT HOST KEY: check its host keys.`
+- **Another account of the same machine stays on the list:** the message names it, because v1 signatures name no account
+  and match by host key alone: `Note: the same machine stays on the list as web-1-root, so signatures that name no
+  account still work for web-1 until its gate is removed.` At most ten names, then `and 30 more`.
 - The button is `v:s:<snapshot>:<challenge>`, built like `v:x` (`telegram_v2_commands.go:492`). A third snapshot kind
   (`lifecycle/snapshots.go:114-119`) holds the entry that was shown. It lives 5 minutes, works once, and dies with its
   engine (`:20,137,323`). If the entry has changed since: `the list changed — send the command again`.
 - The tap calls `Engine.RemoveServer`: file, memory, sweep, `EndStale`, then the audit row. If the engine isn't serving:
   `signer recovering — try again`, as for `/revoke`. A failed audit write is logged and doesn't undo the removal.
-- The reply: `Removed web-1. 3 open approvals ended. Signatures already handed out stop working by 12:34:56.` After an
-  uncertain write: `Outcome unknown. Send /servers web-1 to see whether it is still listed.`
+- With the rule off a removal ends nothing, and the message and the reply say that instead: `Server names are not
+  checked, so this ends nothing, and it still gets signatures.`
+- The reply: `Removed web-1. 3 open approvals ended. Signatures already handed out stop working by 12:34:56 UTC (at most
+  330 s).` After an uncertain write: `Outcome unknown. Send /servers web-1 to see whether it is still listed.` After a
+  write that failed for certain: `Not removed: the signer could not save it — send the command again`. The answer to a
+  tap holds 200 characters, so with a long name it is cut to its first sentence; the message has all of it.
 - Tests: `TestServersCommandGate`, `TestServersListParts`, `TestServersRemoveOnce`, `TestServersRemoveChangedEntry`,
-  `TestServersRemoveWhileRecovering`, `TestServersCallbackFits`.
+  `TestServersRemoveWhileRecovering`, `TestServersRemovalQuestion`, `TestServersCallbackFits`.
 ### 2.6 Not Linux
 The list file works the same, with the calls the transfer key file uses. Approval records are in memory only
 (`lifecycle/filestore_other.go:13-38`), so a restart has nothing to settle or sweep: an enrollment that was approved but
@@ -298,15 +334,20 @@ One lock decides each of them. Local: `Engine.mu`, and the list lock for older r
 // pkg/signerkit/lifecycle. Servers is a field of Config; nil: no list, the rule is off
 type ServerView struct { List serverlist.List; Recent []serverlist.Target; Open []serverlist.OpenRecord } // L2b
 var ErrNoServerList error // L2b: refuses an enrollment at a signer without a list
+var ErrEnrollOutcomeUnknown error // joins the error of a vote that is saved without an outcome (2.3)
 // Freezer.Freeze takes the ServerView as its last argument (L2b)
-type ListChange struct { Ended int; SignedUntil time.Time }
+// Server: the one to remove, also with an error. Unfinished: the next engine ends the rest. SignedUntil: zero, rule off
+type ListChange struct { Server ap.ServerEntry; Ended int; Unfinished bool; SignedUntil time.Time }
 type Servers interface {
 	Reload()                          // startup only; a bad file makes List fail
 	List() (serverlist.List, error)   // the error is an *ap.Refusal, server_list_unusable
+	Unusable() error                  // why List fails, for the operator only
 	Last() (planHash, by string)
+	Enrolled(name string) (by string, at time.Time)
 	Enroll(card ap.EnrollServers, planHash, by string, at time.Time) (ap.EnrollDone, error) // error: uncertain write
-	Remove(shown ap.ServerEntry, by string, at time.Time) error // ErrServerChanged, or an uncertain write
+	Remove(shown ap.ServerEntry, by string, at time.Time) error // ErrServerChanged, storage_uncertain, or not removed
 }
+func (e *Engine) ServerList() (serverlist.List, error) // with ServerListUnusable and ServerEnrolled: for /servers
 func (e *Engine) RemoveServer(shown ap.ServerEntry, by string) (ListChange, error)
 func (s *Snapshots) RemoveServer(e *Engine, admin string, shown ap.ServerEntry) (id, challenge string, err error)
 func (s *Snapshots) ConfirmRemoveServer(admin, id, challenge string) (ListChange, error)

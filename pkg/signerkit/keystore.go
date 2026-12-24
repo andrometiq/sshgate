@@ -118,7 +118,8 @@ func GenerateKeyPair(privPath, pubPath string) error {
 // atomicWrite writes data to a same-directory temp file with the given mode,
 // fsyncs it, renames it over path, and then fsyncs the parent directory.
 // This is the normal atomic-replacement primitive used for mutable state such
-// as the transfer registry.
+// as the transfer registry. An *uncertainWriteError means that data is in place
+// but may not survive a power cut; any other error leaves path as it was.
 func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	// Sibling temp so rename is atomic on the same filesystem.
@@ -156,14 +157,21 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	// fsync the parent directory so the rename is durable.
 	d, err := os.Open(dir)
 	if err != nil {
-		return fmt.Errorf("open dir for fsync: %w", err)
+		return &uncertainWriteError{fmt.Errorf("open dir for fsync: %w", err)}
 	}
 	defer d.Close()
 	if err := d.Sync(); err != nil {
-		return fmt.Errorf("fsync dir: %w", err)
+		return &uncertainWriteError{fmt.Errorf("fsync dir: %w", err)}
 	}
 	return nil
 }
+
+// uncertainWriteError is a failure after the rename: readers see the new file,
+// but after a power cut the old one may be back.
+type uncertainWriteError struct{ err error }
+
+func (e *uncertainWriteError) Error() string { return e.err.Error() }
+func (e *uncertainWriteError) Unwrap() error { return e.err }
 
 // atomicWriteNoReplace writes data to a same-directory temp file, fsyncs it,
 // and publishes it with an atomic hard link. Unlike rename, link refuses to

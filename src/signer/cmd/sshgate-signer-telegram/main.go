@@ -267,7 +267,7 @@ func attachApprovals(svc *signerkit.Service, bk signerkit.Backend, cfg tomlConfi
 		NewEngine: approvalEngineFactory(lifecycle.Config{Clock: clock,
 			Freezer: svc.ApprovalFreezer(durations.pending), SnapshotBuilder: svc.ApprovalSnapshotBuilder(),
 			Minter: svc.ApprovalMinter(), XferDigests: svc.ApprovalXferDigests(), AuditWriter: svc.ApprovalAuditWriter(),
-			Notifier: notifier, LegacyService: legacy, Settings: settings,
+			Notifier: notifier, LegacyService: legacy, Servers: svc.ApprovalServers(), Settings: settings,
 			AssistTimeout: timeout, Assessor: assessor, AssistInputBuilder: approvalAssistInput{rules},
 		}),
 	})
@@ -526,6 +526,7 @@ func runContext(parent context.Context, args []string) int {
 		Backend:           bk,
 		Audit:             audit,
 		XferRegistry:      xferReg,
+		ServerList:        loadServerList(cfg, xferReg),
 		SigningKeyPath:    cfg.Paths.Key,
 		PolicyJournalRoot: policyJournalRoot,
 		RedactSalt:        redactSalt,
@@ -666,6 +667,16 @@ func loadConfig(path string) (tomlConfig, error) {
 		return cfg, fmt.Errorf("approvals.journal_root must be an absolute path (defaults to <dir of paths.key>/approvals); got %q", cfg.Approvals.JournalRoot)
 	}
 	return cfg, nil
+}
+
+// loadServerList reads the signer's own server list, beside its key. A bad file
+// doesn't stop the daemon: it signs nothing and says why. A daemon that forwards
+// to a hosted signer keeps no list, as that signer has it.
+func loadServerList(cfg tomlConfig, keys *signerkit.XferRegistry) *signerkit.ServerList {
+	if cfg.Backend.Type == "hosted" {
+		return nil
+	}
+	return signerkit.LoadServerList(filepath.Join(filepath.Dir(cfg.Paths.Key), "server-list.json"), keys)
 }
 
 func resolvePolicyJournalRoot(cfg tomlConfig) (string, bool) {

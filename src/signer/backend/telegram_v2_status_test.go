@@ -46,6 +46,8 @@ var approvalStatusGoldens = []struct {
 	{ap.StateEnrollListChanged, "", "", "Approval: approved, but NOT applied. The list changed: ask again."},
 	{ap.StateEnrollWriteFailed, "", "", "Approval: approved, but NOT applied. The signer could not save it: ask again."},
 	{ap.StateEnrollRestart, "", "", "Approval: approved, but NOT applied. The signer restarted: ask again."},
+	{ap.StateEnrollNoOutcome, "", "", "Approval: approved. Not known yet whether the list was saved."},
+	{ap.StateCanceledListChanged, "", "", "Approval: canceled. The server list changed: ask again."},
 }
 
 func TestApprovalStatusTextGoldenPerE49State(t *testing.T) {
@@ -58,8 +60,8 @@ func TestApprovalStatusTextGoldenPerE49State(t *testing.T) {
 			t.Errorf("%s %s: %q, %v; want %q", golden.state, golden.reason, text, err, golden.text)
 		}
 	}
-	if len(states) != 15+4 {
-		t.Fatalf("goldens cover %d display states, E49 has 15 and an enrollment 4", len(states))
+	if len(states) != 15+6 {
+		t.Fatalf("goldens cover %d display states, E49 has 15 and the server list adds 6", len(states))
 	}
 }
 

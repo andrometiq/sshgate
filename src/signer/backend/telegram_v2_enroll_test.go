@@ -115,8 +115,8 @@ func TestOwnLinesFitTheReserve(t *testing.T) {
 	}
 }
 
-// TestEnrollStatusStates: every outcome that the record can have has its text,
-// and only a saved list reads as a success.
+// TestEnrollStatusStates: every outcome that the record can have has its text, as
+// has none, and only a saved list reads as a success.
 func TestEnrollStatusStates(t *testing.T) {
 	t.Parallel()
 	for state, want := range map[string]string{
@@ -124,6 +124,7 @@ func TestEnrollStatusStates(t *testing.T) {
 		ap.StateEnrollListChanged: "Approval: approved, but NOT applied. The list changed: ask again.",
 		ap.StateEnrollWriteFailed: "Approval: approved, but NOT applied. The signer could not save it: ask again.",
 		ap.StateEnrollRestart:     "Approval: approved, but NOT applied. The signer restarted: ask again.",
+		ap.StateEnrollNoOutcome:   "Approval: approved. Not known yet whether the list was saved.",
 	} {
 		if got, err := approvalStatusText(lc.StatusDisplay{State: state}); err != nil || got != want {
 			t.Errorf("%s: %q, %v; want %q", state, got, err, want)

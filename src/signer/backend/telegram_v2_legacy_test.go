@@ -363,6 +363,13 @@ func TestLegacyNotifierStatusGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := n.EditStatus(context.Background(), p, lc.LegacyListChanged); err != nil {
+		t.Fatal(err)
+	}
+	calls := api.snapshot()
+	if text := calls[len(calls)-1].form.Get("text"); !strings.HasSuffix(text, "\nApproval: canceled. The server list changed: ask again.") {
+		t.Fatalf("card says %q", text)
+	}
 	api.hook = func(*http.Request, int) (string, error) {
 		return `{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}`, nil
 	}

@@ -22,6 +22,7 @@ type Config struct {
 	Minter             Minter
 	Notifier           Notifier
 	LegacyService      *LegacyService // Shared owner; never closed by Engine.
+	Servers            Servers        // nil: no server list, so no name is checked and nothing can be enrolled
 	AuditWriter        AuditWriter    // nil leaves the outbox unflushed and Claim gated.
 	XferDigests        XferDigests
 	Caps               Caps // Zero fields use the local defaults.
@@ -256,15 +257,6 @@ func (e *Engine) Submit(ctx context.Context, principal string, draft ap.Approval
 		}
 	}
 	return e.view(key, after, now), nil
-}
-
-// serverViewLocked is the server list for the freeze of a new request. This
-// engine keeps none: no name is checked and nothing can be enrolled.
-func (e *Engine) serverViewLocked(kind ap.Kind) (ServerView, error) {
-	if kind == ap.KindEnrollServers {
-		return ServerView{}, ErrNoServerList
-	}
-	return ServerView{}, nil
 }
 
 func (e *Engine) matchGrant(plan ap.ApprovalPlanV1) (*ap.GrantRef, error) {

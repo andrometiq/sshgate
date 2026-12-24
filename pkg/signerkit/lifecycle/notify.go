@@ -451,7 +451,7 @@ func (e *Engine) CallbackReadiness(handle, challenge string) (CallbackReadiness,
 		}
 		if rec.Header.Decision != nil {
 			if delivered {
-				state.Decision = string(rec.Header.Decision.Status)
+				state.Decision = decisionText(rec.Header)
 			}
 			return state, nil
 		}
@@ -476,6 +476,26 @@ func (e *Engine) CallbackReadiness(handle, challenge string) (CallbackReadiness,
 	}
 	return state, nil
 }
+
+// decisionText is what another tap on a decided card is told. An approved
+// enrollment is not on the list before its outcome says so, and an operator who
+// reads "approved" would rely on it.
+func decisionText(h ap.R1Header) string {
+	switch {
+	case unsettled(h):
+		return DecisionNoOutcome
+	case h.Enrollment != nil && h.Enrollment.State != ap.EnrollApplied:
+		return DecisionNotApplied
+	}
+	return string(h.Decision.Status)
+}
+
+// Texts of a decision on an enrollment that did not change the list, or not yet
+// as far as this signer knows.
+const (
+	DecisionNotApplied = "approved, not applied"
+	DecisionNoOutcome  = "approved, outcome not known yet"
+)
 
 // statusLabel is E49's label for a display state (ap.DisplayState): executing
 // and the six final classes come from the executor, expired_unclaimed,

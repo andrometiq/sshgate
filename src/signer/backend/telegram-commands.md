@@ -1,7 +1,8 @@
 # Telegram approval commands
 
-The local signer's bot takes four queue commands: `/pending`, `/deny_all`,
-`/cancel <handle>` and `/renotify <handle>`. Each one passes one gate first. The
+The local signer's bot takes four queue commands, `/pending`, `/deny_all`,
+`/cancel <handle>` and `/renotify <handle>`, and `/servers [<name>]` for the
+signer's own server list. Each one passes one gate first. The
 sender must be the allowed user, in their private chat with the bot. The message
 must not be forwarded, and it must not be a redelivery: commands queued before
 the signer started are dropped while the poller drains its first batches. A
@@ -31,7 +32,7 @@ The legacy `/start` handler silently counts well-formed wrong-user messages in
 the same summary. Its allowed-user linking behavior is unchanged.
 
 Callback taps retain their existing handling: unauthorized taps, on a card or
-on a `/deny_all` or `/cancel` button, receive a `not authorized` answer and a
+on a `/deny_all`, `/cancel` or `/servers` button, receive a `not authorized` answer and a
 per-tap log entry. This remains an accepted
 limitation for operator-linked legacy group chats; the callback-binding
 carry-forward tests pin these answers.
@@ -120,3 +121,37 @@ because the record was already resolved, its plan changed, or the signer was
 recovering; or "outcome unknown — check /pending" when the cancel may have
 landed. Each canceled record's card is then edited, best effort, to "Approval:
 canceled" with its buttons removed.
+
+## `/servers` and `/servers <name>`
+
+`/servers` says whether the signer checks server names and lists what is on its
+own server list, one line per server: name, account and address, and `read-only`
+where it applies. It sends at most twelve messages and ends with "and 620 more"
+when the list is longer. A signer that can't read its list says why; until
+somebody repairs the file it signs nothing.
+
+`/servers web-1` shows that one server with every host key, who enrolled it and
+when, and one button, "Remove web-1". Enrolling needs a card that a client asks
+for; removing is only possible here, so no agent can do it. The button works
+once, for five minutes, only for the allowed user in the private chat, and only
+while the server is still exactly as the message showed it: after any change it
+answers "the list changed — send the command again".
+
+While the signer checks server names, a removal ends every open request and
+grant that names the server. The answer says how many, and until when (UTC) a
+signature handed out before can still work, at most 330 seconds. While it checks
+no names, a removal ends nothing and the server still gets signatures; the
+message with the button and the answer say so.
+
+If another account of the same machine (the same host key) stays on the list,
+the message names it: signatures that name no account still work for the removed
+one until its gate is removed.
+
+After a write whose result the signer doesn't know, it answers "Outcome
+unknown. Send /servers web-1 to see whether it is still listed."; after one that
+failed for certain, the server is still listed.
+
+A removal is audited as `approval-server_removed{web-1}` with the operator, the
+account and the host keys, one with an unknown outcome as
+`approval-server_removal_uncertain{web-1}`. A refused command or tap is audited
+as `servers_refused{<reason>}`.

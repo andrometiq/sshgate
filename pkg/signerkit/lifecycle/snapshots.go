@@ -116,6 +116,7 @@ type snapshotKind uint8
 const (
 	snapshotKindCancel snapshotKind = iota
 	snapshotKindRevoke
+	snapshotKindRemoveServer
 )
 
 type revokeItem struct {
@@ -132,6 +133,7 @@ type snapshot struct {
 	seq             uint64
 	items           []PendingRecord
 	revokeItems     map[string]*revokeItem
+	server          ap.ServerEntry // as it was shown
 }
 
 func (snap *snapshot) expired() bool { return snap.engine.now().Elapsed >= snap.deadline }
@@ -238,6 +240,31 @@ func (s *Snapshots) Revoke(e *Engine, admin string, limit int) (RevokeSnapshot, 
 		return RevokeSnapshot{}, err
 	}
 	return RevokeSnapshot{ID: id, Challenge: challenge, Items: items, Total: len(all)}, nil
+}
+
+// RemoveServer holds a listed server as it was shown, for one confirmation that
+// removes it.
+func (s *Snapshots) RemoveServer(e *Engine, admin string, shown ap.ServerEntry) (id, challenge string, err error) {
+	if !ap.ValidOperatorID(admin) {
+		return "", "", &ap.CodeError{Code: ap.CodeInvalidRequest, Field: "admin", Msg: "is not an operator ID"}
+	}
+	shown.Fingerprints = slices.Clone(shown.Fingerprints)
+	return s.insert(e, admin, &snapshot{kind: snapshotKindRemoveServer, server: shown})
+}
+
+// ConfirmRemoveServer consumes the admin's snapshot and removes its server, if
+// it is still as it was shown. Errors besides a *RefusedConfirm are
+// Engine.RemoveServer's.
+func (s *Snapshots) ConfirmRemoveServer(admin, id, challenge string) (ListChange, error) {
+	s.mu.Lock()
+	snap, err := s.confirmLocked(snapshotKindRemoveServer, admin, id, challenge)
+	if err != nil {
+		s.mu.Unlock()
+		return ListChange{}, err
+	}
+	delete(s.open, id)
+	s.mu.Unlock()
+	return snap.engine.RemoveServer(snap.server, admin)
 }
 
 func (s *Snapshots) add(e *Engine, admin string, items []PendingRecord) (Snapshot, error) {
@@ -353,26 +380,33 @@ type ItemResult struct {
 	Reason  string
 }
 
+// confirmLocked returns the admin's snapshot for a confirmation. A refusal
+// consumes nothing but a snapshot that has expired.
+func (s *Snapshots) confirmLocked(kind snapshotKind, admin, id, challenge string) (*snapshot, error) {
+	snap := s.open[id]
+	switch {
+	case snap == nil || snap.kind != kind:
+		return nil, &RefusedConfirm{RefusedUnknown}
+	case snap.expired():
+		delete(s.open, id)
+		return nil, &RefusedConfirm{RefusedExpired}
+	case snap.admin != admin:
+		return nil, &RefusedConfirm{RefusedWrongAdmin}
+	case subtle.ConstantTimeCompare([]byte(ap.ChallengeHash(challenge)), []byte(snap.chalHash)) != 1:
+		return nil, &RefusedConfirm{RefusedWrongChallenge}
+	}
+	return snap, nil
+}
+
 // Confirm consumes the admin's snapshot and applies each item, in list order,
 // as its own AdminCancel commit bound to the item's record key and plan hash,
 // on the generation the snapshot came from. A refusal consumes nothing.
 func (s *Snapshots) Confirm(admin, id, challenge string) ([]ItemResult, error) {
 	s.mu.Lock()
-	snap := s.open[id]
-	switch {
-	case snap == nil || snap.kind != snapshotKindCancel:
+	snap, err := s.confirmLocked(snapshotKindCancel, admin, id, challenge)
+	if err != nil {
 		s.mu.Unlock()
-		return nil, &RefusedConfirm{RefusedUnknown}
-	case snap.expired():
-		delete(s.open, id)
-		s.mu.Unlock()
-		return nil, &RefusedConfirm{RefusedExpired}
-	case snap.admin != admin:
-		s.mu.Unlock()
-		return nil, &RefusedConfirm{RefusedWrongAdmin}
-	case subtle.ConstantTimeCompare([]byte(ap.ChallengeHash(challenge)), []byte(snap.chalHash)) != 1:
-		s.mu.Unlock()
-		return nil, &RefusedConfirm{RefusedWrongChallenge}
+		return nil, err
 	}
 	delete(s.open, id)
 	s.mu.Unlock()
@@ -391,21 +425,10 @@ func (s *Snapshots) Confirm(admin, id, challenge string) ([]ItemResult, error) {
 // (including a not_live answer) consumes the item.
 func (s *Snapshots) ConfirmRevoke(admin, id, handle, challenge string) (RevokeResult, error) {
 	s.mu.Lock()
-	snap := s.open[id]
-	switch {
-	case snap == nil || snap.kind != snapshotKindRevoke:
+	snap, err := s.confirmLocked(snapshotKindRevoke, admin, id, challenge)
+	if err != nil {
 		s.mu.Unlock()
-		return RevokeResult{}, &RefusedConfirm{RefusedUnknown}
-	case snap.expired():
-		delete(s.open, id)
-		s.mu.Unlock()
-		return RevokeResult{}, &RefusedConfirm{RefusedExpired}
-	case snap.admin != admin:
-		s.mu.Unlock()
-		return RevokeResult{}, &RefusedConfirm{RefusedWrongAdmin}
-	case subtle.ConstantTimeCompare([]byte(ap.ChallengeHash(challenge)), []byte(snap.chalHash)) != 1:
-		s.mu.Unlock()
-		return RevokeResult{}, &RefusedConfirm{RefusedWrongChallenge}
+		return RevokeResult{}, err
 	}
 	item, ok := snap.revokeItems[handle]
 	if !ok || item == nil {

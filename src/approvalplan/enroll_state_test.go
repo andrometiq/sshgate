@@ -188,8 +188,9 @@ func TestEnrollRestartOutcome(t *testing.T) {
 	}
 }
 
-// TestEnrollStatusStates: the message says approved until there is an outcome,
-// and then what became of it.
+// TestEnrollStatusStates: the message says that the outcome isn't known until
+// there is one, and then what became of the enrollment. A bare "approved" would
+// read as if the server were on the list.
 func TestEnrollStatusStates(t *testing.T) {
 	t.Parallel()
 	for state, done := range map[string]ap.EnrollDone{
@@ -204,7 +205,7 @@ func TestEnrollStatusStates(t *testing.T) {
 			t.Fatalf("pending shows %q", got)
 		}
 		r.approve(key)
-		if got := ap.DisplayState(r.rec(key), r.now(), r.s.Settings); got != "approved" {
+		if got := ap.DisplayState(r.rec(key), r.now(), r.s.Settings); got != "enroll_no_outcome" {
 			t.Fatalf("approved shows %q", got)
 		}
 		r.s.Reconcile(key)
@@ -213,8 +214,25 @@ func TestEnrollStatusStates(t *testing.T) {
 			t.Fatalf("%+v shows %q", done, got)
 		}
 		r.s.Reconcile(key)
-		if edits := r.rec(key).Payload.StatusEdits; !slices.Equal(edits, []ap.StatusEdit{{State: "approved"}, {State: state}}) {
+		if edits := r.rec(key).Payload.StatusEdits; !slices.Equal(edits, []ap.StatusEdit{{State: "enroll_no_outcome"}, {State: state}}) {
 			t.Fatalf("%s: status edits %+v", state, edits)
+		}
+	}
+}
+
+// TestListChangeCancelStatus: a request that a change of the server list ended
+// says so on its card. Only there: the summary for the client stays canceled.
+func TestListChangeCancelStatus(t *testing.T) {
+	t.Parallel()
+	for reason, want := range map[string]string{"": "canceled", ap.RefusalListChanged: "canceled_list_changed"} {
+		r := newRig(t)
+		key := r.submit(st.ID(1), ap.CoordinatorExecutor, st.Write("touch /a", 60))
+		r.apply(key, ap.AdminCancel{PlanHash: r.rec(key).Header.PlanHash, Admin: st.Operator, Reason: reason})
+		if got := ap.DisplayState(r.rec(key), r.now(), r.s.Settings); got != want {
+			t.Errorf("%q shows %q, want %q", reason, got, want)
+		}
+		if got := r.view(key).ApprovalStatus; got != ap.ApprovalCanceled {
+			t.Errorf("%q: the client reads %q", reason, got)
 		}
 	}
 }

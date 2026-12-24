@@ -263,6 +263,9 @@ type Result struct {
 	// command in the original ApprovalRequest. Set by remote-signing
 	// backends (HostedServerBackend). Local-signing backends leave nil.
 	Signatures []SignedCmd
+	// Error, when set, is why the request ended without a decision. The client
+	// gets it as the answer's error, whatever Status is.
+	Error string
 }
 
 // Backend abstracts the approval-channel mechanism (Telegram in v1.2,

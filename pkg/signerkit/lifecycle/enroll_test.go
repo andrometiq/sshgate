@@ -69,6 +69,7 @@ func TestEnrollmentStatusHasNoLabel(t *testing.T) {
 	rec.Header.Decision = &ap.Decision{Status: ap.ApprovalApproved}
 	seen := map[string]bool{}
 	for _, outcome := range []*ap.EnrollOutcome{
+		nil,
 		{State: ap.EnrollApplied},
 		{State: ap.EnrollFailed, Reason: ap.EnrollListChanged},
 		{State: ap.EnrollFailed, Reason: ap.EnrollWriteFailed},
@@ -81,7 +82,7 @@ func TestEnrollmentStatusHasNoLabel(t *testing.T) {
 		}
 		seen[state] = true
 	}
-	if len(seen) != 4 {
+	if len(seen) != 5 {
 		t.Fatalf("states %v", seen)
 	}
 }

@@ -232,6 +232,8 @@ func (n *TelegramLegacyNotifier) edit(ctx context.Context, chat, id int64, text 
 func (n *TelegramLegacyNotifier) EditStatus(ctx context.Context, artifact *lifecycle.PreparedLegacyApproval, status string) error {
 	switch status {
 	case "approved", "denied", "expired":
+	case lifecycle.LegacyListChanged:
+		status = "canceled. The server list changed: ask again."
 	default:
 		return errors.New("telegram: invalid legacy status")
 	}
