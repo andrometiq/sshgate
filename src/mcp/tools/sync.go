@@ -509,7 +509,7 @@ func (j *syncJob) claim(ctx context.Context, end, toW approvalplan.Held) (approv
 			res := j.end(VerdictExpiredUnexecuted, "Approval request %s was approved, but its signatures expired before the signer released them (its audit record was not written in time). Nothing ran. Do not resubmit automatically: ask the user to check the signer, then submit a fresh request, which needs a new approval.", id)
 			return sentAt, answer, j.notDispatched(ctx, res, approvalplan.StepExpiredUnexecuted, "signatures expired before the signer released them"), false
 		case answer.Status == approvalplan.ClaimMaterializationError && answer.Reason == approvalplan.MintReasonRevoked:
-			return sentAt, answer, stop(j.end(VerdictSignerUnreachable, "Approval request %s ended before it ran: a person revoked it or changed the signer's server list. Nothing ran. Do not resubmit; ask the user.", id)), false
+			return sentAt, answer, stop(j.end(VerdictApprovalCanceled, "Approval request %s ended before it ran: a person revoked it or changed the signer's server list. Nothing ran. Do not resubmit; ask the user.", id)), false
 		default:
 			return sentAt, answer, stop(j.end(VerdictSignerUnreachable, "approval request %s was approved, but the signer did not release its signatures (claim answered %s %s%s); nothing ran", id, answer.Status, answer.Reason, answer.Class)), false
 		}

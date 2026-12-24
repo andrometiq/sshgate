@@ -48,9 +48,10 @@ MCP itself. `never` rejects release; deliberate late taps use replay. Releasing 
 already delivered card returns 409. Changing policy never changes existing cards.
 
 Find the actionable card in `sendMessage` or edit events by its inline keyboard,
-not by taking the first message in a multipart review. Both an Approve-labelled and
-a Deny-labelled callback button are required. Labels choose the action; callback
-data is opaque and copied verbatim. The callback preserves the rendered chat,
+not by taking the first message in a multipart review. Exactly one button that
+starts with `✓` (approve, also `✓ Enroll web-1`) and one that starts with `✗` (deny)
+are required. Buttons without a mark, such as `Approve · valid 30 s`, are ignored.
+Labels choose the action; callback data is opaque and copied verbatim. The callback preserves the rendered chat,
 message ID/text/markup and configured operator ID. Replay preserves the callback
 query ID and payload but assigns a new update ID, so an acknowledging poller sees
 the duplicate. Saved callbacks survive removal of the original keyboard.
@@ -91,6 +92,11 @@ and `cache_time` (nonnegative integer); other fields fail explicitly.
 Text edits without markup clear the keyboard. Edits that leave effective text and
 markup unchanged fail with `MESSAGE_NOT_MODIFIED`. Saved replay payloads remain
 independent of the current message.
+
+A test in the same process can also be the person at the phone (`person.go`): it
+reads the chat with `Messages`, sends any command with `Say`, presses any button with
+`Tap` and reads the reply to it with `Answer`. The server list tests in
+`tests/integration` do.
 
 In-process regression tests can configure `Service.Controls` before serving.
 `PollWaiting` signals that a poll has found no updates and captured its notification

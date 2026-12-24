@@ -48,7 +48,7 @@ All the make targets that run tests or checks:
 | `make verify-gate-closure`, `verify-mcp-closure`, `verify-lifecycle-closure`, `verify-executor-closure` | WI2 import-graph checks keeping approval lifecycle, `signerkit`, SQLite, and human-auth packages out of binaries that must not link them | — | part of `preflight` |
 | `make verify-dist` | checks that the committed `dist/gate/` binary matches its `.sha256`, and that `VERSION`, the plugin manifest and `server.json` agree (part of `preflight`) | — | before every push |
 | `make release-gate` | the **only** target that writes `dist/gate/`: a reproducible gate build with the pinned toolchain, checked to contain no test hooks | network access the first time (Go downloads the pinned toolchain) | at release only |
-| `make test-integration` | the Docker suites (§11), including `tests/integration/async_e2e_test.go` (real executor, dual MCP, v2 signer, fault cuts) | Docker | exercising real `sshd` |
+| `make test-integration` | the Docker suites (§11), including `tests/integration/async_e2e_test.go` (real executor, dual MCP, v2 signer, fault cuts). The signer's server list is tested there without Docker, with every program built from the tree and both signers (`tests/integration/README.md`) | Docker; user namespaces for the server list | exercising real `sshd`; changes to the server list |
 | `make test-integration-strict INTEGRATION_FIXTURE=<path>` | strict JSON-judged Docker integration (`scripts/strictint`): forbids skips on pinned Phase-3/signed-write tests, enforces pre-declared capability (`capable`/`absent`) against live container probe, checks real producer exit status | Docker + fixture descriptor | Phase-5+ strict integration gate |
 | `make selftest-integration-strict` | runs `TestIntegrationStrictJudge` verifying rejection of missing/skipped tests, parent-only passes, malformed JSON, build failures, and masked nonzero producer exits | — | when changing `scripts/strictint` |
 | `make test-provision-jail PROVISION_CASE=capable\|absent\|apparmor PROVISION_FIXTURE=<path>` | strict JSON-judged real-SSH provisioning acceptance (`scripts/provjail` + `tests/provision_jail`): validates exact leaf manifests (21 capable, 4 absent, 3 Ubuntu 24.04 AppArmor incl. reboot persistence) | disposable SSH host/VM | Phase-5 provisioning & AppArmor acceptance |
@@ -706,6 +706,18 @@ at setup and deleted at tear-down.
 The red-team live test drives its own disposable target on that same default
 host port and verifies the filesystem write tripwire. The two package groups
 therefore run serially and uncached in the release gate.
+
+The server-list end-to-end tests in `tests/integration` (`serverlist_linux_test.go`,
+`servers_command_linux_test.go`) need unprivileged user namespaces so each test
+host gets its own `/etc/ssh`; they skip themselves when user namespaces are
+restricted (as on stock Ubuntu 24.04). The `integration` CI job runs on stock
+Ubuntu 24.04 with AppArmor's user-namespace restriction enabled, so CI does not
+run them. Before a release, run them on a Linux host with unprivileged user
+namespaces enabled and confirm none are skipped:
+
+```sh
+go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestAdd'
+```
 
 The full list of make targets is the table in §0.
 

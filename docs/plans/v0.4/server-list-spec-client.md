@@ -322,8 +322,8 @@ signer's sentence, which names the servers. It comes before any tap, so no looku
   (`tools/sync.go:312,319,324`), whose advice is about transfer keys and old signers. `run_batch` keeps its form:
   `denied: true` and the text in `reason` (`tools/run_batch.go:294-297`).
 - **A card that was open when the list changed:** canceled. `wait` (`tools/sync.go:430`) says `was canceled because the
-  signer's server list changed`. **Approved, not signed yet:** claim answers `revoked`; the text (`:503-504`) becomes `a
-  person revoked it or changed the signer's server list`.
+  signer's server list changed`. **Approved, not signed yet:** claim answers `revoked`; it maps to
+  `approval_canceled`, and the text (`:503-504`) becomes `a person revoked it or changed the signer's server list`.
 - **Network reads:** the older `sign` answers `"error"`. `sign.Client` returns it as an `*approvalplan.Refusal`
   (`sign/client.go:256,279`), and `denialForSignErr` learns it (`tools/run.go:620-638`). `tools/netroute.go:74` stays.
 - **Async jobs** end with the bare code `invalid_request` (core 2.6). The tool can't ask the lookup: the executor's

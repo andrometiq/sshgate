@@ -273,12 +273,12 @@ func newDenial(class string) *Denial {
 	case VerdictApprovalCanceled:
 		return &Denial{
 			VerdictClass:   VerdictApprovalCanceled,
-			Summary:        "An operator canceled this approval request before it ran; nothing ran.",
+			Summary:        "A person canceled or revoked this approval request, or changed the signer's server list, before it ran; nothing ran.",
 			RequiredAction: ActionStopDoNotRetry,
 			Retryable:      false,
 			HowTo: []string{
 				"Do NOT resubmit this request.",
-				"Ask the user why it was canceled and propose an alternative.",
+				"Ask the user why it ended and what to do next.",
 			},
 		}
 	case VerdictStaleTarget:

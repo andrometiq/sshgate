@@ -675,10 +675,10 @@ func TestSyncPickupTransferAcceptAndRefuse(t *testing.T) {
 	}
 }
 
-// TestSyncDenialMapping_RevokedAndSubmitInvalidRequest verifies the two S8 MCP
-// denial mappings:
-//   - Claim materialization_error{revoked} uses the existing materialization-error
-//     denial constructor (VerdictSignerUnreachable) with the exact revoked text;
+// TestSyncDenialMapping_RevokedAndSubmitInvalidRequest verifies the sync
+// denial mappings for revoked claims and submit invalid_request:
+//   - Claim materialization_error{revoked} returns VerdictApprovalCanceled
+//     (stop_do_not_retry, non-retryable) with the revoked text;
 //   - Submit invalid_request adds the signer-first upgrade sentence across command,
 //     transfer, and grant kinds without altering denial class/shape.
 func TestSyncDenialMapping_RevokedAndSubmitInvalidRequest(t *testing.T) {
@@ -720,8 +720,8 @@ func TestSyncDenialMapping_RevokedAndSubmitInvalidRequest(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), wantMsg) {
 			t.Fatalf("err = %v; want substring %q", err, wantMsg)
 		}
-		if out.Denial == nil || out.Denial.VerdictClass != VerdictSignerUnreachable || out.Denial.Retryable {
-			t.Fatalf("Denial = %+v; want VerdictSignerUnreachable (non-retryable)", out.Denial)
+		if out.Denial == nil || out.Denial.VerdictClass != VerdictApprovalCanceled || out.Denial.RequiredAction != ActionStopDoNotRetry || out.Denial.Retryable {
+			t.Fatalf("Denial = %+v; want VerdictApprovalCanceled (stop_do_not_retry, non-retryable)", out.Denial)
 		}
 		if phased.execs != 0 || len(approvals.reports) != 0 {
 			t.Fatalf("execs=%d reports=%d; want 0, 0", phased.execs, len(approvals.reports))
@@ -731,16 +731,16 @@ func TestSyncDenialMapping_RevokedAndSubmitInvalidRequest(t *testing.T) {
 		batchOut, err := r.RunBatch(context.Background(), RunBatchInput{Alias: "h1", Commands: []string{"rm /tmp/x"}, Reason: "clean"})
 		wantBatchMsg := "Approval request " + reqID + " ended before it ran: a person revoked it or changed the signer's server list. Nothing ran. Do not resubmit; ask the user."
 		if err != nil || !batchOut.Denied || !strings.Contains(batchOut.Reason, wantBatchMsg) ||
-			batchOut.Denial == nil || batchOut.Denial.VerdictClass != VerdictSignerUnreachable {
-			t.Fatalf("RunBatch revoked = %+v, %v; want %q + VerdictSignerUnreachable", batchOut, err, wantBatchMsg)
+			batchOut.Denial == nil || batchOut.Denial.VerdictClass != VerdictApprovalCanceled || batchOut.Denial.RequiredAction != ActionStopDoNotRetry || batchOut.Denial.Retryable {
+			t.Fatalf("RunBatch revoked = %+v, %v; want %q + VerdictApprovalCanceled", batchOut, err, wantBatchMsg)
 		}
 
 		// Transfer surfaces the same revoked message and denial class.
 		xferOut, err := r.Transfer(context.Background(), TransferInput{SrcAlias: "h1", SrcPath: "/srv/a", DestAlias: "h2", DestPath: "/etc/a", Reason: "sync"})
 		wantXferMsg := "Approval request " + reqID + " ended before it ran: a person revoked it or changed the signer's server list. Nothing ran. Do not resubmit; ask the user."
 		if err == nil || !strings.Contains(err.Error(), wantXferMsg) ||
-			xferOut.Denial == nil || xferOut.Denial.VerdictClass != VerdictSignerUnreachable {
-			t.Fatalf("Transfer revoked = %+v, %v; want %q + VerdictSignerUnreachable", xferOut, err, wantXferMsg)
+			xferOut.Denial == nil || xferOut.Denial.VerdictClass != VerdictApprovalCanceled || xferOut.Denial.RequiredAction != ActionStopDoNotRetry || xferOut.Denial.Retryable {
+			t.Fatalf("Transfer revoked = %+v, %v; want %q + VerdictApprovalCanceled", xferOut, err, wantXferMsg)
 		}
 	})
 

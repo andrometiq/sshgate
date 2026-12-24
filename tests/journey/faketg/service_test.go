@@ -394,3 +394,74 @@ func TestUpdateLimitAndLongPoll(t *testing.T) {
 	}
 	f.request(false, "getUpdates", url.Values{"timeout": {"broken"}, "limit": {"2"}}, "", 400, nil)
 }
+
+func TestActionableKeyboards(t *testing.T) {
+	button := func(text string) string {
+		return fmt.Sprintf(`[{"text":%q,"callback_data":%q}]`, text, "data of "+text)
+	}
+	for name, test := range map[string]struct {
+		buttons []string
+		approve string // "" if the keyboard is not a card
+	}{
+		"enrollment":      {[]string{"✓ CHECKS ON: enroll web-1", "✗ Deny"}, "✓ CHECKS ON: enroll web-1"},
+		"shorter grants":  {[]string{"✓ Approve on web-1", "✗ Deny", "Approve · 1 h", "Approve · 4 h"}, "✓ Approve on web-1"},
+		"server removal":  {[]string{"Remove approve-deny"}, ""},
+		"two approvals":   {[]string{"✓ Approve one", "✓ Approve two", "✗ Deny"}, ""},
+		"only a deny row": {[]string{"✗ Deny"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			f.policy("approve_now")
+			rows := make([]string, len(test.buttons))
+			for i, text := range test.buttons {
+				rows[i] = button(text)
+			}
+			f.send("card", `{"inline_keyboard":[`+strings.Join(rows, ",")+`]}`)
+			updates := f.updates(0)
+			switch {
+			case test.approve == "" && len(updates) != 0:
+				t.Errorf("a tap on %v", test.buttons)
+			case test.approve != "" && (len(updates) != 1 || updates[0].CallbackQuery.Data != "data of "+test.approve):
+				t.Errorf("updates %+v, want a tap on %q", updates, test.approve)
+			}
+		})
+	}
+}
+
+func TestPersonInTheSameProcess(t *testing.T) {
+	service := faketg.New(99999)
+	server := httptest.NewServer(http.HandlerFunc(service.API))
+	defer server.Close()
+	post := func(method string, fields url.Values) {
+		t.Helper()
+		response, err := http.PostForm(server.URL+"/bot123:x/"+method, fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+	}
+	service.Say("/servers web-1")
+	post("sendMessage", url.Values{"chat_id": {"99999"}, "text": {"web-1"}, "reply_markup": {`{"inline_keyboard":[[{"text":"Remove web-1","callback_data":"r"}]]}`}})
+	messages := service.Messages()
+	if len(messages) != 1 || messages[0].Text != "web-1" {
+		t.Fatalf("the chat shows %+v", messages)
+	}
+	if _, err := service.Tap(messages[0], "Enroll"); err == nil {
+		t.Error("a tap on a button that the message doesn't have")
+	}
+	id, err := service.Tap(messages[0], "Remove web-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, answered := service.Answer(id); answered {
+		t.Error("an answer before the bot gave one")
+	}
+	post("answerCallbackQuery", url.Values{"callback_query_id": {id}, "text": {"Removed web-1."}})
+	if text, _ := service.Answer(id); text != "Removed web-1." {
+		t.Errorf("the answer is %q", text)
+	}
+	post("sendMessage", url.Values{"chat_id": {"99999"}, "text": {""}})
+	if failures := service.Failures(); len(failures) != 1 {
+		t.Errorf("failures %q, want the empty message", failures)
+	}
+}

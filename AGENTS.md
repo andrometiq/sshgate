@@ -78,8 +78,9 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
   reads need no `reason`. Do not confuse input `reason` with the output `reason` field (which
   explains why a command counted as a write or why it was denied).
 - A Telegram denial is final. Never re-submit a denied write; ask why and propose alternatives.
-- A `materialization_error` with reason `revoked` means a human revoked the approval request before
-  it ran (nothing ran); do not resubmit — ask the user.
+- A `materialization_error` with reason `revoked` (denial `approval_canceled`) means a human
+  revoked the approval request or changed the signer's server list before it ran (nothing ran);
+  do not resubmit — ask the user.
 - Never log MCP tool args that contain user-supplied secrets to stdout.
 - **Admin and transfer `execution_status`:** `revoke_server`, `update_gate` and `transfer`
   results carry `execution_status`.

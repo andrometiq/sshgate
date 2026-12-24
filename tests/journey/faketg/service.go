@@ -282,6 +282,19 @@ func (s *Service) enqueue(update tg.Update) int {
 	return update.UpdateID
 }
 
+// Action says what a button of the signer's does to a request: "approve", "deny",
+// or "" for any other one, such as an approval for a shorter time or the
+// removal of a server.
+func Action(label string) string {
+	switch {
+	case strings.HasPrefix(label, "✓ "):
+		return "approve"
+	case strings.HasPrefix(label, "✗ "):
+		return "deny"
+	}
+	return ""
+}
+
 func (s *Service) capture(m tg.Message) {
 	if s.cards[m.MessageID] != nil || m.ReplyMarkup == nil {
 		return
@@ -292,13 +305,7 @@ func (s *Service) capture(m tg.Message) {
 			if button.CallbackData == nil {
 				continue
 			}
-			action := ""
-			label := strings.ToLower(button.Text)
-			if strings.Contains(label, "approve") {
-				action = "approve"
-			} else if strings.Contains(label, "deny") {
-				action = "deny"
-			}
+			action := Action(button.Text)
 			if action == "" {
 				continue
 			}

@@ -57,8 +57,8 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 				"A fresh request needs a new approval.",
 			}},
 		VerdictApprovalCanceled: {
-			"An operator canceled this approval request before it ran; nothing ran.",
-			[]string{"Do NOT resubmit this request.", "Ask the user why it was canceled and propose an alternative."}},
+			"A person canceled or revoked this approval request, or changed the signer's server list, before it ran; nothing ran.",
+			[]string{"Do NOT resubmit this request.", "Ask the user why it ended and what to do next."}},
 		VerdictStaleTarget: {
 			"The server's registry entry changed, or could not be read, after the request was built, so the step it reached did not run and neither did any later step; executed_ordinals lists any earlier steps that did run.",
 			[]string{
