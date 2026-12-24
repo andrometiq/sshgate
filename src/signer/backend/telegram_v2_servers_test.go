@@ -243,6 +243,9 @@ func TestServersCommandGate(t *testing.T) {
 			}
 			change(f, cb)
 			if answers := f.tap(t, cb); len(answers) > 1 || len(answers) == 1 && strings.HasPrefix(answers[0], "Removed") {
+				if reason == "wrong user" {
+					t.Fatalf("MUTATION-EFFECT telegram-remove-skips-user\nanswers %q", answers)
+				}
 				t.Fatalf("answers %q", answers)
 			}
 			if f.names(t) != "web-1" {

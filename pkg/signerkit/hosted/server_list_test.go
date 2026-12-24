@@ -663,7 +663,7 @@ func TestApprovedEnrollmentsAreNotOpen(t *testing.T) {
 		}
 		for _, client := range clients {
 			if client.ID == "laptop" && client.Open != 3 {
-				t.Errorf("the clients page counts %d open requests, want 3", client.Open)
+				t.Errorf("MUTATION-EFFECT enrollments-count-as-open\nthe clients page counts %d open requests, want 3", client.Open)
 			}
 		}
 		// The same rows under ten more names are over 1000 in total.
@@ -761,6 +761,68 @@ func TestHostedSweepResumes(t *testing.T) {
 	}
 	if _, state := readServerList(t, f.db); state.SweptRevision != state.Revision {
 		t.Errorf("swept %d of %d", state.SweptRevision, state.Revision)
+	}
+}
+
+type hookedOpenV2 struct {
+	*sqlitestore.DB
+	before func()
+	after  func()
+}
+
+func (s *hookedOpenV2) EachOpenV2(ctx context.Context, visit func(*sqlitestore.V2Row)) (int, error) {
+	if s.before != nil {
+		fn := s.before
+		s.before = nil
+		fn()
+	}
+	unreadable, err := s.DB.EachOpenV2(ctx, visit)
+	if s.after != nil {
+		fn := s.after
+		s.after = nil
+		fn()
+	}
+	return unreadable, err
+}
+
+// A request submitted during a sweep for a newly listed server must not be
+// judged by a list read before the open records.
+func TestSweepJudgesRecordsByLaterList(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t)
+	f.setList(t, true, "web-1", "web-2")
+	f.mustSend(t, f.jobFor(1, "web-1"))
+	f.removeServer(t, "web-1")
+	f.e.config.Store = &hookedOpenV2{DB: f.db, before: func() {
+		f.setList(t, true, "web-2", "web-3")
+		f.mustSend(t, f.jobFor(2, "web-3"))
+	}}
+	f.reconcile(t)
+	if d := f.read(t, "laptop", 1).Record.Header.Decision; d == nil || d.Status != ap.ApprovalCanceled {
+		t.Fatalf("removed server request: %+v", d)
+	}
+	if d := f.read(t, "laptop", 2).Record.Header.Decision; d != nil {
+		mutationEffect(t, "sweep-cancels-newer-request", "newer request ended: %+v", d)
+	}
+}
+
+// A sweep marks only the revision read before the scan, so a removal that lands
+// after the scan is swept on the next pass.
+func TestSweepDoesNotSkipConcurrentRemoval(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t)
+	f.setList(t, true, "web-1", "web-2")
+	f.mustSend(t, f.jobFor(1, "web-1"))
+	f.removeServer(t, "web-1")
+	f.e.config.Store = &hookedOpenV2{DB: f.db, after: func() {
+		f.mustSend(t, f.jobFor(2, "web-2"))
+		f.removeServer(t, "web-2")
+	}}
+	f.reconcile(t)
+	f.e.config.Store = f.db
+	f.reconcile(t)
+	if d := f.read(t, "laptop", 2).Record.Header.Decision; d == nil || d.Status != ap.ApprovalCanceled {
+		mutationEffect(t, "sweep-skips-concurrent-removal", "concurrently removed server request stayed open: %+v", d)
 	}
 }
 

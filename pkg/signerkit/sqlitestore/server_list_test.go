@@ -311,6 +311,9 @@ func TestServerListUnusable(t *testing.T) {
 			migration7Exec(t, db.db, `INSERT INTO servers VALUES ('spare','spare','deploy',0,'h',22,'alice',1)`)
 			migration7Exec(t, db.db, change)
 			list, _, err := db.ServerList(context.Background(), nil)
+			if err == nil && name == "no state row" {
+				t.Fatalf("MUTATION-EFFECT missing-state-row-reads-as-off\nread %+v without error", list)
+			}
 			var refusal *ap.Refusal
 			if !errors.As(err, &refusal) || refusal.Name != ap.RefusalListUnusable || list.On || len(list.Entries) != 0 {
 				t.Fatalf("read %+v, %v", list, err)

@@ -159,7 +159,7 @@ func TestOlderSignHoldsBeforeSigning(t *testing.T) {
 				h.service = h.withoutRuntime(func() { h.save(true, moved(webServer, "root"), dbServer) })
 				got := h.answered(request)
 				if !strings.Contains(got, `"status":"error"`) || !strings.Contains(got, saysChanged) || strings.Contains(got, `"sig`) || h.signer.calls != signed {
-					t.Fatalf("%s, %d signatures", got, h.signer.calls-signed)
+					t.Fatalf("MUTATION-EFFECT local-older-sign-skips-while\n%s, %d signatures", got, h.signer.calls-signed)
 				}
 				h.wantKeys(legacyFingerprint("web-1"), "web-1", 7)
 			})
@@ -284,6 +284,55 @@ func TestOlderCardEndsOnListChange(t *testing.T) {
 	})
 }
 
+// EndStale passes over a card that is not live yet, so DeliverLegacy must
+// re-check Holds once delivery finishes.
+func TestOlderCardRemovedDuringDeliveryEnds(t *testing.T) {
+	withList(t, true, bothServers, func(t *testing.T, h *listHarness) {
+		h.older.onDeliver = func() {
+			if _, err := h.engine().RemoveServer(webServer, st.Operator); err != nil {
+				t.Error(err)
+			}
+		}
+		got, done := h.frame(h.olderRequests()["sign"])
+		select {
+		case err := <-done:
+			h.must(err)
+		default:
+			h.tapOlder(ap.VoteDeny)
+			<-done
+			t.Fatal("MUTATION-EFFECT local-deliver-skips-stale-check\nthe card stayed open after its server was removed during delivery")
+		}
+		if !strings.Contains(got.String(), saysChanged) || h.signer.calls != 0 {
+			t.Fatalf("%s, %d signatures", got, h.signer.calls)
+		}
+		if !slices.Equal(h.older.statuses, []string{lc.LegacyListChanged}) {
+			t.Fatalf("card says %q", h.older.statuses)
+		}
+	})
+}
+
+// While the list can't be read, an approving tap is refused, but a denying tap
+// still denies the open older card.
+func TestOlderCardDenyWorksWhileListUnusable(t *testing.T) {
+	withList(t, true, bothServers, func(t *testing.T, h *listHarness) {
+		got, done := h.frame(h.olderRequests()["sign"])
+		good := h.breakList()
+		h.list.Reload()
+		tap := h.tapOlder(ap.VoteDeny)
+		if !tap.Resolved || tap.Answer != "denied" {
+			h.repairList(good)
+			h.list.Reload()
+			h.tapOlder(ap.VoteDeny)
+			<-done
+			t.Fatalf("MUTATION-EFFECT local-legacy-deny-blocked-unusable\ndeny tap while list unusable: %+v", tap)
+		}
+		h.must(<-done)
+		if !strings.Contains(got.String(), `"status":"denied"`) || h.signer.calls != 0 {
+			t.Fatalf("%s, %d signatures", got, h.signer.calls)
+		}
+	})
+}
+
 func TestRegisterRefusedAfterRemoval(t *testing.T) {
 	withList(t, true, bothServers, func(t *testing.T, h *listHarness) {
 		_, err := h.engine().RemoveServer(webServer, st.Operator)
@@ -310,6 +359,11 @@ func TestRegisterWritesEveryFingerprint(t *testing.T) {
 				t.Fatal(got)
 			}
 			h.wantKeys(legacyFingerprint("web-1"), "web-1", 9)
+			if on {
+				if _, ok := h.registry.keys()(legacyFingerprint("web-1b")); !ok {
+					t.Fatal("MUTATION-EFFECT keys-register-one-fp-only\nsecond host key did not receive transfer keys")
+				}
+			}
 			h.wantKeys(legacyFingerprint("web-1b"), "web-1", second)
 		})
 	}
@@ -351,6 +405,25 @@ func TestRegisterUnderSecondHostKeySaysReplaces(t *testing.T) {
 		// No host key keeps the old ones.
 		h.wantKeys(legacyFingerprint("web-1"), "web-1", 9)
 		h.wantKeys(legacyFingerprint("web-1b"), "web-1", 9)
+	})
+}
+
+// Changing only the identity key while keeping the box key still replaces the
+// server's transfer keys and must say REPLACES on the card.
+func TestRegisterReplacedDetectsIDPubOnlyChange(t *testing.T) {
+	withList(t, true, bothServers, func(t *testing.T, h *listHarness) {
+		box1, id1 := keyPair(7)
+		_, id2 := keyPair(9)
+		h.must(h.registry.Register(webServer.Fingerprints[0], "web-1", box1, id1))
+		req := h.registration("id-only", 7)
+		req.IDPub = id2
+		_, done := h.frame(req)
+		card := h.lastOlderCard()
+		h.tapOlder(ap.VoteDeny)
+		h.must(<-done)
+		if !strings.Contains(card, "REPLACES") {
+			t.Fatalf("MUTATION-EFFECT keys-replaced-ignores-idpub\ncard hides replacement when only id_pub changes:\n%s", card)
+		}
 	})
 }
 
@@ -488,7 +561,7 @@ func TestRegisterHoldsBeforeSaving(t *testing.T) {
 					h.service.daemon.ServerList = nil
 				}
 				if got := h.answered(h.registration("older", 9)); !strings.Contains(got, saysChanged) {
-					t.Fatal(got)
+					t.Fatalf("MUTATION-EFFECT keys-register-skips-overtaken\n%s", got)
 				}
 				h.wantKeys(webServer.Fingerprints[0], "web-1", 7)
 			})
