@@ -7,7 +7,9 @@ package sqlitestore
 //
 // A host key with an account names one server, so that pair is the key of
 // server_host_keys. What a server reported about its keys goes with the host
-// key it reported under.
+// key it reported under. The index on the names holds all of server_host_keys:
+// without the fingerprint in it, SQLite builds an index on the account alone at
+// every read of the list.
 const approvalMigration13SQL = `
 CREATE TABLE IF NOT EXISTS server_list_state (
  id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
@@ -24,7 +26,7 @@ CREATE TABLE IF NOT EXISTS server_host_keys (
  fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 50 AND fingerprint GLOB 'SHA256:*'),
  account TEXT NOT NULL, name_key TEXT NOT NULL, PRIMARY KEY (fingerprint, account),
  FOREIGN KEY (name_key, account) REFERENCES servers(name_key, account) ON DELETE CASCADE);
-CREATE INDEX IF NOT EXISTS idx_server_host_keys_name ON server_host_keys(name_key, account);
+CREATE INDEX IF NOT EXISTS idx_server_host_keys_name ON server_host_keys(name_key, account, fingerprint);
 CREATE TABLE IF NOT EXISTS server_reports (
  fingerprint TEXT NOT NULL, account TEXT NOT NULL, key_ids TEXT NOT NULL,
  reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account),

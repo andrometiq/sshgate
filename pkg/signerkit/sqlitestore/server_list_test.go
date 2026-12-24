@@ -257,6 +257,44 @@ func TestServerListRoundTrip(t *testing.T) {
 	}
 }
 
+// The worker reads the list every second, and every submit and claim reads it
+// under the write lock, so a full one must not cost a search of all host keys
+// for each server.
+func TestFullServerListIsReadByIndex(t *testing.T) {
+	t.Parallel()
+	db := clientDB(t)
+	full := listOf(true)
+	for i := range serverlist.MaxEntries {
+		entry := listEntry(fmt.Sprintf("web-%04d", i), "deploy")
+		for key := range 3 {
+			entry.Fingerprints = append(entry.Fingerprints, fmt.Sprintf("SHA256:%043d", 3*i+key))
+		}
+		full.Entries = append(full.Entries, entry)
+	}
+	saveList(t, db, full, "alice", listT0)
+	if list, _ := readList(t, db); !reflect.DeepEqual(list, full) {
+		t.Fatalf("read back %d entries", len(list.Entries))
+	}
+	rows, err := db.db.Query("EXPLAIN QUERY PLAN " + serverListSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if joined := strings.Join(plan, "\n"); rows.Err() != nil || strings.Contains(joined, "AUTOMATIC") ||
+		!strings.Contains(joined, "COVERING INDEX idx_server_host_keys_name (name_key=? AND account=?)") {
+		t.Fatalf("%v, plan:\n%s", rows.Err(), joined)
+	}
+}
+
 // TestServerListUnusable breaks the stored list in ways that the constraints
 // let through. None may read as an empty or a shorter list.
 func TestServerListUnusable(t *testing.T) {
