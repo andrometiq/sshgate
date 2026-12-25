@@ -181,6 +181,38 @@ func (c *ApprovalClient) ReadLease(ctx context.Context, account, fingerprint, pu
 	return *resp.ReadLease, nil
 }
 
+// Ask asks for one signature on a server that the signer's list names. Wait and
+// Claim go on with ask.RequestID; sending the same ask again is the same request.
+// A signer that is too old is approvalwire.ErrSignerIncompatible, as for
+// SigningKeys; approvalplan.ParseRefusal finds the name of another refusal in its
+// message.
+func (c *ApprovalClient) Ask(ctx context.Context, ask approvalwire.Ask) (approvalplan.AskState, error) {
+	req := approvalwire.AskRequest{ApprovalProto: approvalwire.Proto, Kind: approvalwire.KindAsk, Ask: ask}
+	return c.askState(ctx, req.Kind, ask.RequestID, req)
+}
+
+// CancelAsk takes an ask back and returns its new state: a picked-up one can still
+// run until its Until. A hosted signer that is too old answers not_found, as for
+// an ask that it doesn't have.
+func (c *ApprovalClient) CancelAsk(ctx context.Context, requestID string, claimToken [32]byte) (approvalplan.AskState, error) {
+	req := approvalwire.CancelAskRequest{
+		ApprovalProto: approvalwire.Proto, Kind: approvalwire.KindCancelAsk,
+		RequestID: requestID, ClaimToken: hex.EncodeToString(claimToken[:]),
+	}
+	return c.askState(ctx, req.Kind, requestID, req)
+}
+
+func (c *ApprovalClient) askState(ctx context.Context, kind, requestID string, req any) (approvalplan.AskState, error) {
+	resp, err := c.call(ctx, kind, req, c.callTimeout())
+	if err != nil {
+		return approvalplan.AskState{}, err
+	}
+	if resp.Ask.RequestID != requestID {
+		return approvalplan.AskState{}, fmt.Errorf("approval: %s for %s answered request %s", kind, requestID, resp.Ask.RequestID)
+	}
+	return *resp.Ask, nil
+}
+
 func (c *ApprovalClient) callTimeout() time.Duration {
 	if c.CallTimeout > 0 {
 		return c.CallTimeout
