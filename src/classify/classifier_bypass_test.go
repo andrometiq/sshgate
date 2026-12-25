@@ -14,7 +14,7 @@ func TestClassify_ReadOnlyBypassRegressions(t *testing.T) {
 		want Kind
 	}{
 		// Bypass 1 — unquoted newline is a /bin/sh command separator that
-		// splitSegments used to ignore, so the second line ran unclassified.
+		// the classifier used to ignore, so the second line ran unclassified.
 		{"newline separates read then rm", "ls\nrm -rf /tmp/x", KindWrite},
 		{"newline read then destructive", "cat /etc/hosts\nrm -rf /data", KindWrite},
 		{"newline read then sudo", "echo hi\nsudo reboot", KindWrite},
