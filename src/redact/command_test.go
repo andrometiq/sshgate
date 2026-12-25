@@ -295,6 +295,9 @@ func TestRandomKeysStayHidden(t *testing.T) {
 			if _, err := redact.PlainSpans(command, result.Spans); err == nil {
 				shown++
 			}
+			if spans, err := redact.ProviderSpans(command, result.Spans); err == nil && len(spans) == 0 {
+				t.Errorf("a provider sees %q", command)
+			}
 		}
 		t.Logf("%d of %d shown", shown, matched)
 		if matched < 1000 || shown > matched/500 {
