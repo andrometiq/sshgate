@@ -1,30 +1,14 @@
 package classify
 
 import (
+	"path"
+	"slices"
 	"strings"
 )
 
-// journalctlRule: `journalctl` is read iff none of its mutating flags are
-// present. The dangerous flags rotate, vacuum (delete), flush, sync,
-// release var-log, update the catalog, or generate FSS keys. GNU long
-// options accept unambiguous prefixes, so we use prefix-match against
-// each dangerous flag stem. Cited as MAJOR-2 in
-// docs/security-readonly-bypass.md.
-func journalctlRule(args []string) Kind {
-	for _, a := range args {
-		if journalctlFlagIsDangerous(a) {
-			return KindWrite
-		}
-	}
-	return KindRead
-}
-
-// journalctlDangerousLong is the list of journalctl long-option stems
-// that mutate state. We match any arg whose `--` prefix is a prefix of
-// one of these stems (GNU getopt prefix-abbreviation), with one safety
-// constraint: the matched arg must have at least 3 chars after `--`
-// (e.g. `--rot`) to avoid colliding with unrelated short prefixes like
-// `--no-pager`. The bound was chosen empirically from journalctl(1).
+// journalctlDangerousLong is the list of journalctl long options that mutate
+// state: rotate, vacuum (delete), flush, sync, release var-log, update the
+// catalog, generate FSS keys, or write the cursor to a file.
 var journalctlDangerousLong = []string{
 	"rotate",
 	"vacuum-size",
@@ -36,72 +20,60 @@ var journalctlDangerousLong = []string{
 	"smart-relinquish-var",
 	"update-catalog",
 	"setup-keys",
+	"cursor-file",
 }
 
-func journalctlFlagIsDangerous(a string) bool {
-	if !strings.HasPrefix(a, "--") {
-		return false
-	}
-	body := a[2:]
-	// Strip `=VALUE` suffix; we only care about the option name.
-	if eq := strings.IndexByte(body, '='); eq >= 0 {
-		body = body[:eq]
-	}
-	if len(body) < 3 {
-		return false
-	}
-	for _, stem := range journalctlDangerousLong {
-		if strings.HasPrefix(stem, body) {
-			return true
-		}
-	}
-	return false
-}
-
-// dateRule: `date` is read for display (`date`, `date +FMT`, `-u`, `-d STR`,
-// `-r FILE`, `-f FILE`) but WRITES the system clock with `-s`/`--set` or a
-// bare MMDDhhmm-style positional. `date` was a nil (always-READ) entry, so
-// `date -s ...` / `date 010100002020` set the clock unsigned on a read-only
-// server. Display flags that consume a value (-d/--date, -r/--reference,
-// -f/--file) are skipped so their argument is not mistaken for a set spec.
-func dateRule(args []string) Kind {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "-s" || matchesAbbrev(a, "set") ||
-			(strings.HasPrefix(a, "-s") && !strings.HasPrefix(a, "--") && len(a) > 2):
-			// `--set`/`--set=SPEC` and its unambiguous abbreviations (`--se`,
-			// `--s` — `set` is the ONLY date long option starting with `s`)
-			// SET the system clock. matchesAbbrev handles both the bare and
-			// `=VALUE` forms.
-			return KindWrite
-		case a == "-d" || a == "--date" || a == "-r" || a == "--reference" ||
-			a == "-f" || a == "--file":
-			i++ // value belongs to a display flag, not a set positional
-		case len(a) > 0 && (a[0] == '-' || a[0] == '+'):
-			// other flags (-u, --utc, -I[FMT], --rfc-3339=, ...) and the
-			// `+FORMAT` output spec are display-only.
+// journalctlRule: `journalctl` is read iff none of its mutating flags are
+// present, shortened or in full (two letters are enough: `--fl` is `--flush`).
+// `--cursor` is an option of its own, not a short `--cursor-file`. Cited as
+// MAJOR-2 in docs/security-readonly-bypass.md.
+func journalctlRule(args []string) Kind {
+	for _, a := range args {
+		if a == "--cursor" || strings.HasPrefix(a, "--cursor=") {
 			continue
-		default:
-			// a bare positional that is not `+FORMAT` is the MMDDhhmm[[CC]YY]
-			// clock-set form.
+		}
+		if matchesAbbrev(a, journalctlDangerousLong...) {
 			return KindWrite
 		}
 	}
 	return KindRead
 }
 
+var dateOptions = options{
+	flags:      "Ru",
+	values:     "dfr",
+	glued:      "I",
+	long:       "debug help iso-8601 resolution rfc-2822 rfc-3339 rfc-822 rfc-email uct universal utc version",
+	longValues: "date file reference",
+}
+
+// dateRule: `date` is read for display (`date`, `date +FMT`, `-u`, `-d STR`,
+// `-r FILE`, `-f FILE`) but WRITES the system clock with `-s`/`--set` (also
+// bundled, `-us2020-01-01`) or a bare MMDDhhmm-style operand.
+func dateRule(args []string) Kind {
+	_, operands, ok := dateOptions.parse(args, false)
+	for _, a := range operands {
+		ok = ok && strings.HasPrefix(a, "+") // +FORMAT
+	}
+	if !ok {
+		return KindWrite
+	}
+	return KindRead
+}
+
+// ipFlags and ipValues are iproute2's harmless options in front of the object.
+// They are single-dash words, not bundles. -batch runs a file of commands.
+var ipFlags = strings.Fields("-0 -4 -6 -B -M -N -Numeric -V -Version -a -all -br -brief -c -color -d -details " +
+	"-h -human -human-readable -iec -j -json -o -oneline -p -pretty -r -resolve -s -stats -statistics " +
+	"-t -timestamp -ts -tshort")
+var ipValues = strings.Fields("-f -family -l -loops -n -netns -rc -rcvbuf")
+
 // ipRule: iproute2 `ip [OPTIONS] OBJECT [ACTION ...]` is read ONLY for the
 // inspection actions (show/list/get/monitor/save + help) or when no action
-// token is present (object-only, e.g. `ip a`, `ip link`). Any other action
-// token reconfigures the host and is a WRITE.
-//
-// The previous rule matched a fixed denylist of full-word write verbs, so
-// iproute2's unambiguous ABBREVIATIONS slipped through and ran unsigned:
-// `ip a a 10.0.0.1/24 dev eth0` (addr add), `ip r a default via X` (route
-// add), `ip l s eth0 up` (link set), `ip n a ...` (neigh add). It was also a
-// nil-style allowlist for `ip -batch FILE`, which runs an opaque command
-// file. We now FAIL SAFE: only a recognized READ action keeps READ.
+// is present (object-only, e.g. `ip a`, `ip link`). Any other action
+// reconfigures the host and is a WRITE, and so is an option that is not listed.
+// The value of an option (`-f inet`) must not be taken for the object, or the
+// object would be taken for the action (`ip -f inet l set eth0 down`).
 //
 // Action classification is prefix-based to honor iproute2's abbreviation
 // matching, but a prefix that matches BOTH a read verb and a write verb is
@@ -109,39 +81,22 @@ func dateRule(args []string) Kind {
 // makes `ip l s eth0 up` a WRITE. Use the unambiguous `sh` for addr-show.
 // Cited by the 2026-06-14 adversarial review.
 func ipRule(args []string) Kind {
-	// Any batch/force option runs an opaque command file or bypasses safety
-	// prompts — always WRITE. iproute2 uses single-dash long options.
-	for _, a := range args {
-		switch a {
-		case "-b", "-batch", "--batch", "-force", "--force":
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		name, _, _ := strings.Cut(args[0], "=") // -color=never
+		if strings.HasPrefix(name, "--") {
+			name = name[1:]
+		}
+		switch {
+		case slices.Contains(ipFlags, name):
+			args = args[1:]
+		case slices.Contains(ipValues, name) && len(args) > 1:
+			args = args[2:]
+		default:
 			return KindWrite
 		}
 	}
-	// The first non-flag token is the OBJECT; the second is the ACTION.
-	var object, action string
-	have := 0
-	for _, a := range args {
-		if a == "" || a[0] == '-' {
-			continue
-		}
-		have++
-		switch have {
-		case 1:
-			object = a
-		case 2:
-			action = a
-		}
-		if have == 2 {
-			break
-		}
-	}
-	_ = object // object identity is irrelevant; we classify on the action
-	if action == "" {
-		// Object-only (or bare `ip`): a status query, e.g. `ip a`, `ip link`.
-		return KindRead
-	}
-	if ipActionIsRead(action) {
-		return KindRead
+	if len(args) < 2 || ipActionIsRead(args[1]) {
+		return KindRead // no action: a status query, e.g. `ip a`, `ip link`
 	}
 	return KindWrite
 }
@@ -180,115 +135,89 @@ func ipActionIsRead(action string) bool {
 	return true
 }
 
-// ifconfigRule: `ifconfig` with no interface, only flags (-a/-s/-v), or a
-// single interface name is a read (status query). A second positional means
-// it is configuring the interface (`ifconfig eth0 192.168.1.5`,
-// `ifconfig eth0 up`, `ifconfig eth0 netmask ...`) — a WRITE. `ifconfig` was
-// a nil (always-READ) entry, so every such reconfiguration ran unsigned.
+// ifconfigRule: `ifconfig`, `ifconfig -a` and `ifconfig IFACE` are status
+// queries. Anything after the interface configures it: an address, `up`, but
+// also `-arp` or `-promisc`, which look like options.
 func ifconfigRule(args []string) Kind {
-	positionals := 0
-	for _, a := range args {
-		if len(a) > 0 && a[0] == '-' {
-			continue
-		}
-		positionals++
+	for len(args) > 0 && slices.Contains([]string{"-a", "-s", "-v"}, args[0]) {
+		args = args[1:]
 	}
-	if positionals >= 2 {
-		return KindWrite
+	if len(args) == 0 || (len(args) == 1 && !strings.HasPrefix(args[0], "-")) {
+		return KindRead
 	}
-	return KindRead
+	return KindWrite
 }
 
 // timedatectlRule: `timedatectl` is read for its status/inspection
 // subcommands (status/show/show-timesync/timesync-status/list-timezones) and
 // the bare no-subcommand form (which prints status). Every other subcommand
 // — set-time, set-timezone, set-ntp, set-local-rtc — MUTATES the system clock
-// or timezone (the same write class as the already-fixed `date -s`), so it is
-// a WRITE. `timedatectl` was a nil (always-READ) entry, so every set-* ran
-// unsigned on a read-only server. Cited by the 2026-06-14 adversarial review.
+// or timezone. Cited by the 2026-06-14 adversarial review.
 func timedatectlRule(args []string) Kind {
-	sub := firstNonFlag(args)
-	switch sub {
-	case "", "status", "show", "show-timesync", "timesync-status",
-		"list-timezones":
+	_, rest, ok := options{
+		flags: "a", values: "Pp", long: "all monitor no-ask-password no-pager value", longValues: "property",
+	}.parse(args, true)
+	if ok && len(rest) == 0 {
+		return KindRead
+	}
+	switch subcommand(rest, ok) {
+	case "status", "show", "show-timesync", "timesync-status", "list-timezones":
 		return KindRead
 	}
 	return KindWrite
 }
 
+// subcommand returns the first of rest, the words after a program's own
+// options, or "" (never a read) if there is none or if an option in front of it
+// is unknown. An unknown option may take the next word as its value, and then
+// that word is not the subcommand: `git --namespace log clean -fdx`.
+func subcommand(rest []string, ok bool) string {
+	if !ok || len(rest) == 0 {
+		return ""
+	}
+	return rest[0]
+}
+
+var dmesgOptions = options{
+	flags:  "HJPSTVWdehkprtuwx",
+	values: "FKfls",
+	glued:  "L",
+	long: "color ctime decode follow follow-new force-prefix help human json kernel noescape nopager notime raw " +
+		"reltime show-delta syslog userspace version",
+	longValues: "buffer-size facility file kmsg-file level since time-format until",
+}
+
 // dmesgRule: `dmesg` is read for printing the kernel ring buffer, but several
 // flags clear or change it: --clear/-C (clear), -c/--read-clear (print then
 // clear), -D/-E (disable/enable console logging), -n/--console-level (set the
-// console log level). `dmesg` was a nil (always-READ) entry, so these ran
-// unsigned. Cited by the 2026-06-14 adversarial review.
+// console log level). Cited by the 2026-06-14 adversarial review.
 func dmesgRule(args []string) Kind {
-	for _, a := range args {
-		switch a {
-		case "-C", "-c", "-D", "-E", "-n":
-			return KindWrite
-		}
-		// Long-option abbreviations: GNU getopt accepts any unambiguous prefix,
-		// so `--clea`/`--read-c`/`--console-of`/`--console-l` all fire the
-		// dangerous flag. Match the dangerous stems by abbreviation. The benign
-		// reads (`--color`, `--ctime`, `--decode`, ...) are NOT prefixes of any
-		// stem here, so they stay READ. `--console-level` takes the new level
-		// (e.g. `--console-l 1`); the flag alone marks WRITE.
-		if matchesAbbrev(a, "clear", "read-clear", "console-off", "console-on",
-			"console-level") {
-			return KindWrite
-		}
+	if _, _, ok := dmesgOptions.parse(args, false); !ok {
+		return KindWrite
 	}
 	return KindRead
 }
 
-// hostnameRule: `hostname` with no positional only DISPLAYS the name and its
-// variants (`hostname`, `-f`/`--fqdn`, `-i`/`-I`/`--all-ip-addresses`,
-// `-s`/`--short`, `-d`/`--domain`, `-A`/`--all-fqdns`, `-y`/`--yp`) — READ.
-// A single non-flag positional is the NEW name and SETS the system hostname:
-// `hostname pwned` is a WRITE. `hostname` was a nil (always-READ) allowlist
-// entry, so the set form ran unsigned (2026-06-15 rig hunt). We classify WRITE
-// if any non-flag positional is present, else READ. (`-F`/`--file` takes a
-// file VALUE that also sets the name, but it begins with `-`; to stay safe we
-// also treat the value-taking `-F`/`-b`/`-i`-style separate operands narrowly:
-// only a BARE positional — not a flag and not a flag's consumed value — counts.
-// `-F FILE` itself reads the name from a file and sets it, so the leading `-F`
-// flag is enough to mark WRITE.)
+// hostnameRule: `hostname` with display options only (`-f`, `-i`, `-I`, `-s`,
+// `-d`, `-A`, ...) prints a name. An operand is the NEW name and SETS it, and
+// `-F FILE` (also glued on) and `-b` set it too. (2026-06-15 rig hunt.)
 func hostnameRule(args []string) Kind {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "" {
-			continue
-		}
-		if a[0] == '-' && a != "-" {
-			// `-F`/`--file` reads the new name from a file and SETS it — a
-			// write. Match `--file` by abbreviation (GNU getopt prefix): `--fi`
-			// is unambiguous for `--file` (`--fqdn` needs `--fq`), so `--fi`/
-			// `--fil`/`--file`/`--file=FILE` all SET. The display flags
-			// (`--fqdn`, `--short`, `--domain`, ...) are not prefixes of
-			// `file`, so they stay READ.
-			if a == "-F" || matchesAbbrev(a, "file") {
-				return KindWrite
-			}
-			continue
-		}
-		// A bare positional (incl. `-` for stdin) is the NEW hostname.
+	_, operands, ok := options{
+		flags: "AIVadfhisy",
+		long:  "alias all-fqdns all-ip-addresses domain fqdn help ip-address long nis short version yp",
+	}.parse(args, false)
+	if !ok || len(operands) > 0 {
 		return KindWrite
 	}
 	return KindRead
 }
 
 // ssRule: `ss` is read for socket inspection, but `-K`/`--kill` forcibly
-// closes matching sockets — a state mutation. `ss` was a nil (always-READ)
-// entry, so `ss -K ...` ran unsigned. Cited by the 2026-06-14 review.
+// closes matching sockets and `-D FILE`/`--diag FILE` writes the raw data to
+// FILE. Cited by the 2026-06-14 review.
 func ssRule(args []string) Kind {
 	for _, a := range args {
-		if a == "-K" {
-			return KindWrite
-		}
-		// `--kill` and its unambiguous abbreviations (`--kil`, `--ki`, `--k`)
-		// forcibly close matching sockets. No other ss long option starts with
-		// `k`, so any `--k...` prefix is `--kill`.
-		if matchesAbbrev(a, "kill") {
+		if hasShort(a, "DK", "AFNf") || matchesAbbrev(a, "diag", "kill") {
 			return KindWrite
 		}
 	}
@@ -296,60 +225,56 @@ func ssRule(args []string) Kind {
 }
 
 // lastlogRule: `lastlog` is read for reporting last-login times, but
-// `-C`/--clear and `-S`/--set WRITE the lastlog database. `lastlog` was a nil
-// (always-READ) entry, so these ran unsigned. Cited by the 2026-06-14 review.
+// `-C`/--clear and `-S`/--set WRITE the lastlog database. Cited by the
+// 2026-06-14 review.
 func lastlogRule(args []string) Kind {
+	if _, _, ok := (options{
+		flags: "h", values: "btu", long: "help", longValues: "before time user",
+	}).parse(args, false); !ok {
+		return KindWrite
+	}
+	return KindRead
+}
+
+// lessRule: `less` is read for paging files, but `-o`/`-O`/`--log-file` write a
+// copy of the input to a file, and a lesskey file or text (`-k`, `--lesskey-*`)
+// can set LESSOPEN, which less runs. less ends the value of an option at a `$`
+// and reads options on from there, so no letter of a bundle is safely a value.
+// `+CMD` and --cmd run a less command; only going to a place in the file is a
+// read, and a line break would start the next command. (less takes --LOG-FILE in
+// any case. Cited by the 2026-06-14 adversarial review.)
+func lessRule(args []string) Kind {
 	for _, a := range args {
-		switch a {
-		case "-C", "-S":
+		if hasLineBreak(a) {
 			return KindWrite
 		}
-		// `--clear`/`--set` and their unambiguous abbreviations (`--cl`,
-		// `--se`) WRITE the lastlog database. The benign long options
-		// (`--user`, `--before`, `--time`) do not start with `c`/`s`, so no
-		// READ form is over-classified.
-		if matchesAbbrev(a, "clear", "set") {
+		if hasShort(a, "Oko$ ", "") || matchesAbbrev(strings.ToLower(a), "cmd", "log-file",
+			"lesskey-content", "lesskey-file", "lesskey-src") {
+			return KindWrite
+		}
+		if strings.HasPrefix(a, "--") && strings.Contains(a, "$") {
+			return KindWrite
+		}
+		if cmd := strings.TrimLeft(a, "+"); cmd != a &&
+			strings.Trim(cmd, "0123456789FGg%") != "" && !strings.HasPrefix(cmd, "/") {
 			return KindWrite
 		}
 	}
 	return KindRead
 }
 
-// lessRule: `less` is read for paging files, but its log-file options write a
-// copy of the input to a named file: `-o FILE`/`-O FILE` (the `-O` form
-// overwrites without prompting) and `--log-file FILE`/`--LOG-FILE FILE`.
-// `less` was a nil (always-READ) entry, so `less -o /tmp/x file` wrote a file
-// unsigned. The output file may be bundled (`-o/tmp/x`) or the next arg.
-// `--log-file=FILE` / `--LOG-FILE=FILE` are also handled. Cited by the
-// 2026-06-14 adversarial review.
-func lessRule(args []string) Kind {
-	for _, a := range args {
-		switch a {
-		case "-o", "-O":
-			return KindWrite
-		}
-		// `--log-file FILE` / `--LOG-FILE FILE` (and `=FILE`) write a copy of
-		// the input to FILE. GNU getopt accepts abbreviations: `--log` is
-		// unambiguous for `--log-file` (the only other `--log*`/`--lo*` is
-		// `--long-prompt`, which `--log` is NOT a prefix of), so match by
-		// abbreviation. The case-distinct `--LOG-FILE` overwrites without
-		// prompting; match it too. (less is case-sensitive on these.)
-		if matchesAbbrev(a, "log-file") || matchesAbbrev(a, "LOG-FILE") {
-			return KindWrite
-		}
-		// Bundled short form: -o<file> / -O<file>.
-		if len(a) > 2 && a[0] == '-' && (a[1] == 'o' || a[1] == 'O') {
-			return KindWrite
-		}
-	}
-	return KindRead
+var systemctlOptions = options{
+	flags:      "alqr",
+	values:     "Pnopt",
+	long:       "all failed full no-ask-password no-legend no-pager plain quiet recursive reverse show-types system user value",
+	longValues: "lines output property root state type",
 }
 
 // systemctlRule: only inspection subcommands are read. Anything that can
 // change unit state is write.
 func systemctlRule(args []string) Kind {
-	sub := firstNonFlag(args)
-	switch sub {
+	_, rest, ok := systemctlOptions.parse(args, true)
+	switch subcommand(rest, ok) {
 	case "status", "is-active", "is-enabled", "is-failed",
 		"list-units", "list-unit-files", "list-sockets", "list-timers",
 		"show", "cat", "get-default",
@@ -361,61 +286,97 @@ func systemctlRule(args []string) Kind {
 	return KindWrite
 }
 
+var kubectlOptions = options{
+	values:     "nv",
+	long:       "insecure-skip-tls-verify warnings-as-errors",
+	longValues: "cluster context kubeconfig namespace request-timeout user v",
+}
+
 // kubectlRule: only inspection subcommands read; anything that can mutate
 // cluster state writes. FAIL-CLOSED: any unrecognized subcommand → WRITE.
 // Two verbs need second-token guards: `cluster-info dump` writes files, and
 // `config` has write subcommands. `-o go-template`/`jsonpath`/`--format` are
 // Go text/template (sandboxed, no shell exec) — not a hole.
 func kubectlRule(args []string) Kind {
-	sub := firstNonFlag(args)
-	switch sub {
+	if !kubectlOptionsRead(args) {
+		return KindWrite
+	}
+	_, rest, ok := kubectlOptions.parse(args, true)
+	switch subcommand(rest, ok) {
 	case "get", "describe", "logs", "events", "top", "explain",
 		"api-resources", "api-versions", "version":
 		return KindRead
 	case "cluster-info":
 		// bare `cluster-info` prints endpoints (READ); `cluster-info dump`
 		// writes files (WRITE).
-		if secondNonFlag(args) == "" {
+		if _, rest, ok = kubectlOptions.parse(rest[1:], true); ok && len(rest) == 0 {
 			return KindRead
 		}
-		return KindWrite
 	case "config":
-		switch secondNonFlag(args) {
+		_, rest, ok = kubectlOptions.parse(rest[1:], true)
+		switch subcommand(rest, ok) {
 		case "view", "current-context", "get-contexts", "get-clusters", "get-users":
 			return KindRead
 		}
-		return KindWrite // set / set-context / use-context / set-credentials / ...
+		// set / set-context / use-context / set-credentials / ... write
 	}
 	// apply/delete/edit/scale/rollout/exec/cp/patch/create/replace/label/
 	// annotate/drain/cordon/uncordon/taint/run/port-forward/proxy/attach/set/...
 	return KindWrite
 }
 
-// secondNonFlag returns the SECOND non-flag token in args, or "".
-func secondNonFlag(args []string) string {
-	seen := 0
-	for _, a := range args {
-		if a == "" || strings.HasPrefix(a, "-") {
+// kubectlOptionsRead checks the global options that work after every
+// subcommand. Some write a file (a profile, a log, the cache), and a kubeconfig
+// names a program to run for the login: fed through a pipe (/dev/stdin) it is
+// the caller's own text.
+func kubectlOptionsRead(args []string) bool {
+	for i, a := range args {
+		if !strings.HasPrefix(a, "--") {
 			continue
 		}
-		seen++
-		if seen == 2 {
-			return a
+		name, val, eq := strings.Cut(a[2:], "=")
+		switch strings.ReplaceAll(name, "_", "-") {
+		case "cache-dir", "kuberc", "log-dir", "log-file", "profile", "profile-output":
+			return false
+		case "kubeconfig":
+			if !eq && i+1 < len(args) {
+				val = args[i+1]
+			}
+			if isFedPath(val) {
+				return false
+			}
 		}
 	}
-	return ""
+	return true
 }
 
-// serviceRule: `service <name> status` is read; everything else is write.
+// isFedPath reports whether a file name can stand for text that the caller feeds
+// in (stdin, a pipe) instead of a file that is on the server.
+func isFedPath(name string) bool {
+	clean := strings.TrimPrefix(path.Clean(name), "/")
+	return clean == "-" || strings.HasPrefix(clean, "dev/") || strings.HasPrefix(clean, "proc/") ||
+		strings.Contains(name, "..")
+}
+
+// serviceRule: `service NAME status` is read; everything else is write. The
+// word after the name is the action (`service nginx stop status` stops), and a
+// name with a slash is the path of a program to run.
 func serviceRule(args []string) Kind {
-	// service <unit> <verb>
-	if len(args) >= 2 {
-		verb := args[len(args)-1]
-		if verb == "status" {
-			return KindRead
-		}
+	if len(args) == 2 && args[1] == "status" &&
+		!strings.HasPrefix(args[0], "-") && strings.IndexByte(args[0], '/') < 0 {
+		return KindRead
 	}
 	return KindWrite
+}
+
+var dockerOptions = options{
+	flags: "D", values: "cl", long: "debug", longValues: "context log-level",
+}
+
+var composeOptions = options{
+	values:     "fp",
+	long:       "all-resources compatibility",
+	longValues: "ansi env-file file parallel profile progress project-directory project-name",
 }
 
 // dockerRule: introspection subcommands are read; lifecycle ones are write.
@@ -424,7 +385,8 @@ func serviceRule(args []string) Kind {
 // listed READ → WRITE, so a write verb one token deeper (`network rm`,
 // `system prune`, `compose up`) is denied.
 func dockerRule(args []string) Kind {
-	sub := firstNonFlag(args)
+	_, rest, ok := dockerOptions.parse(args, true)
+	sub := subcommand(rest, ok)
 	switch sub {
 	case "ps", "logs", "inspect", "images", "stats",
 		"version", "info", "top", "diff", "history",
@@ -432,13 +394,25 @@ func dockerRule(args []string) Kind {
 		return KindRead
 	case "system", "network", "volume", "image", "container",
 		"node", "service", "compose", "context":
+		verbs, own := rest[1:], options{}
+		if sub == "compose" {
+			own = composeOptions
+		}
+		found, verbs, ok := own.parse(verbs, true)
+		for _, o := range found {
+			// A compose file with a colon is a URL, and compose clones it.
+			if o.name == "f" || o.name == "file" {
+				ok = ok && !strings.Contains(o.value, ":") && !isFedPath(o.value)
+			}
+		}
+		verb := subcommand(verbs, ok)
 		// `compose config` renders the merged config to stdout (READ) but
 		// `-o`/`--output FILE` writes a file (M1) — route it through the
 		// flag-check BEFORE the namespaced-read table.
-		if sub == "compose" && secondNonFlag(args) == "config" {
-			return dockerComposeConfigKind(args)
+		if sub == "compose" && verb == "config" {
+			return dockerComposeConfigKind(verbs[1:])
 		}
-		if dockerNamespacedRead(sub, secondNonFlag(args)) {
+		if dockerNamespacedRead(sub, verb) {
 			return KindRead
 		}
 		return KindWrite
@@ -448,13 +422,10 @@ func dockerRule(args []string) Kind {
 
 // dockerComposeConfigKind: `docker compose config` renders the merged config
 // to stdout (READ) UNLESS -o/--output names a file (WRITE). GNU-style:
-// -o FILE, -o<file>, --output FILE, --output=FILE all write.
+// -o FILE, -o<file>, -qo FILE, --output FILE, --output=FILE all write.
 func dockerComposeConfigKind(args []string) Kind {
 	for _, a := range args {
-		if a == "-o" || a == "--output" || matchesAbbrev(a, "output") {
-			return KindWrite
-		}
-		if strings.HasPrefix(a, "-o") && len(a) > 2 && a[1] != '-' { // -o<file>
+		if hasShort(a, "o", "") || matchesAbbrev(a, "output") {
 			return KindWrite
 		}
 	}
@@ -491,230 +462,147 @@ func dockerNamespacedRead(ns, verb string) bool {
 	return false
 }
 
+// gitOptions are git's own options, in front of the subcommand. `-c KEY=VAL`
+// and --config-env inject config, and many config keys run a command
+// (core.pager, core.sshCommand, diff.external, any alias.*); --exec-path names
+// the folder git's programs come from. Cited as MAJOR-3 in
+// docs/security-readonly-bypass.md.
+var gitOptions = options{
+	flags:      "P",
+	values:     "C",
+	long:       "bare literal-pathspecs no-optional-locks no-pager no-replace-objects",
+	longValues: "git-dir work-tree",
+}
+
 // gitRule: read-only porcelain only. Anything that updates refs, the
-// index, or the working tree is write. Per code-review Mi3 we treat
-// `git stash` (and its mutating subcommands) as write; only the
-// inspection subcommands `stash list` / `stash show` are read.
-// `git config --set` (and write-side variants like --unset/--add) are
-// write; `git config --get` and bare `git config <name>` are read.
+// index, or the working tree is write.
 func gitRule(args []string) Kind {
-	// `git -c KEY=VAL` injects ad-hoc config. Many config keys execute
-	// shell commands when git invokes them: `core.pager`, `core.editor`,
-	// `core.sshCommand`, `core.hooksPath`, `gpg.program`, `diff.external`,
-	// `credential.helper`, any `alias.*` (a `!`-prefixed alias is an
-	// arbitrary shell command), and so on. Rather than maintain a
-	// denylist (which inevitably misses a key), classify ANY `git -c ...`
-	// invocation as WRITE. Cited as MAJOR-3 in
-	// docs/security-readonly-bypass.md.
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "-c" || a == "--config-env" ||
-			strings.HasPrefix(a, "--config-env=") {
+	_, rest, ok := gitOptions.parse(args, true)
+	sub := subcommand(rest, ok)
+	if sub == "" {
+		return KindWrite
+	}
+	args = rest[1:]
+	for _, a := range args {
+		// SEC-2 (2026-07-10): every command that takes the diff or log options
+		// (diff, show, log, and also shortlog, reflog, blame, stash list) writes
+		// to --output=FILE. Leave `-O<file>` alone: git-diff's --orderfile.
+		if matchesAbbrev(a, "output") {
 			return KindWrite
 		}
 	}
-	sub := firstNonFlag(args)
 	switch sub {
-	case "status",
+	case "status", "log", "diff", "show",
 		"blame", "describe",
-		"rev-parse", "ls-files", "ls-remote", "shortlog",
+		"rev-parse", "ls-files", "shortlog",
 		// cat-file --textconv (and pre-existing `git log --ext-diff`) can exec
 		// a REPO-CONFIGURED filter/differ. That requires a pre-existing
 		// malicious repo config on the host (inline `-c` is guarded above; env
-		// vectors are denied by dangerousEnvVars), so it is repo-trust, not
+		// vectors are denied by harmlessEnv), so it is repo-trust, not
 		// inline command injection — an accepted residual, out of scope for W2
 		// (Mi4). NOTE that `grep` is deliberately NOT in this plain-reader list.
 		"cat-file", "show-ref", "for-each-ref", "count-objects":
 		return KindRead
-	case "log", "diff", "show":
-		return gitDiffKind(args) // SEC-2 — --output writes/clobbers a file
+	case "ls-remote":
+		return gitLsRemoteKind(args)
 	case "grep":
 		return gitGrepKind(args) // C2 — pager/-O exec guard
 	case "tag":
 		return gitTagKind(args)
-	case "worktree":
-		return gitWorktreeKind(args)
+	case "worktree": // add/remove/move/prune/lock/unlock/repair write
+		return readIf(len(args) > 0 && args[0] == "list")
 	case "reflog":
-		return gitReflogKind(args)
+		// git takes only the first word for a subcommand (expire, delete); an
+		// option there means `reflog show`.
+		return readIf(len(args) == 0 || args[0] == "show" || strings.HasPrefix(args[0], "-"))
 	case "branch":
 		return gitBranchKind(args)
 	case "remote":
 		return gitRemoteKind(args)
 	case "stash":
-		return gitStashKind(args)
+		// Bare `git stash` is `git stash push`, and so is every form with an
+		// option first: in `git stash -m list` the word list is the message.
+		return readIf(len(args) > 0 && (args[0] == "list" || args[0] == "show"))
 	case "config":
 		return gitConfigKind(args)
 	}
 	return KindWrite
 }
 
-// gitDiffKind: `git diff` / `git show` / `git log` are plain readers, but the
-// long option `--output=FILE` (or `--output FILE`) makes git-diff WRITE the diff
-// to that path — create/truncate/clobber, content substantially repo-controlled.
-// SEC-2 (2026-07-10): these three had no arg rule, so `git diff --output=…`,
-// `git show --output=X`, `git log -p --output=X` classified READ and ran
-// UNSIGNED on a Tier-1 host — an arbitrary-file write/clobber/truncate primitive.
-// Route any `--output`/`--output=` to WRITE; leave `-O`/`-O<file>` alone (that is
-// git-diff's `--orderfile`, a pure read). Everything else stays READ.
-func gitDiffKind(args []string) Kind {
-	for _, a := range args {
-		if a == "--output" || strings.HasPrefix(a, "--output=") {
-			return KindWrite
-		}
-	}
-	return KindRead
+// gitAddressRuns reports whether git may run a command out of the address of a
+// remote: `ext::COMMAND` (git before 2.12 allows it by default) and a host that
+// ssh takes for an option (`ssh://-oProxyCommand=...`, git before 2.14).
+func gitAddressRuns(words []string) bool {
+	return slices.ContainsFunc(words, func(w string) bool {
+		return strings.Contains(w, "::") || strings.Contains(w, "://-") || strings.HasPrefix(w, "-")
+	})
+}
+
+// gitLsRemoteKind: `git ls-remote` lists the refs of a remote, but
+// --upload-pack/--exec name the program to run for it.
+func gitLsRemoteKind(args []string) Kind {
+	_, operands, ok := options{
+		flags:      "hqt",
+		long:       "branches exit-code get-url heads quiet refs symref tags",
+		longValues: "sort",
+	}.parse(args, false)
+	return readIf(ok && !gitAddressRuns(operands))
 }
 
 // gitGrepKind: `git grep <pattern>` reads, but -O / --open-files-in-pager
 // opens the matching files in a pager/command, executing arbitrary shell
-// (`git grep -O'touch x'`, `--open-files-in-pager='sh -c "…"'`). Even bare -O
-// runs $GIT_PAGER/$PAGER/core.pager. Route ANY -O / --open-files-in-pager form
-// to WRITE; plain git grep stays READ. The existing `git -c`/env guards do NOT
-// cover -O (it is an explicit git-grep flag, not -c/env).
+// (`git grep -O'touch x'`, `--open='touch x;'`). Even bare -O
+// runs $GIT_PAGER/$PAGER/core.pager. Route ANY such form to WRITE; plain git
+// grep stays READ.
 func gitGrepKind(args []string) Kind {
 	for _, a := range args {
-		if a == "--open-files-in-pager" ||
-			strings.HasPrefix(a, "--open-files-in-pager=") {
+		if hasShort(a, "O", "ABCefm") || matchesAbbrev(a, "open-files-in-pager") {
 			return KindWrite
-		}
-		// Short-flag bundle: scan for `O` up to the first value-consuming
-		// short flag, whose remainder is that flag's argument, not flags.
-		// git-grep value-taking short flags: -f FILE, -e PATTERN, -m NUM,
-		// -A/-B/-C NUM. An `O` reached before any of those is the pager flag
-		// (bare `-O`, bundled `-nO`, or glued `-O<cmd>`).
-		if len(a) >= 2 && a[0] == '-' && a[1] != '-' {
-			for j := 1; j < len(a); j++ {
-				c := a[j]
-				if c == 'O' {
-					return KindWrite
-				}
-				if c == 'f' || c == 'e' || c == 'm' ||
-					c == 'A' || c == 'B' || c == 'C' {
-					break
-				}
-			}
 		}
 	}
 	return KindRead
 }
+
+// gitListing are the options that make `git tag` and `git branch` list, so that
+// an operand is a pattern. --sort, --format, --column and the like do not: with
+// them an operand is still the name of a new tag or branch.
+var gitListing = []string{"list", "contains", "no-contains", "merged", "no-merged", "points-at"}
 
 // gitTagKind: listing forms READ; create/delete/force WRITE.
 func gitTagKind(args []string) Kind {
-	hasList := false
-	sawTag := false
-	for _, a := range args {
-		if !sawTag {
-			if a == "tag" {
-				sawTag = true
-			}
-			continue
-		}
-		switch a {
-		case "-d", "-D":
-			return KindWrite
-		}
-		if matchesAbbrev(a, "delete", "annotate", "sign", "message", "force", "create-reflog") {
-			return KindWrite // -a/-s/-m create; -f force; --delete
-		}
-		if a == "-l" || (strings.HasPrefix(a, "-n") && a != "--") ||
-			matchesAbbrev(a, "list", "contains", "no-contains", "points-at",
-				"merged", "no-merged", "sort", "format", "column", "omit-empty") {
-			hasList = true
-			continue
-		}
-		if len(a) > 0 && a[0] != '-' {
-			// a bare positional with a list flag present is a PATTERN (READ);
-			// without one it is a NEW TAG NAME (create → WRITE).
-			if !hasList {
-				return KindWrite
-			}
-		}
-	}
-	return KindRead
+	found, names, ok := options{
+		flags: "il",
+		glued: "n",
+		long: "color column contains ignore-case list merged no-color no-column no-contains no-merged " +
+			"omit-empty",
+		longValues: "format points-at sort",
+	}.parse(args, false)
+	return readIf(ok && (len(names) == 0 || has(found, "l", "n") || has(found, gitListing...)))
 }
 
-// gitWorktreeKind: only `worktree list` reads.
-func gitWorktreeKind(args []string) Kind {
-	if secondNonFlag(args) == "list" { // args[0]=="worktree", args[1]=="list"
-		return KindRead
-	}
-	return KindWrite // add/remove/move/prune/lock/unlock/repair, or bare
-}
-
-// gitReflogKind: bare `reflog` and `reflog show` read; expire/delete write.
-func gitReflogKind(args []string) Kind {
-	switch secondNonFlag(args) {
-	case "", "show":
-		return KindRead
-	}
-	return KindWrite // expire / delete
-}
-
-// gitBranchKind classifies `git branch ...` by OPERATION FORM, failing closed.
-//
-// READ is the listing/inspection surface: bare `git branch`, the list/query
-// flags (`-l`/`--list`, `-a`/`--all`, `-r`/`--remotes`, `-v`/`-vv`/`--verbose`,
-// `--show-current`, `--color`, `--column`, `--sort`, `--format`, ...), and the
-// commit-query flags `--contains`/`--no-contains`/`--merged`/`--no-merged`/
-// `--points-at` (whose following operand is a commit/pattern to inspect, NOT a
-// new branch — `git branch --contains HEAD` stays READ).
-//
-// WRITE is any ref mutation:
-//   - a POSITIONAL branch NAME with no listing flag present — this creates a
-//     ref (`git branch newfeature`, `git branch feature main`). This was a
-//     confirmed Tier-1 read-only bypass (2026-07-09): the old rule saw no
-//     mutating *flag* and fell through to READ, so the create ran UNSIGNED.
-//   - `-d`/`-D`/`--delete` (delete), `-m`/`-M`/`--move` (rename),
-//     `-c`/`-C`/`--copy` (copy), `-f`/`--force` (force create/reset),
-//     `-u`/`--set-upstream-to`/`--set-upstream`/`--unset-upstream` (retarget
-//     upstream config), `--edit-description` (edit the branch description) —
-//     and their GNU abbreviations.
-//
-// A positional after a listing flag is a PATTERN, not a name, so it stays READ
-// (`git branch --list 'feat/*'`). The "branch" subcommand token itself is
-// skipped so it is never mistaken for a name.
+// gitBranchKind classifies `git branch ...`, failing closed: READ is the
+// listing/inspection surface only. An operand without an option that lists
+// creates a branch (`git branch newfeature` was a confirmed Tier-1 read-only
+// bypass, 2026-07-09), and every option that is not listed here (-d, -m, -c,
+// -f, -u, --edit-description, --no-list, ...) changes a ref or the config.
 func gitBranchKind(args []string) Kind {
-	sawBranch := false
-	listMode := false // a listing/query flag was seen => positional is a pattern
-	for _, a := range args {
-		if !sawBranch {
-			if a == "branch" {
-				sawBranch = true
-			}
-			continue
-		}
-		// Ref-mutating short flags (delete/move/copy, force, set-upstream).
-		switch a {
-		case "-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u":
-			return KindWrite
-		}
-		// Ref-mutating long flags + GNU abbreviations. `--set-upstream` and
-		// `--set-upstream-to` are both covered; the listing flags below are NOT
-		// prefixes of any of these stems, so they are disjoint.
-		if matchesAbbrev(a, "delete", "move", "copy", "force",
-			"set-upstream", "set-upstream-to", "unset-upstream",
-			"edit-description") {
-			return KindWrite
-		}
-		// Listing / commit-query flags: turn on list mode so a following
-		// positional is read as a pattern/commit operand, not a new branch name.
-		if a == "-l" || matchesAbbrev(a, "list", "contains", "no-contains",
-			"merged", "no-merged", "points-at") {
-			listMode = true
-			continue
-		}
-		// Any other flag (-a/-r/-v, --all/--remotes/--verbose/--show-current,
-		// --color/--column/--sort=/--format=, ...) is a display/query modifier.
-		if len(a) > 0 && a[0] == '-' {
-			continue
-		}
-		// A bare positional: a PATTERN if a listing flag is present (READ),
-		// otherwise a NEW BRANCH NAME to create (WRITE, fail closed).
-		if !listMode {
-			return KindWrite
-		}
+	found, names, ok := options{
+		flags: "ailqrv",
+		long: "abbrev all color column contains ignore-case list merged no-abbrev no-color no-column no-contains " +
+			"no-merged omit-empty quiet remotes show-current verbose",
+		longValues: "format points-at sort",
+	}.parse(args, false)
+	if !ok {
+		return KindWrite
 	}
-	return KindRead
+	if len(names) == 0 || has(found, gitListing...) {
+		return KindRead
+	}
+	// Before git 2.19 `-l NAME` creates NAME with a reflog. The name of a branch
+	// cannot hold a pattern character.
+	return readIf(has(found, "l") && !slices.ContainsFunc(names, func(n string) bool {
+		return !strings.ContainsAny(n, "*?[") || strings.IndexByte(n, globMark) >= 0
+	}))
 }
 
 // gitRemoteKind classifies `git remote …` by OPERATION FORM, failing closed.
@@ -722,136 +610,59 @@ func gitBranchKind(args []string) Kind {
 // (list configured remotes), `git remote show <name>` (query), and
 // `git remote get-url <name>` (query). Every other subcommand mutates
 // `.git/config` and is a WRITE: add / remove / rm / rename / set-url /
-// set-head / set-branches / prune / update. `remote` used to sit in the
-// plain-reader allowlist, so `git remote add o url` (writes a remote) and
-// friends ran UNSIGNED on a read-only server (2026-07-09). Any unrecognized
-// subcommand is WRITE (default-deny).
+// set-head / set-branches / prune / update.
 func gitRemoteKind(args []string) Kind {
-	// args[0] == "remote"; the next non-flag token (skipping `-v`/`--verbose`)
-	// is the subcommand.
-	switch secondNonFlag(args) {
-	case "", "show", "get-url":
+	_, rest, ok := options{flags: "v", long: "verbose"}.parse(args, true)
+	switch {
+	case !ok:
+		return KindWrite
+	case len(rest) == 0:
 		return KindRead
+	case rest[0] == "show": // the name may be an address
+		_, names, ok := options{flags: "n"}.parse(rest[1:], false)
+		return readIf(ok && !gitAddressRuns(names))
 	}
-	return KindWrite
+	return readIf(rest[0] == "get-url")
 }
 
-// gitStashKind classifies `git stash <sub>`. Bare `git stash` is
-// shorthand for `git stash push` (mutating). Only `list` and `show`
-// are read-only inspection.
-func gitStashKind(args []string) Kind {
-	// Find the subcommand after "stash" (skipping flags).
-	seen := false
-	for _, a := range args {
-		if a == "" || strings.HasPrefix(a, "-") {
-			continue
-		}
-		if !seen {
-			// This is "stash" itself.
-			seen = true
-			continue
-		}
-		switch a {
-		case "list", "show":
-			return KindRead
-		}
-		return KindWrite
-	}
-	// Bare `git stash` (no sub) — defaults to `stash push`, which is write.
-	return KindWrite
+var gitConfigOptions = options{
+	flags:  "lz",
+	values: "f",
+	long: "all bool bool-or-int bool-or-str expiry-date fixed-value get get-all get-color get-colorbool get-regexp " +
+		"get-urlmatch global includes int list local name-only no-includes no-type null path show-origin show-scope " +
+		"system worktree",
+	longValues: "blob default file type",
 }
 
 // gitConfigKind classifies `git config …` by OPERATION FORM, failing closed.
 //
-// READ is granted ONLY to an explicit query form: --get / --get-all /
-// --get-regexp / --get-urlmatch / --get-color / --get-colorbool, --list / -l,
-// or a bare `git config` with no key or value (prints usage). Those forms only
-// print; their arguments are key names / regexes / files to read, never a set.
+// git stops reading options at the first operand, so only an option in front of
+// it counts: `git config --global alias.x '!cmd' --get` SETS the alias.
 //
-// EVERYTHING ELSE is WRITE:
-//   - an explicit mutating flag: --add / --unset / --unset-all / --replace-all /
-//     --rename-section / --remove-section / --edit / -e (and GNU abbreviations);
-//   - the POSITIONAL set forms `KEY` and `KEY VALUE` — this was a confirmed
-//     Tier-1 read-only bypass (2026-07-09): `git config user.name evil` and
-//     `git config --global alias.x '!touch /tmp/pwned'` both mutate ~/.gitconfig
-//     (the `!`-alias persists a shell-exec vector), yet the old rule saw no
-//     write *flag* and fell through to READ, so they ran UNSIGNED;
-//   - any unrecognized / ambiguous form (default-deny).
+// READ is granted to an explicit query form in front (--get / --get-all /
+// --get-regexp / --get-urlmatch / --get-color / --get-colorbool, --list / -l),
+// to a bare `git config` (prints usage), to `git config list` and to
+// `git config KEY`, which prints the value (C3, 2026-07-10).
 //
-// Scope/file selectors (--global/--system/--local/--worktree/-f/--file) and
-// output modifiers (--show-origin/--show-scope/--name-only/--type/--default)
-// are NOT reads by themselves — they modify whichever operation follows, so
-// they never flip the class in either direction. A VALUE that itself looks like
-// a flag (`git config alias.x '!touch x'`) also cannot flip it: the second
-// positional already forces WRITE, and no value can introduce a query flag.
-//
-// C3 (2026-07-10): the get grammar `git config <key>` (exactly ONE positional
-// KEY, no write flag, no mutating verb) PRINTS the value — a read — so it is
-// classified READ rather than taxed with an approval tap. WRITE is retained for
-// `<key> <value>` (2+ positionals), any mutating flag, and — critically — the
-// new-grammar bare subcommand verbs used positionally (`git config edit` opens
-// the editor; `git config set <k> <v>` mutates). Those verbs are matched even
-// bare (no `--`), so relaxing single-KEY get does NOT reopen an exec/mutate path.
-// `git config get <key>` (2 positionals) stays WRITE — fail-closed, acceptable.
+// EVERYTHING ELSE is WRITE: an option that is not listed (--add, --unset,
+// --replace-all, --edit / -e, ... and every shortened name), `KEY VALUE` (a
+// confirmed Tier-1 read-only bypass, 2026-07-09: `git config --global alias.x
+// '!touch /tmp/pwned'`), and the subcommand verbs of git 2.46+ (`git config
+// edit` opens the editor). `git config get KEY` is WRITE too: older git reads
+// it as `KEY VALUE`.
 func gitConfigKind(args []string) Kind {
-	seenConfig := false
-	hasRead := false // an explicit query flag was seen
-	positionals := 0 // count of non-flag KEY/VALUE tokens after "config"
-	for _, a := range args {
-		if !seenConfig {
-			// Skip any leading git-level flags (e.g. --no-pager) up to the
-			// "config" subcommand token itself.
-			if a == "config" {
-				seenConfig = true
-			}
-			continue
-		}
-		// Explicit mutating operation → WRITE immediately, fail-closed even if
-		// a query flag is also present in a malformed command.
-		if a == "-e" {
-			return KindWrite
-		}
-		// Write subflags and their GNU abbreviations (`--rep`→replace-all,
-		// `--uns`→unset, `--unset-a`→unset-all, `--rem`→remove-section,
-		// `--ren`→rename-section, `--ed`→edit, ...). None of the query flags
-		// below are prefixes of any dangerous stem, so they are disjoint.
-		if matchesAbbrev(a, "set", "unset", "unset-all", "add", "replace-all",
-			"remove-section", "rename-section", "edit") {
-			return KindWrite
-		}
-		// Explicit query flag → this is a read.
-		switch a {
-		case "--get", "--get-all", "--get-regexp", "--get-urlmatch",
-			"--get-color", "--get-colorbool", "--list", "-l":
-			hasRead = true
-			continue
-		}
-		// A non-flag token after "config".
-		if a != "" && !strings.HasPrefix(a, "-") {
-			// New-grammar bare subcommand verbs (git 2.46+): `edit` opens the
-			// editor (exec), `set`/`unset`/`add`/… mutate. We can't know the
-			// remote git version, so any of these used positionally is WRITE —
-			// keeping the single-KEY get relaxation below from reopening a
-			// bypass. (`get`/`list` are pure reads and fall through to the
-			// positional count, so `git config list` stays READ.)
-			switch a {
-			case "set", "unset", "unset-all", "add", "replace-all",
-				"remove-section", "rename-section", "edit":
-				return KindWrite
-			}
-			positionals++
-		}
-	}
-	if hasRead {
-		return KindRead
-	}
-	// The get grammar prints a value: `git config <key>` (exactly one
-	// positional KEY). Two or more positionals (`<key> <value>` set, or
-	// `git config get <key>`) mutate or are ambiguous → fail closed to WRITE.
-	if positionals >= 2 {
+	found, operands, ok := gitConfigOptions.parse(args, true)
+	if !ok {
 		return KindWrite
 	}
-	// Zero positionals (bare `git config` usage / query-modifier-only) or a
-	// single-KEY get — both READ.
-	return KindRead
+	if len(operands) == 0 || operands[0] == "list" || has(found, "l", "list", "get", "get-all", "get-regexp",
+		"get-urlmatch", "get-color", "get-colorbool") {
+		return KindRead
+	}
+	switch operands[0] {
+	case "set", "unset", "unset-all", "add", "replace-all",
+		"remove-section", "rename-section", "edit":
+		return KindWrite
+	}
+	return readIf(len(operands) == 1 && strings.IndexByte(operands[0], globMark) < 0)
 }

@@ -151,7 +151,7 @@ var readAllowlist = map[string]argRule{
 	// Directory + path lookup.
 	"ls":      nil,
 	"find":    findRule,
-	"locate":  nil,
+	"locate":  locateRule,
 	"which":   nil,
 	"whereis": nil,
 
@@ -167,7 +167,7 @@ var readAllowlist = map[string]argRule{
 	"comm":  nil,
 	// Text filters (print to stdout; no write flag).
 	"jq": nil, "cut": nil, "tr": nil, "column": nil, "nl": nil, "tac": nil, "rev": nil,
-	"zcat": nil, "zgrep": nil, "zdiff": nil,
+	"zcat": zutilsRule, "zgrep": zutilsRule, "zdiff": zutilsRule,
 	// Hashes (print digests; no write-to-file flag).
 	"md5sum": nil, "sha1sum": nil, "sha256sum": nil, "sha512sum": nil, "cksum": nil, "b2sum": nil,
 	// Path lookup (print; no write).
@@ -180,9 +180,9 @@ var readAllowlist = map[string]argRule{
 	"uptime": nil,
 	"uname":  nil,
 	// System probes (print; no write).
-	"lscpu": nil, "lsblk": nil, "nproc": nil, "vmstat": nil, "iostat": nil, "mpstat": nil, "getent": nil,
+	"lscpu": nil, "lsblk": nil, "nproc": nil, "vmstat": nil, "iostat": nil, "mpstat": nil, "getent": getentRule,
 	// Shell predicates (evaluate only; no side effect).
-	"type": nil, "test": nil, "[": nil,
+	"type": nil, "test": testRule, "[": testRule,
 	// Probe utilities with a write form (arg-gated; see rules_probe.go).
 	"tree": treeRule, "crontab": crontabRule, "sysctl": sysctlRule, "mount": mountRule,
 	"command": commandRule, "ulimit": ulimitRule, "history": historyRule,
@@ -212,7 +212,7 @@ var readAllowlist = map[string]argRule{
 	// write. Top-level redirect detection runs before head lookup, so a
 	// bare `echo done` reaches this map and is correctly a read.
 	"echo":   nil,
-	"printf": nil,
+	"printf": printfRule, // -v and %n set a shell variable
 	"true":   nil,
 	"false":  nil,
 
@@ -261,35 +261,6 @@ func init() {
 	// watchRule recurses into readAllowlist too (it classifies the wrapped
 	// command), so wire it here for the same reason.
 	readAllowlist["watch"] = watchRule
-}
-
-// firstNonFlag returns the first arg that doesn't start with '-', or "".
-func firstNonFlag(args []string) string {
-	for _, a := range args {
-		if a == "" || strings.HasPrefix(a, "-") {
-			continue
-		}
-		return a
-	}
-	return ""
-}
-
-// hasEqValue reports whether arg is a `--flag=VALUE` long option (contains an
-// `=` after the `--`).
-func hasEqValue(arg string) bool {
-	if !strings.HasPrefix(arg, "--") {
-		return false
-	}
-	return strings.IndexByte(arg[2:], '=') >= 0
-}
-
-// eqValue returns the VALUE part of a `--flag=VALUE` long option (everything
-// after the first `=`), or "" if there is no `=`.
-func eqValue(arg string) string {
-	if eq := strings.IndexByte(arg, '='); eq >= 0 {
-		return arg[eq+1:]
-	}
-	return ""
 }
 
 // matchesAbbrev reports whether arg is a GNU `--long` option that abbreviates

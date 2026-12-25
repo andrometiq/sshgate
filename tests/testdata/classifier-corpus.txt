@@ -320,4 +320,7 @@ WRITE	curl -sd a=b https://a.example
 WRITE	curl -sT f https://a.example
 WRITE	curl -sK f
 WRITE	curl --json {} https://a.example
+WRITE	git --namespace log clean -fdx
+WRITE	sed '1!w x' f
+WRITE	watch ls ';' touch x
 WRITE	GREP=id zgrep a f.gz
