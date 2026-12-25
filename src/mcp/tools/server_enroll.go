@@ -83,6 +83,9 @@ type enrollHost struct {
 	send   bool   // it goes on a card
 	left   string // why it doesn't, though it should
 	listed string // how the list has it
+
+	lease     string // for check: whether its reads need one
+	leaseFine bool
 }
 
 // serverID is what a server is known by here. Registered again it is another.
@@ -908,14 +911,19 @@ func (c *enrollRun) settle(card *enrollCard, end cardEnd, err error) bool {
 	return false
 }
 
-// checkServers prints what the list says about each server. It asks for no
-// approval.
+// checkServers prints what the list says about each server, and whether its reads
+// need a lease. It asks for no approval.
 func (c *enrollRun) checkServers(ctx context.Context) int {
 	if err := c.look(ctx); err != nil {
 		c.tell("%s", listRefusal(err))
 		return 1
 	}
 	c.place()
+	probeEach(c.hosts, func(h *enrollHost) {
+		if h.lease = "unknown"; h.asks {
+			h.lease, h.leaseFine = c.leaseWord(ctx, h)
+		}
+	})
 	named := len(c.names) > 0
 	todo, rename, send := false, false, false
 	for _, h := range c.hosts {
@@ -930,8 +938,8 @@ func (c *enrollRun) checkServers(ctx context.Context) int {
 		case h.send:
 			text = "NOT on the list"
 		}
-		todo, send = todo || text != h.listed || h.cause != "", send || h.send
-		c.tell("  %s: %s", h.name, text)
+		todo, send = todo || text != h.listed || h.cause != "" || !h.leaseFine, send || h.send
+		c.tell("  %s: %s\n    read lease: %s", h.name, text, h.lease)
 	}
 	if !c.known {
 		return 1
