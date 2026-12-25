@@ -722,18 +722,19 @@ The red-team live test drives its own disposable target on that same default
 host port and verifies the filesystem write tripwire. The two package groups
 therefore run serially and uncached in the release gate.
 
-The server-list and read-lease end-to-end tests in `tests/integration`
-(`serverlist_linux_test.go`, `servers_command_linux_test.go`,
-`read_lease_linux_test.go`) need unprivileged user namespaces so each test host gets
-its own `/etc/ssh`; the read-lease ones also need `sshd` and `ssh`, which they run
-without root; they skip themselves when user namespaces are
+The end-to-end tests of the server list, the read lease and an agent's own requests in
+`tests/integration` (`serverlist_linux_test.go`, `servers_command_linux_test.go`,
+`read_lease_linux_test.go`, `ask_linux_test.go`) need unprivileged user namespaces so each
+test host gets its own `/etc/ssh`; the last two also need `sshd` and `ssh`, which they run
+without root, and `ask_linux_test.go` needs `ssh-agent`, `curl` and `jq`. That one runs the
+ssh configuration and the commands of `docs/install-step-by-step.md` as they stand there. They skip themselves when user namespaces are
 restricted (as on stock Ubuntu 24.04, where the `integration` CI job runs). The
 `server-list` CI job switches the restriction off on its runner, runs them, and
 fails if one is missing from the results or was skipped. By hand, on a Linux host
 with unprivileged user namespaces:
 
 ```sh
-go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease'
+go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease|TestAsk'
 ```
 
 The full list of make targets is the table in §0.

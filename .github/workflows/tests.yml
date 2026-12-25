@@ -299,7 +299,7 @@ jobs:
           set -euo pipefail
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare --user --map-root-user --mount true
-          # The read lease tests run it, without root.
+          # The tests of the read lease and of asking run it, without root.
           test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
 
       - name: Server-list end-to-end tests, none skipped
@@ -308,7 +308,7 @@ jobs:
           # Each test host needs a user namespace, and without one the tests skip.
           # So every test that exists must have passed, and none may have skipped.
           set -euo pipefail
-          tests='^(TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease)'
+          tests='^(TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease|TestAsk)'
           log="$RUNNER_TEMP/server-list.log"
           go test -tags=integration -race -count=1 -timeout 16m -v -run "$tests" ./tests/integration | tee "$log"
           go test -tags=integration -race -list "$tests" ./tests/integration | grep '^Test' | sort > "$RUNNER_TEMP/exist"
