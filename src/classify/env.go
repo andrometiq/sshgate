@@ -1,17 +1,18 @@
 package classify
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 )
 
 // harmlessEnv lists the environment variables a read may be given as a leading
-// KEY=VAL prefix (LC_* is added in isHarmlessEnv). Every other name makes the
+// KEY=VAL prefix (isHarmlessEnv adds LANG, LC_* and KUBECONFIG). Every other name makes the
 // command a write. This was a list of dangerous names until 2026-12, and it
 // always missed some: LESSKEY_CONTENT, GREP (zgrep runs it), PS4, CURL_HOME and
 // WGETRC all run a command or write a file. Cited in
 // docs/security-readonly-bypass.md (BLOCKER-3).
 var harmlessEnv = map[string]bool{
-	"LANG":            true,
 	"TZ":              true,
 	"TERM":            true,
 	"COLUMNS":         true,
@@ -20,13 +21,21 @@ var harmlessEnv = map[string]bool{
 	"SYSTEMD_OFFLINE": true, // systemctl is-enabled answers from the unit files
 }
 
+// In other charsets a backslash can be the second byte of a character, so awk, sed
+// and the shell of watch would read a text otherwise than we do.
+var harmlessLocale = regexp.MustCompile(`(?i)^(?:|c|posix|[a-z_]+\.utf-?8)$`)
+
 // isHarmlessEnv reports whether a leading KEY=VAL assignment leaves a read a
-// read. A locale or terminal name with a slash is a path to a file to load.
+// read. A terminal name with a slash is a path to a file to load, and a
+// kubeconfig is checked as the option --kubeconfig is.
 func isHarmlessEnv(key, val string) bool {
-	if !harmlessEnv[key] && !strings.HasPrefix(key, "LC_") {
-		return false
+	switch {
+	case key == "LANG", strings.HasPrefix(key, "LC_"):
+		return harmlessLocale.MatchString(val)
+	case key == "KUBECONFIG":
+		return !slices.ContainsFunc(strings.Split(val, ":"), isFedPath)
 	}
-	return key == "TZ" || strings.IndexByte(val, '/') < 0
+	return harmlessEnv[key] && (key == "TZ" || strings.IndexByte(val, '/') < 0)
 }
 
 // envRule classifies `env` invocations. `env` is READ iff it is invoked

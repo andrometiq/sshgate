@@ -303,7 +303,7 @@ func awkProgIsDangerous(prog string) bool {
 }
 
 // awkRegexAfter are the keywords after which a `/` starts a regex.
-var awkRegexAfter = strings.Fields("case delete do else exit in print printf return")
+var awkRegexAfter = strings.Fields("delete do else exit in print printf return")
 
 // awkCode returns prog without its comments, with "" for every string and 0 for
 // every regex, so that a quote, a `>` or a `(` in one of those cannot mislead
@@ -382,7 +382,7 @@ func awkCode(prog string) (code string, ok bool) {
 			switch {
 			case last == "system" || last == "getline":
 				return "", false
-			case last == "length": // `length / 2` or `length /re/`
+			case last == "length", last == "case": // `length / 2` or `length /re/`; `case` is a name in mawk
 				slash = unclear
 			case slices.Contains(awkRegexAfter, last):
 				slash = regex

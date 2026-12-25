@@ -72,6 +72,12 @@ func parseShell(cmd string) (segs []segment, bad Reason) {
 	if strings.ContainsAny(p.s, string(varMark)+string(globMark)) {
 		p.refuse("syntax", "control character")
 	}
+	// On a server with a charset like GBK the two are one character.
+	for i := 1; i < len(p.s); i++ {
+		if p.s[i] == '\\' && p.s[i-1] >= 0x80 {
+			p.refuse("syntax", "\\")
+		}
+	}
 	for p.bad.Trigger == "" && p.i < len(p.s) {
 		switch c := p.s[p.i]; c {
 		case ' ', '\t':
@@ -389,7 +395,9 @@ func (p *shellParser) redirect(both bool) {
 	case dup:
 		ok = isAllDigits(target.raw) || target.raw == "-"
 	case op == '<':
-		ok = target.raw != ""
+		// bash opens a socket for these two, and 1< makes it the output.
+		ok = target.raw != "" && !target.live && strings.IndexByte(target.text, globMark) < 0 &&
+			!strings.HasPrefix(target.text, "/dev/tcp/") && !strings.HasPrefix(target.text, "/dev/udp/")
 	case !target.live:
 		ok = target.text == "/dev/null" || target.text == "/dev/stdout" || target.text == "/dev/stderr"
 	}

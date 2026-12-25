@@ -26,9 +26,11 @@ lines omit dates; tagged releases carry ISO dates.
 
 - Some reads need approval now: shell syntax the classifier does not read
   (here-documents, `$'..'`, less common `${..}` forms); a variable (other than
-  `$HOME`, `$USER` and a few more) or a `{a,b}` list in an argument of a command
-  that has rules; an environment prefix that is not on the short list of
-  harmless names (`LANG`, `LC_*`, `TZ`, ...); `htop`; and `curl` with an option
+  `$HOME`, `$USER` and a few more), a `{a,b}` list or a leading `*` in an
+  argument of a command that has rules (`sort ./*.log` is fine, `sort *.log` is
+  not: a file can be named like an option); an environment prefix that is not on
+  the short list of harmless names (`LANG` and `LC_*` with a UTF-8 locale, `TZ`,
+  `KUBECONFIG`, ...); `htop`; and `curl` with an option
   or URL scheme that is not on its list.
 - Some reads no longer need approval: `curl -s -o /dev/null -w '%{http_code}'`,
   `git -C DIR status`, `kubectl -n NAME get`, `docker compose -f FILE ps`,

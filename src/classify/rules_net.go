@@ -61,6 +61,10 @@ func curlRule(args []string) Kind {
 				return KindWrite
 			}
 			continue // may hold a real newline
+		case "H", "header", "proxy-header":
+			// "SET x: y" is a whole command for a service that reads lines.
+			name, _, _ := strings.Cut(strings.ReplaceAll(v, ";", ":"), ":")
+			ok = v[:min(1, len(v))] == "@" || !strings.ContainsAny(name, " \t")
 		case "url", "x", "proxy":
 			ok = isWebURL(v)
 		}

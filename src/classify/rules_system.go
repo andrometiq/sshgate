@@ -156,7 +156,7 @@ func ifconfigRule(args []string) Kind {
 func timedatectlRule(args []string) Kind {
 	_, rest, ok := options{
 		flags: "a", values: "Pp", long: "all monitor no-ask-password no-pager value", longValues: "property",
-	}.parse(args, true)
+	}.parse(args, false) // -H: see systemctlRule
 	if ok && len(rest) == 0 {
 		return KindRead
 	}
@@ -264,16 +264,18 @@ func lessRule(args []string) Kind {
 }
 
 var systemctlOptions = options{
-	flags:      "alqr",
-	values:     "Pnopt",
-	long:       "all failed full no-ask-password no-legend no-pager plain quiet recursive reverse show-types system user value",
-	longValues: "lines output property root state type",
+	flags:  "alqr",
+	values: "Pnopt",
+	long: "after all before failed full legend no-ask-password no-legend no-pager plain quiet recursive reverse show-types " +
+		"system user value with-dependencies",
+	longValues: "lines output property root state timestamp type",
 }
 
 // systemctlRule: only inspection subcommands are read. Anything that can
-// change unit state is write.
+// change unit state is write. The options are checked behind the subcommand too:
+// before systemd 235 the host of -H could be an option of ssh.
 func systemctlRule(args []string) Kind {
-	_, rest, ok := systemctlOptions.parse(args, true)
+	_, rest, ok := systemctlOptions.parse(args, false)
 	switch subcommand(rest, ok) {
 	case "status", "is-active", "is-enabled", "is-failed",
 		"list-units", "list-unit-files", "list-sockets", "list-timers",
@@ -582,7 +584,9 @@ func gitTagKind(args []string) Kind {
 			"omit-empty",
 		longValues: "format points-at sort",
 	}.parse(args, false)
-	return readIf(ok && (len(names) == 0 || has(found, "l", "n") || has(found, gitListing...)))
+	// For git -n-1 is no -n at all.
+	lines := slices.ContainsFunc(found, func(o option) bool { return o.name == "n" && (o.value == "" || isAllDigits(o.value)) })
+	return readIf(ok && (len(names) == 0 || lines || has(found, "l") || has(found, gitListing...)))
 }
 
 // gitBranchKind classifies `git branch ...`, failing closed: READ is the

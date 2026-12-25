@@ -66,8 +66,9 @@ are one parser in `shell.go` since 2026-12.
   that still have a list of bad options can miss one, and so can the programs
   that are a read with any argument. Files that are already on the server also
   count: a repository or home folder whose configuration runs a command (`git`
-  text filters, `~/.curlrc`, `~/.wgetrc`), or a file named like an option that a
-  pattern picks up (MINOR-6). On a jailed host such a command is still confined
+  text filters, `~/.curlrc`, `~/.wgetrc`). So does a charset like GBK as the
+  server's own locale, where a program can read a script otherwise than the
+  classifier does. On a jailed host such a command is still confined
   by the jail.
 - The gate does not filter the environment that sshd passes in; the install
   guide now covers `AcceptEnv` (MINOR-5).

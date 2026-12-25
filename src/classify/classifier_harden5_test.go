@@ -645,3 +645,47 @@ func TestHarden5_Reasons(t *testing.T) {
 		}
 	}
 }
+
+// The review of the rewrite: each row was a READ in it.
+func TestHarden5_Review(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		`awk 'BEGIN{case / 1; system("touch x"); y / 2}'`,
+		"awk -P -v f=x '{print case / 2 > f; y / 2}' in",
+		"ls # '\nfind d -ex\\\nec touch x \\;",
+		"LC_ALL=zh_CN.gbk awk 'BEGIN{print 1}'",
+		"LANG=zh_CN sed p f",
+		"awk 'BEGIN{print \"\x81\\\"; system(\"touch x\") #\"\n}'",
+		"LC_ALL=${x:-zh_CN.gbk} sort f",
+		"echo 'SET x y' 1</dev/tcp/127.0.0.1/6379",
+		"echo 'SET x y' </dev/tcp/127.0.0.1/6379 >&0",
+		`echo x 1<"/dev/udp/127.0.0.1/53"`,
+		"echo x 1</dev/tc?/127.0.0.1/53",
+		"echo x 1<${x:-/dev/tcp/127.0.0.1/53}",
+		"git tag -n-1 NEW",
+		"git tag -in-1 NEW",
+		"systemctl status -H '-oProxyCommand=touch x'",
+		"systemctl status '-lH-oProxyCommand=touch x'",
+		"systemctl status --hos=a nginx",
+		"timedatectl show --host='-oProxyCommand=touch x'",
+		"printf %*n 5 PATH; ls",
+		"curl -s -H Host: -H 'SET x: y' http://127.0.0.1:6379",
+		"curl --proxy-header 'SET x;' http://127.0.0.1:6379",
+		"KUBECONFIG=/etc/k.yaml:/dev/stdin kubectl get pods",
+		"KUBECONFIG=${x:-/dev/stdin} kubectl get pods",
+	})
+	checkKinds(t, KindRead, []string{
+		"LC_ALL= LANG=C.utf8 sort f",
+		"LC_ALL=POSIX awk '{print length / 2}' f",
+		"grep 'é' f",
+		"wc -l <$HOME/a.log",
+		"git tag -n5 'v1*'",
+		"git tag -n",
+		"systemctl status nginx -l --no-pager -n 50",
+		"systemctl list-units --type=service --state=running",
+		"systemctl show nginx -p MainPID --value",
+		"timedatectl show -p NTP --value",
+		"curl -s -H 'Accept: a b' -H 'X-Empty;' -H @headers http://a.example",
+		"KUBECONFIG=/etc/kubernetes/admin.conf kubectl get nodes",
+		"KUBECONFIG=$HOME/.kube/config kubectl get nodes",
+	})
+}

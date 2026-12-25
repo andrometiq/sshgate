@@ -65,7 +65,7 @@ func hasPrintable(s string) bool {
 func classifySegment(words []word, alone bool) (Kind, Reason) {
 	i := 0
 	for i < len(words) && isAssignment(words[i].raw) {
-		if key, val, _ := strings.Cut(words[i].text, "="); !isHarmlessEnv(key, val) {
+		if key, val, _ := strings.Cut(words[i].text, "="); words[i].live || !isHarmlessEnv(key, val) {
 			return KindWrite, Reason{Trigger: "env-var", Head: key}
 		}
 		i++
