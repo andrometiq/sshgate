@@ -78,16 +78,13 @@ var (
 	noSecretOption = regexp.MustCompile(`(?i)(?:^|[_-])(?:become|conn|connection|fastcgi|grpc|memcached|proxy|scgi|uwsgi|vault)[_-]pass`)
 	// Behind these the next word is code.
 	codeOption = regexp.MustCompile(`^(?:-(?:[^-].*)?[cEer]|--?(?:command|eval|exec))$`)
-	// Programs that run a word of the command, by the last part of their path.
-	interpreter = regexp.MustCompile(`^(?:(?:a|ba|c|da|fi|k|mk|tc|z)?sh|[gmn]?awk|bun|busybox|deno|expect|find|lua|node|nodejs|perl|php|pypy|python|ruby|script|ssh|su|tclsh|watch)[\d.]*$`)
-	// These run what they read, and with the second one that can be the value itself.
-	runsInput = regexp.MustCompile(`(?:^|[\s/=])(?:parallel|xargs)(?:$|\s)|/proc/.*environ`)
-	plainWord = regexp.MustCompile(`^[\w./:=@%+,~-]*$`)
-	// Any other program may be one too, so shell code beside it counts, except for these.
-	shellCode   = regexp.MustCompile("[|;&()<>\n]")
-	runsNothing = regexp.MustCompile(`^(?:curl|helm|kubectl|mariadb|mysql|pg)[a-z_-]*$|^psql$`)
-	mayRun      = regexp.MustCompile(`(?i)\||\bsystem\s|^exec$`) // in the words of those: mysql has "system <command>"
-	name        = regexp.MustCompile(`\w+`)
+	// A word that is no code for any program. These programs run no word at all, but for "system <command>" of mysql.
+	plainWord   = regexp.MustCompile(`^[\w./:=@%+,~-]*$`)
+	runsNothing = []string{"curl", "mariadb", "mariadb-dump", "mysql", "mysqladmin", "mysqldump", "pg_dump", "pg_restore", "psql"}
+	mayRun      = regexp.MustCompile(`(?i)\||\bsystem\s`)
+	// These run what they read, and with the last one that can be the value itself.
+	runsInput = regexp.MustCompile(`(?:^|/)(?:parallel|xargs)$|environ$`)
+	name      = regexp.MustCompile(`\w+`)
 )
 
 // Programs that may read from a pipe in a command that hides something: they run nothing of it.
@@ -425,33 +422,18 @@ func usedNames(s string) map[string]bool {
 // runsWord says whether a word, or the here-document, can be code that a visible
 // program runs. That could run each hidden value, whatever it looks like.
 func runsWord(s string, parts []shellPart) bool {
-	named, code := false, false
-	for _, part := range parts {
+	return slices.ContainsFunc(parts, func(part shellPart) bool {
+		command, _ := program(part.before)
+		reads := len(command) > 0 && slices.Contains(readers, command[0])
 		if part.hereDoc {
-			code = true
-			continue
+			return !reads
 		}
 		word := unquoted(s[part.start:part.end])
-		if runsInput.MatchString(word) {
-			return true
+		if len(command) > 0 && slices.Contains(runsNothing, command[0]) {
+			return mayRun.MatchString(word)
 		}
-		if command, _ := program(part.before); len(command) > 0 && slices.Contains(readers, command[0]) {
-			continue
-		} else if len(command) > 0 && runsNothing.MatchString(command[0]) {
-			if mayRun.MatchString(word) {
-				return true
-			}
-			continue
-		}
-		if shellCode.MatchString(word) {
-			return true
-		}
-		code = code || !plainWord.MatchString(word)
-		for _, word := range strings.Fields(word) { // also in: env -S 'sh -c ...'
-			named = named || interpreter.MatchString(word[strings.LastIndexAny(word, "/=")+1:])
-		}
-	}
-	return named && code
+		return runsInput.MatchString(word) || !reads && !plainWord.MatchString(word)
+	})
 }
 
 // RedactCommand is RedactSpans with the spans of PlainSpans. With ErrHiddenCode

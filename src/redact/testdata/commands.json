@@ -417,7 +417,16 @@
   "cat > /etc/vsftpd.conf <<EOF\nlocal_root=/srv/ftp\nuser_sub_token=srv/ftp\nEOF",
   "cat >config.yml <<EOF\npassword: hunter2secret\nEOF",
   "kubectl exec web --env API_KEY=reboot",
-  "x --env API_KEY=evil.example"
+  "x --env API_KEY=evil.example",
+  "kubectl run x --env API_KEY=reboot --image y -- sh -c 'env|sh'",
+  "API_KEY=reboot kubectl exec x -- sh -c 'env > f'",
+  "API_KEY=reboot helm upgrade x y --post-renderer 'sh -c env'",
+  "API_KEY=reboot raku -e 'shell %*ENV'",
+  "API_KEY=reboot x86_64-linux-gnu-python3 -c 'a b'",
+  "API_KEY=reboot psql <<E\n\\\\! env\nE",
+  "API_KEY=reboot xargs -d= -n1 -a /dev/fd/../environ env",
+  "cd /proc/self && API_KEY=reboot tar -T environ -cf x",
+  "API_KEY=reboot tar -T/dev/fd/../environ -cf x"
  ],
  "shown": [
   {

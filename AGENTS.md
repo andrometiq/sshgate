@@ -89,7 +89,7 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
   `API_TOKEN=value ./program`, `--password=value` (no `/` in it, and not `--token=`), `docker --env API_TOKEN=value`, `curl -H "X-Api-Token: value"`, `https://user:value@host`,
   or `cat >.env <<EOF` with only `NAME=value` lines and nothing behind it. `cd dir &&` may stand in front, and a pipe into
   `cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. It has no `$` or
-  backslash, and the value holds only letters, digits and `_-./+=:`. If the refused bytes are no
+  backslash, no other word with a blank or a sign like `(`, `|` or `;` (but for `curl`, `psql`, `mysql`), and the value holds only letters, digits and `_-./+=:`. If the refused bytes are no
   secret, try a blank in place of the `=`: `--secret name`.
 - **Admin and transfer `execution_status`:** `revoke_server`, `update_gate` and `transfer`
   results carry `execution_status`.

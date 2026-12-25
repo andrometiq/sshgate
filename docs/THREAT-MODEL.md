@@ -921,11 +921,10 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   characters that every shell reads the same way, or stands in quotes. All else is
   refused, whatever it does: `;`, a second line, `$`, a backslash, `(`, `[`, `{`, `*`.
   So nothing in the command can give a word another meaning, and nothing runs a
-  file that the command wrote. A command that names a shell or an interpreter (`sh`,
-  `python3`, `awk`, `ssh`, `watch`) and holds a word or a here-document that could be code is
-  refused too, because that code could run the value. So is shell code (`|`, `;`, `&`, `(`,
-  `<`) in a word of any other program but `curl`, `helm`, `kubectl` and the clients of
-  PostgreSQL and MySQL. `xargs`, `parallel` and `/proc/…/environ` are refused, because
+  file that the command wrote. Beside a hidden value every other word must be plain
+  too (letters, digits and `_ - . / : = @ % + , ~`), because in any other the program could
+  find code (`sh -c 'env | sh'`, `python3 -c`) that runs the value. Only `curl` and the
+  clients of PostgreSQL and MySQL may have other words, and the programs behind a pipe. `xargs`, `parallel` and `…/environ` are refused, because
   with them the value itself can become a command.
 
   A hidden value holds only ASCII letters, digits, `_ - . / + = :` and `%` before two hex digits. These have
@@ -945,8 +944,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   has a known shape, and shown in clear if not. The refusal says which bytes it is about.
 
   **What remains:** the card can't say what a visible program does with a value.
-  A script that is already on the server can run its `API_KEY`, and so can code in the
-  words of a program in another language, which the card shows; a command can
+  A script that is already on the server can run its `API_KEY`, a command can
   write a value to a file that a later command (also of the same batch) runs, a file
   that is already there can have a name like `--token=abcd`, and some programs take
   `--password=x` as short for an option that names a file or a program. Deny a request that hides

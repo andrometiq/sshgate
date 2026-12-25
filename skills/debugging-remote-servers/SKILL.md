@@ -258,7 +258,8 @@ Only a command of one program may hold a secret itself: in `NAME=value ./program
 only `NAME=value` lines that you write with `cat >.env <<EOF`, with nothing behind the last `EOF`. Any
 other file with a secret in it (YAML, JSON, INI, code) is refused: write it without the secret, and
 with `password: PLACEHOLDER`, and put it in with `read -r P </etc/app/pw; sed -i "s/PLACEHOLDER/$P/" config.yml`, or use `transfer`. Not `--password value`
-(refused, or shown in clear), not `export`, and not behind `ssh` or `bash -c`. `cd dir &&` may stand in front, and a pipe into
+(refused, or shown in clear), not `export`, and not behind `ssh` or `bash -c`: no other word may hold
+a blank or a sign like `(`, `|` or `;`, but for `curl`, `psql` and `mysql`. `cd dir &&` may stand in front, and a pipe into
 `cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. For more steps use
 `run_batch`. Such a command has no `$`, no unquoted `*`, `?`, `[` or `{`, and no backslash but at
 the end of a line. The value holds only letters, digits and `_-./+=:` (`%` only as in `%2F`). The name must be one of a secret, like
