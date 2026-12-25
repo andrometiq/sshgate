@@ -69,6 +69,7 @@ type Notification struct {
 	PartMessageIDs []int64
 	PickupSeconds  int
 	MinEffTTL      int
+	PickupText     string // Of an agent's request (approvalreview.AskPickup); shown in place of the backend's own pickup line.
 }
 
 // EditOutcome distinguishes an uncertain edit (retry the same challenge) from
@@ -91,11 +92,13 @@ type BurstSession interface {
 // StatusDisplay carries transient rendering details; only State is recorded in R1.
 // Label is E49's source label: LabelClientReported for a state derived from the
 // executor's claim or report, LabelSignerDerived for the signer's own inference,
-// and empty for an approval terminal.
+// and empty for an approval terminal. Text, if there is one, is shown in place of
+// all three (approvalreview.AskOutcome).
 type StatusDisplay struct {
 	State  string
 	Reason string
 	Label  string
+	Text   string
 }
 
 // E49's two source labels, as the hosted execution view also uses them.

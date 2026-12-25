@@ -1,0 +1,293 @@
+[
+  {
+    "id": "P-ASK-CHAT",
+    "name": "ask-card-says-60-s-window",
+    "package": "./src/signer/backend",
+    "file": "src/approvalreview/ask.go",
+    "old": "h.PickupSeconds/60, approvalplan.EffectiveTTL",
+    "new": "approvalplan.PickupWindowSeconds/60, approvalplan.EffectiveTTL",
+    "red": [
+      {
+        "test": "TestAgentsRequestInTheChat/approved",
+        "markers": [
+          "ask-card-words"
+        ]
+      }
+    ],
+    "green": [
+      "TestLiveShowsAnAgentsRequest"
+    ]
+  },
+  {
+    "id": "P-ASK-CHAT",
+    "name": "ask-card-keeps-the-line-of-others",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram_v2.go",
+    "old": "if n.PickupText != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestAgentsRequestInTheChat/approved",
+        "markers": [
+          "ask-card-words"
+        ]
+      }
+    ],
+    "green": [
+      "TestLiveShowsAnAgentsRequest"
+    ]
+  },
+  {
+    "id": "P-ASK-CHAT",
+    "name": "ask-notification-without-the-words",
+    "package": "./src/signer/backend",
+    "file": "pkg/signerkit/lifecycle/notify.go",
+    "old": "approvalreview.AskPickup(rec.Header)",
+    "new": "\"\"",
+    "red": [
+      {
+        "test": "TestAgentsRequestInTheChat/approved",
+        "markers": [
+          "ask-card-words"
+        ]
+      }
+    ],
+    "green": [
+      "TestLiveShowsAnAgentsRequest"
+    ]
+  },
+  {
+    "id": "P-ASK-CHAT",
+    "name": "ask-card-over-the-reserve",
+    "package": "./src/signer/backend",
+    "file": "src/approvalreview/ask.go",
+    "old": "an agent that sends the command itself.",
+    "new": "an agent that sends the command itself, not through SSHGate's MCP.",
+    "red": [
+      {
+        "test": "TestOwnLinesFitTheReserve",
+        "markers": [
+          "own-lines-over-the-reserve"
+        ]
+      }
+    ],
+    "green": [
+      "TestLiveShowsAnAgentsRequest"
+    ]
+  },
+  {
+    "id": "P-ASK-CHAT",
+    "name": "ask-status-text-ignored",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram_v2.go",
+    "old": "if display.Text != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestAgentsRequestInTheChat/approved",
+        "markers": [
+          "ask-status-words"
+        ]
+      },
+      {
+        "test": "TestAgentsRequestInTheChat/never_picked_up",
+        "markers": [
+          "ask-status-words"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentsRequestInTheChat/denied",
+      "TestAgentsRequestInTheChat/nobody_decided"
+    ]
+  },
+  {
+    "id": "P-ASK-CHAT",
+    "name": "ask-pickup-at-the-time-of-the-tap",
+    "package": "./src/signer/backend",
+    "file": "src/approvalreview/ask.go",
+    "old": "h.Mint.At.UTC()",
+    "new": "h.Decision.DecidedAt.UTC()",
+    "red": [
+      {
+        "test": "TestAgentsRequestInTheChat/picked_up",
+        "markers": [
+          "ask-status-words"
+        ]
+      },
+      {
+        "test": "TestAgentsRequestInTheChat/picked_up_a_day_ago",
+        "markers": [
+          "ask-status-words"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentsRequestInTheChat/approved"
+    ]
+  },
+  {
+    "id": "P-ASK-CHAT",
+    "name": "ask-never-picked-up-unsaid",
+    "package": "./src/signer/backend",
+    "file": "src/approvalreview/ask.go",
+    "old": "return \"Approved, but the agent didn't pick it up in time. Nothing was signed.\"",
+    "new": "return \"\"",
+    "red": [
+      {
+        "test": "TestAgentsRequestInTheChat/never_picked_up",
+        "markers": [
+          "ask-status-words"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentsRequestInTheChat/picked_up"
+    ]
+  },
+  {
+    "id": "P-ASK-CHAT",
+    "name": "ask-every-cancel-is-the-agents",
+    "package": "./src/signer/backend",
+    "file": "src/approvalreview/ask.go",
+    "old": "if h.Decision.TerminalReason == approvalplan.CanceledByAgent {",
+    "new": "if true {",
+    "red": [
+      {
+        "test": "TestAgentsRequestInTheChat/canceled_by_an_admin",
+        "markers": [
+          "ask-status-words"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentsRequestInTheChat/denied"
+    ]
+  },
+  {
+    "id": "P-ASK-CHAT",
+    "name": "ask-status-without-the-text",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/notify.go",
+    "old": ", Text: approvalreview.AskOutcome(*rec, a.engine.now())}",
+    "new": "}",
+    "red": [
+      {
+        "test": "TestNotifierSaysThatTheAgentCanceled",
+        "markers": [
+          "ask-status-text"
+        ]
+      }
+    ],
+    "green": [
+      "TestNotifierStatusLabelPerE49State/canceled"
+    ]
+  },
+  {
+    "id": "P-ASK-PAGE",
+    "name": "ask-pickup-words-for-every-request",
+    "package": "./pkg/signerkit/hosted",
+    "file": "src/approvalreview/ask.go",
+    "old": "func AskPickup(h approvalplan.R1Header) string {\n\tif h.Coordinator != approvalplan.CoordinatorAgent {",
+    "new": "func AskPickup(h approvalplan.R1Header) string {\n\tif false {",
+    "red": [
+      {
+        "test": "TestUIV2WordsOfAnAgentsRequest/program_waiting",
+        "markers": [
+          "ask-page-pickup_text"
+        ]
+      }
+    ],
+    "green": [
+      "TestUIV2WordsOfAnAgentsRequest/waiting"
+    ]
+  },
+  {
+    "id": "P-ASK-PAGE",
+    "name": "ask-outcome-for-every-request",
+    "package": "./pkg/signerkit/hosted",
+    "file": "src/approvalreview/ask.go",
+    "old": "h := rec.Header\n\tif h.Coordinator != approvalplan.CoordinatorAgent {",
+    "new": "h := rec.Header\n\tif false {",
+    "red": [
+      {
+        "test": "TestUIV2WordsOfAnAgentsRequest/program_approved",
+        "markers": [
+          "ask-page-outcome"
+        ]
+      },
+      {
+        "test": "TestUIV2WordsOfAnAgentsRequest/program_too_late",
+        "markers": [
+          "ask-page-outcome"
+        ]
+      }
+    ],
+    "green": [
+      "TestUIV2WordsOfAnAgentsRequest/approved"
+    ]
+  },
+  {
+    "id": "P-ASK-PAGE",
+    "name": "ask-cap-not-in-the-words",
+    "package": "./pkg/signerkit/hosted",
+    "file": "src/approvalreview/ask.go",
+    "old": "EffectiveTTL(h.StepTTLs[0], validityCap)",
+    "new": "EffectiveTTL(h.StepTTLs[0], 0*validityCap)",
+    "red": [
+      {
+        "test": "TestUIV2WordsOfAnAgentsRequest/capped",
+        "markers": [
+          "ask-page-pickup_text"
+        ]
+      }
+    ],
+    "green": [
+      "TestUIV2WordsOfAnAgentsRequest/approved"
+    ]
+  },
+  {
+    "id": "P-ASK-PAGE",
+    "name": "ask-page-without-the-pickup-words",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": ", PickupText: approvalreview.AskPickup(header),",
+    "new": ",",
+    "red": [
+      {
+        "test": "TestUIV2WordsOfAnAgentsRequest/waiting",
+        "markers": [
+          "ask-page-pickup_text"
+        ]
+      }
+    ],
+    "green": [
+      "TestUIV2WordsOfAnAgentsRequest/program_waiting"
+    ]
+  },
+  {
+    "id": "P-ASK-PAGE",
+    "name": "ask-page-without-the-outcome",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "out.Execution, out.Outcome = h.executionV2(row)",
+    "new": "out.Execution, _ = h.executionV2(row)",
+    "red": [
+      {
+        "test": "TestUIV2WordsOfAnAgentsRequest/approved",
+        "markers": [
+          "ask-page-outcome"
+        ]
+      },
+      {
+        "test": "TestUIV2WordsOfAnAgentsRequest/never_picked_up",
+        "markers": [
+          "ask-page-outcome"
+        ]
+      }
+    ],
+    "green": [
+      "TestUIV2WordsOfAnAgentsRequest/waiting"
+    ]
+  }
+]

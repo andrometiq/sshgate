@@ -1125,6 +1125,10 @@ type uiV2Request struct {
 	MintedAt           *time.Time           `json:"minted_at,omitempty"`
 	RevokedAt          *time.Time           `json:"revoked_at,omitempty"`
 	Enrollment         *ap.EnrollOutcome    `json:"enrollment,omitempty"`
+	// PickupText and Outcome are the words for an agent's request
+	// (approvalreview.AskPickup, AskOutcome).
+	PickupText string `json:"pickup_text,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
 	// ViewerApprovalIgnored is as in uiRequestSummary.
 	ViewerApprovalIgnored bool `json:"viewer_approval_ignored,omitempty"`
 }
@@ -1139,26 +1143,29 @@ type uiV2Execution struct {
 	Label  string             `json:"label"`
 }
 
-// executionV2 is nil while there is no execution view to show.
-func (h *HumanAPI) executionV2(row *sqlitestore.V2Row) *uiV2Execution {
+// executionV2 is nil while there is no execution view to show. outcome is
+// uiV2Request.Outcome.
+func (h *HumanAPI) executionV2(row *sqlitestore.V2Row) (execution *uiV2Execution, outcome string) {
 	if h.ordinaryEngine == nil {
-		return nil
+		return nil, ""
 	}
 	engine := h.ordinaryEngine()
 	if engine == nil {
-		return nil
+		return nil, ""
 	}
-	view := engine.view(row.Record, engine.now())
+	now := engine.now()
+	outcome = approvalreview.AskOutcome(row.Record, now)
+	view := engine.view(row.Record, now)
 	out := &uiV2Execution{Status: view.ExecutionStatus, Class: view.ExecutionClass, Reason: view.NotExecutableReason}
 	switch view.ExecutionStatus {
 	case ap.ExecutionExecuting, ap.ExecutionFinal:
 		out.Label = "client-reported"
-	case ap.ExecutionExpiredUnclaimed, ap.ExecutionNotExecutable, ap.ExecutionUnreported:
+	case ap.ExecutionExpiredUnclaimed, ap.ExecutionNotExecutable, ap.ExecutionUnreported, ap.ExecutionPickedUp:
 		out.Label = "signer-derived"
 	default:
-		return nil
+		return nil, outcome
 	}
-	return out
+	return out, outcome
 }
 
 func (h *HumanAPI) handleUIV2Request(w http.ResponseWriter, r *http.Request, userID string) {
@@ -1186,7 +1193,7 @@ func (h *HumanAPI) handleUIV2Request(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 	out.VoteChallenge = &challenge
-	out.Execution = h.executionV2(row)
+	out.Execution, out.Outcome = h.executionV2(row)
 	out.ViewerCanCancel = isAdmin
 	if row.Record.Header.Decision == nil {
 		out.ViewerHasPasskey = h.viewerHasPasskey(r.Context(), userID)
@@ -1232,7 +1239,7 @@ func renderUIV2(row *sqlitestore.V2Row) (uiV2Request, error) {
 		RequestID: header.RequestID, PlanHash: header.PlanHash, ApprovalStatus: ap.ApprovalPending,
 		RequestExpiresAt: header.RequestExpiresAt, RequiredApprovals: header.RequiredApprovals,
 		Reason: header.RationaleRedacted, Pruned: header.Shed,
-		PickupSeconds: header.PickupSeconds,
+		PickupSeconds: header.PickupSeconds, PickupText: approvalreview.AskPickup(header),
 	}
 	if header.Decision != nil {
 		out.ApprovalStatus = header.Decision.Status

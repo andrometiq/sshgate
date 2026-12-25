@@ -320,6 +320,7 @@ function v2CapPresets(maxTTL) {
 }
 
 function v2PickupText(row) {
+  if (row && row.pickup_text) return row.pickup_text;
   if (!row || !Number.isInteger(row.pickup_seconds) || row.pickup_seconds <= 0) {
     const review = (row && row.review) || {};
     const kind = (review.headlines || []).includes(NO_ACCOUNT_TEXT) ? '' : review.kind;

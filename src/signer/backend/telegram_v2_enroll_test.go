@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/internal/srcmut"
 	lc "github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
@@ -86,32 +87,39 @@ func TestLiveShowsAnUnlistedName(t *testing.T) {
 func TestOwnLinesFitTheReserve(t *testing.T) {
 	t.Parallel()
 	const handle = "k7m2q3x4c5v6"
-	plan := st.Freeze(slcPickupJobDraft(7, st.T0, st.Write("echo a", 15), st.Write("echo b", 60)), st.PrincipalA, st.T0, time.Hour)
-	note := planNotification(t, plan)
-	note.Handle, note.PartsHandle = handle, "k7m2q3x4c5v7"
-	snapshot, err := ar.DecodeSnapshot(note.Snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bare, err := ar.BuildView(snapshot, ar.Assist{State: note.AssistState, Result: note.Assist})
-	if err != nil {
-		t.Fatal(err)
-	}
-	without, err := ar.DecisionCard(bare, handle, len(note.PartMessageIDs))
-	if err != nil {
-		t.Fatal(err)
-	}
-	with, _, err := approvalCard(note)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(with, "for 15–60 s.") {
-		t.Fatalf("not the longest lines:\n%s", with)
-	}
-	if n := len(with) - len(without); n > 250 {
-		t.Fatalf("the backend adds %d bytes", n)
-	} else {
-		t.Logf("the backend adds %d bytes", n)
+	for name, c := range map[string]struct{ text, longest string }{
+		"a program's": {"", "for 15–60 s."},
+		"an agent's": {ar.AskPickup(ap.R1Header{Coordinator: ap.CoordinatorAgent, PickupSeconds: ap.PickupWindow(ap.CoordinatorAgent), StepTTLs: []int{ap.MaxWriteTTLSeconds}}),
+			"within 60 s."},
+	} {
+		plan := st.Freeze(slcPickupJobDraft(7, st.T0, st.Write("echo a", 15), st.Write("echo b", 60)), st.PrincipalA, st.T0, time.Hour)
+		note := planNotification(t, plan)
+		note.Handle, note.PartsHandle, note.PickupText = handle, "k7m2q3x4c5v7", c.text
+		snapshot, err := ar.DecodeSnapshot(note.Snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bare, err := ar.BuildView(snapshot, ar.Assist{State: note.AssistState, Result: note.Assist})
+		if err != nil {
+			t.Fatal(err)
+		}
+		without, err := ar.DecisionCard(bare, handle, len(note.PartMessageIDs))
+		if err != nil {
+			t.Fatal(err)
+		}
+		with, _, err := approvalCard(note)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(with, c.longest) {
+			t.Fatalf("not the longest lines:\n%s", with)
+		}
+		if n := len(with) - len(without); n > 250 {
+			t.Errorf("%s request: the backend adds %d bytes", name, n)
+			srcmut.Effect(t, "own-lines-over-the-reserve")
+		} else {
+			t.Logf("%s request: the backend adds %d bytes", name, n)
+		}
 	}
 }
 

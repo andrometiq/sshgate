@@ -16,6 +16,7 @@ let planHash = '';
 let viewerHasPasskey = false;
 let pendingStepUpAction = null;
 let pickupSeconds = 0;
+let outcome = '';
 let maxStepTTL = 0;
 const validityCapStorageKey = isV2 && requestID ? 'sshgate:validity-cap:' + requestID : '';
 document.getElementById('request-id').textContent = requestID ? 'Request ' + neutralize(requestID) : 'No request id given';
@@ -104,6 +105,7 @@ async function load() {
   viewerHasPasskey = false;
   pendingStepUpAction = null;
   pickupSeconds = 0;
+  outcome = '';
   maxStepTTL = 0;
   populateValidityCap(false);
   updateVoteControls();
@@ -114,13 +116,15 @@ async function load() {
   const request = result.data;
   displayFailed = !isV2 && Boolean(request.display_failed);
   pickupSeconds = isV2 && Number.isInteger(request.pickup_seconds) && request.pickup_seconds > 0 ? request.pickup_seconds : 0;
+  outcome = isV2 && request.outcome || '';
   maxStepTTL = pickupSeconds > 0 ? v2MaxTTL(request) : 0;
   const integrity = document.getElementById('integrity');
   integrity.textContent = '';
   if (isV2) {
     integrity.appendChild(renderV2Review(request));
     if (request.revoked_at) integrity.appendChild(el('p', {text: 'Revoked: ' + fmtTime(request.revoked_at)}));
-    if (request.execution) integrity.appendChild(renderExecution(request.execution));
+    if (outcome) integrity.appendChild(el('p', {text: outcome}));
+    else if (request.execution) integrity.appendChild(renderExecution(request.execution));
     if (request.enrollment) integrity.appendChild(el('p', {text: enrollmentText(request.enrollment)}));
   } else integrity.appendChild(el('p', {text: neutralize(request.legacy_label || 'Legacy v1 request')}));
   if (displayFailed) integrity.appendChild(el('p', {text: 'Command display unavailable; approval refused.'}));
@@ -215,6 +219,7 @@ async function vote(decision, stepUpWebAuthn) {
     await load();
     const effPickup = pickupSeconds || approvedPickupSeconds;
     if (enrollment) setEnrollmentStatus(enrollment);
+    else if (outcome) setStatus(outcome, 'ok');
     else if (decisionState === 'approved') {
       setStatus(isV2
         ? (effPickup > 0

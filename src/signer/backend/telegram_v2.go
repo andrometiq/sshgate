@@ -173,6 +173,9 @@ func snapshotTTLRange(n lifecycle.Notification, snapshot ar.ReviewSnapshot) (min
 }
 
 func pickupLine(n lifecycle.Notification, snapshot ar.ReviewSnapshot) string {
+	if n.PickupText != "" {
+		return n.PickupText
+	}
 	minTTL, maxTTL := snapshotTTLRange(n, snapshot)
 	if minTTL <= 0 {
 		return fmt.Sprintf("After you approve, nothing is signed until the agent picks it up (within %d s).", n.PickupSeconds)
@@ -542,6 +545,9 @@ var listStatusTexts = map[string]string{
 // its source label, an approval terminal none. The lifecycle picks the label
 // (StatusDisplay.Label); a state with no label or the other source's is refused.
 func approvalStatusText(display lifecycle.StatusDisplay) (string, error) {
+	if display.Text != "" {
+		return display.Text, nil
+	}
 	state := display.State
 	text, label := "", lifecycle.LabelSignerDerived
 	switch {
