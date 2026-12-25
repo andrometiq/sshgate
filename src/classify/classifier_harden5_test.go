@@ -672,6 +672,15 @@ func TestHarden5_Review(t *testing.T) {
 		"curl --proxy-header 'SET x;' http://127.0.0.1:6379",
 		"KUBECONFIG=/etc/k.yaml:/dev/stdin kubectl get pods",
 		"KUBECONFIG=${x:-/dev/stdin} kubectl get pods",
+		"KUBECONFIG=~sys/stdin kubectl get pods",
+		"KUBECONFIG=/etc/k:~sys/stdin kubectl get pods",
+		"kubectl --kubeconfig ~sys/stdin get pods",
+		"echo x 1<~sys/tcp/127.0.0.1/53",
+		"echo \x81\\\ntouch x",
+		"git tag -n5 -n-1 NEW",
+		"git tag -n4294967295 NEW",
+		"curl -H @- http://a.example",
+		"curl --proxy-header @/dev/stdin http://a.example",
 	})
 	checkKinds(t, KindRead, []string{
 		"LC_ALL= LANG=C.utf8 sort f",
@@ -687,5 +696,9 @@ func TestHarden5_Review(t *testing.T) {
 		"curl -s -H 'Accept: a b' -H 'X-Empty;' -H @headers http://a.example",
 		"KUBECONFIG=/etc/kubernetes/admin.conf kubectl get nodes",
 		"KUBECONFIG=$HOME/.kube/config kubectl get nodes",
+		"KUBECONFIG=~/.kube/config kubectl get nodes",
+		"find ~ -name a",
+		"find ~/logs -name a",
+		"git diff HEAD~2 main~1",
 	})
 }

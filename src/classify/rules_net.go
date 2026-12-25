@@ -64,7 +64,10 @@ func curlRule(args []string) Kind {
 		case "H", "header", "proxy-header":
 			// "SET x: y" is a whole command for a service that reads lines.
 			name, _, _ := strings.Cut(strings.ReplaceAll(v, ";", ":"), ":")
-			ok = v[:min(1, len(v))] == "@" || !strings.ContainsAny(name, " \t")
+			ok = !strings.ContainsAny(name, " \t")
+			if file, isFile := strings.CutPrefix(v, "@"); isFile {
+				ok = !isFedPath(file)
+			}
 		case "url", "x", "proxy":
 			ok = isWebURL(v)
 		}

@@ -584,9 +584,13 @@ func gitTagKind(args []string) Kind {
 			"omit-empty",
 		longValues: "format points-at sort",
 	}.parse(args, false)
-	// For git -n-1 is no -n at all.
-	lines := slices.ContainsFunc(found, func(o option) bool { return o.name == "n" && (o.value == "" || isAllDigits(o.value)) })
-	return readIf(ok && (len(names) == 0 || lines || has(found, "l") || has(found, gitListing...)))
+	for _, o := range found {
+		// For git -n-1 is no -n at all, and so may be a number too large for it.
+		if o.name == "n" && o.value != "" && (!isAllDigits(o.value) || len(o.value) > 6) {
+			return KindWrite
+		}
+	}
+	return readIf(ok && (len(names) == 0 || has(found, "l", "n") || has(found, gitListing...)))
 }
 
 // gitBranchKind classifies `git branch ...`, failing closed: READ is the

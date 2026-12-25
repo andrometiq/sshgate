@@ -73,8 +73,8 @@ func parseShell(cmd string) (segs []segment, bad Reason) {
 		p.refuse("syntax", "control character")
 	}
 	// On a server with a charset like GBK the two are one character.
-	for i := 1; i < len(p.s); i++ {
-		if p.s[i] == '\\' && p.s[i-1] >= 0x80 {
+	for i := 1; i < len(cmd); i++ {
+		if cmd[i] == '\\' && cmd[i-1] >= 0x80 {
 			p.refuse("syntax", "\\")
 		}
 	}
@@ -236,6 +236,11 @@ loop:
 			w.live = w.live || brace
 		case '.':
 			w.live = w.live || (depth > 0 && p.peek(1) == '.') // {a..c}
+		case '~':
+			// ~sys is /dev on many systems. ~ and ~/ are $HOME.
+			first := p.i == start || p.s[p.i-1] == '=' || p.s[p.i-1] == ':'
+			n := p.peek(1)
+			w.live = w.live || first && (isAwkIdentChar(n) || n == '+' || n == '-' || n == '.')
 		case '*', '?', '[':
 			b.WriteByte(globMark)
 			glob = true
