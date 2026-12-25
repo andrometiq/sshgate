@@ -918,7 +918,7 @@ func TestAddCardLostKeepsServer(t *testing.T) {
 			if _, there := f.ceremony.Runner.Servers.Get("web-1"); got != AddedNotDone || !there || len(f.signer.cards) != 1 {
 				t.Errorf("checks %v: ending %d, registered %v, %d cards", on, got, there, len(f.signer.cards))
 			}
-			later := "To enroll it later: sshgate servers enroll web-1\n"
+			later := "To enroll it later: first run the xfer-register command below, then sshgate servers enroll web-1\n"
 			if on {
 				later = "To enroll it later, run the xfer-register command below: its card has the new transfer keys\n"
 			}

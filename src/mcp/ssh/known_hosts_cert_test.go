@@ -152,3 +152,17 @@ func TestHostCertificateVouchesForNoOtherKey(t *testing.T) {
 		})
 	}
 }
+
+// A person can put an authority on a @revoked line. Its certificates then don't
+// get in by the key inside them.
+func TestRevokedAuthorityRefusesItsCertificates(t *testing.T) {
+	ca, host := newHostSigner(t), newHostSigner(t)
+	s := newCertServer(t, certify(t, ca, host))
+	line := "@revoked * " + string(sshlib.MarshalAuthorizedKey(ca.PublicKey()))
+	if err := os.WriteFile(s.path, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.connect(); err == nil {
+		t.Fatal("a certificate of a revoked authority was accepted")
+	}
+}

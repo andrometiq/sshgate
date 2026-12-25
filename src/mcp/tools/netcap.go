@@ -8,6 +8,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
+	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 )
 
 type hostCap = capability.Routing
@@ -42,6 +43,7 @@ type capProbe struct {
 	routing         *hostCap
 	answered, sigV2 bool
 	account         *string // what the host calls the login; nil when it did not say
+	err             error   // why the probe could not run
 }
 
 // probeCap asks the gate and caches the routing it reports. With keepFailure it
@@ -55,6 +57,7 @@ func (r *Runner) probeCap(ctx context.Context, alias string, entry registry.Entr
 	stdout, _, exit, err := r.SSH.Run(ctx, entry.Host, entry.User, entry.Port, "SSHGATE_JAIL")
 	switch {
 	case err != nil:
+		probe.err = err
 	case exit == 0:
 		probe.routing = parseCap(stdout)
 		probe.sigV2, probe.account, probe.answered = capability.ParseSigV2(stdout)
@@ -81,7 +84,8 @@ const sigV2ProbeTimeout = 30 * time.Second
 // because it runs as another account than the registered one. It asks the gate
 // every time: another process, or a human, may have replaced the gate since an
 // earlier answer. When the probe could not run the request goes on, and an old
-// gate still refuses it.
+// gate still refuses it. A changed host key ends it here: the same would stop it
+// after the approval.
 func (r *Runner) requireSigV2(ctx context.Context, alias string, entry registry.Entry) (*Denial, error) {
 	if r.SSH == nil {
 		return nil, nil
@@ -95,6 +99,8 @@ func (r *Runner) requireSigV2(ctx context.Context, alias string, entry registry.
 		if probe.account != nil {
 			return accountDenial(alias, entry, *probe.account)
 		}
+	case sshpkg.IsHostKeyChanged(probe.err):
+		return nil, fmt.Errorf("tools: nothing was submitted for approval and nothing ran on %q: %s", alias, sshpkg.HostKeyChangedDetail(probe.err))
 	case !probe.answered:
 		return nil, nil
 	}

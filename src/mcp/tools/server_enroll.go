@@ -1086,6 +1086,8 @@ func EnrollAddedServer(ctx context.Context, ceremony ServersCeremony, added Adde
 			// The signer may still have the keys of an earlier install, and the card
 			// of servers enroll would show those.
 			c.tell("To enroll it later, run the xfer-register command below: its card has the new transfer keys")
+		case added.BoxPub != "" && c.keepsKeys && c.cards > 0 && !h.state.Listed: // the same, but no card comes with checks off
+			c.tell("To enroll it later: first run the xfer-register command below, then %s %s", command, h.name)
 		default:
 			c.tell("To enroll it later: %s %s", command, h.name)
 		}

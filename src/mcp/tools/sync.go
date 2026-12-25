@@ -302,7 +302,7 @@ func (j *syncJob) undelivered(cause error) syncResult {
 // class's own text is about a signer that gave no usable answer.
 const (
 	transferRefusedSummary = "The signer refused this transfer: a server in it has no transfer keys registered with a local signer, or the signer is a hosted one, which serves no transfers. Nothing was transferred."
-	transferRefusedHowTo   = "Do NOT retry yet. Ask the user to run `sshgate xfer-status`, then `sshgate xfer-register <alias>` for a server whose keys are not registered. With a hosted signer no transfer is possible."
+	transferRefusedHowTo   = "Do NOT retry yet. Ask the user to run `sshgate xfer-status`, then, for a server whose keys are not registered, `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'` with the two lines that `sshgate add` printed, or `sshgate xfer-rotate <alias>` if they were not saved. With a hosted signer no transfer is possible."
 	grantRefusedSummary    = "The signer refused this standing grant: a hosted signer serves none. No grant is live from it."
 	grantRefusedHowTo      = "Do NOT retry. Ask for approval of each write instead (`run_batch` puts several on one card)."
 	revealRefusedSummary   = "The signer refused this secret reveal: a hosted signer signs none. Nothing ran."

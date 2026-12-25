@@ -156,9 +156,10 @@ server from the list happens only via `/servers` in Telegram or the hosted Serve
   tap. An in-place tier flip was rejected for security (see #17 in `docs/ROADMAP.md`).
 - Gate deny exit codes come back annotated. **77** = missing signature, or the host has no
   signer pubkey (Tier-1): check `status`; with no signer, the user runs `/sshgate:setup` and
-  re-tiers as above (a bare re-add of a registered alias is refused). **65** = bad or expired
-  signature (usually clock skew or a stale approval): retry once **only** if it was the first
-  executed step of a `run`/`run_batch` write — never re-run a batch after earlier writes already
+  re-tiers as above (a bare re-add of a registered alias is refused). **65** with denial
+  `bad_signature` = bad or expired signature (usually clock skew or a stale approval); any other
+  65 may be the command's own exit status, so it may have run: don't retry it. With that denial,
+  retry once **only** if it was the first executed step of a `run`/`run_batch` write — never re-run a batch after earlier writes already
   executed (check `executed_ordinals`; a pre-dispatch window expiry returns `expired_unexecuted`
   with `stop_do_not_retry` and lists executed ordinals). For `update_gate`, never retry exit 65:
   the gate refused the binary or the signature.
