@@ -1,0 +1,287 @@
+[
+  {
+    "id": "P-ASK-MCP",
+    "name": "agent-key-on-another-route",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/server.go",
+    "old": " || strings.HasPrefix(token, sqlitestore.AgentTokenPrefix) != forAgent",
+    "new": "",
+    "red": [
+      {
+        "test": "TestAgentKeys",
+        "markers": [
+          "agent-key-on-another-route"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "any-key-opens-the-tools",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/server.go",
+    "old": "!ok || strings.HasPrefix(token, sqlitestore.AgentTokenPrefix) != forAgent",
+    "new": "!ok || strings.HasPrefix(token, sqlitestore.AgentTokenPrefix) && !forAgent",
+    "red": [
+      {
+        "test": "TestAgentKeys",
+        "markers": [
+          "mcp-opens-to-any-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "tools-outside-the-key-check",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "s.withKey(true, ",
+    "new": "func(_ bool, next http.Handler) http.Handler { return next }(true, ",
+    "red": [
+      {
+        "test": "TestAgentKeys",
+        "markers": [
+          "mcp-opens-to-any-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestClientByToken"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "agent-key-loses-its-kind",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "newMachineKey(ctx, tx, sum, noted)",
+    "new": "newMachineKey(ctx, tx, sum, id)",
+    "red": [
+      {
+        "test": "TestAgentClient",
+        "markers": [
+          "kind-of-key-lost"
+        ]
+      }
+    ],
+    "green": [
+      "TestAddRotateRevokeMachineClient"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "agent-gets-a-machine-key",
+    "package": "./src/signer-server/cmd/sshgate-signer-server",
+    "file": "src/signer-server/cmd/sshgate-signer-server/client_commands.go",
+    "old": "newToken, add = sqlitestore.NewAgentToken, db.AddAgentClient",
+    "new": "newToken, add = sqlitestore.NewMachineToken, db.AddAgentClient",
+    "red": [
+      {
+        "test": "TestAgentClientCommands",
+        "markers": [
+          "agent-gets-a-machine-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestClientCommands"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "ticket-with-another-key",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "sqlitestore.V2Key{ClientID: client,",
+    "new": "sqlitestore.V2Key{ClientID: client[:0] + \"ci\",",
+    "red": [
+      {
+        "test": "TestAgentTicketsOfOthers",
+        "markers": [
+          "ticket-with-another-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "dead-key-looks-like-a-signer-that-is-down",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "if errors.Is(err, store.ErrClientRevoked) {",
+    "new": "if errors.Is(err, store.ErrClientRevoked) && false {",
+    "red": [
+      {
+        "test": "TestAgentKeyEndsDuringPickUp/revoked",
+        "markers": [
+          "pick-up-with-a-dead-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "pick-up-not-checked-again",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "callerErr != nil {",
+    "new": "callerErr != nil && false {",
+    "red": [
+      {
+        "test": "TestAgentKeyEndsDuringPickUp/revoked",
+        "markers": [
+          "pick-up-with-a-dead-key"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "tools-sign-for-an-agent-that-hung-up",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "askmcp.NewServer(r.Context(),",
+    "new": "askmcp.NewServer(context.Background(),",
+    "red": [
+      {
+        "test": "TestAgentHangsUp",
+        "markers": [
+          "signs-for-nobody"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "tools-without-a-body-limit",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "http.MaxBytesReader(w, r.Body, agentBodyBytes)",
+    "new": "r.Body",
+    "red": [
+      {
+        "test": "TestAgentToolsRefusals",
+        "markers": [
+          "mcp-body-65-KiB"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "tools-take-a-batch",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "[]byte(\"[\")",
+    "new": "[]byte(\"\\x00\")",
+    "red": [
+      {
+        "test": "TestAgentToolsRefusals",
+        "markers": [
+          "mcp-body-batch"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "tools-without-a-limit",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "agentCallsPerMinute, http",
+    "new": "agentCallsPerMinute+1, http",
+    "red": [
+      {
+        "test": "TestAgentToolsLimit",
+        "markers": [
+          "mcp-without-a-limit"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "tools-refuse-the-proxy",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "DisableLocalhostProtection: true",
+    "new": "DisableLocalhostProtection: false",
+    "red": [
+      {
+        "test": "TestAgentTools",
+        "markers": [
+          "tools-behind-a-proxy"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentKeys"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "call-goes-on-for-nobody",
+    "package": "./src/signask/askmcp",
+    "file": "src/signask/askmcp/askmcp.go",
+    "old": "defer context.AfterFunc(life, cancel)()",
+    "new": "_ = life",
+    "red": [
+      {
+        "test": "TestAgentGone",
+        "markers": [
+          "waits-for-nobody"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskPickUpCancel"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "end-of-stdin-ignored",
+    "package": "./src/signask/askmcp",
+    "file": "src/signask/askmcp/askmcp.go",
+    "old": "i.end()",
+    "new": "_ = i.end",
+    "red": [
+      {
+        "test": "TestAgentGone",
+        "markers": [
+          "serves-nobody"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskPickUpCancel"
+    ]
+  }
+]
