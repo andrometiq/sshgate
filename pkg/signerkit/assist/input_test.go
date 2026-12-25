@@ -254,6 +254,12 @@ func TestProviderSeesNoWordlikeValue(t *testing.T) {
 			t.Fatalf("MUTATION-EFFECT provider-sees-more\n%q %v", in.Commands, err)
 		}
 	}
+	for _, command := range []string{"KEY=\"x $(reboot)\" true", "KEY='x `reboot`' sh -c \"$KEY\"", "tool --key='a;reboot'"} {
+		plan.CommandJob.Steps[1].ExactCommand = command
+		if in, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined()); err == nil && strings.Contains(in.Commands[1], "⟦") {
+			t.Fatalf("MUTATION-EFFECT provider-misses-code\n%q", in.Commands[1])
+		}
+	}
 }
 
 // The card shows a change of the signing keys whole, so it gets advice too, though

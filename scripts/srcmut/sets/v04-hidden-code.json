@@ -382,6 +382,25 @@
  },
  {
   "id": "P-HID",
+  "name": "hid-provider-misses-code",
+  "package": "./pkg/signerkit/assist",
+  "file": "src/redact/command.go",
+  "old": "&& !secretValue(s[span.Start:span.End]) {\n\t\t\treturn nil, &Hidden",
+  "new": "&& !secretValue(\"a\") {\n\t\t\treturn nil, &Hidden",
+  "red": [
+   {
+    "test": "TestProviderSeesNoWordlikeValue",
+    "markers": [
+     "provider-misses-code"
+    ]
+   }
+  ],
+  "green": [
+   "TestHiddenCodeGetsNoAdvice"
+  ]
+ },
+ {
+  "id": "P-HID",
   "name": "hid-keyset-no-advice",
   "package": "./pkg/signerkit/assist",
   "file": "pkg/signerkit/assist/input.go",

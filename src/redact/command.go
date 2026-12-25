@@ -153,10 +153,16 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 	return hidden, err
 }
 
-// ProviderSpans is PlainSpans for an AI provider: the same refusals, but a value that
-// only looks harmless stays hidden too.
+// ProviderSpans is PlainSpans for an AI provider: a value that only looks harmless
+// stays hidden too. If such a value could be code, that is refused: the provider would
+// judge the command without it.
 func ProviderSpans(s string, spans []Span) ([]Span, error) {
-	_, private, err := plainSpans(s, spans)
+	hidden, private, err := plainSpans(s, spans)
+	for _, span := range private {
+		if !slices.ContainsFunc(hidden, func(h Span) bool { return h.Start == span.Start }) && !secretValue(s[span.Start:span.End]) {
+			return nil, &HiddenCodeError{Start: span.Start, End: span.End}
+		}
+	}
 	return private, err
 }
 
