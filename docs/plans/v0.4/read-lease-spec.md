@@ -284,7 +284,7 @@ say "this server", because they are also stored as the annotation of a batch ste
 
 | Cause | Text |
 |---|---|
-| Signer unreachable | This server wants one for each read, and the signer does not answer. Writes are off too. |
+| Signer unreachable | The signer does not answer. Writes are off too. |
 | Login not allowed at the signer's socket | This login may not use the signer's socket: the user must add it to the group sshgatesigner. |
 | Signer too old | The signer is too old to give one and must be updated. |
 | Machine revoked | The signer no longer accepts this machine. (Needs one mapping: today a forwarding daemon turns that answer into "unavailable", `daemon_approvals.go:703`. For this request it becomes `not_found`.) |

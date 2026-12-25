@@ -47,6 +47,17 @@ func TestXferKeysOnHost(t *testing.T) {
 	}
 }
 
+// A server that is down is dialled once, not once more for its lease.
+func TestServersCheckAsksADeadServerOnce(t *testing.T) {
+	t.Parallel()
+	f := newEnrollFleet(t, fleetHost{alias: "a", down: true})
+	f.signer.has(true, listedAs("a", "deploy", "a"))
+	f.wantRun("check", 1, nil, "    read lease: unknown\n")
+	if f.reads != 1 {
+		t.Errorf("%d connections, want 1", f.reads)
+	}
+}
+
 // check says for each server whether its reads need a lease, also for one that
 // is read-only. Where they do, it does one read, and the reason shows if that fails.
 func TestServersCheckReadsWithTheLease(t *testing.T) {

@@ -15,11 +15,12 @@ ssh web-1 "$(sshgate lease web-1 'df -h')"
 
 `sshgate lease <server> '<command>'` prints the line to send. It is good for this one command.
 
-**Set up ssh once per server,** in `~/.ssh/config`, with the address and account from `servers.json`:
+**Set up ssh once per server,** in `~/.ssh/config`, with the address, port and account from `servers.json`:
 
 ```
 Host web-1
     HostName 203.0.113.10
+    Port 22
     User deploy
     IdentityFile ~/.config/sshgate/ssh/sshgate_ed25519
     IdentitiesOnly yes
