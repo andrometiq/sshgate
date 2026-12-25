@@ -247,7 +247,7 @@ func TestPlainSpansOfAnyRule(t *testing.T) {
 		at := span(command, value)
 		if _, err := redact.PlainSpans(command, at); !errors.As(err, &hidden) || !errors.Is(err, redact.ErrHiddenCode) ||
 			*hidden != (redact.HiddenCodeError{Start: at[0].Start, End: at[0].End}) {
-			t.Errorf("MUTATION-EFFECT hidden-host\n%q in %q: %v", value, command, err)
+			t.Fatalf("MUTATION-EFFECT hidden-host\n%q in %q: %v", value, command, err)
 		}
 	}
 }
@@ -298,7 +298,7 @@ func TestRandomKeysStayHidden(t *testing.T) {
 		}
 		t.Logf("%d of %d shown", shown, matched)
 		if matched < 1000 || shown > matched/500 {
-			t.Errorf("MUTATION-EFFECT random-keys-shown\n%d of %d", shown, matched)
+			t.Fatalf("MUTATION-EFFECT random-keys-shown\n%d of %d", shown, matched)
 		}
 	}
 }
