@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/policy"
 	"github.com/karthikeyan5/sshgate/src/policywire"
 	"github.com/karthikeyan5/sshgate/src/redact"
+	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 )
 
 type policyReviewHooks struct{}
@@ -155,9 +157,9 @@ func TestPolicyCallbackParserIsStrict(t *testing.T) {
 
 func TestPolicyRendererBannersPresetAndFailClosedPreview(t *testing.T) {
 	secret := "supersecret12345"
-	literal := append(bytes.Repeat([]byte{'x'}, 600), []byte(" token="+secret)...)
+	literal := append(bytes.Repeat([]byte{'x'}, 600), []byte(" --password="+secret)...)
 	req := policyReviewRequest(t, literal)
-	rules := []redact.Rule{redact.CompileRule("test-token", "test", `token=([A-Za-z0-9]+)`, []string{"token="}, 1, 1, 100)}
+	rules := []redact.Rule{redact.CompileRule("test-token", "test", `password=([A-Za-z0-9]+)`, []string{"password="}, 1, 1, 100)}
 	review, err := renderPolicyReview(req, time.Minute, [32]byte{1}, rules)
 	if err != nil {
 		t.Fatal(err)
@@ -182,8 +184,8 @@ func TestPolicyRendererBannersPresetAndFailClosedPreview(t *testing.T) {
 }
 
 func TestPolicyRendererOmitsPreviewOnRedactorFailureOrPanic(t *testing.T) {
-	const sentinel = "raw-policy-secret-sentinel"
-	rules := []redact.Rule{redact.CompileRule("test", "test", `(sentinel)`, []string{"sentinel"}, 1, 1, 100)}
+	const sentinel = "run --raw-policy-password=sentinel2026"
+	rules := []redact.Rule{redact.CompileRule("test", "test", `(sentinel2026)`, []string{"sentinel2026"}, 1, 1, 100)}
 	for _, tc := range []struct {
 		name string
 		fn   func(string, [32]byte, []redact.Rule) (string, bool)
@@ -443,5 +445,16 @@ func TestPolicyRendererRevisionSemanticDiffUsesVerifiedHead(t *testing.T) {
 	}
 	if _, err := renderPolicyReview(req, time.Minute, [32]byte{}, nil); err == nil || !strings.Contains(err.Error(), "out-of-band") {
 		t.Fatalf("malformed base-entry id was reviewable: %v", err)
+	}
+}
+
+func TestPolicyRendererRefusesHiddenCode(t *testing.T) {
+	rules := redactrules.Combined()
+	if _, err := renderPolicyReview(policyReviewRequest(t, []byte(`APP_TOKEN="$(reboot)" true`)), time.Minute, [32]byte{1}, rules); !errors.Is(err, redact.ErrHiddenCode) {
+		t.Fatalf("hidden code: %v", err)
+	}
+	review, err := renderPolicyReview(policyReviewRequest(t, []byte(`APP_TOKEN="hunter2secret" true`)), time.Minute, [32]byte{1}, rules)
+	if err != nil || !strings.Contains(strings.Join(review.DetailParts, ""), `APP_TOKEN="`+redact.MarkerPrefix) {
+		t.Fatalf("plain secret: %v %q", err, review.DetailParts)
 	}
 }

@@ -349,14 +349,14 @@ func TestApprovalAdaptersFreezeCommandsAndGrants(t *testing.T) {
 
 func TestApprovalAdaptersSnapshotRedaction(t *testing.T) {
 	t.Parallel()
-	service := &Service{daemon: &Daemon{RedactRules: []redact.Rule{redact.CompileRule("fixture", "fixture secret", `secret-value`, nil, 0, 0, 0)}}}
-	plan := adapterReviewPlan("echo secret-value > /tmp/a")
-	plan.Rationale = "Replace secret-value"
+	service := &Service{daemon: &Daemon{RedactRules: []redact.Rule{redact.CompileRule("fixture", "fixture secret", `secret-va1ue`, nil, 0, 0, 0)}}}
+	plan := adapterReviewPlan("echo --password=secret-va1ue > /tmp/a")
+	plan.Rationale = "Replace secret-va1ue"
 	raw, reason, err := service.ApprovalSnapshotBuilder().BuildSnapshot(context.Background(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "secret-value") || strings.Contains(reason, "secret-value") || !strings.Contains(reason, ap.HiddenMarker(len("secret-value"), []string{"fixture"})) {
+	if strings.Contains(string(raw), "secret-va1ue") || strings.Contains(reason, "secret-va1ue") || !strings.Contains(reason, ap.HiddenMarker(len("secret-va1ue"), []string{"fixture"})) {
 		t.Fatal("snapshot or audit reason leaks secret")
 	}
 	var salt [32]byte

@@ -6,6 +6,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/redact"
 	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
@@ -59,12 +60,20 @@ func CheckHostedDraft(d ap.ApprovalDraft) error {
 }
 
 // RefusalMessage is the text that leaves the signer with code. Only an
-// *ap.Refusal has one of its own: any other error can hold internal details or
-// text of the requester.
+// *ap.Refusal and the two refusals of a display have one of their own: any other
+// error can hold internal details or text of the requester.
 func RefusalMessage(code ap.Code, err error) string {
 	var refusal *ap.Refusal
 	if errors.As(err, &refusal) {
 		return refusal.Error()
+	}
+	if hidden := (*redact.HiddenCodeError)(nil); errors.As(err, &hidden) {
+		return hidden.Error()
+	}
+	for _, fixed := range []error{redact.ErrHiddenCode, redact.ErrHiddenPath} {
+		if errors.Is(err, fixed) {
+			return fixed.Error()
+		}
 	}
 	return string(code)
 }

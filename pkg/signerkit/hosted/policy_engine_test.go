@@ -185,7 +185,7 @@ func TestPolicyAdmissionRendersCompleteReviewWithFreshSalt(t *testing.T) {
 	engine, err := NewPolicyEngine(PolicyEngineConfig{
 		AuthorityID: testPolicyAuthority, WorkerID: "worker", Store: store, Core: core, Audit: &testPolicyAudit{},
 		Now: func() time.Time { return time.Unix(20_000, 0).UTC() }, Random: bytes.NewReader(randomBytes),
-		ReviewRules: []redact.Rule{redact.CompileRule("test", "test", `(<review>)`, []string{"<review>"}, 1, 1, 32)},
+		ReviewRules: []redact.Rule{redact.CompileRule("test", "test", `(the-rev1ew)`, []string{"the-rev1ew"}, 1, 1, 32)},
 		RedactString: func(value string, salt [32]byte, rules []redact.Rule) (string, bool) {
 			salts = append(salts, salt)
 			return redact.RedactString(value, salt, rules)
@@ -208,7 +208,7 @@ func TestPolicyAdmissionRendersCompleteReviewWithFreshSalt(t *testing.T) {
 			input.ReviewRendererVersion != policyreview.RendererVersion || input.ReviewRulesDigest != policyreview.RulesDigest() {
 			t.Fatalf("review group %d = %+v", index, input)
 		}
-		if marker := redact.FormatMarker(salts[index], []byte("<review>")); !bytes.Contains(input.ReviewJSON, []byte(marker)) {
+		if marker := redact.FormatMarker(salts[index], []byte("the-rev1ew")); !bytes.Contains(input.ReviewJSON, []byte(marker)) {
 			t.Fatalf("review %d missing salt marker %q: %s", index, marker, input.ReviewJSON)
 		}
 	}
@@ -234,7 +234,7 @@ func TestPolicyAdmissionUnsafeHeadMappingPassesNoReview(t *testing.T) {
 
 func testPolicyAdmission(t testing.TB, keyID, requestID, expectedHead string, bootstrap bool, revision uint64) PolicyAdmissionInput {
 	t.Helper()
-	identity, err := policy.NewShellExactIdentity([]byte("echo <review>"))
+	identity, err := policy.NewShellExactIdentity([]byte("echo --password=the-rev1ew"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -774,6 +774,10 @@ func (t *TelegramBackend) Request(ctx context.Context, req signerkit.ApprovalReq
 		return nil, errors.New("telegram: no DM chat captured yet — operator must /start the bot")
 	}
 
+	if err := t.checkCommands(commandStrings(req.Commands)); err != nil {
+		return nil, err
+	}
+
 	res, release, err := t.reservePending(req.RequestID)
 	if err != nil {
 		return nil, err
@@ -875,6 +879,10 @@ func (t *TelegramBackend) RequestGrant(ctx context.Context, req signerkit.GrantA
 		return nil, errors.New("telegram: no DM chat captured yet — operator must /start the bot")
 	}
 
+	if err := t.checkCommands(req.Commands); err != nil {
+		return nil, err
+	}
+
 	res, release, err := t.reservePending(req.RequestID)
 	if err != nil {
 		return nil, err
@@ -944,6 +952,11 @@ func (t *TelegramBackend) RequestGrant(ctx context.Context, req signerkit.GrantA
 // signer's registry (carried in req), never the MCP alias, so a lying MCP
 // cannot mislabel the destination.
 func (t *TelegramBackend) RequestTransfer(ctx context.Context, req signerkit.TransferApprovalRequest) (<-chan signerkit.Result, error) {
+	for _, path := range []string{req.SrcPath, req.DestPath} {
+		if _, err := redact.RedactPath(path, t.RedactSalt, t.RedactRules); err != nil {
+			return nil, fmt.Errorf("telegram: path: %w", err)
+		}
+	}
 	text := formatTransferApprovalMessage(req, t.reqTimeout, t.RedactSalt, t.RedactRules)
 	return t.dispatchApproval(ctx, req.RequestID, text, "✓ Approve SECRET TRANSFER")
 }
@@ -1212,20 +1225,37 @@ func sanitiseExplainerErr(err error) string {
 	return msg
 }
 
-// redactForDisplay scrubs a secret embedded in a command STRING before it is
-// rendered into the approval/grant message text (F5, 4th sink). It replaces
-// ONLY the matched secret substring with a per-session marker, leaving the
-// command structure visible. Fail-OPEN: on an internal redactor error it
-// returns the RAW command (consistent with the three at-rest F5 sinks — a
-// visible command is better than a dropped/garbled approval prompt). A nil
-// ruleset fast-paths to the raw command via RedactString. This is purely the
-// DISPLAY copy — the caller's request command is never mutated.
-func redactForDisplay(cmd string, salt [32]byte, rules []redact.Rule) string {
-	red, ok := redact.RedactString(cmd, salt, rules)
-	if !ok {
-		return cmd
+// checkCommands refuses a request with a command that the card can't show
+// faithfully: one that could hide code, or whose hidden spans can't be proven.
+func (t *TelegramBackend) checkCommands(cmds []string) error {
+	for i, cmd := range cmds {
+		if _, err := redact.RedactCommand(cmd, t.RedactSalt, t.RedactRules); err != nil {
+			return fmt.Errorf("telegram: commands[%d]: %w", i, err)
+		}
 	}
-	return red
+	return nil
+}
+
+func commandStrings(reqs []signerkit.CommandReq) []string {
+	cmds := make([]string, len(reqs))
+	for i, c := range reqs {
+		cmds[i] = c.Cmd
+	}
+	return cmds
+}
+
+// redactForDisplay puts a per-session marker in place of each secret in a command
+// (F5, 4th sink); the rest stays visible. The request itself is never changed. A
+// command that checkCommands refuses is not shown at all.
+func redactForDisplay(cmd string, salt [32]byte, rules []redact.Rule) string {
+	return shownOr(redact.RedactCommand(cmd, salt, rules))
+}
+
+func shownOr(shown redact.SpanResult, err error) string {
+	if err != nil {
+		return "<not shown>"
+	}
+	return shown.Redacted
 }
 
 // formatApprovalMessage renders the message body per spec
@@ -1451,7 +1481,7 @@ func formatGrantApprovalMessage(req signerkit.GrantApprovalRequest, timeout time
 // newline cannot forge a banner line (the anti-phishing rule, mirroring
 // formatUpdateApprovalMessage's <malformed> collapse). The src/dest LABELS come
 // from the signer's registry (carried in req), NOT the MCP alias, so a lying MCP
-// cannot mislabel the destination. Paths run through redactForDisplay for the
+// cannot mislabel the destination. Paths run through redact.RedactPath for the
 // display copy only (the request is never mutated). Plain text, no parse-mode.
 func formatTransferApprovalMessage(req signerkit.TransferApprovalRequest, timeout time.Duration, salt [32]byte, rules []redact.Rule) string {
 	var b strings.Builder
@@ -1459,9 +1489,9 @@ func formatTransferApprovalMessage(req signerkit.TransferApprovalRequest, timeou
 	b.WriteString("   The value is encrypted end-to-end; the agent only relays ciphertext.\n\n")
 	b.WriteString("🔐 SSHGate SECRET TRANSFER\n")
 	fmt.Fprintf(&b, "   From:  %s  (%s)\n", bannerLabel(req.SrcLabel), truncFP(req.SrcFP))
-	fmt.Fprintf(&b, "          %s\n", bannerField(redactForDisplay(req.SrcPath, salt, rules)))
+	fmt.Fprintf(&b, "          %s\n", bannerField(shownOr(redact.RedactPath(req.SrcPath, salt, rules))))
 	fmt.Fprintf(&b, "   To:    %s  (%s)\n", bannerLabel(req.DestLabel), truncFP(req.DestFP))
-	fmt.Fprintf(&b, "          %s   mode %s\n", bannerField(redactForDisplay(req.DestPath, salt, rules)), bannerMode(req.Mode))
+	fmt.Fprintf(&b, "          %s   mode %s\n", bannerField(shownOr(redact.RedactPath(req.DestPath, salt, rules))), bannerMode(req.Mode))
 	fmt.Fprintf(&b, "   Xfer:  %s\n", bannerField(req.XferID))
 	if req.KeyNote == ap.KeyNoAccount {
 		b.WriteString("   The transfer keys were registered under these names, for no account.\n")

@@ -1,5 +1,5 @@
 === buttons: ✓ Approve all displayed commands (SECRET-REVEAL) | ✗ Deny
-=== part 1/1 (1983 bytes)
+=== part 1/1 (1973 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: 9f1c2e4a7b · Card: k7m2q3x4c5v6 · Plan: none (legacy v1 request)
 SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
@@ -18,12 +18,12 @@ web-1 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
 Exact command (no hidden bytes):
 │ systemctl restart nginx
 
-Command 2/3 [signed_write] ttl=60s sha256=2bb016a6602b454abb3d6570d5d75ad420e1d406010b5545b665c7520c9c1f40
+Command 2/3 [signed_write] ttl=60s sha256=d258403156b5bfe0ebbf0b52f60a6f8f5dd1b0f25a45004d439b3ebbacfc006d
 Route (requester's registry; signer-unverified)
 web-1 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU
 ⚠️ Step 2 is signed and runs after earlier work; its signature may expire before it starts.
 Display-redacted command — signature covers undisplayed original bytes:
-│ export GITHUB_TOKEN=⟦hidden 16 bytes · sshgate-sensitive-assignment⟧ && ./deploy
+│ GITHUB_TOKEN=⟦hidden 16 bytes · sshgate-sensitive-assignment⟧ ./deploy
 
 Command 3/3 [signed_reveal] ttl=60s sha256=600fe3b968382b30700cdd9d61ddb9d962f4fef6483c1090b3403c8b44580b64
 Route (requester's registry; signer-unverified)
@@ -101,16 +101,16 @@ SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "db-1".
       "hidden_bytes": 0
     },
     {
-      "heading": "Command 2/3 [signed_write] ttl=60s sha256=2bb016a6602b454abb3d6570d5d75ad420e1d406010b5545b665c7520c9c1f40",
+      "heading": "Command 2/3 [signed_write] ttl=60s sha256=d258403156b5bfe0ebbf0b52f60a6f8f5dd1b0f25a45004d439b3ebbacfc006d",
       "notes": [
         "Route (requester's registry; signer-unverified)",
         "web-1 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
         "⚠️ Step 2 is signed and runs after earlier work; its signature may expire before it starts."
       ],
       "text_label": "Display-redacted command — signature covers undisplayed original bytes",
-      "text": "export GITHUB_TOKEN=⟦hidden 16 bytes · sshgate-sensitive-assignment⟧ && ./deploy",
+      "text": "GITHUB_TOKEN=⟦hidden 16 bytes · sshgate-sensitive-assignment⟧ ./deploy",
       "ref": "command 2",
-      "sha256": "2bb016a6602b454abb3d6570d5d75ad420e1d406010b5545b665c7520c9c1f40",
+      "sha256": "d258403156b5bfe0ebbf0b52f60a6f8f5dd1b0f25a45004d439b3ebbacfc006d",
       "hidden_bytes": 16
     },
     {
