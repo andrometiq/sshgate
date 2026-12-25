@@ -276,10 +276,11 @@ func TestAddWithChecksOn(t *testing.T) {
 		c = nextCard(t, s).requireCard(t, "✓ Enroll db", "NEW: db · deploy@127.0.0.1")
 		c.requireConsole(t, db, "deploy", local)
 		c.deny()
-		printed := declined.wait(0, `added "db"`, "Nothing from this card was saved: it was declined.", "To enroll it later: sshgate servers enroll db")
+		printed := declined.wait(0, `added "db"`, "Nothing from this card was saved: it was declined.")
 		if local {
-			requireTexts(t, printed, "The server is added; to enable transfers once it is enrolled, run:", "sshgate xfer-register db")
+			requireTexts(t, printed, "To enroll it later, run the xfer-register command below", "The server is added; to enable transfers, run (it enrolls the server too, if the signer needs that):", "sshgate xfer-register db")
 		} else {
+			requireTexts(t, printed, "To enroll it later: sshgate servers enroll db")
 			requireTexts(t, printed, "This signer keeps no transfer keys, so no transfers with db are possible.")
 			requireNoText(t, printed, "xfer-register")
 		}
