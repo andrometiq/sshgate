@@ -238,7 +238,7 @@ const (
 // from it, and it must not hold up the others.
 func (s *DB) EachOpenV2(ctx context.Context, each func(*V2Row)) (unreadable int, err error) {
 	for _, query := range []string{openPendingV2SQL, openLiveV2SQL} {
-		n, err := s.eachV2(ctx, query, each)
+		n, err := eachV2(ctx, s.db, query, each)
 		if err != nil {
 			return 0, fmt.Errorf("open approvals: %w", err)
 		}
@@ -250,15 +250,34 @@ func (s *DB) EachOpenV2(ctx context.Context, each func(*V2Row)) (unreadable int,
 // EachRecentDecidedV2 calls each for the newest decided v2 rows, newest first,
 // under the same rules as EachOpenV2.
 func (s *DB) EachRecentDecidedV2(ctx context.Context, limit int, each func(*V2Row)) (unreadable int, err error) {
-	unreadable, err = s.eachV2(ctx, recentDecidedV2SQL, each, limitV2(limit))
+	unreadable, err = eachV2(ctx, s.db, recentDecidedV2SQL, each, limitV2(limit))
 	if err != nil {
 		return 0, fmt.Errorf("recent approvals: %w", err)
 	}
 	return unreadable, nil
 }
 
-func (s *DB) eachV2(ctx context.Context, query string, each func(*V2Row), args ...any) (unreadable int, err error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+// OpenOrSinceV2 returns the records of one login that are open, or were created
+// since then, in no order and without those that can't be decoded.
+func (s *DB) OpenOrSinceV2(ctx context.Context, tx *sql.Tx, client, sub string, since time.Time) ([]ap.R1, error) {
+	if tx == nil {
+		return nil, errors.New("sqlitestore: OpenOrSinceV2 requires a transaction")
+	}
+	var own []ap.R1
+	for _, query := range []string{
+		openPendingV2SQL + ` AND client_id=? AND sub_principal=? AND created_at<?`,
+		openLiveV2SQL + ` AND client_id=? AND sub_principal=? AND created_at<?`,
+		selectV2 + ` WHERE client_id=? AND sub_principal=? AND created_at>=?`,
+	} {
+		if _, err := eachV2(ctx, tx, query, func(row *V2Row) { own = append(own, row.Record) }, client, sub, since.Unix()); err != nil {
+			return nil, fmt.Errorf("own approvals: %w", err)
+		}
+	}
+	return own, nil
+}
+
+func eachV2(ctx context.Context, from policyQueryer, query string, each func(*V2Row), args ...any) (unreadable int, err error) {
+	rows, err := from.QueryContext(ctx, query, args...)
 	if err != nil {
 		return 0, err
 	}

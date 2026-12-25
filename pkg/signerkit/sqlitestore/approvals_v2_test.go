@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -382,6 +383,9 @@ func TestV2NilTransactions(t *testing.T) {
 	if _, err := db.CountV2(ctx, nil); err == nil {
 		t.Fatal("nil Count")
 	}
+	if _, err := db.OpenOrSinceV2(ctx, nil, "client", "", statetest.T0); err == nil {
+		t.Fatal("nil OpenOrSince")
+	}
 }
 
 func v2TestSettings() ap.Settings { s := ap.LocalSettings; s.Hosted = true; return s }
@@ -417,5 +421,41 @@ func TestV2RecentDecidedAndUpsert(t *testing.T) {
 	counts, err := db.CountV2(ctx, tx)
 	if err != nil || counts.All != 4 {
 		t.Fatalf("upsert counts: %+v %v", counts, err)
+	}
+}
+
+func TestV2OpenOrSince(t *testing.T) {
+	t.Parallel()
+	db := legacyDB(t)
+	ctx := context.Background()
+	for _, rec := range []ap.R1{
+		fixtureV2(t, 1, "client", ""), decidedV2(t, 2, "client", ap.VoteApprove), decidedV2(t, 3, "client", ap.VoteDeny),
+		fixtureV2(t, 4, "client", "local-uid:1"), fixtureV2(t, 5, "other", ""), fixtureV2(t, 6, "client", ""),
+	} {
+		putV2(t, db, rec)
+	}
+	tx, err := db.BeginV2(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE approvals_v2 SET record_json='{' WHERE request_id=?`, statetest.ID(6)); err != nil {
+		t.Fatal(err)
+	}
+	for since, want := range map[time.Time][]string{
+		statetest.T0:                  {statetest.ID(1), statetest.ID(2), statetest.ID(3)},
+		statetest.T0.Add(time.Second): {statetest.ID(1), statetest.ID(2)},
+	} {
+		own, err := db.OpenOrSinceV2(ctx, tx, "client", "", since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, rec := range own {
+			got = append(got, rec.Header.RequestID)
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("since %v: %q, want %q", since, got, want)
+		}
 	}
 }

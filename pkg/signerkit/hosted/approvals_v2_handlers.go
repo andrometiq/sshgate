@@ -94,6 +94,9 @@ func approvalRoute(r *http.Request) (string, string) {
 	if len(parts) == 1 && parts[0] == "read-lease" && r.Method == http.MethodPost {
 		return aw.KindReadLease, ""
 	}
+	if len(parts) == 1 && parts[0] == "ask" && r.Method == http.MethodPost {
+		return aw.KindAsk, ""
+	}
 	if !ap.ValidRequestID(parts[0]) {
 		return "", ""
 	}
@@ -106,6 +109,8 @@ func approvalRoute(r *http.Request) (string, string) {
 			return aw.KindClaim, parts[0]
 		case "report":
 			return aw.KindReport, parts[0]
+		case "cancel":
+			return aw.KindCancelAsk, parts[0]
 		}
 	}
 	return "", ""
@@ -181,7 +186,7 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 		}
 		summary, submitErr := engine.Submit(r.Context(), client, body.RequesterSub, body.Draft)
 		response.Summary, err = &summary, submitErr
-		s.auditRefused(r.Context(), engine, client, body.Draft.RequestID, body.Draft.Kind, submitErr)
+		engine.auditRefused(r.Context(), client, body.Draft.RequestID, body.Draft.Kind, submitErr)
 	case aw.HostedServerLookupBody:
 		list, _, listErr := engine.config.Store.ServerList(r.Context(), nil)
 		if listErr != nil {
@@ -208,6 +213,14 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 		response.ServerReport = &aw.ServerReportAnswer{Stored: stored}
 	case aw.HostedReadLeaseBody:
 		response.ReadLease, err = s.answerReadLease(r.Context(), engine, client, body)
+	case aw.HostedAskBody:
+		ask, askErr := engine.Ask(r.Context(), client, body.RequesterSub, serverlist.Ask(body.Ask))
+		response.Ask, err = &ask, askErr
+	case aw.HostedCancelAskBody:
+		key.SubPrincipal = body.RequesterSub
+		token, _ := hex.DecodeString(body.ClaimToken)
+		ask, cancelErr := engine.CancelAsk(r.Context(), key, [32]byte(token))
+		response.Ask, err = &ask, cancelErr
 	case aw.HostedWaitBody:
 		result, waitErr := engine.WaitMany(r.Context(), client, body.RequesterSub, body.RequestIDs, time.Duration(body.WaitSeconds)*time.Second)
 		response.Summaries, err = result.Summaries, waitErr
@@ -240,11 +253,11 @@ func (s *Server) dispatchApprovalHTTP(r *http.Request, engine *ApprovalV2Engine,
 }
 
 // auditRefused writes the audit row of a request if err is a refusal.
-func (s *Server) auditRefused(ctx context.Context, engine *ApprovalV2Engine, client, requestID string, kind ap.Kind, err error) {
+func (e *ApprovalV2Engine) auditRefused(ctx context.Context, client, requestID string, kind ap.Kind, err error) {
 	var refusal *ap.Refusal
-	if errors.As(err, &refusal) && engine.config.AuditSink != nil {
-		if err := auditRefusal(ctx, engine.config.AuditSink.Call, engine.now().Wall, client, requestID, kind, refusal.Name); err != nil {
-			s.Logger.Printf("audit of a refused request: %v", err)
+	if errors.As(err, &refusal) && e.config.AuditSink != nil {
+		if err := auditRefusal(ctx, e.config.AuditSink.Call, e.now().Wall, client, requestID, kind, refusal.Name); err != nil {
+			e.config.Logger.Printf("audit of a refused request: %v", err)
 		}
 	}
 }
@@ -273,7 +286,7 @@ func (s *Server) answerReadLease(ctx context.Context, engine *ApprovalV2Engine, 
 	if err == nil {
 		lease, err = s.readLease(ctx, client, aw.ReadLeaseRequest{Account: body.Account, Fingerprint: body.Fingerprint, Pub: body.Pub}, list, now, lastRevoke)
 	}
-	s.auditRefused(ctx, engine, client, "", aw.KindReadLease, err)
+	engine.auditRefused(ctx, client, "", aw.KindReadLease, err)
 	return lease, approvalReadError(err)
 }
 
@@ -303,8 +316,9 @@ func approvalHTTPPage(r *http.Request, engine *ApprovalV2Engine, client string, 
 			return nil, "", err
 		}
 		for _, s := range batch {
-			// An older client refuses a whole page that holds a kind it doesn't know.
-			if s.Kind != ap.KindEnrollServers {
+			// An older client refuses a whole page that holds a kind or a
+			// coordinator it doesn't know.
+			if s.Kind != ap.KindEnrollServers && s.Coordinator != ap.CoordinatorAgent {
 				summaries = append(summaries, s)
 			}
 		}
