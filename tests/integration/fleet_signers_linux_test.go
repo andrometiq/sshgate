@@ -166,6 +166,7 @@ type localSigner struct {
 	signerFiles
 	telegram *faketg.Service
 	url      string
+	ai       string // the lines of its AI provider, if it has one
 	daemon   *service
 	decided  map[int]bool // message IDs already tapped; the button-clearing edit may still be in flight
 }
@@ -198,8 +199,8 @@ func (s *localSigner) stop()             { s.daemon.stop() }
 
 func (s *localSigner) start(version string) {
 	s.t.Helper()
-	s.daemon = s.startDaemon(version, fmt.Sprintf("type = \"telegram\"\n[backend.telegram]\ntoken_path = %q\nallowed_user_id = %d\nchatstore_path = %q\n",
-		s.path("token"), telegramOwner, s.path("chat.json")), "SSHGATE_TELEGRAM_API_URL="+s.url)
+	s.daemon = s.startDaemon(version, fmt.Sprintf("type = \"telegram\"\n[backend.telegram]\ntoken_path = %q\nallowed_user_id = %d\nchatstore_path = %q\n%s",
+		s.path("token"), telegramOwner, s.path("chat.json"), s.ai), "SSHGATE_TELEGRAM_API_URL="+s.url)
 }
 
 // buttonOf is the first button of the message that starts so.
