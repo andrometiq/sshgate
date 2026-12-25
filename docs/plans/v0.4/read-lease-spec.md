@@ -247,7 +247,7 @@ In `src/mcp/ssh` (one client for the MCP, the executor and the CLI), with one ne
 - **Renewal on demand, no background job:** before a read, if the lease is older than one minute, the client asks for a new one.
   No answer within 3 seconds, or "busy": it uses the old one while it is good, and waits a minute before it asks again. Without
   an old one, the read fails after these 3 seconds. **A refusal drops the old lease at once.**
-- **Parallel commands** on one server wait for one shared request. If it brings no lease, the next one in line asks again.
+- **Parallel commands** on one server wait for one shared request. If the signer doesn't answer it, they fail with it; after a refusal the next one in line asks again.
 - **Batches:** a read step that gets no lease, or that the gate refuses for its lease, counts as "not started", as for the read jail
   today (`src/mcp/jobplan/outcome.go:215`). That ends the batch, so a write never runs without the look before it. A batch of
   reads alone ends there too. The SSH client returns both cases as one error, so a small output limit can't hide the refusal.
@@ -264,6 +264,7 @@ say "this server", because they are also stored as the annotation of a batch ste
 | Cause | Text |
 |---|---|
 | Signer unreachable | This server wants one for each read, and the signer does not answer. Writes are off too. |
+| Login not allowed at the signer's socket | This login may not use the signer's socket: the user must add it to the group sshgatesigner. |
 | Signer too old | The signer is too old to give one and must be updated. |
 | Machine revoked | The signer no longer accepts this machine. (Needs one mapping: today a forwarding daemon turns that answer into "unavailable", `daemon_approvals.go:703`. For this request it becomes `not_found`.) |
 | Reads stopped | The user stopped reads at the signer. |

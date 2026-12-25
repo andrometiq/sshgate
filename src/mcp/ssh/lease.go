@@ -16,6 +16,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/keyset"
+	"github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 	"golang.org/x/crypto/ssh"
 )
@@ -32,6 +33,8 @@ const (
 	ReadLeaseAdvice = "Tell the user. Do not try to get around it, and do not turn the lease off."
 )
 
+var errLeaseCanceled = &PhasedError{"failed_not_started", "lease", "context canceled"}
+
 // leaseClock measures the age of a lease. Tests replace it.
 var leaseClock = elapsed.Real()
 
@@ -41,9 +44,11 @@ type leaseAccount struct{ addr, account, hostKey string }
 
 // accountLease is what a Client knows about the reads of one account.
 type accountLease struct {
-	refused atomic.Bool   // the gate refused a read for its lease; set at any time
+	refused atomic.Bool   // the gate refused a line, so ask it again; set at any time
 	turn    chan struct{} // the read that has its value in here may use the rest
 	leaseState
+	noAnswer   error         // of the signer, when there was no lease to go on with
+	noAnswerAt time.Duration // on leaseClock
 }
 
 type leaseState struct {
@@ -62,14 +67,18 @@ func (c *Client) leased(ctx context.Context, conn *ssh.Client, server leaseAccou
 	}
 	known, _ := c.leases.LoadOrStore(server, &accountLease{turn: make(chan struct{}, 1)})
 	a := known.(*accountLease)
+	came := leaseClock.Elapsed()
 	select {
 	case a.turn <- struct{}{}:
 		defer func() { <-a.turn }()
 	case <-ctx.Done():
-		return "", a, &PhasedError{"failed_not_started", "lease", "context canceled"}
+		return "", a, errLeaseCanceled
 	}
 	if a.refused.Swap(false) {
 		a.leaseState = leaseState{}
+	}
+	if a.noAnswer != nil && a.noAnswerAt > came {
+		return "", a, a.noAnswer // to the read before, while this one waited
 	}
 	if !a.asked {
 		a.wanted, a.asked = wantsLease(conn)
@@ -78,17 +87,23 @@ func (c *Client) leased(ctx context.Context, conn *ssh.Client, server leaseAccou
 		return cmd, a, nil // also without an answer: the gate decides
 	}
 	if asked := leaseClock.Elapsed(); asked >= min(a.renew, a.ends) {
-		ctx, cancel := context.WithTimeout(ctx, leaseWait)
+		waiting, cancel := context.WithTimeout(ctx, leaseWait)
 		defer cancel()
 		pub, holder, _ := ed25519.GenerateKey(nil) // crypto/rand never fails
-		answer, err := c.Lease(ctx, server.account, server.hostKey, hex.EncodeToString(pub))
+		answer, err := c.Lease(waiting, server.account, server.hostKey, hex.EncodeToString(pub))
 		switch now := leaseClock.Elapsed(); {
 		case err == nil:
+			a.noAnswer = nil
 			a.lease, a.holder, a.renew, a.ends = answer.Lease, holder, asked+leaseRenewAfter, asked+sigwire.MaxLeaseLife
+		case ctx.Err() != nil: // the caller's own end says nothing about the signer
+			return "", a, errLeaseCanceled
 		case now < a.ends && leaseRefusal(err) == "":
 			a.renew = now + leaseRenewAfter
 		default:
 			a.leaseState = leaseState{}
+			if leaseRefusal(err) == "" {
+				a.noAnswer, a.noAnswerAt = LeaseError(err), now
+			}
 			return "", a, LeaseError(err)
 		}
 	}
@@ -122,14 +137,18 @@ func wantsLease(conn *ssh.Client) (wanted, answered bool) {
 	return status.Lease.State == "on", err == nil || errors.As(err, &exit)
 }
 
-// refusal is the error for a read that the gate refused for its lease, or nil. The
-// next read asks gate and signer again. A signed line may have run whatever it
-// prints, so it has no accountLease and no such error.
+// refusal is the error for a read that the gate refused for its lease, or nil.
+// After any refusal the next read asks gate and signer again: a gate from before
+// the lease, put back meanwhile, refuses the prefix with another text. A signed
+// line may have run whatever it prints, so it has no accountLease and no such error.
 func (a *accountLease) refusal(exit int, stderr []byte) error {
-	if a == nil || exit != 77 || !bytes.Contains(stderr, []byte("gate: "+sigwire.GateDenyLease)) {
+	if a == nil || exit != 77 || !bytes.Contains(stderr, []byte("gate: ")) {
 		return nil
 	}
 	a.refused.Store(true)
+	if !bytes.Contains(stderr, []byte("gate: "+sigwire.GateDenyLease)) {
+		return nil
+	}
 	return noLease("the gate refused the read; its line in stderr says why.")
 }
 
@@ -139,6 +158,8 @@ func leaseRefusal(err error) string {
 	errors.As(err, &refusal)
 	name, _ := approvalplan.ParseRefusal(refusal.Message)
 	switch {
+	case errors.Is(err, sign.ErrSignerPermission):
+		return "this login may not use the signer's socket: the user must add it to the group sshgatesigner."
 	case errors.Is(err, approvalwire.ErrSignerIncompatible):
 		return "the signer is too old to give one and must be updated."
 	case refusal.Code.Retryable():

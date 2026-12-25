@@ -17,6 +17,7 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/mcp/sign"
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 	sshlib "golang.org/x/crypto/ssh"
@@ -284,6 +285,42 @@ func TestLeaseHangingSigner(t *testing.T) {
 	}
 }
 
+// Reads that wait while the signer hangs fail with the one that asked it.
+func TestLeaseHangingSignerFailsWaitingReadsOnce(t *testing.T) {
+	w := newLeaseWorld(t, "on")
+	asked := make(chan struct{})
+	w.signer = func(ctx context.Context) error {
+		close(asked)
+		time.Sleep(300 * time.Millisecond) // the others come
+		w.clock.Advance(3 * time.Second)
+		return context.DeadlineExceeded
+	}
+	run := func(cmd string) (string, string, int, error) { return both["Run"](w, cmd) }
+	var reads sync.WaitGroup
+	reads.Go(func() { mustNotSend(t, run, "the signer does not answer") })
+	<-asked
+	for range 5 {
+		reads.Go(func() { mustNotSend(t, run, "the signer does not answer") })
+	}
+	reads.Wait()
+	w.expect(t, "six reads", 1, statusLine)
+	w.set(func() { w.signer = nil })
+	mustRun(t, run, "df -h")
+	w.expect(t, "the next read", 1, statusLine, "+df -h")
+}
+
+// A gate from before the lease is put back while the client runs.
+func TestLeaseOlderGatePutBack(t *testing.T) {
+	forBoth(t, "on", func(t *testing.T, w *leaseWorld, run runFunc) {
+		mustRun(t, run, "df -h")
+		w.set(func() { w.state = "v0.3" })
+		if _, _, exit, _ := run("df -h"); exit != 77 {
+			t.Fatalf("exit %d; the test shows nothing", exit)
+		}
+		mustRun(t, run, "df -h")
+	})
+}
+
 func TestLeaseRefusalBySignerDropsIt(t *testing.T) {
 	forBoth(t, "on", func(t *testing.T, w *leaseWorld, run runFunc) {
 		mustRun(t, run, "df -h")
@@ -337,6 +374,11 @@ func TestLeaseIsKeptPerServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	twin.stop()
+	w.expect(t, "first account", 1, statusLine, "+df -h")
+	if _, _, _, err := w.client.Run(context.Background(), w.host, "backup", w.port, "df -h"); err == nil {
+		t.Error("the gate took a lease for backup as tester's")
+	}
+	w.expect(t, "another account of the same server", 1, statusLine, "+df -h")
 	if !slices.Equal(got, []string{statusLine, "df -h"}) {
 		t.Errorf("the other server got %q", got)
 	}
@@ -396,6 +438,15 @@ func TestLeaseWaitEndsWithTheCaller(t *testing.T) {
 	}
 	close(release)
 	first.Wait()
+
+	// So does one that is asking the signer itself.
+	w = newLeaseWorld(t, "on")
+	w.signer = func(ctx context.Context) error { cancel(); <-ctx.Done(); return ctx.Err() }
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	if _, _, _, err := w.client.Run(ctx, w.host, "tester", w.port, "uptime"); !errors.As(err, &phased) || phased.Detail != "context canceled" {
+		t.Errorf("error %v; want context canceled", err)
+	}
 }
 
 // A command that ran can print the gate's line too: a signed one, or a read with
@@ -425,6 +476,7 @@ func TestLeaseErrorTexts(t *testing.T) {
 	}
 	for want, err := range map[string]error{
 		"this server wants one for each read, and the signer does not answer. Writes are off too.":             errors.New("sign: signer unreachable"),
+		"this login may not use the signer's socket: the user must add it to the group sshgatesigner.":         fmt.Errorf("x: %w", sign.ErrSignerPermission),
 		"the signer no longer accepts this machine.":                                                           wire(&approvalplan.CodeError{Code: approvalplan.CodeNotFound}),
 		"the user stopped reads at the signer.":                                                                wire(approvalplan.RefuseReadsStopped()),
 		"this server is not on the signer's list: ask the user to run `sshgate servers enroll` with its name.": wire(&approvalplan.Refusal{Name: approvalplan.RefusalNotEnrolled, Text: "x"}),

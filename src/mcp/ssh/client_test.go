@@ -46,7 +46,7 @@ type testServer struct {
 	// oneSession is sshd's "MaxSessions 1": a session counts as open until the
 	// server has turned to the client's next message, here a global request.
 	oneSession bool
-	wg       sync.WaitGroup
+	wg         sync.WaitGroup
 }
 
 func newTestServer(t *testing.T, authKey sshlib.PublicKey, handler func(string) ([]byte, []byte, int)) *testServer {
