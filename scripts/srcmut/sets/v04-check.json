@@ -435,5 +435,43 @@
     "green": [
       "TestCheckStates/aligned"
     ]
-  }
+  },
+ {
+  "id": "P-CHK-CORE",
+  "name": "chk-listed-mismatch-clears",
+  "package": "./src/approvalplan",
+  "file": "src/approvalplan/check.go",
+  "old": "AlignmentMismatch, len(a.Mismatches) > 0,",
+  "new": "AlignmentMismatch,",
+  "red": [
+   {
+    "test": "TestCheckStates/partial_with_a_place",
+    "markers": [
+     "approved-without-clear"
+    ]
+   }
+  ],
+  "green": [
+   "TestCheckStates/partial"
+  ]
+ },
+ {
+  "id": "P-CHK-CORE",
+  "name": "chk-invisible-instructions",
+  "package": "./src/approvalplan",
+  "file": "src/approvalplan/plan.go",
+  "old": "strings.IndexFunc(g.Instructions, Invisible); i >= 0",
+  "new": "strings.IndexFunc(g.Instructions, Invisible); i > len(g.Instructions)",
+  "red": [
+   {
+    "test": "TestGrantInstructionsAreValidated",
+    "markers": [
+     "invisible-instructions"
+    ]
+   }
+  ],
+  "green": [
+   "TestCheckStates/aligned"
+  ]
+ }
 ]

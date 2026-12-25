@@ -522,6 +522,10 @@ func (g *StandingGrant) validate() error {
 	if strings.TrimSpace(g.Instructions) != g.Instructions {
 		return invalid("instructions", "must be trimmed")
 	}
+	// The AI would read what the person who approves them can't see.
+	if i := strings.IndexFunc(g.Instructions, Invisible); i >= 0 {
+		return invalid("instructions", "hold an invisible character at byte %d", i)
+	}
 	return validText("instructions", g.Instructions, 1, MaxGrantInstructionsBytes)
 }
 

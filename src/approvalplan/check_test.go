@@ -74,8 +74,11 @@ func TestCheckStates(t *testing.T) {
 		change func(*ap.AssistResult)
 		want   ap.GrantCheckState
 	}{
-		"aligned":             {func(*ap.AssistResult) {}, ap.GrantCheckClear},
-		"partial":             {func(a *ap.AssistResult) { a.Alignment = ap.AlignmentPartial }, ap.GrantCheckClear},
+		"aligned": {func(*ap.AssistResult) {}, ap.GrantCheckClear},
+		"partial": {func(a *ap.AssistResult) { a.Alignment = ap.AlignmentPartial }, ap.GrantCheckClear},
+		"partial with a place": {func(a *ap.AssistResult) {
+			a.Alignment, a.Mismatches = ap.AlignmentPartial, []ap.Mismatch{{Command: 1, Why: "Also deletes the logs."}}
+		}, ap.GrantCheckVeto},
 		"caution":             {func(a *ap.AssistResult) { a.Concerns = []ap.Concern{caution} }, ap.GrantCheckClear},
 		"mismatch":            {func(a *ap.AssistResult) { a.Alignment = ap.AlignmentMismatch }, ap.GrantCheckVeto},
 		"broken":              {func(a *ap.AssistResult) { a.Instructions = ap.InstructionsBroken }, ap.GrantCheckVeto},
@@ -410,13 +413,18 @@ func TestGrantInstructionsAreValidated(t *testing.T) {
 	for text, ok := range map[string]bool{
 		"Only restart nginx.": true, "நிறுத்தாதே": true, strings.Repeat("a", ap.MaxGrantInstructionsBytes): true,
 		strings.Repeat("a", ap.MaxGrantInstructionsBytes+1): false, " a": false, "a\n": false, " ": false, "a\nb": false,
-		"a\x07b": false, "a\u202eb": false, "a\xffb": false,
+		"a\x07b": false, "a\u202eb": false, "நிறுத்து ✔️": true, "a\xffb": false,
 	} {
 		d := st.Instructed(st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0))
 		d.StandingGrant.Instructions = text
 		if err := d.Validate(); (err == nil) != ok {
 			t.Errorf("instructions %.20q: %v, want accepted=%v", text, err, ok)
 		}
+	}
+	hidden := st.Instructed(st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0))
+	hidden.StandingGrant.Instructions = "Only restart nginx.\U000E0061"
+	if hidden.Validate() == nil {
+		t.Fatal("MUTATION-EFFECT invisible-instructions")
 	}
 	if st.Instructed(st.OlderClient(st.GrantDraft(st.ID(1), "web-1", time.Hour, st.T0))).Validate() == nil {
 		t.Fatal("MUTATION-EFFECT instructions-without-an-account")

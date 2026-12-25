@@ -232,7 +232,7 @@ func (m *Model) anyAnswer() ap.AssistDone {
 		return ap.AssistDone{Unavailable: []string{"assist failed", ap.AssistUnusableReason}[n]}
 	}
 	r := ClearAnswer(m.Clock.Wall)
-	switch m.rnd.IntN(8) {
+	switch m.rnd.IntN(9) {
 	case 0:
 		r.Alignment = ap.AlignmentMismatch
 	case 1:
@@ -245,6 +245,8 @@ func (m *Model) anyAnswer() ap.AssistDone {
 		r.Concerns = []ap.Concern{{Severity: ap.SeverityHigh, Text: "Stops the app."}}
 	case 5:
 		r.Alignment = ap.AlignmentPartial
+	case 6:
+		r.Mismatches = []ap.Mismatch{{Command: 1, Why: "Also stops the app."}}
 	}
 	return ap.AssistDone{Result: &r}
 }
