@@ -43,7 +43,7 @@ Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advice: preparing. Approve appears once it is ready or unavailable.
 
 ⚠️ NOT ON YOUR LIST. The requesting machine calls it "old-web".
-=== decision card, ready (1496 bytes)
+=== decision card, ready (1422 bytes)
 ⚠️ NOT ON YOUR LIST. The requesting machine calls it "old-web".
 This only removes the SSHGate gate from that server. Its host key:
 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -61,18 +61,16 @@ Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advice (written by a model; it can be wrong):
-The AI has a serious concern: see Concerns.
 The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
-│ [high] No config test before the restart.
 │ [info] Brief downtime.
+│ [info] No config test before the restart.
 Effects:
 │ 1. Restarts nginx; open connections drop.
 
 ⚠️ NOT ON YOUR LIST. The requesting machine calls it "old-web".
-AI advice: a serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -113,21 +111,19 @@ AI advice: a serious concern.
   "assist": {
     "state": "ready",
     "verdict": [
-      "The AI has a serious concern: see Concerns.",
       "The AI found no mismatch between reason and commands."
     ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
-      "[high] No config test before the restart.",
-      "[info] Brief downtime."
+      "[info] Brief downtime.",
+      "[info] No config test before the restart."
     ],
     "effects": [
       "Restarts nginx; open connections drop."
     ]
   },
   "closing": [
-    "⚠️ NOT ON YOUR LIST. The requesting machine calls it \"old-web\".",
-    "AI advice: a serious concern."
+    "⚠️ NOT ON YOUR LIST. The requesting machine calls it \"old-web\"."
   ],
   "approve_label": "✓ NOT ON YOUR LIST: remove the gate",
   "deny_label": "✗ Deny"

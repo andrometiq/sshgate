@@ -37,7 +37,7 @@ Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
-=== decision card, ready (1349 bytes)
+=== decision card, ready (1331 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -51,7 +51,7 @@ Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
 AI advice (written by a model; it can be wrong):
-The AI has a serious concern: see Concerns.
+Serious concern: see below.
 The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
@@ -62,7 +62,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
-AI advice: a serious concern.
+AI advice: serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -101,7 +101,7 @@ AI advice: a serious concern.
   "assist": {
     "state": "ready",
     "verdict": [
-      "The AI has a serious concern: see Concerns.",
+      "Serious concern: see below.",
       "The AI found no mismatch between reason and commands."
     ],
     "summary": "Restarts the service named in the reason.",
@@ -115,7 +115,7 @@ AI advice: a serious concern.
   },
   "closing": [
     "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
-    "AI advice: a serious concern."
+    "AI advice: serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands (GATE UPDATE)",
   "deny_label": "✗ Deny"

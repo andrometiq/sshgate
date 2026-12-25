@@ -784,7 +784,7 @@ harmless write, for example `touch /tmp/sshgate-test`, and look at the card.
 | `The AI found no mismatch between reason and commands.` | The AI saw nothing wrong. That is no proof |
 | `Reason and commands match only in part: see command 2.` | Command 2 does something that the reason doesn't say |
 | `Reason and commands DON'T MATCH: see command 2.` | Something else is changed, a secret is read, data is sent out, or fetched code runs. Read `Where:` |
-| `The AI has a serious concern: see Concerns.` | Read that before the rest, also if the next line says that all matches |
+| `Serious concern: see below.` | Read that before the rest, also if the next line says that all matches |
 | `The AI can't tell whether reason and commands match.` | Decide by the commands alone |
 | `It did not see the hidden parts.` | A value was hidden from the AI |
 | `AI advice: unavailable. Approve on your own review.` | No usable answer. The reason stands below it |

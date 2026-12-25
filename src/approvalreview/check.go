@@ -23,8 +23,8 @@ const (
 	quotedInstructionsBytes = 300
 	// adviceBytes is kept free on every card for the verdict and the last line about
 	// it, and checkBytes besides on one that a grant may cover.
-	adviceBytes = 201
-	checkBytes  = 780
+	adviceBytes = 161
+	checkBytes  = 781
 
 	labelInstructions   = "Standing instructions, proposed by the agent. You approve them with this grant"
 	lineNoInstructions  = "No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check."
@@ -86,7 +86,7 @@ func adviceClosing(legacy bool, a Assist) string {
 		return LabelAIAdvice + ": not clear."
 	}
 	if seriousConcern(*a.Result) {
-		return LabelAIAdvice + ": a serious concern."
+		return LabelAIAdvice + ": serious concern."
 	}
 	return ""
 }
@@ -182,8 +182,8 @@ func verdict(kind approvalplan.Kind, r approvalplan.AssistResult) []string {
 	if r.Hidden {
 		out = append(out, "It did not see the hidden parts.")
 	}
-	if seriousConcern(r) { // in front of a line that says that all matches
-		out = append([]string{"The AI has a serious concern: see Concerns."}, out...)
+	if seriousConcern(r) && r.Alignment == approvalplan.AlignmentAligned { // Else the card would look harmless.
+		out = append([]string{"Serious concern: see below."}, out...)
 	}
 	return out
 }

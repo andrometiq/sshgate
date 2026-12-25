@@ -244,7 +244,7 @@
     "name": "card-no-room-for-a-stop",
     "package": "./src/approvalreview",
     "file": "src/approvalreview/check.go",
-    "old": "checkBytes  = 780",
+    "old": "checkBytes  = 781",
     "new": "checkBytes  = 0",
     "red": [
       {
@@ -376,6 +376,44 @@
     ],
     "green": [
       "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-serious-concern-not-said",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "if seriousConcern(r) && r.Alignment == approvalplan.AlignmentAligned {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestSeriousConcern",
+        "markers": [
+          "serious-concern-not-first"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckOnTheCard"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-says-the-grant-still-covers",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "if gone {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestCheckOnTheCard",
+        "markers": [
+          "check-lines-not-first"
+        ]
+      }
+    ],
+    "green": [
+      "TestSeriousConcern"
     ]
   }
 ]

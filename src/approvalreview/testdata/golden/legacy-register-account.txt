@@ -49,8 +49,8 @@ Alignment: not assessed (legacy request carries no agent reason)
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
-│ [high] No config test before the restart.
 │ [info] Brief downtime.
+│ [info] No config test before the restart.
 Effects:
 │ 1. Restarts nginx; open connections drop.
 
@@ -92,8 +92,8 @@ SERVER: web-1
     ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
-      "[high] No config test before the restart.",
-      "[info] Brief downtime."
+      "[info] Brief downtime.",
+      "[info] No config test before the restart."
     ],
     "effects": [
       "Restarts nginx; open connections drop."

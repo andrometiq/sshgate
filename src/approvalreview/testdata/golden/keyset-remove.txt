@@ -45,7 +45,7 @@ Contents: 2 command(s): 2 signed, 0 unsigned read(s); no command bytes hidden
 AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
-=== decision card, ready (1432 bytes)
+=== decision card, ready (1414 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
 ⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) STOP accepting a signing key. Only approve a rotation you started.
 REMOVE key: cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=
@@ -61,7 +61,7 @@ Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 2 command(s): 2 signed, 0 unsigned read(s); no command bytes hidden
 AI advice (written by a model; it can be wrong):
-The AI has a serious concern: see Concerns.
+Serious concern: see below.
 The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
@@ -72,7 +72,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
-AI advice: a serious concern.
+AI advice: serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -123,7 +123,7 @@ AI advice: a serious concern.
   "assist": {
     "state": "ready",
     "verdict": [
-      "The AI has a serious concern: see Concerns.",
+      "Serious concern: see below.",
       "The AI found no mismatch between reason and commands."
     ],
     "summary": "Restarts the service named in the reason.",
@@ -137,7 +137,7 @@ AI advice: a serious concern.
   },
   "closing": [
     "SERVER NAMES NOT CHECKED. The requesting machine calls them \"web-1\", \"web-2\".",
-    "AI advice: a serious concern."
+    "AI advice: serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands (SIGNING KEY CHANGE)",
   "deny_label": "✗ Deny"

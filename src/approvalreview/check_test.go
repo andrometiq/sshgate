@@ -223,14 +223,14 @@ func TestVerdict(t *testing.T) {
 func TestSeriousConcern(t *testing.T) {
 	t.Parallel()
 	for severity, lines := range map[approvalplan.Severity][]string{
-		approvalplan.SeverityHigh:    {"The AI has a serious concern: see Concerns.", "The AI found no mismatch between reason and commands."},
+		approvalplan.SeverityHigh:    {"Serious concern: see below.", "The AI found no mismatch between reason and commands."},
 		approvalplan.SeverityCaution: {"The AI found no mismatch between reason and commands."},
 	} {
 		r := render(t, mustSnapshot(t, fetchPlan(t)), answer(func(r *approvalplan.AssistResult) {
 			r.Concerns = []approvalplan.Concern{{Severity: severity, Text: "Opens a port for everyone."}}
 		}))
 		high := severity == approvalplan.SeverityHigh
-		if !slices.Equal(r.view.Assist.Verdict, lines) || strings.HasSuffix(r.ready, "\nAI advice: a serious concern.") != high {
+		if !slices.Equal(r.view.Assist.Verdict, lines) || strings.HasSuffix(r.ready, "\nAI advice: serious concern.") != high {
 			srcmut.Effect(t, "serious-concern-not-first")
 			t.Fatalf("%s: verdict %q, card\n%s", severity, r.view.Assist.Verdict, r.ready)
 		}
@@ -404,7 +404,7 @@ func TestInstructionsAreWholeOnTheGrantsCard(t *testing.T) {
 
 func TestGrantWithoutInstructionsSaysSo(t *testing.T) {
 	t.Parallel()
-	const none, replaces = "No standing instructions: no AI checks the requests under this grant.", "It replaces a grant whose requests an AI checks."
+	const none, replaces = "No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.", "It replaces a grant whose requests an AI checks."
 	for _, c := range []struct {
 		instructions   string
 		replaces       bool
