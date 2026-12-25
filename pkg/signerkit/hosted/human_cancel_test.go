@@ -389,23 +389,21 @@ func TestHumanCancelV2HeldWriterLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	released := make(chan struct{})
-	go func() {
-		timer := time.NewTimer(6 * time.Second)
-		defer timer.Stop()
-		<-timer.C
-		_ = tx.Rollback()
-		close(released)
-	}()
+	// The lock is held until the answer: on a busy machine SQLite can wait longer
+	// than its 5 s. The timer only ends a wait that has no bound at all.
+	fallback := time.AfterFunc(time.Minute, func() { _ = tx.Rollback() })
+	defer fallback.Stop()
 	path := "/ui/v2/request/" + row.RecordHandle + "/cancel"
 	body := cancelV2Request{PlanHash: row.Record.Header.PlanHash}
 	if w := cancelHTTP(t, s, "root", path, body); w.Code != 503 || !bytes.Contains(w.Body.Bytes(), []byte("busy — retry")) {
 		t.Fatalf("held writer: %d %s", w.Code, w.Body)
 	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	if !bytes.Equal(row.RecordJSON, readApproval(t, db, 1).RecordJSON) {
 		t.Fatal("busy cancel changed the row")
 	}
-	<-released
 	if w := cancelHTTP(t, s, "root", path, body); w.Code != 200 {
 		t.Fatalf("after release: %d %s", w.Code, w.Body)
 	}
