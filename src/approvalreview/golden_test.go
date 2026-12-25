@@ -48,6 +48,24 @@ func registrationKeys(t testing.TB, r *approvalplan.RegisterTransferKey) {
 	r.IDPub = xfer.IDPublicText(ed25519.NewKeyFromSeed(seed[:]).Public().(ed25519.PublicKey))
 }
 
+// storedSnapshot is a record from before hidden code was refused. It still renders.
+func storedSnapshot(t *testing.T, cmd string) ReviewSnapshot {
+	t.Helper()
+	hash, err := approvalplan.PlanHash(withSteps(t, signed(cmd)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := mustSnapshot(t, withSteps(t, signed("true")))
+	b := &builder{salt: testSalt(), rules: testRules}
+	d := b.display("", cmd, escapeCommand)
+	d.SHA256 = sha256Hex(cmd)
+	snap.PlanHash, snap.Steps[0].Command = hash, d
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	return snap
+}
+
 func goldenCases(t *testing.T) []goldenCase {
 	t.Helper()
 	pem := pemKey()
@@ -96,8 +114,8 @@ func goldenCases(t *testing.T) []goldenCase {
 		{"secrets-overlapping", mustSnapshot(t, withSteps(t,
 			signed("PGPASSWORD=hunter2secret psql -h db -U admin -c 'select 1'"),
 			signed("PASSWORD=AKIA1234567890ABCDEF ./deploy --token ghp_abcd1234efgh")))},
-		{"pem-tail", mustSnapshot(t, withSteps(t, signed("cat > /root/.ssh/id <<'EOF'\n"+pem+"EOF\nrm -rf /srv/data")))},
-		{"fully-hidden", mustSnapshot(t, withSteps(t, signed(pem)))},
+		{"pem-tail", storedSnapshot(t, "cat > /root/.ssh/id <<'EOF'\n"+pem+"EOF\nrm -rf /srv/data")},
+		{"fully-hidden", storedSnapshot(t, pem)},
 		{"unicode", mustSnapshot(t, unicodePlan)},
 		{"worst-case", mustSnapshot(t, worstCasePlan(t))},
 		{"legacy-sign", mustLegacy(t, sign)},

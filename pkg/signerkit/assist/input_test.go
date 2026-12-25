@@ -195,13 +195,13 @@ var combinedSecrets = []string{"s3cretPassw0rdXYZ", "hunter2secretvalue", "AKIAI
 func combinedPlan() approvalplan.ApprovalPlanV1 {
 	return approvalplan.ApprovalPlanV1{
 		Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent,
-		Rationale: "deploy with PASSWORD=hunter2secretvalue and token ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
+		Rationale: "deploy with PASSWORD=hunter2secretvalue and token ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789\n" + pemKey,
 		CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{
 			{ExactCommand: "PASSWORD=hunter2secretvalue ./run.sh"},
 			{ExactCommand: "curl https://admin:s3cretPassw0rdXYZ@db.example.com/health"},
 			{ExactCommand: "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY aws s3 ls"},
-			{ExactCommand: "cat > k <<EOF\n" + pemKey + "EOF\nrm -rf /var/lib/x"},
-			{ExactCommand: "echo " + redact.MarkerPrefix + "abcd1234] PASSWORD=hunter2secretvalue"},
+			{ExactCommand: "cat > k <<EOF\nAPP_KEY=hunter2secretvalue\nEOF\nrm -rf /var/lib/x"},
+			{ExactCommand: "echo " + redact.MarkerPrefix + "ab] PASSWORD=hunter2secretvalue"},
 		}},
 	}
 }
@@ -217,7 +217,21 @@ func TestCombinedRulesHideSecrets(t *testing.T) {
 			t.Fatalf("provider input carries %q: %s", secret, raw)
 		}
 	}
-	if !strings.HasSuffix(in.Commands[3], "EOF\nrm -rf /var/lib/x") || !strings.Contains(in.Commands[4], redact.NeutralizedMarkerPrefix) || !strings.HasPrefix(in.Commands[1], "curl https://admin:⟦hidden") {
+	if !strings.HasSuffix(in.Commands[3], "⟧\nEOF\nrm -rf /var/lib/x") || !strings.Contains(in.Commands[4], redact.NeutralizedMarkerPrefix) || !strings.HasPrefix(in.Commands[1], "curl https://admin:⟦hidden") {
 		t.Fatalf("lost visible text: %q", in.Commands)
+	}
+}
+
+// A model that reads "hidden 9 bytes" can't warn of the code in it.
+func TestHiddenCodeGetsNoAdvice(t *testing.T) {
+	plan := combinedPlan()
+	plan.CommandJob.Steps[1].ExactCommand = "APP_TOKEN=\"$(reboot)\" true"
+	if in, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined()); !errors.Is(err, ErrRedactFailed) || !reflect.DeepEqual(in, Input{}) {
+		t.Fatalf("MUTATION-EFFECT hidden-code-advice\n%+v %v", in, err)
+	}
+	plan.CommandJob.Steps[1].ExactCommand = "APP_TOKEN=\"hunter2secretvalue\" true"
+	in, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined())
+	if err != nil || !strings.HasPrefix(in.Commands[1], "APP_TOKEN=\"⟦hidden 18 bytes") || !strings.HasSuffix(in.Commands[1], "⟧\" true") {
+		t.Fatalf("%q %v", in.Commands, err)
 	}
 }

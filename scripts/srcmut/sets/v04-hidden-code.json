@@ -1,0 +1,231 @@
+[
+  {
+    "id": "P-HID",
+    "name": "hid-any-character",
+    "package": "./src/approvalreview",
+    "file": "src/redact/command.go",
+    "old": "return isRunByte(c) || strings.IndexByte(\"./+=:%\", c) >= 0",
+    "new": "return isRunByte(c) || strings.IndexByte(\"./+=:%\", c) < 256",
+    "red": [
+      {
+        "test": "TestHiddenCodeRefusedOnEveryCard",
+        "markers": [
+          "hidden-code-shown"
+        ]
+      }
+    ],
+    "green": [
+      "TestTransferPathHidesNoSlash",
+      "TestNilRulesDisplayVerbatim"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-pipe-allowed",
+    "package": "./src/approvalreview",
+    "file": "src/redact/command.go",
+    "old": "\"./+=:%\", c)",
+    "new": "\"./+=:%|\", c)",
+    "red": [
+      {
+        "test": "TestHiddenCodeRefusedOnEveryCard",
+        "markers": [
+          "hidden-code-shown"
+        ]
+      }
+    ],
+    "green": [
+      "TestTransferPathHidesNoSlash"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-program-word",
+    "package": "./src/approvalreview",
+    "file": "src/redact/command.go",
+    "old": "if beforeCommand.MatchString(before) || beforeActive",
+    "new": "if beforeActive",
+    "red": [
+      {
+        "test": "TestHiddenCodeRefusedOnEveryCard",
+        "markers": [
+          "hidden-code-shown"
+        ]
+      }
+    ],
+    "green": [
+      "TestTransferPathHidesNoSlash"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-value-apart",
+    "package": "./src/approvalreview",
+    "file": "src/redact/command.go",
+    "old": "beforeActive.MatchString(before) ||\n\t\t\t\tapart.MatchString(before) && !onOwnLine.MatchString(before) {",
+    "new": "beforeActive.MatchString(before) {",
+    "red": [
+      {
+        "test": "TestHiddenCodeRefusedOnEveryCard",
+        "markers": [
+          "hidden-code-shown"
+        ]
+      }
+    ],
+    "green": [
+      "TestTransferPathHidesNoSlash"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-card-unchecked",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/snapshot.go",
+    "old": "b.displaySpans(field, s, escapeCommand, redact.PlainSpans)",
+    "new": "b.displaySpans(field, s, escapeCommand, nil)",
+    "red": [
+      {
+        "test": "TestHiddenCodeRefusedOnEveryCard",
+        "markers": [
+          "hidden-code-shown"
+        ]
+      }
+    ],
+    "green": [
+      "TestTransferPathHidesNoSlash"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-path-unchecked",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/snapshot.go",
+    "old": "b.displaySpans(field, s, NeutralizeText, redact.PathSpans)",
+    "new": "b.displaySpans(field, s, NeutralizeText, nil)",
+    "red": [
+      {
+        "test": "TestTransferPathHidesNoSlash",
+        "markers": [
+          "hidden-slash-shown"
+        ]
+      }
+    ],
+    "green": [
+      "TestSecretFollowedByDestructiveTailRendersTailVerbatim"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-agent-not-told",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/server_freeze.go",
+    "old": "[]error{redact.ErrHiddenCode, redact.ErrHiddenPath}",
+    "new": "[]error{redact.ErrHiddenPath}",
+    "red": [
+      {
+        "test": "TestLocalSignerRefusesHiddenCode",
+        "markers": [
+          "hidden-code-unexplained"
+        ]
+      }
+    ],
+    "green": [
+      "TestApprovalAdaptersSnapshotAndAudit"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-v1-intake",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/handlers.go",
+    "old": "redact.RedactCommand(c.Cmd, [32]byte{}, cachedRedactRules()); err != nil {",
+    "new": "redact.RedactCommand(c.Cmd, [32]byte{}, cachedRedactRules()); err != nil && c.Cmd == \"\" {",
+    "red": [
+      {
+        "test": "TestHostedSignerRefusesHiddenCode",
+        "markers": [
+          "hidden-code-v1-intake"
+        ]
+      }
+    ],
+    "green": [
+      "TestHumanLegacyDisplayFailure"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-v1-stored-row",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/human_handlers.go",
+    "old": "displayFailed = true",
+    "new": "displayFailed = !errors.Is(err, redact.ErrHiddenCode)",
+    "red": [
+      {
+        "test": "TestHostedSignerRefusesHiddenCode",
+        "markers": [
+          "hidden-code-v1-row"
+        ]
+      }
+    ],
+    "green": [
+      "TestHumanLegacyDisplayFailure"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-direct-card",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram.go",
+    "old": "redact.RedactCommand(cmd, t.RedactSalt, t.RedactRules); err != nil {",
+    "new": "redact.RedactCommand(cmd, t.RedactSalt, t.RedactRules); err != nil && cmd == \"\" {",
+    "red": [
+      {
+        "test": "TestTelegram_HiddenCodeIsNotSent",
+        "markers": [
+          "hidden-code-direct"
+        ]
+      }
+    ],
+    "green": [
+      "TestTelegram_ApprovalMessageRedactsSecret"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-advice",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/input.go",
+    "old": "providerText(text, salt, rules, redact.PlainSpans)",
+    "new": "providerText(text, salt, rules, nil)",
+    "red": [
+      {
+        "test": "TestHiddenCodeGetsNoAdvice",
+        "markers": [
+          "hidden-code-advice"
+        ]
+      }
+    ],
+    "green": [
+      "TestCombinedRulesHideSecrets"
+    ]
+  },
+  {
+    "id": "P-HID",
+    "name": "hid-policy-page",
+    "package": "./src/policyreview",
+    "file": "src/policyreview/document.go",
+    "old": "if err := CheckDisplay(changes, input.Rules); err != nil {",
+    "new": "if err := CheckDisplay(ChangeSet{}, input.Rules); err != nil {",
+    "red": [
+      {
+        "test": "TestRenderDocumentRefusesHiddenCode",
+        "markers": [
+          "hidden-code-policy"
+        ]
+      }
+    ],
+    "green": [
+      "TestLiteralPreviewCountsExactRedactedSourceBytes"
+    ]
+  }
+]

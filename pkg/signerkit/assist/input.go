@@ -105,7 +105,7 @@ func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []
 	if err != nil {
 		return Input{}, ErrRedactFailed
 	}
-	if in.Reason, err = providerText(plan.Rationale, salt, rules); err != nil {
+	if in.Reason, err = providerText(plan.Rationale, salt, rules, nil); err != nil {
 		return Input{}, err
 	}
 	if err = providerTexts(in.Commands, salt, rules); err != nil {
@@ -149,9 +149,11 @@ func planInput(plan approvalplan.ApprovalPlanV1) (Input, error) {
 	return in, nil
 }
 
+// providerTexts redacts commands as the card shows them: one that could hide code
+// gets no advice.
 func providerTexts(texts []string, salt [32]byte, rules []redact.Rule) error {
 	for i, text := range texts {
-		out, err := providerText(text, salt, rules)
+		out, err := providerText(text, salt, rules, redact.PlainSpans)
 		if err != nil {
 			return err
 		}
@@ -168,14 +170,21 @@ var literalText = strings.NewReplacer(
 	approvalplan.GlyphHiddenClose, `\u{27E7}`,
 )
 
-func providerText(text string, salt [32]byte, rules []redact.Rule) (string, error) {
+func providerText(text string, salt [32]byte, rules []redact.Rule, check func(string, []redact.Span) ([]redact.Span, error)) (string, error) {
 	result, ok := redact.RedactSpans(text, salt, rules)
 	if !ok {
 		return "", ErrRedactFailed
 	}
+	spans := result.Spans
+	if check != nil {
+		var err error
+		if spans, err = check(text, spans); err != nil {
+			return "", ErrRedactFailed
+		}
+	}
 	var out strings.Builder
 	start := 0
-	for _, span := range result.Spans {
+	for _, span := range spans {
 		out.WriteString(literalText.Replace(text[start:span.Start]))
 		out.WriteString(approvalplan.HiddenMarker(span.End-span.Start, span.RuleIDs))
 		start = span.End

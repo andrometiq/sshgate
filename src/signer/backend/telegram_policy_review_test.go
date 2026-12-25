@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/policy"
 	"github.com/karthikeyan5/sshgate/src/policywire"
 	"github.com/karthikeyan5/sshgate/src/redact"
+	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 )
 
 type policyReviewHooks struct{}
@@ -443,5 +445,16 @@ func TestPolicyRendererRevisionSemanticDiffUsesVerifiedHead(t *testing.T) {
 	}
 	if _, err := renderPolicyReview(req, time.Minute, [32]byte{}, nil); err == nil || !strings.Contains(err.Error(), "out-of-band") {
 		t.Fatalf("malformed base-entry id was reviewable: %v", err)
+	}
+}
+
+func TestPolicyRendererRefusesHiddenCode(t *testing.T) {
+	rules := redactrules.Combined()
+	if _, err := renderPolicyReview(policyReviewRequest(t, []byte(`APP_TOKEN="$(reboot)" true`)), time.Minute, [32]byte{1}, rules); !errors.Is(err, redact.ErrHiddenCode) {
+		t.Fatalf("hidden code: %v", err)
+	}
+	review, err := renderPolicyReview(policyReviewRequest(t, []byte(`APP_TOKEN="hunter2secret" true`)), time.Minute, [32]byte{1}, rules)
+	if err != nil || !strings.Contains(strings.Join(review.DetailParts, ""), `APP_TOKEN="`+redact.MarkerPrefix) {
+		t.Fatalf("plain secret: %v %q", err, review.DetailParts)
 	}
 }

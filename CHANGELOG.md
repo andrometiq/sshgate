@@ -179,6 +179,22 @@ lines omit dates; tagged releases carry ISO dates.
     (neither retryable), plus a refusal hint on async `invalid_request` jobs in
     `await_approvals`.
 
+### Security
+
+- **An approval can no longer hide running code.** The secret filter could hide a
+  part of a command that a shell runs: `APP_TOKEN="$(curl … | sh)" systemctl
+  restart nginx` showed `APP_TOKEN=⟦hidden 32 bytes⟧ systemctl restart nginx`, on
+  the Telegram and hosted cards, in grants, on policy pages and in the input of
+  the AI advice. v0.2.0 has this hole. **Upgrade the signer.** Until then, deny a command with a hidden part that you can't explain. Now the signer
+  refuses the request (`request_unrenderable`; `/v1/sign` answers 400) if a hidden
+  part holds anything other than letters, digits and `_-./+=:%`, or stands where
+  the shell would run it. The path of a transfer can't hide a slash.
+  - **What changes for agents:** a secret with other characters, a private key in
+    a command and `DB_PASSWORD="$(cat file)"` are refused. Load the secret from a
+    file on the server: `read -r APP_TOKEN </path/file; export APP_TOKEN; …`.
+  - **At the upgrade:** look at pending requests and live grants whose cards hide
+    something. They keep the card they had.
+
 ### Fixed
 
 - **Hosted signer:** a `/v1/sign` request, or a vote on one, that arrives while

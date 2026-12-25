@@ -252,10 +252,14 @@ func newDenial(class string) *Denial {
 	case VerdictRequestUnrenderable:
 		return &Denial{
 			VerdictClass:   VerdictRequestUnrenderable,
-			Summary:        "The command cannot be displayed safely for approval, so the signer refused it before any prompt; nothing ran.",
+			Summary:        "The display hides secrets, and in this command it would hide something that the approver must see, or that can't be shown safely. The signer refused it before any prompt; nothing ran.",
 			RequiredAction: ActionStopDoNotRetry,
 			Retryable:      false,
-			HowTo:          []string{"Restructure the command, for example move key material into a transfer, then submit the new request."},
+			HowTo: []string{
+				"Put the secret into a file on the server and load it in the command: read -r APP_TOKEN </path/file; export APP_TOKEN; ... Use a transfer for key material.",
+				`A secret in the command itself must follow its name directly (NAME=value, "name":"value") and hold only letters, digits and _-./+=:%, also inside quotes. "$(cat file)" or "$OTHER" after such a name is refused too.`,
+				"In the path of a transfer, no name like token= or password= may stand before a slash.",
+			},
 		}
 	case VerdictExpiredUnexecuted:
 		// Covers a K16 refusal after earlier steps ran and an approved Claim

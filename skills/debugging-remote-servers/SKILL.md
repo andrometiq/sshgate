@@ -242,6 +242,20 @@ ExecStart=/srv/app/bin/app
 EOF
 ```
 
+**Secrets in a command.** The approver sees `⟦hidden N bytes⟧` in place of a
+secret, so the signer refuses a command that could hide code there
+(`request_unrenderable`). Put the secret in a file on the server and load it:
+
+```
+read -r APP_TOKEN </etc/app/token; export APP_TOKEN; /srv/app/bin/migrate
+```
+
+A secret in the command itself must follow its name directly (`NAME=value`,
+`"name":"value"`, or `name: value` on a line of its own in a file you write) and
+hold only letters, digits and `_-./+=:%`. Quotes don't help: a password with a
+`!`, `@` or `$` is refused, and so are `DB_PASSWORD="$(cat file)"` and a private key
+in a heredoc (use `transfer`).
+
 ## Standing grants: a tap-free write window
 
 When you expect **many writes** on one server while the user can't tap each
@@ -417,7 +431,7 @@ When a command does not run, `run` and `run_batch` return a structured
 | `network_grant_read_only` | `network=true` aimed at a write or `systemctl`/`docker` daemon-read verb | Rephrase as a plain read without `systemctl`/`docker`; network cannot authorize a write. |
 | `network_requires_confinement` | Network read requires a working kernel read jail | Escalate: a human runs `~/.sshgate-gate/gate doctor` and restores confinement. |
 | `request_too_large` | Too many steps or command/request bytes exceed approval display limits | Split the work into smaller requests and submit one at a time. |
-| `request_unrenderable` | Command cannot be displayed safely for approval | Restructure the command (e.g. use `transfer` for key material) and resubmit. |
+| `request_unrenderable` | The display hides secrets, and in this command it would hide something that could run or can't be shown safely | Load the secret from a file on the server (see "Secrets in a command"), use `transfer` for key material, and resubmit. |
 | `approval_canceled` | A person canceled or revoked the request before it ran, or changed the signer's server list (v0.4, unreleased) | Don't resubmit; ask the user. |
 | `stale_target` | Registry entry changed or became unreadable after the request was built | Check `sshgate.list_servers` (and `executed_ordinals`); confirm with a human before submitting a fresh request. |
 | `executor_unavailable` | Local `sshgate-executor` unavailable, untrusted, unsupported OS, or full | Run synchronously (omit `async`), collect finished jobs via `await_approvals` if full, or ask a human to check `sshgate.status` / `scripts/install-executor.sh`. |

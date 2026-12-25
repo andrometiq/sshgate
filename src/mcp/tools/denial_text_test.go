@@ -48,8 +48,12 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 			"The request is larger than one approval may carry (too many commands, or a command or the whole request over its byte limit); nothing was submitted and nothing ran.",
 			[]string{"Split the work into smaller requests and submit them one at a time."}},
 		VerdictRequestUnrenderable: {
-			"The command cannot be displayed safely for approval, so the signer refused it before any prompt; nothing ran.",
-			[]string{"Restructure the command, for example move key material into a transfer, then submit the new request."}},
+			"The display hides secrets, and in this command it would hide something that the approver must see, or that can't be shown safely. The signer refused it before any prompt; nothing ran.",
+			[]string{
+				"Put the secret into a file on the server and load it in the command: read -r APP_TOKEN </path/file; export APP_TOKEN; ... Use a transfer for key material.",
+				`A secret in the command itself must follow its name directly (NAME=value, "name":"value") and hold only letters, digits and _-./+=:%, also inside quotes. "$(cat file)" or "$OTHER" after such a name is refused too.`,
+				"In the path of a transfer, no name like token= or password= may stand before a slash.",
+			}},
 		VerdictExpiredUnexecuted: {
 			"A signature window closed before a signed step could run, so that step and every later step did not run; executed_ordinals lists the steps that did run.",
 			[]string{

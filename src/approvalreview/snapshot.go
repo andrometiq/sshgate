@@ -6,11 +6,13 @@
 // The display contract: every command shows its exact bytes, escaped to
 // printable ASCII, except detector-matched secret spans, each replaced by
 // approvalplan.HiddenMarker with its byte count, next to the SHA-256 of the
-// exact original bytes. The one exception is a key set step, shown whole: the
-// detectors would hide about half of all public keys, and
-// approvalplan.ParseKeysetChange proves that it holds nothing else. Any command
-// that cannot be displayed that way is refused (request_unrenderable), never
-// shown fully hidden. All agent-, client- and model-controlled text is
+// exact original bytes. A hidden span is a plain value and nothing that a shell
+// could run (redact.PlainSpans); the quotes around it are shown. The one exception
+// is a key set step, shown whole: the detectors would hide about half of all public
+// keys, and approvalplan.ParseKeysetChange proves that it holds nothing else. Any
+// command that cannot be displayed that way is refused (request_unrenderable),
+// never shown fully hidden. The path of a transfer hides no slash
+// (redact.PathSpans). All agent-, client- and model-controlled text is
 // neutralized, so renderer glyphs and line structure come only from the renderer.
 package approvalreview
 
@@ -202,9 +204,9 @@ func IsUnrenderable(err error) bool {
 // BuildSnapshot freezes a validated v2 plan into its review snapshot. salt is
 // the request's redaction salt; BuildSnapshot zeroes it before returning, on
 // every path (E37). It answers request_unrenderable when any displayed value
-// has no proven span set or an identity contains a secret span. Rendered
-// rationale, snapshot or Telegram bounds overflow returns
-// request_too_large (K19: either surface must be able to review it).
+// has no proven span set, a command could hide code, a path hides a slash or an
+// identity contains a secret span. Rendered rationale, snapshot or Telegram
+// bounds overflow returns request_too_large (K19: either surface must be able to review it).
 func BuildSnapshot(plan approvalplan.ApprovalPlanV1, salt *[32]byte, rules []redact.Rule) (ReviewSnapshot, error) {
 	if salt == nil {
 		return ReviewSnapshot{}, errors.New("approvalreview: a redaction salt is required")
@@ -368,7 +370,7 @@ func (b *builder) fail(err error) {
 
 // command displays exact command bytes, with their SHA-256.
 func (b *builder) command(field, s string) Display {
-	d := b.display(field, s, escapeCommand)
+	d := b.displaySpans(field, s, escapeCommand, redact.PlainSpans)
 	sum := sha256.Sum256([]byte(s))
 	d.SHA256 = hex.EncodeToString(sum[:])
 	return d
@@ -386,17 +388,36 @@ func (b *builder) text(field, s string) Display {
 	return b.display(field, s, NeutralizeText)
 }
 
-// display splits s at its proven hidden spans. When the spans cannot be
-// derived, every build fails request_unrenderable; unmatched bytes are never hidden.
+// path displays the path of a transfer.
+func (b *builder) path(field, s string) Display {
+	return b.displaySpans(field, s, NeutralizeText, redact.PathSpans)
+}
+
+// display is displaySpans for text that nothing runs.
 func (b *builder) display(field, s string, escape func(string) string) Display {
+	return b.displaySpans(field, s, escape, nil)
+}
+
+// displaySpans splits s at its proven hidden spans, or at what check makes of
+// them. When the spans cannot be derived or check refuses them, every build fails
+// request_unrenderable; unmatched bytes are never hidden.
+func (b *builder) displaySpans(field, s string, escape func(string) string, check func(string, []redact.Span) ([]redact.Span, error)) Display {
 	result, ok := b.redact(s)
 	if !ok {
 		b.fail(unrenderable(field, "no faithful display: the hidden spans could not be proven"))
 		return Display{}
 	}
-	d := Display{Bytes: len(s), HiddenBytes: result.HiddenBytes}
+	spans := result.Spans
+	if check != nil {
+		var err error
+		if spans, err = check(s, spans); err != nil {
+			b.fail(fmt.Errorf("%w (%w)", unrenderable(field, "the display would hide more than a secret"), err))
+			return Display{}
+		}
+	}
+	d := Display{Bytes: len(s)}
 	at := 0
-	for _, span := range result.Spans {
+	for _, span := range spans {
 		if span.Start > at {
 			d.Segments = append(d.Segments, Segment{Text: escape(s[at:span.Start])})
 		}
@@ -405,12 +426,13 @@ func (b *builder) display(field, s string, escape func(string) string) Display {
 			ids[i] = neutralizeToken(id)
 		}
 		d.Segments = append(d.Segments, Segment{Hidden: span.End - span.Start, RuleIDs: ids})
+		d.HiddenBytes += span.End - span.Start
 		at = span.End
 	}
 	if at < len(s) {
 		d.Segments = append(d.Segments, Segment{Text: escape(s[at:])})
 	}
-	d.FullyHidden = len(s) > 0 && result.HiddenBytes == len(s)
+	d.FullyHidden = len(s) > 0 && d.HiddenBytes == len(s)
 	return d
 }
 
@@ -489,7 +511,7 @@ func (b *builder) transfer(t *approvalplan.Transfer) *Transfer {
 				Alias: b.identity(field+".alias", e.Target.ServerAlias), User: b.identity(field+".user", e.Target.ResolvedUser), Host: b.host(field+".host", e.Target.ResolvedHost),
 				Port: e.Target.ResolvedPort,
 			},
-			Path: b.text(field+".path", e.Path), PublicKeySHA256: e.PublicKeySHA256,
+			Path: b.path(field+".path", e.Path), PublicKeySHA256: e.PublicKeySHA256,
 		}
 	}
 	return &Transfer{

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/policy"
 	"github.com/karthikeyan5/sshgate/src/redact"
+	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 )
 
 func reviewEntry(t testing.TB, number int, size int) policy.BaseEntry {
@@ -167,5 +169,29 @@ func TestReviewV2OmittedPreviewRetainsHiddenBytesAndNoOpIsEmpty(t *testing.T) {
 	}
 	if noOp.ItemCount != 0 || !bytes.Contains(noOp.JSON, []byte(`"items":[]`)) || !bytes.Contains(noOp.JSON, []byte(`"warnings":[]`)) {
 		t.Fatalf("no-op document = %s", noOp.JSON)
+	}
+}
+
+func TestRenderDocumentRefusesHiddenCode(t *testing.T) {
+	render := func(command string) (RenderedDocument, error) {
+		entry := reviewEntry(t, 1, 7)
+		identity, err := policy.NewShellExactIdentity([]byte(command))
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.Identity = identity
+		return RenderDocument(DocumentInput{
+			Purpose: "base_manifest_sign_v1", Principal: "machine", RequestID: "request", ReviewID: "review",
+			AuthorityID: "authority", Bootstrap: true, Rules: redactrules.Combined(), RedactString: redact.RedactString,
+			Candidate: policy.BaseManifest{Schema: 1, Host: "SHA256:" + strings.Repeat("A", 43), Epoch: 1, Revision: 1,
+				MissAction: policy.MissActionAsk, Growth: policy.GrowthSignToAdd, Entries: []policy.BaseEntry{entry}},
+		})
+	}
+	if _, err := render(`APP_TOKEN="$(reboot)" true`); !errors.Is(err, redact.ErrHiddenCode) {
+		t.Fatalf("MUTATION-EFFECT hidden-code-policy\nhidden code: %v", err)
+	}
+	rendered, err := render(`APP_TOKEN="hunter2secret" true`)
+	if err != nil || !bytes.Contains(rendered.JSON, []byte(`APP_TOKEN=\"`+redact.MarkerPrefix)) || !bytes.Contains(rendered.JSON, []byte(`"hidden_bytes":"13"`)) {
+		t.Fatalf("plain secret: %v %s", err, rendered.JSON)
 	}
 }

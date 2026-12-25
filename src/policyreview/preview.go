@@ -1,6 +1,7 @@
 package policyreview
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,18 @@ import (
 // Keeping it as input makes the review model independent of process globals and
 // gives callers a deterministic failure seam.
 type RedactString func(string, [32]byte, []redact.Rule) (string, bool)
+
+// CheckDisplay refuses a change that adds a command whose hidden part could run
+// (redact.ErrHiddenCode). A command without a preview says so and hides nothing
+// unnoticed.
+func CheckDisplay(changes ChangeSet, rules []redact.Rule) error {
+	for i, entry := range changes.AddedEntries {
+		if _, err := redact.RedactCommand(string(entry.Identity.Literal), [32]byte{}, rules); errors.Is(err, redact.ErrHiddenCode) {
+			return fmt.Errorf("policy review: added command %d: %w", i+1, err)
+		}
+	}
+	return nil
+}
 
 // LiteralPreview produces one escaped, bounded display preview. It omits the
 // preview on redaction failure, panic, or when redaction changed byte
@@ -24,20 +37,19 @@ func LiteralPreview(literal []byte, maxBytes int, salt [32]byte, rules []redact.
 	if !redactOK {
 		return "", 0, false, false
 	}
-	escaped := EscapeBytes([]byte(redacted))
-	changed := redacted != original
-	if len(escaped) <= maxBytes {
-		if !changed {
-			return escaped, 0, false, true
-		}
-		hidden, exact := redact.ExactRedactedBytes(original, salt, rules, redacted)
-		if !exact {
+	if redacted != original {
+		if _, exact := redact.ExactRedactedBytes(original, salt, rules, redacted); !exact {
 			return "", 0, true, false
 		}
-		return escaped, hidden, true, true
+		shown, err := redact.RedactCommand(original, salt, rules)
+		escaped := EscapeBytes([]byte(shown.Redacted))
+		if err != nil || len(escaped) > maxBytes {
+			return "", 0, true, false
+		}
+		return escaped, shown.HiddenBytes, true, true
 	}
-	if changed {
-		return "", 0, true, false
+	if escaped := EscapeBytes(literal); len(escaped) <= maxBytes {
+		return escaped, 0, false, true
 	}
 	var builder strings.Builder
 	consumed := 0
