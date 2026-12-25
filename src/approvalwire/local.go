@@ -131,7 +131,7 @@ func MarshalLocalRequest(req any) ([]byte, error) {
 
 func isLocalRequest(req any) bool {
 	switch req.(type) {
-	case SubmitRequest, GetRequest, ListRequest, WaitRequest, ClaimRequest, ReportRequest, SigningKeysRequest, ServerLookupRequest, ServerReportRequest, ReadLeaseRequest:
+	case SubmitRequest, GetRequest, ListRequest, WaitRequest, ClaimRequest, ReportRequest, SigningKeysRequest, ServerLookupRequest, ServerReportRequest, ReadLeaseRequest, AskRequest, CancelAskRequest:
 		return true
 	}
 	return false
@@ -140,9 +140,10 @@ func isLocalRequest(req any) bool {
 // DecodeLocalRequest strictly decodes one request frame (one trailing newline
 // allowed) into its typed value: SubmitRequest, GetRequest, ListRequest,
 // WaitRequest, ClaimRequest, ReportRequest, SigningKeysRequest,
-// ServerLookupRequest, ServerReportRequest or ReadLeaseRequest. Every refusal is
-// an *approvalplan.CodeError the daemon can answer with: request_too_large over
-// MaxFrameBytes or approvalplan.MaxDraftBytes, otherwise invalid_request (an
+// ServerLookupRequest, ServerReportRequest, ReadLeaseRequest, AskRequest or
+// CancelAskRequest. Every refusal is an *approvalplan.CodeError the daemon can
+// answer with: request_too_large over MaxFrameBytes, approvalplan.MaxDraftBytes
+// or, for the command of an ask, approvalplan.MaxStepBytes, otherwise invalid_request (an
 // unknown field such as requester_sub included) or the draft validator's code.
 func DecodeLocalRequest(line []byte) (any, error) {
 	if len(line) > MaxFrameBytes {
@@ -176,6 +177,10 @@ func DecodeLocalRequest(line []byte) (any, error) {
 		return decodeRequest[ServerReportRequest](body)
 	case KindReadLease:
 		return decodeRequest[ReadLeaseRequest](body)
+	case KindAsk:
+		return decodeRequest[AskRequest](body)
+	case KindCancelAsk:
+		return decodeRequest[CancelAskRequest](body)
 	}
 	return nil, invalid("kind", "unknown kind %q", peek.Kind)
 }
@@ -323,9 +328,16 @@ func validateWait(ids []string, waitSeconds int) error {
 	return nil
 }
 
-func validateClaim(token, planHash string) error {
+func validateClaimToken(token string) error {
 	if !approvalplan.ValidSHA256Hex(token) {
 		return invalid("claim_token", "must be 64 lowercase hex")
+	}
+	return nil
+}
+
+func validateClaim(token, planHash string) error {
+	if err := validateClaimToken(token); err != nil {
+		return err
 	}
 	if !approvalplan.ValidSHA256Hex(planHash) {
 		return invalid("plan_hash", "must be 64 lowercase hex")

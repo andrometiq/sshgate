@@ -1,0 +1,1 @@
+{"approval_proto":1,"requester_sub":"local-uid:1000","request_id":"a2_AAAAAAAAAAAAAAAAAAAAAA","claim_token_hash":"3c469e9d6c5875d37a43f353d4f88e61fcf812c66eee3457465a40b0da4153e0","server":"web-1","command":"systemctl restart nginx \u0026\u0026 echo \"\u003cdone\u003e\"","reason":"load new config","submit_not_after":"2026-10-15T09:31:00Z"}

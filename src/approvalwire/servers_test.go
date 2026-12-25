@@ -249,7 +249,7 @@ func TestServerAnswersAreStrict(t *testing.T) {
 // TestServerLookupOlderSigner: every form in which a signer without these kinds
 // answers reads as too old, and no other refusal does.
 func TestServerLookupOlderSigner(t *testing.T) {
-	for _, kind := range []string{approvalwire.KindServerLookup, approvalwire.KindServerReport, approvalwire.KindReadLease} {
+	for _, kind := range []string{approvalwire.KindServerLookup, approvalwire.KindServerReport, approvalwire.KindReadLease, approvalwire.KindAsk} {
 		if _, err := approvalwire.DecodeLocalResponse(kind, legacyUnsupportedKind(kind)); !errors.Is(err, approvalwire.ErrSignerIncompatible) {
 			t.Errorf("%s, older daemon: %v", kind, err)
 		}

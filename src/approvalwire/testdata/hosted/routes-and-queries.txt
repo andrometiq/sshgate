@@ -13,3 +13,5 @@ route signing_keys_v2 GET /v2/approvals/signing-keys
 route server_lookup_v2 POST /v2/approvals/server-lookup
 route server_report_v2 POST /v2/approvals/server-report
 route read_lease_v2 POST /v2/approvals/read-lease
+route approval_ask_v2 POST /v2/approvals/ask
+route approval_cancel_v2 POST /v2/approvals/a2_AAAAAAAAAAAAAAAAAAAAAA/cancel

@@ -25,6 +25,8 @@ func hostedBodies(t *testing.T) map[string]any {
 		"server-lookup": approvalwire.HostedServerLookupBody{ApprovalProto: 1, RequesterSub: sub, Servers: serverQueries()},
 		"server-report": approvalwire.HostedServerReportBody{ApprovalProto: 1, RequesterSub: sub, Reports: serverReports()},
 		"read-lease":    leaseBody(leaseRequest()),
+		"ask":           askBody(askRequest()),
+		"cancel-ask":    cancelAskBody(cancelAskRequest()),
 	}
 }
 
@@ -32,6 +34,7 @@ var bodyKinds = map[string]string{
 	"submit": approvalwire.KindSubmit, "submit-direct": approvalwire.KindSubmit,
 	"wait": approvalwire.KindWait, "claim": approvalwire.KindClaim, "report": approvalwire.KindReport,
 	"server-lookup": approvalwire.KindServerLookup, "server-report": approvalwire.KindServerReport, "read-lease": approvalwire.KindReadLease,
+	"ask": approvalwire.KindAsk, "cancel-ask": approvalwire.KindCancelAsk,
 }
 
 func TestGoldenHostedBodies(t *testing.T) {
@@ -93,7 +96,7 @@ func TestGoldenHostedQueriesAndRoutes(t *testing.T) {
 	}
 	for _, kind := range approvalwire.Kinds {
 		id := ""
-		if kind == approvalwire.KindGet || kind == approvalwire.KindClaim || kind == approvalwire.KindReport {
+		if kind == approvalwire.KindGet || kind == approvalwire.KindClaim || kind == approvalwire.KindReport || kind == approvalwire.KindCancelAsk {
 			id = idOne
 		}
 		method, path, err := approvalwire.HostedRoute(kind, id)

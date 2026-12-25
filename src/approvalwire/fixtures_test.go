@@ -149,6 +149,8 @@ func localRequests(t testing.TB) map[string]any {
 		"server-lookup":   approvalwire.ServerLookupRequest{ApprovalProto: 1, Kind: approvalwire.KindServerLookup, Servers: serverQueries()},
 		"server-report":   approvalwire.ServerReportRequest{ApprovalProto: 1, Kind: approvalwire.KindServerReport, Reports: serverReports()},
 		"read-lease":      leaseRequest(),
+		"ask":             askRequest(),
+		"cancel-ask":      cancelAskRequest(),
 	}
 }
 
@@ -192,6 +194,9 @@ func localResponses() map[string]answer {
 		"server-lookup":               {approvalwire.KindServerLookup, lookupAnswer(serverStates()...)},
 		"server-report":               {approvalwire.KindServerReport, reportAnswer(true, false)},
 		"read-lease":                  {approvalwire.KindReadLease, leaseAnswer(leaseText, hex64("lease key"))},
+		"ask-waiting":                 {approvalwire.KindAsk, askAnswer(waitingAsk())},
+		"ask-picked-up":               {approvalwire.KindCancelAsk, askAnswer(askIn(approvalplan.AskPickedUp))},
+		"ask-canceled":                {approvalwire.KindCancelAsk, askAnswer(askIn(approvalplan.AskCanceled))},
 		"get-enroll-applied":          {approvalwire.KindGet, with(func(r *approvalwire.Response) { r.Summary = &applied })},
 		"get-enroll-failed":           {approvalwire.KindGet, with(func(r *approvalwire.Response) { r.Summary = &failed })},
 		"signing-keys-unusable":       {approvalwire.KindSigningKeys, signingKeysAnswer(approvalwire.SigningKeys{Active: keyOf("a", 32), Unusable: true})},

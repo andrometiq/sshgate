@@ -3,6 +3,8 @@ package sign
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -125,11 +127,13 @@ func allApprovalCalls(t *testing.T, ctx context.Context, c *ApprovalClient) map[
 	_, lookupErr := c.ServerLookup(ctx, serverQueries())
 	_, storedErr := c.ServerReport(ctx, serverReports())
 	_, leaseErr := askLease(ctx, c)
+	_, askErr := c.Ask(ctx, goldenAsk())
+	_, cancelErr := c.CancelAsk(ctx, approvalIDOne, approvalToken)
 	_, waitErr := c.Wait(ctx, []string{approvalIDOne}, time.Second) // last: its deadline may spend ctx
 	return map[string]error{
 		approvalwire.KindSigningKeys: keysErr, approvalwire.KindServerLookup: lookupErr, approvalwire.KindServerReport: storedErr,
-		approvalwire.KindReadLease: leaseErr,
-		approvalwire.KindSubmit:    submitErr, approvalwire.KindGet: getErr, approvalwire.KindList: listErr,
+		approvalwire.KindReadLease: leaseErr, approvalwire.KindAsk: askErr, approvalwire.KindCancelAsk: cancelErr,
+		approvalwire.KindSubmit: submitErr, approvalwire.KindGet: getErr, approvalwire.KindList: listErr,
 		approvalwire.KindWait: waitErr, approvalwire.KindClaim: claimErr, approvalwire.KindReport: reportErr,
 	}
 }
@@ -576,5 +580,68 @@ func TestServerRequestsRefusedBeforeDialing(t *testing.T) {
 	}
 	if d.dials != 0 {
 		t.Errorf("%d dials", d.dials)
+	}
+}
+
+// goldenAsk is the ask of approvalwire's golden.
+func goldenAsk() approvalwire.Ask {
+	hash := sha256.Sum256([]byte("token"))
+	return approvalwire.Ask{
+		RequestID: approvalIDOne, ClaimTokenHash: hex.EncodeToString(hash[:]), Server: "web-1",
+		Command: "systemctl restart nginx && echo \"<done>\"", Reason: "load new config",
+		SubmitNotAfter: time.Date(2026, 10, 15, 9, 31, 0, 0, time.UTC),
+	}
+}
+
+func TestApprovalClientAsk(t *testing.T) {
+	until := time.Date(2026, 10, 15, 9, 45, 0, 0, time.UTC)
+	ctx := context.Background()
+	d := installFakeDaemon(t, reply(wireGolden(t, "response-ask-waiting.json")))
+	got, err := approvalClient().Ask(ctx, goldenAsk())
+	want := approvalplan.AskState{RequestID: approvalIDOne, Server: "web-1", Account: "deploy", State: approvalplan.AskWaiting, Until: &until}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	checkSentGolden(t, d, "request-ask.json")
+
+	d = installFakeDaemon(t, reply(wireGolden(t, "response-ask-picked-up.json")))
+	got, err = approvalClient().CancelAsk(ctx, approvalIDOne, approvalToken)
+	want.State = approvalplan.AskPickedUp
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	checkSentGolden(t, d, "request-cancel-ask.json")
+
+	d = installFakeDaemon(t, reply(wireGolden(t, "response-ask-waiting.json")))
+	changed := goldenAsk()
+	changed.Command = "echo \xff"
+	if _, err := approvalClient().Ask(ctx, changed); err == nil || d.dials != 0 {
+		t.Errorf("a command that JSON changes: %v, %d dials", err, d.dials)
+	}
+	other := goldenAsk()
+	other.RequestID = approvalIDTwo
+	if got, err := approvalClient().Ask(ctx, other); err == nil || got != (approvalplan.AskState{}) {
+		t.Fatalf("MUTATION-EFFECT ask-answer-of-another-request\n%+v, %v", got, err)
+	}
+	if got, err := approvalClient().CancelAsk(ctx, approvalIDTwo, approvalToken); err == nil || got != (approvalplan.AskState{}) {
+		t.Fatalf("MUTATION-EFFECT ask-answer-of-another-request\n%+v, %v", got, err)
+	}
+}
+
+// The person gets the signer's words, and a caller the name of the refusal.
+func TestAskRefusals(t *testing.T) {
+	refusal := &approvalplan.Refusal{Name: approvalplan.RefusalServerReadOnly, Text: `"web-1" is read-only on the signer's list. No change can be signed for it.`}
+	frame, err := approvalwire.MarshalLocalResponse(approvalwire.KindAsk, approvalwire.ErrorResponse(approvalplan.CodeInvalidRequest, refusal.Error()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	installFakeDaemon(t, reply(frame))
+	_, err = approvalClient().Ask(context.Background(), goldenAsk())
+	var wire *approvalwire.WireError
+	if !errors.As(err, &wire) || wire.Message != refusal.Error() || errors.Is(err, approvalwire.ErrSignerIncompatible) {
+		t.Fatalf("%v", err)
+	}
+	if name, _ := approvalplan.ParseRefusal(wire.Message); name != refusal.Name {
+		t.Errorf("refused with %q", name)
 	}
 }

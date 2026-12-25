@@ -51,6 +51,12 @@ func (h *HostedServerBackend) RequestApproval(ctx context.Context, requesterSub 
 	case approvalwire.ReadLeaseRequest:
 		kind = r.Kind
 		body = approvalwire.HostedReadLeaseBody{ApprovalProto: r.ApprovalProto, RequesterSub: requesterSub, Account: r.Account, Fingerprint: r.Fingerprint, Pub: r.Pub}
+	case approvalwire.AskRequest:
+		kind = r.Kind
+		body = approvalwire.HostedAskBody{ApprovalProto: r.ApprovalProto, RequesterSub: requesterSub, Ask: r.Ask}
+	case approvalwire.CancelAskRequest:
+		kind, id = r.Kind, r.RequestID
+		body = approvalwire.HostedCancelAskBody{ApprovalProto: r.ApprovalProto, RequesterSub: requesterSub, ClaimToken: r.ClaimToken}
 	case approvalwire.ListRequest:
 		kind = r.Kind
 		query, err = (approvalwire.HostedListQuery{RequesterSub: requesterSub, Limit: r.Limit, Cursor: r.Cursor}).Encode()

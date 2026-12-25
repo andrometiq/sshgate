@@ -53,10 +53,11 @@ func validPublicKey(s string) bool {
 
 // lacksKind reports an approvals server that is older than kind: its route table
 // answers not_found. A server that has the route never does. The first six kinds
-// are as old as the plane, and their not_found is about a request ID.
+// are as old as the plane, and their not_found is about a request ID. So is that
+// of approval_cancel_v2: a server that is older has no ask to cancel.
 func lacksKind(kind string, resp Response) bool {
 	switch kind {
-	case KindSigningKeys, KindServerLookup, KindServerReport, KindReadLease:
+	case KindSigningKeys, KindServerLookup, KindServerReport, KindReadLease, KindAsk:
 		return !resp.OK && resp.Error.Code == approvalplan.CodeNotFound
 	}
 	return false

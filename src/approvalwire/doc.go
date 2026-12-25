@@ -1,5 +1,5 @@
 // Package approvalwire is the v2 approval wire: the local socket kinds
-// (approval_{submit,get,list,wait,claim,report}_v2, signing_keys_v2,
+// (approval_{submit,get,list,wait,claim,report,ask,cancel}_v2, signing_keys_v2,
 // server_lookup_v2, server_report_v2 and read_lease_v2), the hosted
 // /v2/approvals routes, the one response envelope both share, and the typed
 // errors their callers classify answers by.
