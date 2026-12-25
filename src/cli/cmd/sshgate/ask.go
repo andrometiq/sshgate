@@ -54,11 +54,8 @@ For scripts, without "-- ssh <host>", the signed line goes to stdout:
 
 ` + sshHostHelp
 
-// Tests replace these.
-var (
-	askSigner    = func() signask.Signer { return &sign.ApprovalClient{SocketPath: signerSockPath()} }
-	startProgram = syscall.Exec
-)
+// Tests replace it.
+var askSigner = func() signask.Signer { return &sign.ApprovalClient{SocketPath: signerSockPath()} }
 
 // askArgs are the arguments of sign and pickup.
 type askArgs struct {
@@ -202,7 +199,7 @@ func (a askArgs) pickUp(s signask.Signer, r signask.Request) int {
 		fmt.Fprintln(os.Stdout, signed.Line)
 		return 0
 	}
-	err = startProgram(a.path, append(a.program, signed.Line), os.Environ())
+	err = syscall.Exec(a.path, append(a.program, signed.Line), os.Environ())
 	return a.fail(1, fmt.Errorf("%s didn't start: %w. Go on with: %s", a.path, err, a.pickupCommand(r.Ticket)))
 }
 

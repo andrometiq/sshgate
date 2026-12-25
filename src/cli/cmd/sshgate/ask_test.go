@@ -251,6 +251,14 @@ func TestSignLooksForTheProgramFirst(t *testing.T) {
 	if got := runAsk(t, "approved", "", signArgs("--")...); got.exit != 2 || got.stdout != signask.NoSignature+"\n" {
 		t.Errorf("no program: %+v", got)
 	}
+	broken := filepath.Join(t.TempDir(), "broken")
+	if err := os.WriteFile(broken, []byte("x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got = runAsk(t, "approved", "", signArgs("--", broken, "web-1")...)
+	if got.exit != 1 || got.stdout != "" || !strings.Contains(got.stderr, "didn't start: exec format error. Go on with: sshgate pickup a2_") {
+		t.Errorf("a program that can't start: %+v", got)
+	}
 }
 
 func TestSignReadsTheCommandFromStdin(t *testing.T) {
