@@ -187,7 +187,7 @@ func (p *shellParser) argument() {
 func (p *shellParser) word() word {
 	var w word
 	var b strings.Builder
-	start, brace, glob := p.i, false, false
+	start, depth, brace, glob := p.i, 0, false, false
 loop:
 	for p.i < len(p.s) && p.bad.Trigger == "" {
 		c := p.s[p.i]
@@ -221,12 +221,15 @@ loop:
 			p.dollar(&w, &b, false)
 			continue
 		case '{':
+			depth++
 			brace = true
+		case '}':
+			depth = max(0, depth-1) // in a}{1..2} the first one is text
 		case ',':
 			// {a,b} makes two words. bash also pairs the braces of {a}b,c}.
 			w.live = w.live || brace
 		case '.':
-			w.live = w.live || (brace && p.peek(1) == '.') // {a..c}
+			w.live = w.live || (depth > 0 && p.peek(1) == '.') // {a..c}
 		case '*', '?', '[':
 			b.WriteByte(globMark)
 			glob = true

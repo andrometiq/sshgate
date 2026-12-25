@@ -351,11 +351,12 @@ func kubectlOptionsRead(args []string) bool {
 }
 
 // isFedPath reports whether a file name can stand for text that the caller feeds
-// in (stdin, a pipe) instead of a file that is on the server.
+// in (stdin, a pipe) instead of a file that is on the server. A pattern can match
+// one of those (/de?/stdin).
 func isFedPath(name string) bool {
 	clean := strings.TrimPrefix(path.Clean(name), "/")
 	return clean == "-" || strings.HasPrefix(clean, "dev/") || strings.HasPrefix(clean, "proc/") ||
-		strings.Contains(name, "..")
+		strings.Contains(name, "..") || strings.IndexByte(name, globMark) >= 0
 }
 
 // serviceRule: `service NAME status` is read; everything else is write. The
@@ -400,9 +401,11 @@ func dockerRule(args []string) Kind {
 		}
 		found, verbs, ok := own.parse(verbs, true)
 		for _, o := range found {
-			// A compose file with a colon is a URL, and compose clones it.
+			// Compose clones a file that is a URL (with a colon) or begins with the
+			// name of a host (github.com/a/b).
 			if o.name == "f" || o.name == "file" {
-				ok = ok && !strings.Contains(o.value, ":") && !isFedPath(o.value)
+				dir, _, sub := strings.Cut(o.value, "/")
+				ok = ok && !strings.ContainsAny(o.value, ":#") && !isFedPath(o.value) && (!sub || dir == "." || !strings.Contains(dir, "."))
 			}
 		}
 		verb := subcommand(verbs, ok)

@@ -261,10 +261,9 @@ func sedBracket(s string, i int, d byte) int {
 }
 
 var awkOptions = options{
-	flags:      "PSVbnr",
-	values:     "Fv",
-	long:       "characters-as-bytes csv non-decimal-data posix re-interval sandbox traditional version",
-	longValues: "assign field-separator",
+	flags:  "PSVbnr",
+	values: "Fv",
+	long:   "assign characters-as-bytes csv field-separator non-decimal-data posix re-interval sandbox traditional version",
 }
 
 // awkRule: `awk` is read iff every option is on the awkOptions list and the
@@ -272,8 +271,17 @@ var awkOptions = options{
 // program from a file (-f, -E, -i, -l, -W) or write one (-o, -p, -d, -D) are
 // not listed. The program is the first operand; the words after it are files
 // and assignments. Cited as BLOCKER-4 in docs/security-readonly-bypass.md.
+//
+// Some awks skip an option word that they don't know as a whole. After -bv or
+// --assign they would take the value for the program; --assign=VALUE is one word.
 func awkRule(args []string) Kind {
 	_, operands, ok := awkOptions.parse(args, true)
+	for _, a := range args[:len(args)-len(operands)] {
+		if a == "--assign" || a == "--field-separator" ||
+			len(a) > 2 && a[0] == '-' && strings.IndexByte("-Fv", a[1]) < 0 && strings.ContainsAny(a, "Fv") {
+			return KindWrite
+		}
+	}
 	return readIf(ok && (len(operands) == 0 || !awkProgIsDangerous(operands[0])))
 }
 

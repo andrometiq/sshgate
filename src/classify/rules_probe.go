@@ -130,7 +130,7 @@ func printfRule(args []string) Kind {
 			return KindRead
 		}
 		f = strings.TrimLeft(f[i+1:], "-+ #0'*.123456789hjlLqtzZ$")
-		if strings.HasPrefix(f, "n") {
+		if f != "" && (f[0] == 'n' || f[0] == varMark || f[0] == globMark) { // "%1$#n" is %10n
 			return KindWrite
 		}
 		f = strings.TrimPrefix(f, "%")
