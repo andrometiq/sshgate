@@ -39,6 +39,7 @@ type leaseWorld struct {
 	lines    []string // that the gate got
 	requests int      // that the signer got
 	signer   func(ctx context.Context) error
+	silent   chan struct{} // if set, the gate answers the status question when it closes
 }
 
 func newLeaseWorld(t *testing.T, state string) *leaseWorld {
@@ -57,6 +58,11 @@ func (w *leaseWorld) gate(line string) (stdout, stderr []byte, exit int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.lines = append(w.lines, line)
+	if silent := w.silent; silent != nil && line == statusLine {
+		w.mu.Unlock()
+		<-silent
+		w.mu.Lock()
+	}
 	refuse := func(text string) ([]byte, []byte, int) { return nil, []byte("gate: " + text + "\n"), 77 }
 	if w.state == "v0.3" && line != "df -h" {
 		return refuse("write commands require a SSHGATE_SIG prefix")
@@ -201,6 +207,24 @@ func TestLeaseQuestionWithOneSession(t *testing.T) {
 		w.oneSession = true
 		mustRun(t, run, "df -h")
 		w.expect(t, "one session", 0, statusLine, "df -h")
+	})
+}
+
+// A gate that leaves the question open still gets the read, on the same connection,
+// and the reads that waited meanwhile don't ask it one after the other.
+func TestLeaseSilentGate(t *testing.T) {
+	t.Cleanup(sshpkg.SetStatusWait(500 * time.Millisecond))
+	forBoth(t, "off", func(t *testing.T, w *leaseWorld, run runFunc) {
+		w.silent = make(chan struct{})
+		defer close(w.silent)
+		var reads sync.WaitGroup
+		for range 4 {
+			reads.Go(func() { mustRun(t, run, "df -h") })
+		}
+		time.Sleep(250 * time.Millisecond) // all four have come
+		w.clock.Advance(time.Second)
+		reads.Wait()
+		w.expect(t, "a silent gate", 0, statusLine, "df -h", "df -h", "df -h", "df -h")
 	})
 }
 
@@ -476,7 +500,7 @@ func TestLeaseErrorTexts(t *testing.T) {
 		return fmt.Errorf("approval: %w", &approvalwire.WireError{Code: coded.Code, Message: err.Error()})
 	}
 	for want, err := range map[string]error{
-		"the signer does not answer. Writes are off too.":             errors.New("sign: signer unreachable"),
+		"the signer does not answer. Writes are off too.":                                                      errors.New("sign: signer unreachable"),
 		"this login may not use the signer's socket: the user must add it to the group sshgatesigner.":         fmt.Errorf("x: %w", sign.ErrSignerPermission),
 		"the signer no longer accepts this machine.":                                                           wire(&approvalplan.CodeError{Code: approvalplan.CodeNotFound}),
 		"the user stopped reads at the signer.":                                                                wire(approvalplan.RefuseReadsStopped()),

@@ -99,11 +99,11 @@ test('the clients page shows every machine as text and offers a revoke only for 
 test('the confirm text names the machine and what ends', async () => {
   const p = await page([client('bob-laptop', {open_requests: 3}), client('one', {open_requests: 1}), client('none'), client('alice', {open_requests: 2, policy_requester: true})]);
   const text = async (row) => { await p.button(row).listeners.click(); return p.nodes.get('revoke-summary').textContent; };
-  assert.equal(await text(0), "Revoke bob-laptop? It is locked out at once and its 3 open requests end. This can't be undone.");
+  assert.equal(await text(0), "Revoke bob-laptop? It is locked out at once and its 3 open requests end. Its reads end within 15 minutes on servers with the read lease on; elsewhere, remove its key line there. This can't be undone.");
   assert.equal(p.nodes.get('revoke-panel').hidden, false);
-  assert.equal(await text(1), "Revoke one? It is locked out at once and its 1 open request ends. This can't be undone.");
-  assert.equal(await text(2), "Revoke none? It is locked out at once. This can't be undone.");
-  assert.equal(await text(3), "Revoke alice? It is locked out at once and its 2 open requests end. This can't be undone. Policy requests end for good: only this client can make them.");
+  assert.equal(await text(1), "Revoke one? It is locked out at once and its 1 open request ends. Its reads end within 15 minutes on servers with the read lease on; elsewhere, remove its key line there. This can't be undone.");
+  assert.equal(await text(2), "Revoke none? It is locked out at once. Its reads end within 15 minutes on servers with the read lease on; elsewhere, remove its key line there. This can't be undone.");
+  assert.equal(await text(3), "Revoke alice? It is locked out at once and its 2 open requests end. Its reads end within 15 minutes on servers with the read lease on; elsewhere, remove its key line there. This can't be undone. Policy requests end for good: only this client can make them.");
   assert.equal(p.posts.length, 0);
 });
 

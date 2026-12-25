@@ -260,6 +260,9 @@ func TestLeasePubFile(t *testing.T) {
 	}
 	damaged("group can write", func(t *testing.T) { server.setKeys(t, good, 0o664) })
 	damaged("others can write", func(t *testing.T) { server.setKeys(t, good, 0o646) })
+	if os.Geteuid() != 0 {
+		damaged("the account can't read it", func(t *testing.T) { server.setKeys(t, good, 0o000) })
+	}
 	damaged("directory", func(t *testing.T) { _ = os.Mkdir(path, 0o755) })
 	damaged("dangling link", func(t *testing.T) { _ = os.Symlink("nowhere", path) })
 	t.Run("absent", func(t *testing.T) {
@@ -335,6 +338,14 @@ func TestLeaseCut(t *testing.T) {
 		}
 		runs(t, issued(server, now-20, now-30))
 		runs(t, issued(server, now-60, 0))
+	})
+	t.Run("a pipe in its place", func(t *testing.T) {
+		server := newLeaseServer(t)
+		if err := syscall.Mkfifo(filepath.Join(server.dir, "lease.cut"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runs(t, issued(server, now-20, now-30))
+		server.wantRefused(t, issued(server, now-60, 0), sigwire.GateDenyLeaseCut, "lease:refused")
 	})
 	t.Run("no lock", func(t *testing.T) {
 		server := newLeaseServer(t)

@@ -878,7 +878,8 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     last new key, to the server, and the gate then refuses all leases from before
     it. That happens at the next read of another machine there with a new lease, or
     at `sshgate servers check`. Where nobody else reads, the old lease works until
-    it ends. A read that runs goes on until its own lease ends.
+    it ends. A read that runs goes on until its own lease ends. Of two revokes in
+    the same second, the second doesn't cut off a lease given between them.
   - **Repeating a command.** Whoever has a key line for the account and sees
     another machine's line can run exactly that command again until that lease ends,
     and nothing else. On a server without the read jail, any read of the account can

@@ -1137,10 +1137,11 @@ Reads need no lease from the next command on. `lease.cut` and `lease.cut.lock` m
 1. **Hosted signer: revoke the machine** on the page "Clients". It gets no new lease.
    (For a machine that you keep, a new key with `--rotate-client` cuts the old one off in
    the same way.) **Local signer:** if the machine is only misused, tap "Stop reads" in
-   `/live`; that stops the reads of every program that uses this signer. If the laptop
+   `/live`: no program that uses this signer gets a new lease, and those already out end
+   within 15 minutes. If the laptop
    with the signer itself is stolen, the thief has its keys. Then remove its key lines
    and replace `gate.pub` and `lease.pub` on every server, over your own login.
-2. **Run `sshgate servers check` on another machine.** It reads every server once, and
+2. **Hosted signer: run `sshgate servers check` on another machine.** It reads every server once, and
    that read brings the time of the revoke with it. From then on these servers refuse every
    lease from before it. A server that nobody reads keeps accepting the stolen machine's
    last lease until it ends, 15 minutes at most. A read that is already running also goes
@@ -1163,8 +1164,9 @@ Reads need no lease from the next command on. `lease.cut` and `lease.cut.lock` m
   ends by itself after about 20 minutes at most. To end it now, delete the file over your
   own login, as the account: `rm ~/.sshgate-gate/lease.cut`. Leases from before the last real
   revoke then count again until the next read with a new one, or until they end.
-- **"this server's lease.pub is damaged, or others can write it":** the file must hold 1 to
-  4 lines of 64 lowercase hex characters, and only its owner may write it (`chmod 644`).
+- **"this server's lease.pub is damaged, its account can't read it, or others can write
+  it":** the file must hold 1 to 4 lines of 64 lowercase hex characters, the account must be
+  able to read it, and only its owner may write it (`chmod 644`).
 - **The gate can't go back to an older one** while `lease.pub` is there: the update is
   refused. Turn the lease off first.
 - **Backup:** `lease.key` is beside `gate.key` on a local signer

@@ -157,7 +157,7 @@ The commands run on the server as the service account, and the service may go on
 - The owner must be an operator: for a shared machine, the person responsible for it. The owner can't be changed later.
 - A name can't be the name of an operator, an admin or another machine, in upper or lower case, and can never be used again.
 - `--rotate-client` stops the old key at once. The machine's open requests stay and work with the new key. For a stolen machine that isn't enough: revoke it, which also ends its requests.
-- **To revoke a machine,** open the page "Clients" (`/clients.html`) as any operator or admin, not only as its owner. It always needs a fresh code or passkey. The machine is locked out at once, its open requests end within seconds, and it can't be undone: a machine that comes back gets a new name. Signatures it already holds work until they end, at most 330 seconds. Revoking the first machine also ends permanent-policy requests on this server for good.
+- **To revoke a machine,** open the page "Clients" (`/clients.html`) as any operator or admin, not only as its owner. It always needs a fresh code or passkey. The machine is locked out at once and its open requests end within seconds. Its reads end within 15 minutes on servers with the read lease on; elsewhere, remove its key line there. It can't be undone: a machine that comes back gets a new name. Signatures it already holds work until they end, at most 330 seconds. Revoking the first machine also ends permanent-policy requests on this server for good.
 - Start-up warns when a machine's owner leaves too few operators to approve its requests.
 - Each added machine makes every share of stored rows smaller (`--approval-max-full-rows` and `--approval-max-rows`). Older request details can be shed sooner. If a machine reaches its share of `--approval-max-rows`, its submits answer `queue_full` and the server log says `no share left`; raise `--approval-max-rows` or set `--approval-max-age`.
 
@@ -172,7 +172,7 @@ test -s new.key && sudo install -m 0600 -o sshgatesigner -g sshgatesigner new.ke
 
 Don't redirect onto the key file itself: that empties it before the command runs. Don't use `ssh -t`: it mixes the messages into the file. If `sudo` on the server asks for a password, run the command there and carry the key over yourself.
 
-While a machine still sends an old or revoked key, its MCP only reports that the signer can't be reached. The local signer's log says why, at most once a minute: `the hosted signer refused this machine's key (401): put the new one in KEYFILE, restart.`
+While a machine still sends an old or revoked key, its MCP only reports that the signer can't be reached, or, for a read that needs a lease, that the signer no longer accepts this machine. The local signer's log says why, at most once a minute: `the hosted signer refused this machine's key (401): put the new one in KEYFILE, restart.`
 
 **Machines that share one key.** Before this version every machine used `api-key.txt`. After the upgrade they still work, but they count as one machine with one owner, so the other people can approve their own requests. To separate three machines:
 

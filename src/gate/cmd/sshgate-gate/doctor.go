@@ -490,6 +490,7 @@ func printReport(d doctorReport, asJSON bool) error {
 	fmt.Printf("pin:                   %s\n", pin)
 	fmt.Printf("attempt:               %s\n", d.Features.Now.Route)
 	fmt.Printf("reads:                 %s\n", d.Reads)
+	fmt.Printf("read lease:            %s\n", readLeaseStatus().State)
 	fmt.Printf("label:                 %s\n", d.Label)
 	fmt.Printf("rehearsal:             %s\n", rehearsal)
 	if d.Pin.Requested {
