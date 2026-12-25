@@ -352,11 +352,22 @@ func kubectlOptionsRead(args []string) bool {
 	return true
 }
 
+// homeAsRoot returns name with / for a home or current folder in front of it: that
+// is what it is for some service accounts.
+func homeAsRoot(name string) string {
+	for _, home := range []string{"~/", string(varMark) + "HOME/", string(varMark) + "PWD/"} {
+		if rest, ok := strings.CutPrefix(name, home); ok {
+			return "/" + rest
+		}
+	}
+	return name
+}
+
 // isFedPath reports whether a file name can stand for text that the caller feeds
 // in (stdin, a pipe) instead of a file that is on the server. A pattern can match
 // one of those (/de?/stdin).
 func isFedPath(name string) bool {
-	clean := strings.TrimPrefix(path.Clean(name), "/")
+	clean := strings.TrimPrefix(path.Clean(homeAsRoot(name)), "/")
 	return clean == "-" || strings.HasPrefix(clean, "dev/") || strings.HasPrefix(clean, "proc/") ||
 		strings.Contains(name, "..") || strings.IndexByte(name, globMark) >= 0
 }
