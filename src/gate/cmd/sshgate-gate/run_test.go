@@ -497,6 +497,34 @@ func TestRunWriteDenial(t *testing.T) {
 		}
 	})
 
+	t.Run("the refusal says why and what to do, and holds nothing to run", func(t *testing.T) {
+		dir := t.TempDir()
+		pub, _ := genKey(t)
+		seedPub(t, dir, pub, 0o644)
+		withGateDir(t, dir)
+		const first, help = "gate: write commands require a SSHGATE_SIG prefix\n", "gate: " + sigwire.GateWriteHelp + "\n"
+		for command, why := range map[string]string{
+			"uptime; systemctl restart nginx":      " It counts as a change because: segment 2 `systemctl restart nginx`: the `systemctl` form is a write (a write flag/subcommand, not a recognized read)",
+			"echo x > /tmp/f":                      " It counts as a change because: writes to a file (redirect >). If you meant a read, drop the redirect or send it to /dev/null / a pipe",
+			"touch \x1b[2J\u202e\r":                " It counts as a change because: segment 1 `touch ?[2J?`: `touch` is not a recognized read utility",
+			"touch " + strings.Repeat("a", 20_000): " It counts as a change because: segment 1 `touch " + strings.Repeat("a", 114) + "...`: `touch` is not a recognized read utility",
+			"   ":                                  "",
+		} {
+			code, out, stderr := runWith(t, command)
+			if want := first + "gate: nothing ran." + why + "\n" + help; code != exitNoPermVal || out != "" || stderr != want {
+				t.Errorf("MUTATION-EFFECT ask-gate-text\n%.60q: exit %d, printed %q\n%s\nwant\n%s", command, code, out, stderr, want)
+			}
+		}
+		// On a read-only server no signature helps, so nothing sends the agent to one.
+		withGateDir(t, t.TempDir())
+		for _, command := range []string{"touch f", "SSHGATE_SIG:a:b"} {
+			code, _, stderr := runWith(t, command)
+			if code != exitNoPermVal || !strings.HasPrefix(stderr, "gate: no signing key configured") || !strings.HasSuffix(stderr, "\ngate: "+sigwire.GateReadOnlyHelp+"\n") || strings.Contains(stderr, "sshgate sign") {
+				t.Errorf("%q: exit %d, printed %q", command, code, stderr)
+			}
+		}
+	})
+
 	t.Run("unsigned KindUnknown inner is denied as write (77)", func(t *testing.T) {
 		dir := t.TempDir()
 		pub, _ := genKey(t)

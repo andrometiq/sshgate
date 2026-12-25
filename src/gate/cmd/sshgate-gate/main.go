@@ -80,6 +80,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -276,6 +277,7 @@ func run() (code int) {
 	if keys == nil {
 		if signed {
 			logf("no signing key configured; signed commands cannot be verified")
+			logf("%s", sigwire.GateReadOnlyHelp)
 			// A signed command on a read-only host is a denial: classify it
 			// as a write (it was elevated) so it is logged from `writes` up.
 			auditNoExec(audit, raw, "write", "denied", exitNoPermVal)
@@ -289,6 +291,7 @@ func run() (code int) {
 		// KindWrite or KindUnknown (empty/whitespace already handled
 		// upstream — anything else unknown falls through as write).
 		logf("no signing key configured (read-only install — re-run /sshgate:setup to add a signer)")
+		logf("%s", sigwire.GateReadOnlyHelp)
 		auditNoExec(audit, raw, "write", "denied", exitNoPermVal)
 		return exitNoPermVal
 	}
@@ -397,7 +400,9 @@ func run() (code int) {
 		// empty/whitespace cmd is the only KindUnknown that can reach
 		// here, and we treat that as denied too).
 		if !signed {
-			logf("write commands require a SSHGATE_SIG prefix")
+			logf("write commands require a SSHGATE_SIG prefix") // older clients look for this line
+			logf("nothing ran.%s", writeReason(innerCmd))
+			logf("%s", sigwire.GateWriteHelp)
 			auditNoExec(audit, innerCmd, "write", "denied", exitNoPermVal)
 			return exitNoPermVal
 		}
@@ -408,6 +413,28 @@ func run() (code int) {
 		auditNoExec(audit, innerCmd, "write", "denied", exitGeneric)
 		return exitGeneric
 	}
+}
+
+// writeReason says why command counts as a change, on one line.
+func writeReason(command string) string {
+	_, why := classify.Explain(command)
+	short := func(s string) string {
+		s = strings.Map(func(r rune) rune {
+			if !strconv.IsPrint(r) {
+				return '?'
+			}
+			return r
+		}, s)
+		if runes := []rune(s); len(runes) > 120 {
+			return string(runes[:120]) + "..."
+		}
+		return s
+	}
+	why.SegText, why.Head = short(why.SegText), short(why.Head)
+	if text := why.String(); text != "" {
+		return " It counts as a change because: " + text
+	}
+	return ""
 }
 
 // restoreDefaultTermination gives the signed admin verbs back the default

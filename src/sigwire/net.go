@@ -66,6 +66,13 @@ const (
 	GateLeaseEnded       = "read stopped: its lease ended; run long jobs as an approved write into a file and read that"
 )
 
+// What the gate prints after the refusal of a change. It names no server and no
+// complete command: a hostile server could print one too, and an agent would run it.
+const (
+	GateWriteHelp    = "a simpler read may run without approval. A person must approve a change: see sshgate sign --help, or use request_signature of the signer's MCP. Neither there? Ask the user. Don't reword or split the change"
+	GateReadOnlyHelp = "this server runs no changes, and no signature helps. Tell the user"
+)
+
 // SignerNetUnsupported prefixes a signer's refusal of a sign request that
 // asks for network.
 const SignerNetUnsupported = "net_unsupported:"
