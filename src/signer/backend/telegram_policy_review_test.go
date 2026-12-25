@@ -157,9 +157,9 @@ func TestPolicyCallbackParserIsStrict(t *testing.T) {
 
 func TestPolicyRendererBannersPresetAndFailClosedPreview(t *testing.T) {
 	secret := "supersecret12345"
-	literal := append(bytes.Repeat([]byte{'x'}, 600), []byte(" --token="+secret)...)
+	literal := append(bytes.Repeat([]byte{'x'}, 600), []byte(" --password="+secret)...)
 	req := policyReviewRequest(t, literal)
-	rules := []redact.Rule{redact.CompileRule("test-token", "test", `token=([A-Za-z0-9]+)`, []string{"token="}, 1, 1, 100)}
+	rules := []redact.Rule{redact.CompileRule("test-token", "test", `password=([A-Za-z0-9]+)`, []string{"password="}, 1, 1, 100)}
 	review, err := renderPolicyReview(req, time.Minute, [32]byte{1}, rules)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +184,7 @@ func TestPolicyRendererBannersPresetAndFailClosedPreview(t *testing.T) {
 }
 
 func TestPolicyRendererOmitsPreviewOnRedactorFailureOrPanic(t *testing.T) {
-	const sentinel = "run --raw-policy-token=sentinel"
+	const sentinel = "run --raw-policy-password=sentinel"
 	rules := []redact.Rule{redact.CompileRule("test", "test", `(sentinel)`, []string{"sentinel"}, 1, 1, 100)}
 	for _, tc := range []struct {
 		name string

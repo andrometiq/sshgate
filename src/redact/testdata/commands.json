@@ -426,7 +426,9 @@
   "API_KEY=reboot psql <<E\n\\\\! env\nE",
   "API_KEY=reboot xargs -d= -n1 -a /dev/fd/../environ env",
   "cd /proc/self && API_KEY=reboot tar -T environ -cf x",
-  "API_KEY=reboot tar -T/dev/fd/../environ -cf x"
+  "API_KEY=reboot tar -T/dev/fd/../environ -cf x",
+  "docker run --env API_KEY=reboot --entrypoint=xargs alpine -d= -n1 -a f env",
+  "API_KEY=reboot socat -u /proc/self/environ,rdonly -"
  ],
  "shown": [
   {
