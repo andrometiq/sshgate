@@ -78,7 +78,7 @@ var (
 	// Behind these the next word is code.
 	codeOption = regexp.MustCompile(`^(?:-(?:[^-].*)?[cEer]|--?(?:command|eval|exec))$`)
 	// A word that is no code for any program. These programs run no word at all, but for "system <command>" of mysql.
-	plainWord   = regexp.MustCompile(`^(?:\w+=)?(?:[a-z][\w+.-]*://[\w./:=@%+,~?-]*|[\w./:=@%+,~-]*)$`) // a "?" only in a URL
+	plainWord   = regexp.MustCompile(`^(?:\w+=[a-z][\w+.-]*://[\w./:=@%+,~?-]*|[\w./:=@%+,~-]*)$`) // a "?" only in NAME=URL
 	runsNothing = []string{"curl", "mariadb", "mariadb-dump", "mysql", "mysqladmin", "mysqldump", "pg_dump", "pg_restore", "psql"}
 	mayRun      = regexp.MustCompile(`(?i)\||\bsystem\s`)
 	// These run what they read, which can be the value itself, or need only plain words for code.

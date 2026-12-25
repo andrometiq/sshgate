@@ -495,7 +495,8 @@
   "docker run --env API_KEY=markprog2026 -ePERL5OPT=-d y shasum f",
   "API_KEY=markprog2026 gxargs -a f env",
   "API_KEY=markprog2026 x86_64-linux-gnu-perl -e exec+x",
-  "API_KEY=markprog2026 watch '/usr/bin/per?' x"
+  "API_KEY=markprog2026 watch '/usr/bin/per?' x",
+  "API_KEY=markprog2026 watch 'a://../../usr/bin/per?' x"
  ],
  "shown": [
   {
