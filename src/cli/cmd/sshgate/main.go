@@ -1,5 +1,6 @@
-// Command sshgate is the HUMAN-ONLY provisioning CLI (but for "lease", which
-// changes nothing). It is deliberately
+// Command sshgate is the HUMAN-ONLY provisioning CLI. Agents may run only "lease",
+// "sign", "pickup" and "cancel": they ask the signer, and a person decides about
+// each change. The rest is deliberately
 // kept OUT of the agent/MCP surface so an AI agent can never expand its own
 // reach by onboarding new machines: only a human at a terminal runs it.
 //
@@ -63,6 +64,12 @@ func run(args []string) int {
 		return runServers(args[1:])
 	case "lease":
 		return runLease(args[1:])
+	case "sign":
+		return runSign(args[1:])
+	case "pickup":
+		return runPickup(args[1:])
+	case "cancel":
+		return runCancel(args[1:])
 	case "xfer-register":
 		return runXferRegister(args[1:])
 	case "xfer-rotate":
@@ -80,9 +87,10 @@ func run(args []string) int {
 }
 
 func usage(w *os.File) {
-	fmt.Fprint(w, `sshgate — human-only SSHGate provisioning CLI
+	fmt.Fprint(w, `sshgate — SSHGate on the command line
 
-Usage:
+For people only (an agent asks its user to run these):
+
   sshgate pubkey
         Print SSHGate's dedicated public-key line (generating the keypair if
         absent). Paste this line into the target server's
@@ -120,10 +128,6 @@ Usage:
         --add: accept this signer beside the one that the server has.
         --replace: accept only this signer, also if lease.pub is damaged.
 
-  sshgate lease <server> '<command>'
-        For agents and scripts that use plain ssh: print the line that runs one
-        read on a server that wants a lease for it. More: sshgate lease --help
-
   sshgate revoke <alias>
         PRINT-ONLY out-of-band de-provision plan for <alias>. Connects to nothing
         and changes nothing (no remote edit, no registry write, no signer call):
@@ -156,6 +160,23 @@ Usage:
   sshgate xfer-status [<alias>]
         Show transfer readiness per server: tier, keys-on-host (best-effort),
         and fingerprint.
+
+For agents and scripts that use plain ssh:
+
+  sshgate sign web-1 --reason 'load new config' 'systemctl restart nginx' -- ssh web-1
+        Ask for one change on the server web-1, wait until a person approves it,
+        and run it over ssh. Without the approval ssh never starts.
+        More, also about the next two: sshgate sign --help
+
+  sshgate pickup <ticket> -- ssh <host>
+        Go on with a request that was cut off.
+
+  sshgate cancel <ticket>
+        Take a request back.
+
+  sshgate lease <server> '<command>'
+        Print the line that runs one read on a server that wants a lease for it.
+        More: sshgate lease --help
 
   sshgate help
         Show this help.
