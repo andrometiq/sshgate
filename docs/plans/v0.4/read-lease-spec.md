@@ -5,7 +5,7 @@
 2. Today it can read for as long as its key line stays on the server, whatever the signer says.
 3. **How:** each read carries a signed pass (a "lease"), good for 15 minutes on one server account. The gate checks it on every
    command. Your signer hands passes out by itself, without a tap, as long as the machine is allowed.
-4. **Plain ssh without the MCP still works:** `ssh ... deploy@web-1 "$(sshgate lease web-1 'df -h')"`.
+4. **Plain ssh without the MCP still works:** `ssh web-1 "$(sshgate lease web-1 'df -h')"`, after one block in `~/.ssh/config`.
 5. **Day to day you do nothing extra.** But when the signer is down, reads stop: after up to 15 minutes for a session that was
    just reading, at once for a new session and for plain ssh.
 6. One read can run for at most 15 minutes (`journalctl -f` then ends). Longer jobs need an approved write.
@@ -75,11 +75,18 @@ Payload: `{"v":1,"host":"SHA256:...","user":"deploy","by":"laptop","pub":"...","
 | `sshgate` CLI | The same client. Almost everything that it sends is a probe, which needs no lease (§6). |
 | `sshgate xfer-status` | Today it runs `ls` over an SSH path of its own (`src/mcp/tools/provision.go:1095`). It moves to the shared client. Without a listing, also after a refusal, it prints `unknown`, not `no`. |
 | Transfers, update, revoke, key set change | Signed. No lease. |
-| Plain ssh | `ssh -i ~/.config/sshgate/ssh/sshgate_ed25519 deploy@web-1 "$(sshgate lease web-1 'df -h')"` |
+| Plain ssh | `ssh web-1 "$(sshgate lease web-1 'df -h')"` |
 
 `sshgate lease <server> '<command>'` prints the whole line to send. If it gets no lease it prints the command alone, says why on
 stderr and exits 1; the gate then refuses with its own text. (Printing nothing would be worse: an empty command answers
-`SSHGATE_OK`.) It needs the `sshgate` program and a signer that this machine may ask: the local daemon, or a daemon that
+`SSHGATE_OK`.) A command that needs no lease is printed alone too, with exit 0 and without asking the signer. Line breaks at the
+command's end are dropped, as `$(...)` drops them and the lease is for the exact line.
+- **For plain ssh the user sets up one block per server** in `~/.ssh/config`: address, account, SSHGate's key, `IdentitiesOnly yes`.
+  Without that word ssh may log in with another key, past the gate. So `ssh web-1` alone must answer `SSHGATE_OK` first. The usage
+  text of `sshgate lease` says both; the gate's refusal sends agents there.
+- **A refusal is told in words,** with "tell the user" at the end, and never with a line that an agent could paste.
+
+It needs the `sshgate` program and a signer that this machine may ask: the local daemon, or a daemon that
 forwards with the machine's hosted key.
 
 **In the gate:** the prefix is cut off right after the command is read (`main.go:194`), before the empty probe and the log. The rest
@@ -147,9 +154,10 @@ Opt-in per server. It can't be the default: a read-only installation may have no
 
 - `SSHGATE_KEYSET_STATUS` gets one more field: `"lease":{"state":"off|on|damaged","keys":["<key id>"]}`. Clients ignore unknown
   fields there (`src/mcp/tools/keyset_ceremony.go:360`).
-- `sshgate servers check` already asks every server for this status. It gets one more word per server: off, on, damaged, or **on
-  with a key that is not this signer's**. It no longer skips read-only servers (`src/mcp/tools/server_enroll.go:967`). Where the
-  lease is on, it also does one leased read.
+- `sshgate servers check` already asks every server for this status. Under each server it gets one more line: off, on, damaged, or **on
+  with a key that is not this signer's**. It no longer skips read-only servers. Where the lease is on, it also does one leased read
+  and says why that failed. A gate from before the lease counts as off, no usable answer as `unknown`. The exit code is 1 if the
+  lease is damaged or unknown, or the read failed.
 - `sshgate servers lease off web-1`: an approved write, or the line to paste.
 - `sshgate add` ends with one line that says how to turn it on. It does not turn it on.
 - A gate update keeps the file. An update to a gate that doesn't know leases is refused while `lease.pub` exists, also a damaged

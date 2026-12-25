@@ -1,4 +1,5 @@
-// Command sshgate is the HUMAN-ONLY provisioning CLI. It is deliberately
+// Command sshgate is the HUMAN-ONLY provisioning CLI (but for "lease", which
+// changes nothing). It is deliberately
 // kept OUT of the agent/MCP surface so an AI agent can never expand its own
 // reach by onboarding new machines: only a human at a terminal runs it.
 //
@@ -60,6 +61,8 @@ func run(args []string) int {
 		return runKeyset(args[1:])
 	case "servers":
 		return runServers(args[1:])
+	case "lease":
+		return runLease(args[1:])
 	case "xfer-register":
 		return runXferRegister(args[1:])
 	case "xfer-rotate":
@@ -106,7 +109,12 @@ Usage:
         host keys on the card with each server's own console.
 
   sshgate servers check [name...]
-        Show whether the servers are on the signer's list. Asks for no approval.
+        Show whether the servers are on the signer's list, and whether their reads
+        need a lease. Asks for no approval.
+
+  sshgate lease <server> '<command>'
+        For agents and scripts that use plain ssh: print the line that runs one
+        read on a server that wants a lease for it. More: sshgate lease --help
 
   sshgate revoke <alias>
         PRINT-ONLY out-of-band de-provision plan for <alias>. Connects to nothing
