@@ -428,7 +428,8 @@
   "cd /proc/self && API_KEY=reboot tar -T environ -cf x",
   "API_KEY=reboot tar -T/dev/fd/../environ -cf x",
   "docker run --env API_KEY=reboot --entrypoint=xargs alpine -d= -n1 -a f env",
-  "API_KEY=reboot socat -u /proc/self/environ,rdonly -"
+  "API_KEY=reboot socat -u /proc/self/environ,rdonly -",
+  "API_KEY=reboot nice env -Sxargs -d= -n1 -a f env"
  ],
  "shown": [
   {

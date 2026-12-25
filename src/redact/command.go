@@ -83,7 +83,7 @@ var (
 	runsNothing = []string{"curl", "mariadb", "mariadb-dump", "mysql", "mysqladmin", "mysqldump", "pg_dump", "pg_restore", "psql"}
 	mayRun      = regexp.MustCompile(`(?i)\||\bsystem\s`)
 	// These run what they read, and with the last one that can be the value itself.
-	runsInput = regexp.MustCompile(`(?:^|[/=])(?:parallel|xargs)$|environ(?:$|\W)`)
+	runsInput = regexp.MustCompile(`(?:parallel|xargs)$|environ(?:$|\W)`)
 	name      = regexp.MustCompile(`\w+`)
 )
 

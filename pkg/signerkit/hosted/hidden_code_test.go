@@ -1,6 +1,7 @@
 package hosted
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
@@ -74,6 +76,15 @@ func TestHostedSignerRefusesHiddenCode(t *testing.T) {
 		}
 		s.machineSubmitLimit.windows = nil // more cases than a client may send in a minute
 		response := approvalHTTPRequest(s, http.MethodPost, "/v1/sign", body)
+		if response.Code == http.StatusAccepted { // there are more cases than the queue holds
+			var accepted signAcceptedResponse
+			if err := json.Unmarshal(response.Body.Bytes(), &accepted); err != nil {
+				t.Fatal(err)
+			}
+			if done, _, err := db.CancelLegacy(context.Background(), accepted.RequestID, time.Now(), "test"); !done || err != nil {
+				t.Fatalf("cancel: %v %v", done, err)
+			}
+		}
 		stored, err := json.Marshal(commands)
 		if err != nil {
 			t.Fatal(err)
