@@ -1,0 +1,381 @@
+[
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-stop-not-first",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "append(first, v.Headlines...)",
+    "new": "append(v.Headlines, first...)",
+    "red": [
+      {
+        "test": "TestCheckOnTheCard",
+        "markers": [
+          "check-lines-not-first"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-nothing-above-the-buttons",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "if last != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestCheckOnTheCard",
+        "markers": [
+          "check-not-above-the-buttons"
+        ]
+      },
+      {
+        "test": "TestVerdict",
+        "markers": [
+          "advice-not-above-the-buttons"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-no-advice-is-silent",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "return LabelAIAdvice + \": unavailable.\"",
+    "new": "return \"\"",
+    "red": [
+      {
+        "test": "TestVerdict",
+        "markers": [
+          "advice-not-above-the-buttons"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-hidden-part-not-said",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "if hidden {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestCheckOnTheCard",
+        "markers": [
+          "check-lines-not-first"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-fifth-stop-keeps-the-grant",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "ended := approvalplan.GrantCheck{State: c.State, Number: c.Number}.EndsGrant()",
+    "new": "ended := false",
+    "red": [
+      {
+        "test": "TestCheckOnTheCard",
+        "markers": [
+          "check-lines-not-first"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-instructions-cut-without-a-mark",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "text = cut + \" [cut]\"",
+    "new": "text = cut",
+    "red": [
+      {
+        "test": "TestLongInstructionsAreCutOnACard",
+        "markers": [
+          "instructions-cut-without-a-mark"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-mismatch-softened",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "out[0] = \"Reason and commands DON'T MATCH\" + see",
+    "new": "out[0] = \"Reason and commands match only in part\" + see",
+    "red": [
+      {
+        "test": "TestVerdict",
+        "markers": [
+          "verdict-line-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-broken-not-said",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "out = append(out, \"The commands BREAK the standing instructions\"+see)",
+    "new": "",
+    "red": [
+      {
+        "test": "TestVerdict",
+        "markers": [
+          "verdict-line-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-unseen-not-said",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "if r.Hidden {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestVerdict",
+        "markers": [
+          "verdict-line-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-no-place-not-said",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "out = []string{lineNoPlace}",
+    "new": "out = nil",
+    "red": [
+      {
+        "test": "TestVerdict",
+        "markers": [
+          "place-line-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-places-dropped",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/telegram.go",
+    "old": "for _, place := range a.Where {",
+    "new": "for _, place := range a.Where[:0] {",
+    "red": [
+      {
+        "test": "TestVerdict",
+        "markers": [
+          "place-line-wrong"
+        ]
+      },
+      {
+        "test": "TestPlacesCannotForge",
+        "markers": [
+          "model-text-raw"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-quote-raw",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "NeutralizeText(m.Quote)",
+    "new": "m.Quote",
+    "red": [
+      {
+        "test": "TestPlacesCannotForge",
+        "markers": [
+          "model-text-raw"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-no-room-for-a-stop",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "checkBytes  = 780",
+    "new": "checkBytes  = 0",
+    "red": [
+      {
+        "test": "TestAdviceFitsItsRoom",
+        "markers": [
+          "advice-over-its-room"
+        ]
+      },
+      {
+        "test": "TestLargestCheckedCard",
+        "markers": [
+          "checked-card-too-large"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-grant-shortens-instructions",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "Text: renderDisplay(d)",
+    "new": "Text: chunkDisplay(renderDisplay(d), quotedInstructionsBytes)[0]",
+    "red": [
+      {
+        "test": "TestInstructionsAreWholeOnTheGrantsCard",
+        "markers": [
+          "instructions-not-whole"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-unchecked-grant-is-silent",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/hosted.go",
+    "old": "if s.Grant.Instructions == nil {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestGrantWithoutInstructionsSaysSo",
+        "markers": [
+          "unchecked-grant-not-named"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-replaced-check-is-silent",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/check.go",
+    "old": "if a.ReplacesChecked && ",
+    "new": "if false && ",
+    "red": [
+      {
+        "test": "TestGrantWithoutInstructionsSaysSo",
+        "markers": [
+          "unchecked-grant-not-named"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-instructions-may-hide",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/snapshot.go",
+    "old": " || snap.Grant != nil && snap.Grant.Instructions != nil {",
+    "new": " {",
+    "red": [
+      {
+        "test": "TestInstructionsHideNothing",
+        "markers": [
+          "hidden-next-to-instructions"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-listed-command-may-hide",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/ask.go",
+    "old": "append([]Display{*g.Instructions}, g.Commands...)",
+    "new": "[]Display{*g.Instructions}",
+    "red": [
+      {
+        "test": "TestInstructionsHideNothing",
+        "markers": [
+          "hidden-next-to-instructions"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  },
+  {
+    "id": "P-CHK-CARD",
+    "name": "card-hidden-only-from-the-ai",
+    "package": "./src/approvalreview",
+    "file": "src/approvalreview/snapshot.go",
+    "old": "check = redact.ProviderSpans",
+    "new": "check = redact.PlainSpans",
+    "red": [
+      {
+        "test": "TestInstructionsHideNothing",
+        "markers": [
+          "hidden-next-to-instructions"
+        ]
+      }
+    ],
+    "green": [
+      "TestDecisionCardStates"
+    ]
+  }
+]
