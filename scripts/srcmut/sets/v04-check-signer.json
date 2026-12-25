@@ -1,0 +1,515 @@
+[
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-ended-grant-clears",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "Live: holds && e.projections.grants[key] != nil",
+    "new": "Live: holds",
+    "red": [
+      {
+        "test": "TestClearAnswerAfterAnEnd/new_grant",
+        "markers": [
+          "signed-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestClearAnswerAfterAnEnd/cancel"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-expired-grant-clears",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "(*ap.GrantRef, error) {\n\te.expireGrantsLocked(now)\n",
+    "new": "(*ap.GrantRef, error) {\n",
+    "red": [
+      {
+        "test": "TestClearAnswerAfterAnEnd/end_of_the_grant",
+        "markers": [
+          "signed-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestClearAnswerAfterAnEnd/cancel"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-instructions-from-the-request",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/assist.go",
+    "old": "instructionsOf(&ap.GrantRef{Record: *grant})",
+    "new": "func() string { _ = grant; return rec.Payload.Plan.Rationale }()",
+    "red": [
+      {
+        "test": "TestCheckEveryAnswer/clear",
+        "markers": [
+          "wrong-instructions"
+        ]
+      }
+    ],
+    "green": [
+      "TestPlainGrantAsksNoAI"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-plain-grant-asks",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/assist.go",
+    "old": "case rec.Header.Decision != nil:",
+    "new": "case false:",
+    "red": [
+      {
+        "test": "TestPlainGrantAsksNoAI",
+        "markers": [
+          "plain-grant-calls-provider"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/clear"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-unredacted-call",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/assist.go",
+    "old": "\tif inputErr != nil {\n\t\tassessor = nil\n",
+    "new": "\tif inputErr != nil {\n",
+    "red": [
+      {
+        "test": "TestCheckWithoutACall/redaction_fails",
+        "markers": [
+          "call-without-redaction"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/clear"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-time-of-a-card",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/assist.go",
+    "old": "assessor, input, rec.Header.AssistDeadline,",
+    "new": "assessor, input, rec.Header.CreatedAt.Add(e.config.AssistTimeout),",
+    "red": [
+      {
+        "test": "TestCheckWaitsForItsDeadline",
+        "markers": [
+          "check-cut-short"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/clear"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-takes-the-cards-place",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/assist.go",
+    "old": "pool = e.config.CheckPool\n",
+    "new": "pool = e.config.AssistPool\n",
+    "red": [
+      {
+        "test": "TestCheckPlaces",
+        "markers": [
+          "check-without-place"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/clear"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-busy-loses-the-check",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "e.config.CheckPool != nil && e.config.CheckPool.Full()",
+    "new": "false",
+    "red": [
+      {
+        "test": "TestCheckPlaces",
+        "markers": [
+          "busy-check-stored"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/clear"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-instructions-without-provider",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "g.Instructions != \"\" && e.config.CheckInput == nil",
+    "new": "false",
+    "red": [
+      {
+        "test": "TestInstructionsNeedAProvider",
+        "markers": [
+          "instructions-without-provider"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/clear"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-tally-not-given",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "\tin.Tally = e.projections.tallyOf(before)\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestCheckLimitOfFailures",
+        "markers": [
+          "tally-missing"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-counts-per-request",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "return p.tallies[checkedBy(rec.Header)]",
+    "new": "return p.tallies[ap.RecordKey(rec.Header.Principal, rec.Header.RequestID)]",
+    "red": [
+      {
+        "test": "TestCheckLimitOfFailures",
+        "markers": [
+          "tally-missing"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-stops-not-counted",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "tally.Stops++",
+    "new": "tally.Stops += 0",
+    "red": [
+      {
+        "test": "TestCheckLimitOfStops",
+        "markers": [
+          "check-closed-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-failures-are-stops",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "tally.Unavailable++",
+    "new": "tally.Stops++",
+    "red": [
+      {
+        "test": "TestCheckLimitOfStops",
+        "markers": [
+          "check-closed-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-approved-stop-stays",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "max(tally.Stops-1, 0)",
+    "new": "tally.Stops",
+    "red": [
+      {
+        "test": "TestCheckLimitOfStops",
+        "markers": [
+          "check-closed-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-limit-ignored",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "!a.GrantCheck.EndsGrant()",
+    "new": "true",
+    "red": [
+      {
+        "test": "TestCheckLimitOfStops",
+        "markers": [
+          "limit-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-limit-without-reason",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "ap.Revoke{Reason: ap.RevokedByAICheck}",
+    "new": "ap.Revoke{}",
+    "red": [
+      {
+        "test": "TestCheckLimitOfFailures",
+        "markers": [
+          "limit-ignored"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-unsaved-end-goes-on",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "return e.stopUncertainLocked(err) //",
+    "new": "return nil //",
+    "red": [
+      {
+        "test": "TestGrantThatCannotEndStopsTheEngine",
+        "markers": [
+          "grant-lives-past-its-limit"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-card-without-check",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/notify.go",
+    "old": "n, err := e.notificationLocked(rec)",
+    "new": "n, err := notification(rec), error(nil)",
+    "red": [
+      {
+        "test": "TestNoCardDuringTheCheck",
+        "markers": [
+          "card-without-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-replacement-not-named",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/notify.go",
+    "old": "n.ReplacesChecked = grant.Live && instructionsOf(&grant) != \"\"",
+    "new": "n.ReplacesChecked = false",
+    "red": [
+      {
+        "test": "TestCardOfACheckedRequest",
+        "markers": [
+          "replacement-not-named"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-v1-mismatches",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/legacy_prepared.go",
+    "old": "result.Mismatches = nil //",
+    "new": "//",
+    "red": [
+      {
+        "test": "TestLegacyAdviceDropsMismatches",
+        "markers": [
+          "v1-mismatches-kept"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckEveryAnswer/broken"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-telegram-card-without-check",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram_v2.go",
+    "old": "Check: n.Check, ",
+    "new": "",
+    "red": [
+      {
+        "test": "TestCardOfTheAICheck",
+        "markers": [
+          "telegram-card-without-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentsRequestInTheChat/approved"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-telegram-replacement-not-named",
+    "package": "./src/signer/backend",
+    "file": "src/signer/backend/telegram_v2.go",
+    "old": ", ReplacesChecked: n.ReplacesChecked",
+    "new": "",
+    "red": [
+      {
+        "test": "TestCardOfTheAICheck",
+        "markers": [
+          "telegram-replacement-not-named"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentsRequestInTheChat/approved"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-field-in-the-list",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon_approvals.go",
+    "old": "summaries[i].GrantCheck = \"\"",
+    "new": "_ = i",
+    "red": [
+      {
+        "test": "TestAICheckOfAGrant",
+        "markers": [
+          "new-field-in-the-list"
+        ]
+      }
+    ],
+    "green": [
+      "TestApprovalDispatchSixKinds"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-grants-without-instructions",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon.go",
+    "old": ", Instructions: g.Instructions})",
+    "new": "})",
+    "red": [
+      {
+        "test": "TestAICheckOfAGrant",
+        "markers": [
+          "grant-listed-without-instructions"
+        ]
+      }
+    ],
+    "green": [
+      "TestApprovalDispatchSixKinds"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-provider-cut-short",
+    "package": "./src/signer/cmd/sshgate-signer-telegram",
+    "file": "src/signer/cmd/sshgate-signer-telegram/main.go",
+    "old": "Timeout: ap.CheckTimeout",
+    "new": "Timeout: 5 * time.Second",
+    "red": [
+      {
+        "test": "TestExplainerWaitsForAChecksAnswer",
+        "markers": [
+          "provider-cut-short"
+        ]
+      }
+    ],
+    "green": [
+      "TestApprovalEngineFactoryGivesEachGenerationAFreshPool"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-one-pool-for-both",
+    "package": "./src/signer/cmd/sshgate-signer-telegram",
+    "file": "src/signer/cmd/sshgate-signer-telegram/main.go",
+    "old": "config.CheckPool = newAssistPool(lifecycle.CheckPlaces, assist.Timers{Now: base.Clock.Wall})",
+    "new": "config.CheckPool = config.AssistPool",
+    "red": [
+      {
+        "test": "TestApprovalEngineFactoryGivesEachGenerationAFreshPool",
+        "markers": [
+          "checks-share-the-cards-pool"
+        ]
+      }
+    ],
+    "green": [
+      "TestExplainerWaitsForAChecksAnswer"
+    ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-provider-not-used",
+    "package": "./src/signer/cmd/sshgate-signer-telegram",
+    "file": "src/signer/cmd/sshgate-signer-telegram/main.go",
+    "old": "checkInput = input.checkInput",
+    "new": "_ = input.checkInput",
+    "red": [
+      {
+        "test": "TestInstructionsNeedAnExplainer",
+        "markers": [
+          "instructions-and-provider"
+        ]
+      }
+    ],
+    "green": [
+      "TestExplainerWaitsForAChecksAnswer"
+    ]
+  }
+]
