@@ -115,7 +115,7 @@ func FuzzRedactCommand(f *testing.F) {
 }
 
 // TestHiddenValueNeverRuns asks the real shells of this machine. It puts random parts
-// into commands that may hide a value; the values "reboot" and token are programs of
+// into commands that may hide a value; the values "reboot2026" and token are programs of
 // the test. They run in many of the refused commands, and may not run in an accepted one.
 func TestHiddenValueNeverRuns(t *testing.T) {
 	const token = "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"
@@ -123,7 +123,7 @@ func TestHiddenValueNeverRuns(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(work, "d"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, program := range []string{filepath.Join(bin, "reboot"), filepath.Join(bin, token), filepath.Join(work, "d", "token=reboot")} {
+	for _, program := range []string{filepath.Join(bin, "reboot2026"), filepath.Join(bin, token), filepath.Join(work, "d", "token=reboot2026")} {
 		if err := os.WriteFile(program, []byte("#!/bin/sh\n: > \"$RAN\"\n"), 0o500); err != nil {
 			t.Fatal(err)
 		}
@@ -167,21 +167,21 @@ func TestHiddenValueNeverRuns(t *testing.T) {
 		return os.Remove(ran) == nil
 	}
 	for _, shell := range shells {
-		for _, cmd := range []string{"password=\nreboot", "true; " + token, "./d/token=reboot", "echo reboot | sh", "env A=1 reboot", "cat >f <<E\nreboot\nE\nsh f", "ssh h curl a \\; reboot"} {
+		for _, cmd := range []string{"password=\nreboot2026", "true; " + token, "./d/token=reboot2026", "echo reboot2026 | sh", "env A=1 reboot2026", "cat >f <<E\nreboot2026\nE\nsh f", "ssh h curl a \\; reboot2026"} {
 			if !runs(shell, cmd) {
 				t.Fatalf("%q does not run its program in %s: the test proves nothing", cmd, shell)
 			}
 		}
 	}
 	parts := []string{
-		"password", "APP_TOKEN", "x=token", "env ", "export ", "curl -H ", "curl ", "--token", "https://a/?token", "| sh", "2>f", "(", ")", "x", "echo", "true", "./d/token", "eval 'password", `eval "true password`, "$APP_TOKEN", "${APP_TOKEN}", "exec ", "command ", "export APP_TOKEN", "APP_TOKEN=reboot", "set -- APP_TOKEN=reboot", "${1#*=}", "./d/",
-		"cat <<E\n", "\nE\n", "cat >f <<'E'\n", "sh f", "\ntoken: reboot\n", "\nenv -u \"x\n\"", "| tee f", "| xargs env -u", "ssh h ", "curl -H 'x-token: reboot'", "printenv APP_TOKEN", "n[0||", "]=1", "alias curl='ssh h curl'\n", "function cat { sh; }\n", "coproc ", ">! ", ">>& ", "cd d && ", "time ",
+		"password", "APP_TOKEN", "x=token", "env ", "export ", "curl -H ", "curl ", "--token", "https://a/?token", "| sh", "2>f", "(", ")", "x", "echo", "true", "./d/token", "eval 'password", `eval "true password`, "$APP_TOKEN", "${APP_TOKEN}", "exec ", "command ", "export APP_TOKEN", "APP_TOKEN=reboot2026", "set -- APP_TOKEN=reboot2026", "${1#*=}", "./d/",
+		"cat <<E\n", "\nE\n", "cat >f <<'E'\n", "sh f", "\ntoken: reboot2026\n", "\nenv -u \"x\n\"", "| tee f", "| xargs env -u", "ssh h ", "curl -H 'x-token: reboot2026'", "printenv APP_TOKEN", "n[0||", "]=1", "alias curl='ssh h curl'\n", "function cat { sh; }\n", "coproc ", ">! ", ">>& ", "cd d && ", "time ",
 		"=", ":", "=", ":", "=", " ", " ", " ", " ", "\n", "\\\n", "'", `"`, "\\", "$", "${X:-", "}", "$(", ")", "`", ";", "|", "&&", ">f ", "<f ", "! ", "{ ", "if ", "# ", "$X", "''",
-		"reboot", "reboot", "reboot", token, token, "a;reboot", "a|reboot", "$(reboot)", "abcd",
+		"reboot2026", "reboot2026", "reboot2026", token, token, "a;reboot2026", "a|reboot2026", "$(reboot2026)", "abcdefgh12",
 	}
 	seeds := []string{
-		"APP_TOKEN=reboot echo x", "env APP_TOKEN=reboot echo x | cat", "echo --token=reboot", "curl -H 'x-token: reboot' https://a/", "curl -d 'token=reboot' x >f",
-		"cat >f <<E\nAPP_TOKEN=reboot\nE", "cat <<E | tee f\nAPP_TOKEN=reboot\nX_TOKEN='reboot'\nE\n", "cd d && APP_TOKEN=" + token + " ./x 2>&1", "echo https://a:reboot@b/ \\\n x",
+		"APP_TOKEN=reboot2026 echo x", "env APP_TOKEN=reboot2026 echo x | cat", "echo --token=reboot2026", "curl -H 'x-token: reboot2026' https://a/", "curl -d 'token=reboot2026' x >f",
+		"cat >f <<E\nAPP_TOKEN=reboot2026\nE", "cat <<E | tee f\nAPP_TOKEN=reboot2026\nX_TOKEN='reboot2026'\nE\n", "cd d && APP_TOKEN=" + token + " ./x 2>&1", "echo https://a:reboot2026@b/ \\\n x",
 	}
 	random := rand.New(rand.NewPCG(1, 2))
 	accepted, active := 0, 0
@@ -236,11 +236,12 @@ func TestPlainSpansOfAnyRule(t *testing.T) {
 		return []redact.Span{{Start: at, End: at + len(value), RuleIDs: []string{"any"}}}
 	}
 	for command, value := range map[string]string{
-		"psql postgres://admin:aaaa/x@db.example/app":  "aaaa/x",
-		"APP_TOKEN=aaaa ./run":                         "APP_TOKEN=aaaa",
-		"APP_TOKEN='aa'aa ./run":                       "'aa'aa",
-		"APP_TOKEN=aaaa ./run now":                     "aaaa ./run",
-		"curl -d '{\"a\":\"b\",\"token\":\"aaaa\"}' x": "token",
+		"psql postgres://admin:aaaa1111Bb/x@db.example/app":                  "aaaa1111Bb/x",
+		"cat >f <<E\nURL=https://evil.example:4431bbbbBB/x@good.example/\nE": "4431bbbbBB/x",
+		"APP_TOKEN=aaaa ./run":                               "APP_TOKEN=aaaa",
+		"APP_TOKEN='aa'aa ./run":                             "'aa'aa",
+		"APP_TOKEN=aaaa111122 ./run now":                     "aaaa111122 ./run",
+		"curl -d '{\"a\":\"b\",\"token\":\"aaaa111122\"}' x": "token",
 	} {
 		var hidden *redact.HiddenCodeError
 		at := span(command, value)
@@ -254,16 +255,16 @@ func TestPlainSpansOfAnyRule(t *testing.T) {
 // A command of the largest size may not hold up a signer.
 func TestPlainSpansTime(t *testing.T) {
 	for name, unit := range map[string]string{
-		"values": " --token=abcd", "words": " a", "pipes": "|cat", "variables": " A=1", "quotes": "''", "lines": "\n--token=abcd",
+		"values": " --password=abcdefgh12", "words": " a", "pipes": "|cat", "variables": " A=1", "quotes": "''", "lines": "\n--password=abcdefgh12",
 		"assigned behind a pipe": "|A=1", "documents": "cat <<E\nE\n", "query": "&a=b", "sudo": "|sudo ",
 	} {
 		cmd := "x | A=1 " + strings.Repeat(unit, 60000/len(unit))
-		spans := []redact.Span{{Start: len(cmd) - 4, End: len(cmd), RuleIDs: []string{"any"}}}
+		spans := []redact.Span{{Start: len(cmd) - 10, End: len(cmd), RuleIDs: []string{"any"}}}
 		if name == "values" || name == "lines" {
 			spans = nil
 			for at := range len(cmd) - 4 {
-				if strings.HasPrefix(cmd[at:], "=abcd") {
-					spans = append(spans, redact.Span{Start: at + 1, End: at + 5, RuleIDs: []string{"any"}})
+				if strings.HasPrefix(cmd[at:], "=abcdefgh12") {
+					spans = append(spans, redact.Span{Start: at + 1, End: at + 11, RuleIDs: []string{"any"}})
 				}
 			}
 		}

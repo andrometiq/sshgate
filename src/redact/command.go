@@ -26,7 +26,7 @@ const hiddenCodeText = "the display hides %s as a secret, and nothing proves tha
 	"Let the user put the secret in a file there, and load it: read -r TOKEN </path/file; export TOKEN; ... " +
 	"If it is none, try a blank for the = (--secret name). " +
 	`One program may hold one: API_TOKEN=value ./program, --password=value (no /), curl -H "X-Api-Token: value", ` +
-	"https://user:value@host, or cat >.env <<EOF of NAME=value lines. No $ or \\, and only letters, digits and _-./+=: in the value."
+	"https://user:value@host, or cat >.env <<EOF of NAME=value. No $ or \\. The value: 10 or more letters and digits (both), no . : or %%"
 
 // ErrHiddenCode refuses a command. Its text goes to the agent and holds nothing
 // of the request.
@@ -53,7 +53,7 @@ var ErrHiddenPath = errors.New("the display hides directories of this path as a 
 // to trust (COSIGN_KEY).
 const secretName = `(?:(?:[\w.-]*[_.-])?pass|[\w.-]*(?:passwd|password|passphrase|token|api[_-]?hash|secret[_-]?id` +
 	`|(?:api|app|secret|secret[_-]?access)[_-]?key` +
-	`|(?:access|api|app|auth|client|consumer|cookie|hmac|jwt|session|shared|signing|token|webhook)[_-]?secret)|[\w.-]+_pwd)`
+	`|(?:access|api|app|auth|client|consumer|cookie|hmac|jwt|session|shared|signing|token|webhook)[_-]?secret)|[\w.-]*(?:db|sql)_pwd)`
 
 // The places for a hidden value, by the text before it in its word, or in its line of a here-document.
 var (
@@ -71,19 +71,18 @@ var (
 	// command from above, name a host for a line below, or mean what only that program knows.
 	envLine = regexp.MustCompile(`^(?:#.*|[A-Za-z_]\w*=(?:[\w./:=@%+,~-]*|'[\w ./:=@%+,~-]*'|"[\w ./:=@%+,~-]*"))?$`)
 
-	escaped        = regexp.MustCompile(`^%[0-9A-Fa-f]{2}`)
 	secretVariable = regexp.MustCompile(`(?i)^(?:` + secretName + `|aws_access_key_id)$`)
-	noSecret       = regexp.MustCompile(`(?i)(?:(?:fastcgi|grpc|memcached|proxy|scgi|uwsgi)[_-]?pass|nss_wrapper_passwd|user_sub_token|-secret)$`)
+	noSecret       = regexp.MustCompile(`(?i)(?:(?:ajp|fastcgi|grpc|memcached|proxy|scgi|uwsgi)[_-]?pass|cluster_token|nss_wrapper_passwd|user_sub_token|-secret)$`)
 	// An option like --vault-password is short for one that names a program or a file.
-	noSecretOption = regexp.MustCompile(`(?i)(?:^|[_-])(?:become|conn|connection|fastcgi|grpc|memcached|proxy|scgi|uwsgi|vault)[_-]pass`)
+	noSecretOption = regexp.MustCompile(`(?i)(?:^|[_-])(?:ajp|become|conn|connection|fastcgi|grpc|memcached|proxy|scgi|uwsgi|vault)[_-]pass`)
 	// Behind these the next word is code.
 	codeOption = regexp.MustCompile(`^(?:-(?:[^-].*)?[cEer]|--?(?:command|eval|exec))$`)
 	// A word that is no code for any program. These programs run no word at all, but for "system <command>" of mysql.
 	plainWord   = regexp.MustCompile(`^[\w./:=@%+,~-]*$`)
 	runsNothing = []string{"curl", "mariadb", "mariadb-dump", "mysql", "mysqladmin", "mysqldump", "pg_dump", "pg_restore", "psql"}
 	mayRun      = regexp.MustCompile(`(?i)\||\bsystem\s`)
-	// These run what they read, and with the last one that can be the value itself.
-	runsInput = regexp.MustCompile(`(?:parallel|xargs)$|environ(?:$|\W)`)
+	// These run what they read, which can be the value itself, or need only plain words for code.
+	runsInput = regexp.MustCompile(`(?:parallel|perl|raku|ruby|sed|xargs)[\d.]*$|(?:cmdline|environ)(?:$|\W)|^--expand-`)
 	name      = regexp.MustCompile(`\w+`)
 )
 
@@ -176,10 +175,10 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 	if ok && runsWord(s, parts) {
 		ok = false
 	}
-	used := usedNames(s)
+	used := usedNames(s + "\n" + unquoted(s)) // a shell reads API''_KEY as API_KEY
 	for _, span := range hidden {
 		at := slices.IndexFunc(parts, func(p shellPart) bool { return p.start <= span.Start && span.End <= p.end })
-		if !ok || at < 0 || !secretValue(s[span.Start:span.End]) || !hiddenPlace(s, parts[at], span, used) {
+		if !ok || at < 0 || !secretValue(s[span.Start:span.End]) || !looksRandom(s[span.Start:span.End], span.RuleIDs) || !hiddenPlace(s, parts[at], span, used) {
 			return nil, &HiddenCodeError{Start: span.Start, End: span.End}
 		}
 	}
@@ -188,16 +187,32 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 
 // secretValue is what may be hidden. Each character is plain for every shell:
 // unquoted, in either kind of quotes, and in a script that a nested shell reads.
-// These are the characters that Python's shlex.quote leaves unquoted, without two:
-// a comma splits a word between braces, and an "@" hides the host of a URL and
-// makes curl send a file. The value can't look like a path or a host with one.
+// These are the characters that Python's shlex.quote leaves unquoted, without three:
+// a comma splits a word between braces, an "@" hides the host of a URL and makes
+// curl send a file, and "%2e" is a dot in a host. It is no path from the root.
 func secretValue(v string) bool {
-	for i, c := range []byte(v) {
-		if !isRunByte(c) && strings.IndexByte("./+=:%", c) < 0 || c == '%' && !escaped.MatchString(v[i:]) { // "%x:reboot:" is Ruby
+	for _, c := range []byte(v) {
+		if !isRunByte(c) && strings.IndexByte("./+=:", c) < 0 {
 			return false
 		}
 	}
-	return v != "" && v[0] != '/' && v[0] != '.' && !strings.Contains(v, "..") && !strings.Contains(v, ":/")
+	return v != "" && v[0] != '/'
+}
+
+// Tokens with a "." or ":", whose shape is no host.
+var dotted = []string{"gitleaks-sendgrid-api-key", "sshgate-jwt", "sshgate-telegram-bot-token"}
+
+// looksRandom says that v is hardly the name of a program, file or host. There is
+// always one more program that can run or reach a value it finds, and then this is
+// what the approver must not miss. A weak password is refused too.
+func looksRandom(v string, rules []string) bool {
+	if slices.ContainsFunc(rules, func(id string) bool { return slices.Contains(dotted, id) }) {
+		return true
+	}
+	lower, upper := strings.ToLower(v), strings.ToUpper(v)
+	return len(v) >= 10 && strings.ContainsAny(v, "0123456789") && lower != upper && !strings.ContainsAny(v, ".:") &&
+		!strings.HasPrefix(lower, "0x") && // can be the address of a host
+		(!strings.Contains(v, "/") || v != lower && v != upper) // usr/sbin/mke2fs
 }
 
 // hiddenPlace says whether the value at span, in part, can only be a secret.
@@ -222,7 +237,7 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 		return false
 	case part.hereDoc:
 		after, _, _ = strings.Cut(after, "\n")
-		inURL := assignment.MatchString(before) && userPassword.MatchString(before) && strings.HasPrefix(after, "@")
+		inURL := assignment.MatchString(before) && userPassword.MatchString(before) && password
 		return (inURL || variable() && len(after) < 2) &&
 			!slices.ContainsFunc(strings.Split(s[part.start:part.end], "\n"), func(line string) bool { return !envLine.MatchString(line) })
 	case part.target:
@@ -239,10 +254,12 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 		return len(after) < 2 && !strings.Contains(s[span.Start:span.End], "/") &&
 			!noSecretOption.MatchString(before[2:]) && !codeOption.MatchString(unquoted(command[len(command)-1]))
 	case secret(variableOption):
-		return len(after) < 2
+		return len(after) < 2 && (!strings.HasPrefix(before, "--env=") || !used[variableOption.FindStringSubmatch(before)[1]])
 	case secret(queryValue):
 		return true
-	case command[0] == "docker" && command[len(command)-1] == "--env", command[0] == "kubectl" && command[len(command)-1] == "--from-literal":
+	case command[0] == "docker" && command[len(command)-1] == "--env":
+		return secret(settingValue) && !used[settingValue.FindStringSubmatch(before)[1]]
+	case command[0] == "kubectl" && command[len(command)-1] == "--from-literal":
 		return secret(settingValue)
 	case command[0] != "curl":
 		return false
@@ -429,10 +446,13 @@ func runsWord(s string, parts []shellPart) bool {
 			return !reads
 		}
 		word := unquoted(s[part.start:part.end])
+		if runsInput.MatchString(word) {
+			return true
+		}
 		if len(command) > 0 && slices.Contains(runsNothing, command[0]) {
 			return mayRun.MatchString(word)
 		}
-		return runsInput.MatchString(word) || !reads && !plainWord.MatchString(word)
+		return !reads && !plainWord.MatchString(word)
 	})
 }
 

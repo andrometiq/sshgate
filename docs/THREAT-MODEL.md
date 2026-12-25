@@ -904,7 +904,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     `NAME=value` in front of a program or after `env`, if the name says
     that it can only be a secret (`…_TOKEN`, `…_API_KEY`; not `PROXY_PASS`, which is a
     host, `COSIGN_KEY`, `TLS_SECRET`, `…_CREDENTIALS` or a bare `secret` or `key`) and
-    the name stands nowhere else in the command; `--password=value`, but not `--token=`
+    the name stands nowhere else in the command (also for `docker --env`); `--password=value`, but not `--token=`
     or `--api-key=`, which for some programs name a device or the key to delete;
     `docker --env` and `kubectl --from-literal`; the headers and the data of `curl`;
     `https://user:value@host` and `https://host/…?token=value`; and
@@ -924,16 +924,21 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   file that the command wrote. Beside a hidden value every other word must be plain
   too (letters, digits and `_ - . / : = @ % + , ~`), because in any other the program could
   find code (`sh -c 'env | sh'`, `python3 -c`) that runs the value. Only `curl` and the
-  clients of PostgreSQL and MySQL may have other words, and the programs behind a pipe. `xargs`, `parallel` and `…/environ` are refused, because
-  with them the value itself can become a command.
+  clients of PostgreSQL and MySQL may have other words, and the programs behind a pipe. `xargs`, `parallel`,
+  `perl`, `ruby`, `sed`, `…/environ`, `…/cmdline` and `--expand-…` of `curl` are refused, because
+  with them the value itself can become a command or a host.
 
-  A hidden value holds only ASCII letters, digits, `_ - . / + = :` and `%` before two hex digits. These have
-  no meaning for a shell, in or out of quotes. The comma is not among them (brace
-  expansion splits words at it), nor is `@` (curl sends a file for
-  `token=@/etc/shadow`). It doesn't start with `/` or `.` and has no `..` or `:/`.
-  Quotes around it and the host of a URL are shown.
+  A hidden value must also **look random**: 10 or more letters and digits (both), and `_ - / + =`
+  (with a `/` also capitals and small letters). There is always one more program that
+  can run or reach a value it finds in its variables or in `/proc`. Such a value is no
+  common program, no address, and with no dot no host, so a weak password is refused
+  too. Only a JWT and the tokens of SendGrid and Telegram, whose shape the filter
+  knows, may hold a dot or a colon. None of these characters has a meaning for a shell,
+  in or out of quotes. The comma is not among them (brace expansion splits words at
+  it), nor `@` (curl sends a file for `token=@/etc/shadow`) or `%` (`%2e` is a dot in a
+  host). It doesn't start with `/`. Quotes around it and the host of a URL are shown.
 
-  The cost: a password with other characters, `docker -e NAME=value`, a `/` in `--password=value`,
+  The cost: a password that is short or has other characters, `docker -e NAME=value`, a `/` in `--password=value`,
   `--token=value`, `helm --set`,
   `export NAME=value; …`, a token without a name (`vault login ghp_…`) and a private key
   in a here-document are refused, and so is every file with a secret that is not of
@@ -944,7 +949,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   has a known shape, and shown in clear if not. The refusal says which bytes it is about.
 
   **What remains:** the card can't say what a visible program does with a value.
-  A script that is already on the server can run its `API_KEY`, a command can
+  A script that is already on the server can run its `API_KEY`, a program that an earlier
+  command made can have a name that looks random, a command can
   write a value to a file that a later command (also of the same batch) runs, a file
   that is already there can have a name like `--token=abcd`, and some programs take
   `--password=x` as short for an option that names a file or a program. Deny a request that hides

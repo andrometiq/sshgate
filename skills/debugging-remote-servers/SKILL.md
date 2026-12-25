@@ -262,7 +262,8 @@ with `password: PLACEHOLDER`, and put it in with `read -r P </etc/app/pw; sed -i
 a blank or a sign like `(`, `|` or `;`, but for `curl`, `psql` and `mysql`. `cd dir &&` may stand in front, and a pipe into
 `cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. For more steps use
 `run_batch`. Such a command has no `$`, no unquoted `*`, `?`, `[` or `{`, and no backslash but at
-the end of a line. The value holds only letters, digits and `_-./+=:` (`%` only as in `%2F`). The name must be one of a secret, like
+the end of a line. The value must look random: 10 or more letters and
+digits (both), also `_-/+=`, but no `.`, `:` or `%`. The name must be one of a secret, like
 `API_TOKEN` or `DB_PASSWORD`, not a bare `secret` or `key`. Quotes don't help: a
 password with a `!`, `@` or `$` is refused, and so is a private key in a heredoc (use `transfer`).
 
