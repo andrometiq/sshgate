@@ -462,7 +462,7 @@
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
   "old": "(literal || !strings.ContainsAny",
-  "new": "(true || !strings.ContainsAny",
+  "new": "(literal || next > 0 || !strings.ContainsAny",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
@@ -895,25 +895,6 @@
  },
  {
   "id": "P-HID",
-  "name": "hid-line-in-open-quote",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": " || (strings.Count(open, `\"`)+strings.Count(open, \"'\"))%2 == 0)",
-  "new": " || open != \"\")",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
   "name": "hid-name-used-elsewhere",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
@@ -1024,6 +1005,63 @@
   ],
   "green": [
    "TestRedactCommand"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-line-in-open-quote",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "quotes == \"\" || quotes == `\"\"` || quotes == \"''\")",
+  "new": "quotes != \"x\")",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-line-in-mixed-quotes",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "quotes == \"\" ||",
+  "new": "len(quotes)%2 == 0 ||",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-json-in-other-text",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "return json.Valid([]byte(s[part.start:part.end]))",
+  "new": "return json.Valid([]byte(s[part.start:part.end])) || true",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
   ]
  }
 ]

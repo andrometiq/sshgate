@@ -901,7 +901,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   - It stands where it can only be a secret, so it is **hidden**. The places are
     `NAME=value` in front of a program or after `env`, if the name says
     that it can only be a secret (`…_TOKEN`, `…_API_KEY`; not `PROXY_PASS`, which is a
-    host, `COSIGN_KEY`, `…_CREDENTIALS`, `…_ASKPASS` or a bare `secret` or `key`) and
+    host, `COSIGN_KEY`, `TLS_SECRET`, `…_CREDENTIALS` or a bare `secret` or `key`) and
     nothing else in the command uses it; `--password=value`; `docker --env`,
     `kubectl --from-literal` and `helm --set`; the headers and the data of `curl`;
     `https://user:value@host` and `https://host/…?token=value`; and

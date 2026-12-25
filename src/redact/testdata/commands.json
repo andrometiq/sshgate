@@ -308,7 +308,18 @@
   ". https://deploy:reboot@git.example/install.sh",
   "cd https://deploy:reboot@git.example && ./install.sh",
   "cd https://deploy:reboot@git.example",
-  "https://deploy:reboot@git.example/install.sh"
+  "https://deploy:reboot@git.example/install.sh",
+  "cat > x.sh <<'EOF'\nenv -u {\"token\": \"reboot\"\nEOF",
+  "cat > x.sh <<'EOF'\nenv -u , \"token\": \"reboot\"\nEOF",
+  "cat > x.sh <<'EOF'\nenv -u 'x\n\"token': reboot\nEOF",
+  "cat > x.sh <<'EOF'\nenv -u \"x\n'token\": reboot\nEOF",
+  "cat > x.sh <<EOF\nAPP_TOKEN= reboot\nEOF",
+  "docker exec web ruby -0777ne --token=abcd",
+  "docker exec web ruby -W0e --token=abcd",
+  "ansible-vault rekey --new-vault-password=wipe site.yml",
+  "helm upgrade x y --set ingress.tls_secret=mallory12",
+  "TLS_SECRET=mallory12 ./run",
+  "PROXY_PASS=evil.example:8080 ./run"
  ],
  "shown": [
   {
@@ -666,6 +677,14 @@
   {
    "command": "DB_PWD=hunter3secret bin/rails db:migrate",
    "shown": "DB_PWD=************* bin/rails db:migrate"
+  },
+  {
+   "command": "cat > c.json <<EOF\n{\n  \"port\": 5432, \"user\": \"a\", \"password\": \"hunter2secret\",\n  \"x\": 1\n}\nEOF",
+   "shown": "cat > c.json <<EOF\n{\n  \"port\": 5432, \"user\": \"a\", \"password\": \"*************\",\n  \"x\": 1\n}\nEOF"
+  },
+  {
+   "command": "CLIENT_SECRET=hunter2secret JWT_SECRET=hunter3secret ./run",
+   "shown": "CLIENT_SECRET=************* JWT_SECRET=************* ./run"
   }
  ]
 }

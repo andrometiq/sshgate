@@ -2,6 +2,7 @@ package redact
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -46,10 +47,11 @@ func (*HiddenCodeError) Unwrap() error { return ErrHiddenCode }
 var ErrHiddenPath = errors.New("the display hides directories of this path as a secret, so the approver does not see which file it is. Use a path without a name like token= or password= before a slash.")
 
 // A name whose value can only be a secret. Many others that end alike name a host
-// (PROXY_PASS), a file (…_CREDENTIALS, PRIVATE_KEY), an object (secret, key) or whom to
+// (PROXY_PASS), a file (…_CREDENTIALS, PRIVATE_KEY), an object (key, TLS_SECRET) or whom to
 // trust (COSIGN_KEY).
-const secretName = `(?:(?:[\w.-]*[_.-])?pass|[\w.-]*(?:passwd|password|passphrase|token|secret|api[_-]?hash|secret[_-]?id|access[_-]?key[_-]?id` +
-	`|(?:access|account|api|app|auth|encryption|hmac|jwt|master|secret|session)[_-]?key)|[\w.-]+_pwd)(?:[_-]?(?:hash|old|new|\d+))?`
+const secretName = `(?:(?:[\w.-]*[_.-])?pass|[\w.-]*(?:passwd|password|passphrase|token|api[_-]?hash|secret[_-]?id|access[_-]?key[_-]?id` +
+	`|(?:access|account|api|app|auth|encryption|hmac|jwt|master|secret|session)[_-]?key` +
+	`|(?:access|api|app|auth|client|consumer|cookie|hmac|jwt|session|shared|signing|token|webhook)[_-]?secret)|[\w.-]+_pwd)(?:[_-]?(?:hash|old|new|\d+))?`
 
 // The places for a hidden value, by the text before it in its word, or in its line of a here-document.
 var (
@@ -66,13 +68,14 @@ var (
 	// in a script that runs the value.
 	lineValue = regexp.MustCompile(`(?i)^[ \t]*(?:- +)*(?:export +|environment=|//[\w./-]+:)?["']?(` + secretName + `)(?:["']?:[ \t]+|[ \t]+=[ \t]+|=)["']?$`)
 
+	notQuote       = regexp.MustCompile(`[^"']+`)
 	escaped        = regexp.MustCompile(`^%[0-9A-Fa-f]{2}`)
 	secretVariable = regexp.MustCompile(`(?i)^` + secretName + `$`)
-	noSecret       = regexp.MustCompile(`(?i)askpass|(?:fastcgi|grpc|memcached|proxy|scgi|uwsgi)[_-]?pass$|(?:^|[.-])secret$`)
+	noSecret       = regexp.MustCompile(`(?i)(?:fastcgi|grpc|memcached|proxy|scgi|uwsgi)[_-]?pass$`)
 	// An option like --vault-password is short for one that names a program or a file.
-	noSecretOption = regexp.MustCompile(`(?i)^(?:become|conn|connection|vault)[_-]pass`)
+	noSecretOption = regexp.MustCompile(`(?i)(?:^|[_-])(?:become|conn|connection|vault)[_-]pass`)
 	// Behind these the next word is code.
-	codeOption = regexp.MustCompile(`^(?:-[A-Za-z]*[cEer]|--?eval)$`)
+	codeOption = regexp.MustCompile(`^(?:-(?:[^-].*)?[cEer]|--?(?:command|eval|exec))$`)
 	name       = regexp.MustCompile(`\w+`)
 )
 
@@ -215,9 +218,13 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 				if used[strings.ToLower(set[strings.LastIndexAny(set, ".-")+1:])] {
 					return false
 				}
+				if place == jsonValue {
+					return json.Valid([]byte(s[part.start:part.end]))
+				}
 				// The end of a command, if the line before or a quote goes on.
 				open := strings.TrimRight(before, "\"'")
-				return !strings.HasSuffix(s[:start], "\\\n") && (place == jsonValue || strings.HasSuffix(open, "=") || (strings.Count(open, `"`)+strings.Count(open, "'"))%2 == 0)
+				quotes := notQuote.ReplaceAllString(open, "")
+				return !strings.HasSuffix(s[:start], "\\\n") && (strings.HasSuffix(open, "=") || quotes == "" || quotes == `""` || quotes == "''")
 			}
 		}
 		return false
