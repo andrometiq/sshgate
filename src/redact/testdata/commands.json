@@ -436,7 +436,10 @@
   "curl --password=abcd https://a.example/x[0]",
   "curl --password=abcd '$OTHER'",
   "curl -d 'auth-secret=mallory12' https://a.example/",
-  "cat f | grep --password='abcd|reboot'"
+  "cat f | grep --password='abcd|reboot'",
+  "sed 's/.*=//e' <<'EOF'\nAPI_KEY=reboot\nEOF",
+  "sed -f f <<'EOF'\nAPI_KEY=reboot\nEOF",
+  "at now <<EOF\nAPI_KEY=reboot\nEOF"
  ],
  "shown": [
   {
