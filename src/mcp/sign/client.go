@@ -336,7 +336,7 @@ func classifyDialError(err error) error {
 	// daemon). We match both the portable fs.ErrPermission and an
 	// unwrapped syscall.Errno of EACCES/EPERM.
 	if errors.Is(err, fs.ErrPermission) || isPermErrno(err) {
-		return fmt.Errorf("%w: %v", ErrSignerPermission, err)
+		return fmt.Errorf("%w: %w", ErrSignerPermission, err)
 	}
 	// ECONNREFUSED indicates the socket file exists but no process
 	// is listening — classify as unreachable.
