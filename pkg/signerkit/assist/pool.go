@@ -80,6 +80,13 @@ func (p *Pool) TrySubmit(ctx context.Context, a Assessor, in Input, deadline tim
 	return Accepted
 }
 
+// Full reports whether TrySubmit would answer Full now.
+func (p *Pool) Full() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.closed && p.active == p.limit
+}
+
 // Close stops admission, cancels active work and joins providers and callbacks.
 func (p *Pool) Close() {
 	p.mu.Lock()

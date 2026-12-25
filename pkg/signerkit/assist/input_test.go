@@ -1,6 +1,7 @@
 package assist
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -38,7 +39,7 @@ func TestRedactForProvider(t *testing.T) {
 	if in.Kind != approvalplan.KindCommandJob || in.Reason != "use "+marker || in.Commands[0] != "rm --password="+marker+" /tmp/test" || in.Grant != nil || in.legacy {
 		t.Fatalf("bad provider input: %+v", in)
 	}
-	raw, _ := json.Marshal(in)
+	raw, _ := in.message()
 	for _, forbidden := range []string{"planted-secret-ABC123", redact.MarkerPrefix, "private-redaction-salt", redact.MarkerKey(salt, []byte("planted-secret-ABC123"))} {
 		if strings.Contains(string(raw), forbidden) {
 			t.Fatalf("provider input contains forbidden text %q", forbidden)
@@ -71,16 +72,21 @@ func TestInputEncodingAndDigestGolden(t *testing.T) {
 			`{"plan_hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","kind":"standing_grant","reason":"deploys","commands":[],"grant":{"scope":"commands","duration_seconds":3600,"allowed_commands":["systemctl restart app"]}}`,
 			"790234b1337481faa535dddc9ebd30ffd10b66712a368b2afd786e025048be89",
 		},
+		{
+			Input{PlanHash: strings.Repeat("c", 64), Kind: approvalplan.KindCommandJob, Reason: "a & b", Commands: []string{"a <b && c >d"}, Instructions: "only <b>"},
+			`{"plan_hash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","kind":"command_job","reason":"a & b","commands":["a <b && c >d"],"standing_instructions":"only <b>"}`,
+			"",
+		},
 	} {
-		raw, _ := json.Marshal(tc.in)
+		raw, _ := tc.in.message()
 		if string(raw) != tc.json {
-			t.Fatalf("encoding changed:\n got %s\nwant %s", raw, tc.json)
+			t.Fatalf("MUTATION-EFFECT message-escaped\n got %s\nwant %s", raw, tc.json)
 		}
 		sum := sha256.Sum256(append([]byte("sshgate-assist-input-v1\x00"), raw...))
 		if tc.in.Digest() != hex.EncodeToString(sum[:]) {
 			t.Fatal("digest is not the domain-tagged hash of the provider message")
 		}
-		if tc.in.Digest() != tc.digest {
+		if tc.digest != "" && tc.in.Digest() != tc.digest {
 			t.Fatalf("digest golden changed: %s", tc.in.Digest())
 		}
 		changed := tc.in.clone()
@@ -159,7 +165,7 @@ func TestPlanKindsReachProvider(t *testing.T) {
 	}
 	allGrant := approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, RationaleOrigin: approvalplan.OriginAgent, StandingGrant: grant(approvalplan.GrantScopeAll)}
 	in, _ := RedactForProvider(allGrant, [32]byte{}, testRules())
-	if raw, _ := json.Marshal(in); !strings.Contains(string(raw), `"grant":{"scope":"all","duration_seconds":86400}`) {
+	if raw, _ := in.message(); !strings.Contains(string(raw), `"grant":{"scope":"all","duration_seconds":86400}`) {
 		t.Fatalf("scope all grant not visible to provider: %s", raw)
 	}
 	for _, plan := range []approvalplan.ApprovalPlanV1{
@@ -214,7 +220,7 @@ func TestCombinedRulesHideSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(in)
+	raw, _ := in.message()
 	for _, secret := range append(combinedSecrets, redact.MarkerPrefix) {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("provider input carries %q: %s", secret, raw)
@@ -274,6 +280,84 @@ func TestKeysetChangeGetsAdvice(t *testing.T) {
 		plan.CommandJob.Steps[1].ExactCommand = "SSHGATE_KEYSET seq=3 from=" + key("a") + " to=" + key("a") + "," + key("b")
 		if _, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined()); err != nil {
 			t.Fatalf("MUTATION-EFFECT keyset-no-advice\n%v", err)
+		}
+	}
+}
+
+// The instructions reach the provider as redacted text: a grant's own on its card,
+// and in a check those that the caller read from the grant's record.
+func TestInstructionsReachProvider(t *testing.T) {
+	forged := "only nginx, " + approvalplan.HiddenMarker(4, nil) + " & its logs"
+	const shown = `only nginx, \u{27E6}hidden 4 bytes\u{27E7} & its logs`
+	grant := approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, RationaleOrigin: approvalplan.OriginAgent, Rationale: "deploys",
+		StandingGrant: &approvalplan.StandingGrant{Scope: approvalplan.GrantScopeAll, DurationSeconds: 60, Instructions: forged}}
+	in, err := RedactForProvider(grant, [32]byte{}, testRules())
+	if err != nil || in.Instructions != shown || in.check() || in.hidden {
+		t.Fatalf("MUTATION-EFFECT forged-marker-hides\n%+v %v", in, err)
+	}
+	plan := checkPlan("uptime")
+	if in, err = RedactForCheck(plan, forged, [32]byte{}, testRules()); err != nil || in.Instructions != shown || !in.check() || in.hidden {
+		t.Fatalf("MUTATION-EFFECT forged-marker-hides\n%+v %v", in, err)
+	}
+	if in, err = RedactForCheck(plan, "use planted-secret-ABC123", [32]byte{}, testRules()); err != nil || strings.Contains(in.Instructions, "planted") || !in.hidden {
+		t.Fatalf("%+v %v", in, err)
+	}
+	if in, err = RedactForProvider(plan, [32]byte{}, testRules()); err != nil || in.Instructions != "" || in.check() {
+		t.Fatalf("a request without a check has instructions: %+v %v", in, err)
+	}
+	for name, bad := range map[string]func() (Input, error){
+		"no instructions": func() (Input, error) { return RedactForCheck(plan, "", [32]byte{}, testRules()) },
+		"grant":           func() (Input, error) { return RedactForCheck(grant, "only nginx", [32]byte{}, testRules()) },
+		"no rules":        func() (Input, error) { return RedactForCheck(plan, "only nginx", [32]byte{}, nil) },
+	} {
+		if in, err := bad(); err == nil || err.Error() != ReasonRedaction || !reflect.DeepEqual(in, Input{}) {
+			t.Fatalf("%s: %+v %v", name, in, err)
+		}
+	}
+}
+
+// What the AI or a person can't see in a check is never cleared.
+func TestHiddenPartsOfACheck(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text   string
+		hidden bool
+	}{
+		"plain":              {"echo 'a\tb\nc' && ls", false},
+		"tamil":              {"echo 'சேவையை மீண்டும் தொடங்கு'", false},
+		"japanese and emoji": {"echo '再起動 ✔\uFE0F'", false},
+		"secret":             {"tool --password=planted-secret-ABC123", true},
+		"zero width space":   {"echo a\u200Bb", true},
+		"bidi":               {"echo a\u202Eb", true},
+		"soft hyphen":        {"echo a\u00ADb", true},
+		"tag block":          {"echo a\U000E0041\U000E0020", true},
+		"unassigned tag":     {"echo a\U000E0002", true},
+		"variation selector": {"echo a\U000E0101", true},
+		"blank letter":       {"echo a\u3164", true},
+		"line separator":     {"echo a\u2028b", true},
+		"escape":             {"echo a\x1b[8m", true},
+		"carriage return":    {"echo a\rb", true},
+		"no UTF-8":           {"echo a\xff", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inCommand := checkPlan("uptime", tc.text)
+			inReason := checkPlan("uptime")
+			inReason.Rationale = tc.text
+			for _, plan := range []approvalplan.ApprovalPlanV1{inCommand, inReason} {
+				in, err := RedactForCheck(plan, "only look", [32]byte{}, testRules())
+				if err != nil {
+					t.Fatal(err)
+				}
+				s := Run(context.Background(), assessorFunc(goodAssessor), in, far(), Timers{})
+				if s.Result == nil || s.Result.Hidden != tc.hidden || (approvalplan.JudgeCheck(*s.Result) == approvalplan.GrantCheckClear) == tc.hidden {
+					t.Fatalf("MUTATION-EFFECT hidden-part-cleared\n%+v", s.Result)
+				}
+			}
+		})
+	}
+	// On a card a person sees both, so only a redacted part counts.
+	for text, hidden := range map[string]bool{"echo a\u200Bb": false, "tool --password=planted-secret-ABC123": true} {
+		if in, err := RedactForProvider(checkPlan(text), [32]byte{}, testRules()); err != nil || in.hidden != hidden {
+			t.Fatalf("%q: %+v %v", text, in, err)
 		}
 	}
 }
