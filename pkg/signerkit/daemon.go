@@ -446,6 +446,9 @@ type grantInfo struct {
 	Commands   []string `json:"commands,omitempty"`
 	GrantID    string   `json:"grant_id"`
 	ExpiryUnix int64    `json:"expiry_unix"`
+	// Instructions are the grant's standing instructions, so that an honest agent
+	// can keep to them.
+	Instructions string `json:"instructions,omitempty"`
 }
 
 // listGrantsResponse is the wire-format "list_grants" response. Status is
@@ -1080,7 +1083,7 @@ func (d *Daemon) handleListGrants(ctx context.Context, conn io.ReadWriter, line 
 		}
 		for _, g := range grants {
 			if req.Alias == "" || req.Alias == g.Alias {
-				out = append(out, grantInfo{Alias: g.Alias, Scope: string(g.Scope), Commands: g.Commands, GrantID: g.RequestID, ExpiryUnix: g.ExpiresAt.Unix()})
+				out = append(out, grantInfo{Alias: g.Alias, Scope: string(g.Scope), Commands: g.Commands, GrantID: g.RequestID, ExpiryUnix: g.ExpiresAt.Unix(), Instructions: g.Instructions})
 			}
 		}
 	}
