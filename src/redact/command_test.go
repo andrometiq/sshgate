@@ -137,7 +137,7 @@ func TestHiddenValueNeverRuns(t *testing.T) {
 		}
 	}
 	parts := []string{
-		"password", "APP_TOKEN", "x=token", "x", "echo", "true", "./d/token", "eval 'password", `eval "true password`,
+		"password", "APP_TOKEN", "x=token", "x", "echo", "true", "./d/token", "eval 'password", `eval "true password`, "$APP_TOKEN", "${APP_TOKEN}", "exec ", "command ", "export APP_TOKEN", "APP_TOKEN=reboot", "set -- APP_TOKEN=reboot", "${1#*=}", "./d/",
 		"=", ":", "=", ":", " ", " ", " ", "\n", "\\\n", "'", `"`, "\\", "$", "${X:-", "}", "$(", ")", "`", ";", "|", "&&", ">f ", "<f ", "! ", "{ ", "if ", "# ", "$X", "''",
 		"reboot", "reboot", "reboot", token, token, "a;reboot", "a|reboot", "$(reboot)", "abcd",
 	}

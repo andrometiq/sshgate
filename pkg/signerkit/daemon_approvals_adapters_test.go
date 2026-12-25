@@ -350,7 +350,7 @@ func TestApprovalAdaptersFreezeCommandsAndGrants(t *testing.T) {
 func TestApprovalAdaptersSnapshotRedaction(t *testing.T) {
 	t.Parallel()
 	service := &Service{daemon: &Daemon{RedactRules: []redact.Rule{redact.CompileRule("fixture", "fixture secret", `secret-value`, nil, 0, 0, 0)}}}
-	plan := adapterReviewPlan("echo secret-value > /tmp/a")
+	plan := adapterReviewPlan("echo --token secret-value > /tmp/a")
 	plan.Rationale = "Replace secret-value"
 	raw, reason, err := service.ApprovalSnapshotBuilder().BuildSnapshot(context.Background(), plan)
 	if err != nil {

@@ -72,6 +72,7 @@ func TestHostedSignerRefusesHiddenCode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		s.machineSubmitLimit.windows = nil // more cases than a client may send in a minute
 		response := approvalHTTPRequest(s, http.MethodPost, "/v1/sign", body)
 		stored, err := json.Marshal(commands)
 		if err != nil {

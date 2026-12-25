@@ -891,28 +891,34 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   `APP_TOKEN=⟦hidden 32 bytes⟧ systemctl restart nginx`. Now the signers refuse
   such a command (`request_unrenderable`; `src/redact/command.go`) on every path:
   v1 and v2 cards, batches, the commands of a grant, policy pages and the input
-  of the AI advice. In a command that a person can approve, a hidden part
-  - holds only ASCII letters, digits and `_ - . / + = : %`. These have no
-    meaning for a shell, in or out of quotes. The comma is not among them (brace
-    expansion splits words at it), nor are globs, `~`, `#`, `!`, control
-    characters and other bytes. Nor is `@`: it could hide the host of a URL
-    (`https://good.example:token=x@evil.example`), and curl sends a file for
-    `token=@/etc/shadow`. Quotes around a value are shown;
-  - is not the program: not the word that runs, not a part of its path, and not a
-    second word that looks like the value of a name (`APP_TOKEN= /tmp/x`,
-    `flock /tmp/password: reboot`, a value on the line after `password=`);
-  - is not in an expansion, an arithmetic expression or an alias, and not the
-    target of a redirect.
+  of the AI advice. In a command that a person can approve, a value may be hidden
+  only in these places, and any other match refuses the command:
+  - `NAME=value`, if the name says that it is a secret (`…_TOKEN`, `PASSWORD`,
+    not `PASSWORD_COMMAND` or `…_ASKPASS`) and nothing else in the command uses
+    that name: `API_KEY=reboot; $API_KEY` is refused;
+  - `--password=value`, `--token value`, `-H "Name: value"`, `{"name":"value"}`;
+  - `https://user:value@host`, and the path or query of a URL whose host shows;
+  - `name: value` or `name = value` on a line of its own, as in a file.
 
-  The cost: a password with other characters, a private key in a here-document
-  and `DB_PASSWORD="$(cat file)"` are refused too. The text says to load the
+  The value holds only ASCII letters, digits and `_ - . / + = : %`. These have no
+  meaning for a shell, in or out of quotes. The comma is not among them (brace
+  expansion splits words at it), nor is `@`: it could hide the host of a URL
+  (`https://good.example:token=x@evil.example`), and curl sends a file for
+  `token=@/etc/shadow`. It doesn't start with `/` or `.` and has no `..` or `:/`,
+  so it can't lead to another file or host. Quotes around it are shown. And the
+  command has no `$(…)`, no `${…}` that changes a value, no `eval`, `xargs`,
+  `alias` or `source`, and no pipe into a shell or an interpreter: with those, a
+  value can run wherever it stands.
+
+  The cost: a password with other characters, a token without an option in front
+  of it (`vault login ghp_…`), a private key in a here-document and
+  `DB_PASSWORD="$(cat file)"` are refused too. The text says to load the
   secret from a file on the server.
 
-  **What remains:** a hidden value is one literal piece of one argument, but the
-  card can't say what the visible program does with it. In
-  `rm -rf /srv/key=⟦hidden⟧` it is a part of a path, in `sudo ⟦hidden⟧` the
-  program that sudo starts, and in `echo ⟦hidden⟧ | base64 -d | sh` a whole
-  script. Deny a request that hides something where no secret belongs. In the path of a transfer, the hidden part can't hold a slash. Reasons
+  **What remains:** the card can't say what a visible program does with a value.
+  A script that is already on the server can run its `API_KEY`, and a command can
+  write a value to a file that a later command runs. Deny a request that hides
+  something where no secret belongs. In the path of a transfer, the hidden part can't hold a slash. Reasons
   and other texts are never run, so there the filter only hides and refuses
   nothing. A v2 request that was already pending, or a grant that was live, at the
   signer's upgrade keeps its old card: deny or revoke it if the card hides

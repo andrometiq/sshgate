@@ -19,7 +19,7 @@ func testRules() []redact.Rule {
 }
 
 func testPlan() approvalplan.ApprovalPlanV1 {
-	return approvalplan.ApprovalPlanV1{Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent, Rationale: "use planted-secret-ABC123", CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{{ExactCommand: "echo planted-secret-ABC123; rm /tmp/test"}, {ExactCommand: "printf 'second\\ncommand'"}}}}
+	return approvalplan.ApprovalPlanV1{Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent, Rationale: "use planted-secret-ABC123", CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{{ExactCommand: "echo --token planted-secret-ABC123; rm /tmp/test"}, {ExactCommand: "printf 'second\\ncommand'"}}}}
 }
 
 func TestRedactForProvider(t *testing.T) {
@@ -32,7 +32,7 @@ func TestRedactForProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := approvalplan.HiddenMarker(len("planted-secret-ABC123"), []string{"test-secret"})
-	if in.Kind != approvalplan.KindCommandJob || in.Reason != "use "+marker || in.Commands[0] != "echo "+marker+"; rm /tmp/test" || in.Grant != nil || in.legacy {
+	if in.Kind != approvalplan.KindCommandJob || in.Reason != "use "+marker || in.Commands[0] != "echo --token "+marker+"; rm /tmp/test" || in.Grant != nil || in.legacy {
 		t.Fatalf("bad provider input: %+v", in)
 	}
 	raw, _ := json.Marshal(in)
@@ -113,9 +113,9 @@ func TestProviderTextNeutralizesForgedMarkers(t *testing.T) {
 	marker := approvalplan.HiddenMarker(len("planted-secret-ABC123"), []string{"test-secret"})
 	for name, tc := range map[string]struct{ text, want string }{
 		"tail":           {"literal " + forged, "literal " + redact.NeutralizedMarkerPrefix + "12345678]"},
-		"before a span":  {forged + " planted-secret-ABC123", redact.NeutralizedMarkerPrefix + "12345678] " + marker},
+		"before a span":  {forged + " --token planted-secret-ABC123", redact.NeutralizedMarkerPrefix + "12345678] --token " + marker},
 		"glyphs":         {"echo " + approvalplan.HiddenMarker(40, []string{"aws-access-key"}), `echo \u{27E6}hidden 40 bytes · aws-access-key\u{27E7}`},
-		"glyph and span": {"⟦planted-secret-ABC123⟧", `\u{27E6}` + marker + `\u{27E7}`},
+		"glyph and span": {"⟦ --token planted-secret-ABC123⟧", `\u{27E6} --token ` + marker + `\u{27E7}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plan := testPlan()
@@ -138,11 +138,11 @@ func TestPlanKindsReachProvider(t *testing.T) {
 		commands []string
 		grant    *Grant
 	}{
-		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, StandingGrant: grant(approvalplan.GrantScopeCommands, "one planted-secret-X1", "two")}, []string{},
-			&Grant{Scope: approvalplan.GrantScopeCommands, DurationSeconds: 86400, AllowedCommands: []string{"one " + approvalplan.HiddenMarker(len("planted-secret-X1"), []string{"test-secret"}), "two"}}},
+		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, StandingGrant: grant(approvalplan.GrantScopeCommands, "one --token planted-secret-X1", "two")}, []string{},
+			&Grant{Scope: approvalplan.GrantScopeCommands, DurationSeconds: 86400, AllowedCommands: []string{"one --token " + approvalplan.HiddenMarker(len("planted-secret-X1"), []string{"test-secret"}), "two"}}},
 		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, StandingGrant: grant(approvalplan.GrantScopeAll)}, []string{},
 			&Grant{Scope: approvalplan.GrantScopeAll, DurationSeconds: 86400}},
-		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindTransfer, Transfer: &approvalplan.Transfer{SendCommand: "send", RecvCommand: "receive"}}, []string{"send", "receive"}, nil},
+		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindTransfer, Transfer: &approvalplan.Transfer{SendCommand: "send planted-secret-X1", RecvCommand: "receive"}}, []string{"send " + approvalplan.HiddenMarker(len("planted-secret-X1"), []string{"test-secret"}), "receive"}, nil},
 		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindRegisterTransferKey, RationaleOrigin: approvalplan.OriginTrustedHumanCLI, RegisterTransferKey: &approvalplan.RegisterTransferKey{}}, []string{}, nil},
 	}
 	for _, tc := range cases {

@@ -51,7 +51,7 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 			"The display hides secrets, and in this command it would hide something that the approver must see, or that can't be shown safely. The signer refused it before any prompt; nothing ran.",
 			[]string{
 				"Put the secret into a file on the server and load it in the command: read -r APP_TOKEN </path/file; export APP_TOKEN; ... Use a transfer for key material.",
-				`A secret in the command itself must follow its name directly (NAME=value, "name":"value") and hold only letters, digits and _-./+=:%, also inside quotes. "$(cat file)" or "$OTHER" after such a name is refused too.`,
+				`A secret in the command itself goes only into NAME=value, --name=value, -H "Name: value", {"name":"value"} or https://user:value@host, and holds only letters, digits and _-./+=:%, also inside quotes. Nothing else in that command may use $NAME, $(...), eval or a pipe into a shell.`,
 				"In the path of a transfer, no name like token= or password= may stand before a slash.",
 			}},
 		VerdictExpiredUnexecuted: {

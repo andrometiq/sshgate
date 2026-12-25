@@ -250,8 +250,10 @@ secret, so the signer refuses a command that could hide code there
 read -r APP_TOKEN </etc/app/token; export APP_TOKEN; /srv/app/bin/migrate
 ```
 
-A secret in the command itself must follow its name directly (`NAME=value`,
-`"name":"value"`, or `name: value` on a line of its own in a file you write) and
+A secret in the command itself goes only into `NAME=value`, `--name=value`,
+`-H "Name: value"`, `{"name":"value"}`, `https://user:value@host`, or `name: value` on a
+line of its own in a file you write. Nothing else in that command may use `$NAME`,
+`$(…)`, `eval` or a pipe into a shell. The value must
 hold only letters, digits and `_-./+=:%`. Quotes don't help: a password with a
 `!`, `@` or `$` is refused, and so are `DB_PASSWORD="$(cat file)"` and a private key
 in a heredoc (use `transfer`).

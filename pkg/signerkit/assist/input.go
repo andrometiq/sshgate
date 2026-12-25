@@ -108,11 +108,15 @@ func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []
 	if in.Reason, err = providerText(plan.Rationale, salt, rules, nil); err != nil {
 		return Input{}, err
 	}
-	if err = providerTexts(in.Commands, salt, rules); err != nil {
+	check := redact.PlainSpans
+	if plan.Kind == approvalplan.KindTransfer {
+		check = nil // the signer wrote these lines itself, and no shell reads them
+	}
+	if err = providerTexts(in.Commands, salt, rules, check); err != nil {
 		return Input{}, err
 	}
 	if in.Grant != nil {
-		if err = providerTexts(in.Grant.AllowedCommands, salt, rules); err != nil {
+		if err = providerTexts(in.Grant.AllowedCommands, salt, rules, redact.PlainSpans); err != nil {
 			return Input{}, err
 		}
 	}
@@ -149,11 +153,14 @@ func planInput(plan approvalplan.ApprovalPlanV1) (Input, error) {
 	return in, nil
 }
 
+// spanCheck is redact.PlainSpans, or nil for text that no shell reads.
+type spanCheck func(string, []redact.Span) ([]redact.Span, error)
+
 // providerTexts redacts commands as the card shows them: one that could hide code
 // gets no advice.
-func providerTexts(texts []string, salt [32]byte, rules []redact.Rule) error {
+func providerTexts(texts []string, salt [32]byte, rules []redact.Rule, check spanCheck) error {
 	for i, text := range texts {
-		out, err := providerText(text, salt, rules, redact.PlainSpans)
+		out, err := providerText(text, salt, rules, check)
 		if err != nil {
 			return err
 		}
@@ -170,7 +177,7 @@ var literalText = strings.NewReplacer(
 	approvalplan.GlyphHiddenClose, `\u{27E7}`,
 )
 
-func providerText(text string, salt [32]byte, rules []redact.Rule, check func(string, []redact.Span) ([]redact.Span, error)) (string, error) {
+func providerText(text string, salt [32]byte, rules []redact.Rule, check spanCheck) (string, error) {
 	result, ok := redact.RedactSpans(text, salt, rules)
 	if !ok {
 		return "", ErrRedactFailed

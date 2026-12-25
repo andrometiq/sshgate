@@ -6,8 +6,8 @@
 // The display contract: every command shows its exact bytes, escaped to
 // printable ASCII, except detector-matched secret spans, each replaced by
 // approvalplan.HiddenMarker with its byte count, next to the SHA-256 of the
-// exact original bytes. A hidden span is a plain value and nothing that a shell
-// could run (redact.PlainSpans); the quotes around it are shown. The one exception
+// exact original bytes. A hidden span is a plain value in a place where it can only
+// be a secret (redact.PlainSpans); the quotes around it are shown. The one exception
 // is a key set step, shown whole: the detectors would hide about half of all public
 // keys, and approvalplan.ParseKeysetChange proves that it holds nothing else. Any
 // command that cannot be displayed that way is refused (request_unrenderable),

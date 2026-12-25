@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/redact"
 )
 
 func randomKey(rng *rand.ChaCha8) ed25519.PublicKey {
@@ -129,6 +131,9 @@ func TestOnlyParsedKeysetIsUnredacted(t *testing.T) {
 			}
 			b := &builder{salt: salt, rules: testRules}
 			got := b.steps([]approvalplan.Step{{Ordinal: 1, Route: approvalplan.RouteSignedAdmin, Target: target, ExactCommand: near, SignatureTTLSeconds: 300}})[0]
+			if errors.Is(b.err, redact.ErrHiddenCode) {
+				continue // no display at all
+			}
 			if b.err != nil {
 				t.Fatal(b.err)
 			}
@@ -139,8 +144,8 @@ func TestOnlyParsedKeysetIsUnredacted(t *testing.T) {
 		// A v1 request never signs the verb, so it gets no exception.
 		req := legacyBase()
 		req.Commands = []LegacyCommand{{Server: "web-1", HostFingerprint: fpWeb, Command: cmd, TTLSeconds: 60}}
-		if got := mustLegacy(t, req).Steps[0]; got.KeysetChange || got.Command.HiddenBytes == 0 {
-			t.Fatalf("a legacy request is displayed unredacted: %+v", got)
+		if snap, err := BuildLegacySnapshot(req, saltPointer(), testRules); !errors.Is(err, redact.ErrHiddenCode) {
+			t.Fatalf("a legacy request is displayed: %+v %v", snap, err)
 		}
 	}
 	if tried < 10 {

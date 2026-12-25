@@ -85,8 +85,10 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
 - **Secrets in a command:** the approver sees them hidden, so the signer refuses a command that
   could hide code there (`request_unrenderable`). Put the secret in a file on the server and
   load it: `read -r APP_TOKEN </path/file; export APP_TOKEN; …`. A secret in the command itself
-  must follow its name directly (`NAME=value`, `"name":"value"`) and hold only letters, digits
-  and `_-./+=:%`, also inside quotes. `DB_PASSWORD="$(cat file)"` is refused.
+  goes only into `NAME=value`, `--name=value`, `-H "Name: value"`, `{"name":"value"}` or
+  `https://user:value@host`, and holds only letters, digits and `_-./+=:%`, also inside quotes.
+  Nothing else in that command may use `$NAME`, `$(…)`, `eval` or a pipe into a shell.
+  `DB_PASSWORD="$(cat file)"` is refused.
 - **Admin and transfer `execution_status`:** `revoke_server`, `update_gate` and `transfer`
   results carry `execution_status`.
   - `indeterminate` means **may have run**: do not re-run; ask a human to check the host
