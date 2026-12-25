@@ -1,0 +1,230 @@
+[
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-list-not-in-force",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "draft, err := serverlist.AskDraft(servers.List, ask)",
+    "new": "servers.List.On = true\n\t\tdraft, err := serverlist.AskDraft(servers.List, ask)",
+    "red": [
+      {
+        "test": "TestAskRefusals/list_off",
+        "markers": [
+          "ask-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskRefusals/unknown_name"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-without-limit",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/admission.go",
+    "old": "if candidate.Header.Coordinator == ap.CoordinatorAgent {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestAskLimit",
+        "markers": [
+          "ask-limit"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-limit-outside-the-lock",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "if err := e.admitLocked(candidate, now); err != nil {",
+    "new": "err = e.admitLocked(candidate, now)\n\t\te.mu.Unlock()\n\t\ttime.Sleep(time.Millisecond)\n\t\te.mu.Lock()\n\t\tif err != nil {",
+    "red": [
+      {
+        "test": "TestAskLimit",
+        "markers": [
+          "ask-limit"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-resend-counts",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "\tif rec == nil {\n\t\tservers, err",
+    "new": "\tif err := ap.AskRoom(e.ownedLocked(principal), e.now()); err != nil {\n\t\treturn ap.AskState{}, err\n\t}\n\tif rec == nil {\n\t\tservers, err",
+    "red": [
+      {
+        "test": "TestAskLimit",
+        "markers": [
+          "asked-again-counts"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskAgain"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-limit-shared-by-logins",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/admission.go",
+    "old": "if rec.Header.Principal == principal {",
+    "new": "if true {",
+    "red": [
+      {
+        "test": "TestAskLimit",
+        "markers": [
+          "limit-of-another-login"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-another-request-under-its-id",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "} else if !SameAsk(*rec, ask) {",
+    "new": "} else if false {",
+    "red": [
+      {
+        "test": "TestAskAgain",
+        "markers": [
+          "another-ask-under-the-id"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-only-the-ticket-compared",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "return err == nil && hash == h.DraftHash",
+    "new": "return err == nil && hash != \"\"",
+    "red": [
+      {
+        "test": "TestAskAgain",
+        "markers": [
+          "another-ask-under-the-id"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-resend-reads-the-list",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "\tif rec == nil {\n\t\tservers, err",
+    "new": "\tif servers, err := e.serverViewLocked(ap.KindCommandJob); err == nil && rec != nil {\n\t\tif _, err := serverlist.AskDraft(servers.List, ask); err != nil {\n\t\t\treturn ap.AskState{}, err\n\t\t}\n\t}\n\tif rec == nil {\n\t\tservers, err",
+    "red": [
+      {
+        "test": "TestAskAgain",
+        "markers": [
+          "asked-again-reads-the-new-list"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-cancel-without-the-ticket",
+    "package": "./pkg/signerkit",
+    "file": "src/approvalplan/ask.go",
+    "old": "|| !holdsToken(*h, a.Token) {",
+    "new": "{",
+    "red": [
+      {
+        "test": "TestAskNeedsLoginAndTicket",
+        "markers": [
+          "canceled-without-the-ticket"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-cancel-of-any-request",
+    "package": "./pkg/signerkit",
+    "file": "src/approvalplan/ask.go",
+    "old": "if h.Coordinator != CoordinatorAgent || !holdsToken",
+    "new": "if !holdsToken",
+    "red": [
+      {
+        "test": "TestAskNeedsLoginAndTicket",
+        "markers": [
+          "canceled-without-the-ticket"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-cancel-noted-twice",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/mutations.go",
+    "old": "return ap.AskState{}, answer, err",
+    "new": "return ap.AskState{}, ap.Answer{}, err",
+    "red": [
+      {
+        "test": "TestAskNeedsLoginAndTicket",
+        "markers": [
+          "cancel-noted-twice"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-LOCAL",
+    "name": "ask-local-on-the-old-list",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon_approvals.go",
+    "old": "s.Kind == ap.KindEnrollServers || s.Coordinator == ap.CoordinatorAgent",
+    "new": "s.Kind == ap.KindEnrollServers",
+    "red": [
+      {
+        "test": "TestListOmitsAsks",
+        "markers": [
+          "ask-on-the-old-list"
+        ]
+      }
+    ],
+    "green": [
+      "TestListOmitsEnrollments"
+    ]
+  }
+]
