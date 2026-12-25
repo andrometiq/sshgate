@@ -52,6 +52,9 @@ type ServersCeremony struct {
 	// them by id only, so this takes the signer's keys to check its answer.
 	SigningKeys func(context.Context) (SigningKeys, error)
 	Report      func(context.Context, []aw.ServerReport) (stored []bool, err error)
+	// LeaseCommand asks the signer for one lease, and waits for Enter on In.
+	Lease func(ctx context.Context, account, fingerprint, pub string) (aw.ReadLease, error)
+	In    io.Reader
 }
 
 // AddedServer is a server that `sshgate add` has just registered. The keys are

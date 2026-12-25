@@ -9,8 +9,8 @@
 5. **Day to day you do nothing extra.** But when the signer is down, reads stop: after up to 15 minutes for a session that was
    just reading, at once for a new session and for plain ssh.
 6. One read can run for at most 15 minutes (`journalctl -f` then ends). Longer jobs need an approved write.
-7. **You must do, once per server:** `sshgate servers lease on web-1` and one tap. A read-only server costs more: one tap if it isn't
-   on the signer's list yet, and up to two lines that you paste over your own login (new gate, lease key).
+7. **You must do, once per server:** `sshgate servers lease on web-1` and one tap. For a read-only server, one line that you paste
+   over your own login instead. Its gate must be v0.4 and the server on the signer's list first.
 8. **To cut a machine off:** hosted signer: revoke it on the clients page, as today. Local signer: `/live`, "Stop reads".
 9. **If the signer is lost:** your own SSH login never needs a lease. `rm ~/.sshgate-gate/lease.pub` ends the demand.
 10. Size: about 895 lines of code without tests, no new service, no new database table. Which servers get it: §12.
@@ -118,22 +118,26 @@ rotation ceremony would have to learn roles (`docs/plans/v0.4/key-rotation-plan.
 reserved and unused.
 
 **Putting the key there needs no new gate command.** It is one shell line, for the classifier a write (measured):
-- on: `umask 022; echo <hex key> > ~/.sshgate-gate/lease.pub` (`>>` adds a second key), off: `rm -f ~/.sshgate-gate/lease.pub`
-- For pasting, the path is `~deploy/.sshgate-gate/...`, so the line works as `deploy` and as root.
+- on: `umask 022; set -C; rm -f F.new && echo <hex key> > F.new && mv -f F.new F`, where F is `~/.sshgate-gate/lease.pub`. The file
+  is always written whole and moved into place. `--add` writes the new key and then the keys that F has. With `set -C` the shell
+  makes a new file, so it has the mode of the umask, and root follows no link that the account has put there.
+- off: `rm -f ~/.sshgate-gate/lease.pub`
+- For pasting, the path is `~deploy/.sshgate-gate/...` inside `sh -c '...'`, so the line works as `deploy` and as root.
 
 **Order for one server, `sshgate servers lease on web-1`:**
-1. Ask the gate for its state. Older than v0.4: stop. For a writable server: "update the gate first" (`update_gate`). A read-only
-   server can't do that (`src/mcp/tools/update_gate.go:80`), so it prints a line for your own login that copies the staged gate
-   to `gate.new` and moves it over `gate`. Stop also if the account name in the answer isn't the registered one.
+1. Ask the gate for its state. Older than v0.4: stop and say to update the gate first. Stop also if the account name in the answer
+   isn't the registered one.
 2. Ask the signer for one lease for this server. The answer brings the public key. Not on the list: stop with the enroll command.
    Nothing has changed yet.
-3. Say: "Every machine and session that reads web-1 must run v0.4 and use this signer. Restart them first; older ones lose their
-   reads now."
+3. Say: "Every machine and session that reads web-1 must run v0.4 and use a signer whose lease key it has. Restart them first: the
+   others lose their reads now."
 4. Writable: the line above, for approval (one tap), with the runner that the MCP uses (`src/mcp/tools/run.go:452`). Read-only:
    print the line to paste, and wait for Enter.
-5. Do one read with a lease. If it is refused, say why (for example the server's clock) and offer `off`.
+5. Ask the gate for its state again. If it has the key, do one read with a lease. If anything is wrong, say why (for example the
+   server's clock) and offer `off`.
 
-If another signer's key is there already, it stops and offers `--add` or `--replace`.
+If this signer's key is there already, it does only the read. If only another signer's key is there, it stops and offers `--add` or
+`--replace`. `--add` stops at a fifth key. A damaged file needs `--replace`.
 
 **Nobody can be locked out:** signed writes, the probes, the host key read and the admin's own login never need a lease. So a wrong
 key on a writable server is one more tap, and on a read-only server one more pasted line.
@@ -158,7 +162,9 @@ Opt-in per server. It can't be the default: a read-only installation may have no
   with a key that is not this signer's**. It no longer skips read-only servers. Where the lease is on, it also does one leased read
   and says why that failed. A gate from before the lease counts as off, no usable answer as `unknown`. The exit code is 1 if the
   lease is damaged or unknown, or the read failed.
-- `sshgate servers lease off web-1`: an approved write, or the line to paste.
+- `sshgate servers lease off web-1`: an approved write. If that fails, the server is read-only or its gate gives no usable answer:
+  the line to paste.
+- For the person at the terminal only: no MCP tool, and no text for an agent names it as something to run.
 - `sshgate add` ends with one line that says how to turn it on. It does not turn it on.
 - A gate update keeps the file. An update to a gate that doesn't know leases is refused while `lease.pub` exists, also a damaged
   one, like the guard for the key set (`src/gate/cmd/sshgate-gate/update.go:182`). The new marker is
@@ -352,7 +358,7 @@ The numbers are estimates. If a lane goes a third over its number, stop and ask 
   the pasted lines work as the account and as root; `xfer-status` says `unknown` when refused.
 - **G, with real sshd:** plain ssh with and without a lease; hosted revoke, then refused after another machine's read, and after `exp`
   when nobody else reads (the test shortens the lease, not the clock); **a seen line repeats its own command and nothing else**;
-  signer lost, then `rm lease.pub`; an old client's text; v0.3 gate unchanged; a read-only server from v0.3 to lease on.
+  signer lost, then `rm lease.pub`; an old client's text; v0.3 gate unchanged; `on` for a read-only server.
 - **Deliberate faults that a test must catch:** skip the check on the read-only path, on the envelope, for the account, the host,
   `exp`, the 900 seconds, the holder's signature, the cut; treat a damaged file as absent; no end at `exp`; ignore "stopped".
 
