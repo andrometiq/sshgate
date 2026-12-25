@@ -197,6 +197,8 @@ The agent can read its key, so it gets one of its own: `--for-agent` makes a key
 claude mcp add --transport http sshgate-signer https://signer.example.com/mcp --header "Authorization: Bearer <key>"
 ```
 
+It also needs [ssh set up](../../docs/install-step-by-step.md#set-up-ssh-once-for-each-server) so that it reaches the gate. The guide has the same with [`curl`](../../docs/install-step-by-step.md#a-hosted-signer-with-curl), and [`THREAT-MODEL.md`](../../docs/THREAT-MODEL.md), T12, says what this way costs.
+
 - The server keeps no session, so the ticket from `request_signature` is all that leads back to a request. It works only with the same client's key.
 - One pick-up waits up to 55 seconds, then it says to call again. The reverse proxy must let a request wait that long.
 - A body may have 64 KiB, and a key 600 calls a minute.

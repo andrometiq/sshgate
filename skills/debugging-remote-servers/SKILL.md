@@ -401,6 +401,29 @@ server by hand (`sshgate revoke <alias>` prints the exact steps and changes
 nothing), then `sshgate add <alias> <user@host>` without `--read-only`. There
 is no in-place tier switch, by design. Reads on the server keep working.
 
+## Without the MCP tools: plain ssh
+
+In v0.4 (unreleased) an agent that has only a shell and `ssh` can ask the
+signer itself. **If you have the sshgate tools, use `run`,** also when a gate's
+refusal names `sshgate sign` or `request_signature`.
+
+1. **Check that ssh reaches the gate:** `ssh web-1` must answer `SSHGATE_OK`, and
+   `ssh -G web-1 | grep '^identityfile'` must show SSHGate's key alone. If not,
+   stop and tell the user, who sets it up
+   (`docs/install-step-by-step.md`, "An agent with only ssh"). An ssh that goes
+   past the gate runs a change with no approval.
+2. **Read** with `ssh web-1 'df -h'`. If the gate wants a read lease:
+   `ssh web-1 "$(sshgate lease web-1 'df -h')"`.
+3. **Change** with
+   `sshgate sign web-1 --reason 'load new config' 'systemctl restart nginx' -- ssh web-1`.
+   It waits for the user. If it is cut off, or ends with exit 75, go on with the
+   `sshgate pickup <ticket> -- ssh web-1` that it printed. `sshgate cancel <ticket>`
+   takes the request back. More is in `sshgate sign --help`.
+
+A denial is final: don't ask again, also not in other words. After an exit 65 of the
+gate don't ask again by yourself either, as each request costs the user a new card.
+Keep tickets and signed lines out of files, chat and logs.
+
 ## Denials, timeouts and signer problems
 
 When a command does not run, `run` and `run_batch` return a structured
@@ -423,7 +446,7 @@ When a command does not run, `run` and `run_batch` return a structured
 | `verdict_unknown` | Approval outcome could not be confirmed (v2 reconcile lost or v1 `run(network:true)` / reveal+network undelivered) | Don't auto-retry. Check `sshgate.status` and ask the user what they tapped. |
 | `expired_unexecuted` | Step's signature window closed before dispatch | Don't re-run blindly (`stop_do_not_retry`); check `executed_ordinals` first so earlier writes aren't duplicated. |
 | `execution_indeterminate` | Action may have run (`indeterminate`) | Don't re-run. Ask a human to check the host (`sshgate.status`, and for revoke the registry). |
-| `bad_signature` | Exit 65 with the gate's own refusal as the only output (`gate: signature …`): expired or invalid (clock skew, stale approval). Any other exit 65 comes without a denial: it is the command's own exit status, so the command ran; don't retry it | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. If it comes back, check the clocks; the server may also not accept the signer's current key: ask the user to run `sshgate keyset init` (v0.4, unreleased). |
+| `bad_signature` | Exit 65 with the gate's own refusal as the only output (`gate: signature …`): expired or invalid (clock skew, stale approval). Any other exit 65 comes without a denial: it is the command's own exit status, so the command ran; don't retry it | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. After `sshgate sign` don't retry: ask the user. If it comes back, check the clocks; the server may also not accept the signer's current key: ask the user to run `sshgate keyset init` (v0.4, unreleased). |
 | `signature_already_used` | Exit 65: the gate had already seen this signature, or its record of used signatures was reset after signing (v0.4, unreleased) | Don't retry: the command may already have run. Check the host with a read and ask the user. |
 | `signer_key_not_accepted` | Exit 65: the server does not accept the signer's current key, usually after the signing key was replaced (v0.4, unreleased) | Don't retry. Ask the user to run `sshgate keyset init`; never run `sshgate keyset` yourself. |
 | `account_mismatch` | The server calls the login account by another name than SSHGate has registered, or doesn't name it. Found before the tap (nothing was submitted), or by the gate (exit 65) (v0.4, unreleased) | Don't retry. Give the user the remedy in the denial. It is usually: remove the alias from `servers.json` and run `sshgate add` with the server's own name for the account (`id -un` shows it). |
