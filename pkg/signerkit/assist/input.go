@@ -105,15 +105,28 @@ func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []
 	if err != nil {
 		return Input{}, ErrRedactFailed
 	}
-	if in.Reason, err = providerText(plan.Rationale, salt, rules); err != nil {
+	if in.Reason, err = providerText(plan.Rationale, salt, rules, nil); err != nil {
 		return Input{}, err
 	}
-	if err = providerTexts(in.Commands, salt, rules); err != nil {
-		return Input{}, err
+	// As on the card: a command that could hide code gets no advice.
+	check := redact.PlainSpans
+	if plan.Kind == approvalplan.KindTransfer {
+		check = nil // the signer wrote these lines itself, and no shell reads them
+	}
+	for i, command := range in.Commands {
+		check := check
+		if _, keyset := approvalplan.ParseKeysetChange(command); keyset {
+			check = nil // the card shows it whole, and the filter takes its public keys for secrets
+		}
+		if in.Commands[i], err = providerText(command, salt, rules, check); err != nil {
+			return Input{}, err
+		}
 	}
 	if in.Grant != nil {
-		if err = providerTexts(in.Grant.AllowedCommands, salt, rules); err != nil {
-			return Input{}, err
+		for i, command := range in.Grant.AllowedCommands {
+			if in.Grant.AllowedCommands[i], err = providerText(command, salt, rules, redact.PlainSpans); err != nil {
+				return Input{}, err
+			}
 		}
 	}
 	return in, nil
@@ -149,16 +162,8 @@ func planInput(plan approvalplan.ApprovalPlanV1) (Input, error) {
 	return in, nil
 }
 
-func providerTexts(texts []string, salt [32]byte, rules []redact.Rule) error {
-	for i, text := range texts {
-		out, err := providerText(text, salt, rules)
-		if err != nil {
-			return err
-		}
-		texts[i] = out
-	}
-	return nil
-}
+// spanCheck is redact.PlainSpans, or nil for text that no shell reads.
+type spanCheck func(string, []redact.Span) ([]redact.Span, error)
 
 // literalText neutralizes forged redaction markers and hidden-span glyphs in
 // unmatched text, so only HiddenMarker output carries them (E65's \u{XXXX}).
@@ -168,14 +173,21 @@ var literalText = strings.NewReplacer(
 	approvalplan.GlyphHiddenClose, `\u{27E7}`,
 )
 
-func providerText(text string, salt [32]byte, rules []redact.Rule) (string, error) {
+func providerText(text string, salt [32]byte, rules []redact.Rule, check spanCheck) (string, error) {
 	result, ok := redact.RedactSpans(text, salt, rules)
 	if !ok {
 		return "", ErrRedactFailed
 	}
+	spans := result.Spans
+	if check != nil {
+		var err error
+		if spans, err = check(text, spans); err != nil {
+			return "", ErrRedactFailed
+		}
+	}
 	var out strings.Builder
 	start := 0
-	for _, span := range result.Spans {
+	for _, span := range spans {
 		out.WriteString(literalText.Replace(text[start:span.Start]))
 		out.WriteString(approvalplan.HiddenMarker(span.End-span.Start, span.RuleIDs))
 		start = span.End

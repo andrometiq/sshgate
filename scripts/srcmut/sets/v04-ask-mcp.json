@@ -283,5 +283,43 @@
     "green": [
       "TestAskPickUpCancel"
     ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "tools-take-a-deep-body",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "if depth > agentBodyDepth {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestAgentToolsRefusals",
+        "markers": [
+          "mcp-body-depth-33"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "lost-ask-without-its-ticket",
+    "package": "./src/signask/askmcp",
+    "file": "src/signask/askmcp/askmcp.go",
+    "old": "errors.As(err, &unsigned) && unsigned.NoAnswer {",
+    "new": "errors.As(err, &unsigned) && false {",
+    "red": [
+      {
+        "test": "TestAskWithoutAnAnswer",
+        "markers": [
+          "lost-ask-without-a-ticket"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskPickUpCancel"
+    ]
   }
 ]

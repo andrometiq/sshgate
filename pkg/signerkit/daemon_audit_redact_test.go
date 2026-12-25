@@ -77,7 +77,7 @@ func TestSignerAuditRedactsCommandString(t *testing.T) {
 		Kind:      "sign",
 		RequestID: "r_secret",
 		Commands: []signRequestCmd{
-			{Server: "prod", Cmd: `printf 'PASSWORD=` + secret + `'`, TTLSec: 60},
+			{Server: "prod", Cmd: `PASSWORD='` + secret + `' ./run`, TTLSec: 60},
 			{Server: "prod", Cmd: "ls -la", TTLSec: 60}, // benign, must survive
 		},
 	}

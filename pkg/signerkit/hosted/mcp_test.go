@@ -172,7 +172,7 @@ func TestAgentToolsRefusals(t *testing.T) {
 	for want, change := range map[string]map[string]any{
 		"is read-only on the signer's list":  {"server": "mirror"},
 		"is not a name on the signer's list": {"server": "web-9"},
-		"command must be valid UTF-8":        {"command": ""},
+		"the command is blank":               {"command": ""},
 		"command is 4097 bytes":              {"command": strings.Repeat("x", 4097)},
 	} {
 		arguments := map[string]any{"server": "web-1", "command": "true", "reason": "x"}
@@ -185,6 +185,9 @@ func TestAgentToolsRefusals(t *testing.T) {
 	}
 
 	small := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	deep := func(n int) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"ping","x":` + strings.Repeat("[", n) + strings.Repeat("]", n) + "}"
+	}
 	for name, c := range map[string]struct {
 		body string
 		want int
@@ -195,6 +198,8 @@ func TestAgentToolsRefusals(t *testing.T) {
 		"batch":     {"\r\n\t [" + small + "," + small + "]", 400},
 		"not JSON":  {"x", 400},
 		"empty":     {"", 400},
+		"depth 32":  {deep(31), 200},
+		"depth 33":  {deep(32), 400},
 		"batch end": {small + "[" + small + "]", 200}, // the SDK reads one value
 	} {
 		if w := f.post(context.Background(), ciKey, c.body); w.Code != c.want {

@@ -213,7 +213,7 @@ func (s *DB) DeleteV2(ctx context.Context, tx *sql.Tx, key V2Key) error {
 }
 
 // Count full rows through the partial index and all rows through a covering
-// index so admission never scans record_json blobs.
+// index so the count never scans record_json blobs.
 const countV2SQL = `SELECT
 	(SELECT count(*) FROM approvals_v2 INDEXED BY idx_approvals_v2_full WHERE shed = 0),
 	(SELECT count(*) FROM approvals_v2)`

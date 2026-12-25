@@ -104,6 +104,9 @@ func RenderDocument(input DocumentInput) (RenderedDocument, error) {
 			return RenderedDocument{}, err
 		}
 	}
+	if err := CheckDisplay(changes, input.Rules); err != nil {
+		return RenderedDocument{}, err
+	}
 	items := make([]Item, 0, len(changes.AddedEntries)+len(changes.RemovedIDs)+len(changes.NewRevokedIDs)+1)
 	for _, entry := range changes.AddedEntries {
 		item := Item{

@@ -20,14 +20,21 @@ var _ Signer = (*sign.ApprovalClient)(nil)
 
 // fake answers each call with the function of that name; n counts the calls.
 type fake struct {
-	ask       func(n int) error
-	wait      func(n int, d time.Duration) (ap.Summary, error)
-	claim     func(n int) (aw.ClaimAnswer, error)
-	cancel    func() (ap.AskState, error)
-	asked     []aw.Ask
-	waited    []time.Duration
-	claims    int
-	claimedAs [32]byte
+	ask      func(n int) error
+	wait     func(n int, d time.Duration) (ap.Summary, error)
+	claim    func(n int) (aw.ClaimAnswer, error)
+	cancel   func() (ap.AskState, error)
+	asked    []aw.Ask
+	waited   []time.Duration
+	claims   int
+	claimed  named
+	canceled named
+}
+
+// named is what a claim or a cancel names.
+type named struct {
+	id, planHash string
+	token        [32]byte
 }
 
 func (f *fake) Ask(_ context.Context, a aw.Ask) (ap.AskState, error) {
@@ -49,13 +56,16 @@ func (f *fake) Wait(ctx context.Context, _ []string, d time.Duration) ([]ap.Summ
 	return []ap.Summary{s}, err
 }
 
-func (f *fake) Claim(_ context.Context, _, _ string, token [32]byte) (aw.ClaimAnswer, error) {
+func (f *fake) Claim(_ context.Context, id, planHash string, token [32]byte) (aw.ClaimAnswer, error) {
 	f.claims++
-	f.claimedAs = token
+	f.claimed = named{id, planHash, token}
 	return f.claim(f.claims)
 }
 
-func (f *fake) CancelAsk(context.Context, string, [32]byte) (ap.AskState, error) { return f.cancel() }
+func (f *fake) CancelAsk(_ context.Context, id string, token [32]byte) (ap.AskState, error) {
+	f.canceled = named{id: id, token: token}
+	return f.cancel()
+}
 
 const change = "systemctl restart nginx"
 
@@ -87,7 +97,7 @@ func always(s ap.Summary) func(int, time.Duration) (ap.Summary, error) {
 
 var (
 	pending  = ap.Summary{ApprovalStatus: ap.ApprovalPending}
-	approved = ap.Summary{ApprovalStatus: ap.ApprovalApproved, ExecutionStatus: ap.ExecutionNone}
+	approved = ap.Summary{ApprovalStatus: ap.ApprovalApproved, ExecutionStatus: ap.ExecutionNone, PlanHash: "plan"}
 	pickedUp = ap.Summary{ApprovalStatus: ap.ApprovalApproved, ExecutionStatus: ap.ExecutionPickedUp}
 	down     = &aw.WireError{Code: ap.CodeLifecycleUnavailable, Message: "x"}
 	notFound = &aw.WireError{Code: ap.CodeNotFound, Message: aw.MessageNotFound}
@@ -133,6 +143,9 @@ func TestAsk(t *testing.T) {
 		"answered":    {nil, 1, ""},
 		"answer lost": {func(n int) error { return []error{aw.ErrResponseLost, down, nil}[n-1] }, 3, ""},
 		"down":        {refuse(sign.ErrUnreachable), 3, "the signer doesn't answer."},
+		"queue full":  {refuse(&aw.WireError{Code: ap.CodeQueueFull, Message: "queue_full"}), 3, "too many requests are open at the signer. Nothing was asked. Tell the user."},
+		"clock slow":  {refuse(&aw.WireError{Code: ap.CodeSubmitWindowClosed, Message: "submit_window_closed"}), 1, "this computer's clock and the signer's differ. Nothing was asked. Tell the user."},
+		"clock fast":  {refuse(&aw.WireError{Code: ap.CodeSubmitWindowAhead, Message: "submit_window_ahead"}), 3, "this computer's clock and the signer's differ. Nothing was asked. Tell the user."},
 		"too old":     {refuse(aw.ErrSignerIncompatible), 1, "this signer is too old for requests: the user must update it."},
 		"revoked":     {refuse(notFound), 1, "this signer no longer accepts this login or machine. Tell the user."},
 		"no access":   {refuse(fs.ErrPermission), 1, "this login may not use the signer's socket: the user must add it to the group sshgatesigner."},
@@ -153,16 +166,18 @@ func TestAsk(t *testing.T) {
 						t.Errorf("another request: %+v", a)
 					}
 				}
+				a := f.asked[0]
+				if a.RequestID != r.Ticket.RequestID || a.ClaimTokenHash != ap.ClaimTokenHash(r.Ticket.Token) {
+					t.Fatalf("MUTATION-EFFECT ticket-of-another-ask\n%+v, %+v", a, r.Ticket)
+				}
 				if c.text != "" {
 					var u *Unsigned
-					if !errors.As(err, &u) || u.Text != c.text || u.Open() {
-						t.Fatalf("error %v", err)
+					if !errors.As(err, &u) || u.Text != c.text || u.Open() || u.NoAnswer != (name == "down") {
+						t.Fatalf("MUTATION-EFFECT wrong-text\n%+v", err)
 					}
 					return
 				}
-				a := f.asked[0]
-				if err != nil || state.Server != "web-1" || a.Server != "web-1" || a.Command != change || a.Reason != "load new config" ||
-					a.RequestID != r.Ticket.RequestID || a.ClaimTokenHash != ap.ClaimTokenHash(r.Ticket.Token) {
+				if err != nil || state.Server != "web-1" || a.Server != "web-1" || a.Command != change || a.Reason != "load new config" {
 					t.Fatalf("%+v, %+v, %v", a, state, err)
 				}
 				if _, err := aw.MarshalLocalRequest(aw.AskRequest{ApprovalProto: aw.Proto, Kind: aw.KindAsk, Ask: a}); err != nil {
@@ -170,6 +185,15 @@ func TestAsk(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestAskNothing(t *testing.T) {
+	for _, blank := range []string{"", " \t\n"} {
+		f := &fake{}
+		if _, _, err := Ask(t.Context(), f, "web-1", blank, "x"); err == nil || err.Error() != "the command is blank. Nothing was asked." || len(f.asked) != 0 {
+			t.Fatalf("MUTATION-EFFECT blank-command-asked\n%q: %v, asked %+v", blank, err, f.asked)
+		}
 	}
 }
 
@@ -245,8 +269,11 @@ func TestPickUpChecksTheLine(t *testing.T) {
 	t.Run("good", func(t *testing.T) {
 		f := &fake{wait: always(approved), claim: signatures(good)}
 		signed, err := PickUp(t.Context(), f, r, 0, nil)
-		if err != nil || signed.Line != good || signed.Command != change || signed.Account != "deploy" || f.claimedAs != r.Ticket.Token {
+		if err != nil || signed.Line != good || signed.Command != change || signed.Account != "deploy" {
 			t.Fatalf("%+v, %v", signed, err)
+		}
+		if want := (named{r.Ticket.RequestID, "plan", r.Ticket.Token}); f.claimed != want {
+			t.Errorf("MUTATION-EFFECT claim-of-another-request\n%+v, want %+v", f.claimed, want)
 		}
 		// 60 s, and 30 for a slow clock on the server.
 		if left := time.Until(signed.Until); left < 80*time.Second || left > 90*time.Second {
@@ -317,6 +344,58 @@ func TestPickUpOutlivesTheSigner(t *testing.T) {
 	})
 }
 
+// Nobody waits for a signer that is gone. One that answers now and then, or only
+// says that it has the request, is not gone.
+func TestPickUpWhileTheSignerIsAway(t *testing.T) {
+	for name, c := range map[string]struct {
+		answers    map[int]ap.Summary // to the nth wait; the others fail, and the next is 5 s later
+		wait       time.Duration
+		ticketOnly bool
+		told       int
+		line       bool
+		took       time.Duration
+	}{
+		"one_look":        {nil, 0, false, 0, false, 0},
+		"gone":            {nil, time.Hour, true, 1, false, awayLimit},
+		"now_and_then":    {map[int]ap.Summary{110: pending, 220: approved}, time.Hour, true, 1, true, 218*awayPause + 55*time.Second + pause},
+		"has_the_request": {map[int]ap.Summary{220: approved}, time.Hour, false, 1, true, 219 * awayPause},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := &fake{
+					wait: func(n int, _ time.Duration) (ap.Summary, error) {
+						if s, ok := c.answers[n]; ok {
+							return s, nil
+						}
+						return ap.Summary{}, down
+					},
+					claim: func(int) (aw.ClaimAnswer, error) { return signatures(line(t, nil))(1) },
+				}
+				r := requested(t, f)
+				if c.ticketOnly {
+					r = Request{Ticket: r.Ticket}
+				}
+				told, start := 0, time.Now()
+				_, err := PickUp(t.Context(), f, r, c.wait, func() { told++ })
+				if told != c.told {
+					t.Errorf("MUTATION-EFFECT told-to-try-again\n%d times, want %d", told, c.told)
+				}
+				if took := time.Since(start); took != c.took || (err == nil) != c.line {
+					t.Fatalf("MUTATION-EFFECT waited-too-long-or-not-enough\n%v, want %v: %v", took, c.took, err)
+				}
+				var u *Unsigned
+				text := noAnswer
+				if c.took == awayLimit {
+					text = longGone
+				}
+				if !c.line && (!errors.As(err, &u) || !u.NoAnswer || u.Open() || u.Text != text) {
+					t.Errorf("error %+v", err)
+				}
+			})
+		})
+	}
+}
+
 func TestPickUpAsARevokedMachine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &fake{
@@ -335,6 +414,21 @@ func TestPickUpAsARevokedMachine(t *testing.T) {
 		}
 		if len(f.asked) != 4 || f.asked[3] != f.asked[0] {
 			t.Errorf("asked %+v", f.asked)
+		}
+
+		// A signer that lost its data says so to the wait. Its answer to the late ask
+		// is about the clock.
+		f = &fake{
+			ask: func(n int) error {
+				if n > 1 {
+					return &aw.WireError{Code: ap.CodeSubmitWindowClosed, Message: "submit_window_closed"}
+				}
+				return nil
+			},
+			wait: func(n int, _ time.Duration) (ap.Summary, error) { return ap.Summary{}, []error{down, notFound}[n-1] },
+		}
+		if _, err := PickUp(t.Context(), f, requested(t, f), time.Hour, nil); err == nil || err.Error() != unknownTicket {
+			t.Errorf("without its data: %v", err)
 		}
 	})
 }
@@ -359,6 +453,7 @@ func TestPickUpRefused(t *testing.T) {
 }
 
 func TestCancel(t *testing.T) {
+	ticket := requested(t, &fake{}).Ticket
 	soon, past := time.Now().Add(time.Minute), time.Now().Add(-time.Minute)
 	for _, c := range []struct {
 		state ap.AskState
@@ -370,9 +465,13 @@ func TestCancel(t *testing.T) {
 		{ap.AskState{State: ap.AskPickedUp, Until: &past}, texts[ap.AskPickedUp]},
 		{ap.AskState{State: ap.AskDenied}, texts[ap.AskDenied]},
 	} {
-		state, text, err := Cancel(t.Context(), &fake{cancel: func() (ap.AskState, error) { return c.state, nil }}, Ticket{})
+		f := &fake{cancel: func() (ap.AskState, error) { return c.state, nil }}
+		state, text, err := Cancel(t.Context(), f, ticket)
 		if err != nil || state != c.state || text != c.text {
 			t.Errorf("%s: %q, %v", c.state.State, text, err)
+		}
+		if want := (named{id: ticket.RequestID, token: ticket.Token}); f.canceled != want {
+			t.Fatalf("MUTATION-EFFECT cancel-of-another-request\n%+v, want %+v", f.canceled, want)
 		}
 	}
 	for want, answer := range map[string]error{unknownTicket: notFound, noAnswer: down} {

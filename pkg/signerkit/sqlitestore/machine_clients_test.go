@@ -776,7 +776,12 @@ func TestOpenOfRevokedClients(t *testing.T) {
 // decidedV2 is a request of client with one vote on it.
 func decidedV2(t *testing.T, id int, client, decision string) ap.R1 {
 	t.Helper()
-	rec := fixtureV2(t, id, client, "")
+	return votedV2(t, fixtureV2(t, id, client, ""), id, decision)
+}
+
+// votedV2 is rec with bob's decision, id seconds after T0.
+func votedV2(t *testing.T, rec ap.R1, id int, decision string) ap.R1 {
+	t.Helper()
 	in := ap.Inputs{Epoch: statetest.Epoch(1), Settings: v2TestSettings()}
 	now := ap.Now{Wall: statetest.T0.Add(time.Duration(id) * time.Second)}
 	rec, ans := ap.Apply(&rec, ap.AssistDone{Unavailable: "test"}, now, in)

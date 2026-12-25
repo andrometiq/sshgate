@@ -33,7 +33,7 @@ type Span struct {
 
 // SpanResult is RedactString's output together with where its markers came from.
 type SpanResult struct {
-	Redacted    string // equals RedactString(s, salt, rules)
+	Redacted    string // with a marker for each span
 	Spans       []Span // ascending, non-overlapping
 	HiddenBytes int    // sum of span lengths
 }

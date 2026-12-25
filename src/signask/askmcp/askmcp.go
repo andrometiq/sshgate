@@ -49,7 +49,8 @@ type cancelInput struct {
 	Ticket string `json:"ticket" jsonschema:"the ticket from request_signature"`
 }
 
-// answer is what the tools return. Status is "signed" or an approvalplan.AskStatus.
+// answer is what the tools return. Status is "signed", "unknown" if the
+// signer didn't answer a request, or an approvalplan.AskStatus.
 type answer struct {
 	Status        string `json:"status"`
 	Message       string `json:"message,omitempty"`
@@ -70,6 +71,11 @@ func NewServer(life context.Context, s signask.Signer, maxWait time.Duration) *m
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "sshgate-signer", Version: "1"}, nil)
 	add(life, server, "request_signature", requestText, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in requestInput) (answer, error) {
 		r, state, err := signask.Ask(ctx, s, in.Server, in.Command, in.Reason)
+		var unsigned *signask.Unsigned
+		if errors.As(err, &unsigned) && unsigned.NoAnswer {
+			return answer{Status: "unknown", Message: unsigned.Text + " The request may be open.", Ticket: r.Ticket.String(),
+				Next: "Don't ask again: call pick_up_signature with this ticket. If the signer still doesn't answer then, tell the user."}, nil
+		}
 		if err != nil {
 			return answer{}, err
 		}

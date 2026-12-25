@@ -3,6 +3,7 @@ package hosted
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 const (
 	agentCallsPerMinute = 600
 	agentBodyBytes      = 64 << 10
+	agentBodyDepth      = 32
 )
 
 // agentTools is /mcp, the tools for agents. It keeps no session: the ticket says all.
@@ -44,9 +46,33 @@ func (s *Server) agentTools(engine *ApprovalV2Engine) http.Handler {
 			writeJSONError(w, http.StatusBadRequest, "one call per request")
 			return
 		}
+		if !shallowJSON(body) {
+			writeJSONError(w, http.StatusBadRequest, "not JSON, or nested too deeply")
+			return
+		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		tools.ServeHTTP(w, r)
 	})))
+}
+
+// shallowJSON reports whether body is JSON of a small depth. The SDK's decoder has no
+// limit of its own, and needs most of a minute for 64 KiB of "[".
+func shallowJSON(body []byte) bool {
+	decoder, depth := json.NewDecoder(bytes.NewReader(body)), 0
+	for {
+		token, err := decoder.Token()
+		switch {
+		case err != nil:
+			return errors.Is(err, io.EOF)
+		case token == json.Delim('['), token == json.Delim('{'):
+			depth++
+		case token == json.Delim(']'), token == json.Delim('}'):
+			depth--
+		}
+		if depth > agentBodyDepth {
+			return false
+		}
+	}
 }
 
 // agentSigner is the engine as a signask.Signer for the caller in the context. An

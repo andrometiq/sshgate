@@ -1,21 +1,28 @@
 package approvalreview
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/redact"
 )
 
 // refuseHidden refuses an agent's request if its card would hide any byte. The
 // rules hide whole values, so APP_TOKEN="$(...)" would run something that the
-// person didn't see, and for these requests the card is the only control.
-func refuseHidden(snap ReviewSnapshot) error {
+// person didn't see, and for these requests the card is the only control. The
+// text of ErrHiddenCode names ways to hide a value, so it gives way to this one;
+// any other err stays.
+func refuseHidden(snap ReviewSnapshot, err error) error {
 	hidden := snap.Reason.HiddenBytes
+	if errors.Is(err, redact.ErrHiddenCode) {
+		err, hidden = nil, 1
+	}
 	for _, step := range snap.Steps {
 		hidden += step.Command.HiddenBytes
 	}
-	if hidden == 0 {
-		return nil
+	if err != nil || hidden == 0 {
+		return err
 	}
 	return &approvalplan.Refusal{
 		Name: approvalplan.RefusalRequestSecret,

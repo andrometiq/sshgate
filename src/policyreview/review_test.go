@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/karthikeyan5/sshgate/src/policy"
 	"github.com/karthikeyan5/sshgate/src/redact"
+	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 )
 
 func reviewEntry(t testing.TB, number int, size int) policy.BaseEntry {
@@ -22,7 +24,7 @@ func reviewEntry(t testing.TB, number int, size int) policy.BaseEntry {
 }
 
 func TestLiteralPreviewEscapesBoundsAndFailsClosed(t *testing.T) {
-	rules := []redact.Rule{redact.CompileRule("test", "test", `token=([a-z]+)`, []string{"token="}, 1, 1, 100)}
+	rules := []redact.Rule{redact.CompileRule("test", "test", `password=([a-z0-9]+)`, []string{"password="}, 1, 1, 100)}
 	identity := func(value string, _ [32]byte, _ []redact.Rule) (string, bool) { return value, true }
 	preview, hidden, changed, ok := LiteralPreview([]byte{'a', '\n', 0xff}, 9, [32]byte{}, rules, identity)
 	if !ok || changed || preview != `a\x0a\xff` || hidden != 0 {
@@ -33,16 +35,21 @@ func TestLiteralPreviewEscapesBoundsAndFailsClosed(t *testing.T) {
 		t.Fatalf("bounded preview = %q hidden=%d changed=%t ok=%t", preview, hidden, changed, ok)
 	}
 	panicRedactor := func(string, [32]byte, []redact.Rule) (string, bool) { panic("boom") }
+	// A forged marker is no hidden part, and doesn't look like one.
+	forged := "echo '" + redact.MarkerPrefix + "0123]'"
+	if preview, hidden, _, ok := LiteralPreview([]byte(forged), 200, [32]byte{}, rules, redact.RedactString); !ok || hidden != 0 || strings.Contains(preview, redact.MarkerPrefix) {
+		t.Fatalf("forged marker: %q %d %v", preview, hidden, ok)
+	}
 	if preview, _, _, ok := LiteralPreview([]byte("secret"), 20, [32]byte{}, rules, panicRedactor); ok || preview != "" {
 		t.Fatal("redactor panic exposed a preview")
 	}
 }
 
 func TestLiteralPreviewCountsExactRedactedSourceBytes(t *testing.T) {
-	rules := []redact.Rule{redact.CompileRule("test", "test", `token=([a-z]+)`, []string{"token="}, 1, 1, 100)}
-	literal := []byte("echo token=secret tail")
+	rules := []redact.Rule{redact.CompileRule("test", "test", `password=([a-z0-9]+)`, []string{"password="}, 1, 1, 100)}
+	literal := []byte("echo --password=secret2026 tail")
 	preview, hidden, changed, ok := LiteralPreview(literal, MaxPreviewBytes, [32]byte{1}, rules, redact.RedactString)
-	if !ok || !changed || hidden != len("secret") || !strings.Contains(preview, redact.MarkerPrefix) {
+	if !ok || !changed || hidden != len("secret2026") || !strings.Contains(preview, redact.MarkerPrefix) {
 		t.Fatalf("redacted preview = %q hidden=%d changed=%t ok=%t", preview, hidden, changed, ok)
 	}
 
@@ -167,5 +174,29 @@ func TestReviewV2OmittedPreviewRetainsHiddenBytesAndNoOpIsEmpty(t *testing.T) {
 	}
 	if noOp.ItemCount != 0 || !bytes.Contains(noOp.JSON, []byte(`"items":[]`)) || !bytes.Contains(noOp.JSON, []byte(`"warnings":[]`)) {
 		t.Fatalf("no-op document = %s", noOp.JSON)
+	}
+}
+
+func TestRenderDocumentRefusesHiddenCode(t *testing.T) {
+	render := func(command string) (RenderedDocument, error) {
+		entry := reviewEntry(t, 1, 7)
+		identity, err := policy.NewShellExactIdentity([]byte(command))
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.Identity = identity
+		return RenderDocument(DocumentInput{
+			Purpose: "base_manifest_sign_v1", Principal: "machine", RequestID: "request", ReviewID: "review",
+			AuthorityID: "authority", Bootstrap: true, Rules: redactrules.Combined(), RedactString: redact.RedactString,
+			Candidate: policy.BaseManifest{Schema: 1, Host: "SHA256:" + strings.Repeat("A", 43), Epoch: 1, Revision: 1,
+				MissAction: policy.MissActionAsk, Growth: policy.GrowthSignToAdd, Entries: []policy.BaseEntry{entry}},
+		})
+	}
+	if _, err := render(`APP_TOKEN="$(reboot)" true`); !errors.Is(err, redact.ErrHiddenCode) {
+		t.Fatalf("MUTATION-EFFECT hidden-code-policy\nhidden code: %v", err)
+	}
+	rendered, err := render(`APP_TOKEN="hunter2secret" true`)
+	if err != nil || !bytes.Contains(rendered.JSON, []byte(`APP_TOKEN=\"`+redact.MarkerPrefix)) || !bytes.Contains(rendered.JSON, []byte(`"hidden_bytes":"13"`)) {
+		t.Fatalf("plain secret: %v %s", err, rendered.JSON)
 	}
 }

@@ -339,8 +339,12 @@ func (s ReviewSnapshot) checkTelegramBounds() error {
 	if err != nil {
 		return err
 	}
-	if _, err := PackParts(surrounded(v), boundsHandle); err != nil {
-		return err
+	// Both: with more lines in front the text can split at better places and need less.
+	// Some length in between can still need a few bytes more: then the card is not sent.
+	for _, view := range []View{v, surrounded(v)} {
+		if _, err := PackParts(view, boundsHandle); err != nil {
+			return err
+		}
 	}
 	return checkCard(v, s.Legacy)
 }

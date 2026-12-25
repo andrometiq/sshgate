@@ -16,6 +16,7 @@ import (
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/signask"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
@@ -209,6 +210,24 @@ func TestWithoutASignature(t *testing.T) {
 			t.Errorf("%s: %q", name, refused)
 		}
 	}
+}
+
+// The signer may have the request although its answer was lost. An agent without the
+// ticket would ask the person again.
+func TestAskWithoutAnAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fake{refuse: sign.ErrUnreachable}
+		session := connect(t, t.Context(), f, 0, nil)
+		out, refused := use(t, session, tool("request_signature", map[string]any{"server": "web-1", "command": change, "reason": "x"}))
+		if refused != "" || out.Status != "unknown" || !strings.Contains(out.Message, "may be open") || !strings.Contains(out.Next, "pick_up_signature") {
+			t.Fatalf("MUTATION-EFFECT lost-ask-without-a-ticket\n%+v, %q", out, refused)
+		}
+		f.refuse = nil
+		if out, refused := use(t, session, pickUp(out.Ticket)); refused != "" || out.Status != "signed" {
+			t.Errorf("picked up: %+v, %q", out, refused)
+		}
+		_ = session.Close()
+	})
 }
 
 func TestWait(t *testing.T) {

@@ -1,0 +1,420 @@
+[
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-shed-ask-without-its-ticket",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "h.Coordinator != ap.CoordinatorAgent || h.ClaimTokenHash != ask.ClaimTokenHash {",
+    "new": "h.Coordinator != ap.CoordinatorAgent {",
+    "red": [
+      {
+        "test": "TestAskAgain",
+        "markers": [
+          "another-ask-after-the-shed"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-shed-job-of-a-program",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/lifecycle/engine.go",
+    "old": "h.Coordinator != ap.CoordinatorAgent || h.ClaimTokenHash != ask.ClaimTokenHash {",
+    "new": "h.ClaimTokenHash != ask.ClaimTokenHash {",
+    "red": [
+      {
+        "test": "TestAskAgain",
+        "markers": [
+          "another-ask-after-the-shed"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-hosted-another-ask-under-the-id",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "if !lifecycle.SameAsk(*before, *ask) {",
+    "new": "if false && !lifecycle.SameAsk(*before, *ask) {",
+    "red": [
+      {
+        "test": "TestHostedAsk",
+        "markers": [
+          "another-ask-under-the-id"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAskRoom"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-hosted-window-too-short",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "now.Wall.Add(-time.Hour)",
+    "new": "now.Wall.Add(-time.Minute)",
+    "red": [
+      {
+        "test": "TestHostedAskRoom",
+        "markers": [
+          "ask-over-the-limit"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAskRoomInside"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-jobs-of-programs-read-too",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/server_list.go",
+    "old": "query+agentV2SQL,",
+    "new": "query,",
+    "red": [
+      {
+        "test": "TestV2OpenOrSince",
+        "markers": [
+          "other-asks-read"
+        ]
+      }
+    ],
+    "green": [
+      "TestV2NilTransactions"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-damaged-record-stops-the-asks",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/server_list.go",
+    "old": "CASE WHEN json_valid(CAST(record_json AS TEXT))",
+    "new": "CASE WHEN true",
+    "red": [
+      {
+        "test": "TestV2OpenOrSince",
+        "markers": [
+          "asks-not-read"
+        ]
+      }
+    ],
+    "green": [
+      "TestV2NilTransactions"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-claim-without-its-id",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "s.Claim(ctx, r.Ticket.RequestID, sum.PlanHash, r.Ticket.Token)",
+    "new": "s.Claim(ctx, \"\", sum.PlanHash, r.Ticket.Token)",
+    "red": [
+      {
+        "test": "TestPickUpChecksTheLine/good",
+        "markers": [
+          "claim-of-another-request"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpChecksTheLine/two_lines"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-claim-without-its-plan",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "s.Claim(ctx, r.Ticket.RequestID, sum.PlanHash, r.Ticket.Token)",
+    "new": "s.Claim(ctx, r.Ticket.RequestID, \"\", r.Ticket.Token)",
+    "red": [
+      {
+        "test": "TestPickUpChecksTheLine/good",
+        "markers": [
+          "claim-of-another-request"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpChecksTheLine/two_lines"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-cancel-without-its-ticket",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "s.CancelAsk(ctx, t.RequestID, t.Token)",
+    "new": "s.CancelAsk(ctx, t.RequestID, [32]byte{})",
+    "red": [
+      {
+        "test": "TestCancel",
+        "markers": [
+          "cancel-of-another-request"
+        ]
+      }
+    ],
+    "green": [
+      "TestTicket"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-gone-signer-waited-for",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "if time.Since(heard) >= awayLimit {",
+    "new": "if time.Since(heard) >= awayLimit && false {",
+    "red": [
+      {
+        "test": "TestPickUpWhileTheSignerIsAway/gone",
+        "markers": [
+          "waited-too-long-or-not-enough"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpWhileTheSignerIsAway/one_look"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-given-up-although-heard",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "case answered:\n\t\t\theard = time.Now()",
+    "new": "case answered:",
+    "red": [
+      {
+        "test": "TestPickUpWhileTheSignerIsAway/now_and_then",
+        "markers": [
+          "waited-too-long-or-not-enough"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpWhileTheSignerIsAway/gone"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-given-up-although-it-has-the-request",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "err == nil {\n\t\t\t\theard = time.Now()",
+    "new": "err == nil {",
+    "red": [
+      {
+        "test": "TestPickUpWhileTheSignerIsAway/has_the_request",
+        "markers": [
+          "waited-too-long-or-not-enough"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpWhileTheSignerIsAway/gone"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-says-again-at-the-end",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "\t\tif left = wait - time.Since(start); left < time.Second",
+    "new": "\t\tif !answered && onAway != nil {\n\t\t\tonAway()\n\t\t\tonAway = nil\n\t\t}\n\t\tif left = wait - time.Since(start); left < time.Second",
+    "red": [
+      {
+        "test": "TestPickUpWhileTheSignerIsAway/one_look",
+        "markers": [
+          "told-to-try-again"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpWhileTheSignerIsAway/gone"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-ticket-of-a-lost-ask-forgotten",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "return r, approvalplan.AskState{}, refused(err, notAccepted)",
+    "new": "return Request{}, approvalplan.AskState{}, refused(err, notAccepted)",
+    "red": [
+      {
+        "test": "TestAsk/down",
+        "markers": [
+          "ticket-of-another-ask"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk/answered"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-refused-ask-called-unanswered",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "code == approvalplan.CodeQueueFull",
+    "new": "false",
+    "red": [
+      {
+        "test": "TestAsk/queue_full",
+        "markers": [
+          "wrong-text"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk/down"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-blank-command-asked",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "if strings.TrimSpace(command) == \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestAskNothing",
+        "markers": [
+          "blank-command-asked"
+        ]
+      }
+    ],
+    "green": [
+      "TestAsk/answered"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-no-wait-by-default",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "a.wait = math.MaxInt64",
+    "new": "a.wait = math.MaxInt64 - math.MaxInt64",
+    "red": [
+      {
+        "test": "TestParseAskWait",
+        "markers": [
+          "wrong-wait"
+        ]
+      }
+    ],
+    "green": [
+      "TestSignedLineNotWritten"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-wait-in-milliseconds",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "time.Duration(seconds) * time.Second",
+    "new": "time.Duration(seconds) * time.Millisecond",
+    "red": [
+      {
+        "test": "TestParseAskWait",
+        "markers": [
+          "wrong-wait"
+        ]
+      }
+    ],
+    "green": [
+      "TestSignedLineNotWritten"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-line-lost-on-a-full-disk",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "if _, err := fmt.Fprintln(os.Stdout, signed.Line); err != nil {",
+    "new": "if _, err := fmt.Fprintln(os.Stdout, signed.Line); false {",
+    "red": [
+      {
+        "test": "TestSignedLineNotWritten",
+        "markers": [
+          "lost-line-not-told"
+        ]
+      }
+    ],
+    "green": [
+      "TestParseAskWait"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-ticket-of-a-lost-ask-not-shown",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "case u.NoAnswer:",
+    "new": "case false:",
+    "red": [
+      {
+        "test": "TestSignWithoutAnAnswer",
+        "markers": [
+          "ticket-not-shown"
+        ]
+      }
+    ],
+    "green": [
+      "TestParseAskWait"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-raw-name-in-the-refusal",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "short(why.SegText), short(why.Head)",
+    "new": "short(why.SegText), why.Head",
+    "red": [
+      {
+        "test": "TestRunWriteDenial/the_refusal_says_why_and_what_to_do,_and_holds_nothing_to_run",
+        "markers": [
+          "ask-gate-text"
+        ]
+      }
+    ],
+    "green": [
+      "TestRunWriteDenial/unsigned_KindUnknown_inner_is_denied_as_write_(77)"
+    ]
+  },
+  {
+    "id": "P-ASK-NOTES",
+    "name": "ask-notes-old-clients-lose-the-line",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "logf(\"write commands require a SSHGATE_SIG prefix\")",
+    "new": "logf(\"write commands require a signature\")",
+    "red": [
+      {
+        "test": "TestRunWriteDenial/the_refusal_says_why_and_what_to_do,_and_holds_nothing_to_run",
+        "markers": [
+          "ask-gate-text"
+        ]
+      }
+    ],
+    "green": [
+      "TestRunWriteDenial/unsigned_KindUnknown_inner_is_denied_as_write_(77)"
+    ]
+  }
+]

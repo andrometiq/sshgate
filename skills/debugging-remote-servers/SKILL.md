@@ -242,6 +242,35 @@ ExecStart=/srv/app/bin/app
 EOF
 ```
 
+**Secrets in a command.** The approver sees `⟦hidden N bytes⟧` in place of a
+secret, so the signer refuses a command that could hide code there
+(`request_unrenderable`). Ask the user to put the secret in a file on the server,
+and load it. Don't write that file with a command: the card would show the secret.
+
+```
+read -r APP_TOKEN </etc/app/token; export APP_TOKEN; /srv/app/bin/migrate
+read -r P </etc/app/pw; echo "DB_PASSWORD=$P" >>/srv/app/.env
+```
+
+Only a command of one program may hold a secret itself: in `NAME=value ./program`,
+`--password=value` (no `/` in it, and not `--token=` or `--api-key=`), `docker --env NAME=value`, `curl -H "Name: value"`,
+`curl -d '{"password":"value"}'`, `https://user:value@host`, or in a `.env` file of
+only `NAME=value` lines that you write with `cat >.env <<EOF`, with nothing behind the last `EOF`. Any
+other file with a secret in it (YAML, JSON, INI, code) is refused: write it without the secret, and
+with `password: PLACEHOLDER`, and put it in with `read -r P </etc/app/pw; sed -i "s/PLACEHOLDER/$P/" config.yml`, or use `transfer`. Not `--password value`
+(refused, or shown in clear), not `export`, and not behind `ssh` or `bash -c`: no other word may hold
+a blank or a sign like `(`, `|` or `;`, but for `curl`, `psql` and `mysql`. `cd dir &&` may stand in front, and a pipe into
+`cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. For more steps use
+`run_batch`. Such a command has no `$`, no unquoted `*`, `?`, `[` or `{`, and no backslash but at
+the end of a line. The value must look random: 10 or more letters and
+digits (both), also `_-/+=`, but no `.`, `:` or `%`. The name must be one of a secret, like
+`API_TOKEN` or `DB_PASSWORD`, not a bare `secret` or `key`. Quotes don't help: a
+password with a `!`, `@` or `$` is refused, and so is a private key in a heredoc (use `transfer`).
+
+The refusal says which bytes of which command it is about. If they are no secret, write them
+another way: a blank in place of the `=` (`--secret name`), a header in lower case, or ask the user to
+run the command.
+
 ## Standing grants: a tap-free write window
 
 When you expect **many writes** on one server while the user can't tap each
@@ -418,7 +447,7 @@ When a command does not run, `run` and `run_batch` return a structured
 | `network_grant_read_only` | `network=true` aimed at a write or `systemctl`/`docker` daemon-read verb | Rephrase as a plain read without `systemctl`/`docker`; network cannot authorize a write. |
 | `network_requires_confinement` | Network read requires a working kernel read jail | Escalate: a human runs `~/.sshgate-gate/gate doctor` and restores confinement. |
 | `request_too_large` | Too many steps or command/request bytes exceed approval display limits | Split the work into smaller requests and submit one at a time. |
-| `request_unrenderable` | Command cannot be displayed safely for approval | Restructure the command (e.g. use `transfer` for key material) and resubmit. |
+| `request_unrenderable` | The display hides secrets, and in this command it would hide something that could run or can't be shown safely | Load the secret from a file on the server (see "Secrets in a command"), use `transfer` for key material, and resubmit. |
 | `approval_canceled` | A person canceled or revoked the request before it ran, or changed the signer's server list (v0.4, unreleased) | Don't resubmit; ask the user. |
 | `stale_target` | Registry entry changed or became unreadable after the request was built | Check `sshgate.list_servers` (and `executed_ordinals`); confirm with a human before submitting a fresh request. |
 | `executor_unavailable` | Local `sshgate-executor` unavailable, untrusted, unsupported OS, or full | Run synchronously (omit `async`), collect finished jobs via `await_approvals` if full, or ask a human to check `sshgate.status` / `scripts/install-executor.sh`. |

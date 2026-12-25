@@ -156,7 +156,7 @@ func TestPolicyGETUsesExactlyOneFetchAndNoLookup(t *testing.T) {
 func TestPolicyReviewSaltIsIndependentAcrossEngineInstancesAndNotPersisted(t *testing.T) {
 	t.Parallel()
 	core := newTestPolicyCore(t)
-	rule := redact.CompileRule("review-test", "review test", `(<review>)`, []string{"<review>"}, 1, 1, 32)
+	rule := redact.CompileRule("review-test", "review test", `(the-rev1ew)`, []string{"the-rev1ew"}, 1, 1, 32)
 	salts := [][32]byte{{1}, {2}}
 	stores := []*admissionCaptureStore{{headErr: policystore.ErrNotFound}, {headErr: policystore.ErrNotFound}}
 	for index := range stores {
@@ -178,8 +178,8 @@ func TestPolicyReviewSaltIsIndependentAcrossEngineInstancesAndNotPersisted(t *te
 		}
 	}
 	markers := []string{
-		redact.FormatMarker(salts[0], []byte("<review>")),
-		redact.FormatMarker(salts[1], []byte("<review>")),
+		redact.FormatMarker(salts[0], []byte("the-rev1ew")),
+		redact.FormatMarker(salts[1], []byte("the-rev1ew")),
 	}
 	if markers[0] == markers[1] {
 		t.Fatal("independent engine salts produced the same deterministic marker")

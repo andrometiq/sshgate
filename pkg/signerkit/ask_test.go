@@ -246,7 +246,8 @@ func TestAskAgain(t *testing.T) {
 			}
 			approvalResponse(t, aw.KindAsk, []byte(got), ap.CodeConflict)
 		}
-		h.submit(h.job(2, "web-1"))
+		h.registerBoth()
+		h.submit(h.job(2, "web-1"), h.transfer(3))
 		h.call(1000, aw.KindAsk, h.askRequest(2, "web-1"), ap.CodeConflict)
 
 		// The list no longer has the server: the agent still learns what became of
@@ -259,12 +260,27 @@ func TestAskAgain(t *testing.T) {
 			return
 		}
 		h.settle()
-		if _, err := h.engine().Shed(st.PrincipalA, st.ID(1), true); err != nil || !h.record(1).Header.Shed {
-			t.Fatalf("not shed: %v", err)
+		for n := 1; n <= 2; n++ {
+			if _, err := h.engine().Shed(st.PrincipalA, st.ID(n), true); err != nil || !h.record(n).Header.Shed {
+				t.Fatalf("%d not shed: %v", n, err)
+			}
 		}
 		if got := *h.call(1000, aw.KindAsk, request, "").Ask; got.State != ap.AskCanceled || got.Server != "" {
 			t.Fatalf("after the shed: %+v", got)
 		}
+		other := request
+		other.ClaimTokenHash = strings.Repeat("a", 64)
+		for name, ask := range map[string]aw.AskRequest{"another ticket": other, "a job of a program": h.askRequest(2, "web-1")} {
+			got := h.send(1000, ask)
+			if accepted(got) {
+				t.Logf("%s after the shed: %s", name, got)
+				srcmut.Effect(t, "another-ask-after-the-shed")
+				return
+			}
+			approvalResponse(t, aw.KindAsk, []byte(got), ap.CodeConflict)
+		}
+		// Not a command job at all.
+		h.call(1000, aw.KindAsk, h.askRequest(3, "web-1"), ap.CodeConflict)
 	})
 }
 

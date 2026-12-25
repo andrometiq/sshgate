@@ -257,7 +257,12 @@ func (s *DB) EachRecentDecidedV2(ctx context.Context, limit int, each func(*V2Ro
 	return unreadable, nil
 }
 
-// OpenOrSinceV2 returns the records of one login that are open, or were created
+// agentV2SQL leaves out what isn't an agent's ask before a record is decoded: an
+// ordinary job can be large. json_extract alone fails the query at a damaged one.
+const agentV2SQL = ` AND CASE WHEN json_valid(CAST(record_json AS TEXT))
+	THEN json_extract(CAST(record_json AS TEXT), '$.header.coordinator') = '` + string(ap.CoordinatorAgent) + `' END`
+
+// OpenOrSinceV2 returns the asks of one login that are open, or were created
 // since then, in no order and without those that can't be decoded.
 func (s *DB) OpenOrSinceV2(ctx context.Context, tx *sql.Tx, client, sub string, since time.Time) ([]ap.R1, error) {
 	if tx == nil {
@@ -269,8 +274,8 @@ func (s *DB) OpenOrSinceV2(ctx context.Context, tx *sql.Tx, client, sub string, 
 		openLiveV2SQL + ` AND client_id=? AND sub_principal=? AND created_at<?`,
 		selectV2 + ` WHERE client_id=? AND sub_principal=? AND created_at>=?`,
 	} {
-		if _, err := eachV2(ctx, tx, query, func(row *V2Row) { own = append(own, row.Record) }, client, sub, since.Unix()); err != nil {
-			return nil, fmt.Errorf("own approvals: %w", err)
+		if _, err := eachV2(ctx, tx, query+agentV2SQL, func(row *V2Row) { own = append(own, row.Record) }, client, sub, since.Unix()); err != nil {
+			return nil, fmt.Errorf("own asks: %w", err)
 		}
 	}
 	return own, nil
