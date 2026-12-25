@@ -345,7 +345,7 @@ func TestListGrants_RoundTrip(t *testing.T) {
 	}
 	// An older signer sends no instructions.
 	if grants[0].Instructions != "Only restart nginx." || grants[1].Instructions != "" {
-		t.Fatalf("MUTATION-EFFECT instructions-not-listed: %+v", grants)
+		t.Fatalf("MUTATION-EFFECT instructions-not-listed\n%+v", grants)
 	}
 	g := grants[0]
 	if g.Alias != "prod" || g.Scope != "commands" || g.GrantID != "g_abc" || g.ExpiryUnix != 1700000000 {

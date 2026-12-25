@@ -94,7 +94,7 @@ func TestAICheckApprovedByAPerson(t *testing.T) {
 					t.Fatalf("not the normal result: %+v", got)
 				}
 				if got.note != note || got.check != string(state) {
-					t.Fatalf("MUTATION-EFFECT approved-after-stop-not-told: ai_check %q, note %q; want %q", got.check, got.note, note)
+					t.Fatalf("MUTATION-EFFECT approved-after-stop-not-told\nai_check %q, note %q; want %q", got.check, got.note, note)
 				}
 			})
 		})
@@ -110,7 +110,7 @@ func TestAICheckNeverSaysNothingRanAfterADispatch(t *testing.T) {
 		return fx
 	}, func(t *testing.T, fx *syncFixture, got ended) {
 		if strings.Contains(strings.ToLower(got.all), "nothing ran") {
-			t.Fatalf("MUTATION-EFFECT nothing-ran-after-a-dispatch: %s", got.all)
+			t.Fatalf("MUTATION-EFFECT nothing-ran-after-a-dispatch\n%s", got.all)
 		}
 		if got.err == nil || fx.phased.count() != 1 || got.note != unclearedStates[ap.GrantCheckVeto] ||
 			got.denial == nil || got.denial.VerdictClass != tools.VerdictExecutionIndeterminate {
@@ -155,10 +155,10 @@ func TestAICheckUndecided(t *testing.T) {
 						t.Fatalf("%+v, denial %+v", got, got.denial)
 					}
 					if !strings.Contains(got.text+got.denial.Summary, want.text) || want.notText != "" && strings.Contains(got.all, want.notText) {
-						t.Fatalf("MUTATION-EFFECT undecided-text: %s", got.all)
+						t.Fatalf("MUTATION-EFFECT undecided-text\n%s", got.all)
 					}
 					if d := got.denial; d.Retryable || d.RequiredAction != tools.ActionStopDoNotRetry || len(d.HowTo) != 1 || d.HowTo[0] != askFirst || strings.Contains(strings.ToLower(got.all), "resubmit") {
-						t.Fatalf("MUTATION-EFFECT resubmit-after-a-stop: %+v\n%s", d, got.all)
+						t.Fatalf("MUTATION-EFFECT resubmit-after-a-stop\n%+v\n%s", d, got.all)
 					}
 				})
 			})
@@ -209,7 +209,7 @@ func TestAICheckShowsNoWordOfTheAI(t *testing.T) {
 	const words = "veto: downloads a program"
 	runBoth(t, func() *syncFixture { return checked(t, words, ap.ApprovalApproved) }, func(t *testing.T, _ *syncFixture, got ended) {
 		if strings.Contains(got.all, "downloads") {
-			t.Fatalf("MUTATION-EFFECT words-of-the-ai-shown: %s", got.all)
+			t.Fatalf("MUTATION-EFFECT words-of-the-ai-shown\n%s", got.all)
 		}
 	})
 	t.Run("await_approvals", func(t *testing.T) {
@@ -286,7 +286,7 @@ func TestAwaitApprovalsAICheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := awaitOne(t, tc.job, tc.sum, nil)
 			if got.AICheck != tc.check || got.Note != tc.note {
-				t.Fatalf("MUTATION-EFFECT await-note: ai_check %q, note %q; want %q, %q", got.AICheck, got.Note, tc.check, tc.note)
+				t.Fatalf("MUTATION-EFFECT await-note\nai_check %q, note %q; want %q, %q", got.AICheck, got.Note, tc.check, tc.note)
 			}
 		})
 	}
@@ -317,7 +317,7 @@ func TestAwaitApprovalsExpiredAfterAICheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := awaitOne(t, expiredJob(), tc.sum, tc.err)
 			if d := got.Denial; d == nil || d.Summary != tc.summary || d.Retryable != tc.retry || (d.HowTo[0] == askFirst) == tc.retry || got.Note != "" {
-				t.Fatalf("MUTATION-EFFECT await-resubmit-after-a-stop: %+v", d)
+				t.Fatalf("MUTATION-EFFECT await-resubmit-after-a-stop\n%+v", d)
 			}
 		})
 	}
@@ -334,7 +334,7 @@ func TestRequestGrantInstructions(t *testing.T) {
 		t.Fatalf("%+v, %v", out, err)
 	}
 	if g := f.approvals.drafts[0].StandingGrant; g.Instructions != text || out.Instructions != text {
-		t.Fatalf("MUTATION-EFFECT instructions-not-sent: draft %q, result %q", g.Instructions, out.Instructions)
+		t.Fatalf("MUTATION-EFFECT instructions-not-sent\ndraft %q, result %q", g.Instructions, out.Instructions)
 	}
 
 	// Nothing that the agent wrote is dropped without a word: the grant would
@@ -343,7 +343,7 @@ func TestRequestGrantInstructions(t *testing.T) {
 		f, in := newGrantFixture(t), grantInput()
 		in.Instructions = bad
 		if out, err := f.runner.RequestGrant(context.Background(), in); err == nil || !strings.Contains(err.Error(), "instructions") || len(f.approvals.calls) != 0 || out.Denial != nil {
-			t.Fatalf("MUTATION-EFFECT bad-instructions-sent: %s: %+v, %v, calls %v", name, out, err, f.approvals.calls)
+			t.Fatalf("MUTATION-EFFECT bad-instructions-sent\n%s: %+v, %v, calls %v", name, out, err, f.approvals.calls)
 		}
 	}
 }
@@ -369,7 +369,7 @@ func TestRequestGrantInstructionsRefused(t *testing.T) {
 				t.Fatalf("%+v, %v", out, err)
 			}
 			if d := out.Denial; d == nil || d.VerdictClass != tc.verdict || d.RequiredAction != tools.ActionEscalateToHuman || d.Retryable || !strings.Contains(d.Summary, tc.summary) {
-				t.Fatalf("MUTATION-EFFECT refusal-without-its-class: %+v", d)
+				t.Fatalf("MUTATION-EFFECT refusal-without-its-class\n%+v", d)
 			}
 		})
 	}

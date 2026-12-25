@@ -27,7 +27,7 @@ func TestGrantInstructionsInTheDraft(t *testing.T) {
 	plain := `{"alias":"` + target.ServerAlias + `","scope":"all","duration_seconds":3600,"trusted_host_fingerprint":"` + target.TrustedHostFingerprint +
 		`","registry_entry_digest":"` + target.Digest() + `","resolved_user":"` + target.ResolvedUser + `"}`
 	if got := encode(); got != plain {
-		t.Fatalf("MUTATION-EFFECT plain-grant-changed: %s\nwant %s", got, plain)
+		t.Fatalf("MUTATION-EFFECT plain-grant-changed\n%s\nwant %s", got, plain)
 	}
 	options.Instructions = "Only restart nginx."
 	if got, want := encode(), strings.TrimSuffix(plain, "}")+`,"instructions":"Only restart nginx."}`; got != want {

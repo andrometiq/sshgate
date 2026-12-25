@@ -24,7 +24,7 @@ func TestTextsOfTheAICheck(t *testing.T) {
 		"request_grant": {formatRequestGrantSummary(tools.RequestGrantOutput{Alias: "web-1", Instructions: rule}), "\ninstructions: " + rule},
 	} {
 		if strings.Count(tc.text, tc.want) != 1 {
-			t.Fatalf("MUTATION-EFFECT ai-check-not-in-the-text: %s:\n%s", name, tc.text)
+			t.Fatalf("MUTATION-EFFECT ai-check-not-in-the-text\n%s:\n%s", name, tc.text)
 		}
 	}
 	for _, text := range []string{
