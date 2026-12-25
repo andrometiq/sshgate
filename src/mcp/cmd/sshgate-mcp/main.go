@@ -154,12 +154,13 @@ func buildServer(cfgRoot, socketPath string, logger *log.Logger) (*mcp.Server, e
 	}
 
 	signer := &signpkg.Client{SocketPath: socketPath, Timeout: signTimeout}
-	sshClient := &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: sshTimeout}
+	approvals := &signpkg.ApprovalClient{SocketPath: socketPath}
+	sshClient := &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: sshTimeout, Lease: approvals.ReadLease}
 	execSock := execclient.DefaultSocketPath()
 	runner := &tools.Runner{
 		Servers:               servers,
 		Sign:                  signer,
-		Approvals:             &signpkg.ApprovalClient{SocketPath: socketPath},
+		Approvals:             approvals,
 		SSH:                   sshClient,
 		Phased:                sshClient,
 		SSHStdin:              sshClient,

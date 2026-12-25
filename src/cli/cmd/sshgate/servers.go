@@ -30,10 +30,11 @@ func ceremonyRunner(cfg tools.ProvisionConfig) (*tools.Runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("registry: %w", err)
 	}
+	signer := &sign.ApprovalClient{SocketPath: signerSockPath()}
 	return &tools.Runner{
 		Servers:   servers,
-		Phased:    &ssh.Client{KeyPath: cfg.SSHGateKeyPath, KnownHostsPath: cfg.KnownHostsPath, Timeout: 30 * time.Second},
-		Approvals: &sign.ApprovalClient{SocketPath: signerSockPath()}, SignerSockPath: signerSockPath(),
+		Phased:    &ssh.Client{KeyPath: cfg.SSHGateKeyPath, KnownHostsPath: cfg.KnownHostsPath, Timeout: 30 * time.Second, Lease: signer.ReadLease},
+		Approvals: signer, SignerSockPath: signerSockPath(),
 	}, nil
 }
 
