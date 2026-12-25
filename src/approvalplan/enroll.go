@@ -545,8 +545,8 @@ func CalledAs(raw string) string {
 }
 
 // Names of the refusals that come from the signer's server list, of the one for
-// a read lease while the person has stopped reads, and of those of an agent's
-// request.
+// a read lease while the person has stopped reads, of those of an agent's
+// request, and of the one for standing instructions that no AI can check.
 const (
 	RefusalNotEnrolled    = "server_not_enrolled"
 	RefusalNameMismatch   = "server_name_mismatch"
@@ -558,12 +558,13 @@ const (
 	RefusalServerReadOnly = "server_read_only"
 	RefusalRequestSecret  = "request_secret"
 	RefusalRequestLimit   = "request_limit"
+	RefusalNoAICheck      = "ai_check_unavailable"
 )
 
 var refusalNames = []string{
 	RefusalNotEnrolled, RefusalNameMismatch, RefusalListChanged,
 	RefusalListUnusable, RefusalClientTooOld, RefusalEnroll, RefusalReadsStopped,
-	RefusalServerReadOnly, RefusalRequestSecret, RefusalRequestLimit,
+	RefusalServerReadOnly, RefusalRequestSecret, RefusalRequestLimit, RefusalNoAICheck,
 }
 
 // Refusal is the one error whose text may leave the signer. Its message is
@@ -600,6 +601,12 @@ func RefuseClientTooOld() *Refusal {
 // RefuseReadsStopped answers a request for a read lease after "Stop reads".
 func RefuseReadsStopped() *Refusal {
 	return &Refusal{RefusalReadsStopped, "the user stopped reads at the signer. Only they can allow them again."}
+}
+
+// RefuseNoAICheck answers a grant with instructions at a signer without an AI
+// provider. It doesn't propose to ask without them: that is the person's choice.
+func RefuseNoAICheck() *Refusal {
+	return &Refusal{RefusalNoAICheck, "this signer has no AI provider, so it can't check standing instructions. Ask the user."}
 }
 
 // ParseRefusal finds the refusal's name in a message. It accepts only a message

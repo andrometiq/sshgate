@@ -46,17 +46,45 @@ type Concern struct {
 	Text     string   `json:"text"`
 }
 
+// InstructionsVerdict is a check's judgement of the commands against the grant's
+// standing instructions; empty outside a check.
+type InstructionsVerdict string
+
+const (
+	InstructionsFollowed  InstructionsVerdict = "followed"
+	InstructionsBroken    InstructionsVerdict = "broken"
+	InstructionsUncertain InstructionsVerdict = "uncertain"
+)
+
+// Valid reports whether v is one of the three verdicts.
+func (v InstructionsVerdict) Valid() bool {
+	return v == InstructionsFollowed || v == InstructionsBroken || v == InstructionsUncertain
+}
+
+// Mismatch is one place where the commands don't match the reason, or break the
+// standing instructions. Command is the number on the card, 0 for the request as
+// a whole; Quote is copied from that command.
+type Mismatch struct {
+	Command int    `json:"command"`
+	Quote   string `json:"quote,omitempty"`
+	Why     string `json:"why"`
+}
+
 // AssistResult is a validated advisory snapshot (K5, K8). Model text in it is
-// untrusted even after validation: surfaces neutralize it (E65).
+// untrusted even after validation: surfaces neutralize it (E65). Hidden is the
+// signer's own mark that the model did not see a part of the request.
 type AssistResult struct {
-	Alignment     Alignment `json:"alignment"`
-	Summary       string    `json:"summary"`
-	Effects       []string  `json:"effects,omitempty"`
-	Concerns      []Concern `json:"concerns,omitempty"`
-	Model         string    `json:"model"`
-	PromptVersion string    `json:"prompt_version"`
-	InputDigest   string    `json:"input_digest"`
-	GeneratedAt   time.Time `json:"generated_at"`
+	Alignment     Alignment           `json:"alignment"`
+	Summary       string              `json:"summary"`
+	Effects       []string            `json:"effects,omitempty"`
+	Concerns      []Concern           `json:"concerns,omitempty"`
+	Mismatches    []Mismatch          `json:"mismatches,omitempty"`
+	Instructions  InstructionsVerdict `json:"instructions,omitempty"`
+	Hidden        bool                `json:"hidden,omitempty"`
+	Model         string              `json:"model"`
+	PromptVersion string              `json:"prompt_version"`
+	InputDigest   string              `json:"input_digest"`
+	GeneratedAt   time.Time           `json:"generated_at"`
 }
 
 // §8.2 limits.
@@ -66,6 +94,9 @@ const (
 	MaxAssistEffects       = MaxSteps + 1 // one per step, or per transfer leg
 	MaxAssistConcerns      = 8
 	MaxAssistConcernBytes  = 240
+	MaxAssistMismatches    = 4
+	MaxAssistQuoteBytes    = 120
+	MaxAssistWhyBytes      = 240
 	MaxAssistModelBytes    = 128
 	MaxAssistPromptVersion = 64
 	MaxAssistBytes         = 8 << 10
@@ -74,6 +105,13 @@ const (
 // AssistDeadlineReason is the reason of the unavailable snapshot Clock writes
 // at assist_deadline (E68).
 const AssistDeadlineReason = "assist deadline"
+
+// AssistUnusableReason is the AssistDone reason for an answer that came, but not
+// in a usable form. It makes a check GrantCheckUnusable.
+const AssistUnusableReason = "unusable answer"
+
+// assistMaxWait bounds a Submit's AssistDeadline (E68).
+const assistMaxWait = 5 * time.Second
 
 // ValidateAssist enforces spec §8.2 on a result: closed enums, bounded text
 // without controls or bidi overrides, provenance fields present, and at most
@@ -103,6 +141,23 @@ func ValidateAssist(a AssistResult) error {
 		if err := validText("concerns.text", c.Text, 1, MaxAssistConcernBytes); err != nil {
 			return err
 		}
+	}
+	if len(a.Mismatches) > MaxAssistMismatches {
+		return invalid("mismatches", "%d mismatches; maximum is %d", len(a.Mismatches), MaxAssistMismatches)
+	}
+	for _, m := range a.Mismatches {
+		if m.Command < 0 || m.Command > MaxSteps || m.Command == 0 && m.Quote != "" {
+			return invalid("mismatches.command", "must be 0 without a quote, or 1..%d", MaxSteps)
+		}
+		if err := validText("mismatches.quote", m.Quote, 0, MaxAssistQuoteBytes); err != nil {
+			return err
+		}
+		if err := validText("mismatches.why", m.Why, 1, MaxAssistWhyBytes); err != nil {
+			return err
+		}
+	}
+	if a.Instructions != "" && !a.Instructions.Valid() {
+		return invalid("instructions", "unknown verdict %q", a.Instructions)
 	}
 	if !isRouteToken(a.Model, MaxAssistModelBytes) {
 		return invalid("model", "must be 1..%d plain ASCII bytes", MaxAssistModelBytes)
