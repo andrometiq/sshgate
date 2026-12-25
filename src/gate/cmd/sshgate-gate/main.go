@@ -23,9 +23,10 @@
 //	     before; also a SSHGATE_UPDATE refusal (malformed hash,
 //	     empty/oversized/undersized stdin, hash mismatch, a
 //	     non-ELF/wrong-arch binary, or one that cannot read this host's key
-//	     set — nothing is written), and a SSHGATE_KEYSET update that is
-//	     malformed, unauthorised or stale, or the first one beside a gate
-//	     that cannot read it (gate.pub is unchanged)
+//	     set or check the read leases that it demands — nothing is written),
+//	     and a SSHGATE_KEYSET update that is malformed, unauthorised or stale,
+//	     or the first one beside a gate that cannot read it (gate.pub is
+//	     unchanged)
 //	70 — EX_SOFTWARE: key set file unreadable, invalid, or has insecure
 //	     mode (SSHGATE_KEYSET_STATUS then prints {"error":…}); the nonce ledger
 //	     is full or unavailable, so a signed command did not run; also a
@@ -43,7 +44,9 @@
 //	     read may have started), or the host has no usable jail and is pinned;
 //	     also a bad read envelope, a signed envelope, a non-read in an
 //	     envelope or network grant, a network request on a daemon-read verb,
-//	     or an envelope net flag on a host not pinned net=allow
+//	     or an envelope net flag on a host not pinned net=allow; also, where
+//	     lease.pub exists, an unsigned read without a valid read lease, and one
+//	     that ran until its lease ended
 //	143 — a signed admin verb, SSHGATE_KEYSET, a read whose jail never
 //	     started, or SSHGATE_JAIL, cancelled before it ran
 //
@@ -191,7 +194,11 @@ func run() (code int) {
 	}
 
 	account := accountFn() // before runJailVerb clears the environment
-	raw := os.Getenv("SSH_ORIGINAL_COMMAND")
+	lease, raw := sigwire.CutLease(os.Getenv("SSH_ORIGINAL_COMMAND"))
+	if lease != "" {
+		_ = os.Setenv("SSH_ORIGINAL_COMMAND", raw) // the child inherits it
+	}
+	unsigned := readFlags{lease: readLease{line: raw, lease: lease}}
 	if raw == "" {
 		// Post-install probe. Stdout only (the installer reads this).
 		// The probe is gate machinery, not a command the operator ran, so
@@ -245,7 +252,7 @@ func run() (code int) {
 	}
 
 	if strings.HasPrefix(raw, sigwire.EnvelopePrefix) {
-		return runEnvelope(audit, raw)
+		return runEnvelope(audit, raw, lease)
 	}
 
 	if strings.HasPrefix(raw, keyset.UpdateVerbPrefix) {
@@ -277,7 +284,7 @@ func run() (code int) {
 		kind := classify.Classify(raw)
 		if kind == classify.KindRead {
 			// Tier-1 read-only: unsigned read, never revealed.
-			return execRead(audit, raw, "unsigned", false, readFlags{})
+			return execRead(audit, raw, "unsigned", false, unsigned)
 		}
 		// KindWrite or KindUnknown (empty/whitespace already handled
 		// upstream — anything else unknown falls through as write).
@@ -380,11 +387,10 @@ func run() (code int) {
 		// A signed READ may carry reveal=true (e.g. `cat secret.env`
 		// approved as a reveal): the verified flag flows through. An
 		// UNSIGNED read can never reach here (reveal stays false above).
-		status := "unsigned"
-		if signed {
-			status = "signed"
+		if !signed {
+			return execRead(audit, raw, "unsigned", false, unsigned)
 		}
-		return execRead(audit, innerCmd, status, reveal, readFlags{netGrant: netGrant})
+		return execRead(audit, innerCmd, "signed", reveal, readFlags{netGrant: netGrant})
 	case classify.KindWrite, classify.KindUnknown:
 		// Fail-safe: unknown is treated as write (classify.Classify
 		// already returns KindWrite for the truly-unknown cases; an
@@ -506,6 +512,13 @@ func execChild(cmd string, reveal bool, captureLimit int, plan execPlan) (rc int
 	if ctx == nil {
 		var cancel context.CancelFunc
 		ctx, cancel = signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer cancel()
+	}
+	if !plan.lease.end.IsZero() {
+		// Not on the session's context: 500 ms after that ends, the client gets
+		// no more output.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, plan.lease.end)
 		defer cancel()
 	}
 	if plan.confine != nil && sessionContext != nil {
@@ -663,7 +676,13 @@ func execAndAudit(audit *gate.AuditLogger, cmd, classification, approval string,
 	}
 	// Every gate line on a read path is written before finishTransport ends
 	// delivery to the client.
-	networkHint(cmd, rc, res.Jail)
+	denyReason := ""
+	if plan.lease.ended(res) {
+		rc, denyReason = exitNoPermVal, "lease:ended"
+		logf(sigwire.GateLeaseEnded)
+	} else {
+		networkHint(cmd, rc, res.Jail)
+	}
 	record := gate.AuditRecord{
 		TS: time.Now().UTC().Unix(),
 		// Redact a secret embedded in the command STRING before persisting it
@@ -693,6 +712,9 @@ func execAndAudit(audit *gate.AuditLogger, cmd, classification, approval string,
 		ReadAudit: plan.read,
 		Envelope:  plan.envelope,
 		NetGrant:  plan.netGrant,
+
+		LeaseBy:    plan.lease.by,
+		DenyReason: denyReason,
 	}
 	if res.Transport.CleanupError == "" {
 		res.Transport.CleanupError = res.CleanupError
@@ -712,12 +734,13 @@ func execAndAudit(audit *gate.AuditLogger, cmd, classification, approval string,
 // neither is a classifier-only run. execPath is a daemon read's admitted
 // client.
 type execPlan struct {
-	netGrant, envelope bool
-	execPath           string
-	argv               []string
-	lane2              []string
-	confine            *confine.Spec
-	read               *gate.ReadAudit
+	readFlags
+
+	execPath string
+	argv     []string
+	lane2    []string
+	confine  *confine.Spec
+	read     *gate.ReadAudit
 }
 
 // auditReadDenied records a read the read jail refused, with its deny
@@ -739,6 +762,7 @@ func auditNoExecReason(audit *gate.AuditLogger, cmd, classification, approval st
 		DenyReason: denyReason,
 		Envelope:   flags.envelope,
 		NetGrant:   flags.netGrant,
+		LeaseBy:    flags.lease.by,
 		TS:         time.Now().UTC().Unix(),
 		// Redact a secret embedded in the command string even on the no-exec
 		// (denial / admin-verb) path — a denied command can still carry a

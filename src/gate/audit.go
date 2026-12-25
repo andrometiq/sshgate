@@ -221,10 +221,15 @@ type AuditRecord struct {
 	Revealed bool `json:"revealed,omitempty"`
 	Envelope bool `json:"envelope,omitempty"`
 	NetGrant bool `json:"net_grant,omitempty"`
+	// LeaseBy is the machine named in the read lease that this server demanded.
+	LeaseBy string `json:"lease_by,omitempty"`
 	// ReadAudit is how an executed read was enforced. nil (no keys) on every
 	// other record.
 	*ReadAudit
-	// DenyReason says why the read jail refused a read: "pin:damaged",
+	// DenyReason says why a read was refused: "lease:refused" for its
+	// read lease, with LeaseBy only if the lease is older than the last revoke;
+	// "lease:ended" when it ran, or was about to, until its lease ended; for
+	// the read jail "pin:damaged",
 	// "lane2:admit:<check>" for daemon-read admission,
 	// "envelope:bad", "envelope:not-a-read", "envelope:signed",
 	// "net:not-a-read", "net:not-permitted", "net:daemon-read",

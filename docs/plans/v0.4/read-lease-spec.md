@@ -13,7 +13,7 @@
    on the signer's list yet, and up to two lines that you paste over your own login (new gate, lease key).
 8. **To cut a machine off:** hosted signer: revoke it on the clients page, as today. Local signer: `/live`, "Stop reads".
 9. **If the signer is lost:** your own SSH login never needs a lease. `rm ~/.sshgate-gate/lease.pub` ends the demand.
-10. Size: about 865 lines of code without tests, no new service, no new database table. Which servers get it: §12.
+10. Size: about 895 lines of code without tests, no new service, no new database table. Which servers get it: §12.
 
 Line references are to `feat/v0.4-server-list` (1177d30). "Measured" means a small experiment on the development machine.
 
@@ -83,9 +83,11 @@ stderr and exits 1; the gate then refuses with its own text. (Printing nothing w
 forwards with the machine's hosted key.
 
 **In the gate:** the prefix is cut off right after the command is read (`main.go:194`), before the empty probe and the log. The rest
-is handled exactly as today, so the audit log and the child never see the lease; the record gets `lease_by`. A lease that
-nobody demands is ignored. A prefix with no command after it is not cut off: the gate refuses that line as an unknown command, because
-an empty command would answer `SSHGATE_OK`.
+is handled exactly as today, so the audit log and the child never see the lease; the record gets `lease_by`, and a
+refused or ended read the `deny_reason` `lease:refused` or `lease:ended`. A refusal names `lease_by` only for a good lease that is
+older than the last revoke. A lease that nobody demands is ignored. A prefix with no command after it is not cut off: the gate
+refuses that line as an unknown command, because an empty command would answer `SSHGATE_OK`. That line is logged whole; its lease
+is good for no command.
 
 ## 4. The key, and why a gate trusts it (question 3)
 
@@ -97,9 +99,9 @@ key must not end the leases. Both signers make it at start if it is missing, wit
   key alone opens nothing: a reader also needs a key line on the server.
 
 **At the server:** `~/.sshgate-gate/lease.pub`: one public key per line, 64 hex characters, one to four lines.
-- **The file is the switch.** Absent: no lease needed. Present: every unsigned read needs one. Damaged, or writable by others:
-  unsigned reads are refused and the text says so. Same checks as for `gate.pub` (`src/keyset/keyset.go:184`); the owner of the
-  file doesn't matter, so root may write it.
+- **The file is the switch.** Absent: no lease needed. Present: every unsigned read needs one. Damaged, writable by others,
+  or a link to nothing: unsigned reads are refused and the text says so. Same checks as for `gate.pub`
+  (`src/keyset/keyset.go:184`); the owner of the file doesn't matter, so root may write it.
 - The same for read-only and writable servers. The same account already owns `gate.pub`, so the trust is the same.
 - **More than one line** is for two laptops with a Telegram signer each, and for a move to the hosted signer without a gap.
 - Hex, not base64: the secret filter hides about half of all base64 keys on a card, and no hex key (measured).
@@ -150,8 +152,9 @@ Opt-in per server. It can't be the default: a read-only installation may have no
   lease is on, it also does one leased read.
 - `sshgate servers lease off web-1`: an approved write, or the line to paste.
 - `sshgate add` ends with one line that says how to turn it on. It does not turn it on.
-- A gate update keeps the file. An update to a gate that doesn't know leases is refused while `lease.pub` exists, like the guard for
-  the key set (`src/gate/cmd/sshgate-gate/update.go:182`). A revoke removes the whole directory (`src/gate/revoke.go:97`).
+- A gate update keeps the file. An update to a gate that doesn't know leases is refused while `lease.pub` exists, also a damaged
+  one, like the guard for the key set (`src/gate/cmd/sshgate-gate/update.go:182`). The new marker is
+  `SSHGATE_GATE_CAPS{lease1}`. A revoke removes the whole directory (`src/gate/revoke.go:97`).
 - **Signer lost:** over your own login, remove `lease.pub`. With a new signer, turn it on again.
 
 Order for the whole thing: signer, clients (restart sessions and the executor), gates, then `on`. The gate part must be in the one
@@ -213,7 +216,9 @@ that are not newer (`iat <= cut`).
 - The other machines' older leases are refused too; their next read gets a new one. The signer never issues a lease that isn't
   newer than its own cut: in the second of the revoke, the lease is dated one second ahead.
 - A revoke time ahead of the signer's clock (the clock was set back) doesn't count until the clock gets there.
-- If `lease.cut` can't be read or written, the cut counts for this command only, and the 15 minutes hold.
+- If `lease.cut` can't be read or written, the cut counts for this command only, and the 15 minutes hold. Parallel gates take turns
+  with a lock on `lease.cut.lock`.
+- A time in `lease.cut` more than 5 minutes ahead of the server's clock counts as damaged: that clock was wrong when it was stored.
 - A read that is already running ends with its lease, not at the cut.
 
 **"Stop reads", for the local signer.** The agents share one login, so it is for all of them. It is an empty file `reads-stopped`
@@ -259,6 +264,8 @@ In `src/mcp/ssh` (one client for the MCP, the executor and the CLI), with one ne
   In the gate: the time limit goes on a context of its own around the command, not on the session's, because the client's output
   is closed 500 ms after the session's ends (`src/gate/client_sink_linux.go`). The text is written beside `networkHint`
   (`main.go:666`). A lease that ends while the jail is being set up gives the same text.
+  The exit code is 77. Without the jail, `tail -f x & true` writes on after its shell has ended, and Go then no longer watches the
+  time limit, so the executor ends that process group itself (`src/gate/executor.go`).
 
 **Texts for the agent:** one new class, `read_lease_unavailable`, with "tell the user" as the step.
 
@@ -298,22 +305,22 @@ A1 and B come first, side by side: they fix the contracts. Then A2, C and E side
 | Lane | Files | What | Lines |
 |---|---|---|---|
 | A1 wire | `src/sigwire/{lease,context,net}.go` | Make, bind to a command, cut off and verify a lease; `NeedsLease` and the host key command; the gate's texts | 115 |
-| A2 gate | `src/gate/cmd/sshgate-gate/{main,readjail,keyset,update,caps}.go`, new `lease.go`; `src/gate/audit.go` | Cut the prefix, `lease.pub`, check, `lease.cut`, end at `exp`, status field, `lease_by`, downgrade guard | 135 |
+| A2 gate | `src/gate/cmd/sshgate-gate/{main,readjail,keyset,update,caps}.go`, new `lease.go`; `src/gate/{audit,executor}.go`; `src/keyset/{lease,keyset}.go` | Cut the prefix, `lease.pub`, check, `lease.cut`, end at `exp`, status field, `lease_by`, downgrade guard | 165 |
 | B request | `src/approvalwire`, `src/approvalplan/enroll.go`, `src/mcp/sign`, `pkg/signerkit/hosted_v2_client.go` | `read_lease_v2`, local and hosted route, client call | 120 |
 | C signers | `pkg/signerkit/read_lease.go`, `daemon*.go`, `hosted/approvals_v2_*.go`, `sqlitestore/machine_clients.go`, both `main.go` | Rules, key file, `reads-stopped`, time of the last revoke, who reads, audit, the 401 mapping | 165 |
 | D Telegram | `src/signer/backend/telegram_v2_commands.go`, `_callback.go` | `/live` line and two buttons | 60 |
 | E client | new `src/mcp/ssh/lease.go`, `client.go`, `phased.go`; `src/mcp/jobplan/outcome.go`; `src/mcp/tools/{run,run_batch,netroute,denial}.go`; the three places that build the client | Ask, cache, renew, prefix, texts, batch outcome, errors without the prefix | 145 |
 | F CLI | new `src/cli/cmd/sshgate/lease.go`, `servers.go`; new `src/mcp/tools/lease.go`; `server_enroll.go`, `provision.go`, `authorizedkeys.go` | `sshgate lease`, `servers lease on/off`, one more word in `servers check`, `xfer-status`, name in the key line | 125 |
 | G proof | `docs/`, `tests/integration`, `scripts/srcmut/sets/v04-lease.json` | Below | 0 |
-| | | **Total** | **865** |
+| | | **Total** | **895** |
 
 The numbers are estimates. If a lane goes a third over its number, stop and ask before adding more.
 
 **Tests per lane**
 - **A1:** round trip; other host, account, signer key, holder key or command; changed byte; unknown field; 901 seconds; each time
   limit to the second; a write signature is refused as a lease and a lease as a write; largest size; a fuzz test for the parser.
-- **A2:** the table in §6 row by row, on a read-only and a writable gate; file absent, damaged, writable by others, owned by root,
-  two keys, five keys; the cut: older lease refused, survives the process, file not writable; no lease in any audit record nor
+- **A2:** the table in §6 row by row, on a read-only and a writable gate; file absent, damaged, writable by others, owned by
+  another user (needs root), two keys, five keys; the cut: older lease refused, survives the process, file not writable; no lease in any audit record nor
   in the child's environment; a read that ignores SIGTERM ends at `exp` and its reason arrives, jailed and not jailed; the
   update guard; the status field.
 - **B:** strict decoding both ways, size limits, an older signer's answer.
