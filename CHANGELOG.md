@@ -230,6 +230,28 @@ lines omit dates; tagged releases carry ISO dates.
     signer's MCP". What gets worse, and what it doesn't protect against, is T12 in
     `docs/THREAT-MODEL.md`.
   - **Source mutation suites (`scripts/srcmut/sets/v04-ask*.json`)** for these rules.
+- **An AI check inside a standing grant, and clearer AI advice (v0.4 part 6).** Both need an AI
+  provider at the signer, and are off without one.
+  - **Instructions for a grant:** `request_grant` takes an optional `instructions`, like
+    `Only restart or reload nginx and read its logs.` You approve them with the grant. An AI then
+    looks at each request under the grant before it is signed.
+  - **It can only stop a request.** A stopped one comes to you as a normal card that says why. The
+    same happens if the AI isn't sure, doesn't answer in 15 seconds, or answers in a form that the
+    signer can't use.
+  - **Five stops end the grant,** and so do 20 checks that couldn't be made. A stop that you
+    approve isn't counted.
+  - **Every card with AI advice** now says in plain words whether the reason matches the commands,
+    and if not, which command, which piece of it, and why. This is on both signers.
+  - **Less goes to the provider:** nothing any more for a request under a grant without
+    instructions, whose card now says that no AI checks it. A value that the card shows only
+    because it looks like words is hidden from the provider.
+  - **New refusals:** `ai_check_unavailable` for a grant with instructions at a signer without an
+    AI provider, and `request_secret` for a secret in the instructions or beside them.
+  - **Only at the local Telegram signer.** A hosted signer has no standing grants.
+  - **It is no wall:** an AI can be fooled. Approve a grant only if you would without the check.
+    The steps are in `docs/install-step-by-step.md`, "A standing grant that an AI checks", the
+    limits are T13 in `docs/THREAT-MODEL.md`.
+  - **Source mutation suites (`scripts/srcmut/sets/v04-check*.json`)** for these rules.
 
 ### Security
 

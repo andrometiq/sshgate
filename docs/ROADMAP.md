@@ -67,6 +67,10 @@ interactive session (#25). (Curated DevOps skills #75 are already bundled in
   shipped in v0.2.0.** A reason on every write, durable approval records,
   sign-at-approval, an advisory AI assessment of each request, async dispatch
   with `await_approvals`/`list_pending_approvals`, and operator queue controls.
+  v0.4 (unreleased) adds an AI check for standing grants with instructions: it can stop a request under
+  the grant, but approve nothing by itself. Each card also says where the reason doesn't match the commands
+  ([spec](plans/v0.4/ai-check-spec.md)). Not planned: approval by an AI without a grant. Left
+  out so far: standing grants at the hosted signer, and a check that knows earlier requests.
   Still unscheduled: an optional local watcher that wakes an idle agent when a
   verdict lands (harness-specific; the polling tools stay the portable core).
 - **Transparent gated SSH from a normal terminal (#81)** — work item 3, the

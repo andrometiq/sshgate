@@ -398,8 +398,16 @@ normally mode 0600) sends **redacted** command text and the agent-supplied
 raw secrets caught by the redactor). Startup validates the configuration
 without contacting the endpoint. Four calls may run concurrently, with no
 queue; saturation or failure yields an unavailable advisory and never an
-approval. Each call receives a separately redacted copy with a fresh salt. The
-stored review also uses the complete redaction rules and a fresh per-request
+approval. Each call receives a separately redacted copy with a fresh salt.
+
+The request page shows the advice under `AI advice (written by a model; it can be wrong)`. In v0.4
+(unreleased) it says whether the stated reason matches the commands, and if not, which command,
+which piece of it, and why. That is all the AI does here. The AI check of a standing grant with
+instructions exists only at the local Telegram signer, because a hosted signer has no standing
+grants. What the advice is worth, and what the provider gets: T13 in
+[THREAT-MODEL.md](../../docs/THREAT-MODEL.md).
+
+The stored review also uses the complete redaction rules and a fresh per-request
 salt. No salt is persisted.
 
 Ordinary audit JSON lines and diagnostics share one process-owned stderr
