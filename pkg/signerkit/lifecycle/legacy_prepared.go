@@ -86,6 +86,7 @@ func cloneLegacyContext(c LegacyRenderContext) LegacyRenderContext {
 	c.Assist.Reason = strings.Clone(c.Assist.Reason)
 	if c.Assist.Result != nil {
 		result := *c.Assist.Result
+		result.Mismatches = nil // A v1 request gives no reason that anything could differ from.
 		result.Alignment = ap.Alignment(strings.Clone(string(result.Alignment)))
 		result.Effects = slices.Clone(result.Effects)
 		result.Concerns = slices.Clone(result.Concerns)

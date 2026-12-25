@@ -337,21 +337,9 @@ func (e *Engine) claimLocked(ctx context.Context, principal, key string, claim a
 
 	// Resolve the deciding grant, never a different grant that now covers the plan.
 	if id, ok := strings.CutPrefix(before.Header.Decision.DecidedBy, ap.GrantDecidedPrefix); ok {
-		e.expireGrantsLocked(now)
-		grantKey := ap.RecordKey(principal, id)
-		grant, err := e.load(grantKey)
+		in.Grant, err = e.grantNowLocked(ap.RecordKey(principal, id), now)
 		if err != nil {
 			return ap.Answer{}, err
-		}
-		in.Grant = &ap.GrantRef{}
-		if grant != nil {
-			// The sweep may not have reached a grant that no longer holds.
-			holds, err := e.serverHolds(grant)
-			if err != nil {
-				return ap.Answer{}, err
-			}
-			in.Grant.Record = *grant
-			in.Grant.Live = holds && e.projections.grants[grantKey] != nil
 		}
 	}
 	if before.Payload.Plan.Transfer != nil {
