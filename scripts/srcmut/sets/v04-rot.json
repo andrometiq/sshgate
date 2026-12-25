@@ -598,7 +598,7 @@
     "package": "./src/approvalreview",
     "file": "src/approvalreview/snapshot.go",
     "old": "\t\t\tout[i].Command = b.command(fmt.Sprintf(\"steps[%d].exact_command\", i), s.ExactCommand)\n",
-    "new": "\t\t\tout[i].Command = b.command(fmt.Sprintf(\"steps[%d].exact_command\", i), s.ExactCommand)\n\t\t\tif strings.HasPrefix(s.ExactCommand, \"SSHGATE_KEYSET\") {\n\t\t\t\tout[i].Command = Display{Segments: []Segment{{Text: s.ExactCommand}}, Bytes: len(s.ExactCommand), SHA256: out[i].Command.SHA256}\n\t\t\t}\n",
+    "new": "\t\t\tif strings.HasPrefix(s.ExactCommand, \"SSHGATE_KEYSET\") {\n\t\t\t\tout[i].Command = Display{Segments: []Segment{{Text: s.ExactCommand}}, Bytes: len(s.ExactCommand)}\n\t\t\t} else {\n\t\t\t\tout[i].Command = b.command(fmt.Sprintf(\"steps[%d].exact_command\", i), s.ExactCommand)\n\t\t\t}\n",
     "red": [
       {
         "test": "TestOnlyParsedKeysetIsUnredacted",
