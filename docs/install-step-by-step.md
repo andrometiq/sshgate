@@ -1098,23 +1098,40 @@ network reads, transfers, gate updates and revokes, the questions about the gate
    ssh <user>@<host> 'chmod 755 ~/.sshgate-gate/gate.new && mv ~/.sshgate-gate/gate.new ~/.sshgate-gate/gate'
    ```
 
-4. **Turn it on:** `sshgate servers lease on <name>`. Run it yourself, never through an
-   agent. It writes the signer's public lease key to `~/.sshgate-gate/lease.pub`: on a
-   writable server after one tap, on a read-only one it prints the line for you to paste.
-   This file is the switch: while it is there, every unsigned read needs a lease.
+4. **Turn it on yourself,** never through an agent. First print the signer's public lease
+   key, on the signer's machine. It is the last 32 bytes of `lease.key`, which the signer
+   made at its first v0.4 start:
+
+   ```bash
+   # local signer
+   sudo tail -c 32 /var/lib/sshgatesigner/keys/lease.key | od -An -v -tx1 | tr -d ' \n'; echo
+   # hosted signer
+   sudo tail -c 32 /var/lib/sshgate-signer-server/lease.key | od -An -v -tx1 | tr -d ' \n'; echo
+   ```
+
+   Then write these 64 characters to the server over your own SSH login, as the account
+   that SSHGate uses, or as root with its name in place of `deploy`:
+
+   ```bash
+   umask 022; echo <the 64 characters> > ~deploy/.sshgate-gate/lease.pub
+   ```
+
+   This file is the switch: while it is there, every unsigned read needs a lease. `>>`
+   adds the key of a second signer, up to four.
+5. **Check it:** `sshgate servers check` reads once from every server that has the lease on.
 
 Reads through the MCP server then go on as before. Plain ssh needs a lease for each
-command:
+command. Keep `IdentitiesOnly=yes`: without it, ssh may log in with a key of your own,
+past the gate.
 
 ```bash
-ssh -i ~/.config/sshgate/ssh/sshgate_ed25519 deploy@web-1 "$(sshgate lease web-1 'df -h')"
+ssh -o IdentitiesOnly=yes -i ~/.config/sshgate/ssh/sshgate_ed25519 deploy@web-1 "$(sshgate lease web-1 'df -h')"
 ```
 
 ### Turn it off
 
-`sshgate servers lease off <name>`, or by hand over your own SSH login, which also works
-without the signer. As the account that SSHGate uses, or as root with its name in place
-of `deploy`:
+Over your own SSH login, which also works without the signer. As the account that SSHGate
+uses, or as root with its name in place of `deploy`:
 
 ```bash
 rm ~deploy/.sshgate-gate/lease.pub
@@ -1145,9 +1162,9 @@ Reads need no lease from the next command on. `lease.cut` and `lease.cut.lock` m
 - **The signer is lost:** turn the lease off by hand, as above. With a new signer, turn it
   on again.
 - **The lease key was stolen,** for example with a backup of the signer: move `lease.key`
-  away and restart the signer, which makes a new one. Then run
-  `sshgate servers lease on --replace <name>` for every server in one go. Until its turn, a
-  server refuses your reads and accepts the thief's, if he also has a key line there.
+  away and restart the signer, which makes a new one. Then write the new key to
+  `lease.pub` on every server in one go, as in step 4. Until its turn, a server refuses
+  your reads and accepts the thief's, if he also has a key line there.
 - **Every read is refused as "issued before the last revoke",** also when you run it again:
   a clock was wrong for a while, and the server remembers a revoke that lies ahead. This
   ends by itself after about 20 minutes at most. To end it now, delete the file over your
