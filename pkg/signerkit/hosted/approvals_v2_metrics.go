@@ -41,6 +41,7 @@ type ApprovalV2Metrics struct {
 	WallStepCount        int
 	LargestWallStep      time.Duration
 	LastWallStepAt       time.Time
+	Damaged              int
 }
 
 // LogSummary formats a single-line structured log payload for E59.
@@ -50,7 +51,7 @@ func (m ApprovalV2Metrics) LogSummary() string {
 		lastStep = m.LastWallStepAt.UTC().Format(time.RFC3339)
 	}
 	return fmt.Sprintf(
-		"epoch_start=%s pending=%d approved=%d denied=%d canceled=%d expired=%d error=%d oldest_pending_s=%d live=%d awaiting_report=%d settled=%d shed=%d full=%d/%d total=%d/%d outbox=%d oldest_outbox_s=%d clock_skew_mints=%d future_dated_startup=%d wall_steps=%d largest_wall_step_ms=%d last_wall_step_at=%s",
+		"epoch_start=%s pending=%d approved=%d denied=%d canceled=%d expired=%d error=%d oldest_pending_s=%d live=%d awaiting_report=%d settled=%d shed=%d full=%d/%d total=%d/%d outbox=%d oldest_outbox_s=%d clock_skew_mints=%d future_dated_startup=%d wall_steps=%d largest_wall_step_ms=%d last_wall_step_at=%s damaged=%d",
 		m.EpochStart.UTC().Format(time.RFC3339),
 		m.Pending, m.Approved, m.Denied, m.Canceled, m.Expired, m.Error,
 		int64(m.OldestPendingAge/time.Second),
@@ -58,7 +59,7 @@ func (m ApprovalV2Metrics) LogSummary() string {
 		m.Full, m.MaxFull, m.Total, m.MaxRows,
 		m.OutboxBacklog, int64(m.OldestOutboxAge/time.Second),
 		m.ClockSkewMints, m.FutureDatedAtStartup,
-		m.WallStepCount, m.LargestWallStep.Milliseconds(), lastStep,
+		m.WallStepCount, m.LargestWallStep.Milliseconds(), lastStep, m.Damaged,
 	)
 }
 
@@ -109,6 +110,7 @@ func (e *ApprovalV2Engine) Metrics(ctx context.Context) (ApprovalV2Metrics, erro
 		WallStepCount:        e.wallStepCount,
 		LargestWallStep:      e.largestWallStep,
 		LastWallStepAt:       e.lastWallStepAt,
+		Damaged:              e.damaged.len(),
 	}
 	e.metricsMu.Unlock()
 

@@ -13,7 +13,12 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 )
 
+// ErrAuditBusy means that the turn to write didn't come in time. Nothing of the
+// refused frame was or will be written.
 var ErrAuditBusy = errors.New("hosted: audit writer busy")
+
+// auditWait bounds a caller's whole wait: for its turn and for its write.
+const auditWait = 5 * time.Second
 
 // ProcessAuditSink serializes complete frames on a process-owned blocking writer.
 // Cancellation stops the caller's wait, never the outstanding write. Server must
@@ -22,10 +27,10 @@ type ProcessAuditSink struct {
 	writer       io.Writer
 	requests     chan auditFrame
 	joined       chan struct{}
+	auditTurn    chan struct{} // held from admission until the frame is written
 	mu           sync.Mutex
 	busy         bool
 	auditPending *auditFrame
-	auditBusy    bool
 	diagnostics  [][]byte
 	dropped      uint64
 	dirty        bool // accessed only by the outstanding writer
@@ -66,7 +71,7 @@ type auditFrame struct {
 }
 
 func newProcessAuditSink(writer io.Writer, dirty bool) *ProcessAuditSink {
-	s := &ProcessAuditSink{writer: writer, dirty: dirty, requests: make(chan auditFrame, 1), joined: make(chan struct{})}
+	s := &ProcessAuditSink{writer: writer, dirty: dirty, requests: make(chan auditFrame, 1), joined: make(chan struct{}), auditTurn: make(chan struct{}, 1)}
 	go func() {
 		defer close(s.joined)
 		for frame := range s.requests {
@@ -91,20 +96,23 @@ func (s *ProcessAuditSink) Verdict(ctx context.Context, verdict signerkit.AuditV
 	return s.submit(ctx, frame.Bytes())
 }
 
+// submit admits one audit frame at a time; the others wait here, first come
+// first served. A caller that gives up during its own write leaves the turn
+// taken until that write ends.
 func (s *ProcessAuditSink) submit(ctx context.Context, frame []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, auditWait)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	select {
+	case s.auditTurn <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", ErrAuditBusy, ctx.Err())
+	}
 	result := make(chan error, 1)
 	request := auditFrame{frame, result}
 	s.mu.Lock()
-	if s.auditBusy {
-		s.mu.Unlock()
-		return ErrAuditBusy
-	}
-	s.auditBusy = true
 	if s.busy {
 		// Reserve the next write ahead of every queued diagnostic.
 		s.auditPending = &request
@@ -160,7 +168,7 @@ func (s *ProcessAuditSink) deliver(frame []byte, result chan error) {
 			s.dropped += diagnosticLineCount(frame)
 		}
 		if result != nil {
-			s.auditBusy = false
+			<-s.auditTurn
 			result <- err
 			result = nil
 		}

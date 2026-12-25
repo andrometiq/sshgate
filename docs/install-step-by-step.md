@@ -825,7 +825,8 @@ which a v0.4 `sshgate-mcp` cannot send writes to.
 
 v0.4 adds sign-at-pickup, shorter approver validity caps, live approval listing
 and revocation, gates that run each signature only once, and the signer's own
-server list. The order is **signer, then `sshgate-mcp`, `sshgate-executor` and
+server list. The order is **signer (a hosted one first, then the local signer on
+every machine that uses it), then `sshgate-mcp`, `sshgate-executor` and
 `sshgate`, then `sshgate servers enroll` on every machine and login, then every
 gate**, with **no client fallback**. Plan the gates for the same sitting: from
 step 3 until a server's gate is updated, its writes, secret reveals and

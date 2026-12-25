@@ -235,6 +235,19 @@ func (e *ApprovalV2Engine) checkCaller(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+// withCaller runs read in a transaction, after the check of the caller.
+func (e *ApprovalV2Engine) withCaller(ctx context.Context, read func(*sql.Tx) error) error {
+	tx, end, err := e.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer end()
+	if err := e.checkCaller(ctx, tx); err != nil {
+		return err
+	}
+	return read(tx)
+}
+
 // setOwner fills in the owner of the client that asked, whose approval must not
 // count. A failed read refuses the vote. So does a revoked client: the worker
 // cancels its requests a moment later, but an approved enrollment takes effect
@@ -293,16 +306,12 @@ func (e *ApprovalV2Engine) rowRoom(ctx context.Context, tx *sql.Tx, client strin
 // or over theirs.
 func (e *ApprovalV2Engine) makeRoom(ctx context.Context, client string, wholeRows, own bool) error {
 	needed := func() (bool, error) {
-		tx, err := e.config.Store.BeginV2(ctx)
-		if err != nil {
-			return false, approvalReadError(err)
-		}
-		defer tx.Rollback()
+		var room rowRoom
 		// One that is shut out by now must not cost others their details.
-		if err := e.checkCaller(ctx, tx); err != nil {
-			return false, err
-		}
-		room, err := e.rowRoom(ctx, tx, client)
+		err := e.withCaller(ctx, func(tx *sql.Tx) (err error) {
+			room, err = e.rowRoom(ctx, tx, client)
+			return err
+		})
 		atShare, atCeiling := room.ownFull, room.full
 		if wholeRows {
 			atShare, atCeiling = room.ownRows, room.rows
@@ -317,26 +326,30 @@ func (e *ApprovalV2Engine) makeRoom(ctx context.Context, client string, wholeRow
 		return err
 	}
 	var keys []sqlitestore.V2Key
+	deletable := e.now().Wall.Add(-ap.DeleteFloor)
 	switch {
 	case own:
-		query, args := `SELECT client_id,sub_principal,request_id FROM approvals_v2 WHERE decided_at IS NOT NULL`, []any(nil)
-		if !wholeRows {
-			query = ownDetailsSQL
+		query, args := ownDetailsSQL, []any(nil)
+		if wholeRows {
+			query, args = ownRowsSQL, append(args, deletable.Unix())
 		}
 		if e.config.MachineClients != nil {
 			query, args = query+` AND client_id=?`, append(args, client)
 		}
 		keys, err = e.approvalKeys(ctx, query+` ORDER BY decided_at,client_id,sub_principal,request_id`, args...)
 	case wholeRows:
-		keys, err = e.config.MachineClients.OverShareV2(ctx, e.config.MaxRows, false)
+		keys, err = e.config.MachineClients.OverShareV2(ctx, e.config.MaxRows, false, deletable)
 	default:
-		keys, err = e.config.MachineClients.OverShareV2(ctx, e.config.MaxFullRows, true)
+		keys, err = e.config.MachineClients.OverShareV2(ctx, e.config.MaxFullRows, true, deletable)
 	}
 	if err != nil {
 		return approvalReadError(err)
 	}
 	for _, key := range keys {
-		if err := e.reconcileRow(ctx, key, !wholeRows, wholeRows); err != nil && !isMissingApproval(err) {
+		if e.damaged.has(key) {
+			continue
+		}
+		if err := e.reconcileRow(ctx, key, !wholeRows, wholeRows); err != nil && !isMissingApproval(err) && !e.isDamaged(key, err) {
 			return err
 		}
 		if need, err := needed(); err != nil || !need {
@@ -346,10 +359,14 @@ func (e *ApprovalV2Engine) makeRoom(ctx context.Context, client string, wholeRow
 	return nil
 }
 
-// ownDetailsSQL picks decided rows with details. Without the hint SQLite reads
-// all old rows of a client.
-const ownDetailsSQL = `SELECT client_id,sub_principal,request_id FROM approvals_v2 INDEXED BY idx_approvals_v2_full
- WHERE decided_at IS NOT NULL AND shed=0`
+// ownDetailsSQL and ownRowsSQL pick rows that can lose their details, or go.
+// Without the hints SQLite reads all old rows of a client.
+const (
+	ownDetailsSQL = `SELECT client_id,sub_principal,request_id FROM approvals_v2 INDEXED BY idx_approvals_v2_full
+ WHERE ` + sqlitestore.SheddableV2SQL
+	ownRowsSQL = `SELECT client_id,sub_principal,request_id FROM approvals_v2 INDEXED BY idx_approvals_v2_delete
+ WHERE ` + sqlitestore.DeletableV2SQL
+)
 
 // clientsAtShareSQL names the clients that have used up their share of all rows.
 const clientsAtShareSQL = `SELECT c.id FROM machine_clients c WHERE c.revoked_at IS NULL
@@ -402,11 +419,11 @@ func (e *ApprovalV2Engine) endRevokedClients(ctx context.Context) error {
 	if e.config.MachineClients == nil {
 		return nil
 	}
-	open, err := e.config.MachineClients.OpenOfRevokedClients(ctx, ap.FlushBatch)
+	open, err := e.config.MachineClients.OpenOfRevokedClients(ctx, ap.FlushBatch+e.damaged.len())
 	if err != nil {
 		return err
 	}
-	var result error
+	var result, damaged error
 	for _, request := range open {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -414,11 +431,18 @@ func (e *ApprovalV2Engine) endRevokedClients(ctx context.Context) error {
 		if request.LegacyID != "" {
 			_, _, err = e.config.MachineClients.CancelLegacy(ctx, request.LegacyID, e.now().Wall, request.By)
 		} else {
+			if e.damaged.has(request.V2) {
+				continue
+			}
 			err = e.endRecord(ctx, request.V2, request.By, "")
+			if e.isDamaged(request.V2, err) {
+				damaged = err
+				continue
+			}
 		}
 		if err != nil && !isMissingApproval(err) {
 			result = errors.Join(result, err)
 		}
 	}
-	return result
+	return errors.Join(result, damaged)
 }

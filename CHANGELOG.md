@@ -179,6 +179,25 @@ lines omit dates; tagged releases carry ISO dates.
     (neither retryable), plus a refusal hint on async `invalid_request` jobs in
     `await_approvals`.
 
+### Fixed
+
+- **Hosted signer:** a `/v1/sign` request, or a vote on one, that arrives while
+  another audit line is being written waits for its turn, up to 5 s. It got a 500.
+- **Hosted pages:** buttons that don't apply, such as the admin's Cancel on an
+  operator's page, are hidden. They showed, though the signer refused them.
+- **Hosted signer:** one damaged approval record no longer stops new requests, the
+  expiry of the others, and the pages. It is skipped, logged once and counted (`damaged=` in
+  the metrics line). Nothing can be approved or signed from it, and it still
+  counts toward the limits.
+- **Hosted signer:** a machine that sends many requests at once, or thousands of
+  stored requests, no longer slow down the other machines. With 5000 stored
+  requests and one machine on 50 connections, another waited 3 to 5 s, or got
+  `busy`; now it waits about 0.1 s.
+- **`sshgate-signer-server` without `--db`** uses the installer's database,
+  `/var/lib/sshgate-signer-server/state.db`. The default was
+  `/var/lib/signer-server/state.db`. If a database is still there, the program
+  refuses to run without `--db` and says which one to name.
+
 ### Upgrade & Compatibility
 
 - **v0.4 upgrade order (signer, clients, enroll, gates):**

@@ -116,7 +116,8 @@ approval to a separate system after that deployment's release gates close.
 - A denial, timeout, unsupported hosted capability, or absent signing key
   fails closed.
 - **Upgrade order and downgrade (v0.4, unreleased):** upgrade and restart
-  signers first, then client programs (`sshgate-mcp`, `sshgate-executor`,
+  signers first (with a hosted signer: that one, then the
+  `sshgate-signer-telegram` on every machine that forwards to it), then client programs (`sshgate-mcp`, `sshgate-executor`,
   `sshgate`), then enroll servers on every machine and login
   (`sshgate servers enroll`), then update the remote gates. v0.4 clients fail
   closed against older signers with no fallback. Do not downgrade a signer

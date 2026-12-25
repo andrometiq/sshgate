@@ -218,7 +218,7 @@ not applied is gone, and the client reports no success. Test: `TestListSurvivesW
 ## 3. Hosted signer (L4)
 ### 3.1 Migration 13
 Name `server_list`, added at the end of the list (`sqlitestore/migrations.go:212`), after migration 12 of the
-per-machine credential. It only adds tables, so it needs no callback.
+per-machine credential. It only adds tables and an index, so it needs no callback.
 ```sql
 CREATE TABLE IF NOT EXISTS server_list_state (
  id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
@@ -240,11 +240,16 @@ CREATE TABLE IF NOT EXISTS server_reports ( -- key_ids is a JSON list, reported_
  fingerprint TEXT NOT NULL, account TEXT NOT NULL, key_ids TEXT NOT NULL,
  reported_by TEXT NOT NULL, reported_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, account),
  FOREIGN KEY (fingerprint, account) REFERENCES server_host_keys(fingerprint, account) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS idx_approvals_v2_open ON approvals_v2(client_id)
+ WHERE (decision_status IS NULL OR (decision_status='approved' AND class<>'settled' AND mint_state IN ('none','bytes') AND final_class IS NULL));
 ```
 - Foreign keys are on (`sqlitestore/sqlite.go:200`). No table name starts with `policy_`: that check reads every such
   object (`policy_migration.go:989`). `List.Validate` runs on every read; a failure is `server_list_unusable`.
 - The index on the names holds the fingerprint too. Without it SQLite builds its own index at every read, on the account
   alone, and a full list takes a second to read. Test: `TestFullServerListIsReadByIndex`.
+- `idx_approvals_v2_open` isn't part of the list. Every new request counts the open ones, and without it reads all
+  stored requests for that. Its condition must stay the text of `liveV2Predicate`. A database that a v0.4 test build
+  brought to 13 lacks it, which costs time only. Test: `TestOpenRequestsQuotaPlan`.
 - Three tests insert version 12 as "a future version": `policy_migration_test.go:171`, `totp_lockout_test.go:684` and
   `clear_totp_lock_test.go:213`. They must use the latest version + 1, not a number; step M does it. Tests:
   `TestMigration13FromEveryVersion`, `TestMigration13Twice`, `TestMigration13Constraints`.

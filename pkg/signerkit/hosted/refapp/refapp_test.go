@@ -170,3 +170,28 @@ func TestCommandRenderingSafetyIsPinned(t *testing.T) {
 		}
 	}
 }
+
+// A class that sets display beats the browser's own rule for the hidden
+// attribute, so a hidden .actions row, such as the admin's Cancel, would show.
+func TestHiddenBeatsClasses(t *testing.T) {
+	css, err := fs.ReadFile(refapp.Assets, "assets/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), "\n[hidden] { display: none !important; }\n") {
+		t.Error("app.css doesn't keep hidden elements hidden")
+	}
+	pages, err := fs.Glob(refapp.Assets, "assets/*.html")
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("pages: %v, %v", pages, err)
+	}
+	for _, page := range pages {
+		html, err := fs.ReadFile(refapp.Assets, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(html), `<link rel="stylesheet" href="app.css">`) {
+			t.Errorf("%s doesn't load app.css", page)
+		}
+	}
+}

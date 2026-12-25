@@ -1588,10 +1588,13 @@ func TestRotationHosted(t *testing.T) {
 		})
 	}
 	a := r.public()
+	defer func() { // also when finish gives up
+		if r.active.Equal(a) {
+			t.Error("the signer server still signs with the first key")
+			t.Log("MUTATION-EFFECT hosted-rotation-keeps-the-first-key")
+		}
+	}()
 	r.check()
 	r.finish("init")
-	if r.active.Equal(a) {
-		t.Error("the signer server still signs with the first key")
-	}
 	r.requireSets([]ed25519.PublicKey{a, r.active}, "B", "B", "B")
 }
