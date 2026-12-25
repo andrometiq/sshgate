@@ -180,7 +180,7 @@ func TestCheckNeedsTheLiveGrant(t *testing.T) {
 			a, rec := st.ClearAnswer(r.clock.Wall), r.rec(key)
 			after, ans := ap.Apply(&rec, ap.AssistDone{Result: &a}, r.now(), ap.Inputs{Epoch: r.s.Epoch, Settings: r.s.Settings, Grant: g})
 			if !ans.Changed {
-				t.Fatalf("answer %+v", ans)
+				t.Fatalf("MUTATION-EFFECT check-not-closed\n%+v", ans)
 			}
 			r.s.Store[key] = after
 			r.wantCheck(key, ap.GrantCheckEnded, 0)
@@ -236,7 +236,8 @@ func TestNoCardDuringTheCheck(t *testing.T) {
 	if step := ap.NotifyNext(r.rec(key), r.now(), r.s.Epoch, r.s.Settings); step.Kind != ap.NotifyNone {
 		t.Fatalf("MUTATION-EFFECT card-during-the-check\n%+v is due", step)
 	}
-	if ans := r.apply(key, ap.BurstStart{}); ans.Reason != "not_due" {
+	rec := r.rec(key)
+	if _, ans := ap.Apply(&rec, ap.BurstStart{}, r.now(), ap.Inputs{Epoch: r.s.Epoch, Settings: r.s.Settings}); ans.Reason != "not_due" {
 		t.Fatalf("MUTATION-EFFECT burst-during-the-check\n%+v", ans)
 	}
 	if ans := r.s.Renotify(key); ans.Reason != "already_pending" {
@@ -371,7 +372,7 @@ func TestClaimNeedsTheClearCheck(t *testing.T) {
 		rec := r.rec(key)
 		rec.Header.GrantCheck = &check
 		if _, err := ap.EncodeR1(rec); err == nil {
-			t.Errorf("MUTATION-EFFECT grant-decision-without-clear\nstored with the check %+v", check)
+			t.Fatalf("MUTATION-EFFECT grant-decision-without-clear\nstored with the check %+v", check)
 		}
 	}
 }
@@ -477,7 +478,7 @@ func TestReservationIsTheSameInEveryCheckState(t *testing.T) {
 	} {
 		rec.Header.GrantCheck = check
 		if got := ap.R1Reservation(rec); got != want {
-			t.Errorf("MUTATION-EFFECT reservation-moved\n%+v reserves %d, want %d", check, got, want)
+			t.Fatalf("MUTATION-EFFECT reservation-moved\n%+v reserves %d, want %d", check, got, want)
 		}
 	}
 }

@@ -393,6 +393,8 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   or a path (`SRCMUT=P-HID`). The commands are in `src/redact/testdata/commands.json`, for the
   tests of every card; `TestHiddenValueNeverRuns` runs random accepted commands in a real shell
   and checks that no hidden word of them ran as a program.
+- `scripts/srcmut/sets/v04-check.json` does it for the AI check of standing grants
+  (`SRCMUT=P-CHK-CORE`).
 - `src/signer-server/cmd/sshgate-signer-server/upgrade_test.go` runs the real signer
   as its own process, takes its database back to the version before one key per
   machine, and upgrades it with open requests: one machine, and three on a shared key.
