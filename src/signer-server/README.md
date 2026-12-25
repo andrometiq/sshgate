@@ -43,6 +43,7 @@ Important generated files:
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519` — master private key; never copy to a laptop.
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519.pub` — copy to `~/.config/sshgate/pubkey-distrib/gate.pub` on each laptop (where `sshgate add` looks for the gate signing public key) before provisioning hosts. After a [key replacement](#replace-the-signing-key), `sshgate keyset switch` updates that copy.
 - `/var/lib/sshgate-signer-server/state.db` — approval, operator, factor, session, machine, and audit-index state. Keep every copy of it as you keep the signing key: it holds the TOTP secrets and the session ids as they are.
+- `/var/lib/sshgate-signer-server/lease.key` (v0.4, unreleased) — signs the [read leases](../../docs/install-step-by-step.md#turn-on-the-read-lease). Back it up with the signing key: without it a restored signer makes a new one, and every server with the lease on refuses unsigned reads until its `lease.pub` is replaced.
 - `/var/lib/sshgate-signer-server/bootstrap-<operator>.txt`, and `bootstrap-<admin>.txt` for the admin — one-time 0600 TOTP enrollment artifact; remove after enrollment. Its first line names the account by role (`operator=<name>` or `admin=<name>`).
   - A partial artifact left by a crash is refused until you remove it; the next run then writes a new one.
   - While an account does not exist yet, any entry at its artifact path is refused, such as an artifact left over from an older database: remove it before bootstrapping that name again. Once the account row exists, a matching artifact is taken as that account's own (the crash-recovery case).
@@ -63,7 +64,7 @@ Run `--rotate-key` as root on the server. Only root can write the key directory,
 | 3. Switch the key files. First run `sshgate keyset switch` on every laptop: it lists the servers that are not ready | server | the command of step 1 with `--rotate-key=use-next` |
 | 4. Restart: the new key signs from now on | server | `sudo systemctl restart sshgate-signer-server` |
 | 5. Check, and put the new key where `sshgate add` takes it from | every laptop | `sshgate keyset switch` |
-| 6. Back up `/etc/sshgate-signer-server/keys` | server | your own backup |
+| 6. Back up `/etc/sshgate-signer-server/keys`, `state.db` and `lease.key` | server | your own backup |
 | 7. Remove the old key from every server | every laptop | `sshgate keyset prune` |
 | 8. Destroy the old key, only after step 7 is done on every laptop | server | the command of step 1 with `--db /var/lib/sshgate-signer-server/state.db --rotate-key=destroy-old` |
 | 9. Make a new backup and delete the older ones, which still hold the old key | server | your own backup |
@@ -157,7 +158,7 @@ The commands run on the server as the service account, and the service may go on
 - The owner must be an operator: for a shared machine, the person responsible for it. The owner can't be changed later.
 - A name can't be the name of an operator, an admin or another machine, in upper or lower case, and can never be used again.
 - `--rotate-client` stops the old key at once. The machine's open requests stay and work with the new key. For a stolen machine that isn't enough: revoke it, which also ends its requests.
-- **To revoke a machine,** open the page "Clients" (`/clients.html`) as any operator or admin, not only as its owner. It always needs a fresh code or passkey. The machine is locked out at once, its open requests end within seconds, and it can't be undone: a machine that comes back gets a new name. Signatures it already holds work until they end, at most 330 seconds. Revoking the first machine also ends permanent-policy requests on this server for good.
+- **To revoke a machine,** open the page "Clients" (`/clients.html`) as any operator or admin, not only as its owner. It always needs a fresh code or passkey. The machine is locked out at once and its open requests end within seconds. Its reads end within 15 minutes on servers with the read lease on; elsewhere, remove its key line there. It can't be undone: a machine that comes back gets a new name. Signatures it already holds work until they end, at most 330 seconds. Revoking the first machine also ends permanent-policy requests on this server for good.
 - Start-up warns when a machine's owner leaves too few operators to approve its requests.
 - Each added machine makes every share of stored rows smaller (`--approval-max-full-rows` and `--approval-max-rows`). Older request details can be shed sooner. If a machine reaches its share of `--approval-max-rows`, its submits answer `queue_full` and the server log says `no share left`; raise `--approval-max-rows` or set `--approval-max-age`.
 
@@ -172,7 +173,7 @@ test -s new.key && sudo install -m 0600 -o sshgatesigner -g sshgatesigner new.ke
 
 Don't redirect onto the key file itself: that empties it before the command runs. Don't use `ssh -t`: it mixes the messages into the file. If `sudo` on the server asks for a password, run the command there and carry the key over yourself.
 
-While a machine still sends an old or revoked key, its MCP only reports that the signer can't be reached. The local signer's log says why, at most once a minute: `the hosted signer refused this machine's key (401): put the new one in KEYFILE, restart.`
+While a machine still sends an old or revoked key, its MCP only reports that the signer can't be reached, or, for a read that needs a lease, that the signer no longer accepts this machine. The local signer's log says why, at most once a minute: `the hosted signer refused this machine's key (401): put the new one in KEYFILE, restart.`
 
 **Machines that share one key.** Before this version every machine used `api-key.txt`. After the upgrade they still work, but they count as one machine with one owner, so the other people can approve their own requests. To separate three machines:
 

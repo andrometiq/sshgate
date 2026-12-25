@@ -23,8 +23,7 @@ import (
 
 const (
 	leaseRenewAfter = time.Minute
-	leaseWait       = 3 * time.Second  // for the signer
-	statusWait      = 30 * time.Second // for the gate
+	leaseWait       = 3 * time.Second // for the signer
 
 	// NoReadLease starts the Detail of the PhasedError for a read that did not run,
 	// because the signer gave no lease for it or the gate refused the lease.
@@ -34,6 +33,9 @@ const (
 )
 
 var errLeaseCanceled = &PhasedError{"failed_not_started", "lease", "context canceled"}
+
+// statusWait is how long a read waits for the gate's answer. Tests replace it.
+var statusWait = 30 * time.Second
 
 // leaseClock measures the age of a lease. Tests replace it.
 var leaseClock = elapsed.Real()
@@ -49,6 +51,7 @@ type accountLease struct {
 	leaseState
 	noAnswer   error         // of the signer, when there was no lease to go on with
 	noAnswerAt time.Duration // on leaseClock
+	silentAt   time.Duration // on leaseClock: when the gate last left its question open
 }
 
 type leaseState struct {
@@ -80,8 +83,8 @@ func (c *Client) leased(ctx context.Context, conn *ssh.Client, server leaseAccou
 	if a.noAnswer != nil && a.noAnswerAt > came {
 		return "", a, a.noAnswer // to the read before, while this one waited
 	}
-	if !a.asked {
-		a.wanted, a.asked = wantsLease(conn)
+	if !a.asked && a.silentAt <= came { // else the gate left the read before without an answer
+		a.ask(conn)
 	}
 	if !a.wanted {
 		return cmd, a, nil // also without an answer: the gate decides
@@ -114,10 +117,25 @@ func (c *Client) leased(ctx context.Context, conn *ssh.Client, server leaseAccou
 	return line, a, nil
 }
 
+// ask asks the gate over conn, which must still be good for the read afterwards.
+func (a *accountLease) ask(conn *ssh.Client) {
+	type answer struct{ wanted, answered bool }
+	came := make(chan answer, 1)
+	go func() {
+		wanted, answered := wantsLease(conn)
+		came <- answer{wanted, answered}
+	}()
+	select {
+	case got := <-came:
+		a.wanted, a.asked = got.wanted, got.answered
+	case <-time.After(statusWait):
+		a.silentAt = leaseClock.Elapsed()
+	}
+}
+
 // wantsLease asks the gate over conn. A gate from before the lease refuses the
 // question or leaves the lease out of its answer.
 func wantsLease(conn *ssh.Client) (wanted, answered bool) {
-	defer time.AfterFunc(statusWait, func() { _ = conn.Close() }).Stop()
 	sess, err := conn.NewSession()
 	if err != nil {
 		return false, false

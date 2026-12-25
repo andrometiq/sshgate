@@ -1059,7 +1059,7 @@ as long as its key line stays there, whatever the signer says. With it, the gate
 read only with a pass from your signer, a lease, which is good for 15 minutes on one
 account of one server. The signer hands leases out by itself, without a tap, to every
 machine that it accepts. So a machine that you revoke can read for 15 more minutes at
-most. It is off until you turn it on, for each server.
+most (up to 5 more on a server whose clock is slow). It is off until you turn it on, for each server.
 
 **What it costs**
 
@@ -1091,7 +1091,7 @@ network reads, transfers, gate updates and revokes, the questions about the gate
    read-only one, and also if the signer doesn't check server names. It hands out no lease
    for any other server.
 3. **A read-only server takes no signed update,** so bring the new gate there yourself, with
-   your own SSH key and as the account that SSHGate uses:
+   your own SSH key and as the account that SSHGate uses, never as root:
 
    ```bash
    scp ~/.config/sshgate/bin/sshgate-gate-linux-amd64 <user>@<host>:.sshgate-gate/gate.new
@@ -1137,10 +1137,11 @@ Reads need no lease from the next command on. `lease.cut` and `lease.cut.lock` m
 1. **Hosted signer: revoke the machine** on the page "Clients". It gets no new lease.
    (For a machine that you keep, a new key with `--rotate-client` cuts the old one off in
    the same way.) **Local signer:** if the machine is only misused, tap "Stop reads" in
-   `/live`; that stops the reads of every program that uses this signer. If the laptop
+   `/live`: no program that uses this signer gets a new lease, and those already out end
+   within 15 minutes. Live grants go on, and so do servers without the lease. If the laptop
    with the signer itself is stolen, the thief has its keys. Then remove its key lines
    and replace `gate.pub` and `lease.pub` on every server, over your own login.
-2. **Run `sshgate servers check` on another machine.** It reads every server once, and
+2. **Hosted signer: run `sshgate servers check` on another machine.** It reads every server once, and
    that read brings the time of the revoke with it. From then on these servers refuse every
    lease from before it. A server that nobody reads keeps accepting the stolen machine's
    last lease until it ends, 15 minutes at most. A read that is already running also goes
@@ -1163,8 +1164,9 @@ Reads need no lease from the next command on. `lease.cut` and `lease.cut.lock` m
   ends by itself after about 20 minutes at most. To end it now, delete the file over your
   own login, as the account: `rm ~/.sshgate-gate/lease.cut`. Leases from before the last real
   revoke then count again until the next read with a new one, or until they end.
-- **"this server's lease.pub is damaged, or others can write it":** the file must hold 1 to
-  4 lines of 64 lowercase hex characters, and only its owner may write it (`chmod 644`).
+- **"this server's lease.pub is damaged, its account can't read it, or others can write
+  it":** the file must hold 1 to 4 lines of 64 lowercase hex characters, the account must be
+  able to read it, and only its owner may write it (`chmod 644`).
 - **The gate can't go back to an older one** while `lease.pub` is there: the update is
   refused. Turn the lease off first.
 - **Backup:** `lease.key` is beside `gate.key` on a local signer

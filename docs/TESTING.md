@@ -729,7 +729,7 @@ fails if one is missing from the results or was skipped. By hand, on a Linux hos
 with unprivileged user namespaces:
 
 ```sh
-go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestAdd|TestReadLease'
+go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease'
 ```
 
 The full list of make targets is the table in §0.

@@ -68,7 +68,7 @@ this tree and run them as separate processes:
   that doesn't have it.
 
 ```sh
-go test -tags=integration ./tests/integration -run 'TestServerList|TestServersEnroll|TestAdd|TestReadLease'
+go test -tags=integration ./tests/integration -run 'TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease'
 ```
 
 To see one of them fail, change the product code in an overlay, for the test and for
