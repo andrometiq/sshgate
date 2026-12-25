@@ -109,6 +109,9 @@ type Grant struct {
 	RegistryEntryDigest string    `json:"registry_entry_digest,omitempty"`
 	User                string    `json:"user,omitempty"`
 	AutoSigns           bool      `json:"auto_signs"`
+	// Instructions are the standing instructions that an AI checks requests
+	// against. Neither they nor the commands next to them hide a byte.
+	Instructions *Display `json:"instructions,omitempty"`
 }
 
 // TransferEnd is one side of a transfer. Label and PublicKeySHA256 come
@@ -205,8 +208,8 @@ func IsUnrenderable(err error) bool {
 // the request's redaction salt; BuildSnapshot zeroes it before returning, on
 // every path (E37). It answers request_unrenderable when any displayed value
 // has no proven span set, a command could hide code, a path hides a slash or an
-// identity contains a secret span, and request_secret when an agent's request
-// would hide any byte. Rendered rationale, snapshot or Telegram bounds overflow
+// identity contains a secret span, and request_secret when refuseHidden finds a
+// hidden byte. Rendered rationale, snapshot or Telegram bounds overflow
 // returns request_too_large (K19: either surface must be able to review it).
 func BuildSnapshot(plan approvalplan.ApprovalPlanV1, salt *[32]byte, rules []redact.Rule) (ReviewSnapshot, error) {
 	if salt == nil {
@@ -250,7 +253,7 @@ func BuildSnapshot(plan approvalplan.ApprovalPlanV1, salt *[32]byte, rules []red
 		// A card without its payload would ask a person to approve the unknown.
 		return ReviewSnapshot{}, unrenderable("kind", "no card shows kind %q", plan.Kind)
 	}
-	if plan.Coordinator == approvalplan.CoordinatorAgent {
+	if plan.Coordinator == approvalplan.CoordinatorAgent || snap.Grant != nil && snap.Grant.Instructions != nil {
 		b.err = refuseHidden(snap, b.err)
 	}
 	if b.err != nil {
@@ -374,7 +377,11 @@ func (b *builder) fail(err error) {
 
 // command displays exact command bytes, with their SHA-256.
 func (b *builder) command(field, s string) Display {
-	d := b.displaySpans(field, s, escapeCommand, redact.PlainSpans)
+	return b.checkedCommand(field, s, redact.PlainSpans)
+}
+
+func (b *builder) checkedCommand(field, s string, check func(string, []redact.Span) ([]redact.Span, error)) Display {
+	d := b.displaySpans(field, s, escapeCommand, check)
 	sum := sha256.Sum256([]byte(s))
 	d.SHA256 = hex.EncodeToString(sum[:])
 	return d
@@ -504,8 +511,15 @@ func (b *builder) grant(g *approvalplan.StandingGrant) *Grant {
 	if g.ResolvedUser != "" {
 		out.User = b.identity("grant.user", g.ResolvedUser)
 	}
+	check := redact.PlainSpans
+	if g.Instructions != "" {
+		instructions := b.text("instructions", g.Instructions)
+		out.Instructions = &instructions
+		// What is hidden from the AI is never clear, so such a command is refused now.
+		check = redact.ProviderSpans
+	}
 	for i, c := range g.Commands {
-		out.Commands = append(out.Commands, b.command(fmt.Sprintf("exact_allowed_commands[%d]", i), c))
+		out.Commands = append(out.Commands, b.checkedCommand(fmt.Sprintf("exact_allowed_commands[%d]", i), c, check))
 	}
 	return out
 }

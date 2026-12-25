@@ -197,8 +197,8 @@ func TestLabelsAndV2NotAssessed(t *testing.T) {
 	a := readyAssist()
 	a.Result.Alignment = approvalplan.AlignmentNotAssessed
 	v, err := BuildView(mustSnapshot(t, loadPlan(t, "write")), a)
-	if err != nil || v.Assist.Alignment != "not assessed" {
-		t.Fatalf("v2 alignment: %q %v", v.Assist.Alignment, err)
+	if err != nil || v.Assist.Verdict[0] != "Alignment: not assessed" {
+		t.Fatalf("v2 alignment: %q %v", v.Assist.Verdict, err)
 	}
 }
 

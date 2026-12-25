@@ -38,15 +38,18 @@ type detail struct {
 	warnings int // warnings of an enrollment that the last lines repeat
 	names    int // names of an enrollment's new and unchanged servers
 	hidden   int // unchecked names missing in the first line
+
+	short bool // the last lines only count several servers
 }
 
 // setLines writes the first and the last lines of a view. What may be cut is
 // cut only as far as the card needs it. If it doesn't fit even then, the
 // freeze refuses the request. The rest of v is set already.
 func setLines(v *View, s ReviewSnapshot) {
+	room := adviceRoom(s)
 	show := func(d detail) bool {
 		v.Headlines, v.Closing = headlines(s, d), closing(s, d)
-		return checkCard(*v, s.Legacy) == nil
+		return checkCard(*v, room) == nil
 	}
 	var all detail
 	if s.Enroll != nil {
@@ -67,6 +70,9 @@ func setLines(v *View, s ReviewSnapshot) {
 			for n := len(calledNames(s)); !show(d) && d.hidden < n-1; {
 				d.hidden++
 			}
+		} else if !show(d) {
+			d.short = true
+			show(d)
 		}
 		return
 	}
@@ -109,6 +115,8 @@ func serverLines(s ReviewSnapshot, d detail, cut int) []string {
 		line = "FROM: " + cutNames(targets[0].Names, cut) + "   TO: " + cutNames(targets[1].Names, cut)
 	case oneServer(s.Check):
 		line = "SERVER: " + cutNames(names, cut)
+	case d.short && cut > 0:
+		line = fmt.Sprintf("SERVERS (%d): see the top.", len(names))
 	default:
 		line = fmt.Sprintf("SERVERS (%d): %s", len(names), cutNames(names, cut))
 	}

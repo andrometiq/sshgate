@@ -22,7 +22,7 @@ Exact command (no hidden bytes):
 Grant command 2/2 sha256=a2480df6cd3f6db104c1daf46eeefba860d07c0025b8d8f006022fcda97916c9
 Exact command (no hidden bytes):
 │ systemctl status worker
-=== decision card, preparing (553 bytes)
+=== decision card, preparing (551 bytes)
 ⚠️ STANDING GRANT — Older client: this grant will not auto-sign. Each write still asks for approval.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -32,8 +32,8 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: standing grant with 2 listed command(s); no command bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
-=== decision card, ready (805 bytes)
+AI advice: preparing. Approve appears once it is ready or unavailable.
+=== decision card, ready (801 bytes)
 ⚠️ STANDING GRANT — Older client: this grant will not auto-sign. Each write still asks for approval.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -43,7 +43,7 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: standing grant with 2 listed command(s); no command bytes hidden
-AI advisory (model output; unverified, not a check):
+AI advice (written by a model; it can be wrong):
 Alignment: not assessed (legacy request carries no agent reason)
 Summary:
 │ Restarts the service named in the reason.
@@ -95,7 +95,9 @@ Effects:
   ],
   "assist": {
     "state": "ready",
-    "alignment": "not assessed (legacy request carries no agent reason)",
+    "verdict": [
+      "Alignment: not assessed (legacy request carries no agent reason)"
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",

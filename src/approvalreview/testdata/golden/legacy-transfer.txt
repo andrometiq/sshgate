@@ -26,7 +26,7 @@ Exact value (no hidden bytes):
 Destination path (requester-supplied, signer-validated)
 Exact value (no hidden bytes):
 │ /srv/secret
-=== decision card, preparing (739 bytes)
+=== decision card, preparing (737 bytes)
 SERVER NAMES NOT CHECKED.
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -38,10 +38,10 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer (two signed legs); no path bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED.
-=== decision card, ready (991 bytes)
+=== decision card, ready (987 bytes)
 SERVER NAMES NOT CHECKED.
 ⚠️ SECRET TRANSFER — approving this MOVES a secret file across hosts. The value is encrypted end-to-end; the agent only relays ciphertext.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -53,7 +53,7 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer (two signed legs); no path bytes hidden
-AI advisory (model output; unverified, not a check):
+AI advice (written by a model; it can be wrong):
 Alignment: not assessed (legacy request carries no agent reason)
 Summary:
 │ Restarts the service named in the reason.
@@ -109,7 +109,9 @@ SERVER NAMES NOT CHECKED.
   ],
   "assist": {
     "state": "ready",
-    "alignment": "not assessed (legacy request carries no agent reason)",
+    "verdict": [
+      "Alignment: not assessed (legacy request carries no agent reason)"
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",
