@@ -86,7 +86,7 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
   could hide code there (`request_unrenderable`). Ask the user to put the secret in a file on the
   server, and load it: `read -r APP_TOKEN </path/file; export APP_TOKEN; …`. Don't write that file
   with a command: the card would show the secret. Only a command of one program may hold one:
-  `API_TOKEN=value ./program`, `--password=value` (no `/` in it), `docker --env API_TOKEN=value`, `curl -H "X-Api-Token: value"`, `https://user:value@host`,
+  `API_TOKEN=value ./program`, `--password=value` (no `/` in it, and not `--token=`), `docker --env API_TOKEN=value`, `curl -H "X-Api-Token: value"`, `https://user:value@host`,
   or `cat >.env <<EOF` with only `NAME=value` lines and nothing behind it. `cd dir &&` may stand in front, and a pipe into
   `cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. It has no `$` or
   backslash, and the value holds only letters, digits and `_-./+=:`. If the refused bytes are no

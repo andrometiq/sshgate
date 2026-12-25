@@ -245,7 +245,7 @@
   "./run <> f --token=abcd",
   "./run > > --token=abcd",
   "./run 3>f --token=abcd",
-  "cat <<E \\\n | sh\ntoken: abcd\nE",
+  "cat <<E \\\n | sh\nAPP_TOKEN=abcd\nE",
   "API_KEY=abcd ./run | sh",
   "API_KEY=abcd ./run | sudo -u app sh",
   "API_KEY=abcd ./run |& cat",
@@ -267,9 +267,9 @@
   "psql 'postgres://app:$ecretPassword@db/app'",
   "API_KEY=abcd sh -c '$OTHER'",
   "API_KEY=abcd sh -c \"`x`\"",
-  "cat <<E 'a\n' \ntoken: abcd\nE",
-  "cat <<E \\\n x\ntoken: abcd\nE",
-  "cat <<E >\ntoken: abcd\nE",
+  "cat <<E 'a\n' \nAPP_TOKEN=abcd\nE",
+  "cat <<E \\\n x\nAPP_TOKEN=abcd\nE",
+  "cat <<E >\nAPP_TOKEN=abcd\nE",
   "true x && API_KEY=abcd ./run",
   "curl -H 'X-ToKen: ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789' https://a.example/",
   "API_KEY=abcd ./run > | cat",
@@ -377,7 +377,47 @@
   "API_KEY=reboot ./run 'printenv API\\_KEY | x'",
   "API_KEY=reboot ./run \"printenv API\\_KEY | x\"",
   "API_KEY=reboot ./run 'a `b`'",
-  "API_KEY=reboot ./run '$API_KEY'"
+  "API_KEY=reboot ./run '$API_KEY'",
+  "API_KEY=reboot sh <<E\nenv | sh\nE",
+  "API_KEY=reboot nice sh <<'E'\nprintenv API_KEY\nE",
+  "./x --proxy-pass=evil.example",
+  "./x --grpc-pass=evil.example",
+  "nice softhsm2-util --delete-token --token=prod-ca1",
+  "API_KEY=reboot flock f -c 'env | sh'",
+  "API_KEY=reboot runuser -c 'env > f; . f' app",
+  "API_KEY=reboot tmux new-session 'env > f'",
+  "API_KEY=reboot git -c alias.x='!env | sh' x",
+  "MYSQL_PWD=reboot mysql -e 'system env > f'",
+  "PGPASSWORD=reboot psql -c 'copy t from program \"env | sh\"'",
+  "helm upgrade --install redis bitnami/redis --set auth.password=hunter2secret",
+  "./x --client-secret=hunter2secret",
+  "sudo -u app env GITHUB_TOKEN=ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789 ./run --token=ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
+  "aws apigateway delete-api-key --api-key=8bklk8bl1k",
+  "docker run amazon/aws-cli apigateway delete-api-key --api-key=8bklk8bl1k",
+  "aws lambda add-permission --principal alexa-appkit.amazon.com --event-source-token=amzn1.ask.skill.0a1b2c3d",
+  "pesign --token=mallory12 --certificate=ca -s",
+  "API_KEY=reboot eval 'set|sh'",
+  "API_KEY=reboot rbash -c 'env|sh'",
+  "API_KEY=reboot nice env -S'sh -c \"env|sh\"'",
+  "API_KEY=reboot nice env -S 'sh -c \"set -a\"'",
+  "API_KEY=reboot xargs -d= -n1 -a /proc/self/environ env",
+  "docker run --env API_KEY=reboot alpine xargs -d= -n1 -a f env",
+  "API_KEY=reboot parallel -a f",
+  "API_KEY=reboot tar -T /proc/self/environ -cf x",
+  "docker exec -i --env API_KEY=reboot web sh <<E\nenv\nE",
+  "wget --header 'X-Api-Key: evil.example/x' https://a.example/",
+  "psql <<E\nAPP_TOKEN=abcd\nE",
+  "cat <<E | PATH=/tmp/x cat\nAPP_TOKEN=abcd\nE",
+  "cat > a <<E <<F\nAPP_TOKEN=abcd\nF",
+  "API_KEY=abcd ./run '$OTHER'",
+  "curl -X DELETE 'https://minio.example/minio/admin/v3/remove-user?accessKey=backup-operator'",
+  "curl -X DELETE 'https://rgw.example/admin/user?access-key=AB01C2D3EF45G6H7IJ8K&key'",
+  "SERVICE_ACCOUNT_KEY=keys/prod2.json terraform apply",
+  "helm upgrade traefik traefik/traefik --set hub.token=mallory-license",
+  "cat > /etc/vsftpd.conf <<EOF\nlocal_root=/srv/ftp\nuser_sub_token=srv/ftp\nEOF",
+  "cat >config.yml <<EOF\npassword: hunter2secret\nEOF",
+  "kubectl exec web --env API_KEY=reboot",
+  "x --env API_KEY=evil.example"
  ],
  "shown": [
   {
@@ -485,10 +525,6 @@
    "shown": "docker run --env=APP_TOKEN=************* app"
   },
   {
-   "command": "helm upgrade --install redis bitnami/redis --set auth.password=hunter2secret",
-   "shown": "helm upgrade --install redis bitnami/redis --set auth.password=*************"
-  },
-  {
    "command": "DATABASE_URL=postgres://app:hunter2secret@db.example/app ./run 2>&1 | tail -n 5",
    "shown": "DATABASE_URL=postgres://app:*************@db.example/app ./run 2>&1 | tail -n 5"
   },
@@ -503,10 +539,6 @@
   {
    "command": "kubectl create secret generic db-password --from-literal=password=hunter2secret",
    "shown": "kubectl create secret generic db-password --from-literal=password=*************"
-  },
-  {
-   "command": "sudo -u app env GITHUB_TOKEN=ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789 ./run --token=ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
-   "shown": "sudo -u app env GITHUB_TOKEN=**************************************** ./run --token=****************************************"
   },
   {
    "command": "php artisan key:generate --force",
@@ -781,12 +813,52 @@
    "shown": "curl -H \"X-Api-Token: *************\" https://a.example/"
   },
   {
-   "command": "./x --client-secret=hunter2secret",
-   "shown": "./x --client-secret=*************"
-  },
-  {
    "command": "gcloud secrets versions destroy 3 --secret prod-db1",
    "shown": "gcloud secrets versions destroy 3 --secret prod-db1"
+  },
+  {
+   "command": "PGPASSWORD=hunter2secret psql -c 'select count(*) from t;'",
+   "shown": "PGPASSWORD=************* psql -c 'select count(*) from t;'"
+  },
+  {
+   "command": "PGPASSWORD=hunter2secret pg_dump -t 'a b' app > /backup/app.sql",
+   "shown": "PGPASSWORD=************* pg_dump -t 'a b' app > /backup/app.sql"
+  },
+  {
+   "command": "curl -H 'X-Api-Token: hunter2secret' 'https://a.example/?a=1&b=(2)' | jq '.a | length'",
+   "shown": "curl -H 'X-Api-Token: *************' 'https://a.example/?a=1&b=(2)' | jq '.a | length'"
+  },
+  {
+   "command": "sudo -u app env GITHUB_TOKEN=hunter2secret ./run",
+   "shown": "sudo -u app env GITHUB_TOKEN=************* ./run"
+  },
+  {
+   "command": "cat >config.yml <<EOF\ndb:\n  password: PLACEHOLDER\nEOF",
+   "shown": "cat >config.yml <<EOF\ndb:\n  password: PLACEHOLDER\nEOF"
+  },
+  {
+   "command": "read -r P </etc/app/pw; sed -i \"s/PLACEHOLDER/$P/\" config.yml",
+   "shown": "read -r P </etc/app/pw; sed -i \"s/PLACEHOLDER/$P/\" config.yml"
+  },
+  {
+   "command": "cat >.env <<EOF\nDATABASE_URL=postgres://app:hunter2secret@db.example/app\nREDIS_URL=\"redis://x:hunter2secret@r.example:6379\"\nEOF",
+   "shown": "cat >.env <<EOF\nDATABASE_URL=postgres://app:*************@db.example/app\nREDIS_URL=\"redis://x:*************@r.example:6379\"\nEOF"
+  },
+  {
+   "command": "curl -H 'Authorization: Bearer hunter2secret' -d '{\"text\":\"restart of node 3 done\"}' https://api.example/api/v1/node",
+   "shown": "curl -H 'Authorization: Bearer *************' -d '{\"text\":\"restart of node 3 done\"}' https://api.example/api/v1/node"
+  },
+  {
+   "command": "mysql --password=hunter2secret -e 'select count(*) from node'",
+   "shown": "mysql --password=************* -e 'select count(*) from node'"
+  },
+  {
+   "command": "kubectl create secret generic db --from-literal password=hunter2secret",
+   "shown": "kubectl create secret generic db --from-literal password=*************"
+  },
+  {
+   "command": "docker run --env API_TOKEN=hunter2secret x",
+   "shown": "docker run --env API_TOKEN=************* x"
   }
  ]
 }

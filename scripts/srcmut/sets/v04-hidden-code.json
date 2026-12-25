@@ -366,8 +366,8 @@
   "name": "hid-pipe-into-any-program",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "slices.Contains(readers, command[0])",
-  "new": "command[0] != \"\"",
+  "old": "(!piped || slices.Contains(readers, command[0])",
+  "new": "(!piped || command[0] != \"\"",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
@@ -936,8 +936,8 @@
   "name": "hid-object-with-hyphen",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "|nss_wrapper_passwd|-secret)",
-  "new": "|nss_wrapper_passwd)",
+  "old": "|user_sub_token|-secret)",
+  "new": "|user_sub_token)",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
@@ -971,11 +971,106 @@
  },
  {
   "id": "P-HID",
-  "name": "hid-token-names-device",
+  "name": "hid-code-in-document",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": " && !tokenDevice.MatchString(command[0])",
-  "new": "",
+  "old": "\t\t\tcode = true\n\t\t\tcontinue",
+  "new": "\t\t\tcontinue",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-token-option",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "|password|passphrase)=[\"']?$`)\n\tvariableOption",
+  "new": "|password|passphrase|token|api-key)=[\"']?$`)\n\tvariableOption",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-runs-what-it-reads",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "if runsInput.MatchString(word) {",
+  "new": "if false {",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-shell-code-for-any-program",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "if shellCode.MatchString(word) {",
+  "new": "if false {",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-database-client-runs-code",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "if mayRun.MatchString(word) {",
+  "new": "if false {",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-env-of-any-program",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "command[0] == \"docker\" && command",
+  "new": "command",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",

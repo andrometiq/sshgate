@@ -904,8 +904,9 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     `NAME=value` in front of a program or after `env`, if the name says
     that it can only be a secret (`…_TOKEN`, `…_API_KEY`; not `PROXY_PASS`, which is a
     host, `COSIGN_KEY`, `TLS_SECRET`, `…_CREDENTIALS` or a bare `secret` or `key`) and
-    the name stands nowhere else in the command; `--password=value`; `docker --env`,
-    `kubectl --from-literal` and `helm --set`; the headers and the data of `curl`;
+    the name stands nowhere else in the command; `--password=value`, but not `--token=`
+    or `--api-key=`, which for some programs name a device or the key to delete;
+    `docker --env` and `kubectl --from-literal`; the headers and the data of `curl`;
     `https://user:value@host` and `https://host/…?token=value`; and
     `NAME=value` in a file that `cat <<EOF` or `tee <<EOF` writes, if each line of it
     is a plain `NAME=value`, a comment or blank. In any other file (YAML, JSON, INI, a
@@ -921,8 +922,11 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   refused, whatever it does: `;`, a second line, `$`, a backslash, `(`, `[`, `{`, `*`.
   So nothing in the command can give a word another meaning, and nothing runs a
   file that the command wrote. A command that names a shell or an interpreter (`sh`,
-  `python3`, `awk`, `ssh`, `watch`) and holds a word that could be code is refused too,
-  because that code could run the value.
+  `python3`, `awk`, `ssh`, `watch`) and holds a word or a here-document that could be code is
+  refused too, because that code could run the value. So is shell code (`|`, `;`, `&`, `(`,
+  `<`) in a word of any other program but `curl`, `helm`, `kubectl` and the clients of
+  PostgreSQL and MySQL. `xargs`, `parallel` and `/proc/…/environ` are refused, because
+  with them the value itself can become a command.
 
   A hidden value holds only ASCII letters, digits, `_ - . / + = :` and `%` before two hex digits. These have
   no meaning for a shell, in or out of quotes. The comma is not among them (brace
@@ -931,6 +935,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   Quotes around it and the host of a URL are shown.
 
   The cost: a password with other characters, `docker -e NAME=value`, a `/` in `--password=value`,
+  `--token=value`, `helm --set`,
   `export NAME=value; …`, a token without a name (`vault login ghp_…`) and a private key
   in a here-document are refused, and so is every file with a secret that is not of
   that `.env` form. So are some commands without a secret: a long name
@@ -941,7 +946,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
 
   **What remains:** the card can't say what a visible program does with a value.
   A script that is already on the server can run its `API_KEY`, and so can code in the
-  words of a program that isn't on that list, which the card shows; a command can
+  words of a program in another language, which the card shows; a command can
   write a value to a file that a later command (also of the same batch) runs, a file
   that is already there can have a name like `--token=abcd`, and some programs take
   `--password=x` as short for an option that names a file or a program. Deny a request that hides

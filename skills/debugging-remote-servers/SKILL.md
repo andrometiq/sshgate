@@ -253,11 +253,11 @@ read -r P </etc/app/pw; echo "DB_PASSWORD=$P" >>/srv/app/.env
 ```
 
 Only a command of one program may hold a secret itself: in `NAME=value ./program`,
-`--password=value` (no `/` in it), `docker --env NAME=value`, `curl -H "Name: value"`,
+`--password=value` (no `/` in it, and not `--token=` or `--api-key=`), `docker --env NAME=value`, `curl -H "Name: value"`,
 `curl -d '{"password":"value"}'`, `https://user:value@host`, or in a `.env` file of
 only `NAME=value` lines that you write with `cat >.env <<EOF`, with nothing behind the last `EOF`. Any
 other file with a secret in it (YAML, JSON, INI, code) is refused: write it without the secret, and
-put that in with `sed -i "s/PLACEHOLDER/$P/"`, or use `transfer`. Not `--password value`
+with `password: PLACEHOLDER`, and put it in with `read -r P </etc/app/pw; sed -i "s/PLACEHOLDER/$P/" config.yml`, or use `transfer`. Not `--password value`
 (refused, or shown in clear), not `export`, and not behind `ssh` or `bash -c`. `cd dir &&` may stand in front, and a pipe into
 `cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. For more steps use
 `run_batch`. Such a command has no `$`, no unquoted `*`, `?`, `[` or `{`, and no backslash but at
