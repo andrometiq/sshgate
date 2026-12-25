@@ -49,7 +49,11 @@ func buildSigner(t *testing.T) string {
 			return
 		}
 		signerBinary.path = filepath.Join(signerBinary.dir, "signer")
-		out, err := exec.Command("go", "build", "-tags=sshgate_faults", "-o", signerBinary.path, ".").CombinedOutput()
+		args := []string{"build", "-tags=sshgate_faults", "-o", signerBinary.path}
+		if overlay := os.Getenv("SSHGATE_TEST_SOURCE_OVERLAY"); overlay != "" { // of scripts/srcmut
+			args = append(args, "-overlay="+overlay)
+		}
+		out, err := exec.Command("go", append(args, ".")...).CombinedOutput()
 		if err != nil {
 			signerBinary.err = fmt.Errorf("build: %v: %s", err, out)
 		}
