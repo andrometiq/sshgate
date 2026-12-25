@@ -2,6 +2,7 @@ package approvalplan
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -72,6 +73,14 @@ func forbiddenRune(r rune) bool {
 		return true
 	}
 	return false
+}
+
+// Invisible reports whether a person does not see r but a model may read it: controls,
+// format characters, the tag block and other characters without a glyph. U+FE0F only
+// gives an emoji its color.
+func Invisible(r rune) bool {
+	return r != 0xFE0F && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp,
+		unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // checkText requires valid UTF-8 with no forbidden rune.

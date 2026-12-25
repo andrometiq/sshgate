@@ -102,7 +102,7 @@ type CheckTally struct{ Stops, Unavailable int }
 // needs the live grant.
 func JudgeCheck(a AssistResult) GrantCheckState {
 	switch {
-	case a.Instructions == InstructionsBroken, a.Alignment == AlignmentMismatch,
+	case a.Instructions == InstructionsBroken, a.Alignment == AlignmentMismatch, len(a.Mismatches) > 0,
 		slices.ContainsFunc(a.Concerns, func(c Concern) bool { return c.Severity == SeverityHigh }):
 		return GrantCheckVeto
 	case a.Instructions == InstructionsFollowed && !a.Hidden &&

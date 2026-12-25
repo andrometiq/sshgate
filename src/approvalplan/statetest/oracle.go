@@ -105,7 +105,7 @@ func independentClear(before *ap.R1, cmd ap.Command, id string, wall time.Time) 
 		}
 	}
 	return check.State == "checking" && check.GrantID == id && wall.Before(before.Header.CreatedAt.Add(15*time.Second)) &&
-		r.Instructions == "followed" && (r.Alignment == "aligned" || r.Alignment == "partial") && !r.Hidden
+		r.Instructions == "followed" && (r.Alignment == "aligned" || r.Alignment == "partial") && len(r.Mismatches) == 0 && !r.Hidden
 }
 
 func (s *Signer) checkReleaseAuthority(key string) {

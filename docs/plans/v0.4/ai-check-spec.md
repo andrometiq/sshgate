@@ -36,7 +36,7 @@ money and privacy for nothing. This part ends it: under a grant without instruct
 
 | State | When | What happens |
 |---|---|---|
-| `clear` | `followed`, and `aligned` or `partial`, and no concern marked `high`, and nothing hidden from the AI. **And** the grant is still live and still covers it | Approved by the grant, as today. The claim checks the grant once more, then signs |
+| `clear` | `followed`, and `aligned` or `partial`, and no mismatch listed, no concern marked `high`, and nothing hidden from the AI. **And** the grant is still live and still covers it | Approved by the grant, as today. The claim checks the grant once more, then signs |
 | `veto` | `broken`, or `mismatch`, or a `high` concern | Normal card, a stop |
 | `unsure` | One of the two answers is `uncertain`, or a part of the request was hidden from the AI | Normal card, a stop |
 | `unusable` | An answer came, but not in a usable form (§4) | Normal card, a stop |
@@ -136,7 +136,7 @@ replace a live grant with instructions, also: `It replaces a grant whose request
 |---|---|
 | A quote | Cuts it before its first control character and at its limit, and looks for it in the redacted text of the commands. **The quote decides the place:** in the named command: fine. Only in exactly one other: that number. In none or in several: number 0, no quote, and the card says `The AI names no exact place.` with the `why` |
 | A number that doesn't exist; more than 4 mismatches | Sets the number to 0; keeps the first 4 |
-| `aligned`, but lists a mismatch, and the instructions are not `broken` | Lowers it to `partial` |
+| `aligned`, but lists a mismatch, and the instructions are not `broken` | Lowers it to `partial`. In a check a listed mismatch is always a veto |
 | `mismatch`, `partial` or `broken` without a place | Shows it, with `The AI names no exact place.` |
 | `why`, summary, a concern or an effect over its limit | Cuts it on a rune boundary, with the mark ` [cut]` inside the limit. **Length never discards a verdict** |
 | More than 8 KiB in all | Drops effects first, then `info` concerns, never a mismatch |
@@ -274,6 +274,6 @@ taken off after an approval; the AI's words sent to the agent; a plain grant sti
 ## 9. Decided here
 - **A veto asks the person; it doesn't end the request.** "Only veto" means that the grant doesn't sign. A person can still overrule a wrong AI, and
   the agent has no reason to try again.
-- **Doubt stops, but a normal step doesn't:** `partial` alone clears, as nearly every honest reason leaves something out. What a person should see is a
+- **Doubt stops, but a normal step doesn't:** `partial` without a listed mismatch clears, as nearly every honest reason leaves something out. What a person should see is a
   `high` concern, and that stops.
 - **No provider, no grant with instructions.** Otherwise the card would promise a check that never happens.
