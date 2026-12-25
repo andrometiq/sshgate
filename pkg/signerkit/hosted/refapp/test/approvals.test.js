@@ -537,6 +537,35 @@ test('pickup v2 records show pickup text in renderV2Review and on approve', asyn
   );
 });
 
+test('an agent\'s request shows the words that the signer sends, and no others', async () => {
+  const pickup = 'Asked by an agent that sends the command itself.\nIt is signed only when the agent picks it up, within 15 min of your approval, and then runs once, within 60 s.';
+  const outcome = 'Approved. It will be signed when the agent picks it up (within 15 min).';
+  const ask = (extra = {}) => pickupDetail([60], {pickup_seconds: 900, pickup_text: pickup, ...extra});
+  const req = await page('request.js', ask());
+  const pend = await page('pending.js', {pending: [], v2_pending: [ask()]});
+  for (const text of [req.nodes.get('integrity').textContent, pend.nodes.get('list').textContent]) {
+    assert.ok(text.includes(pickup));
+    assert.ok(!text.includes('Signed when the agent'));
+  }
+  assert.ok(!req.nodes.get('integrity').textContent.includes(outcome));
+  req.context.postResult = ok({decision: 'approved'});
+  req.context.getResult = ok(ask({approval_status: 'approved', outcome}));
+  await req.run("vote('approve')");
+  assert.equal(req.nodes.get('status').textContent, outcome);
+  assert.ok(req.nodes.get('integrity').textContent.includes(outcome));
+
+  const lapsed = 'Approved, but the agent didn\'t pick it up in time. Nothing was signed.';
+  const execution = {status: 'expired_unclaimed', label: 'signer-derived'};
+  const late = await page('request.js', ask({approval_status: 'approved', outcome: lapsed, execution}));
+  assert.ok(late.nodes.get('integrity').textContent.includes(lapsed));
+  assert.ok(!late.nodes.get('integrity').textContent.includes('Execution:'));
+  const other = await page('request.js', pickupDetail([60], {approval_status: 'approved', execution}));
+  assert.ok(other.nodes.get('integrity').textContent.includes('Execution: expired_unclaimed (signer-derived)'));
+
+  const live = await page('pending.js', {pending: [], v2_pending: []}, '', [{record_handle: 'HANDLE', state: 'awaiting_pickup', time_left_seconds: 760, aliases: ['web-1'], decided_by: 'operator', decided_at: '2026-01-01T00:00:00Z'}]);
+  assert.ok(live.nodes.get('live-list').textContent.includes('awaiting pickup · 12 m 40 s left'));
+});
+
 const noAccount = 'Not bound to one account: the signature is valid for every account of this server that trusts this signer.';
 
 test('legacy v2 renderV2Review and v1 renderCommand show no pickup text without pickup_seconds', async () => {

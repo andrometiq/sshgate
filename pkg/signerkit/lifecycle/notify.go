@@ -10,6 +10,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/internal/faultpoint"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalreview"
 )
 
 // Each actor owns its raw edit challenge and retry timer. The engine mutex
@@ -122,6 +123,7 @@ func notification(rec ap.R1) Notification {
 		Assist:        rec.Payload.AssistResult,
 		AssistState:   ap.AssistPreparing,
 		PickupSeconds: rec.Header.PickupSeconds,
+		PickupText:    approvalreview.AskPickup(rec.Header),
 	}
 	capSec := 0
 	if rec.Header.Decision != nil {
@@ -227,7 +229,7 @@ func (a *notifyActor) run(ctx context.Context) error {
 			if err := a.engine.checkAvailable(); err != nil {
 				return err
 			}
-			display := StatusDisplay{State: step.State, Label: statusLabel(step.State)}
+			display := StatusDisplay{State: step.State, Label: statusLabel(step.State), Text: approvalreview.AskOutcome(*rec, a.engine.now())}
 			if step.State == string(ap.ExecutionNotExecutable) {
 				display.Reason = rec.Header.Mint.Reason
 			}

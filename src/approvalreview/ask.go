@@ -1,6 +1,10 @@
 package approvalreview
 
-import "github.com/karthikeyan5/sshgate/src/approvalplan"
+import (
+	"fmt"
+
+	"github.com/karthikeyan5/sshgate/src/approvalplan"
+)
 
 // refuseHidden refuses an agent's request if its card would hide any byte. The
 // rules hide whole values, so APP_TOKEN="$(...)" would run something that the
@@ -17,4 +21,41 @@ func refuseHidden(snap ReviewSnapshot) error {
 		Name: approvalplan.RefusalRequestSecret,
 		Text: "this looks like it contains a secret. Put it into a file on the server and use that.",
 	}
+}
+
+// AskPickup says how an agent's request gets signed, "" for any other request.
+func AskPickup(h approvalplan.R1Header) string {
+	if h.Coordinator != approvalplan.CoordinatorAgent {
+		return ""
+	}
+	validityCap := 0
+	if h.Decision != nil {
+		validityCap = h.Decision.ValidityCapSeconds
+	}
+	return fmt.Sprintf("Asked by an agent that sends the command itself.\n"+
+		"It is signed only when the agent picks it up, within %d min of your approval, and then runs once, within %d s.",
+		h.PickupSeconds/60, approvalplan.EffectiveTTL(h.StepTTLs[0], validityCap))
+}
+
+// AskOutcome says what became of an agent's request. It is "" for any other
+// request, and where the words for those fit.
+func AskOutcome(rec approvalplan.R1, now approvalplan.Now) string {
+	h := rec.Header
+	if h.Coordinator != approvalplan.CoordinatorAgent {
+		return ""
+	}
+	switch approvalplan.AskStateOf(rec, now).State {
+	case approvalplan.AskApproved:
+		return fmt.Sprintf("Approved. It will be signed when the agent picks it up (within %d min).", h.PickupSeconds/60)
+	case approvalplan.AskPickedUp:
+		return "Signed and picked up at " + h.Mint.At.UTC().Format("15:04:05") +
+			" UTC. SSHGate doesn't hear whether it ran; the server's audit log does."
+	case approvalplan.AskLapsed:
+		return "Approved, but the agent didn't pick it up in time. Nothing was signed."
+	case approvalplan.AskCanceled:
+		if h.Decision.TerminalReason == approvalplan.CanceledByAgent {
+			return "Canceled by the agent that asked."
+		}
+	}
+	return ""
 }
