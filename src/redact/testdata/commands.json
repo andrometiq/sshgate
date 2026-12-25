@@ -488,7 +488,14 @@
   "curl -o -H 'X-Api-Key:evilexample1' https://good.example/x",
   "curl -so -H 'X-Api-Key:evilexample1' https://good.example/x",
   "cat > .env <<EOF\nAPP_TOKEN=aB3dE5gH7jK9mN1p\nX=a&reboot\nEOF",
-  "APP_TOKEN=scripts/wipe2026 ./run"
+  "APP_TOKEN=scripts/wipe2026 ./run",
+  "API_KEY=markprog2026 watch /usr/bin/per? x",
+  "API_KEY=markprog2026 watch 'cat /proc/self/enviro?'",
+  "docker run --env API_KEY=markprog2026 --env=PERL5DB=exec+x y shasum f",
+  "docker run --env API_KEY=markprog2026 -ePERL5OPT=-d y shasum f",
+  "API_KEY=markprog2026 gxargs -a f env",
+  "API_KEY=markprog2026 x86_64-linux-gnu-perl -e exec+x",
+  "API_KEY=markprog2026 watch '/usr/bin/per?' x"
  ],
  "shown": [
   {

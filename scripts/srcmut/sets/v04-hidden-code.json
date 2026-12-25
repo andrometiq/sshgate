@@ -1297,8 +1297,27 @@
   "name": "hid-perl-options",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "|^(?:PERL5DB|PERL5OPT|RUBYOPT)=",
+  "old": "|(?:PERL5\\w*|RUBYOPT|RUBYLIB)=",
   "new": "",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-question-mark-outside-url",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "|[\\w./:=@%+,~-]*)$`) // a \"?\"",
+  "new": "|[\\w./:=@%+,~?-]*)$`) // a \"?\"",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
