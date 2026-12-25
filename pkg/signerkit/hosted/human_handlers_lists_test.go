@@ -177,7 +177,7 @@ func TestUIListsV2AuditShedAndRendering(t *testing.T) {
 	ctx := context.Background()
 	draft := approvalDraft(1)
 	draft.Rationale = "review ✓ this path"
-	draft.CommandJob.Steps[0].ExactCommand = "echo token=ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+	draft.CommandJob.Steps[0].ExactCommand = "echo --password=ghp_abcdefghijklmnopqrstuvwxyz1234567890"
 	digest := sha256.Sum256([]byte(draft.CommandJob.Steps[0].ExactCommand))
 	draft.CommandJob.Steps[0].CommandSHA256 = hex.EncodeToString(digest[:])
 	if _, err := e.Submit(ctx, "client", "", draft); err != nil {

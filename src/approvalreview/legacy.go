@@ -57,8 +57,8 @@ type LegacyRequest struct {
 
 // BuildLegacySnapshot renders a frozen v1 request. v1 carries no reason, so
 // the reason is LegacyRationaleText (or CLIRationaleText for a key
-// registration). Unproven spans refuse the request. The caller's salt is
-// zeroed on every path. K19 intake bounds do not apply to v1 (E45), but
+// registration). Unproven spans, and spans that could hide code, refuse the
+// request. The caller's salt is zeroed on every path. K19 intake bounds do not apply to v1 (E45), but
 // snapshot and review bounds are checked at freeze for both surfaces.
 func BuildLegacySnapshot(req LegacyRequest, salt *[32]byte, rules []redact.Rule) (ReviewSnapshot, error) {
 	if salt == nil {
@@ -153,11 +153,11 @@ func (b *builder) legacyTransfer(t LegacyTransfer) *Transfer {
 		TransferID: b.identity("transfer_id", t.TransferID), Mode: b.identity("mode", t.Mode),
 		Source: TransferEnd{
 			Label: b.identity("source.label", t.SourceLabel), Fingerprint: b.fingerprint("source.fingerprint", t.SourceFingerprint),
-			Path: b.text("source_path", t.SourcePath),
+			Path: b.path("source_path", t.SourcePath),
 		},
 		Destination: TransferEnd{
 			Label: b.identity("destination.label", t.DestLabel), Fingerprint: b.fingerprint("destination.fingerprint", t.DestFingerprint),
-			Path: b.text("dest_path", t.DestPath),
+			Path: b.path("dest_path", t.DestPath),
 		},
 	}
 }

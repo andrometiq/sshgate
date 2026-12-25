@@ -22,6 +22,7 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalreview"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/redact"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 	"github.com/karthikeyan5/sshgate/src/xfer"
 	"github.com/karthikeyan5/sshgate/src/xferwire"
@@ -670,8 +671,7 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 		if errors.Is(err, aw.ErrSignerIncompatible) {
 			code = ap.CodeSignerIncompatible
 		}
-		// Never reflect internal errors or requester-controlled parser text.
-		response = aw.ErrorResponse(code, string(code))
+		response = aw.ErrorResponse(code, RefusalMessage(code, err))
 	}
 	frame, marshalErr := aw.MarshalLocalResponse(meta.Kind, response)
 	if marshalErr != nil {
@@ -689,6 +689,21 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 		}
 	}
 	return writeErr
+}
+
+// RefusalMessage is the text that leaves the signer with code. Only the two
+// refusals of a display have one of their own: any other error can hold internal
+// details or text of the requester.
+func RefusalMessage(code ap.Code, err error) string {
+	if hidden := (*redact.HiddenCodeError)(nil); errors.As(err, &hidden) {
+		return hidden.Error()
+	}
+	for _, fixed := range []error{redact.ErrHiddenCode, redact.ErrHiddenPath} {
+		if errors.Is(err, fixed) {
+			return fixed.Error()
+		}
+	}
+	return string(code)
 }
 
 // The boolean reports a committed noise event; those refusals use the outbox.

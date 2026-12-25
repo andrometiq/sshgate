@@ -15,22 +15,15 @@ import (
 	"github.com/karthikeyan5/sshgate/src/redact"
 )
 
-func TestPEMFollowedByDestructiveTailRendersTailVerbatim(t *testing.T) {
+func TestSecretFollowedByDestructiveTailRendersTailVerbatim(t *testing.T) {
 	t.Parallel()
-	pem := pemKey()
-	cmd := "cat > /root/.ssh/id <<'EOF'\n" + pem + "EOF\nrm -rf /srv/data"
+	cmd := "APP_TOKEN=\"hunter2secret\" rm -rf /srv/data"
 	s := mustSnapshot(t, withSteps(t, signed(cmd)))
 	d := s.Steps[0].Command
 	text := renderDisplay(d)
-	if !strings.HasSuffix(text, `EOF\x0arm -rf /srv/data`) {
-		t.Fatalf("the tail is not shown verbatim: %q", text)
-	}
-	marker := approvalplan.HiddenMarker(len(pem), d.Segments[1].RuleIDs)
-	if d.HiddenBytes != len(pem) || !strings.Contains(text, marker) || !strings.Contains(marker, "private-key") {
-		t.Fatalf("hidden %d (want %d), display %q", d.HiddenBytes, len(pem), text)
-	}
-	if strings.Contains(text, "b3BlbnNzaC1rZXkt") {
-		t.Fatal("key material is displayed")
+	marker := approvalplan.HiddenMarker(len("hunter2secret"), []string{"sshgate-sensitive-assignment"})
+	if want := `APP_TOKEN="` + marker + `" rm -rf /srv/data`; text != want || d.HiddenBytes != len("hunter2secret") {
+		t.Fatalf("hidden %d, display %q, want %q", d.HiddenBytes, text, want)
 	}
 	if d.SHA256 != sha256Hex(cmd) {
 		t.Fatal("sha256 is not of the exact command bytes")
@@ -131,7 +124,7 @@ func TestSaltNeverLeavesTheBuild(t *testing.T) {
 	t.Parallel()
 	plan := withReason(t, withSteps(t,
 		signed("PGPASSWORD=hunter2secret psql -c 'select 1'"),
-		signed("cat > /k <<'EOF'\n"+pemKey()+"EOF")), "Load PASSWORD=hunter2secret into the app")
+		signed("cat > /k <<'EOF'\nAPP_TOKEN='hunter2secret'\nEOF")), "Load PASSWORD=hunter2secret into the app")
 	salt := testSalt()
 	s, err := BuildSnapshot(plan, &salt, testRules)
 	if err != nil {

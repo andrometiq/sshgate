@@ -138,7 +138,7 @@ func newLegacyHarness(t *testing.T) *legacyHarness {
 	service.audit = audit
 	service.daemon.lifecycleSink = audit
 	service.daemon.Backend = &StubBackend{}
-	service.daemon.RedactRules = []redact.Rule{redact.CompileRule("secret", "secret", `secret-value`, nil, 0, 0, 0)}
+	service.daemon.RedactRules = []redact.Rule{redact.CompileRule("secret", "secret", `secret-va1ue`, nil, 0, 0, 0)}
 	legacy, err := lc.NewLegacyService(lc.LegacyConfig{Clock: elapsed.Real(), LegacyNotifier: h.notifier, Assessor: h.assessor, AuditWriter: service.ApprovalAuditWriter()})
 	if err != nil {
 		t.Fatal(err)
@@ -848,12 +848,12 @@ func TestLegacyAssistInputIsAdvisory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newLegacyHarness(t)
 		request := legacySignFrame(false)
-		request.Commands[0].Cmd = "printf secret-value"
+		request.Commands[0].Cmd = "printf --password=secret-va1ue"
 		request.Commands = append(request.Commands, signRequestCmd{Server: "web-1", Cmd: "cat /etc/hosts", TTLSec: 60})
 		_, done := h.begin(t, request)
 		synctest.Wait()
 		input := h.assessor.inputs[0]
-		if input.Kind != ap.KindCommandJob || input.Reason != ap.LegacyRationaleText || len(input.Commands) != 2 || strings.Contains(input.Commands[0], "secret-value") || !strings.HasPrefix(input.Commands[0], "printf ") || input.Commands[1] != "cat /etc/hosts" {
+		if input.Kind != ap.KindCommandJob || input.Reason != ap.LegacyRationaleText || len(input.Commands) != 2 || strings.Contains(input.Commands[0], "secret-va1ue") || !strings.HasPrefix(input.Commands[0], "printf ") || input.Commands[1] != "cat /etc/hosts" {
 			t.Fatalf("unsafe or reordered assist input: %+v", input)
 		}
 		h.isolated(t, 0)

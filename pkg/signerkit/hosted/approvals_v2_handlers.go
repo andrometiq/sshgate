@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
@@ -43,7 +44,7 @@ func (s *Server) AttachApprovals(engine *ApprovalV2Engine) error {
 			if errors.As(err, &coded) {
 				code = coded.Code
 			}
-			response = aw.ErrorResponse(code, string(code))
+			response = aw.ErrorResponse(code, signerkit.RefusalMessage(code, err))
 		}
 		writeApprovalResponse(w, kind, response)
 	}))

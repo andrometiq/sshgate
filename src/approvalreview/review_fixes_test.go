@@ -215,7 +215,7 @@ func maxRoutes(p *approvalplan.ApprovalPlanV1) {
 
 func TestPackingSweep(t *testing.T) {
 	t.Parallel()
-	atoms := []string{"\x01", "é", "passwd=abcd ", "PASSWORD=Xq7vB2mK ", "<", "a"}
+	atoms := []string{"\x01", "é", "passwd=abcdefgh12 ", "PASSWORD=Xq7vB2mKpR ", "<", "a"}
 	for idx, atom := range atoms {
 		t.Run(fmt.Sprintf("atom_%d", idx), func(t *testing.T) {
 			t.Parallel()
@@ -224,7 +224,7 @@ func TestPackingSweep(t *testing.T) {
 			for steps := 1; steps <= 32; steps++ {
 				maxSize := min(4096, 24576/steps)
 				for _, size := range []int{maxSize / 2, maxSize - 1, maxSize} {
-					cmd := strings.Repeat(atom, size/len(atom)) + strings.Repeat(" ", size%len(atom))
+					cmd := strings.Repeat(atom, (size-1)/len(atom)) + strings.Repeat(" ", (size-1)%len(atom)) + "x" // the program
 					specs := make([]stepSpec, steps)
 					for i := range specs {
 						specs[i] = signed(cmd)

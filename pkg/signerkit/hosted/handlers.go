@@ -12,6 +12,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
+	"github.com/karthikeyan5/sshgate/src/redact"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -151,6 +152,10 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 		}
 		if len([]byte(c.Cmd)) > maxCommandBytes {
 			writeJSONError(w, http.StatusBadRequest, "commands["+itoa(i)+"].cmd is too large")
+			return
+		}
+		if _, err := redact.RedactCommand(c.Cmd, [32]byte{}, cachedRedactRules()); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "commands["+itoa(i)+"].cmd: "+err.Error())
 			return
 		}
 		if c.Server == "" || len([]byte(c.Server)) > maxServerBytes {

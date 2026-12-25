@@ -618,7 +618,7 @@ func TestLegacyPendingRowCarriesOnlyTheCardsRedactedDisplay(t *testing.T) {
 	e, n := preparedFixture(t)
 	commandSecret := "ghp_" + strings.Repeat("A1b2C3d4E5", 3) + "f6G7h8"
 	reasonSecret := "ghp_" + strings.Repeat("Z9y8X7w6V5", 3) + "u4T3s2"
-	command := "export GITHUB_TOKEN=" + commandSecret + " && ./deploy"
+	command := "GITHUB_TOKEN=" + commandSecret + " ./deploy"
 	sum := sha256.Sum256([]byte(command))
 	inputs := []ap.LegacySignInput{{Server: "web-1", HostFingerprint: "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU", Command: command, CommandSHA256: hex.EncodeToString(sum[:]), TTLSeconds: 60, Reveal: true, Reason: "read it with token " + reasonSecret}}
 	instance := legacyInstanceID(301)

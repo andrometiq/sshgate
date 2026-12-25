@@ -19,7 +19,7 @@ func testRules() []redact.Rule {
 }
 
 func testPlan() approvalplan.ApprovalPlanV1 {
-	return approvalplan.ApprovalPlanV1{Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent, Rationale: "use planted-secret-ABC123", CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{{ExactCommand: "echo planted-secret-ABC123; rm /tmp/test"}, {ExactCommand: "printf 'second\\ncommand'"}}}}
+	return approvalplan.ApprovalPlanV1{Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent, Rationale: "use planted-secret-ABC123", CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{{ExactCommand: "rm --password=planted-secret-ABC123 /tmp/test"}, {ExactCommand: "printf 'second\\ncommand'"}}}}
 }
 
 func TestRedactForProvider(t *testing.T) {
@@ -32,7 +32,7 @@ func TestRedactForProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := approvalplan.HiddenMarker(len("planted-secret-ABC123"), []string{"test-secret"})
-	if in.Kind != approvalplan.KindCommandJob || in.Reason != "use "+marker || in.Commands[0] != "echo "+marker+"; rm /tmp/test" || in.Grant != nil || in.legacy {
+	if in.Kind != approvalplan.KindCommandJob || in.Reason != "use "+marker || in.Commands[0] != "rm --password="+marker+" /tmp/test" || in.Grant != nil || in.legacy {
 		t.Fatalf("bad provider input: %+v", in)
 	}
 	raw, _ := json.Marshal(in)
@@ -113,9 +113,9 @@ func TestProviderTextNeutralizesForgedMarkers(t *testing.T) {
 	marker := approvalplan.HiddenMarker(len("planted-secret-ABC123"), []string{"test-secret"})
 	for name, tc := range map[string]struct{ text, want string }{
 		"tail":           {"literal " + forged, "literal " + redact.NeutralizedMarkerPrefix + "12345678]"},
-		"before a span":  {forged + " planted-secret-ABC123", redact.NeutralizedMarkerPrefix + "12345678] " + marker},
+		"before a span":  {"curl '" + forged + "' -H 'x-token: planted-secret-ABC123'", "curl '" + redact.NeutralizedMarkerPrefix + "12345678]' -H 'x-token: " + marker + "'"},
 		"glyphs":         {"echo " + approvalplan.HiddenMarker(40, []string{"aws-access-key"}), `echo \u{27E6}hidden 40 bytes · aws-access-key\u{27E7}`},
-		"glyph and span": {"⟦planted-secret-ABC123⟧", `\u{27E6}` + marker + `\u{27E7}`},
+		"glyph and span": {"curl '⟦' -H 'x-token: planted-secret-ABC123' '⟧'", `curl '\u{27E6}' -H 'x-token: ` + marker + `' '\u{27E7}'`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plan := testPlan()
@@ -138,11 +138,11 @@ func TestPlanKindsReachProvider(t *testing.T) {
 		commands []string
 		grant    *Grant
 	}{
-		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, StandingGrant: grant(approvalplan.GrantScopeCommands, "one planted-secret-X1", "two")}, []string{},
-			&Grant{Scope: approvalplan.GrantScopeCommands, DurationSeconds: 86400, AllowedCommands: []string{"one " + approvalplan.HiddenMarker(len("planted-secret-X1"), []string{"test-secret"}), "two"}}},
+		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, StandingGrant: grant(approvalplan.GrantScopeCommands, "one --password=planted-secret-X1", "two")}, []string{},
+			&Grant{Scope: approvalplan.GrantScopeCommands, DurationSeconds: 86400, AllowedCommands: []string{"one --password=" + approvalplan.HiddenMarker(len("planted-secret-X1"), []string{"test-secret"}), "two"}}},
 		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, StandingGrant: grant(approvalplan.GrantScopeAll)}, []string{},
 			&Grant{Scope: approvalplan.GrantScopeAll, DurationSeconds: 86400}},
-		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindTransfer, Transfer: &approvalplan.Transfer{SendCommand: "send", RecvCommand: "receive"}}, []string{"send", "receive"}, nil},
+		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindTransfer, Transfer: &approvalplan.Transfer{SendCommand: "send planted-secret-X1", RecvCommand: "receive"}}, []string{"send " + approvalplan.HiddenMarker(len("planted-secret-X1"), []string{"test-secret"}), "receive"}, nil},
 		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindRegisterTransferKey, RationaleOrigin: approvalplan.OriginTrustedHumanCLI, RegisterTransferKey: &approvalplan.RegisterTransferKey{}}, []string{}, nil},
 	}
 	for _, tc := range cases {
@@ -195,13 +195,13 @@ var combinedSecrets = []string{"s3cretPassw0rdXYZ", "hunter2secretvalue", "AKIAI
 func combinedPlan() approvalplan.ApprovalPlanV1 {
 	return approvalplan.ApprovalPlanV1{
 		Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent,
-		Rationale: "deploy with PASSWORD=hunter2secretvalue and token ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
+		Rationale: "deploy with PASSWORD=hunter2secretvalue and token ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789\n" + pemKey,
 		CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{
 			{ExactCommand: "PASSWORD=hunter2secretvalue ./run.sh"},
 			{ExactCommand: "curl https://admin:s3cretPassw0rdXYZ@db.example.com/health"},
 			{ExactCommand: "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY aws s3 ls"},
-			{ExactCommand: "cat > k <<EOF\n" + pemKey + "EOF\nrm -rf /var/lib/x"},
-			{ExactCommand: "echo " + redact.MarkerPrefix + "abcd1234] PASSWORD=hunter2secretvalue"},
+			{ExactCommand: "cat > k <<EOF\nAPP_KEY=hunter2secretvalue\nX=1\nEOF"},
+			{ExactCommand: "curl '" + redact.MarkerPrefix + "ab]' --password=hunter2secretvalue"},
 		}},
 	}
 }
@@ -217,7 +217,21 @@ func TestCombinedRulesHideSecrets(t *testing.T) {
 			t.Fatalf("provider input carries %q: %s", secret, raw)
 		}
 	}
-	if !strings.HasSuffix(in.Commands[3], "EOF\nrm -rf /var/lib/x") || !strings.Contains(in.Commands[4], redact.NeutralizedMarkerPrefix) || !strings.HasPrefix(in.Commands[1], "curl https://admin:⟦hidden") {
+	if !strings.HasSuffix(in.Commands[3], "⟧\nX=1\nEOF") || !strings.Contains(in.Commands[4], redact.NeutralizedMarkerPrefix) || !strings.HasPrefix(in.Commands[1], "curl https://admin:⟦hidden") {
 		t.Fatalf("lost visible text: %q", in.Commands)
+	}
+}
+
+// A model that reads "hidden 9 bytes" can't warn of the code in it.
+func TestHiddenCodeGetsNoAdvice(t *testing.T) {
+	plan := combinedPlan()
+	plan.CommandJob.Steps[1].ExactCommand = "APP_TOKEN=\"$(reboot)\" true"
+	if in, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined()); !errors.Is(err, ErrRedactFailed) || !reflect.DeepEqual(in, Input{}) {
+		t.Fatalf("MUTATION-EFFECT hidden-code-advice\n%+v %v", in, err)
+	}
+	plan.CommandJob.Steps[1].ExactCommand = "APP_TOKEN=\"hunter2secretvalue\" true"
+	in, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined())
+	if err != nil || !strings.HasPrefix(in.Commands[1], "APP_TOKEN=\"⟦hidden 18 bytes") || !strings.HasSuffix(in.Commands[1], "⟧\" true") {
+		t.Fatalf("%q %v", in.Commands, err)
 	}
 }

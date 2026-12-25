@@ -57,7 +57,7 @@ func TestOrdinarySnapshotRedactsAndPersistsWithoutSalt(t *testing.T) {
 	}
 	plan.Rationale = "Rotate PASSWORD=ordinary-review-secret"
 	step := &plan.CommandJob.Steps[0]
-	step.ExactCommand = "PASSWORD=ordinary-command-secret ./deploy"
+	step.ExactCommand = "PASSWORD=ordinary-command-secr3t ./deploy"
 	step.CommandSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(step.ExactCommand)))
 	first, err := hosted.BuildApprovalSnapshot(plan)
 	if err != nil {
@@ -78,7 +78,7 @@ func TestOrdinarySnapshotRedactsAndPersistsWithoutSalt(t *testing.T) {
 	if !bytes.Equal(a, b) {
 		t.Fatal("fresh salts changed persisted review")
 	}
-	if first.Steps[0].Command.HiddenBytes == 0 || bytes.Contains(a, []byte("ordinary-command-secret")) || first.Reason.HiddenBytes == 0 || bytes.Contains(a, []byte("ordinary-review-secret")) || bytes.Contains(a, []byte("salt")) {
+	if first.Steps[0].Command.HiddenBytes == 0 || bytes.Contains(a, []byte("ordinary-command-secr3t")) || first.Reason.HiddenBytes == 0 || bytes.Contains(a, []byte("ordinary-review-secret")) || bytes.Contains(a, []byte("salt")) {
 		t.Fatalf("unsafe snapshot: %s", a)
 	}
 	plan.Version = 0
