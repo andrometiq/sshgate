@@ -31,9 +31,12 @@ type Report struct {
 }
 
 func tokenMatches(h R1Header, token [32]byte, planHash string) bool {
+	return holdsToken(h, token) && planHash == h.PlanHash
+}
+
+func holdsToken(h R1Header, token [32]byte) bool {
 	return h.Kind.ExecutionApplicable() && h.ClaimTokenHash != "" &&
-		subtle.ConstantTimeCompare([]byte(ClaimTokenHash(token)), []byte(h.ClaimTokenHash)) == 1 &&
-		planHash == h.PlanHash
+		subtle.ConstantTimeCompare([]byte(ClaimTokenHash(token)), []byte(h.ClaimTokenHash)) == 1
 }
 
 // decisionAudited reports whether the outbox has been flushed through the
@@ -222,10 +225,11 @@ func ReportDigest(r FinalReport) string {
 
 // report is the report-acceptance rule (SA-4 Report): accepted whenever the
 // header exists, shed or past the horizon, when the token and plan_hash
-// match, the decision is approved, the final slot is empty, the steps are one
-// per ordinal in E29's shape, the class, executed_ordinals and partial equal
-// the values derived from them, and an executed mask has a claim behind it.
-// An exact duplicate is acked; anything else is invalid_report.
+// match, the coordinator reports at all, the decision is approved, the final
+// slot is empty, the steps are one per ordinal in E29's shape, the class,
+// executed_ordinals and partial equal the values derived from them, and an
+// executed mask has a claim behind it. An exact duplicate is acked; anything
+// else is invalid_report.
 func (c *change) report(r Report) Answer {
 	h := &c.rec.Header
 	reject := func(reason string) Answer {
@@ -235,6 +239,9 @@ func (c *change) report(r Report) Answer {
 	}
 	if !tokenMatches(*h, r.Token, r.PlanHash) {
 		return reject("token_or_plan")
+	}
+	if !h.Coordinator.reports() {
+		return reject("coordinator")
 	}
 	if h.Decision == nil || h.Decision.Status != ApprovalApproved {
 		return reject("not_approved")

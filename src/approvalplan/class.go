@@ -4,7 +4,7 @@ package approvalplan
 // pending, while an approved record's signature window is open (the mint slot
 // empty or still holding bytes) with no final report, or while it is a live
 // grant; awaiting_report while claimed and unreported before last_end +
-// report horizon; settled otherwise. grantLive is the grant projection's
+// report horizon, if its coordinator reports; settled otherwise. grantLive is the grant projection's
 // verdict on this record.
 func Class(rec R1, now Now, s Settings, grantLive bool) RecordClass {
 	h := rec.Header
@@ -23,7 +23,7 @@ func Class(rec R1, now Now, s Settings, grantLive bool) RecordClass {
 		return ClassSettled
 	case h.Mint == nil || bytesHeld(rec):
 		return ClassLive
-	case h.ClaimCount > 0 && !pastHorizon(rec, now.norm(), s):
+	case h.ClaimCount > 0 && h.Coordinator.reports() && !pastHorizon(rec, now.norm(), s):
 		return ClassAwaitingReport
 	}
 	return ClassSettled

@@ -62,6 +62,9 @@ func independentCoverage(grant, rec ap.R1) bool {
 	if grant.Payload == nil || rec.Payload == nil || grant.Payload.Plan.StandingGrant == nil || rec.Payload.Plan.CommandJob == nil || grant.Header.Principal != rec.Header.Principal || grant.Header.SubPrincipal != rec.Header.SubPrincipal {
 		return false
 	}
+	if rec.Payload.Plan.Coordinator == "agent" {
+		return false
+	}
 	g := grant.Payload.Plan.StandingGrant
 	for _, step := range rec.Payload.Plan.CommandJob.Steps {
 		if strings.HasPrefix(step.ExactCommand, "SSHGATE_") || step.Route == ap.RouteSignedReveal || step.Route == ap.RouteSignedAdmin {

@@ -87,6 +87,8 @@ func executionView(rec R1, now Now, s Settings) (ExecutionStatus, *FinalReport, 
 		return ExecutionFinal, h.FinalReport, ""
 	case m != nil && m.State == MintError:
 		return ExecutionExpiredUnclaimed, nil, ""
+	case h.ClaimCount > 0 && !h.Coordinator.reports():
+		return ExecutionPickedUp, nil, ""
 	case h.ClaimCount > 0:
 		if pastHorizon(rec, now, s) {
 			return ExecutionUnreported, nil, ""

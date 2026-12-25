@@ -34,13 +34,16 @@ const (
 	ExecutionExecuting        ExecutionStatus = "executing"
 	ExecutionUnreported       ExecutionStatus = "unreported"
 	ExecutionFinal            ExecutionStatus = "final"
+	// ExecutionPickedUp stays for good: the signer never hears what an agent did
+	// with its signature.
+	ExecutionPickedUp ExecutionStatus = "picked_up"
 )
 
 // Valid reports whether s is one of the execution statuses.
 func (s ExecutionStatus) Valid() bool {
 	switch s {
 	case ExecutionNotApplicable, ExecutionNone, ExecutionNotExecutable, ExecutionExpiredUnclaimed,
-		ExecutionExecuting, ExecutionUnreported, ExecutionFinal:
+		ExecutionExecuting, ExecutionUnreported, ExecutionFinal, ExecutionPickedUp:
 		return true
 	}
 	return false

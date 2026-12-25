@@ -202,7 +202,8 @@ func IsUnrenderable(err error) bool {
 // BuildSnapshot freezes a validated v2 plan into its review snapshot. salt is
 // the request's redaction salt; BuildSnapshot zeroes it before returning, on
 // every path (E37). It answers request_unrenderable when any displayed value
-// has no proven span set or an identity contains a secret span. Rendered
+// has no proven span set or an identity contains a secret span, and
+// request_secret when an agent's request would hide any byte. Rendered
 // rationale, snapshot or Telegram bounds overflow returns
 // request_too_large (K19: either surface must be able to review it).
 func BuildSnapshot(plan approvalplan.ApprovalPlanV1, salt *[32]byte, rules []redact.Rule) (ReviewSnapshot, error) {
@@ -249,6 +250,11 @@ func BuildSnapshot(plan approvalplan.ApprovalPlanV1, salt *[32]byte, rules []red
 	}
 	if b.err != nil {
 		return ReviewSnapshot{}, b.err
+	}
+	if plan.Coordinator == approvalplan.CoordinatorAgent {
+		if err := refuseHidden(snap); err != nil {
+			return ReviewSnapshot{}, err
+		}
 	}
 	if len(renderDisplay(snap.Reason)) > approvalplan.MaxRationaleRedactedBytes {
 		return ReviewSnapshot{}, tooLarge("rationale_redacted", "rendered rationale exceeds %d bytes", approvalplan.MaxRationaleRedactedBytes)

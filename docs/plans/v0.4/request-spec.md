@@ -292,9 +292,9 @@ in the report, and go on if it is still the smallest right thing.
 | `approvalplan.AskState`, `AskStateOf(R1, Now)` | The whole state with `until`: the answer on the wire. For lanes B, C1 and C2. |
 | `approvalplan.AskRoom(own []R1, Now) error` | `request_limit`, or nil. `own` is every record of that caller; it picks those that count. Only for a new request id, in the same lock or transaction as the submit. |
 | `approvalplan.CancelAsk{Token}` | The command behind `cancel`. A wrong token, or another kind of request: `invalid_claim`, and noted like one. |
-| `approvalplan.CanceledByAgent` | `"canceled_by_agent"`: the terminal reason, and the display state for the card. |
+| `approvalplan.CanceledByAgent` | `"canceled_by_agent"`: the terminal reason, and the display state for the card. `DecidedByRequester` (`"requester"`) is who did it. |
 | `approvalplan.RefusalServerReadOnly`, `RefusalRequestSecret`, `RefusalRequestLimit` | The new names in §2. |
-| `approvalreview.CheckAsk(ReviewSnapshot) error` | `request_secret`, or nil. For the freeze of an agent's request in C1 and C2. |
+| `approvalreview.BuildSnapshot` | No new name: for a plan with `agent` it answers `request_secret` itself, so neither signer can forget the check. |
 | `serverlist.Ask`, `AskDraft(List, Ask) (ApprovalDraft, error)` | The draft from the list, or `server_not_enrolled` or `server_read_only`. |
 
 **Before use, `src/signask` checks what it got:** one line, payload version 2, not ended; and in `sign`, the payload's command is the one that was

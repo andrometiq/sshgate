@@ -208,6 +208,8 @@ func DisplayState(rec R1, now Now, s Settings) string {
 		return StateEnrollNoOutcome
 	case d.Status == ApprovalCanceled && d.TerminalReason == RefusalListChanged:
 		return StateCanceledListChanged
+	case d.Status == ApprovalCanceled && d.TerminalReason == CanceledByAgent:
+		return CanceledByAgent
 	case d.Status != ApprovalApproved || !rec.Header.Kind.ExecutionApplicable():
 		return string(d.Status)
 	}

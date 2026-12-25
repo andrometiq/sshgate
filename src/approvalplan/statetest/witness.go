@@ -15,6 +15,25 @@ func (m *Model) approve(key string) {
 	s.FlushPass()
 }
 
+// askWitness runs an agent's request under a live grant for the whole server: it
+// waits for a person all the same, and is signed once, at its pickup.
+func (m *Model) askWitness() {
+	s := m.Signer
+	m.ids++
+	id := ID(m.ids)
+	key := ap.RecordKey(PrincipalA, id)
+	s.Submit(PrincipalA, AskDraft(id, m.Clock.Wall, "w"))
+	if state := ap.AskStateOf(s.Store[key], m.Clock.Now()).State; state != ap.AskWaiting {
+		s.fail(fmt.Errorf("ask witness is %s under a live grant", state))
+		return
+	}
+	m.approve(key)
+	m.Clock.Advance(14 * time.Minute)
+	if a := s.Claim(key, Token(id)); len(a.Signatures) != 1 {
+		s.fail(fmt.Errorf("ask witness got no signature: %+v", a))
+	}
+}
+
 // witnesses guarantees useful execution and a crash between marker and
 // result in every run; random schedules then explore other prefixes.
 func (m *Model) witnesses() {
@@ -88,6 +107,7 @@ func (m *Model) witnesses() {
 	}
 	s.FlushPass()
 	e.Drive(ap.JobKey(id), 40)
+	m.askWitness()
 	// Revoke and pressure-shed the newest grant: it must never cover again.
 	s.RevokeAlias("web-1")
 	s.FlushPass()

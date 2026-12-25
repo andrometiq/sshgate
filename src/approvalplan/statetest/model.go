@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -138,11 +139,61 @@ func (m *Model) newJob() {
 	}
 }
 
+func (m *Model) newAsk() {
+	m.ids++
+	id := ID(m.ids)
+	m.log("ask %s", id)
+	m.Signer.Submit(PrincipalA, AskDraft(id, m.Clock.Wall, "systemctl restart app"))
+	if m.rnd.IntN(2) == 0 {
+		m.approve(ap.RecordKey(PrincipalA, id))
+	}
+}
+
+// askOp picks up, takes back or reports on one agent's request, half of the time
+// at the edge of its pickup window.
+func (m *Model) askOp(n int) {
+	s := m.Signer
+	keys := slices.DeleteFunc(s.keys(), func(key string) bool { return s.Store[key].Header.Coordinator != ap.CoordinatorAgent })
+	if len(keys) == 0 {
+		return
+	}
+	key := keys[m.rnd.IntN(len(keys))]
+	if end, ok := ap.ClaimEnd(s.Store[key]); ok && m.rnd.IntN(2) == 0 {
+		if left := end.Sub(m.Clock.Wall) - time.Duration(m.rnd.IntN(2))*time.Second; left > 0 && left < time.Hour {
+			m.Clock.Advance(left)
+		}
+	}
+	token := Token(s.Store[key].Header.RequestID)
+	switch {
+	case n < 119:
+		m.log("pick up %s", key[:8])
+		s.Claim(key, token)
+	case n < 121:
+		m.log("take back %s", key[:8])
+		s.Do(key, ap.CancelAsk{Token: token})
+		held := s.Store[key].Payload != nil && len(s.Store[key].Payload.Signatures) > 0
+		if state := ap.AskStateOf(s.Store[key], m.Clock.Now()).State; held || state == ap.AskWaiting || state == ap.AskApproved {
+			s.fail(fmt.Errorf("%s is %s after it was taken back", key, state))
+		}
+	default:
+		m.log("report on %s", key[:8])
+		done := ap.FinalReport{Class: ap.ClassSucceeded, ExecutedOrdinals: []int{1}, ResultDigest: strings.Repeat("0", 64),
+			Steps: []ap.StepReport{{Ordinal: 1, Status: ap.StepSucceeded}}}
+		if ans := s.Report(key, token, done); ans.Code != ap.CodeInvalidReport {
+			s.fail(fmt.Errorf("a report on an agent's request answered %+v", ans))
+		}
+	}
+}
+
 func (m *Model) op() {
 	s, e := m.Signer, m.Exec
 	s.Sink.Fail, s.TG.Fail = false, false
 	key, haveKey := m.recordKey()
-	switch n := m.rnd.IntN(112); {
+	switch n := m.rnd.IntN(124); {
+	case n >= 116 && haveKey:
+		m.askOp(n)
+	case n >= 112:
+		m.newAsk()
 	case n >= 100 && haveKey && n < 106:
 		m.log("approve %s", key[:8])
 		s.AssistArrives(key, false)

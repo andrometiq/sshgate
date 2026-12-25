@@ -30,6 +30,9 @@ func CheckRecord(rec ap.R1) error {
 			return errors.New("approved vote attribution does not name exactly required_approvals operators")
 		}
 	}
+	if err := checkAsk(rec.Header); err != nil {
+		return err
+	}
 	if rec.Header.PickupSeconds > 0 && rec.Header.Decision != nil && rec.Header.Decision.Status == ap.ApprovalApproved {
 		claimEnd, ok := ap.ClaimEnd(rec)
 		if !ok {
@@ -72,6 +75,25 @@ func CheckRecord(rec ap.R1) error {
 	}
 	if again, err := ap.Canonical(back); err != nil || !bytes.Equal(again, b) {
 		return errors.New("record does not round-trip byte-exactly")
+	}
+	return nil
+}
+
+// checkAsk: an agent's request has 15 minutes for its pickup and every other one
+// has 60 seconds, no grant decides it, and nobody reports on it.
+func checkAsk(h ap.R1Header) error {
+	agent, window := h.Coordinator == "agent", 60
+	if agent {
+		window = 900
+	}
+	if h.PickupSeconds != 0 && h.PickupSeconds != window || agent && h.PickupSeconds == 0 {
+		return fmt.Errorf("coordinator %q has a pickup window of %d s", h.Coordinator, h.PickupSeconds)
+	}
+	if h.PickupSeconds > 0 && h.Mint != nil && h.Mint.At != nil && h.Mint.At.Unix() >= h.Decision.DecidedAt.Unix()+int64(window) {
+		return errors.New("signed after the pickup window")
+	}
+	if agent && (h.FinalReport != nil || h.Decision != nil && strings.HasPrefix(h.Decision.DecidedBy, ap.GrantDecidedPrefix)) {
+		return errors.New("an agent's request was decided by a grant or has a report")
 	}
 	return nil
 }

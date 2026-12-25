@@ -82,18 +82,24 @@ func (o RationaleOrigin) Valid() bool {
 
 // Coordinator names who claims and runs an approved execution-applicable
 // request. It is requester-supplied; the signer enforces only the in-process
-// claim deadline it implies (E25, E26).
+// claim deadline it implies (E25, E26). agent is the exception: an agent sends
+// the signed command itself, and only the signer writes that value (ask.go).
 type Coordinator string
 
 const (
 	CoordinatorInProcessSync Coordinator = "in_process_sync"
 	CoordinatorExecutor      Coordinator = "executor"
+	CoordinatorAgent         Coordinator = "agent"
 )
 
-// Valid reports whether c is one of the two coordinators.
+// Valid reports whether c is one of the three coordinators.
 func (c Coordinator) Valid() bool {
-	return c == CoordinatorInProcessSync || c == CoordinatorExecutor
+	return c == CoordinatorInProcessSync || c == CoordinatorExecutor || c == CoordinatorAgent
 }
+
+// reports says whether the coordinator reports how the work ended. Nobody could
+// check what an agent says about it.
+func (c Coordinator) reports() bool { return c != CoordinatorAgent }
 
 // StopPolicy is a command job's resolved stop_on_error setting (E30).
 type StopPolicy string

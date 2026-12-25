@@ -31,11 +31,13 @@ func AcquireGrant(rec R1, now Now) Held {
 // account, address or port ends the coverage. A grant that names an account
 // covers only that account, and only a pickup record: any other yields a v1
 // signature, which is valid for every account of the server.
-// Coverage needs the grant's payload; a shed grant covers nothing.
+// Coverage needs the grant's payload; a shed grant covers nothing. An agent's
+// request is never covered: each signature that an agent gets has its own tap.
 func GrantCovers(grant, rec R1) bool {
 	g, h := grant.Header, rec.Header
 	if g.Kind != KindStandingGrant || grant.Payload == nil || grant.Payload.Plan.StandingGrant == nil ||
 		h.Kind != KindCommandJob || rec.Payload == nil || rec.Payload.Plan.CommandJob == nil ||
+		rec.Payload.Plan.Coordinator == CoordinatorAgent ||
 		g.Principal != h.Principal || g.SubPrincipal != h.SubPrincipal {
 		return false
 	}

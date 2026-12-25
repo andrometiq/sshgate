@@ -601,8 +601,11 @@ func (h R1Header) validateShape() error {
 		}
 		return nil
 	}
-	if h.PickupSeconds != 0 && h.PickupSeconds != PickupWindowSeconds {
-		return invalid("pickup_seconds", "must be 0 or %d", PickupWindowSeconds)
+	if window := PickupWindow(h.Coordinator); h.PickupSeconds != 0 && h.PickupSeconds != window {
+		return invalid("pickup_seconds", "must be 0 or %d", window)
+	}
+	if h.Coordinator == CoordinatorAgent && (h.StepCount != 1 || h.PickupSeconds == 0) {
+		return invalid("coordinator", "agent needs exactly one step and a pickup")
 	}
 	if h.StepCount < 1 || h.StepCount > MaxSteps || len(h.StepTTLs) != h.StepCount {
 		return invalid("step_count", "must be 1..%d with one TTL per step", MaxSteps)
@@ -616,7 +619,7 @@ func (h R1Header) validateShape() error {
 }
 
 func (h R1Header) validateSlots() error {
-	pickup := h.PickupSeconds == PickupWindowSeconds
+	pickup := h.PickupSeconds > 0
 	if h.Assist != nil {
 		if err := within("assist", h.Assist.validate()); err != nil {
 			return err
@@ -858,7 +861,7 @@ func (p *R1Payload) validate(h R1Header) error {
 	}
 	wantPickup := 0
 	if plan.MintAtPickup && plan.Kind.ExecutionApplicable() {
-		wantPickup = PickupWindowSeconds
+		wantPickup = PickupWindow(plan.Coordinator)
 	}
 	if h.PickupSeconds != wantPickup {
 		return invalid("plan", "mint_at_pickup disagrees with header pickup_seconds")

@@ -190,8 +190,8 @@ func TestParseRefusal(t *testing.T) {
 			t.Errorf("ParseRefusal(%s) = %q, %v", name, got, ok)
 		}
 	}
-	if len(slices.Compact(slices.Sorted(slices.Values(refusalNames)))) != 7 {
-		t.Error("want seven different refusals")
+	if len(slices.Compact(slices.Sorted(slices.Values(refusalNames)))) != 10 {
+		t.Error("want ten different refusals")
 	}
 	marked := false
 	for _, bad := range []string{

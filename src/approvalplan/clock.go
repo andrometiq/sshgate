@@ -229,7 +229,7 @@ func NextDueAt(rec R1, now Now, s Settings) time.Time {
 	if end, ok := ClaimEnd(rec); ok && (h.Mint == nil || bytesHeld(rec)) {
 		add(end)
 	}
-	if last, ok := LastEnd(rec); ok && h.ClaimCount > 0 && h.FinalReport == nil {
+	if last, ok := LastEnd(rec); ok && h.ClaimCount > 0 && h.Coordinator.reports() && h.FinalReport == nil {
 		if horizon := last.Add(s.ReportHorizon); now.Wall.Before(horizon) {
 			add(horizon)
 		}

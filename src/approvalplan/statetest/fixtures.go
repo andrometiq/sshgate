@@ -83,7 +83,7 @@ func JobDraft(id string, coord ap.Coordinator, now time.Time, specs ...StepSpec)
 		}
 	}
 	maxOut := int64(1 << 20)
-	if coord == ap.CoordinatorInProcessSync {
+	if coord != ap.CoordinatorExecutor {
 		maxOut = 0
 	}
 	return ap.ApprovalDraft{
@@ -143,6 +143,11 @@ func EnrollCard(d ap.EnrollServers) *ap.EnrollServers {
 func AtPickup(d ap.ApprovalDraft) ap.ApprovalDraft {
 	d.MintAtPickup = true
 	return d
+}
+
+// AskDraft is what a signer drafts when an agent asks for command on web-1.
+func AskDraft(id string, now time.Time, command string) ap.ApprovalDraft {
+	return AtPickup(JobDraft(id, ap.CoordinatorAgent, now, Write(command, ap.MaxWriteTTLSeconds)))
 }
 
 // OlderClient is d, a GrantDraft, as a client that sends its jobs without

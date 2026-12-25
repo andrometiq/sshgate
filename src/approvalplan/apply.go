@@ -41,6 +41,7 @@ const (
 const (
 	DecidedByClock     = "clock"
 	DecidedByNotifier  = "notifier"
+	DecidedByRequester = "requester"
 	GrantDecidedPrefix = "grant:"
 )
 
@@ -142,6 +143,7 @@ func (Submit) isCommand()       {}
 func (AssistDone) isCommand()   {}
 func (CastVote) isCommand()     {}
 func (AdminCancel) isCommand()  {}
+func (CancelAsk) isCommand()    {}
 func (EnrollDone) isCommand()   {}
 func (Revoke) isCommand()       {}
 func (Tick) isCommand()         {}
@@ -386,6 +388,8 @@ func (c *change) apply(cmd Command, in Inputs) Answer {
 		return c.vote(cmd, in.Settings.Hosted)
 	case AdminCancel:
 		return c.adminCancel(cmd)
+	case CancelAsk:
+		return c.cancelAsk(cmd)
 	case EnrollDone:
 		return c.enrollDone(cmd)
 	case Revoke:
@@ -456,7 +460,7 @@ func submitNew(s Submit, now Now, in Inputs) (R1, Answer) {
 		h.GrantAlias, h.DurationSeconds, h.GrantHostFP = g.Alias, g.DurationSeconds, g.TrustedHostFingerprint
 	}
 	if p.MintAtPickup && p.Kind.ExecutionApplicable() {
-		h.PickupSeconds = PickupWindowSeconds
+		h.PickupSeconds = PickupWindow(p.Coordinator)
 	}
 	c := &change{rec: R1{Header: h, Payload: &R1Payload{Plan: p, ReviewSnapshot: s.ReviewSnapshot}}, now: now, epoch: in.Epoch}
 	c.emit(OutboxEvent{Kind: EventSubmitted})
@@ -554,7 +558,7 @@ func (c *change) vote(v CastVote, hosted bool) Answer {
 	}
 	h := &c.rec.Header
 	if v.ValidityCap != 0 {
-		if v.Decision != VoteApprove || !validCapPreset(h.Kind, h.PickupSeconds == PickupWindowSeconds, v.ValidityCap) {
+		if v.Decision != VoteApprove || !validCapPreset(h.Kind, h.PickupSeconds > 0, v.ValidityCap) {
 			return Answer{Code: CodeInvalidRequest, Reason: "validity_cap_seconds: not allowed for this vote"}
 		}
 	}

@@ -544,21 +544,26 @@ func CalledAs(raw string) string {
 	return string(out)
 }
 
-// Names of the refusals that come from the signer's server list, and of the one
-// for a read lease while the person has stopped reads.
+// Names of the refusals that come from the signer's server list, of the one for
+// a read lease while the person has stopped reads, and of those of an agent's
+// request.
 const (
-	RefusalNotEnrolled  = "server_not_enrolled"
-	RefusalNameMismatch = "server_name_mismatch"
-	RefusalListChanged  = "server_list_changed"
-	RefusalListUnusable = "server_list_unusable"
-	RefusalClientTooOld = "client_too_old"
-	RefusalEnroll       = "enroll_refused"
-	RefusalReadsStopped = "reads_stopped"
+	RefusalNotEnrolled    = "server_not_enrolled"
+	RefusalNameMismatch   = "server_name_mismatch"
+	RefusalListChanged    = "server_list_changed"
+	RefusalListUnusable   = "server_list_unusable"
+	RefusalClientTooOld   = "client_too_old"
+	RefusalEnroll         = "enroll_refused"
+	RefusalReadsStopped   = "reads_stopped"
+	RefusalServerReadOnly = "server_read_only"
+	RefusalRequestSecret  = "request_secret"
+	RefusalRequestLimit   = "request_limit"
 )
 
 var refusalNames = []string{
 	RefusalNotEnrolled, RefusalNameMismatch, RefusalListChanged,
 	RefusalListUnusable, RefusalClientTooOld, RefusalEnroll, RefusalReadsStopped,
+	RefusalServerReadOnly, RefusalRequestSecret, RefusalRequestLimit,
 }
 
 // Refusal is the one error whose text may leave the signer. Its message is

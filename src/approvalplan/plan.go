@@ -326,6 +326,9 @@ func validateEnvelope(kind Kind, requestID, claimTokenHash string, coordinator C
 		if !coordinator.Valid() {
 			return invalid("coordinator", "must be in_process_sync or executor")
 		}
+		if coordinator == CoordinatorAgent && kind != KindCommandJob {
+			return invalid("coordinator", "agent is not allowed for kind %q", kind)
+		}
 		return nil
 	}
 	if claimTokenHash != "" {
@@ -384,6 +387,9 @@ func (j *CommandJob) validate(coordinator Coordinator, mintAtPickup bool) error 
 	}
 	if !signed {
 		return invalid("steps", "a command_job needs at least one signed step")
+	}
+	if coordinator == CoordinatorAgent && (len(j.Steps) != 1 || j.Steps[0].Route != RouteSignedWrite || !mintAtPickup) {
+		return invalid("steps", "coordinator agent needs exactly one signed_write step and mint_at_pickup")
 	}
 	return j.validateKeyset(coordinator, mintAtPickup)
 }

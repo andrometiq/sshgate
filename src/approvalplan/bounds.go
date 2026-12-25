@@ -74,8 +74,10 @@ const MaxGrantDurationSeconds = 86400
 // Pickup signing and approver validity-cap constants (v0.4 SLC-3, SLC-4, SLC-5).
 const (
 	// PickupWindowSeconds is how long after approval a pickup record waits for
-	// its first Claim before Clock closes it (C2).
+	// its first Claim before Clock closes it (C2). See PickupWindow.
 	PickupWindowSeconds = 60
+	// agentPickupWindowSeconds is longer, as an agent may only look now and then.
+	agentPickupWindowSeconds = 900
 	// MaxPreMintLag is how far behind the transaction's truncated wall clock a
 	// hosted pre-mint timestamp may sit before the core requests a re-mint.
 	MaxPreMintLag = 5 * time.Second
@@ -87,6 +89,14 @@ var (
 	ValidityCapPresetsExec  = []int{15, 30, 60, 120}
 	ValidityCapPresetsGrant = []int{900, 3600, 14400}
 )
+
+// PickupWindow is the pickup window in seconds of a record with coordinator c.
+func PickupWindow(c Coordinator) int {
+	if c == CoordinatorAgent {
+		return agentPickupWindowSeconds
+	}
+	return PickupWindowSeconds
+}
 
 func validCapPreset(kind Kind, pickup bool, capSeconds int) bool {
 	switch kind {
