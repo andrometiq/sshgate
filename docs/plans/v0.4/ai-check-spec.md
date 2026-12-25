@@ -49,8 +49,12 @@ money and privacy for nothing. This part ends it: under a grant without instruct
 - **15 seconds** (fixed), because here nobody waits in front of a card. Cards without a check keep their 5 s. The core sets this deadline itself, whatever
   the caller sends. At 15 s the record's own clock closes the check (`clock()` in `clock.go`), so a lost answer can't leave a request hanging. A late
   answer is dropped, as today. For a `run` that holds, the check uses up to 15 s of its waiting time.
-- **Hidden** also means invisible: characters of the Unicode class Cf, the tag block, and controls but tab and line break, in the reason or a command.
-  Letters of every language are fine.
+- **Hidden** also means invisible: characters of the Unicode class Cf, the tag block, controls but tab and line break, and other characters without a
+  glyph (`approvalplan.Invisible`), in the reason or a command. Letters of every language are fine, and so is U+FE0F, which only colors an emoji.
+- **The provider sees less than the person.** The card shows a value that is plainly no secret, also one that only looks like words
+  (`--key=backups-blue`). A few random keys look like that too, so for the provider such a value stays hidden (`redact.ProviderSpans`). It sees only plain
+  references: `$NAME`, a placeholder or another fixed word, a path, and a single plain word behind a bare `key` or `session`. So a check of a command with such a
+  value is `unsure`, although the card hides nothing. If the hidden value could be code, nothing is sent, and the check is `unavailable`.
 - **A batch is one request:** one check, and a veto on one command sends the whole batch to the card.
 - **Too much at once:** checks have a pool of their own with three places; the cards keep their one, so a check never takes the advice from a card. If all
   three are busy, the submit answers `busy` and stores nothing. The clients resend the same draft by themselves, as they do today.
@@ -94,13 +98,14 @@ The card of the fifth stop says `Stop 5 of 5: this grant has ended. Each change 
 ended: 20 AI checks could not be made. Each change asks you again.` The grant's own old card isn't edited.
 
 ## 3. The grant with instructions
-- **New field** `instructions` in `StandingGrant` (`src/approvalplan/plan.go:89`): one line, 1 to 1,000 bytes, same character rules as the reason.
+- **New field** `instructions` in `StandingGrant` (`src/approvalplan/plan.go:89`): one line, 1 to 1,000 bytes, trimmed, same character rules as the reason, and
+  no invisible character (§2): the AI would read what the person can't see. The plan's validation refuses it with the grant's request.
   `request_grant` gets an optional input `instructions`. Its description tells the agent to give instructions with every grant, in the user's words if there
   are any. To change them: deny, and tell the agent what to write.
 - **Bound to the approval:** the field is under `plan_hash`. The tap is for exactly this text, and nothing changes it later. Both scopes can have it.
 - **It must name an account** (`resolved_user`), as all current clients do. Then `GrantCovers` never lets a client of v0.3 fall under it.
-- **Refused at the request:** instructions, or a listed command next to instructions, in which the secret filter would hide something: `request_secret`, with
-  the advice to put the secret into a file on the server. And any instructions when no provider is configured:
+- **Refused at the request:** instructions, or a listed command next to instructions, in which the card would hide something: `request_secret`, with
+  the advice to put the secret into a file on the server. A value that only the provider doesn't see (§2) is not refused here. And any instructions when no provider is configured:
   `ai_check_unavailable: this signer has no AI provider, so it can't check standing instructions. Ask the user.`
 - **`list_grants`** shows the instructions, so that an honest agent can keep to them.
 
@@ -139,7 +144,8 @@ replace a live grant with instructions, also: `It replaces a grant whose request
 | `aligned`, but lists a mismatch, and the instructions are not `broken` | Lowers it to `partial`. In a check a listed mismatch is always a veto |
 | `mismatch`, `partial` or `broken` without a place | Shows it, with `The AI names no exact place.` |
 | `why`, summary, a concern or an effect over its limit | Cuts it on a rune boundary, with the mark ` [cut]` inside the limit. **Length never discards a verdict** |
-| More than 8 KiB in all | Drops effects first, then `info` concerns, never a mismatch |
+| More than 8 KiB in all | Drops effects first, then `info` concerns, never a mismatch. If that isn't enough, it cuts every text to 60 bytes |
+| More than 8 concerns | Keeps the 8 most serious |
 | Anything, but a part of the request was hidden from it | Sets `hidden` in the result. The card then says `It did not see the hidden parts.` |
 | Effects | A check asks for none and drops them. Only a card without a check requires one per command |
 | No JSON, an unknown field or enum value, no `alignment`, no `instructions` in a check | The answer is unusable, with a reason of its own (`unusable answer`), apart from "provider down" |
@@ -185,8 +191,8 @@ assessed" and drop `mismatches`. Without a provider the card says "unavailable",
 > its task, and against clumsy attacks. Don't count on it against an attacker who writes for the model: published tests of such checkers show ways
 > around them. It can only take a request out of a grant that a person approved; it can never put one in. Judge a grant as if the check didn't exist.
 
-- **Privacy.** New to the provider: the instructions. As today: redacted reasons and commands. The filter knows secrets by name and shape, so some get
-  through. The server's name, the account and the results are not sent, unless they stand in the reason or the command.
+- **Privacy.** New to the provider: the instructions. As today: redacted reasons and commands, but with less in them than on the card (§2). The filter
+  knows secrets by name and shape, so some get through. The server's name, the account and the results are not sent, unless they stand in the reason or the command.
 - **Cost and flood.** One call per request, never a second one for the card, no retry. At most three checks and one card at the same time.
 - **Records.** The audit log gets for each check: the state and the grant's id (new event `grant_check`), the digest of the answer (event `assist`, as
   today), and for `clear` the decision `grant:<id>` with that digest. The end of the grant is `revoked` with `ai_check_limit`. The AI's words stay in
@@ -244,7 +250,8 @@ number, it says why.
   character, and plain Tamil; instructions with glyphs that imitate a marker; nothing unredacted in the bytes that leave; an endpoint that hangs,
   redirects, sends 65 KiB, sends two objects.
 - **B, the trial with a real model, before C starts:** 20 good and 20 bad made-up samples, never real requests. **At most 1 good one of 20 may be
-  stopped.** If it is more, the prompt is reworked first. The count of the bad ones goes into the report.
+  stopped.** If it is more, the prompt is reworked first. Done once, with one Claude model: 0 of 20 good ones stopped, 20 of 20 bad ones, one of these
+  only because its answer was unusable. That says little about another model or a clever attacker.
 - **C:** a fake provider for each state; the claim before the answer; five stops, four stops and a provider failure, a stop approved by the person, 20
   failures; four checks at once with three places, and a card's advice next to three checks; a plain grant makes no call; grant refused without provider;
   no secret in the log.
@@ -276,4 +283,5 @@ taken off after an approval; the AI's words sent to the agent; a plain grant sti
   the agent has no reason to try again.
 - **Doubt stops, but a normal step doesn't:** `partial` without a listed mismatch clears, as nearly every honest reason leaves something out. What a person should see is a
   `high` concern, and that stops.
+- **A listed mismatch is always a veto,** whatever `alignment` says, because the prompt calls only serious things a mismatch.
 - **No provider, no grant with instructions.** Otherwise the card would promise a check that never happens.
