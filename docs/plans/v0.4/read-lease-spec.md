@@ -40,7 +40,7 @@ Payload: `{"v":1,"host":"SHA256:...","user":"deploy","by":"laptop","pub":"...","
 | `host` | One host key fingerprint, the one that the client saw. The gate accepts any of its own, as for writes (`src/hostkey/load.go:14`). |
 | `user` | The account, as in writes. Without it, a lease for `deploy` would also read as `root` on the same server. |
 | `by` | The machine's name at the hosted signer, or `local-uid:1000`. Only for the gate's audit log. |
-| `pub` | The holder's public key. The client makes the pair in memory, one per process, and never writes it to disk. |
+| `pub` | The holder's public key. The client makes the pair in memory, one per lease, and never writes it to disk. |
 | `iat`, `exp` | The gate itself refuses a lease that is longer than 900 seconds. |
 | `cut` | When the hosted signer last revoked a machine or gave one a new key. Absent if it never did. See §7. |
 
@@ -250,14 +250,18 @@ In `src/mcp/ssh` (one client for the MCP, the executor and the CLI), with one ne
 
 - **Does this server want a lease?** Before the first read on a server, the client asks `SSHGATE_KEYSET_STATUS` on the same
   connection, once per process. No second login and no refusal in the audit log. (A v0.3 gate logs that question as one
-  refused write.) If a lease is refused or can't be got, it forgets the answer and asks again at the next read.
-- **Cache:** in memory only, per host key and account. The fingerprint comes from the handshake.
+  refused write.) If a lease is refused or can't be got, it forgets the answer and asks again at the next read. If the question
+  itself gets no answer, the read goes out without a lease, and the gate decides. After the question comes one empty round trip: a
+  server with `MaxSessions 1` otherwise refuses the read's own session (measured: 94 of 150; with it 0 of 600).
+- **Cache:** in memory only, per address, host key and account. Two servers can have the same host key, and only one of them the
+  lease on. The fingerprint comes from the handshake.
 - **Renewal on demand, no background job:** before a read, if the lease is older than one minute, the client asks for a new one.
-  No answer within 3 seconds, or "busy": it uses the old one while it is good, and waits a minute before it asks again. **A
-  refusal drops the old lease at once.**
-- **Parallel commands** on one server wait for one shared request.
+  No answer within 3 seconds, or "busy": it uses the old one while it is good, and waits a minute before it asks again. Without
+  an old one, the read fails after these 3 seconds. **A refusal drops the old lease at once.**
+- **Parallel commands** on one server wait for one shared request. If the signer doesn't answer it, they fail with it; after a refusal the next one in line asks again.
 - **Batches:** a read step that gets no lease, or that the gate refuses for its lease, counts as "not started", as for the read jail
-  today (`src/mcp/jobplan/outcome.go:215`). That ends the batch, so a write never runs without the look before it.
+  today (`src/mcp/jobplan/outcome.go:215`). That ends the batch, so a write never runs without the look before it. A batch of
+  reads alone ends there too. The SSH client returns both cases as one error, so a small output limit can't hide the refusal.
 - **A read that outlives its lease is ended by the gate** at `exp`: `gate: read stopped: its lease ended; run long jobs as an
   approved write into a file and read that`. Its output so far arrives. The client doesn't repeat it. While the signer answers,
   a read gets at least about 14 minutes. Without this rule a revoked machine keeps an open `journalctl -f` for good.
@@ -267,18 +271,22 @@ In `src/mcp/ssh` (one client for the MCP, the executor and the CLI), with one ne
   The exit code is 77. Without the jail, `tail -f x & true` writes on after its shell has ended, and Go then no longer watches the
   time limit, so the executor ends that process group itself (`src/gate/executor.go`).
 
-**Texts for the agent:** one new class, `read_lease_unavailable`, with "tell the user" as the step.
+**Texts for the agent:** one new class, `read_lease_unavailable`, with "tell the user" as the step. The client's texts are fixed and
+say "this server", because they are also stored as the annotation of a batch step (at most 256 characters, no `<` or `>`).
 
 | Cause | Text |
 |---|---|
-| Signer unreachable | Reads on `web-1` need a lease, and the signer does not answer. Writes are off too. |
+| Signer unreachable | This server wants one for each read, and the signer does not answer. Writes are off too. |
+| Login not allowed at the signer's socket | This login may not use the signer's socket: the user must add it to the group sshgatesigner. |
+| Signer too old | The signer is too old to give one and must be updated. |
 | Machine revoked | The signer no longer accepts this machine. (Needs one mapping: today a forwarding daemon turns that answer into "unavailable", `daemon_approvals.go:703`. For this request it becomes `not_found`.) |
 | Reads stopped | The user stopped reads at the signer. |
-| Not on the list | `web-1` is not on the signer's list: ask the user to run `sshgate servers enroll web-1`. |
-| Refused by the gate | The gate's own text (clock, other account, other key, "issued before the last revoke: run it again"). |
+| Not on the list | This server is not on the signer's list: ask the user to run `sshgate servers enroll` with its name. |
+| Any other refusal | The signer refused to give one; its log says why. |
+| Refused by the gate | "Run it once more", and the gate's own text (clock, other account, other key, "issued before the last revoke: run it again"). |
 
 Each refusal by the gate starts with `read lease refused: ` (`sigwire.GateDenyLease`), and the client knows it by that. Every text for
-the agent ends with: "Do not try to get around it, and do not turn the lease off."
+the agent ends with: "Tell the user. Do not try to get around it, and do not turn the lease off."
 
 ## 10. What a lease does not protect against (question 9)
 

@@ -32,7 +32,7 @@ var stepKinds = []jobplan.StepKind{jobplan.UnsignedRead, jobplan.SignedWrite, jo
 func TestOutcomeDrift_EveryJobplanClassIsAToolClass(t *testing.T) {
 	t.Parallel()
 	errs := []error{nil, errors.New("transport"), &gatessh.PhasedError{Class: "failed_not_started"},
-		&gatessh.PhasedError{Class: "guard_refused"}, &gatessh.PhasedError{Class: "indeterminate"}}
+		gatessh.LeaseError(errors.New("down")), &gatessh.PhasedError{Class: "guard_refused"}, &gatessh.PhasedError{Class: "indeterminate"}}
 	stderrs := []string{"", "gate: something else\n", "gate: signature expired\n", "gate: " + sigwire.GateDenyUnknownKid + "\n", "gate: " + sigwire.GateDenyAccount + "\n", gateReadJailMarker + "\n", gateReadJailMarker + ": the jail failed after the read may have started\n"}
 	seen := map[string]bool{}
 	for _, kind := range stepKinds {
@@ -51,7 +51,7 @@ func TestOutcomeDrift_EveryJobplanClassIsAToolClass(t *testing.T) {
 	}
 	delete(seen, "")
 	for _, class := range []string{VerdictBadSignature, VerdictMissingSignature, VerdictReadJailUnavailable,
-		VerdictExpiredUnexecuted, VerdictExecutionIndeterminate, VerdictSignerKeyNotAccepted, VerdictAccountMismatch} {
+		VerdictExpiredUnexecuted, VerdictExecutionIndeterminate, VerdictSignerKeyNotAccepted, VerdictAccountMismatch, VerdictReadLeaseUnavailable} {
 		if !seen[class] {
 			t.Errorf("jobplan never names %q; the tools' switch on it is dead", class)
 		}

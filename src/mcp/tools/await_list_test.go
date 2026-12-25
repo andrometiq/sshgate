@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/executorwire"
 	"github.com/karthikeyan5/sshgate/src/mcp/execclient"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
+	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 )
 
@@ -235,6 +237,31 @@ func TestAwaitApprovalsAnnotationsAndReadJailRemediation(t *testing.T) {
 	}
 	if app.mutatedCalls != 0 {
 		t.Fatalf("await_approvals performed %d mutating signer calls; want 0", app.mutatedCalls)
+	}
+}
+
+// A read step without a lease ends an async batch with the same class as run_batch.
+func TestAwaitApprovalsReadLease(t *testing.T) {
+	t.Parallel()
+	var phased *gatessh.PhasedError
+	if !errors.As(gatessh.LeaseError(errors.New("no signer")), &phased) {
+		t.Fatal("LeaseError is no PhasedError")
+	}
+	ex := &fakeExecutor{awaitFn: func([]string, int) (executorwire.Response, error) {
+		return executorwire.Response{ProtoVersion: executorwire.Proto, Kind: executorwire.KindAwait, OK: true, Items: []executorwire.Item{{RequestID: awaitID1, Job: &executorwire.Job{
+			RequestID: awaitID1, ExecutionStatus: ap.JobFinal, Class: ap.ClassFailed, Steps: []ap.StepStatus{ap.StepFailedNotStarted, ap.StepNotRun},
+			Results: []ap.StepResult{{Status: ap.StepFailedNotStarted, StdoutSHA256: emptySHA(), StderrSHA256: emptySHA(), Annotation: phased.Detail}},
+		}}}}, nil
+	}}
+	r, _, _ := newAsyncRunner(t, ex, false)
+	r.Approvals = newFakeAsyncApprovals()
+	out, err := r.AwaitApprovals(context.Background(), tools.AwaitApprovalsInput{RequestIDs: []string{awaitID1}})
+	if err != nil || len(out.Items) != 1 || len(out.Items[0].Results) != 1 {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	item := out.Items[0]
+	if item.Denial == nil || item.Denial.VerdictClass != tools.VerdictReadLeaseUnavailable || item.Results[0].Remediation != gatessh.ReadLeaseAdvice {
+		t.Errorf("denial %+v, remediation %q", item.Denial, item.Results[0].Remediation)
 	}
 }
 

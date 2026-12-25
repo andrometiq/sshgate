@@ -35,6 +35,9 @@ func TestBuildServer_WiresPhasedRunnerOnSSHClient(t *testing.T) {
 	if !ok || phased == nil || any(phased) != any(srv.Runner.SSH) {
 		t.Fatalf("Runner.Phased = %#v; want the *ssh.Client wired as Runner.SSH", srv.Runner.Phased)
 	}
+	if phased.Lease == nil {
+		t.Error("the SSH client has no way to ask for a read lease")
+	}
 }
 
 // The coordinators log through the server's logger, so an operator can see
