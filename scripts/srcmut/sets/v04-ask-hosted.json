@@ -1,0 +1,248 @@
+[
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-room-not-asked",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "if err := ap.AskRoom(own, now); err != nil {",
+    "new": "if err := ap.AskRoom(own, now); false {",
+    "red": [
+      {
+        "test": "TestHostedAskRoom",
+        "markers": [
+          "ask-over-the-limit"
+        ]
+      },
+      {
+        "test": "TestHostedAskRoomInside",
+        "markers": [
+          "ask-over-the-limit"
+        ]
+      },
+      {
+        "test": "TestHostedAsksAtOnce",
+        "markers": [
+          "ask-over-the-limit"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-room-asked-outside-the-transaction",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "\tafter, _, err = e.transact(ctx, key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {\n\t\tif err := e.checkCaller(ctx, tx); err != nil {\n\t\t\treturn nil, ap.Inputs{}, err\n\t\t}\n\t\tcommand := ap.Submit{Draft: draft, Allowance: ap.HostedSkew}\n\t\tif before != nil {\n\t\t\tvar err error\n\t\t\tif ask != nil {\n\t\t\t\tcommand.Draft, err = e.askAgain(ctx, tx, *before, *ask)\n\t\t\t}\n\t\t\treturn command, ap.Inputs{}, err\n\t\t}\n\t\tif err := ap.CheckSubmitWindow(now.Wall, draft.SubmitNotAfter, ap.HostedSkew); err != nil {\n\t\t\treturn nil, ap.Inputs{}, err\n\t\t}\n\t\tif err := e.admit(ctx, tx, client); err != nil {\n\t\t\treturn nil, ap.Inputs{}, err\n\t\t}\n\t\tlist, _, err := e.config.Store.ServerList(ctx, tx)\n\t\tif err != nil {\n\t\t\treturn nil, ap.Inputs{}, approvalTransactionError(err)\n\t\t}\n\t\tif ask != nil {\n\t\t\tif draft, err = serverlist.AskDraft(list, *ask); err != nil {\n\t\t\t\treturn nil, ap.Inputs{}, err\n\t\t\t}\n\t\t\t// An hour is longer than AskRoom looks back.\n\t\t\town, err := e.config.Store.OpenOrSinceV2(ctx, tx, client, sub, now.Wall.Add(-time.Hour))\n\t\t\tif err != nil {\n\t\t\t\treturn nil, ap.Inputs{}, approvalTransactionError(err)\n\t\t\t}\n",
+    "new": "\tvar own []ap.R1\n\trows, _ := e.config.Store.ListV2(ctx, client, sub, nil, 256)\n\tfor _, row := range rows {\n\t\town = append(own, row.Record)\n\t}\n\tafter, _, err = e.transact(ctx, key, func(tx *sql.Tx, before *ap.R1, now ap.Now) (ap.Command, ap.Inputs, error) {\n\t\tif err := e.checkCaller(ctx, tx); err != nil {\n\t\t\treturn nil, ap.Inputs{}, err\n\t\t}\n\t\tcommand := ap.Submit{Draft: draft, Allowance: ap.HostedSkew}\n\t\tif before != nil {\n\t\t\tvar err error\n\t\t\tif ask != nil {\n\t\t\t\tcommand.Draft, err = e.askAgain(ctx, tx, *before, *ask)\n\t\t\t}\n\t\t\treturn command, ap.Inputs{}, err\n\t\t}\n\t\tif err := ap.CheckSubmitWindow(now.Wall, draft.SubmitNotAfter, ap.HostedSkew); err != nil {\n\t\t\treturn nil, ap.Inputs{}, err\n\t\t}\n\t\tif err := e.admit(ctx, tx, client); err != nil {\n\t\t\treturn nil, ap.Inputs{}, err\n\t\t}\n\t\tlist, _, err := e.config.Store.ServerList(ctx, tx)\n\t\tif err != nil {\n\t\t\treturn nil, ap.Inputs{}, approvalTransactionError(err)\n\t\t}\n\t\tif ask != nil {\n\t\t\tif draft, err = serverlist.AskDraft(list, *ask); err != nil {\n\t\t\t\treturn nil, ap.Inputs{}, err\n\t\t\t}\n\t\t\t// An hour is longer than AskRoom looks back.\n",
+    "red": [
+      {
+        "test": "TestHostedAskRoomInside",
+        "markers": [
+          "ask-over-the-limit"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAskRoom"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-room-without-older-waiting-ones",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/server_list.go",
+    "old": "\t\topenPendingV2SQL + ` AND client_id=? AND sub_principal=? AND created_at<?`,\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestHostedAskRoom",
+        "markers": [
+          "ask-over-the-limit"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAskRoomInside"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-room-without-older-approved-ones",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/server_list.go",
+    "old": "\t\topenLiveV2SQL + ` AND client_id=? AND sub_principal=? AND created_at<?`,\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestHostedAskRoom",
+        "markers": [
+          "ask-over-the-limit"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAskRoomInside"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-list-not-in-force",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "serverlist.AskDraft(list, *ask)",
+    "new": "serverlist.AskDraft(serverlist.List{On: true, Entries: list.Entries}, *ask)",
+    "red": [
+      {
+        "test": "TestHostedAskRefusals/list_off",
+        "markers": [
+          "ask-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAskRefusals/unknown_name"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-sent-again-judged-by-the-list-of-now",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "if rec.Payload == nil {\n\t\tlist, _, err",
+    "new": "if true {\n\t\tlist, _, err",
+    "red": [
+      {
+        "test": "TestHostedAsk",
+        "markers": [
+          "ask-again-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAskRefusals/unknown_name"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-refusal-not-audited",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "\te.auditRefused(ctx, client, ask.RequestID, ap.KindCommandJob, err)\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestHostedAskRefusals/read-only",
+        "markers": [
+          "ask-refusal-not-audited"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAskRefusals/late"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-canceled-without-its-ticket",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "return ap.CancelAsk{Token: token}, ",
+    "new": "return ap.Revoke{By: ap.DecidedByRequester}, ",
+    "red": [
+      {
+        "test": "TestHostedCancelAsk",
+        "markers": [
+          "ask-canceled-without-its-ticket"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAskRoomInside"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-cancel-from-a-shut-out-machine",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_engine.go",
+    "old": "return ap.CancelAsk{Token: token}, ap.Inputs{}, e.checkCaller(ctx, tx)",
+    "new": "return ap.CancelAsk{Token: token}, ap.Inputs{}, nil",
+    "red": [
+      {
+        "test": "TestCallerCheckedInside/cancel_revoked",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      },
+      {
+        "test": "TestCallerCheckedInside/cancel_rotated",
+        "markers": [
+          "shut-out-caller-answered"
+        ]
+      }
+    ],
+    "green": [
+      "TestCallerCheckedInside/ask_revoked"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-stored-without-its-login",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_handlers.go",
+    "old": "engine.Ask(r.Context(), client, body.RequesterSub, ",
+    "new": "engine.Ask(r.Context(), client, \"\", ",
+    "red": [
+      {
+        "test": "TestHostedAskOwners",
+        "markers": [
+          "ask-of-another-login"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-cancel-without-its-login",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_handlers.go",
+    "old": "\t\tkey.SubPrincipal = body.RequesterSub\n\t\ttoken, _ := hex.DecodeString(body.ClaimToken)\n\t\task, cancelErr",
+    "new": "\t\ttoken, _ := hex.DecodeString(body.ClaimToken)\n\t\task, cancelErr",
+    "red": [
+      {
+        "test": "TestHostedAskOwners",
+        "markers": [
+          "ask-lost-by-its-login"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedCancelAsk"
+    ]
+  },
+  {
+    "id": "P-ASK-HOSTED",
+    "name": "ask-hosted-shown-in-the-older-list",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_handlers.go",
+    "old": " && s.Coordinator != ap.CoordinatorAgent",
+    "new": "",
+    "red": [
+      {
+        "test": "TestHostedAskAndOlderKinds",
+        "markers": [
+          "ask-in-the-older-list"
+        ]
+      }
+    ],
+    "green": [
+      "TestHostedListOmitsEnrollments"
+    ]
+  }
+]
