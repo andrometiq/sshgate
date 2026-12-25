@@ -10,6 +10,30 @@ lines omit dates; tagged releases carry ISO dates.
 
 ## [Unreleased]
 
+### Security
+
+- **Many commands that write were classified as reads and ran without approval
+  on hosts without the kernel read jail.** An audit of every rule in
+  `src/classify` found the same mistake in most of them: they searched for
+  dangerous words and missed other spellings. Examples: `curl -sSLo FILE URL`,
+  `curl -sXPOST URL`, `git --namespace log clean -fdx`, `sed '1!w FILE'`,
+  `watch ls ';' CMD`, `GREP=CMD zgrep`, and a quote in a shell comment that hid
+  the next line. Rules now list what is harmless and refuse the rest. See
+  `docs/security-readonly-bypass.md`. The gate on each server has to be updated
+  to get the fix.
+
+### Changed
+
+- Some reads need approval now: shell syntax the classifier does not read
+  (here-documents, `$'..'`, less common `${..}` forms); a variable (other than
+  `$HOME`, `$USER` and a few more) or a `{a,b}` list in an argument of a command
+  that has rules; an environment prefix that is not on the short list of
+  harmless names (`LANG`, `LC_*`, `TZ`, ...); `htop`; and `curl` with an option
+  or URL scheme that is not on its list.
+- Some reads no longer need approval: `curl -s -o /dev/null -w '%{http_code}'`,
+  `git -C DIR status`, `kubectl -n NAME get`, `docker compose -f FILE ps`,
+  `systemctl -n 50 status`, `uniq < FILE`.
+
 ## [0.2.0] - 2026-12-19
 
 First tagged release and the "daily-usable" v0.2 milestone, shipping work item 1

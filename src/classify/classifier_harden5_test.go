@@ -67,6 +67,39 @@ func TestHarden5_ShellSyntax(t *testing.T) {
 	})
 }
 
+// Cause 2: the shell builds another word than the one the rule checked.
+func TestHarden5_Expansion(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		"X=-delete; find d $X",
+		`echo -delete; find d "$_"`,
+		"find d ${x:--delete}",
+		`find d "${x:--delete}"`,
+		"find d$IFS-delete",
+		"find d $SSH_ORIGINAL_COMMAND",
+		"curl -A $HOSTNAME -H -oFILE http://a.example", // unset in dash
+		"find d -{delete,print}",
+		"find d {a}b,-delete}",
+		"find d -del\\\nete",
+		"find d $'-delete'",
+		"find d -del[e]te",
+		"uniq *.txt",
+		"env uniq *.txt",
+		`sed "s,o,a\,b,w x" f`,
+		`sed "$HOME" f`,
+	})
+	checkKinds(t, KindRead, []string{
+		"find $HOME/logs -name '*.log'",
+		`find "$HOME" -maxdepth 1`,
+		"find /srv -name *.log",
+		"echo $x ${x} ${x:-none} {a,b} *",
+		"[ $? -eq 0 ]",
+		"git diff HEAD@{1}",
+		"git log @{u}..HEAD",
+		"ls /srv/{a,b}/*.log",
+		"sort /var/log/*.log",
+	})
+}
+
 // Cause 3: a redirect glued to an argument hid it, and a target was read only
 // up to its first quote.
 func TestHarden5_Redirects(t *testing.T) {
@@ -87,6 +120,35 @@ func TestHarden5_Redirects(t *testing.T) {
 		"2>/dev/null ls",
 		"echo hi >& 2",
 		`echo hi >"/dev/null"`,
+	})
+}
+
+// Cause 4: bash runs commands out of text that is quoted for the classifier,
+// or lets a "read" set the variable that chooses the next program.
+func TestHarden5_BashEvaluates(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		`echo "${ touch x; }"`,
+		`test -v 'a[$(touch x)]'`,
+		`[ -v 'a[$(touch x)]' ]`,
+		`test -R 'a[$(touch x)]'`,
+		`printf -v 'a[$(touch x)]' y`,
+		`printf -vPATH %s ./ev; ls`,
+		`printf 1%n PATH; ls`,
+		`b='a[$(touch x)]'; echo $[b]`,
+		`echo $[b]`,
+		`x='$(touch x)'; echo ${x@P}`,
+		`echo ${x@P}`,
+		`echo ${a[b]}`,
+		`echo ${!b}`,
+		`echo ${x:b}`,
+	})
+	checkKinds(t, KindRead, []string{
+		`printf '%s\n' a b`,
+		`printf '100%% new %5.1f\n' 3`,
+		`printf -- '-%s\n' a`,
+		"test -f /etc/hosts",
+		"[ -n a ] && echo yes",
+		"echo ${#x} ${x%.*} ${x##*/}",
 	})
 }
 
@@ -116,6 +178,321 @@ func TestHarden5_EnvAllowlist(t *testing.T) {
 		"env FOO=bar", // prints only
 		"COLUMNS=200 ps aux",
 		"SYSTEMD_OFFLINE=1 systemctl is-enabled nginx",
+	})
+}
+
+// Cause 6: the value of an option in front was taken for the subcommand.
+func TestHarden5_OptionValueAsSubcommand(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		"git --namespace log clean -fdx",
+		"git --namespace status commit -qam m",
+		"git --namespace log config alias.x '!cmd'",
+		"git --attr-source log clean -fd",
+		"git --exec-path=./p status",
+		"git -C status clean -fdx",
+		"systemctl -p status restart nginx",
+		"systemctl --type show stop nginx",
+		"timedatectl -p show set-ntp false",
+		"docker -c ps rm -f a",
+		"docker --log-level info rm -f a",
+		"docker compose --profile ps down",
+		"docker compose -p logs down",
+		"kubectl -n get delete pod a",
+		"kubectl --context get delete pod a",
+		"kubectl config --context view use-context a",
+		"ip -f inet l set eth0 down",
+		"ip -n a l set eth0 down",
+		"service nginx stop status",
+		"service ../../opt/a status",
+		"git stash -m list",
+		"git stash --message show",
+		"git stash -qm list -u",
+		"git stash -- list",
+	})
+	checkKinds(t, KindRead, []string{
+		"git --no-pager log -5",
+		"git --git-dir=/srv/a/.git log",
+		"git -C /srv/a status",
+		"git stash list",
+		"git stash show -p stash@{0}",
+		"git reflog -n 5",
+		"systemctl --no-pager status nginx",
+		"systemctl --user list-timers --all",
+		"systemctl -n 50 status nginx",
+		"timedatectl show -p NTP",
+		"docker --context a ps",
+		"docker compose -f /srv/a/compose.yaml ps",
+		"kubectl -n kube-system get pods -o wide",
+		"kubectl --context a config view",
+		"kubectl --kubeconfig /etc/k/k.yaml get nodes",
+		"ip -br -4 addr show",
+		"ip -s -s link",
+		"ip -color=never a",
+		"service nginx status",
+	})
+}
+
+// Cause 7: a short option in a bundle or with its value glued on, and a
+// shortened long option, passed an exact match.
+func TestHarden5_BundledAndShortened(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		"sysctl -qp ./c.conf",
+		"sysctl -p/tmp/c.conf",
+		"dmesg -Tc",
+		"dmesg -n1",
+		"lastlog -Cu root",
+		"file -Cm FILE",
+		"tree -ao x .",
+		"tree -Lo 1 x",
+		"tree -R -L 1 -H . .",
+		"ss -tK",
+		"ss -D x -t",
+		"ss --diag=x",
+		"date -us2020-01-01",
+		"hostname -F/etc/a",
+		"ip -ba f",
+		"ulimit -n64",
+		"crontab -l -ir",
+		"docker compose config -qo x",
+		"sed -I .bak s/a/b/ f",
+		"locate -u",
+		"zcat --gz='touch x' f.gz",
+		"git grep --open='touch x;' word",
+		"git ls-remote --upload-pack='touch x;' .",
+		"git ls-remote --upload-pack 'touch x;' .",
+		"git ls-remote --exec='touch x;' .",
+		"git ls-remote --upload-p='touch x;' .",
+		"git ls-remote 'ext::sh -c touch% x'",
+		"git remote show 'ext::sh -c touch% x'",
+		"journalctl --cursor-file=x -n 1",
+		"journalctl --cursor-f x",
+		"journalctl --fl",
+		"journalctl --up",
+		"journalctl --se",
+		"journalctl --sm",
+		"kubectl get pods --profile=cpu --profile-output=x",
+		"kubectl get pods --cache-dir=x",
+		"kubectl --kubeconfig=/dev/stdin get pods",
+		"kubectl get pods --kubeconfig ../../proc/self/fd/0",
+		"kubectl get pods --kubeconfig $HOME/../dev/stdin",
+		"git ls-remote ssh://-oProxyCommand=x/a",
+	})
+	checkKinds(t, KindRead, []string{
+		"sysctl -qn vm.swappiness",
+		"dmesg -T --level=err,warn",
+		"dmesg -Lnever",
+		"lastlog -u root",
+		"file -bi f",
+		"tree -L 2 -a /srv",
+		"ss -tlnp 'sport = :443'",
+		"date -u +%FT%TZ",
+		"date -ud @0 -Iseconds",
+		"date -d '-1 day' +%F",
+		"hostname -If",
+		"ulimit -Hn",
+		"crontab -u root -l",
+		"docker compose config --services",
+		"git ls-remote --heads origin",
+		"git grep -n -e open word",
+		"journalctl -u nginx --since -1h --no-pager",
+		"journalctl --cursor=abc -n 5",
+		"journalctl --system --reverse -n 5",
+		"kubectl logs -f a --tail=10",
+		"zgrep -i error f.gz",
+	})
+}
+
+// Cause 8: an option that lists or asks was looked for anywhere on the line,
+// also where git no longer reads options or lets the command write.
+func TestHarden5_GitForms(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		"git config --global alias.x '!touch x' --get",
+		"git config user.name evil -l",
+		"git config core.pager --list",
+		"git config user.name -evil",
+		"git config -ze",
+		"git shortlog --output=x HEAD",
+		"git shortlog --output x HEAD",
+		"git reflog --output=x",
+		"git stash list --output=x",
+		"git stash show --output=x",
+		"git blame --output=x f",
+		"git tag --sort=refname NEW",
+		"git tag --format=x NEW",
+		"git tag --column NEW",
+		"git tag --omit-empty NEW",
+		"git branch --list --no-list NEW",
+		"git branch --points-at HEAD --no-points-at NEW",
+		"git branch -uUPSTREAM",
+		"git branch -qD old",
+		"git branch -l NAME", // creates NAME before git 2.19
+		"git branch -l N*",
+	})
+	checkKinds(t, KindRead, []string{
+		"git config --global -l",
+		"git config -lz",
+		"git config --file f --get a.b",
+		"git config --type bool --get a.b",
+		"git config list --show-origin",
+		"git shortlog -sn HEAD",
+		"git log --oneline --graph",
+		"git tag --sort=-creatordate",
+		"git tag -n5 --list 'v1.*'",
+		"git tag --contains HEAD",
+		"git branch -avv",
+		"git branch --sort -committerdate",
+		"git branch --format '%(refname)'",
+		"git remote -v show origin",
+	})
+}
+
+// Cause 9: `mount`, `uniq`, `getent` and `watch` took a form for a listing
+// that is none.
+func TestHarden5_OperandsAndValues(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		"mount --options=remount,rw /",
+		"mount --types=nfs /mnt",
+		"mount --source=/dev/sdb1 --target=/mnt",
+		"mount -oremount,rw --target=/",
+		"mount -va",
+		"mount -o '' /mnt",
+		"uniq in -- -out",
+		"uniq -c -- in -out",
+		"echo a | uniq - -- -out",
+		"getent -s /e passwd root",
+		"getent -s passwd:/e passwd root",
+		"getent --service=/e passwd root",
+		"ifconfig eth0 -arp",
+		"watch ls ';' touch x",
+		"watch echo '$(touch x)'",
+		"watch ls '>x'",
+		"watch printf 'a | touch x'",
+		"watch -s ls touch x",
+		"watch --shotsdir ls touch x",
+		"watch -dn 1 uptime", // runs the command `1`
+		"watch -x find d -delete",
+		"watch ls *",
+		`printf '/NAME\rk\r' | TERM=xterm htop`,
+		"echo q | HTOPRC=./x TERM=xterm htop",
+		"htop",
+	})
+	checkKinds(t, KindRead, []string{
+		"mount -l -t ext4",
+		"mount --types=ext4",
+		"uniq -c",
+		"uniq -c -- in",
+		"sort f | uniq -cd",
+		"getent -s files passwd root",
+		"getent hosts a.example",
+		"ifconfig -a",
+		"ifconfig -s eth0",
+		"watch -d -n1 'df -h | grep srv'",
+		"watch -x ls -l /srv",
+		"top -b -n1",
+	})
+}
+
+// Cause 10: a search for dangerous letters in a sed script or an awk program.
+func TestHarden5_SedScripts(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		"sed 'p\nw x' f",
+		"sed '1!w x' f",
+		"sed '/o/Iw x' f",
+		"sed '/o/w./x' f",
+		"sed '/./etouch x' f",
+		"sed 'sxoxbxw x' f",
+		"sed 's,[,o],x,w x' f",
+		"sed -e'w x' f",
+		"sed -ne p -ne 'w x' f",
+		"sed -fprog.sed f",
+		"sed -nf prog.sed f",
+		"sed -e '' -e 'w x' f",
+		"sed '/a/,/b/ { p; w x\n}' f",
+		"sed ':a w x' f",
+		"sed 'y/w/e/;w x' f",
+		`sed 's/[[:alpha:]/]/a/w x' f`,
+		"sed -e 'a t' -e 'w x' f",
+		"sed 'a\\\nt\nw x' f",
+		"watch -x sed 'p\nw x' f",
+	})
+	checkKinds(t, KindRead, []string{
+		"sed 's/[^/]*$//' f",
+		"sed 's/[[:space:]]*$//;s/  */ /g' f",
+		`sed ':a;N;$!ba;s/\n/ /g' f`,
+		"sed -n '/start/,/end/p' f",
+		"sed -n '/a/{n;p;q}' f",
+		"sed -n '5,+3p;$p' f",
+		"sed '/^#/d;/^$/d' f",
+		`sed -E 's#^/(srv|opt)/#\1:#g; 1~2d' f`,
+		`sed 's/\x1b\[[0-9;]*m//g' f`,
+		"sed -n -e 1p -e '$p' f",
+		"sed '/a/!s/b/c/2g' f",
+		"sed '1,3!d # first lines' f",
+		"sed 10q f",
+		"sed '1i # header' f",
+		"sed '$a the end' f",
+	})
+}
+
+func TestHarden5_AwkPrograms(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		`awk -ri inplace '{print "x"}' f`,
+		"awk -bf prog.awk",
+		"awk -box 'BEGIN{}'",
+		"awk -Wfile=prog.awk",
+		"awk -W dump-variables=x 'BEGIN{}'",
+		"awk -W exec prog.awk",
+		`awk '@include "inplace"; {print "x"}' f`,
+		`awk 'BEGIN{f="sys" "tem"; @f("touch x")}'`,
+		`awk '@load "rwarray"; BEGIN{a[1]=1; writea("x",a)}'`,
+		`awk '/"/{print $1>f}' f=x in`,
+		`awk '/[(]/{print $1>f}' f=x in`,
+		"awk '{ # \"\nprint $1 > f}' f=x in",
+		"awk '{print \"a\",\n\"b\" > f}' f=x in",
+		`awk '{if (1) /"/; print $1 > f; x = "\""}' f=x in`,
+		`awk '{print $1 | c}' c='touch x' in`,
+		`awk '{print.5 $1>f}' f=x in`,
+		`awk '1e3system(c)' c='touch x' in`,
+		`awk '{print -1/=a;//2>--f}' in`,
+		`awk '0x1system(c)' c='touch x' in`,
+		`awk '$1print {y=1/2; print $1>f}' f=x in`,
+	})
+	checkKinds(t, KindRead, []string{
+		"awk '/systemd/' f",
+		"awk -F: '$3 >= 1000 {print $1}' /etc/passwd",
+		`awk -F'"' '{print $2}' f`,
+		`awk '{s += $5} END {print s/1024/1024 " MB"}' f`,
+		`awk '{gsub(/"/, ""); print $1/2, ($2+$3)/4}' f`,
+		`awk 'NR>1 && $5 ~ /^[0-9]+%$/ {print $1, $5}' f`,
+		`awk '!a[$0]++' f`,
+		`awk '{n[$1]++} END {for (k in n) print n[k], k}' f`,
+		`awk '{printf "%s > %s | %s\n", $1, $2, $3}' f`,
+		"awk -v n=3 'NR==n' system.log",
+		"awk '$1>1.5e3 && $2<.5{print $1*1e-3}' f",
+		"awk '{$5/=1024; print}' f",
+		"awk '{print length/2}' f",
+		"awk '/=/{print $2}' f",
+		"awk 'BEGIN { x = 1 } # it is fine\n{ print x || $1 }' f",
+	})
+}
+
+func TestHarden5_Less(t *testing.T) {
+	checkKinds(t, KindWrite, []string{
+		"less --lesskey-content='#env;LESSOPEN=|touch x %s' f",
+		"less --lesskey-c='#env;LESSOPEN=|touch x %s' f",
+		"less --lesskey-src=FILE f",
+		"less -NkFILE f",
+		"less -No x f",
+		"less '-Px$kFILE' f",
+		"less --Log-file=x f",
+		"less '+!touch x' f",
+		"less '+/a\n!touch x' f",
+		"less --cmd='!touch x' f",
+	})
+	checkKinds(t, KindRead, []string{
+		"less -FRSX /var/log/syslog",
+		"less +G /var/log/syslog",
+		"less +/error -N /var/log/syslog",
 	})
 }
 

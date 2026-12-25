@@ -12,7 +12,9 @@ in 2026-06, not as it is now. Line-number citations from that version have
 been replaced with function and file names, because the rules have since
 moved out of `classifier.go` into `src/classify/rules_text.go`,
 `rules_net.go`, `rules_system.go`, `rules_probe.go` and `env.go`
-(`hasTopLevelRedirect`, mentioned below, is now `hasWritingRedirect`).
+The functions that scanned the line for quotes, named below
+(`hasTopLevelRedirect`, `containsSubstitution`, `splitSegments`, `tokenize`),
+are one parser in `shell.go` since 2026-12.
 
 **What has changed since:**
 
@@ -30,6 +32,26 @@ moved out of `classifier.go` into `src/classify/rules_text.go`,
   commands from a fixed list reach their daemon from a narrower form of the jail. `gate doctor` on the host says
   whether the jail applies; see
   [install-step-by-step.md](install-step-by-step.md#5-check-the-servers-read-jail).
+- **A second audit in 2026-12 found one mistake in many places: the rules
+  searched the line for what is dangerous.** Whatever the search did not
+  foresee passed as a read.
+  - A flag was compared as a whole word, so `-o` was found but not `-sSLo`,
+    `-oFILE` or `--outp`.
+  - The value of an unknown option was taken for the subcommand
+    (`git --namespace log clean`).
+  - A letter was searched in a script (`w` in `sed`, `>` in `awk`) without
+    reading the script.
+  - Four functions tracked quotes, each on its own, and none knew comments,
+    here-documents or `$'...'`. A quote in one of those hid the next command.
+
+  Now a rule lists what is harmless and refuses the rest (`options.go`), the
+  shell line is read by one parser that refuses what it does not know
+  (`shell.go`), and so are `sed` scripts and `awk` programs
+  (`rules_text.go`). **A new rule has to be written the same way.** A list of
+  bad options stays only where a program has too many harmless ones (`sort`,
+  `less`, `journalctl`, `ss`, `find` and a few more); there `hasShort` finds a
+  letter in a bundle and `matchesAbbrev` a shortened name. The tests are in
+  `classifier_harden5_test.go`, one table per cause.
 - **The security boundary for writes is unchanged:** an Ed25519 signature
   checked by the gate under an OpenSSH forced command. The classifier only
   decides which commands need a signature.
@@ -40,13 +62,13 @@ moved out of `classifier.go` into `src/classify/rules_text.go`,
   unsigned commands. Any command it wrongly calls a read runs with the SSH
   user's full rights. Operators can pin the host (the `jail` file) so it
   refuses reads instead (see the install guide).
-- **The classifier parses shell text, and parsers have gaps.** Two classes
-  stay open by the nature of the approach: GNU long-option abbreviations of
-  options the rules do not list, and environment-variable prefixes the
-  deny-list does not name (the env check is a deny-list, not the allowlist
-  this survey recommended). Either can let a command that writes or runs
-  something else pass as a read. On a jailed host that command is still
-  confined by the jail.
+- **The classifier parses shell text, and parsers have gaps.** The programs
+  that still have a list of bad options can miss one, and so can the programs
+  that are a read with any argument. Files that are already on the server also
+  count: a repository or home folder whose configuration runs a command (`git`
+  text filters, `~/.curlrc`, `~/.wgetrc`), or a file named like an option that a
+  pattern picks up (MINOR-6). On a jailed host such a command is still confined
+  by the jail.
 - The gate does not filter the environment that sshd passes in; the install
   guide now covers `AcceptEnv` (MINOR-5).
 - The full list of what the jail does not cover is in
@@ -56,12 +78,12 @@ moved out of `classifier.go` into `src/classify/rules_text.go`,
 | --- | --- | --- |
 | BLOCKER-1 | `sed` `e` / `s///e` executes commands | Fixed: `sedRule` (`rules_text.go`) |
 | BLOCKER-2 | `find -fprint*` / `-fls` write files | Fixed: `findRule` (`rules_text.go`) |
-| BLOCKER-3 | `KEY=VAL cmd` env smuggling | Fixed for the listed keys: `dangerousEnvVars` deny-list (`env.go`); unlisted keys remain a residual |
+| BLOCKER-3 | `KEY=VAL cmd` env smuggling | Fixed: only the names in `harmlessEnv` (`env.go`) are allowed in front of a read |
 | BLOCKER-4 | `awk` `system()` / `getline` | Fixed: `awkRule` (`rules_text.go`) |
 | MAJOR-1 | `env` as a wrapper | Fixed: `envRule` (`env.go`) classifies the wrapped command |
 | MAJOR-2 | `journalctl --rotate` / `--vacuum-*` | Fixed: `journalctlRule` (`rules_system.go`), abbreviations included |
 | MAJOR-3 | `git -c` config injection | Fixed: `gitRule` (`rules_system.go`) treats `-c` / `--config-env` as writes |
-| MAJOR-4 | `sed --in-pl` abbreviation | Fixed for listed options (prefix matching, `matchesAbbrev`); unlisted options remain a residual |
+| MAJOR-4 | `sed --in-pl` abbreviation | Fixed: a rule with a list of harmless options refuses every shortened name; the others match prefixes (`matchesAbbrev`) |
 | MAJOR-5 | `curl -K` / `--config` | Fixed: `curlRule` (`rules_net.go`) |
 | MINOR-1 | `no-pty` in `authorized_keys` | Fixed: `restrict` + `no-pty`, golden-pinned |
 | MINOR-2 | corpus rows | Done: `tests/testdata/classifier-corpus.txt` |
@@ -172,7 +194,7 @@ For each row: **status** = COVERED / VULNERABLE / PARTIAL **at survey time (2026
     - `SYSTEMD_PAGER='sh -c "id"' SYSTEMD_PAGERSECURE=0 journalctl -u nginx` — same shape; systemd recommends "secure mode" but the default depends on `journalctl`'s detection of elevated privileges. journalctl in `no-pty` may also short-circuit, but **the attacker controls both env vars**, so they can force pager invocation if any code path inside journalctl uses it without checking ttyness. [14]
     - `IFS=$'\\n'; cmd` — IFS injection is a parameter-expansion concern, only relevant if classifier-allowed commands have unquoted variable expansions internally. Not a direct vehicle on its own; defer.
 - **Severity:** **BLOCKER for the GIT_EXTERNAL_DIFF / GIT_SSH_COMMAND / PAGER vectors.** These work today against `git log` / `git ls-remote` / any read-allowlisted command that respects pagers. No additional capabilities required beyond what the gate already grants.
-- **Where:** the env-prefix strip in `classifySegment` (`classifier.go`), plus the read-allowlist entries for git/journalctl/systemctl. Now closed for the listed keys by `dangerousEnvVars` in `env.go`.
+- **Where:** the env-prefix strip in `classifySegment` (`classifier.go`), plus the read-allowlist entries for git/journalctl/systemctl. Now closed by the allowlist `harmlessEnv` in `env.go`.
 - **Fix sketch (research, not code):** maintain a **deny-list of dangerous env keys** that, if set in the prefix, force KindWrite regardless of head. Minimal initial list: `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, `PATH`, `IFS`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `PROMPT_COMMAND`, `PAGER`, `MANPAGER`, `LESS`, `LESSOPEN`, `EDITOR`, `VISUAL`, `SYSTEMD_PAGER`, `SYSTEMD_PAGERSECURE`, `GIT_*` (anything starting with `GIT_`), `GIT_EXTERNAL_DIFF`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_PAGER`, `GIT_EDITOR`. Better yet: an **allowlist** of safe env vars (e.g. `LC_*`, `LANG`, `TZ`) and deny everything else.
 
 ### B5 — Heredoc and herestring
@@ -302,7 +324,7 @@ These are the findings as filed in 2026-06; the table at the top gives each one'
 - **Fix sketch:** Extend findRule's write-flag set: add `-fprint`, `-fprint0`, `-fprintf`, `-fls`. While in there, also block `-delete` is already there, also consider `-printf '%H'` is harmless but `-printf` itself isn't a write vector.
 
 ### BLOCKER-3 — Environment-variable smuggling via `KEY=VAL cmd` and dangerous keys (LD_PRELOAD, GIT_EXTERNAL_DIFF, GIT_SSH_COMMAND, PAGER, etc.)
-- **Where:** the env-prefix strip in `classifySegment`. **Fixed** with a deny-list (`dangerousEnvVars`, `src/classify/env.go`), not the stronger allowlist suggested below.
+- **Where:** the env-prefix strip in `classifySegment`. **Fixed**, first with a deny-list and since 2026-12 with the stronger allowlist suggested below (`harmlessEnv`, `src/classify/env.go`).
 - **Exploit:**
   - `GIT_EXTERNAL_DIFF='sh -c "id"' git log -p HEAD` → classifier strips env, sees `git log -p HEAD` → READ → git forks the diff driver as `sh -c "id"`.
   - `GIT_SSH_COMMAND='sh -c "id"' git ls-remote origin` → classifier READ; git forks the SSH command.
@@ -379,7 +401,7 @@ I'm classifying this BLOCKER because the exploit string is one-line, no chaining
 
 ## Open research questions
 
-1. **Does the gate's `/bin/sh` ever symlink to bash?** On Debian/Ubuntu it's dash; on RHEL it's bash. Bash in `sh` mode honors `ENV=$file` which adds another RCE-via-env vector (covered by BLOCKER-3's fix: `ENV` and `BASH_ENV` are on the deny-list). Still an open question; on a jailed host such a file would still run inside the jail.
+1. **Does the gate's `/bin/sh` ever symlink to bash?** On Debian/Ubuntu it's dash; on RHEL it's bash. Bash in `sh` mode honors `ENV=$file` which adds another RCE-via-env vector (covered by BLOCKER-3's fix: `ENV` and `BASH_ENV` are not on the allowlist). Still an open question; on a jailed host such a file would still run inside the jail.
 2. **Does sshd `AcceptEnv` default block all client env?** OpenSSH's built-in default accepts nothing, but many distributions ship `AcceptEnv LANG LC_*`. SSHGate does not change `sshd_config`; the install guide now tells operators to keep it narrow.
 3. **`no-pty` audit** — RESOLVED: the canonical `command="..."` line (`commandForcingFmt` in `src/mcp/tools/authorizedkeys.go`) now includes `no-pty`, golden-pinned by a test so a provisioning flow can never emit a line without it. MINOR-1 closed.
 4. **`sigwire` payload size limits / canonical JSON re-marshaling determinism.** Out-of-scope here but: `json.Marshal(payload)` (in `VerifySigned`, `src/gate/verify.go`) round-trips through Go's encoder. If a future Go version changes encoder behavior (e.g. omitempty handling, map ordering, escape policy), signatures stop verifying. This is unrelated to this research's classifier-bypass scope but worth raising.

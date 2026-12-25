@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -25,437 +26,462 @@ func findRule(args []string) Kind {
 	return KindRead
 }
 
-// sedRule: `sed` is read iff `-i`/`--in-place` is absent AND no sed
-// script arg contains one of these execute/write primitives:
-//   - `/e`  — `e` flag on s/// substitution OR a standalone `e` command
-//     (executes the pattern space as a shell command)
-//   - `e}`  — `e` flag at end of a `{...}` block
-//   - `/w ` — `w FILE` writes the pattern space to FILE (after s///)
-//   - `<addr>w ` / `<addr>r ` / `<addr>R ` — read/write file commands
-//
-// Only the SCRIPT arg is scanned (the arg after `-e`/`--expression`, or
-// the first non-flag arg when neither is present). Filename args are
-// NOT scanned — that avoids false positives like `/etc/hosts` matching
-// `/e`. False positives in scripts (e.g. a regex literally containing
-// `/e`) fall safely to WRITE. Cited as BLOCKER-1 in
-// docs/security-readonly-bypass.md.
-func sedRule(args []string) Kind {
-	scripts := sedScripts(args)
-	for _, a := range args {
-		// -i, --in-place, and combined flags like -ie or -i.bak all mutate.
-		// GNU getopt also accepts any unambiguous prefix of a long option;
-		// sed has no other long option starting with `--i`, so `--i`,
-		// `--in`, ... (and their `=SUFFIX` forms) are all `--in-place`.
-		if a == "-i" || strings.HasPrefix(a, "--i") {
-			return KindWrite
-		}
-		// Combined short-flag form: -i.bak, -iE, AND -i bundled AFTER other
-		// no-arg flags like -n/-s/-E/-r/-z (`-ni`, `-Ei`, `-nri`, ...).
-		// The old check looked only at a[1], so `-ni` (an in-place edit =
-		// WRITE) was misread as READ — a read-only-gate bypass. Scan the
-		// whole short-flag bundle for an `i`, stopping at the first flag
-		// that consumes the rest of the arg as its argument (-e SCRIPT,
-		// -f FILE, -l N), since chars after those are an argument, not flags.
-		if len(a) >= 2 && a[0] == '-' && a[1] != '-' {
-			for j := 1; j < len(a); j++ {
-				if a[j] == 'i' {
-					return KindWrite
-				}
-				if a[j] == 'e' || a[j] == 'f' || a[j] == 'l' {
-					break
-				}
-			}
-		}
-	}
-	for _, s := range scripts {
-		if sedScriptIsDangerous(s) {
-			return KindWrite
-		}
-	}
-	return KindRead
+var sedOptions = options{
+	flags:      "Ensruz",
+	values:     "el",
+	long:       "debug help null-data quiet regexp-extended separate silent unbuffered version zero-terminated",
+	longValues: "expression line-length",
 }
 
-// sedScripts extracts the sed script args from a sed command line. The
-// rule per GNU sed(1):
-//   - every `-e SCRIPT` / `--expression SCRIPT` / `--expression=SCRIPT`
-//     contributes a script
-//   - every `-f FILE` / `--file FILE` is a script file (its CONTENT is
-//     opaque to us; the FILE arg itself is not a script)
-//   - if neither `-e` nor `-f` is present, the first non-flag arg is the
-//     script and any remaining non-flag args are input files
-//
-// Conservative behavior: if `-f` is present we know we cannot see the
-// script, so we treat that whole invocation as if the script were
-// dangerous (caller falls through to WRITE).
-func sedScripts(args []string) []string {
+// sedRule: `sed` is read iff every option is on the sedOptions list and every
+// command of the script is one that sedReads knows. In-place editing (-i, and
+// -I on BSD) and a script from a file (-f), which we cannot see, are not on the
+// list. sed joins several -e scripts with newlines, and so do we. Cited as
+// BLOCKER-1 in docs/security-readonly-bypass.md.
+func sedRule(args []string) Kind {
+	found, operands, ok := sedOptions.parse(args, false)
+	if !ok {
+		return KindWrite
+	}
 	var scripts []string
-	sawEOrF := false
-	hasF := false
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		// GNU sed accepts unambiguous long-option abbreviations. `--exp`/`--e`
-		// mean `--expression` (the only `--e*` long option); `--fi` means
-		// `--file` (`--f` is ambiguous with `--follow-symlinks`, but we fail
-		// safe). An abbreviated `--file` previously slipped past the exact-token
-		// check, leaving the opaque script-file content UNSCANNED — a bypass.
-		isExpr := a == "-e" || matchesAbbrev(a, "expression")
-		isFile := a == "-f" || matchesAbbrev(a, "file")
-		switch {
-		case isExpr && hasEqValue(a):
-			sawEOrF = true
-			scripts = append(scripts, eqValue(a))
-		case isExpr:
-			sawEOrF = true
-			if i+1 < len(args) {
-				scripts = append(scripts, args[i+1])
+	for _, o := range found {
+		if o.name == "e" || o.name == "expression" {
+			scripts = append(scripts, o.value)
+		}
+	}
+	if len(scripts) == 0 && len(operands) > 0 {
+		scripts = operands[:1]
+	}
+	return readIf(sedReads(strings.Join(scripts, "\n")))
+}
+
+// sedReads parses a sed script and reports whether all of its commands only
+// print or edit text in memory. The commands that run a command (e, s///e) or
+// write a file (w, W, s///w) are not known here; r and R, which only read one,
+// are left out as before. A script that does not parse is not a read: this was a search for dangerous letters until
+// 2026-12, and `1!w x`, `/o/Iw x` and `sxoxbxw x` passed it.
+func sedReads(s string) bool {
+	if strings.ContainsAny(s, string(varMark)+string(globMark)) {
+		return false // the shell puts text into the script
+	}
+	depth := 0
+	for i := 0; ; {
+		for i < len(s) && strings.IndexByte(" \t\n;", s[i]) >= 0 {
+			i++
+		}
+		if i >= len(s) {
+			return depth == 0
+		}
+		if s[i] == '#' {
+			i = skipLine(s, i)
+			continue
+		}
+		// [address[,address]][!]
+		if i = sedAddress(s, i, false); i < 0 {
+			return false
+		}
+		i = skipBlanks(s, i)
+		if i < len(s) && s[i] == ',' {
+			first := skipBlanks(s, i+1)
+			if i = sedAddress(s, first, true); i <= first {
+				return false
+			}
+			i = skipBlanks(s, i)
+		}
+		if i < len(s) && s[i] == '!' {
+			i = skipBlanks(s, i+1)
+		}
+		if i >= len(s) {
+			return false
+		}
+		c := s[i]
+		i++
+		switch c {
+		case '{':
+			depth++
+			continue
+		case '}':
+			if depth--; depth < 0 {
+				return false
+			}
+		case '=', 'd', 'D', 'g', 'G', 'h', 'H', 'n', 'N', 'p', 'P', 'x', 'z', 'F':
+		case 'l', 'q', 'Q':
+			i = skipBlanks(s, i)
+			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
 				i++
 			}
-		case isFile && hasEqValue(a):
-			sawEOrF = true
-			hasF = true
-		case isFile:
-			sawEOrF = true
-			hasF = true
-			if i+1 < len(args) {
-				i++ // skip the file arg; we can't see its content
+		case ':', 'b', 't', 'T':
+			i = skipBlanks(s, i)
+			for i < len(s) && (isAwkIdentChar(s[i]) || s[i] == '.' || s[i] == '-') {
+				i++
 			}
+		case 'a', 'i', 'c':
+			// The text is the rest of the line. With a backslash in it the text
+			// goes on, in ways seds differ on.
+			end := skipLine(s, i)
+			if strings.IndexByte(s[i:end], '\\') >= 0 {
+				return false
+			}
+			i = end
+			continue
+		case 's', 'y':
+			if i >= len(s) || !isSedDelimiter(s[i]) {
+				return false
+			}
+			d := s[i]
+			if i = sedUntil(s, i+1, d, c == 's'); i < 0 {
+				return false
+			}
+			if i = sedUntil(s, i, d, false); i < 0 {
+				return false
+			}
+			for c == 's' && i < len(s) && strings.IndexByte("gpiImM0123456789", s[i]) >= 0 {
+				i++
+			}
+		default:
+			return false
+		}
+		// The command must end here.
+		if i = skipBlanks(s, i); i < len(s) && strings.IndexByte(";\n}#", s[i]) < 0 {
+			return false
 		}
 	}
-	if !sawEOrF {
-		// First non-flag arg is the script.
-		for _, a := range args {
-			if len(a) > 0 && a[0] != '-' {
-				scripts = append(scripts, a)
-				break
-			}
-		}
-	}
-	if hasF {
-		// Script file content is opaque; fall safely to WRITE by injecting
-		// a sentinel known-dangerous script. Saves a separate boolean.
-		scripts = append(scripts, "/e")
-	}
-	return scripts
 }
 
-// sedScriptIsDangerous reports whether script contains a sed exec/write
-// primitive. Substring scan only — no parsing — so it errs on the side
-// of classifying ambiguous scripts as write.
-func sedScriptIsDangerous(script string) bool {
-	// Regex-addressed exec `e` glued to the closing delimiter: `/regex/e`,
-	// `/regex/e cmd`, `/regex/e}`. Flag `/e` ONLY when the `e` sits at a command
-	// boundary (end / space / tab / ; / } / newline) so a regex whose FIRST char
-	// is `e` (`/error/d`, `s/error/warn/`) is NOT false-flagged. This closes the
-	// C1 RCE that a wholesale deletion of the old crude `/e` guard would have
-	// opened (`sed '/./e touch /tmp/x'` runs `touch` unsigned on a Tier-1 gate,
-	// because the command-position scan treats a glued `/` as a regex-OPEN and
-	// sedSCommandExecsOrWrites only handles s///).
-	for i := 0; i+1 < len(script); i++ {
-		if script[i] == '/' && script[i+1] == 'e' {
-			j := i + 2
-			if j >= len(script) || script[j] == ' ' || script[j] == '\t' ||
-				script[j] == ';' || script[j] == '}' || script[j] == '\n' {
-				return true
-			}
-		}
+func skipBlanks(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
 	}
-	// Custom-delimiter address exec/write: `\cREGEXc<cmd>` where <cmd> is an
-	// exec/write letter (e/w/W/r/R). The /-only and s/// checks miss `\|.|e cmd`,
-	// `\#re#w f` — a pre-existing exec-as-READ (M2). Only an ADDRESS-position
-	// backslash opens a custom delimiter, so a `\/` escape inside an s/// pattern
-	// (`s/a\/b/e/`) is NOT treated as an address.
-	if sedCustomDelimCmdExecsOrWrites(script) {
-		return true
-	}
-	// `w FILE` / `r FILE` / `R FILE` commands. The file-side `w` after
-	// s/// is `/w FILE` (caught here by the `/w ` form), but `w` can
-	// also appear as a standalone command with an address: `1w /tmp/x`
-	// or `/regex/w /tmp/x`. We scan for the command letter followed by
-	// a space, with the preceding char being address-shaped: digit,
-	// `;`, `}`, `{`, `/`, or start-of-string.
-	if strings.Contains(script, "/w ") || strings.Contains(script, "/W ") ||
-		strings.Contains(script, "/r ") || strings.Contains(script, "/R ") {
-		return true
-	}
-	// `s` substitution whose flag run contains an exec (`e`) or write
-	// (`w`/`W`) flag, for ANY delimiter — sed accepts `s|a|b|e`, `s,a,b,e`,
-	// etc., so the `/`-only substring checks above are bypassed simply by
-	// picking another delimiter.
-	if sedSCommandExecsOrWrites(script) {
-		return true
-	}
-	// Command-position exec/write letters: e (execute a command), w/W (write
-	// pattern space to a file), r/R (read a file). A command letter is in
-	// command position when preceded by start-of-script, a numeric address,
-	// a last-line `$`, or a block brace/separator (`;`, `}`, `{`).
-	//
-	// These commands glue their filename/command directly to the command
-	// letter with NO space — GNU sed reads `w/tmp/x`, `$w/tmp/x`, `1euname`
-	// the same as `w /tmp/x`. So once we know the letter is in command
-	// position, it IS the command regardless of what follows: we drop the
-	// "followed by a space" requirement that previously missed the glued
-	// forms (`sed '$w/tmp/x'`, `sed 'w/tmp/x'`, `sed '1euname'` all bypassed
-	// READ before this fix). The `/`-preceded (regex-addressed) forms remain
-	// covered by the substring checks above, so `/` is not in the set here.
-	for i := 0; i < len(script); i++ {
-		c := script[i]
-		if c != 'r' && c != 'R' && c != 'w' && c != 'W' && c != 'e' {
-			continue
-		}
-		// GNU sed allows whitespace between an address and its command
-		// (`1 w f`, `$ w f`, `1,$ w f`, `/re/ w f`), which the old
-		// direct-predecessor check missed (a 2026-06-14 red-team bypass).
-		// Skip back over that whitespace to the effective preceding char.
-		k := i - 1
-		spaced := false
-		for k >= 0 && (script[k] == ' ' || script[k] == '\t') {
-			k--
-			spaced = true
-		}
-		if k < 0 {
-			return true // command letter at start (after optional whitespace)
-		}
-		p := script[k]
-		if (p >= '0' && p <= '9') || p == ';' || p == '}' || p == '{' || p == '$' {
-			return true
-		}
-		// A `/` counts as an address-close ONLY when whitespace separated it
-		// from the command letter (`/re/ w f`). A `/` glued directly to the
-		// letter is a regex-OPEN delimiter (`/re/d`, `/end/p`, `/warn/d`), NOT
-		// an address close — including it there would false-positive every
-		// regex starting with r/w/e. (The glued write form `/re/w file` stays
-		// covered by the `/w ` substring check above.)
-		if spaced && p == '/' {
-			return true
-		}
-	}
-	return false
+	return i
 }
 
-// sedCustomDelimCmdExecsOrWrites detects a GNU sed custom-delimiter regex
-// address `\cREGEXc` whose following command is an exec/write letter
-// (e/w/W/r/R). GNU sed: a backslash followed by any char c (other than
-// backslash/newline) makes c the address delimiter. We only treat a backslash
-// as opening such an address when it is in ADDRESS/COMMAND position — the
-// effective preceding char (skipping spaces/tabs) is start-of-script, `;`,
-// `{`, `}`, `,`, or newline — so an escaped delimiter inside an s/// pattern
-// or replacement is not misread as an address (avoids FP on `s/a\/b/e/`).
-// Fail-safe: any ambiguity classifies WRITE.
-func sedCustomDelimCmdExecsOrWrites(script string) bool {
-	for i := 0; i < len(script); i++ {
-		if script[i] != '\\' {
-			continue
+// sedAddress returns the index after the address at i, i itself if there is
+// none, or -1 if it does not parse. second allows the forms +N and ~N.
+func sedAddress(s string, i int, second bool) int {
+	digits := func(i int) int {
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
 		}
-		// Require address/command position for the backslash.
-		k := i - 1
-		for k >= 0 && (script[k] == ' ' || script[k] == '\t') {
-			k--
+		return i
+	}
+	if i >= len(s) {
+		return i
+	}
+	switch c := s[i]; {
+	case c == '$':
+		return i + 1
+	case c >= '0' && c <= '9':
+		if i = digits(i); i < len(s) && s[i] == '~' { // first~step
+			i = digits(i + 1)
 		}
-		if k >= 0 {
-			p := script[k]
-			if p != ';' && p != '{' && p != '}' && p != ',' && p != '\n' {
-				continue
+	case second && (c == '+' || c == '~'):
+		i = digits(i + 1)
+	case c == '/' || c == '\\':
+		if c == '\\' { // \cREGEXc
+			if i++; i >= len(s) || !isSedDelimiter(s[i]) {
+				return -1
 			}
 		}
-		if i+1 >= len(script) {
-			continue
+		if i = sedUntil(s, i+1, s[i], true); i < 0 {
+			return -1
 		}
-		d := script[i+1]
-		// A valid custom delimiter is a punctuation byte — not backslash/newline,
-		// not whitespace, and not a letter/digit (those are escapes like \n, \s,
-		// \1 or a word char, never a delimiter).
-		if d == '\\' || d == '\n' || d == ' ' || d == '\t' ||
-			(d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9') {
-			continue
-		}
-		// Walk to the next UNescaped delimiter d (closes the address).
-		j := i + 2
-		closed := false
-		for j < len(script) {
-			if script[j] == '\\' {
-				j += 2
-				continue
-			}
-			if script[j] == d {
-				closed = true
+		for j := i; j < len(s); { // the flags I and M, also after blanks
+			if j = skipBlanks(s, j); j < len(s) && (s[j] == 'I' || s[j] == 'M') {
 				j++
-				break
-			}
-			j++
-		}
-		if !closed {
-			continue
-		}
-		// Skip optional whitespace and a negation `!` before the command letter.
-		for j < len(script) && (script[j] == ' ' || script[j] == '\t' || script[j] == '!') {
-			j++
-		}
-		if j < len(script) {
-			switch script[j] {
-			case 'e', 'w', 'W', 'r', 'R':
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// sedSCommandExecsOrWrites reports whether script contains an `s///`
-// substitution whose flag run includes `e` (execute the substitution result
-// as a shell command) or `w`/`W` (write the result to a file). It handles
-// any single-character delimiter, so `s|a|b|e` / `s,a,b,e` cannot evade the
-// slash-only checks. It is intentionally conservative about what counts as a
-// delimiter (any non-alphanumeric, non-space, non-backslash byte right after
-// `s`); the `s` of an ordinary word is followed by a letter and ignored.
-func sedSCommandExecsOrWrites(script string) bool {
-	for i := 0; i+1 < len(script); i++ {
-		if script[i] != 's' {
-			continue
-		}
-		d := script[i+1]
-		if d == ' ' || d == '\t' || d == '\n' || d == '\\' ||
-			(d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9') {
-			continue // not a delimiter — `s` is data, not a substitute command
-		}
-		// Walk past the pattern and replacement (two more delimiters),
-		// honoring backslash escapes.
-		j := i + 2
-		seen := 0
-		for j < len(script) && seen < 2 {
-			if script[j] == '\\' {
-				j += 2
+				i = j
 				continue
 			}
-			if script[j] == d {
-				seen++
-			}
-			j++
+			break
 		}
-		// Read the flag run that follows the closing delimiter.
-		for ; j < len(script); j++ {
-			c := script[j]
-			if c == 'e' || c == 'w' || c == 'W' {
-				return true
-			}
-			if (c >= '0' && c <= '9') || c == 'g' || c == 'p' ||
-				c == 'i' || c == 'I' || c == 'm' || c == 'M' {
-				continue // benign substitution flag
-			}
-			break // command separator or non-flag — this s-command is clean
-		}
-		if seen < 2 {
-			break // malformed/truncated; nothing more to scan
-		}
-		i = j - 1 // resume after this s-command (loop's i++ advances past it)
 	}
-	return false
+	return i
 }
 
-// awkRule: `awk` is read iff the program (any non-flag arg) does NOT
-// contain a shell-execution or file-write primitive. Substring-scan only
-// — false positives fall safely to WRITE. Cited as BLOCKER-4 in
-// docs/security-readonly-bypass.md.
-//
-// Dangerous substrings:
-//   - "system"   — system("cmd") forks a shell
-//   - "getline"  at a word boundary — pipe-or-file getline can exec or read
-//     arbitrary files (incl. the no-space form `"cmd"|getline}`)
-//   - `| "` / `|"` — pipe to a shell command
+// isSedDelimiter: sed takes nearly any character, a letter too (`sxaxbx`). A
+// bracket is refused, as seds differ on it.
+func isSedDelimiter(c byte) bool {
+	return c > ' ' && c < 0x7f && c != '\\' && c != '[' && c != ']'
+}
+
+// sedUntil returns the index after the next delimiter d, or -1. In a regex a
+// delimiter inside a bracket expression is an ordinary character (`s/[^/]*$//`).
+func sedUntil(s string, i int, d byte, regex bool) int {
+	for i >= 0 && i < len(s) {
+		switch c := s[i]; {
+		case c == d:
+			return i + 1
+		case c == '\n':
+			return -1
+		case c == '\\':
+			i += 2
+		case c == '[' && regex:
+			i = sedBracket(s, i, d)
+		default:
+			i++
+		}
+	}
+	return -1
+}
+
+// sedBracket returns the index after the bracket expression at i, or -1. It
+// refuses what seds read differently: `\]`, classes other than [:name:], and a
+// delimiter in the same expression as a class.
+func sedBracket(s string, i int, d byte) int {
+	i++
+	if i < len(s) && s[i] == '^' {
+		i++
+	}
+	if i < len(s) && s[i] == ']' {
+		i++
+	}
+	class, delimiter := false, false
+	for i < len(s) {
+		rest := s[i+1:]
+		switch c := s[i]; {
+		case c == ']':
+			if class && delimiter {
+				return -1
+			}
+			return i + 1
+		case c == '\n', c == '\\' && strings.HasPrefix(rest, "]"):
+			return -1
+		case c == '[' && rest != "" && strings.IndexByte(":.=", rest[0]) >= 0:
+			end := strings.Index(rest, ":]")
+			if end < 1 || strings.Trim(rest[1:end], "abcdefghijklmnopqrstuvwxyz") != "" {
+				return -1
+			}
+			class = true
+			i += end + 2
+		case c == d:
+			delimiter = true
+		}
+		i++
+	}
+	return -1
+}
+
+var awkOptions = options{
+	flags:      "PSVbnr",
+	values:     "Fv",
+	long:       "characters-as-bytes csv non-decimal-data posix re-interval sandbox traditional version",
+	longValues: "assign field-separator",
+}
+
+// awkRule: `awk` is read iff every option is on the awkOptions list and the
+// program neither runs a command nor writes a file. The options that take a
+// program from a file (-f, -E, -i, -l, -W) or write one (-o, -p, -d, -D) are
+// not listed. The program is the first operand; the words after it are files
+// and assignments. Cited as BLOCKER-4 in docs/security-readonly-bypass.md.
+func awkRule(args []string) Kind {
+	_, operands, ok := awkOptions.parse(args, true)
+	return readIf(ok && (len(operands) == 0 || !awkProgIsDangerous(operands[0])))
+}
+
+// awkProgIsDangerous reports whether the program can run a command or write a
+// file, or cannot be read:
+//   - system(), getline, and every single `|` (awkCode refuses all three)
+//   - `@`: @load, @include and @f(), a call to the function NAMED BY f
 //   - `>` followed (after any whitespace) by a `"` or `(` — redirect to a
 //     file or a parenthesized filename; `>>` (append) is always a redirect.
 //     A bare `>` between expressions (`$3>100`, `$3 > 100`) is a COMPARISON
-//     and must stay READ, so a `>` followed by a digit/identifier is ignored.
-func awkRule(args []string) Kind {
-	for _, a := range args {
-		// `-f FILE` / `-fFILE` / `--file FILE` / `--file=FILE` loads the awk
-		// program from a FILE whose content is opaque to us — it can call
-		// system()/print to a file just like an inline program. This also
-		// covers `-f -` and `-f /dev/stdin` (program read from stdin, equally
-		// opaque). gawk exposes several other ways to supply opaque program
-		// text or load native code, plus flags that WRITE a file:
-		//   --source='text' (-e)   alternate inline program (treated opaque:
-		//                          fail-safe WRITE; the common READ form is the
-		//                          bare positional program, not -e)
-		//   --include=FILE  (-i)   load an extension/source file; the `inplace`
-		//                          extension (`-i inplace`) OVERWRITES the input
-		//                          (analogue of `sed -i`)
-		//   --in-place             not a real gawk flag today, but the brief's
-		//                          named vector — fail-safe match in case an awk
-		//                          variant adds it
-		//   --load=LIB      (-l)   load a native shared-object extension
-		//   --exec=FILE     (-E)   program from FILE
-		//   --pretty-print[=F](-o) write the pretty-printed program to a file
-		//   --profile[=F]   (-p)   write a profile to a file
-		//   --dump-variables[=F](-d) write the variable dump to a file
-		//   --debug[=F]     (-D)   write/attach a debugger session
-		// GNU getopt accepts any unambiguous prefix, so match these dangerous
-		// long-option stems by abbreviation. (NOTE: `-F` is the field
-		// separator and `--field-separator` a READ flag — keep the lowercase
-		// `-f` short match exact and do NOT list `field-separator`.)
-		if a == "-f" || (strings.HasPrefix(a, "-f") && len(a) > 2) {
-			return KindWrite
-		}
-		if matchesAbbrev(a, "file", "source", "include", "in-place", "load",
-			"exec", "pretty-print", "profile", "dump-variables", "debug") {
-			return KindWrite
-		}
-		// Bundled/short file-loading + file-writing flags. `-i`/`-e`/`-l`/`-E`
-		// supply opaque program/extension text; `-o`/`-p`/`-d`/`-D` write a
-		// file. `-i inplace` overwrites the input. The `-F` field separator
-		// (capital) is a READ flag and is deliberately excluded.
-		if len(a) >= 2 && a[0] == '-' && a[1] != '-' {
-			switch a[1] {
-			case 'i', 'e', 'l', 'E', 'o', 'p', 'd', 'D':
-				return KindWrite
-			}
-		}
-		if len(a) == 0 || a[0] == '-' {
-			continue
-		}
-		if awkProgIsDangerous(a) {
-			return KindWrite
-		}
+//     and must stay READ
+//   - a top-level `>` in a print statement, also to a variable
+func awkProgIsDangerous(prog string) bool {
+	if strings.ContainsAny(prog, string(varMark)+string(globMark)) {
+		return true // the shell puts text into the program
 	}
-	return KindRead
+	code, ok := awkCode(prog)
+	return !ok || strings.Contains(code, ">>") || redirectsToFileOrPipe(code) || awkProgHasPrintRedirect(code)
 }
 
-func awkProgIsDangerous(prog string) bool {
-	if strings.Contains(prog, "system") {
-		return true
+// awkRegexAfter are the keywords after which a `/` starts a regex.
+var awkRegexAfter = strings.Fields("case delete do else exit in print printf return")
+
+// awkCode returns prog without its comments, with "" for every string and 0 for
+// every regex, so that a quote, a `>` or a `(` in one of those cannot mislead
+// the checks above. ok is false if the program calls out, or if its text is not
+// understood: a `/` is a division after an operand and starts a regex
+// elsewhere, and where awks could differ on that it is refused.
+func awkCode(prog string) (code string, ok bool) {
+	const (
+		regex = iota // what a `/` would be here
+		division
+		unclear
+	)
+	var out strings.Builder
+	var parens []bool // for each open one: does it belong to if, while, for, switch?
+	slash, last := regex, ""
+	for i := 0; i < len(prog); {
+		c := prog[i]
+		next := byte(0)
+		if i+1 < len(prog) {
+			next = prog[i+1]
+		}
+		switch {
+		case c == ' ' || c == '\t':
+			out.WriteByte(' ')
+			i++
+			continue
+		case c == '\\' && next == '\n':
+			out.WriteByte(' ')
+			i += 2
+			continue
+		case c == '#':
+			i = skipLine(prog, i)
+			continue
+		case c == '\n':
+			// After these a statement goes on in the next line.
+			if t := strings.TrimRight(out.String(), " "); t != "" && strings.IndexByte(",&|?:", t[len(t)-1]) >= 0 {
+				c = ' '
+			}
+			slash = regex
+		case c == '"':
+			end := awkSkipString(prog, i)
+			if end == i || prog[end] != '"' || strings.Contains(prog[i:end], "\n") {
+				return "", false
+			}
+			out.WriteString(`""`)
+			i, slash, last = end+1, division, ""
+			continue
+		case c == '/' && (slash == unclear || slash == division && next == '='):
+			// gawk reads `1/=a;/` as 1 and a regex. Only without another `/`
+			// is it surely a division.
+			if strings.IndexByte(prog[i+1:], '/') >= 0 {
+				return "", false
+			}
+			slash = regex
+		case c == '/' && slash == regex:
+			end := awkRegexEnd(prog, i+1)
+			if end < 0 {
+				return "", false
+			}
+			out.WriteString(" 0 ")
+			i, slash, last = end, division, ""
+			continue
+		case c >= '0' && c <= '9', c == '.':
+			if i = awkNumberEnd(prog, i); i < 0 {
+				return "", false
+			}
+			out.WriteString(" 0 ") // `print.5` is the word print and a number
+			slash, last = division, ""
+			continue
+		case isAwkIdentChar(c):
+			start := i
+			for i < len(prog) && isAwkIdentChar(prog[i]) {
+				i++
+			}
+			last = prog[start:i]
+			switch {
+			case last == "system" || last == "getline":
+				return "", false
+			case last == "length": // `length / 2` or `length /re/`
+				slash = unclear
+			case slices.Contains(awkRegexAfter, last):
+				slash = regex
+			default:
+				slash = division
+			}
+			out.WriteString(" " + last + " ")
+			continue
+		case c == '(':
+			parens = append(parens, slices.Contains([]string{"if", "while", "for", "switch"}, last))
+			slash = regex
+		case c == ')':
+			if len(parens) == 0 {
+				return "", false
+			}
+			slash = division
+			if parens[len(parens)-1] {
+				slash = unclear // `if (x) /re/`
+			}
+			parens = parens[:len(parens)-1]
+		case c == ']':
+			slash = division
+		case c == '$':
+			slash = unclear
+		case (c == '+' || c == '-' || c == '|') && next == c:
+			out.WriteByte(c)
+			i++
+			if slash = unclear; c == '|' {
+				slash = regex
+			}
+		case strings.IndexByte("{}[;,+-*/%^!~=<>&?:", c) >= 0:
+			slash = regex
+		default: // @, a single |, and anything that is not awk
+			return "", false
+		}
+		out.WriteByte(c)
+		i++
+		last = ""
 	}
-	// `getline` at a word boundary: the next char must NOT be an awk
-	// identifier char, so `getline x`, `getline}`, `getline)`, `getline<`
-	// and bare `getline` at end-of-program all match, but a longer
-	// identifier like `getlines` (a user variable) does not. The old
-	// `"getline "` (trailing-space) check missed `"cmd"|getline}` — a
-	// redirect-into-getline exec primitive. Cited by the 2026-06-14 review.
-	if containsGetline(prog) {
-		return true
+	return out.String(), true
+}
+
+// awkNumberEnd returns the index after the number at i, or -1 if a letter
+// follows it: awk reads `1e3system(c)` as a number and a call.
+func awkNumberEnd(prog string, i int) int {
+	digits := func(i int, more string) int {
+		for i < len(prog) && strings.IndexByte("0123456789"+more, prog[i]) >= 0 {
+			i++
+		}
+		return i
 	}
-	if strings.Contains(prog, `| "`) || strings.Contains(prog, `|"`) {
-		return true
+	i = digits(i, ".")
+	if i+1 < len(prog) && (prog[i] == 'e' || prog[i] == 'E') {
+		j := i + 1
+		if prog[j] == '+' || prog[j] == '-' {
+			j++
+		}
+		if end := digits(j, ""); end > j {
+			i = end
+		}
 	}
-	// `>>` (append) is always a file redirect.
-	if strings.Contains(prog, ">>") {
-		return true
+	if i < len(prog) && isAwkIdentChar(prog[i]) {
+		return -1
 	}
-	// A single `>` is a file redirect when the next non-space char is a
-	// string literal (`"`) or a parenthesized filename expression (`(`).
-	// This catches `> "f"`, `>"f"`, `>  "f"` (multi-space) and `>("f")`
-	// while leaving a `>` comparison (`$3>100`, `$3 > 100`) — whose RHS
-	// starts with a digit/identifier/`$` — classified READ.
-	if redirectsToFileOrPipe(prog) {
-		return true
+	return i
+}
+
+// awkRegexEnd returns the index after the `/` that ends the regex at i, or -1.
+// A `/` inside a bracket expression ends the regex for some awks only.
+func awkRegexEnd(prog string, i int) int {
+	in := false
+	for ; i < len(prog); i++ {
+		rest := prog[i+1:]
+		switch prog[i] {
+		case '\n':
+			return -1
+		case '\\':
+			if i++; strings.HasPrefix(rest, "\n") {
+				return -1
+			}
+		case '[':
+			switch {
+			case !in:
+				in = true
+				if strings.HasPrefix(rest, "^") {
+					i, rest = i+1, rest[1:]
+				}
+				if strings.HasPrefix(rest, "]") {
+					i++
+				}
+			case strings.HasPrefix(rest, ":"):
+				end := strings.Index(rest, ":]")
+				if end < 1 || strings.Trim(rest[1:end], "abcdefghijklmnopqrstuvwxyz") != "" {
+					return -1
+				}
+				i += end + 2
+			}
+		case ']':
+			in = false
+		case '/':
+			if in {
+				return -1
+			}
+			return i + 1
+		}
 	}
-	// A print/printf statement with a TOP-LEVEL redirect (`>`/`>>`) or pipe
-	// (`|`) whose target is reached through a VARIABLE — `print x > f`,
-	// `print x | c` — writes/execs, but has no literal `"`/`(` after the
-	// operator, so redirectsToFileOrPipe misses it. (Found by the 2026-06-14
-	// red-team; substring checks cannot see the indirection.)
-	if awkProgHasPrintRedirect(prog) {
-		return true
-	}
-	return false
+	return -1
 }
 
 // awkProgHasPrintRedirect reports whether prog has a print/printf statement
@@ -499,7 +525,9 @@ func awkPrintStmtRedirects(prog string, start int) (bool, int) {
 		switch c := prog[j]; c {
 		case '"':
 			j = awkSkipString(prog, j)
-		case '(', '[', '{':
+		case '{':
+			return false, j // no print statement goes on over a block
+		case '(', '[':
 			depth++
 		case ')', ']':
 			if depth > 0 {
@@ -563,53 +591,20 @@ func awkWordAt(prog string, i int, word string) bool {
 	return true
 }
 
-// uniqRule: GNU `uniq [OPTION]... [INPUT [OUTPUT]]` writes its SECOND
-// positional as an OUTPUT FILE — `uniq in out` clobbers `out`. uniq was a
-// nil (always-READ) allowlist entry, so that write ran unsigned on a
-// read-only server (same class as `sort -o`, but via a bare positional;
-// found by the 2026-06-14 red-team). READ for 0 or 1 positional; WRITE for
-// >= 2. Value-taking short flags (-f/-s/-w + long forms) consume the next arg
-// in separate form so it is not miscounted; `-` (stdin) IS a positional.
-func uniqRule(args []string) Kind {
-	positionals := 0
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if len(a) == 0 {
-			continue
-		}
-		if a[0] == '-' && a != "-" {
-			switch a {
-			case "-f", "--skip-fields", "-s", "--skip-chars", "-w", "--check-chars":
-				i++ // separate-form value belongs to the flag, not a positional
-			}
-			continue
-		}
-		positionals++ // a real positional (a filename, or `-` for stdin)
-	}
-	if positionals >= 2 {
-		return KindWrite
-	}
-	return KindRead
+var uniqOptions = options{
+	flags:      "0123456789Dcdiuz",
+	values:     "fsw",
+	long:       "all-repeated count group help ignore-case repeated unique version zero-terminated",
+	longValues: "check-chars skip-chars skip-fields",
 }
 
-// containsGetline reports whether prog uses the `getline` keyword at a word
-// boundary (preceding char, if any, is also not an identifier char, so it is
-// a keyword and not the tail of a longer identifier).
-func containsGetline(prog string) bool {
-	const kw = "getline"
-	for i := 0; i+len(kw) <= len(prog); i++ {
-		if prog[i:i+len(kw)] != kw {
-			continue
-		}
-		if i > 0 && isAwkIdentChar(prog[i-1]) {
-			continue // tail of a longer identifier, e.g. `mygetline`
-		}
-		if i+len(kw) < len(prog) && isAwkIdentChar(prog[i+len(kw)]) {
-			continue // head of a longer identifier, e.g. `getlines`
-		}
-		return true
-	}
-	return false
+// uniqRule: GNU `uniq [OPTION]... [INPUT [OUTPUT]]` writes its SECOND
+// operand as an OUTPUT FILE — `uniq in out` clobbers `out` (2026-06-14
+// red-team). READ for 0 or 1 operand; WRITE for more. `-` (stdin) and every
+// word after `--` is an operand. A pattern can match two files.
+func uniqRule(args []string) Kind {
+	_, files, ok := uniqOptions.parse(args, false)
+	return readIf(ok && len(files) < 2 && strings.IndexByte(strings.Join(files, ""), globMark) < 0)
 }
 
 // redirectsToFileOrPipe reports whether prog contains a `>` output redirect
@@ -655,7 +650,7 @@ func isAwkIdentChar(c byte) bool {
 // and clobber OUT, yet classified READ because the old check only looked at
 // `-o`-prefixed args. We scan each `-...` short-flag bundle for an `o`,
 // mirroring sedRule's `i` scan, stopping at the first value-consuming short
-// flag (`o`, `k`, `t`, `S`, `T`) — those consume the rest of the bundle as
+// flag (`k`, `t`, `S`, `T`) — those consume the rest of the bundle as
 // their VALUE, so a subsequent `o` is data (a key/separator/size), not the
 // output flag. `sort -ko2`, `-to`, `-So` therefore stay READ. Cited by the
 // 2026-06-14 adversarial review.
@@ -671,24 +666,9 @@ func sortRule(args []string) Kind {
 		if matchesAbbrev(a, "output", "compress-program") {
 			return KindWrite
 		}
-		// Bundled short form: -o<file>.
-		if strings.HasPrefix(a, "-o") && len(a) > 2 && a[1] != '-' {
+		// The short -o, alone, bundled (-no) or with the file glued on.
+		if hasShort(a, "o", "STkt") {
 			return KindWrite
-		}
-		// Short-flag bundle scan: an `o` reached before any value-consuming
-		// flag means the output file follows (bundled or as the next arg).
-		if len(a) >= 2 && a[0] == '-' && a[1] != '-' {
-			for j := 1; j < len(a); j++ {
-				c := a[j]
-				if c == 'o' {
-					return KindWrite
-				}
-				// -o/-k/-t/-S/-T consume the rest of the arg as their value;
-				// any subsequent char is that value, not a flag letter.
-				if c == 'k' || c == 't' || c == 'S' || c == 'T' {
-					break
-				}
-			}
 		}
 	}
 	return KindRead
