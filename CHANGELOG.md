@@ -208,6 +208,15 @@ lines omit dates; tagged releases carry ISO dates.
 
 ### Security
 
+- **Many commands that write were classified as reads and ran without approval
+  on hosts without the kernel read jail.** An audit of every rule in
+  `src/classify` found the same mistake in most of them: they searched for
+  dangerous words and missed other spellings. Examples: `curl -sSLo FILE URL`,
+  `curl -sXPOST URL`, `git --namespace log clean -fdx`, `sed '1!w FILE'`,
+  `watch ls ';' CMD`, `GREP=CMD zgrep`, and a quote in a shell comment that hid
+  the next line. Rules now list what is harmless and refuse the rest. See
+  `docs/security-readonly-bypass.md`. The gate on each server has to be updated
+  to get the fix.
 - **An approval can no longer hide running code.** The secret filter could hide a
   part of a command that a shell runs: `APP_TOKEN="$(curl … | sh)" systemctl
   restart nginx` showed `APP_TOKEN=⟦hidden 32 bytes⟧ systemctl restart nginx`, on
@@ -228,6 +237,21 @@ lines omit dates; tagged releases carry ISO dates.
     `read -r APP_TOKEN </path/file; export APP_TOKEN; …`.
   - **At the upgrade:** look at pending requests and live grants whose cards hide
     something. They keep the card they had.
+
+### Changed
+
+- Some reads need approval now: shell syntax the classifier does not read
+  (here-documents, `$'..'`, less common `${..}` forms); a variable (other than
+  `$HOME`, `$USER` and a few more), a `{a,b}` list or a leading `*` in an
+  argument of a command that has rules (`sort ./*.log` is fine, `sort *.log` is
+  not: a file can be named like an option); an environment prefix that is not on
+  the short list of harmless names (`LANG` and `LC_*` with a UTF-8 locale, `TZ`,
+  `KUBECONFIG`, ...); `htop`; `curl` with an option
+  or URL scheme that is not on its list; `< $VAR`; and a backslash right behind
+  a letter or sign that is not ASCII, also in quotes (`printf '✓\n'`).
+- Some reads no longer need approval: `curl -s -o /dev/null -w '%{http_code}'`,
+  `git -C DIR status`, `kubectl -n NAME get`, `docker compose -f FILE ps`,
+  `systemctl -n 50 status`, `uniq < FILE`.
 
 ### Fixed
 

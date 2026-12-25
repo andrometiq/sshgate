@@ -12,8 +12,8 @@ import "testing"
 // Item 1: curl — missing cache-file write flags + bundled -oFILE.
 // curl writes a local FILE via --etag-save / --hsts / --alt-svc /
 // --output-dir, and the glued `-o<path>` form (no space) slipped past the
-// exact-token `-o` match. Each writes a disk file => WRITE; the `<flag> -`
-// stream and `-o-` stdout forms stay READ.
+// exact-token `-o` match. Each writes a disk file => WRITE; the `-o -`, `-o-`
+// and `--etag-save -` stdout forms stay READ.
 // ---------------------------------------------------------------------------
 
 func TestHarden4_CurlCacheFileWrites(t *testing.T) {
@@ -24,6 +24,10 @@ func TestHarden4_CurlCacheFileWrites(t *testing.T) {
 		"curl --hsts=/tmp/x http://x",
 		"curl --alt-svc /tmp/x http://x",
 		"curl --alt-svc=/tmp/x http://x",
+		// `-` is no stream for these two: curl writes a file named "-"
+		// (seen in a sandbox, 2026-12; both rows were pinned READ before).
+		"curl --hsts - http://x",
+		"curl --alt-svc - http://x",
 		"curl --output-dir /tmp http://x",
 		"curl --output-dir=/tmp http://x",
 		"curl -o/config/.ssh/authorized_keys http://x",
@@ -41,8 +45,6 @@ func TestHarden4_CurlCacheFileWrites(t *testing.T) {
 		"curl -o - http://x",
 		"curl -o- http://x",
 		"curl --etag-save - http://x",
-		"curl --hsts - http://x",
-		"curl --alt-svc - http://x",
 		"curl -b /tmp/jar http://x", // cookie INPUT file, not a write
 	}
 	for _, cmd := range reads {

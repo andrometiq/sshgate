@@ -237,7 +237,7 @@ No code change — the next run picks it up as a new subtest. Keep the spec's
 1. *Newline command separator* — `"ls\nrm -rf /tmp/x"` used to classify as
    `KindRead` because a bare `\n` was not treated as a top-level separator, so
    the second segment ran unclassified. Now classifies `KindWrite`. (Fixed in
-   `splitSegments`.)
+   `parseShell`.)
 2. *Bundled `sed` in-place flag* — `sed -ni …` (the `i` bundled with other short
    flags) was missed by the old `arg[1]=='i'` check and classified `KindRead`.
    The `sed` rule now scans the whole short-flag bundle for `i`, stopping at
