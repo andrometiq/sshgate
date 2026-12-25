@@ -169,7 +169,8 @@ The gate FAILS CLOSED: a command is treated as a read ONLY when every part of it
 - Every request that needs approval takes an INPUT "reason": your stated intent for the whole request, one line, 1–500 bytes. It is required for a write (run or run_batch), a reveal, a network:true read (including allow-pinned envelope requests), revoke_server, update_gate, request_grant and transfer; one reason covers the whole request. The approver sees it marked as unverified, so state plainly what you are doing and why. A plain read needs none.
 - The OUTPUT "reason" is a different field: on a write result it names the segment/rule that made the command a write, or why it was denied. If a command you meant as a read shows a write reason, rephrase per that reason — this covers sed scripts, uncommon tools, redirects and substitutions, not just the cases listed above.
 - Partial batch failures and read-jail refusals (exit 77): read_jail_unavailable on an unsigned read means nothing ran UNLESS the diagnostic says the read may have started (on a signed route, exit 77 still counts as executed). Do not retry read_jail_unavailable or daemon-read refusals; ask a human to run gate doctor on the host.
-- Async writes (run / run_batch with async:true) run through the Linux sshgate-executor service and return a request_id immediately; collect results with await_approvals. After an MCP restart, or when an async call's reply was lost, call list_pending_approvals before resubmitting; under a live standing grant a resubmitted write runs again without a tap.`
+- Async writes (run / run_batch with async:true) run through the Linux sshgate-executor service and return a request_id immediately; collect results with await_approvals. After an MCP restart, or when an async call's reply was lost, call list_pending_approvals before resubmitting; under a live standing grant a resubmitted write runs again without a tap.
+- A standing grant can carry instructions. An AI then checks each write under it, and one that it doesn't clear goes to the user as a normal approval request (ai_check in the result). While they decide, don't resend, reword or split it. If nobody decides in time, ask the user before you ask again.`
 
 // Server is the MCP front-end. It owns a single tool implementation
 // (the Runner) and is configured by main. Logger is the operator-side
@@ -294,7 +295,8 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			"This REQUIRES a human to approve a distinct \"STANDING GRANT\" Telegram message — you CANNOT create a grant yourself; you only request one. " +
 			"scope=\"commands\" auto-signs ONLY the exact command strings you list (exact match, no patterns) — prefer this. " +
 			"scope=\"all\" auto-signs EVERY write on the alias — use it ONLY for a throwaway/dedicated target, never a server holding anything that matters. " +
-			"The grant dies on signer restart and can be revoked with revoke_grant. Always show the user the exact scope + commands before requesting.",
+			"Give instructions with every grant, in the user's own words if there are any: before each write under the grant is signed, an AI checks it against them. It can only stop a write, which then goes to the user as a normal approval request; several stops end the grant. " +
+			"The grant dies on signer restart and can be revoked with revoke_grant. Always show the user the exact scope, commands and instructions before requesting.",
 	}, s.requestGrantHandler)
 
 	// revoke_grant — drops a standing grant. Pure de-escalation: it only
@@ -311,7 +313,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	// only an error, and this is the way to re-learn its id / scope / expiry.
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        ToolNameListGrants,
-		Description: "List live standing grants the signer currently holds (optionally filtered to one alias). Read-only, no approval, always safe. Use it to reconcile after a request_grant timeout — a grant can be live even though you saw an error, and this re-learns its grant_id, scope, and expiry. Expired grants are never listed; grants die on signer restart.",
+		Description: "List live standing grants the signer currently holds (optionally filtered to one alias). Read-only, no approval, always safe. Use it to reconcile after a request_grant timeout — a grant can be live even though you saw an error, and this re-learns its grant_id, scope, instructions and expiry. Keep to a grant's instructions: an AI checks each write under it against them. Expired grants are never listed; grants die on signer restart.",
 	}, s.listGrantsHandler)
 
 	// update_gate — REQUESTS a SIGNED, in-place update of the gate binary on an
@@ -399,7 +401,7 @@ func (s *Server) runHandler(ctx context.Context, _ *mcpsdk.CallToolRequest, in t
 			s.rememberAsyncJob(out.RequestID, in.Alias, []string{in.Command}, in.Reveal)
 		}
 		if out.Denial != nil || out.RequestID != "" || out.Enforcement != "" {
-			text := err.Error()
+			text := withNote(err.Error(), out.Note)
 			if out.Enforcement != "" {
 				text = text + "\n" + formatRunSummary(out)
 			}
@@ -481,7 +483,7 @@ func (s *Server) runBatchHandler(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		}
 		if out.Denial != nil || out.RequestID != "" || len(out.Results) > 0 {
 			text := err.Error()
-			if len(out.Results) > 0 {
+			if len(out.Results) > 0 { // the summary has the note
 				text = text + "\n" + formatRunBatchSummary(out)
 			}
 			res := &mcpsdk.CallToolResult{
@@ -608,6 +610,9 @@ func formatRunSummary(out tools.RunOutput) string {
 			fmt.Fprintf(&b, "\nreason: %s", out.Reason)
 		}
 	}
+	if out.Note != "" {
+		fmt.Fprintf(&b, "\nnote: %s", out.Note)
+	}
 	if out.Enforcement != "" {
 		fmt.Fprintf(&b, "\n%s", formatCommandEnforcementLine(out.Enforcement, out.HostCapability))
 	}
@@ -648,9 +653,12 @@ func formatRunBatchSummary(out tools.RunBatchOutput) string {
 		if out.Denial != nil {
 			fmt.Fprintf(&b, "\ndenial: %s", out.Denial.Summary)
 		}
-		return b.String()
+		return withNote(b.String(), out.Note)
 	}
 	fmt.Fprintf(&b, "batch on %s: %d command(s), approved=%v", out.Server, len(out.Results), out.Approved)
+	if out.Note != "" {
+		fmt.Fprintf(&b, "\nnote: %s", out.Note)
+	}
 	for i, r := range out.Results {
 		switch {
 		case r.Skipped:
@@ -684,6 +692,14 @@ func formatRunBatchSummary(out tools.RunBatchOutput) string {
 		}
 	}
 	return b.String()
+}
+
+// withNote appends the note about an AI check, if there is one.
+func withNote(text, note string) string {
+	if note == "" {
+		return text
+	}
+	return text + "\nnote: " + note
 }
 
 func truncate(s string, max int) string {
@@ -875,7 +891,12 @@ func formatRequestGrantSummary(out tools.RequestGrantOutput) string {
 			fmt.Fprintf(&b, "\n  - %s", c)
 		}
 	}
-	fmt.Fprintf(&b, "\nexpires_unix=%d (auto-signs matching writes until then; dies on signer restart)", out.ExpiryUnix)
+	if out.Instructions == "" {
+		fmt.Fprintf(&b, "\nexpires_unix=%d (auto-signs matching writes until then; dies on signer restart)", out.ExpiryUnix)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "\ninstructions: %s", out.Instructions)
+	fmt.Fprintf(&b, "\nexpires_unix=%d (until then an AI checks each matching write against the instructions; what it clears is signed without a tap, all else goes to the user; dies on signer restart)", out.ExpiryUnix)
 	return b.String()
 }
 
@@ -924,6 +945,9 @@ func formatListGrantsSummary(out tools.ListGrantsOutput) string {
 			for _, c := range g.Commands {
 				fmt.Fprintf(&b, "\n    - %s", c)
 			}
+		}
+		if g.Instructions != "" {
+			fmt.Fprintf(&b, "\n    instructions: %s", g.Instructions)
 		}
 	}
 	return b.String()
@@ -1240,6 +1264,12 @@ func formatAwaitApprovalsSummary(out tools.AwaitApprovalsOutput) string {
 		}
 		if item.Denial != nil {
 			fmt.Fprintf(&b, "\n    denial (%s): %s", item.Denial.VerdictClass, item.Denial.Summary)
+		}
+		if item.AICheck != "" {
+			fmt.Fprintf(&b, "\n    ai_check=%s", item.AICheck)
+		}
+		if item.Note != "" {
+			fmt.Fprintf(&b, "\n    note: %s", item.Note)
 		}
 	}
 	return b.String()

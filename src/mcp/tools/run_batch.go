@@ -125,6 +125,10 @@ type RunBatchOutput struct {
 	Async              bool   `json:"async,omitempty" jsonschema:"true when submitted asynchronously to sshgate-executor"`
 	ExecutedOrdinals   []int  `json:"executed_ordinals,omitempty" jsonschema:"the 1-based steps that ran or may have run"`
 	Partial            bool   `json:"partial,omitempty" jsonschema:"true when some steps ran and a later one did not"`
+
+	// AICheck and Note are as on RunOutput.
+	AICheck string `json:"ai_check,omitempty" jsonschema:"set when the AI check of a standing grant did not clear this request: checking, veto, unsure, unusable, unavailable or ended"`
+	Note    string `json:"note,omitempty" jsonschema:"what happened after the AI check"`
 }
 
 // RunBatch executes a sequence of commands against the alias's host.
@@ -296,6 +300,7 @@ func (r *Runner) runBatchSync(ctx context.Context, in RunBatchInput, entry regis
 	out.ApprovalStatus = string(res.summary.ApprovalStatus)
 	out.Approved = res.summary.ApprovalStatus == approvalplan.ApprovalApproved
 	out.AuthMode = res.summary.AuthMode
+	out.AICheck, out.Note = aiCheckState(res.summary), aiCheckApproved(res.summary)
 	if res.run == nil {
 		out.ExecutionStatus = string(res.class)
 		out.Denied, out.Denial, out.Reason = true, res.denial, r.batchRefusalReason(res)
