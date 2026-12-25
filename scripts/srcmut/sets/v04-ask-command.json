@@ -1,0 +1,286 @@
+[
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-another-command-accepted",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "r.ask.Command != \"\" && p.Cmd != r.ask.Command",
+    "new": "false && p.Cmd != r.ask.Command",
+    "red": [
+      {
+        "test": "TestPickUpChecksTheLine/other_command",
+        "markers": [
+          "line-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpChecksTheLine/good",
+      "TestPickUpChecksTheLine/version_1"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-old-envelope-accepted",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "p.V != sigwire.EnvelopeV2",
+    "new": "false",
+    "red": [
+      {
+        "test": "TestPickUpChecksTheLine/version_1",
+        "markers": [
+          "line-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpChecksTheLine/good",
+      "TestPickUpChecksTheLine/other_command"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-two-lines-accepted",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "if len(lines) != 1 {",
+    "new": "if len(lines) == 0 {",
+    "red": [
+      {
+        "test": "TestPickUpChecksTheLine/two_lines",
+        "markers": [
+          "line-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpChecksTheLine/good",
+      "TestPickUpChecksTheLine/line_break"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-line-break-accepted",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "err != nil || again != lines[0]",
+    "new": "err != nil || again == \"\"",
+    "red": [
+      {
+        "test": "TestPickUpChecksTheLine/line_break",
+        "markers": [
+          "line-not-refused"
+        ]
+      },
+      {
+        "test": "TestPickUpChecksTheLine/text_behind",
+        "markers": [
+          "line-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpChecksTheLine/good",
+      "TestPickUpChecksTheLine/two_lines"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-ended-line-accepted",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "if !time.Now().Before(until) {",
+    "new": "if false && !time.Now().Before(until) {",
+    "red": [
+      {
+        "test": "TestPickUpChecksTheLine/ended",
+        "markers": [
+          "line-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpChecksTheLine/good"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-slow-clock-forgotten",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": ".Add(sigwire.MaxClockSkew)",
+    "new": ".Add(0)",
+    "red": [
+      {
+        "test": "TestPickUpChecksTheLine/good",
+        "markers": [
+          "wrong-end"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpChecksTheLine/ended"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-revoked-machine-waits-on",
+    "package": "./src/signask",
+    "file": "src/signask/signask.go",
+    "old": "if !answered && r.ask.RequestID != \"\" {",
+    "new": "if false && !answered && r.ask.RequestID != \"\" {",
+    "red": [
+      {
+        "test": "TestPickUpAsARevokedMachine",
+        "markers": [
+          "revoked-not-seen"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickUpOutlivesTheSigner"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-nothing-for-a-script",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "fmt.Fprintln(os.Stdout, signask.NoSignature)",
+    "new": "fmt.Fprint(os.Stdout, \"\")",
+    "red": [
+      {
+        "test": "TestSSHNeverStartsWithoutASignature/denied",
+        "markers": [
+          "script-gets"
+        ]
+      },
+      {
+        "test": "TestSSHNeverStartsWithoutASignature/waiting",
+        "markers": [
+          "script-gets"
+        ]
+      },
+      {
+        "test": "TestSSHNeverStartsWithoutASignature/no_reason",
+        "markers": [
+          "script-gets"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelCommand"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-plain-command-for-a-script",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "fmt.Fprintln(os.Stdout, signask.NoSignature)",
+    "new": "fmt.Fprintln(os.Stdout, a.words[len(a.words)-1])",
+    "red": [
+      {
+        "test": "TestSSHNeverStartsWithoutASignature/denied",
+        "markers": [
+          "script-gets"
+        ]
+      },
+      {
+        "test": "TestSSHNeverStartsWithoutASignature/waiting",
+        "markers": [
+          "script-gets"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelCommand"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-ssh-without-a-signature",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "if err != nil {\n\t\treturn a.fail(1, err)\n\t}\n\tfmt.Fprintf(os.Stderr, \"sshgate: approved",
+    "new": "if false {\n\t\treturn a.fail(1, err)\n\t}\n\tfmt.Fprintf(os.Stderr, \"sshgate: approved",
+    "red": [
+      {
+        "test": "TestSSHNeverStartsWithoutASignature/denied",
+        "markers": [
+          "script-gets",
+          "ssh-started"
+        ]
+      },
+      {
+        "test": "TestSSHNeverStartsWithoutASignature/other_command",
+        "markers": [
+          "script-gets",
+          "ssh-started"
+        ]
+      }
+    ],
+    "green": [
+      "TestSSHNeverStartsWithoutASignature/waiting",
+      "TestSSHNeverStartsWithoutASignature/no_reason"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-asks-without-a-program",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "if a.path, err = exec.LookPath(a.program[0]); err != nil {",
+    "new": "if a.path, _ = exec.LookPath(a.program[0]); false {",
+    "red": [
+      {
+        "test": "TestSignLooksForTheProgramFirst",
+        "markers": [
+          "asked-for-nothing"
+        ]
+      }
+    ],
+    "green": [
+      "TestSignStartsSSHWithTheLine"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-ticket-not-shown-before-the-wait",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "fmt.Fprintf(os.Stderr, \"sshgate: if this gets cut off, go on with: %s\\n\", a.pickupCommand(r.Ticket))",
+    "new": "_ = r",
+    "red": [
+      {
+        "test": "TestSignStartsSSHWithTheLine",
+        "markers": [
+          "no-ticket-before-the-wait"
+        ]
+      }
+    ],
+    "green": [
+      "TestPrintedCommandSurvivesTheShell"
+    ]
+  },
+  {
+    "id": "P-ASK-COMMAND",
+    "name": "ask-command-printed-command-unquoted",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/ask.go",
+    "old": "if word == \"\" || strings.Trim(",
+    "new": "if false && strings.Trim(",
+    "red": [
+      {
+        "test": "TestPrintedCommandSurvivesTheShell",
+        "markers": [
+          "printed-command-differs"
+        ]
+      }
+    ],
+    "green": [
+      "TestSignStartsSSHWithTheLine"
+    ]
+  }
+]

@@ -25,17 +25,24 @@ answers reads only with a lease from the signer:
 The line is good for this one command, for at most 15 minutes. Without a lease
 the command is printed alone, the reason goes to stderr, and the exit code is 1.
 
-The user sets ssh up for it once, in ~/.ssh/config:
+First "ssh web-1" alone must answer SSHGATE_OK. If it does anything else, ssh
+does not reach the gate: stop, and tell the user.
+
+` + sshHostHelp
+
+// sshHostHelp ends the help of each command that an agent uses with plain ssh.
+const sshHostHelp = `The user sets ssh up for it once, in ~/.ssh/config, above every "Host *":
 
   Host web-1
-      HostName 203.0.113.10
-      Port 22
+      HostName web-1.example.net
       User deploy
       IdentityFile ~/.config/sshgate/ssh/sshgate_ed25519
       IdentitiesOnly yes
+      UserKnownHostsFile ~/.config/sshgate/known_hosts
+      ControlPath none
 
-First "ssh web-1" alone must answer SSHGATE_OK. If it does anything else, ssh
-does not reach the gate: stop, and tell the user.
+Then "ssh -G web-1 | grep '^identityfile'" must show this key alone. If it shows
+another one, ssh can log in past the gate: "Host *" must become "Host * !web-1".
 `
 
 // leaseWait is as long as the SSH client waits for a lease.
