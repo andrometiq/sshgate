@@ -36,7 +36,7 @@ func TestHumanLegacyDisplayLabels(t *testing.T) {
 	for _, secret := range []bool{false, true} {
 		cmd := "echo ok"
 		if secret {
-			cmd = "PASSWORD=planted-secret-value true"
+			cmd = "PASSWORD=planted-secr3t-value true"
 		}
 		commands, _ := json.Marshal([]signRequestCmd{{Cmd: cmd}, {Cmd: "uptime"}})
 		row := summarizeWithSalt(&store.Request{Commands: commands}, [32]byte{})

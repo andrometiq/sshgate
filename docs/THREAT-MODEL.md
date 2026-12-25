@@ -932,8 +932,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   (with a `/` also capitals and small letters). There is always one more program that
   can run or reach a value it finds in its variables or in `/proc`. Such a value is no
   common program, no address, and with no dot no host, so a weak password is refused
-  too. Only a JWT and the tokens of SendGrid and Telegram, whose shape the filter
-  knows, may hold a dot or a colon. None of these characters has a meaning for a shell,
+  too. Only whole tokens of a known shape may hold a dot or a colon: JWT,
+  SendGrid, Vault, GitLab, Telegram and `base64:…` of Laravel. None of these characters has a meaning for a shell,
   in or out of quotes. The comma is not among them (brace expansion splits words at
   it), nor `@` (curl sends a file for `token=@/etc/shadow`) or `%` (`%2e` is a dot in a
   host). It doesn't start with `/`. Quotes around it and the host of a URL are shown.
@@ -950,7 +950,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
 
   **What remains:** the card can't say what a visible program does with a value.
   A script that is already on the server can run its `API_KEY`, a program that an earlier
-  command made can have a name that looks random, a command can
+  command made can have a name that looks random (so do a few real ones, like
+  `ip6tables-restore`), the number in front of a Telegram token can be an IPv4 address, a command can
   write a value to a file that a later command (also of the same batch) runs, a file
   that is already there can have a name like `--token=abcd`, and some programs take
   `--password=x` as short for an option that names a file or a program. Deny a request that hides

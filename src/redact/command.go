@@ -69,7 +69,7 @@ var (
 	userPassword   = regexp.MustCompile(`(?i)^(?:(?:--)?[a-z_][\w-]*=)?["']?[a-z][a-z0-9+.-]*://[\w.%-]*:$`)
 	// Files with only these lines can hide a value. In others a line can go on with a
 	// command from above, name a host for a line below, or mean what only that program knows.
-	envLine = regexp.MustCompile(`^(?:#.*|[A-Za-z_]\w*=(?:[\w./:=@%+,~-]*|'[\w ./:=@%+,~-]*'|"[\w ./:=@%+,~-]*"))?$`)
+	envLine = regexp.MustCompile(`^(?:#.*|[A-Za-z_]\w*=(?:[\w./:=@%+,~?-]*|'[\w ./:=@%+,~?&-]*'|"[\w ./:=@%+,~?&-]*"))?$`)
 
 	secretVariable = regexp.MustCompile(`(?i)^(?:` + secretName + `|aws_access_key_id)$`)
 	noSecret       = regexp.MustCompile(`(?i)(?:(?:ajp|fastcgi|grpc|memcached|proxy|scgi|uwsgi)[_-]?pass|cluster_token|nss_wrapper_passwd|user_sub_token|-secret)$`)
@@ -78,11 +78,11 @@ var (
 	// Behind these the next word is code.
 	codeOption = regexp.MustCompile(`^(?:-(?:[^-].*)?[cEer]|--?(?:command|eval|exec))$`)
 	// A word that is no code for any program. These programs run no word at all, but for "system <command>" of mysql.
-	plainWord   = regexp.MustCompile(`^[\w./:=@%+,~-]*$`)
+	plainWord   = regexp.MustCompile(`^[\w./:=@%+,~?-]*$`)
 	runsNothing = []string{"curl", "mariadb", "mariadb-dump", "mysql", "mysqladmin", "mysqldump", "pg_dump", "pg_restore", "psql"}
 	mayRun      = regexp.MustCompile(`(?i)\||\bsystem\s`)
 	// These run what they read, which can be the value itself, or need only plain words for code.
-	runsInput = regexp.MustCompile(`(?:parallel|perl|raku|ruby|sed|xargs)[\d.]*$|(?:cmdline|environ)(?:$|\W)|^--expand-`)
+	runsInput = regexp.MustCompile(`(?:^(?:-\w*S)?|[/=:,])(?:parallel|perl|raku|ruby|[gs]?sed|xargs)(?:\d[\w.-]*)?$|(?:cmdline|environ)(?:$|\W)|^--expand-|^(?:PERL5DB|PERL5OPT|RUBYOPT)=`)
 	name      = regexp.MustCompile(`\w+`)
 )
 
@@ -178,7 +178,7 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 	used := usedNames(s + "\n" + unquoted(s)) // a shell reads API''_KEY as API_KEY
 	for _, span := range hidden {
 		at := slices.IndexFunc(parts, func(p shellPart) bool { return p.start <= span.Start && span.End <= p.end })
-		if !ok || at < 0 || !secretValue(s[span.Start:span.End]) || !looksRandom(s[span.Start:span.End], span.RuleIDs) || !hiddenPlace(s, parts[at], span, used) {
+		if !ok || at < 0 || !secretValue(s[span.Start:span.End]) || !looksRandom(s[span.Start:span.End]) || !hiddenPlace(s, parts[at], span, used) {
 			return nil, &HiddenCodeError{Start: span.Start, End: span.End}
 		}
 	}
@@ -199,20 +199,25 @@ func secretValue(v string) bool {
 	return v != "" && v[0] != '/'
 }
 
-// Tokens with a "." or ":", whose shape is no host.
-var dotted = []string{"gitleaks-sendgrid-api-key", "sshgate-jwt", "sshgate-telegram-bot-token"}
+// Tokens with a "." or ":": of JWT, SendGrid, Vault, GitLab and Telegram, and a key of
+// Laravel. No host ends like one: a last part has at most 63 characters and no digit first.
+var knownToken = regexp.MustCompile(`^(?:eyJ[\w-]+\.eyJ[\w-]+\.[\w-]{43,}|SG\.[\w-]{22}\.[\w-]{43}|hvs\.[\w-]{64,}` +
+	`|glpat-[\w-]{27,}\.\d[0-9a-z]{8}|\d{6,10}:A[\w-]{33,35}|base64:[\w+/]{40,}=*)$`)
+
+// A path without its first "/", as "cd / &&" may stand in front.
+var fromRoot = regexp.MustCompile(`^(?:bin|boot|dev|etc|home|lib\d*|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var)/`)
 
 // looksRandom says that v is hardly the name of a program, file or host. There is
 // always one more program that can run or reach a value it finds, and then this is
 // what the approver must not miss. A weak password is refused too.
-func looksRandom(v string, rules []string) bool {
-	if slices.ContainsFunc(rules, func(id string) bool { return slices.Contains(dotted, id) }) {
+func looksRandom(v string) bool {
+	if knownToken.MatchString(v) {
 		return true
 	}
 	lower, upper := strings.ToLower(v), strings.ToUpper(v)
 	return len(v) >= 10 && strings.ContainsAny(v, "0123456789") && lower != upper && !strings.ContainsAny(v, ".:") &&
 		!strings.HasPrefix(lower, "0x") && // can be the address of a host
-		(!strings.Contains(v, "/") || v != lower && v != upper) // usr/sbin/mke2fs
+		(!strings.Contains(v, "/") || v != lower && v != upper) && !fromRoot.MatchString(v)
 }
 
 // hiddenPlace says whether the value at span, in part, can only be a secret.
@@ -230,6 +235,7 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 		set := assigned.FindStringSubmatch(before)
 		return set != nil && secretVariable.MatchString(set[1]) && !noSecret.MatchString(set[1])
 	}
+	unused := func(variable string) bool { return name.FindString(variable) == variable && !used[variable] } // used has no "my.key"
 	command, variables := program(part.before)
 	password := strings.HasPrefix(after, "@") && !strings.Contains(s[span.Start:span.End], "/") // in a URL
 	switch {
@@ -254,11 +260,11 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 		return len(after) < 2 && !strings.Contains(s[span.Start:span.End], "/") &&
 			!noSecretOption.MatchString(before[2:]) && !codeOption.MatchString(unquoted(command[len(command)-1]))
 	case secret(variableOption):
-		return len(after) < 2 && (!strings.HasPrefix(before, "--env=") || !used[variableOption.FindStringSubmatch(before)[1]])
+		return len(after) < 2 && (!strings.HasPrefix(before, "--env=") || unused(variableOption.FindStringSubmatch(before)[1]))
 	case secret(queryValue):
 		return true
 	case command[0] == "docker" && command[len(command)-1] == "--env":
-		return secret(settingValue) && !used[settingValue.FindStringSubmatch(before)[1]]
+		return secret(settingValue) && unused(settingValue.FindStringSubmatch(before)[1])
 	case command[0] == "kubectl" && command[len(command)-1] == "--from-literal":
 		return secret(settingValue)
 	case command[0] != "curl":
@@ -287,7 +293,7 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 var (
 	assignment = regexp.MustCompile(`^[A-Za-z_]\w*=`)
 	// The options of curl that take no value.
-	curlFlags = regexp.MustCompile(`^(?:-[sSfLkviG]+|--(?:silent|show-error|fail|fail-with-body|location|insecure|verbose|include|get|compressed))$`)
+	curlFlags = regexp.MustCompile(`^(?:-[sSfLkviGOIN46Z#]+(?:X[A-Z]+)?|-X[A-Z]+|--(?:head|no-progress-meter|remote-name|silent|show-error|fail|fail-with-body|location|insecure|verbose|include|get|compressed))$`)
 	// Words of a shell that a program follows.
 	precommands = []string{".", "builtin", "cd", "command", "coproc", "eval", "exec", "nocorrect", "noglob", "source", "time"}
 	programWord = regexp.MustCompile(`^[\w./~][\w./@%+:~-]*$`) // "A+=x" is an assignment in some shells, "-" a prefix

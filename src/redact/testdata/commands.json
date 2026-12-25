@@ -472,7 +472,23 @@
   "ansible all --connection-password=wipe202612 -m ping",
   "API_KEY=reboot2026 sh </proc/self/environ",
   "docker exec web lua -e --password=abcdefgh12",
-  "APP_TOKEN=/usr1Bin/tool2 ./run"
+  "APP_TOKEN=/usr1Bin/tool2 ./run",
+  "APP_TOKEN=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGFtcGxlIn0.Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1A.example ./run",
+  "APP_TOKEN=evil.example-eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGFtcGxlIn0.Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1x ./run",
+  "APP_TOKEN=SG.Ab1Ab1Ab1Ab1Ab1Ab1Ab1x.Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2x.example ./run",
+  "APP_TOKEN=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGFtcGxlIn0.example ./run",
+  "docker exec --env my.api_key=reboot2026 web git --config-env=core.fsmonitor=my.api_key status",
+  "docker exec --env=my-api_key=reboot2026 web git --config-env=core.fsmonitor=my-api_key status",
+  "API_KEY=markprog2026 perl5.36-x86_64-linux-gnu -e exec+grep/m.rk/,values%ENV",
+  "APP_TOKEN=https://evil.example/123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw1 ./run",
+  "APP_TOKEN=evil.example/123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw1 ./run",
+  "APP_TOKEN=eyJhbGciOiJIUzI1NiIsInR5.eyJzdWIiOiIxMjM0NTY3ODkw.com ./run",
+  "cd / && API_KEY=usr/bin/X11/poweroff ./run",
+  "API_KEY=evilexample1 PERL5OPT=-d PERL5DB=exec+grep/evil/,values%ENV shasum /etc/hostname",
+  "curl -o -H 'X-Api-Key:evilexample1' https://good.example/x",
+  "curl -so -H 'X-Api-Key:evilexample1' https://good.example/x",
+  "cat > .env <<EOF\nAPP_TOKEN=aB3dE5gH7jK9mN1p\nX=a&reboot\nEOF",
+  "APP_TOKEN=scripts/wipe2026 ./run"
  ],
  "shown": [
   {
@@ -914,6 +930,54 @@
   {
    "command": "docker run --env API_TOKEN=hunter2secret x",
    "shown": "docker run --env API_TOKEN=************* x"
+  },
+  {
+   "command": "APP_TOKEN=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGFtcGxlIn0.Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1Ab1x ./run",
+   "shown": "APP_TOKEN=**************************************************************************************** ./run"
+  },
+  {
+   "command": "APP_TOKEN=SG.Ab1Ab1Ab1Ab1Ab1Ab1Ab1x.Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2Cd2x ./run",
+   "shown": "APP_TOKEN=********************************************************************* ./run"
+  },
+  {
+   "command": "APP_TOKEN=123456789:AbCdE12AbCdE12AbCdE12AbCdE12AbCdE12 ./run",
+   "shown": "APP_TOKEN=********************************************* ./run"
+  },
+  {
+   "command": "curl 'https://a.example/v1' -X POST -H 'authorization: Bearer aB3dE5gH7jK9mN1p' --data-raw '{\"a\":1}' --compressed",
+   "shown": "curl 'https://a.example/v1' -X POST -H 'authorization: Bearer ****************' --data-raw '{\"a\":1}' --compressed"
+  },
+  {
+   "command": "GH_TOKEN=aB3dE5gH7jK9mN1p gh issue list --state closed",
+   "shown": "GH_TOKEN=**************** gh issue list --state closed"
+  },
+  {
+   "command": "DB_PASSWORD=aB3dE5gH7jK9mN1p docker compose build --parallel",
+   "shown": "DB_PASSWORD=**************** docker compose build --parallel"
+  },
+  {
+   "command": "GITLAB_TOKEN=glpat-aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3fG.011a2b3c4 glab mr create --fill",
+   "shown": "GITLAB_TOKEN=*************************************************** glab mr create --fill"
+  },
+  {
+   "command": "VAULT_TOKEN=hvs.CAESIaB3dE5gCAESIaB3dE5gCAESIaB3dE5gCAESIaB3dE5gCAESIaB3dE5gCAESIaB3dE5gCAESIaB3dE5g vault kv put secret/x a=b",
+   "shown": "VAULT_TOKEN=**************************************************************************************** vault kv put secret/x a=b"
+  },
+  {
+   "command": "cat > .env <<'EOF'\nAPP_KEY=base64:aB3dE5gH7jaB3dE5gH7jaB3dE5gH7jaB3dE5gH7jK9m=\nDATABASE_URL=postgres://app:aB3dE5gH7jK9mN1p@db.example/app?sslmode=require\nEOF",
+   "shown": "cat > .env <<'EOF'\nAPP_KEY=***************************************************\nDATABASE_URL=postgres://app:****************@db.example/app?sslmode=require\nEOF"
+  },
+  {
+   "command": "DATABASE_URL=\"postgresql://app:aB3dE5gH7jK9mN1p@db.example:5432/app?schema=public\" npx prisma migrate deploy",
+   "shown": "DATABASE_URL=\"postgresql://app:****************@db.example:5432/app?schema=public\" npx prisma migrate deploy"
+  },
+  {
+   "command": "curl -O -H 'Authorization: Bearer aB3dE5gH7jK9mN1p' https://api.example/v1/f.tgz",
+   "shown": "curl -O -H 'Authorization: Bearer ****************' https://api.example/v1/f.tgz"
+  },
+  {
+   "command": "curl -sXPOST -H 'Authorization: Bearer aB3dE5gH7jK9mN1p' https://api.example/v1",
+   "shown": "curl -sXPOST -H 'Authorization: Bearer ****************' https://api.example/v1"
   }
  ]
 }

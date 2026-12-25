@@ -215,7 +215,7 @@ func maxRoutes(p *approvalplan.ApprovalPlanV1) {
 
 func TestPackingSweep(t *testing.T) {
 	t.Parallel()
-	atoms := []string{"\x01", "é", "passwd=abcd ", "PASSWORD=Xq7vB2mK ", "<", "a"}
+	atoms := []string{"\x01", "é", "passwd=abcdefgh12 ", "PASSWORD=Xq7vB2mKpR ", "<", "a"}
 	for idx, atom := range atoms {
 		t.Run(fmt.Sprintf("atom_%d", idx), func(t *testing.T) {
 			t.Parallel()

@@ -140,12 +140,12 @@ func TestUIPendingCursorUsesSeparateKey(t *testing.T) {
 
 func TestWireFrozen_UIV1SecretRowGolden(t *testing.T) {
 	row := &store.Request{RequestID: "r_secret", ClientID: "client", Status: store.StatusDenied, TerminalReason: "canceled", CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), RequiredApprovals: 1,
-		Commands: []byte(`[{"server":"web","cmd":"PASSWORD=planted-secret-value true","ttl_seconds":60}]`)}
+		Commands: []byte(`[{"server":"web","cmd":"PASSWORD=planted-secr3t-value true","ttl_seconds":60}]`)}
 	got, err := json.Marshal(summarizeWithSalt(row, [32]byte{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"redacted":true,"display_failed":false,"legacy_label":"Protocol-generated legacy intent (unverified; client supplied no reason)","terminal_reason":"canceled","request_id":"r_secret","status":"denied","client_id":"client","commands":["PASSWORD=[SSHGATE_REDACTED key=6a428a71] true"],"command_details":[{"redacted":true,"redacted_label":"Display-redacted command — signature covers undisplayed original bytes","server":"web","cmd":"PASSWORD=[SSHGATE_REDACTED key=6a428a71] true","ttl_seconds":60,"sha256":"2403e76cc001d395b149c80985e95a6ad2a130bf7e8f58c817a8273d5b188584"}],"created_at":"2026-01-01T00:00:00Z","required_approvals":1}`
+	const want = `{"redacted":true,"display_failed":false,"legacy_label":"Protocol-generated legacy intent (unverified; client supplied no reason)","terminal_reason":"canceled","request_id":"r_secret","status":"denied","client_id":"client","commands":["PASSWORD=[SSHGATE_REDACTED key=ca909e57] true"],"command_details":[{"redacted":true,"redacted_label":"Display-redacted command — signature covers undisplayed original bytes","server":"web","cmd":"PASSWORD=[SSHGATE_REDACTED key=ca909e57] true","ttl_seconds":60,"sha256":"29bf8d84727ab613e46fbc5c42d8907a92e511258319d275866f40f98b113c1e"}],"created_at":"2026-01-01T00:00:00Z","required_approvals":1}`
 	if string(got) != want {
 		t.Fatalf("secret-bearing v1 row golden:\n%s", got)
 	}
@@ -159,11 +159,11 @@ func TestUIV1SecretJSONAndV2ID(t *testing.T) {
 	s.Human.Auth.now = func() time.Time { return now }
 	expiry := now.Add(time.Hour)
 	row := &store.Request{RequestID: "r_secret", ClientID: "client", Status: store.StatusPending, CreatedAt: now, ExpiresAt: &expiry, RequiredApprovals: 1,
-		Commands: []byte(`[{"server":"web","cmd":"PASSWORD=planted-secret-value true","ttl_seconds":60}]`)}
+		Commands: []byte(`[{"server":"web","cmd":"PASSWORD=planted-secr3t-value true","ttl_seconds":60}]`)}
 	if err := db.Insert(context.Background(), row); err != nil {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256([]byte("PASSWORD=planted-secret-value true"))
+	digest := sha256.Sum256([]byte("PASSWORD=planted-secr3t-value true"))
 	for _, canceled := range []bool{false, true} {
 		if canceled {
 			if changed, _, err := db.CancelLegacy(context.Background(), row.RequestID, now, "admin"); err != nil || !changed {
@@ -175,7 +175,7 @@ func TestUIV1SecretJSONAndV2ID(t *testing.T) {
 			if w.Code != 200 {
 				t.Fatalf("%s: %d %s", path, w.Code, w.Body)
 			}
-			for _, secret := range []string{"planted-secret-value", hex.EncodeToString(s.Human.voteMACKey[:]), base64.RawURLEncoding.EncodeToString(s.Human.voteMACKey[:])} {
+			for _, secret := range []string{"planted-secr3t-value", hex.EncodeToString(s.Human.voteMACKey[:]), base64.RawURLEncoding.EncodeToString(s.Human.voteMACKey[:])} {
 				if bytes.Contains(w.Body.Bytes(), []byte(secret)) {
 					t.Fatalf("%s leaked secret", path)
 				}
@@ -222,8 +222,8 @@ func TestUIV2AllJSONOmitsSecrets(t *testing.T) {
 	e.config.SnapshotBuilder = uiSecretSnapshot{salt: salt}
 	s := lifecycleUI(t, e, db)
 	draft := approvalDraft(1)
-	draft.Rationale = "Run PASSWORD=planted-secret-value maintenance"
-	draft.CommandJob.Steps[0].ExactCommand = "PASSWORD=planted-secret-value true"
+	draft.Rationale = "Run PASSWORD=planted-secr3t-value maintenance"
+	draft.CommandJob.Steps[0].ExactCommand = "PASSWORD=planted-secr3t-value true"
 	sum := sha256.Sum256([]byte(draft.CommandJob.Steps[0].ExactCommand))
 	draft.CommandJob.Steps[0].CommandSHA256 = hex.EncodeToString(sum[:])
 	if _, err := e.Submit(context.Background(), "client", "", draft); err != nil {
@@ -232,7 +232,7 @@ func TestUIV2AllJSONOmitsSecrets(t *testing.T) {
 	row := readApproval(t, db, 1)
 	encodedSalt, _ := json.Marshal(salt)
 	encodedKey, _ := json.Marshal(*s.Human.voteMACKey)
-	forbidden := []string{string(encodedSalt), string(encodedKey), "planted-secret-value", string(salt[:]), hex.EncodeToString(salt[:]), base64.StdEncoding.EncodeToString(salt[:]), base64.RawURLEncoding.EncodeToString(salt[:]), hex.EncodeToString(s.Human.voteMACKey[:]), base64.StdEncoding.EncodeToString(s.Human.voteMACKey[:]), base64.RawURLEncoding.EncodeToString(s.Human.voteMACKey[:])}
+	forbidden := []string{string(encodedSalt), string(encodedKey), "planted-secr3t-value", string(salt[:]), hex.EncodeToString(salt[:]), base64.StdEncoding.EncodeToString(salt[:]), base64.RawURLEncoding.EncodeToString(salt[:]), hex.EncodeToString(s.Human.voteMACKey[:]), base64.StdEncoding.EncodeToString(s.Human.voteMACKey[:]), base64.RawURLEncoding.EncodeToString(s.Human.voteMACKey[:])}
 	check := func(body []byte) {
 		t.Helper()
 		for _, secret := range forbidden {

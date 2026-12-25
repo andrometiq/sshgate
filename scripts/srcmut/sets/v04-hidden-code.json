@@ -974,7 +974,7 @@
   "name": "hid-value-of-any-shape",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": " || !looksRandom(s[span.Start:span.End], span.RuleIDs)",
+  "old": " || !looksRandom(s[span.Start:span.End])",
   "new": "",
   "red": [
    {
@@ -1088,8 +1088,8 @@
   "name": "hid-value-like-a-path",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "(!strings.Contains(v, \"/\") || v != lower && v != upper)",
-  "new": "true",
+  "old": "(!strings.Contains(v, \"/\") || v != lower && v != upper) &&",
+  "new": "true &&",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
@@ -1126,7 +1126,7 @@
   "name": "hid-docker-env-name-used",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": " && (!strings.HasPrefix(before, \"--env=\") || !used[variableOption.FindStringSubmatch(before)[1]])",
+  "old": " && (!strings.HasPrefix(before, \"--env=\") || unused(variableOption.FindStringSubmatch(before)[1]))",
   "new": "",
   "red": [
    {
@@ -1145,7 +1145,7 @@
   "name": "hid-docker-env-blank-name-used",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": " && !used[settingValue.FindStringSubmatch(before)[1]]",
+  "old": " && unused(settingValue.FindStringSubmatch(before)[1])",
   "new": "",
   "red": [
    {
@@ -1214,6 +1214,101 @@
   ],
   "green": [
    "TestRedactCommand"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-docker-env-name-with-dot",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "name.FindString(variable) == variable && ",
+  "new": "",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-token-with-more-text",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "MustCompile(`^(?:eyJ",
+  "new": "MustCompile(`(?:eyJ",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-short-end-of-jwt",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "eyJ[\\w-]+\\.[\\w-]{43,}",
+  "new": "eyJ[\\w-]+\\.[\\w-]+",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-path-from-root",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": " && !fromRoot.MatchString(v)",
+  "new": "",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-perl-options",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "|^(?:PERL5DB|PERL5OPT|RUBYOPT)=",
+  "new": "",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
   ]
  }
 ]
