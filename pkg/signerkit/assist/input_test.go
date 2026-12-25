@@ -229,6 +229,12 @@ func TestHiddenCodeGetsNoAdvice(t *testing.T) {
 	if in, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined()); !errors.Is(err, ErrRedactFailed) || !reflect.DeepEqual(in, Input{}) {
 		t.Fatalf("MUTATION-EFFECT hidden-code-advice\n%+v %v", in, err)
 	}
+	grant := approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, RationaleOrigin: approvalplan.OriginAgent, StandingGrant: &approvalplan.StandingGrant{
+		Scope: approvalplan.GrantScopeCommands, Commands: []string{"true", "APP_TOKEN=\"$(reboot)\" true"}, DurationSeconds: 86400,
+	}}
+	if in, err := RedactForProvider(grant, [32]byte{9}, redactrules.Combined()); !errors.Is(err, ErrRedactFailed) || !reflect.DeepEqual(in, Input{}) {
+		t.Fatalf("grant: %+v %v", in, err)
+	}
 	plan.CommandJob.Steps[1].ExactCommand = "APP_TOKEN=\"hunter2secretvalue\" true"
 	in, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined())
 	if err != nil || !strings.HasPrefix(in.Commands[1], "APP_TOKEN=\"⟦hidden 18 bytes") || !strings.HasSuffix(in.Commands[1], "⟧\" true") {

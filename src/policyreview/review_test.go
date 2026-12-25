@@ -179,7 +179,7 @@ func TestReviewV2OmittedPreviewRetainsHiddenBytesAndNoOpIsEmpty(t *testing.T) {
 
 func TestRenderDocumentRefusesHiddenCode(t *testing.T) {
 	render := func(command string) (RenderedDocument, error) {
-		entry := reviewEntry(t, 1, 7)
+		entry := reviewEntry(t, 2, 7)
 		identity, err := policy.NewShellExactIdentity([]byte(command))
 		if err != nil {
 			t.Fatal(err)
@@ -189,10 +189,10 @@ func TestRenderDocumentRefusesHiddenCode(t *testing.T) {
 			Purpose: "base_manifest_sign_v1", Principal: "machine", RequestID: "request", ReviewID: "review",
 			AuthorityID: "authority", Bootstrap: true, Rules: redactrules.Combined(), RedactString: redact.RedactString,
 			Candidate: policy.BaseManifest{Schema: 1, Host: "SHA256:" + strings.Repeat("A", 43), Epoch: 1, Revision: 1,
-				MissAction: policy.MissActionAsk, Growth: policy.GrowthSignToAdd, Entries: []policy.BaseEntry{entry}},
+				MissAction: policy.MissActionAsk, Growth: policy.GrowthSignToAdd, Entries: []policy.BaseEntry{reviewEntry(t, 1, 7), entry}},
 		})
 	}
-	if _, err := render(`APP_TOKEN="$(reboot)" true`); !errors.Is(err, redact.ErrHiddenCode) {
+	if _, err := render(`APP_TOKEN="$(reboot)" true`); !errors.Is(err, redact.ErrHiddenCode) || !strings.Contains(err.Error(), "added command 2: ") {
 		t.Fatalf("MUTATION-EFFECT hidden-code-policy\nhidden code: %v", err)
 	}
 	rendered, err := render(`APP_TOKEN="hunter2secret" true`)

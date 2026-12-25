@@ -20,6 +20,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/approvalreview"
+	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/redact"
 )
 
@@ -69,7 +70,7 @@ func TestHostedSignerRefusesHiddenCode(t *testing.T) {
 			_, v2 = approvalreview.BuildView(snapshot, approvalreview.Assist{State: approvalplan.AssistPreparing})
 		}
 		_, advice = hostedAssistInputBuilder{}.BuildAssistInput(plan)
-		commands := []signRequestCmd{{Server: "test", Cmd: cmd, TTLSeconds: 60}}
+		commands := []signRequestCmd{{Server: "test", Cmd: "true", TTLSeconds: 60}, {Server: "test", Cmd: cmd, TTLSeconds: 60}}
 		body, err := json.Marshal(map[string]any{"client_id": "client", "commands": commands})
 		if err != nil {
 			t.Fatal(err)
@@ -96,17 +97,43 @@ func TestHostedSignerRefusesHiddenCode(t *testing.T) {
 		if !errors.Is(v2, redact.ErrHiddenCode) || advice == nil {
 			t.Errorf("%q: v2 %v, advice %v", cmd, v2, advice)
 		}
-		if status != http.StatusBadRequest || !strings.Contains(answer, "put the secret in a file") {
+		if status != http.StatusBadRequest || !strings.Contains(answer, "commands[1].cmd: ") || !strings.Contains(answer, "put the secret in a file") {
 			t.Fatalf("MUTATION-EFFECT hidden-code-v1-intake\n%q: %d %s", cmd, status, answer)
 		}
-		if !row.DisplayFailed || !strings.Contains(row.CommandDetails[0].Cmd, redact.MarkerPrefix) {
+		if !row.DisplayFailed || !strings.Contains(row.CommandDetails[1].Cmd, redact.MarkerPrefix) {
 			t.Fatalf("MUTATION-EFFECT hidden-code-v1-row\n%q: %+v", cmd, row)
 		}
 	}
 	for _, tc := range cases.Shown {
 		v2, advice, status, answer, row := each(tc.Command)
-		if v2 != nil || advice != nil || status != http.StatusAccepted || row.DisplayFailed || strings.Contains(row.CommandDetails[0].Cmd, "hunter") {
+		if v2 != nil || advice != nil || status != http.StatusAccepted || row.DisplayFailed || strings.Contains(row.CommandDetails[1].Cmd, "hunter") {
 			t.Errorf("%q: v2 %v, advice %v, v1 %d %s, row %+v", tc.Command, v2, advice, status, answer, row)
 		}
+	}
+}
+
+// The answer over HTTP names the command, not only the code.
+func TestHostedAnswerNamesHiddenCode(t *testing.T) {
+	t.Parallel()
+	_, db, clock := approvalEngineFixture(t, false)
+	e, err := NewApprovalV2Engine(ApprovalV2Config{Store: db, Clock: clock, Freezer: &approvalTestFreezer{}, SnapshotBuilder: ordinarySnapshot{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer("secret", db, log.New(io.Discard, "", 0))
+	s.MachineClientID = "client"
+	if err := s.AttachApprovals(e); err != nil {
+		t.Fatal(err)
+	}
+	draft := approvalDraft(1)
+	step := &draft.CommandJob.Steps[0]
+	step.ExactCommand = `APP_TOKEN="$(reboot)" true`
+	sum := sha256.Sum256([]byte(step.ExactCommand))
+	step.CommandSHA256 = hex.EncodeToString(sum[:])
+	w := approvalHTTPRequest(s, http.MethodPost, aw.HostedRoot, approvalHTTPBody(t, aw.HostedSubmitBody{ApprovalProto: 1, Draft: draft}))
+	_, err = aw.ClassifyHostedResponse(aw.KindSubmit, w.Code, w.Header().Get("Content-Type"), w.Body.Bytes())
+	var refused *aw.WireError
+	if !errors.As(err, &refused) || refused.Code != approvalplan.CodeRequestUnrenderable || !strings.Contains(refused.Message, "steps[0].exact_command") {
+		t.Fatalf("the agent reads %d %s: %v", w.Code, w.Body, err)
 	}
 }
