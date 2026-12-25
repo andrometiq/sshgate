@@ -37,11 +37,7 @@ func TestAgentsRequestInTheChat(t *testing.T) {
 		}
 	}
 	ask := func(t *testing.T, f *slcFixture) {
-		if _, err := f.engine.Submit(t.Context(), st.PrincipalA, askDraft(f.clock.Wall())); err != nil {
-			t.Fatal(err)
-		}
-		f.clock.Advance(5 * time.Second)
-		synctest.Wait()
+		f.submitApprovable(t, st.PrincipalA, askDraft(f.clock.Wall()))
 	}
 	pickUp := func(t *testing.T, f *slcFixture) {
 		answer, err := f.engine.Claim(t.Context(), st.PrincipalA, id, ap.Claim{Token: st.Token(id), PlanHash: f.record(t).Header.PlanHash})
@@ -50,7 +46,7 @@ func TestAgentsRequestInTheChat(t *testing.T) {
 		}
 	}
 	deny := func(t *testing.T, f *slcFixture) {
-		cb := f.card(t)
+		cb := f.approvable(t, key)
 		cb.Data = strings.Replace(cb.Data, "v:a:", "v:d:", 1)
 		f.backend.handleCallback(cb)
 	}
