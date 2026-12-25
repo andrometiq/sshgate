@@ -33,6 +33,7 @@ func TestUIV2WordsOfAnAgentsRequest(t *testing.T) {
 		"capped":                {agent, []string{"cap"}, pickup + "15 s.", waits, ""},
 		"picked up":             {agent, []string{"approve", "2m", "claim"}, pickup + "60 s.", taken, ap.ExecutionPickedUp},
 		"picked up and pruned":  {agent, []string{"approve", "2m", "claim", "2m", "shed"}, pickup + "60 s.", taken, ap.ExecutionPickedUp},
+		"too late, not swept":   {agent, []string{"approve", "15m"}, pickup + "60 s.", lapsed, ""},
 		"never picked up":       {agent, []string{"approve", "15m", "tick"}, pickup + "60 s.", lapsed, ap.ExecutionExpiredUnclaimed},
 		"canceled by the agent": {agent, []string{"take back"}, pickup + "60 s.", "Canceled by the agent that asked.", ""},
 		"canceled by an admin":  {agent, []string{"admin cancel"}, pickup + "60 s.", "", ""},
