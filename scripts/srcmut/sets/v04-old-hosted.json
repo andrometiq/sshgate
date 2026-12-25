@@ -99,6 +99,44 @@
     ]
   },
   {
+    "id": "P-OLH-DAMAGED",
+    "name": "olh-damaged-rows-hide-others",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/approvals_v2.go",
+    "old": "case row != nil && errors.As(err, &coded) && coded.Code == ap.CodeRecordCorrupt:",
+    "new": "case false && errors.As(err, &coded):",
+    "red": [
+      {
+        "test": "TestDamagedRowsDoNotHideOthers",
+        "markers": [
+          "damaged-rows-hide-others"
+        ]
+      }
+    ],
+    "green": [
+      "TestUIListsV2PaginationAndCursorGuards"
+    ]
+  },
+  {
+    "id": "P-OLH-DAMAGED",
+    "name": "olh-deadline-of-wrong-type",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/sqlitestore/approvals_v2.go",
+    "old": "return &V2Row{Key: row.Key}, &ap.CodeError{Code: ap.CodeRecordCorrupt, Msg: \"stored approval deadline is not a time\"}",
+    "new": "return nil, errors.New(\"stored approval deadline is not a time\")",
+    "red": [
+      {
+        "test": "TestDeadlineOfWrongTypeStopsNoSubmit",
+        "markers": [
+          "damaged-row-stops-submits"
+        ]
+      }
+    ],
+    "green": [
+      "TestDamagedRowsHoldUpNothing/worker"
+    ]
+  },
+  {
     "id": "P-OLH-LOAD",
     "name": "olh-submits-of-one-client-not-in-turn",
     "package": "./pkg/signerkit/hosted",

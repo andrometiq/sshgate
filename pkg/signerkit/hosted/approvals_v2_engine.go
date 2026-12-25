@@ -149,13 +149,19 @@ func NewApprovalV2Engine(c ApprovalV2Config) (*ApprovalV2Engine, error) {
 		return nil, err
 	}
 	assistContext, assistCancel := context.WithCancel(context.Background())
-	return &ApprovalV2Engine{
+	e := &ApprovalV2Engine{
 		assistContext: assistContext, assistCancel: assistCancel,
 		config: c, epoch: epoch, epochStart: c.Clock.Wall().UTC().Round(0), writerAdmission: make(chan struct{}, 1), commit: func(tx *sql.Tx) error { return tx.Commit() },
 		waiters: make(map[sqlitestore.V2Key]map[chan struct{}]struct{}), flushNudge: make(chan struct{}, 1),
 		submitTurns: make(map[string]chan struct{}),
 		newest:      make(map[approvalGrantOwner]sqlitestore.V2Key), grants: make(map[sqlitestore.V2Key]ap.Held),
-	}, nil
+	}
+	if store, ok := c.Store.(interface {
+		OnDamagedV2(func(sqlitestore.V2Key, error))
+	}); ok {
+		store.OnDamagedV2(func(key sqlitestore.V2Key, err error) { e.isDamaged(key, err) })
+	}
+	return e, nil
 }
 
 // IsApprovalBusy recognizes SQLite primary and extended BUSY codes through

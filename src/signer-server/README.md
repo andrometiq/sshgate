@@ -326,8 +326,9 @@ payloads, flushes durable audit events, logs E59 structured queue metrics
 endpoint is added), and deletes eligible rows only when maximum age is enabled.
 Shutdown stops and joins it and the advisory pool before closing SQLite.
 
-A damaged record in the database holds up neither the worker nor new requests.
-It is logged once per start as `damaged approval record skipped`, and the metrics
+A damaged record in the database holds up neither the worker nor new requests,
+and the pages, "Deny all" and a machine's own list show the other requests
+without it. It is logged once per start as `damaged approval record skipped`, and the metrics
 line counts them as `damaged=`. Nobody can approve, claim or sign anything from
 such a record, and it keeps its place under the limits. To repair it, stop the
 signer and restore the database from a backup.

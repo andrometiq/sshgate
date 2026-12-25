@@ -157,8 +157,18 @@ const keyWhereV2 = ` WHERE client_id=? AND sub_principal=? AND request_id=?`
 const orderV2 = `client_id,sub_principal,request_id`
 
 func scanV2(scanner interface{ Scan(...any) error }) (*V2Row, error) {
+	row, err := readV2(scanner)
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// readV2 is scanV2, but for a damaged row it also returns the key, next to
+// CodeRecordCorrupt.
+func readV2(scanner interface{ Scan(...any) error }) (*V2Row, error) {
 	row := new(V2Row)
-	var due sql.NullInt64
+	var due any // SQLite keeps a value of the wrong type
 	if err := scanner.Scan(&row.Key.ClientID, &row.Key.SubPrincipal, &row.Key.RequestID, &row.RecordJSON,
 		&row.ViewStatus, &row.Class, &due, &row.RecordHandle); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -168,15 +178,19 @@ func scanV2(scanner interface{ Scan(...any) error }) (*V2Row, error) {
 	}
 	rec, err := ap.DecodeR1(row.RecordJSON)
 	if err != nil {
-		return nil, err
+		return &V2Row{Key: row.Key}, err
 	}
 	if row.Key != keyV2(rec) {
-		return nil, &ap.CodeError{Code: ap.CodeRecordCorrupt, Msg: "stored approval key does not match record"}
+		return &V2Row{Key: row.Key}, &ap.CodeError{Code: ap.CodeRecordCorrupt, Msg: "stored approval key does not match record"}
 	}
 	row.Record = rec
-	if due.Valid {
-		at := time.Unix(due.Int64, 0).UTC()
+	switch due := due.(type) {
+	case nil:
+	case int64:
+		at := time.Unix(due, 0).UTC()
 		row.NextDueAt = &at
+	default:
+		return &V2Row{Key: row.Key}, &ap.CodeError{Code: ap.CodeRecordCorrupt, Msg: "stored approval deadline is not a time"}
 	}
 	return row, nil
 }
@@ -236,13 +250,13 @@ func (s *DB) ByHandleV2(ctx context.Context, handle string) (*V2Row, error) {
 const recentDecidedV2SQL = selectV2 + ` WHERE decided_at IS NOT NULL ORDER BY decided_at DESC,` + orderV2 + ` LIMIT ?`
 
 func (s *DB) RecentDecidedV2(ctx context.Context, limit int) ([]*V2Row, error) {
-	return s.queryV2(ctx, recentDecidedV2SQL, limitV2(limit))
+	return s.readableV2(ctx, recentDecidedV2SQL, limit)
 }
 
 // ListLiveV2 reads committed approved rows whose cached class is live, ordered
 // by last_window_end ascending without advancing Clock (v0.4 SLC-9).
 func (s *DB) ListLiveV2(ctx context.Context, limit int) ([]*V2Row, error) {
-	return s.queryV2(ctx, selectV2+` WHERE decision_status='approved' AND class='live' ORDER BY last_window_end LIMIT ?`, limitV2(limit))
+	return s.readableV2(ctx, selectV2+` WHERE decision_status='approved' AND class='live' ORDER BY last_window_end LIMIT ?`, limit)
 }
 
 func (s *DB) ListV2(ctx context.Context, client, sub string, cursor *V2Cursor, limit int) ([]*V2Row, error) {
@@ -253,7 +267,7 @@ func (s *DB) ListV2(ctx context.Context, client, sub string, cursor *V2Cursor, l
 		args = append(args, cursor.CreatedAt.Unix(), cursor.RequestID)
 	}
 	query += ` ORDER BY created_at,request_id LIMIT ?`
-	return s.queryV2(ctx, query, append(args, limitV2(limit))...)
+	return s.readableV2(ctx, query, limit, args...)
 }
 
 // DueKeysV2 returns the keys of the rows whose deadline has come, longest due
@@ -313,6 +327,39 @@ func limitV2(limit int) int {
 		return 256
 	}
 	return limit
+}
+
+// OnDamagedV2 has met called for each damaged row that a list passes over, more
+// than once if lists meet it again. met must not use the database.
+func (s *DB) OnDamagedV2(met func(V2Key, error)) { s.damagedV2.Store(&met) }
+
+// readableV2 returns the first limit rows of query that can be read; query ends
+// in "LIMIT ?" and args are the ones before that. It passes over damaged rows,
+// so one of them doesn't take a whole list away, and fewer than limit rows
+// still mean that there are no more.
+func (s *DB) readableV2(ctx context.Context, query string, limit int, args ...any) ([]*V2Row, error) {
+	limit = limitV2(limit)
+	rows, err := s.db.QueryContext(ctx, query, append(args, -1)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]*V2Row, 0)
+	for len(result) < limit && rows.Next() {
+		row, err := readV2(rows)
+		var coded *ap.CodeError
+		switch {
+		case err == nil:
+			result = append(result, row)
+		case row != nil && errors.As(err, &coded) && coded.Code == ap.CodeRecordCorrupt:
+			if met := s.damagedV2.Load(); met != nil {
+				(*met)(row.Key, err)
+			}
+		default:
+			return nil, fmt.Errorf("read approval: %w", err)
+		}
+	}
+	return result, rows.Err()
 }
 
 func (s *DB) queryV2(ctx context.Context, query string, args ...any) ([]*V2Row, error) {

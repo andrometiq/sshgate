@@ -185,8 +185,8 @@ lines omit dates; tagged releases carry ISO dates.
   another audit line is being written waits for its turn, up to 5 s. It got a 500.
 - **Hosted pages:** buttons that don't apply, such as the admin's Cancel on an
   operator's page, are hidden. They showed, though the signer refused them.
-- **Hosted signer:** one damaged approval record no longer stops new requests and
-  the expiry of the others. It is skipped, logged once and counted (`damaged=` in
+- **Hosted signer:** one damaged approval record no longer stops new requests, the
+  expiry of the others, and the pages. It is skipped, logged once and counted (`damaged=` in
   the metrics line). Nothing can be approved or signed from it, and it still
   counts toward the limits.
 - **Hosted signer:** a machine that sends many requests at once, or thousands of

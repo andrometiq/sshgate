@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -215,4 +216,60 @@ func TestDamagedRowDoesNotRepeatStartup(t *testing.T) {
 	if err := e.reconcileStartup(context.Background()); err != nil {
 		t.Fatalf("startup goes on for ever: %v", err)
 	}
+}
+
+// More damaged rows than one page or one batch holds stand before the
+// healthy ones, and one after them: every list still shows the healthy ones, up to the last.
+func TestDamagedRowsDoNotHideOthers(t *testing.T) {
+	t.Parallel()
+	const damaged = hostedDenyAllPageSize + 50
+	ctx := context.Background()
+	h := newCancelStepUpHarness(t, filepath.Join(t.TempDir(), "state.db"), lockoutStart())
+	h.admin()
+	session := h.session("root")
+	e := h.e
+	var logs bytes.Buffer
+	e.config.Logger = log.New(&logs, "", 0)
+	keys := []sqlitestore.V2Key{submitV2ForClient(t, e, "client", 1), submitV2ForClient(t, e, "client", 2)}
+	copyApprovals(t, h.db, statetest.ID(1), damaged, `record_json='{}', created_at=created_at-1`)
+	execSQL(t, h.db, `UPDATE approvals_v2 SET created_at=created_at+2 WHERE request_id='copy-1'`)
+
+	w := h.do("GET", "/ui/pending", session, nil)
+	for _, key := range keys {
+		row, err := h.db.ReadV2(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != 200 || !strings.Contains(w.Body.String(), row.RecordHandle) {
+			mutationEffect(t, "damaged-rows-hide-others", "pending page: %d %.200s", w.Code, w.Body)
+		}
+	}
+	snapshot := h.denyAllSnapshot(session)
+	if snapshot.Code != 200 || len(decodeDenyAllSnapshot(t, snapshot).Items) != len(keys) {
+		mutationEffect(t, "damaged-rows-hide-others", "deny all: %d %.200s", snapshot.Code, snapshot.Body)
+	}
+	if list, err := e.List(ctx, "client", "local-uid:1000", nil, 10); err != nil || len(list) != len(keys) {
+		mutationEffect(t, "damaged-rows-hide-others", "the machine's list: %d, %v", len(list), err)
+	}
+	if got := strings.Count(logs.String(), "damaged approval record skipped"); got != damaged {
+		t.Errorf("%d rows logged; want each of %d once", got, damaged)
+	}
+
+	execSQL(t, h.db, `UPDATE approvals_v2 SET decision_status='denied', decided_at=created_at+10 WHERE record_json='{}'`)
+	if w := h.do("GET", "/ui/audit", session, nil); w.Code != 200 {
+		mutationEffect(t, "damaged-rows-hide-others", "audit page: %d %.200s", w.Code, w.Body)
+	}
+}
+
+// A deadline of the wrong type damages its row, not the submits of the others.
+func TestDeadlineOfWrongTypeStopsNoSubmit(t *testing.T) {
+	t.Parallel()
+	e, db, clock := approvalEngineFixture(t, false)
+	submitApproval(t, e, 1)
+	execSQL(t, db, `UPDATE approvals_v2 SET next_due_at=1.5`)
+	if _, err := e.Submit(context.Background(), "other", "", approvalDraftAt(2, clock.Wall())); err != nil {
+		mutationEffect(t, "damaged-row-stops-submits", "submit: %v", err)
+	}
+	_, err := db.ReadV2(context.Background(), approvalKey(1))
+	requireApprovalCode(t, err, ap.CodeRecordCorrupt)
 }

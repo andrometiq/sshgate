@@ -95,6 +95,7 @@ type DB struct {
 	keepAlive *sql.DB
 	closeOnce sync.Once
 	closeErr  error
+	damagedV2 atomic.Pointer[func(V2Key, error)]
 }
 
 // Open opens (or creates) a SQLite database at path and runs every

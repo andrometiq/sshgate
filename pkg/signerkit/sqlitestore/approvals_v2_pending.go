@@ -21,5 +21,5 @@ func (s *DB) ListPendingV2(ctx context.Context, cursor *V2PendingCursor, limit i
 		args = append(args, cursor.CreatedAt.Unix(), cursor.Key.ClientID, cursor.Key.SubPrincipal, cursor.Key.RequestID)
 	}
 	query += ` ORDER BY created_at,client_id,sub_principal,request_id LIMIT ?`
-	return s.queryV2(ctx, query, append(args, limitV2(limit))...)
+	return s.readableV2(ctx, query, limit, args...)
 }
