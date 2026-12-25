@@ -118,9 +118,16 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 			span.End--
 		}
 		before := s[max(0, span.Start-128):span.Start]
-		// The filter takes "user:password@host" up to the end.
-		if host := strings.IndexByte(s[span.Start:span.End], '@'); host > 0 && beforePassword.MatchString(before) {
-			span.End = span.Start + host
+		// The filter takes "user:password@host" too far, or a password with an "@" not
+		// far enough. The last "@" in front of the path ends it.
+		if beforePassword.MatchString(before) {
+			authority := s[span.Start:]
+			if end := strings.IndexAny(authority, "/?#\"' \t\n"); end >= 0 {
+				authority = authority[:end]
+			}
+			if host := strings.LastIndexByte(authority, '@'); host > 0 {
+				span.End = span.Start + host
+			}
 		}
 		if !shows(before, s[span.Start:span.End], span.RuleIDs) {
 			hidden = append(hidden, span)
@@ -179,7 +186,7 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 	case variables && assigned.MatchString(before):
 		set := assigned.FindStringSubmatch(before)[1]
 		return secretVariable.MatchString(set) && !noSecret.MatchString(set) && !used[set] && len(after) < 2
-	case len(command) == 0 || slices.Contains(command, "--") || slices.Contains(reserved, command[0]): // then it is a program or a file
+	case len(command) == 0 || slices.ContainsFunc(command, endsOptions) || slices.Contains(reserved, command[0]): // then it is a program or a file
 		return false
 	case secret(optionValue):
 		return len(after) < 2
@@ -197,7 +204,7 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 	if at := strings.IndexAny(before, `"'`); at > 0 {
 		option, before, last = strings.TrimSuffix(before[:at], "="), before[at:], last+1
 	}
-	if last > 0 && command[last-1][0] == '-' && !curlFlags.MatchString(command[last-1]) { // "-o -H" makes a file named -H, and the value a URL
+	if last > 0 && strings.HasPrefix(unquoted(command[last-1]), "-") && !curlFlags.MatchString(command[last-1]) { // "-o -H" makes a file named -H, and the value a URL
 		return false
 	}
 	switch option {
@@ -243,6 +250,13 @@ func program(words []string) (command []string, variables bool) {
 		}
 	}
 	return command, len(command) == 0
+}
+
+func unquoted(word string) string { return strings.NewReplacer(`"`, "", "'", "").Replace(word) }
+
+func endsOptions(word string) bool {
+	word = unquoted(word)
+	return word == "--" || word == "-"
 }
 
 // shellPart is a word of a command as it is written, with its quotes, or the
@@ -309,9 +323,6 @@ func splitShell(s string) (parts []shellPart, ok bool) {
 		case c == '<' || c == '>':
 			target = true
 			i++
-			if i < len(s) && s[i] == '(' {
-				return nil, false
-			}
 			if i < len(s) && strings.IndexByte(">|&", s[i]) >= 0 {
 				i++
 			}
@@ -358,7 +369,10 @@ func splitShell(s string) (parts []shellPart, ok bool) {
 					return nil, false
 				}
 			}
-			if text == "case" || text == "[[" { // "|" and ")" mean something else in them
+			switch text {
+			case "case", "[[": // "|" and ")" mean something else in them
+				return nil, false
+			case "xargs", "parallel": // they run what they read, also from a file that this command wrote
 				return nil, false
 			}
 			parts = append(parts, shellPart{start: start, end: i, before: *words, target: target}) // words only grows

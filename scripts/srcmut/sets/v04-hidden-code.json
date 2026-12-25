@@ -138,8 +138,8 @@
   "name": "hid-agent-not-told",
   "package": "./pkg/signerkit",
   "file": "pkg/signerkit/server_freeze.go",
-  "old": "[]error{redact.ErrHiddenCode, redact.ErrHiddenPath}",
-  "new": "[]error{redact.ErrHiddenPath}",
+  "old": "errors.As(err, &hidden) {",
+  "new": "errors.As(err, &hidden) && err == nil {",
   "red": [
    {
     "test": "TestLocalSignerRefusesHiddenCode",
@@ -347,7 +347,7 @@
   "name": "hid-behind-two-dashes",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": " || slices.Contains(command, \"--\")",
+  "old": " || slices.ContainsFunc(command, endsOptions)",
   "new": "",
   "red": [
    {
@@ -556,8 +556,8 @@
   "name": "hid-process-substitution",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "if i < len(s) && s[i] == '(' {\n\t\t\t\treturn nil, false\n\t\t\t}\n\t\t\tif i <",
-  "new": "if i < len(s) && s[i] == 0 {\n\t\t\t\treturn nil, false\n\t\t\t}\n\t\t\tif i <",
+  "old": "len(*words) > 0 || target || i < len(s)",
+  "new": "len(*words) > 0 || i < len(s)",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
@@ -594,8 +594,8 @@
   "name": "hid-case-pattern",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "if text == \"case\" ||",
-  "new": "if text == \"\" ||",
+  "old": "case \"case\", \"[[\":",
+  "new": "case \"[[\":",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
@@ -701,6 +701,44 @@
   ],
   "green": [
    "TestHiddenCodeGetsNoAdvice"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-xargs",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "case \"xargs\", \"parallel\":",
+  "new": "case \"parallel\":",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-quoted-option",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "\tword = unquoted(word)\n",
+  "new": "",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
   ]
  }
 ]

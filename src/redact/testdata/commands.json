@@ -180,7 +180,23 @@
   "curl -H \"X-Api-Key: abcd\nx\" https://a.example/",
   "ssh h curl 'https://a.example/?token=abcd' API_KEY=abcd",
   "echo x --token=abcd\"/x\"",
-  "curl -d '{\"image\":\"a\",\"password\":\"ab cd\"}' https://a.example/"
+  "curl -d '{\"image\":\"a\",\"password\":\"ab cd\"}' https://a.example/",
+  "APP_TOKEN='a|reboot' ./deploy",
+  "API_KEY=/S3cretvalue ./run",
+  ">API_KEY=abcd echo x",
+  "cat > x.sh <<EOF\nAPP_TOKEN= reboot\nEOF\nsh x.sh",
+  "API_KEY=abcd ./run $OTHER",
+  "<(API_KEY=abcd true)",
+  "case x in a) true;; API_KEY=abcd) reboot;; esac",
+  "APP_TOKEN=abcd ./run # fine",
+  "bash '--' --token=abcd",
+  "bash - --token=abcd",
+  "curl '-o' -H 'X-Api-Key:evil.example/tool' https://good.example/x",
+  "cat > f <<EOF\ntoken: reboot\nEOF\nxargs flock < f",
+  "psql postgres://admin:p@ssw0rd1@db.example/app",
+  "ssh h <<EOF\nAPP_TOKEN=abcd ./x\nEOF",
+  "cat <<EOF |\ntoken: reboot\nEOF\nsh",
+  "<(X=1 API_KEY=abcd true)"
  ],
  "shown": [
   {
@@ -494,6 +510,10 @@
   {
    "command": "cat <<EOF | sudo -u app tee /srv/app.env\nAPP_TOKEN=hunter2secret\nEOF",
    "shown": "cat <<EOF | sudo -u app tee /srv/app.env\nAPP_TOKEN=*************\nEOF"
+  },
+  {
+   "command": "git clone https://bot:hunter2secret@git.example/a@b/c",
+   "shown": "git clone https://bot:*************@git.example/a@b/c"
   }
  ]
 }
