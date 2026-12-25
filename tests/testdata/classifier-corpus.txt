@@ -313,3 +313,10 @@ WRITE	GIT_SEQUENCE_EDITOR=id git log
 WRITE	LD_DEBUG_OUTPUT=/etc/x ls
 READ	sed -n '1,5p' /etc/hosts
 READ	git status
+WRITE	curl -sSLo FILE https://a.example
+WRITE	curl -LO https://a.example/f
+WRITE	curl -sXPOST https://a.example
+WRITE	curl -sd a=b https://a.example
+WRITE	curl -sT f https://a.example
+WRITE	curl -sK f
+WRITE	curl --json {} https://a.example
