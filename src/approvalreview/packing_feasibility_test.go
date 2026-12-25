@@ -11,7 +11,7 @@ func TestPackingEnvelopeFeasibility(t *testing.T) {
 	t.Parallel()
 	const atom = "passwd=abcd "
 	command := strings.Repeat(atom, 4096/len(atom))
-	command += strings.Repeat(" ", 4096-len(command))
+	command += strings.Repeat("x", 4096-len(command)) // the program
 	specs := make([]stepSpec, 6)
 	for i := range specs {
 		specs[i] = signed(command)

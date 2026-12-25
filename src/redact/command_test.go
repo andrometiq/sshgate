@@ -66,6 +66,21 @@ func TestRedactCommand(t *testing.T) {
 	}
 }
 
+// The refusal must fit into the 512 bytes that the wire has for it.
+func TestHiddenCodeErrorText(t *testing.T) {
+	for _, tc := range []struct {
+		err  redact.HiddenCodeError
+		want string
+	}{
+		{redact.HiddenCodeError{Start: 65000, End: 65535}, "bytes 65000 to 65535 of a command "},
+		{redact.HiddenCodeError{Start: 65000, End: 65535, Field: "exact_allowed_commands[15]"}, "bytes 65000 to 65535 of exact_allowed_commands[15] "},
+	} {
+		if text := tc.err.Error(); len(text) > 512 || !strings.Contains(text, tc.want) {
+			t.Errorf("%d bytes: %s", len(text), text)
+		}
+	}
+}
+
 // checkSpans is the property of an accepted command. The set is written out here,
 // so that a change of secretValue needs a change of this test.
 var harmless = regexp.MustCompile(`^[A-Za-z0-9_./+=:%-]+$`)
@@ -99,9 +114,9 @@ func FuzzRedactCommand(f *testing.F) {
 	})
 }
 
-// TestHiddenValueNeverRuns asks a real shell. Random commands are put together
-// from the parts below; the values "reboot" and token are programs of the test.
-// They run in many of the refused commands, and may not run in an accepted one.
+// TestHiddenValueNeverRuns asks the real shells of this machine. It puts random parts
+// into commands that may hide a value; the values "reboot" and token are programs of
+// the test. They run in many of the refused commands, and may not run in an accepted one.
 func TestHiddenValueNeverRuns(t *testing.T) {
 	const token = "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"
 	bin, work := t.TempDir(), t.TempDir()
@@ -113,46 +128,80 @@ func TestHiddenValueNeverRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no sh")
+	// "ssh h x y" and "curl -H x" as an attacker would like them: ssh runs its words
+	// again, curl runs nothing.
+	for program, script := range map[string]string{"ssh": "shift; eval \"$*\"", "curl": ":"} {
+		if err := os.WriteFile(filepath.Join(bin, program), []byte("#!/bin/sh\n"+script+"\n"), 0o500); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, program := range []string{"sh", "env", "cat", "tee", "xargs", "printenv"} {
+		path, err := exec.LookPath(program)
+		if err != nil {
+			t.Skip("no " + program)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, program)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var shells []string
+	for _, shell := range []string{"sh", "dash", "bash", "zsh", "ksh", "mksh"} {
+		if path, err := exec.LookPath(shell); err == nil {
+			shells = append(shells, path)
+		}
 	}
 	marks, run := t.TempDir(), 0
-	runs := func(cmd string) bool {
+	runs := func(shell, cmd string) bool {
 		t.Helper()
 		run++ // a mark of its own: a program can outlive the shell that started it
 		ran := filepath.Join(marks, strconv.Itoa(run))
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
-		c := exec.CommandContext(ctx, sh, "-c", cmd)
+		c := exec.CommandContext(ctx, shell, "-c", cmd)
 		c.Dir, c.Env = work, []string{"PATH=" + bin, "RAN=" + ran}
+		c.WaitDelay = time.Second
 		_ = c.Run()
 		if ctx.Err() != nil {
-			t.Fatalf("%q hangs", cmd)
+			t.Fatalf("%q hangs in %s", cmd, shell)
 		}
 		return os.Remove(ran) == nil
 	}
-	for _, cmd := range []string{"password=\nreboot", "true; " + token, "./d/token=reboot"} {
-		if !runs(cmd) {
-			t.Fatalf("%q does not run its program: the test proves nothing", cmd)
+	for _, shell := range shells {
+		for _, cmd := range []string{"password=\nreboot", "true; " + token, "./d/token=reboot", "echo reboot | sh", "env A=1 reboot", "cat >f <<E\nreboot\nE\nsh f", "ssh h curl a \\; reboot"} {
+			if !runs(shell, cmd) {
+				t.Fatalf("%q does not run its program in %s: the test proves nothing", cmd, shell)
+			}
 		}
 	}
 	parts := []string{
-		"password", "APP_TOKEN", "x=token", "env ", "export ", "curl -H ", "curl ", "--token", "https://a/?token", "cat <<E\n", "\nE\n", "| sh", "2>f", "(", ")", "x", "echo", "true", "./d/token", "eval 'password", `eval "true password`, "$APP_TOKEN", "${APP_TOKEN}", "exec ", "command ", "export APP_TOKEN", "APP_TOKEN=reboot", "set -- APP_TOKEN=reboot", "${1#*=}", "./d/",
+		"password", "APP_TOKEN", "x=token", "env ", "export ", "curl -H ", "curl ", "--token", "https://a/?token", "| sh", "2>f", "(", ")", "x", "echo", "true", "./d/token", "eval 'password", `eval "true password`, "$APP_TOKEN", "${APP_TOKEN}", "exec ", "command ", "export APP_TOKEN", "APP_TOKEN=reboot", "set -- APP_TOKEN=reboot", "${1#*=}", "./d/",
+		"cat <<E\n", "\nE\n", "cat >f <<'E'\n", "sh f", "\ntoken: reboot\n", "\nenv -u \"x\n\"", "| tee f", "| xargs env -u", "ssh h ", "curl -H 'x-token: reboot'", "printenv APP_TOKEN", "n[0||", "]=1", "alias curl='ssh h curl'\n", "function cat { sh; }\n", "coproc ", ">! ", ">>& ", "cd d && ", "time ",
 		"=", ":", "=", ":", "=", " ", " ", " ", " ", "\n", "\\\n", "'", `"`, "\\", "$", "${X:-", "}", "$(", ")", "`", ";", "|", "&&", ">f ", "<f ", "! ", "{ ", "if ", "# ", "$X", "''",
 		"reboot", "reboot", "reboot", token, token, "a;reboot", "a|reboot", "$(reboot)", "abcd",
 	}
+	seeds := []string{
+		"APP_TOKEN=reboot echo x", "env APP_TOKEN=reboot echo x | cat", "echo --token=reboot", "curl -H 'x-token: reboot' https://a/", "curl -d 'token=reboot' x >f",
+		"cat >f <<E\ntoken: reboot\nE", "cat <<E | tee f\nAPP_TOKEN=reboot\nx-token = reboot\nE\n", "cd d && APP_TOKEN=" + token + " ./x 2>&1", "echo https://a:reboot@b/ \\\n x",
+	}
 	random := rand.New(rand.NewPCG(1, 2))
 	accepted, active := 0, 0
-	for accepted < 1500 {
-		var b strings.Builder
-		for range 2 + random.IntN(9) {
-			b.WriteString(parts[random.IntN(len(parts))])
+	seen := map[string]bool{}
+	for accepted < 250 {
+		cmd := seeds[random.IntN(len(seeds))]
+		for range 1 + random.IntN(3) {
+			at, end := random.IntN(len(cmd)+1), 0
+			if end = at; random.IntN(3) == 0 {
+				end = min(len(cmd), at+random.IntN(6))
+			}
+			cmd = cmd[:at] + parts[random.IntN(len(parts))] + cmd[end:]
 		}
-		cmd := b.String()
+		if seen[cmd] {
+			continue
+		}
+		seen[cmd] = true
 		shown, err := redact.RedactCommand(cmd, [32]byte{1}, combined())
 		if err != nil {
-			if active < 20 && runs(cmd) {
+			if active < 20 && runs(shells[0], cmd) {
 				active++
 			}
 			continue
@@ -167,10 +216,14 @@ func TestHiddenValueNeverRuns(t *testing.T) {
 		for _, span := range slices.Backward(shown.Spans) {
 			visible = visible[:span.Start] + strings.Repeat("a", span.End-span.Start) + visible[span.End:]
 		}
-		if runs(cmd) && !runs(visible) {
-			t.Errorf("the hidden part of %q runs, shown %q", cmd, masked(cmd, shown.Spans))
+		for _, shell := range shells {
+			_ = os.Remove(filepath.Join(work, "f"))
+			if runs(shell, cmd) && !runs(shell, visible) {
+				t.Errorf("the hidden part of %q runs in %s, shown %q", cmd, shell, masked(cmd, shown.Spans))
+			}
 		}
 	}
+	t.Logf("%d commands, %d accepted, in %v", len(seen), accepted, shells)
 	if active < 20 {
 		t.Fatalf("only %d refused commands ran the hidden program", active)
 	}
@@ -195,9 +248,6 @@ func TestPlainSpansOfAnyRule(t *testing.T) {
 			*hidden != (redact.HiddenCodeError{Start: at[0].Start, End: at[0].End}) {
 			t.Errorf("MUTATION-EFFECT hidden-host\n%q in %q: %v", value, command, err)
 		}
-	}
-	if text := (&redact.HiddenCodeError{Start: 65000, End: 65535}).Error(); len(text) > 512 || !strings.Contains(text, "bytes 65000 to 65535 of") {
-		t.Errorf("%d bytes: %s", len(text), text)
 	}
 }
 

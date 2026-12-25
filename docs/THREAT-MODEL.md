@@ -893,22 +893,29 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   v1 and v2 cards, batches, the commands of a grant, policy pages and the input
   of the AI advice. In a command that a person can approve, a match has one of three ends:
   - It is plainly no secret, so it is **shown**: a path, `$NAME`, `$(cat /path)`,
-    a name made of words, or the value of a bare `key` (`--key=backups/db.sql`).
-    About 1 random key in 1000 looks like words and is shown too.
+    a name made of words, or the value of a bare `key` or `session`
+    (`--key=backups/db.sql`). So some secrets are shown too: about 1 random key in
+    1000 without a name; behind a bare `key` or `session` one of only letters or only
+    digits, and of random ones about 25% with 8 characters, 6% with 16 and 2% with 24;
+    and a password like `$secret` that looks like a variable.
   - It stands where it can only be a secret, so it is **hidden**. The places are
-    `NAME=value` in front of a program or after `export` or `env`, if the name says
+    `NAME=value` in front of a program or after `env`, if the name says
     that it is a secret (`…_TOKEN`, not `PASSWORD_COMMAND` or `…_ASKPASS`) and
     nothing else in the command uses it; `--password=value`; `docker --env`,
     `kubectl --from-literal` and `helm --set`; the headers and the data of `curl`;
     `https://user:value@host` and `https://host/…?token=value`; and
-    `name: value` or `name = value` on a line of `cat <<EOF` or `tee <<EOF`.
+    `name: value` or `name = value` on a line of `cat <<EOF` or `tee <<EOF`, if the
+    file doesn't use the name again.
   - Otherwise the command is **refused**.
 
-  To know the place, the signer splits the command as a shell does. It refuses
-  whatever shells read differently or that makes words out of other words: `$`,
-  a backslash, a comment, `<(…)`, `case`, or a pipe into a program other than
-  `cat`, `grep`, `head`, `jq`, `less`, `sort`, `tail`, `tee` and `wc`. This holds
-  only for a command with a hidden part.
+  To know the place, the signer must know the whole command, so a command with a
+  hidden part has one form: `cd <directory> &&` or nothing, one program with its words
+  and redirections, and pipes into `cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`,
+  `wc` or `zstd`, or one here-document that ends the command. A word holds only
+  characters that every shell reads the same way, or stands in quotes. All else is
+  refused, whatever it does: `;`, a second line, `$`, a backslash, `(`, `[`, `{`, `*`.
+  So nothing in the command can give a word another meaning, and nothing runs a
+  file that the command wrote.
 
   A hidden value holds only ASCII letters, digits and `_ - . / + = : %`. These have
   no meaning for a shell, in or out of quotes. The comma is not among them (brace
@@ -917,15 +924,17 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   Quotes around it and the host of a URL are shown.
 
   The cost: a password with other characters, `--token value`, `docker -e NAME=value`,
-  a token without a name (`vault login ghp_…`) and a private key in a here-document
-  are refused. So is a long name without a secret that looks like a key, for example
-  of a CloudFormation stack, or a WireGuard public key. The refusal says which bytes
-  it is about.
+  `export NAME=value; …`, a token without a name (`vault login ghp_…`) and a private key
+  in a here-document are refused. So are some commands without a secret: a long name
+  that looks like a key, for example of a CloudFormation stack, a WireGuard public key,
+  an AWS access key id, `--secret=<name>`, `DEL session:9f3a7c21`, or a header like
+  `X-aws-ec2-metadata-token-ttl-seconds`. The refusal says which bytes it is about.
 
   **What remains:** the card can't say what a visible program does with a value.
   A script that is already on the server can run its `API_KEY`, a command can
-  write a value to a file that a later command runs, and a file that is already
-  there can have a name like `--token=abcd`. Deny a request that hides
+  write a value to a file that a later command (also of the same batch) runs, a file
+  that is already there can have a name like `--token=abcd`, and some programs take
+  `--password=x` as short for an option that names a file or a program. Deny a request that hides
   something where no secret belongs. In the path of a transfer, the hidden part can't hold a slash. Reasons
   and other texts are never run, so there the filter only hides and refuses
   nothing. A v2 request that was already pending, or a grant that was live, at the

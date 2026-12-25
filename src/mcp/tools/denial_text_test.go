@@ -51,7 +51,8 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 			"The display hides secrets, and in this command it would hide something that the approver must see, or that can't be shown safely. The signer refused it before any prompt; nothing ran.",
 			[]string{
 				"Ask the user to put the secret into a file on the server, and load it in the command: read -r APP_TOKEN </path/file; export APP_TOKEN; ... Use a transfer for key material. Then submit the new command.",
-				`A secret in the command itself goes only into NAME=value ./program, export NAME=value, --name=value, curl -H "Name: value", https://user:value@host or a line of cat <<EOF, and holds only letters, digits and _-./+=:%, also inside quotes. Such a command may have no $, \, comment or pipe into a shell.`,
+				"If there is no secret in it, write what looks like one another way, as in JSON, or ask the user to run the command.",
+				`Only a command of one program may hold a secret: NAME=value ./program, --password=value, curl -H "Name: value", https://user:value@host, or cat >file <<EOF with nothing behind it. "cd dir &&" may stand in front, and a pipe into cat, grep, gzip, head, jq, tail, tee, wc or zstd behind. No $ or \ in it, and only letters, digits and _-./+=:% in the value.`,
 				"In the path of a transfer, no name like token= or password= may stand before a slash.",
 			}},
 		VerdictExpiredUnexecuted: {

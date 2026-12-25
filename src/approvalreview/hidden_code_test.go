@@ -61,6 +61,9 @@ func TestHiddenCodeRefusedOnEveryCard(t *testing.T) {
 				t.Fatalf("MUTATION-EFFECT hidden-code-shown\n%s accepts %q: %v", card.name, cmd, err)
 			}
 			assertRefusalField(t, err, card.field)
+			if hidden := (*redact.HiddenCodeError)(nil); !errors.As(err, &hidden) || hidden.Field != card.field {
+				t.Fatalf("MUTATION-EFFECT hidden-code-field\n%s: %v", card.name, err)
+			}
 		}
 		for _, tc := range cases.Shown {
 			snap, err := card.build(tc.Command)

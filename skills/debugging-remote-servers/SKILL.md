@@ -251,14 +251,18 @@ and load it. Don't write that file with a command: the card would show the secre
 read -r APP_TOKEN </etc/app/token; export APP_TOKEN; /srv/app/bin/migrate
 ```
 
-A secret in the command itself goes only into `NAME=value ./program`,
-`export NAME=value`, `--name=value`, `docker --env NAME=value`, `curl -H "Name: value"`,
-`curl -d '{"password":"value"}'`, `https://user:value@host`, or `name: value` on a line of a file
-that you write with `cat <<EOF`. Not `--name value`, and not behind `ssh` or `bash -c`.
-Such a command may have no `$`, no backslash but at the end of a line, no comment, and no pipe
-into a shell or an interpreter. The value must hold only letters, digits and `_-./+=:%`.
-Quotes don't help: a password with a `!`, `@` or `$` is refused, and so is a private key
-in a heredoc (use `transfer`). The refusal says which bytes of the command it is about.
+Only a command of one program may hold a secret itself: in `NAME=value ./program`,
+`--password=value`, `docker --env NAME=value`, `curl -H "Name: value"`,
+`curl -d '{"password":"value"}'`, `https://user:value@host`, or on a line `name: value` of a file
+that you write with `cat >file <<EOF`, with nothing behind the last `EOF`. Not `--password value`,
+not `export`, and not behind `ssh` or `bash -c`. `cd dir &&` may stand in front, and a pipe into
+`cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. For more steps use
+`run_batch`. Such a command has no `$`, no unquoted `*`, `?`, `[` or `{`, and no backslash but at
+the end of a line. The value holds only letters, digits and `_-./+=:%`. Quotes don't help: a
+password with a `!`, `@` or `$` is refused, and so is a private key in a heredoc (use `transfer`).
+
+The refusal says which bytes of which command it is about. If they are no secret, write them
+another way: JSON for `Key=…`, a header in lower case, or ask the user to run the command.
 
 ## Standing grants: a tap-free write window
 

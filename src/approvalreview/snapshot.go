@@ -411,6 +411,9 @@ func (b *builder) displaySpans(field, s string, escape func(string) string, chec
 	if check != nil {
 		var err error
 		if spans, err = check(s, spans); err != nil {
+			if hidden := (*redact.HiddenCodeError)(nil); errors.As(err, &hidden) {
+				hidden.Field = field
+			}
 			b.fail(fmt.Errorf("%w (%w)", unrenderable(field, "the display would hide more than a secret"), err))
 			return Display{}
 		}

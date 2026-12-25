@@ -72,7 +72,7 @@ func goldenCases(t *testing.T) []goldenCase {
 	sign := legacyBase()
 	sign.Commands = []LegacyCommand{
 		{Server: "web-1", HostFingerprint: fpWeb, Command: "systemctl restart nginx", TTLSeconds: 60},
-		{Server: "web-1", HostFingerprint: fpWeb, Command: "export GITHUB_TOKEN=ghp_abcd1234efgh && ./deploy", TTLSeconds: 60},
+		{Server: "web-1", HostFingerprint: fpWeb, Command: "GITHUB_TOKEN=ghp_abcd1234efgh ./deploy", TTLSeconds: 60},
 		{Server: "db-1", Command: "cat /etc/app/token", TTLSeconds: 60, Reveal: true, Reason: "configure the client with PASSWORD=hunter2secret"},
 	}
 	updateMalformed := legacyBase()

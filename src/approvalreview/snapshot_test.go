@@ -17,12 +17,12 @@ import (
 
 func TestSecretFollowedByDestructiveTailRendersTailVerbatim(t *testing.T) {
 	t.Parallel()
-	cmd := "cat > /etc/app.env <<'EOF'\nAPP_TOKEN=\"hunter2secret\"\nEOF\nrm -rf /srv/data"
+	cmd := "APP_TOKEN=\"hunter2secret\" rm -rf /srv/data"
 	s := mustSnapshot(t, withSteps(t, signed(cmd)))
 	d := s.Steps[0].Command
 	text := renderDisplay(d)
 	marker := approvalplan.HiddenMarker(len("hunter2secret"), []string{"sshgate-sensitive-assignment"})
-	if want := `cat > /etc/app.env <<'EOF'\x0aAPP_TOKEN="` + marker + `"\x0aEOF\x0arm -rf /srv/data`; text != want || d.HiddenBytes != len("hunter2secret") {
+	if want := `APP_TOKEN="` + marker + `" rm -rf /srv/data`; text != want || d.HiddenBytes != len("hunter2secret") {
 		t.Fatalf("hidden %d, display %q, want %q", d.HiddenBytes, text, want)
 	}
 	if d.SHA256 != sha256Hex(cmd) {

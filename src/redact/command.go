@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -14,24 +15,29 @@ import (
 // So each match in a command has one of three ends:
 //   - It is plainly no secret, like a path or $NAME (shows): it is shown.
 //   - It stands where it can only be a secret (hiddenPlace): it is hidden. To know
-//     the place, splitShell reads the command as a shell does, and gives up on all
-//     that shells read differently or that makes words out of other words.
+//     the place, readCommand must know the whole command: one program, or one file
+//     that is written, in the few forms that every shell reads the same way.
 //   - Otherwise the command is refused: neither the match nor the secret can be shown.
 
-const hiddenCodeText = "the display hides %s of a command as a secret, and the approver can't see that it is only that. " +
-	"Ask the user to put the secret in a file on the server, and load it: read -r APP_TOKEN </path/file; export APP_TOKEN; ... " +
-	`In the command itself a secret goes only into NAME=value ./program, export NAME=value, --name=value, curl -H "Name: value", ` +
-	`https://user:value@host or a line of cat <<EOF, with only letters, digits and _-./+=:%%, and no $, \ or comment in the command.`
+const hiddenCodeText = "the display hides %s as a secret, and the approver can't see that it is one. " +
+	"Ask the user to put the secret in a file on the server, and load it: read -r TOKEN </path/file; export TOKEN; ... " +
+	"If it is none, write it another way, as in JSON. " +
+	`Only a command of one program may hold one: NAME=value ./program, --password=value, curl -H "Name: value", ` +
+	"https://user:value@host, or cat >file <<EOF. No $ or \\ in it, and only letters, digits and _-./+=:%% in the value."
 
 // ErrHiddenCode refuses a command. Its text goes to the agent and holds nothing
 // of the request.
-var ErrHiddenCode = fmt.Errorf(hiddenCodeText, "a part")
+var ErrHiddenCode = fmt.Errorf(hiddenCodeText, "a part of a command")
 
-// HiddenCodeError is an ErrHiddenCode that says which bytes of the command it is about.
-type HiddenCodeError struct{ Start, End int }
+// HiddenCodeError is an ErrHiddenCode that says which bytes it is about. Field,
+// if the caller sets it, is the signer's own name for the command.
+type HiddenCodeError struct {
+	Start, End int
+	Field      string
+}
 
 func (e *HiddenCodeError) Error() string {
-	return fmt.Sprintf(hiddenCodeText, fmt.Sprintf("bytes %d to %d", e.Start, e.End))
+	return fmt.Sprintf(hiddenCodeText, fmt.Sprintf("bytes %d to %d of %s", e.Start, e.End, cmp.Or(e.Field, "a command")))
 }
 
 func (*HiddenCodeError) Unwrap() error { return ErrHiddenCode }
@@ -46,50 +52,57 @@ const secretName = `(?:[\w.-]*(?:pass|passwd|password|passphrase|token|secret|cr
 
 // The places for a hidden value, by the text before it in its word, or in its line of a here-document.
 var (
-	assigned     = regexp.MustCompile(`(?i)^([a-z_]\w*)=["']?$`)
-	optionValue  = regexp.MustCompile(`(?i)^--(?:(?:env|from-literal)=)?(` + secretName + `)=["']?$`)
-	settingValue = regexp.MustCompile(`(?i)^(` + secretName + `)=$`)
-	headerValue  = regexp.MustCompile(`(?i)^["'](` + secretName + `|(?:proxy-)?authorization|cookie):[ \t]*(?:(?:bearer|basic|token)[ \t]+)?$`)
-	formValue    = regexp.MustCompile(`(?i)^["']?(?:[\w.-]+=[^&"']*&)*(` + secretName + `)=$`)
-	jsonValue    = regexp.MustCompile(`(?i)[{,]\s*"(` + secretName + `)"\s*:\s*"$`)
-	queryValue   = regexp.MustCompile(`(?i)^["']?https?://[\w.:-]+/?[\w./%+=~-]*\?(?:[\w.-]+=[^&"']*&)*(` + secretName + `)=$`)
-	userPassword = regexp.MustCompile(`(?i)^(?:(?:--)?[a-z_][\w-]*=)?["']?[a-z][a-z0-9+.-]*://[\w.%-]*:$`)
+	assigned       = regexp.MustCompile(`(?i)^([a-z_]\w*)=["']?$`)
+	optionValue    = regexp.MustCompile(`(?i)^--((?:[\w-]+[_-])?(?:pass|passwd|password|passphrase|token|api[_-]?key|(?:client|consumer)[_-]secret|secret[_-](?:access[_-])?key))=["']?$`)
+	variableOption = regexp.MustCompile(`(?i)^--(?:env|from-literal)=(` + secretName + `)=["']?$`)
+	settingValue   = regexp.MustCompile(`(?i)^(` + secretName + `)=$`)
+	headerValue    = regexp.MustCompile(`(?i)^["'](` + secretName + `|(?:proxy-)?authorization|cookie):[ \t]*(?:(?:bearer|basic|token)[ \t]+)?$`)
+	formValue      = regexp.MustCompile(`(?i)^["']?(?:[\w.-]+=[^&"']*&)*(` + secretName + `)=$`)
+	jsonValue      = regexp.MustCompile(`(?i)[{,]\s*"(` + secretName + `)"\s*:\s*"$`)
+	queryValue     = regexp.MustCompile(`(?i)^["']?https?://[\w.:-]+/?[\w./%+=~-]*\?(?:[\w.-]+=[^&"']*&)*(` + secretName + `)=$`)
+	userPassword   = regexp.MustCompile(`(?i)^(?:(?:--)?[a-z_][\w-]*=)?["']?[a-z][a-z0-9+.-]*://[\w.%-]*:$`)
 	// "name: value", "- name: value", "name = value", "a.name=value". Not "name= value":
 	// in a script that runs the value.
 	lineValue = regexp.MustCompile(`(?i)^[ \t]*(?:- +)*(?:export +|environment=|//[\w./-]+:)?["']?(` + secretName + `|key)(?:["']?:[ \t]+|[ \t]+=[ \t]+|=)["']?$`)
 
 	secretVariable = regexp.MustCompile(`(?i)^` + secretName + `$`)
 	// These end like a secret, but name a program, a file, a setting or a person to trust.
-	noSecret = regexp.MustCompile(`(?i)askpass|lesskey|git_config|(?:cache|foreign|object|partition|primary|pub|public|row|s3|sort)[_-]?key`)
-
-	// These run what they read, also from a file that the same command wrote.
-	argumentRunner = regexp.MustCompile(`\b(?:xargs|parallel)\b`)
-	hereDocument   = regexp.MustCompile(`^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))(?:[\s;&|<>)]|$)`)
-	name           = regexp.MustCompile(`\w+`)
+	noSecret = regexp.MustCompile(`(?i)askpass|lesskey|git_config|(?:authorized|cache|foreign|host|object|partition|peer|primary|pub|public|row|s3|sort|ssh|trusted|verify)[_-]?key` +
+		`|(?:become|connection|vault)[_-]?pass`)
+	name = regexp.MustCompile(`\w+`)
 )
 
 // Programs that may read from a pipe in a command that hides something: they run nothing of it.
-var readers = []string{"cat", "grep", "head", "jq", "less", "sort", "tail", "tee", "wc"}
+var readers = []string{"cat", "grep", "gzip", "head", "jq", "tail", "tee", "wc", "zstd"}
 
 // What a rule matches though it is no secret.
 var (
 	// Two directories deep, so that a password with a slash in front is none.
 	shownPath      = regexp.MustCompile(`^(?:\.\.?|~)?/[\w.@:+%=~-]+/[\w./@:+%=~-]*$`)
-	shownVariable  = regexp.MustCompile(`^(?:\$\w+|\$\{\w+\})$`)
+	shownVariable  = regexp.MustCompile(`^(?:\$[A-Z_][A-Z0-9_]*|\$[a-z_]+\d*|\$\d|\$\{\w+(?::?\?[^$\x60{}]*)?\})$`)
+	camelVariable  = regexp.MustCompile(`^\$[A-Za-z]+$`)
+	shownWord      = regexp.MustCompile(`^(?:NULL|null|None|true|false|process\.env\.\w+|\w+,Value=[\w./:-]*)$`)
 	shownFile      = regexp.MustCompile(`^\$\(cat ([\w./-]+)\)$`)
+	messageFor     = regexp.MustCompile(`\$\{\w+:$`) // "${DB_PASSWORD:?not set}"
 	plainName      = regexp.MustCompile(`(?i)(?:^|[^\w-])(?:--)?(?:key|session)\s*["']?\s*[=:]\s*["']?$`)
 	pieces         = regexp.MustCompile(`[A-Z]+[a-z]*|[a-z]+|[0-9]+`)
 	beforePassword = regexp.MustCompile(`://[\w.%-]*:$`)
 	mixed          = regexp.MustCompile(`[A-Za-z][0-9]|[0-9][A-Za-z]`)
 )
 
-// shows says that value, before which stands before, is plainly no secret.
-// Showing one can leak it, but it can't deceive the approver.
-func shows(before, value string, rules []string) bool {
+// shows says that the value at span is plainly no secret. Showing one can leak it,
+// but it can't deceive the approver.
+func shows(s string, span Span) bool {
+	before, value := s[max(0, span.Start-128):span.Start], s[span.Start:span.End]
 	if file := shownFile.FindStringSubmatch(value); file != nil {
 		value = file[1]
 	}
-	if shownVariable.MatchString(value) {
+	if value[0] == '$' {
+		// In single quotes "$ecret" is a password. "$NAME" is not likely one.
+		quoted := strings.HasSuffix(before, "'") && strings.ToUpper(value) != value && value[1] != '{'
+		return !quoted && (shownVariable.MatchString(value) || camelVariable.MatchString(value) && !strings.Contains(s[:span.Start], "'"))
+	}
+	if shownWord.MatchString(value) || value[0] == '?' && messageFor.MatchString(before) {
 		return true
 	}
 	if shownPath.MatchString(value) {
@@ -97,14 +110,14 @@ func shows(before, value string, rules []string) bool {
 			return strings.ContainsAny(name, "0123456789") && strings.ToLower(name) != name && strings.ToUpper(name) != name
 		})
 	}
-	if len(rules) == 1 && rules[0] == genericEntropyRuleID {
+	bare := plainName.MatchString(before) // "key:generate", "Key=Name", "--key=backups/2026/db.sql"
+	if len(span.RuleIDs) == 1 && span.RuleIDs[0] == genericEntropyRuleID || bare && len(value) >= genericMinLen {
 		// Words, as in the name of a policy or a backup: their runs of letters and
 		// of digits are long. Of random keys, 1 in 1000 looks like that.
 		found := pieces.FindAllString(value, -1)
 		return len(found) > 0 && 10*len(strings.Join(found, "")) >= 45*len(found)
 	}
-	// "key:generate", "Key=Name", "--key=backups/2026/db.sql"
-	return plainName.MatchString(before) && len(value) < genericMinLen && !mixed.MatchString(value)
+	return bare && !mixed.MatchString(value)
 }
 
 var errUnproven = errors.New("redact: the hidden spans could not be proven")
@@ -131,20 +144,23 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 				span.End = span.Start + host
 			}
 		}
-		if !shows(before, s[span.Start:span.End], span.RuleIDs) {
+		if !shows(s, span) {
 			hidden = append(hidden, span)
 		}
 	}
 	if len(hidden) == 0 {
 		return nil, nil
 	}
-	parts, ok := splitShell(s)
-	ok = ok && !argumentRunner.MatchString(unquoted(s))
-	used := usedNames(s)
+	parts, ok := readCommand(s)
+	text, file := s, false
+	if ok && parts[len(parts)-1].hereDoc {
+		text, file = s[parts[len(parts)-1].start:], true
+	}
+	used := usedNames(text, file)
 	for _, span := range hidden {
 		at := slices.IndexFunc(parts, func(p shellPart) bool { return p.start <= span.Start && span.End <= p.end })
 		if !ok || at < 0 || !secretValue(s[span.Start:span.End]) || !hiddenPlace(s, parts[at], span, used) {
-			return nil, &HiddenCodeError{span.Start, span.End}
+			return nil, &HiddenCodeError{Start: span.Start, End: span.End}
 		}
 	}
 	return hidden, nil
@@ -179,9 +195,18 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 	switch {
 	case strings.ContainsFunc(before, func(r rune) bool { return r > 0x7e }): // (?i) has a "k" outside of ASCII
 		return false
+	case part.hereDoc && (len(command) == 0 || command[0] != "cat" && command[0] != "tee"):
+		return false
 	case part.hereDoc:
-		return len(command) > 0 && (command[0] == "cat" || command[0] == "tee") &&
-			(secret(lineValue) || secret(jsonValue) || userPassword.MatchString(strings.TrimLeft(before, " \t")) && strings.HasPrefix(after, "@"))
+		if userPassword.MatchString(strings.TrimLeft(before, " \t")) {
+			return strings.HasPrefix(after, "@")
+		}
+		if after != "" && strings.IndexByte("\"', \t\n", after[0]) < 0 { // "token = shutil.rmtree('/srv')" is code
+			return false
+		}
+		line := lineValue.FindStringSubmatch(before)
+		script := line != nil && strings.Contains(before[len(before)-min(4, len(before)):], "=") // "name: value" sets nothing in one
+		return secret(lineValue) && !(script && used[line[1]]) || secret(jsonValue)
 	case part.target:
 		return false
 	case userPassword.MatchString(before) && strings.HasPrefix(after, "@") && !strings.Contains(s[span.Start:span.End], "/"):
@@ -189,9 +214,11 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 	case variables && assigned.MatchString(before):
 		set := assigned.FindStringSubmatch(before)[1]
 		return secretVariable.MatchString(set) && !noSecret.MatchString(set) && !used[set] && len(after) < 2
-	case len(command) == 0 || slices.ContainsFunc(command, endsOptions) || slices.Contains(reserved, command[0]): // then it is a program or a file
+	case len(command) == 0 || slices.ContainsFunc(command, endsOptions) || slices.Contains(precommands, command[0]): // then it is a program or a file
 		return false
-	case secret(optionValue):
+	case secret(optionValue): // a short form of --password-file has a path
+		return len(after) < 2 && !strings.Contains(s[span.Start:span.End], "/")
+	case secret(variableOption):
 		return len(after) < 2
 	case secret(queryValue):
 		return true
@@ -223,15 +250,14 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 
 var (
 	assignment = regexp.MustCompile(`^[A-Za-z_]\w*=`)
-	descriptor = regexp.MustCompile(`^\d+$`)
 	// The options of curl that take no value.
 	curlFlags = regexp.MustCompile(`^(?:-[sSfLkviG]+|--(?:silent|show-error|fail|fail-with-body|location|insecure|verbose|include|get|compressed))$`)
-	// Words of the shell that a program follows.
-	reserved = []string{"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}", "time", "coproc"}
+	// Words of a shell that a program follows.
+	precommands = []string{"builtin", "command", "coproc", "eval", "exec", "nocorrect", "noglob", "time"}
 )
 
 // program returns the words from the program on. variables says that a further
-// NAME=value sets a variable: no program came yet, or only export or env.
+// NAME=value sets a variable: no program came yet, or only env.
 func program(words []string) (command []string, variables bool) {
 	if len(words) > 0 && words[0] == "sudo" {
 		words = words[1:]
@@ -247,10 +273,8 @@ func program(words []string) (command []string, variables bool) {
 		return words
 	}
 	command = skip(command)
-	if len(command) > 0 && (command[0] == "env" || command[0] == "export") {
-		if rest := skip(command[1:]); len(rest) == 0 || command[0] == "env" {
-			return rest, len(rest) == 0
-		}
+	if len(command) > 0 && command[0] == "env" {
+		command = skip(command[1:])
 	}
 	return command, len(command) == 0
 }
@@ -268,141 +292,111 @@ type shellPart struct {
 	start, end int
 	before     []string // the words before it in its simple command; for a here-document all of them
 	target     bool     // the file of a redirection
-	hereDoc    bool
+	hereDoc    bool     // always the last part
 }
 
-// splitShell splits s as every shell does, or returns false. It knows no
-// expansion, no backslash but between two words at the end of a line, and no comment.
-func splitShell(s string) (parts []shellPart, ok bool) {
-	type document struct {
-		end     string
-		tabs    bool
-		literal bool // the delimiter is quoted, so the shell expands nothing
-		command *[]string
+var (
+	// Without all that a shell expands or calculates, or that only some shells know.
+	shellWord = regexp.MustCompile("^(?:[\\w./:=@%+,~-]|'[^'\\\\$`\\x00-\\x08\\x0b-\\x1f\\x7f]*'|\"[^\"\\\\$`\\x00-\\x08\\x0b-\\x1f\\x7f]*\")+")
+	blanks    = regexp.MustCompile(`^(?:[ \t]+(?:\\\n[ \t]*)*)+`)
+	joined    = regexp.MustCompile(`^[12]?>&[12](?:[ \t\n|]|$)`)
+	redirect  = regexp.MustCompile(`^(?:[12]?>>?|<)[ \t]*`)
+	document  = regexp.MustCompile(`^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))(?:[ \t\n|]|$)`)
+)
+
+// readCommand returns the words of s if it is of this form, and false for all else:
+//
+//	[cd <directory> &&] <simple command> [| <reader> ...] [<one here-document>]
+func readCommand(s string) (parts []shellPart, ok bool) {
+	s = strings.TrimRight(s, " \t\n")
+	var words, first []string // of this simple command, and of the one that has the here-document
+	var doc []string
+	changed, piped := false, false
+	// fits says if the simple command may stand where it does.
+	fits := func() bool {
+		command, _ := program(words)
+		return len(command) > 0 && (!piped || slices.Contains(readers, command[0]) && !slices.ContainsFunc(words[:len(words)-len(command)], assignment.MatchString))
 	}
-	var pending []document
-	words, target, piped := new([]string), false, false
+	target, apart := false, true // a blank or an operator stands before
 	for i := 0; i < len(s); {
-		c := s[i]
+		rest := s[i:]
+		if found := blanks.FindString(rest); found != "" && (doc == nil || !strings.Contains(found, "\n")) {
+			i, apart = i+len(found), true
+			continue
+		}
+		mark := apart && !target && strings.IndexByte("<>12", rest[0]) >= 0
 		switch {
-		case c == ' ' || c == '\t':
-			i++
-		case c == '\\':
-			if i == 0 || !strings.HasPrefix(s[i:], "\\\n") || s[i-1] != ' ' && s[i-1] != '\t' {
+		case target && strings.IndexByte("<>|&\n", rest[0]) >= 0:
+			return nil, false
+		case mark && joined.MatchString(rest):
+			i, apart = i+strings.IndexByte(rest, '&')+2, false
+		case mark && document.MatchString(rest):
+			if doc != nil || piped {
 				return nil, false
 			}
-			i += 2
-		case c == '\n' && len(pending) > 0:
-			i++
-			for _, doc := range pending {
-				start, closed := i, false
-				for i < len(s) && !closed {
-					line, _, _ := strings.Cut(s[i:], "\n")
-					text := line
-					if doc.tabs {
-						text = strings.TrimLeft(line, "\t")
-					}
-					if closed = text == doc.end; closed {
-						if !doc.literal && strings.ContainsAny(s[start:i], "\\$`") {
-							return nil, false
-						}
-						parts = append(parts, shellPart{start: start, end: i, before: *doc.command, hereDoc: true})
-					}
-					i = min(i+len(line)+1, len(s))
-				}
-				if !closed {
-					return nil, false
-				}
+			doc = document.FindStringSubmatch(rest)
+			i, apart = i+len(strings.TrimRight(doc[0], " \t\n|")), false
+		case mark && redirect.MatchString(rest) && !strings.HasPrefix(rest, "<<"):
+			i, target = i+len(redirect.FindString(rest)), true
+		case rest[0] == '|' && fits():
+			if !piped {
+				first = words
 			}
-			piped = piped && len(*words) == 0 // "cat <<E |": the next line is behind the pipe
-			pending, words, target = nil, new([]string), false
-		case c == '<' && strings.HasPrefix(s[i:], "<<"):
-			found := hereDocument.FindStringSubmatch(s[i:])
-			if found == nil {
-				return nil, false
+			i, apart, piped, words = i+1, true, true, nil
+		case strings.HasPrefix(rest, "&&") && !changed && !piped && doc == nil && len(words) == 2 && words[0] == "cd":
+			i, apart, changed, words = i+2, true, true, nil
+		case rest[0] == '\n' && doc != nil && fits():
+			if !piped {
+				first = words
 			}
-			pending = append(pending, document{found[2] + found[3] + found[4], found[1] != "", found[4] == "", words})
-			i += len(strings.TrimRight(found[0], " \t\n;&|<>)"))
-		case c == '<' || c == '>':
-			target = true
-			i++
-			if i < len(s) && strings.IndexByte(">|&", s[i]) >= 0 {
-				i++
-			}
-		case c == '(':
-			// Only a subshell. zsh has patterns with "(" in a word, and "((" calculates.
-			if i++; len(*words) > 0 || target || i < len(s) && s[i] == '(' {
-				return nil, false
-			}
-		case strings.IndexByte("\n;&|)", c) >= 0:
-			// The program behind a pipe can stand on the next line.
-			piped = c == '|' && !strings.HasPrefix(s[i:], "||") || piped && c == '\n' && len(*words) == 0
-			i++
-			if c == '&' && i < len(s) && s[i] == '>' { // bash redirects, sh starts a new command
-				return nil, false
-			}
-			if strings.IndexByte(";&|", c) >= 0 && i < len(s) && (s[i] == c || c == '|' && s[i] == '&') {
-				i++
-			}
-			words, target = new([]string), false
-			if c == ')' {
-				*words = append(*words, ")") // no program can follow
-			}
+			return readDocument(s, i+1, doc, append(parts, shellPart{before: first, hereDoc: true}))
 		default:
-			start := i
-			for quote := byte(0); i < len(s) && (quote != 0 || strings.IndexByte(" \t\n;&|()<>", s[i]) < 0); i++ {
-				switch at := s[i]; {
-				case at == '\\' || at == '$' || at == '`' || at == 0x7f || at < ' ' && at != '\t' && at != '\n',
-					at == '\n' && len(pending) > 0, quote == 0 && at == '#' && i == start:
-					return nil, false
-				case quote == 0 && (at == '"' || at == '\''):
-					quote = at
-				case at == quote:
-					quote = 0
-				}
-				if i == len(s)-1 && quote != 0 {
-					return nil, false
-				}
-			}
-			text := s[start:i]
-			if i < len(s) && (s[i] == '<' || s[i] == '>') {
-				if descriptor.MatchString(text) { // as in "2>file"
-					continue
-				} else if text[0] == '{' { // bash takes "{x}>file" as one, sh does not
-					return nil, false
-				}
-			}
-			if text == "case" || text == "[[" { // "|" and ")" mean something else in them
+			word := shellWord.FindString(rest)
+			if word == "" || word[0] == '=' || doc != nil && strings.Contains(word, "\n") {
 				return nil, false
 			}
-			parts = append(parts, shellPart{start: start, end: i, before: *words, target: target}) // words only grows
-			if target {
-				target = false
-				continue
+			parts = append(parts, shellPart{start: i, end: i + len(word), before: words, target: target}) // words only grows
+			if !target {
+				words = append(words, word)
 			}
-			*words = append(*words, text)
-			if piped && !assignment.MatchString(text) {
-				command, _ := program(*words)
-				if len(command) > 0 && !slices.Contains(readers, command[0]) {
-					return nil, false
-				}
-				piped = len(command) == 0
-			}
+			i, target, apart = i+len(word), false, false
 		}
 	}
-	return parts, len(pending) == 0
+	return parts, doc == nil && !target && fits()
 }
 
-// usedNames returns every word of s that is not just set or exported there.
-func usedNames(s string) map[string]bool {
-	used := map[string]bool{}
-	previous := ""
-	for _, at := range name.FindAllStringIndex(s, -1) {
-		word := s[at[0]:at[1]]
-		if !strings.HasPrefix(s[at[1]:], "=") && previous != "export" {
-			used[word] = true
+// readDocument ends the last part of parts, the here-document that begins at
+// start. Nothing may follow it.
+func readDocument(s string, start int, doc []string, parts []shellPart) ([]shellPart, bool) {
+	end, literal := doc[2]+doc[3]+doc[4], doc[4] == ""
+	for i := start; i < len(s); {
+		line, _, _ := strings.Cut(s[i:], "\n")
+		next := i + len(line) + 1
+		if doc[1] != "" {
+			line = strings.TrimLeft(line, "\t")
 		}
-		previous = word
+		if line == end {
+			last := &parts[len(parts)-1]
+			last.start, last.end = start, i
+			return parts, next >= len(s) && (literal || !strings.ContainsAny(s[start:i], "\\$`"))
+		}
+		i = next
+	}
+	return nil, false
+}
+
+// usedNames returns every word of s that is not just set there. A file can also
+// have "NAME: value" and "NAME = value".
+func usedNames(s string, file bool) map[string]bool {
+	used := map[string]bool{}
+	for _, at := range name.FindAllStringIndex(s, -1) {
+		before, after := s[:at[0]], s[at[1]:]
+		if file {
+			after = strings.TrimLeft(after, "\"' \t")
+		}
+		if !strings.HasPrefix(after, "=") && !(file && strings.HasPrefix(after, ":")) || strings.HasSuffix(before, "$") || strings.HasSuffix(before, "${") {
+			used[s[at[0]:at[1]]] = true
+		}
 	}
 	return used
 }
