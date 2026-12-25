@@ -205,6 +205,31 @@ lines omit dates; tagged releases carry ISO dates.
   - The steps are in `docs/install-step-by-step.md`, "Turn on the read lease". What it
     doesn't protect against is T11 in `docs/THREAT-MODEL.md`.
   - **Source mutation suite (`scripts/srcmut/sets/v04-lease.json`)** for these rules.
+- **An agent with only `ssh` can ask the signer itself (v0.4 slice 5).** Each change still
+  needs a person's approval; the agent then sends the signed line over ssh. An agent
+  that has the sshgate MCP server stays with that.
+  - **New commands:** `sshgate sign <server> --reason <text> '<command>' -- ssh <host>` asks,
+    waits, and starts ssh with the signed line. Without a signature ssh never starts.
+    `sshgate pickup <ticket>` goes on with a request that was cut off, and
+    `sshgate cancel <ticket>` takes it back.
+  - **The signer's own MCP tools:** `request_signature`, `pick_up_signature` and
+    `cancel_request`, with `sshgate-mcp --signer` on the machine of a local signer, and at
+    `POST /mcp` of a hosted one. `--add-client NAME --client-owner LOGIN --for-agent` makes a
+    key that opens only `/mcp`.
+  - **What a person sees:** the card says `Asked by an agent that sends the command itself.`
+    The agent has 15 minutes to pick the signature up, and then it runs once, within 60 s.
+  - **Limits:** the server must be on the signer's list and the check of names on. No
+    standing grant covers such a request. At most ten of one login are open, or fresh and not
+    picked up (`request_limit`). A command or reason that seems to hold a secret is refused
+    (`request_secret`).
+  - **The gate's refusal** of an unsigned change says what makes it a change and how to ask.
+  - **ssh must reach the gate.** An ssh that logs in with another key goes past it, and
+    SSHGate can't see that. The guide has one block for `~/.ssh/config` and the check:
+    `ssh web-1` must answer `SSHGATE_OK`.
+  - The steps are in `docs/install-step-by-step.md`, "An agent with only ssh" and "The
+    signer's MCP". What gets worse, and what it doesn't protect against, is T12 in
+    `docs/THREAT-MODEL.md`.
+  - **Source mutation suites (`scripts/srcmut/sets/v04-ask*.json`)** for these rules.
 
 ### Security
 

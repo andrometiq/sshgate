@@ -586,8 +586,9 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
 
 ### Trust-boundary properties and named residuals (v0.4)
 
-- **T1 — The agent still cannot approve.** Nothing adds an agent-reachable
-  signing path. `SSHGATE_KEYSET` requires signatures from keys the agent never
+- **T1 — The agent still cannot approve.** No tool, command or request of an
+  agent approves anything. An agent that asks the signer itself (T12) gets a
+  signature only after a person's approval. `SSHGATE_KEYSET` requires signatures from keys the agent never
   holds, and the signer makes them only for an approved key set change (T8);
   `run` refuses the `SSHGATE_` prefix. The unsigned probes change
   nothing: `SSHGATE_KEYSET_STATUS` reports key ids and roles, the key set's
@@ -903,6 +904,60 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
   - **If `lease.cut` can't be written** (a full disk), the server forgets a revoke
     between two reads, and only the 15 minutes hold.
   - **Servers where it isn't on.** There, reads never contact the signer.
+- **T12 — An agent asks the signer itself (v0.4, unreleased).** With `sshgate sign`, or
+  with the signer's own tools (`sshgate-mcp --signer`, or `/mcp` of a hosted signer), an
+  agent asks for one signature: for one command on one server of the signer's list. After
+  a person's approval it picks the signed line up and sends it over ssh itself. None of
+  these ways has an approve. The steps are in
+  [`install-step-by-step.md`](install-step-by-step.md#an-agent-with-only-ssh). What holds:
+  - **A stolen line** names one host key, one account and one command. It ends at most 90 s
+    after the pick-up (60 s, and 30 s for a server whose clock is slow) and runs once. The
+    thief also needs an SSH key for that account, and then gets what was approved, a
+    little early.
+  - **Nothing can be added.** The gate runs the command that was signed and ignores the
+    rest of the line. The command gets no stdin.
+  - **Another machine or login** can't pick a request up or cancel it. The signer checks
+    who calls, and then the ticket.
+  - **An agent that was talked into it,** also by a server that lies in its refusal, can
+    only ask. The card has the whole command (one with a hidden part is refused), the
+    server's name from the signer's own list, and the reason marked as unverified. A line
+    for another server is refused by this one.
+  - **A flood of cards** ends at ten requests that are open, or were asked in the last 10
+    minutes and not picked up. This counts for each login, and at `/mcp` for each key,
+    which also has at most 600 calls a minute.
+  - **Taken back before the pick-up,** by you or by the agent, nothing was ever signed.
+
+  What gets worse compared with the sshgate MCP server, and stays worse:
+  - **The agent holds a usable signature** for up to 90 s: in the process list with
+    `sshgate sign … -- ssh …`, in the model's context and transcript with the tools.
+  - **Whoever is first runs it.** Another program of the same login can send the line
+    itself, or use it up. The gate's log shows one run, not whose.
+  - **The signer doesn't hear the end.** The card says that the signature was picked up,
+    and the server's audit log says what ran. A report from the agent is refused.
+  - **Up to 15 minutes between your approval and the run,** instead of one. Up to ten
+    approvals can wait at once, so the agent chooses the order in which they run, and may
+    leave some out.
+  - **More places can ask,** so more cards can come, and one agent can hold all ten places
+    of its login. At `/mcp` the agent can read its key, and whoever has that can ask under
+    its name from another computer. The key opens nothing but these three tools.
+
+  What it doesn't protect against:
+  - **ssh past the gate.** The gate sits only on SSHGate's own SSH key. If `ssh web-1` logs
+    in with another key, for example yours from `ssh-agent`, a change runs with no
+    approval. Only the block in the ssh configuration and the rule that `ssh web-1` must
+    answer `SSHGATE_OK` stand against that. They are text: SSHGate can't see an ssh that
+    doesn't use its key.
+  - **Another agent of the same login.** No list shows tickets, but the same user can read
+    one from the process list or a transcript, and then pick up or cancel. To keep two
+    agents apart, give them two logins, or two keys at `/mcp`.
+  - **Standing grants.** `sshgate sign` never uses a grant. While a grant is live, any
+    program of that login can still get signatures under it, as today; only a second
+    login prevents that.
+  - **A secret that the filter doesn't know.** A command or reason that seems to hold a
+    secret is refused (`request_secret`). The signer's store and the line itself have the
+    full text.
+  - **A lost connection.** The agent can't know then whether the command ran. The gate's
+    audit log says it.
 
 ## Approval lifecycle, standing grants, and async execution
 
@@ -919,7 +974,9 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
 - **Execution results are client-reported.** Final execution statuses and step
   summaries stored on the signer (and rendered on cards, `/pending`, and hosted
   views) come from the MCP coordinator or local executor and are labelled
-  `client-reported`. The signer never observes remote execution directly.
+  `client-reported`. The signer never observes remote execution directly. For a
+  request that an agent makes itself (T12) it takes no report, and the last status is
+  "picked up".
 - **Display redaction and AI advisory (K20, K7).** Approval cards and the hosted
   web UI render display-redacted commands with hidden-byte counts and the
   original command SHA-256 (an unrenderable command is refused with
@@ -1016,7 +1073,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   check is on (v0.4, unreleased; T10), the signer supplies the server name from
   its own list and refuses unlisted or mismatched servers, while the displayed
   address, agent `reason` and `Build:` metadata remain requester-supplied and
-  unverified.
+  unverified. In a request that an agent makes itself (T12), the address, the
+  account and the host key come from that list too.
 - **Reserved control verbs checked at intake and mint (E71).** `SSHGATE_REVOKE`,
   `SSHGATE_UPDATE`, `SSHGATE_KEYSET*`, `SSHGATE_XFER_*`, and read-envelope
   control verbs are rejected on command bytes at every intake, freeze, and
@@ -1039,7 +1097,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     account of that server that trusts the signer (T2(i)).
   - A v2 grant covers only its own principal (local uid or hosted client) and
     **never** covers a v1 request, a secret-reveal, an admin verb
-    (`update_gate`, `revoke_server`), or a `transfer`. A write approved by a
+    (`update_gate`, `revoke_server`), a `transfer`, or a request that an agent
+    makes itself (T12). A write approved by a
     grant is signed only at first claim; if the grant is revoked, replaced,
     expires, or dies with the epoch before claim, signing fails closed
     (`grant_not_live`).
@@ -1086,7 +1145,9 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   nothing is signed at approval: the first Claim mints at `TS = minted_at` (its
   wall reading truncated to the second, write-once; hosted pre-mint bounded to
   `[trunc(now) − 5 s, now + 5 s]` and `< claim_end`), within a signer-fixed
-  60 s pickup window (`PickupWindowSeconds = 60`). Approvers may shorten
+  60 s pickup window (`PickupWindowSeconds = 60`). A request that an agent makes
+  itself (T12) has 15 minutes instead, so up to 16.5 minutes lie between the tap and
+  the last admission. Approvers may shorten
   validity via presets (`{15, 30, 60, 120}` s for pickup execution approvals;
   `{900, 3600, 14400}` s for standing grants; minimum across deciding
   approvals; never widens; `Held` nominal = `effTTL_k`). **Pickup exposure
@@ -1111,8 +1172,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     and unclaimed grant-decided records), and a signed record whose Claim
     answer was lost in transit (the signer erases its copy and repeat Claims
     answer `expired`).
-  - **Residual — already signed and delivered** to the MCP (sync) or executor
-    (async): **the signer cannot stop it.** Delivered envelopes stay admissible
+  - **Residual — already signed and delivered** to the MCP (sync), the executor
+    (async) or the agent itself (T12): **the signer cannot stop it.** Delivered envelopes stay admissible
     at the offline gate until `exp` (at most once on a v0.4+
     gate, which enforces single-use admission via its local nonce ledger;
     replayable within the window on pre-v0.4 gates), bounded by **`≤ effTTL_k`
@@ -1138,7 +1199,9 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     are live.
 - **Signature confidentiality (E28, SA-3).** Signature bytes are never written
   to SSH or MCP error messages, executor job records, output body files,
-  reports, or logs. The executor re-claims signatures from the signer while the
+  reports, or logs. That an agent never holds one is true only for the sshgate MCP
+  server and the executor: an agent that asks the signer itself gets the signed line
+  (T12). The executor re-claims signatures from the signer while the
   window is open and drops held sets immediately at the last signed step's
   `Start`, a K16 check failure, job finality, or process exit.
 - **Uncertain storage commits and single-process ownership (SA-8, SA-1 rule 1).**
@@ -1273,8 +1336,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   approve, deny, cancel or revoke until 2.4 hours after the thief stops. The
   person's own typos do the same.
 - **Post-delivery revoke residual (v0.4 SLC-10).** Revoking a live approval
-  after signatures have already been minted and delivered to the MCP or
-  executor cannot recall them: the gate verifies offline with no revocation
+  after signatures have already been minted and delivered to the MCP, the
+  executor or an agent that asked itself (T12) cannot recall them: the gate verifies offline with no revocation
   channel to the signer, so delivered envelopes remain admissible until `exp`
   (`≤ effTTL_k` from pickup + 30 s gate skew: up to 90 s for an uncapped write,
   45 s with a 15 s cap, 330 s for an uncapped update or transfer), and a

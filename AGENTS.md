@@ -142,7 +142,7 @@ signer's machine and `sshgate keyset init | switch | prune`. Never run either yo
 from a shell. Ask the user, and point them to `docs/install-step-by-step.md`, "Replace the signing key".
 
 The hosted signer's machine keys are human-only as well (v0.4, unreleased): never run `--add-client`
-or `--rotate-client` on `sshgate-signer-server`, as whoever sees the printed key is that machine.
+(also not with `--for-agent`) or `--rotate-client` on `sshgate-signer-server`, as whoever sees the printed key is that machine.
 Point the user to `src/signer-server/README.md`, "One key per machine".
 
 Enrolling servers on the signer's list is human-only too (v0.4, unreleased): `sshgate servers enroll`
@@ -154,6 +154,26 @@ The read lease (v0.4, unreleased): a server that has it on answers a read only w
 from the signer. The MCP tools get it by themselves. For plain ssh you may run `sshgate lease <server>
 '<command>'`, which prints the line to send. Turning it on or off is human-only: never run `sshgate
 servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write that a person approves.
+
+## Plain ssh, without these tools (v0.4, unreleased)
+
+- **If you have the MCP tools, use `run`,** also when a gate's refusal names `sshgate sign` or
+  `request_signature`.
+- **With only a shell and ssh,** the user first sets up ssh for each server
+  (`docs/install-step-by-step.md`, "An agent with only ssh"). Then check it: `ssh web-1` must answer
+  `SSHGATE_OK`, and `ssh -G web-1 | grep '^identityfile'` must show SSHGate's key alone. If not, stop and
+  tell the user: ssh may go past the gate, where a change runs with no approval. Never give ssh another
+  key, user or address yourself.
+- **A change:** `sshgate sign web-1 --reason 'load new config' 'systemctl restart nginx' -- ssh web-1`. It
+  waits for the user, then sends the signed command. If it is cut off, or ends with exit 75 (still
+  waiting), go on with the `sshgate pickup <ticket> -- ssh web-1` that it printed; don't ask anew.
+  `sshgate cancel <ticket>` takes the request back.
+- **With the signer's own tools** (`request_signature`, `pick_up_signature`, `cancel_request`), send the
+  line as `ssh web-1 '<line>'`, unchanged, once, and within a minute.
+- A denial is final: don't ask again, also not in other words. Keep tickets and signed lines out of files,
+  chat and logs.
+- **After an exit 65 of the gate (`gate: signature …`) don't ask again by yourself,** as each request costs
+  the user a new card. After `signature already used` the command may have run: look first, with a read.
 
 ## Tiers and write denials
 
@@ -173,8 +193,8 @@ servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write
   signer pubkey (Tier-1): check `status`; with no signer, the user runs `/sshgate:setup` and
   re-tiers as above (a bare re-add of a registered alias is refused). **65** with denial
   `bad_signature` = bad or expired signature (usually clock skew or a stale approval); any other
-  65 may be the command's own exit status, so it may have run: don't retry it. With that denial,
-  retry once **only** if it was the first executed step of a `run`/`run_batch` write — never re-run a batch after earlier writes already
+  65 may be the command's own exit status, so it may have run: don't retry it. With that denial
+  (not after `sshgate sign`), retry once **only** if it was the first executed step of a `run`/`run_batch` write — never re-run a batch after earlier writes already
   executed (check `executed_ordinals`; a pre-dispatch window expiry returns `expired_unexecuted`
   with `stop_do_not_retry` and lists executed ordinals). For `update_gate`, never retry exit 65:
   the gate refused the binary or the signature.
