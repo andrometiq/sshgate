@@ -100,7 +100,7 @@ func isWebURL(u string) bool {
 }
 
 var (
-	plainHost     = regexp.MustCompile(`^(?:[a-z0-9._-]+|\[[0-9a-f.]*:[0-9a-f:.]*\])(?::[0-9]+)?(?:[/?#` + string(globMark) + `]|$)`)
+	plainHost     = regexp.MustCompile(`^(?:[a-z0-9._-]+|\[[0-9a-f.]*:[0-9a-f:.]*\])(?::[0-9]+)?(?:` + string(globMark) + `?\?|[/#]|$)`)
 	guessedScheme = regexp.MustCompile(`^(?:dict|ftp|imap|ldap|pop3|smtp)\.`)
 )
 
