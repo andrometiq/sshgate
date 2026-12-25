@@ -303,10 +303,12 @@ test-jail-root:
 
 # test-ledger-root runs the nonce ledger on full and read-only ext4, xfs and
 # btrfs images, in a mount namespace of its own so that no mount outlives it.
+# Then it runs the gate as an ordinary account beside a lease.pub of root.
 .PHONY: test-ledger-root
 test-ledger-root:
 	@[ "$$(id -u)" = 0 ] || { echo "test-ledger-root: run as root" >&2; exit 1; }
 	unshare --mount --propagation private go test -count=1 -timeout=30m -tags=ledgerroot -v -run '^TestLedgerFilesystem' ./src/gate
+	go test -count=1 -tags=ledgerroot -v -run '^TestLeasePubOwnedByRoot$$' ./src/gate/cmd/sshgate-gate
 
 # MUTATION_REPORT captures a lane; MUTATION_UNION checks two CI lane reports.
 # Optional: JAILMUT_WORKERS (0=auto), JAILMUT_SHARD (K/N), JAILMUT_MERGE_SHARDS (p1,p2,...).
