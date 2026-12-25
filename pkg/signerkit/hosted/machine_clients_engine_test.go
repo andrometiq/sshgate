@@ -91,6 +91,19 @@ func TestCallerCheckedInside(t *testing.T) {
 			body := reportBody(t, claim)
 			return func() *httptest.ResponseRecorder { return f.do(laptopKey, "POST", target+"/report", body) }
 		},
+		"ask": func(t *testing.T, f machineFixture) call {
+			f.setList(t, true, "web-1")
+			return func() *httptest.ResponseRecorder {
+				return f.sendAsk(t, laptopKey, "", f.askFor(1, "web-1", "true"))
+			}
+		},
+		"cancel": func(t *testing.T, f machineFixture) call {
+			f.setList(t, true, "web-1")
+			f.mustAsk(t, f.askFor(1, "web-1", "true"))
+			return func() *httptest.ResponseRecorder {
+				return f.sendCancel(t, laptopKey, "", 1, statetest.Token(statetest.ID(1)))
+			}
+		},
 	} {
 		for how, end := range ends {
 			t.Run(name+" "+how, func(t *testing.T) {

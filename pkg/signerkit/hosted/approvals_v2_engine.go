@@ -41,6 +41,7 @@ type ApprovalV2Store interface {
 	SaveServerReports(context.Context, []serverlist.Report) (stored []bool, err error)
 	EachOpenV2(context.Context, func(*sqlitestore.V2Row)) (unreadable int, err error)
 	EachRecentDecidedV2(context.Context, int, func(*sqlitestore.V2Row)) (unreadable int, err error)
+	OpenOrSinceV2(ctx context.Context, tx *sql.Tx, client, sub string, since time.Time) ([]ap.R1, error)
 }
 
 // ApprovalV2Config contains only signer-owned inputs. Freezer and SnapshotBuilder
@@ -359,7 +360,7 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 		return ap.Summary{}, err
 	}
 	key := sqlitestore.V2Key{ClientID: client, SubPrincipal: sub, RequestID: draft.RequestID}
-	after, isNew, err := e.submit(ctx, key, draft)
+	after, isNew, err := e.submit(ctx, key, draft, nil)
 	if err != nil {
 		return ap.Summary{}, err
 	}
@@ -369,7 +370,55 @@ func (e *ApprovalV2Engine) Submit(ctx context.Context, client, sub string, draft
 	return e.view(after, e.now()), nil
 }
 
-func (e *ApprovalV2Engine) submit(ctx context.Context, key sqlitestore.V2Key, draft ap.ApprovalDraft) (after ap.R1, isNew bool, err error) {
+// Ask takes an agent's request for one signature.
+func (e *ApprovalV2Engine) Ask(ctx context.Context, client, sub string, ask serverlist.Ask) (ap.AskState, error) {
+	key := sqlitestore.V2Key{ClientID: client, SubPrincipal: sub, RequestID: ask.RequestID}
+	after, isNew, err := e.submit(ctx, key, ap.ApprovalDraft{SubmitNotAfter: ask.SubmitNotAfter}, &ask)
+	e.auditRefused(ctx, client, ask.RequestID, ap.KindCommandJob, err)
+	if err != nil {
+		return ap.AskState{}, err
+	}
+	if isNew {
+		e.startAssist(key, after)
+	}
+	return ap.AskStateOf(after, e.now()), nil
+}
+
+// CancelAsk takes an ask back for whoever holds its claim token.
+func (e *ApprovalV2Engine) CancelAsk(ctx context.Context, key sqlitestore.V2Key, token [32]byte) (ap.AskState, error) {
+	after, _, err := e.transact(ctx, key, func(tx *sql.Tx, _ *ap.R1, _ ap.Now) (ap.Command, ap.Inputs, error) {
+		return ap.CancelAsk{Token: token}, ap.Inputs{}, e.checkCaller(ctx, tx)
+	})
+	if err != nil {
+		return ap.AskState{}, err
+	}
+	return ap.AskStateOf(after, e.now()), nil
+}
+
+// askAgain is the draft of an ask that is stored already, with the server as it
+// was listed then: the answer says what became of the request, also when it
+// ended because the list changed.
+func (e *ApprovalV2Engine) askAgain(ctx context.Context, tx *sql.Tx, rec ap.R1, ask serverlist.Ask) (ap.ApprovalDraft, error) {
+	if rec.Header.Coordinator != ap.CoordinatorAgent {
+		return ap.ApprovalDraft{}, &ap.CodeError{Code: ap.CodeConflict}
+	}
+	if rec.Payload == nil {
+		list, _, err := e.config.Store.ServerList(ctx, tx)
+		if err != nil {
+			return ap.ApprovalDraft{}, approvalTransactionError(err)
+		}
+		return serverlist.AskDraft(list, ask)
+	}
+	target := rec.Payload.Plan.CommandJob.Steps[0].Target
+	return serverlist.AskDraft(serverlist.List{On: true, Entries: []ap.ServerEntry{{
+		Name: target.ServerAlias, Account: target.ResolvedUser, Host: target.ResolvedHost, Port: target.ResolvedPort,
+		Fingerprints: []string{target.TrustedHostFingerprint},
+	}}}, ask)
+}
+
+// submit stores a new request, or finds it again. For an ask, draft has only the
+// time: the transaction writes the rest from the list that it checks against.
+func (e *ApprovalV2Engine) submit(ctx context.Context, key sqlitestore.V2Key, draft ap.ApprovalDraft, ask *serverlist.Ask) (after ap.R1, isNew bool, err error) {
 	client, sub := key.ClientID, key.SubPrincipal
 	end, err := e.submitTurn(ctx, client)
 	if err != nil {
@@ -402,7 +451,11 @@ func (e *ApprovalV2Engine) submit(ctx context.Context, key sqlitestore.V2Key, dr
 		}
 		command := ap.Submit{Draft: draft, Allowance: ap.HostedSkew}
 		if before != nil {
-			return command, ap.Inputs{}, nil
+			var err error
+			if ask != nil {
+				command.Draft, err = e.askAgain(ctx, tx, *before, *ask)
+			}
+			return command, ap.Inputs{}, err
 		}
 		if err := ap.CheckSubmitWindow(now.Wall, draft.SubmitNotAfter, ap.HostedSkew); err != nil {
 			return nil, ap.Inputs{}, err
@@ -413,6 +466,20 @@ func (e *ApprovalV2Engine) submit(ctx context.Context, key sqlitestore.V2Key, dr
 		list, _, err := e.config.Store.ServerList(ctx, tx)
 		if err != nil {
 			return nil, ap.Inputs{}, approvalTransactionError(err)
+		}
+		if ask != nil {
+			if draft, err = serverlist.AskDraft(list, *ask); err != nil {
+				return nil, ap.Inputs{}, err
+			}
+			// An hour is longer than AskRoom looks back.
+			own, err := e.config.Store.OpenOrSinceV2(ctx, tx, client, sub, now.Wall.Add(-time.Hour))
+			if err != nil {
+				return nil, ap.Inputs{}, approvalTransactionError(err)
+			}
+			if err := ap.AskRoom(own, now); err != nil {
+				return nil, ap.Inputs{}, err
+			}
+			command.Draft = draft
 		}
 		plan, err := e.config.Freezer.Freeze(ctx, draft, client, sub, now.Wall, lifecycle.ServerView{List: list, Recent: recent, Open: open})
 		if err != nil {
