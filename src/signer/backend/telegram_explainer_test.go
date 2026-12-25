@@ -27,7 +27,7 @@ func (e *explainerCapture) Explain(_ context.Context, commands []string) ([]stri
 
 func TestRunExplainerRedactionGate(t *testing.T) {
 	t.Parallel()
-	rules := []redact.Rule{redact.CompileRule("secret", "", `planted-secret`, nil, 0, 0, 0)}
+	rules := []redact.Rule{redact.CompileRule("secret", "", `planted-secr3t`, nil, 0, 0, 0)}
 	for _, tc := range []struct {
 		name   string
 		rules  []redact.Rule
@@ -41,7 +41,7 @@ func TestRunExplainerRedactionGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &explainerCapture{}
 			b := &TelegramBackend{Explainer: provider, RedactRules: tc.rules, logger: log.New(io.Discard, "", 0)}
-			commands := []signerkit.CommandReq{{Cmd: "echo planted-secret"}, {Cmd: tc.second}}
+			commands := []signerkit.CommandReq{{Cmd: "echo planted-secr3t"}, {Cmd: tc.second}}
 			lines, err := b.runExplainer(context.Background(), commands)
 			if provider.calls != 0 || len(lines) != 0 || err == nil || err.Error() != assist.ReasonRedaction {
 				t.Fatalf("calls=%d lines=%v err=%v", provider.calls, lines, err)
@@ -53,7 +53,7 @@ func TestRunExplainerRedactionGate(t *testing.T) {
 			if !strings.Contains(body, "(no explanations: redaction unavailable)") {
 				t.Fatal("missing redaction skip footer")
 			}
-			if len(tc.rules) == 0 && !strings.Contains(body, "echo planted-secret") {
+			if len(tc.rules) == 0 && !strings.Contains(body, "echo planted-secr3t") {
 				t.Fatal("nil-rules display changed")
 			}
 		})
@@ -63,8 +63,8 @@ func TestRunExplainerRedactionGate(t *testing.T) {
 func TestRunExplainerProviderSafeCommands(t *testing.T) {
 	t.Parallel()
 	provider := &explainerCapture{}
-	b := &TelegramBackend{Explainer: provider, RedactRules: []redact.Rule{redact.CompileRule("secret", "", `planted-secret`, nil, 0, 0, 0)}}
-	commands := []signerkit.CommandReq{{Cmd: "echo --password=planted-secret"}, {Cmd: "echo unmatched"}}
+	b := &TelegramBackend{Explainer: provider, RedactRules: []redact.Rule{redact.CompileRule("secret", "", `planted-secr3t`, nil, 0, 0, 0)}}
+	commands := []signerkit.CommandReq{{Cmd: "echo --password=planted-secr3t"}, {Cmd: "echo unmatched"}}
 	before := append([]signerkit.CommandReq(nil), commands...)
 	lines, err := b.runExplainer(context.Background(), commands)
 	want := []string{"echo --password=⟦hidden 14 bytes · secret⟧", "echo unmatched"}

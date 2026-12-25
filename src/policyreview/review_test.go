@@ -24,7 +24,7 @@ func reviewEntry(t testing.TB, number int, size int) policy.BaseEntry {
 }
 
 func TestLiteralPreviewEscapesBoundsAndFailsClosed(t *testing.T) {
-	rules := []redact.Rule{redact.CompileRule("test", "test", `password=([a-z]+)`, []string{"password="}, 1, 1, 100)}
+	rules := []redact.Rule{redact.CompileRule("test", "test", `password=([a-z0-9]+)`, []string{"password="}, 1, 1, 100)}
 	identity := func(value string, _ [32]byte, _ []redact.Rule) (string, bool) { return value, true }
 	preview, hidden, changed, ok := LiteralPreview([]byte{'a', '\n', 0xff}, 9, [32]byte{}, rules, identity)
 	if !ok || changed || preview != `a\x0a\xff` || hidden != 0 {
@@ -46,10 +46,10 @@ func TestLiteralPreviewEscapesBoundsAndFailsClosed(t *testing.T) {
 }
 
 func TestLiteralPreviewCountsExactRedactedSourceBytes(t *testing.T) {
-	rules := []redact.Rule{redact.CompileRule("test", "test", `password=([a-z]+)`, []string{"password="}, 1, 1, 100)}
-	literal := []byte("echo --password=secret tail")
+	rules := []redact.Rule{redact.CompileRule("test", "test", `password=([a-z0-9]+)`, []string{"password="}, 1, 1, 100)}
+	literal := []byte("echo --password=secret2026 tail")
 	preview, hidden, changed, ok := LiteralPreview(literal, MaxPreviewBytes, [32]byte{1}, rules, redact.RedactString)
-	if !ok || !changed || hidden != len("secret") || !strings.Contains(preview, redact.MarkerPrefix) {
+	if !ok || !changed || hidden != len("secret2026") || !strings.Contains(preview, redact.MarkerPrefix) {
 		t.Fatalf("redacted preview = %q hidden=%d changed=%t ok=%t", preview, hidden, changed, ok)
 	}
 
