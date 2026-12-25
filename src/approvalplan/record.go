@@ -55,11 +55,11 @@ const (
 )
 
 // outboxFixedEvents is the non-vote, non-noise events one record can append
-// over its life (SA-3): one each for submission and the assist, decision,
-// mint, final-report, revoked_at and enrollment slots; two per burst (append, outcome);
-// five per card entry (append and its four write-once fields); one per status
-// edit; one per renotify raise; one for the Erase.
-const outboxFixedEvents = 1 + 6 + 2*MaxBursts + 5*MaxCardEntries + MaxStatusEdits + MaxBursts + 1
+// over its life (SA-3): one each for submission and the assist, decision, mint,
+// final-report, revoked_at, enrollment and grant_check slots; two per burst
+// (append, outcome); five per card entry (append and its four write-once
+// fields); one per status edit; one per renotify raise; one for the Erase.
+const outboxFixedEvents = 1 + 7 + 2*MaxBursts + 5*MaxCardEntries + MaxStatusEdits + MaxBursts + 1
 
 // OutboxMax is the most unflushed non-noise events rec's outbox can hold, a
 // pure function of its frozen quorum (SA-3). At most NoiseFold noise events
@@ -111,6 +111,7 @@ type R1Header struct {
 	RevokedAt   *time.Time     `json:"revoked_at,omitempty"`
 	Votes       []Vote         `json:"votes,omitempty"`
 	Enrollment  *EnrollOutcome `json:"enrollment,omitempty"`
+	GrantCheck  *GrantCheck    `json:"grant_check,omitempty"`
 
 	ClaimCount     int64  `json:"claim_count"`
 	RenotifyGen    int    `json:"renotify_gen"`
@@ -653,6 +654,11 @@ func (h R1Header) validateSlots() error {
 			return invalid("enrollment", "is allowed only on an approved enrollment")
 		}
 		if err := within("enrollment", h.Enrollment.Validate()); err != nil {
+			return err
+		}
+	}
+	if h.GrantCheck != nil {
+		if err := within("grant_check", h.GrantCheck.validate(h)); err != nil {
 			return err
 		}
 	}

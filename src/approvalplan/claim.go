@@ -128,7 +128,11 @@ func (c *change) firstClaim(in Inputs) Answer {
 			return Answer{MintRequired: true, MintSpec: c.mintSpec()}
 		}
 		id := strings.TrimPrefix(h.Decision.DecidedBy, GrantDecidedPrefix)
-		if !g.Live || g.Record.Header.RequestID != id || !GrantLive(g.Record, c.now, c.epoch, true) || !GrantCovers(g.Record, c.rec) {
+		if !c.grantStands(g, id) {
+			return c.mintError(MintReasonGrantNotLive)
+		}
+		// The second lock: no signature under instructions without a clear check.
+		if g.Record.Payload.Plan.StandingGrant.Instructions != "" && (h.GrantCheck == nil || *h.GrantCheck != clearedBy(id)) {
 			return c.mintError(MintReasonGrantNotLive)
 		}
 	}

@@ -72,6 +72,8 @@ type Signer struct {
 	CrashLanded bool
 	Commits     int
 	Err         error
+	// Checked counts the closed AI checks by their state.
+	Checked map[ap.GrantCheckState]int
 	// Reserved is each record's R1Reservation at freeze.
 	Reserved map[string]int
 
@@ -79,6 +81,7 @@ type Signer struct {
 	epochs    int
 	nonce     int
 	grants    map[string]*grantHold
+	tallies   map[string]ap.CheckTally // by the grant's record key
 	newest    map[string]string
 	challenge map[string]string
 }
@@ -94,7 +97,7 @@ func NewSigner(clock *Clock, seed uint64) *Signer {
 		Settings: ap.LocalSettings, Flags: ap.LocalVoteFlags, Validity: ap.ValidityMin, Clock: clock,
 		Store: map[string]ap.R1{}, Sink: &Sink{Keys: map[string]int{}},
 		TG:       &Telegram{BurstSends: map[string]int{}, CardSends: map[string]int{}},
-		Released: map[string][]string{}, Reserved: map[string]int{}, rnd: rand.New(rand.NewPCG(seed, 1)),
+		Released: map[string][]string{}, Reserved: map[string]int{}, Checked: map[ap.GrantCheckState]int{}, rnd: rand.New(rand.NewPCG(seed, 1)),
 	}
 	s.authorized = map[string]authorization{}
 	s.Restart()
@@ -123,6 +126,7 @@ func (s *Signer) NewEpoch() {
 	s.epochs++
 	s.Epoch = Epoch(s.epochs)
 	s.grants, s.newest, s.challenge = map[string]*grantHold{}, map[string]string{}, map[string]string{}
+	s.tallies = map[string]ap.CheckTally{}
 }
 
 func (s *Signer) keys() []string {
@@ -150,7 +154,42 @@ func (s *Signer) grantLive(key string) bool {
 }
 
 func (s *Signer) inputs(key string) ap.Inputs {
-	return ap.Inputs{Epoch: s.Epoch, Settings: s.Settings, GrantLive: s.grantLive(key)}
+	in := ap.Inputs{Epoch: s.Epoch, Settings: s.Settings, GrantLive: s.grantLive(key)}
+	if gk, ok := checkedBy(s.Store[key]); ok {
+		in.Tally = s.tallies[gk]
+	}
+	return in
+}
+
+// checkedBy is the record key of the grant whose AI check rec has.
+func checkedBy(rec ap.R1) (string, bool) {
+	if rec.Header.GrantCheck == nil {
+		return "", false
+	}
+	return ap.RecordKey(rec.Header.Principal, rec.Header.GrantCheck.GrantID), true
+}
+
+// count keeps the tally of a grant with instructions as an engine does: a closed
+// check counts once, and a stop that a person approves is taken off again.
+func (s *Signer) count(before *ap.R1, after ap.R1) {
+	gk, ok := checkedBy(after)
+	if !ok || before == nil {
+		return
+	}
+	tally, h := s.tallies[gk], after.Header
+	if before.Header.GrantCheck.State == ap.GrantCheckOpen && h.GrantCheck.State != ap.GrantCheckOpen {
+		s.Checked[h.GrantCheck.State]++
+		switch {
+		case h.GrantCheck.State.Stop():
+			tally.Stops++
+		case h.GrantCheck.State == ap.GrantCheckUnavailable:
+			tally.Unavailable++
+		}
+	}
+	if before.Header.Decision == nil && h.Decision != nil && h.Decision.Status == ap.ApprovalApproved && h.GrantCheck.State.Stop() {
+		tally.Stops--
+	}
+	s.tallies[gk] = tally
 }
 
 // apply runs one command through Apply and commits its record.
@@ -173,6 +212,9 @@ func (s *Signer) apply(key string, cmd ap.Command, in ap.Inputs) ap.Answer {
 			s.fail(err)
 		}
 		s.commit(key, cur, after, now, cmd, in)
+		if gk, ok := checkedBy(after); ok && after.Header.GrantCheck.EndsGrant() && s.grantLive(gk) {
+			s.apply(gk, ap.Revoke{Reason: ap.RevokedByAICheck}, s.inputs(gk))
+		}
 	}
 	return ans
 }
@@ -219,6 +261,7 @@ func (s *Signer) commit(key string, before *ap.R1, after ap.R1, now ap.Now, cmd 
 		}
 		s.Store[key] = after
 		s.project(key, before, after, now)
+		s.count(before, after)
 	}
 	if crashing {
 		panic(crash{owner: "signer"})
@@ -389,9 +432,21 @@ func (s *Signer) AssistArrives(key string, unavailable bool) {
 		r := Assist(s.Clock.Wall)
 		cmd = ap.AssistDone{Result: &r}
 	}
-	if _, ok := s.Store[key]; ok {
-		s.apply(key, cmd, s.inputs(key))
+	s.Answer(key, cmd)
+}
+
+// Answer commits the one AI call's outcome, with the grant looked up again if it
+// answers a check.
+func (s *Signer) Answer(key string, cmd ap.AssistDone) ap.Answer {
+	rec, ok := s.Store[key]
+	if !ok {
+		return ap.Answer{}
 	}
+	in := s.inputs(key)
+	if gk, ok := checkedBy(rec); ok {
+		in.Grant = &ap.GrantRef{Record: s.Store[gk], Live: s.grantLive(gk)}
+	}
+	return s.apply(key, cmd, in)
 }
 
 // Tick is the per-second reconciler pass over every record, then one flush

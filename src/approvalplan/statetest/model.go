@@ -60,6 +60,9 @@ func (m *Model) Run(n int) error {
 	if len(m.Signer.Released) < 4 || len(m.Exec.Gate.Dispatches) < 3 || m.dispatchCuts < 1 || m.Exec.Gate.Checked < 3 {
 		return m.wrap(fmt.Errorf("coverage collapsed: releases=%d dispatches=%d cuts=%d gate=%d", len(m.Signer.Released), len(m.Exec.Gate.Dispatches), m.dispatchCuts, m.Exec.Gate.Checked))
 	}
+	if c := m.Signer.Checked; c[ap.GrantCheckClear] < 1 || c[ap.GrantCheckVeto] < 1 || c[ap.GrantCheckUnavailable] < 1 {
+		return m.wrap(fmt.Errorf("coverage of AI checks collapsed: %v", c))
+	}
 	m.Clock.Advance(30 * time.Hour)
 	m.Signer.Tick()
 	m.Signer.Tick()
@@ -185,11 +188,70 @@ func (m *Model) askOp(n int) {
 	}
 }
 
+// checkOp makes, answers or claims a request under a grant with instructions.
+// What it leaves open is for the clock, a crash or a revoke to end.
+func (m *Model) checkOp() {
+	s := m.Signer
+	live := slices.ContainsFunc(s.keys(), func(key string) bool {
+		rec := s.Store[key]
+		return rec.Header.Principal == PrincipalA && s.grantLive(key) && rec.Payload.Plan.StandingGrant.Instructions != ""
+	})
+	if !live {
+		m.ids++
+		m.log("grant %s with instructions", ID(m.ids))
+		s.Submit(PrincipalA, Instructed(GrantDraft(ID(m.ids), "web-1", time.Duration(1+m.rnd.IntN(60))*time.Minute, m.Clock.Wall)))
+		m.approve(ap.RecordKey(PrincipalA, ID(m.ids)))
+	}
+	m.ids++
+	id := ID(m.ids)
+	key := ap.RecordKey(PrincipalA, id)
+	m.log("checked job %s", id)
+	s.Submit(PrincipalA, AtPickup(JobDraft(id, ap.CoordinatorExecutor, m.Clock.Wall, Write("systemctl restart app", 60))))
+	if m.rnd.IntN(4) == 0 {
+		m.Clock.Advance(time.Duration(m.rnd.IntN(16)) * time.Second)
+	}
+	if m.rnd.IntN(4) == 0 {
+		return
+	}
+	answer := m.anyAnswer()
+	m.log("answer %s %+v", id, answer)
+	s.Answer(key, answer)
+	s.FlushPass()
+	if m.rnd.IntN(2) == 0 {
+		s.Claim(key, Token(id))
+	}
+}
+
+// anyAnswer is any outcome of the AI call for a check; about a third are clear.
+func (m *Model) anyAnswer() ap.AssistDone {
+	if n := m.rnd.IntN(8); n < 2 {
+		return ap.AssistDone{Unavailable: []string{"assist failed", ap.AssistUnusableReason}[n]}
+	}
+	r := ClearAnswer(m.Clock.Wall)
+	switch m.rnd.IntN(8) {
+	case 0:
+		r.Alignment = ap.AlignmentMismatch
+	case 1:
+		r.Alignment = ap.AlignmentUncertain
+	case 2:
+		r.Instructions = ap.InstructionsBroken
+	case 3:
+		r.Hidden = true
+	case 4:
+		r.Concerns = []ap.Concern{{Severity: ap.SeverityHigh, Text: "Stops the app."}}
+	case 5:
+		r.Alignment = ap.AlignmentPartial
+	}
+	return ap.AssistDone{Result: &r}
+}
+
 func (m *Model) op() {
 	s, e := m.Signer, m.Exec
 	s.Sink.Fail, s.TG.Fail = false, false
 	key, haveKey := m.recordKey()
-	switch n := m.rnd.IntN(124); {
+	switch n := m.rnd.IntN(136); {
+	case n >= 124:
+		m.checkOp()
 	case n >= 116 && haveKey:
 		m.askOp(n)
 	case n >= 112:

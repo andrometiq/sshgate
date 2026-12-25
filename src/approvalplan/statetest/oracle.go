@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 )
@@ -44,6 +45,9 @@ func (s *Signer) checkAuthorization(key string, before *ap.R1, after ap.R1, cmd 
 		a, human := s.authorized[gkey]
 		human = human && a.planHash == g.Record.Header.PlanHash && a.decision == enc(g.Record.Header.Decision)
 		authorized = human && g.Live && s.independentGrantLive(gkey, g.Record) && independentCoverage(g.Record, after) && d.DecidedBy == ap.GrantDecidedPrefix+g.Record.Header.RequestID
+		if g.Record.Payload.Plan.StandingGrant.Instructions != "" {
+			authorized = authorized && independentClear(before, cmd, g.Record.Header.RequestID, s.Clock.Wall)
+		}
 	}
 	if !authorized {
 		s.fail(fmt.Errorf("approval %s has no independent human/live-grant authorization", key))
@@ -84,6 +88,24 @@ func independentCoverage(grant, rec ap.R1) bool {
 		}
 	}
 	return true
+}
+
+// independentClear: this commit is the answer to an open check by the grant id,
+// in time, and the answer has nothing in it that a person should see. It does not
+// call JudgeCheck.
+func independentClear(before *ap.R1, cmd ap.Command, id string, wall time.Time) bool {
+	done, ok := cmd.(ap.AssistDone)
+	if !ok || done.Result == nil || before == nil || before.Header.GrantCheck == nil {
+		return false
+	}
+	check, r := before.Header.GrantCheck, done.Result
+	for _, c := range r.Concerns {
+		if c.Severity == "high" {
+			return false
+		}
+	}
+	return check.State == "checking" && check.GrantID == id && wall.Before(before.Header.CreatedAt.Add(15*time.Second)) &&
+		r.Instructions == "followed" && (r.Alignment == "aligned" || r.Alignment == "partial") && !r.Hidden
 }
 
 func (s *Signer) checkReleaseAuthority(key string) {

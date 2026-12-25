@@ -34,6 +34,45 @@ func (m *Model) askWitness() {
 	}
 }
 
+// checkWitness runs a request under a grant with instructions for each way that
+// its AI check can end. It is signed without a person only if it is clear.
+func (m *Model) checkWitness() {
+	s := m.Signer
+	m.ids++
+	gid := ID(m.ids)
+	s.Submit(PrincipalA, Instructed(GrantDraft(gid, "web-1", time.Hour, m.Clock.Wall)))
+	m.approve(ap.RecordKey(PrincipalA, gid))
+	bad := ClearAnswer(m.Clock.Wall)
+	bad.Instructions = ap.InstructionsBroken
+	clear := ClearAnswer(m.Clock.Wall)
+	for _, c := range []struct {
+		answer ap.AssistDone
+		want   ap.GrantCheckState
+	}{
+		{ap.AssistDone{Result: &clear}, ap.GrantCheckClear},
+		{ap.AssistDone{Result: &bad}, ap.GrantCheckVeto},
+		{ap.AssistDone{Unavailable: "assist failed"}, ap.GrantCheckUnavailable},
+	} {
+		m.ids++
+		id := ID(m.ids)
+		key := ap.RecordKey(PrincipalA, id)
+		s.Submit(PrincipalA, AtPickup(JobDraft(id, ap.CoordinatorExecutor, m.Clock.Wall, Write("w", 60))))
+		s.Tick()
+		if a := s.Claim(key, Token(id)); a.Claim != ap.ClaimNotReady {
+			s.fail(fmt.Errorf("a claim during an AI check answered %+v", a))
+		}
+		s.Answer(key, c.answer)
+		s.FlushPass()
+		if got := s.Store[key].Header.GrantCheck; got == nil || got.State != c.want {
+			s.fail(fmt.Errorf("check witness ended as %+v, want %s", got, c.want))
+			return
+		}
+		if a := s.Claim(key, Token(id)); (len(a.Signatures) == 1) != (c.want == ap.GrantCheckClear) {
+			s.fail(fmt.Errorf("after a check that ended as %s a claim answered %+v", c.want, a))
+		}
+	}
+}
+
 // witnesses guarantees useful execution and a crash between marker and
 // result in every run; random schedules then explore other prefixes.
 func (m *Model) witnesses() {
@@ -118,4 +157,5 @@ func (m *Model) witnesses() {
 	if s.Store[ap.RecordKey(PrincipalA, id)].Header.Decision != nil {
 		s.fail(fmt.Errorf("shed grant revived"))
 	}
+	m.checkWitness()
 }

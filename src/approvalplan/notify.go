@@ -136,10 +136,11 @@ func cardDue(rec R1) bool {
 
 // NotifyNext is the notify-step planner: the one step of SA-4 that is due for
 // a record, judged on the committed record. Steps 1-3 run only while it is
-// pending; step 4 only once it is decided.
+// pending; step 4 only once it is decided. While an AI check is open nobody is
+// asked, so nothing is due.
 func NotifyNext(rec R1, now Now, epoch string, s Settings) NotifyStep {
 	h, p := rec.Header, rec.Payload
-	if p == nil || !notifies(h, s) {
+	if p == nil || !notifies(h, s) || h.checking() {
 		return NotifyStep{}
 	}
 	if h.Decision != nil {
@@ -232,7 +233,7 @@ func (c *change) notify(cmd Command, s Settings) Answer {
 	}
 	switch cmd := cmd.(type) {
 	case BurstStart:
-		if h.Decision != nil || !resendDue(c.rec) || len(p.Bursts) >= MaxBursts {
+		if h.Decision != nil || h.checking() || !resendDue(c.rec) || len(p.Bursts) >= MaxBursts {
 			return Answer{Reason: "not_due"}
 		}
 		p.Bursts = append(p.Bursts, Burst{Epoch: c.epoch, Gen: h.RenotifyGen, StartedAt: c.now.Wall})

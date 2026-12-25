@@ -6,6 +6,6 @@ R2Max 11516588
 MaxDraftBytes 262144
 LocalPayloadBudget 100663296
 ReviewSnapshotMax 262144
-OutboxMax(N=1) 189
-R1Reservation(r1-write) 167236
+OutboxMax(N=1) 190
+R1Reservation(r1-write) 167884
 R2Reservation(write, 8 MiB) 11191364

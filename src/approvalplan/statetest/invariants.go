@@ -33,6 +33,9 @@ func CheckRecord(rec ap.R1) error {
 	if err := checkAsk(rec.Header); err != nil {
 		return err
 	}
+	if err := checkGrantCheck(rec); err != nil {
+		return err
+	}
 	if rec.Header.PickupSeconds > 0 && rec.Header.Decision != nil && rec.Header.Decision.Status == ap.ApprovalApproved {
 		claimEnd, ok := ap.ClaimEnd(rec)
 		if !ok {
@@ -98,6 +101,27 @@ func checkAsk(h ap.R1Header) error {
 	return nil
 }
 
+// checkGrantCheck: while an AI check is open the request has 15 seconds, no card
+// and no approval; a grant's approval names the grant whose check is clear.
+func checkGrantCheck(rec ap.R1) error {
+	h, check := rec.Header, rec.Header.GrantCheck
+	if check == nil {
+		return nil
+	}
+	if !h.AssistDeadline.Equal(h.CreatedAt.Add(15 * time.Second)) {
+		return errors.New("an AI check has not exactly 15 seconds")
+	}
+	approved := h.Decision != nil && h.Decision.Status == ap.ApprovalApproved
+	if check.State == "checking" && (h.Assist != nil || approved || rec.Payload == nil || len(rec.Payload.Bursts)+len(rec.Payload.CardEntries) > 0) {
+		return errors.New("an open AI check has an answer, an approval or a card")
+	}
+	if approved && strings.HasPrefix(h.Decision.DecidedBy, ap.GrantDecidedPrefix) &&
+		(check.State != "clear" || h.Decision.DecidedBy != ap.GrantDecidedPrefix+check.GrantID) {
+		return errors.New("a grant approved a request that its AI check did not clear")
+	}
+	return nil
+}
+
 // CheckTransition checks one commit of an R1 record (SA-11): the codec (so
 // the record stays within its own R1Reservation), the frozen header,
 // write-once slots and set-entry fields, append-only sets, monotone counters,
@@ -113,13 +137,16 @@ func CheckTransition(before *ap.R1, after ap.R1, now ap.Now) error {
 		if !after.Header.CreatedAt.Equal(wall) {
 			return errors.New("created_at is not the commit's wall clock")
 		}
+		if c := after.Header.GrantCheck; c != nil && c.State != ap.GrantCheckOpen {
+			return errors.New("an AI check was closed before it began")
+		}
 		return checkClockFacts(nil, after, wall)
 	}
 	b, a := before.Header, after.Header
 	frozenB, frozenA := b, a
 	for _, h := range []*ap.R1Header{&frozenB, &frozenA} {
 		h.Assist, h.Decision, h.Mint, h.FinalReport, h.RevokedAt, h.Votes = nil, nil, nil, nil, nil, nil
-		h.Enrollment = nil
+		h.Enrollment, h.GrantCheck = nil, nil
 		h.ClaimCount, h.RenotifyGen, h.OutboxSeq, h.AuditedThrough, h.NoiseDropped, h.Outbox, h.Shed = 0, 0, 0, 0, 0, nil, false
 	}
 	if enc(frozenB) != enc(frozenA) {
@@ -133,6 +160,10 @@ func CheckTransition(before *ap.R1, after ap.R1, now ap.Now) error {
 		if enc(pair[0]) != "null" && enc(pair[0]) != enc(pair[1]) {
 			return fmt.Errorf("write-once slot %s was overwritten", name)
 		}
+	}
+	if (b.GrantCheck == nil) != (a.GrantCheck == nil) || b.GrantCheck != nil && (b.GrantCheck.GrantID != a.GrantCheck.GrantID ||
+		b.GrantCheck.State != ap.GrantCheckOpen && *b.GrantCheck != *a.GrantCheck) {
+		return errors.New("an AI check appeared late, vanished or was written twice")
 	}
 	if len(a.Votes) < len(b.Votes) || !slices.EqualFunc(a.Votes[:len(b.Votes)], b.Votes, func(x, y ap.Vote) bool { return enc(x) == enc(y) }) {
 		return errors.New("the vote set is not append-only")
