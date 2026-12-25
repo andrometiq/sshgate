@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
+	"github.com/karthikeyan5/sshgate/src/signask"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -253,6 +256,27 @@ func TestSignOfLife(t *testing.T) {
 			t.Errorf("signs of life: %v", seen)
 		}
 		_ = session.Close()
+	})
+}
+
+// A plain JSON answer has no room for a sign of life, and the pick-up must not end
+// because of that.
+func TestSignOfLifeOverHTTP(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		handler := mcpsdk.NewStreamableHTTPHandler(func(r *http.Request) *mcpsdk.Server {
+			return NewServer(r.Context(), &fake{as: ap.AskWaiting}, 100*time.Second)
+		}, &mcpsdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+		ticket := signask.Ticket{RequestID: "a2_AAAAAAAAAAAAAAAAAAAAAA"}.String()
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pick_up_signature","arguments":{"ticket":"`+ticket+`"},"_meta":{"progressToken":"p"}}}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		w := httptest.NewRecorder()
+		start := time.Now()
+		handler.ServeHTTP(w, r)
+		if took := time.Since(start); took != 100*time.Second || w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"waiting"`) {
+			t.Errorf("after %s: %d %s", took, w.Code, w.Body)
+		}
 	})
 }
 

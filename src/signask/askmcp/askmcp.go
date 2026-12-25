@@ -28,7 +28,7 @@ const (
 Before the first request, "ssh HOST" without a command must answer SSHGATE_OK. If it doesn't, stop and ask the user. If the command may be a read, try it over ssh first: the gate runs reads without a signature.
 A denial is final: ask the user, and don't ask again, also not in other words. Don't reword or split a change to get it approved.`
 
-	pickUpText = `Wait until a person decided on a request, and get the signed line. The server runs it once, as the whole remote command: ssh HOST 'LINE'. It ends up to 90 seconds after the pick-up, so send it at once. If ssh itself failed, call again: until then you get the same line.
+	pickUpText = `Wait until a person decided on a request, and get the signed line. The server runs it once, as the whole remote command: ssh HOST 'LINE'. It can run up to 90 seconds after the pick-up, so send it at once. If ssh itself failed, call again: until then you get the same line.
 One call waits up to %d seconds. With the status waiting or approved, call again with the same ticket. Every other status is final, and message says what it means. If the signer doesn't answer, the ticket stays good: call again later.`
 
 	cancelText = `Take a request back that is no longer needed. A line that was picked up can still run until it ends.`
