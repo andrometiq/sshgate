@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -180,6 +181,7 @@ func TestReadLeasePlainSSH(t *testing.T) {
 	lease := h.lease(web).Lease
 	l.ssh(web, h.line(lease, "echo leased")).requirePrinted(t, "leased\n")
 	web.requireRow("echo leased", fmt.Sprintf("local-uid:%d", os.Getuid()), nil)
+	// Without a jail: TestLeaseStaysOutOfTheChild.
 	if got := l.ssh(web, h.line(lease, "env")); got.exit != 0 || !strings.Contains(got.out, "LOGNAME="+web.account) || strings.Contains(got.out, "SSHGATE_LEASE") {
 		t.Errorf("the environment of a leased read: %+v", got)
 	}
@@ -209,7 +211,7 @@ func TestReadLeaseSeenLine(t *testing.T) {
 	l.leaseOn(web)
 	thief.joins("web", web)
 
-	const life = 8 * time.Second
+	const life = 20 * time.Second
 	h := l.holder()
 	made := time.Now()
 	seen := h.line(shorter(t, signer.signerFiles, h.lease(web).Lease, life), "echo seen")
@@ -440,19 +442,29 @@ func TestReadLeaseEndsRunningRead(t *testing.T) {
 	l.hasServer("", "web", web)
 	l.enrolled("web")
 	l.leaseOn(web)
-	if err := os.WriteFile(filepath.Join(web.home, "log"), []byte("first\n"), 0o600); err != nil {
+	// A pipe that this test holds open: the read has no end, but it doesn't outlive the test.
+	path := filepath.Join(web.home, "log")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	if _, err := log.WriteString("first\n"); err != nil {
 		t.Fatal(err)
 	}
 	const life = 6 * time.Second
 	start := time.Now()
-	got := readWith(t, l.client(signer.signerFiles, life), web, "tail -f log")
+	got := readWith(t, l.client(signer.signerFiles, life), web, "cat log")
 	if want := (ran{"first\n", "gate: " + sigwire.GateLeaseEnded + "\n", 77}); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 	if took := time.Since(start); took < life-2*time.Second || took > life+10*time.Second {
 		t.Errorf("the read took %v, its lease %v", took, life)
 	}
-	web.requireRow("tail -f log", fmt.Sprintf("local-uid:%d", os.Getuid()), "lease:ended")
+	web.requireRow("cat log", fmt.Sprintf("local-uid:%d", os.Getuid()), "lease:ended")
 }
 
 func TestReadLeaseStopReads(t *testing.T) {

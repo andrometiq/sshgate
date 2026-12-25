@@ -180,7 +180,7 @@ servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write
   denial: register the server again under its own account name, or run `sshgate keyset init`.
   `server_not_enrolled`: the server is not on the signer's list (nothing signed); ask the user to
   run `sshgate servers enroll <alias>` and compare host keys with its console (don't try another
-  alias; plain reads still work). `server_name_mismatch`: this name belongs to another listed server
+  alias; plain reads still work, unless the server wants a read lease). `server_name_mismatch`: this name belongs to another listed server
   or account (nothing signed); stop and ask the user to compare `servers.json` with `/servers` or
   the hosted Servers page (don't rename, add, enroll, or try other names). On async `invalid_request`
   refusals, `await_approvals` hints to ask the user to run `sshgate servers check`.
@@ -188,7 +188,7 @@ servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write
   for each read, and the signer gave none or the gate refused it. If the diagnostic starts with
   `gate:`, run the read once more. Otherwise tell the user what it says (signer down, reads stopped,
   machine revoked). Do not try to get around it, and do not turn the lease off. Exit 77 with
-  `read stopped: its lease ended` is a read that ran for its whole lease, about 15 minutes: run long
+  `read stopped: its lease ended` is a read that was still running when its lease ended, after 15 minutes at most: run long
   jobs as an approved write into a file and read that.
 - **A repeated plain exit 65** has a second cause in v0.4: the server may not accept the signer's
   current key. `update_gate`, `revoke_server` and signed network reads then say only `signature

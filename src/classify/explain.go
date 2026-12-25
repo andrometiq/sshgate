@@ -54,7 +54,7 @@ func (r Reason) segPrefix() string {
 }
 
 // Explain returns the same Kind as Classify PLUS the first write reason. It is
-// ADDITIVE and MCP-only: the gate's security decision stays on Classify, which
+// ADDITIVE and only for texts: the gate's security decision stays on Classify, which
 // is untouched. Explain mirrors Classify's top-level walk and reuses the SAME
 // per-rule logic (readAllowlist) for the read/write decision, so there is no
 // second copy of the per-command rules — only the top-level walk is duplicated.

@@ -18,7 +18,7 @@ function revokeText(client) {
   let text = 'Revoke ' + neutralize(client.id) + '? It is locked out at once';
   if (open === 1) text += ' and its 1 open request ends';
   else if (open > 1) text += ' and its ' + String(open) + ' open requests end';
-  text += ". This can't be undone.";
+  text += ". Its reads end within 15 minutes on servers with the read lease on; elsewhere, remove its key line there. This can't be undone.";
   if (client.policy_requester) text += ' Policy requests end for good: only this client can make them.';
   return text;
 }

@@ -186,7 +186,8 @@ lines omit dates; tagged releases carry ISO dates.
     for the servers on its list. MCP server, executor and CLI ask for them by
     themselves.
   - **Faster on a hosted signer:** each lease carries the time of the last revoke, so
-    the next read of another machine on a server ends the revoked machine's reads there.
+    the next read of another machine with a new lease (within about a minute if it is
+    reading) ends the revoked machine's reads on that server.
   - **"Stop reads" and "Allow reads"** in `/live` on a local signer. `/live` also
     names the servers that somebody reads with a lease.
   - **Exit code 77** for a read without a good lease (`gate: read lease refused: ...`,

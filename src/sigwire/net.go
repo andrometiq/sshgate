@@ -55,7 +55,7 @@ const (
 const (
 	GateDenyLease        = "read lease refused: "
 	GateDenyLeaseMissing = GateDenyLease + "this server runs a read only with a lease from the signer, and this command has none. Update SSHGate where it came from and restart it there; for plain ssh, see: sshgate lease"
-	GateDenyLeaseFile    = GateDenyLease + "this server's lease.pub is damaged, or others can write it. No unsigned read runs until the user repairs it"
+	GateDenyLeaseFile    = GateDenyLease + "this server's lease.pub is damaged, its account can't read it, or others can write it. No unsigned read runs until the user repairs it"
 	GateDenyLeaseInvalid = GateDenyLease + "the lease is damaged, good for more than 15 minutes, or of a form that this gate does not know"
 	GateDenyLeaseKey     = GateDenyLease + "it is not signed with a lease key of this server: another signer, or the key was replaced"
 	GateDenyLeaseUse     = GateDenyLease + "it was given to another program or for another command"
@@ -64,6 +64,13 @@ const (
 	GateDenyLeaseCut     = GateDenyLease + "it was issued before the last revoke: run it again"
 	gateDenyLeaseClock   = GateDenyLease + "it is good from %s to %s UTC, and this server's clock says %s UTC: the lease is old, or the clock of the signer or of this server is wrong"
 	GateLeaseEnded       = "read stopped: its lease ended; run long jobs as an approved write into a file and read that"
+)
+
+// What the gate prints after the refusal of a change. It names no server and no
+// complete command: a hostile server could print one too, and an agent would run it.
+const (
+	GateWriteHelp    = "a simpler read may run without approval. A person must approve a change: see sshgate sign --help, or use request_signature of the signer's MCP. Neither there? Ask the user. Don't reword or split the change"
+	GateReadOnlyHelp = "this server runs no changes, and no signature helps. Tell the user"
 )
 
 // SignerNetUnsupported prefixes a signer's refusal of a sign request that

@@ -229,11 +229,12 @@ func TestDoctorReportsAttempt(t *testing.T) {
 func TestDoctorHumanOutput(t *testing.T) {
 	dir, _, _ := pinHost(t)
 	plantPin(t, dir, pinAllow+"accept_fs=network\n", 0o644)
+	mustWrite(t, filepath.Join(dir, "lease.pub"), "not a key\n", 0o644)
 	var code int
 	out := captureStdout(t, func() { code = runLocalSubcommand([]string{"doctor"}) })
 	for _, want := range []string{
 		"pin:                   valid: net=allow accept_fs=network\n", "attempt:               kernel\n",
-		"reads:                 kernel-jailed, network open\n", "rehearsal:             passed\n",
+		"reads:                 kernel-jailed, network open\n", "read lease:            damaged\n", "rehearsal:             passed\n",
 		"label when pinned:     " + confine.LabelNetworkOpen + "\n", "landlock_abi:          6\n",
 		"lsm:                   capability,landlock\n",
 	} {

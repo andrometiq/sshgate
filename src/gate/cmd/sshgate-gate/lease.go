@@ -80,7 +80,10 @@ func latestCut(cut int64, now time.Time) int64 {
 	if unlock, err := lockFile(path + ".lock"); err == nil {
 		defer unlock()
 	}
-	data, _ := os.ReadFile(path)
+	var data []byte
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() { // a pipe would never end
+		data, _ = os.ReadFile(path)
+	}
 	if kept, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); err == nil && kept >= cut && kept <= now.Add(sigwire.MaxLeaseSkew).Unix() {
 		return kept
 	}

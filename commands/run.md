@@ -124,7 +124,7 @@ re-interpret it. The common cases:
   server is not on it (nothing was signed): ask the user to run
   `sshgate servers enroll <alias>` in their own terminal and compare the
   host keys on the card with the server's console; never run
-  `sshgate servers` yourself or try another alias (plain reads still work).
+  `sshgate servers` yourself or try another alias (plain reads still work, unless the server wants a read lease).
   `server_name_mismatch` means this name belongs to another server or
   account on the signer's list (nothing was signed): stop and ask the user
   to compare `servers.json` with `/servers` in Telegram or the hosted
