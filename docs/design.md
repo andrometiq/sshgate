@@ -390,6 +390,35 @@ How to turn it on and off, and what it costs:
 [`install-step-by-step.md`](install-step-by-step.md#turn-on-the-read-lease). Its limits:
 `THREAT-MODEL.md`, T11.
 
+### An agent asks the signer itself (v0.4)
+
+An agent that has only a shell and `ssh` asks for one signature, waits for the approval,
+picks the signed line up and sends it over ssh. It classifies nothing: the gate's refusal
+of the unsigned command tells it to ask (`sigwire.GateWriteHelp`).
+
+- **Three ways in, one package** (`src/signask`): `sshgate sign`, `pickup` and `cancel`; the
+  tools `request_signature`, `pick_up_signature` and `cancel_request` over stdin/stdout
+  (`sshgate-mcp --signer`); the same tools at `POST /mcp` of the hosted signer, for keys made
+  with `--for-agent`.
+- **The request** (`approval_ask_v2`) names a server, the command and a reason. The signer
+  writes the draft from its list (`serverlist.AskDraft`): a job with one signed step,
+  coordinator `agent`, signed at the pick-up. The list must be in force, so a change of the
+  server's entry ends the request. An ordinary submit with this coordinator is refused.
+- **The ticket** is the request's ID and claim token. It alone leads back to the request,
+  and only for the login or key that asked. `approval_cancel_v2` takes the request back:
+  a waiting one is canceled, an approved one revoked.
+- **What is different from a job:** 15 minutes to pick up instead of 60 seconds, no
+  standing grant, no report (`picked_up` is the last status), and at most ten requests of
+  one caller that are open, or younger than 10 minutes and not picked up
+  (`approvalplan.AskRoom`).
+- **What comes back is checked** before anything is printed or started: it must be one line
+  for this command that has not ended. If there is none, `sshgate sign` never starts the
+  program after `--`. Without a program, it prints `SSHGATE_SIG:none` for the script,
+  which every gate refuses.
+
+How to set it up: [`install-step-by-step.md`](install-step-by-step.md#an-agent-with-only-ssh).
+What it costs and its limits: `THREAT-MODEL.md`, T12.
+
 ---
 
 ## Read/write classification
@@ -539,6 +568,9 @@ reach and **operating** within those machines.
   | `transfer` | Move a secret file between two registered servers end-to-end encrypted through the gate under one human approval. The agent supplies only aliases + absolute paths (never keys, fingerprints, or an id); the MCP relays only ciphertext (SEND stdout → RECV stdin), so the plaintext never reaches the agent or any log. A standing grant can never auto-sign it, and read-only (Tier-1) servers are refused before any tap. Requires the local Tier-2 Telegram signer (the hosted Tier-3 signer fails closed on transfers). Result carries `execution_status`. | Required |
   | `await_approvals` | Inspect or wait (0..55 s) for 1..100 approval request IDs and collect stored execution results. Read-only: never signs, claims, or executes; terminal results are idempotently repeatable. | None |
   | `list_pending_approvals` | List owned, non-terminal approval requests (sync and async) joined with `sshgate-executor` job state, oldest-first. Read-only; never returns signatures or raw secrets. | None |
+
+  The signer has three tools of its own, for agents that send the signed line
+  themselves (see "An agent asks the signer itself"). They are not part of this server.
 
   There is intentionally no provisioning tool here. If asked to add a server, the
   agent directs the human to the CLI steps above.

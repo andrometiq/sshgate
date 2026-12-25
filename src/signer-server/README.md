@@ -191,11 +191,13 @@ Open requests stay with the first machine. Until the last step, start-up, `--lis
 
 An agent can ask this server itself, at `/mcp`: for a signature for one command, on a server that is on [the server list](#the-server-list) while its check is on. It gets three tools, and none of them approves: `request_signature`, `pick_up_signature` and `cancel_request`. A person approves on the usual pages. Then the agent sends the signed line itself, over ssh.
 
-The agent can read its key, so it gets one of its own: `--for-agent` makes a key that starts with `sgm_` and opens only `/mcp`. All other keys are refused there. `--rotate-client` keeps what a key is for. On the agent's machine, for Claude Code:
+The agent can read its key, so it gets one of its own: `--for-agent` makes a key that starts with `sgm_` and opens only `/mcp`. All other keys are refused there. `--rotate-client` keeps what a key is for. On the agent's machine, in the folder where it works, for Claude Code:
 
 ```bash
 claude mcp add --transport http sshgate-signer https://signer.example.com/mcp --header "Authorization: Bearer <key>"
 ```
+
+It also needs [ssh set up](../../docs/install-step-by-step.md#set-up-ssh-once-for-each-server) so that it reaches the gate. The guide has the same with [`curl`](../../docs/install-step-by-step.md#a-hosted-signer-with-curl), and [`THREAT-MODEL.md`](../../docs/THREAT-MODEL.md), T12, says what this way costs.
 
 - The server keeps no session, so the ticket from `request_signature` is all that leads back to a request. It works only with the same client's key.
 - One pick-up waits up to 55 seconds, then it says to call again. The reverse proxy must let a request wait that long.

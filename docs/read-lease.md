@@ -15,23 +15,13 @@ ssh web-1 "$(sshgate lease web-1 'df -h')"
 
 `sshgate lease <server> '<command>'` prints the line to send. It is good for this one command.
 
-**Set up ssh once per server,** in `~/.ssh/config`, with the address, port and account from `servers.json`:
-
-```
-Host web-1
-    HostName 203.0.113.10
-    Port 22
-    User deploy
-    IdentityFile ~/.config/sshgate/ssh/sshgate_ed25519
-    IdentitiesOnly yes
-```
-
-Then run `ssh web-1`. It must answer `SSHGATE_OK`. If you get a shell, ssh used another key: without `IdentitiesOnly yes`
-it offers every key that it knows, and one of your own goes past the gate.
+**Set up ssh once per server,** with the block in
+[install-step-by-step.md](install-step-by-step.md#set-up-ssh-once-for-each-server). Then `ssh web-1` must answer
+`SSHGATE_OK`. If you get a shell, ssh used another key, and that goes past the gate.
 
 - **No lease:** the command is printed alone, the reason goes to stderr, and the exit code is 1. The server then refuses the
   read if it wants a lease. The reason is for the user: an agent passes it on and does not look for a way around it.
-- **Writes** get nothing from a lease. They still need an approval.
+- **Writes** get nothing from a lease. They still need an approval: `sshgate sign --help`.
 - **The gate must be v0.4.** An older one takes the line for a write and refuses it.
 - It needs the `sshgate` program, the server in `servers.json`, and a signer that this login may ask.
 

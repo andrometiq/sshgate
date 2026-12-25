@@ -7,8 +7,8 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/redteam"
 )
 
-// TestExplain_MatchesClassify is the MANDATORY drift guard for the duplicated
-// top-level walk in Explain. It asserts Explain(cmd).Kind == Classify(cmd) for
+// TestExplain_MatchesClassify is the MANDATORY drift guard between the two entry
+// points (one walk since 2026-12, two copies before). It asserts Explain(cmd).Kind == Classify(cmd) for
 // EVERY row in classifier-corpus.txt + fp-corpus.txt + every internal/redteam
 // corpus command. The gate's decision path stays on Classify; this proves the
 // additive Explain never diverges from it.

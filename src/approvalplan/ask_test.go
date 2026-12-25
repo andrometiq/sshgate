@@ -96,7 +96,7 @@ func TestPickupWindowPerCoordinator(t *testing.T) {
 			r.clock.Advance(window - time.Second)
 			first := r.claim(key, st.ID(1))
 			if first.Claim != ap.ClaimSignatures || !first.SignedAt.Equal(r.clock.Wall) {
-				t.Fatalf("a second before the end: %+v", first)
+				t.Fatalf("MUTATION-EFFECT window-too-short\na second before the end: %+v", first)
 			}
 			r.clock.Advance(59 * time.Second)
 			if again := r.claim(key, st.ID(1)); !slices.Equal(again.Signatures, first.Signatures) || !again.SignedAt.Equal(first.SignedAt) {
@@ -111,7 +111,7 @@ func TestPickupWindowPerCoordinator(t *testing.T) {
 			key = approved(r)
 			r.clock.Advance(window)
 			if late := r.claim(key, st.ID(1)); late.Claim != ap.ClaimExpired || len(r.s.Released) != 0 {
-				t.Fatalf("at the end of the window: %+v", late)
+				t.Fatalf("MUTATION-EFFECT window-too-long\nat the end of the window: %+v", late)
 			}
 		})
 	}
@@ -128,12 +128,12 @@ func TestGrantNeverCoversAnAsk(t *testing.T) {
 	}
 	ask := r.rec(r.ask(3))
 	if ask.Header.Decision != nil {
-		t.Fatalf("decided by %s", ask.Header.Decision.DecidedBy)
+		t.Fatalf("MUTATION-EFFECT grant-covers-an-ask\ndecided by %s", ask.Header.Decision.DecidedBy)
 	}
 	// The local signer looks for a grant before the header has a coordinator.
 	ask.Header.Coordinator = ""
 	if ap.GrantCovers(grant, ask) {
-		t.Fatal("covered as a candidate")
+		t.Fatal("MUTATION-EFFECT grant-covers-a-new-ask")
 	}
 }
 
@@ -147,7 +147,7 @@ func TestAskTakesNoReport(t *testing.T) {
 	first := r.claim(key, st.ID(1))
 	ans := r.s.Report(key, st.Token(st.ID(1)), reportOf(ap.StepSucceeded))
 	if ans.Code != ap.CodeInvalidReport || r.rec(key).Header.FinalReport != nil {
-		t.Fatalf("report: %+v", ans)
+		t.Fatalf("MUTATION-EFFECT report-taken\n%+v", ans)
 	}
 	if again := r.claim(key, st.ID(1)); len(first.Signatures) != 1 || !slices.Equal(again.Signatures, first.Signatures) {
 		t.Fatalf("claim after the report: %+v", again)
@@ -206,7 +206,7 @@ func TestAskStates(t *testing.T) {
 			case (got.Until != nil) != (c.until != 0):
 				t.Fatalf("until %v", got.Until)
 			case got.Until != nil && !got.Until.Equal(r.clock.Wall.Add(c.until)):
-				t.Fatalf("until %s, want %s", got.Until, r.clock.Wall.Add(c.until))
+				t.Fatalf("MUTATION-EFFECT wrong-until\n%s, want %s", got.Until, r.clock.Wall.Add(c.until))
 			}
 			r.s.Tick()
 			if waited := ap.AskStatusOf(r.view(key)); waited != c.want {
@@ -407,7 +407,7 @@ func TestAskRoom(t *testing.T) {
 			r.clock.Advance(time.Second)
 		}
 		if full := r.room(); !strings.Contains(full, "after 2026-10-15 12:10 UTC") {
-			t.Fatalf("after ten rounds: %q", full)
+			t.Fatalf("MUTATION-EFFECT canceled-asks-make-room\nafter ten rounds: %q", full)
 		}
 		r.clock.Advance(10*time.Minute - 11*time.Second)
 		if r.room() == "" {

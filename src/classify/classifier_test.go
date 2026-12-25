@@ -77,14 +77,14 @@ func TestClassify_EdgeCases(t *testing.T) {
 		// M1: env wrapper recursion.
 		{"env bare", "env", KindRead},
 		{"env only assignments", "env LANG=C TZ=UTC", KindRead},
-		{"env wrap read", "env FOO=bar cat /etc/hosts", KindRead},
+		{"env wrap read", "env LC_ALL=C cat /etc/hosts", KindRead},
 		{"env wrap write", "env rm /tmp/x", KindWrite},
 		{"env -i wrap", "env -i cat /etc/hosts", KindWrite},
 		{"env LD_PRELOAD wrap", "env LD_PRELOAD=/tmp/x cat /etc/hosts", KindWrite},
 		{"env -- read", "env -- cat /etc/hosts", KindRead},
 		{"env -- write", "env -- rm /tmp/x", KindWrite},
-		{"env nested env", "env FOO=bar env BAR=baz cat /etc/hosts", KindRead},
-		{"env nested env write", "env FOO=bar env BAR=baz rm /tmp/x", KindWrite},
+		{"env nested env", "env LC_ALL=C env TZ=UTC cat /etc/hosts", KindRead},
+		{"env nested env write", "env LC_ALL=C env TZ=UTC rm /tmp/x", KindWrite},
 
 		// M2: journalctl mutating flags.
 		{"journalctl --rotate is write", "journalctl --rotate", KindWrite},

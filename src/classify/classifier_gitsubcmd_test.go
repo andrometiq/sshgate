@@ -49,7 +49,10 @@ func TestClassify_GitSubcommandForm(t *testing.T) {
 		{"branch -vv", "git branch -vv", KindRead},
 		{"branch --list", "git branch --list", KindRead},
 		{"branch --list pattern", "git branch --list feat/*", KindRead},
-		{"branch -l pattern", "git branch -l feat/*", KindRead},
+		{"branch -l pattern", "git branch -l 'feat/*'", KindRead},
+		// Unquoted the shell may put a file name there, and before git 2.19
+		// `-l NAME` creates that branch.
+		{"branch -l unquoted pattern", "git branch -l feat/*", KindWrite},
 		{"branch --show-current", "git branch --show-current", KindRead},
 		{"branch --all --verbose", "git branch --all --verbose", KindRead},
 		{"branch --merged", "git branch --merged", KindRead},

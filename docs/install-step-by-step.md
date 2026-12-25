@@ -1114,11 +1114,11 @@ network reads, transfers, gate updates and revokes, the questions about the gate
 5. **Check it:** `sshgate servers check` reads once from every server that has the lease on.
 
 Reads through the MCP server then go on as before. Plain ssh needs a lease for each
-command. Keep `IdentitiesOnly=yes`: without it, ssh may log in with a key of your own,
-past the gate.
+command, and [its own block in the ssh configuration](#set-up-ssh-once-for-each-server):
+without that, ssh may log in with a key of your own, past the gate.
 
 ```bash
-ssh -o IdentitiesOnly=yes -i ~/.config/sshgate/ssh/sshgate_ed25519 deploy@web-1 "$(sshgate lease web-1 'df -h')"
+ssh web-1 "$(sshgate lease web-1 'df -h')"
 ```
 
 ### Turn it off
@@ -1175,6 +1175,153 @@ Reads need no lease from the next command on. `lease.cut` and `lease.cut.lock` m
   restored signer makes a new one, and every server with the lease on refuses your reads.
 
 What the lease doesn't protect against is in [`THREAT-MODEL.md`](THREAT-MODEL.md), T11.
+
+---
+
+## An agent with only ssh
+
+**Part of v0.4, which is not released yet.** An agent that has a shell and `ssh`, but not the
+sshgate MCP server, can ask your signer itself. Each change still needs your approval. Where an
+agent has the MCP server, stay with that: there no agent ever holds a signature.
+
+**What it needs:** a v0.4 gate on the server, the server on the signer's list with the check of
+names on (`sshgate servers enroll`), the program `sshgate`, and the local signer service on this
+machine with a login in the group `sshgatesigner`. That holds with a hosted signer too: there the
+service forwards the requests. Without the service, use [the signer's MCP](#the-signers-mcp).
+
+### Set up ssh, once for each server
+
+Do this yourself, in `~/.ssh/config` of the login that the agent uses, above every `Host *`:
+
+```
+Host web-1
+    HostName web-1.example.net
+    User deploy
+    IdentityFile ~/.config/sshgate/ssh/sshgate_ed25519
+    IdentitiesOnly yes
+    UserKnownHostsFile ~/.config/sshgate/known_hosts
+    ControlPath none
+```
+
+`Host` is the name on the signer's list. `HostName`, `User` and, if it isn't 22, `Port` are those
+of `servers.json`. The gate sits only on SSHGate's own key. Without this block, ssh may log in
+with a key of yours, for example from `ssh-agent`, and then **a change runs with no approval**.
+SSHGate can't see that, and can't stop it. So check two things:
+
+```bash
+ssh web-1
+ssh -G web-1 | grep '^identityfile'
+```
+
+- The first must answer `SSHGATE_OK`. At a terminal, `PTY allocation request failed` stands above
+  it, which is fine. If you get a shell or anything else, ssh doesn't reach the gate.
+- The second must show SSHGate's key alone. ssh adds up the `IdentityFile` lines of all blocks
+  that match, and once the gate's key line is gone from the server, it would log in with yours.
+  If `Host *` names a key, make that line `Host * !web-1`.
+
+### How the agent makes a change
+
+Reads need nothing more: `ssh web-1 'df -h'`, or with the read lease on
+`ssh web-1 "$(sshgate lease web-1 'df -h')"`. For a change, the gate's refusal names the way:
+
+```bash
+sshgate sign web-1 --reason 'load new config' 'systemctl restart nginx' -- ssh web-1
+```
+
+This asks the signer, waits for you, picks the signature up and starts ssh with it. Without a
+signature ssh never starts. The first lines show a command that begins with `sshgate pickup`: it goes
+on with the request if this one was cut off. `sshgate cancel <ticket>` takes the request back. The
+ticket stands in for the request, so it is a secret. All texts and exit codes: `sshgate sign --help`.
+
+In a script, the line can go through a variable:
+
+```bash
+L=$(sshgate sign web-1 --reason 'load new config' 'systemctl restart nginx') && ssh web-1 "$L"
+```
+
+Never write `ssh web-1 "$(sshgate sign ...)"`: if `sshgate` is missing or was stopped, ssh sends an
+empty command, the gate answers `SSHGATE_OK`, and a change that never ran looks like a success.
+
+### What is different for you
+
+- **The card says** `Asked by an agent that sends the command itself.` Nothing is signed when you
+  approve. It is signed when the agent picks it up, within 15 minutes, and then runs once.
+- **Until the pick-up you can take it back:** in `/live`, or at a hosted signer on the page
+  "Pending", under "Live approvals". After it, the line can still run for up to 90 seconds.
+- **The signer doesn't hear whether it ran.** The gate's audit log on the server says so.
+- **No standing grant covers these requests.** Each one has a card of its own.
+- **At most ten at a time** for one login: those that are open, or were asked in the last 10 minutes
+  and not picked up.
+- **A command or reason that seems to hold a secret is refused.** Put the secret into a file on the
+  server and use that.
+
+What this doesn't protect against is in [`THREAT-MODEL.md`](THREAT-MODEL.md), T12.
+
+---
+
+## The signer's MCP
+
+**Part of v0.4, which is not released yet.** The same for an agent that has no `sshgate` program: the
+signer offers three tools, `request_signature`, `pick_up_signature` and `cancel_request`. None of
+them approves anything. The signer never connects to a server, so the agent still sends the signed
+line itself, over ssh: [set up ssh](#set-up-ssh-once-for-each-server) for it first. The key and
+the `known_hosts` that the block there names come from `sshgate pubkey` and `sshgate add`. Run those once
+yourself, in the login that the agent uses; the agent doesn't need the program.
+
+On a server with the [read lease](read-lease.md) on, such an agent can't read without an approval for
+each read, because a lease needs the `sshgate` program.
+
+Don't add it beside the sshgate MCP server, whose `run` does all of this itself.
+
+**A local signer,** on the same machine and with a login that may ask it. For Claude Code, in the folder
+where the agent works (or with `--scope user` for every folder):
+
+```bash
+claude mcp add sshgate-signer -- sshgate-mcp --signer
+```
+
+**A hosted signer** serves the tools at `/mcp`. The agent can read its key there, so give it one
+that opens nothing else: `--add-client ci-agent --client-owner bob --for-agent`, run on the signer as
+in [`src/signer-server/README.md`](../src/signer-server/README.md#one-key-per-machine). The key
+starts with `sgm_`. On the agent's machine, in the folder where it works:
+
+```bash
+claude mcp add --transport http sshgate-signer https://signer.example.com/mcp --header "Authorization: Bearer <key>"
+```
+
+### A hosted signer with curl
+
+`/mcp` also takes one plain JSON request at a time, for an agent with only `ssh`, `curl` and `jq`. Save
+the key first, yourself, as a header in a file: run this, paste `Authorization: Bearer <key>`, then
+Enter and Ctrl-D.
+
+```bash
+(umask 077 && mkdir -p ~/.config/sshgate && cat > ~/.config/sshgate/agent-key)
+```
+
+The agent asks, and gets a ticket:
+
+```bash
+jq -n --arg server web-1 --arg reason 'load new config' --arg command 'systemctl restart nginx' \
+  '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: "request_signature", arguments: $ARGS.named}}' |
+  curl -sS -H @"$HOME/.config/sshgate/agent-key" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' --data-binary @- https://signer.example.com/mcp |
+  jq '.result.structuredContent // .'
+```
+
+Then it picks the signature up and sends it:
+
+```bash
+L=$(jq -n --arg ticket '<ticket>' \
+  '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: "pick_up_signature", arguments: $ARGS.named}}' |
+  curl -sS -H @"$HOME/.config/sshgate/agent-key" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' --data-binary @- https://signer.example.com/mcp |
+  jq -er '.result.structuredContent.line // halt_error') && ssh web-1 "$L"
+```
+
+This waits up to 55 seconds for your approval. Without a signature it prints the signer's answer, and
+ssh never starts. With the status `waiting` or `approved`, run it again. Every other status is final.
+The signed line doesn't pass through the model here, as it does with the tools.
 
 ---
 

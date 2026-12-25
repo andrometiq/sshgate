@@ -71,7 +71,9 @@ interactive session (#25). (Curated DevOps skills #75 are already bundled in
   verdict lands (harness-specific; the polling tools stay the portable core).
 - **Transparent gated SSH from a normal terminal (#81)** — work item 3, the
   signature terminal.
-- **Hosted signer as a remote MCP server** — work item 4.
+- **Hosted signer as a remote MCP server** — work item 4. A first part is built for
+  v0.4 (unreleased): the signer has tools of its own, also at `/mcp`, with which an
+  agent asks for a signature. The agent then sends the signed line over its own ssh.
 - **Secret injection** — work item 5.
 
 ---

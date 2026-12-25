@@ -28,7 +28,7 @@ func TestAskDraft(t *testing.T) {
 	step := d.CommandJob.Steps[0]
 	want := ap.RouteSnapshot{ServerAlias: "web-1", ResolvedHost: "web-1.example.net", ResolvedPort: 2222, ResolvedUser: "deploy", TrustedHostFingerprint: web.Fingerprints[0]}
 	if step.Target != want || step.ExactCommand != "systemctl restart nginx" || step.SignatureTTLSeconds != 60 {
-		t.Errorf("step %+v", step)
+		t.Errorf("MUTATION-EFFECT not-the-lists-target\n%+v", step)
 	}
 	if d.Coordinator != ap.CoordinatorAgent || !d.MintAtPickup || d.Rationale != "load new config" {
 		t.Errorf("draft %+v", d)

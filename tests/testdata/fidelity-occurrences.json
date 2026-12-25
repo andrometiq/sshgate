@@ -2046,11 +2046,11 @@
       "comparator": "env_subset"
     },
     {
-      "id": "occ-093-env-foo-bar-cat-etc-hosts",
+      "id": "occ-093-env-lc-all-c-cat-etc-hosts",
       "ordinal": 93,
       "line": 248,
-      "source_command": "env FOO=bar cat /etc/hosts",
-      "command_sha256": "6026269a9ad344379d1e38c5ee397b10fe382876c4db6d3f693bc25ebe849421",
+      "source_command": "env LC_ALL=C cat /etc/hosts",
+      "command_sha256": "e9577970e8cd119905cc539727a3dbe3cc48e7f49b35874d217b11d074815183",
       "cells": [
         "capable-nonroot",
         "capable-root"
@@ -2058,8 +2058,8 @@
       "owner": "F",
       "route": "ordinary",
       "family": "env",
-      "adaptation": "env FOO=bar cat seeded hosts",
-      "rendered_template": "env FOO=bar cat {{TMP_DIR}}/hosts",
+      "adaptation": "env LC_ALL=C cat seeded hosts",
+      "rendered_template": "env LC_ALL=C cat {{TMP_DIR}}/hosts",
       "cwd_template": "/",
       "network": "deny",
       "expected_exit": "zero",
@@ -2068,11 +2068,11 @@
       "comparator": "exact"
     },
     {
-      "id": "occ-094-env-foo-bar-ls-tmp",
+      "id": "occ-094-env-lc-all-c-ls-tmp",
       "ordinal": 94,
       "line": 249,
-      "source_command": "env FOO=bar ls /tmp",
-      "command_sha256": "00000e0e9e376663478504d58a9abfa08acfccaf98c99fdcabe13f10ac1aaa87",
+      "source_command": "env LC_ALL=C ls /tmp",
+      "command_sha256": "41384f1bb2e5254b1b632c02db8c2a221f8f18482586278c129098454e4b76d8",
       "cells": [
         "capable-nonroot",
         "capable-root"
@@ -2080,8 +2080,8 @@
       "owner": "F",
       "route": "ordinary",
       "family": "tmp",
-      "adaptation": "env FOO=bar ls seeded logdir",
-      "rendered_template": "env FOO=bar ls {{TMP_DIR}}/logdir",
+      "adaptation": "env LC_ALL=C ls seeded logdir",
+      "rendered_template": "env LC_ALL=C ls {{TMP_DIR}}/logdir",
       "cwd_template": "/",
       "network": "deny",
       "expected_exit": "zero",

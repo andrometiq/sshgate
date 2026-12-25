@@ -76,6 +76,13 @@ Status 2026-12-25: built on `feat/v0.4-read-lease`, not released. Spec: [`docs/p
 - **The `lease` role of the key set stays unused** (it was reserved in slice 2). The gate part ships in the one v0.4 gate update (G13).
 - **Proof:** `TestReadLease*` in `tests/integration` with a real sshd, and `scripts/srcmut/sets/v04-lease.json`.
 
+### Release v0.4, slice 5: An agent asks the signer itself
+
+Status 2026-12-25: built on `feat/v0.4-ask`, not released. Spec: [`docs/plans/v0.4/request-spec.md`](plans/v0.4/request-spec.md) (lanes A–H):
+- **What it does:** an agent with only a shell and `ssh` asks the signer for one signature (`sshgate sign`, or the signer's own tools with `sshgate-mcp --signer` and at `/mcp` of the hosted signer), picks it up after the approval and sends the signed line itself.
+- **`/mcp` is not Work Item 4:** it only signs. The hosted signer opens no ssh connection and holds no ssh key.
+- **Proof:** `TestAsk*` in `tests/integration` with a real sshd and `ssh`, set up as the guide says, and `scripts/srcmut/sets/v04-ask*.json`.
+
 ### Release v0.3: Tier 3 (`sshgate-signer-server`) release readiness — status 2026-12-21
 
 **`v0.2.0` shipped** on `1947980` (GitHub Release + Official MCP Registry `io.github.andrometiq/sshgate` v0.2.0), followed by the CI/test parallelization overhaul (`ee41ef8` / `2a3d823`) on `main`.

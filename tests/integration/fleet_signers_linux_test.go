@@ -224,8 +224,8 @@ func (s *localSigner) open() []*card {
 		}
 		before = append(before, m.Text)
 		approve, deny := buttonOf(m, ap.GlyphCheck), buttonOf(m, approvalreview.DenyLabel)
-		if deny == "" {
-			continue
+		if approve == "" || deny == "" {
+			continue // a part of the text, or a card that only offers Deny while the signer still prepares it
 		}
 		cards = append(cards, &card{id: fmt.Sprint(m.MessageID), opening: m.Text, text: strings.Join(before, "\n"), button: approve, decide: func(yes bool) string {
 			s.t.Helper()
@@ -436,8 +436,9 @@ func (s *hostedSigner) open() []*card {
 	var cards []*card
 	for _, path := range paths {
 		var view struct {
-			Review *approvalreview.View `json:"review"`
-			Vote   struct {
+			Review     *approvalreview.View `json:"review"`
+			PickupText string               `json:"pickup_text"`
+			Vote       struct {
 				Challenge string   `json:"challenge"`
 				Actions   []string `json:"allowed_actions"`
 			} `json:"vote_challenge"`
@@ -476,6 +477,7 @@ func (s *hostedSigner) open() []*card {
 			for _, item := range view.Review.Items {
 				lines = append(append(append(lines, item.Heading), item.Notes...), item.Text)
 			}
+			lines = append(lines, view.PickupText)
 			c.text = strings.Join(lines, "\n")
 		}
 		cards = append(cards, c)

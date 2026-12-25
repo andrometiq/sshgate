@@ -51,7 +51,9 @@ Re-running setup is safe.
 On v0.4 clients, Tier 2 supports **signer live control** from the private
 allowlisted Telegram DM:
 - **Sign at pickup:** nothing is signed at tap time; the first Claim mints
-  within a 60 s pickup window and counts signature validity from pickup.
+  within a 60 s pickup window and counts signature validity from pickup. An agent
+  that [asks the signer itself](install-step-by-step.md#an-agent-with-only-ssh) has 15
+  minutes for that (v0.4, unreleased).
 - **Shorter validity:** pickup execution cards and v2 standing-grant cards offer
   preset rows to approve with a shorter signature TTL (`15` / `30` / `60` /
   `120` s below the request's largest step TTL) or shorter grant duration
@@ -85,7 +87,7 @@ approval surface for the current Tier 3 foundation; its policy-authority
 corrections are release blockers, while hosted Telegram, grants, secret
 reveal, and transfer are intentionally deferred or fail closed as documented in
 the [roadmap](ROADMAP.md) and hosted guide. For command approvals, Tier 3 also provides v0.4 signer live control: sign-at-pickup
-within the 60 s pickup window (with bounded pre-minting), a shorter-validity
+within the 60 s pickup window, or 15 minutes for an agent that asks itself (with bounded pre-minting), a shorter-validity
 selector on pickup review pages (`15` / `30` / `60` / `120` s presets; deciding
 quorum minimum), `/ui/live` listing live approved requests, and
 `POST /ui/v2/request/{handle}/revoke` behind fail-closed in-transaction
@@ -105,6 +107,10 @@ approval to a separate system after that deployment's release gates close.
 
 - A channel verdict never replaces the Ed25519 signature; every remote gate
   verifies the signature itself.
+- With the sshgate MCP server and the executor, an agent never holds a signature. In
+  v0.4 (unreleased) an agent can also ask the signer itself, with `sshgate sign` or the
+  signer's own tools. That agent gets the signed line, after the same approval, and
+  sends it itself. What this costs is T12 in [THREAT-MODEL.md](THREAT-MODEL.md).
 - Provisioning remains human-only, so an agent cannot add a new server to its
   own reach. In v0.4 (unreleased), putting servers on the signer's own list
   (`sshgate servers enroll` and the end of `sshgate add`) also requires a human
