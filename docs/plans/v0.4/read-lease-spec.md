@@ -118,19 +118,21 @@ rotation ceremony would have to learn roles (`docs/plans/v0.4/key-rotation-plan.
 reserved and unused.
 
 **Putting the key there needs no new gate command.** It is one shell line, for the classifier a write (measured):
-- on: `umask 022; set -C; rm -f F.new && echo <hex key> > F.new && mv -f F.new F`, where F is `~/.sshgate-gate/lease.pub`. The file
+- on: `umask 022; set -C; test ! -e F && rm -f F.new && echo <hex key> > F.new && mv -fT F.new F`, where F is `~/.sshgate-gate/lease.pub`. The file
   is always written whole and moved into place. `--add` writes the new key and then the keys that F has. With `set -C` the shell
-  makes a new file, so it has the mode of the umask, and root follows no link that the account has put there.
+  makes a new file, so it has the mode of the umask. `test` is there only if the gate said "off": the file of a second laptop that
+  came meanwhile is not replaced.
 - off: `rm -f ~/.sshgate-gate/lease.pub`
-- For pasting, the path is `~deploy/.sshgate-gate/...` inside `sh -c '...'`, so the line works as `deploy` and as root.
+- For pasting, the same line stands inside `sh -c '...'`. It is run as the account, never as root: the account owns the folder, and
+  a link in it would lead root elsewhere. For a login as root the message says `su -s /bin/sh deploy` first.
 
 **Order for one server, `sshgate servers lease on web-1`:**
-1. Ask the gate for its state. Older than v0.4: stop and say to update the gate first. Stop also if the account name in the answer
+1. Ask the gate for its state. Older than v0.4: stop and say how to update the gate. Stop also if the account name in the answer
    isn't the registered one.
 2. Ask the signer for one lease for this server. The answer brings the public key. Not on the list: stop with the enroll command.
    Nothing has changed yet.
-3. Say: "Every machine and session that reads web-1 must run v0.4 and use a signer whose lease key it has. Restart them first: the
-   others lose their reads now."
+3. Say: "From now on web-1 answers reads only from machines that run SSHGate v0.4 and use a signer that it accepts: this one.
+   Restart SSHGate on them first. All others lose their reads."
 4. Writable: the line above, for approval (one tap), with the runner that the MCP uses (`src/mcp/tools/run.go:452`). Read-only:
    print the line to paste, and wait for Enter.
 5. Ask the gate for its state again. If it has the key, do one read with a lease. If anything is wrong, say why (for example the
@@ -355,7 +357,7 @@ The numbers are estimates. If a lane goes a third over its number, stop and ask 
   refusal drops the lease; with the signer down `ping` and `status` make no lease request; a refused batch step stops the batch
   before its write; an exec that sshd rejects is "not started" and its error has no prefix.
 - **F:** stdout holds only the line; no lease: the plain command and exit 1; `on` stops before any change for each reason in §4;
-  the pasted lines work as the account and as root; `xfer-status` says `unknown` when refused.
+  the pasted lines work as the account; `xfer-status` says `unknown` when refused.
 - **G, with real sshd:** plain ssh with and without a lease; hosted revoke, then refused after another machine's read, and after `exp`
   when nobody else reads (the test shortens the lease, not the clock); **a seen line repeats its own command and nothing else**;
   signer lost, then `rm lease.pub`; an old client's text; v0.3 gate unchanged; `on` for a read-only server.

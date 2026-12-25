@@ -29,7 +29,7 @@ func TestServersLease(t *testing.T) {
 		line, _, _ = strings.Cut(line, "\n")
 		requireTexts(t, card.text, line)
 		card.approve()
-		on.wait(0, "Every machine and session that reads web must run v0.4", "Reads on web need a lease now, and one just worked.")
+		on.wait(0, "From now on web answers reads only from machines that run SSHGate v0.4 and use a signer that it accepts: this one.", "Reads on web need a lease now, and one just worked.")
 		if key := web.file("deploy", leasePub); len(key) != 65 || !strings.Contains(line, "echo "+key[:64]+" > ") {
 			t.Errorf("lease.pub is %q after %q", key, line)
 		}
@@ -56,7 +56,7 @@ func TestServersLease(t *testing.T) {
 		out := l.run(1, "servers lease on archive", "Read lease of archive: off: the line did not change it")
 		_, line, _ = strings.Cut(out, "\n  sh -c '")
 		line, _, _ = strings.Cut(line, "\n")
-		archive.console("deploy", "sh -c '"+strings.ReplaceAll(line, "~deploy/", "~/"))
+		archive.console("deploy", "sh -c '"+line)
 		l.run(0, "servers lease on archive", "Reads on archive need a lease now, and one just worked.")
 		requireNoCard(t, s)
 	})

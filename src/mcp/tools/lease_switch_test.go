@@ -195,7 +195,6 @@ func (f *leaseHost) RunPhasedTo(_ context.Context, _, _ string, _ int, wire stri
 }
 
 // pastes makes the person run the line that was printed last, then press Enter.
-// ~deploy is no account here, so its home is the one that sh knows as ~.
 func (f *leaseHost) pastes() {
 	f.ceremony.In = iotest.OneByteReader(io.MultiReader(readerFunc(func([]byte) (int, error) {
 		f.did = append(f.did, "paste")
@@ -218,10 +217,7 @@ func (f *leaseHost) pasteLine() string {
 		f.t.Fatalf("no line to paste in:\n%s", printed)
 	}
 	line, _, _ := strings.Cut(printed[at+3:], "\n")
-	if !strings.Contains(line, "~deploy/.sshgate-gate/lease.pub") || strings.Contains(line, "~/") {
-		f.t.Errorf("root can't paste %q", line)
-	}
-	return strings.ReplaceAll(line, "~deploy/", "~/")
+	return line
 }
 
 func (f *leaseHost) run(want LeaseSwitch) (int, string) {
@@ -267,8 +263,8 @@ func TestLeaseOnStopsBeforeAnyChange(t *testing.T) {
 		did     string
 		text    string
 	}{
-		"v0.3 gate":    {answer("", 77, nil), leaseOn, "status", "its gate is older than v0.4, so update the gate first.\n"},
-		"no lease yet": {answer(`{"account":"deploy"}`, 0, nil), leaseReplace, "status", "its gate is older than v0.4, so update the gate first.\n"},
+		"v0.3 gate":    {answer("", 77, nil), leaseOn, "status", "its gate is older than v0.4"},
+		"no lease yet": {answer(`{"account":"deploy"}`, 0, nil), leaseReplace, "status", "its gate is older than v0.4"},
 		"no host key": {func(f *leaseHost) {
 			entry, _ := f.ceremony.Runner.Servers.Get("web-1")
 			entry.Fingerprint = ""
@@ -286,7 +282,7 @@ func TestLeaseOnStopsBeforeAnyChange(t *testing.T) {
 		}, leaseOn, "status", "check its SSH configuration.\n"},
 		"not on the list":  {signer(refusalError(&approvalplan.Refusal{Name: approvalplan.RefusalNotEnrolled, Text: "x"})), leaseOn, "status lease", "it is not on the signer's list. Enroll it first: sshgate servers enroll web-1\n"},
 		"reads stopped":    {signer(refusalError(approvalplan.RefuseReadsStopped())), leaseOn, "status lease", "the signer gives no lease for it: the user stopped reads at the signer.\n"},
-		"signer silent":    {signer(signpkg.ErrUnreachable), leaseOn, "status lease", "the signer gives no lease for it: this server wants one for each read, and the signer does not answer. Writes are off too.\n"},
+		"signer silent":    {signer(signpkg.ErrUnreachable), leaseOn, "status lease", "the signer gives no lease for it: the signer does not answer. Writes are off too.\n"},
 		"signer too old":   {signer(approvalwire.ErrSignerIncompatible), leaseReplace, "status lease", "the signer gives no lease for it: the signer is too old to give one and must be updated.\n"},
 		"another key":      {holds("B"), leaseOn, "status lease", other},
 		"three other keys": {holds("BCD"), leaseOn, "status lease", other},
@@ -324,22 +320,25 @@ func TestLeaseOnStopsBeforeAnyChange(t *testing.T) {
 	}
 }
 
-const leaseWarning = "Every machine and session that reads web-1 must run v0.4 and use a signer whose lease key it has. Restart them first: the others lose their reads now.\n"
+func leaseWarning(accepts string) string {
+	return "From now on web-1 answers reads only from machines that run SSHGate v0.4 and use a signer that it accepts: " + accepts + ". Restart SSHGate on them first. All others lose their reads.\n"
+}
 
 func TestLeaseOnAsksForThisLine(t *testing.T) {
 	t.Parallel()
 	const file, gone = "~/.sshgate-gate/lease.pub", "umask 022; set -C; rm -f ~/.sshgate-gate/lease.pub.new && "
 	a := leaseKeyText('A')
-	alone := gone + "echo " + a + " > " + file + ".new && mv -f " + file + ".new " + file
-	both := gone + "{ echo " + a + ` && sed -n "/` + a + `/d;/^[0-9a-f]\{64\}$/p" ` + file + "; } > " + file + ".new && mv -f " + file + ".new " + file
+	alone := gone + "echo " + a + " > " + file + ".new && mv -fT " + file + ".new " + file
+	fresh := strings.Replace(alone, "rm -f", "test ! -e "+file+" && rm -f", 1)
+	both := gone + "{ echo " + a + ` && sed -n "/` + a + `/d;/^[0-9a-f]\{64\}$/p" ` + file + "; } > " + file + ".new && mv -fT " + file + ".new " + file
 	for name, c := range map[string]struct {
 		had   string // "-": no file
 		want  LeaseSwitch
 		line  string
 		after string
 	}{
-		"off":                 {"-", leaseOn, alone, "A"},
-		"off, --add":          {"-", leaseAdd, alone, "A"},
+		"off":                 {"-", leaseOn, fresh, "A"},
+		"off, --add":          {"-", leaseAdd, fresh, "A"},
 		"off, --replace":      {"-", leaseReplace, alone, "A"},
 		"another, --add":      {"B", leaseAdd, both, "AB"},
 		"three, --add":        {"BCD", leaseAdd, both, "ABCD"},
@@ -358,10 +357,10 @@ func TestLeaseOnAsksForThisLine(t *testing.T) {
 			did, printed := "status lease approval run status read", "Asking for approval to run this on web-1:\n\n  "+c.line+"\n\nApprove it only if the card shows the same line. Waiting...\n"
 			if readOnly {
 				did = "status lease paste status read"
-				printed = "Run this line on web-1 over your own login, as deploy or root:\n\n  sh -c '" + strings.ReplaceAll(c.line, "~/", "~deploy/") + "'\n\nThen press Enter here.\n"
+				printed = "Run this line on web-1 over your own login, as deploy. If you log in as root, first run: su -s /bin/sh deploy\n\n  sh -c '" + c.line + "'\n\nThen press Enter here.\n"
 			}
 			out := f.want(c.want, 0, did, c.after)
-			if want := leaseWarning + printed + "Reads on web-1 need a lease now, and one just worked.\n"; out != want {
+			if want := leaseWarning(map[bool]string{true: "this one, and those it accepts already", false: "this one"}[strings.Contains(c.line, "sed")]) + printed + "Reads on web-1 need a lease now, and one just worked.\n"; out != want {
 				t.Errorf("%s: printed\n%s\nwant\n%s", name, out, want)
 			}
 			if want := "deploy " + madeFingerprint("web-1"); !slices.Equal(f.asked, []string{want}) {
@@ -392,18 +391,12 @@ func TestLeaseOnAsksForThisLine(t *testing.T) {
 	f.want(leaseReplace, 0, "status lease read", "A")
 }
 
-// Both forms of the line, run by a real sh: twice, and over what may be there.
+// The line, run by a real sh as approved and as pasted: twice, and over what may be there.
 func TestLeaseLineInSh(t *testing.T) {
 	t.Parallel()
 	for form, line := range map[string]func(keep bool) string{
-		"approved": func(keep bool) string { return writeLeaseKey("~/.sshgate-gate", leaseKeyText('A'), keep) },
-		"pasted": func(keep bool) string {
-			line := writeLeaseKey("~deploy/.sshgate-gate", leaseKeyText('A'), keep)
-			if strings.Contains(line, "'") {
-				t.Errorf("%q does not fit into sh -c '...'", line)
-			}
-			return "sh -c '" + strings.ReplaceAll(line, "~deploy/", "~/") + "'"
-		},
+		"approved": func(keep bool) string { return writeLeaseKey(leaseKeyText('A'), keep, false) },
+		"pasted":   func(keep bool) string { return "sh -c '" + writeLeaseKey(leaseKeyText('A'), keep, false) + "'" },
 	} {
 		for name, prepare := range map[string]func(f *leaseHost) error{
 			"nothing there": func(f *leaseHost) error { return os.Remove(f.file()) },
@@ -413,6 +406,10 @@ func TestLeaseLineInSh(t *testing.T) {
 			"unreadable rest": func(f *leaseHost) error { return os.WriteFile(f.file()+".new", nil, 0) },
 			"a link": func(f *leaseHost) error {
 				return errors.Join(os.Symlink(filepath.Join(f.home, "victim"), f.file()+".new"), os.WriteFile(filepath.Join(f.home, "victim"), []byte("keep"), 0o600))
+			},
+			// "mv" without -T would move the file into the folder.
+			"a link to a folder": func(f *leaseHost) error {
+				return errors.Join(os.Rename(f.file(), f.file()+".old"), os.Mkdir(filepath.Join(f.home, "folder"), 0o755), os.Symlink(filepath.Join(f.home, "folder"), f.file()))
 			},
 			"no last line break": func(f *leaseHost) error { return os.WriteFile(f.file(), []byte(leaseKeyText('B')), 0o644) },
 		} {
@@ -425,8 +422,12 @@ func TestLeaseLineInSh(t *testing.T) {
 				want, exit := "A", 0
 				if keep {
 					want = "AB"
-					if name == "nothing there" {
-						want, exit = "", 1 // it must not drop the keys that it can't read
+					// It must not drop the keys that it can't read.
+					switch name {
+					case "nothing there":
+						want, exit = "", 1
+					case "a link to a folder":
+						want, exit = "damaged", 1
 					}
 				}
 				for range 2 {
@@ -479,7 +480,15 @@ func TestLeaseOnAsksTheStateAgain(t *testing.T) {
 				}
 				return f.statusLine("deploy"), 0, nil
 			}
-		}, leaseOn, ran, "Read lease of web-1: unknown: unreachable: \"dial\"\n"},
+		}, leaseOn, ran, "Read lease of web-1: unknown: unreachable: \"dial\"\nIt may be on now. To look: sshgate servers check web-1\nTo turn it off: sshgate servers lease off web-1\n"},
+		// Two laptops with a signer each: the later line must not drop the other's key.
+		"another key came meanwhile": {"", func(f *leaseHost) {
+			lease := f.ceremony.Lease
+			f.ceremony.Lease = func(ctx context.Context, account, fingerprint, pub string) (approvalwire.ReadLease, error) {
+				f.holds("B")
+				return lease(ctx, account, fingerprint, pub)
+			}
+		}, leaseOn, ran, "Read lease of web-1: another signer's key got there meanwhile, so nothing was written. To accept both signers, use --add. To accept only this one, use --replace\n" + off},
 	} {
 		f := newLeaseHost(t, false)
 		if c.had != "" {
@@ -514,7 +523,7 @@ func TestLeaseOnAsksTheStateAgain(t *testing.T) {
 
 func TestLeaseOff(t *testing.T) {
 	t.Parallel()
-	const paste = "Run this line on web-1 over your own login, as deploy or root:\n\n  sh -c 'rm -f ~deploy/.sshgate-gate/lease.pub'\n\nThen press Enter here.\n"
+	const paste = "Run this line on web-1 over your own login, as deploy. If you log in as root, first run: su -s /bin/sh deploy\n\n  sh -c 'rm -f ~/.sshgate-gate/lease.pub'\n\nThen press Enter here.\n"
 	const done = "Reads on web-1 need no lease.\n"
 	for _, had := range []string{"A", "B", "nonsense\n"} {
 		f := newLeaseHost(t, false)

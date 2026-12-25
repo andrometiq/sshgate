@@ -124,15 +124,21 @@ func (c *enrollRun) leaseOn(ctx context.Context, h *enrollHost, want LeaseSwitch
 		return 1
 	}
 	if key != "" {
-		c.tell("Every machine and session that reads %s must run v0.4 and use a signer whose lease key it has. Restart them first: the others lose their reads now.", h.name)
-		now = c.changeLease(ctx, h, "sshgate servers lease on: reads need a lease", h.entry.ReadOnly, func(gateDir string) string { return writeLeaseKey(gateDir, key, keep) })
+		accepts := "this one"
+		if keep {
+			accepts += ", and those it accepts already"
+		}
+		c.tell("From now on %s answers reads only from machines that run SSHGate v0.4 and use a signer that it accepts: %s. Restart SSHGate on them first. All others lose their reads.", h.name, accepts)
+		now = c.changeLease(ctx, h, "sshgate servers lease on: reads need a lease", h.entry.ReadOnly, writeLeaseKey(key, keep, now.state == "off" && !want.Replace))
 	}
 	wrong := ""
 	switch {
 	case now.state != "on":
 		wrong = now.state + ": " + now.why
 	case key != "" && (!slices.Contains(now.keys, leaseKeyID(key)) || want.Replace && len(now.keys) != 1):
-		wrong = "on, but not with the key asked for: " + now.why
+		if wrong = "on, but not with the key asked for: " + now.why; !want.Add && !want.Replace {
+			wrong = "another signer's key got there meanwhile, so nothing was written. To accept both signers, use --add. To accept only this one, use --replace"
+		}
 	default:
 		if why := c.leasedRead(ctx, h); why != "" {
 			wrong = "on, but a read fails: " + why
@@ -145,6 +151,8 @@ func (c *enrollRun) leaseOn(ctx context.Context, h *enrollHost, want LeaseSwitch
 	c.tell("Read lease of %s: %s", h.name, wrong)
 	if now.state == "on" || now.state == "damaged" {
 		c.tell("To turn it off again: sshgate servers lease off %s", h.name)
+	} else if now.state == "unknown" { // the line may have run
+		c.tell("It may be on now. To look: sshgate servers check %[1]s\nTo turn it off: sshgate servers lease off %[1]s", h.name)
 	}
 	return 1
 }
@@ -163,7 +171,10 @@ func (c *enrollRun) leaseToWrite(ctx context.Context, h *enrollHost, now gateLea
 	case now.state == "unknown":
 		return "", false, now.why
 	case now.old:
-		return "", false, "its gate is older than v0.4, so update the gate first."
+		if h.entry.ReadOnly {
+			return "", false, "its gate is older than v0.4. SSHGate can't update the gate of a read-only server: docs/read-lease.md says how to do it by hand"
+		}
+		return "", false, "its gate is older than v0.4: update it first (sshgate.update_gate)"
 	case now.account != h.entry.User:
 		cause, remedy := accountMismatch(h.name, h.entry, now.account)
 		return "", false, strings.TrimSuffix(cause+" To fix this, "+remedy, " To fix this, ")
@@ -192,24 +203,32 @@ func (c *enrollRun) leaseToWrite(ctx context.Context, h *enrollHost, now gateLea
 	return answer.Key, true, ""
 }
 
+const leaseFile = "~/.sshgate-gate/lease.pub"
+
 // writeLeaseKey is the shell line that writes lease.pub whole: key alone, or
-// with the keys that are there. "set -C" makes the new file: it gets its mode
-// from the umask, and root follows no link that the account has put there.
-func writeLeaseKey(gateDir, key string, keep bool) string {
-	file, lines := gateDir+"/lease.pub", "echo "+key
-	if keep {
-		lines = fmt.Sprintf(`{ %s && sed -n "/%s/d;/^[0-9a-f]\{64\}$/p" %s; }`, lines, key, file)
+// with the keys that are there. If fresh, it fails over a file that has come
+// meanwhile. "set -C" makes the new file: it gets its mode from the umask.
+func writeLeaseKey(key string, keep, fresh bool) string {
+	lines, only := "echo "+key, ""
+	if fresh {
+		only = "test ! -e " + leaseFile + " && "
 	}
-	return fmt.Sprintf("umask 022; set -C; rm -f %[1]s.new && %[2]s > %[1]s.new && mv -f %[1]s.new %[1]s", file, lines)
+	if keep {
+		lines = fmt.Sprintf(`{ %s && sed -n "/%s/d;/^[0-9a-f]\{64\}$/p" %s; }`, lines, key, leaseFile)
+	}
+	return fmt.Sprintf("umask 022; set -C; %[3]srm -f %[1]s.new && %[2]s > %[1]s.new && mv -fT %[1]s.new %[1]s", leaseFile, lines, only)
 }
 
 func (c *enrollRun) leaseOff(ctx context.Context, h *enrollHost) int {
 	now := c.askLease(ctx, h)
 	change := func(byHand bool) {
-		now = c.changeLease(ctx, h, "sshgate servers lease off: reads need no lease", byHand, func(gateDir string) string { return "rm -f " + gateDir + "/lease.pub" })
+		now = c.changeLease(ctx, h, "sshgate servers lease off: reads need no lease", byHand, "rm -f "+leaseFile)
 	}
 	if (now.state == "on" || now.state == "damaged") && !h.entry.ReadOnly {
-		change(false)
+		if change(false); ctx.Err() != nil {
+			c.tell("Read lease of %[1]s: %[2]s: %[3]s\nTo look: sshgate servers check %[1]s", h.name, now.state, now.why)
+			return 1
+		}
 	}
 	if now.state != "off" {
 		if now.why != "" {
@@ -227,11 +246,15 @@ func (c *enrollRun) leaseOff(ctx context.Context, h *enrollHost) int {
 
 // changeLease runs command on h after one approval, or lets the person paste it
 // and waits for Enter. Then it asks h again: only that answer shows what is so.
-func (c *enrollRun) changeLease(ctx context.Context, h *enrollHost, reason string, byHand bool, command func(gateDir string) string) gateLease {
+func (c *enrollRun) changeLease(ctx context.Context, h *enrollHost, reason string, byHand bool, line string) gateLease {
 	ending := "the line did not change it"
 	if byHand {
-		c.tell("Run this line on %s over your own login, as %s or root:\n\n  sh -c '%s'\n\nThen press Enter here.",
-			h.name, h.entry.User, command("~"+h.entry.User+"/.sshgate-gate"))
+		// Never as root: the account owns the folder and could have put links there.
+		login := ""
+		if h.entry.User != "root" {
+			login = fmt.Sprintf(" If you log in as root, first run: su -s /bin/sh %s", h.entry.User)
+		}
+		c.tell("Run this line on %s over your own login, as %s.%s\n\n  sh -c '%s'\n\nThen press Enter here.", h.name, h.entry.User, login, line)
 		entered := make(chan struct{})
 		go func() {
 			defer close(entered)
@@ -243,7 +266,6 @@ func (c *enrollRun) changeLease(ctx context.Context, h *enrollHost, reason strin
 			return gateLease{state: "not changed", why: "this command was stopped. If you did run the line, look with: sshgate servers check " + h.name}
 		}
 	} else {
-		line := command("~/.sshgate-gate")
 		job, _, err := c.Runner.newSyncJob(reason, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
 			return jobplan.BuildRun(o, registry.Snapshot(h.alias, h.entry), line, false)
 		})

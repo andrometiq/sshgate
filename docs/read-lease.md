@@ -64,7 +64,9 @@ and session that reads it runs v0.4 and is restarted. Older ones lose their read
 
 - **A server that takes writes:** the command prints the line that it wants to run, and asks for one approval. Approve it only if
   the card shows the same line.
-- **A read-only server:** it prints the line, you run it there over your own login (as the account or as root), and press Enter.
+- **A read-only server:** it prints the line, you run it there over your own login, and press Enter.
+  Run it as the account, not as root: the account owns that folder, and a link in it could lead root elsewhere. The message says
+  how to get from root to the account.
 - Then it asks the server again and does one read with a lease. It says `Reads on web-1 need a lease now, and one just worked.`
   or what is wrong; the exit code is then 1.
 - If it stops before that, it says `Nothing was changed on web-1:` and why.
@@ -75,6 +77,14 @@ and session that reads it runs v0.4 and is restarted. Older ones lose their read
 | the key of another signer that is also in use | `on web-1 --add` (at most four keys) |
 | the key of another signer, or your signer's stolen one, that must no longer count | `on web-1 --replace` |
 | a damaged `lease.pub` | `on web-1 --replace` |
+
+**A read-only server with an older gate:** `sshgate.update_gate` can't update it. Do it over your own login: copy
+`~/.config/sshgate/bin/sshgate-gate-linux-amd64` from this machine to `~/.sshgate-gate/gate.new` of the account on the server.
+Compare `sha256sum` of both. Then run there, as the account:
+
+```sh
+chmod 755 ~/.sshgate-gate/gate.new && mv -fT ~/.sshgate-gate/gate.new ~/.sshgate-gate/gate
+```
 
 `off` needs no lease and no answer about one, so it also helps when the signer's lease key is lost. If the approval fails, it
 prints the line for your own login. Without the `sshgate` program, `rm ~/.sshgate-gate/lease.pub` on the server does the same.
