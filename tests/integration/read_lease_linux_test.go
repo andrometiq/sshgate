@@ -113,7 +113,9 @@ func (l *login) client(files signerFiles, life time.Duration) *gatessh.Client {
 
 func readWith(t *testing.T, client *gatessh.Client, s *server, command string) ran {
 	t.Helper()
-	out, errOut, exit, err := client.Run(t.Context(), "127.0.0.1", s.account, s.port, command)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	out, errOut, exit, err := client.Run(ctx, "127.0.0.1", s.account, s.port, command)
 	if err != nil {
 		return ran{string(out), string(errOut) + err.Error(), exit}
 	}
