@@ -68,7 +68,7 @@ func wantRefusal(t *testing.T, line string, at int64, want string) {
 	t.Helper()
 	got, err := verifyAt(line, at)
 	if err == nil || err.Error() != want {
-		t.Errorf("error %v; want %q", err, want)
+		t.Errorf("MUTATION-EFFECT lease-not-refused\nerror %v; want %q", err, want)
 	}
 	if !reflect.DeepEqual(got, Lease{}) {
 		t.Errorf("a refusal returned the lease %+v", got)
@@ -170,14 +170,20 @@ func TestLeaseRefusals(t *testing.T) {
 			wantRefusal(t, tc.line, leaseIat, tc.want)
 		})
 	}
-	// An account that the gate could not find out matches no lease.
-	if _, err := VerifyLease(lease, command, []ed25519.PublicKey{publicOf(leaseSigner)}, []string{leaseHost}, "", time.Unix(leaseIat, 0)); err == nil || err.Error() != GateDenyLeaseAccount {
-		t.Errorf("no account at the gate: %v", err)
-	}
-	for name, keys := range map[string][]ed25519.PublicKey{"no key": nil, "damaged key": {publicOf(leaseSigner)[:5]}} {
-		if _, err := VerifyLease(lease, command, keys, []string{leaseHost}, "deploy", time.Unix(leaseIat, 0)); err == nil || err.Error() != GateDenyLeaseKey {
-			t.Errorf("%s: %v", name, err)
-		}
+	keys := []ed25519.PublicKey{publicOf(leaseSigner)}
+	for name, gate := range map[string]struct {
+		keys          []ed25519.PublicKey
+		account, want string
+	}{
+		"account unknown to the gate": {keys, "", GateDenyLeaseAccount},
+		"no key":                      {nil, "deploy", GateDenyLeaseKey},
+		"damaged key":                 {[]ed25519.PublicKey{keys[0][:5]}, "deploy", GateDenyLeaseKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := VerifyLease(lease, command, gate.keys, []string{leaseHost}, gate.account, time.Unix(leaseIat, 0)); err == nil || err.Error() != gate.want {
+				t.Errorf("error %v; want %q", err, gate.want)
+			}
+		})
 	}
 }
 

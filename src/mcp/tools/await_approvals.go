@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -11,6 +12,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/executorwire"
 	"github.com/karthikeyan5/sshgate/src/mcp/execclient"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
+	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 )
 
 const (
@@ -238,7 +240,7 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 			item.Steps[i] = string(s)
 		}
 	}
-	var readJailDenial, reusedDenial, v2Denial *Denial
+	var readJailDenial, leaseDenial, reusedDenial, v2Denial *Denial
 	if len(job.Results) > 0 {
 		item.Results = make([]AwaitStepResult, len(job.Results))
 		for i, sr := range job.Results {
@@ -266,6 +268,10 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 				if readJailDenial == nil {
 					readJailDenial = newDenial(VerdictReadJailUnavailable)
 				}
+			}
+			if strings.HasPrefix(sr.Annotation, gatessh.NoReadLease) {
+				ar.Remediation = gatessh.ReadLeaseAdvice
+				leaseDenial = newDenial(VerdictReadLeaseUnavailable)
 			}
 			if class, note := jobplan.V2RefusalAnnotation(sr.Annotation); class != "" {
 				ar.Remediation = note
@@ -297,6 +303,9 @@ func renderExecutorJob(job executorwire.Job) AwaitApprovalItem {
 	}
 	if item.Denial == nil && readJailDenial != nil {
 		item.Denial = readJailDenial
+	}
+	if item.Denial == nil {
+		item.Denial = leaseDenial
 	}
 	if item.Denial == nil && v2Denial != nil {
 		item.Denial = v2Denial

@@ -15,7 +15,7 @@ const (
 	leasePrefix = "SSHGATE_LEASE:"
 	// MaxLeaseLife is the longest time from iat to exp that the gate accepts.
 	MaxLeaseLife = 15 * time.Minute
-	maxLeaseSkew = 5 * time.Minute // how far iat may be ahead of the gate's clock
+	MaxLeaseSkew = 5 * time.Minute // how far iat may be ahead of the gate's clock
 	maxLeaseBy   = 128             // the longest machine name that --add-client takes
 
 	// HostKeysCommand prints the host keys for which the gate accepts a
@@ -120,7 +120,7 @@ func VerifyLease(lease, command string, keys []ed25519.PublicKey, hosts []string
 		return Lease{}, errors.New(GateDenyLeaseHost)
 	case l.User != account:
 		return Lease{}, errors.New(GateDenyLeaseAccount)
-	case seconds < l.IssuedAt-int64(maxLeaseSkew/time.Second), seconds >= l.Exp:
+	case seconds < l.IssuedAt-int64(MaxLeaseSkew/time.Second), seconds >= l.Exp:
 		utc := func(at int64) string { return time.Unix(at, 0).UTC().Format(time.DateTime) }
 		return Lease{}, fmt.Errorf(gateDenyLeaseClock, utc(l.IssuedAt), utc(l.Exp), utc(seconds))
 	}

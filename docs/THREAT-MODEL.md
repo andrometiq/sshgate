@@ -52,6 +52,7 @@ each remote and does not depend on the agent, the laptop, or Telegram behaving.
 |---|---|---|
 | Key can only invoke the gate (no shell) | OpenSSH forced command | remote server |
 | Write requires a valid signature (single-use, domain-separated on v0.4+) | gate signature check + nonce ledger | remote server |
+| An unsigned read needs a lease from the signer (v0.4+, **only on servers where you turn it on**, T11) | gate lease check | remote server |
 | Read-only host refuses all writes | gate (no pubkey present) | remote server |
 | Per-host binding + bounded TTL on a signed write (plus the account, in envelope v2 on v0.4+) | gate ⇄ signer | remote + signer |
 | A read cannot change host files, reach local daemons over Unix sockets, or touch other processes | kernel read jail (namespaces, read-only mounts, Landlock, seccomp) | remote server, **only on hosts that support it** (see below) |
@@ -581,7 +582,7 @@ A key set never takes a low-order public key, under which anyone can make a
 signature that verifies. `SSHGATE_UPDATE` enforces the
 `SSHGATE_GATE_CAPS{keyset1}` downgrade guard while `gate.pub` is a keyset.
 Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
-`lease` and `manifest`).
+`manifest`; `lease` and `lease-use` are for the read lease, T11).
 
 ### Trust-boundary properties and named residuals (v0.4)
 
@@ -699,7 +700,9 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
 - **T3 — Cross-purpose reuse is closed.** v1 (`{`), v2 (`sshgate-sig\x00`), and
   policy manifests (`sshgate-policy\x00`) are disjoint by prefix; v2 contexts
   are disjoint by domain tag; `SSHGATE_KEYSET` verifies only under `keyset`;
-  `lease` keys sign nothing that a v0.4 gate admits.
+  a read lease is signed under `lease` and each use of it under `lease-use`, with
+  keys that are in no `gate.pub`. Neither passes as the signature of a write, nor
+  a write signature as a lease. The key set role `lease` is unused.
 - **T4 — v0.4 gates accept v1 for admin verbs and signed network reads only,
   and it is single-use there.** v1 signatures carry no context, but were only
   ever command payloads and no new signed object can parse as v1. Retiring the
@@ -798,7 +801,8 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     passkey. So one stolen session can't lock machines out, but one person can.
     A revoke is final and ends the machine's open requests. It can't take back a
     signature that was already picked up, which a gate accepts for up to 330 s, nor
-    stop a command that runs. A new key (`--rotate-client`) ends no requests, so
+    stop a write that runs. It ends the machine's reads only on servers with the
+    read lease on (T11); elsewhere they go on until its key line is removed. A new key (`--rotate-client`) ends no requests, so
     for a stolen machine it isn't enough.
   - **A copy of the database is worth an operator's sign-in.** It holds the TOTP
     secrets and the session ids as they are. Machine keys are in it only as
@@ -851,14 +855,53 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     genkeys` on the server's own console. While checks are off, a pair without an
     account still serves every account of its host key, and the card says so
     (`for no account`) once the list has entries.
-  - **Scope and residuals.** The list does not stop unsigned reads (which never
-    contact the signer) and does not authenticate reported key ids for
+  - **Scope and residuals.** The list stops unsigned reads only on servers with
+    the read lease on, within 15 minutes of a removal (T11). Elsewhere a read
+    never contacts the signer. The list does not authenticate reported key ids for
     `destroy-old`. Already-delivered signatures stay valid at the offline gate
     until expiry (at most 330 s) after a removal or list change. While checks
     are off, cards say `SERVER NAMES NOT CHECKED` and any server name is
     accepted. Moving `server-list.json` away (local) or restoring a pre-upgrade
     backup (hosted) turns checks off again. An unreadable or damaged list fails
     closed and signs nothing until repaired.
+- **T11 — The read lease (v0.4, unreleased).** On a server that has
+  `~/.sshgate-gate/lease.pub`, the gate runs an unsigned read only with a lease:
+  the signer's signature on one server, one account, the holder's public key and
+  at most 15 minutes, plus the holder's signature on this exact command. The signer
+  gives one, without a tap, to a machine or login that it accepts, for a server on
+  its list. So a revoked machine, or one that has only a stolen SSH key, can't go
+  on reading. It is opt-in for each server. The steps and what it costs are in
+  [`install-step-by-step.md`](install-step-by-step.md#turn-on-the-read-lease).
+  What it doesn't protect against:
+  - **The first 15 minutes after a revoke,** and everything that was read before.
+    A lease brings the time of the hosted signer's last revoke, or of a machine's
+    last new key, to the server, and the gate then refuses all leases from before
+    it. That happens at the next read of another machine there with a new lease, or
+    at `sshgate servers check`. Where nobody else reads, the old lease works until
+    it ends. A read that runs goes on until its own lease ends.
+  - **Repeating a command.** Whoever has a key line for the account and sees
+    another machine's line can run exactly that command again until that lease ends,
+    and nothing else. On a server without the read jail, any read of the account can
+    see such lines in the environment of other processes. So remove the key line of
+    a revoked machine too.
+  - **An agent on a machine that is not revoked.** It reads freely, as intended.
+  - **A stolen laptop with a local signer.** The thief has the lease key and the
+    signing key. "Stop reads" in `/live` helps against an agent, not against root on
+    that laptop. Remove its key lines and replace `gate.pub` and `lease.pub`, over
+    your own login.
+  - **Whoever may write as the account.** An approved write, a grant that covers it,
+    or the server's admin can delete `lease.pub`. The server then answers reads as
+    before, and no read warns of it.
+  - **Small facts stay readable** without a lease: the gate's version, the jail's
+    state, key ids, the ledger's state and the public host keys.
+  - **Clocks.** A server whose clock is set back accepts old leases again. One that
+    is slow by up to 5 minutes lets a lease live that much longer. A revoke time from
+    a clock that was wrong can make a server refuse good leases until the signer's
+    clock gets there. The gate ignores one more than 5 minutes ahead of its own clock,
+    and deleting `lease.cut` over your own login ends the rest.
+  - **If `lease.cut` can't be written** (a full disk), the server forgets a revoke
+    between two reads, and only the 15 minutes hold.
+  - **Servers where it isn't on.** There, reads never contact the signer.
 
 ## Approval lifecycle, standing grants, and async execution
 

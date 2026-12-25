@@ -376,7 +376,8 @@ func runXferRotate(args []string) int {
 
 // runXferStatus implements `sshgate xfer-status [<alias>]`. It reports transfer
 // readiness where the OPERATOR looks (the CLI), honouring "no new MCP surface".
-// Per the P4 spec (MAJOR-1) it does NOT query the signer: it reports tier +
+// Per the P4 spec (MAJOR-1) it does NOT ask the signer about registration (its
+// read of the host may need a read lease from it): it reports tier +
 // fingerprint + a best-effort host key-presence probe, and states that
 // registration is confirmed at register time (re-run xfer-register to re-confirm).
 func runXferStatus(args []string) int {
@@ -404,11 +405,12 @@ func runXferStatus(args []string) int {
 		fmt.Fprintf(os.Stderr, "sshgate: %v\n", err)
 		return 1
 	}
-	reg, err := registry.New(serversPath(root))
+	runner, err := ceremonyRunner(provisionConfig(root))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "sshgate xfer-status: registry: %v\n", err)
+		fmt.Fprintf(os.Stderr, "sshgate xfer-status: %v\n", err)
 		return 1
 	}
+	reg := runner.Servers
 
 	var aliases []string
 	if len(positional) == 1 {
@@ -424,7 +426,6 @@ func runXferStatus(args []string) int {
 		sort.Strings(aliases)
 	}
 
-	cfg := provisionConfig(root)
 	fmt.Fprintf(os.Stdout, "%-14s %-8s %-14s %s\n", "alias", "tier", "keys-on-host", "fingerprint")
 	for _, alias := range aliases {
 		e, ok := reg.Get(alias)
@@ -437,10 +438,9 @@ func runXferStatus(args []string) int {
 			tier = "tier-1"
 			keys = "n/a" // a read-only gate never holds transfer keys
 		} else {
-			present, reachable := xferKeysOnHost(context.Background(), cfg, alias)
+			present, known := xferKeysOnHost(context.Background(), runner.Phased, e)
 			switch {
-			case !reachable:
-				keys = "unknown"
+			case !known: // not reached, or the gate or the signer refused the read
 			case present:
 				keys = "yes"
 			default:

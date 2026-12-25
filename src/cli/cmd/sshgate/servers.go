@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ var (
 	serversCommandFn = tools.ServersCommand
 	enrollAddedFn    = tools.EnrollAddedServer
 	planXferKeysFn   = tools.PlanXferKeys
+	leaseCommandFn   = tools.LeaseCommand
 )
 
 // ceremonyRunner is what a command works with that reaches the servers and the
@@ -30,10 +32,11 @@ func ceremonyRunner(cfg tools.ProvisionConfig) (*tools.Runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("registry: %w", err)
 	}
+	signer := &sign.ApprovalClient{SocketPath: signerSockPath()}
 	return &tools.Runner{
 		Servers:   servers,
-		Phased:    &ssh.Client{KeyPath: cfg.SSHGateKeyPath, KnownHostsPath: cfg.KnownHostsPath, Timeout: 30 * time.Second},
-		Approvals: &sign.ApprovalClient{SocketPath: signerSockPath()}, SignerSockPath: signerSockPath(),
+		Phased:    &ssh.Client{KeyPath: cfg.SSHGateKeyPath, KnownHostsPath: cfg.KnownHostsPath, Timeout: 30 * time.Second, Lease: signer.ReadLease},
+		Approvals: signer, SignerSockPath: signerSockPath(),
 	}, nil
 }
 
@@ -49,13 +52,18 @@ func serverReport(ctx context.Context, reports []approvalwire.ServerReport) ([]b
 
 func serversCeremony(cfg tools.ProvisionConfig) (tools.ServersCeremony, error) {
 	runner, err := ceremonyRunner(cfg)
-	return tools.ServersCeremony{Runner: runner, Lookup: serverLookup, SigningKeys: cfg.SigningKeys, Report: serverReport, Out: os.Stdout}, err
+	return tools.ServersCeremony{Runner: runner, Lookup: serverLookup, SigningKeys: cfg.SigningKeys, Report: serverReport, Out: os.Stdout,
+		Lease: (&sign.ApprovalClient{SocketPath: signerSockPath()}).ReadLease, In: os.Stdin}, err
 }
 
-// runServers implements `sshgate servers enroll | check [name...]`. Like "add",
-// it is human-only: no MCP tool puts a server on the signer's list.
+const serversUsage = `usage: sshgate servers enroll | check [name...]
+       sshgate servers lease on <server> [--add | --replace]
+       sshgate servers lease off <server>`
+
+// runServers implements `sshgate servers enroll | check [name...]` and `sshgate
+// servers lease`. Like "add", it is human-only: no MCP tool puts a server on the
+// signer's list, or says whether its reads need a lease.
 func runServers(args []string) int {
-	const serversUsage = "usage: sshgate servers enroll | check [name...]"
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, serversUsage)
 		return 2
@@ -67,6 +75,9 @@ func runServers(args []string) int {
 		}
 	}
 	verb, names := args[0], args[1:]
+	if verb == "lease" {
+		return runServersLease(names)
+	}
 	if verb != "enroll" && verb != "check" {
 		fmt.Fprintf(os.Stderr, "sshgate servers: unexpected argument %q\n%s\n", verb, serversUsage)
 		return 2
@@ -77,6 +88,26 @@ func runServers(args []string) int {
 			return 2
 		}
 	}
+	return withServers(func(ctx context.Context, ceremony tools.ServersCeremony) int {
+		return serversCommandFn(ctx, ceremony, verb, names)
+	})
+}
+
+func runServersLease(args []string) int {
+	want := tools.LeaseSwitch{Add: slices.Contains(args, "--add"), Replace: slices.Contains(args, "--replace")}
+	words := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--add" || a == "--replace" })
+	if len(words) != 2 || words[1] == "" || words[1][0] == '-' || words[0] != "off" && words[0] != "on" ||
+		want.Add && want.Replace || words[0] == "off" && (want.Add || want.Replace) {
+		fmt.Fprintln(os.Stderr, serversUsage)
+		return 2
+	}
+	want.On = words[0] == "on" // the server can be called "on" too
+	return withServers(func(ctx context.Context, ceremony tools.ServersCeremony) int {
+		return leaseCommandFn(ctx, ceremony, words[1], want)
+	})
+}
+
+func withServers(command func(context.Context, tools.ServersCeremony) int) int {
 	root, err := configRoot()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sshgate: %v\n", err)
@@ -90,7 +121,7 @@ func runServers(args []string) int {
 	// The command says what a card means that is still open when it is stopped.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return serversCommandFn(ctx, ceremony, verb, names)
+	return command(ctx, ceremony)
 }
 
 // enrollAdded is the last step of `sshgate add`, whatever way it registered the

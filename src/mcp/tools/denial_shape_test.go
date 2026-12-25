@@ -59,9 +59,11 @@ func TestNewDenial_ShapePinned(t *testing.T) {
 		// v0.4's server list classes (named bump 31 -> 33).
 		{VerdictServerNotEnrolled, ActionEscalateToHuman, false},
 		{VerdictServerNameMismatch, ActionEscalateToHuman, false},
+		// v0.4's read lease class (named bump 33 -> 34).
+		{VerdictReadLeaseUnavailable, ActionEscalateToHuman, false},
 	}
-	if len(cases) != 33 {
-		t.Fatalf("expected 33 verdict classes pinned; got %d", len(cases))
+	if len(cases) != 34 {
+		t.Fatalf("expected 34 verdict classes pinned; got %d", len(cases))
 	}
 	pinned := make(map[string]bool, len(cases))
 	for _, tc := range cases {

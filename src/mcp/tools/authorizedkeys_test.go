@@ -35,7 +35,7 @@ func TestRewriteAuthorizedKeys_EmptyFile(t *testing.T) {
 	pub := newTestKey(t)
 	cmd := "~/.sshgate-gate/gate"
 
-	out, err := rewriteAuthorizedKeys(nil, pub, cmd)
+	out, err := rewriteAuthorizedKeys(nil, pub, cmd, "")
 	if err != nil {
 		t.Fatalf("rewriteAuthorizedKeys: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestRewriteAuthorizedKeys_ForcedOptionsGoldenPin(t *testing.T) {
 	pub := newTestKey(t)
 	cmd := "~/.sshgate-gate/gate"
 
-	out, err := rewriteAuthorizedKeys(nil, pub, cmd)
+	out, err := rewriteAuthorizedKeys(nil, pub, cmd, "")
 	if err != nil {
 		t.Fatalf("rewriteAuthorizedKeys: %v", err)
 	}
@@ -78,13 +78,13 @@ func TestRewriteAuthorizedKeys_ForcedOptionsGoldenPin(t *testing.T) {
 func TestRewriteAuthorizedKeys_RestrictedReAddIdempotent(t *testing.T) {
 	pub := newTestKey(t)
 	cmd := "~/.sshgate-gate/gate"
-	first, err := rewriteAuthorizedKeys(nil, pub, cmd)
+	first, err := rewriteAuthorizedKeys(nil, pub, cmd, "")
 	if err != nil {
 		t.Fatalf("first rewrite: %v", err)
 	}
 	// Re-run against the already-rewritten file. Output must be
 	// identical (no duplicated lines).
-	second, err := rewriteAuthorizedKeys(first, pub, cmd)
+	second, err := rewriteAuthorizedKeys(first, pub, cmd, "")
 	if err != nil {
 		t.Fatalf("second rewrite: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestRewriteAuthorizedKeys_UnrestrictedSameKeyReplaced(t *testing.T) {
 	// "plain authorized_keys" case (e.g. linuxserver/openssh-server
 	// drops the key in verbatim).
 	existing := []byte(authLine(pub) + "\n")
-	out, err := rewriteAuthorizedKeys(existing, pub, cmd)
+	out, err := rewriteAuthorizedKeys(existing, pub, cmd, "")
 	if err != nil {
 		t.Fatalf("rewriteAuthorizedKeys: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestRewriteAuthorizedKeys_UnrelatedKeysPreserved(t *testing.T) {
 		authLine(other) + " other-user@host\n" +
 			authLine(pub) + "\n",
 	)
-	out, err := rewriteAuthorizedKeys(existing, pub, cmd)
+	out, err := rewriteAuthorizedKeys(existing, pub, cmd, "")
 	if err != nil {
 		t.Fatalf("rewriteAuthorizedKeys: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestRewriteAuthorizedKeys_CommentsPreserved(t *testing.T) {
 			"# old sshgate line follows\n" +
 			authLine(pub) + " sshgate@laptop\n",
 	)
-	out, err := rewriteAuthorizedKeys(existing, pub, cmd)
+	out, err := rewriteAuthorizedKeys(existing, pub, cmd, "")
 	if err != nil {
 		t.Fatalf("rewriteAuthorizedKeys: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestRewriteAuthorizedKeys_ExistingRestrictedEntryReplaced(t *testing.T) {
 	existing := []byte(
 		`command="/old/path",from="10.0.0.0/8" ` + authLine(pub) + "\n",
 	)
-	out, err := rewriteAuthorizedKeys(existing, pub, cmd)
+	out, err := rewriteAuthorizedKeys(existing, pub, cmd, "")
 	if err != nil {
 		t.Fatalf("rewriteAuthorizedKeys: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestRewriteAuthorizedKeys_RejectsForbiddenCmdChars(t *testing.T) {
 		"~/.sshgate-gate/gate\nfoo",
 	}
 	for _, bad := range cases {
-		if _, err := rewriteAuthorizedKeys(nil, pub, bad); err == nil {
+		if _, err := rewriteAuthorizedKeys(nil, pub, bad, ""); err == nil {
 			t.Errorf("expected error for commandPath %q; got nil", bad)
 		}
 	}
@@ -214,7 +214,7 @@ func TestHasRestrictedEntryForKey(t *testing.T) {
 	other := newTestKey(t)
 	cmd := "~/.sshgate-gate/gate"
 
-	rewritten, err := rewriteAuthorizedKeys(nil, pub, cmd)
+	rewritten, err := rewriteAuthorizedKeys(nil, pub, cmd, "")
 	if err != nil {
 		t.Fatalf("rewrite: %v", err)
 	}
@@ -243,4 +243,38 @@ func TestHasRestrictedEntryForKey(t *testing.T) {
 			t.Errorf("hasRestrictedEntryForKey returned true for different cmd path")
 		}
 	})
+}
+
+// The name says whose key a line is, after a theft for example. Whatever it
+// holds, the line stays one entry with the same options.
+func TestRewriteAuthorizedKeys_NamesTheMachine(t *testing.T) {
+	t.Parallel()
+	pub := newTestKey(t)
+	const cmd = "~/.sshgate-gate/gate"
+	plain, err := rewriteAuthorizedKeys(nil, pub, cmd, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for machine, want := range map[string]string{
+		"laptop-2.example_net":  "laptop-2.example_net",
+		"a\nssh-ed25519 AAAA":   "a_ssh-ed25519_AAAA",
+		"a\r\x00\x1b[2Jb":       "a____2Jb",
+		`x" command="sh`:        "x__command__sh",
+		"büro \u202eevil":       "b_ro__evil",
+		strings.Repeat("n", 99): strings.Repeat("n", 64),
+	} {
+		out, err := rewriteAuthorizedKeys([]byte(authLine(pub)+"\n"), pub, cmd, machine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(out); got != strings.TrimSuffix(string(plain), "\n")+" "+want+"\n" {
+			t.Errorf("%q gives %q", machine, got)
+		}
+		if _, comment, options, rest, err := ssh.ParseAuthorizedKey(out); err != nil || comment != want || len(options) != 6 || len(rest) != 0 {
+			t.Errorf("%q parses as %q, options %q, rest %q, %v", machine, comment, options, rest, err)
+		}
+		if !hasRestrictedEntryForKey(out, pub, cmd) {
+			t.Errorf("%q: the line is not found again", machine)
+		}
+	}
 }

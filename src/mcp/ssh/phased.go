@@ -61,8 +61,8 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		return 0, &PhasedError{"failed_not_started", "pre_dial", "key load failed"}
 	}
 
-	var hostKeyChanged atomic.Pointer[string]
-	tofu := TOFU(c.KnownHostsPath)
+	var hostKeyChanged, hostKey atomic.Pointer[string]
+	tofu := c.trust(&hostKey)
 	cfg := &ssh.ClientConfig{
 		User: user,
 		Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
@@ -114,6 +114,10 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		}
 	}()
 
+	line, lease, err := c.leased(ctx, client, leaseAccount{addr, user, *hostKey.Load()}, cmd)
+	if err != nil {
+		return 0, err
+	}
 	sess, err := client.NewSession()
 	if err != nil {
 		return 0, &PhasedError{"failed_not_started", "new_session", "new session failed"}
@@ -134,9 +138,9 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 			return 0, &PhasedError{"guard_refused", "pre_start", "pre-start guard refused"}
 		}
 	}
-	if err := sess.Start(cmd); err != nil {
+	if err := sess.Start(line); err != nil {
 		// x/crypto exposes exec rejection only as this exact string.
-		if err.Error() == "ssh: command "+cmd+" failed" {
+		if err.Error() == "ssh: command "+line+" failed" {
 			return 0, &PhasedError{"failed_not_started", "start", "exec request rejected"}
 		}
 		return 0, &PhasedError{"indeterminate", "start", "start i/o error"}
@@ -148,9 +152,10 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		}
 		_ = stdinPipe.Close()
 	}()
+	head := &output{limit: keptTailBytes} // the caller may keep less of stderr
 	var output sync.WaitGroup
 	output.Go(func() { _, _ = io.Copy(stdout, drainingReader{stdoutPipe}) })
-	output.Go(func() { _, _ = io.Copy(stderr, drainingReader{stderrPipe}) })
+	output.Go(func() { _, _ = io.Copy(io.MultiWriter(head, stderr), drainingReader{stderrPipe}) })
 	err = sess.Wait()
 	output.Wait()
 	var exitError *ssh.ExitError
@@ -158,7 +163,7 @@ func (c *Client) RunPhasedTo(ctx context.Context, host, user string, port int, c
 		return 0, nil
 	}
 	if errors.As(err, &exitError) {
-		return exitError.ExitStatus(), nil
+		return exitError.ExitStatus(), lease.refusal(exitError.ExitStatus(), head.Bytes())
 	}
 	detail := "transport error after start"
 	var missing *ssh.ExitMissingError

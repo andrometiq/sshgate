@@ -108,6 +108,10 @@ const (
 // damaged one.
 const RepeatedRefusalAdvice = `If this happens again, the server may not accept the signer's current key: ask the user to run "sshgate keyset init".`
 
+// ClassReadLease is the verdict class of a read that did not run for want of a
+// lease. The annotation of such a step starts with gatessh.NoReadLease.
+const ClassReadLease = "read_lease_unavailable"
+
 // v2Refusals are the gate's two refusals of a v2 signature that a retry cannot
 // change. No text says that nothing ran: a signed step's stderr is no evidence
 // for that. A transfer's annotation also names the leg.
@@ -211,6 +215,9 @@ func StepOutcome(kind StepKind, earlierExecuted bool, phased PhasedResult) Outco
 			case "failed_not_started":
 				outcome.Status = approvalplan.StepFailedNotStarted
 				outcome.Annotation = "SSH command not started"
+				if strings.HasPrefix(phase.Detail, gatessh.NoReadLease) {
+					outcome.Annotation, outcome.VerdictClass, outcome.Message = phase.Detail, ClassReadLease, gatessh.ReadLeaseAdvice
+				}
 			case "guard_refused":
 				outcome.Status = approvalplan.StepExpiredUnexecuted
 				outcome.Annotation = "signature window closed before dispatch"

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,6 +49,9 @@ func buildExecutorBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "sshgate-executor")
 	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
+	if overlay := os.Getenv("SSHGATE_TEST_SOURCE_OVERLAY"); overlay != "" { // of scripts/srcmut
+		cmd.Args = slices.Insert(cmd.Args, 2, "-overlay="+overlay)
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build sshgate-executor: %v: %s", err, out)
 	}
@@ -541,11 +545,12 @@ func waitSignerReportAccepted(t *testing.T, mem *lifecycle.MemStore, requestID s
 	}
 }
 
-// TestMainRunsCommandAndRevokeJobsToFinal builds the real sshgate-executor
+// TestExecutorProcessRunsJobsToFinal builds the real sshgate-executor
 // binary, runs it against a test signer socket and an in-process SSH server,
-// and drives one run job and one revoke_server job to final with both reports
-// accepted by the signer (C2i acceptance).
-func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
+// and drives one run job, one batch whose read gets no lease and one
+// revoke_server job to final, with every report accepted by the signer (C2i
+// acceptance).
+func TestExecutorProcessRunsJobsToFinal(t *testing.T) {
 	t.Parallel()
 	bin := buildExecutorBinary(t)
 
@@ -582,6 +587,13 @@ func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
 
 	var gotRun, gotRevoke atomic.Bool
 	sshSrv := startTestSSHServer(t, clientPub, func(wireCmd string) mainGateReply {
+		switch wireCmd {
+		case keyset.StatusVerb:
+			return mainGateReply{stdout: []byte(`{"lease":{"state":"on"}}`)}
+		case "df -h":
+			t.Error("MUTATION-EFFECT executor-asks-for-no-lease")
+			return mainGateReply{exit: 77}
+		}
 		if !sigwire.IsSigned(wireCmd) {
 			t.Errorf("SSH server received unsigned command: %q", wireCmd)
 			return mainGateReply{exit: 65}
@@ -703,7 +715,24 @@ func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
 	}
 	waitSignerReportAccepted(t, mem, runID, ap.ClassSucceeded)
 
-	// 2. Revoke job -> final / succeeded, AnnRevokeRegistryKept, servers.json untouched, report accepted.
+	// 2. The gate wants a lease for a read, and this signer is too old to give one:
+	// nothing of the batch runs.
+	batchID := st.ID(3)
+	batchJob := submitAndAwait(executorwire.Input{
+		RequestID:      batchID,
+		SubmitNotAfter: time.Now().UTC().Add(time.Minute),
+		Tool:           "run_batch",
+		Server:         "srv",
+		Commands:       []string{"df -h", "touch /tmp/not-after-the-read"},
+		Reason:         "Exercise a read of the real executor",
+		MaxOutputBytes: 4096,
+	})
+	if len(batchJob.Results) == 0 || !strings.Contains(batchJob.Results[0].Annotation, "the signer is too old to give one") {
+		t.Errorf("batch job = %+v; want no lease for its read", batchJob)
+	}
+	waitSignerReportAccepted(t, mem, batchID, ap.ClassFailedNotStarted)
+
+	// 3. Revoke job -> final / succeeded, AnnRevokeRegistryKept, servers.json untouched, report accepted.
 	revokeID := st.ID(2)
 	revokeJob := submitAndAwait(executorwire.Input{
 		RequestID:      revokeID,
@@ -721,8 +750,8 @@ func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
 	}
 	waitSignerReportAccepted(t, mem, revokeID, ap.ClassSucceeded)
 
-	if !gotRun.Load() || !gotRevoke.Load() || sshSrv.execs.Load() != 2 {
-		t.Fatalf("SSH executions: gotRun=%v gotRevoke=%v total=%d; want true/true/2", gotRun.Load(), gotRevoke.Load(), sshSrv.execs.Load())
+	if !gotRun.Load() || !gotRevoke.Load() || sshSrv.execs.Load() != 3 {
+		t.Fatalf("SSH executions: gotRun=%v gotRevoke=%v total=%d; want true/true/3", gotRun.Load(), gotRevoke.Load(), sshSrv.execs.Load())
 	}
 
 	serversAfter, err := os.ReadFile(regPath)

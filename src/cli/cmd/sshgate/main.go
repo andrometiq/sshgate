@@ -1,4 +1,5 @@
-// Command sshgate is the HUMAN-ONLY provisioning CLI. It is deliberately
+// Command sshgate is the HUMAN-ONLY provisioning CLI (but for "lease", which
+// changes nothing). It is deliberately
 // kept OUT of the agent/MCP surface so an AI agent can never expand its own
 // reach by onboarding new machines: only a human at a terminal runs it.
 //
@@ -60,6 +61,8 @@ func run(args []string) int {
 		return runKeyset(args[1:])
 	case "servers":
 		return runServers(args[1:])
+	case "lease":
+		return runLease(args[1:])
 	case "xfer-register":
 		return runXferRegister(args[1:])
 	case "xfer-rotate":
@@ -106,7 +109,20 @@ Usage:
         host keys on the card with each server's own console.
 
   sshgate servers check [name...]
-        Show whether the servers are on the signer's list. Asks for no approval.
+        Show whether the servers are on the signer's list, and whether their reads
+        need a lease. Asks for no approval.
+
+  sshgate servers lease on <server> [--add | --replace]
+  sshgate servers lease off <server>
+        Make each read on the server need a lease from the signer, or none. A
+        machine that you revoke then can't read there any more. One approval; for
+        a read-only server it prints a line for your own login instead.
+        --add: accept this signer beside the one that the server has.
+        --replace: accept only this signer, also if lease.pub is damaged.
+
+  sshgate lease <server> '<command>'
+        For agents and scripts that use plain ssh: print the line that runs one
+        read on a server that wants a lease for it. More: sshgate lease --help
 
   sshgate revoke <alias>
         PRINT-ONLY out-of-band de-provision plan for <alias>. Connects to nothing
@@ -314,6 +330,7 @@ func runAdd(args []string) int {
 	}
 
 	enrollAdded(cfg, out)
+	fmt.Fprintf(os.Stdout, "To make its reads need a lease from the signer: sshgate servers lease on %s\n", out.Alias)
 	return 0
 }
 

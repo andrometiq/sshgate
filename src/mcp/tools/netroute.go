@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -101,9 +102,9 @@ func (r *Runner) execNetwork(ctx context.Context, entry registry.Entry, command 
 		out.Error = err.Error()
 	}
 	// Inspect the complete diagnostic before applying the output cap.
-	out.Denial = networkGateDenial(exit, string(stderr))
+	out.Denial = cmp.Or(networkGateDenial(exit, string(stderr)), unsignedLeaseDenial(err, stderr))
 	if out.Denial != nil {
-		out.Denial.Diagnostic = gateLines(string(stderr))
+		out.Denial.Diagnostic = cmp.Or(gateLines(string(stderr)), out.Denial.Diagnostic)
 		if err != nil {
 			return out, fmt.Errorf("tools: %s: %w", out.Denial.Summary, err)
 		}

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,7 +41,12 @@ type testServer struct {
 	hostKey  sshlib.Signer
 	authKey  sshlib.PublicKey
 	handler  func(cmd string) (stdout, stderr []byte, exit int)
-	wg       sync.WaitGroup
+	rejects  func(cmd string) bool // sshd refuses the exec request; nil refuses none
+	conns    atomic.Int32
+	// oneSession is sshd's "MaxSessions 1": a session counts as open until the
+	// server has turned to the client's next message, here a global request.
+	oneSession bool
+	wg         sync.WaitGroup
 }
 
 func newTestServer(t *testing.T, authKey sshlib.PublicKey, handler func(string) ([]byte, []byte, int)) *testServer {
@@ -87,6 +93,7 @@ func (s *testServer) acceptLoop() {
 			connWG.Wait()
 			return
 		}
+		s.conns.Add(1)
 		connWG.Add(1)
 		go func(c net.Conn) {
 			defer connWG.Done()
@@ -102,12 +109,22 @@ func (s *testServer) handleConn(tcp net.Conn, cfg *sshlib.ServerConfig) {
 		return
 	}
 	defer sshConn.Close()
-	go sshlib.DiscardRequests(reqs)
+	var isBusy atomic.Bool
+	go func() {
+		for req := range reqs {
+			isBusy.Store(false)
+			_ = req.Reply(false, nil)
+		}
+	}()
 
 	var sessWG sync.WaitGroup
 	for newChannel := range chans {
 		if newChannel.ChannelType() != "session" {
 			_ = newChannel.Reject(sshlib.UnknownChannelType, "unknown channel")
+			continue
+		}
+		if isBusy.Swap(true) && s.oneSession {
+			_ = newChannel.Reject(sshlib.ConnectionFailed, "open failed")
 			continue
 		}
 		ch, requests, err := newChannel.Accept()
@@ -129,6 +146,10 @@ func (s *testServer) handleSession(ch sshlib.Channel, requests <-chan *sshlib.Re
 		switch req.Type {
 		case "exec":
 			cmd := parseExecCmd(req.Payload)
+			if s.rejects != nil && s.rejects(cmd) {
+				_ = req.Reply(false, nil)
+				return
+			}
 			_ = req.Reply(true, nil)
 			stdout, stderr, exit := s.handler(cmd)
 			if len(stdout) > 0 {

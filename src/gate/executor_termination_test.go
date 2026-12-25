@@ -163,3 +163,18 @@ func TestExecutorTermination(t *testing.T) {
 		}
 	})
 }
+
+// TestDeadlineEndsABackgroundChild: a child that outlives its shell and holds
+// the output ends at the context's deadline too, and the result says so.
+func TestDeadlineEndsABackgroundChild(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	res, err := ExecWithRedaction(ctx, "sleep 10 & true", ExecOpts{})
+	if elapsed := time.Since(start); err != nil || !res.Cancelled || elapsed > 5*time.Second {
+		t.Fatalf("cancelled %v, %v after %v", res.Cancelled, err, elapsed)
+	}
+	if res, err := ExecWithRedaction(context.Background(), "true", ExecOpts{}); err != nil || res.Cancelled {
+		t.Fatalf("a command that finished: %+v, %v", res, err)
+	}
+}

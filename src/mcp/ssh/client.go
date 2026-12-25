@@ -9,8 +9,11 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/karthikeyan5/sshgate/src/approvalwire"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -32,6 +35,11 @@ type Client struct {
 	// is bounded by the caller's ctx, not by Timeout. Zero means 30
 	// seconds.
 	Timeout time.Duration
+	// Lease asks the signer for a read lease: (*sign.ApprovalClient).ReadLease.
+	// With nil the client never sends one, and a gate that wants it refuses reads.
+	Lease func(ctx context.Context, account, fingerprint, pub string) (approvalwire.ReadLease, error)
+
+	leases sync.Map // leaseAccount to *accountLease
 }
 
 // Run dials user@host:port and executes cmd in a single SSH session.
@@ -91,10 +99,11 @@ func (c *Client) run(ctx context.Context, host, user string, port int, cmd strin
 		return nil, nil, 0, fmt.Errorf("ssh: load key: %w", err)
 	}
 
+	var hostKey atomic.Pointer[string]
 	cfg := &ssh.ClientConfig{
 		User:            user,
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		HostKeyCallback: TOFU(c.KnownHostsPath),
+		HostKeyCallback: c.trust(&hostKey),
 		Timeout:         timeout,
 	}
 
@@ -142,6 +151,10 @@ func (c *Client) run(ctx context.Context, host, user string, port int, cmd strin
 		}
 	}()
 
+	line, lease, err := c.leased(ctx, client, leaseAccount{addr, user, *hostKey.Load()}, cmd)
+	if err != nil {
+		return nil, nil, 0, err
+	}
 	sess, err := client.NewSession()
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("ssh: new session: %w", err)
@@ -159,7 +172,10 @@ func (c *Client) run(ctx context.Context, host, user string, port int, cmd strin
 		sess.Stdin = stdin
 	}
 
-	runErr := sess.Run(cmd)
+	runErr := sess.Run(line)
+	if runErr != nil && runErr.Error() == "ssh: command "+line+" failed" {
+		runErr = errors.New("ssh: command " + cmd + " failed") // sshd rejected it; no lease in the text
+	}
 	exit := 0
 	if runErr != nil {
 		var ee *ssh.ExitError
@@ -177,6 +193,9 @@ func (c *Client) run(ctx context.Context, host, user string, port int, cmd strin
 		}
 	}
 
+	if err := lease.refusal(exit, stderr.Bytes()); err != nil {
+		return stdout.Bytes(), stderr.Bytes(), exit, err
+	}
 	if runErr != nil {
 		return stdout.Bytes(), stderr.Bytes(), exit, fmt.Errorf("ssh: run: %w", runErr)
 	}

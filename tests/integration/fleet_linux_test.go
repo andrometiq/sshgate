@@ -1,9 +1,10 @@
 //go:build integration
 
 // A small fleet without Docker: the built programs of this tree (CLI, MCP
-// server, both signers, gate) as processes of their own. The network and the
-// person are stand-ins: an SSH server in this process, which starts the gate as
-// sshd does, and the person's side of Telegram or of the hosted signer's pages.
+// server, executor, both signers, gate) as processes of their own. The network
+// and the person are stand-ins: an SSH server in this process, which starts the
+// gate as sshd does (sshd_fleet_linux_test.go has machines with a real one), and
+// the person's side of Telegram or of the hosted signer's pages.
 package integration_test
 
 import (
@@ -20,6 +21,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -42,10 +44,21 @@ import (
 // then becomes the program in its arguments.
 const hostKeysEnv = "SSHGATE_TEST_HOST_KEYS"
 
+// homeEnv, beside hostKeysEnv, puts the named folder in the place of the home
+// folder that this user has in /etc/passwd, where sshd looks for it.
+const homeEnv = "SSHGATE_TEST_HOME"
+
 func TestMain(m *testing.M) {
 	if directory := os.Getenv(hostKeysEnv); directory != "" {
 		_ = os.Unsetenv(hostKeysEnv)
 		err := unix.Mount(directory, "/etc/ssh", "", unix.MS_BIND, "")
+		if home := os.Getenv(homeEnv); err == nil && home != "" {
+			_ = os.Unsetenv(homeEnv)
+			var account *user.User
+			if account, err = user.LookupId(strconv.Itoa(os.Getuid())); err == nil {
+				err = unix.Mount(home, account.HomeDir, "", unix.MS_BIND, "")
+			}
+		}
 		if err == nil { // the program must not have more rights than on a real host
 			err = unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0)
 		}
@@ -136,7 +149,7 @@ func buildFleet(directory, programs, commit string) error {
 		return err
 	}
 	build := exec.Command("go", "build", "-buildvcs=false", "-o", programs+"/", "./src/cli/cmd/sshgate", "./src/mcp/cmd/sshgate-mcp",
-		"./src/signer/cmd/sshgate-signer-telegram", "./src/signer-server/cmd/sshgate-signer-server")
+		"./src/executor/cmd/sshgate-executor", "./src/signer/cmd/sshgate-signer-telegram", "./src/signer-server/cmd/sshgate-signer-server")
 	build.Dir = source
 	if output, err := build.CombinedOutput(); err != nil {
 		return fmt.Errorf("build the programs: %w\n%s", err, output)
@@ -253,6 +266,14 @@ func newMachine(t *testing.T, accounts ...string) *machine {
 		m.accounts[account] = t.TempDir()
 	}
 	m.setKeys(newHostKey(t, "ed25519"), newHostKey(t, "ecdsa"))
+	m.listen(m.serve)
+	return m
+}
+
+// listen hands every connection to serve until the test ends.
+func (m *machine) listen(serve func(context.Context, net.Conn)) {
+	t := m.t
+	t.Helper()
 	if out, err := onHost(t.Context(), m.etc, "/bin/true").CombinedOutput(); err != nil {
 		t.Skipf("a host of its own needs unprivileged user namespaces: %v %s", err, out)
 	}
@@ -269,11 +290,10 @@ func newMachine(t *testing.T, accounts ...string) *machine {
 			if err != nil {
 				return
 			}
-			serving.Go(func() { m.serve(ctx, conn) })
+			serving.Go(func() { serve(ctx, conn) })
 		}
 	})
 	t.Cleanup(func() { cancel(); _ = listener.Close(); serving.Wait() })
-	return m
 }
 
 func newHostKey(t *testing.T, kind string) ssh.Signer {
@@ -473,11 +493,13 @@ type login struct {
 	signer fleetSigner
 	root   string // its ~/.config/sshgate
 	key    string // the line for authorized_keys
+	jobs   string // the socket of its executor
 }
 
 func newLogin(t *testing.T, signer fleetSigner) *login {
 	t.Helper()
 	l := &login{t: t, signer: signer, root: filepath.Join(t.TempDir(), "sshgate")}
+	l.jobs = filepath.Join(l.root, "none")
 	key, err := tools.EnsureSSHGateKeypair(filepath.Join(l.root, "ssh", "sshgate_ed25519"))
 	if err == nil {
 		err = os.MkdirAll(filepath.Join(l.root, "pubkey-distrib"), 0o700)
@@ -494,7 +516,7 @@ func newLogin(t *testing.T, signer fleetSigner) *login {
 
 func (l *login) environment() []string {
 	return append(os.Environ(), "XDG_CONFIG_HOME="+filepath.Dir(l.root), "SSHGATE_SIGNER_SOCK="+l.signer.socketPath(),
-		"SSHGATE_GATE_BIN="+fleetProgram(l.t, "", "gate"), "SSHGATE_EXECUTOR_SOCK="+filepath.Join(l.root, "none"))
+		"SSHGATE_GATE_BIN="+fleetProgram(l.t, "", "gate"), "SSHGATE_EXECUTOR_SOCK="+l.jobs)
 }
 
 func (l *login) servers() *registry.Servers {

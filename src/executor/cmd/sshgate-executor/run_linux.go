@@ -56,7 +56,7 @@ func run(ctx context.Context) error {
 		socket = "/run/sshgatesigner/sock"
 	}
 	signer := &sign.ApprovalClient{SocketPath: socket}
-	sshClient := &gatessh.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: sshTimeout}
+	sshClient := &gatessh.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: sshTimeout, Lease: signer.ReadLease}
 	service, err := executor.NewService(executor.Config{Store: store, Servers: servers, StagedGatePath: gatePath, Signer: signer})
 	if err != nil {
 		return err

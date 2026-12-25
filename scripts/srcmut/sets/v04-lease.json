@@ -1,0 +1,520 @@
+[
+  {
+    "id": "P-LEASE-GATE",
+    "name": "lease-read-only-path-unchecked",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "// Tier-1 read-only: unsigned read, never revealed.\n\t\t\treturn execRead(audit, raw, \"unsigned\",",
+    "new": "// Tier-1 read-only: unsigned read, never revealed.\n\t\t\treturn execRead(audit, raw, \"none\",",
+    "red": [
+      {
+        "test": "TestWhatNeedsALease/read-only",
+        "markers": [
+          "read-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestWhatNeedsALease/writable"
+    ]
+  },
+  {
+    "id": "P-LEASE-GATE",
+    "name": "lease-writable-path-unchecked",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "if !signed {\n\t\t\treturn execRead(audit, raw, \"unsigned\",",
+    "new": "if !signed {\n\t\t\treturn execRead(audit, raw, \"none\",",
+    "red": [
+      {
+        "test": "TestWhatNeedsALease/writable",
+        "markers": [
+          "read-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestWhatNeedsALease/read-only"
+    ]
+  },
+  {
+    "id": "P-LEASE-GATE",
+    "name": "lease-envelope-unchecked",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/envelope.go",
+    "old": "return execRead(audit, env.cmd, \"unsigned\",",
+    "new": "return execRead(audit, env.cmd, \"none\",",
+    "red": [
+      {
+        "test": "TestWhatNeedsALease/read-only",
+        "markers": [
+          "read-not-refused"
+        ]
+      },
+      {
+        "test": "TestWhatNeedsALease/writable",
+        "markers": [
+          "read-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeasePubFile/absent"
+    ]
+  },
+  {
+    "id": "P-LEASE-GATE",
+    "name": "lease-damaged-file-as-absent",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/lease.go",
+    "old": "return errors.New(sigwire.GateDenyLeaseFile)",
+    "new": "return nil",
+    "red": [
+      {
+        "test": "TestLeasePubFile/text",
+        "markers": [
+          "read-not-refused"
+        ]
+      },
+      {
+        "test": "TestLeasePubFile/others_can_write",
+        "markers": [
+          "read-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeasePubFile/absent"
+    ]
+  },
+  {
+    "id": "P-LEASE-GATE",
+    "name": "lease-no-end-at-exp",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/main.go",
+    "old": "if !plan.lease.end.IsZero() {",
+    "new": "if false && !plan.lease.end.IsZero() {",
+    "red": [
+      {
+        "test": "TestReadEndsWithItsLease/not_jailed/stat_x",
+        "markers": [
+          "read-outlives-its-lease"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeasePubFile/absent"
+    ]
+  },
+  {
+    "id": "P-LEASE-GATE",
+    "name": "lease-background-process-outlives-it",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/executor.go",
+    "old": "if _, hasDeadline := ctx.Deadline(); hasDeadline {",
+    "new": "if _, hasDeadline := ctx.Deadline(); false && hasDeadline {",
+    "red": [
+      {
+        "test": "TestReadEndsWithItsLease/not_jailed/stat_x_&_true",
+        "markers": [
+          "read-outlives-its-lease"
+        ]
+      }
+    ],
+    "green": [
+      "TestReadEndsWithItsLease/not_jailed/stat_x"
+    ]
+  },
+  {
+    "id": "P-LEASE-CUT",
+    "name": "lease-cut-ignored",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/lease.go",
+    "old": "if lease.IssuedAt <= latestCut(lease.Cut, now) {",
+    "new": "if lease.IssuedAt <= latestCut(lease.Cut, now) && false {",
+    "red": [
+      {
+        "test": "TestLeaseCut/ends_older_leases_for_good",
+        "markers": [
+          "read-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseCut/a_refused_lease_brings_no_cut"
+    ]
+  },
+  {
+    "id": "P-LEASE-CUT",
+    "name": "lease-cut-not-kept",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/lease.go",
+    "old": "_ = replaceFile(path, []byte(strconv.FormatInt(cut, 10)+\"\\n\"), 0o600)\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestLeaseCut/damaged_file",
+        "markers": [
+          "read-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseCut/a_refused_lease_brings_no_cut"
+    ]
+  },
+  {
+    "id": "P-LEASE-CUT",
+    "name": "lease-newer-cut-not-taken",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/lease.go",
+    "old": " && kept >= cut && kept",
+    "new": " && kept",
+    "red": [
+      {
+        "test": "TestLeaseCut/ends_older_leases_for_good",
+        "markers": [
+          "lease-cut-lost"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseCut/a_refused_lease_brings_no_cut"
+    ]
+  },
+  {
+    "id": "P-LEASE-CUT",
+    "name": "lease-far-ahead-cut-counts",
+    "package": "./src/gate/cmd/sshgate-gate",
+    "file": "src/gate/cmd/sshgate-gate/lease.go",
+    "old": " && kept <= now.Add(sigwire.MaxLeaseSkew).Unix()",
+    "new": "",
+    "red": [
+      {
+        "test": "TestLeaseCut/damaged_file",
+        "markers": [
+          "good-lease-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseCut/ends_older_leases_for_good"
+    ]
+  },
+  {
+    "id": "P-LEASE-WIRE",
+    "name": "lease-any-signer-key",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/lease.go",
+    "old": "if !slices.ContainsFunc(keys,",
+    "new": "if false && !slices.ContainsFunc(keys,",
+    "red": [
+      {
+        "test": "TestLeaseRefusals/other_signer_key",
+        "markers": [
+          "lease-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseRefusals/other_host"
+    ]
+  },
+  {
+    "id": "P-LEASE-WIRE",
+    "name": "lease-any-holder",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/lease.go",
+    "old": "case !ed25519.Verify(l.Pub,",
+    "new": "case false && !ed25519.Verify(l.Pub,",
+    "red": [
+      {
+        "test": "TestLeaseRefusals/other_command",
+        "markers": [
+          "lease-not-refused"
+        ]
+      },
+      {
+        "test": "TestLeaseRefusals/other_holder_key",
+        "markers": [
+          "lease-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseRefusals/other_host"
+    ]
+  },
+  {
+    "id": "P-LEASE-WIRE",
+    "name": "lease-any-host",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/lease.go",
+    "old": "case !slices.Contains(hosts, l.Host):",
+    "new": "case false:",
+    "red": [
+      {
+        "test": "TestLeaseRefusals/other_host",
+        "markers": [
+          "lease-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseRefusals/other_account"
+    ]
+  },
+  {
+    "id": "P-LEASE-WIRE",
+    "name": "lease-any-account",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/lease.go",
+    "old": "case l.User != account:",
+    "new": "case false:",
+    "red": [
+      {
+        "test": "TestLeaseRefusals/other_account",
+        "markers": [
+          "lease-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseRefusals/other_host"
+    ]
+  },
+  {
+    "id": "P-LEASE-WIRE",
+    "name": "lease-good-after-exp",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/lease.go",
+    "old": ", seconds >= l.Exp:",
+    "new": ":",
+    "red": [
+      {
+        "test": "TestLeaseClock",
+        "markers": [
+          "lease-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseRefusals/other_host"
+    ]
+  },
+  {
+    "id": "P-LEASE-WIRE",
+    "name": "lease-longer-than-900-seconds",
+    "package": "./src/sigwire",
+    "file": "src/sigwire/lease.go",
+    "old": " && l.Exp-l.IssuedAt <= int64(MaxLeaseLife/time.Second)",
+    "new": "",
+    "red": [
+      {
+        "test": "TestLeaseRefusals/901_seconds",
+        "markers": [
+          "lease-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseRefusals/ends_as_it_starts"
+    ]
+  },
+  {
+    "id": "P-LEASE-SIGNER",
+    "name": "lease-stop-ignored",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/read_lease.go",
+    "old": "if _, stopped := r.Stopped(); stopped {\n\t\treturn \"\", false, ap.RefuseReadsStopped()",
+    "new": "if _, stopped := r.Stopped(); false && stopped {\n\t\treturn \"\", false, ap.RefuseReadsStopped()",
+    "red": [
+      {
+        "test": "TestReadLeaseRefusals/reads_stopped",
+        "markers": [
+          "approval-request-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestReadLeaseRefusals/account_not_listed"
+    ]
+  },
+  {
+    "id": "P-LEASE-SIGNER",
+    "name": "lease-unlisted-server",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/read_lease.go",
+    "old": "if name == \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestReadLeaseRefusals/account_not_listed",
+        "markers": [
+          "approval-request-not-refused"
+        ]
+      },
+      {
+        "test": "TestReadLeaseRefusals/host_key_not_listed",
+        "markers": [
+          "approval-request-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestReadLeaseRefusals/reads_stopped"
+    ]
+  },
+  {
+    "id": "P-LEASE-SIGNER",
+    "name": "lease-left-without-the-cut",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/read_lease.go",
+    "old": "Cut: lastRevoke}",
+    "new": "Cut: 0}",
+    "red": [
+      {
+        "test": "TestHostedReadLeaseAfterARevoke",
+        "markers": [
+          "read-lease-cut"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevokedMachineBehindAForwarder"
+    ]
+  },
+  {
+    "id": "P-LEASE-SIGNER",
+    "name": "lease-revoked-while-asking",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/approvals_v2_handlers.go",
+    "old": "if err := s.recheckCaller(ctx); err != nil {\n\t\treturn nil, err\n\t}\n\tlist, _, err :=",
+    "new": "if err := s.recheckCaller(ctx); false {\n\t\treturn nil, err\n\t}\n\tlist, _, err :=",
+    "red": [
+      {
+        "test": "TestHostedReadLeaseAfterARevoke",
+        "markers": [
+          "revoked-machine-reads"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevokedMachineBehindAForwarder"
+    ]
+  },
+  {
+    "id": "P-LEASE-SIGNER",
+    "name": "lease-revoke-forgets-the-wait",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "now = now.Add(time.Since(asked))\n\t\tif check != nil {",
+    "new": "_ = asked\n\t\tif check != nil {",
+    "red": [
+      {
+        "test": "TestRevokeAndRotateCountTheWaitForTheLock/revoke",
+        "markers": [
+          "read-lease-cut: at 1800000000, <nil>; want at least 1 s after 1800000000"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevokeAndRotateCountTheWaitForTheLock/rotate"
+    ]
+  },
+  {
+    "id": "P-LEASE-SIGNER",
+    "name": "lease-rotate-forgets-the-wait",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "now = now.Add(time.Since(asked)) // as in RevokeMachineClient",
+    "new": "_ = asked",
+    "red": [
+      {
+        "test": "TestRevokeAndRotateCountTheWaitForTheLock/rotate",
+        "markers": [
+          "read-lease-cut: at 1800000000, <nil>; want at least 1 s after 1800000000"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevokeAndRotateCountTheWaitForTheLock/revoke"
+    ]
+  },
+  {
+    "id": "P-LEASE-SIGNER",
+    "name": "lease-new-key-cuts-nothing",
+    "package": "./pkg/signerkit/sqlitestore",
+    "file": "pkg/signerkit/sqlitestore/machine_clients.go",
+    "old": "\n\t\tUNION ALL SELECT token_at FROM machine_clients WHERE token_at > created_at)",
+    "new": ")",
+    "red": [
+      {
+        "test": "TestLastClientRevokeCountsNewKeys",
+        "markers": [
+          "read-lease-cut: after a new key: 0; want 1800000060"
+        ]
+      }
+    ],
+    "green": [
+      "TestRevokeAndRotateCountTheWaitForTheLock/revoke"
+    ]
+  },
+  {
+    "id": "P-LEASE-CLIENT",
+    "name": "lease-one-lease-for-two-accounts",
+    "package": "./src/mcp/ssh",
+    "file": "src/mcp/ssh/lease.go",
+    "old": "c.leases.LoadOrStore(server, ",
+    "new": "c.leases.LoadOrStore(leaseAccount{addr: server.addr, hostKey: server.hostKey}, ",
+    "red": [
+      {
+        "test": "TestLeaseIsKeptPerServer",
+        "markers": [
+          "lease-traffic"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseWaitEndsWithTheCaller"
+    ]
+  },
+  {
+    "id": "P-LEASE-CLIENT",
+    "name": "lease-each-read-waits-for-a-silent-signer",
+    "package": "./src/mcp/ssh",
+    "file": "src/mcp/ssh/lease.go",
+    "old": "if a.noAnswer != nil && a.noAnswerAt > came {",
+    "new": "if false && a.noAnswer != nil && a.noAnswerAt > came {",
+    "red": [
+      {
+        "test": "TestLeaseHangingSignerFailsWaitingReadsOnce",
+        "markers": [
+          "lease-traffic"
+        ]
+      }
+    ],
+    "green": [
+      "TestLeaseWaitEndsWithTheCaller"
+    ]
+  },
+  {
+    "id": "P-LEASE-EXECUTOR",
+    "name": "lease-executor-asks-for-none",
+    "package": "./src/executor/cmd/sshgate-executor",
+    "file": "src/executor/cmd/sshgate-executor/run_linux.go",
+    "old": ", Lease: signer.ReadLease}",
+    "new": "}",
+    "red": [
+      {
+        "test": "TestExecutorProcessRunsJobsToFinal",
+        "markers": [
+          "executor-asks-for-no-lease"
+        ]
+      }
+    ],
+    "green": [
+      "TestMainFailureExit"
+    ]
+  }
+]
