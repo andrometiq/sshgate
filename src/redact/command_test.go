@@ -63,6 +63,11 @@ func TestRedactCommand(t *testing.T) {
 		if got := masked(tc.Command, shown.Spans); err != nil || got != tc.Shown {
 			t.Errorf("%q\nshown %q\nwant  %q (%v)", tc.Command, got, tc.Shown, err)
 		}
+		// A card without advice for an everyday command helps nobody.
+		result, _ := redact.RedactSpans(tc.Command, [32]byte{1}, combined())
+		if _, err := redact.ProviderSpans(tc.Command, result.Spans); err != nil {
+			t.Errorf("no advice for %q: %v", tc.Command, err)
+		}
 	}
 }
 
