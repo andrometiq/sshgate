@@ -408,7 +408,11 @@ func (p *shellParser) redirect(both bool) {
 	case !target.live:
 		ok = target.text == "/dev/null" || target.text == "/dev/stdout" || target.text == "/dev/stderr"
 	}
-	if !ok {
+	switch {
+	case ok:
+	case op == '<' && !dup:
+		p.refuse("redirect", "<")
+	default:
 		p.refuse("redirect", "")
 	}
 }

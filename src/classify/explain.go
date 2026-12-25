@@ -30,8 +30,14 @@ func (r Reason) String() string {
 	case "substitution":
 		return "command/process substitution ($(...) or backticks) is opaque and always needs approval"
 	case "redirect":
+		if r.Head == "<" {
+			return "the file behind `<` must be a plain path: no variable but $HOME and the like, no pattern, no network path"
+		}
 		return "writes to a file (redirect >). If you meant a read, drop the redirect or send it to /dev/null / a pipe"
 	case "syntax":
+		if r.Head == "\\" {
+			return "a backslash right behind a letter or sign that is not ASCII always needs approval, even in quotes; put something between them"
+		}
 		return fmt.Sprintf("the shell syntax `%s` is not read here and always needs approval; quote it if it is plain text, or write the command without it", r.Head)
 	case "sudo":
 		return "sudo always requires approval"

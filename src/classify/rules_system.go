@@ -267,7 +267,7 @@ var systemctlOptions = options{
 	flags:  "alqr",
 	values: "Pnopt",
 	long: "after all before failed full legend no-ask-password no-legend no-pager plain quiet recursive reverse show-types " +
-		"system user value with-dependencies",
+		"system user value wait with-dependencies",
 	longValues: "lines output property root state timestamp type",
 }
 

@@ -68,8 +68,10 @@ func curlRule(args []string) Kind {
 			if file, isFile := strings.CutPrefix(v, "@"); isFile {
 				ok = !isFedPath(file)
 			}
-		case "url", "x", "proxy":
+		case "url":
 			ok = isWebURL(v)
+		case "x", "proxy":
+			ok = v == "" || isWebURL(v)
 		}
 		if !ok || hasLineBreak(v) {
 			return KindWrite
