@@ -212,10 +212,13 @@ func TestAICheckShowsNoWordOfTheAI(t *testing.T) {
 			t.Fatalf("MUTATION-EFFECT words-of-the-ai-shown: %s", got.all)
 		}
 	})
-	item := awaitOne(t, ackJob(), ap.Summary{ApprovalStatus: ap.ApprovalPending, GrantCheck: words}, nil)
-	if raw, _ := json.Marshal(item); strings.Contains(string(raw), "downloads") {
-		t.Fatalf("await_approvals: %s", raw)
-	}
+	t.Run("await_approvals", func(t *testing.T) {
+		t.Parallel()
+		item := awaitOne(t, ackJob(), ap.Summary{ApprovalStatus: ap.ApprovalPending, GrantCheck: words}, nil)
+		if raw, _ := json.Marshal(item); strings.Contains(string(raw), "downloads") {
+			t.Fatalf("await_approvals: %s", raw)
+		}
+	})
 }
 
 func ackJob() *executorwire.Job {

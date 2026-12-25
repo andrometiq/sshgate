@@ -262,7 +262,7 @@
       }
     ],
     "green": [
-      "TestRequestGrant_StandingGrantPayload"
+      "TestRequestGrant_StandingGrantPayload/commands"
     ]
   },
   {
@@ -281,7 +281,7 @@
       }
     ],
     "green": [
-      "TestRequestGrant_StandingGrantPayload"
+      "TestRequestGrant_StandingGrantPayload/commands"
     ]
   },
   {
@@ -338,7 +338,7 @@
       }
     ],
     "green": [
-      "TestDraftKinds"
+      "TestDraftKinds/write"
     ]
   },
   {
