@@ -249,13 +249,16 @@ and load it. Don't write that file with a command: the card would show the secre
 
 ```
 read -r APP_TOKEN </etc/app/token; export APP_TOKEN; /srv/app/bin/migrate
+read -r P </etc/app/pw; echo "DB_PASSWORD=$P" >>/srv/app/.env
 ```
 
 Only a command of one program may hold a secret itself: in `NAME=value ./program`,
-`--password=value`, `docker --env NAME=value`, `curl -H "Name: value"`,
-`curl -d '{"password":"value"}'`, `https://user:value@host`, or on a line `name: value` of a file
-that you write with `cat >file <<EOF`, with nothing behind the last `EOF`. Not `--password value`,
-not `export`, and not behind `ssh` or `bash -c`. `cd dir &&` may stand in front, and a pipe into
+`--password=value` (no `/` in it), `docker --env NAME=value`, `curl -H "Name: value"`,
+`curl -d '{"password":"value"}'`, `https://user:value@host`, or in a `.env` file of
+only `NAME=value` lines that you write with `cat >.env <<EOF`, with nothing behind the last `EOF`. Any
+other file with a secret in it (YAML, JSON, INI, code) is refused: write it without the secret, and
+put that in with `sed -i "s/PLACEHOLDER/$P/"`, or use `transfer`. Not `--password value`
+(refused, or shown in clear), not `export`, and not behind `ssh` or `bash -c`. `cd dir &&` may stand in front, and a pipe into
 `cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. For more steps use
 `run_batch`. Such a command has no `$`, no unquoted `*`, `?`, `[` or `{`, and no backslash but at
 the end of a line. The value holds only letters, digits and `_-./+=:` (`%` only as in `%2F`). The name must be one of a secret, like
@@ -263,7 +266,8 @@ the end of a line. The value holds only letters, digits and `_-./+=:` (`%` only 
 password with a `!`, `@` or `$` is refused, and so is a private key in a heredoc (use `transfer`).
 
 The refusal says which bytes of which command it is about. If they are no secret, write them
-another way: JSON for `Key=…`, a header in lower case, or ask the user to run the command.
+another way: a blank in place of the `=` (`--secret name`), a header in lower case, or ask the user to
+run the command.
 
 ## Standing grants: a tap-free write window
 

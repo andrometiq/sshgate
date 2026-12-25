@@ -193,7 +193,8 @@ lines omit dates; tagged releases carry ISO dates.
   `$NAME`, is now shown. The path of a transfer can't hide a slash.
   - **What changes for agents:** a secret with other characters or anywhere
     else in a command (`--token value`, `docker -e NAME=value`, `echo password=…`),
-    a private key in a command, and a `$`, a backslash, `;`, `export` or a second program
+    a private key in a command, a file with a secret that is not of plain
+    `NAME=value` lines (YAML, JSON, INI, code), and a `$`, a backslash, `;`, `export` or a second program
     in a command that also holds a secret are refused, and so are a few commands without
     a secret that look like one. The refusal names the bytes. Have the user put
     the secret in a file on the server and load it from there:

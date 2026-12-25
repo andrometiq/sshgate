@@ -35,6 +35,11 @@ func TestLiteralPreviewEscapesBoundsAndFailsClosed(t *testing.T) {
 		t.Fatalf("bounded preview = %q hidden=%d changed=%t ok=%t", preview, hidden, changed, ok)
 	}
 	panicRedactor := func(string, [32]byte, []redact.Rule) (string, bool) { panic("boom") }
+	// A forged marker is no hidden part, and doesn't look like one.
+	forged := "echo '" + redact.MarkerPrefix + "0123]'"
+	if preview, hidden, _, ok := LiteralPreview([]byte(forged), 200, [32]byte{}, rules, redact.RedactString); !ok || hidden != 0 || strings.Contains(preview, redact.MarkerPrefix) {
+		t.Fatalf("forged marker: %q %d %v", preview, hidden, ok)
+	}
 	if preview, _, _, ok := LiteralPreview([]byte("secret"), 20, [32]byte{}, rules, panicRedactor); ok || preview != "" {
 		t.Fatal("redactor panic exposed a preview")
 	}

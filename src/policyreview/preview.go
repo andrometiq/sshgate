@@ -43,10 +43,12 @@ func LiteralPreview(literal []byte, maxBytes int, salt [32]byte, rules []redact.
 		}
 		shown, err := redact.RedactCommand(original, salt, rules)
 		escaped := EscapeBytes([]byte(shown.Redacted))
-		if err != nil || len(escaped) > maxBytes {
+		if err != nil || shown.Redacted != original && len(escaped) > maxBytes {
 			return "", 0, true, false
 		}
-		return escaped, shown.HiddenBytes, true, true
+		if shown.Redacted != original {
+			return escaped, shown.HiddenBytes, true, true
+		}
 	}
 	if escaped := EscapeBytes(literal); len(escaped) <= maxBytes {
 		return escaped, 0, false, true

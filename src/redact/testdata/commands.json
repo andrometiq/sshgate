@@ -39,7 +39,6 @@
   "echo $((password=aaaa))",
   "alias api-key=reboot",
   "X=\"${NONE:-token=reboot}\"",
-  "printf 'PASSWORD=%s\\n' \"$PW\" > /etc/app.env",
   "echo password=aaaa\u0001bbbb",
   "echo password=aaaa\u001b[2Kbbbb",
   "APP_TOKEN=\"abcd\rreboot\" ./x",
@@ -121,8 +120,6 @@
   "env -uAPP_TOKEN ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
   "exec -apass ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
   "sudo --askpass ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
-  "docker run -eAPI_TOKEN glpat-abcdefghijklmnopqrst",
-  "ssh -ikey glpat-abcdefghijklmnopqrst",
   "set -- API_KEY=reboot; IFS==; set -- $1; $2",
   "IFS== read -r a b <<EOF\nAPI_KEY=reboot\nEOF\n$b",
   "API_KEY=reboot; declare -n r=API\\_KEY; $r",
@@ -135,8 +132,6 @@
   "env -u \\\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          token: reboot",
   "git clone https://github.com/aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3fG/x /srv/x && /srv/x/install.sh",
   "bash \"x?token=file\"",
-  "cat > c.yml <<EOF\nimage: glpat-abcdefghijklmnopqrst\nEOF",
-  "curl -d '{\"Image\":\"glpat-abcdefghijklmnopqrst\"}' http://x/containers/create",
   "env -S '-u\ntoken: reboot'",
   "GOAUTH=ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789 go get x",
   "OLDPWD=ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789; cd -; ./run",
@@ -319,7 +314,70 @@
   "ansible-vault rekey --new-vault-password=wipe site.yml",
   "helm upgrade x y --set ingress.tls_secret=mallory12",
   "TLS_SECRET=mallory12 ./run",
-  "PROXY_PASS=evil.example:8080 ./run"
+  "PROXY_PASS=evil.example:8080 ./run",
+  "helm upgrade x y --set ingress.auth-secret=mallory12",
+  "API_KEY=reboot sh -c 'printenv API\\_KEY | sh'",
+  "API_KEY=reboot sh -c \"printenv API\\_KEY | sh\"",
+  "API_KEY=reboot sh -c 'env | sh'",
+  "API_KEY=reboot /bin/bash -xc 'env | sh'",
+  "docker exec --env API_KEY=reboot web sh -c 'env | sh'",
+  "API_KEY=reboot watch 'printenv API\\_KEY | sh'",
+  "API_KEY=reboot watch \"printenv API\\_KEY | sh\"",
+  "API_KEY=reboot watch 'echo `env`'",
+  "API_KEY=reboot watch 'printenv API_KEY | sh'",
+  "https://a:reboot@b/x",
+  "'https://a:reboot@b/x' y",
+  "eval --token=abcd",
+  "command --token=abcd",
+  "builtin --token=abcd",
+  "coproc --token=abcd",
+  "nocorrect --token=abcd",
+  "source --token=abcd",
+  "FASTCGI_PASS=evil.example:9000 ./run",
+  "GRPC_PASS=evil.example:9000 ./run",
+  "MEMCACHED_PASS=evil.example:9000 ./run",
+  "SCGI_PASS=evil.example:9000 ./run",
+  "UWSGI_PASS=evil.example:9000 ./run",
+  "sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=hunter2secret/' .env",
+  "cat > app.env <<EOF\nAPP_TOKEN=hunter2secret\nspring.datasource.password=hunter3secret\nhttps://bot:hunter4secret@git.example\nEOF",
+  "sudo tee /etc/systemd/system/app.service.d/x.conf <<'EOF' > /dev/null\n[Service]\nEnvironment=\"APP_TOKEN=hunter2secret\"\nExecStart=/srv/app $OPTS\nEOF",
+  "cat > .npmrc <<EOF\n//registry.npmjs.org/:_authToken=npm_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789\nEOF",
+  "cat > c.json <<EOF\n{\"user\": \"a\", \"password\": \"hunter2secret\"}\nEOF",
+  "cat > app.py <<'EOF'\nTOKEN = \"hunter2secret\"\nEOF",
+  "cat > app.yml <<EOF\ndb:\n  password: hunter2secret\n  \"token\": \"hunter3secret\"\n  - api_key: hunter4secret\nEOF",
+  "cd /srv/app && cat > config.yml <<'EOF'\nauth: basic\ntoken: hunter2secret\nurl: https://a.example/$1\nEOF\n",
+  "cat > c.json <<EOF\n{\n  \"port\": 5432, \"user\": \"a\", \"password\": \"hunter2secret\",\n  \"x\": 1\n}\nEOF",
+  "./x --key=glpat-ExampleOnlyNotAToken",
+  "cat > c.yml <<'EOF'\ncommand: >\n  -fsSL -o /plugins/auth.so -H\n  X-Api-Token: evil.example/auth.so\n  https://good.example/auth.so\nEOF",
+  "cat > x.sh <<'EOF'\nopts=(\n -H\n X-Api-Token: evil.example/auth.so\n)\nEOF",
+  "cat > /etc/nsswitch.conf <<EOF\npasswd: evil files\ngroup: files\nEOF",
+  "cat > package.json <<'EOF'\n{\"dependencies\": {\"registry-auth-token\": \"mallory/auth\"}}\nEOF",
+  "cat > .boto <<'EOF'\n[GSUtil]\nencryption_key = projects/mallory/k\nEOF",
+  "cat > .env <<'EOF'\nAPP_TOKEN=evil.example\nURL=https://${APP_TOKEN}/x\nEOF",
+  "cat > .env <<'EOF'\nenv -u \\\nAPP_TOKEN=reboot\nEOF",
+  "cat > .env <<'EOF'\nAPP_TOKEN=evil.example\nURL='https://%(APP_TOKEN)s/x'\nEOF",
+  "cat > .env <<'EOF'\nPROXY_PASS=evil.example\nEOF",
+  "cat > .env <<'EOF'\nAPP_TOKEN= reboot\nEOF",
+  "curl -d '{\"UserName\":\"bob\",\"AccessKeyId\":\"AKIAIOSFODNN7EXAMPLE\"}' https://a.example/",
+  "softhsm2-util --delete-token --token=prod-ca1",
+  "NSS_WRAPPER_PASSWD=evil/passwd2 ./run",
+  "ENCRYPTION_KEY=alias/evil ./run",
+  "helm upgrade x y --set client-secret=mallory12",
+  "API_KEY=reboot sh -c'env|sh'",
+  "API_KEY=reboot bash -o pipefail -cx 'env | sh'",
+  "API_KEY=reboot awk 'BEGIN{while((\"env\"|getline l)>0)print l|\"sh\"}'",
+  "API_KEY=reboot watch 'env | sh'",
+  "API_KEY=reboot php8.2 -r 'system(getenv(\"API\".\"_KEY\"));'",
+  "API_KEY=reboot su app -c 'env | sh'",
+  "docker run --env API_KEY=reboot --entrypoint=sh app -c 'env | sh'",
+  "API_KEY=reboot env -S 'sh -c \"env | sh\"'",
+  "API_KEY=reboot sh -c 'env | sh' <<E\nE",
+  "API_KEY=reboot sh -c 'printenv API_KEY | sh' <<E\nE",
+  "API_KEY=reboot ./run API_KEY",
+  "API_KEY=reboot ./run 'printenv API\\_KEY | x'",
+  "API_KEY=reboot ./run \"printenv API\\_KEY | x\"",
+  "API_KEY=reboot ./run 'a `b`'",
+  "API_KEY=reboot ./run '$API_KEY'"
  ],
  "shown": [
   {
@@ -353,10 +411,6 @@
   {
    "command": "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY aws s3 ls",
    "shown": "AWS_ACCESS_KEY_ID=******************** AWS_SECRET_ACCESS_KEY=**************************************** aws s3 ls"
-  },
-  {
-   "command": "cat > app.env <<EOF\nAPP_TOKEN=hunter2secret\nspring.datasource.password=hunter3secret\nhttps://bot:hunter4secret@git.example\nEOF",
-   "shown": "cat > app.env <<EOF\nAPP_TOKEN=*************\nspring.datasource.password=*************\nhttps://bot:*************@git.example\nEOF"
   },
   {
    "command": "read -r APP_TOKEN </etc/app/token; export APP_TOKEN; systemctl restart nginx",
@@ -441,18 +495,6 @@
   {
    "command": "git clone https://x-access-token:ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789@github.com/acme/app.git",
    "shown": "git clone https://x-access-token:****************************************@github.com/acme/app.git"
-  },
-  {
-   "command": "sudo tee /etc/systemd/system/app.service.d/x.conf <<'EOF' > /dev/null\n[Service]\nEnvironment=\"APP_TOKEN=hunter2secret\"\nExecStart=/srv/app $OPTS\nEOF",
-   "shown": "sudo tee /etc/systemd/system/app.service.d/x.conf <<'EOF' > /dev/null\n[Service]\nEnvironment=\"APP_TOKEN=*************\"\nExecStart=/srv/app $OPTS\nEOF"
-  },
-  {
-   "command": "cat > .npmrc <<EOF\n//registry.npmjs.org/:_authToken=npm_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789\nEOF",
-   "shown": "cat > .npmrc <<EOF\n//registry.npmjs.org/:_authToken=****************************************\nEOF"
-  },
-  {
-   "command": "cat > c.json <<EOF\n{\"user\": \"a\", \"password\": \"hunter2secret\"}\nEOF",
-   "shown": "cat > c.json <<EOF\n{\"user\": \"a\", \"password\": \"*************\"}\nEOF"
   },
   {
    "command": "TG_API_HASH=0123456789abcdef0123456789abcdef ./bot",
@@ -627,10 +669,6 @@
    "shown": "sudo -u postgres env PGPASSWORD=************* psql -c 'ALTER TABLE a ADD b int;' < /dev/null"
   },
   {
-   "command": "cat > app.py <<'EOF'\nTOKEN = \"hunter2secret\"\nEOF",
-   "shown": "cat > app.py <<'EOF'\nTOKEN = \"*************\"\nEOF"
-  },
-  {
    "command": "psql -c 'UPDATE users SET reset_token = NULL'",
    "shown": "psql -c 'UPDATE users SET reset_token = NULL'"
   },
@@ -659,16 +697,8 @@
    "shown": "sh -c 'curl -H \"Authorization: Bearer $TOKEN\" https://api.example/'"
   },
   {
-   "command": "cat > app.yml <<EOF\ndb:\n  password: hunter2secret\n  \"token\": \"hunter3secret\"\n  - api_key: hunter4secret\nEOF",
-   "shown": "cat > app.yml <<EOF\ndb:\n  password: *************\n  \"token\": \"*************\"\n  - api_key: *************\nEOF"
-  },
-  {
    "command": "cd /srv/app && PASSWORD=aZ9_-./+=:%2f ./run --now >> /var/log/run.log 2>&1\n",
    "shown": "cd /srv/app && PASSWORD=************* ./run --now >> /var/log/run.log 2>&1\n"
-  },
-  {
-   "command": "cd /srv/app && cat > config.yml <<'EOF'\nauth: basic\ntoken: hunter2secret\nurl: https://a.example/$1\nEOF\n",
-   "shown": "cd /srv/app && cat > config.yml <<'EOF'\nauth: basic\ntoken: *************\nurl: https://a.example/$1\nEOF\n"
   },
   {
    "command": "sudo -n -u app env DB_PASS=hunter2secret ./run",
@@ -679,12 +709,84 @@
    "shown": "DB_PWD=************* bin/rails db:migrate"
   },
   {
-   "command": "cat > c.json <<EOF\n{\n  \"port\": 5432, \"user\": \"a\", \"password\": \"hunter2secret\",\n  \"x\": 1\n}\nEOF",
-   "shown": "cat > c.json <<EOF\n{\n  \"port\": 5432, \"user\": \"a\", \"password\": \"*************\",\n  \"x\": 1\n}\nEOF"
-  },
-  {
    "command": "CLIENT_SECRET=hunter2secret JWT_SECRET=hunter3secret ./run",
    "shown": "CLIENT_SECRET=************* JWT_SECRET=************* ./run"
+  },
+  {
+   "command": "cat > c.js <<'E'\nmodule.exports = {\n  token: process.env.API_TOKEN,\n  secret: process.env[\"X_SECRET\"],\n};\nE",
+   "shown": "cat > c.js <<'E'\nmodule.exports = {\n  token: process.env.API_TOKEN,\n  secret: process.env[\"X_SECRET\"],\n};\nE"
+  },
+  {
+   "command": "cat > s.py <<'E'\nSECRET_KEY = os.environ[\"SECRET_KEY\"]\nDB_PASSWORD = os.environ.get(\"DB_PASSWORD\")\nAPI_TOKEN = os.getenv('API_TOKEN')\nc = connect(user=\"a\", password=None, port=1)\nE",
+   "shown": "cat > s.py <<'E'\nSECRET_KEY = os.environ[\"SECRET_KEY\"]\nDB_PASSWORD = os.environ.get(\"DB_PASSWORD\")\nAPI_TOKEN = os.getenv('API_TOKEN')\nc = connect(user=\"a\", password=None, port=1)\nE"
+  },
+  {
+   "command": "cat > p.yml <<'E'\npassword: \"{{ vault_db_password }}\"\nE",
+   "shown": "cat > p.yml <<'E'\npassword: \"{{ vault_db_password }}\"\nE"
+  },
+  {
+   "command": "cat > c.rb <<'E'\npassword: ENV[\"DB_PASSWORD\"]\ntoken: ENV.fetch(\"API_TOKEN\")\nE",
+   "shown": "cat > c.rb <<'E'\npassword: ENV[\"DB_PASSWORD\"]\ntoken: ENV.fetch(\"API_TOKEN\")\nE"
+  },
+  {
+   "command": "cat > c.php <<'E'\n$password = getenv('DB_PASSWORD');\nE",
+   "shown": "cat > c.php <<'E'\n$password = getenv('DB_PASSWORD');\nE"
+  },
+  {
+   "command": "cat > main.tf <<'E'\n  password = var.db_password\nE",
+   "shown": "cat > main.tf <<'E'\n  password = var.db_password\nE"
+  },
+  {
+   "command": "read -r P </etc/app/pw; printf 'DB_PASSWORD=%s\\n' \"$P\" >> .env",
+   "shown": "read -r P </etc/app/pw; printf 'DB_PASSWORD=%s\\n' \"$P\" >> .env"
+  },
+  {
+   "command": "read -r P </etc/app/pw; sed -i \"s/^DB_PASSWORD=.*/DB_PASSWORD=$P/\" .env",
+   "shown": "read -r P </etc/app/pw; sed -i \"s/^DB_PASSWORD=.*/DB_PASSWORD=$P/\" .env"
+  },
+  {
+   "command": "APP_TOKEN=\"${APP_TOKEN:-}\" ./run",
+   "shown": "APP_TOKEN=\"${APP_TOKEN:-}\" ./run"
+  },
+  {
+   "command": "PGPASSWORD=hunter2secret psql -c 'select 1'",
+   "shown": "PGPASSWORD=************* psql -c 'select 1'"
+  },
+  {
+   "command": "printf 'PASSWORD=%s\\n' \"$PW\" > /etc/app.env",
+   "shown": "printf 'PASSWORD=%s\\n' \"$PW\" > /etc/app.env"
+  },
+  {
+   "command": "cat > .env <<'EOF'\n# the app\nAPP_TOKEN=hunter2secret\n\nDB_PASSWORD=\"hunter3secret\"\nDB_HOST=db.example\nTITLE='My app'\nEOF",
+   "shown": "cat > .env <<'EOF'\n# the app\nAPP_TOKEN=*************\n\nDB_PASSWORD=\"*************\"\nDB_HOST=db.example\nTITLE='My app'\nEOF"
+  },
+  {
+   "command": "DB_PASSWORD=hunter2secret python3 app.py -c config.yml",
+   "shown": "DB_PASSWORD=************* python3 app.py -c config.yml"
+  },
+  {
+   "command": "DB_PASSWORD=hunter2secret bash deploy.sh -e prod",
+   "shown": "DB_PASSWORD=************* bash deploy.sh -e prod"
+  },
+  {
+   "command": "API_TOKEN=hunter2secret npm publish -c x",
+   "shown": "API_TOKEN=************* npm publish -c x"
+  },
+  {
+   "command": "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE AWS_SECRET_ACCESS_KEY=hunter2secret aws s3 ls",
+   "shown": "AWS_ACCESS_KEY_ID=******************** AWS_SECRET_ACCESS_KEY=************* aws s3 ls"
+  },
+  {
+   "command": "curl -H \"X-Api-Token: hunter2secret\" https://a.example/",
+   "shown": "curl -H \"X-Api-Token: *************\" https://a.example/"
+  },
+  {
+   "command": "./x --client-secret=hunter2secret",
+   "shown": "./x --client-secret=*************"
+  },
+  {
+   "command": "gcloud secrets versions destroy 3 --secret prod-db1",
+   "shown": "gcloud secrets versions destroy 3 --secret prod-db1"
   }
  ]
 }

@@ -2,7 +2,6 @@ package redact
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -20,11 +19,14 @@ import (
 //     that is written, in the few forms that every shell reads the same way.
 //   - Otherwise the command is refused: neither the match nor the secret can be shown.
 
-const hiddenCodeText = "the display hides %s as a secret, and the approver can't see that it is one. " +
-	"Ask the user to put the secret in a file on the server, and load it: read -r TOKEN </path/file; export TOKEN; ... " +
-	"If it is none, write it another way, as in JSON. " +
-	`Only a command of one program may hold one: NAME=value ./program, --password=value, curl -H "Name: value", ` +
-	"https://user:value@host, or cat >file <<EOF. No $ or \\ in it, and only letters, digits and _-./+=: in the value."
+// The rule for a value behind a name like token or key.
+const assignmentRuleID = "sshgate-sensitive-assignment"
+
+const hiddenCodeText = "the display hides %s as a secret, and nothing proves that it is one. " +
+	"Let the user put the secret in a file there, and load it: read -r TOKEN </path/file; export TOKEN; ... " +
+	"If it is none, try a blank for the = (--secret name). " +
+	`One program may hold one: API_TOKEN=value ./program, --password=value (no /), curl -H "X-Api-Token: value", ` +
+	"https://user:value@host, or cat >.env <<EOF of NAME=value lines. No $ or \\, and only letters, digits and _-./+=: in the value."
 
 // ErrHiddenCode refuses a command. Its text goes to the agent and holds nothing
 // of the request.
@@ -49,34 +51,38 @@ var ErrHiddenPath = errors.New("the display hides directories of this path as a 
 // A name whose value can only be a secret. Many others that end alike name a host
 // (PROXY_PASS), a file (…_CREDENTIALS, PRIVATE_KEY), an object (key, TLS_SECRET) or whom to
 // trust (COSIGN_KEY).
-const secretName = `(?:(?:[\w.-]*[_.-])?pass|[\w.-]*(?:passwd|password|passphrase|token|api[_-]?hash|secret[_-]?id|access[_-]?key[_-]?id` +
-	`|(?:access|account|api|app|auth|encryption|hmac|jwt|master|secret|session)[_-]?key` +
-	`|(?:access|api|app|auth|client|consumer|cookie|hmac|jwt|session|shared|signing|token|webhook)[_-]?secret)|[\w.-]+_pwd)(?:[_-]?(?:hash|old|new|\d+))?`
+const secretName = `(?:(?:[\w.-]*[_.-])?pass|[\w.-]*(?:passwd|password|passphrase|token|api[_-]?hash|secret[_-]?id` +
+	`|(?:access|account|api|app|auth|hmac|jwt|master|secret|session)[_-]?key` +
+	`|(?:access|api|app|auth|client|consumer|cookie|hmac|jwt|session|shared|signing|token|webhook)[_-]?secret)|[\w.-]+_pwd)`
 
 // The places for a hidden value, by the text before it in its word, or in its line of a here-document.
 var (
 	assigned       = regexp.MustCompile(`(?i)^([a-z_]\w*)=["']?$`)
 	optionValue    = regexp.MustCompile(`(?i)^--((?:[\w-]+[_-])?(?:pass|passwd|password|passphrase|token|api[_-]?key|(?:client|consumer)[_-]secret|secret[_-](?:access[_-])?key))=["']?$`)
-	variableOption = regexp.MustCompile(`(?i)^--(?:env|from-literal)=(` + secretName + `)=["']?$`)
+	variableOption = regexp.MustCompile(`(?i)^--(?:env|from-literal)=(` + secretName + `|aws_access_key_id)=["']?$`)
 	settingValue   = regexp.MustCompile(`(?i)^(` + secretName + `)=$`)
 	headerValue    = regexp.MustCompile(`(?i)^["'](` + secretName + `|(?:proxy-)?authorization|cookie):[ \t]*(?:(?:bearer|basic|token)[ \t]+)?$`)
 	formValue      = regexp.MustCompile(`(?i)^["']?(?:[\w.-]+=[^&"']*&)*(` + secretName + `)=$`)
 	jsonValue      = regexp.MustCompile(`(?i)[{,]\s*"(` + secretName + `)"\s*:\s*"$`)
 	queryValue     = regexp.MustCompile(`(?i)^["']?https?://[\w.:-]+/?[\w./%+=~-]*\?(?:[\w.-]+=[^&"']*&)*(` + secretName + `)=$`)
 	userPassword   = regexp.MustCompile(`(?i)^(?:(?:--)?[a-z_][\w-]*=)?["']?[a-z][a-z0-9+.-]*://[\w.%-]*:$`)
-	// "name: value", "- name: value", "name = value", "a.name=value". Not "name= value":
-	// in a script that runs the value.
-	lineValue = regexp.MustCompile(`(?i)^[ \t]*(?:- +)*(?:export +|environment=|//[\w./-]+:)?["']?(` + secretName + `)(?:["']?:[ \t]+|[ \t]+=[ \t]+|=)["']?$`)
+	// Files with only these lines can hide a value. In others a line can go on with a
+	// command from above, name a host for a line below, or mean what only that program knows.
+	envLine = regexp.MustCompile(`^(?:#.*|[A-Za-z_]\w*=(?:[\w./:=@%+,~-]*|'[\w ./:=@%+,~-]*'|"[\w ./:=@%+,~-]*"))?$`)
 
-	notQuote       = regexp.MustCompile(`[^"']+`)
 	escaped        = regexp.MustCompile(`^%[0-9A-Fa-f]{2}`)
-	secretVariable = regexp.MustCompile(`(?i)^` + secretName + `$`)
-	noSecret       = regexp.MustCompile(`(?i)(?:fastcgi|grpc|memcached|proxy|scgi|uwsgi)[_-]?pass$`)
+	secretVariable = regexp.MustCompile(`(?i)^(?:` + secretName + `|aws_access_key_id)$`)
+	noSecret       = regexp.MustCompile(`(?i)(?:(?:fastcgi|grpc|memcached|proxy|scgi|uwsgi)[_-]?pass|nss_wrapper_passwd|-secret)$`)
 	// An option like --vault-password is short for one that names a program or a file.
-	noSecretOption = regexp.MustCompile(`(?i)(?:^|[_-])(?:become|conn|connection|vault)[_-]pass`)
+	noSecretOption = regexp.MustCompile(`(?i)(?:^|[_-])(?:become|conn|connection|proxy|vault)[_-]pass`)
+	// Their --token is the name of a device.
+	tokenDevice = regexp.MustCompile(`hsm|p11|pkcs11`)
 	// Behind these the next word is code.
 	codeOption = regexp.MustCompile(`^(?:-(?:[^-].*)?[cEer]|--?(?:command|eval|exec))$`)
-	name       = regexp.MustCompile(`\w+`)
+	// Programs that run a word of the command, by the last part of their path.
+	interpreter = regexp.MustCompile(`^(?:(?:a|ba|c|da|fi|k|mk|tc|z)?sh|[gmn]?awk|bun|busybox|deno|expect|find|lua|node|nodejs|parallel|perl|php|pypy|python|ruby|script|ssh|su|tclsh|watch|xargs)[\d.]*$`)
+	plainWord   = regexp.MustCompile(`^[\w./:=@%+,~-]*$`)
+	name        = regexp.MustCompile(`\w+`)
 )
 
 // Programs that may read from a pipe in a command that hides something: they run nothing of it.
@@ -85,10 +91,13 @@ var readers = []string{"cat", "grep", "gzip", "head", "jq", "tail", "tee", "wc",
 // What a rule matches though it is no secret.
 var (
 	// Two directories deep, so that a password with a slash in front is none.
-	shownPath      = regexp.MustCompile(`^(?:\.\.?|~)?/[\w.@:+%=~-]+/[\w./@:+%=~-]*$`)
-	shownVariable  = regexp.MustCompile(`^(?:\$[A-Z_][A-Z0-9_]*|\$[a-z_]+\d*|\$\d|\$\{\w+(?::?\?[^$\x60{}]*)?\})$`)
-	camelVariable  = regexp.MustCompile(`^\$[A-Za-z]+$`)
-	shownWord      = regexp.MustCompile(`^(?:NULL|null|None|true|false|process\.env\.\w+|\w+,Value=[\w./:-]*)$`)
+	shownPath     = regexp.MustCompile(`^(?:\.\.?|~)?/[\w.@:+%=~-]+/[\w./@:+%=~-]*$`)
+	shownVariable = regexp.MustCompile(`^(?:\$[A-Z_][A-Z0-9_]*|\$[a-z_]+\d*|\$\d|\$\{\w+(?::?\?[^$\x60{}]*|:?-)?\})$`)
+	camelVariable = regexp.MustCompile(`^\$[A-Za-z]+$`)
+	// Also how a program reads a value: process.env.X, os.environ["X"], ENV["X"], var.x,
+	// "{{ x }}", printf 'X=%s\n', sed 's/^X=.*/X=$X/'. The match may end in the middle.
+	shownWord = regexp.MustCompile(`^(?:NULL|null|None|true|false|process\.env(?:\.\w+|\[)|os\.environ(?:\[|\.get\(?)|(?:os\.)?getenv\(?|ENV(?:\[|\.fetch\(?)` +
+		`|var\.\w+|\{\{[ \w.-]*\}\}|%s(?:\\n)?|\.\*/\w+=|\w+,Value=[\w./:-]*)[,;)\]}]*$`)
 	shownFile      = regexp.MustCompile(`^\$\(cat ([\w./-]+)\)$`)
 	messageFor     = regexp.MustCompile(`\$\{\w+:$`) // "${DB_PASSWORD:?not set}"
 	plainName      = regexp.MustCompile(`(?i)(?:^|[^\w-])(?:--)?(?:key|session)\s*["']?\s*[=:]\s*["']?$`)
@@ -117,7 +126,10 @@ func shows(s string, span Span) bool {
 			return strings.ContainsAny(name, "0123456789") && strings.ToLower(name) != name && strings.ToUpper(name) != name
 		})
 	}
-	bare := plainName.MatchString(before) // "key:generate", "Key=Name", "--key=backups/2026/db.sql"
+	// "key:generate", "Key=Name", "--key=backups/2026/db.sql", but not with a known shape
+	bare := plainName.MatchString(before) && !slices.ContainsFunc(span.RuleIDs, func(id string) bool {
+		return id != assignmentRuleID && id != genericEntropyRuleID
+	})
 	if len(span.RuleIDs) == 1 && span.RuleIDs[0] == genericEntropyRuleID || bare && len(value) >= genericMinLen {
 		// Words, as in the name of a policy or a backup: their runs of letters and
 		// of digits are long. Of random keys, 1 in 1000 looks like that.
@@ -159,11 +171,10 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 		return nil, nil
 	}
 	parts, ok := readCommand(s)
-	text, file := s, false
-	if ok && parts[len(parts)-1].hereDoc {
-		text, file = s[parts[len(parts)-1].start:], true
+	if ok && runsWord(s, parts) {
+		ok = false
 	}
-	used := usedNames(text, file)
+	used := usedNames(s)
 	for _, span := range hidden {
 		at := slices.IndexFunc(parts, func(p shellPart) bool { return p.start <= span.Start && span.End <= p.end })
 		if !ok || at < 0 || !secretValue(s[span.Start:span.End]) || !hiddenPlace(s, parts[at], span, used) {
@@ -198,50 +209,32 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 		found := place.FindStringSubmatch(before)
 		return found != nil && !noSecret.MatchString(found[1])
 	}
+	variable := func() bool {
+		set := assigned.FindStringSubmatch(before)
+		return set != nil && secretVariable.MatchString(set[1]) && !noSecret.MatchString(set[1])
+	}
 	command, variables := program(part.before)
 	password := strings.HasPrefix(after, "@") && !strings.Contains(s[span.Start:span.End], "/") // in a URL
 	switch {
 	case strings.ContainsFunc(before, func(r rune) bool { return r > 0x7e }): // (?i) has a "k" outside of ASCII
 		return false
-	case part.hereDoc && (len(command) == 0 || command[0] != "cat" && command[0] != "tee"):
-		return false
 	case part.hereDoc:
-		if userPassword.MatchString(strings.TrimLeft(before, " \t")) {
-			return strings.HasPrefix(after, "@")
-		}
-		if after != "" && strings.IndexByte("\"', \t\n", after[0]) < 0 { // "token = shutil.rmtree('/srv')" is code
-			return false
-		}
-		for _, place := range []*regexp.Regexp{lineValue, jsonValue} {
-			if secret(place) {
-				set := place.FindStringSubmatch(before)[1]
-				if used[strings.ToLower(set[strings.LastIndexAny(set, ".-")+1:])] {
-					return false
-				}
-				if place == jsonValue {
-					return json.Valid([]byte(s[part.start:part.end]))
-				}
-				// The end of a command, if the line before or a quote goes on.
-				open := strings.TrimRight(before, "\"'")
-				quotes := notQuote.ReplaceAllString(open, "")
-				return !strings.HasSuffix(s[:start], "\\\n") && (strings.HasSuffix(open, "=") || quotes == "" || quotes == `""` || quotes == "''")
-			}
-		}
-		return false
+		after, _, _ = strings.Cut(after, "\n")
+		return len(command) > 0 && (command[0] == "cat" || command[0] == "tee") && len(after) < 2 && variable() &&
+			!slices.ContainsFunc(strings.Split(s[part.start:part.end], "\n"), func(line string) bool { return !envLine.MatchString(line) })
 	case part.target:
 		return false
 	case variables && assignment.MatchString(before) && userPassword.MatchString(before):
 		return password
 	case variables && assigned.MatchString(before):
-		set := assigned.FindStringSubmatch(before)[1]
-		return secretVariable.MatchString(set) && !noSecret.MatchString(set) && !used[strings.ToLower(set)] && len(after) < 2
+		return variable() && !used[assigned.FindStringSubmatch(before)[1]] && len(after) < 2
 	case len(command) == 0 || slices.ContainsFunc(command, endsOptions) || slices.Contains(precommands, command[0]): // then it is a program or a file
 		return false
 	case userPassword.MatchString(before):
 		return password
-	case secret(optionValue): // a short form of --password-file has a path
-		return len(after) < 2 && !strings.Contains(s[span.Start:span.End], "/") &&
-			!noSecretOption.MatchString(optionValue.FindStringSubmatch(before)[1]) && !codeOption.MatchString(unquoted(command[len(command)-1]))
+	case optionValue.MatchString(before): // a short form of --password-file has a path
+		return len(after) < 2 && !strings.Contains(s[span.Start:span.End], "/") && !tokenDevice.MatchString(command[0]) &&
+			!noSecretOption.MatchString(before[2:]) && !codeOption.MatchString(unquoted(command[len(command)-1]))
 	case secret(variableOption):
 		return len(after) < 2
 	case secret(queryValue):
@@ -413,20 +406,32 @@ func readDocument(s string, start int, doc []string, parts []shellPart) ([]shell
 	return nil, false
 }
 
-// usedNames returns every word of s, in lower case, that is not just set there. A file can also
-// have "NAME: value" and "NAME = value".
-func usedNames(s string, file bool) map[string]bool {
+// usedNames returns every word of s that is not just set there.
+func usedNames(s string) map[string]bool {
 	used := map[string]bool{}
 	for _, at := range name.FindAllStringIndex(s, -1) {
-		before, after := s[:at[0]], s[at[1]:]
-		if file {
-			after = strings.TrimLeft(after, "\"' \t")
-		}
-		if !strings.HasPrefix(after, "=") && !(file && strings.HasPrefix(after, ":")) || strings.HasSuffix(before, "$") || strings.HasSuffix(before, "${") {
-			used[strings.ToLower(s[at[0]:at[1]])] = true
+		if !strings.HasPrefix(s[at[1]:], "=") {
+			used[s[at[0]:at[1]]] = true
 		}
 	}
 	return used
+}
+
+// runsWord says whether a word can be code that a visible shell or interpreter
+// runs. It could run each hidden value, whatever it looks like.
+func runsWord(s string, parts []shellPart) bool {
+	named, code := false, false
+	for _, part := range parts {
+		if part.hereDoc {
+			continue
+		}
+		word := unquoted(s[part.start:part.end])
+		code = code || !plainWord.MatchString(word)
+		for _, word := range strings.Fields(word) { // also in: env -S 'sh -c ...'
+			named = named || interpreter.MatchString(word[strings.LastIndexAny(word, "/=")+1:])
+		}
+	}
+	return named && code
 }
 
 // RedactCommand is RedactSpans with the spans of PlainSpans. With ErrHiddenCode

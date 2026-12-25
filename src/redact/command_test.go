@@ -181,7 +181,7 @@ func TestHiddenValueNeverRuns(t *testing.T) {
 	}
 	seeds := []string{
 		"APP_TOKEN=reboot echo x", "env APP_TOKEN=reboot echo x | cat", "echo --token=reboot", "curl -H 'x-token: reboot' https://a/", "curl -d 'token=reboot' x >f",
-		"cat >f <<E\ntoken: reboot\nE", "cat <<E | tee f\nAPP_TOKEN=reboot\nx-token = reboot\nE\n", "cd d && APP_TOKEN=" + token + " ./x 2>&1", "echo https://a:reboot@b/ \\\n x",
+		"cat >f <<E\nAPP_TOKEN=reboot\nE", "cat <<E | tee f\nAPP_TOKEN=reboot\nX_TOKEN='reboot'\nE\n", "cd d && APP_TOKEN=" + token + " ./x 2>&1", "echo https://a:reboot@b/ \\\n x",
 	}
 	random := rand.New(rand.NewPCG(1, 2))
 	accepted, active := 0, 0

@@ -203,7 +203,7 @@ func combinedPlan() approvalplan.ApprovalPlanV1 {
 			{ExactCommand: "PASSWORD=hunter2secretvalue ./run.sh"},
 			{ExactCommand: "curl https://admin:s3cretPassw0rdXYZ@db.example.com/health"},
 			{ExactCommand: "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY aws s3 ls"},
-			{ExactCommand: "cat > k <<EOF\nAPP_KEY=hunter2secretvalue\nx\nEOF"},
+			{ExactCommand: "cat > k <<EOF\nAPP_KEY=hunter2secretvalue\nX=1\nEOF"},
 			{ExactCommand: "echo '" + redact.MarkerPrefix + "ab]' --password=hunter2secretvalue"},
 		}},
 	}
@@ -220,7 +220,7 @@ func TestCombinedRulesHideSecrets(t *testing.T) {
 			t.Fatalf("provider input carries %q: %s", secret, raw)
 		}
 	}
-	if !strings.HasSuffix(in.Commands[3], "⟧\nx\nEOF") || !strings.Contains(in.Commands[4], redact.NeutralizedMarkerPrefix) || !strings.HasPrefix(in.Commands[1], "curl https://admin:⟦hidden") {
+	if !strings.HasSuffix(in.Commands[3], "⟧\nX=1\nEOF") || !strings.Contains(in.Commands[4], redact.NeutralizedMarkerPrefix) || !strings.HasPrefix(in.Commands[1], "curl https://admin:⟦hidden") {
 		t.Fatalf("lost visible text: %q", in.Commands)
 	}
 }

@@ -893,20 +893,24 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   v1 and v2 cards, batches, the commands of a grant, policy pages and the input
   of the AI advice. In a command that a person can approve, a match has one of three ends:
   - It is plainly no secret, so it is **shown**: a path, `$NAME`, `$(cat /path)`,
+    what a program reads (`process.env.X`, `os.environ["X"]`, `{{ x }}`, `%s`),
     a name made of words, or the value of a bare `key` or `session`
     (`--key=backups/db.sql`). So some secrets are shown too: about 1 random key in
     1000 without a name; behind a bare `key` or `session` one of only letters or only
-    digits, and of random ones about 25% with 8 characters, 6% with 16 and 2% with 24;
+    digits, and of random ones about 25% with 8 characters, 6% with 16, 2% with 24, and
+    20% of those with only capitals and digits;
     and a password like `$secret` that looks like a variable.
   - It stands where it can only be a secret, so it is **hidden**. The places are
     `NAME=value` in front of a program or after `env`, if the name says
     that it can only be a secret (`…_TOKEN`, `…_API_KEY`; not `PROXY_PASS`, which is a
     host, `COSIGN_KEY`, `TLS_SECRET`, `…_CREDENTIALS` or a bare `secret` or `key`) and
-    nothing else in the command uses it; `--password=value`; `docker --env`,
+    the name stands nowhere else in the command; `--password=value`; `docker --env`,
     `kubectl --from-literal` and `helm --set`; the headers and the data of `curl`;
     `https://user:value@host` and `https://host/…?token=value`; and
-    `name: value` or `name = value` on a line of `cat <<EOF` or `tee <<EOF`, if the
-    file doesn't use the name again.
+    `NAME=value` in a file that `cat <<EOF` or `tee <<EOF` writes, if each line of it
+    is a plain `NAME=value`, a comment or blank. In any other file (YAML, JSON, INI, a
+    script) a line can mean what only its program knows: go on with a command from the
+    line above, name a host for the line below, or name a package.
   - Otherwise the command is **refused**.
 
   To know the place, the signer must know the whole command, so a command with a
@@ -916,7 +920,9 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   characters that every shell reads the same way, or stands in quotes. All else is
   refused, whatever it does: `;`, a second line, `$`, a backslash, `(`, `[`, `{`, `*`.
   So nothing in the command can give a word another meaning, and nothing runs a
-  file that the command wrote.
+  file that the command wrote. A command that names a shell or an interpreter (`sh`,
+  `python3`, `awk`, `ssh`, `watch`) and holds a word that could be code is refused too,
+  because that code could run the value.
 
   A hidden value holds only ASCII letters, digits, `_ - . / + = :` and `%` before two hex digits. These have
   no meaning for a shell, in or out of quotes. The comma is not among them (brace
@@ -924,15 +930,18 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   `token=@/etc/shadow`). It doesn't start with `/` or `.` and has no `..` or `:/`.
   Quotes around it and the host of a URL are shown.
 
-  The cost: a password with other characters, `--token value`, `docker -e NAME=value`,
+  The cost: a password with other characters, `docker -e NAME=value`, a `/` in `--password=value`,
   `export NAME=value; …`, a token without a name (`vault login ghp_…`) and a private key
-  in a here-document are refused. So are some commands without a secret: a long name
+  in a here-document are refused, and so is every file with a secret that is not of
+  that `.env` form. So are some commands without a secret: a long name
   that looks like a key, for example of a CloudFormation stack, a WireGuard public key,
   an AWS access key id, `--secret=<name>`, `DEL session:9f3a7c21`, or a header like
-  `X-aws-ec2-metadata-token-ttl-seconds`. The refusal says which bytes it is about.
+  `X-aws-ec2-metadata-token-ttl-seconds`. The value of `--token value` is refused if it
+  has a known shape, and shown in clear if not. The refusal says which bytes it is about.
 
   **What remains:** the card can't say what a visible program does with a value.
-  A script that is already on the server can run its `API_KEY`, a command can
+  A script that is already on the server can run its `API_KEY`, and so can code in the
+  words of a program that isn't on that list, which the card shows; a command can
   write a value to a file that a later command (also of the same batch) runs, a file
   that is already there can have a name like `--token=abcd`, and some programs take
   `--password=x` as short for an option that names a file or a program. Deny a request that hides
