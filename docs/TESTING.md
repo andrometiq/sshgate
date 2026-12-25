@@ -389,6 +389,8 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   (`SRCMUT=P-LEASE-GATE,P-LEASE-CUT,P-LEASE-WIRE,P-LEASE-SIGNER,P-LEASE-CLIENT,P-LEASE-EXECUTOR`).
 - `scripts/srcmut/sets/v04-old-signer.json` does it for transfers of older clients, revoked
   async requests, and what the key rotation asks and says (`SRCMUT=P-OLD-XFER,P-OLD-ASYNC,P-OLD-ROT`).
+- the `scripts/srcmut/sets/v04-ask*.json` sets do it for the requests of an agent that asks the
+  signer itself (IDs `P-ASK-*`)
 - `scripts/srcmut/sets/v04-hidden-code.json` does it for what a display may hide of a command
   or a path (`SRCMUT=P-HID`). The commands are in `src/redact/testdata/commands.json`, for the
   tests of every card; `TestHiddenValueNeverRuns` runs random accepted commands in a real shell

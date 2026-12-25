@@ -1185,8 +1185,9 @@ sshgate MCP server, can ask your signer itself. Each change still needs your app
 agent has the MCP server, stay with that: there no agent ever holds a signature.
 
 **What it needs:** a v0.4 gate on the server, the server on the signer's list with the check of
-names on (`sshgate servers enroll`), the program `sshgate`, and a login that may ask the signer
-(on a local signer, the group `sshgatesigner`).
+names on (`sshgate servers enroll`), the program `sshgate`, and the local signer service on this
+machine with a login in the group `sshgatesigner`. That holds with a hosted signer too: there the
+service forwards the requests. Without the service, use [the signer's MCP](#the-signers-mcp).
 
 ### Set up ssh, once for each server
 
@@ -1263,11 +1264,17 @@ What this doesn't protect against is in [`THREAT-MODEL.md`](THREAT-MODEL.md), T1
 **Part of v0.4, which is not released yet.** The same for an agent that has no `sshgate` program: the
 signer offers three tools, `request_signature`, `pick_up_signature` and `cancel_request`. None of
 them approves anything. The signer never connects to a server, so the agent still sends the signed
-line itself, over ssh: [set up ssh](#set-up-ssh-once-for-each-server) for it first.
+line itself, over ssh: [set up ssh](#set-up-ssh-once-for-each-server) for it first. The key and
+the `known_hosts` that the block there names come from `sshgate pubkey` and `sshgate add`. Run those once
+yourself, in the login that the agent uses; the agent doesn't need the program.
+
+On a server with the [read lease](read-lease.md) on, such an agent can't read without an approval for
+each read, because a lease needs the `sshgate` program.
 
 Don't add it beside the sshgate MCP server, whose `run` does all of this itself.
 
-**A local signer,** on the same machine and with a login that may ask it. For Claude Code:
+**A local signer,** on the same machine and with a login that may ask it. For Claude Code, in the folder
+where the agent works (or with `--scope user` for every folder):
 
 ```bash
 claude mcp add sshgate-signer -- sshgate-mcp --signer
@@ -1276,7 +1283,7 @@ claude mcp add sshgate-signer -- sshgate-mcp --signer
 **A hosted signer** serves the tools at `/mcp`. The agent can read its key there, so give it one
 that opens nothing else: `--add-client ci-agent --client-owner bob --for-agent`, run on the signer as
 in [`src/signer-server/README.md`](../src/signer-server/README.md#one-key-per-machine). The key
-starts with `sgm_`. On the agent's machine:
+starts with `sgm_`. On the agent's machine, in the folder where it works:
 
 ```bash
 claude mcp add --transport http sshgate-signer https://signer.example.com/mcp --header "Authorization: Bearer <key>"
