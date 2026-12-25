@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
 	"net/http"
 	"testing"
@@ -35,7 +36,7 @@ func TestHumanLegacyDisplayLabels(t *testing.T) {
 	for _, secret := range []bool{false, true} {
 		cmd := "echo ok"
 		if secret {
-			cmd = "PASSWORD=planted-secret-value true"
+			cmd = "PASSWORD=planted-secr3t-value true"
 		}
 		commands, _ := json.Marshal([]signRequestCmd{{Cmd: cmd}, {Cmd: "uptime"}})
 		row := summarizeWithSalt(&store.Request{Commands: commands}, [32]byte{})
@@ -61,7 +62,9 @@ func TestHumanLegacyDisplayFailure(t *testing.T) {
 	h.Store = db
 	core := &displayAuditCore{}
 	h.Engine = &ApprovalEngine{Store: db, Core: core}
-	h.legacyRedactor = func(raw string, _ [32]byte, _ []redact.Rule) (string, bool) { return raw, false }
+	h.legacyRedactor = func(raw string, _ [32]byte, _ []redact.Rule) (redact.SpanResult, error) {
+		return redact.SpanResult{Redacted: raw}, errors.New("injected failure")
+	}
 	expiry := now.Add(time.Hour)
 	row := &store.Request{RequestID: "r-display", ClientID: "client", Status: store.StatusPending, Commands: []byte(`[{"cmd":"echo hidden"}]`), CreatedAt: now, ExpiresAt: &expiry, RequiredApprovals: 2}
 	if err := db.Insert(ctx, row); err != nil {

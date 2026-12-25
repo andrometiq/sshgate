@@ -79,7 +79,7 @@ type HumanAPI struct {
 	Store  store.Store
 	Cfg    HumanAPIConfig
 
-	legacyRedactor func(string, [32]byte, []redact.Rule) (string, bool)
+	legacyRedactor func(string, [32]byte, []redact.Rule) (redact.SpanResult, error)
 	ordinaryEngine func() *ApprovalV2Engine
 	// policyRequester names the client of the policy plane, "" without one.
 	policyRequester func() string
@@ -821,16 +821,16 @@ func (h *HumanAPI) summarize(r *store.Request) uiRequestSummary {
 	defer clear(salt[:])
 	redactor := h.legacyRedactor
 	if redactor == nil {
-		redactor = redact.RedactString
+		redactor = redact.RedactCommand
 	}
 	return summarizeWithRedactor(r, salt, redactor)
 }
 
 func summarizeWithSalt(r *store.Request, salt [32]byte) uiRequestSummary {
-	return summarizeWithRedactor(r, salt, redact.RedactString)
+	return summarizeWithRedactor(r, salt, redact.RedactCommand)
 }
 
-func summarizeWithRedactor(r *store.Request, salt [32]byte, redactor func(string, [32]byte, []redact.Rule) (string, bool)) uiRequestSummary {
+func summarizeWithRedactor(r *store.Request, salt [32]byte, redactor func(string, [32]byte, []redact.Rule) (redact.SpanResult, error)) uiRequestSummary {
 	defer clear(salt[:])
 	var cmdObjs []signRequestCmd
 	displayFailed := json.Unmarshal(r.Commands, &cmdObjs) != nil
@@ -838,10 +838,15 @@ func summarizeWithRedactor(r *store.Request, salt [32]byte, redactor func(string
 	cmds := make([]string, len(cmdObjs))
 	details := make([]uiCommand, len(cmdObjs))
 	for i, c := range cmdObjs {
-		display, ok := redactor(c.Cmd, salt, cachedRedactRules())
-		if !ok {
-			display = "[command unavailable]"
+		shown, err := redactor(c.Cmd, salt, cachedRedactRules())
+		display := shown.Redacted
+		if err != nil {
+			// A row from before handleSign refused hidden code keeps its text for
+			// the audit list, but nobody can approve it.
 			displayFailed = true
+			if !errors.Is(err, redact.ErrHiddenCode) {
+				display = "[command unavailable]"
+			}
 		}
 		isRedacted := display != c.Cmd
 		anyRedacted = anyRedacted || isRedacted

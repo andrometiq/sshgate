@@ -2,6 +2,9 @@ package backend_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -62,7 +65,7 @@ func TestTelegram_ApprovalMessageRedactsSecret(t *testing.T) {
 	if _, err := tb.Request(ctx, signerkit.ApprovalRequest{
 		RequestID: "r_secret",
 		Commands: []signerkit.CommandReq{
-			{Server: "prod", Cmd: `printf 'PASSWORD=` + secretFixture + `'`, TTLSec: 60},
+			{Server: "prod", Cmd: `PASSWORD='` + secretFixture + `' ./run`, TTLSec: 60},
 			{Server: "prod", Cmd: "systemctl restart nginx", TTLSec: 60}, // benign, must survive
 		},
 	}); err != nil {
@@ -102,7 +105,7 @@ func TestTelegram_ApprovalMessageNilRulesVerbatim(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	cmd := `printf 'PASSWORD=` + secretFixture + `'`
+	cmd := `PASSWORD='` + secretFixture + `' ./run`
 	if _, err := tb.Request(ctx, signerkit.ApprovalRequest{
 		RequestID: "r_nilrules",
 		Commands:  []signerkit.CommandReq{{Server: "prod", Cmd: cmd, TTLSec: 60}},
@@ -139,7 +142,7 @@ func TestTelegram_GrantMessageRedactsSecret(t *testing.T) {
 		Alias:     "prod",
 		Scope:     "commands",
 		Commands: []string{
-			`printf 'PASSWORD=` + secretFixture + `'`,
+			`PASSWORD='` + secretFixture + `' ./run`,
 			"systemctl restart nginx", // benign, must survive
 		},
 		Duration: time.Hour,
@@ -177,7 +180,7 @@ func TestTelegram_GrantMessageNilRulesVerbatim(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	cmd := `printf 'PASSWORD=` + secretFixture + `'`
+	cmd := `PASSWORD='` + secretFixture + `' ./run`
 	if _, err := tb.RequestGrant(ctx, signerkit.GrantApprovalRequest{
 		RequestID: "g_nilrules",
 		Alias:     "prod",
@@ -213,7 +216,7 @@ func TestTelegram_ApprovalMessageDoesNotMutateRequest(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	rawCmd := `printf 'PASSWORD=` + secretFixture + `'`
+	rawCmd := `PASSWORD='` + secretFixture + `' ./run`
 	req := signerkit.ApprovalRequest{
 		RequestID: "r_nomutate",
 		Commands:  []signerkit.CommandReq{{Server: "prod", Cmd: rawCmd, TTLSec: 60}},
@@ -243,7 +246,7 @@ func TestTelegram_GrantMessageDoesNotMutateRequest(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	rawCmd := `printf 'PASSWORD=` + secretFixture + `'`
+	rawCmd := `PASSWORD='` + secretFixture + `' ./run`
 	req := signerkit.GrantApprovalRequest{
 		RequestID: "g_nomutate",
 		Alias:     "prod",
@@ -258,5 +261,41 @@ func TestTelegram_GrantMessageDoesNotMutateRequest(t *testing.T) {
 
 	if req.Commands[0] != rawCmd {
 		t.Errorf("RequestGrant mutated the underlying command: got %q want %q", req.Commands[0], rawCmd)
+	}
+}
+
+// TestTelegram_HiddenCodeIsNotSent covers the cards of the direct path, which the
+// signer uses without an approval store.
+func TestTelegram_HiddenCodeIsNotSent(t *testing.T) {
+	t.Parallel()
+	fake := newFakeTelegram(t)
+	tb := newSecretRedactBackend(t, fake, cachedCombinedRules())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := tb.Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	raw, err := os.ReadFile("../../redact/testdata/commands.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct{ Refused []string }
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases.Refused) == 0 {
+		t.Fatalf("no cases: %v", err)
+	}
+	for _, cmd := range cases.Refused {
+		_, request := tb.Request(ctx, signerkit.ApprovalRequest{RequestID: "r", Commands: []signerkit.CommandReq{{Server: "prod", Cmd: "true"}, {Server: "prod", Cmd: cmd, TTLSec: 60}}})
+		_, grant := tb.RequestGrant(ctx, signerkit.GrantApprovalRequest{RequestID: "g", Alias: "prod", Scope: "commands", Commands: []string{"true", cmd}, Duration: time.Hour})
+		if !errors.Is(request, redact.ErrHiddenCode) || !errors.Is(grant, redact.ErrHiddenCode) {
+			t.Fatalf("MUTATION-EFFECT hidden-code-direct\n%q: request %v, grant %v", cmd, request, grant)
+		}
+	}
+	for _, req := range []signerkit.TransferApprovalRequest{{RequestID: "x", SrcPath: "/key=aaaa/../x", DestPath: "/b"}, {RequestID: "x", SrcPath: "/a", DestPath: "/key=aaaa/../x"}} {
+		if _, err := tb.RequestTransfer(ctx, req); !errors.Is(err, redact.ErrHiddenPath) {
+			t.Fatalf("transfer: %v", err)
+		}
+	}
+	if sent := fake.sentSnapshot(); len(sent) != 0 {
+		t.Fatalf("sent %q", sent[0].Text)
 	}
 }

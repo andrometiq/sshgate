@@ -12,6 +12,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/sqlitestore"
 	"github.com/karthikeyan5/sshgate/src/policyauthority"
 	"github.com/karthikeyan5/sshgate/src/policywire"
+	"github.com/karthikeyan5/sshgate/src/redact"
 )
 
 // PolicyMachineHandler serves only the two exact machine policy resources.
@@ -173,6 +174,10 @@ func (handler *PolicyMachineHandler) writeAdmissionError(writer http.ResponseWri
 			writer.Header().Set("Retry-After", fmt.Sprintf("%d", seconds))
 		}
 		writePolicyGeneric(writer, http.StatusTooManyRequests, "too many requests")
+		return
+	}
+	if errors.Is(err, redact.ErrHiddenCode) {
+		writePolicyGeneric(writer, http.StatusBadRequest, redact.ErrHiddenCode.Error())
 		return
 	}
 	writePolicyGeneric(writer, http.StatusServiceUnavailable, "policy authority unavailable")
