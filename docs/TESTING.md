@@ -395,8 +395,12 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   or a path (`SRCMUT=P-HID`). The commands are in `src/redact/testdata/commands.json`, for the
   tests of every card; `TestHiddenValueNeverRuns` runs random accepted commands in a real shell
   and checks that no hidden word of them ran as a program.
-- `scripts/srcmut/sets/v04-check.json` does it for the AI check of standing grants
-  (`SRCMUT=P-CHK-CORE`).
+- the `scripts/srcmut/sets/v04-check*.json` sets do it for the AI check of standing grants and the
+  advice on cards (IDs `P-CHK-*`): `v04-check.json` for the rules (`P-CHK-CORE`),
+  `v04-check-ai.json` for what the provider gets and how its answer is read (`P-CHK-AI`),
+  `v04-check-cards.json` for the cards (`P-CHK-CARD`). No test asks a real model. A change of the
+  prompt (`pkg/signerkit/assist/openai.go`) needs a new trial by hand with made-up samples, never
+  with real requests: at most 1 harmless one of 20 may be stopped.
 - `src/signer-server/cmd/sshgate-signer-server/upgrade_test.go` runs the real signer
   as its own process, takes its database back to the version before one key per
   machine, and upgrades it with open requests: one machine, and three on a shared key.
