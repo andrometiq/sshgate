@@ -24,6 +24,9 @@ type DraftOptions struct {
 	// RequestedValiditySeconds is set only by the synchronous coordinator
 	// (OQ1, ruling 19); nil omits the draft member.
 	RequestedValiditySeconds *int
+	// Instructions are a standing grant's; no other request has any. Empty omits
+	// the member, so the draft of a grant without them keeps its bytes.
+	Instructions string
 }
 
 // BuildRun builds a single-command approval. Ordinary reads need no draft and
@@ -124,7 +127,7 @@ func BuildGrant(options DraftOptions, target approvalplan.RouteSnapshot, scope a
 	draft.StandingGrant = &approvalplan.StandingGrant{Alias: target.ServerAlias, Scope: scope,
 		Commands: append([]string(nil), commands...), DurationSeconds: durationSeconds,
 		TrustedHostFingerprint: target.TrustedHostFingerprint, RegistryEntryDigest: target.Digest(),
-		ResolvedUser: target.ResolvedUser}
+		ResolvedUser: target.ResolvedUser, Instructions: options.Instructions}
 	return validateDraft(draft)
 }
 
