@@ -321,5 +321,24 @@
     "green": [
       "TestAskPickUpCancel"
     ]
+  },
+  {
+    "id": "P-ASK-MCP",
+    "name": "tools-take-many-values",
+    "package": "./pkg/signerkit/hosted",
+    "file": "pkg/signerkit/hosted/mcp.go",
+    "old": "for range agentBodyTokens + 1 {",
+    "new": "for range agentBodyBytes {",
+    "red": [
+      {
+        "test": "TestAgentToolsRefusals",
+        "markers": [
+          "mcp-body-257-values"
+        ]
+      }
+    ],
+    "green": [
+      "TestAgentTools"
+    ]
   }
 ]

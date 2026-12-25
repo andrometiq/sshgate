@@ -192,15 +192,18 @@ func TestAgentToolsRefusals(t *testing.T) {
 		body string
 		want int
 	}{
-		"one call":  {small, 200},
-		"64 KiB":    {small + strings.Repeat(" ", 64<<10-len(small)), 200},
-		"65 KiB":    {small + strings.Repeat(" ", 65<<10-len(small)), 413},
-		"batch":     {"\r\n\t [" + small + "," + small + "]", 400},
-		"not JSON":  {"x", 400},
-		"empty":     {"", 400},
-		"depth 32":  {deep(31), 200},
-		"depth 33":  {deep(32), 400},
-		"batch end": {small + "[" + small + "]", 200}, // the SDK reads one value
+		"one call": {small, 200},
+		"64 KiB":   {small + strings.Repeat(" ", 64<<10-len(small)), 200},
+		"65 KiB":   {small + strings.Repeat(" ", 65<<10-len(small)), 413},
+		"batch":    {"\r\n\t [" + small + "," + small + "]", 400},
+		"not JSON": {"x", 400},
+		"empty":    {"", 400},
+		"depth 32": {deep(31), 200},
+		"depth 33": {deep(32), 400},
+		// Two braces, four names, three values, two brackets.
+		"256 values": {`{"jsonrpc":"2.0","id":1,"method":"ping","x":[0` + strings.Repeat(",0", 244) + "]}", 200},
+		"257 values": {`{"jsonrpc":"2.0","id":1,"method":"ping","x":[0` + strings.Repeat(",0", 245) + "]}", 400},
+		"batch end":  {small + "[" + small + "]", 200}, // the SDK reads one value
 	} {
 		if w := f.post(context.Background(), ciKey, c.body); w.Code != c.want {
 			t.Logf("%s: %d %s, want %d", name, w.Code, w.Body, c.want)

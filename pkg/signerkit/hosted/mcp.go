@@ -23,6 +23,7 @@ const (
 	agentCallsPerMinute = 600
 	agentBodyBytes      = 64 << 10
 	agentBodyDepth      = 32
+	agentBodyTokens     = 256 // a call of the SDK's client has about 30
 )
 
 // agentTools is /mcp, the tools for agents. It keeps no session: the ticket says all.
@@ -46,8 +47,8 @@ func (s *Server) agentTools(engine *ApprovalV2Engine) http.Handler {
 			writeJSONError(w, http.StatusBadRequest, "one call per request")
 			return
 		}
-		if !shallowJSON(body) {
-			writeJSONError(w, http.StatusBadRequest, "not JSON, or nested too deeply")
+		if !smallJSON(body) {
+			writeJSONError(w, http.StatusBadRequest, "not JSON, or too many values")
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -55,11 +56,13 @@ func (s *Server) agentTools(engine *ApprovalV2Engine) http.Handler {
 	})))
 }
 
-// shallowJSON reports whether body is JSON of a small depth. The SDK's decoder has no
-// limit of its own, and needs most of a minute for 64 KiB of "[".
-func shallowJSON(body []byte) bool {
+// smallJSON reports whether body is JSON of few values and a small depth. The SDK's
+// decoder has no limit of its own: it needs most of a minute for 64 KiB of "[", and
+// with Go 1.26 a second for 64 KiB of numbers like 1e-320.
+func smallJSON(body []byte) bool {
 	decoder, depth := json.NewDecoder(bytes.NewReader(body)), 0
-	for {
+	decoder.UseNumber()
+	for range agentBodyTokens + 1 { // and the end
 		token, err := decoder.Token()
 		switch {
 		case err != nil:
@@ -73,6 +76,7 @@ func shallowJSON(body []byte) bool {
 			return false
 		}
 	}
+	return false
 }
 
 // agentSigner is the engine as a signask.Signer for the caller in the context. An
