@@ -213,6 +213,10 @@ func (m *Model) checkOp() {
 	if m.rnd.IntN(4) == 0 {
 		return
 	}
+	if m.rnd.IntN(8) == 0 {
+		m.log("revoke the grants before the answer")
+		s.RevokeAlias("web-1")
+	}
 	answer := m.anyAnswer()
 	m.log("answer %s %+v", id, answer)
 	s.Answer(key, answer)
