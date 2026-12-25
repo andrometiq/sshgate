@@ -356,7 +356,7 @@ func TestLegacyAssistTerminalBeforeDelivery(t *testing.T) {
 				a := readyAssist()
 				a.Effects = []string{"echoes safe"}
 				if mode == "invalid" {
-					a.Summary = ""
+					a.Model = ""
 				}
 				return a, nil
 			})
@@ -425,6 +425,9 @@ func TestLegacyAssistTerminalBeforeDelivery(t *testing.T) {
 					t.Fatal(a)
 				}
 				if mode == "watchdog" && a.Reason != assist.ReasonDeadline {
+					t.Fatal(a)
+				}
+				if mode == "invalid" && a.Reason != assist.ReasonUnusable {
 					t.Fatal(a)
 				}
 				if mode == "busy" && a.Reason != assist.ReasonBusy {

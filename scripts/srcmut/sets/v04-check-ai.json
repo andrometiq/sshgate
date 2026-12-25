@@ -66,7 +66,7 @@
     "id": "P-CHK-AI",
     "name": "chk-ai-format-characters-visible",
     "package": "./pkg/signerkit/assist",
-    "file": "pkg/signerkit/assist/input.go",
+    "file": "src/approvalplan/rationale.go",
     "old": "unicode.Cc, unicode.Cf, unicode.Zl",
     "new": "unicode.Cc, unicode.Zl",
     "red": [
@@ -85,7 +85,7 @@
     "id": "P-CHK-AI",
     "name": "chk-ai-tags-and-selectors-visible",
     "package": "./pkg/signerkit/assist",
-    "file": "pkg/signerkit/assist/input.go",
+    "file": "src/approvalplan/rationale.go",
     "old": ", unicode.Zp,\n\t\tunicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)",
     "new": ", unicode.Zp)",
     "red": [
@@ -307,7 +307,7 @@
     "name": "chk-ai-quote-with-line-break",
     "package": "./pkg/signerkit/assist",
     "file": "pkg/signerkit/assist/run.go",
-    "old": "strings.IndexFunc(m.Quote, invisible)",
+    "old": "strings.IndexFunc(m.Quote, approvalplan.Invisible)",
     "new": "strings.Index(m.Quote, \"\\x00\")",
     "red": [
       {

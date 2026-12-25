@@ -61,6 +61,7 @@ type projections struct {
 	work                             map[string]ap.Work
 	unflushed                        map[string]struct{}
 	quarantined                      map[string]int64
+	tallies                          map[string]ap.CheckTally // by a grant's key
 	shedCandidates, deleteCandidates reclamationQueue
 }
 
@@ -70,6 +71,7 @@ func newProjections() projections {
 		newest: map[grantOwner]string{}, cards: index{}, handles: index{}, requestIDs: index{},
 		principals: map[string]counters{}, due: map[string]time.Time{},
 		work: map[string]ap.Work{}, unflushed: map[string]struct{}{}, quarantined: map[string]int64{},
+		tallies: map[string]ap.CheckTally{},
 	}
 }
 func (p *projections) count(c recordCharge, delta int) {
@@ -111,6 +113,7 @@ func (p *projections) removeRecord(key string) {
 func (p *projections) remove(key string) {
 	p.removeRecord(key)
 	delete(p.grants, key)
+	delete(p.tallies, key)
 	// The newest mark survives deletion of the superseder.
 }
 func (p *projections) dropGrant(key string) {

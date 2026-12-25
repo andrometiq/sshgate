@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -67,11 +68,12 @@ func attachLocal(svc *signerkit.Service, audit *signerkit.AuditLog, root string)
 func TestApprovalEngineFactoryGivesEachGenerationAFreshPool(t *testing.T) {
 	t.Parallel()
 	var pools []*assist.Pool
+	var places []int
 	previous := newAssistPool
 	t.Cleanup(func() { newAssistPool = previous })
 	newAssistPool = func(n int, timers assist.Timers) *assist.Pool {
 		pool := previous(n, timers)
-		pools = append(pools, pool)
+		pools, places = append(pools, pool), append(places, n)
 		return pool
 	}
 	svc, _ := stubApprovalService(t)
@@ -86,11 +88,15 @@ func TestApprovalEngineFactoryGivesEachGenerationAFreshPool(t *testing.T) {
 		}
 		engines = append(engines, engine)
 	}
-	if len(pools) != 2 || pools[0] == pools[1] {
+	// Each generation has one place for the cards and CheckPlaces for the AI checks.
+	if !slices.Equal(places, []int{1, lifecycle.CheckPlaces, 1, lifecycle.CheckPlaces}) {
+		t.Fatalf("MUTATION-EFFECT checks-share-the-cards-pool\npools of %v places", places)
+	}
+	if pools[0] == pools[2] || pools[1] == pools[3] {
 		t.Fatalf("generations share an assist pool: %v", pools)
 	}
 	engines[0].Close()
-	if !isPoolClosed(pools[0]) || isPoolClosed(pools[1]) {
+	if !isPoolClosed(pools[0]) || !isPoolClosed(pools[1]) || isPoolClosed(pools[2]) || isPoolClosed(pools[3]) {
 		t.Fatal("closing one generation must close only its own pool")
 	}
 	engines[1].Close()
@@ -99,7 +105,7 @@ func TestApprovalEngineFactoryGivesEachGenerationAFreshPool(t *testing.T) {
 	if _, err := approvalEngineFactory(base)(&lifecycle.MemStore{}); err == nil {
 		t.Fatal("construction without a freezer succeeded")
 	}
-	if len(pools) != 3 || !isPoolClosed(pools[2]) {
+	if len(pools) != 6 || !isPoolClosed(pools[4]) || !isPoolClosed(pools[5]) {
 		t.Fatal("failed construction leaked its assist pool")
 	}
 }

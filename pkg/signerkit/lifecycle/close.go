@@ -2,6 +2,8 @@ package lifecycle
 
 import (
 	"errors"
+
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 )
 
@@ -17,16 +19,22 @@ func (e *Engine) stop() {
 	e.mu.Unlock()
 }
 
-// Close stops admission and joins all engine work. The configured assist pool
-// belongs to this engine. Close must not be called by an engine adapter.
+func (e *Engine) closePools() {
+	for _, pool := range []*assist.Pool{e.config.AssistPool, e.config.CheckPool} {
+		if pool != nil {
+			pool.Close()
+		}
+	}
+}
+
+// Close stops admission and joins all engine work. The two configured pools
+// belong to this engine. Close must not be called by an engine adapter.
 func (e *Engine) Close() error {
 	e.stop()
 	e.mu.Lock()
 	done := e.runDone
 	e.mu.Unlock()
-	if e.config.AssistPool != nil {
-		e.config.AssistPool.Close()
-	}
+	e.closePools()
 	if done != nil {
 		<-done
 	}

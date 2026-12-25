@@ -691,9 +691,9 @@
     "id": "P-LST-LOCAL",
     "name": "lst-local-claim-skips-grant-recheck",
     "package": "./pkg/signerkit",
-    "file": "pkg/signerkit/lifecycle/mutations.go",
-    "old": "\t\t\tin.Grant.Live = holds && e.projections.grants[grantKey] != nil",
-    "new": "\t\t\tin.Grant.Live = (holds || true) && e.projections.grants[grantKey] != nil",
+    "file": "pkg/signerkit/lifecycle/grants.go",
+    "old": "Live: holds && e.projections.grants[key] != nil",
+    "new": "Live: (holds || true) && e.projections.grants[key] != nil",
     "red": [
       {
         "test": "TestJobUnderStaleGrantNotSigned",

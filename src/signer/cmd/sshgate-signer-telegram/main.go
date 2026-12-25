@@ -142,15 +142,18 @@ var newApprovalStore = func(path string) (signerkit.RecoverableStore, error) {
 var newAssistPool = assist.NewPool
 var listenSignerSocket = (*signerkit.Server).Listen
 
-// approvalEngineFactory gives every generation a fresh v2 assist pool and closes it if construction fails.
+// approvalEngineFactory gives every generation fresh pools for the AI, one for the
+// cards and one for the checks of grants, and closes them if construction fails.
 func approvalEngineFactory(base lifecycle.Config) func(lifecycle.Store) (*lifecycle.Engine, error) {
 	return func(store lifecycle.Store) (*lifecycle.Engine, error) {
 		config := base
 		config.Store = store
 		config.AssistPool = newAssistPool(1, assist.Timers{Now: base.Clock.Wall})
+		config.CheckPool = newAssistPool(lifecycle.CheckPlaces, assist.Timers{Now: base.Clock.Wall})
 		engine, err := lifecycle.New(config)
 		if err != nil {
 			config.AssistPool.Close()
+			config.CheckPool.Close()
 		}
 		return engine, err
 	}
@@ -164,6 +167,15 @@ func (b approvalAssistInput) BuildAssistInput(plan ap.ApprovalPlanV1) (assist.In
 		return assist.Input{}, err
 	}
 	return assist.RedactForProvider(plan, salt, b.rules)
+}
+
+// checkInput builds the input for the AI check of a request under a grant.
+func (b approvalAssistInput) checkInput(plan ap.ApprovalPlanV1, instructions string) (assist.Input, error) {
+	var salt [32]byte
+	if _, err := rand.Read(salt[:]); err != nil {
+		return assist.Input{}, err
+	}
+	return assist.RedactForCheck(plan, instructions, salt, b.rules)
 }
 
 // refusedKeyLogger forwards to the hosted signer and writes to the log when it
@@ -261,6 +273,11 @@ func attachApprovals(svc *signerkit.Service, bk signerkit.Backend, cfg tomlConfi
 	if err != nil {
 		return nil, err
 	}
+	input := approvalAssistInput{rules}
+	var checkInput func(ap.ApprovalPlanV1, string) (assist.Input, error)
+	if assessor != nil { // without a provider the signer takes no grant with instructions
+		checkInput = input.checkInput
+	}
 	settings := ap.LocalSettings
 	settings.Retention, settings.ReportHorizon = durations.retention, durations.report
 	runtime, err := signerkit.NewApprovalRuntime(signerkit.ApprovalRuntimeConfig{
@@ -269,7 +286,7 @@ func attachApprovals(svc *signerkit.Service, bk signerkit.Backend, cfg tomlConfi
 			Freezer: svc.ApprovalFreezer(durations.pending), SnapshotBuilder: svc.ApprovalSnapshotBuilder(),
 			Minter: svc.ApprovalMinter(), XferDigests: svc.ApprovalXferDigests(), AuditWriter: svc.ApprovalAuditWriter(),
 			Notifier: notifier, LegacyService: legacy, Servers: svc.ApprovalServers(), Settings: settings,
-			AssistTimeout: timeout, Assessor: assessor, AssistInputBuilder: approvalAssistInput{rules},
+			AssistTimeout: timeout, Assessor: assessor, AssistInputBuilder: input, CheckInput: checkInput,
 		}),
 	})
 	if err != nil {
@@ -967,14 +984,12 @@ func buildExplainer(c explainerConfig) (assist.Assessor, error) {
 	if key == "" {
 		return nil, fmt.Errorf("explainer api key file %s is empty", c.APIKeyPath)
 	}
-	timeout := 5 * time.Second
-	if c.TimeoutSec > 0 {
-		timeout = time.Duration(c.TimeoutSec) * time.Second
-	}
 	if c.TimeoutSec > 5 {
 		logf("WARN backend.telegram.explainer.timeout_sec exceeds 5; approval assist is capped at 5s")
 	}
-	provider := &assist.OpenAI{Endpoint: c.Endpoint, Model: c.Model, APIKeyFile: c.APIKeyPath, HTTPClient: &http.Client{Timeout: timeout}}
+	provider := &assist.OpenAI{Endpoint: c.Endpoint, Model: c.Model, APIKeyFile: c.APIKeyPath,
+		// The longest that any caller waits. The advice on a card ends earlier, at its own deadline.
+		HTTPClient: &http.Client{Timeout: ap.CheckTimeout}}
 	if err := provider.Check(); err != nil {
 		return nil, fmt.Errorf("backend.telegram.explainer: %w", err)
 	}

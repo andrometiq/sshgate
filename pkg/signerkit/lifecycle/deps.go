@@ -6,6 +6,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/approvalreview"
 	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
@@ -56,7 +57,8 @@ type XferDigests interface {
 	Current(context.Context, approvalplan.ApprovalPlanV1) (approvalplan.XferDigests, error)
 }
 
-// Notification contains only display inputs, never the plan or signatures.
+// Notification contains only display inputs, never the plan or signatures. Check
+// quotes the instructions of a grant, for the person who approved them.
 // Challenge is raw, memory-only callback material; only its hash is persisted.
 type Notification struct {
 	Snapshot       []byte
@@ -69,7 +71,10 @@ type Notification struct {
 	PartMessageIDs []int64
 	PickupSeconds  int
 	MinEffTTL      int
-	PickupText     string // Of an agent's request (approvalreview.AskPickup); shown in place of the backend's own pickup line.
+	Check          *approvalreview.Check // Set on a request that the AI check of a grant sent to a person.
+	// ReplacesChecked: the grant on this card would replace a live one with instructions.
+	ReplacesChecked bool
+	PickupText      string // Of an agent's request (approvalreview.AskPickup); shown in place of the backend's own pickup line.
 }
 
 // EditOutcome distinguishes an uncertain edit (retry the same challenge) from
@@ -130,7 +135,7 @@ type LegacyNotifier interface {
 
 type LegacyDelivery struct{ AllDelivered bool }
 
-// AssistInputBuilder uses assist.RedactForProvider with the adapter's redaction
+// AssistInputBuilder builds the input for the advice on a card. It uses assist.RedactForProvider with the adapter's redaction
 // policy and salt. An error skips the provider; raw plans must never be sent.
 type AssistInputBuilder interface {
 	BuildAssistInput(approvalplan.ApprovalPlanV1) (assist.Input, error)

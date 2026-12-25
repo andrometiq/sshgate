@@ -141,7 +141,7 @@ func (in Input) place(m approvalplan.Mismatch) approvalplan.Mismatch {
 		m.Quote = "" // the signer wrote these commands; the card names the sides
 	}
 	m.Quote = strings.TrimSpace(m.Quote)
-	if end := strings.IndexFunc(m.Quote, invisible); end >= 0 {
+	if end := strings.IndexFunc(m.Quote, approvalplan.Invisible); end >= 0 {
 		m.Quote = m.Quote[:end]
 	}
 	m.Quote = strings.TrimSpace(cut(m.Quote, approvalplan.MaxAssistQuoteBytes, ""))
@@ -223,7 +223,7 @@ func mildness(c approvalplan.Concern) int {
 func cutTexts(r *approvalplan.AssistResult, most int) {
 	fit := func(text *string, limit int) {
 		line := strings.TrimSpace(strings.Map(func(c rune) rune {
-			if invisible(c) {
+			if approvalplan.Invisible(c) {
 				return ' '
 			}
 			return c
