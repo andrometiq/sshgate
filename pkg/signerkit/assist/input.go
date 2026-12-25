@@ -3,11 +3,14 @@
 package assist
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/redact"
@@ -21,23 +24,30 @@ const (
 	ReasonRedaction = "redaction unavailable"
 	ReasonFailed    = "assist failed"
 	ReasonCanceled  = "assist canceled"
+	// ReasonUnusable: an answer came, but not in a usable form. The request's own
+	// text can cause that, so a check counts it as a stop.
+	ReasonUnusable = approvalplan.AssistUnusableReason
 	// ReasonEnrollment: a person compares host keys with a console, and an
 	// assessment next to them would only distract. Nothing goes to a provider.
 	ReasonEnrollment = "not used for enrollment"
+	// ReasonGrant: a grant without instructions approved the request at once, and
+	// nobody would read an assessment.
+	ReasonGrant = "not used under a grant"
 )
 
 type redactionError string
 
 func (e redactionError) Error() string { return ReasonRedaction }
 
-// Both RedactForProvider errors read as E15's ReasonRedaction.
+// The errors of RedactForProvider and RedactForCheck read as E15's ReasonRedaction.
 var (
 	ErrNoPolicy     error = redactionError("no policy")
 	ErrRedactFailed error = redactionError("failed")
 )
 
-// Input contains only provider-safe text. Build it with RedactForProvider:
-// that is the K7 boundary, and the only way to mark a legacy request.
+// Input contains only provider-safe text. Build it with RedactForProvider or
+// RedactForCheck: they are the K7 boundary, and the only way to mark a legacy
+// request or a hidden part.
 type Input struct {
 	PlanHash string            `json:"plan_hash"`
 	Kind     approvalplan.Kind `json:"kind"`
@@ -47,9 +57,20 @@ type Input struct {
 	Commands []string `json:"commands"`
 	// Grant is set for standing_grant only. Its commands do not run now.
 	Grant *Grant `json:"grant,omitempty"`
+	// Instructions are a grant's standing instructions: the ones that this
+	// standing_grant asks for, or on a command_job those of the grant that covers
+	// it. The latter makes the input a check.
+	Instructions string `json:"standing_instructions,omitempty"`
 	// legacy marks a synthesized v1 request, whose alignment Run forces to
 	// not_assessed (E36). It is not provider input.
 	legacy bool
+	// hidden marks a part that the provider does not see as it is.
+	hidden bool
+}
+
+// check reports whether the answer decides if a grant may approve the request.
+func (in Input) check() bool {
+	return in.Kind == approvalplan.KindCommandJob && in.Instructions != ""
 }
 
 // Grant is what a standing grant would allow later without another approval.
@@ -61,10 +82,20 @@ type Grant struct {
 
 const inputDigestDomain = "sshgate-assist-input-v1\x00"
 
-// Digest is SHA-256("sshgate-assist-input-v1\0" ‖ json(in)), where json(in) is
+// message is the provider's user message. It has no HTML escaping, so the model
+// reads "&&" and ">" as they stand in the command.
+func (in Input) message() ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(in)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), err
+}
+
+// Digest is SHA-256("sshgate-assist-input-v1\0" ‖ message), where message is
 // exactly the provider's user message. It is the result's InputDigest (K5).
 func (in Input) Digest() string {
-	body, err := json.Marshal(in)
+	body, err := in.message()
 	if err != nil {
 		panic("assist: input encoding: " + err.Error())
 	}
@@ -84,8 +115,49 @@ func (in Input) clone() Input {
 	return in
 }
 
-// RedactForProvider fails closed, including on a broken rule or redactor panic.
-func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []redact.Rule) (in Input, err error) {
+// RedactForProvider builds the input for the advice on a card. It fails closed,
+// including on a broken rule or redactor panic.
+func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []redact.Rule) (Input, error) {
+	instructions := ""
+	if plan.StandingGrant != nil {
+		instructions = plan.StandingGrant.Instructions
+	}
+	return redactInput(plan, instructions, salt, rules)
+}
+
+// RedactForCheck builds the input for the check of a request that a grant covers.
+// The instructions come from that grant's stored record, never from the request.
+// It fails closed like RedactForProvider.
+func RedactForCheck(plan approvalplan.ApprovalPlanV1, instructions string, salt [32]byte, rules []redact.Rule) (Input, error) {
+	if plan.Kind != approvalplan.KindCommandJob || plan.CommandJob == nil || instructions == "" {
+		return Input{}, ErrRedactFailed
+	}
+	in, err := redactInput(plan, instructions, salt, rules)
+	if err != nil {
+		return Input{}, err
+	}
+	in.hidden = in.hidden || hasInvisible(plan.Rationale)
+	for _, step := range plan.CommandJob.Steps {
+		in.hidden = in.hidden || hasInvisible(step.ExactCommand)
+	}
+	return in, nil
+}
+
+// invisible reports a character that a person does not see, but a model may read:
+// controls, format characters, the tag block, and the other characters without a
+// glyph. U+FE0F only gives an emoji its color.
+func invisible(r rune) bool {
+	return r != 0xFE0F && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp,
+		unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
+func hasInvisible(text string) bool {
+	return !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool {
+		return r != '\t' && r != '\n' && invisible(r)
+	})
+}
+
+func redactInput(plan approvalplan.ApprovalPlanV1, instructions string, salt [32]byte, rules []redact.Rule) (in Input, err error) {
 	defer func() {
 		if recover() != nil {
 			in, err = Input{}, ErrRedactFailed
@@ -105,11 +177,17 @@ func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []
 	if err != nil {
 		return Input{}, ErrRedactFailed
 	}
-	if in.Reason, err = providerText(plan.Rationale, salt, rules, nil); err != nil {
-		return Input{}, err
+	clean := func(text string, check spanCheck) (out string) {
+		if err == nil {
+			var hidden bool
+			out, hidden, err = providerText(text, salt, rules, check)
+			in.hidden = in.hidden || hidden
+		}
+		return out
 	}
+	in.Reason, in.Instructions = clean(plan.Rationale, nil), clean(instructions, nil)
 	// As on the card: a command that could hide code gets no advice.
-	check := redact.PlainSpans
+	check := redact.ProviderSpans
 	if plan.Kind == approvalplan.KindTransfer {
 		check = nil // the signer wrote these lines itself, and no shell reads them
 	}
@@ -118,16 +196,15 @@ func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []
 		if _, keyset := approvalplan.ParseKeysetChange(command); keyset {
 			check = nil // the card shows it whole, and the filter takes its public keys for secrets
 		}
-		if in.Commands[i], err = providerText(command, salt, rules, check); err != nil {
-			return Input{}, err
-		}
+		in.Commands[i] = clean(command, check)
 	}
 	if in.Grant != nil {
 		for i, command := range in.Grant.AllowedCommands {
-			if in.Grant.AllowedCommands[i], err = providerText(command, salt, rules, redact.PlainSpans); err != nil {
-				return Input{}, err
-			}
+			in.Grant.AllowedCommands[i] = clean(command, redact.ProviderSpans)
 		}
+	}
+	if err != nil {
+		return Input{}, err
 	}
 	return in, nil
 }
@@ -162,7 +239,7 @@ func planInput(plan approvalplan.ApprovalPlanV1) (Input, error) {
 	return in, nil
 }
 
-// spanCheck is redact.PlainSpans, or nil for text that no shell reads.
+// spanCheck is redact.ProviderSpans, or nil for text that no shell reads.
 type spanCheck func(string, []redact.Span) ([]redact.Span, error)
 
 // literalText neutralizes forged redaction markers and hidden-span glyphs in
@@ -173,16 +250,17 @@ var literalText = strings.NewReplacer(
 	approvalplan.GlyphHiddenClose, `\u{27E7}`,
 )
 
-func providerText(text string, salt [32]byte, rules []redact.Rule, check spanCheck) (string, error) {
+// providerText also reports whether it hid a part of text.
+func providerText(text string, salt [32]byte, rules []redact.Rule, check spanCheck) (string, bool, error) {
 	result, ok := redact.RedactSpans(text, salt, rules)
 	if !ok {
-		return "", ErrRedactFailed
+		return "", false, ErrRedactFailed
 	}
 	spans := result.Spans
 	if check != nil {
 		var err error
 		if spans, err = check(text, spans); err != nil {
-			return "", ErrRedactFailed
+			return "", false, ErrRedactFailed
 		}
 	}
 	var out strings.Builder
@@ -193,5 +271,5 @@ func providerText(text string, salt [32]byte, rules []redact.Rule, check spanChe
 		start = span.End
 	}
 	out.WriteString(literalText.Replace(text[start:]))
-	return out.String(), nil
+	return out.String(), len(spans) > 0, nil
 }

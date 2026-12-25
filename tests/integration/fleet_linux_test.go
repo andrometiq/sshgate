@@ -674,9 +674,9 @@ type agent struct {
 	session *mcp.ClientSession
 }
 
-func (l *login) agent(version string) *agent {
+func (l *login) agent(version string, arguments ...string) *agent {
 	l.t.Helper()
-	command := exec.Command(fleetProgram(l.t, version, "sshgate-mcp"))
+	command := exec.Command(fleetProgram(l.t, version, "sshgate-mcp"), arguments...)
 	command.Env = l.environment()
 	command.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "fleet", Version: "1"}, nil).Connect(l.t.Context(), &mcp.CommandTransport{Command: command}, nil)

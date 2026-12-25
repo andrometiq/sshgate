@@ -3,9 +3,8 @@ package classify
 import "testing"
 
 // TestClassify_BackslashEscapeBypass pins the CRITICAL read-only-gate bypass
-// found by the 2026-06-14 adversarial review: the quote scanners
-// (tokenize / splitSegments / hasWritingRedirect / containsSubstitution)
-// did not honor a backslash before a quote, but /bin/sh treats `\'` and `\"`
+// found by the 2026-06-14 adversarial review: the quote scanners (four
+// separate ones then, one parser in shell.go since 2026-12) did not honor a backslash before a quote, but /bin/sh treats `\'` and `\"`
 // as LITERAL characters, not quote openers. So a single `\'` after a read
 // head opened a phantom quote in the classifier that swallowed the rest of
 // the line — separators, redirects, and `$(...)` all vanished — while

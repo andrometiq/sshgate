@@ -11,12 +11,11 @@ import (
 )
 
 // TestGateClassifyUnchanged documents the W2-4 invariant: the GATE binary's
-// security decision path stays on classify.Classify (main.go:164), byte for
-// byte, and the additive Explain (#26) is MCP-only — it never reaches the gate.
-// This golden asserts classify.Classify over the full classifier-corpus.txt
-// still matches every expected label. It is trivially true today (Classify is
-// untouched); it exists so a future refactor that merges the Classify/Explain
-// paths or drifts the gate's classification fails loudly here.
+// security decision path stays on classify.Classify. This golden asserts
+// classify.Classify over the full classifier-corpus.txt still matches every
+// expected label. Since 2026-12 Classify and Explain (#26, the reason the MCP
+// shows) are one walk, so the two cannot disagree; a change that drifts the
+// gate's classification fails loudly here.
 func TestGateClassifyUnchanged(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "..", "tests", "testdata", "classifier-corpus.txt")
 	f, err := os.Open(path)

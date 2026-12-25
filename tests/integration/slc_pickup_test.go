@@ -297,7 +297,7 @@ func (r *slcLocalRig) keys(t *testing.T) *keyset.Keyset {
 	return keys
 }
 
-func newSLCLocalRig(t *testing.T, t0 time.Time, capSeconds int, waitAfterApprove time.Duration, onVoteErr func()) *slcLocalRig {
+func newSLCLocalRig(t *testing.T, t0 time.Time, capSeconds int, waitAfterApprove time.Duration, onVoteErr func(), options ...func(*sk.Config)) *slcLocalRig {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -314,14 +314,18 @@ func newSLCLocalRig(t *testing.T, t0 time.Time, capSeconds int, waitAfterApprove
 	}
 	// Point daemon NowFunc far in the future so any accidental wall-clock read
 	// instead of MintSpec.At fails immediately.
-	svc, err := sk.New(sk.Config{
+	config := sk.Config{
 		Signer:      priv,
 		Backend:     sk.StubBackend{},
 		Audit:       audit,
 		RedactSalt:  salt,
 		RedactRules: redactrules.Combined(),
 		NowFunc:     func() time.Time { return t0.Add(365 * 24 * time.Hour) },
-	})
+	}
+	for _, option := range options {
+		option(&config)
+	}
+	svc, err := sk.New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,6 +352,7 @@ func newSLCLocalRig(t *testing.T, t0 time.Time, capSeconds int, waitAfterApprove
 		AuditWriter:        svc.ApprovalAuditWriter(),
 		Notifier:           notifier,
 		LegacyService:      legacy,
+		Servers:            svc.ApprovalServers(),
 		Settings:           ap.LocalSettings,
 		AssistTimeout:      assistTimeout,
 		AssistInputBuilder: slcPickupAssistInput{},

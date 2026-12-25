@@ -176,7 +176,7 @@
   "name": "hid-advice",
   "package": "./pkg/signerkit/assist",
   "file": "pkg/signerkit/assist/input.go",
-  "old": "check := redact.PlainSpans\n",
+  "old": "check := redact.ProviderSpans\n",
   "new": "check := spanCheck(nil)\n",
   "red": [
    {
@@ -359,6 +359,44 @@
   ],
   "green": [
    "TestRedactCommand"
+  ]
+ },
+ {
+   "id": "P-HID",
+   "name": "hid-provider-sees-more",
+   "package": "./pkg/signerkit/assist",
+   "file": "src/redact/command.go",
+   "old": "45*len(found), false\n\t}\n\treturn bare && !mixed.MatchString(value), bare && oneWord.MatchString(value)\n",
+   "new": "45*len(found), true\n\t}\n\t_ = oneWord\n\treturn both(bare && !mixed.MatchString(value))\n",
+   "red": [
+     {
+       "test": "TestProviderSeesNoWordlikeValue",
+       "markers": [
+         "provider-sees-more"
+       ]
+     }
+   ],
+   "green": [
+     "TestHiddenCodeGetsNoAdvice"
+   ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-provider-misses-code",
+  "package": "./pkg/signerkit/assist",
+  "file": "src/redact/command.go",
+  "old": "&& !secretValue(s[span.Start:span.End]) {\n\t\t\treturn nil, &Hidden",
+  "new": "&& !secretValue(\"a\") {\n\t\t\treturn nil, &Hidden",
+  "red": [
+   {
+    "test": "TestProviderSeesNoWordlikeValue",
+    "markers": [
+     "provider-misses-code"
+    ]
+   }
+  ],
+  "green": [
+   "TestHiddenCodeGetsNoAdvice"
   ]
  },
  {
@@ -632,8 +670,8 @@
   "name": "hid-dollar-password-shown",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "return !quoted && (",
-  "new": "return !(quoted && value == \"\") && (",
+  "old": "return both(!quoted && (",
+  "new": "return both(!(quoted && value == \"\") && (",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",

@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -10,91 +11,130 @@ import (
 // explicitly recognized as a read is WRITE.
 
 // treeRule: `tree` prints a directory listing (READ) but `-o FILE` /
-// `--output FILE` writes the listing to a file. READ unless an output flag
-// is present.
+// `--output FILE` writes the listing to a file, and `-R` writes a 00Tree.html
+// into subfolders. In tree a value is always the next word (`-Lo 1 FILE`), so
+// every letter of a bundle is an option.
 func treeRule(args []string) Kind {
 	for _, a := range args {
-		if a == "-o" || matchesAbbrev(a, "output") {
-			return KindWrite // -o FILE / --output FILE / --output=FILE
-		}
-		if strings.HasPrefix(a, "-o") && len(a) > 2 && a[1] != '-' {
-			return KindWrite // bundled -o<file>
+		if hasShort(a, "oR", "") || matchesAbbrev(a, "output") {
+			return KindWrite
 		}
 	}
 	return KindRead
 }
 
-// crontabRule: READ only for the list form (`crontab -l`). `crontab -e`
-// (edit), `crontab -r` (remove), `crontab -i` (remove w/ prompt), a bare FILE
-// positional (install), and bare `crontab` (reads stdin and REPLACES the
-// crontab) are all WRITE. Keeps classifier-corpus.txt `crontab -e` WRITE.
+// crontabRule: READ only for the list form (`crontab -l`, with `-u USER`).
+// `crontab -e` (edit), `-r` (remove), a bare FILE (install), and bare `crontab`
+// (reads stdin and REPLACES the crontab) are all WRITE.
 func crontabRule(args []string) Kind {
-	hasList := false
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "-l" || matchesAbbrev(a, "list"):
-			hasList = true
-		case a == "-e" || a == "-r" || a == "-i" || matchesAbbrev(a, "edit", "remove"):
-			return KindWrite
-		case a == "-u" || matchesAbbrev(a, "user"):
-			i++ // -u USER consumes its value; the value is not a positional
-		case len(a) > 0 && a[0] != '-':
-			return KindWrite // a bare FILE positional installs a new crontab
-		}
-	}
-	if hasList {
+	found, files, ok := options{flags: "l", values: "u", long: "list", longValues: "user"}.parse(args, false)
+	if ok && len(files) == 0 && has(found, "l", "list") {
 		return KindRead
 	}
-	return KindWrite // bare `crontab` reads stdin and replaces the table
+	return KindWrite
+}
+
+var sysctlOptions = options{
+	flags:      "AVXabdehNnq",
+	values:     "r",
+	long:       "all binary deprecated help ignore names quiet values version",
+	longValues: "pattern",
 }
 
 // sysctlRule: READ for queries (`sysctl -a`, `sysctl -n key`, `sysctl key`).
-// WRITE for `-w`, `-p`/`--load`, `--system`/`-S` (re-applies every sysctl
-// config file to the running kernel), `-f FILE` (procps' alias for --load;
-// `-f -` applies stdin), or any `key=value` positional (a bare assignment
-// writes too). SEC-3 (2026-07-10): `sysctl --system`/`-f`/`-S` were missing
-// from the WRITE arm, so they classified READ and ran UNSIGNED on a Tier-1
-// host — a direct tier-boundary bypass. No benign sysctl READ uses these.
+// WRITE for a `key=value` operand and for every option that sets values: `-w`,
+// `-p`/`--load`, `-f`, `--system`/`-S` (SEC-3, 2026-07-10), alone or bundled.
 func sysctlRule(args []string) Kind {
+	_, keys, ok := sysctlOptions.parse(args, false)
+	if !ok || strings.Contains(strings.Join(keys, " "), "=") {
+		return KindWrite
+	}
+	return KindRead
+}
+
+// mountRule: bare `mount` and the listing options (`-l`, `-v`, `-t TYPE`) list
+// mounts = READ. Any operand (a device, a target, an fstab entry) and any other
+// option (`-a`, `-o`, `--source`, `--target`, ...) can mount = WRITE.
+func mountRule(args []string) Kind {
+	_, operands, ok := options{
+		flags: "Vhlv", values: "t", long: "help show-labels verbose version", longValues: "types",
+	}.parse(args, false)
+	if !ok || len(operands) > 0 {
+		return KindWrite
+	}
+	return KindRead
+}
+
+// getentRule: `getent` prints entries of the system databases, but the value of
+// `-s` names a library to load (libnss_VALUE.so.2); with a slash in it that can
+// be any file.
+func getentRule(args []string) Kind {
+	found, _, ok := options{
+		flags: "AVi", values: "s", long: "help no-addrconfig no-idn usage version", longValues: "service",
+	}.parse(args, false)
+	for _, o := range found {
+		ok = ok && strings.IndexByte(o.value, '/') < 0
+	}
+	if !ok {
+		return KindWrite
+	}
+	return KindRead
+}
+
+// locateRule: the old slocate builds a database with -u/-U and writes one with
+// -o; other locates have no such option.
+func locateRule(args []string) Kind {
 	for _, a := range args {
-		if a == "-w" || matchesAbbrev(a, "write") {
-			return KindWrite
-		}
-		if a == "-p" || matchesAbbrev(a, "load") {
-			return KindWrite
-		}
-		if matchesAbbrev(a, "system") || a == "-S" || a == "-f" {
-			return KindWrite // --system / -S re-apply configs; -f applies a file/stdin
-		}
-		if len(a) > 0 && a[0] != '-' && strings.IndexByte(a, '=') >= 0 {
+		if hasShort(a, "Uou", "deflnr") || matchesAbbrev(a, "output", "update") {
 			return KindWrite
 		}
 	}
 	return KindRead
 }
 
-// mountRule: bare `mount` and flag-only forms (`-l`, `-t TYPE`) list mounts =
-// READ. ANY bare positional (a device, a target, or an fstab entry) mounts
-// something = WRITE; `-a` (mount all) = WRITE. Stricter than an
-// ifconfig-clone (>=2 positionals): `mount /mnt` (a single positional,
-// mount-by-fstab) IS a write, so the any-positional rule is the correct
-// fail-closed shape. Keeps classifier-corpus.txt `mount /dev/sda1 /mnt` WRITE.
-func mountRule(args []string) Kind {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "-a" || matchesAbbrev(a, "all") {
+// zutilsRule: in the zutils package zcat, zgrep and zdiff take the program that
+// unpacks a format as an option (--gz=CMD) and run it.
+func zutilsRule(args []string) Kind {
+	for _, a := range args {
+		if matchesAbbrev(a, "bz2", "gz", "lz", "xz", "zst") {
 			return KindWrite
-		}
-		if a == "-t" || a == "-o" || a == "-O" || matchesAbbrev(a, "types", "options") {
-			i++ // value belongs to the flag, not a positional
-			continue
-		}
-		if len(a) > 0 && a[0] != '-' {
-			return KindWrite // any device/target/fstab entry mounts
 		}
 	}
 	return KindRead
+}
+
+// testRule: `test` and `[` only evaluate, but `-v NAME` and `-R NAME` make bash
+// evaluate a subscript in NAME, and with it a command substitution.
+func testRule(args []string) Kind {
+	if slices.Contains(args, "-v") || slices.Contains(args, "-R") {
+		return KindWrite
+	}
+	return KindRead
+}
+
+// printfRule: `printf` prints, but bash sets a shell variable with `-v NAME`
+// and with `%n` in the format. Setting PATH chooses the program of the next
+// command, and a subscript in NAME is evaluated.
+func printfRule(args []string) Kind {
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	} else if len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		return KindWrite
+	}
+	if len(args) == 0 {
+		return KindRead
+	}
+	for f := args[0]; ; {
+		i := strings.IndexByte(f, '%')
+		if i < 0 {
+			return KindRead
+		}
+		f = strings.TrimLeft(f[i+1:], "-+ #0'*.123456789hjlLqtzZ$")
+		if f != "" && (f[0] == 'n' || f[0] == varMark || f[0] == globMark) { // "%1$#n" is %10n
+			return KindWrite
+		}
+		f = strings.TrimPrefix(f, "%")
+	}
 }
 
 // commandRule: the `command` builtin. READ only for the describe probes
@@ -127,25 +167,23 @@ func commandRule(args []string) Kind {
 // `--compile` COMPILES a magic database to a `<name>.mgc` file on disk (a
 // write). C1 (2026-07-10): `"file": nil` was an always-READ allowlist head, so
 // `file -C` / `file -C -m X` ran UNSIGNED on a Tier-1 host and created/clobbered
-// a `.mgc` file. WRITE when `-C`/`--compile` (or a GNU abbreviation) is present;
-// else READ. Mirrors treeRule/sortRule's `-o` pattern.
+// a `.mgc` file.
 func fileRule(args []string) Kind {
 	for _, a := range args {
-		if a == "-C" || matchesAbbrev(a, "compile") {
+		if hasShort(a, "C", "FPefm") || matchesAbbrev(a, "compile") {
 			return KindWrite
 		}
 	}
 	return KindRead
 }
 
-// ulimitRule: READ for query forms (`ulimit -a`, `ulimit -n`); a bare non-flag
-// positional is the new limit value = WRITE (`ulimit -n 4096`).
+// ulimitRule: READ for query forms (`ulimit -a`, `ulimit -n`); a value, in its
+// own word or glued on (`-n64`), sets the limit = WRITE.
 func ulimitRule(args []string) Kind {
 	for _, a := range args {
-		if len(a) > 0 && a[0] == '-' {
-			continue
+		if len(a) < 2 || a[0] != '-' || strings.Trim(a[1:len(a)-1], "HS") != "" || !isAwkIdentChar(a[len(a)-1]) {
+			return KindWrite
 		}
-		return KindWrite // a bare value sets the limit
 	}
 	return KindRead
 }
@@ -161,41 +199,32 @@ func historyRule(args []string) Kind {
 	return KindRead
 }
 
-// watchRule: recursive wrapper (like `env`). Strip `watch`'s own options, then
-// classify the wrapped command via classifyWrapped. Because watch's wrapped
-// command is a single segment, any unquoted operator (`;`, `&&`, `|`) in the
-// caller string is already split by the outer splitSegments, so a hidden write
-// (`watch ls; rm x`) is caught by the OTHER segment. A quoted compound
-// (`watch 'df; rm x'`) tokenizes to a single head `df;` → not in the allowlist
-// → WRITE (fail-closed). Wired in init() (recursive), like env.
-//
-// Mi2 (documented risk, no code change): `-n`/`--interval` are treated as the
-// only separate-value options; no other watch option takes a separate value
-// today, and an unknown wrapped head fails closed → WRITE, bounding the blast
-// radius. If a future watch adds a value-taking option, revisit (prefer an
-// explicit allowlist of watch flags if touched again).
+var watchOptions = options{
+	flags:      "bcegptx",
+	values:     "n",
+	glued:      "d", // `-dn 1 CMD` is -d with the value "n"; it runs the command `1`
+	long:       "beep chgexit color differences errexit exec no-title precise",
+	longValues: "interval",
+}
+
+// watchRule: `watch` joins its words with spaces and hands the line to `sh -c`,
+// so a quoted operator is live again (`watch ls ';' rm x`). Classify that line.
+// Only with -x/--exec it starts the words as they are. A file name out of a
+// pattern would land in that line too, so a pattern is a write.
+// Wired in init() (recursive), like env.
 func watchRule(args []string) Kind {
-	i := 0
-	for i < len(args) {
-		a := args[i]
-		if a == "--" {
-			i++
-			break
-		}
-		if len(a) == 0 || a[0] != '-' {
-			break // wrapped command starts
-		}
-		if a == "-n" || a == "--interval" {
-			i += 2 // bare form consumes the interval value
-			continue
-		}
-		i++ // -n5 / --interval=5 / no-arg flags (-d,-t,-b,-g,-e,-p,-c,-x,...)
+	found, wrapped, ok := watchOptions.parse(args, true)
+	if !ok || len(wrapped) == 0 {
+		return KindWrite
 	}
-	rest := args[i:]
-	if len(rest) == 0 {
-		return KindWrite // `watch -n 5` with no command — fail-closed
+	line := strings.Join(wrapped, " ")
+	if strings.IndexByte(line, globMark) >= 0 {
+		return KindWrite
 	}
-	return classifyWrapped(rest)
+	if has(found, "x", "exec") {
+		return classifyWrapped(wrapped)
+	}
+	return Classify(strings.ReplaceAll(line, string(varMark), "$"))
 }
 
 // interpreterVersionRule returns an argRule that classifies READ ONLY when
@@ -205,10 +234,6 @@ func watchRule(args []string) Kind {
 // blanket allowlist. Per-head allowed sets differ deliberately (e.g.
 // `python -v` is verbose-REPL, not a version print; `ruby -v` enters program
 // mode and reads stdin — both excluded).
-//
-// Mi3 (documented, not exploitable): `python3 --version ""` tokenizes to
-// ["--version"] (empty token dropped) → len(args)==1 → READ. There is no
-// code-exec surface (the extra empty arg cannot run code), so this is accepted.
 func interpreterVersionRule(allowed ...string) argRule {
 	set := make(map[string]bool, len(allowed))
 	for _, f := range allowed {

@@ -22,7 +22,7 @@ func TestClassify_LowPriorityAsymmetryPins(t *testing.T) {
 		// trailing empty segment is dropped, so only the read head survives. ---
 		{
 			name: "trailing semicolon", cmd: "ls;", want: KindRead,
-			note: "splitSegments drops the empty post-';' segment; head 'ls' is read",
+			note: "the parser drops the empty post-';' segment; head 'ls' is read",
 		},
 		{
 			name: "trailing logical-and", cmd: "ls &&", want: KindRead,
@@ -53,33 +53,35 @@ func TestClassify_LowPriorityAsymmetryPins(t *testing.T) {
 			note: "both segments are read heads -> read (no write segment)",
 		},
 
-		// --- 'git -C DIR <sub>': OVER-CONSERVATIVE FALSE POSITIVE. firstNonFlag
-		// skips the '-C' flag but NOT its operand DIR, so it returns DIR (a
-		// path) instead of the real subcommand 'status'. DIR is not a read
-		// subcommand, so gitRule falls through to WRITE. This is a read command
-		// misclassified WRITE — the safe direction. Pinned to document it; do
-		// NOT "fix" toward READ without re-reviewing the flag-operand handling. ---
+		// --- 'git -C DIR <sub>': READ since 2026-12. DIR was taken for the
+		// subcommand before, which made these two rows a WRITE but made
+		// 'git --namespace log clean -fdx' a READ. The options in front are a
+		// list now, with their values; see classifier_harden5_test.go. ---
 		{
-			name: "git -C dir status (FP -> write)", cmd: "git -C /repo status", want: KindWrite,
-			note: "OVER-CONSERVATIVE FP: '-C /repo' operand swallows the subcommand slot; safe direction",
+			name: "git -C dir status", cmd: "git -C /repo status", want: KindRead,
+			note: "-C takes DIR; the subcommand is 'status'",
 		},
 		{
-			name: "git -C dir log (FP -> write)", cmd: "git -C /srv/app log --oneline", want: KindWrite,
-			note: "same FP as above for 'log'; pinned as accepted over-conservatism",
+			name: "git -C dir log", cmd: "git -C /srv/app log --oneline", want: KindRead,
+			note: "same for 'log'",
+		},
+		{
+			name: "git -C dir clean", cmd: "git -C status clean -fdx", want: KindWrite,
+			note: "a DIR named like a read subcommand is still only a DIR",
 		},
 		{
 			name: "plain git status still read", cmd: "git status", want: KindRead,
 			note: "non-regression: without -C, 'status' is correctly read",
 		},
 
-		// --- 'ls 2>&1': the target-aware hasWritingRedirect (§5, W2-3d) carves
+		// --- 'ls 2>&1': the target-aware redirect check (§5, W2-3d) carves
 		// out fd-dup/close (2>&1) and the sink devices as NON-writing, so a
-		// stderr->stdout dup now correctly classifies READ. The B1 splitSegments
-		// fix keeps the `&` of `2>&1` from splitting the segment. A real-path
+		// stderr->stdout dup now correctly classifies READ. The `&` of
+		// `2>&1` does not split the segment (B1). A real-path
 		// target (2>/tmp/x, >&file) still forces WRITE. ---
 		{
 			name: "stderr redirect 2>&1 (now read)", cmd: "ls 2>&1", want: KindRead,
-			note: "2>&1 is an fd dup, not a file write; carved out by hasWritingRedirect + B1 split fix",
+			note: "2>&1 is an fd dup, not a file write; carved out by the redirect check",
 		},
 		{
 			name: "stdout+stderr redirect (now read)", cmd: "cat /etc/hosts 2>&1", want: KindRead,
@@ -87,8 +89,7 @@ func TestClassify_LowPriorityAsymmetryPins(t *testing.T) {
 		},
 
 		// --- curl '-XPOST' (no space) and '-X post' (lowercase): both must be
-		// WRITE. The combined '-XPOST' form is parsed via the a[2:] branch, and
-		// the lowercase method is upper-cased before comparison. ---
+		// WRITE. The lowercase method is upper-cased before comparison. ---
 		{
 			name: "curl -XPOST combined", cmd: "curl -XPOST https://example.com", want: KindWrite,
 			note: "combined short flag '-XPOST' -> method POST -> write",
@@ -107,7 +108,7 @@ func TestClassify_LowPriorityAsymmetryPins(t *testing.T) {
 		},
 		{
 			name: "curl -X get stays read", cmd: "curl -X get https://example.com", want: KindRead,
-			note: "non-regression: GET is not a write method -> read",
+			note: "non-regression: GET is a read method -> read",
 		},
 
 		// --- 'find -execdir': writes/executes per-directory, same as -exec.

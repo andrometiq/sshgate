@@ -1,0 +1,154 @@
+[
+  {
+    "id": "P-ASK-PROOF",
+    "name": "ask-proof-agent-has-only-60-s",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/bounds.go",
+    "old": "\t\treturn agentPickupWindowSeconds",
+    "new": "\t\treturn PickupWindowSeconds",
+    "red": [
+      {
+        "test": "TestPickupWindowPerCoordinator/agent",
+        "markers": [
+          "window-too-short"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickupWindowPerCoordinator/executor"
+    ]
+  },
+  {
+    "id": "P-ASK-PROOF",
+    "name": "ask-proof-programs-have-15-min",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/bounds.go",
+    "old": "\t}\n\treturn PickupWindowSeconds",
+    "new": "\t}\n\treturn agentPickupWindowSeconds",
+    "red": [
+      {
+        "test": "TestPickupWindowPerCoordinator/executor",
+        "markers": [
+          "window-too-long"
+        ]
+      }
+    ],
+    "green": [
+      "TestPickupWindowPerCoordinator/agent"
+    ]
+  },
+  {
+    "id": "P-ASK-PROOF",
+    "name": "ask-proof-grant-covers-an-ask",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/grant.go",
+    "old": "\t\trec.Payload.Plan.Coordinator == CoordinatorAgent ||\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestGrantNeverCoversAnAsk",
+        "markers": [
+          "grant-covers-an-ask"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskStates/waiting"
+    ]
+  },
+  {
+    "id": "P-ASK-PROOF",
+    "name": "ask-proof-grant-covers-a-new-ask",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/grant.go",
+    "old": "rec.Payload.Plan.Coordinator == CoordinatorAgent",
+    "new": "h.Coordinator == CoordinatorAgent",
+    "red": [
+      {
+        "test": "TestGrantNeverCoversAnAsk",
+        "markers": [
+          "grant-covers-a-new-ask"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskStates/waiting"
+    ]
+  },
+  {
+    "id": "P-ASK-PROOF",
+    "name": "ask-proof-report-from-an-agent-accepted",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/claim.go",
+    "old": "if !h.Coordinator.reports() {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestAskTakesNoReport",
+        "markers": [
+          "report-taken"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskStates/picked_up"
+    ]
+  },
+  {
+    "id": "P-ASK-PROOF",
+    "name": "ask-proof-canceled-ones-make-room",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/ask.go",
+    "old": "if h.Coordinator != CoordinatorAgent || h.ClaimCount > 0 {",
+    "new": "if h.Coordinator != CoordinatorAgent || h.ClaimCount > 0 || h.Decision != nil && h.Decision.Status == ApprovalCanceled {",
+    "red": [
+      {
+        "test": "TestAskRoom/ten_canceled_ones",
+        "markers": [
+          "canceled-asks-make-room"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskRoom/ten_open_ones"
+    ]
+  },
+  {
+    "id": "P-ASK-PROOF",
+    "name": "ask-proof-until-without-the-slow-clock",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/ask.go",
+    "old": "\t\tend = end.Add(gateClockSkew)\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestAskStates/picked_up",
+        "markers": [
+          "wrong-until"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskStates/approved"
+    ]
+  },
+  {
+    "id": "P-ASK-PROOF",
+    "name": "ask-proof-server-as-the-agent-writes-it",
+    "package": "./src/serverlist",
+    "file": "src/serverlist/ask.go",
+    "old": "ServerAlias: server.Name,",
+    "new": "ServerAlias: a.Server,",
+    "red": [
+      {
+        "test": "TestAskDraft",
+        "markers": [
+          "not-the-lists-target"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskDraftRefusals/unknown"
+    ]
+  }
+]
