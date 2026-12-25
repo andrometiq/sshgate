@@ -30,7 +30,8 @@ signed line:
   sshgate sign web-1 --reason 'load new config' 'systemctl restart nginx' -- ssh web-1
 
 Without a signature ssh never starts. The exit code is then 1, or 2 for wrong
-arguments, or 75 if the request is still open: go on with the command it prints.
+arguments, or 75 if the request is still open. If it ends with "Go on with: ...",
+run that command.
 
 Before the first try, "ssh web-1" alone must answer SSHGATE_OK. If it does
 anything else, ssh does not reach the gate: stop, and ask the user.
@@ -44,7 +45,7 @@ anything else, ssh does not reach the gate: stop, and ask the user.
 
 A denial is final: don't ask again, also not in other words.
 "pickup" goes on with a request that was cut off. An approval can be picked up for
-15 minutes. If ssh itself failed, pickup gives the same line again for up to 90
+15 minutes. If ssh itself failed, pickup gives the same line again for up to 60
 seconds, and it still runs only once. "cancel" takes a request back.
 The ticket is a secret: whoever has it can pick the signature up.
 
@@ -122,7 +123,7 @@ func runSign(args []string) int {
 	s := askSigner()
 	r, state, err := signask.Ask(context.Background(), s, a.words[0], command, a.reason)
 	if err != nil {
-		return a.fail(1, err)
+		return a.unsigned(err, r.Ticket)
 	}
 	fmt.Fprintf(os.Stderr, "sshgate: asked. Waiting for human approval: %s, %s (%s).\n", state.RequestID, state.Server, state.Account)
 	fmt.Fprintf(os.Stderr, "sshgate: if this gets cut off, go on with: %s\n", a.pickupCommand(r.Ticket))
@@ -187,20 +188,32 @@ func (a askArgs) pickUp(s signask.Signer, r signask.Request) int {
 	signed, err := signask.PickUp(context.Background(), s, r, a.wait, func() {
 		fmt.Fprintln(os.Stderr, "sshgate: the signer doesn't answer. Trying again every 5 seconds.")
 	})
-	var open *signask.Unsigned
-	if errors.As(err, &open) && open.Open() {
-		return a.fail(75, fmt.Errorf("%w Go on with: %s", err, a.pickupCommand(r.Ticket)))
-	}
 	if err != nil {
-		return a.fail(1, err)
+		return a.unsigned(err, r.Ticket)
 	}
 	fmt.Fprintf(os.Stderr, "sshgate: approved and signed. It can run once, until %s.\n", signask.Clock(signed.Until))
 	if len(a.program) == 0 {
-		fmt.Fprintln(os.Stdout, signed.Line)
+		if _, err := fmt.Fprintln(os.Stdout, signed.Line); err != nil {
+			return a.fail(1, fmt.Errorf("the signed line can't be written: %w. Go on with: %s", err, a.pickupCommand(r.Ticket)))
+		}
 		return 0
 	}
 	err = syscall.Exec(a.path, append(a.program, signed.Line), os.Environ())
 	return a.fail(1, fmt.Errorf("%s didn't start: %w. Go on with: %s", a.path, err, a.pickupCommand(r.Ticket)))
+}
+
+// unsigned is fail for a request that signask gave no signed line for. It says how
+// to go on with t if the request is open, or may be.
+func (a askArgs) unsigned(err error, t signask.Ticket) int {
+	var u *signask.Unsigned
+	switch {
+	case !errors.As(err, &u):
+	case u.Open():
+		return a.fail(75, fmt.Errorf("%w Go on with: %s", err, a.pickupCommand(t)))
+	case u.NoAnswer:
+		return a.fail(1, fmt.Errorf("%w The request may be open. Go on with: %s", err, a.pickupCommand(t)))
+	}
+	return a.fail(1, err)
 }
 
 // fail reports why there is no signed line. Where a script reads the line, it gets

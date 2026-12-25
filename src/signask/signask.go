@@ -33,6 +33,7 @@ const NoSignature = "SSHGATE_SIG:none"
 const (
 	askTries  = 3
 	awayPause = 5 * time.Second
+	awayLimit = 10 * time.Minute
 	pause     = time.Second
 
 	noAnswer      = "the signer doesn't answer."
@@ -73,10 +74,12 @@ type Signed struct {
 }
 
 // Unsigned is the error of a request without a signed line. State is empty if the
-// signer didn't say where the request stands.
+// signer didn't say where the request stands. NoAnswer means that it said nothing
+// at all: the request may be open, and its ticket good.
 type Unsigned struct {
-	State approvalplan.AskStatus
-	Text  string
+	State    approvalplan.AskStatus
+	Text     string
+	NoAnswer bool
 }
 
 func (u *Unsigned) Error() string { return u.Text }
@@ -86,8 +89,12 @@ func (u *Unsigned) Open() bool {
 	return u.State == approvalplan.AskWaiting || u.State == approvalplan.AskApproved
 }
 
-// Ask sends a new request to s.
+// Ask sends a new request to s. An error is an *Unsigned or that of ctx; if the
+// signer didn't answer, PickUp can still go on with the request.
 func Ask(ctx context.Context, s Signer, server, command, reason string) (Request, approvalplan.AskState, error) {
+	if strings.TrimSpace(command) == "" {
+		return Request{}, approvalplan.AskState{}, &Unsigned{Text: "the command is blank. Nothing was asked."}
+	}
 	id, err := approvalplan.NewRequestID(rand.Reader)
 	if err != nil {
 		return Request{}, approvalplan.AskState{}, err
@@ -105,20 +112,21 @@ func Ask(ctx context.Context, s Signer, server, command, reason string) (Request
 			return r, state, nil
 		}
 		if !away(err) || try == askTries {
-			return Request{}, approvalplan.AskState{}, refused(err, notAccepted)
+			return r, approvalplan.AskState{}, refused(err, notAccepted)
 		}
 		if err := sleep(ctx, awayPause); err != nil {
-			return Request{}, approvalplan.AskState{}, err
+			return r, approvalplan.AskState{}, err
 		}
 	}
 }
 
 // PickUp waits up to wait for a decision and returns the signed line. However it
-// ends, the request stays as it is. It calls onAway, which can be nil, once if the
-// signer doesn't answer. An error is an *Unsigned or that of ctx.
+// ends, the request stays as it is. If the signer doesn't answer, it calls onAway,
+// which can be nil, once, tries again, and gives up after 10 minutes without any
+// answer. An error is an *Unsigned or that of ctx.
 func PickUp(ctx context.Context, s Signer, r Request, wait time.Duration, onAway func()) (Signed, error) {
 	start := time.Now()
-	left := wait
+	heard, left := start, wait
 	for {
 		signed, err := r.try(ctx, s, min(left, approvalplan.AwaitMaxWait).Truncate(time.Second))
 		if err == nil {
@@ -131,24 +139,29 @@ func PickUp(ctx context.Context, s Signer, r Request, wait time.Duration, onAway
 			return Signed{}, open
 		case !answered && !away(err):
 			return Signed{}, refused(err, unknownTicket)
-		case !answered:
-			open, next = &Unsigned{Text: noAnswer}, awayPause
-			if onAway != nil && ctx.Err() == nil {
-				onAway()
-				onAway = nil
-			}
+		case answered:
+			heard = time.Now()
+		default:
+			open, next = &Unsigned{Text: noAnswer, NoAnswer: true}, awayPause
 		}
-		if left = wait - time.Since(start); left < time.Second {
+		if left = wait - time.Since(start); left < time.Second || time.Since(heard) >= awayLimit {
 			return Signed{}, open
+		}
+		if !answered && onAway != nil && ctx.Err() == nil {
+			onAway()
+			onAway = nil
 		}
 		if err := sleep(ctx, min(next, left)); err != nil {
 			return Signed{}, err
 		}
 		if !answered && r.ask.RequestID != "" {
 			// To a wait, a revoked machine looks like a signer that is down. The same
-			// ask is the same request, and its answer says which it is.
-			if _, err := s.Ask(ctx, r.ask); err != nil && !away(err) {
-				return Signed{}, refused(err, notAccepted)
+			// ask is the same request, and its answer says which it is. Whatever else
+			// it says, the next wait says better.
+			if _, err := s.Ask(ctx, r.ask); err == nil {
+				heard = time.Now()
+			} else if code, _ := refusal(err); code == approvalplan.CodeNotFound {
+				return Signed{}, &Unsigned{Text: notAccepted}
 			}
 		}
 		left = max(0, wait-time.Since(start))
@@ -251,8 +264,12 @@ func refused(err error, notFound string) error {
 	code, message := refusal(err)
 	text := "this request was refused: " + message
 	switch {
+	case code == approvalplan.CodeSubmitWindowClosed || code == approvalplan.CodeSubmitWindowAhead:
+		text = "this computer's clock and the signer's differ. Nothing was asked. Tell the user."
+	case code == approvalplan.CodeQueueFull:
+		text = "too many requests are open at the signer. Nothing was asked. Tell the user."
 	case away(err):
-		text = noAnswer
+		return &Unsigned{Text: noAnswer, NoAnswer: true}
 	case errors.Is(err, fs.ErrPermission):
 		text = "this login may not use the signer's socket: the user must add it to the group sshgatesigner."
 	case errors.Is(err, approvalwire.ErrSignerIncompatible):

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -42,6 +43,9 @@ func (f *askFake) Ask(_ context.Context, a approvalwire.Ask) (approvalplan.AskSt
 	}
 	if f.as == "too old" {
 		return approvalplan.AskState{}, approvalwire.ErrSignerIncompatible
+	}
+	if f.as == "silent" {
+		return approvalplan.AskState{}, approvalwire.ErrResponseLost
 	}
 	return approvalplan.AskState{RequestID: a.RequestID, Server: "web-1", Account: "deploy", State: approvalplan.AskWaiting}, nil
 }
@@ -203,7 +207,8 @@ func TestSSHNeverStartsWithoutASignature(t *testing.T) {
 		"other_command": {"other command", signArgs(), 1, "doesn't fit this request"},
 		"pickup_denied": {"denied", pickup, 1, "a person denied this."},
 		"pickup_open":   {"waiting", pickup, 75, "Go on with: sshgate pickup " + aTicket},
-		"pickup_down":   {"real", pickup, 1, "the signer doesn't answer"},
+		"pickup_down":   {"real", pickup, 1, "sshgate: the signer doesn't answer. The request may be open. Go on with: sshgate pickup " + aTicket},
+		"blank_command": {"approved", []string{"sign", "web-1", "--reason", "x", " \n"}, 1, "the command is blank"},
 		"no_access":     {"no access", []string{"pickup", aTicket}, 1, "the user must add it to the group sshgatesigner"},
 		"no_reason":     {"approved", []string{"sign", "web-1", askChange}, 2, "it takes a server, --reason"},
 		"empty_reason":  {"approved", []string{"sign", "web-1", "--reason", "", askChange}, 2, "it takes a server, --reason"},
@@ -234,10 +239,56 @@ func TestSSHNeverStartsWithoutASignature(t *testing.T) {
 			if got.exit != c.exit || got.stdout != "" || !strings.Contains(got.stderr, c.text) {
 				t.Errorf("with ssh: exit %d, stdout %q, stderr %q", got.exit, got.stdout, got.stderr)
 			}
-			if c.exit == 75 && !strings.HasSuffix(got.stderr, " -- ssh web-1\n") {
+			if strings.Contains(c.text, "Go on with") && !strings.HasSuffix(got.stderr, " -- ssh web-1\n") {
 				t.Errorf("not the whole command: %q", got.stderr)
 			}
+			if strings.Contains(got.stderr, "Trying again") {
+				t.Errorf("it doesn't try again: %q", got.stderr)
+			}
 		})
+	}
+}
+
+// The request can be there although its answer got lost. Without the ticket nobody
+// could pick it up.
+func TestSignWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	got := runAsk(t, "silent", "", signArgs("--", "ssh", "web-1")...)
+	text, ok := strings.CutPrefix(got.stderr, "sshgate: the signer doesn't answer. The request may be open. Go on with: sshgate pickup ")
+	ticket, isWhole := strings.CutSuffix(text, " -- ssh web-1\n")
+	if _, err := signask.ParseTicket(ticket); !ok || !isWhole || err != nil || got.exit != 1 || got.ssh != nil || got.stdout != "" {
+		t.Errorf("MUTATION-EFFECT ticket-not-shown\n%+v", got)
+	}
+}
+
+// A line that a full disk swallowed must not look like a signature.
+func TestSignedLineNotWritten(t *testing.T) {
+	t.Parallel()
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer full.Close()
+	var stderr strings.Builder
+	cmd := exec.Command(os.Args[0], signArgs()...)
+	cmd.Env = append(os.Environ(), "SSHGATE_TEST_ASK=approved")
+	cmd.Stdout, cmd.Stderr = full, &stderr
+	_ = cmd.Run()
+	if cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), "the signed line can't be written: ") ||
+		!strings.Contains(stderr.String(), ". Go on with: sshgate pickup a2_") {
+		t.Errorf("MUTATION-EFFECT lost-line-not-told\nexit %d, stderr %q", cmd.ProcessState.ExitCode(), stderr.String())
+	}
+}
+
+func TestParseAskWait(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		args []string
+		want time.Duration
+	}{{nil, math.MaxInt64}, {[]string{"--wait", "0"}, 0}, {[]string{"--wait", "3"}, 3 * time.Second}} {
+		if a, err := parseAsk(c.args); err != nil || a.wait != c.want {
+			t.Errorf("MUTATION-EFFECT wrong-wait\n%q: %v, %v", c.args, a.wait, err)
+		}
 	}
 }
 
@@ -335,7 +386,7 @@ func TestAskHelp(t *testing.T) {
 	}
 	ready := "sshgate sign web-1 --reason 'load new config' 'systemctl restart nginx' -- ssh web-1\n"
 	all := runAsk(t, "approved", "", "help").stdout
-	for _, want := range []string{ready, "\"ssh web-1\" alone must answer SSHGATE_OK", "IdentitiesOnly yes", "ControlPath none", "grep '^identityfile'"} {
+	for _, want := range []string{ready, "\"ssh web-1\" alone must answer SSHGATE_OK", "IdentitiesOnly yes", "ControlPath none", "grep '^identityfile'", "for up to 60\nseconds"} {
 		if !strings.Contains(askUsage, want) {
 			t.Errorf("the usage lacks %q", want)
 		}
