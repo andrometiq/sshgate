@@ -196,7 +196,11 @@
   "psql postgres://admin:p@ssw0rd1@db.example/app",
   "ssh h <<EOF\nAPP_TOKEN=abcd ./x\nEOF",
   "cat <<EOF |\ntoken: reboot\nEOF\nsh",
-  "<(X=1 API_KEY=abcd true)"
+  "<(X=1 API_KEY=abcd true)",
+  "cat > f <<EOF\ntoken: reboot\nEOF\n/usr/bin/xargs flock < f",
+  "cat > f <<EOF\ntoken: reboot\nEOF\n'xargs' flock < f",
+  "cat > f <<EOF\ntoken: reboot\nEOF\nx\"\"args flock < f",
+  "cat > f <<EOF\ntoken: reboot\nEOF\nsh -c 'xargs flock < f'"
  ],
  "shown": [
   {

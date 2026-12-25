@@ -594,8 +594,8 @@
   "name": "hid-case-pattern",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "case \"case\", \"[[\":",
-  "new": "case \"[[\":",
+  "old": "if text == \"case\" ||",
+  "new": "if text == \"\" ||",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
@@ -708,8 +708,8 @@
   "name": "hid-xargs",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "case \"xargs\", \"parallel\":",
-  "new": "case \"parallel\":",
+  "old": "xargs|parallel",
+  "new": "parallel",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",

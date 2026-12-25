@@ -62,8 +62,10 @@ var (
 	// These end like a secret, but name a program, a file, a setting or a person to trust.
 	noSecret = regexp.MustCompile(`(?i)askpass|lesskey|git_config|(?:cache|foreign|object|partition|primary|pub|public|row|s3|sort)[_-]?key`)
 
-	hereDocument = regexp.MustCompile(`^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))(?:[\s;&|<>)]|$)`)
-	name         = regexp.MustCompile(`\w+`)
+	// These run what they read, also from a file that the same command wrote.
+	argumentRunner = regexp.MustCompile(`\b(?:xargs|parallel)\b`)
+	hereDocument   = regexp.MustCompile(`^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))(?:[\s;&|<>)]|$)`)
+	name           = regexp.MustCompile(`\w+`)
 )
 
 // Programs that may read from a pipe in a command that hides something: they run nothing of it.
@@ -137,6 +139,7 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 		return nil, nil
 	}
 	parts, ok := splitShell(s)
+	ok = ok && !argumentRunner.MatchString(unquoted(s))
 	used := usedNames(s)
 	for _, span := range hidden {
 		at := slices.IndexFunc(parts, func(p shellPart) bool { return p.start <= span.Start && span.End <= p.end })
@@ -369,10 +372,7 @@ func splitShell(s string) (parts []shellPart, ok bool) {
 					return nil, false
 				}
 			}
-			switch text {
-			case "case", "[[": // "|" and ")" mean something else in them
-				return nil, false
-			case "xargs", "parallel": // they run what they read, also from a file that this command wrote
+			if text == "case" || text == "[[" { // "|" and ")" mean something else in them
 				return nil, false
 			}
 			parts = append(parts, shellPart{start: start, end: i, before: *words, target: target}) // words only grows
