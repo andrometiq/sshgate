@@ -49,6 +49,35 @@ For the person at the terminal, not for agents. The line under each server is th
 For the last three the exit code is 1. After you revoke a machine at the hosted signer, run it once on another machine: its
 reads tell each server that has the lease on about the revoke, and those servers then refuse the revoked machine at once.
 
+## Turn it on or off: `sshgate servers lease`
+
+For the person at the terminal, not for agents. It is off until you turn it on, for one server at a time:
+
+```sh
+sshgate servers lease on web-1
+sshgate servers lease off web-1
+```
+
+Before `on`: the server's gate is v0.4, the server is on the signer's list (`sshgate servers enroll web-1`), and every machine
+and session that reads it runs v0.4 and is restarted. Older ones lose their reads at once.
+
+- **A server that takes writes:** the command prints the line that it wants to run, and asks for one approval. Approve it only if
+  the card shows the same line.
+- **A read-only server:** it prints the line, you run it there over your own login (as the account or as root), and press Enter.
+- Then it asks the server again and does one read with a lease. It says `Reads on web-1 need a lease now, and one just worked.`
+  or what is wrong; the exit code is then 1.
+- If it stops before that, it says `Nothing was changed on web-1:` and why.
+
+| The server has already | What to run |
+|---|---|
+| this signer's key | `on` only does the read |
+| the key of another signer that is also in use | `on web-1 --add` (at most four keys) |
+| the key of another signer, or your signer's stolen one, that must no longer count | `on web-1 --replace` |
+| a damaged `lease.pub` | `on web-1 --replace` |
+
+`off` needs no lease and no answer about one, so it also helps when the signer's lease key is lost. If the approval fails, it
+prints the line for your own login. Without the `sshgate` program, `rm ~/.sshgate-gate/lease.pub` on the server does the same.
+
 ## Transfer keys: `sshgate xfer-status`
 
 It reads the names of the key files on each server, which needs a lease too. If that read is refused, `keys-on-host` says

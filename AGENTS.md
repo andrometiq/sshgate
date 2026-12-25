@@ -137,7 +137,8 @@ or `--rotate-client` on `sshgate-signer-server`, as whoever sees the printed key
 Point the user to `src/signer-server/README.md`, "One key per machine".
 
 Enrolling servers on the signer's list is human-only too (v0.4, unreleased): `sshgate servers enroll`
-and `sshgate servers check`. Never run `sshgate servers` yourself, also not from a shell. Removing a
+and `sshgate servers check`. So is turning the read lease of a server on or off (`docs/read-lease.md`).
+Never run `sshgate servers` yourself, also not from a shell. Removing a
 server from the list happens only via `/servers` in Telegram or the hosted Servers page.
 
 ## Tiers and write denials

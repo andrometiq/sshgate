@@ -112,6 +112,14 @@ Usage:
         Show whether the servers are on the signer's list, and whether their reads
         need a lease. Asks for no approval.
 
+  sshgate servers lease on <server> [--add | --replace]
+  sshgate servers lease off <server>
+        Make each read on the server need a lease from the signer, or none. A
+        machine that you revoke then can't read there any more. One approval; for
+        a read-only server it prints a line for your own login instead.
+        --add: accept this signer beside the one that the server has.
+        --replace: accept only this signer, also if lease.pub is damaged.
+
   sshgate lease <server> '<command>'
         For agents and scripts that use plain ssh: print the line that runs one
         read on a server that wants a lease for it. More: sshgate lease --help
@@ -322,6 +330,7 @@ func runAdd(args []string) int {
 	}
 
 	enrollAdded(cfg, out)
+	fmt.Fprintf(os.Stdout, "To make its reads need a lease from the signer: sshgate servers lease on %s\n", out.Alias)
 	return 0
 }
 

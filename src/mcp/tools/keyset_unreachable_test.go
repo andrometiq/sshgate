@@ -185,7 +185,7 @@ func TestNoToolSubmitsEnroll(t *testing.T) {
 	refs, declared := sourceReferences(t, "../../..", "src/mcp")
 	cliRefs, _ := sourceReferences(t, "../../..", "src/mcp", "src/cli")
 	server := append(declared["src/mcp"], declared["src/mcp/cmd/sshgate-mcp"]...)
-	names := []string{"ServersCommand", "EnrollAddedServer", "PlanXferKeys", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"}
+	names := []string{"ServersCommand", "EnrollAddedServer", "PlanXferKeys", "ServersCeremony", "LeaseCommand", "BuildEnrollServers", "KindEnrollServers"}
 	for _, name := range names {
 		if path := referencePath(refs, server, name); path != nil {
 			t.Errorf("the MCP server reaches %s: %s", name, strings.Join(path, " > "))
@@ -195,7 +195,7 @@ func TestNoToolSubmitsEnroll(t *testing.T) {
 	for from, reached := range map[string][]string{
 		"runXferRegister": {"PlanXferKeys", "BuildEnrollServers", "KindEnrollServers"},
 		"runXferRotate":   {"PlanXferKeys", "BuildEnrollServers", "KindEnrollServers"},
-		"runServers":      {"ServersCommand", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"},
+		"runServers":      {"ServersCommand", "ServersCeremony", "LeaseCommand", "BuildEnrollServers", "KindEnrollServers"},
 		"runAdd":          {"EnrollAddedServer", "ServersCeremony", "BuildEnrollServers", "KindEnrollServers"},
 	} {
 		for _, name := range reached {
@@ -209,10 +209,10 @@ func TestNoToolSubmitsEnroll(t *testing.T) {
 		if referencePath(refs, server, tool) == nil {
 			t.Fatalf("the MCP server doesn't reach its tool %s", tool)
 		}
-		for _, name := range names[:5] {
+		for _, name := range names[:6] {
 			had := refs[tool][name]
 			refs[tool][name] = true
-			if referencePath(refs, server, name) == nil || referencePath(refs, server, "KindEnrollServers") == nil && name != "ServersCeremony" {
+			if referencePath(refs, server, name) == nil || referencePath(refs, server, "KindEnrollServers") == nil && name != "ServersCeremony" && name != "LeaseCommand" {
 				t.Errorf("%s uses %s, and this test doesn't see it", tool, name)
 			}
 			if !had {
