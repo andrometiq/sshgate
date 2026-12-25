@@ -507,12 +507,13 @@ func TestRunWriteDenial(t *testing.T) {
 			"uptime; systemctl restart nginx":      " It counts as a change because: segment 2 `systemctl restart nginx`: the `systemctl` form is a write (a write flag/subcommand, not a recognized read)",
 			"echo x > /tmp/f":                      " It counts as a change because: writes to a file (redirect >). If you meant a read, drop the redirect or send it to /dev/null / a pipe",
 			"touch \x1b[2J\u202e\r":                " It counts as a change because: segment 1 `touch ?[2J?`: `touch` is not a recognized read utility",
+			"fo\x1b[31mo x":                        " It counts as a change because: segment 1 `fo?[31mo x`: `fo?[31mo` is not a recognized read utility",
 			"touch " + strings.Repeat("a", 20_000): " It counts as a change because: segment 1 `touch " + strings.Repeat("a", 114) + "...`: `touch` is not a recognized read utility",
 			"   ":                                  "",
 		} {
 			code, out, stderr := runWith(t, command)
 			if want := first + "gate: nothing ran." + why + "\n" + help; code != exitNoPermVal || out != "" || stderr != want {
-				t.Errorf("MUTATION-EFFECT ask-gate-text\n%.60q: exit %d, printed %q\n%s\nwant\n%s", command, code, out, stderr, want)
+				t.Fatalf("MUTATION-EFFECT ask-gate-text\n%.60q: exit %d, printed %q\n%s\nwant\n%s", command, code, out, stderr, want)
 			}
 		}
 		// On a read-only server no signature helps, so nothing sends the agent to one.

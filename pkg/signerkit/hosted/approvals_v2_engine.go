@@ -395,27 +395,6 @@ func (e *ApprovalV2Engine) CancelAsk(ctx context.Context, key sqlitestore.V2Key,
 	return ap.AskStateOf(after, e.now()), nil
 }
 
-// askAgain is the draft of an ask that is stored already, with the server as it
-// was listed then: the answer says what became of the request, also when it
-// ended because the list changed.
-func (e *ApprovalV2Engine) askAgain(ctx context.Context, tx *sql.Tx, rec ap.R1, ask serverlist.Ask) (ap.ApprovalDraft, error) {
-	if rec.Header.Coordinator != ap.CoordinatorAgent {
-		return ap.ApprovalDraft{}, &ap.CodeError{Code: ap.CodeConflict}
-	}
-	if rec.Payload == nil {
-		list, _, err := e.config.Store.ServerList(ctx, tx)
-		if err != nil {
-			return ap.ApprovalDraft{}, approvalTransactionError(err)
-		}
-		return serverlist.AskDraft(list, ask)
-	}
-	target := rec.Payload.Plan.CommandJob.Steps[0].Target
-	return serverlist.AskDraft(serverlist.List{On: true, Entries: []ap.ServerEntry{{
-		Name: target.ServerAlias, Account: target.ResolvedUser, Host: target.ResolvedHost, Port: target.ResolvedPort,
-		Fingerprints: []string{target.TrustedHostFingerprint},
-	}}}, ask)
-}
-
 // submit stores a new request, or finds it again. For an ask, draft has only the
 // time: the transaction writes the rest from the list that it checks against.
 func (e *ApprovalV2Engine) submit(ctx context.Context, key sqlitestore.V2Key, draft ap.ApprovalDraft, ask *serverlist.Ask) (after ap.R1, isNew bool, err error) {
@@ -451,11 +430,13 @@ func (e *ApprovalV2Engine) submit(ctx context.Context, key sqlitestore.V2Key, dr
 		}
 		command := ap.Submit{Draft: draft, Allowance: ap.HostedSkew}
 		if before != nil {
-			var err error
-			if ask != nil {
-				command.Draft, err = e.askAgain(ctx, tx, *before, *ask)
+			if ask == nil {
+				return command, ap.Inputs{}, nil
 			}
-			return command, ap.Inputs{}, err
+			if !lifecycle.SameAsk(*before, *ask) {
+				return nil, ap.Inputs{}, &ap.CodeError{Code: ap.CodeConflict}
+			}
+			return ap.Tick{}, ap.Inputs{}, nil
 		}
 		if err := ap.CheckSubmitWindow(now.Wall, draft.SubmitNotAfter, ap.HostedSkew); err != nil {
 			return nil, ap.Inputs{}, err

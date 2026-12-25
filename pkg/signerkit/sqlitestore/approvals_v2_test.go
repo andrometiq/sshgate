@@ -18,7 +18,12 @@ import (
 
 func fixtureV2(t *testing.T, id int, client, sub string) ap.R1 {
 	t.Helper()
-	draft := statetest.JobDraft(statetest.ID(id), ap.CoordinatorExecutor, statetest.T0, statetest.Write("true", 60))
+	return storedV2(t, statetest.JobDraft(statetest.ID(id), ap.CoordinatorExecutor, statetest.T0, statetest.Write("true", 60)), client, sub)
+}
+
+// storedV2 is draft as a hosted signer first stores it.
+func storedV2(t *testing.T, draft ap.ApprovalDraft, client, sub string) ap.R1 {
+	t.Helper()
 	cmd := statetest.SubmitOf(draft, client, statetest.T0, ap.ValidityMin)
 	cmd.Plan.RequesterSub = sub
 	rec, ans := ap.Apply(nil, cmd, ap.Now{Wall: statetest.T0}, ap.Inputs{Epoch: statetest.Epoch(1), Settings: v2TestSettings()})
@@ -428,9 +433,14 @@ func TestV2OpenOrSince(t *testing.T) {
 	t.Parallel()
 	db := legacyDB(t)
 	ctx := context.Background()
+	ask := func(id int, client, sub string) ap.R1 {
+		return storedV2(t, statetest.AskDraft(statetest.ID(id), statetest.T0, "printf '\"\\\t\x7f\u2028é'\n"), client, sub)
+	}
 	for _, rec := range []ap.R1{
-		fixtureV2(t, 1, "client", ""), decidedV2(t, 2, "client", ap.VoteApprove), decidedV2(t, 3, "client", ap.VoteDeny),
-		fixtureV2(t, 4, "client", "local-uid:1"), fixtureV2(t, 5, "other", ""), fixtureV2(t, 6, "client", ""),
+		ask(1, "client", ""), votedV2(t, ask(2, "client", ""), 2, ap.VoteApprove), votedV2(t, ask(3, "client", ""), 3, ap.VoteDeny),
+		ask(4, "client", "local-uid:1"), ask(5, "other", ""), ask(6, "client", ""),
+		// of a program
+		fixtureV2(t, 7, "client", ""), decidedV2(t, 8, "client", ap.VoteApprove), decidedV2(t, 9, "client", ap.VoteDeny),
 	} {
 		putV2(t, db, rec)
 	}
@@ -448,14 +458,14 @@ func TestV2OpenOrSince(t *testing.T) {
 	} {
 		own, err := db.OpenOrSinceV2(ctx, tx, "client", "", since)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("MUTATION-EFFECT asks-not-read\n%v", err)
 		}
 		var got []string
 		for _, rec := range own {
 			got = append(got, rec.Header.RequestID)
 		}
 		if slices.Sort(got); !slices.Equal(got, want) {
-			t.Errorf("since %v: %q, want %q", since, got, want)
+			t.Fatalf("MUTATION-EFFECT other-asks-read\nsince %v: %q, want %q", since, got, want)
 		}
 	}
 }
