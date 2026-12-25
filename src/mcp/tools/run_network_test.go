@@ -571,3 +571,24 @@ func ceremonySSHKey(t *testing.T, id byte) ssh.PublicKey {
 	}
 	return signer.PublicKey()
 }
+
+// A confined network read needs a lease like any other read. A signed one needs
+// none, and the gate's line there is no evidence that nothing ran.
+func TestRunNetworkWithoutLease(t *testing.T) {
+	for name, tc := range map[string]struct{ stderr, diagnostic string }{
+		"no lease":     {"", sshpkg.NoReadLease + "x"},
+		"gate refused": {"gate: " + sigwire.GateDenyLeaseKey + "\n", "gate: " + sigwire.GateDenyLeaseKey},
+	} {
+		r, _, ssh := networkRunner(t, false, networkCap(true, true))
+		ssh.stderr, ssh.err = tc.stderr, &sshpkg.PhasedError{Class: "failed_not_started", Phase: "lease", Detail: sshpkg.NoReadLease + "x"}
+		out, err := r.Run(context.Background(), networkInput())
+		if err == nil || networkVerdict(out) != VerdictReadLeaseUnavailable || out.Denial.Diagnostic != tc.diagnostic {
+			t.Errorf("%s: %+v, %v", name, out.Denial, err)
+		}
+	}
+	r, _, ssh := networkRunner(t, false, networkCap(false, false))
+	ssh.stderr, ssh.exit = "gate: "+sigwire.GateDenyLeaseKey+"\n", 77
+	if out, _ := r.Run(context.Background(), networkInput()); !out.Approved || networkVerdict(out) != VerdictMissingSignature {
+		t.Errorf("signed: %+v", out)
+	}
+}

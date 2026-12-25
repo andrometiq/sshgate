@@ -1,10 +1,12 @@
 package tools
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
+	gatessh "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 )
 
 // Denial is the structured, agent-parseable "why the command did not run and
@@ -16,7 +18,7 @@ import (
 // string→argv classifier migration leaves this object and its call sites
 // untouched.
 type Denial struct {
-	Diagnostic     string   `json:"diagnostic,omitempty"` // gate refusal text, independent of command output caps
+	Diagnostic     string   `json:"diagnostic,omitempty"` // gate refusal text, independent of command output caps, or why the signer gave no read lease
 	VerdictClass   string   `json:"verdict_class"`        // stable enum, verdict_class* consts
 	Summary        string   `json:"summary"`              // one-line, CLASS-level "what happened" (never per-segment reasoning)
 	RequiredAction string   `json:"required_action"`      // stable enum, action* consts
@@ -72,6 +74,9 @@ const (
 	// v0.4's list of servers that a signer keeps.
 	VerdictServerNotEnrolled  = approvalplan.RefusalNotEnrolled
 	VerdictServerNameMismatch = approvalplan.RefusalNameMismatch
+
+	// v0.4's read lease.
+	VerdictReadLeaseUnavailable = jobplan.ClassReadLease
 )
 
 // required_action values (closed enum). A Denial carries exactly one.
@@ -394,7 +399,7 @@ func newDenial(class string) *Denial {
 			Retryable:      false,
 			HowTo: []string{
 				"Ask the user to run `sshgate servers enroll <alias>` in their own terminal and to compare the host keys on the card with the server's console. Do not run it yourself, also not from a shell.",
-				"Do not try another alias or another way to this server. Plain reads still work.",
+				"Do not try another alias or another way to this server. Plain reads still work, unless the server wants a read lease.",
 				"When the user says that it is done, send the request again.",
 			},
 		}
@@ -410,9 +415,28 @@ func newDenial(class string) *Denial {
 				"Do not rename, add or enroll anything, and do not try other names.",
 			},
 		}
+	case VerdictReadLeaseUnavailable:
+		return &Denial{VerdictClass: class, Summary: "The read did not run: this server wants a lease from the signer for each read, and this read had none that counts.", RequiredAction: ActionEscalateToHuman, HowTo: []string{
+			"If the server's gate refused it (the diagnostic then starts with `gate:`), run the read once more: it gets a new lease.", gatessh.ReadLeaseAdvice}}
 	default:
 		return nil
 	}
+}
+
+// unsignedLeaseDenial is readLeaseDenial for the error of an unsigned read.
+func unsignedLeaseDenial(err error, stderr []byte) *Denial {
+	return readLeaseDenial(jobplan.StepOutcome(jobplan.UnsignedRead, false, jobplan.PhasedResult{Err: err}), stderr)
+}
+
+// readLeaseDenial is the Denial of a read that did not run for want of a lease,
+// or nil for any other outcome.
+func readLeaseDenial(o jobplan.Outcome, stderr []byte) *Denial {
+	d := newDenial(VerdictReadLeaseUnavailable)
+	if o.VerdictClass != d.VerdictClass {
+		return nil
+	}
+	d.Diagnostic = cmp.Or(gateLines(string(stderr)), o.Annotation)
+	return d
 }
 
 // refusalDenial is the Denial of a signer's refusal about its server list, or

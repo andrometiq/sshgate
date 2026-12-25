@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -263,6 +264,7 @@ func (r *Runner) RunBatch(ctx context.Context, in RunBatchInput) (RunBatchOutput
 			// and trailing skipped rows intact.
 			out.Results[i].ExitCode = -1
 			out.Results[i].Error = err.Error()
+			out.Denial = cmp.Or(out.Denial, unsignedLeaseDenial(err, stderr))
 			return out, fmt.Errorf("ssh exec [%d]: %w", i, err)
 		}
 		out.Results[i].ExitCode = exit
@@ -363,6 +365,9 @@ func batchStepEnd(step jobplan.StepExecution, exit, k int, id string, executed [
 	outcome := step.Outcome
 	others := slices.ContainsFunc(executed, func(o int) bool { return o != k })
 	if denial := v2RefusalDenial(outcome); denial != nil {
+		return denial, outcome.Message, nil
+	}
+	if denial := readLeaseDenial(outcome, step.Result.Stderr); denial != nil {
 		return denial, outcome.Message, nil
 	}
 	switch {

@@ -22,7 +22,7 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 			"The signer only signs for servers on its own list, and a server in this request is not on it. Nothing was signed.",
 			[]string{
 				"Ask the user to run `sshgate servers enroll <alias>` in their own terminal and to compare the host keys on the card with the server's console. Do not run it yourself, also not from a shell.",
-				"Do not try another alias or another way to this server. Plain reads still work.",
+				"Do not try another alias or another way to this server. Plain reads still work, unless the server wants a read lease.",
 				"When the user says that it is done, send the request again.",
 			}},
 		VerdictServerNameMismatch: {
@@ -31,6 +31,12 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 				"Stop and tell the user: servers.json may be out of date, the server may be reinstalled, or this may be an attack.",
 				"Ask them to compare servers.json with /servers in Telegram, or with the servers page. Only they can put it right.",
 				"Do not rename, add or enroll anything, and do not try other names.",
+			}},
+		VerdictReadLeaseUnavailable: {
+			"The read did not run: this server wants a lease from the signer for each read, and this read had none that counts.",
+			[]string{
+				"If the server's gate refused it (the diagnostic then starts with `gate:`), run the read once more: it gets a new lease.",
+				"Tell the user. Do not try to get around it, and do not turn the lease off.",
 			}},
 		VerdictSignerUnreachable: {
 			"The signer could not be reached or could not serve this request; nothing ran.",

@@ -405,6 +405,7 @@ func (r *Runner) runRead(ctx context.Context, e registry.Entry, cmd string, cap 
 	if err != nil {
 		out.ExitCode = -1
 		out.Error = err.Error()
+		out.Denial = unsignedLeaseDenial(err, stderr)
 		return out, fmt.Errorf("ssh exec: %w", err)
 	}
 	out.ExitCode = exit
