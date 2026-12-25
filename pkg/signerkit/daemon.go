@@ -528,8 +528,7 @@ func (d *Daemon) HandleSignRequest(ctx context.Context, conn io.ReadWriter) erro
 	case aw.KindServerLookup, aw.KindServerReport, aw.KindReadLease, aw.KindAsk, aw.KindCancelAsk:
 		// Only the signer that signs has a list and a lease key. One without answers
 		// like a signer from before these kinds, and the client knows what that means.
-		asks := peek.Kind == aw.KindAsk || peek.Kind == aw.KindCancelAsk // only forwarded so far
-		if d.ServerList != nil && !asks && (peek.Kind != aw.KindReadLease || d.readLeases != nil) {
+		if d.ServerList != nil && (peek.Kind != aw.KindReadLease || d.readLeases != nil) {
 			return d.handleApproval(ctx, conn, line)
 		}
 		if caller, _ := ctx.Value(approvalCallerKey{}).(approvalCaller); caller.runtime != nil && caller.runtime.config.Forwarder != nil {

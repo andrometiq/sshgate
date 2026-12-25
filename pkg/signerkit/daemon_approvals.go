@@ -757,6 +757,15 @@ func dispatchApproval(ctx context.Context, engine *lifecycle.Engine, principal s
 		var summary ap.Summary
 		summary, err = engine.Submit(ctx, principal, request.Draft)
 		response.Summary = &summary
+	case aw.AskRequest:
+		var state ap.AskState
+		state, err = engine.Ask(ctx, principal, serverlist.Ask(request.Ask))
+		response.Ask = &state
+	case aw.CancelAskRequest:
+		token, _ := hex.DecodeString(request.ClaimToken)
+		var state ap.AskState
+		state, answer, err = engine.CancelAsk(principal, request.RequestID, ap.CancelAsk{Token: [32]byte(token)})
+		response.Ask = &state
 	case aw.GetRequest:
 		var summary ap.Summary
 		summary, err = engine.Get(principal, request.RequestID)
@@ -804,8 +813,11 @@ func approvalPage(engine *lifecycle.Engine, principal string, request aw.ListReq
 	if err != nil {
 		return nil, "", err
 	}
-	// An older client refuses a whole page that holds a kind it doesn't know.
-	summaries = slices.DeleteFunc(summaries, func(s ap.Summary) bool { return s.Kind == ap.KindEnrollServers })
+	// An older client refuses a whole page that holds a kind or a coordinator it
+	// doesn't know.
+	summaries = slices.DeleteFunc(summaries, func(s ap.Summary) bool {
+		return s.Kind == ap.KindEnrollServers || s.Coordinator == ap.CoordinatorAgent
+	})
 	slices.SortFunc(summaries, func(a, b ap.Summary) int { return strings.Compare(a.RequestID, b.RequestID) })
 	start := 0
 	for start < len(summaries) && summaries[start].RequestID <= after {

@@ -79,6 +79,27 @@ func (e *Engine) Report(principal, requestID string, report ap.Report) (ap.Answe
 	return e.mutateLocked(ap.RecordKey(principal, requestID), report)
 }
 
+// CancelAsk takes an agent's request back for whoever holds its ticket. The
+// state says what that still changed.
+func (e *Engine) CancelAsk(principal, requestID string, cancel ap.CancelAsk) (ap.AskState, ap.Answer, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	key := ap.RecordKey(principal, requestID)
+	before, err := e.load(key)
+	if err != nil {
+		return ap.AskState{}, ap.Answer{}, err
+	}
+	now := e.now()
+	after, answer, err := e.commitLocked(key, before, cancel, now, ap.Inputs{})
+	if err != nil {
+		return ap.AskState{}, ap.Answer{}, err
+	}
+	if err := answerError(answer); err != nil {
+		return ap.AskState{}, answer, err
+	}
+	return ap.AskStateOf(after, now), answer, nil
+}
+
 func (e *Engine) mutateLocked(key string, command ap.Command) (ap.Answer, error) {
 	if err := e.availabilityLocked(); err != nil {
 		return ap.Answer{}, err

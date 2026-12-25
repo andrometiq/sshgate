@@ -11,6 +11,7 @@ import (
 	"github.com/karthikeyan5/sshgate/internal/elapsed"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/serverlist"
 )
 
 // Config supplies the local engine's authoritative adapters and clock.
@@ -193,6 +194,10 @@ func answerError(answer ap.Answer) error {
 func (e *Engine) Submit(ctx context.Context, principal string, draft ap.ApprovalDraft) (ap.Summary, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.submitLocked(ctx, principal, draft)
+}
+
+func (e *Engine) submitLocked(ctx context.Context, principal string, draft ap.ApprovalDraft) (ap.Summary, error) {
 	if err := e.availabilityLocked(); err != nil {
 		return ap.Summary{}, err
 	}
@@ -257,6 +262,61 @@ func (e *Engine) Submit(ctx context.Context, principal string, draft ap.Approval
 		}
 	}
 	return e.view(key, after, now), nil
+}
+
+// Ask submits an agent's request and returns its state. The signer writes the
+// draft here, under the lock, so that the card and the record rest on one server
+// list. A resend gets the state of its request, whatever the list says by now.
+func (e *Engine) Ask(ctx context.Context, principal string, ask serverlist.Ask) (ap.AskState, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	key := ap.RecordKey(principal, ask.RequestID)
+	rec, err := e.load(key)
+	if err != nil {
+		return ap.AskState{}, err
+	}
+	if rec == nil {
+		servers, err := e.serverViewLocked(ap.KindCommandJob)
+		if err != nil {
+			return ap.AskState{}, err
+		}
+		draft, err := serverlist.AskDraft(servers.List, ask)
+		if err != nil {
+			return ap.AskState{}, err
+		}
+		if _, err := e.submitLocked(ctx, principal, draft); err != nil {
+			return ap.AskState{}, err
+		}
+		if rec, err = e.load(key); err != nil {
+			return ap.AskState{}, err
+		}
+	} else if !SameAsk(*rec, ask) {
+		return ap.AskState{}, &ap.CodeError{Code: ap.CodeConflict, Field: "request_id", Msg: "already used with another request"}
+	}
+	return ap.AskStateOf(*rec, e.now()), nil
+}
+
+// SameAsk reports whether ask is the one that rec was stored for. The list can
+// have changed since then, so the draft is written again from rec's own target.
+// A shed record has only the hash of the ticket left to compare.
+func SameAsk(rec ap.R1, ask serverlist.Ask) bool {
+	h := rec.Header
+	if h.Coordinator != ap.CoordinatorAgent || h.ClaimTokenHash != ask.ClaimTokenHash {
+		return false
+	}
+	if rec.Payload == nil {
+		return true
+	}
+	target := rec.Payload.Plan.CommandJob.Steps[0].Target
+	draft, err := serverlist.AskDraft(serverlist.List{On: true, Entries: []ap.ServerEntry{{
+		Name: target.ServerAlias, Account: target.ResolvedUser, Host: target.ResolvedHost, Port: target.ResolvedPort,
+		Fingerprints: []string{target.TrustedHostFingerprint},
+	}}}, ask)
+	if err != nil {
+		return false
+	}
+	hash, err := ap.DraftHash(draft)
+	return err == nil && hash == h.DraftHash
 }
 
 func (e *Engine) matchGrant(plan ap.ApprovalPlanV1) (*ap.GrantRef, error) {

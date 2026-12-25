@@ -46,6 +46,11 @@ func (e *Engine) liveFull(principal string) bool {
 
 func (e *Engine) admitLocked(candidate ap.R1, now ap.Now) error {
 	principal := candidate.Header.Principal
+	if candidate.Header.Coordinator == ap.CoordinatorAgent {
+		if err := ap.AskRoom(e.ownedLocked(principal), now); err != nil {
+			return err
+		}
+	}
 	if e.liveFull(principal) {
 		// X5: the tick may not yet have committed a just-ended window.
 		for _, key := range e.dueKeys(now) {
@@ -130,6 +135,19 @@ func (e *Engine) admitLocked(candidate ap.R1, now ap.Now) error {
 		return &ap.CodeError{Code: ap.CodeQueueFull}
 	}
 	return nil
+}
+
+// ownedLocked returns the records of principal, for reading only.
+func (e *Engine) ownedLocked(principal string) []ap.R1 {
+	e.published.mu.RLock()
+	defer e.published.mu.RUnlock()
+	var own []ap.R1
+	for _, rec := range e.published.records {
+		if rec.Header.Principal == principal {
+			own = append(own, *rec)
+		}
+	}
+	return own
 }
 
 // Shed and Delete are owner-scoped reclamation commands. The pure transition
