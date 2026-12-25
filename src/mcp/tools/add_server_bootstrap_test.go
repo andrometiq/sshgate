@@ -236,7 +236,7 @@ func writeBootstrapKey(t *testing.T) string {
 // re-add case.
 func canonicalAuthKeysLine(t *testing.T, sshgatePub ssh.PublicKey) []byte {
 	t.Helper()
-	line, err := rewriteAuthorizedKeys(nil, sshgatePub, remoteGateBin)
+	line, err := rewriteAuthorizedKeys(nil, sshgatePub, remoteGateBin, "")
 	if err != nil {
 		t.Fatal(err)
 	}

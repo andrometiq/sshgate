@@ -73,7 +73,7 @@ Payload: `{"v":1,"host":"SHA256:...","user":"deploy","by":"laptop","pub":"...","
 |---|---|
 | MCP, and the executor's read steps | The SSH client adds the prefix. The agent sees nothing. |
 | `sshgate` CLI | The same client. Almost everything that it sends is a probe, which needs no lease (§6). |
-| `sshgate xfer-status` | Today it runs `ls` over an SSH path of its own (`src/mcp/tools/provision.go:1095`). It moves to the shared client, and a refusal prints `unknown`, not `no`. |
+| `sshgate xfer-status` | Today it runs `ls` over an SSH path of its own (`src/mcp/tools/provision.go:1095`). It moves to the shared client. Without a listing, also after a refusal, it prints `unknown`, not `no`. |
 | Transfers, update, revoke, key set change | Signed. No lease. |
 | Plain ssh | `ssh -i ~/.config/sshgate/ssh/sshgate_ed25519 deploy@web-1 "$(sshgate lease web-1 'df -h')"` |
 
@@ -232,7 +232,7 @@ else is live (today `/live` ends early there, `src/signer/backend/telegram_v2_co
 `/revoke <handle>` and `/deny_all` stay what they are: approvals only.
 
 **After a theft, also remove the machine's key line,** by an approved write or your own login. New key lines get the machine's
-name as their comment; today they have none (`src/mcp/tools/authorizedkeys.go:85`). For old lines: `sshgate pubkey` on each
+host name as their comment (letters, digits and `._-`, at most 64); before they had none (`src/mcp/tools/authorizedkeys.go`). For old lines: `sshgate pubkey` on each
 machine that you still have; the line that is left over is the stolen one.
 
 ## 8. Clocks (question 7)

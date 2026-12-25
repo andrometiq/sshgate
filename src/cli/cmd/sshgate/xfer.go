@@ -404,11 +404,12 @@ func runXferStatus(args []string) int {
 		fmt.Fprintf(os.Stderr, "sshgate: %v\n", err)
 		return 1
 	}
-	reg, err := registry.New(serversPath(root))
+	runner, err := ceremonyRunner(provisionConfig(root))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "sshgate xfer-status: registry: %v\n", err)
+		fmt.Fprintf(os.Stderr, "sshgate xfer-status: %v\n", err)
 		return 1
 	}
+	reg := runner.Servers
 
 	var aliases []string
 	if len(positional) == 1 {
@@ -424,7 +425,6 @@ func runXferStatus(args []string) int {
 		sort.Strings(aliases)
 	}
 
-	cfg := provisionConfig(root)
 	fmt.Fprintf(os.Stdout, "%-14s %-8s %-14s %s\n", "alias", "tier", "keys-on-host", "fingerprint")
 	for _, alias := range aliases {
 		e, ok := reg.Get(alias)
@@ -437,10 +437,9 @@ func runXferStatus(args []string) int {
 			tier = "tier-1"
 			keys = "n/a" // a read-only gate never holds transfer keys
 		} else {
-			present, reachable := xferKeysOnHost(context.Background(), cfg, alias)
+			present, known := xferKeysOnHost(context.Background(), runner.Phased, e)
 			switch {
-			case !reachable:
-				keys = "unknown"
+			case !known: // not reached, or the gate or the signer refused the read
 			case present:
 				keys = "yes"
 			default:
