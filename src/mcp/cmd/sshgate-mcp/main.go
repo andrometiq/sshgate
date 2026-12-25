@@ -15,6 +15,9 @@
 //	$SSHGATE_SIGNER_SOCK    — signer socket (default /run/sshgatesigner/sock)
 //	$SSHGATE_EXECUTOR_SOCK  — optional Linux sshgate-executor socket (default $XDG_RUNTIME_DIR/sshgate/executor.sock)
 //
+// With --signer it offers the tools of src/signask/askmcp instead, for an agent that
+// sends signed lines itself. That needs only the signer socket, none of the files.
+//
 // Stdio: stdout is the JSON-RPC channel (do not log there). stderr
 // is the operator log. stdin EOF is a clean shutdown signal.
 package main
@@ -43,6 +46,7 @@ import (
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
+	"github.com/karthikeyan5/sshgate/src/signask/askmcp"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
@@ -72,6 +76,7 @@ func run(args []string) int {
 	fs := flag.NewFlagSet("sshgate-mcp", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	showVersion := fs.Bool("version", false, "Print version and exit")
+	signerTools := fs.Bool("signer", false, "Offer the signer's own tools instead: request_signature, pick_up_signature, cancel_request")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -82,15 +87,25 @@ func run(args []string) int {
 
 	logger := log.New(os.Stderr, "sshgate-mcp: ", log.LstdFlags)
 
+	socketPath := os.Getenv("SSHGATE_SIGNER_SOCK")
+	if socketPath == "" {
+		socketPath = defaultSignerSock
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if *signerTools {
+		if err := askmcp.Serve(ctx, &signpkg.ApprovalClient{SocketPath: socketPath}, os.Stdin, os.Stdout); err != nil {
+			logger.Printf("serve: %v", err)
+			return 1
+		}
+		return 0
+	}
+
 	cfgRoot, err := configRoot()
 	if err != nil {
 		logger.Printf("config root: %v", err)
 		return 1
-	}
-
-	socketPath := os.Getenv("SSHGATE_SIGNER_SOCK")
-	if socketPath == "" {
-		socketPath = defaultSignerSock
 	}
 
 	server, err := buildServer(cfgRoot, socketPath, logger)
@@ -101,9 +116,6 @@ func run(args []string) int {
 
 	keyPath := filepath.Join(cfgRoot, "ssh", "sshgate_ed25519")
 	regPath := filepath.Join(cfgRoot, "servers.json")
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	logger.Printf("ready (registry=%s key=%s signer=%s)", regPath, keyPath, socketPath)
 	if err := server.Serve(ctx, os.Stdin, os.Stdout); err != nil {
