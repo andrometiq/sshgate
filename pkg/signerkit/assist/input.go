@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -143,17 +142,9 @@ func RedactForCheck(plan approvalplan.ApprovalPlanV1, instructions string, salt 
 	return in, nil
 }
 
-// invisible reports a character that a person does not see, but a model may read:
-// controls, format characters, the tag block, and the other characters without a
-// glyph. U+FE0F only gives an emoji its color.
-func invisible(r rune) bool {
-	return r != 0xFE0F && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp,
-		unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
-}
-
 func hasInvisible(text string) bool {
 	return !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool {
-		return r != '\t' && r != '\n' && invisible(r)
+		return r != '\t' && r != '\n' && approvalplan.Invisible(r)
 	})
 }
 
