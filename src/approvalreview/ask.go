@@ -17,8 +17,11 @@ import (
 // so it gives way to this one; any other err stays.
 func refuseHidden(snap ReviewSnapshot, err error) error {
 	shown := []Display{snap.Reason}
+	text := "this looks like it contains a secret. Put it into a file on the server and use that."
 	if g := snap.Grant; g != nil && g.Instructions != nil {
 		shown = append([]Display{*g.Instructions}, g.Commands...)
+		text = "the AI that checks this grant could not see a part of its instructions or of a listed command, because that looks like a secret. " +
+			"Put a secret into a file on the server and use that. If it is none, write the command another way. Keep the instructions."
 	}
 	for _, step := range snap.Steps {
 		shown = append(shown, step.Command)
@@ -28,7 +31,7 @@ func refuseHidden(snap ReviewSnapshot, err error) error {
 	}
 	return &approvalplan.Refusal{
 		Name: approvalplan.RefusalRequestSecret,
-		Text: "this looks like it contains a secret. Put it into a file on the server and use that.",
+		Text: text,
 	}
 }
 

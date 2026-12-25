@@ -29,7 +29,7 @@ Contents: 1 command(s): 1 signed, 0 unsigned read(s); 388 command byte(s) hidden
 AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
-=== decision card, ready (900 bytes)
+=== decision card, ready (974 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -40,6 +40,7 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); 388 command byte(s) hidden by display redaction
 AI advice (written by a model; it can be wrong):
+The AI has a serious concern: see Concerns.
 The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
@@ -50,6 +51,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+AI advice: a serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -83,6 +85,7 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
   "assist": {
     "state": "ready",
     "verdict": [
+      "The AI has a serious concern: see Concerns.",
       "The AI found no mismatch between reason and commands."
     ],
     "summary": "Restarts the service named in the reason.",
@@ -95,7 +98,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
     ]
   },
   "closing": [
-    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
+    "AI advice: a serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands",
   "deny_label": "✗ Deny"

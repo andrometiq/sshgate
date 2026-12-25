@@ -23,15 +23,16 @@ const (
 	quotedInstructionsBytes = 300
 	// adviceBytes is kept free on every card for the verdict and the last line about
 	// it, and checkBytes besides on one that a grant may cover.
-	adviceBytes = 157
+	adviceBytes = 201
 	checkBytes  = 780
 
 	labelInstructions   = "Standing instructions, proposed by the agent. You approve them with this grant"
-	lineNoInstructions  = "No standing instructions: no AI checks the requests under this grant."
+	lineNoInstructions  = "No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check."
 	lineReplacesChecked = "It replaces a grant whose requests an AI checks."
 	lineNoPlace         = "The AI names no exact place."
 	unlessApproved      = " Nothing is signed unless you approve."
 	eachChange          = " Each change asks you again."
+	wrongStop           = "Wrong stop? Approve this one, and tell the agent to ask for a new grant with better instructions."
 )
 
 // addAdvice adds the signer's own lines about the AI: a stop comes first, and what
@@ -84,20 +85,28 @@ func adviceClosing(legacy bool, a Assist) string {
 	case approvalplan.AlignmentUncertain:
 		return LabelAIAdvice + ": not clear."
 	}
+	if seriousConcern(*a.Result) {
+		return LabelAIAdvice + ": a serious concern."
+	}
 	return ""
 }
 
 // checkLines says why a request that a grant covers needs a person after all, and
 // last says it in a few words.
 func checkLines(c Check, hidden bool) (first []string, last string) {
-	const covered = "Your grant covers this, but "
+	ended := approvalplan.GrantCheck{State: c.State, Number: c.Number}.EndsGrant()
+	gone := ended || c.GrantExpiresAt.IsZero()
+	covered, unseen := "Your grant covers this, but ", c.State == approvalplan.GrantCheckUnsure && hidden
+	if gone {
+		covered = "Your grant covered this, but "
+	}
 	switch c.State {
 	case approvalplan.GrantCheckVeto:
 		first = []string{"STOPPED BY THE AI CHECK. " + covered + "the check says no." + unlessApproved}
 	case approvalplan.GrantCheckUnsure:
 		first = []string{covered + "its AI check isn't sure." + unlessApproved}
-		if hidden {
-			first = append(first, "A part of the command was hidden from the AI.")
+		if unseen {
+			first = append(first, "A part of the reason or a command was hidden from the AI, maybe one that you see here.")
 		}
 	case approvalplan.GrantCheckUnusable:
 		first = []string{covered + "its AI check gave no usable answer." + unlessApproved,
@@ -111,12 +120,15 @@ func checkLines(c Check, hidden bool) (first []string, last string) {
 	}
 	last = "AI check: " + string(c.State) + "."
 	stop := fmt.Sprintf("Stop %d of %d", c.Number, approvalplan.MaxGrantStops)
-	ended := approvalplan.GrantCheck{State: c.State, Number: c.Number}.EndsGrant()
 	switch {
 	case ended && c.State.Stop():
 		first = append(first, stop+": this grant has ended."+eachChange)
 	case ended:
 		first = append(first, fmt.Sprintf("This grant has ended: %d AI checks could not be made.", c.Number)+eachChange)
+	case c.State.Stop() && gone:
+		first = append(first, stop+". This grant has ended."+eachChange)
+	case gone && c.State != approvalplan.GrantCheckEnded:
+		first = append(first, "This grant has ended."+eachChange)
 	case c.State.Stop():
 		first = append(first, stop+" for this grant.")
 	}
@@ -127,12 +139,19 @@ func checkLines(c Check, hidden bool) (first []string, last string) {
 		}
 		first = append(first, "The grant's standing instructions:", QuotePrefix+text)
 	}
-	if !ended && c.State != approvalplan.GrantCheckEnded && !c.GrantExpiresAt.IsZero() {
+	if !gone && c.State != approvalplan.GrantCheckEnded {
 		first = append(first, "The grant ends: "+stamp(c.GrantExpiresAt))
 	}
 	if c.State.Stop() {
 		last += " " + stop + "."
-		first = append(first, "Wrong stop? Approve this one, and tell the agent to ask for a new grant with better instructions. It replaces this one.")
+		switch {
+		case unseen:
+			first = append(first, "Wrong stop? Approve this one, and tell the agent to write such a request without that part. Better instructions don't help here.")
+		case gone:
+			first = append(first, wrongStop)
+		default:
+			first = append(first, wrongStop+" It replaces this one.")
+		}
 	}
 	return first, last
 }
@@ -163,7 +182,17 @@ func verdict(kind approvalplan.Kind, r approvalplan.AssistResult) []string {
 	if r.Hidden {
 		out = append(out, "It did not see the hidden parts.")
 	}
+	if seriousConcern(r) { // in front of a line that says that all matches
+		out = append([]string{"The AI has a serious concern: see Concerns."}, out...)
+	}
 	return out
+}
+
+// seriousConcern is one that stops a request in a check.
+func seriousConcern(r approvalplan.AssistResult) bool {
+	return r.Alignment != approvalplan.AlignmentNotAssessed && slices.ContainsFunc(r.Concerns, func(c approvalplan.Concern) bool {
+		return c.Severity == approvalplan.SeverityHigh
+	})
 }
 
 // seePlaces ends a line of the verdict: ": see commands 2, 3 and 5."

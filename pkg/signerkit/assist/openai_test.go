@@ -104,7 +104,9 @@ func TestOpenAIUnusableAnswers(t *testing.T) {
 		"two effects":         strings.Replace(validAssessment, `["Deletes a file."]`, `["Deletes a file.","Pads the list."]`, 1),
 		"no effects":          strings.Replace(validAssessment, `["Deletes a file."]`, `[]`, 1),
 		"prose":               "Here is the result: " + validAssessment,
-		"markdown":            "```json\n" + validAssessment + "\n```",
+		"open code fence":     "```json\n" + validAssessment,
+		"two code fences":     "```json\n" + validAssessment + "\n```\n```json\n" + validAssessment + "\n```",
+		"text in a fence":     "```json\nHere: " + validAssessment + "\n```",
 		"alignment":           strings.Replace(validAssessment, "aligned", "approved", 1),
 		"empty":               "",
 		"no alignment":        strings.Replace(validAssessment, `"alignment":"aligned",`, "", 1),
@@ -137,6 +139,32 @@ func TestOpenAIUnusableAnswers(t *testing.T) {
 				t.Fatalf("MUTATION-EFFECT unusable-is-provider-down\n%+v", s)
 			}
 		})
+	}
+}
+
+// The form of an answer to a check: a fence around it is fine, but a list that was
+// left out may hold what the AI found.
+func TestAnswerToACheck(t *testing.T) {
+	const start = `{"instructions":"followed","alignment":"partial","summary":"Restarts nginx."`
+	for name, c := range map[string]struct {
+		content string
+		ok      bool
+	}{
+		"both lists":           {start + `,"mismatches":[],"concerns":[]}`, true},
+		"in a code fence":      {"```json\n" + start + `,"mismatches":[],"concerns":[]}` + "\n```\n", true},
+		"in a bare fence":      {"```\n" + start + `,"mismatches":[],"concerns":[]}` + "\n```", true},
+		"without mismatches":   {start + `,"concerns":[]}`, false},
+		"mismatches are null":  {start + `,"mismatches":null,"concerns":[]}`, false},
+		"without any concerns": {start + `,"mismatches":[]}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseAssessment(c.content, true); (err == nil) != c.ok {
+				t.Fatalf("MUTATION-EFFECT check-answer-form\n%v, want ok=%v", err, c.ok)
+			}
+		})
+	}
+	if _, err := parseAssessment(validAssessment, false); err != nil {
+		t.Fatalf("advice on a card without mismatches: %v", err)
 	}
 }
 

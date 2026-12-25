@@ -421,5 +421,24 @@
     "green": [
       "TestPoolCloseCancelsRunningJobs"
     ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-lists-left-out",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/openai.go",
+    "old": "check && (assessment.Mismatches == nil || assessment.Concerns == nil)",
+    "new": "false",
+    "red": [
+      {
+        "test": "TestAnswerToACheck/without_mismatches",
+        "markers": [
+          "check-answer-form"
+        ]
+      }
+    ],
+    "green": [
+      "TestAnswerToACheck/both_lists"
+    ]
   }
 ]

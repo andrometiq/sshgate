@@ -438,12 +438,13 @@ func newDenial(class string) *Denial {
 	case VerdictRequestSecret:
 		return &Denial{
 			VerdictClass:   VerdictRequestSecret,
-			Summary:        "The signer refused this request, because its text looks like it contains a secret. Nothing was signed.",
+			Summary:        "The signer refused this request, because a part of its text looks like a secret. Nothing was signed.",
 			RequiredAction: ActionEscalateToHuman,
 			Retryable:      false,
 			HowTo: []string{
 				"Ask the user to put the secret into a file on the server, and let the command use that file.",
 				"Then send the request with no secret in its reason, commands or instructions.",
+				"If there is no secret in it, a value like the one in `--key=backups-blue` was taken for one: write that part another way. Do NOT leave out a grant's instructions to get past this.",
 			},
 		}
 	case VerdictReadLeaseUnavailable:

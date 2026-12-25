@@ -62,8 +62,8 @@
   "name": "hid-card-unchecked",
   "package": "./src/approvalreview",
   "file": "src/approvalreview/snapshot.go",
-  "old": "b.displaySpans(field, s, escapeCommand, redact.PlainSpans)",
-  "new": "b.displaySpans(field, s, escapeCommand, nil)",
+  "old": "b.checkedCommand(field, s, redact.PlainSpans)",
+  "new": "b.checkedCommand(field, s, nil)",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
@@ -1392,7 +1392,7 @@
   "name": "hid-agent-may-hide",
   "package": "./src/approvalreview",
   "file": "src/approvalreview/ask.go",
-  "old": "if err != nil || hidden == 0 {",
+  "old": "if !errors.Is(err, redact.ErrHiddenCode) && (err != nil || !slices.ContainsFunc(shown, hides)) {",
   "new": "if true {",
   "red": [
    {

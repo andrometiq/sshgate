@@ -511,5 +511,24 @@
     "green": [
       "TestExplainerWaitsForAChecksAnswer"
     ]
+  },
+  {
+    "id": "P-CHK-SIGNER",
+    "name": "chk-signer-message-without-check",
+    "package": "./pkg/signerkit/lifecycle",
+    "file": "pkg/signerkit/lifecycle/notify.go",
+    "old": "n, err := a.engine.notificationLocked(*rec)",
+    "new": "n, err := notification(*rec), error(nil)",
+    "red": [
+      {
+        "test": "TestNoCardDuringTheCheck",
+        "markers": [
+          "message-without-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestLegacyAdviceDropsMismatches"
+    ]
   }
 ]

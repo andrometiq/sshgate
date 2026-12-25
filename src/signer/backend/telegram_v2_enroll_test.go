@@ -60,7 +60,11 @@ func TestApproveHasItsOwnRow(t *testing.T) {
 			t.Errorf("%s: buttons\n%s\nwant\n%s", name, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 		}
 		// The surface's own lines come after the server, never before it.
-		if !strings.HasPrefix(text, "SERVER: production\nRecord: ") || !strings.HasSuffix(text, "\n\nSERVER: production") {
+		end := "\n\nSERVER: production"
+		if c.note.Assist != nil {
+			end += "\nAI advice: a serious concern."
+		}
+		if !strings.HasPrefix(text, "SERVER: production\nRecord: ") || !strings.HasSuffix(text, end) {
 			t.Errorf("%s: the card doesn't open and end with the server:\n%s", name, text)
 		}
 	}

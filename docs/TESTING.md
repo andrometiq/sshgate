@@ -398,7 +398,8 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
 - the `scripts/srcmut/sets/v04-check*.json` sets do it for the AI check of standing grants and the
   advice on cards (IDs `P-CHK-*`): `v04-check.json` for the rules (`P-CHK-CORE`),
   `v04-check-ai.json` for what the provider gets and how its answer is read (`P-CHK-AI`),
-  `v04-check-cards.json` for the cards (`P-CHK-CARD`). No test asks a real model. A change of the
+  `v04-check-cards.json` for the cards (`P-CHK-CARD`), `v04-check-signer.json` for the local
+  signer (`P-CHK-SIGNER`), `v04-check-client.json` for what the agent is told (`P-CHK-CLIENT`). No test asks a real model. A change of the
   prompt (`pkg/signerkit/assist/openai.go`) needs a new trial by hand with made-up samples, never
   with real requests: at most 1 harmless one of 20 may be stopped.
 - `src/signer-server/cmd/sshgate-signer-server/upgrade_test.go` runs the real signer

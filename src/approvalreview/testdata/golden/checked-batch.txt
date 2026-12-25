@@ -46,7 +46,7 @@ Contents: 3 command(s): 2 signed, 1 unsigned read(s); no command bytes hidden
 AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVERS (3): web-1, web-2, web-2-root
-=== decision card, ready (818 bytes)
+=== decision card, ready (892 bytes)
 SERVERS (3): web-1, web-2, web-2-root
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -57,6 +57,7 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: 3 command(s): 2 signed, 1 unsigned read(s); no command bytes hidden
 AI advice (written by a model; it can be wrong):
+The AI has a serious concern: see Concerns.
 The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
@@ -67,6 +68,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVERS (3): web-1, web-2, web-2-root
+AI advice: a serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -129,6 +131,7 @@ SERVERS (3): web-1, web-2, web-2-root
   "assist": {
     "state": "ready",
     "verdict": [
+      "The AI has a serious concern: see Concerns.",
       "The AI found no mismatch between reason and commands."
     ],
     "summary": "Restarts the service named in the reason.",
@@ -141,7 +144,8 @@ SERVERS (3): web-1, web-2, web-2-root
     ]
   },
   "closing": [
-    "SERVERS (3): web-1, web-2, web-2-root"
+    "SERVERS (3): web-1, web-2, web-2-root",
+    "AI advice: a serious concern."
   ],
   "approve_label": "✓ Approve on 3 servers",
   "deny_label": "✗ Deny"

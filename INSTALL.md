@@ -232,7 +232,7 @@ Let `/sshgate:setup` do the work; don't repeat its steps here. For Tier 2 it wil
   to the `sshgatesigner` group, and a group only takes effect in a new login session. Until then
   reads work but every write fails with "permission denied" at the signer socket. Running
   `newgrp` in another terminal does not fix an already-running Claude Code;
-- optionally, set up the LLM command explainer (see
+- optionally, set up the AI advice and the AI check (see
   [docs/install-step-by-step.md](docs/install-step-by-step.md) §4b).
 
 Show any error `/sshgate:setup` reports verbatim.
@@ -328,7 +328,7 @@ End.
 
 Every step above also works by hand. [docs/install-step-by-step.md](docs/install-step-by-step.md)
 has the full walkthrough with copy-paste shell blocks for each tier, the Telegram bot setup, the
-optional LLM command explainer, troubleshooting, and uninstall. For MCP clients other than
+optional AI advice and AI check, troubleshooting, and uninstall. For MCP clients other than
 Claude Code, see [docs/install-generic-mcp.md](docs/install-generic-mcp.md).
 
 ## Optional async executor (Linux)

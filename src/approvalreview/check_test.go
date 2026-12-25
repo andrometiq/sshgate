@@ -83,10 +83,12 @@ func TestCheckGoldens(t *testing.T) {
 // the buttons too, and the lines say what the person can do.
 func TestCheckOnTheCard(t *testing.T) {
 	t.Parallel()
-	const covered, unsigned = "Your grant covers this, but ", " Nothing is signed unless you approve."
+	const covered, over, unsigned = "Your grant covers this, but ", "Your grant covered this, but ", " Nothing is signed unless you approve."
 	quoted := []string{"The grant's standing instructions:", QuotePrefix + nginxOnly}
 	live := append(slices.Clone(quoted), "The grant ends: 2026-10-15T12:30:00Z")
-	wrong := "Wrong stop? Approve this one, and tell the agent to ask for a new grant with better instructions. It replaces this one."
+	const again = "Wrong stop? Approve this one, and tell the agent to ask for a new grant with better instructions."
+	const wrong = again + " It replaces this one."
+	gone := func(a Assist) Assist { a.Check.GrantExpiresAt = time.Time{}; return a }
 	hidden := func(r *approvalplan.AssistResult) { r.Hidden = true }
 	for name, c := range map[string]struct {
 		assist Assist
@@ -97,13 +99,20 @@ func TestCheckOnTheCard(t *testing.T) {
 			[]string{"STOPPED BY THE AI CHECK. Your grant covers this, but the check says no." + unsigned, "Stop 3 of 5 for this grant."}, live, []string{wrong}),
 			"AI check: veto. Stop 3 of 5."},
 		"fifth": {checked(fetchAnswer(), approvalplan.GrantCheckVeto, 5), slices.Concat(
-			[]string{"STOPPED BY THE AI CHECK. Your grant covers this, but the check says no." + unsigned, "Stop 5 of 5: this grant has ended. Each change asks you again."}, quoted, []string{wrong}),
+			[]string{"STOPPED BY THE AI CHECK. " + over + "the check says no." + unsigned, "Stop 5 of 5: this grant has ended. Each change asks you again."}, quoted, []string{again}),
 			"AI check: veto. Stop 5 of 5."},
+		"stopped and over": {gone(checked(fetchAnswer(), approvalplan.GrantCheckVeto, 2)), slices.Concat(
+			[]string{"STOPPED BY THE AI CHECK. " + over + "the check says no." + unsigned, "Stop 2 of 5. This grant has ended. Each change asks you again."}, quoted, []string{again}),
+			"AI check: veto. Stop 2 of 5."},
+		"no check and over": {gone(checked(noAnswer("assist deadline"), approvalplan.GrantCheckUnavailable, 1)), slices.Concat(
+			[]string{over + "its AI check couldn't be made." + unsigned, "This grant has ended. Each change asks you again."}, quoted),
+			"AI check: unavailable."},
 		"unsure": {checked(answer(nil), approvalplan.GrantCheckUnsure, 1), slices.Concat(
 			[]string{covered + "its AI check isn't sure." + unsigned, "Stop 1 of 5 for this grant."}, live, []string{wrong}),
 			"AI check: unsure. Stop 1 of 5."},
 		"hidden": {checked(answer(hidden), approvalplan.GrantCheckUnsure, 1), slices.Concat(
-			[]string{covered + "its AI check isn't sure." + unsigned, "A part of the command was hidden from the AI.", "Stop 1 of 5 for this grant."}, live, []string{wrong}),
+			[]string{covered + "its AI check isn't sure." + unsigned, "A part of the reason or a command was hidden from the AI, maybe one that you see here.", "Stop 1 of 5 for this grant."}, live,
+			[]string{"Wrong stop? Approve this one, and tell the agent to write such a request without that part. Better instructions don't help here."}),
 			"AI check: unsure. Stop 1 of 5."},
 		"unusable": {checked(noAnswer(approvalplan.AssistUnusableReason), approvalplan.GrantCheckUnusable, 2), slices.Concat(
 			[]string{covered + "its AI check gave no usable answer." + unsigned, "The AI answered, but not in a usable form. The request's own text can cause this.", "Stop 2 of 5 for this grant."}, live, []string{wrong}),
@@ -112,7 +121,7 @@ func TestCheckOnTheCard(t *testing.T) {
 			[]string{covered + "its AI check couldn't be made." + unsigned}, live),
 			"AI check: unavailable."},
 		"twentieth": {checked(noAnswer("assist deadline"), approvalplan.GrantCheckUnavailable, 20), slices.Concat(
-			[]string{covered + "its AI check couldn't be made." + unsigned, "This grant has ended: 20 AI checks could not be made. Each change asks you again."}, quoted),
+			[]string{over + "its AI check couldn't be made." + unsigned, "This grant has ended: 20 AI checks could not be made. Each change asks you again."}, quoted),
 			"AI check: unavailable."},
 		"ended": {checked(answer(nil), approvalplan.GrantCheckEnded, 0), slices.Concat(
 			[]string{"Your grant ended while the AI check ran." + unsigned}, quoted),
@@ -209,6 +218,25 @@ func TestVerdict(t *testing.T) {
 	}
 }
 
+// TestSeriousConcern: what stopped a request stands in front of a line that says
+// that all matches.
+func TestSeriousConcern(t *testing.T) {
+	t.Parallel()
+	for severity, lines := range map[approvalplan.Severity][]string{
+		approvalplan.SeverityHigh:    {"The AI has a serious concern: see Concerns.", "The AI found no mismatch between reason and commands."},
+		approvalplan.SeverityCaution: {"The AI found no mismatch between reason and commands."},
+	} {
+		r := render(t, mustSnapshot(t, fetchPlan(t)), answer(func(r *approvalplan.AssistResult) {
+			r.Concerns = []approvalplan.Concern{{Severity: severity, Text: "Opens a port for everyone."}}
+		}))
+		high := severity == approvalplan.SeverityHigh
+		if !slices.Equal(r.view.Assist.Verdict, lines) || strings.HasSuffix(r.ready, "\nAI advice: a serious concern.") != high {
+			srcmut.Effect(t, "serious-concern-not-first")
+			t.Fatalf("%s: verdict %q, card\n%s", severity, r.view.Assist.Verdict, r.ready)
+		}
+	}
+}
+
 // TestPlacesCannotForge: a quote or a reason with the card's own signs shows them
 // escaped, behind the bar.
 func TestPlacesCannotForge(t *testing.T) {
@@ -254,9 +282,13 @@ func TestAdviceFitsItsRoom(t *testing.T) {
 						}
 						a := answer(func(r *approvalplan.AssistResult) {
 							r.Alignment, r.Instructions, r.Mismatches, r.Hidden = alignment, instructions, places, true
+							r.Concerns = []approvalplan.Concern{{Severity: approvalplan.SeverityHigh, Text: "c"}}
 						})
 						if state != "" {
 							a = checked(a, state, number)
+							if number%2 == 1 {
+								a.Check.GrantExpiresAt = time.Time{} // the grant is over
+							}
 							a.Check.Instructions = strings.Repeat("a", approvalplan.MaxGrantInstructionsBytes)
 						}
 						a.ReplacesChecked = true

@@ -79,13 +79,14 @@ and in the notification:
 | State | Line |
 |---|---|
 | `veto` | `STOPPED BY THE AI CHECK. Your grant covers this, but the check says no. Nothing is signed unless you approve.` |
-| `unsure` | `Your grant covers this, but its AI check isn't sure. Nothing is signed unless you approve.` If something was hidden also: `A part of the command was hidden from the AI.` |
+| `unsure` | `Your grant covers this, but its AI check isn't sure. Nothing is signed unless you approve.` If something was hidden also: `A part of the reason or a command was hidden from the AI, maybe one that you see here.` |
 | `unusable` | `Your grant covers this, but its AI check gave no usable answer. Nothing is signed unless you approve.` and `The AI answered, but not in a usable form. The request's own text can cause this.` |
 | `unavailable` | `Your grant covers this, but its AI check couldn't be made. Nothing is signed unless you approve.` |
 | `ended` | `Your grant ended while the AI check ran. Nothing is signed unless you approve.` |
 
 - **On the card too:** the grant's instructions (the first 300 bytes, with a visible mark if cut), the grant's end, and after a stop `Stop 3 of 5 for this
   grant.` and `Wrong stop? Approve this one, and tell the agent to ask for a new grant with better instructions. It replaces this one.`
+  After a hidden part better instructions don't help, and the line says that. If the grant is over, the card says so and `Your grant covered this`.
 - **Right above the buttons** (`Closing`) stands a short line of the signer, built only from the state and the number: `AI check: veto. Stop 3 of 5.` A
   card without a check has one there too whenever its advice isn't a plain match: `AI advice: reason and commands DON'T MATCH.`, `... match only in part.`,
   `... not clear.` or `... unavailable.`
@@ -105,7 +106,7 @@ ended: 20 AI checks could not be made. Each change asks you again.` The grant's 
 - **Bound to the approval:** the field is under `plan_hash`. The tap is for exactly this text, and nothing changes it later. Both scopes can have it.
 - **It must name an account** (`resolved_user`), as all current clients do. Then `GrantCovers` never lets a client of v0.3 fall under it.
 - **Refused at the request:** instructions, or a listed command next to instructions, in which the card would hide something: `request_secret`, with
-  the advice to put the secret into a file on the server. A value that only the provider doesn't see (§2) is not refused here. And any instructions when no provider is configured:
+  the advice to put the secret into a file on the server. So is a listed command with a value that only the provider doesn't see (§2): each use of it would be stopped. And any instructions when no provider is configured:
   `ai_check_unavailable: this signer has no AI provider, so it can't check standing instructions. Ask the user.`
 - **`list_grants`** shows the instructions, so that an honest agent can keep to them.
 
@@ -118,7 +119,7 @@ It can be fooled. Approve only if you would accept every command of this scope w
 The check ends the grant after 5 stops. Reason, commands and instructions go to your AI provider, with known secrets hidden.
 ```
 The AI advice on this card gets the instructions too, so it can say that they are vague or don't fit the reason.
-**A grant without instructions** says on its card, provider or not: `No standing instructions: no AI checks the requests under this grant.` If it would
+**A grant without instructions** says on its card, provider or not: `No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.` If it would
 replace a live grant with instructions, also: `It replaces a grant whose requests an AI checks.`
 
 ## 4. The summary on every card

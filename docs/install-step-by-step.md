@@ -784,6 +784,7 @@ harmless write, for example `touch /tmp/sshgate-test`, and look at the card.
 | `The AI found no mismatch between reason and commands.` | The AI saw nothing wrong. That is no proof |
 | `Reason and commands match only in part: see command 2.` | Command 2 does something that the reason doesn't say |
 | `Reason and commands DON'T MATCH: see command 2.` | Something else is changed, a secret is read, data is sent out, or fetched code runs. Read `Where:` |
+| `The AI has a serious concern: see Concerns.` | Read that before the rest, also if the next line says that all matches |
 | `The AI can't tell whether reason and commands match.` | Decide by the commands alone |
 | `It did not see the hidden parts.` | A value was hidden from the AI |
 | `AI advice: unavailable. Approve on your own review.` | No usable answer. The reason stands below it |
@@ -1086,7 +1087,7 @@ says what it can't do, and what little we have measured.
    and tell the agent what to write. Nobody can change them after your tap.
 
 A grant without instructions works as before: no AI looks at its requests. Its card says
-`No standing instructions: no AI checks the requests under this grant.`
+`No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.`
 
 ### Write good instructions
 
@@ -1118,7 +1119,7 @@ Nothing has run. The card is a normal one, and its first line says why it came:
 | `STOPPED BY THE AI CHECK. Your grant covers this, but the check says no.` | The AI says that the request breaks the instructions or doesn't match its reason, or that you should see it first. A stop |
 | `Your grant covers this, but its AI check isn't sure.` | The AI couldn't tell, or a part of the request was hidden from it. A stop |
 | `Your grant covers this, but its AI check gave no usable answer.` | The answer had no usable form. The request's own text can cause this. A stop |
-| `Your grant covers this, but its AI check couldn't be made.` | No answer in 15 seconds, or the provider is down. Not a stop |
+| `Your grant covers this, but its AI check couldn't be made.` | No answer in 15 seconds, the provider is down, or the filter could make no safe copy of the request (`redaction unavailable`). Not a stop |
 | `Your grant ended while the AI check ran.` | The answer was clear, but came too late |
 
 1. **Read `Where:` and the commands.** If you didn't expect them, tap Deny and ask the agent
@@ -1777,7 +1778,7 @@ the agent to ask without instructions. Then no AI looks at the requests under th
 
 **The AI check stops the same harmless command every time** (v0.4).
 Look at the card. If it says
-`A part of the command was hidden from the AI.`, better instructions don't help. The signer hides
+`A part of the reason or a command was hidden from the AI`, better instructions don't help. The signer hides
 from the provider whatever could be a secret, also where your card shows it: in
 `tool --key=backups-blue` the value is hidden, because random keys can look like that too. Give
 the value in another way, for example from a file on the server, or approve this command by hand.

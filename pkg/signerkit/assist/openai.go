@@ -171,7 +171,7 @@ func (a *OpenAI) Assess(ctx context.Context, in Input) (approvalplan.AssistResul
 	if !utf8.Valid(raw) || len(envelope.Choices) != 1 || envelope.Choices[0].Message.Role != "assistant" {
 		return approvalplan.AssistResult{}, errUnusable
 	}
-	result, err := parseAssessment(envelope.Choices[0].Message.Content)
+	result, err := parseAssessment(envelope.Choices[0].Message.Content, in.check())
 	if err != nil {
 		return approvalplan.AssistResult{}, err
 	}
@@ -180,8 +180,10 @@ func (a *OpenAI) Assess(ctx context.Context, in Input) (approvalplan.AssistResul
 }
 
 // parseAssessment reads the model's answer. Only its structure counts here; accept
-// judges the content.
-func parseAssessment(content string) (approvalplan.AssistResult, error) {
+// judges the content. A code fence around the whole answer is taken off: small models
+// add one. The answer to a check must have both lists: one that was left out may hold
+// what the model found.
+func parseAssessment(content string, check bool) (approvalplan.AssistResult, error) {
 	var assessment struct {
 		Alignment    approvalplan.Alignment           `json:"alignment"`
 		Summary      string                           `json:"summary"`
@@ -190,7 +192,13 @@ func parseAssessment(content string) (approvalplan.AssistResult, error) {
 		Mismatches   []approvalplan.Mismatch          `json:"mismatches"`
 		Instructions approvalplan.InstructionsVerdict `json:"instructions"`
 	}
-	if strictJSON([]byte(content), &assessment) != nil {
+	content = strings.TrimSpace(content)
+	if inner, ok := strings.CutSuffix(content, "\n```"); ok {
+		if first, rest, _ := strings.Cut(inner, "\n"); first == "```" || first == "```json" {
+			content = rest
+		}
+	}
+	if strictJSON([]byte(content), &assessment) != nil || check && (assessment.Mismatches == nil || assessment.Concerns == nil) {
 		return approvalplan.AssistResult{}, errUnusable
 	}
 	return approvalplan.AssistResult{

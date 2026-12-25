@@ -610,17 +610,26 @@ func TestNoCardDuringTheCheck(t *testing.T) {
 	t.Parallel()
 	r := newCheckRig(t)
 	r.grant(1, "web-1", true)
-	cards := make(chan Notification, 10)
-	runNotifier(t, r.Engine, &testNotifier{card: func(n Notification) (int64, error) { cards <- n; return 9, nil }})
+	cards, bursts := make(chan Notification, 10), make(chan Notification, 10)
+	runNotifier(t, r.Engine, &testNotifier{
+		card:  func(n Notification) (int64, error) { cards <- n; return 9, nil },
+		parts: func(n Notification) ([]int64, error) { bursts <- n; return []int64{1, 2}, nil },
+	})
 	call := r.ask(2)
 	select {
 	case n := <-cards:
 		t.Fatalf("a card during the check: %+v", n)
+	case n := <-bursts:
+		t.Fatalf("a message during the check: %+v", n)
 	case <-time.After(50 * time.Millisecond):
 	}
 	call.say(veto)
 	if n := receiveNotify(t, cards); n.Check == nil || n.Check.State != ap.GrantCheckVeto || n.Revision != 1 {
 		t.Fatalf("MUTATION-EFFECT card-without-check\n%+v", n.Check)
+	}
+	// The first message is the one that the phone shows.
+	if n := receiveNotify(t, bursts); n.Check == nil || n.Check.State != ap.GrantCheckVeto {
+		t.Fatalf("MUTATION-EFFECT message-without-check\n%+v", n.Check)
 	}
 }
 

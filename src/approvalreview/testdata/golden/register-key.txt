@@ -32,7 +32,7 @@ Contents: one transfer-key registration
 AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
-=== decision card, ready (1017 bytes)
+=== decision card, ready (1091 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 🔐 SSHGate approval — DECISION CARD
@@ -44,6 +44,7 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer-key registration
 AI advice (written by a model; it can be wrong):
+The AI has a serious concern: see Concerns.
 The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
@@ -54,6 +55,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
+AI advice: a serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -87,6 +89,7 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
   "assist": {
     "state": "ready",
     "verdict": [
+      "The AI has a serious concern: see Concerns.",
       "The AI found no mismatch between reason and commands."
     ],
     "summary": "Restarts the service named in the reason.",
@@ -99,7 +102,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
     ]
   },
   "closing": [
-    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\"."
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\".",
+    "AI advice: a serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands (XFER-KEY REGISTER)",
   "deny_label": "✗ Deny"

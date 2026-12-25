@@ -47,7 +47,7 @@ Contents: standing grant with 2 listed command(s); no command bytes hidden
 AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
-=== decision card, ready (1005 bytes)
+=== decision card, ready (1079 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
 🔐 SSHGate approval — DECISION CARD
@@ -59,6 +59,7 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: standing grant with 2 listed command(s); no command bytes hidden
 AI advice (written by a model; it can be wrong):
+The AI has a serious concern: see Concerns.
 The AI found no mismatch between the reason and what this grant allows.
 Summary:
 │ Restarts the service named in the reason.
@@ -69,6 +70,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+AI advice: a serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -133,6 +135,7 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
   "assist": {
     "state": "ready",
     "verdict": [
+      "The AI has a serious concern: see Concerns.",
       "The AI found no mismatch between the reason and what this grant allows."
     ],
     "summary": "Restarts the service named in the reason.",
@@ -145,7 +148,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
     ]
   },
   "closing": [
-    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
+    "AI advice: a serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands (STANDING GRANT)",
   "deny_label": "✗ Deny"
