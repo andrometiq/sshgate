@@ -88,8 +88,12 @@ func TOFU(path string) ssh.HostKeyCallback {
 				return fmt.Errorf("ssh: load known_hosts %s: %w", path, err)
 			}
 			err = cb(hostname, remote, key)
-			if _, ok := key.(*ssh.Certificate); ok && err != nil {
-				err = cb(hostname, remote, HostKey(key))
+			if cert, ok := key.(*ssh.Certificate); ok && err != nil {
+				// A person may have put the authority on a @revoked line.
+				var revoked *knownhosts.RevokedError
+				if !errors.As(cb(hostname, remote, cert.SignatureKey), &revoked) {
+					err = cb(hostname, remote, HostKey(key))
+				}
 			}
 			if err != nil {
 				var kerr *knownhosts.KeyError

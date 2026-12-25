@@ -325,8 +325,8 @@ prevent signature reuse within the window as well as after expiry.
 
 Denials are reported with conventional sysexits-style exit codes so the agent can
 react precisely — for example, a missing signature or a host with no signer
-public key (exit 77) is distinguishable from a bad or expired signature (exit 65;
-safe to retry once only when it was the first executed step of a `run`/`run_batch`
+public key (exit 77) is distinguishable from a bad or expired signature (exit 65
+with the gate's own refusal line, as a command can exit 65 too; safe to retry once only when it was the first executed step of a `run`/`run_batch`
 write — never re-run earlier executed steps in a batch, and never retry
 `update_gate` exit 65). **(v0.4 GNK-1)** Exit 65 with `signature already used`
 or `signature predates a ledger reset` means the signature was already seen or

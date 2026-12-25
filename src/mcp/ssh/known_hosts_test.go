@@ -66,10 +66,10 @@ func TestTOFU_SubsequentMatchAccepts(t *testing.T) {
 	key := makeHostKey(t)
 
 	cb := sshpkg.TOFU(khPath)
-	if err := cb("example.com:22", tcpAddr(),key); err != nil {
+	if err := cb("example.com:22", tcpAddr(), key); err != nil {
 		t.Fatal(err)
 	}
-	if err := cb("example.com:22", tcpAddr(),key); err != nil {
+	if err := cb("example.com:22", tcpAddr(), key); err != nil {
 		t.Errorf("second contact: %v", err)
 	}
 }
@@ -82,10 +82,10 @@ func TestTOFU_MismatchRefuses(t *testing.T) {
 	k2 := makeHostKey(t)
 
 	cb := sshpkg.TOFU(khPath)
-	if err := cb("example.com:22", tcpAddr(),k1); err != nil {
+	if err := cb("example.com:22", tcpAddr(), k1); err != nil {
 		t.Fatal(err)
 	}
-	err := cb("example.com:22", tcpAddr(),k2)
+	err := cb("example.com:22", tcpAddr(), k2)
 	if err == nil {
 		t.Fatal("mismatch accepted; want error")
 	}
@@ -128,7 +128,7 @@ func TestTOFU_CreatesDirIfMissing(t *testing.T) {
 	key := makeHostKey(t)
 
 	cb := sshpkg.TOFU(khPath)
-	if err := cb("example.com:22", tcpAddr(),key); err != nil {
+	if err := cb("example.com:22", tcpAddr(), key); err != nil {
 		t.Fatal(err)
 	}
 	parent := filepath.Dir(khPath)

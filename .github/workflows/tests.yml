@@ -15,6 +15,8 @@ name: tests
 #   - tests: lightweight aggregator job (`needs: [checks, unit-*]`).
 #   - integration: strict Docker-backed real-sshd integration + redteam suite
 #     (`make test-integration-strict INTEGRATION_FIXTURE=tests/integration/fixtures/ci-ubuntu-24.04-absent.json`).
+#   - server-list: the end-to-end tests of the signer's server list, with user
+#     namespaces switched on; a skipped test fails the job.
 #   - journey: installed user journey on disposable Ubuntu 24.04.
 #
 # DELIBERATELY EXCLUDED (kept out of tests.yml on purpose):
@@ -268,6 +270,49 @@ jobs:
         run: |
           docker compose -f tests/integration/docker-compose.yml down --volumes --remove-orphans --timeout 10 || true
           docker compose -p sshgate-redteam-2222 -f tests/integration/docker-compose.yml down --volumes --remove-orphans --timeout 10 || true
+
+  server-list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Some tests build the v0.3 programs from their commit.
+          fetch-depth: 0
+
+      - name: Set up Go (pinned toolchain from go.mod)
+        timeout-minutes: 3
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Allow unprivileged user namespaces
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare --user --map-root-user --mount true
+
+      - name: Server-list end-to-end tests, none skipped
+        timeout-minutes: 18
+        run: |
+          # Each test host needs a user namespace, and without one the tests skip.
+          # So every test that exists must have passed, and none may have skipped.
+          set -euo pipefail
+          tests='^(TestServerList|TestServersEnroll|TestAdd)'
+          log="$RUNNER_TEMP/server-list.log"
+          go test -tags=integration -race -count=1 -timeout 16m -v -run "$tests" ./tests/integration | tee "$log"
+          go test -tags=integration -race -list "$tests" ./tests/integration | grep '^Test' | sort > "$RUNNER_TEMP/exist"
+          sed -n 's/^--- PASS: \([^ ]*\) .*/\1/p' "$log" | sort > "$RUNNER_TEMP/passed"
+          diff "$RUNNER_TEMP/exist" "$RUNNER_TEMP/passed"
+          if grep -e '--- SKIP' "$log"; then echo "::error::a server-list test was skipped"; exit 1; fi
 
   journey:
     runs-on: ubuntu-24.04

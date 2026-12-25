@@ -664,7 +664,7 @@ func TestApprovalCallbackUnknownAudit(t *testing.T) {
 			}
 		}
 		answers := f.answers()
-		if len(answers) != 2 || answers[0] != lc.LegacyTapRefused || answers[1] != lc.LegacyTapRefused {
+		if len(answers) != 2 || answers[0] != tapUnknownCard || answers[1] != tapUnknownCard {
 			t.Fatalf("unknown answers: %v", answers)
 		}
 	})

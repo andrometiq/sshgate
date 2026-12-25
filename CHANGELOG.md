@@ -185,8 +185,8 @@ lines omit dates; tagged releases carry ISO dates.
   another audit line is being written waits for its turn, up to 5 s. It got a 500.
 - **Hosted pages:** buttons that don't apply, such as the admin's Cancel on an
   operator's page, are hidden. They showed, though the signer refused them.
-- **Hosted signer:** one damaged approval record no longer stops new requests and
-  the expiry of the others. It is skipped, logged once and counted (`damaged=` in
+- **Hosted signer:** one damaged approval record no longer stops new requests, the
+  expiry of the others, and the pages. It is skipped, logged once and counted (`damaged=` in
   the metrics line). Nothing can be approved or signed from it, and it still
   counts toward the limits.
 - **Hosted signer:** a machine that sends many requests at once, or thousands of
@@ -202,8 +202,10 @@ lines omit dates; tagged releases carry ISO dates.
 - **`sshgate add` with a host key outside `/etc/ssh`:** a signed-write add now stops before it changes the server if the gate could not find the server's host key, as every write would be refused; `--read-only` works as before.
 - **Clearer signer refusals:** a secret reveal that a hosted signer refuses, a transfer without registered transfer keys and a refused standing grant now each say what is wrong and what to do.
 - **A command that exits 65 is no longer called a refused signature:** the gate uses 65 too, and the advice to retry once could run a write twice. That advice now comes only with the gate's own refusal line.
-- **A server can no longer fill the client's memory:** SSHGate keeps at most 64 MiB of each output stream, also with `max_output_bytes: 0`, and says how much it dropped.
+- **A server can no longer fill the client's memory:** SSHGate keeps at most 64 MiB of each output stream, also with `max_output_bytes: 0`.
 - **When the card of `sshgate add` expires,** the command now points to `xfer-register`, whose card has the new transfer keys. `servers enroll` could show the old keys of a server that was revoked and added again.
+- **An async request that a person revokes before it starts** now ends as `canceled` (`approval_canceled`: nothing ran, ask the user). It ended as an error without a reason.
+- **A tap on a card from before a signer restart** now says what to do: send `/renotify` if the signer stopped while it sent the card, or send the request again if the card is closed. It said only `expired or already resolved`.
 
 ### Upgrade & Compatibility
 
