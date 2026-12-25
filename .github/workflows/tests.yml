@@ -308,7 +308,7 @@ jobs:
           # Each test host needs a user namespace, and without one the tests skip.
           # So every test that exists must have passed, and none may have skipped.
           set -euo pipefail
-          tests='^(TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease|TestAsk)'
+          tests='^(TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease|TestAsk|TestAICheck)'
           log="$RUNNER_TEMP/server-list.log"
           go test -tags=integration -race -count=1 -timeout 16m -v -run "$tests" ./tests/integration | tee "$log"
           go test -tags=integration -race -list "$tests" ./tests/integration | grep '^Test' | sort > "$RUNNER_TEMP/exist"
