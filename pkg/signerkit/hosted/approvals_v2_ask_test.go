@@ -133,17 +133,19 @@ func TestHostedAsk(t *testing.T) {
 	}
 	f.clock.Advance(10 * time.Minute) // past submit_not_after
 	again(ap.AskWaiting, statetest.T0.Add(time.Hour))
-	for name, change := range map[string]func(*aw.Ask){
-		"another command": func(a *aw.Ask) { a.Command = "true" },
-		"another reason":  func(a *aw.Ask) { a.Reason = "another" },
-		"another ticket":  func(a *aw.Ask) { a.ClaimTokenHash = strings.Repeat("a", 64) },
-	} {
+	conflict := func(name string, change func(*aw.Ask)) {
+		t.Helper()
 		other := ask
 		change(&other)
-		if code, _ := askError(t, f.sendAsk(t, laptopKey, "", other)); code != ap.CodeConflict {
-			t.Errorf("%s under the same ID: %q", name, code)
+		if code, refusal := askError(t, f.sendAsk(t, laptopKey, "", other)); code != ap.CodeConflict {
+			mutationEffect(t, "another-ask-under-the-id", "%s: %q %q", name, code, refusal)
 		}
 	}
+	conflict("another command", func(a *aw.Ask) { a.Command = "true" })
+	conflict("another reason", func(a *aw.Ask) { a.Reason = "another" })
+	conflict("another ticket", func(a *aw.Ask) { a.ClaimTokenHash = strings.Repeat("a", 64) })
+	conflict("another server", func(a *aw.Ask) { a.Server = "web-2" })
+	conflict("an unknown server", func(a *aw.Ask) { a.Server = "web-3" })
 	claim := f.decide(t, "laptop", 1, ap.VoteApprove)
 	again(ap.AskApproved, f.clock.Wall().Add(15*time.Minute))
 	f.clock.Advance(14 * time.Minute)
@@ -169,6 +171,10 @@ func TestHostedAsk(t *testing.T) {
 		t.Fatal("not shed")
 	}
 	again(ap.AskPickedUp, ends)
+	// Only the ticket is left to compare.
+	f.setList(t, true, "web-2")
+	again(ap.AskPickedUp, ends)
+	conflict("another ticket after the shed", func(a *aw.Ask) { a.ClaimTokenHash = strings.Repeat("a", 64) })
 }
 
 func TestHostedAskRefusals(t *testing.T) {
@@ -352,7 +358,9 @@ func TestHostedAskRoom(t *testing.T) {
 	// A canceled one still counts for its first 10 minutes.
 	f.mustCancel(t, 1)
 	f.requireNoRoom(t, 12)
-	f.clock.Advance(10 * time.Minute)
+	f.clock.Advance(9*time.Minute + 59*time.Second)
+	f.requireNoRoom(t, 12)
+	f.clock.Advance(time.Second)
 	f.mustAsk(t, f.askFor(12, "web-1", "true"))
 	f.requireNoRoom(t, 13)
 
@@ -442,8 +450,11 @@ func TestHostedAskAndOlderKinds(t *testing.T) {
 		t.Errorf("stored: %v", err)
 	}
 	// One request ID is one request, whichever way it came.
-	if code, _ := askError(t, f.sendAsk(t, laptopKey, "", f.askFor(1, "web-1", "true"))); code != ap.CodeConflict {
-		t.Errorf("ask with a program's request ID: %q", code)
+	f.mustSend(t, f.enrollDraft(8, false, "web-3"))
+	for _, id := range []int{1, 8} {
+		if code, _ := askError(t, f.sendAsk(t, laptopKey, "", f.askFor(id, "web-1", "true"))); code != ap.CodeConflict {
+			t.Errorf("ask with the ID %d of an older kind: %q", id, code)
+		}
 	}
 	body := approvalHTTPBody(t, aw.HostedAskBody{ApprovalProto: 1, Ask: f.askFor(7, "web-1", "true")})
 	if code, _ := askError(t, f.do(laptopKey, "POST", askTarget+"?x=1", body)); code != ap.CodeInvalidRequest {
