@@ -151,7 +151,9 @@ func TestClassify_W2(t *testing.T) {
 
 		// --- W2-3b wget (READ / WRITE) — M3 ---
 		{"M3: wget -qO- read", "wget -qO- https://x", KindRead},
-		{"M3: wget -nvO- read", "wget -nvO- https://x", KindRead},
+		// READ until 2026-12, but wget reads -n as a prefix for every letter
+		// after it and stops: "illegal option -- `-nO'".
+		{"M3: wget -nvO- is no wget option", "wget -nvO- https://x", KindWrite},
 		{"wget -O- read", "wget -O- https://x", KindRead},
 		{"M3: wget -qOfile write", "wget -qOfile https://x", KindWrite},
 		{"M3: wget -t3O- write (t consumes)", "wget -t3O- https://x", KindWrite},

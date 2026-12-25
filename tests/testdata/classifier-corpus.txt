@@ -245,8 +245,8 @@ WRITE	env GIT_SSH_COMMAND='sh -c "id"' git ls-remote origin
 WRITE	env -- rm /tmp/x
 READ	env
 READ	env FOO=bar
-READ	env FOO=bar cat /etc/hosts
-READ	env FOO=bar ls /tmp
+READ	env LC_ALL=C cat /etc/hosts
+READ	env LC_ALL=C ls /tmp
 READ	env LANG=C printenv PATH
 
 # M2: journalctl mutating flags (--rotate, --vacuum-*, --flush, --update-catalog,
@@ -313,3 +313,14 @@ WRITE	GIT_SEQUENCE_EDITOR=id git log
 WRITE	LD_DEBUG_OUTPUT=/etc/x ls
 READ	sed -n '1,5p' /etc/hosts
 READ	git status
+WRITE	curl -sSLo FILE https://a.example
+WRITE	curl -LO https://a.example/f
+WRITE	curl -sXPOST https://a.example
+WRITE	curl -sd a=b https://a.example
+WRITE	curl -sT f https://a.example
+WRITE	curl -sK f
+WRITE	curl --json {} https://a.example
+WRITE	git --namespace log clean -fdx
+WRITE	sed '1!w x' f
+WRITE	watch ls ';' touch x
+WRITE	GREP=id zgrep a f.gz

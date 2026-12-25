@@ -2,7 +2,6 @@ package classify
 
 import (
 	"fmt"
-	"strings"
 )
 
 // Reason names the FIRST write-causing trigger for a KindWrite result. The
@@ -11,15 +10,16 @@ import (
 // aid, NOT a security boundary.
 type Reason struct {
 	// Trigger is the class of the first write cause:
-	// "substitution" | "redirect" | "sudo" | "env-var" | "unknown-head" | "rule".
+	// "substitution" | "redirect" | "syntax" | "sudo" | "env-var" |
+	// "unknown-head" | "expansion" | "rule".
 	Trigger string
 	// Segment is the 1-based offending segment index; 0 for whole-command
-	// triggers (substitution / redirect).
+	// triggers (substitution / redirect / syntax).
 	Segment int
 	// SegText is the offending segment text (trimmed); "" for whole-command
 	// triggers.
 	SegText string
-	// Head is the offending head / env key; "" otherwise.
+	// Head is the offending head / env key / shell syntax / argument; "" otherwise.
 	Head string
 }
 
@@ -30,11 +30,21 @@ func (r Reason) String() string {
 	case "substitution":
 		return "command/process substitution ($(...) or backticks) is opaque and always needs approval"
 	case "redirect":
+		if r.Head == "<" {
+			return "the file behind `<` must be a plain path: no variable but $HOME and the like, no pattern, no network path"
+		}
 		return "writes to a file (redirect >). If you meant a read, drop the redirect or send it to /dev/null / a pipe"
+	case "syntax":
+		if r.Head == "\\" {
+			return "a backslash right behind a letter or sign that is not ASCII always needs approval, even in quotes; put something between them"
+		}
+		return fmt.Sprintf("the shell syntax `%s` is not read here and always needs approval; quote it if it is plain text, or write the command without it", r.Head)
 	case "sudo":
 		return "sudo always requires approval"
 	case "env-var":
 		return fmt.Sprintf("%senv prefix `%s` can smuggle execution", r.segPrefix(), r.Head)
+	case "expansion":
+		return fmt.Sprintf("%sthe shell builds other text out of `%s`, so the argument cannot be checked; write it out in full or quote it (for files, ./* instead of *)", r.segPrefix(), r.Head)
 	case "unknown-head":
 		return fmt.Sprintf("%s`%s` is not a recognized read utility", r.segPrefix(), r.Head)
 	case "rule":
@@ -54,83 +64,27 @@ func (r Reason) segPrefix() string {
 }
 
 // Explain returns the same Kind as Classify PLUS the first write reason. It is
-// ADDITIVE and only for texts: the gate's security decision stays on Classify, which
-// is untouched. Explain mirrors Classify's top-level walk and reuses the SAME
-// per-rule logic (readAllowlist) for the read/write decision, so there is no
-// second copy of the per-command rules — only the top-level walk is duplicated.
-//
-// INVARIANT (property-tested by TestExplain_MatchesClassify): for every input,
-// Explain(cmd).Kind == Classify(cmd). Because Explain reuses hasWritingRedirect
-// and the patched splitSegments, the §5.1/§5.2 structural fixes flow through
-// automatically.
+// one walk: Classify is Explain without the reason, so the gate's decision and
+// the reason shown to the agent cannot drift apart (pinned by
+// TestExplain_MatchesClassify all the same).
 func Explain(cmd string) (Kind, Reason) {
 	if !hasPrintable(cmd) {
 		return KindUnknown, Reason{}
 	}
-	if containsSubstitution(cmd) {
-		return KindWrite, Reason{Trigger: "substitution"}
+	segs, bad := parseShell(cmd)
+	if bad.Trigger != "" {
+		return KindWrite, bad
 	}
-	if hasWritingRedirect(cmd) {
-		return KindWrite, Reason{Trigger: "redirect"}
-	}
-	segs := splitSegments(cmd)
-	if len(segs) == 0 {
-		return KindUnknown, Reason{}
-	}
-	sawRead := false
+	kind := KindUnknown
 	for idx, seg := range segs {
-		k, why := classifySegmentExplain(seg)
-		switch k {
+		switch k, why := classifySegment(seg.words, len(segs) == 1); k {
 		case KindWrite:
 			why.Segment = idx + 1
-			why.SegText = seg
+			why.SegText = seg.text
 			return KindWrite, why
 		case KindRead:
-			sawRead = true
+			kind = KindRead
 		}
 	}
-	if sawRead {
-		return KindRead, Reason{}
-	}
-	return KindUnknown, Reason{}
-}
-
-// classifySegmentExplain mirrors classifySegment (classifier.go) and returns
-// the SAME Kind plus the trigger for a write. It calls the same
-// readAllowlist[head] rule for the read/write decision, so no per-rule logic is
-// duplicated. The Segment/SegText fields are filled in by the caller.
-func classifySegmentExplain(seg string) (Kind, Reason) {
-	tokens := tokenize(seg)
-	if len(tokens) == 0 {
-		return KindUnknown, Reason{}
-	}
-	i := 0
-	for i < len(tokens) && isAssignment(tokens[i]) {
-		key := tokens[i][:strings.IndexByte(tokens[i], '=')]
-		if isDangerousEnvVar(key) {
-			return KindWrite, Reason{Trigger: "env-var", Head: key}
-		}
-		i++
-	}
-	if i >= len(tokens) {
-		return KindUnknown, Reason{}
-	}
-	head := tokens[i]
-	args := tokens[i+1:]
-
-	if head == "sudo" {
-		return KindWrite, Reason{Trigger: "sudo", Head: "sudo"}
-	}
-
-	rule, ok := readAllowlist[head]
-	if !ok {
-		return KindWrite, Reason{Trigger: "unknown-head", Head: head}
-	}
-	if rule == nil {
-		return KindRead, Reason{}
-	}
-	if rule(args) == KindWrite {
-		return KindWrite, Reason{Trigger: "rule", Head: head}
-	}
-	return KindRead, Reason{}
+	return kind, Reason{}
 }

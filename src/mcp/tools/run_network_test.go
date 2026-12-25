@@ -460,7 +460,9 @@ func TestRunNetworkWrappedRead(t *testing.T) {
 	for _, command := range []string{
 		"env -- cat docker.log",
 		"env LANG=C -- watch -n 1 -- cat systemctl.log",
-		"watch --interval=1 env -- printf 'docker.log | systemctl.log'",
+		// Without -x watch hands the line to a shell again, and there the pipe is
+		// a real one.
+		"watch -x --interval=1 env -- printf 'docker.log | systemctl.log'",
 	} {
 		t.Run(command, func(t *testing.T) {
 			r, s, ssh := networkRunner(t, false, networkCap(true, true))
