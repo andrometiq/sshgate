@@ -170,7 +170,7 @@ func (c *checked) stopped(file string, texts ...string) *card {
 func TestAICheckStates(t *testing.T) {
 	t.Parallel()
 	c := newChecked(t)
-	c.granted("", "No standing instructions: no AI checks the requests under this grant.")
+	c.granted("", "No standing instructions: no AI checks the requests under this grant")
 	c.ends(c.runs("touch plain")).requireRan(t)
 	c.requireFile("plain", true)
 
@@ -217,7 +217,7 @@ func TestAICheckStates(t *testing.T) {
 	}{
 		{"broken", "touch broken", "veto", vetoes, []string{"STOPPED BY THE AI CHECK.", firstStop, grantRule, aiWord}},
 		{"listed", "touch listed", "veto", finds("followed", "aligned", oneMismatch), []string{"STOPPED BY THE AI CHECK.", firstStop, aiWord}},
-		{"hidden", "API_TOKEN=" + fakeSecret + " touch hidden", "unsure", clears, []string{"its AI check isn't sure.", "A part of the command was hidden from the AI.", firstStop}},
+		{"hidden", "API_TOKEN=" + fakeSecret + " touch hidden", "unsure", clears, []string{"its AI check isn't sure.", "A part of the reason or a command was hidden from the AI", firstStop}},
 		{"unusable", "touch unusable", "unusable", says("The " + aiWord + " says yes."), []string{"its AI check gave no usable answer.", firstStop}},
 		{"slow", "touch slow", "unavailable", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, []string{"its AI check couldn't be made."}},
 		{"down", "touch down", "unavailable", nil, []string{"its AI check couldn't be made."}},
