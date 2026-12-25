@@ -96,21 +96,21 @@ test('the panel names the server and warns what a removal does', async () => {
   await p.choose(0);
   assert.equal(p.nodes.get('remove-panel').hidden, false);
   assert.equal(p.text('remove-summary'), 'Remove web-1 (deploy@203.0.113.7:22)?');
-  assert.equal(p.text('remove-effect'), 'Its open requests and grants end within a second or so. It gets no more signatures, except to remove its gate.');
+  assert.equal(p.text('remove-effect'), 'Its open requests and grants end within a second or so. It gets no more signatures, except to remove its gate. It gets no more read leases.');
   const panel = html.slice(html.indexOf('id="remove-panel"'), html.indexOf('id="list"'));
   assert.ok(panel.includes('id="remove-effect"'));
   assert.ok(panel.includes('If you enroll it again, the card says NEW, not DIFFERENT HOST KEY: check its host keys.'));
   assert.equal(p.posts.length, 0);
 });
 
-test('while names are not checked, the panel and the result say that a removal ends nothing', async () => {
+test('while names are not checked, the panel and the result say that a removal ends only the read leases', async () => {
   const p = await page([server('web-1')], {checks: false});
   await p.choose(0);
-  assert.equal(p.text('remove-effect'), 'Server names are not checked, so this ends nothing: its open requests and approvals stay, and it still gets signatures once a person approves. Deny or revoke them on the Pending page.');
+  assert.equal(p.text('remove-effect'), 'Server names are not checked, so its open requests and approvals stay, and it still gets signatures once a person approves. It gets no more read leases. Deny or revoke them on the Pending page.');
   p.nodes.get('remove-code').value = '123456';
   p.context.answers = [answer(200, {name: 'web-1', removed: true})];
   await p.click('remove-server');
-  assert.equal(p.text('status'), 'web-1 is removed. Server names are not checked, so nothing else ended, and it still gets signatures once a person approves.');
+  assert.equal(p.text('status'), 'web-1 is removed. Server names are not checked, so its open requests and approvals stay, and it still gets signatures once a person approves. It gets no more read leases.');
 });
 
 test('the panel names the other accounts of the same machine that stay listed', async () => {
@@ -119,7 +119,7 @@ test('the panel names the other accounts of the same machine that stay listed', 
   const p = await page(servers);
   await p.choose(0);
   const one = 'web-1-root (root) is the same machine and stays on the list, so signatures that name no account still work for web-1.';
-  assert.equal(p.text('remove-effect'), 'Its open requests and grants end within a second or so. It gets no more signatures that name its account, except to remove its gate. ' + one);
+  assert.equal(p.text('remove-effect'), 'Its open requests and grants end within a second or so. It gets no more signatures that name its account, except to remove its gate. It gets no more read leases. ' + one);
   await p.choose(2);
   assert.ok(!p.text('remove-effect').includes('same machine'), p.text('remove-effect'));
   const off = await page(servers, {checks: false});

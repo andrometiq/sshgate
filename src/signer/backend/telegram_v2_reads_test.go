@@ -103,7 +103,7 @@ func TestLiveShowsWhoReads(t *testing.T) {
 				t.Fatalf("%q with %q, want %q with %q", text, button.Text, line, label)
 			}
 		}
-		want("Reads: none.", "Stop reads")
+		want("Reads with a lease: none.", "Stop reads")
 		names := []string{"web-1"}
 		for i := range readsShown {
 			names = append(names, fmt.Sprintf("app-%02d", i))
@@ -114,13 +114,13 @@ func TestLiveShowsWhoReads(t *testing.T) {
 			}
 			switch i {
 			case 0:
-				want("Reads: web-1.", "Stop reads")
+				want("Reads with a lease: web-1.", "Stop reads")
 			case 1:
-				want("Reads: app-00, web-1.", "Stop reads")
+				want("Reads with a lease: app-00, web-1.", "Stop reads")
 			}
 		}
 		slices.Sort(names)
-		want("Reads: "+strings.Join(names[:readsShown], ", ")+" and 1 more.", "Stop reads")
+		want("Reads with a lease: "+strings.Join(names[:readsShown], ", ")+" and 1 more.", "Stop reads")
 
 		// The engine isn't needed to stop reads.
 		f.runtime.currentErr = &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
@@ -130,7 +130,7 @@ func TestLiveShowsWhoReads(t *testing.T) {
 		f.runtime.currentErr = nil
 
 		time.Sleep(15 * time.Minute)
-		want("Reads: none.", "Stop reads")
+		want("Reads with a lease: none.", "Stop reads")
 		f.backend.ReadLeases = nil
 		f.sent(t)
 		f.api.reset()
@@ -168,16 +168,16 @@ func TestStopAndAllowReads(t *testing.T) {
 
 		f.cmdAudit.events = nil
 		text, allow := f.tapped(t, stop)
-		if text != "Reads stop. Leases already handed out end within 15 minutes.\n\nReads: stopped." || allow.Text != "Allow reads" {
+		if text != "No more read leases. Servers with the lease on stop answering reads within 15 minutes; servers without it still answer.\n\nRead leases: stopped." || allow.Text != "Allow reads" {
 			t.Fatalf("%q with %q", text, allow.Text)
 		}
 		if err := f.read(t, "web-1"); err == nil {
 			t.Fatal("MUTATION-EFFECT reads-not-stopped\na lease after the stop")
 		}
-		if text, button := f.live(t); text != "Nothing live.\n\nReads: stopped." || *button.CallbackData != *allow.CallbackData {
+		if text, button := f.live(t); text != "Nothing live.\n\nRead leases: stopped." || *button.CallbackData != *allow.CallbackData {
 			t.Fatalf("%q with %q", text, *button.CallbackData)
 		}
-		if text, button := f.tapped(t, allow); text != "Reads are allowed.\n\nReads: web-1." || button.Text != "Stop reads" {
+		if text, button := f.tapped(t, allow); text != "Read leases are handed out again.\n\nReads with a lease: web-1." || button.Text != "Stop reads" {
 			t.Fatalf("%q with %q", text, button.Text)
 		}
 		if err := f.read(t, "web-1"); err != nil {
@@ -208,7 +208,7 @@ func TestStopAndAllowReads(t *testing.T) {
 			t.Fatalf("%q", text)
 		}
 		text, _ = f.live(t)
-		if !strings.Contains(text, "\n\nReads: stopped.\n\n") {
+		if !strings.Contains(text, "\n\nRead leases: stopped.\n\n") {
 			t.Fatalf("%q", text)
 		}
 		revoke := decodeMarkup(t, f.sent(t)[0].form.Get("reply_markup")).Rows[0][0]
@@ -217,7 +217,7 @@ func TestStopAndAllowReads(t *testing.T) {
 		f.tap(t, tap)
 		synctest.Wait()
 		for _, edit := range f.calls("editMessageText") {
-			if !strings.Contains(edit.form.Get("text"), "Reads: stopped.") || lastButton(t, edit).Text != "Allow reads" {
+			if !strings.Contains(edit.form.Get("text"), "Read leases: stopped.") || lastButton(t, edit).Text != "Allow reads" {
 				t.Fatalf("%+v", edit.form)
 			}
 		}
@@ -234,7 +234,7 @@ func TestStopReadsFails(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.cmdAudit.events = nil
-		if text, _ := f.tapped(t, stop); text != "The signer could not save this for certain. What holds now:\n\nReads: none." {
+		if text, _ := f.tapped(t, stop); text != "The signer could not save this for certain. What holds now:\n\nReads with a lease: none." {
 			t.Fatalf("%q", text)
 		}
 		if got := transitions(f.cmdAudit); !slices.Equal(got, []string{"live_refused{write_failed}"}) {
@@ -244,7 +244,7 @@ func TestStopReadsFails(t *testing.T) {
 		if err := os.WriteFile(f.dir, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if text, button := f.live(t); !strings.Contains(text, "Reads: stopped, because") || button.Text != "" {
+		if text, button := f.live(t); !strings.Contains(text, "Read leases: stopped, because") || button.Text != "" {
 			t.Fatalf("%q with %q", text, button.Text)
 		}
 	})

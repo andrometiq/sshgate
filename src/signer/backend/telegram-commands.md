@@ -135,10 +135,11 @@ if that fits only one.
 A revoke stops new signatures. One that was handed out before works until it
 expires, at most 330 seconds.
 
-`/live` also says who reads, as "Reads: web-1, db-1.", with one button, "Stop
-reads", also while nothing else is live or the signer is recovering. These are
+`/live` also says who reads, as "Reads with a lease: web-1, db-1.", with one
+button, "Stop reads", also while nothing else is live or the signer is recovering. These are
 the servers for which somebody holds a read lease; a restarted signer has
-forgotten them. After "Stop reads" the signer hands out no more leases, also
+forgotten them. A server without `lease.pub` needs no lease: its reads don't
+show here and nothing here stops them. After "Stop reads" the signer hands out no more leases, also
 after a restart, until somebody taps "Allow reads". Leases that are out already
 end within 15 minutes, and grants go on: the answer says how many are live. An
 old "Allow reads" doesn't end a later stop. Both buttons work only for the

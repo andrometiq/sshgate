@@ -1026,17 +1026,19 @@ func (t *TelegramBackend) readsControl() readsControl {
 	if t.ReadLeases == nil {
 		return readsControl{}
 	}
-	line, label, data := "none", "Stop reads", stopReadsData
+	// Not "Reads: ...": the signer can't know which servers have the lease on, and
+	// the others are read without one.
+	line, label, data := "Reads with a lease: none", "Stop reads", stopReadsData
 	if since, stopped := t.ReadLeases.Stopped(); stopped && since.IsZero() {
-		return readsControl{line: "Reads: stopped, because the signer can't look at its file reads-stopped."}
+		return readsControl{line: "Read leases: stopped, because the signer can't look at its file reads-stopped."}
 	} else if stopped {
-		line, label, data = "stopped", "Allow reads", readsPrefix+strconv.FormatInt(since.UnixNano(), 10)
+		line, label, data = "Read leases: stopped", "Allow reads", readsPrefix+strconv.FormatInt(since.UnixNano(), 10)
 	} else if names := t.ReadLeases.Reading(time.Now()); len(names) > readsShown {
-		line = fmt.Sprintf("%s and %d more", strings.Join(names[:readsShown], ", "), len(names)-readsShown)
+		line = fmt.Sprintf("Reads with a lease: %s and %d more", strings.Join(names[:readsShown], ", "), len(names)-readsShown)
 	} else if len(names) > 0 {
-		line = strings.Join(names, ", ")
+		line = "Reads with a lease: " + strings.Join(names, ", ")
 	}
-	return readsControl{"Reads: " + line + ".", [][]tgbotapi.InlineKeyboardButton{{tgbotapi.NewInlineKeyboardButtonData(label, data)}}}
+	return readsControl{line + ".", [][]tgbotapi.InlineKeyboardButton{{tgbotapi.NewInlineKeyboardButtonData(label, data)}}}
 }
 
 func (t *TelegramBackend) replyWithReads(text string) {
@@ -1056,16 +1058,16 @@ func (t *TelegramBackend) handleReads(cb *tgbotapi.CallbackQuery) {
 	if t.refuseTap(cb, "live") {
 		return
 	}
-	event, text := "reads_allowed", "Reads are allowed."
+	event, text := "reads_allowed", "Read leases are handed out again."
 	if stop {
-		event, text = "reads_stopped", "Reads stop."+t.liveGrantsText()+" Leases already handed out end within 15 minutes."
+		event, text = "reads_stopped", "No more read leases. Servers with the lease on stop answering reads within 15 minutes; servers without it still answer."+t.liveGrantsText()
 		err = t.ReadLeases.Stop()
 	} else {
 		err = t.ReadLeases.Allow(time.Unix(0, since))
 	}
 	switch {
 	case errors.Is(err, signerkit.ErrReadsStoppedAgain):
-		text = "Reads were stopped again after that message, so they stay stopped."
+		text = "Read leases were stopped again after that message, so they stay stopped."
 		t.auditCommandRefusal("live", "stopped_again")
 	case err != nil:
 		t.logger.Printf("telegram %s: %v", event, err)

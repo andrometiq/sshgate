@@ -201,7 +201,7 @@ read which server; the key lines are that list. A stolen SSH key alone now reads
 | Signer | See | Cut |
 |---|---|---|
 | Hosted | The audit log | Revoke the machine (exists, fresh code needed) |
-| Local | `/live` gets one more line: "Reads: web-1, db-1" | Button "Stop reads" on that message; then "Allow reads" |
+| Local | `/live` gets one more line: "Reads with a lease: web-1, db-1" | Button "Stop reads" on that message; then "Allow reads" |
 | Both | | Take one server off the list (`/servers`, Servers page): its writes and its reads end |
 
 **The cut, for the hosted signer.** Each lease carries the time when a machine was last revoked or given a new key, which is what
@@ -219,7 +219,9 @@ that are not newer (`iat <= cut`).
 **"Stop reads", for the local signer.** The agents share one login, so it is for all of them. It is an empty file `reads-stopped`
 beside the key (any other error on reading it also means stopped), so it survives a restart and can't damage the server list.
 Our clients stop within a minute, because a refusal drops their lease; a program that ignores that, within 15 minutes. The
-answer is a new message with the other button: "Reads stop. Grants still live: 2. They can also read: revoke them with /live."
+answer is a new message with the other button: "No more read leases. Servers with the lease on stop answering reads within
+15 minutes; servers without it still answer. Grants still live: 2. They can also read: revoke them with /live." It always names both kinds
+of server, as the signer can't know which ones have the lease on.
 An old "Allow reads" doesn't end a later stop: the button carries the time of the stop that it ends. Line and button also show when nothing
 else is live (today `/live` ends early there, `src/signer/backend/telegram_v2_commands.go`, `handleLive`).
 `/revoke <handle>` and `/deny_all` stay what they are: approvals only.

@@ -55,15 +55,15 @@ func TestStopReadsOverARestart(t *testing.T) {
 	m.ready()
 	reads(true)
 	m.bot.command("/live")
-	m.bot.tap(button("Reads: web-1."), 1)
-	button("Reads: stopped.")
+	m.bot.tap(button("Reads with a lease: web-1."), 1)
+	button("Read leases: stopped.")
 	reads(false)
 	m.proc.terminate(t)
 
 	m.restart()
 	reads(false)
-	m.bot.tap(button("Reads: stopped."), 1)
-	button("Reads: none.") // the new process remembers no reader
+	m.bot.tap(button("Read leases: stopped."), 1)
+	button("Reads with a lease: none.") // the new process remembers no reader
 	reads(true)
 	m.proc.terminate(t)
 }

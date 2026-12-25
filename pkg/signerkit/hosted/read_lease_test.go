@@ -218,7 +218,7 @@ func TestRevokedMachineBehindAForwarder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ask := func() aw.Response {
+	ask := func(kind string, frame []byte) aw.Response {
 		t.Helper()
 		var out bytes.Buffer
 		conn := struct {
@@ -228,14 +228,22 @@ func TestRevokedMachineBehindAForwarder(t *testing.T) {
 		if err := service.HandleSignRequestWithPeer(context.Background(), conn, &signerkit.PeerCredentials{UID: 1000}); err != nil {
 			t.Fatal(err)
 		}
-		answer, _ := aw.DecodeLocalResponse(aw.KindReadLease, out.Bytes())
+		answer, _ := aw.DecodeLocalResponse(kind, out.Bytes())
 		return answer
 	}
-	if answer := ask(); answer.ReadLease == nil {
+	if answer := ask(aw.KindReadLease, frame); answer.ReadLease == nil {
 		t.Fatalf("%+v", answer.Error)
 	}
 	f.revoke(t, "laptop")
-	if answer := ask(); answer.Error == nil || answer.Error.Code != ap.CodeNotFound {
+	if answer := ask(aw.KindReadLease, frame); answer.Error == nil || answer.Error.Code != ap.CodeNotFound {
 		mutationEffect(t, "revoked-machine-reads", "%+v", answer)
+	}
+	// For the others, not_found would say that the request is unknown.
+	keys, err := json.Marshal(aw.SigningKeysRequest{ApprovalProto: 1, Kind: aw.KindSigningKeys})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer := ask(aw.KindSigningKeys, keys); answer.Error == nil || answer.Error.Code != ap.CodeLifecycleUnavailable {
+		mutationEffect(t, "refused-key-looks-unknown", "%+v", answer)
 	}
 }
