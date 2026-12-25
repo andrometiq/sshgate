@@ -244,19 +244,21 @@ EOF
 
 **Secrets in a command.** The approver sees `⟦hidden N bytes⟧` in place of a
 secret, so the signer refuses a command that could hide code there
-(`request_unrenderable`). Put the secret in a file on the server and load it:
+(`request_unrenderable`). Ask the user to put the secret in a file on the server,
+and load it. Don't write that file with a command: the card would show the secret.
 
 ```
 read -r APP_TOKEN </etc/app/token; export APP_TOKEN; /srv/app/bin/migrate
 ```
 
-A secret in the command itself goes only into `NAME=value`, `--name=value`,
-`-H "Name: value"`, `{"name":"value"}`, `https://user:value@host`, or `name: value` on a
-line of its own in a file you write. Nothing else in that command may use `$NAME`,
-`$(…)`, `eval` or a pipe into a shell. The value must
-hold only letters, digits and `_-./+=:%`. Quotes don't help: a password with a
-`!`, `@` or `$` is refused, and so are `DB_PASSWORD="$(cat file)"` and a private key
-in a heredoc (use `transfer`).
+A secret in the command itself goes only into `NAME=value ./program`,
+`export NAME=value`, `--name=value`, `docker --env NAME=value`, `curl -H "Name: value"`,
+`curl -d '{"password":"value"}'`, `https://user:value@host`, or `name: value` on a line of a file
+that you write with `cat <<EOF`. Not `--name value`, and not behind `ssh` or `bash -c`.
+Such a command may have no `$`, no backslash but at the end of a line, no comment, and no pipe
+into a shell or an interpreter. The value must hold only letters, digits and `_-./+=:%`.
+Quotes don't help: a password with a `!`, `@` or `$` is refused, and so is a private key
+in a heredoc (use `transfer`). The refusal says which bytes of the command it is about.
 
 ## Standing grants: a tap-free write window
 

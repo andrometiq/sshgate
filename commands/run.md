@@ -57,8 +57,9 @@ its own. Use them only when the user asks:
   approver sees it marked as unverified.
 
 Don't put a secret in the command: the approver can't see it, and the signer
-refuses a command that could hide code there (`request_unrenderable`). Load it
-from a file on the server (`read -r APP_TOKEN </path/file; export APP_TOKEN; …`).
+refuses a command that could hide code there (`request_unrenderable`). Ask
+the user to put it in a file on the server, and load it from there
+(`read -r APP_TOKEN </path/file; export APP_TOKEN; …`).
 
 The tool classifies the command (the result carries a top-level `kind`
 field, `"read"` or `"write"`):

@@ -83,12 +83,12 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
   do not resubmit — ask the user.
 - Never log MCP tool args that contain user-supplied secrets to stdout.
 - **Secrets in a command:** the approver sees them hidden, so the signer refuses a command that
-  could hide code there (`request_unrenderable`). Put the secret in a file on the server and
-  load it: `read -r APP_TOKEN </path/file; export APP_TOKEN; …`. A secret in the command itself
-  goes only into `NAME=value`, `--name=value`, `-H "Name: value"`, `{"name":"value"}` or
-  `https://user:value@host`, and holds only letters, digits and `_-./+=:%`, also inside quotes.
-  Nothing else in that command may use `$NAME`, `$(…)`, `eval` or a pipe into a shell.
-  `DB_PASSWORD="$(cat file)"` is refused.
+  could hide code there (`request_unrenderable`). Ask the user to put the secret in a file on the
+  server, and load it: `read -r APP_TOKEN </path/file; export APP_TOKEN; …`. Don't write that file
+  with a command: the card would show the secret. In the command itself a secret goes only into
+  `NAME=value ./program`, `export NAME=value`, `--name=value`, `curl -H "Name: value"`,
+  `https://user:value@host` or a line of `cat <<EOF`, and holds only letters, digits and
+  `_-./+=:%`. Such a command may have no `$`, backslash or comment.
 - **Admin and transfer `execution_status`:** `revoke_server`, `update_gate` and `transfer`
   results carry `execution_status`.
   - `indeterminate` means **may have run**: do not re-run; ask a human to check the host

@@ -108,16 +108,25 @@ func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []
 	if in.Reason, err = providerText(plan.Rationale, salt, rules, nil); err != nil {
 		return Input{}, err
 	}
+	// As on the card: a command that could hide code gets no advice.
 	check := redact.PlainSpans
 	if plan.Kind == approvalplan.KindTransfer {
 		check = nil // the signer wrote these lines itself, and no shell reads them
 	}
-	if err = providerTexts(in.Commands, salt, rules, check); err != nil {
-		return Input{}, err
+	for i, command := range in.Commands {
+		check := check
+		if _, keyset := approvalplan.ParseKeysetChange(command); keyset {
+			check = nil // the card shows it whole, and the filter takes its public keys for secrets
+		}
+		if in.Commands[i], err = providerText(command, salt, rules, check); err != nil {
+			return Input{}, err
+		}
 	}
 	if in.Grant != nil {
-		if err = providerTexts(in.Grant.AllowedCommands, salt, rules, redact.PlainSpans); err != nil {
-			return Input{}, err
+		for i, command := range in.Grant.AllowedCommands {
+			if in.Grant.AllowedCommands[i], err = providerText(command, salt, rules, redact.PlainSpans); err != nil {
+				return Input{}, err
+			}
 		}
 	}
 	return in, nil
@@ -155,19 +164,6 @@ func planInput(plan approvalplan.ApprovalPlanV1) (Input, error) {
 
 // spanCheck is redact.PlainSpans, or nil for text that no shell reads.
 type spanCheck func(string, []redact.Span) ([]redact.Span, error)
-
-// providerTexts redacts commands as the card shows them: one that could hide code
-// gets no advice.
-func providerTexts(texts []string, salt [32]byte, rules []redact.Rule, check spanCheck) error {
-	for i, text := range texts {
-		out, err := providerText(text, salt, rules, check)
-		if err != nil {
-			return err
-		}
-		texts[i] = out
-	}
-	return nil
-}
 
 // literalText neutralizes forged redaction markers and hidden-span glyphs in
 // unmatched text, so only HiddenMarker output carries them (E65's \u{XXXX}).

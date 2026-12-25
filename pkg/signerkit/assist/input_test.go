@@ -1,11 +1,14 @@
 package assist
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,7 +22,7 @@ func testRules() []redact.Rule {
 }
 
 func testPlan() approvalplan.ApprovalPlanV1 {
-	return approvalplan.ApprovalPlanV1{Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent, Rationale: "use planted-secret-ABC123", CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{{ExactCommand: "echo --token planted-secret-ABC123; rm /tmp/test"}, {ExactCommand: "printf 'second\\ncommand'"}}}}
+	return approvalplan.ApprovalPlanV1{Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent, Rationale: "use planted-secret-ABC123", CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{{ExactCommand: "echo --token=planted-secret-ABC123; rm /tmp/test"}, {ExactCommand: "printf 'second\\ncommand'"}}}}
 }
 
 func TestRedactForProvider(t *testing.T) {
@@ -32,7 +35,7 @@ func TestRedactForProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := approvalplan.HiddenMarker(len("planted-secret-ABC123"), []string{"test-secret"})
-	if in.Kind != approvalplan.KindCommandJob || in.Reason != "use "+marker || in.Commands[0] != "echo --token "+marker+"; rm /tmp/test" || in.Grant != nil || in.legacy {
+	if in.Kind != approvalplan.KindCommandJob || in.Reason != "use "+marker || in.Commands[0] != "echo --token="+marker+"; rm /tmp/test" || in.Grant != nil || in.legacy {
 		t.Fatalf("bad provider input: %+v", in)
 	}
 	raw, _ := json.Marshal(in)
@@ -113,9 +116,9 @@ func TestProviderTextNeutralizesForgedMarkers(t *testing.T) {
 	marker := approvalplan.HiddenMarker(len("planted-secret-ABC123"), []string{"test-secret"})
 	for name, tc := range map[string]struct{ text, want string }{
 		"tail":           {"literal " + forged, "literal " + redact.NeutralizedMarkerPrefix + "12345678]"},
-		"before a span":  {forged + " --token planted-secret-ABC123", redact.NeutralizedMarkerPrefix + "12345678] --token " + marker},
+		"before a span":  {"x " + forged + " --token=planted-secret-ABC123", "x " + redact.NeutralizedMarkerPrefix + "12345678] --token=" + marker},
 		"glyphs":         {"echo " + approvalplan.HiddenMarker(40, []string{"aws-access-key"}), `echo \u{27E6}hidden 40 bytes · aws-access-key\u{27E7}`},
-		"glyph and span": {"⟦ --token planted-secret-ABC123⟧", `\u{27E6} --token ` + marker + `\u{27E7}`},
+		"glyph and span": {"⟦ --token=planted-secret-ABC123 ⟧", `\u{27E6} --token=` + marker + ` \u{27E7}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plan := testPlan()
@@ -138,8 +141,8 @@ func TestPlanKindsReachProvider(t *testing.T) {
 		commands []string
 		grant    *Grant
 	}{
-		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, StandingGrant: grant(approvalplan.GrantScopeCommands, "one --token planted-secret-X1", "two")}, []string{},
-			&Grant{Scope: approvalplan.GrantScopeCommands, DurationSeconds: 86400, AllowedCommands: []string{"one --token " + approvalplan.HiddenMarker(len("planted-secret-X1"), []string{"test-secret"}), "two"}}},
+		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, StandingGrant: grant(approvalplan.GrantScopeCommands, "one --token=planted-secret-X1", "two")}, []string{},
+			&Grant{Scope: approvalplan.GrantScopeCommands, DurationSeconds: 86400, AllowedCommands: []string{"one --token=" + approvalplan.HiddenMarker(len("planted-secret-X1"), []string{"test-secret"}), "two"}}},
 		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindStandingGrant, StandingGrant: grant(approvalplan.GrantScopeAll)}, []string{},
 			&Grant{Scope: approvalplan.GrantScopeAll, DurationSeconds: 86400}},
 		{approvalplan.ApprovalPlanV1{Kind: approvalplan.KindTransfer, Transfer: &approvalplan.Transfer{SendCommand: "send planted-secret-X1", RecvCommand: "receive"}}, []string{"send " + approvalplan.HiddenMarker(len("planted-secret-X1"), []string{"test-secret"}), "receive"}, nil},
@@ -201,7 +204,7 @@ func combinedPlan() approvalplan.ApprovalPlanV1 {
 			{ExactCommand: "curl https://admin:s3cretPassw0rdXYZ@db.example.com/health"},
 			{ExactCommand: "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY aws s3 ls"},
 			{ExactCommand: "cat > k <<EOF\nAPP_KEY=hunter2secretvalue\nEOF\nrm -rf /var/lib/x"},
-			{ExactCommand: "echo " + redact.MarkerPrefix + "ab] PASSWORD=hunter2secretvalue"},
+			{ExactCommand: "echo " + redact.MarkerPrefix + "ab] --password=hunter2secretvalue"},
 		}},
 	}
 }
@@ -233,5 +236,21 @@ func TestHiddenCodeGetsNoAdvice(t *testing.T) {
 	in, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined())
 	if err != nil || !strings.HasPrefix(in.Commands[1], "APP_TOKEN=\"⟦hidden 18 bytes") || !strings.HasSuffix(in.Commands[1], "⟧\" true") {
 		t.Fatalf("%q %v", in.Commands, err)
+	}
+}
+
+// The card shows a change of the signing keys whole, so it gets advice too, though
+// the filter takes most public keys for secrets.
+func TestKeysetChangeGetsAdvice(t *testing.T) {
+	for i := range 20 {
+		key := func(name string) string {
+			sum := sha256.Sum256([]byte(name + strconv.Itoa(i)))
+			return base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(sum[:]).Public().(ed25519.PublicKey))
+		}
+		plan := combinedPlan()
+		plan.CommandJob.Steps[1].ExactCommand = "SSHGATE_KEYSET seq=3 from=" + key("a") + " to=" + key("a") + "," + key("b")
+		if _, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined()); err != nil {
+			t.Fatalf("MUTATION-EFFECT keyset-no-advice\n%v", err)
+		}
 	}
 }

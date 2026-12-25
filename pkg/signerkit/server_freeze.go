@@ -67,6 +67,9 @@ func RefusalMessage(code ap.Code, err error) string {
 	if errors.As(err, &refusal) {
 		return refusal.Error()
 	}
+	if hidden := (*redact.HiddenCodeError)(nil); errors.As(err, &hidden) {
+		return hidden.Error()
+	}
 	for _, fixed := range []error{redact.ErrHiddenCode, redact.ErrHiddenPath} {
 		if errors.Is(err, fixed) {
 			return fixed.Error()

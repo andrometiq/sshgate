@@ -848,7 +848,7 @@ func TestLegacyAssistInputIsAdvisory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newLegacyHarness(t)
 		request := legacySignFrame(false)
-		request.Commands[0].Cmd = "printf --token secret-value"
+		request.Commands[0].Cmd = "printf --token=secret-value"
 		request.Commands = append(request.Commands, signRequestCmd{Server: "web-1", Cmd: "cat /etc/hosts", TTLSec: 60})
 		_, done := h.begin(t, request)
 		synctest.Wait()

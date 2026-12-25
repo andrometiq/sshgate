@@ -188,12 +188,15 @@ lines omit dates; tagged releases carry ISO dates.
   the AI advice. v0.2.0 has this hole. **Upgrade the signer.** Until then, deny a command with a hidden part that you can't explain. Now the signer
   refuses the request (`request_unrenderable`; `/v1/sign` answers 400) unless each
   hidden part stands in one of a few places where it can only be a secret, such as
-  `API_TOKEN=…`, `--password=…` or a header, and holds only letters, digits and
-  `_-./+=:%`. The path of a transfer can't hide a slash.
+  `API_TOKEN=… ./program`, `--password=…` or a header of `curl`, and holds only
+  letters, digits and `_-./+=:%`. What is plainly no secret, like a path or
+  `$NAME`, is now shown. The path of a transfer can't hide a slash.
   - **What changes for agents:** a secret with other characters or anywhere
-    else in a command, a private key in a command, `DB_PASSWORD="$(cat file)"`, and
-    `$API_TOKEN` in the command that sets it are refused. Load the secret from a
-    file on the server: `read -r APP_TOKEN </path/file; export APP_TOKEN; …`.
+    else in a command (`--token value`, `docker -e NAME=value`, `echo password=…`),
+    a private key in a command, and a `$`, a backslash or a comment in a command that
+    also holds a secret are refused. The refusal names the bytes. Have the user put
+    the secret in a file on the server and load it from there:
+    `read -r APP_TOKEN </path/file; export APP_TOKEN; …`.
   - **At the upgrade:** look at pending requests and live grants whose cards hide
     something. They keep the card they had.
 

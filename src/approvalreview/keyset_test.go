@@ -137,7 +137,8 @@ func TestOnlyParsedKeysetIsUnredacted(t *testing.T) {
 			if b.err != nil {
 				t.Fatal(b.err)
 			}
-			if got.KeysetChange || got.Command.HiddenBytes == 0 {
+			// The display shows a key that looks like words.
+			if want, err := redact.RedactCommand(near, salt, testRules); err != nil || got.KeysetChange || got.Command.HiddenBytes != want.HiddenBytes {
 				t.Fatalf("MUTATION-EFFECT keyset-text-displayed-unredacted\n%s: %+v", name, got)
 			}
 		}

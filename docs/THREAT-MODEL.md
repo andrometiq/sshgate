@@ -891,33 +891,41 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   `APP_TOKEN=⟦hidden 32 bytes⟧ systemctl restart nginx`. Now the signers refuse
   such a command (`request_unrenderable`; `src/redact/command.go`) on every path:
   v1 and v2 cards, batches, the commands of a grant, policy pages and the input
-  of the AI advice. In a command that a person can approve, a value may be hidden
-  only in these places, and any other match refuses the command:
-  - `NAME=value`, if the name says that it is a secret (`…_TOKEN`, `PASSWORD`,
-    not `PASSWORD_COMMAND` or `…_ASKPASS`) and nothing else in the command uses
-    that name: `API_KEY=reboot; $API_KEY` is refused;
-  - `--password=value`, `--token value`, `-H "Name: value"`, `{"name":"value"}`;
-  - `https://user:value@host`, and the path or query of a URL whose host shows;
-  - `name: value` or `name = value` on a line of its own, as in a file.
+  of the AI advice. In a command that a person can approve, a match has one of three ends:
+  - It is plainly no secret, so it is **shown**: a path, `$NAME`, `$(cat /path)`,
+    a name made of words, or the value of a bare `key` (`--key=backups/db.sql`).
+    About 1 random key in 1000 looks like words and is shown too.
+  - It stands where it can only be a secret, so it is **hidden**. The places are
+    `NAME=value` in front of a program or after `export` or `env`, if the name says
+    that it is a secret (`…_TOKEN`, not `PASSWORD_COMMAND` or `…_ASKPASS`) and
+    nothing else in the command uses it; `--password=value`; `docker --env`,
+    `kubectl --from-literal` and `helm --set`; the headers and the data of `curl`;
+    `https://user:value@host` and `https://host/…?token=value`; and
+    `name: value` or `name = value` on a line of `cat <<EOF` or `tee <<EOF`.
+  - Otherwise the command is **refused**.
 
-  The value holds only ASCII letters, digits and `_ - . / + = : %`. These have no
-  meaning for a shell, in or out of quotes. The comma is not among them (brace
-  expansion splits words at it), nor is `@`: it could hide the host of a URL
-  (`https://good.example:token=x@evil.example`), and curl sends a file for
-  `token=@/etc/shadow`. It doesn't start with `/` or `.` and has no `..` or `:/`,
-  so it can't lead to another file or host. Quotes around it are shown. And the
-  command has no `$(…)`, no `${…}` that changes a value, no `eval`, `xargs`,
-  `alias` or `source`, and no pipe into a shell or an interpreter: with those, a
-  value can run wherever it stands.
+  To know the place, the signer splits the command as a shell does. It refuses
+  whatever shells read differently or that makes words out of other words: `$`,
+  a backslash, a comment, `<(…)`, `case`, or a pipe into a program other than
+  `cat`, `grep`, `head`, `jq`, `less`, `sort`, `tail`, `tee` and `wc`. This holds
+  only for a command with a hidden part.
 
-  The cost: a password with other characters, a token without an option in front
-  of it (`vault login ghp_…`), a private key in a here-document and
-  `DB_PASSWORD="$(cat file)"` are refused too. The text says to load the
-  secret from a file on the server.
+  A hidden value holds only ASCII letters, digits and `_ - . / + = : %`. These have
+  no meaning for a shell, in or out of quotes. The comma is not among them (brace
+  expansion splits words at it), nor is `@` (curl sends a file for
+  `token=@/etc/shadow`). It doesn't start with `/` or `.` and has no `..` or `:/`.
+  Quotes around it and the host of a URL are shown.
+
+  The cost: a password with other characters, `--token value`, `docker -e NAME=value`,
+  a token without a name (`vault login ghp_…`) and a private key in a here-document
+  are refused. So is a long name without a secret that looks like a key, for example
+  of a CloudFormation stack, or a WireGuard public key. The refusal says which bytes
+  it is about.
 
   **What remains:** the card can't say what a visible program does with a value.
-  A script that is already on the server can run its `API_KEY`, and a command can
-  write a value to a file that a later command runs. Deny a request that hides
+  A script that is already on the server can run its `API_KEY`, a command can
+  write a value to a file that a later command runs, and a file that is already
+  there can have a name like `--token=abcd`. Deny a request that hides
   something where no secret belongs. In the path of a transfer, the hidden part can't hold a slash. Reasons
   and other texts are never run, so there the filter only hides and refuses
   nothing. A v2 request that was already pending, or a grant that was live, at the

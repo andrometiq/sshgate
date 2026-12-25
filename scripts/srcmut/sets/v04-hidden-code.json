@@ -40,101 +40,6 @@
  },
  {
   "id": "P-HID",
-  "name": "hid-any-place",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": "\treturn inPlace.MatchString(before) ||\n",
-  "new": "\treturn true ||\n",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
-  "name": "hid-name-used-elsewhere",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": " && !used[name[1]]",
-  "new": "",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
-  "name": "hid-any-variable",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": "return secretVariable.MatchString(name[1]) && ",
-  "new": "return ",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
-  "name": "hid-askpass",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": " && !askpass.MatchString(name[1])",
-  "new": "",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
-  "name": "hid-computed-words",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": "\tif computes.MatchString(s) {",
-  "new": "\tif false && computes.MatchString(s) {",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
   "name": "hid-path-start",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
@@ -178,63 +83,6 @@
   "file": "src/redact/command.go",
   "old": " && !strings.Contains(v, \":/\")",
   "new": "",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
-  "name": "hid-url-host",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": " && !strings.Contains(value, \"/\")",
-  "new": "",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
-  "name": "hid-joined-line",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": "strings.ReplaceAll(before, \"\\\\\\n\", \"\")",
-  "new": "before",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
-  "name": "hid-place-cut-off",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": "return \"/\" + before",
-  "new": "return before",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",
@@ -366,8 +214,8 @@
   "name": "hid-advice",
   "package": "./pkg/signerkit/assist",
   "file": "pkg/signerkit/assist/input.go",
-  "old": "providerText(text, salt, rules, redact.PlainSpans)",
-  "new": "providerText(text, salt, rules, nil)",
+  "old": "check := redact.PlainSpans\n",
+  "new": "check := spanCheck(nil)\n",
   "red": [
    {
     "test": "TestHiddenCodeGetsNoAdvice",
@@ -397,6 +245,462 @@
   ],
   "green": [
    "TestLiteralPreviewCountsExactRedactedSourceBytes"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-any-place",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": " || !hiddenPlace(s, parts[at], span, used) {",
+  "new": " || len(used) < 0 && !hiddenPlace(s, parts[at], span, used) {",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-name-used-elsewhere",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": " && !used[set]",
+  "new": "",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-any-variable",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "return secretVariable.MatchString(set) && ",
+  "new": "return ",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-program-named-by-secret",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "!noSecret.MatchString(set)",
+  "new": "true",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-redirection",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "\tcase part.target:\n\t\treturn false\n",
+  "new": "\tcase part.target && s == \"\":\n\t\treturn false\n",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-behind-two-dashes",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": " || slices.Contains(command, \"--\")",
+  "new": "",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-behind-if",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": " || slices.Contains(reserved, command[0])",
+  "new": "",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-header-for-any-program",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "case command[0] != \"curl\":",
+  "new": "case command[0] == \"\":",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-curl-output-option",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": " && !curlFlags.MatchString(command[last-1])",
+  "new": " && command[last-1] == \"\"",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-here-document-for-any-program",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "(command[0] == \"cat\" || command[0] == \"tee\")",
+  "new": "command[0] != \"\"",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-blank-behind-equals",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "[ \\t]+=[ \\t]+|=)",
+  "new": "[ \\t]+=[ \\t]+|=[ \\t]*)",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-non-ascii-name",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "r > 0x7e",
+  "new": "r > 0x3fffff",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-pipe-into-any-program",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "if len(command) > 0 && !slices.Contains(readers, command[0]) {",
+  "new": "if len(command) > 0 && command[0] == \"\" {",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-pipe-behind-document",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "piped = piped && len(*words) == 0 //",
+  "new": "piped = false //",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-dollar-in-word",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "at == '\\\\' || at == '$' || at == '`' ||",
+  "new": "at == '\\\\' || at == '`' ||",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-dollar-in-document",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "if !doc.literal && strings.ContainsAny",
+  "new": "if false && strings.ContainsAny",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-process-substitution",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "if i < len(s) && s[i] == '(' {\n\t\t\t\treturn nil, false\n\t\t\t}\n\t\t\tif i <",
+  "new": "if i < len(s) && s[i] == 0 {\n\t\t\t\treturn nil, false\n\t\t\t}\n\t\t\tif i <",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-ampersand-redirect",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "if c == '&' && i < len(s) && s[i] == '>' {",
+  "new": "if c == 0 && i < len(s) && s[i] == '>' {",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-case-pattern",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "if text == \"case\" ||",
+  "new": "if text == \"\" ||",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-descriptor-as-word",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "if descriptor.MatchString(text) {",
+  "new": "if text == \"\" {",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-comment",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "quote == 0 && at == '#' && i == start:",
+  "new": "quote == 0 && at == 0 && i == start:",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-random-key-shown",
+  "package": "./src/redact",
+  "file": "src/redact/command.go",
+  "old": ">= 45*len(found)",
+  "new": ">= 38*len(found)",
+  "red": [
+   {
+    "test": "TestRandomKeysStayHidden",
+    "markers": [
+     "random-keys-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestRedactCommand"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-url-host",
+  "package": "./src/redact",
+  "file": "src/redact/command.go",
+  "old": " && !strings.Contains(s[span.Start:span.End], \"/\")",
+  "new": "",
+  "red": [
+   {
+    "test": "TestPlainSpansOfAnyRule",
+    "markers": [
+     "hidden-host"
+    ]
+   }
+  ],
+  "green": [
+   "TestRedactCommand"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-keyset-no-advice",
+  "package": "./pkg/signerkit/assist",
+  "file": "pkg/signerkit/assist/input.go",
+  "old": "ParseKeysetChange(command); keyset {",
+  "new": "ParseKeysetChange(command); keyset && command == \"\" {",
+  "red": [
+   {
+    "test": "TestKeysetChangeGetsAdvice",
+    "markers": [
+     "keyset-no-advice"
+    ]
+   }
+  ],
+  "green": [
+   "TestHiddenCodeGetsNoAdvice"
   ]
  }
 ]

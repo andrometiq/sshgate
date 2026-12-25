@@ -2,6 +2,7 @@ package redact_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
@@ -66,7 +67,7 @@ func TestRedactCommand(t *testing.T) {
 }
 
 // checkSpans is the property of an accepted command. The set is written out here,
-// so that a change of plainByte needs a change of this test.
+// so that a change of secretValue needs a change of this test.
 var harmless = regexp.MustCompile(`^[A-Za-z0-9_./+=:%-]+$`)
 
 func checkSpans(t *testing.T, cmd string, shown redact.SpanResult) {
@@ -137,8 +138,8 @@ func TestHiddenValueNeverRuns(t *testing.T) {
 		}
 	}
 	parts := []string{
-		"password", "APP_TOKEN", "x=token", "x", "echo", "true", "./d/token", "eval 'password", `eval "true password`, "$APP_TOKEN", "${APP_TOKEN}", "exec ", "command ", "export APP_TOKEN", "APP_TOKEN=reboot", "set -- APP_TOKEN=reboot", "${1#*=}", "./d/",
-		"=", ":", "=", ":", " ", " ", " ", "\n", "\\\n", "'", `"`, "\\", "$", "${X:-", "}", "$(", ")", "`", ";", "|", "&&", ">f ", "<f ", "! ", "{ ", "if ", "# ", "$X", "''",
+		"password", "APP_TOKEN", "x=token", "env ", "export ", "curl -H ", "curl ", "--token", "https://a/?token", "cat <<E\n", "\nE\n", "| sh", "2>f", "(", ")", "x", "echo", "true", "./d/token", "eval 'password", `eval "true password`, "$APP_TOKEN", "${APP_TOKEN}", "exec ", "command ", "export APP_TOKEN", "APP_TOKEN=reboot", "set -- APP_TOKEN=reboot", "${1#*=}", "./d/",
+		"=", ":", "=", ":", "=", " ", " ", " ", " ", "\n", "\\\n", "'", `"`, "\\", "$", "${X:-", "}", "$(", ")", "`", ";", "|", "&&", ">f ", "<f ", "! ", "{ ", "if ", "# ", "$X", "''",
 		"reboot", "reboot", "reboot", token, token, "a;reboot", "a|reboot", "$(reboot)", "abcd",
 	}
 	random := rand.New(rand.NewPCG(1, 2))
@@ -172,5 +173,81 @@ func TestHiddenValueNeverRuns(t *testing.T) {
 	}
 	if active < 20 {
 		t.Fatalf("only %d refused commands ran the hidden program", active)
+	}
+}
+
+// PlainSpans may not count on what the rules match today.
+func TestPlainSpansOfAnyRule(t *testing.T) {
+	span := func(s, value string) []redact.Span {
+		at := strings.Index(s, value)
+		return []redact.Span{{Start: at, End: at + len(value), RuleIDs: []string{"any"}}}
+	}
+	for command, value := range map[string]string{
+		"psql postgres://admin:aaaa/x@db.example/app":  "aaaa/x",
+		"APP_TOKEN=aaaa ./run":                         "APP_TOKEN=aaaa",
+		"APP_TOKEN='aa'aa ./run":                       "'aa'aa",
+		"APP_TOKEN=aaaa ./run now":                     "aaaa ./run",
+		"curl -d '{\"a\":\"b\",\"token\":\"aaaa\"}' x": "token",
+	} {
+		var hidden *redact.HiddenCodeError
+		at := span(command, value)
+		if _, err := redact.PlainSpans(command, at); !errors.As(err, &hidden) || !errors.Is(err, redact.ErrHiddenCode) ||
+			*hidden != (redact.HiddenCodeError{Start: at[0].Start, End: at[0].End}) {
+			t.Errorf("MUTATION-EFFECT hidden-host\n%q in %q: %v", value, command, err)
+		}
+	}
+	if text := (&redact.HiddenCodeError{Start: 65000, End: 65535}).Error(); len(text) > 512 || !strings.Contains(text, "bytes 65000 to 65535 of") {
+		t.Errorf("%d bytes: %s", len(text), text)
+	}
+}
+
+// A command of the largest size may not hold up a signer.
+func TestPlainSpansTime(t *testing.T) {
+	for name, unit := range map[string]string{
+		"values": " --token=abcd", "words": " a", "pipes": "|cat", "variables": " A=1", "quotes": "''", "lines": "\n--token=abcd",
+		"assigned behind a pipe": "|A=1", "documents": "cat <<E\nE\n", "query": "&a=b", "sudo": "|sudo ",
+	} {
+		cmd := "x | A=1 " + strings.Repeat(unit, 60000/len(unit))
+		spans := []redact.Span{{Start: len(cmd) - 4, End: len(cmd), RuleIDs: []string{"any"}}}
+		if name == "values" || name == "lines" {
+			spans = nil
+			for at := range len(cmd) - 4 {
+				if strings.HasPrefix(cmd[at:], "=abcd") {
+					spans = append(spans, redact.Span{Start: at + 1, End: at + 5, RuleIDs: []string{"any"}})
+				}
+			}
+		}
+		start := time.Now()
+		_, _ = redact.PlainSpans(cmd, spans)
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s: %v", name, took)
+		} else {
+			t.Logf("%s: %v", name, took)
+		}
+	}
+}
+
+// What looks like words is shown. A random key may do so only very seldom.
+func TestRandomKeysStayHidden(t *testing.T) {
+	random := rand.NewChaCha8([32]byte{7})
+	for _, encode := range []func([]byte) string{base64.StdEncoding.EncodeToString, base64.RawURLEncoding.EncodeToString} {
+		shown, matched := 0, 0
+		for range 10000 {
+			raw := make([]byte, 24)
+			_, _ = random.Read(raw)
+			command := "vault login " + encode(raw)
+			result, ok := redact.RedactSpans(command, [32]byte{1}, combined())
+			if !ok || len(result.Spans) == 0 {
+				continue
+			}
+			matched++
+			if _, err := redact.PlainSpans(command, result.Spans); err == nil {
+				shown++
+			}
+		}
+		t.Logf("%d of %d shown", shown, matched)
+		if matched < 1000 || shown > matched/500 {
+			t.Errorf("MUTATION-EFFECT random-keys-shown\n%d of %d", shown, matched)
+		}
 	}
 }

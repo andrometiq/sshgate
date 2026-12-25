@@ -256,8 +256,8 @@ func newDenial(class string) *Denial {
 			RequiredAction: ActionStopDoNotRetry,
 			Retryable:      false,
 			HowTo: []string{
-				"Put the secret into a file on the server and load it in the command: read -r APP_TOKEN </path/file; export APP_TOKEN; ... Use a transfer for key material.",
-				`A secret in the command itself goes only into NAME=value, --name=value, -H "Name: value", {"name":"value"} or https://user:value@host, and holds only letters, digits and _-./+=:%, also inside quotes. Nothing else in that command may use $NAME, $(...), eval or a pipe into a shell.`,
+				"Ask the user to put the secret into a file on the server, and load it in the command: read -r APP_TOKEN </path/file; export APP_TOKEN; ... Use a transfer for key material. Then submit the new command.",
+				`A secret in the command itself goes only into NAME=value ./program, export NAME=value, --name=value, curl -H "Name: value", https://user:value@host or a line of cat <<EOF, and holds only letters, digits and _-./+=:%, also inside quotes. Such a command may have no $, \, comment or pipe into a shell.`,
 				"In the path of a transfer, no name like token= or password= may stand before a slash.",
 			},
 		}

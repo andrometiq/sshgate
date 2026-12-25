@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -35,7 +36,7 @@ func TestLocalSignerRefusesHiddenCode(t *testing.T) {
 		if snapshot != nil || !errors.Is(err, redact.ErrHiddenCode) || !errors.As(err, &coded) || coded.Code != ap.CodeRequestUnrenderable {
 			t.Errorf("%q: %v", cmd, err)
 		}
-		if message := RefusalMessage(ap.CodeRequestUnrenderable, err); message != redact.ErrHiddenCode.Error() || len(message) > 512 {
+		if message := RefusalMessage(ap.CodeRequestUnrenderable, err); !strings.Contains(message, "the display hides bytes ") || len(message) > 512 {
 			t.Fatalf("MUTATION-EFFECT hidden-code-unexplained\nthe agent reads %q", message)
 		}
 	}

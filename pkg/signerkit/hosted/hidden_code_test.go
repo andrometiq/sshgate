@@ -85,7 +85,7 @@ func TestHostedSignerRefusesHiddenCode(t *testing.T) {
 		if !errors.Is(v2, redact.ErrHiddenCode) || advice == nil {
 			t.Errorf("%q: v2 %v, advice %v", cmd, v2, advice)
 		}
-		if status != http.StatusBadRequest || !strings.Contains(answer, "Put the secret in a file on the server") {
+		if status != http.StatusBadRequest || !strings.Contains(answer, "put the secret in a file on the server") {
 			t.Fatalf("MUTATION-EFFECT hidden-code-v1-intake\n%q: %d %s", cmd, status, answer)
 		}
 		if !row.DisplayFailed || !strings.Contains(row.CommandDetails[0].Cmd, redact.MarkerPrefix) {

@@ -65,7 +65,7 @@ func TestTelegram_ApprovalMessageRedactsSecret(t *testing.T) {
 	if _, err := tb.Request(ctx, signerkit.ApprovalRequest{
 		RequestID: "r_secret",
 		Commands: []signerkit.CommandReq{
-			{Server: "prod", Cmd: `printf 'PASSWORD=` + secretFixture + `'`, TTLSec: 60},
+			{Server: "prod", Cmd: `PASSWORD='` + secretFixture + `' ./run`, TTLSec: 60},
 			{Server: "prod", Cmd: "systemctl restart nginx", TTLSec: 60}, // benign, must survive
 		},
 	}); err != nil {
@@ -105,7 +105,7 @@ func TestTelegram_ApprovalMessageNilRulesVerbatim(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	cmd := `printf 'PASSWORD=` + secretFixture + `'`
+	cmd := `PASSWORD='` + secretFixture + `' ./run`
 	if _, err := tb.Request(ctx, signerkit.ApprovalRequest{
 		RequestID: "r_nilrules",
 		Commands:  []signerkit.CommandReq{{Server: "prod", Cmd: cmd, TTLSec: 60}},
@@ -142,7 +142,7 @@ func TestTelegram_GrantMessageRedactsSecret(t *testing.T) {
 		Alias:     "prod",
 		Scope:     "commands",
 		Commands: []string{
-			`printf 'PASSWORD=` + secretFixture + `'`,
+			`PASSWORD='` + secretFixture + `' ./run`,
 			"systemctl restart nginx", // benign, must survive
 		},
 		Duration: time.Hour,
@@ -180,7 +180,7 @@ func TestTelegram_GrantMessageNilRulesVerbatim(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	cmd := `printf 'PASSWORD=` + secretFixture + `'`
+	cmd := `PASSWORD='` + secretFixture + `' ./run`
 	if _, err := tb.RequestGrant(ctx, signerkit.GrantApprovalRequest{
 		RequestID: "g_nilrules",
 		Alias:     "prod",
@@ -216,7 +216,7 @@ func TestTelegram_ApprovalMessageDoesNotMutateRequest(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	rawCmd := `printf 'PASSWORD=` + secretFixture + `'`
+	rawCmd := `PASSWORD='` + secretFixture + `' ./run`
 	req := signerkit.ApprovalRequest{
 		RequestID: "r_nomutate",
 		Commands:  []signerkit.CommandReq{{Server: "prod", Cmd: rawCmd, TTLSec: 60}},
@@ -246,7 +246,7 @@ func TestTelegram_GrantMessageDoesNotMutateRequest(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	rawCmd := `printf 'PASSWORD=` + secretFixture + `'`
+	rawCmd := `PASSWORD='` + secretFixture + `' ./run`
 	req := signerkit.GrantApprovalRequest{
 		RequestID: "g_nomutate",
 		Alias:     "prod",

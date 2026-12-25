@@ -64,10 +64,10 @@ func TestRunExplainerProviderSafeCommands(t *testing.T) {
 	t.Parallel()
 	provider := &explainerCapture{}
 	b := &TelegramBackend{Explainer: provider, RedactRules: []redact.Rule{redact.CompileRule("secret", "", `planted-secret`, nil, 0, 0, 0)}}
-	commands := []signerkit.CommandReq{{Cmd: "echo --token planted-secret"}, {Cmd: "echo unmatched"}}
+	commands := []signerkit.CommandReq{{Cmd: "echo --token=planted-secret"}, {Cmd: "echo unmatched"}}
 	before := append([]signerkit.CommandReq(nil), commands...)
 	lines, err := b.runExplainer(context.Background(), commands)
-	want := []string{"echo --token ⟦hidden 14 bytes · secret⟧", "echo unmatched"}
+	want := []string{"echo --token=⟦hidden 14 bytes · secret⟧", "echo unmatched"}
 	if err != nil || provider.calls != 1 || !reflect.DeepEqual(provider.commands, want) || !reflect.DeepEqual(lines, []string{"advisory"}) {
 		t.Fatalf("calls=%d commands=%q lines=%v err=%v", provider.calls, provider.commands, lines, err)
 	}

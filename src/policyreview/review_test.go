@@ -42,7 +42,7 @@ func TestLiteralPreviewEscapesBoundsAndFailsClosed(t *testing.T) {
 
 func TestLiteralPreviewCountsExactRedactedSourceBytes(t *testing.T) {
 	rules := []redact.Rule{redact.CompileRule("test", "test", `token=([a-z]+)`, []string{"token="}, 1, 1, 100)}
-	literal := []byte("echo token=secret tail")
+	literal := []byte("echo --token=secret tail")
 	preview, hidden, changed, ok := LiteralPreview(literal, MaxPreviewBytes, [32]byte{1}, rules, redact.RedactString)
 	if !ok || !changed || hidden != len("secret") || !strings.Contains(preview, redact.MarkerPrefix) {
 		t.Fatalf("redacted preview = %q hidden=%d changed=%t ok=%t", preview, hidden, changed, ok)

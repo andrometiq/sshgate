@@ -155,7 +155,7 @@ func TestPolicyMachineCapacityClassesAndClosedStatusMap(t *testing.T) {
 	}
 	hidden := httptest.NewRecorder()
 	handler.writeAdmissionError(hidden, fmt.Errorf("policy review: added command 1: %w", redact.ErrHiddenCode))
-	if hidden.Code != http.StatusBadRequest || !strings.Contains(hidden.Body.String(), "Put the secret in a file on the server") {
+	if hidden.Code != http.StatusBadRequest || !strings.Contains(hidden.Body.String(), "put the secret in a file on the server") {
 		t.Fatalf("hidden code = %d %q", hidden.Code, hidden.Body.String())
 	}
 
