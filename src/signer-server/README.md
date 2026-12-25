@@ -152,6 +152,7 @@ The commands run on the server as the service account, and the service may go on
 |---|---|
 | Add a machine | `--add-client bob-laptop --client-owner bob` |
 | Give a machine a new key | `--rotate-client bob-laptop` |
+| Add an agent that asks at `/mcp` | `--add-client ci-agent --client-owner bob --for-agent` |
 | List the machines | `--list-clients` |
 
 - The key is printed once, alone on stdout, and never logged. If it is lost, rotate again.
@@ -185,6 +186,20 @@ Open requests stay with the first machine. Until the last step, start-up, `--lis
 **The key file.** `api-key.txt` is read at each start. As long as its content doesn't change, the machine's own key counts, also one made by `--rotate-client`. A new content becomes the first machine's key at the next restart; a key that was ever used before is refused.
 
 **Going back and restored copies.** An older program refuses the upgraded database: stop the service, put back the copy from before the upgrade, then start the old program. It knows only the key in `api-key.txt`, so put a new one there first if the shared key was rotated out. Any restored copy brings back old keys and revoked machines: open the page "Clients", then revoke or rotate again. If a copy of the database leaks, end all sessions and replace every account's TOTP factor.
+
+### An agent without a local signer
+
+An agent can ask this server itself, at `/mcp`: for a signature for one command, on a server that is on [the server list](#the-server-list) while its check is on. It gets three tools, and none of them approves: `request_signature`, `pick_up_signature` and `cancel_request`. A person approves on the usual pages. Then the agent sends the signed line itself, over ssh.
+
+The agent can read its key, so it gets one of its own: `--for-agent` makes a key that starts with `sgm_` and opens only `/mcp`. All other keys are refused there. `--rotate-client` keeps what a key is for. On the agent's machine, for Claude Code:
+
+```bash
+claude mcp add --transport http sshgate-signer https://signer.example.com/mcp --header "Authorization: Bearer <key>"
+```
+
+- The server keeps no session, so the ticket from `request_signature` is all that leads back to a request. It works only with the same client's key.
+- One pick-up waits up to 55 seconds, then it says to call again. The reverse proxy must let a request wait that long.
+- A body may have 64 KiB, and a key 600 calls a minute.
 
 ## The server list
 
@@ -284,6 +299,7 @@ The credentials are structurally separated:
 | Plane | Routes | Authentication |
 |---|---|---|
 | Machine | `POST /v1/sign`, `GET /v1/poll/{id}`, `GET /v1/audit`, `/v2/approvals/*` | The machine's bearer key; each machine sees only its own requests |
+| Agents | `POST /mcp` | A key made with `--for-agent`, which opens nothing else |
 | Human | `/auth/*`, `/ui/*` | Opaque HttpOnly session cookie; mutations also require the exact configured Origin and JSON content type |
 | Static UI | `/`, `/*.html`, `/*.js`, `/app.css` | Login page is public; data APIs remain session-gated |
 | Health | `GET /healthz` | Public liveness only |

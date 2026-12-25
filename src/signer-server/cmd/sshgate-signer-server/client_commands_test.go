@@ -168,7 +168,8 @@ func TestAgentClientCommands(t *testing.T) {
 		code, stdout, stderr := runCaptured(t, append(args, "--db", path)...)
 		token := strings.TrimSuffix(stdout, "\n")
 		if code != 0 || !regexp.MustCompile(`^sgm_[A-Za-z0-9_-]{43}$`).MatchString(token) {
-			t.Fatalf("%v: %d, key of %d bytes, %s", args, code, len(token), stderr)
+			t.Logf("%v: %d, key of %d bytes, %s", args, code, len(token), stderr)
+			t.Fatal("MUTATION-EFFECT agent-gets-a-machine-key")
 		}
 		requireToken(t, db, token, "ci")
 		if !strings.Contains(stderr, `claude mcp add --transport http sshgate-signer https://SIGNER/mcp --header "Authorization: Bearer KEY"`) ||

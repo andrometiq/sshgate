@@ -50,15 +50,11 @@ func (s *Server) AttachApprovals(engine *ApprovalV2Engine) error {
 			return
 		}
 		if err != nil {
-			code := ap.CodeStorageUncertain
-			var coded *ap.CodeError
-			if errors.As(err, &coded) {
-				code = coded.Code
-			}
-			response = aw.ErrorResponse(code, signerkit.RefusalMessage(code, err))
+			response = refusedResponse(err)
 		}
 		writeApprovalResponse(w, kind, response)
 	}))
+	s.mux.Handle("POST /mcp", s.agentTools(engine))
 	return nil
 }
 
@@ -114,6 +110,15 @@ func approvalRoute(r *http.Request) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+func refusedResponse(err error) aw.Response {
+	code := ap.CodeStorageUncertain
+	var coded *ap.CodeError
+	if errors.As(err, &coded) {
+		code = coded.Code
+	}
+	return aw.ErrorResponse(code, signerkit.RefusalMessage(code, err))
 }
 
 func writeApprovalResponse(w http.ResponseWriter, kind string, response aw.Response) {

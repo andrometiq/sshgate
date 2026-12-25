@@ -40,6 +40,7 @@ const (
 
 var mutationRouteGuards = map[string]routeGuard{
 	"POST /v1/sign":                                guardMachine,
+	"POST /mcp":                                    guardMachine,
 	"POST /auth/login":                             guardSignIn,
 	"POST /auth/totp/verify":                       guardSignIn,
 	"POST /auth/webauthn/login/begin":              guardPasskey,
