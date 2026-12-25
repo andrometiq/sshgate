@@ -922,10 +922,11 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   refused, whatever it does: `;`, a second line, `$`, a backslash, `(`, `[`, `{`, `*`.
   So nothing in the command can give a word another meaning, and nothing runs a
   file that the command wrote. Beside a hidden value every other word must be plain
-  too (letters, digits and `_ - . / : = @ % + , ~`), because in any other the program could
+  too (letters, digits and `_ - . / : = @ % + , ~`, and `?` in `NAME=https://…`), because in any other the program could
   find code (`sh -c 'env | sh'`, `python3 -c`) that runs the value. Only `curl` and the
   clients of PostgreSQL and MySQL may have other words, and the programs behind a pipe. `xargs`, `parallel`,
-  `perl`, `ruby`, `sed`, `…/environ`, `…/cmdline` and `--expand-…` of `curl` are refused, because
+  `perl`, `ruby`, `sed`, `…/environ`, `…/cmdline`, `data:…`, the variables that hold
+  code for Perl, Ruby or Node (`PERL5DB=`) and `--expand-…` of `curl` are refused, because
   with them the value itself can become a command or a host.
 
   A hidden value must also **look random**: 10 or more letters and digits (both), and `_ - / + =`

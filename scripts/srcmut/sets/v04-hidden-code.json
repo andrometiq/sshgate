@@ -1297,7 +1297,7 @@
   "name": "hid-perl-options",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
-  "old": "|(?:PERL5\\w*|RUBYOPT|RUBYLIB)=",
+  "old": "|(?:PERL5\\w*|RUBYOPT|RUBYLIB|NODE_OPTIONS)=",
   "new": "",
   "red": [
    {
@@ -1318,6 +1318,25 @@
   "file": "src/redact/command.go",
   "old": "|[\\w./:=@%+,~-]*)$`) // a \"?\"",
   "new": "|[\\w./:=@%+,~?-]*)$`) // a \"?\"",
+  "red": [
+   {
+    "test": "TestHiddenCodeRefusedOnEveryCard",
+    "markers": [
+     "hidden-code-shown"
+    ]
+   }
+  ],
+  "green": [
+   "TestTransferPathHidesNoSlash"
+  ]
+ },
+ {
+  "id": "P-HID",
+  "name": "hid-encoded-code",
+  "package": "./src/approvalreview",
+  "file": "src/redact/command.go",
+  "old": "|(?i:data:)`",
+  "new": "`",
   "red": [
    {
     "test": "TestHiddenCodeRefusedOnEveryCard",

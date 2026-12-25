@@ -82,7 +82,7 @@ var (
 	runsNothing = []string{"curl", "mariadb", "mariadb-dump", "mysql", "mysqladmin", "mysqldump", "pg_dump", "pg_restore", "psql"}
 	mayRun      = regexp.MustCompile(`(?i)\||\bsystem\s`)
 	// These run what they read, which can be the value itself, or need only plain words for code.
-	runsInput = regexp.MustCompile(`(?:(?:perl|raku|ruby|xargs)|(?:^(?:-\w*S)?|[/=:,])(?:parallel|[gs]?sed))(?:\d[\w.-]*)?$|(?:cmdline|environ)(?:$|\W)|^--expand-|(?:PERL5\w*|RUBYOPT|RUBYLIB)=`)
+	runsInput = regexp.MustCompile(`(?:(?:perl|raku|ruby|xargs)|(?:^(?:-\w*S)?|[/=:,])(?:parallel|[gs]?sed))(?:\d[\w.-]*)?$|(?:cmdline|environ)(?:$|\W)|^--expand-|(?:PERL5\w*|RUBYOPT|RUBYLIB|NODE_OPTIONS)=|(?i:data:)`)
 	name      = regexp.MustCompile(`\w+`)
 )
 
@@ -202,10 +202,10 @@ func secretValue(v string) bool {
 // Tokens with a "." or ":": of JWT, SendGrid, Vault, GitLab and Telegram, and a key of
 // Laravel. No host ends like one: a last part has at most 63 characters and no digit first.
 var knownToken = regexp.MustCompile(`^(?:eyJ[\w-]+\.eyJ[\w-]+\.[\w-]{43,}|SG\.[\w-]{22}\.[\w-]{43}|hvs\.[\w-]{64,}` +
-	`|glpat-[\w-]{27,}\.\d[0-9a-z]{8}|\d{6,10}:A[\w-]{33,35}|base64:[\w+/]{40,}=*)$`)
+	`|glpat-[\w-]{27,}\.\d[0-9a-z]{8}|\d{6,10}:A[\w-]{33,35}|base64:[A-Za-z0-9+/]{43}=)$`)
 
 // A path without its first "/", as "cd / &&" may stand in front.
-var fromRoot = regexp.MustCompile(`^(?:bin|boot|dev|etc|home|lib\d*|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var)/`)
+var fromRoot = regexp.MustCompile(`^(?:X11|bin|boot|dev|etc|home|lib\d*|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var)/`)
 
 // looksRandom says that v is hardly the name of a program, file or host. There is
 // always one more program that can run or reach a value it finds, and then this is

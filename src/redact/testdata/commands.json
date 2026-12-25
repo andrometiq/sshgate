@@ -496,7 +496,14 @@
   "API_KEY=markprog2026 gxargs -a f env",
   "API_KEY=markprog2026 x86_64-linux-gnu-perl -e exec+x",
   "API_KEY=markprog2026 watch '/usr/bin/per?' x",
-  "API_KEY=markprog2026 watch 'a://../../usr/bin/per?' x"
+  "API_KEY=markprog2026 watch 'a://../../usr/bin/per?' x",
+  "API_KEY=touch_ran2026 TERM=xterm watch -t '/usr/bin/per?' -e exec+map+s/_/chr+32/ger,grep/ra+n20/,values%ENV",
+  "cd /usr/bin && API_KEY=X11/poweroff2 ./run",
+  "API_KEY=base64:/usr/local/bin/abcdefghijabcdefghijabcdefghijabcdefghij ./run",
+  "API_KEY=touch_ran2026 systemd-run --scope -EPERL5OPT=-d -EPERL5DB=exec+x shasum f",
+  "API_KEY=touch_ran2026 su -cxargs",
+  "API_KEY=touch_ran2026 NODE_OPTIONS=--import=x npm ls",
+  "API_KEY=touch_ran2026 deno run data:text/javascript,x%28%29"
  ],
  "shown": [
   {
