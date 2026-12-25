@@ -42,6 +42,10 @@ Host web-1                          # the name on the signer's list
 **The rule, in `AGENTS.md`, the help and the tool text:** `ssh web-1` without a command must answer `SSHGATE_OK`. If it doesn't, stop and ask the
 user. Every example uses this Host, also those of `sshgate lease`.
 
+**And the admin key must be out of reach for this Host.** ssh adds up the `IdentityFile` lines of all blocks that match. If `Host *` names the admin
+key, ssh still falls back to it once the gate's key line is gone (after a revoke, for one), and the change runs with no approval (measured). So
+`ssh -G web-1 | grep '^identityfile'` must show SSHGate's key alone. If not, the general block becomes `Host * !web-1`. Guide and `AGENTS.md` say so.
+
 ### (a) A shell and ssh
 1. The agent tries the command. If it is plainly a change, it skips this step. The exit code stays 77.
    ```
@@ -272,8 +276,8 @@ in the report, and go on if it is still the smallest right thing.
 | Lane | Files | What | Lines |
 |---|---|---|---|
 | A rules | `src/approvalplan`, new `ask.go` in it and in `src/approvalreview` and `src/serverlist` | The contract below; no report from an agent; `picked_up`; settled as soon as the signature is over | 150 |
-| B wire | `src/approvalwire/{wire,local,hosted}.go`, new `ask.go`; `src/mcp/sign/approval_client.go`; `pkg/signerkit/hosted_v2_client.go` | The two kinds, strict both ways, routes, forwarding; client calls `Ask` and `CancelAsk` | 130 |
-| C1 local signer | `pkg/signerkit/{server_freeze,daemon_approvals}.go`; `lifecycle/{engine,mutations,admission}.go` | The two kinds; `AskRoom` under the engine's lock; the old submit refuses `agent`; the old list hides it | 170 |
+| B wire | `src/approvalwire/{wire,local,hosted}.go`, new `ask.go`; `src/mcp/sign/approval_client.go`; `pkg/signerkit/hosted_v2_client.go` | The two kinds, strict both ways, routes, forwarding; the old submit refuses `agent`, local and hosted (done with lane A); client calls `Ask` and `CancelAsk` | 130 |
+| C1 local signer | `pkg/signerkit/{server_freeze,daemon_approvals}.go`; `lifecycle/{engine,mutations,admission}.go` | The two kinds; `AskRoom` under the engine's lock; the old list hides it | 170 |
 | C2 hosted signer | `pkg/signerkit/hosted/approvals_v2_{engine,handlers}.go` | The same, as engine functions `Ask` and `CancelAsk`; `AskRoom` inside the submit transaction | 160 |
 | D asking | new `src/signask`; new `src/cli/cmd/sshgate/ask.go`, `main.go` | Interface `Signer`, tickets, wait-and-pick-up loop, texts; the three commands; start of ssh; help in two parts | 190 |
 | E MCP | new `src/signask/askmcp`; `src/mcp/cmd/sshgate-mcp/main.go`; new `hosted/mcp.go`, `server.go`; `sshgate-signer-server/{main,client_commands}.go`; `sqlitestore/machine_clients.go` | Three tools, `--signer`, `/mcp` with its limits, keys for agents | 180 |
@@ -323,7 +327,7 @@ asked for. Otherwise ssh doesn't start. The signature itself is checked by the g
   `/mcp` with the SDK's client and with the guide's curl, and through a forwarding daemon. With the lease on: a signed change runs.
 - **Deliberate faults that a test must catch:** 60 s for `agent`; 900 s for others; a grant covers an ask; a report from an agent accepted;
   `AskRoom` skipped, outside the lock, or without the canceled ones; a hidden byte accepted; list not in force accepted; address from the client;
-  cancel without the ticket; the plain command on failure; ssh started without a signature; the command check in `sign` skipped; `/mcp` outside
+  cancel without the ticket; the old submit takes `agent`; the plain command on failure; ssh started without a signature; the command check in `sign` skipped; `/mcp` outside
   the key check; an `sgm_` key on another route; the 30 s missing in `until`; the first gate line changed.
 
 **Documents**

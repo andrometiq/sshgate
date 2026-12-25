@@ -286,6 +286,10 @@ func validateDraft(d approvalplan.ApprovalDraft) error {
 		}
 		return &approvalplan.CodeError{Code: ce.Code, Field: field, Msg: ce.Msg}
 	}
+	if d.Coordinator == approvalplan.CoordinatorAgent {
+		// Only the signer writes such a draft, from its own server list.
+		return invalid("draft.coordinator", "%q can't be submitted; send an ask", d.Coordinator)
+	}
 	return nil
 }
 

@@ -496,3 +496,32 @@ func FuzzClaimResponseNoPanic(f *testing.F) {
 		approvalwire.ClassifyHostedResponse(approvalwire.KindClaim, 200, "application/json", body)
 	})
 }
+
+// Only the signer makes a draft for an agent's ask. The ordinary submit would take
+// the address from the caller, with 15 minutes for the pickup.
+func TestSubmitRefusesAnAgentsDraft(t *testing.T) {
+	d := pickupWriteDraft(t)
+	for _, coordinator := range []approvalplan.Coordinator{d.Coordinator, approvalplan.CoordinatorAgent} {
+		d.Coordinator = coordinator
+		if err := d.Validate(); err != nil {
+			t.Fatalf("%s: %v; the test shows nothing", coordinator, err)
+		}
+		local, err := json.Marshal(approvalwire.SubmitRequest{ApprovalProto: approvalwire.Proto, Kind: approvalwire.KindSubmit, Draft: d})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hosted, err := json.Marshal(approvalwire.HostedSubmitBody{ApprovalProto: approvalwire.Proto, RequesterSub: sub, Draft: d})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, localErr := approvalwire.DecodeLocalRequest(local)
+		_, hostedErr := approvalwire.DecodeHostedBody(approvalwire.KindSubmit, hosted)
+		for plane, err := range map[string]error{"local": localErr, "hosted": hostedErr} {
+			var ce *approvalplan.CodeError
+			refused := errors.As(err, &ce) && ce.Code == approvalplan.CodeInvalidRequest && ce.Field == "draft.coordinator"
+			if agent := coordinator == approvalplan.CoordinatorAgent; refused != agent || !agent && err != nil {
+				t.Errorf("%s submit from %s: %v", plane, coordinator, err)
+			}
+		}
+	}
+}
