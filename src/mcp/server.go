@@ -296,6 +296,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			"scope=\"commands\" auto-signs ONLY the exact command strings you list (exact match, no patterns) — prefer this. " +
 			"scope=\"all\" auto-signs EVERY write on the alias — use it ONLY for a throwaway/dedicated target, never a server holding anything that matters. " +
 			"Give instructions with every grant, in the user's own words if there are any: before each write under the grant is signed, an AI checks it against them. It can only stop a write, which then goes to the user as a normal approval request; several stops end the grant. " +
+			"This needs an AI provider at the signer. If the request is refused with ai_check_unavailable, there is none: ask the user whether they want a grant without that check, and leave the instructions out only if they say yes. " +
 			"The grant dies on signer restart and can be revoked with revoke_grant. Always show the user the exact scope, commands and instructions before requesting.",
 	}, s.requestGrantHandler)
 
