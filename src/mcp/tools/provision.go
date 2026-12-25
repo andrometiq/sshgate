@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 	"github.com/karthikeyan5/sshgate/src/hostkey"
 	"github.com/karthikeyan5/sshgate/src/mcp/capability"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	sshpkg "github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/sigwire"
@@ -455,7 +457,7 @@ func Provision(ctx context.Context, cfg provisionCfg, in ProvisionInput) (Provis
 
 	// Finalize forced-command authorized_keys with pre-mutation SHA assertion
 	// and planned written_auth_sha256 committed to owner.json before mv.
-	rewritten, err := rewriteAuthorizedKeys(st.authBytes, sshgatePub, remoteGateBin)
+	rewritten, err := rewriteAuthorizedKeys(st.authBytes, sshgatePub, remoteGateBin, machineName())
 	if err != nil {
 		rb := rollbackOwnedAttempt(ctx, bootSess, own)
 		return ProvisionOutput{}, formatOwnedFailure(fmt.Errorf("build authorized_keys: %w", err), own, rb, in.User, in.Host)
@@ -707,7 +709,7 @@ func runPreservationRepair(
 		return ProvisionOutput{}, formatOwnedFailure(err, own, rb, in.User, in.Host)
 	}
 
-	rewritten, err := rewriteAuthorizedKeys(st.authBytes, sshgatePub, remoteGateBin)
+	rewritten, err := rewriteAuthorizedKeys(st.authBytes, sshgatePub, remoteGateBin, machineName())
 	if err != nil {
 		rb := rollbackOwnedAttempt(ctx, bootSess, own)
 		return ProvisionOutput{}, formatOwnedFailure(fmt.Errorf("build authorized_keys: %w", err), own, rb, in.User, in.Host)
@@ -1049,7 +1051,7 @@ func RotateXferKeys(ctx context.Context, cfg provisionCfg, in RotateInput) (Rota
 	}
 
 	// Re-lock authorized_keys (preserving existing gate binary, gate.pub, and pin).
-	rewritten, err := rewriteAuthorizedKeys(st.authBytes, sshgatePub, remoteGateBin)
+	rewritten, err := rewriteAuthorizedKeys(st.authBytes, sshgatePub, remoteGateBin, machineName())
 	if err != nil {
 		rb := rollbackOwnedAttempt(ctx, bootSess, own)
 		return RotateOutput{}, formatOwnedFailure(fmt.Errorf("build authorized_keys: %w", err), own, rb, user, host)
@@ -1111,55 +1113,13 @@ func RotateXferKeys(ctx context.Context, cfg provisionCfg, in RotateInput) (Rota
 	}, nil
 }
 
-// XferKeysOnHost is a best-effort, read-only probe of whether both transfer key
-// files are present in the remote gate dir. It dials the (gated) host with the
-// SSHGate key and runs a plain `ls ~/.sshgate-gate` — which the gate classifies
-// as a READ, so it runs with no approval tap and no new verb. It never writes and
-// never reveals key CONTENT (only filenames). reachable is false when the host
-// cannot be dialed (the caller renders "unknown"); present is true only when both
-// xfer-box.key and xfer-id.key appear in the listing.
-func XferKeysOnHost(ctx context.Context, cfg provisionCfg, alias string) (present, reachable bool) {
-	servers, err := registry.New(cfg.ServersPath)
-	if err != nil {
-		return false, false
-	}
-	e, ok := servers.Get(alias)
-	if !ok {
-		return false, false
-	}
-	auth, err := bootstrapAuthMethod(AddServerInput{BootstrapKeyPath: cfg.SSHGateKeyPath})
-	if err != nil {
-		return false, false
-	}
-	if cfg.KnownHostsPath == "" {
-		return false, false
-	}
-	port := e.Port
-	if port == 0 {
-		port = 22
-	}
-	bootCfg := &ssh.ClientConfig{
-		User:            e.User,
-		Auth:            []ssh.AuthMethod{auth},
-		HostKeyCallback: sshpkg.TOFU(cfg.KnownHostsPath),
-		Timeout:         bootstrapDialTimeout,
-	}
-	dialCtx, cancel := context.WithTimeout(ctx, bootstrapDialTimeout)
-	defer cancel()
-	sess, _, err := newBootstrapSession(dialCtx, e.Host, port, bootCfg)
-	if err != nil {
-		return false, false
-	}
-	defer sess.Close()
-	out, _, err := sess.Run(ctx, "ls "+remoteGateDir)
-	if err != nil {
-		// Reachable, but the listing failed (e.g. the dir is absent) — treat as
-		// "not present" rather than "unknown".
-		return false, true
-	}
-	listing := string(out)
-	present = strings.Contains(listing, "xfer-box.key") && strings.Contains(listing, "xfer-id.key")
-	return present, true
+// XferKeysOnHost reports whether both transfer key files are in server's gate
+// directory. It reads their names only, as an ordinary read. known is false if
+// that read gave no listing: not reached, refused, or without its lease.
+func XferKeysOnHost(ctx context.Context, phased jobplan.PhasedRunner, server registry.Entry) (present, known bool) {
+	out, exit, err := askGate(ctx, phased, server, "ls "+remoteGateDir, maxHostKeyText)
+	names := strings.Fields(string(out))
+	return slices.Contains(names, "xfer-box.key") && slices.Contains(names, "xfer-id.key"), err == nil && exit == 0
 }
 
 // parseProbedTier extracts the additive tier= token from a SSHGATE_VERSION reply

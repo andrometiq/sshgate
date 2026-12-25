@@ -177,7 +177,7 @@ func leaseRefusal(err error) string {
 // LeaseError is the PhasedError for a read that is not sent, because the request
 // for its lease ended with err. Its texts are fixed: they become annotations.
 func LeaseError(err error) error {
-	return noLease(cmp.Or(leaseRefusal(err), "this server wants one for each read, and the signer does not answer. Writes are off too."))
+	return noLease(cmp.Or(leaseRefusal(err), "the signer does not answer. Writes are off too."))
 }
 
 func noLease(cause string) error {

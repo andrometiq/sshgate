@@ -55,6 +55,9 @@ func TestRotateXferKeys_HappyPath(t *testing.T) {
 	if host.lockExists() {
 		t.Error("provisioning lock still present after successful rotate")
 	}
+	if au, err := host.readAuthKeys(); err != nil || !strings.HasSuffix(string(au), " "+keyComment(machineName())+"\n") {
+		t.Errorf("the key line doesn't end with this machine's name: %q, %v", au, err)
+	}
 	ranGenkeys := false
 	for _, ev := range host.snapshotEvents() {
 		if ev.Kind == "run" && strings.Contains(ev.Cmd, "genkeys --rotate") {

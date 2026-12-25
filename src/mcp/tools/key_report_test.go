@@ -194,9 +194,8 @@ func TestServersCheckReportsKeys(t *testing.T) {
 				t.Errorf("%s was asked with a signature or input", alias)
 			}
 			gate := map[string]int{"both": 3001, "new": 3002, "old": 3003}[alias]
-			if gate == 0 {
-				t.Errorf("%s was asked for its keys", alias)
-				return 1, nil
+			if gate == 0 { // asked about its lease only: see what is reported
+				return f.RunPhasedTo(ctx, host, user, port, wire, stdin, guard, out, errOut)
 			}
 			if gates.probe[gate] != nil {
 				return 77, nil
@@ -212,7 +211,7 @@ func TestServersCheckReportsKeys(t *testing.T) {
 	reader := listedAs("reader", "deploy", "reader")
 	reader.ReadOnly = true
 	f.signer.has(true, listedAs("both", "deploy", "both"), listedAs("far", "deploy", "far"), listedAs("new", "deploy", "new"), listedAs("old", "deploy", "old"), reader)
-	f.wantRun("check", 1, nil, "  both: on the list\n", "  unlisted: NOT on the list\n", "Key ids reported to the signer: 2 of 5 servers.\n", "Checks are on: ")
+	f.wantRun("check", 1, nil, "  both: on the list\n    read lease: off\n", "  unlisted: NOT on the list\n    read lease: off\n", "Key ids reported to the signer: 2 of 5 servers.\n", "Checks are on: ")
 	want := []aw.ServerReport{{Account: "deploy", Fingerprint: madeFingerprint("both"), KeyIDs: keyIDs("AB")}, {Account: "deploy", Fingerprint: madeFingerprint("new"), KeyIDs: keyIDs("B")}}
 	if !reflect.DeepEqual(f.signer.reports, want) {
 		t.Fatalf("reported %+v, want %+v", f.signer.reports, want)
@@ -242,7 +241,7 @@ func TestServersCheckReportsKeys(t *testing.T) {
 		},
 	} {
 		f.ceremony.SigningKeys = answer
-		f.wantRun("check new", 0, nil, "  new: on the list\n", text)
+		f.wantRun("check new", 0, nil, "  new: on the list\n    read lease: off\n", text)
 	}
 	if f.signer.reports != nil {
 		t.Errorf("reported %+v", f.signer.reports)

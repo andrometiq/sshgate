@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
@@ -52,6 +53,39 @@ func TestServersArguments(t *testing.T) {
 		if exit := run(append([]string{"servers"}, tc.args...)); exit != tc.exit || !slices.Equal(got, tc.want) {
 			t.Errorf("servers %q: exit %d, ran %q; want %d, %q", tc.args, exit, got, tc.exit, tc.want)
 		}
+	}
+}
+
+func TestServersLeaseArguments(t *testing.T) {
+	seedConfigRoot(t, nil)
+	command := leaseCommandFn
+	t.Cleanup(func() { leaseCommandFn = command })
+	var got string
+	leaseCommandFn = func(ctx context.Context, c tools.ServersCeremony, alias string, want tools.LeaseSwitch) int {
+		got = fmt.Sprintf("%s %+v", alias, want)
+		if c.Runner == nil || c.Runner.Phased.(*ssh.Client).Lease == nil || c.Runner.Approvals == nil || c.Lease == nil || c.In == nil || c.Out == nil || ctx.Done() == nil {
+			t.Errorf("incomplete ceremony %+v", c)
+		}
+		return 1
+	}
+	for args, want := range map[string]string{
+		"on web-1":           "web-1 {On:true Add:false Replace:false}",
+		"on web-1 --add":     "web-1 {On:true Add:true Replace:false}",
+		"on --replace web-1": "web-1 {On:true Add:false Replace:true}",
+		"off web-1":          "web-1 {On:false Add:false Replace:false}",
+		"off on":             "on {On:false Add:false Replace:false}",
+		"":                   "", "on": "", "off": "", "web-1": "", "web-1 on": "", "on a b": "", "enable web-1": "", "on --force": "", "on web-1 --force": "",
+		"off web-1 --add": "", "off web-1 --replace": "", "on web-1 --add --replace": "", "on --add": "",
+	} {
+		got = ""
+		exit := -1
+		text := captureStderr(t, func() { exit = run(append([]string{"servers", "lease"}, strings.Fields(args)...)) })
+		if wantExit := map[bool]int{true: 2, false: 1}[want == ""]; exit != wantExit || got != want || (exit == 2) != strings.Contains(text, "sshgate servers lease on <server> [--add | --replace]") {
+			t.Errorf("servers lease %s: exit %d, ran %q, want %q; stderr %q", args, exit, got, want, text)
+		}
+	}
+	if exit := run([]string{"servers", "lease", "on", ""}); exit != 2 {
+		t.Errorf("no name: exit %d", exit)
 	}
 }
 
@@ -140,6 +174,10 @@ func TestAddEndings(t *testing.T) {
 			}
 			if asks > 0 && (asked.req != sign.RegisterXferKeyReq{HostFP: fingerprint, Account: "u", Label: "web-1", BoxPub: box, IDPub: id}) {
 				t.Errorf("%s: older request %+v", c.name, asked.req)
+			}
+			text, last := strings.CutSuffix(text, "To make its reads need a lease from the signer: sshgate servers lease on web-1\n")
+			if !last {
+				t.Errorf("%s, %s: the last line doesn't say how to turn the lease on:\n%s", way, c.name, text)
 			}
 			_, after, _ := strings.Cut(text, "<the list>\n")
 			if shows := strings.Contains(text, "  box: "+box+"\n  id:  "+id+"\n<the list>\n"); shows != newKeys || newKeys && !strings.HasSuffix(after, c.text) || (!newKeys || c.text == "") && after != "" {

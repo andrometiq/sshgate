@@ -351,7 +351,7 @@ func TestProvisionConditionalRestoreDirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rewritten, err := rewriteAuthorizedKeys(st.authBytes, pub, remoteGateBin)
+	rewritten, err := rewriteAuthorizedKeys(st.authBytes, pub, remoteGateBin, "")
 	if err != nil {
 		t.Fatal(err)
 	}

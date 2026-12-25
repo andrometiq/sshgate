@@ -251,6 +251,9 @@ func TestProvision_ReadOnlyHappyPath(t *testing.T) {
 	if !hasRestrictedEntryForKey(auBody, pub, remoteGateBin) {
 		t.Error("rewritten authorized_keys lacks the canonical forced-command entry")
 	}
+	if host := keyComment(machineName()); host == "" || !strings.HasSuffix(string(auBody), " "+host+"\n") {
+		t.Errorf("the key line doesn't end with this machine's name %q", host)
+	}
 	if hasPlainLineForKey(auBody, pub) {
 		t.Error("rewritten authorized_keys still has a PLAIN (unrestricted) line for the sshgate key")
 	}

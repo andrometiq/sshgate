@@ -52,6 +52,9 @@ type ServersCeremony struct {
 	// them by id only, so this takes the signer's keys to check its answer.
 	SigningKeys func(context.Context) (SigningKeys, error)
 	Report      func(context.Context, []aw.ServerReport) (stored []bool, err error)
+	// LeaseCommand asks the signer for one lease, and waits for Enter on In.
+	Lease func(ctx context.Context, account, fingerprint, pub string) (aw.ReadLease, error)
+	In    io.Reader
 }
 
 // AddedServer is a server that `sshgate add` has just registered. The keys are
@@ -76,6 +79,7 @@ type enrollHost struct {
 	line   ap.EnrollServer // what a card says about it
 	asks   bool            // the signer can be asked about it
 	cause  string          // why its host keys are not known
+	down   bool            // it gave no answer when asked for them
 	state  aw.ServerState  // Listed, ListedAs and NameTaken are about the stored host key alone
 	claims []string        // listed servers, by name, that have another key which h prints
 
@@ -83,6 +87,9 @@ type enrollHost struct {
 	send   bool   // it goes on a card
 	left   string // why it doesn't, though it should
 	listed string // how the list has it
+
+	lease     string // for check: whether its reads need one
+	leaseFine bool
 }
 
 // serverID is what a server is known by here. Registered again it is another.
@@ -99,6 +106,7 @@ func (h *enrollHost) id() serverID {
 type hostKeys struct {
 	fingerprints []string
 	cause        string // why there are none
+	down         bool   // no answer at all
 }
 
 // enrolled reports whether the signer signs for h by this name.
@@ -312,7 +320,7 @@ func (c *enrollRun) readServers(ctx context.Context) bool {
 			c.hosts = append(c.hosts, h)
 		}
 		if read, ok := c.keys[h.id()]; ok {
-			h.line.Fingerprints, h.cause = read.fingerprints, read.cause
+			h.line.Fingerprints, h.cause, h.down = read.fingerprints, read.cause, read.down
 		} else if h.cause == "" {
 			unread = append(unread, h)
 		}
@@ -324,7 +332,7 @@ func (c *enrollRun) readServers(ctx context.Context) bool {
 	probeEach(unread, func(h *enrollHost) {
 		out, exit, err := askGate(ctx, c.Runner.Phased, h.entry, sigwire.HostKeysCommand, maxHostKeyText)
 		if err != nil {
-			h.cause = unreachableText(err)
+			h.cause, h.down = unreachableText(err), true
 			return
 		}
 		var shown []string
@@ -333,7 +341,7 @@ func (c *enrollRun) readServers(ctx context.Context) bool {
 		}
 	})
 	for _, h := range unread {
-		c.keys[h.id()] = hostKeys{h.line.Fingerprints, h.cause}
+		c.keys[h.id()] = hostKeys{h.line.Fingerprints, h.cause, h.down}
 	}
 	return true
 }
@@ -908,14 +916,19 @@ func (c *enrollRun) settle(card *enrollCard, end cardEnd, err error) bool {
 	return false
 }
 
-// checkServers prints what the list says about each server. It asks for no
-// approval.
+// checkServers prints what the list says about each server, and whether its reads
+// need a lease. It asks for no approval.
 func (c *enrollRun) checkServers(ctx context.Context) int {
 	if err := c.look(ctx); err != nil {
 		c.tell("%s", listRefusal(err))
 		return 1
 	}
 	c.place()
+	probeEach(c.hosts, func(h *enrollHost) {
+		if h.lease = "unknown"; h.asks && !h.down {
+			h.lease, h.leaseFine = c.leaseWord(ctx, h)
+		}
+	})
 	named := len(c.names) > 0
 	todo, rename, send := false, false, false
 	for _, h := range c.hosts {
@@ -930,8 +943,8 @@ func (c *enrollRun) checkServers(ctx context.Context) int {
 		case h.send:
 			text = "NOT on the list"
 		}
-		todo, send = todo || text != h.listed || h.cause != "", send || h.send
-		c.tell("  %s: %s", h.name, text)
+		todo, send = todo || text != h.listed || h.cause != "" || !h.leaseFine, send || h.send
+		c.tell("  %s: %s\n    read lease: %s", h.name, text, h.lease)
 	}
 	if !c.known {
 		return 1

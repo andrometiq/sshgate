@@ -26,6 +26,7 @@ import (
 	"github.com/karthikeyan5/sshgate/src/approvalreview"
 	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/hostkey"
+	"github.com/karthikeyan5/sshgate/src/keyset"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	signpkg "github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/redact/rules"
@@ -464,7 +465,12 @@ type enrollFleet struct {
 	mu    sync.Mutex
 	shows map[string]func() (string, int, error) // by address
 	reads int
+	// gates answer everything but the question for the host keys, by address. A
+	// server without one has the lease off, or is down.
+	gates map[string]gateFunc
 }
+
+type gateFunc func(wire string, stderr io.Writer) (stdout string, exit int, err error)
 
 func newEnrollFleet(t *testing.T, hosts ...fleetHost) *enrollFleet {
 	t.Helper()
@@ -478,7 +484,7 @@ func newLogin(t *testing.T, signer *listSigner, hosts ...fleetHost) *enrollFleet
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &enrollFleet{t: t, signer: signer, clock: signer.clock, shows: map[string]func() (string, int, error){}}
+	f := &enrollFleet{t: t, signer: signer, clock: signer.clock, shows: map[string]func() (string, int, error){}, gates: map[string]gateFunc{}}
 	f.ceremony = ServersCeremony{
 		Runner: &Runner{Servers: servers, Phased: f, Approvals: signer.client(), Clock: signer.clock,
 			SyncSleep: func(ctx context.Context, d time.Duration) error { signer.clock.Advance(d); return ctx.Err() }},
@@ -523,11 +529,22 @@ func (f *enrollFleet) register(h fleetHost) {
 	f.shows[h.host] = h.shows
 }
 
-func (f *enrollFleet) RunPhasedTo(_ context.Context, host, _ string, _ int, wire string, stdin io.Reader, guard func() error, out, _ io.Writer) (int, error) {
+func (f *enrollFleet) RunPhasedTo(_ context.Context, host, _ string, _ int, wire string, stdin io.Reader, guard func() error, out, errOut io.Writer) (int, error) {
 	f.mu.Lock()
-	show := f.shows[host]
+	show, gate := f.shows[host], f.gates[host]
 	f.reads++
 	f.mu.Unlock()
+	if show != nil && stdin == nil && guard == nil && (gate != nil && wire != sigwire.HostKeysCommand || wire == keyset.StatusVerb) {
+		if gate == nil {
+			if _, exit, err := show(); err != nil {
+				return exit, err
+			}
+			gate = leaseState("off")
+		}
+		text, exit, err := gate(wire, errOut)
+		_, _ = io.WriteString(out, text)
+		return exit, err
+	}
 	if wire != sigwire.HostKeysCommand || stdin != nil || guard != nil || show == nil {
 		f.t.Errorf("sent %q to %s, stdin %v", wire, host, stdin != nil)
 		return -1, errors.New("unexpected")
@@ -535,6 +552,16 @@ func (f *enrollFleet) RunPhasedTo(_ context.Context, host, _ string, _ int, wire
 	text, exit, err := show()
 	_, _ = io.WriteString(out, text)
 	return exit, err
+}
+
+// leaseState is a v0.4 gate that has the lease in this state and takes any read.
+func leaseState(state string) gateFunc {
+	return func(wire string, _ io.Writer) (string, int, error) {
+		if wire == keyset.StatusVerb {
+			return `{"format":"absent","lease":{"state":"` + state + `","keys":[]}}` + "\n", 0, nil
+		}
+		return "", 0, nil
+	}
 }
 
 // run gives the exit code and what was printed since the last run.

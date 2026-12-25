@@ -5,12 +5,12 @@
 2. Today it can read for as long as its key line stays on the server, whatever the signer says.
 3. **How:** each read carries a signed pass (a "lease"), good for 15 minutes on one server account. The gate checks it on every
    command. Your signer hands passes out by itself, without a tap, as long as the machine is allowed.
-4. **Plain ssh without the MCP still works:** `ssh ... deploy@web-1 "$(sshgate lease web-1 'df -h')"`.
+4. **Plain ssh without the MCP still works:** `ssh web-1 "$(sshgate lease web-1 'df -h')"`, after one block in `~/.ssh/config`.
 5. **Day to day you do nothing extra.** But when the signer is down, reads stop: after up to 15 minutes for a session that was
    just reading, at once for a new session and for plain ssh.
 6. One read can run for at most 15 minutes (`journalctl -f` then ends). Longer jobs need an approved write.
-7. **You must do, once per server:** `sshgate servers lease on web-1` and one tap. A read-only server costs more: one tap if it isn't
-   on the signer's list yet, and up to two lines that you paste over your own login (new gate, lease key).
+7. **You must do, once per server:** `sshgate servers lease on web-1` and one tap. For a read-only server, one line that you paste
+   over your own login instead. Its gate must be v0.4 and the server on the signer's list first.
 8. **To cut a machine off:** hosted signer: revoke it on the clients page, as today. Local signer: `/live`, "Stop reads".
 9. **If the signer is lost:** your own SSH login never needs a lease. `rm ~/.sshgate-gate/lease.pub` ends the demand.
 10. Size: about 895 lines of code without tests, no new service, no new database table. Which servers get it: §12.
@@ -73,13 +73,20 @@ Payload: `{"v":1,"host":"SHA256:...","user":"deploy","by":"laptop","pub":"...","
 |---|---|
 | MCP, and the executor's read steps | The SSH client adds the prefix. The agent sees nothing. |
 | `sshgate` CLI | The same client. Almost everything that it sends is a probe, which needs no lease (§6). |
-| `sshgate xfer-status` | Today it runs `ls` over an SSH path of its own (`src/mcp/tools/provision.go:1095`). It moves to the shared client, and a refusal prints `unknown`, not `no`. |
+| `sshgate xfer-status` | Today it runs `ls` over an SSH path of its own (`src/mcp/tools/provision.go:1095`). It moves to the shared client. Without a listing, also after a refusal, it prints `unknown`, not `no`. |
 | Transfers, update, revoke, key set change | Signed. No lease. |
-| Plain ssh | `ssh -i ~/.config/sshgate/ssh/sshgate_ed25519 deploy@web-1 "$(sshgate lease web-1 'df -h')"` |
+| Plain ssh | `ssh web-1 "$(sshgate lease web-1 'df -h')"` |
 
 `sshgate lease <server> '<command>'` prints the whole line to send. If it gets no lease it prints the command alone, says why on
 stderr and exits 1; the gate then refuses with its own text. (Printing nothing would be worse: an empty command answers
-`SSHGATE_OK`.) It needs the `sshgate` program and a signer that this machine may ask: the local daemon, or a daemon that
+`SSHGATE_OK`.) A command that needs no lease is printed alone too, with exit 0 and without asking the signer. Line breaks at the
+command's end are dropped, as `$(...)` drops them and the lease is for the exact line.
+- **For plain ssh the user sets up one block per server** in `~/.ssh/config`: address, account, SSHGate's key, `IdentitiesOnly yes`.
+  Without that word ssh may log in with another key, past the gate. So `ssh web-1` alone must answer `SSHGATE_OK` first. The usage
+  text of `sshgate lease` says both; the gate's refusal sends agents there.
+- **A refusal is told in words,** with "tell the user" at the end, and never with a line that an agent could paste.
+
+It needs the `sshgate` program and a signer that this machine may ask: the local daemon, or a daemon that
 forwards with the machine's hosted key.
 
 **In the gate:** the prefix is cut off right after the command is read (`main.go:194`), before the empty probe and the log. The rest
@@ -111,22 +118,28 @@ rotation ceremony would have to learn roles (`docs/plans/v0.4/key-rotation-plan.
 reserved and unused.
 
 **Putting the key there needs no new gate command.** It is one shell line, for the classifier a write (measured):
-- on: `umask 022; echo <hex key> > ~/.sshgate-gate/lease.pub` (`>>` adds a second key), off: `rm -f ~/.sshgate-gate/lease.pub`
-- For pasting, the path is `~deploy/.sshgate-gate/...`, so the line works as `deploy` and as root.
+- on: `umask 022; set -C; test ! -e F && rm -f F.new && echo <hex key> > F.new && mv -fT F.new F`, where F is `~/.sshgate-gate/lease.pub`. The file
+  is always written whole and moved into place. `--add` writes the new key and then the keys that F has. With `set -C` the shell
+  makes a new file, so it has the mode of the umask. `test` is there only if the gate said "off": the file of a second laptop that
+  came meanwhile is not replaced.
+- off: `rm -f ~/.sshgate-gate/lease.pub`
+- For pasting, the same line stands inside `sh -c '...'`. It is run as the account, never as root: the account owns the folder, and
+  a link in it would lead root elsewhere. For a login as root the message says `su -s /bin/sh deploy` first.
 
 **Order for one server, `sshgate servers lease on web-1`:**
-1. Ask the gate for its state. Older than v0.4: stop. For a writable server: "update the gate first" (`update_gate`). A read-only
-   server can't do that (`src/mcp/tools/update_gate.go:80`), so it prints a line for your own login that copies the staged gate
-   to `gate.new` and moves it over `gate`. Stop also if the account name in the answer isn't the registered one.
+1. Ask the gate for its state. Older than v0.4: stop and say how to update the gate. Stop also if the account name in the answer
+   isn't the registered one.
 2. Ask the signer for one lease for this server. The answer brings the public key. Not on the list: stop with the enroll command.
    Nothing has changed yet.
-3. Say: "Every machine and session that reads web-1 must run v0.4 and use this signer. Restart them first; older ones lose their
-   reads now."
+3. Say: "From now on web-1 answers reads only from machines that run SSHGate v0.4 and use a signer that it accepts: this one.
+   Restart SSHGate on them first. All others lose their reads."
 4. Writable: the line above, for approval (one tap), with the runner that the MCP uses (`src/mcp/tools/run.go:452`). Read-only:
    print the line to paste, and wait for Enter.
-5. Do one read with a lease. If it is refused, say why (for example the server's clock) and offer `off`.
+5. Ask the gate for its state again. If it has the key, do one read with a lease. If anything is wrong, say why (for example the
+   server's clock) and offer `off`.
 
-If another signer's key is there already, it stops and offers `--add` or `--replace`.
+If this signer's key is there already, it does only the read. If only another signer's key is there, it stops and offers `--add` or
+`--replace`. `--add` stops at a fifth key. A damaged file needs `--replace`.
 
 **Nobody can be locked out:** signed writes, the probes, the host key read and the admin's own login never need a lease. So a wrong
 key on a writable server is one more tap, and on a read-only server one more pasted line.
@@ -147,10 +160,13 @@ Opt-in per server. It can't be the default: a read-only installation may have no
 
 - `SSHGATE_KEYSET_STATUS` gets one more field: `"lease":{"state":"off|on|damaged","keys":["<key id>"]}`. Clients ignore unknown
   fields there (`src/mcp/tools/keyset_ceremony.go:360`).
-- `sshgate servers check` already asks every server for this status. It gets one more word per server: off, on, damaged, or **on
-  with a key that is not this signer's**. It no longer skips read-only servers (`src/mcp/tools/server_enroll.go:967`). Where the
-  lease is on, it also does one leased read.
-- `sshgate servers lease off web-1`: an approved write, or the line to paste.
+- `sshgate servers check` already asks every server for this status. Under each server it gets one more line: off, on, damaged, or **on
+  with a key that is not this signer's**. It no longer skips read-only servers. Where the lease is on, it also does one leased read
+  and says why that failed. A gate from before the lease counts as off, no usable answer as `unknown`. The exit code is 1 if the
+  lease is damaged or unknown, or the read failed.
+- `sshgate servers lease off web-1`: an approved write. If that fails, the server is read-only or its gate gives no usable answer:
+  the line to paste.
+- For the person at the terminal only: no MCP tool, and no text for an agent names it as something to run.
 - `sshgate add` ends with one line that says how to turn it on. It does not turn it on.
 - A gate update keeps the file. An update to a gate that doesn't know leases is refused while `lease.pub` exists, also a damaged
   one, like the guard for the key set (`src/gate/cmd/sshgate-gate/update.go:182`). The new marker is
@@ -232,7 +248,7 @@ else is live (today `/live` ends early there, `src/signer/backend/telegram_v2_co
 `/revoke <handle>` and `/deny_all` stay what they are: approvals only.
 
 **After a theft, also remove the machine's key line,** by an approved write or your own login. New key lines get the machine's
-name as their comment; today they have none (`src/mcp/tools/authorizedkeys.go:85`). For old lines: `sshgate pubkey` on each
+host name as their comment (letters, digits and `._-`, at most 64); before they had none (`src/mcp/tools/authorizedkeys.go`). For old lines: `sshgate pubkey` on each
 machine that you still have; the line that is left over is the stolen one.
 
 ## 8. Clocks (question 7)
@@ -276,7 +292,7 @@ say "this server", because they are also stored as the annotation of a batch ste
 
 | Cause | Text |
 |---|---|
-| Signer unreachable | This server wants one for each read, and the signer does not answer. Writes are off too. |
+| Signer unreachable | The signer does not answer. Writes are off too. |
 | Login not allowed at the signer's socket | This login may not use the signer's socket: the user must add it to the group sshgatesigner. |
 | Signer too old | The signer is too old to give one and must be updated. |
 | Machine revoked | The signer no longer accepts this machine. (Needs one mapping: today a forwarding daemon turns that answer into "unavailable", `daemon_approvals.go:703`. For this request it becomes `not_found`.) |
@@ -341,10 +357,10 @@ The numbers are estimates. If a lane goes a third over its number, stop and ask 
   refusal drops the lease; with the signer down `ping` and `status` make no lease request; a refused batch step stops the batch
   before its write; an exec that sshd rejects is "not started" and its error has no prefix.
 - **F:** stdout holds only the line; no lease: the plain command and exit 1; `on` stops before any change for each reason in §4;
-  the pasted lines work as the account and as root; `xfer-status` says `unknown` when refused.
+  the pasted lines work as the account; `xfer-status` says `unknown` when refused.
 - **G, with real sshd:** plain ssh with and without a lease; hosted revoke, then refused after another machine's read, and after `exp`
   when nobody else reads (the test shortens the lease, not the clock); **a seen line repeats its own command and nothing else**;
-  signer lost, then `rm lease.pub`; an old client's text; v0.3 gate unchanged; a read-only server from v0.3 to lease on.
+  signer lost, then `rm lease.pub`; an old client's text; v0.3 gate unchanged; `on` for a read-only server.
 - **Deliberate faults that a test must catch:** skip the check on the read-only path, on the envelope, for the account, the host,
   `exp`, the 900 seconds, the holder's signature, the cut; treat a damaged file as absent; no end at `exp`; ignore "stopped".
 

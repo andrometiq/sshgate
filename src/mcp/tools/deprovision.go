@@ -85,7 +85,7 @@ func RevokeGuide(in RevokeGuideInput) string {
 
 	// STEP 1 — precise remote strip.
 	fmt.Fprintf(&b, "STEP 1 — on %s, over your admin access, remove SSHGate's dedicated key.\n", in.Host)
-	fmt.Fprintf(&b, "SSHGate's access is exactly this one line in %s:\n\n", authKeys)
+	fmt.Fprintf(&b, "SSHGate's access is exactly this one line in %s (it can end with a machine's name):\n\n", authKeys)
 	fmt.Fprintf(&b, "    %s\n\n", forcedLine)
 	fmt.Fprintf(&b, "Match it by SSHGate's dedicated key blob below — unique to this key — never by a\n")
 	fmt.Fprintf(&b, "loose \"sshgate\" word/comment match: matching on text could strip an unrelated line\n")

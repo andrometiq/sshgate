@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"os"
 	"strings"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -42,7 +44,8 @@ const commandForcingFmt = `restrict,command="%s",no-pty,no-port-forwarding,no-X1
 //  1. Removing any existing line whose key bytes match pubkey
 //     (regardless of options or comment — idempotent re-add).
 //  2. Appending a single line with the command="..." forcing prefix
-//     followed by the OpenSSH-formatted pubkey.
+//     followed by the OpenSSH-formatted pubkey and the name of the machine
+//     that holds its private half, so a person can tell the lines apart.
 //
 // Other lines (comments, blank lines, unrelated keys) are preserved
 // verbatim and in order. The returned buffer always ends with a
@@ -51,8 +54,8 @@ const commandForcingFmt = `restrict,command="%s",no-pty,no-port-forwarding,no-X1
 // commandPath is the remote path to the gate binary (e.g.
 // "~/.sshgate-gate/gate"). It is embedded verbatim into the
 // command="..." field; callers MUST keep it free of shell
-// metacharacters and double-quotes.
-func rewriteAuthorizedKeys(existing []byte, pubkey ssh.PublicKey, commandPath string) ([]byte, error) {
+// metacharacters and double-quotes. machine can be any text.
+func rewriteAuthorizedKeys(existing []byte, pubkey ssh.PublicKey, commandPath, machine string) ([]byte, error) {
 	if pubkey == nil {
 		return nil, fmt.Errorf("rewriteAuthorizedKeys: pubkey is nil")
 	}
@@ -85,8 +88,29 @@ func rewriteAuthorizedKeys(existing []byte, pubkey ssh.PublicKey, commandPath st
 	pubLine := bytes.TrimRight(ssh.MarshalAuthorizedKey(pubkey), "\n")
 	fmt.Fprintf(&out, commandForcingFmt, commandPath)
 	out.Write(pubLine)
+	if machine = keyComment(machine); machine != "" {
+		out.WriteString(" " + machine)
+	}
 	out.WriteByte('\n')
 	return out.Bytes(), nil
+}
+
+// machineName is this machine's own name, or "".
+func machineName() string {
+	name, _ := os.Hostname()
+	return name
+}
+
+// keyComment makes one safe word of a machine name: a line break in it would
+// start another authorized_keys entry.
+func keyComment(machine string) string {
+	word := strings.Map(func(r rune) rune {
+		if r < 0x80 && (unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("._-", r)) {
+			return r
+		}
+		return '_'
+	}, machine)
+	return word[:min(len(word), 64)]
 }
 
 // lineMatchesKey reports whether line contains an authorized_keys

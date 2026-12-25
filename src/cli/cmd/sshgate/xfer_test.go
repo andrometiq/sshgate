@@ -6,14 +6,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
+	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/registry"
 	"github.com/karthikeyan5/sshgate/src/mcp/sign"
+	"github.com/karthikeyan5/sshgate/src/mcp/ssh"
 	"github.com/karthikeyan5/sshgate/src/mcp/tools"
 	"github.com/karthikeyan5/sshgate/src/xfer"
 )
@@ -231,8 +234,8 @@ func TestXferStatus_RendersTierAndFingerprint(t *testing.T) {
 	origProbe := xferKeysOnHost
 	t.Cleanup(func() { xferKeysOnHost = origProbe })
 	var probedTier1 bool
-	xferKeysOnHost = func(_ context.Context, cfg tools.ProvisionConfig, alias string) (bool, bool) {
-		if alias == "edge" {
+	xferKeysOnHost = func(_ context.Context, phased jobplan.PhasedRunner, server registry.Entry) (bool, bool) {
+		if server.Host == "h2" {
 			probedTier1 = true
 		}
 		return true, true
@@ -254,6 +257,24 @@ func TestXferStatus_RendersTierAndFingerprint(t *testing.T) {
 	}
 	if !strings.Contains(out, "yes") {
 		t.Errorf("status output missing keys-on-host=yes for the probed tier-2 server:\n%s", out)
+	}
+}
+
+// A refused read says nothing about the keys. The question goes over the client
+// that asks the signer for leases.
+func TestXferStatus_UnknownWhenRefused(t *testing.T) {
+	seedConfigRoot(t, map[string]registry.Entry{"prod": {Host: "h", Port: 22, User: "u", AddedAt: time.Now(), Fingerprint: "SHA256:prodfp"}})
+	probe := xferKeysOnHost
+	t.Cleanup(func() { xferKeysOnHost = probe })
+	xferKeysOnHost = func(_ context.Context, phased jobplan.PhasedRunner, _ registry.Entry) (bool, bool) {
+		if client, ok := phased.(*ssh.Client); !ok || client.Lease == nil {
+			t.Errorf("asked over %+v", phased)
+		}
+		return false, false
+	}
+	out := captureStdout(t, func() { run([]string{"xfer-status", "prod"}) })
+	if !regexp.MustCompile(`(?m)^prod +tier-2 +unknown +SHA256:prodfp$`).MatchString(out) {
+		t.Errorf("printed:\n%s", out)
 	}
 }
 

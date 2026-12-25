@@ -1087,6 +1087,9 @@ func TestProvisionPreserveRepairPin(t *testing.T) {
 		if hasPlainLineForKey(au, pub) || !hasRestrictedEntryForKey(au, pub, remoteGateBin) || !strings.Contains(string(au), "# keep-comment") {
 			t.Fatalf("authorized_keys mismatch: %q", au)
 		}
+		if !strings.Contains(string(au), " "+keyComment(machineName())+"\n") {
+			t.Errorf("the key line doesn't end with this machine's name: %q", au)
+		}
 	})
 
 	t.Run("corrupt or world-writable gate.pub refused without mutation", func(t *testing.T) {
