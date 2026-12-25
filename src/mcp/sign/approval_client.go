@@ -184,7 +184,8 @@ func (c *ApprovalClient) ReadLease(ctx context.Context, account, fingerprint, pu
 // Ask asks for one signature on a server that the signer's list names. Wait and
 // Claim go on with ask.RequestID; sending the same ask again is the same request.
 // A signer that is too old is approvalwire.ErrSignerIncompatible, as for
-// SigningKeys; approvalplan.ParseRefusal finds the name of another refusal in its
+// SigningKeys. not_found means that the signer doesn't accept this account or
+// machine; approvalplan.ParseRefusal finds the name of another refusal in its
 // message.
 func (c *ApprovalClient) Ask(ctx context.Context, ask approvalwire.Ask) (approvalplan.AskState, error) {
 	req := approvalwire.AskRequest{ApprovalProto: approvalwire.Proto, Kind: approvalwire.KindAsk, Ask: ask}

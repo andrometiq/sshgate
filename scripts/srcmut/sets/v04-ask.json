@@ -259,6 +259,25 @@
     ]
   },
   {
+    "id": "P-ASK-FORWARD",
+    "name": "ask-revoked-machine-looks-like-a-signer-that-is-down",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon_approvals.go",
+    "old": "[]string{aw.KindReadLease, aw.KindAsk, aw.KindCancelAsk}",
+    "new": "[]string{aw.KindReadLease}",
+    "red": [
+      {
+        "test": "TestAskThroughAForwarder/ask/revoked",
+        "markers": [
+          "revoked-looks-like-down"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskThroughAForwarder/ask/answered"
+    ]
+  },
+  {
     "id": "P-ASK-CLIENT",
     "name": "ask-answer-of-another-request",
     "package": "./src/mcp/sign",

@@ -34,6 +34,7 @@ func TestAskThroughAForwarder(t *testing.T) {
 			"answered":      {http.StatusOK, answer, ""},
 			"older server":  {http.StatusNotFound, approvalFixture(t, "hosted/response-not-found.json"), notFound},
 			"before v2":     {http.StatusNotFound, []byte(`{"error":"not found"}`), ap.CodeSignerIncompatible},
+			"revoked":       {http.StatusUnauthorized, []byte(`{"error":"unauthorized"}`), ap.CodeNotFound},
 			"server down":   {http.StatusBadGateway, []byte("bad gateway"), ap.CodeLifecycleUnavailable},
 			"another shape": {http.StatusOK, []byte(`{"approval_proto":1,"ok":true}`), ap.CodeLifecycleUnavailable},
 		} {
@@ -51,6 +52,9 @@ func TestAskThroughAForwarder(t *testing.T) {
 					_, _ = w.Write(bytes.TrimSpace(c.body))
 				}))
 				got := hostedFrame(t, service, &PeerCredentials{UID: 1234}, frame)
+				if name == "revoked" && !strings.Contains(string(got), string(ap.CodeNotFound)) {
+					t.Fatalf("MUTATION-EFFECT revoked-looks-like-down\n%s", got)
+				}
 				approvalResponse(t, k.kind, got, c.code)
 				if want := "POST " + aw.HostedRoot + k.path + " local-uid:1234"; len(sent) != 1 || sent[0] != want {
 					t.Fatalf("MUTATION-EFFECT forwarded-ask-loses-its-login\nsent %q, want %q", sent, want)

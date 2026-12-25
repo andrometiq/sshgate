@@ -677,7 +677,7 @@ func (d *Daemon) handleApproval(ctx context.Context, conn io.ReadWriter, line []
 			err = &ap.CodeError{Code: ap.CodeNotFound}
 		case caller.runtime.config.Forwarder != nil:
 			response, err = caller.runtime.forward(ctx, caller.principal, request)
-			if meta.Kind == aw.KindReadLease && errors.Is(err, aw.ErrCredentialRefused) {
+			if slices.Contains([]string{aw.KindReadLease, aw.KindAsk, aw.KindCancelAsk}, meta.Kind) && errors.Is(err, aw.ErrCredentialRefused) {
 				err = &ap.CodeError{Code: ap.CodeNotFound} // revoked, not a signer that is down
 			}
 		case meta.Kind == aw.KindSigningKeys: // needs no lifecycle engine
