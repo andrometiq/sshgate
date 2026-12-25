@@ -376,7 +376,8 @@ func runXferRotate(args []string) int {
 
 // runXferStatus implements `sshgate xfer-status [<alias>]`. It reports transfer
 // readiness where the OPERATOR looks (the CLI), honouring "no new MCP surface".
-// Per the P4 spec (MAJOR-1) it does NOT query the signer: it reports tier +
+// Per the P4 spec (MAJOR-1) it does NOT ask the signer about registration (its
+// read of the host may need a read lease from it): it reports tier +
 // fingerprint + a best-effort host key-presence probe, and states that
 // registration is confirmed at register time (re-run xfer-register to re-confirm).
 func runXferStatus(args []string) int {

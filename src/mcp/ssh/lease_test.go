@@ -475,7 +475,7 @@ func TestLeaseErrorTexts(t *testing.T) {
 		return fmt.Errorf("approval: %w", &approvalwire.WireError{Code: coded.Code, Message: err.Error()})
 	}
 	for want, err := range map[string]error{
-		"this server wants one for each read, and the signer does not answer. Writes are off too.":             errors.New("sign: signer unreachable"),
+		"the signer does not answer. Writes are off too.":             errors.New("sign: signer unreachable"),
 		"this login may not use the signer's socket: the user must add it to the group sshgatesigner.":         fmt.Errorf("x: %w", sign.ErrSignerPermission),
 		"the signer no longer accepts this machine.":                                                           wire(&approvalplan.CodeError{Code: approvalplan.CodeNotFound}),
 		"the user stopped reads at the signer.":                                                                wire(approvalplan.RefuseReadsStopped()),

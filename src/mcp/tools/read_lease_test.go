@@ -24,7 +24,7 @@ var leaseRefusals = map[string]struct {
 }{
 	"no lease": {
 		sshResponse{match: "cat /etc/hostname", exit: 0, err: gatessh.LeaseError(errors.New("down"))},
-		"no read lease: this server wants one for each read, and the signer does not answer. Writes are off too. " + gatessh.ReadLeaseAdvice},
+		"no read lease: the signer does not answer. Writes are off too. " + gatessh.ReadLeaseAdvice},
 	"gate refused": {
 		sshResponse{match: "cat /etc/hostname", exit: 77, stderr: gateLeaseLine + "\n",
 			err: &gatessh.PhasedError{Class: "failed_not_started", Phase: "lease", Detail: gatessh.NoReadLease + "the gate refused the read"}},

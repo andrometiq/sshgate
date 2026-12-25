@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/karthikeyan5/sshgate/src/mcp/sign"
 	"github.com/karthikeyan5/sshgate/src/mcp/ssh"
@@ -28,6 +29,7 @@ The user sets ssh up for it once, in ~/.ssh/config:
 
   Host web-1
       HostName 203.0.113.10
+      Port 22
       User deploy
       IdentityFile ~/.config/sshgate/ssh/sshgate_ed25519
       IdentitiesOnly yes
@@ -35,6 +37,9 @@ The user sets ssh up for it once, in ~/.ssh/config:
 First "ssh web-1" alone must answer SSHGATE_OK. If it does anything else, ssh
 does not reach the gate: stop, and tell the user.
 `
+
+// leaseWait is as long as the SSH client waits for a lease.
+const leaseWait = 3 * time.Second
 
 // runLease implements `sshgate lease <server> '<command>'`. Agents may run it: it
 // asks the signer for what the MCP server gets for each read, and changes nothing.
@@ -78,7 +83,7 @@ func leaseLine(server, command string) (string, error) {
 		return "", fmt.Errorf("%w. %s", err, ssh.ReadLeaseAdvice)
 	}
 	pub, holder, _ := ed25519.GenerateKey(nil) // crypto/rand never fails
-	answer, err := (&sign.ApprovalClient{SocketPath: signerSockPath()}).ReadLease(context.Background(), entry.User, entry.Fingerprint, hex.EncodeToString(pub))
+	answer, err := (&sign.ApprovalClient{SocketPath: signerSockPath(), CallTimeout: leaseWait}).ReadLease(context.Background(), entry.User, entry.Fingerprint, hex.EncodeToString(pub))
 	line := ""
 	if err == nil {
 		line, err = sigwire.BindLease(answer.Lease, holder, command)

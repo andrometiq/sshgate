@@ -167,3 +167,23 @@ func TestLeaseUsage(t *testing.T) {
 		}
 	}
 }
+
+// A signer that hangs holds up a read as long as in the SSH client, not 30 seconds.
+func TestLeaseSilentSigner(t *testing.T) {
+	seedLeaseServer(t)
+	socket := filepath.Join(t.TempDir(), "s")
+	t.Setenv("SSHGATE_SIGNER_SOCK", socket)
+	listener, err := net.Listen("unix", socket) // nobody accepts
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	start := time.Now()
+	stdout, stderr, exit := runForLease(t, "web-1", "df -h")
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if exit != 1 || stdout != "df -h\n" || !strings.Contains(stderr, "no read lease: the signer does not answer.") {
+		t.Errorf("exit %d, stdout %q, stderr %q", exit, stdout, stderr)
+	}
+}
