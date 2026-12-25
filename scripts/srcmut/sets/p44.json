@@ -202,7 +202,7 @@
       {
         "test": "TestSrcmutM/M-REVEAL-NET-DENY",
         "markers": [
-          "combined-net"
+          "combined-net", "combined-reveal"
         ]
       }
     ],
