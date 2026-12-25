@@ -68,8 +68,9 @@ are one parser in `shell.go` since 2026-12.
   count: a repository or home folder whose configuration runs a command (`git`
   text filters, `~/.curlrc`, `~/.wgetrc`). So does a charset like GBK as the
   server's own locale, where a program can read a script otherwise than the
-  classifier does. On a jailed host such a command is still confined
-  by the jail.
+  classifier does. And `curl -L` before 7.65.2 follows a redirect to nearly
+  every URL scheme, not only to web pages. On a jailed host such a command is
+  still confined by the jail.
 - The gate does not filter the environment that sshd passes in; the install
   guide now covers `AcceptEnv` (MINOR-5).
 - The full list of what the jail does not cover is in

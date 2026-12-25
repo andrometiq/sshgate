@@ -636,6 +636,8 @@ func TestHarden5_Reasons(t *testing.T) {
 		{"$HOME/run a", "unknown-head", "`$HOME/run`"},
 		{"ls; htop", "unknown-head", "`htop`"},
 		{"echo a > f", "redirect", "redirect"},
+		{"wc -l < $f", "redirect", "plain path"},
+		{"printf '\u2713\\n'", "syntax", "not ASCII"},
 		{"echo $(ls)", "substitution", "substitution"},
 	}
 	for _, c := range cases {
@@ -688,8 +690,11 @@ func TestHarden5_Review(t *testing.T) {
 		"curl -H @$PWD/dev/stdin http://a.example",
 		"echo \x81\\\ntouch x",
 		"git tag -n5 -n-1 NEW",
+		"git tag -n -n-1 NEW",
+		"git tag -in5 -in-1 NEW HEAD",
 		"git tag -n4294967295 NEW",
 		"curl -H @- http://a.example",
+		"curl -H @/dev/fd/0 http://a.example",
 		"curl --proxy-header @/dev/stdin http://a.example",
 	})
 	checkKinds(t, KindRead, []string{
@@ -707,6 +712,9 @@ func TestHarden5_Review(t *testing.T) {
 		"KUBECONFIG=/etc/kubernetes/admin.conf kubectl get nodes",
 		"KUBECONFIG=$HOME/.kube/config kubectl get nodes",
 		"KUBECONFIG=~/.kube/config kubectl get nodes",
+		"systemctl is-system-running --wait",
+		"curl -x '' http://a.example",
+		"curl -H @headers http://a.example",
 		"KUBECONFIG=/home/$USER/.kube/config kubectl get nodes",
 		"wc -l <./a.log",
 		"find ~ -name a",
