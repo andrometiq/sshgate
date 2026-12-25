@@ -234,7 +234,7 @@ func TestPolicyAdmissionUnsafeHeadMappingPassesNoReview(t *testing.T) {
 
 func testPolicyAdmission(t testing.TB, keyID, requestID, expectedHead string, bootstrap bool, revision uint64) PolicyAdmissionInput {
 	t.Helper()
-	identity, err := policy.NewShellExactIdentity([]byte("echo --token=the-review"))
+	identity, err := policy.NewShellExactIdentity([]byte("echo --password=the-review"))
 	if err != nil {
 		t.Fatal(err)
 	}

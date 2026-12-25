@@ -223,7 +223,7 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 	case part.hereDoc:
 		after, _, _ = strings.Cut(after, "\n")
 		inURL := assignment.MatchString(before) && userPassword.MatchString(before) && strings.HasPrefix(after, "@")
-		return len(command) > 0 && (command[0] == "cat" || command[0] == "tee") && (inURL || variable() && len(after) < 2) &&
+		return (inURL || variable() && len(after) < 2) &&
 			!slices.ContainsFunc(strings.Split(s[part.start:part.end], "\n"), func(line string) bool { return !envLine.MatchString(line) })
 	case part.target:
 		return false

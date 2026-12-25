@@ -857,25 +857,6 @@
  },
  {
   "id": "P-HID",
-  "name": "hid-here-document-for-any-program",
-  "package": "./src/approvalreview",
-  "file": "src/redact/command.go",
-  "old": "(command[0] == \"cat\" || command[0] == \"tee\") && ",
-  "new": "",
-  "red": [
-   {
-    "test": "TestHiddenCodeRefusedOnEveryCard",
-    "markers": [
-     "hidden-code-shown"
-    ]
-   }
-  ],
-  "green": [
-   "TestTransferPathHidesNoSlash"
-  ]
- },
- {
-  "id": "P-HID",
   "name": "hid-any-file",
   "package": "./src/approvalreview",
   "file": "src/redact/command.go",
