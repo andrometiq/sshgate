@@ -403,9 +403,11 @@ func dockerRule(args []string) Kind {
 		for _, o := range found {
 			// Compose clones a file that is a URL (with a colon) or begins with the
 			// name of a host (github.com/a/b).
-			if o.name == "f" || o.name == "file" {
-				dir, _, sub := strings.Cut(o.value, "/")
-				ok = ok && !strings.ContainsAny(o.value, ":#") && !isFedPath(o.value) && (!sub || dir == "." || !strings.Contains(dir, "."))
+			// An env file can name the compose file.
+			if o.name == "f" || o.name == "file" || o.name == "env-file" {
+				file := strings.TrimPrefix(o.value, "=") // -f=FILE
+				dir, _, sub := strings.Cut(file, "/")
+				ok = ok && !strings.ContainsAny(file, ":#") && !isFedPath(file) && (!sub || dir == "." || !strings.Contains(dir, "."))
 			}
 		}
 		verb := subcommand(verbs, ok)
