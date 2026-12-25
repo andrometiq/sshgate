@@ -1099,6 +1099,13 @@ test('the closing comes after everything of the model, as text', async () => {
   // A plan without a closing gets no empty heading.
   assert.ok(!(await page('request.js', detail())).nodes.get('integrity').textContent.includes('From the signer'));
 });
+test('the verdict and its places come before the words of the model', async () => {
+  const review = {requester: 'client', items: [], assist: {state: 'ready', verdict: ["Reason and commands DON'T MATCH: see command 2.", 'It did not see the hidden parts.'],
+    where: ['│ Command 2: <b>wget</b>\n│ Downloads a program.', 'The AI names no exact place.\n│ Another one.'], summary: 'model summary'}};
+  const lines = (await page('request.js', detail({review}))).nodes.get('integrity').children[0].children.map((n) => n.textContent);
+  assert.deepEqual(lines.slice(lines.indexOf('AI advice (written by a model; it can be wrong)') + 1), ['ready', "Reason and commands DON'T MATCH: see command 2.", 'It did not see the hidden parts.',
+    'Where:', '│ Command 2: <b>wget</b>', '│ Downloads a program.', 'The AI names no exact place.', '│ Another one.', 'Summary: model summary'], 'MUTATION-EFFECT places-not-on-the-page');
+});
 test('a vote on an enrollment shows its outcome, never the approval alone', async () => {
   for (const [enrollment, message, kind] of [
     [{state: 'applied', at: '2026-01-01T00:00:00Z'}, /list was changed/, 'ok'],

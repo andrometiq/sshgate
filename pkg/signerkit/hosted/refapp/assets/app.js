@@ -394,10 +394,17 @@ function renderV2Review(row) {
     block.appendChild(command);
   }
   const assist = view.assist || {};
-  block.appendChild(el('h2', {text: 'AI advisory'}));
-  for (const line of [assist.state, assist.alignment, assist.summary, assist.reason]) {
+  block.appendChild(el('h2', {text: 'AI advice (written by a model; it can be wrong)'}));
+  for (const line of [assist.state, ...(assist.verdict || [])]) {
     if (line) block.appendChild(el('p', {text: line}));
   }
+  // A place is one or two lines; those of the model start with a bar.
+  if ((assist.where || []).length) block.appendChild(el('p', {text: 'Where:'}));
+  for (const place of assist.where || []) {
+    for (const line of place.split('\n')) block.appendChild(el('p', {text: line}));
+  }
+  if (assist.summary) block.appendChild(el('p', {text: 'Summary: ' + assist.summary}));
+  if (assist.reason) block.appendChild(el('p', {text: 'Reason: ' + assist.reason}));
   for (const concern of assist.concerns || []) block.appendChild(el('p', {text: 'Concern: ' + concern}));
   for (const effect of assist.effects || []) block.appendChild(el('p', {text: 'Effect: ' + effect}));
   // Last, under its own heading: these are the signer's words, not the model's.
