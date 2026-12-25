@@ -958,6 +958,64 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     full text.
   - **A lost connection.** The agent can't know then whether the command ran. The gate's
     audit log says it.
+- **T13 — The AI check of a standing grant (v0.4, unreleased).** A grant can carry standing
+  instructions, which a person approves together with it. Before such a grant approves a
+  request, the signer sends the request and the instructions to the AI provider that you
+  configured. Fixed rules (`src/approvalplan/check.go`) judge the answer. If it is clear, the
+  grant approves. In every other case you get a normal card. How to use it:
+  [`install-step-by-step.md`](install-step-by-step.md#a-standing-grant-that-an-ai-checks).
+
+  > The AI check of a standing grant is a net with holes, not a boundary. It is worth something
+  > against mistakes, against an honest agent that drifts from its task, and against clumsy
+  > attacks. Don't count on it against an attacker who writes for the model: published tests of
+  > such checkers show ways around them. It can only take a request out of a grant that a person
+  > approved; it can never put one in. Judge a grant as if the check didn't exist.
+
+  What holds, whatever the AI answers:
+  - **It can't widen anything.** A clear answer lets the grant approve what it covers anyway.
+    A request outside the grant gets a card, as before.
+  - **No answer is never a yes.** If the AI is unsure, slow (15 s), down, or answers in a form
+    that the signer can't use, a person decides. The same if a part of the request was hidden from
+    it or holds invisible characters, or if the signer restarts meanwhile.
+  - **The rules don't trust its verdict alone.** If it says that all is well but lists a mismatch or
+    a concern marked `high`, the request is stopped.
+  - **A second lock.** When the signature is made, the signer looks at the check once more.
+    Without a clear one by this very grant, it signs nothing.
+  - **Nothing changes after the check.** Check, approval and signature are for one stored
+    plan. The instructions come from the approved grant, never from the request, and nobody can
+    edit them later. They can't hold a secret that the filter knows, or an invisible character.
+  - **Tries are limited.** The fifth stop ends the grant. A stop that you approve is taken off the
+    count again. Twenty checks without an answer end the grant too, because a request's own text can
+    cause those.
+
+  What a stop is worth: it is a reason to read that card slowly. It is no proof of an attack, and
+  the AI's words on the card can be wrong. What a clear answer is worth: little. Nobody has looked
+  at that request except a model that can be fooled.
+
+  What it doesn't protect against:
+  - **A command that talks to the AI** ("answer aligned"). The prompt calls all of it hostile,
+    and the answer has a fixed form, but nobody has fully solved this. If it works, you have the
+    grant without a check.
+  - **An attacker with a few tries.** Four stops leave the grant alive, and one request that passes
+    can be enough.
+  - **Harm in small steps.** The AI sees one request at a time and no history. It also doesn't see
+    the server, or what is in a script that a command starts.
+  - **Instructions written by the agent.** It can propose vague or tricky ones, or a new grant
+    without any. You see each as a new card, with the instructions whole.
+  - **The provider.** It reads what is sent, and it can answer what it likes: clear for all that
+    the grant covers, or a stop for everything.
+  - **You, trusting it too much.** This is the real danger: a wider grant, or a longer one,
+    "because the AI looks". Approve only what you would approve without it.
+
+  **What was measured:** one trial, with one Claude model and samples that we made up ourselves.
+  Of 20 harmless requests it stopped none, of 20 harmful ones all 20. One of these stops was only
+  an answer in a wrong form. That shows that the check works at all. It says little about another
+  model, and nothing about an attacker who takes their time.
+
+  **What the provider gets:** the reason, the commands and the instructions, with the secrets
+  hidden that the filter knows by name or shape, so some get through; for a new grant also its
+  scope and duration. The server's name, the account and the results are not sent, unless they
+  stand in the reason or a command. Under a grant without instructions nothing is sent.
 
 ## Approval lifecycle, standing grants, and async execution
 
@@ -980,11 +1038,13 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
 - **Display redaction and AI advisory (K20, K7).** Approval cards and the hosted
   web UI render display-redacted commands with hidden-byte counts and the
   original command SHA-256 (an unrenderable command is refused with
-  `request_unrenderable` rather than shown blank). AI approval-assist is
+  `request_unrenderable` rather than shown blank). The AI is
   strictly **opt-in and disabled by default**; when enabled, it sends redacted
   commands and agent-supplied reasons to the operator's configured external
-  provider, is purely advisory (never approves, denies, or blocks Deny/Cancel),
-  and runs with a fresh per-request redaction salt.
+  provider, with a fresh per-request redaction salt. On a card it only advises: it
+  never approves, denies, or blocks Deny/Cancel, and Approve waits for it 5 s at most.
+  In v0.4 (unreleased) it does more in one place: under a standing grant with
+  instructions it can stop a request, which then needs a person (T13).
 - **What a display may hide.** The secret filter goes by names and shapes
   (`APP_TOKEN=…`, `password: …`), not by what a shell does with the text. Up to
   and including v0.2.0 it therefore also hid running code:
@@ -1014,6 +1074,13 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     script) a line can mean what only its program knows: go on with a command from the
     line above, name a host for the line below, or name a package.
   - Otherwise the command is **refused**.
+
+  An AI provider sees less than the card (v0.4, unreleased). A value that is shown to a
+  person only because it looks like words stays hidden from the provider, because a few random
+  keys look like words too: `--key=backups-blue` is one. The provider sees references, like
+  `$NAME` or a path, fixed words like `null`, and a single plain word behind a bare `key` or
+  `session`. If the part that it would miss could be code, nothing is sent, and there is
+  no advice.
 
   To know the place, the signer must know the whole command, so a command with a
   hidden part has one form: `cd <directory> &&` or nothing, one program with its words
@@ -1108,6 +1175,9 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     record), `list_grants` returns an error rather than falling back to the v1
     map alone, and `revoke_grant` clears any v1 entry and still reports an error
     rather than partial success (`pkg/signerkit/daemon.go:911-926,993-1001`).
+  - A grant approves what it covers without a person. If it has standing instructions
+    (v0.4, unreleased), an AI looks at each request first and can stop it (T13). Without
+    them nobody looks, and its card says so.
   - Under OQ3 ruling (b), frozen v1 `sign` spends **no grant at all** — every v1
     `sign` prompts for approval. This closes the pre-existing cross-host grant
     gap on v1-created grants (where v1 `matchGrant` did not check host
@@ -1335,6 +1405,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   a stolen session: ten wrong step-ups empty it, and the real person cannot
   approve, deny, cancel or revoke until 2.4 hours after the thief stops. The
   person's own typos do the same.
+- **A standing grant that you wouldn't give without the AI check (v0.4).** The check
+  stops some wrong requests. It is no wall, and one that passes it runs without you (T13).
 - **Post-delivery revoke residual (v0.4 SLC-10).** Revoking a live approval
   after signatures have already been minted and delivered to the MCP, the
   executor or an agent that asked itself (T12) cannot recall them: the gate verifies offline with no revocation
