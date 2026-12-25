@@ -819,7 +819,7 @@ New tests may be added to these packages. Existing ones keep their bytes.
     `gate.VerifyKeyset`.
   - `tests/integration/slc_pickup_test.go:540,604`: `gate.Verify` becomes `gate.VerifyKeyset`.
   - `src/executor/cmd/sshgate-executor/main_linux_test.go:583`
-    (`TestMainRunsCommandAndRevokeJobsToFinal`): its fake gate checks the real signer's command
+    (`TestExecutorProcessRunsJobsToFinal`): its fake gate checks the real signer's command
     envelope with a raw-JSON `ed25519.Verify`. Command jobs are `MintAtPickup`
     (`jobplan/draft.go:152`), so from G9 the run leg is v2 and the check becomes
     `gate.VerifyKeyset`; the revoke leg stays v1.

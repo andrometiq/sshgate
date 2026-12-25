@@ -545,12 +545,12 @@ func waitSignerReportAccepted(t *testing.T, mem *lifecycle.MemStore, requestID s
 	}
 }
 
-// TestMainRunsCommandAndRevokeJobsToFinal builds the real sshgate-executor
+// TestExecutorProcessRunsJobsToFinal builds the real sshgate-executor
 // binary, runs it against a test signer socket and an in-process SSH server,
 // and drives one run job, one batch whose read gets no lease and one
 // revoke_server job to final, with every report accepted by the signer (C2i
 // acceptance).
-func TestMainRunsCommandAndRevokeJobsToFinal(t *testing.T) {
+func TestExecutorProcessRunsJobsToFinal(t *testing.T) {
 	t.Parallel()
 	bin := buildExecutorBinary(t)
 

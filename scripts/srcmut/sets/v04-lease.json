@@ -103,7 +103,7 @@
       }
     ],
     "green": [
-      "TestReadEndsWithItsLease/not_a_command_that_finished_in_time"
+      "TestLeasePubFile/absent"
     ]
   },
   {
@@ -367,7 +367,7 @@
   },
   {
     "id": "P-LEASE-SIGNER",
-    "name": "lease-lease-without-the-cut",
+    "name": "lease-left-without-the-cut",
     "package": "./pkg/signerkit/hosted",
     "file": "pkg/signerkit/read_lease.go",
     "old": "Cut: lastRevoke}",
@@ -476,7 +476,7 @@
       }
     ],
     "green": [
-      "TestLeaseNotNeeded"
+      "TestLeaseWaitEndsWithTheCaller"
     ]
   },
   {
@@ -495,7 +495,7 @@
       }
     ],
     "green": [
-      "TestLeaseHangingSigner"
+      "TestLeaseWaitEndsWithTheCaller"
     ]
   },
   {
@@ -507,14 +507,14 @@
     "new": "}",
     "red": [
       {
-        "test": "TestMainRunsCommandAndRevokeJobsToFinal",
+        "test": "TestExecutorProcessRunsJobsToFinal",
         "markers": [
           "executor-asks-for-no-lease"
         ]
       }
     ],
     "green": [
-      "TestMainRefusesInsecureSSHFiles"
+      "TestMainFailureExit"
     ]
   }
 ]
