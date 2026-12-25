@@ -508,6 +508,13 @@ func runContext(parent context.Context, args []string) int {
 		logf("load xfer registry: %v", err)
 		return 1
 	}
+	var readLeases *signerkit.ReadLeases
+	if cfg.Backend.Type != "hosted" { // there, the server hands them out
+		if readLeases, err = signerkit.OpenReadLeases(filepath.Dir(cfg.Paths.Key)); err != nil {
+			logf("%v", err)
+			return 1
+		}
+	}
 	policyJournalRoot, usedPolicyDefault := resolvePolicyJournalRoot(cfg)
 	if usedPolicyDefault {
 		logf("config paths.policy_journal omitted; using safe default %s", policyJournalRoot)
@@ -533,6 +540,7 @@ func runContext(parent context.Context, args []string) int {
 		Audit:             audit,
 		XferRegistry:      xferReg,
 		ServerList:        loadServerList(cfg, xferReg),
+		ReadLeases:        readLeases,
 		SigningKeyPath:    cfg.Paths.Key,
 		PolicyJournalRoot: policyJournalRoot,
 		RedactSalt:        redactSalt,
@@ -599,6 +607,7 @@ func runContext(parent context.Context, args []string) int {
 	}()
 	defer func() { stop(); <-metricsDone }()
 	if tb, ok := bk.(*backend.TelegramBackend); ok {
+		tb.ReadLeases = readLeases
 		if err := tb.Run(ctx); err != nil {
 			logf("start telegram polling: %v", err)
 			return 1

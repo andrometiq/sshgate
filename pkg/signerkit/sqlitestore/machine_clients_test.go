@@ -932,3 +932,81 @@ func TestMachineClientQueryPlans(t *testing.T) {
 		}
 	}
 }
+
+// A new key after a theft cuts read leases like a revoke. The key a client
+// starts with cuts nothing.
+func TestLastClientRevokeCountsNewKeys(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := clientDB(t)
+	last := func(now time.Time) int64 {
+		t.Helper()
+		at, err := db.LastClientRevoke(ctx, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	later := clientT0.Add(24 * time.Hour)
+	addClient(t, db, "laptop", "k1", "bob")
+	addClient(t, db, "desk", "k2", "bob")
+	importClient(t, db, "alice", "k3")
+	if at := last(later); at != 0 {
+		t.Errorf("new clients: %d; want 0", at)
+	}
+	rotated := clientT0.Add(time.Minute).Unix()
+	rotateClient(t, db, "laptop", "k4")
+	if at := last(later); at != rotated {
+		t.Errorf("MUTATION-EFFECT read-lease-cut: after a new key: %d; want %d", at, rotated)
+	}
+	if at := last(clientT0); at != 0 {
+		t.Errorf("a new key that lies ahead: %d; want 0", at)
+	}
+	revokeClient(t, db, "desk")
+	if at, want := last(later), clientT0.Add(time.Hour).Unix(); at != want {
+		t.Errorf("after a revoke: %d; want %d", at, want)
+	}
+	replaced := clientT0.Add(2 * time.Hour)
+	if _, err := db.ImportMachineClient(ctx, "alice", keySum("k5"), replaced); err != nil {
+		t.Fatal(err)
+	}
+	if at := last(later); at != replaced.Unix() {
+		t.Errorf("after a new key in the key file: %d; want %d", at, replaced.Unix())
+	}
+}
+
+// The client can still get leases while its revoke waits for the write lock, so
+// the revoke must carry the time after the wait.
+func TestRevokeAndRotateCountTheWaitForTheLock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, change := range map[string]func(*DB) error{
+		"revoke": func(db *DB) error { return db.RevokeMachineClient(ctx, "laptop", "root", clientT0, nil) },
+		"rotate": func(db *DB) error { return db.RotateMachineClient(ctx, "laptop", keySum("k2"), clientT0) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := clientDB(t)
+			if err := db.AddMachineClient(ctx, "laptop", keySum("k1"), "bob", clientT0.Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			other, err := db.BeginV2(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- change(db) }()
+			time.Sleep(2 * time.Second)
+			if err := other.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			at, err := db.LastClientRevoke(ctx, clientT0.Add(time.Hour))
+			if err != nil || at < clientT0.Unix()+1 {
+				t.Errorf("MUTATION-EFFECT read-lease-cut: at %d, %v; want at least 1 s after %d", at, err, clientT0.Unix())
+			}
+		})
+	}
+}

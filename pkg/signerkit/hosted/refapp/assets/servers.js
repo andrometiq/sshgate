@@ -30,16 +30,16 @@ function select(server) {
   updateRemoveControls();
 }
 
-// removalEffect says what a removal does. It ends nothing while names aren't
-// checked. Some signatures name no account: they are good for every account of a
+// removalEffect says what a removal does. It ends only the read leases while names
+// aren't checked. Some signatures name no account: they are good for every account of a
 // host key, so they go on as long as one of those is listed.
 function removalEffect(server) {
   const name = neutralize(server.name);
   const keys = server.fingerprints || [];
   const same = listed.filter((other) => other.name !== server.name && (other.fingerprints || []).some((key) => keys.includes(key)));
-  let text = 'Server names are not checked, so this ends nothing: its open requests and approvals stay, and it still gets signatures once a person approves. Deny or revoke them on the Pending page.';
+  let text = 'Server names are not checked, so its open requests and approvals stay, and it still gets signatures once a person approves. It gets no more read leases. Deny or revoke them on the Pending page.';
   if (checks) {
-    text = 'Its open requests and grants end within a second or so. It gets no more signatures' + (same.length ? ' that name its account' : '') + ', except to remove its gate.';
+    text = 'Its open requests and grants end within a second or so. It gets no more signatures' + (same.length ? ' that name its account' : '') + ', except to remove its gate. It gets no more read leases.';
   }
   if (!same.length) return text;
   return text + ' ' + same.map((other) => neutralize(other.name) + ' (' + neutralize(other.account) + ')').join(', ') +
@@ -102,7 +102,7 @@ const refusals = {
 async function removeSelected(usePasskey) {
   if (busy || !selected) return;
   const name = selected.name;
-  const after = checks ? ' is removed. Its open approvals end within a second or so.' : ' is removed. Server names are not checked, so nothing else ended, and it still gets signatures once a person approves.';
+  const after = checks ? ' is removed. Its open approvals end within a second or so.' : ' is removed. Server names are not checked, so its open requests and approvals stay, and it still gets signatures once a person approves. It gets no more read leases.';
   const codeBox = document.getElementById('remove-code');
   const body = {revision};
   if (stepUp && !usePasskey) {

@@ -45,6 +45,9 @@ type Config struct {
 	// signer keeps none, so it checks no server name and refuses to enroll any.
 	// The approval engine changes it, see ApprovalServers.
 	ServerList *ServerList
+	// ReadLeases hands out read leases. Optional: nil means that this signer
+	// answers read_lease_v2 like one from before it.
+	ReadLeases *ReadLeases
 	// SigningKeyPath is the file that Signer was loaded from. It turns key
 	// rotation on: the files beside it hold the second key, and are read at each
 	// use. Empty, for a signer without a key file, refuses every key set change.
@@ -114,6 +117,7 @@ func New(cfg Config) (*Service, error) {
 		RedactRules:    cfg.RedactRules,
 		XferRegistry:   cfg.XferRegistry,
 		ServerList:     cfg.ServerList,
+		readLeases:     cfg.ReadLeases,
 		signingKeyPath: cfg.SigningKeyPath,
 		lifecycleSink:  cfg.Audit,
 		policySink:     cfg.Audit,

@@ -251,7 +251,9 @@ func (s *DB) AddMachineClient(ctx context.Context, id, sum, owner string, now ti
 // RotateMachineClient replaces the client's token. The old one stops at once;
 // the client's requests stay, as they belong to its name.
 func (s *DB) RotateMachineClient(ctx context.Context, id, sum string, now time.Time) error {
+	asked := time.Now()
 	return s.machineClientTx(ctx, "rotate machine client", func(tx *sql.Tx) error {
+		now = now.Add(time.Since(asked)) // as in RevokeMachineClient
 		if err := requireMachineClientSchema(ctx, tx); err != nil {
 			return err
 		}
@@ -273,7 +275,11 @@ func (s *DB) RotateMachineClient(ctx context.Context, id, sum string, now time.T
 // unknown client is store.ErrNotFound, a revoked one
 // store.ErrClientRevoked.
 func (s *DB) RevokeMachineClient(ctx context.Context, id, by string, now time.Time, check func(*sql.Tx) error) error {
+	asked := time.Now()
 	return s.machineClientTx(ctx, "revoke machine client", func(tx *sql.Tx) error {
+		// The wait for the write lock counts: a read lease that the client got
+		// meanwhile must not be newer than the revoke.
+		now = now.Add(time.Since(asked))
 		if check != nil {
 			if err := check(tx); err != nil {
 				return err
@@ -307,6 +313,16 @@ func (s *DB) MachineClientByToken(ctx context.Context, sum string) (string, erro
 		return "", fmt.Errorf("machine client by token: %w", err)
 	}
 	return id, nil
+}
+
+// LastClientRevoke is when a client was last revoked or given a new key, in Unix
+// seconds, or 0. A time that lies ahead of now, from before the clock was set
+// back, doesn't count yet: no lease could be newer.
+func (s *DB) LastClientRevoke(ctx context.Context, now time.Time) (at int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT coalesce(max(at), 0) FROM (
+		SELECT revoked_at AS at FROM machine_clients
+		UNION ALL SELECT token_at FROM machine_clients WHERE token_at > created_at) WHERE at <= ?`, now.Unix()).Scan(&at)
+	return at, err
 }
 
 // ListMachineClients returns every client, revoked ones too, oldest first.

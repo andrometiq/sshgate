@@ -130,8 +130,8 @@ func (t *TelegramBackend) handleApprovalCommand(m *tgbotapi.Message, forwarded b
 
 // replyToLinkedDM queues a command's reply to the linked private chat only,
 // never to the chat the command came from (E64). A reply can quote agent text
-// (E65), so it shows no link preview.
-func (t *TelegramBackend) replyToLinkedDM(text, logPrefix string) {
+// (E65), so it shows no link preview. rows are its buttons.
+func (t *TelegramBackend) replyToLinkedDM(text, logPrefix string, rows ...[]tgbotapi.InlineKeyboardButton) {
 	chat, err := t.approvalChat()
 	if err != nil {
 		t.logger.Printf("%s: no linked private chat", logPrefix)
@@ -139,6 +139,9 @@ func (t *TelegramBackend) replyToLinkedDM(text, logPrefix string) {
 	}
 	message := tgbotapi.NewMessage(chat, text)
 	message.DisableWebPagePreview = true
+	if len(rows) > 0 {
+		message.ReplyMarkup = tgbotapi.NewInlineKeyboardMarkup(rows...)
+	}
 	t.enqueueNotification(func() {
 		if _, err := t.bot.Send(message); err != nil {
 			t.logger.Printf("%s: %s", logPrefix, redactToken(err))
@@ -744,6 +747,7 @@ type liveOfferState struct {
 	header string
 	footer string
 	items  []liveOfferItem
+	reads  readsControl
 }
 
 func (o *liveOfferState) render() (string, tgbotapi.InlineKeyboardMarkup) {
@@ -756,7 +760,10 @@ func (o *liveOfferState) render() (string, tgbotapi.InlineKeyboardMarkup) {
 			rows = append(rows, tgbotapi.NewInlineKeyboardRow(item.button))
 		}
 	}
-	lines = append(lines, "", o.footer)
+	if o.reads.line != "" {
+		lines = append(lines, "", o.reads.line)
+	}
+	lines, rows = append(lines, "", o.footer), append(rows, o.reads.rows...)
 	kb := noButtons()
 	if len(rows) > 0 {
 		kb = tgbotapi.NewInlineKeyboardMarkup(rows...)
@@ -970,17 +977,20 @@ func (t *TelegramBackend) handleLive(*tgbotapi.Message) {
 		err = &ap.CodeError{Code: ap.CodeLifecycleUnavailable}
 	}
 	if err != nil {
-		switch {
-		case errors.Is(err, lifecycle.ErrNothingLive):
-			t.replyToLinkedDM("Nothing live.", "send live reply")
-		case callbackUnavailable(err):
-			t.refuseCommand("live", "signer recovering — try again", "recovering")
-		default:
-			t.refuseCommand("live", "live failed — try again", "error")
+		// Reads don't need the engine, so they can be stopped without it.
+		text := "Nothing live."
+		if callbackUnavailable(err) {
+			text = "signer recovering — try again"
+			t.auditCommandRefusal("live", "recovering")
+		} else if !errors.Is(err, lifecycle.ErrNothingLive) {
+			text = "live failed — try again"
+			t.auditCommandRefusal("live", "error")
 		}
+		t.replyWithReads(text)
 		return
 	}
 	offer := buildLiveOffer(snap)
+	offer.reads = t.readsControl()
 	text, keyboard := offer.render()
 	t.storeLiveOffer(snap.ID, offer)
 	notice := "Could not send the /live list — send /live again."
@@ -993,6 +1003,98 @@ func (t *TelegramBackend) handleLive(*tgbotapi.Message) {
 		t.dropLiveOffer(snap.ID)
 		runtime.Snapshots().Discard(admin, snap.ID)
 	})
+}
+
+// Data of the two buttons for reads: v:r:stop, and v:r:<when reads were stopped,
+// in Unix nanoseconds> to allow them. Both work until the state is another one.
+const (
+	readsPrefix   = "v:r:"
+	stopReadsData = readsPrefix + "stop"
+)
+
+// readsShown bounds the servers that /live names as being read.
+const readsShown = 10
+
+// readsControl is what /live says about reads: who reads, and the button to stop
+// or to allow them. It is empty for a signer that hands out no leases.
+type readsControl struct {
+	line string
+	rows [][]tgbotapi.InlineKeyboardButton
+}
+
+func (t *TelegramBackend) readsControl() readsControl {
+	if t.ReadLeases == nil {
+		return readsControl{}
+	}
+	// Not "Reads: ...": the signer can't know which servers have the lease on, and
+	// the others are read without one.
+	line, label, data := "Reads with a lease: none", "Stop reads", stopReadsData
+	if since, stopped := t.ReadLeases.Stopped(); stopped && since.IsZero() {
+		return readsControl{line: "Read leases: stopped, because the signer can't look at its file reads-stopped."}
+	} else if stopped {
+		line, label, data = "Read leases: stopped", "Allow reads", readsPrefix+strconv.FormatInt(since.UnixNano(), 10)
+	} else if names := t.ReadLeases.Reading(time.Now()); len(names) > readsShown {
+		line = fmt.Sprintf("Reads with a lease: %s and %d more", strings.Join(names[:readsShown], ", "), len(names)-readsShown)
+	} else if len(names) > 0 {
+		line = "Reads with a lease: " + strings.Join(names, ", ")
+	}
+	return readsControl{line + ".", [][]tgbotapi.InlineKeyboardButton{{tgbotapi.NewInlineKeyboardButtonData(label, data)}}}
+}
+
+func (t *TelegramBackend) replyWithReads(text string) {
+	reads := t.readsControl()
+	t.replyToLinkedDM(strings.TrimSpace(text+"\n\n"+reads.line), "send live reply", reads.rows...)
+}
+
+// handleReads applies a tap on "Stop reads" or "Allow reads": the owner's, in the
+// private chat. The other button comes with the reply.
+func (t *TelegramBackend) handleReads(cb *tgbotapi.CallbackQuery) {
+	since, err := strconv.ParseInt(strings.TrimPrefix(cb.Data, readsPrefix), 10, 64)
+	stop := cb.Data == stopReadsData
+	if t.ReadLeases == nil || !stop && err != nil {
+		t.answerApprovalCallback(cb, "invalid request")
+		return
+	}
+	if t.refuseTap(cb, "live") {
+		return
+	}
+	event, text := "reads_allowed", "Read leases are handed out again."
+	if stop {
+		event, text = "reads_stopped", "No more read leases. Servers with the lease on stop answering reads within 15 minutes; servers without it still answer."+t.liveGrantsText()
+		err = t.ReadLeases.Stop()
+	} else {
+		err = t.ReadLeases.Allow(time.Unix(0, since))
+	}
+	switch {
+	case errors.Is(err, signerkit.ErrReadsStoppedAgain):
+		text = "Read leases were stopped again after that message, so they stay stopped."
+		t.auditCommandRefusal("live", "stopped_again")
+	case err != nil:
+		t.logger.Printf("telegram %s: %v", event, err)
+		text = "The signer could not save this for certain. What holds now:"
+		t.auditCommandRefusal("live", "write_failed")
+	default:
+		t.auditDecision(event, nil, nil)
+	}
+	t.answerApprovalCallback(cb, "")
+	t.replyWithReads(text)
+}
+
+// liveGrantsText says that a stop of reads leaves the grants alone.
+func (t *TelegramBackend) liveGrantsText() string {
+	var live []ap.Live
+	engine, err := t.approvalCallbacks.runtime.Current()
+	if err == nil {
+		live, err = engine.ListLive()
+	}
+	if err != nil {
+		return " Live grants can also read: see /live."
+	}
+	live = slices.DeleteFunc(live, func(l ap.Live) bool { return l.Kind != ap.KindStandingGrant })
+	if len(live) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" Grants still live: %d. They can also read: revoke them with /live.", len(live))
 }
 
 // handleRevoke runs only after the E64 gate. It revokes one live record named

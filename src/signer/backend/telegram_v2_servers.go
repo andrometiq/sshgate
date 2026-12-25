@@ -179,9 +179,9 @@ func serverText(list serverlist.List, e ap.ServerEntry, by string, at time.Time)
 	if by != "" {
 		lines = append(lines, "", fmt.Sprintf("Enrolled by %s at %s UTC.", ar.NeutralizeText(by), at.UTC().Format("2006-01-02 15:04:05")))
 	}
-	warning := "Remove it? Its open requests and grants end. It gets no more signatures, except to remove its gate. "
+	warning := "Remove it? Its open requests and grants end. It gets no more signatures, except to remove its gate, and no more read leases. "
 	if !list.On {
-		warning = "Remove it? Server names are not checked, so this ends nothing, and it still gets signatures. "
+		warning = "Remove it? Server names are not checked, so its requests and grants stay, and it still gets signatures. It gets no more read leases. "
 	}
 	if others := sameMachine(list, e); others != "" {
 		warning += "Note: the same machine stays on the list as " + others + ", so signatures that name no account still work for " + e.Name + " until its gate is removed. "
@@ -198,22 +198,7 @@ func (t *TelegramBackend) handleRemoveServer(cb *tgbotapi.CallbackQuery) {
 		t.answerApprovalCallback(cb, "invalid request")
 		return
 	}
-	_, chatErr := t.approvalChat()
-	refused := ""
-	switch {
-	case t.approvalCallbacks == nil:
-		refused = lifecycle.RefusedUnknown
-	case cb.From == nil || cb.From.ID != t.allowedUserID:
-		refused = "wrong_user"
-	case cb.Message == nil || cb.Message.Chat == nil || cb.Message.Chat.ID != t.allowedUserID || !cb.Message.Chat.IsPrivate():
-		refused = "not_private"
-	case chatErr != nil:
-		t.logger.Print("telegram server removal refused: no linked private chat")
-		refused = "no_private_chat"
-	}
-	if refused != "" {
-		t.auditCommandRefusal("servers", refused)
-		t.answerApprovalCallback(cb, lifecycle.ErrSnapshotExpired.Error())
+	if t.refuseTap(cb, "servers") {
 		return
 	}
 	change, err := t.approvalCallbacks.runtime.Snapshots().ConfirmRemoveServer(t.approvalOperator(), id, challenge)
@@ -242,6 +227,29 @@ func (t *TelegramBackend) handleRemoveServer(cb *tgbotapi.CallbackQuery) {
 	t.queueOfferEdit("edit server removal", func(chat int64) tgbotapi.Chattable {
 		return tgbotapi.NewEditMessageTextAndMarkup(chat, message, text, noButtons())
 	})
+}
+
+// refuseTap refuses a tap on a button of command's reply that isn't the owner's
+// in the private chat, and reports whether it did.
+func (t *TelegramBackend) refuseTap(cb *tgbotapi.CallbackQuery, command string) bool {
+	_, chatErr := t.approvalChat()
+	refused := ""
+	switch {
+	case t.approvalCallbacks == nil:
+		refused = lifecycle.RefusedUnknown
+	case cb.From == nil || cb.From.ID != t.allowedUserID:
+		refused = "wrong_user"
+	case cb.Message == nil || cb.Message.Chat == nil || cb.Message.Chat.ID != t.allowedUserID || !cb.Message.Chat.IsPrivate():
+		refused = "not_private"
+	case chatErr != nil:
+		t.logger.Printf("telegram %s tap refused: no linked private chat", command)
+		refused = "no_private_chat"
+	default:
+		return false
+	}
+	t.auditCommandRefusal(command, refused)
+	t.answerApprovalCallback(cb, lifecycle.ErrSnapshotExpired.Error())
+	return true
 }
 
 func parseRemoveServerCallback(data string) (id, challenge string, ok bool) {
@@ -276,7 +284,7 @@ func removalAnswer(change lifecycle.ListChange, err error) (text, reason string)
 	}
 	text = "Removed " + name + "."
 	if change.SignedUntil.IsZero() {
-		return text + " Server names are not checked, so nothing else ended, and it still gets signatures.", ""
+		return text + " Server names are not checked, so its requests and grants stay, and it still gets signatures. It gets no more read leases.", ""
 	}
 	noun := "approvals"
 	if change.Ended == 1 {
@@ -290,19 +298,24 @@ func removalAnswer(change lifecycle.ListChange, err error) (text, reason string)
 		change.SignedUntil.UTC().Format("15:04:05"), (sigwire.MaxSigValidity+sigwire.MaxClockSkew)/time.Second), ""
 }
 
-// auditRemoval records who took which server off the list. The removal stands
-// even if the row can't be written.
+// auditRemoval records who took which server off the list.
 func (t *TelegramBackend) auditRemoval(event string, change lifecycle.ListChange) {
+	e := change.Server
+	t.auditDecision(event+"{"+e.Name+"}", []string{"account " + e.Account}, e.Fingerprints)
+}
+
+// auditDecision records what the owner did with a button. It stands even if the
+// row can't be written.
+func (t *TelegramBackend) auditDecision(transition string, commands, servers []string) {
 	if t.CommandAudit == nil {
 		return
 	}
-	e, operator, now := change.Server, t.approvalOperator(), time.Now()
-	transition := event + "{" + e.Name + "}"
+	operator := t.approvalOperator()
 	err := t.CommandAudit.Write(signerkit.AuditEvent{
-		TS: now, Status: "approval-" + transition, Commands: []string{"account " + e.Account}, Servers: e.Fingerprints,
+		TS: time.Now(), Status: "approval-" + transition, Commands: commands, Servers: servers,
 		ApprovedBy: operator, AuthMode: "human", Approval: &ap.AuditMetadata{Transition: transition, DecidedBy: operator},
 	})
 	if err != nil {
-		t.logger.Print("telegram server removal audit failed")
+		t.logger.Printf("telegram audit of %s failed", transition)
 	}
 }

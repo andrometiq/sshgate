@@ -136,6 +136,7 @@ type listHarness struct {
 	store     *listStore
 	list      *ServerList
 	registry  *XferRegistry
+	leases    *ReadLeases
 	clock     *elapsedtest.Fake
 	cards     *listNotifier
 	older     *statusNotifier
@@ -184,9 +185,11 @@ func newListHarness(t *testing.T, on bool, entries ...ap.ServerEntry) *listHarne
 	h.must(err)
 	h.list = LoadServerList(filepath.Join(dir, "server-list.json"), h.registry)
 	h.save(on, entries...)
+	h.leases, err = OpenReadLeases(dir)
+	h.must(err)
 	key, _ := goldenSignerKey()
 	h.signer = &hookedSigner{Signer: key}
-	h.service, err = New(Config{Signer: h.signer, Backend: &StubBackend{}, Audit: audit, XferRegistry: h.registry, ServerList: h.list, NowFunc: h.clock.Wall})
+	h.service, err = New(Config{Signer: h.signer, Backend: &StubBackend{}, Audit: audit, XferRegistry: h.registry, ServerList: h.list, ReadLeases: h.leases, NowFunc: h.clock.Wall})
 	h.must(err)
 	legacy, err := lc.NewLegacyService(lc.LegacyConfig{Clock: h.clock, LegacyNotifier: h.older, Assessor: &legacyTestAssessor{}, AuditWriter: h.service.ApprovalAuditWriter()})
 	h.must(err)

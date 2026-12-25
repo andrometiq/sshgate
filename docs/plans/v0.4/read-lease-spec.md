@@ -42,7 +42,7 @@ Payload: `{"v":1,"host":"SHA256:...","user":"deploy","by":"laptop","pub":"...","
 | `by` | The machine's name at the hosted signer, or `local-uid:1000`. Only for the gate's audit log. |
 | `pub` | The holder's public key. The client makes the pair in memory, one per process, and never writes it to disk. |
 | `iat`, `exp` | The gate itself refuses a lease that is longer than 900 seconds. |
-| `cut` | When the hosted signer last revoked a machine. Absent if it never did. See §7. |
+| `cut` | When the hosted signer last revoked a machine or gave one a new key. Absent if it never did. See §7. |
 
 - **Two signatures.** The signer signs `domainSigningBytes("lease", payload)`; the context is reserved already
   (`src/sigwire/context.go:48`), so a lease never passes as a write signature, nor the other way round. The holder signs the
@@ -187,6 +187,7 @@ The signer gives a lease if all of this is true:
    machine's key, looked up on every request, so a revoke counts at once.
 2. Host key and account are on the signer's server list, also while name checks are off. Read-only servers too.
 3. Reads are not stopped, and the list can be read.
+4. The signer is not locked (its kill switch): it signs no lease then either.
 
 **It gives no access by itself.** The caller still needs an SSH key line on the server. So there is no list of which machine may
 read which server; the key lines are that list. A stolen SSH key alone now reads nothing.
@@ -194,29 +195,34 @@ read which server; the key lines are that list. A stolen SSH key alone now reads
 - **Rate limit:** hosted: the existing 600 requests a minute per machine (`pkg/signerkit/hosted/approvals_v2_handlers.go:42`).
   Local: none; a signature is cheap and a renewal writes nothing to disk.
 - **Log:** one audit row when a machine starts to read a server (it had no live lease there), and one per refusal. No row for a
-  renewal. For this and for `/live` the signer keeps "who, which server, until when" in memory.
+  renewal, nor for a revoked or unknown machine key: the hosted server answers 401 before it knows who asks, and that is only in
+  its request log. For this and for `/live` the signer keeps "who, which server, until when" in memory.
 
 | Signer | See | Cut |
 |---|---|---|
 | Hosted | The audit log | Revoke the machine (exists, fresh code needed) |
-| Local | `/live` gets one more line: "Reads: web-1, db-1" | Button "Stop reads" on that message; then "Allow reads" |
+| Local | `/live` gets one more line: "Reads with a lease: web-1, db-1" | Button "Stop reads" on that message; then "Allow reads" |
 | Both | | Take one server off the list (`/servers`, Servers page): its writes and its reads end |
 
-**The cut, for the hosted signer.** Each lease carries the time of the last machine revoke (`max(revoked_at)`, not in the future;
-the column exists). The gate keeps the latest one that it has seen in `lease.cut`, and refuses leases that are not newer
-(`iat <= cut`).
+**The cut, for the hosted signer.** Each lease carries the time when a machine was last revoked or given a new key, which is what
+one does after a theft (`revoked_at`, `token_at`; not in the future). The gate keeps the latest one that it has seen in `lease.cut`, and refuses leases
+that are not newer (`iat <= cut`).
 - So the first lease that another machine gets after the revoke, and uses there, ends the revoked machine's new reads on that
   server. A client that is reading gets a new one every minute.
 - **At once, everywhere:** run `sshgate servers check` on another machine. It does one leased read per server.
 - The other machines' older leases are refused too; their next read gets a new one. The signer never issues a lease that isn't
-  newer than its own cut.
+  newer than its own cut: in the second of the revoke, the lease is dated one second ahead.
+- A revoke time ahead of the signer's clock (the clock was set back) doesn't count until the clock gets there.
 - If `lease.cut` can't be read or written, the cut counts for this command only, and the 15 minutes hold.
 - A read that is already running ends with its lease, not at the cut.
 
 **"Stop reads", for the local signer.** The agents share one login, so it is for all of them. It is an empty file `reads-stopped`
 beside the key (any other error on reading it also means stopped), so it survives a restart and can't damage the server list.
 Our clients stop within a minute, because a refusal drops their lease; a program that ignores that, within 15 minutes. The
-answer says: "Reads stop. 2 grants are still live and can also read: revoke them above." Line and button also show when nothing
+answer is a new message with the other button: "No more read leases. Servers with the lease on stop answering reads within
+15 minutes; servers without it still answer. Grants still live: 2. They can also read: revoke them with /live." It always names both kinds
+of server, as the signer can't know which ones have the lease on.
+An old "Allow reads" doesn't end a later stop: the button carries the time of the stop that it ends. Line and button also show when nothing
 else is live (today `/live` ends early there, `src/signer/backend/telegram_v2_commands.go`, `handleLive`).
 `/revoke <handle>` and `/deny_all` stay what they are: approvals only.
 
