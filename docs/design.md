@@ -123,8 +123,8 @@ access, an approved signed write, or — for `gate.pub` — a signed
   32-byte `pub`, derived 16-hex `kid = hex(sha256("sshgate-sig\x00kid-v1\x00" ‖
   pub))[:16]`, no duplicate `pub` or `kid`). On a read-only (Tier-1) host it is
   absent, so writes can never be authorized there regardless of what the client
-  sends. `lease` keys verify nothing in v0.4 slice 2 (reserved for read-lease
-  verification in slice 4). A low-order public key (one of the eight points whose
+  sends. `lease` keys verify nothing: the role is unused, as the read lease has a
+  file of its own (`lease.pub`). A low-order public key (one of the eight points whose
   order divides 8, in any encoding) is refused in a key set document, an update
   and a digest: anyone can make a signature that verifies under such a key. A
   legacy `gate.pub` that holds one still loads for commands, but its status probe
@@ -194,6 +194,11 @@ access, an approved signed write, or — for `gate.pub` — a signed
 - `audit-level` and `audit-path` (optional) — how much the gate's audit log
   records and where it is written (default: all commands with output metadata,
   in `audit.log` in the gate directory).
+- `lease.pub` (optional) — **(v0.4)** the public lease keys of up to four signers,
+  one per line, 64 lowercase hex characters each. While the file is there, every
+  unsigned read needs a read lease (below); if it is damaged or others can write
+  it, all of them are refused. Beside it the gate keeps `lease.cut`, the time of the
+  last revoke that a lease told it of, and the lock file `lease.cut.lock`.
 - `xfer-box.key` and `xfer-id.key` — the host's keys for encrypted
   box-to-box `transfer`, present once transfer is set up for the host.
 
@@ -226,8 +231,9 @@ None of these locations can be overridden from the environment.
 - **`SSHGATE_KEYSET_STATUS`** — unsigned, unaudited probe handled before the
   main key load (like `SSHGATE_JAIL`). It prints one JSON line reporting
   `format` (`absent|legacy|keyset`), `seq`, `digest`, `keys` (`[{kid, role}]`),
-  `ledger` (`home`, `fallback`, `live_records`, `floor`) and `account` (as in
-  `SSHGATE_JAIL`), or `{"error":"…"}` with exit 70 on a load error. The ledger part is what the next admission would
+  `ledger` (`home`, `fallback`, `live_records`, `floor`), `account` (as in
+  `SSHGATE_JAIL`) and `lease` (`state`: `off`, `on` or `damaged`, and the key ids
+  in `lease.pub`), or `{"error":"…"}` with exit 70 on a load error. The ledger part is what the next admission would
   find. Reading it repairs nothing, waits for no lock and holds none. The error
   names no path.
 - **Gate downgrade guard (`SSHGATE_GATE_CAPS{keyset1}`):** v0.4+ gate binaries
@@ -241,6 +247,8 @@ None of these locations can be overridden from the environment.
   key set checks the installed binary under the same lock, so whichever of the two
   comes second is refused. A binary with the marker takes no lock, so a filesystem
   without locks never blocks its update. `THREAT-MODEL.md`, T5 has the residual.
+  In the same way, while `lease.pub` exists, an update to a binary without the marker
+  `SSHGATE_GATE_CAPS{lease1}` is refused: it would let every read run again.
 - **Who sends an update:** only `sshgate keyset init | switch | prune`, a command
   for humans. Each server's change is one step of an approval record, up to 32
   servers in one approval, and the signer signs it at pickup. Steps:
@@ -287,7 +295,8 @@ construction:
 | `admin` | v2 `SSHGATE_SIG` | exactly `SSHGATE_REVOKE`, or `SSHGATE_UPDATE ` prefix | `sign` |
 | `xfer` | v2 `SSHGATE_SIG` | `SSHGATE_XFER_` prefix | `sign` |
 | `keyset` | `SSHGATE_KEYSET` verb only | n/a | `sign` (authority), any role (possession) |
-| `lease` | reserved (refused by this gate) | n/a | `lease` |
+| `lease` | the read lease: signed by the signer's lease key (`SSHGATE_LEASE:`, below) | n/a | none: the keys of `lease.pub` |
+| `lease-use` | one use of a lease: signed by the program that asked for it | the exact command after the lease | none: the key named in the lease |
 | `manifest` | reserved (refused by this gate) | n/a | `sign` |
 
 The gate:
@@ -296,7 +305,7 @@ The gate:
   the payload to obtain the exact signed bytes),
 - for v2, looks up `kid` in the loaded key set, requires the key's role to
   permit `ctx`, and requires `payload.ctx == sigwire.ContextFor(payload.cmd)`
-  (refusing `keyset`, `lease`, and `manifest` inside `SSHGATE_SIG`),
+  (refusing `keyset`, `lease`, `lease-use` and `manifest` inside `SSHGATE_SIG`),
 - verifies the Ed25519 signature over those bytes against the resolved key (or
   against any `sign` key for v1), then executes the command carried in the
   signed payload — integrity comes from the signature over those bytes, not from
@@ -316,7 +325,7 @@ The gate:
   dispatch, admits the signature once through the nonce ledger (keyed by
   `sha256("sshgate-ledger-v1\x00" ‖ SigningBytes(payload))`) and re-checks
   `now < exp` after the record is durable. Unsigned reads, `SSHGATE_READ1`
-  envelopes, (later) read leases, and `SSHGATE_KEYSET` updates are not ledgered.
+  envelopes, read leases, and `SSHGATE_KEYSET` updates are not ledgered.
 
 Only a payload that passes every check is executed. Because each command is
 signed individually, the audit trail is per command even when many are approved
@@ -339,6 +348,47 @@ signature for anything but an admin verb or a network read; that text holds its
 own remedy, because the client that gets it is an older one. A v1 signature by a key that the
 server does not accept gives only `signature verification failed`, the same as a
 damaged one. Exit 70 also reports a full or unavailable nonce ledger.
+
+### The read lease (v0.4)
+
+A server that has `lease.pub` runs an unsigned read only with a lease, one word in front
+of the command:
+
+```
+SSHGATE_LEASE:<payload>.<signer's signature>.<holder's signature> <command>
+```
+
+- **The payload** names a host key fingerprint of the server, the account, the machine
+  that got the lease, the holder's public key, two times at most 15 minutes apart, and the
+  time when the hosted signer last revoked a machine or gave one a new key. The signer
+  signs the payload with `lease.key`, a key of its own; the holder signs the payload with
+  the exact command after the space.
+- **The signer** hands leases out without an approval (`read_lease_v2`), to a caller that it
+  accepts, for a server on its list, unless reads are stopped (`/live` in Telegram). A
+  local signer that forwards to a hosted one passes the request on.
+- **The client** (`src/mcp/ssh/lease.go`) asks each gate once per process whether it wants
+  leases. It keeps lease and key in memory only, asks for a new lease before a read when
+  the last one is older than a minute, and waits at most 3 seconds for the signer. While
+  the signer doesn't answer, it goes on with the lease that it has. After a refusal it
+  drops the lease.
+- **The gate** cuts the lease off before it does anything else with the line, so it is
+  neither in the audit log nor in the command's environment. It checks both signatures,
+  host, account and clock (`iat - 300 s <= now < exp`), then refuses a lease that is not
+  newer than the latest revoke time that it has seen. It keeps that time in `lease.cut`. A
+  kept time more than 5 minutes ahead of its own clock counts as damaged. A read that is
+  still running when its lease ends is ended.
+- **Exit code 77** for both. A refusal is one line, `gate: read lease refused: ...`, and
+  nothing ran. A read ended by its lease has printed its output so far, then
+  `gate: read stopped: its lease ended; ...`. The audit rows have the `deny_reason`
+  `lease:refused` or `lease:ended`, and the machine in `lease_by`; a refused row has it
+  only if the lease was older than the last revoke.
+- **No lease is needed** for signed commands, `SSHGATE_KEYSET`, the empty probe,
+  `SSHGATE_VERSION`, `SSHGATE_JAIL`, `SSHGATE_KEYSET_STATUS` and the one command that reads the
+  public host keys (`sigwire.NeedsLease`; gate and client both use it).
+
+How to turn it on and off, and what it costs:
+[`install-step-by-step.md`](install-step-by-step.md#turn-on-the-read-lease). Its limits:
+`THREAT-MODEL.md`, T11.
 
 ---
 

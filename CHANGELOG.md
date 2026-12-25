@@ -178,6 +178,32 @@ lines omit dates; tagged releases carry ISO dates.
   - **Two MCP denials:** `server_not_enrolled` and `server_name_mismatch`
     (neither retryable), plus a refusal hint on async `invalid_request` jobs in
     `await_approvals`.
+- **The read lease (v0.4 slice 4), off until you turn it on for a server:**
+  - **A revoked machine stops reading.** A server that has
+    `~/.sshgate-gate/lease.pub` runs an unsigned read only with a lease from the
+    signer, good for 15 minutes on one account of that server. The signer hands
+    leases out by itself, without a tap, to every machine or login that it accepts,
+    for the servers on its list. MCP server, executor and CLI ask for them by
+    themselves.
+  - **Faster on a hosted signer:** each lease carries the time of the last revoke, so
+    the next read of another machine on a server ends the revoked machine's reads there.
+  - **"Stop reads" and "Allow reads"** in `/live` on a local signer. `/live` also
+    names the servers that somebody reads with a lease.
+  - **Exit code 77** for a read without a good lease (`gate: read lease refused: ...`,
+    nothing ran) and for one that its lease ended (`gate: read stopped: ...`). The gate's
+    audit log names the machine (`lease_by`).
+  - **MCP denial `read_lease_unavailable`.** A batch ends at a read that gets no lease.
+  - **What it costs where it is on:** no reads while the signer is down, no read longer
+    than 15 minutes, and older clients can't read. Turning it off needs only your own SSH
+    login: `rm ~/.sshgate-gate/lease.pub`.
+  - **New commands,** for the person at the terminal: `sshgate servers lease on|off <server>`
+    turns it on or off, `sshgate lease <server> '<read>'` prints a read with its lease for plain
+    ssh, and `sshgate servers check` shows which servers have it on and does one read there.
+  - Both signers make a new key file at their first start, `lease.key`. It belongs in
+    the backup of the signing key.
+  - The steps are in `docs/install-step-by-step.md`, "Turn on the read lease". What it
+    doesn't protect against is T11 in `docs/THREAT-MODEL.md`.
+  - **Source mutation suite (`scripts/srcmut/sets/v04-lease.json`)** for these rules.
 
 ### Fixed
 
@@ -227,6 +253,7 @@ lines omit dates; tagged releases carry ISO dates.
      clients (exit 65; plain reads, network reads, gate updates and revokes
      still work). The gate committed in `dist/gate` is still v0.2.0 until v0.4
      is released, so don't use this source tree on real servers before then.
+  5. Only then turn on the read lease, server by server, if you want it.
   See `docs/install-step-by-step.md` §"Upgrading to v0.4: signer first".
 - **No signer downgrade while v0.4 records are live:** v0.3 signers cannot load
   records carrying `pickup_seconds`, `minted_at`, `validity_cap_seconds`,

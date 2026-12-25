@@ -819,7 +819,7 @@ New tests may be added to these packages. Existing ones keep their bytes.
     `gate.VerifyKeyset`.
   - `tests/integration/slc_pickup_test.go:540,604`: `gate.Verify` becomes `gate.VerifyKeyset`.
   - `src/executor/cmd/sshgate-executor/main_linux_test.go:583`
-    (`TestMainRunsCommandAndRevokeJobsToFinal`): its fake gate checks the real signer's command
+    (`TestExecutorProcessRunsJobsToFinal`): its fake gate checks the real signer's command
     envelope with a raw-JSON `ed25519.Verify`. Command jobs are `MintAtPickup`
     (`jobplan/draft.go:152`), so from G9 the run leg is v2 and the check becomes
     `gate.VerifyKeyset`; the revoke leg stays v1.
@@ -1557,7 +1557,8 @@ None.
 - **F2.** Once the inventory shows no pre-v0.4 gate:
   - switch admin verbs and signed network reads to v2;
   - retire v1 acceptance.
-- **F3.** Read-lease verification on the reserved `lease` role and context (slice 4).
+- **F3.** Closed: the read lease (slice 4, [`read-lease-spec.md`](read-lease-spec.md)) uses the `lease`
+  context, with its keys in `lease.pub`. The `lease` role is not used.
 - **F4.** If KMS custody lands: pre-hash the signing input to stay under the 4096-byte RAW cap
   (C5).
 

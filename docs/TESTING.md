@@ -307,6 +307,7 @@ Constants in `main.go` (sysexits-style); each asserted by a named test in
 | 65 | `exitDataErr` (EX_DATAERR) | bad signature, bad envelope, expired sig, validity window too long; **(v0.4)** signature replay (`gate: signature already used`), ledger floor refusal (`gate: signature predates a ledger reset (boot\|ledger) at <utc>`), unknown `kid` (`gate: unknown signing key id`) or context/role mismatch, `ErrAccountMismatch` (a v2 envelope for another account, or an empty `LOGNAME`: `gate: signed payload account does not match this gate's account`), `ErrOldEnvelope` (a v1 signature on a command, reveal or transfer: `gate: this gate no longer accepts old-style signatures for commands and transfers: …`), `SSHGATE_KEYSET` validation/signature refusal (another host or account, or a first key set beside a gate without `SSHGATE_GATE_CAPS{keyset1}`; leaves `gate.pub` unchanged), or `SSHGATE_UPDATE` downgrade-guard refusal (missing `SSHGATE_GATE_CAPS{keyset1}` on a keyset host) | `TestRunVerifiedPaths` (bad signature / tampered cmd / expired); `TestRunReplayRefused`; `TestEverySignedKindIsSingleUse`; `TestLedgerFloorsRefuseOldSignatures`; `TestAccountMismatchRefusedBeforeLedger`; `TestEmptyLognameRefusesV2`; `TestV1RefusedForCommandsAndTransfers`; `TestRefusedKeysetUpdateLeavesTheKeySetUnchanged`; `TestFirstKeysetNeedsMarkedGate`; `TestUpdateRefusesAGateThatCannotReadTheKeySet` |
 | 70 | `exitSoftware` (EX_SOFTWARE) | `gate.pub` unreadable / corrupt / insecure mode; **(v0.4)** corrupt/invalid keyset `gate.pub` (including `SSHGATE_KEYSET_STATUS` load error), `SSHGATE_KEYSET` I/O failure (old file intact) or an installed gate binary that can't be read when a first key set arrives, a failed key set lock before an update to a gate without the marker, or nonce ledger full (`gate: nonce ledger full`) / unavailable (`gate: nonce ledger unavailable`) | `TestRunPubkeyFailures` (corrupt / insecure-mode); `TestInvalidKeysetRefusesEveryCommand`; `TestKeysetStatusLoadErrorNamesNoPath`; `TestFailedKeysetWriteKeepsTheOldKeySet`; `TestLedgerThatCannotAdmitRefusesOnlySignedCommands` |
 | 77 | `exitNoPermVal` (EX_NOPERM) | write command without a verified `SSHGATE_SIG` prefix; **(v0.4)** `SSHGATE_KEYSET` on a Tier-1 host (absent `gate.pub`, never creates a first key); also a read the read jail refuses (stderr says `read jail unavailable`): a damaged pin or a 0.1.x `jail-floor` with no pin, a Failed jail, an Absent jail on a pinned host, or a read that must run confined | `TestRunWriteDenial` (unsigned write); `TestRunReadOnlyMode` (write in read-only); `TestKeysetUpdateNeverCreatesTheFirstKey`; `TestRunReadDeniedDamagedPin`, `TestRunReadLegacyFloorDenies`, `TestRunReadFailedSetupDenies`, `TestRunReadAbsentPinnedDenies`; `TestRunReadJailSetupFailureDenies` (live jail, run by `make test-jail`) |
+| 77 | `exitNoPermVal` | **(v0.4)** on a server with `lease.pub`: an unsigned read without a good read lease (`gate: read lease refused: …`; nothing ran), or one that was ended with its lease (`gate: read stopped: its lease ended; …` as the last line; it ran, and its output so far arrived) | `TestWhatNeedsALease`; `TestLeasePubFile`; `TestLeaseCut`; `TestReadEndsWithItsLease` |
 | 143 | `exitCancelled` | a signed admin verb, a `SSHGATE_KEYSET` update, or a read whose jail never started, cancelled before it ran (read deny_reason `cancelled`) | `TestRunReadCancelledBeforeFallback` |
 | 0–255 | passthrough | child's own exit code passed straight through | `TestRunSignedWritePassthrough` (child exits 42 → 42) |
 | 128+signum | passthrough | child killed by signal → `128+signal` | `TestRunSignedWritePassthrough` (SIGTERM → 143) |
@@ -368,7 +369,8 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   without `openat2`, `/proc/self/fdinfo` without a usable `mnt_id`,
   backward clock steps, boot floor, transient errors, stall past expiry, early best-effort creation, single-use admission
   across every signed kind, and the read-only `SSHGATE_KEYSET_STATUS` report.
-- `make test-ledger-root` (§0) adds real full and read-only filesystems.
+- `make test-ledger-root` (§0) adds real full and read-only filesystems. It also runs
+  the gate as an ordinary account beside a `lease.pub` that belongs to root.
 - `scripts/srcmut/sets/v04-gnk.json` breaks these rules one at a time, together
   with the envelope, key set, signer and client rules of v0.4
   (`make test-srcmut SRCMUT=P-GNK-LEDGER,P-GNK-GATE`; §13.3).
@@ -383,6 +385,8 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   (`SRCMUT=P-OLH-ROTATION,P-OLH-AUDIT,P-OLH-DAMAGED,P-OLH-LOAD`).
 - `scripts/srcmut/sets/v04-old-client.json` does it for host certificates, a server's host keys
   and commands that exit 65 (`SRCMUT=P-OLD-CERT,P-OLD-HOSTKEY,P-OLD-EXIT65`).
+- `scripts/srcmut/sets/v04-lease.json` does it for the read lease
+  (`SRCMUT=P-LEASE-GATE,P-LEASE-CUT,P-LEASE-WIRE,P-LEASE-SIGNER,P-LEASE-CLIENT,P-LEASE-EXECUTOR`).
 - `scripts/srcmut/sets/v04-old-signer.json` does it for transfers of older clients, revoked
   async requests, and what the key rotation asks and says (`SRCMUT=P-OLD-XFER,P-OLD-ASYNC,P-OLD-ROT`).
 - `src/signer-server/cmd/sshgate-signer-server/upgrade_test.go` runs the real signer
@@ -714,16 +718,18 @@ The red-team live test drives its own disposable target on that same default
 host port and verifies the filesystem write tripwire. The two package groups
 therefore run serially and uncached in the release gate.
 
-The server-list end-to-end tests in `tests/integration` (`serverlist_linux_test.go`,
-`servers_command_linux_test.go`) need unprivileged user namespaces so each test
-host gets its own `/etc/ssh`; they skip themselves when user namespaces are
+The server-list and read-lease end-to-end tests in `tests/integration`
+(`serverlist_linux_test.go`, `servers_command_linux_test.go`,
+`read_lease_linux_test.go`) need unprivileged user namespaces so each test host gets
+its own `/etc/ssh`; the read-lease ones also need `sshd` and `ssh`, which they run
+without root; they skip themselves when user namespaces are
 restricted (as on stock Ubuntu 24.04, where the `integration` CI job runs). The
 `server-list` CI job switches the restriction off on its runner, runs them, and
 fails if one is missing from the results or was skipped. By hand, on a Linux host
 with unprivileged user namespaces:
 
 ```sh
-go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestAdd'
+go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestAdd|TestReadLease'
 ```
 
 The full list of make targets is the table in §0.

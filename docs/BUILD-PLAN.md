@@ -69,6 +69,13 @@ Status 2026-12-23: built, in final review, not released, tracked in [`docs/plans
 Status 2026-12-24: not released; the first part is built, the server list is not. Specs: [`docs/plans/v0.4/server-list-plan.md`](plans/v0.4/server-list-plan.md) and [`docs/plans/v0.4/machine-credential-spec.md`](plans/v0.4/machine-credential-spec.md) (steps **M1–M6 built**):
 - **One key per machine on the hosted signer:** a name, a key and an owner for each machine, migration 12, no approval for one's own machine, revoke on the page "Clients", `--add-client`, `--rotate-client`, `--list-clients`, fault set `scripts/srcmut/sets/v04-mcl.json`.
 
+### Release v0.4, slice 4: The read lease
+
+Status 2026-12-25: built on `feat/v0.4-read-lease`, not released. Spec: [`docs/plans/v0.4/read-lease-spec.md`](plans/v0.4/read-lease-spec.md) (lanes A1–G):
+- **What it does:** a server with `~/.sshgate-gate/lease.pub` runs an unsigned read only with a 15-minute lease from the signer. A revoked machine stops reading: after 15 minutes at the latest, or as soon as another machine reads there with a new lease. "Stop reads" in `/live` does it for a local signer. Off until a person turns it on, per server.
+- **The `lease` role of the key set stays unused** (it was reserved in slice 2). The gate part ships in the one v0.4 gate update (G13).
+- **Proof:** `TestReadLease*` in `tests/integration` with a real sshd, and `scripts/srcmut/sets/v04-lease.json`.
+
 ### Release v0.3: Tier 3 (`sshgate-signer-server`) release readiness — status 2026-12-21
 
 **`v0.2.0` shipped** on `1947980` (GitHub Release + Official MCP Registry `io.github.andrometiq/sshgate` v0.2.0), followed by the CI/test parallelization overhaul (`ee41ef8` / `2a3d823`) on `main`.

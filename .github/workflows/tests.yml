@@ -15,8 +15,8 @@ name: tests
 #   - tests: lightweight aggregator job (`needs: [checks, unit-*]`).
 #   - integration: strict Docker-backed real-sshd integration + redteam suite
 #     (`make test-integration-strict INTEGRATION_FIXTURE=tests/integration/fixtures/ci-ubuntu-24.04-absent.json`).
-#   - server-list: the end-to-end tests of the signer's server list, with user
-#     namespaces switched on; a skipped test fails the job.
+#   - server-list: the end-to-end tests of the signer's server list and of the read
+#     lease, with user namespaces switched on; a skipped test fails the job.
 #   - journey: installed user journey on disposable Ubuntu 24.04.
 #
 # DELIBERATELY EXCLUDED (kept out of tests.yml on purpose):
@@ -299,6 +299,8 @@ jobs:
           set -euo pipefail
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare --user --map-root-user --mount true
+          # The read lease tests run it, without root.
+          test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
 
       - name: Server-list end-to-end tests, none skipped
         timeout-minutes: 18
@@ -306,7 +308,7 @@ jobs:
           # Each test host needs a user namespace, and without one the tests skip.
           # So every test that exists must have passed, and none may have skipped.
           set -euo pipefail
-          tests='^(TestServerList|TestServersEnroll|TestAdd)'
+          tests='^(TestServerList|TestServersEnroll|TestAdd|TestReadLease)'
           log="$RUNNER_TEMP/server-list.log"
           go test -tags=integration -race -count=1 -timeout 16m -v -run "$tests" ./tests/integration | tee "$log"
           go test -tags=integration -race -list "$tests" ./tests/integration | grep '^Test' | sort > "$RUNNER_TEMP/exist"
