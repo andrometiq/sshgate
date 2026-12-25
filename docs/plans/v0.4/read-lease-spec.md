@@ -42,7 +42,7 @@ Payload: `{"v":1,"host":"SHA256:...","user":"deploy","by":"laptop","pub":"...","
 | `by` | The machine's name at the hosted signer, or `local-uid:1000`. Only for the gate's audit log. |
 | `pub` | The holder's public key. The client makes the pair in memory, one per process, and never writes it to disk. |
 | `iat`, `exp` | The gate itself refuses a lease that is longer than 900 seconds. |
-| `cut` | When the hosted signer last revoked a machine. Absent if it never did. See §7. |
+| `cut` | When the hosted signer last revoked a machine or gave one a new key. Absent if it never did. See §7. |
 
 - **Two signatures.** The signer signs `domainSigningBytes("lease", payload)`; the context is reserved already
   (`src/sigwire/context.go:48`), so a lease never passes as a write signature, nor the other way round. The holder signs the
@@ -204,9 +204,9 @@ read which server; the key lines are that list. A stolen SSH key alone now reads
 | Local | `/live` gets one more line: "Reads: web-1, db-1" | Button "Stop reads" on that message; then "Allow reads" |
 | Both | | Take one server off the list (`/servers`, Servers page): its writes and its reads end |
 
-**The cut, for the hosted signer.** Each lease carries the time of the last machine revoke (`max(revoked_at)`, not in the future;
-the column exists). The gate keeps the latest one that it has seen in `lease.cut`, and refuses leases that are not newer
-(`iat <= cut`).
+**The cut, for the hosted signer.** Each lease carries the time when a machine was last revoked or given a new key, which is what
+one does after a theft (`revoked_at`, `token_at`; not in the future). The gate keeps the latest one that it has seen in `lease.cut`, and refuses leases
+that are not newer (`iat <= cut`).
 - So the first lease that another machine gets after the revoke, and uses there, ends the revoked machine's new reads on that
   server. A client that is reading gets a new one every minute.
 - **At once, everywhere:** run `sshgate servers check` on another machine. It does one leased read per server.
