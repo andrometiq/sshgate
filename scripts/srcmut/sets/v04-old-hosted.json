@@ -5,8 +5,8 @@
     "package": "./tests/integration",
     "tags": "integration",
     "file": "pkg/signerkit/hosted/config.go",
-    "old": "\t\ts.signingKeys = core.SigningKeys\n",
-    "new": "\t\tkeys, keysErr := core.SigningKeys()\n\t\ts.signingKeys = func() (signerkit.SigningKeys, error) { return keys, keysErr }\n",
+    "old": "\t\ts.signingKeys, s.readLease = core.SigningKeys, core.ReadLease\n",
+    "new": "\t\tkeys, keysErr := core.SigningKeys()\n\t\ts.signingKeys, s.readLease = func() (signerkit.SigningKeys, error) { return keys, keysErr }, core.ReadLease\n",
     "red": [
       {
         "test": "TestRotationHosted",

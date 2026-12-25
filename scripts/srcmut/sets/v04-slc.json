@@ -23,8 +23,8 @@
     "name": "slc-submitnew-ignores-flag",
     "package": "./src/approvalplan",
     "file": "src/approvalplan/apply.go",
-    "old": "\tif p.MintAtPickup && p.Kind.ExecutionApplicable() {\n\t\th.PickupSeconds = PickupWindowSeconds\n\t}",
-    "new": "\tif false && p.MintAtPickup && p.Kind.ExecutionApplicable() {\n\t\th.PickupSeconds = PickupWindowSeconds\n\t}",
+    "old": "\t\th.PickupSeconds = PickupWindow(p.Coordinator)\n",
+    "new": "\t\th.PickupSeconds = 0\n",
     "red": [
       {
         "test": "TestSubmitNewPickupSeconds/flagged_command_job_sets_60",
@@ -498,8 +498,8 @@
     "name": "slc-listlivev2-drops-approved-filter",
     "package": "./pkg/signerkit/sqlitestore",
     "file": "pkg/signerkit/sqlitestore/approvals_v2.go",
-    "old": "\treturn s.queryV2(ctx, selectV2+` WHERE decision_status='approved' AND class='live' ORDER BY last_window_end LIMIT ?`, limitV2(limit))",
-    "new": "\treturn s.queryV2(ctx, selectV2+` WHERE class='live' ORDER BY last_window_end LIMIT ?`, limitV2(limit))",
+    "old": "WHERE decision_status='approved' AND class='live' ORDER BY last_window_end LIMIT ?`, limit)",
+    "new": "WHERE class='live' ORDER BY last_window_end LIMIT ?`, limit)",
     "red": [
       {
         "test": "TestMigration11LiveIndexAndListLiveV2",
