@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/policystore"
 	"github.com/karthikeyan5/sshgate/src/policy"
 	"github.com/karthikeyan5/sshgate/src/policywire"
+	"github.com/karthikeyan5/sshgate/src/redact"
 )
 
 func newPolicyRouteServer(t testing.TB, handler http.Handler) (*Server, *PolicyEngine) {
@@ -150,6 +152,11 @@ func TestPolicyMachineCapacityClassesAndClosedStatusMap(t *testing.T) {
 		if response.Code != http.StatusTooManyRequests || response.Body.String() != window.Body.String() || response.Header().Get("Retry-After") != "" {
 			t.Fatalf("capacity %s = %d %q headers=%v", kind, response.Code, response.Body.String(), response.Header())
 		}
+	}
+	hidden := httptest.NewRecorder()
+	handler.writeAdmissionError(hidden, fmt.Errorf("policy review: added command 1: %w", redact.ErrHiddenCode))
+	if hidden.Code != http.StatusBadRequest || !strings.Contains(hidden.Body.String(), "put the secret in a file") {
+		t.Fatalf("hidden code = %d %q", hidden.Code, hidden.Body.String())
 	}
 
 	for _, test := range []struct {

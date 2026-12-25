@@ -147,6 +147,9 @@ func buildPolicyChangeBlocks(head *policy.BaseManifest, candidate policy.BaseMan
 	if err != nil {
 		return nil, 0, err
 	}
+	if err := policyreview.CheckDisplay(changes, rules); err != nil {
+		return nil, 0, err
+	}
 	var blocks []string
 	if head == nil {
 		blocks = append(blocks, fmt.Sprintf("BASELINE AXES\nmiss_action=%s\ngrowth=%s", candidate.MissAction, candidate.Growth))
