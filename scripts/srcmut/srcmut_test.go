@@ -225,7 +225,7 @@ func TestOverlayAndTermination(t *testing.T) {
 		}
 	})
 	// TestMain hangs before testing starts its own timer, exercising group cleanup.
-	r.timeout = 2 * time.Second
+	r.timeout = 10 * time.Second // the test program must be built and started by then, also on a busy machine
 	r.grace = 0
 	pidPath := filepath.Join(t.TempDir(), "pid")
 	e.Env = map[string]string{"HANG_PID": pidPath}
