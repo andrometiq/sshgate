@@ -22,6 +22,27 @@ lines omit dates; tagged releases carry ISO dates.
   `docs/security-readonly-bypass.md`. The gate on each server has to be updated
   to get the fix.
 
+- **An approval can no longer hide running code.** The secret filter could hide a
+  part of a command that a shell runs: `APP_TOKEN="$(curl … | sh)" systemctl
+  restart nginx` showed `APP_TOKEN=⟦hidden 32 bytes⟧ systemctl restart nginx`, on
+  the Telegram and hosted cards, in grants, on policy pages and in the input of
+  the AI advice. v0.2.0 has this hole. **Upgrade the signer.** Until then, deny a command with a hidden part that you can't explain. Now the signer
+  refuses the request (`request_unrenderable`; `/v1/sign` answers 400) unless each
+  hidden part stands in one of a few places where it can only be a secret, such as
+  `API_TOKEN=… ./program`, `--password=…` or a header of `curl`, holds only
+  letters, digits and `_-/+=` and looks random (or is a whole token of a known shape), and the command runs only one program. What is plainly no secret, like a path or
+  `$NAME`, is now shown. The path of a transfer can't hide a slash.
+  - **What changes for agents:** a secret with other characters or anywhere
+    else in a command (`--token value`, `docker -e NAME=value`, `echo password=…`),
+    a private key in a command, a file with a secret that is not of plain
+    `NAME=value` lines (YAML, JSON, INI, code), and a `$`, a backslash, `;`, `export` or a second program
+    in a command that also holds a secret are refused, and so are a few commands without
+    a secret that look like one. The refusal names the bytes. Have the user put
+    the secret in a file on the server and load it from there:
+    `read -r APP_TOKEN </path/file; export APP_TOKEN; …`.
+  - **At the upgrade:** look at pending requests and live grants whose cards hide
+    something. They keep the card they had.
+
 ### Changed
 
 - Some reads need approval now: shell syntax the classifier does not read
