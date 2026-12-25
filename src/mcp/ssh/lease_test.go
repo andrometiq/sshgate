@@ -117,7 +117,7 @@ func (w *leaseWorld) seen() (lines []string, requests int) {
 func (w *leaseWorld) expect(t *testing.T, what string, requests int, lines ...string) {
 	t.Helper()
 	if got, asked := w.seen(); !slices.Equal(got, lines) || asked != requests {
-		t.Fatalf("%s: the gate got %q and the signer %d requests; want %q and %d", what, got, asked, lines, requests)
+		t.Fatalf("MUTATION-EFFECT lease-traffic\n%s: the gate got %q and the signer %d requests; want %q and %d", what, got, asked, lines, requests)
 	}
 }
 
@@ -289,8 +289,9 @@ func TestLeaseHangingSigner(t *testing.T) {
 func TestLeaseHangingSignerFailsWaitingReadsOnce(t *testing.T) {
 	w := newLeaseWorld(t, "on")
 	asked := make(chan struct{})
+	first := sync.OnceFunc(func() { close(asked) })
 	w.signer = func(ctx context.Context) error {
-		close(asked)
+		first()
 		time.Sleep(300 * time.Millisecond) // the others come
 		w.clock.Advance(3 * time.Second)
 		return context.DeadlineExceeded

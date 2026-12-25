@@ -84,7 +84,7 @@ func (s leaseServer) wantRefused(t *testing.T, line, text, reason string) {
 	t.Helper()
 	code, out, stderr := runWith(t, line)
 	if code != exitNoPermVal || out != "" || !strings.HasPrefix(stderr, "gate: "+text) || strings.Count(stderr, "\n") != 1 {
-		t.Fatalf("exit %d stdout %q stderr %q; want the refusal %q", code, out, stderr, text)
+		t.Fatalf("MUTATION-EFFECT read-not-refused\nexit %d stdout %q stderr %q; want the refusal %q", code, out, stderr, text)
 	}
 	row := s.lastAudit(t)
 	if row["deny_reason"] != reason || row["approval_status"] != "denied" || row["classification"] != "read" || row["exit_code"] != float64(exitNoPermVal) {
@@ -285,7 +285,7 @@ func TestLeaseCut(t *testing.T) {
 	runs := func(t *testing.T, line string) {
 		t.Helper()
 		if code, _, stderr := runWith(t, line); code != exitOK || stderr != "" {
-			t.Fatalf("exit %d stderr %q", code, stderr)
+			t.Fatalf("MUTATION-EFFECT good-lease-refused\nexit %d stderr %q", code, stderr)
 		}
 	}
 	withFakeAttempt(t, jailedOK(), nil)
@@ -294,7 +294,7 @@ func TestLeaseCut(t *testing.T) {
 		kept := func(t *testing.T, want int64) {
 			t.Helper()
 			if got := strings.TrimSpace(string(mustRead(t, filepath.Join(server.dir, "lease.cut")))); got != fmt.Sprint(want) {
-				t.Fatalf("lease.cut is %s, want %d", got, want)
+				t.Fatalf("MUTATION-EFFECT lease-cut-lost\nlease.cut is %s, want %d", got, want)
 			}
 		}
 		runs(t, issued(server, now-60, 0))
@@ -419,7 +419,7 @@ func TestReadEndsWithItsLease(t *testing.T) {
 				start := time.Now()
 				code, out, stderr := runWith(t, server.line(t, command, endsSoon))
 				if elapsed := time.Since(start); code != exitNoPermVal || out != "first\n" || stderr != ended || elapsed > 5*time.Second {
-					t.Fatalf("exit %d stdout %q stderr %q after %v", code, out, stderr, elapsed)
+					t.Fatalf("MUTATION-EFFECT read-outlives-its-lease\nexit %d stdout %q stderr %q after %v", code, out, stderr, elapsed)
 				}
 				row := server.lastAudit(t)
 				if row["deny_reason"] != "lease:ended" || row["lease_by"] != "laptop" || row["approval_status"] != "unsigned" || row["exit_code"] != float64(exitNoPermVal) {

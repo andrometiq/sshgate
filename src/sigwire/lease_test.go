@@ -68,7 +68,7 @@ func wantRefusal(t *testing.T, line string, at int64, want string) {
 	t.Helper()
 	got, err := verifyAt(line, at)
 	if err == nil || err.Error() != want {
-		t.Errorf("error %v; want %q", err, want)
+		t.Errorf("MUTATION-EFFECT lease-not-refused\nerror %v; want %q", err, want)
 	}
 	if !reflect.DeepEqual(got, Lease{}) {
 		t.Errorf("a refusal returned the lease %+v", got)
