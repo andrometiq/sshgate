@@ -1,0 +1,425 @@
+[
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-redacted-part-not-hidden",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "result.Hidden, result.InputDigest = in.hidden,",
+    "new": "result.Hidden, result.InputDigest = false,",
+    "red": [
+      {
+        "test": "TestHiddenPartsOfACheck/secret",
+        "markers": [
+          "hidden-part-cleared"
+        ]
+      }
+    ],
+    "green": [
+      "TestHiddenPartsOfACheck/plain"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-invisible-in-command-cleared",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/input.go",
+    "old": "in.hidden = in.hidden || hasInvisible(step.ExactCommand)",
+    "new": "_ = step",
+    "red": [
+      {
+        "test": "TestHiddenPartsOfACheck/tag_block",
+        "markers": [
+          "hidden-part-cleared"
+        ]
+      },
+      {
+        "test": "TestHiddenPartsOfACheck/zero_width_space",
+        "markers": [
+          "hidden-part-cleared"
+        ]
+      }
+    ],
+    "green": [
+      "TestHiddenPartsOfACheck/plain"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-invisible-in-reason-cleared",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/input.go",
+    "old": "in.hidden = in.hidden || hasInvisible(plan.Rationale)",
+    "new": "",
+    "red": [
+      {
+        "test": "TestHiddenPartsOfACheck/bidi",
+        "markers": [
+          "hidden-part-cleared"
+        ]
+      }
+    ],
+    "green": [
+      "TestHiddenPartsOfACheck/plain"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-format-characters-visible",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/input.go",
+    "old": "unicode.Cc, unicode.Cf, unicode.Zl",
+    "new": "unicode.Cc, unicode.Zl",
+    "red": [
+      {
+        "test": "TestHiddenPartsOfACheck/soft_hyphen",
+        "markers": [
+          "hidden-part-cleared"
+        ]
+      }
+    ],
+    "green": [
+      "TestHiddenPartsOfACheck/plain"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-tags-and-selectors-visible",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/input.go",
+    "old": ", unicode.Zp,\n\t\tunicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)",
+    "new": ", unicode.Zp)",
+    "red": [
+      {
+        "test": "TestHiddenPartsOfACheck/unassigned_tag",
+        "markers": [
+          "hidden-part-cleared"
+        ]
+      },
+      {
+        "test": "TestHiddenPartsOfACheck/variation_selector",
+        "markers": [
+          "hidden-part-cleared"
+        ]
+      }
+    ],
+    "green": [
+      "TestHiddenPartsOfACheck/plain"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-instructions-unredacted",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/input.go",
+    "old": "clean(plan.Rationale, nil), clean(instructions, nil)",
+    "new": "clean(plan.Rationale, nil), instructions",
+    "red": [
+      {
+        "test": "TestInstructionsReachProvider",
+        "markers": [
+          "forged-marker-hides"
+        ]
+      }
+    ],
+    "green": [
+      "TestHiddenPartsOfACheck/plain"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-message-escaped",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/input.go",
+    "old": "enc.SetEscapeHTML(false)",
+    "new": "enc.SetEscapeHTML(true)",
+    "red": [
+      {
+        "test": "TestInputEncodingAndDigestGolden",
+        "markers": [
+          "message-escaped"
+        ]
+      }
+    ],
+    "green": [
+      "TestAcceptVerdicts/check"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-wrong-prompt",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/openai.go",
+    "old": "if in.check() {",
+    "new": "if !in.check() {",
+    "red": [
+      {
+        "test": "TestPromptContract",
+        "markers": [
+          "wrong-prompt"
+        ]
+      }
+    ],
+    "green": [
+      "TestAcceptVerdicts/check"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-unusable-is-provider-down",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "snapshot = unavailable(ReasonUnusable)",
+    "new": "snapshot = unavailable(ReasonFailed)",
+    "red": [
+      {
+        "test": "TestOpenAIUnusableAnswers/prose",
+        "markers": [
+          "unusable-is-provider-down"
+        ]
+      }
+    ],
+    "green": [
+      "TestOpenAIUnusableAnswers/valid_control"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-error-page-is-an-answer",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/openai.go",
+    "old": " || envelope.Choices == nil {",
+    "new": " {",
+    "red": [
+      {
+        "test": "TestOpenAIAnswerOrNone/error_object",
+        "markers": [
+          "wrong-kind-of-failure"
+        ]
+      }
+    ],
+    "green": [
+      "TestOpenAIAnswerOrNone/no_choice"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-check-without-verdict-accepted",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "in.check() && !result.Instructions.Valid(),",
+    "new": "false,",
+    "red": [
+      {
+        "test": "TestAcceptVerdicts/check_without_a_verdict",
+        "markers": [
+          "wrong-verdict"
+        ]
+      }
+    ],
+    "green": [
+      "TestAcceptVerdicts/check"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-check-needs-effects",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "!in.check() && len(result.Effects) != len(in.Commands)",
+    "new": "len(result.Effects) != len(in.Commands)",
+    "red": [
+      {
+        "test": "TestAcceptVerdicts/check_without_effects",
+        "markers": [
+          "wrong-verdict"
+        ]
+      }
+    ],
+    "green": [
+      "TestAcceptVerdicts/check"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-aligned-beside-a-mismatch",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "if len(result.Mismatches) > 0 && result.Alignment",
+    "new": "if len(result.Mismatches) > 9 && result.Alignment",
+    "red": [
+      {
+        "test": "TestAcceptVerdicts/aligned_with_a_mismatch",
+        "markers": [
+          "wrong-verdict"
+        ]
+      }
+    ],
+    "green": [
+      "TestAcceptVerdicts/check"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-quote-not-compared",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "(m.Command == 0 || !strings.Contains(places[m.Command-1], m.Quote))",
+    "new": "m.Command == 0",
+    "red": [
+      {
+        "test": "TestQuoteDecidesThePlace/only_in_another",
+        "markers": [
+          "wrong-place"
+        ]
+      },
+      {
+        "test": "TestQuoteDecidesThePlace/only_in_the_reason",
+        "markers": [
+          "wrong-place"
+        ]
+      }
+    ],
+    "green": [
+      "TestQuoteDecidesThePlace/in_the_named_command"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-quote-in-two-takes-the-last",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "\t\t\tif m.Command != 0 {",
+    "new": "\t\t\tif false {",
+    "red": [
+      {
+        "test": "TestQuoteDecidesThePlace/in_two_others",
+        "markers": [
+          "wrong-place"
+        ]
+      }
+    ],
+    "green": [
+      "TestQuoteDecidesThePlace/only_in_another"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-quote-with-line-break",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "strings.IndexFunc(m.Quote, invisible)",
+    "new": "strings.Index(m.Quote, \"\\x00\")",
+    "red": [
+      {
+        "test": "TestQuoteDecidesThePlace/over_a_line_break",
+        "markers": [
+          "wrong-place"
+        ]
+      }
+    ],
+    "green": [
+      "TestQuoteDecidesThePlace/only_in_another"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-long-text-discards",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "\tcutTexts(r, approvalplan.MaxAssistSummaryBytes)\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestLengthNeverDiscardsAVerdict/controlstrue",
+        "markers": [
+          "length-discards-verdict"
+        ]
+      }
+    ],
+    "green": [
+      "TestAcceptVerdicts/check"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-high-concern-dropped-first",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "cmp.Compare(mildness(a), mildness(b))",
+    "new": "cmp.Compare(mildness(b), mildness(a))",
+    "red": [
+      {
+        "test": "TestLengthNeverDiscardsAVerdict/letterstrue",
+        "markers": [
+          "length-discards-verdict"
+        ]
+      },
+      {
+        "test": "TestWhatGoesFirst",
+        "markers": [
+          "unknown-severity-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestAcceptVerdicts/check"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-mismatches-dropped-for-size",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "func() { r.Effects = nil },",
+    "new": "func() { r.Mismatches = nil },",
+    "red": [
+      {
+        "test": "TestLengthNeverDiscardsAVerdict/signstrue",
+        "markers": [
+          "length-discards-verdict"
+        ]
+      }
+    ],
+    "green": [
+      "TestLengthNeverDiscardsAVerdict/emptytrue"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-unknown-severity-dropped",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/run.go",
+    "old": "\treturn 0\n",
+    "new": "\tif c.Severity != approvalplan.SeverityHigh {\n\t\treturn 3\n\t}\n\treturn 0\n",
+    "red": [
+      {
+        "test": "TestWhatGoesFirst",
+        "markers": [
+          "unknown-severity-dropped"
+        ]
+      }
+    ],
+    "green": [
+      "TestAcceptVerdicts/check"
+    ]
+  },
+  {
+    "id": "P-CHK-AI",
+    "name": "chk-ai-full-pool-admits",
+    "package": "./pkg/signerkit/assist",
+    "file": "pkg/signerkit/assist/pool.go",
+    "old": "return !p.closed && p.active == p.limit",
+    "new": "return false",
+    "red": [
+      {
+        "test": "TestPoolFullNeverQueues",
+        "markers": [
+          "full-pool-admits"
+        ]
+      }
+    ],
+    "green": [
+      "TestPoolCloseCancelsRunningJobs"
+    ]
+  }
+]
