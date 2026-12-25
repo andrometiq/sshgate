@@ -192,7 +192,7 @@ func TestAskNothing(t *testing.T) {
 	for _, blank := range []string{"", " \t\n"} {
 		f := &fake{}
 		if _, _, err := Ask(t.Context(), f, "web-1", blank, "x"); err == nil || err.Error() != "the command is blank. Nothing was asked." || len(f.asked) != 0 {
-			t.Errorf("MUTATION-EFFECT blank-command-asked\n%q: %v, asked %+v", blank, err, f.asked)
+			t.Fatalf("MUTATION-EFFECT blank-command-asked\n%q: %v, asked %+v", blank, err, f.asked)
 		}
 	}
 }
@@ -467,7 +467,7 @@ func TestCancel(t *testing.T) {
 			t.Errorf("%s: %q, %v", c.state.State, text, err)
 		}
 		if want := (named{id: ticket.RequestID, token: ticket.Token}); f.canceled != want {
-			t.Errorf("MUTATION-EFFECT cancel-of-another-request\n%+v, want %+v", f.canceled, want)
+			t.Fatalf("MUTATION-EFFECT cancel-of-another-request\n%+v, want %+v", f.canceled, want)
 		}
 	}
 	for want, answer := range map[string]error{unknownTicket: notFound, noAnswer: down} {

@@ -219,10 +219,16 @@
           "script-gets",
           "ssh-started"
         ]
+      },
+      {
+        "test": "TestSSHNeverStartsWithoutASignature/waiting",
+        "markers": [
+          "script-gets",
+          "ssh-started"
+        ]
       }
     ],
     "green": [
-      "TestSSHNeverStartsWithoutASignature/waiting",
       "TestSSHNeverStartsWithoutASignature/no_reason"
     ]
   },

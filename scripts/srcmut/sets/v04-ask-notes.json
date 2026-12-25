@@ -176,7 +176,7 @@
     "package": "./src/signask",
     "file": "src/signask/signask.go",
     "old": " || time.Since(heard) >= awayLimit",
-    "new": "",
+    "new": " || time.Since(heard) >= awayLimit && false",
     "red": [
       {
         "test": "TestPickUpWhileTheSignerIsAway/gone",

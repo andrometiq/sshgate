@@ -465,7 +465,7 @@ func TestV2OpenOrSince(t *testing.T) {
 			got = append(got, rec.Header.RequestID)
 		}
 		if slices.Sort(got); !slices.Equal(got, want) {
-			t.Errorf("MUTATION-EFFECT other-asks-read\nsince %v: %q, want %q", since, got, want)
+			t.Fatalf("MUTATION-EFFECT other-asks-read\nsince %v: %q, want %q", since, got, want)
 		}
 	}
 }

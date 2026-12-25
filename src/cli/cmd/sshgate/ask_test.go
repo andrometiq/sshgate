@@ -287,7 +287,7 @@ func TestParseAskWait(t *testing.T) {
 		want time.Duration
 	}{{nil, math.MaxInt64}, {[]string{"--wait", "0"}, 0}, {[]string{"--wait", "3"}, 3 * time.Second}} {
 		if a, err := parseAsk(c.args); err != nil || a.wait != c.want {
-			t.Errorf("MUTATION-EFFECT wrong-wait\n%q: %v, %v", c.args, a.wait, err)
+			t.Fatalf("MUTATION-EFFECT wrong-wait\n%q: %v, %v", c.args, a.wait, err)
 		}
 	}
 }

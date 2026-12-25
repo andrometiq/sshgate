@@ -145,7 +145,6 @@ func TestHostedAsk(t *testing.T) {
 	conflict("another reason", func(a *aw.Ask) { a.Reason = "another" })
 	conflict("another ticket", func(a *aw.Ask) { a.ClaimTokenHash = strings.Repeat("a", 64) })
 	conflict("another server", func(a *aw.Ask) { a.Server = "web-2" })
-	conflict("an unknown server", func(a *aw.Ask) { a.Server = "web-3" })
 	claim := f.decide(t, "laptop", 1, ap.VoteApprove)
 	again(ap.AskApproved, f.clock.Wall().Add(15*time.Minute))
 	f.clock.Advance(14 * time.Minute)
@@ -159,6 +158,7 @@ func TestHostedAsk(t *testing.T) {
 	f.exec(t, breakList)
 	again(ap.AskPickedUp, ends)
 	f.exec(t, repairList)
+	conflict("an unknown server", func(a *aw.Ask) { a.Server = "web-3" })
 
 	f.setList(t, true, "web-1")
 	f.clock.Advance(time.Hour)
