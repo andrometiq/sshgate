@@ -352,23 +352,27 @@ func kubectlOptionsRead(args []string) bool {
 	return true
 }
 
-// homeAsRoot returns name with / for a home or current folder in front of it: that
-// is what it is for some service accounts.
-func homeAsRoot(name string) string {
+// fromRoot returns name as a path from the root, without the first slash. The home
+// or current folder in front of it counts as the root, which it is for some service
+// accounts. ok is false if another variable makes the first folder unknown.
+func fromRoot(name string) (clean string, ok bool) {
 	for _, home := range []string{"~/", string(varMark) + "HOME/", string(varMark) + "PWD/"} {
-		if rest, ok := strings.CutPrefix(name, home); ok {
-			return "/" + rest
+		if rest, cut := strings.CutPrefix(name, home); cut {
+			name = rest
+			break
 		}
 	}
-	return name
+	clean = strings.TrimPrefix(path.Clean("/"+name), "/")
+	first, _, _ := strings.Cut(clean, "/")
+	return clean, strings.IndexByte(first, varMark) < 0
 }
 
 // isFedPath reports whether a file name can stand for text that the caller feeds
 // in (stdin, a pipe) instead of a file that is on the server. A pattern can match
 // one of those (/de?/stdin).
 func isFedPath(name string) bool {
-	clean := strings.TrimPrefix(path.Clean(homeAsRoot(name)), "/")
-	return clean == "-" || strings.HasPrefix(clean, "dev/") || strings.HasPrefix(clean, "proc/") ||
+	clean, ok := fromRoot(name)
+	return !ok || clean == "-" || strings.HasPrefix(clean, "dev/") || strings.HasPrefix(clean, "proc/") ||
 		strings.Contains(name, "..") || strings.IndexByte(name, globMark) >= 0
 }
 

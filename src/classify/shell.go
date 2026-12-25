@@ -401,9 +401,10 @@ func (p *shellParser) redirect(both bool) {
 		ok = isAllDigits(target.raw) || target.raw == "-"
 	case op == '<':
 		// bash opens a socket for these two, and 1< makes it the output.
-		file := homeAsRoot(target.text)
-		ok = target.raw != "" && !target.live && strings.IndexByte(file, globMark) < 0 &&
-			!strings.HasPrefix(file, "/dev/tcp/") && !strings.HasPrefix(file, "/dev/udp/")
+		var file string
+		file, ok = fromRoot(target.text)
+		ok = ok && target.raw != "" && !target.live && strings.IndexByte(file, globMark) < 0 &&
+			!strings.HasPrefix(file, "dev/tcp/") && !strings.HasPrefix(file, "dev/udp/")
 	case !target.live:
 		ok = target.text == "/dev/null" || target.text == "/dev/stdout" || target.text == "/dev/stderr"
 	}
