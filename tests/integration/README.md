@@ -49,7 +49,7 @@ under `fixtures/keys/` and are unaffected.
 ## The fleet, without Docker
 
 The tests of the server list (`serverlist_linux_test.go`, `servers_command_linux_test.go`),
-of the read lease (`read_lease_linux_test.go`) and of an agent's own requests
+of the read lease (`read_lease_linux_test.go`), of the AI check (`ai_check_linux_test.go`) and of an agent's own requests
 (`ask_linux_test.go`) need no container. They build the CLI, the MCP server, both signers and the gate from
 this tree and run them as separate processes:
 
@@ -72,7 +72,7 @@ this tree and run them as separate processes:
   that doesn't have it.
 
 ```sh
-go test -tags=integration ./tests/integration -run 'TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease|TestAsk'
+go test -tags=integration ./tests/integration -run 'TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease|TestAsk|TestAICheck'
 ```
 
 To see one of them fail, change the product code in an overlay, for the test and for

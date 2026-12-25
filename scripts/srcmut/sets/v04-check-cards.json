@@ -67,7 +67,7 @@
     "name": "card-hidden-part-not-said",
     "package": "./src/approvalreview",
     "file": "src/approvalreview/check.go",
-    "old": "if hidden {",
+    "old": "if unseen {",
     "new": "if false {",
     "red": [
       {

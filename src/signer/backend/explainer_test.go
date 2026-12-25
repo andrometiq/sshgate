@@ -367,4 +367,3 @@ func TestOpenAICompatibleExplainer_PromptShape(t *testing.T) {
 		}
 	}
 }
-
