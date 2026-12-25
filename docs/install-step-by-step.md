@@ -1059,7 +1059,7 @@ as long as its key line stays there, whatever the signer says. With it, the gate
 read only with a pass from your signer, a lease, which is good for 15 minutes on one
 account of one server. The signer hands leases out by itself, without a tap, to every
 machine that it accepts. So a machine that you revoke can read for 15 more minutes at
-most. It is off until you turn it on, for each server.
+most (up to 5 more on a server whose clock is slow). It is off until you turn it on, for each server.
 
 **What it costs**
 
@@ -1091,7 +1091,7 @@ network reads, transfers, gate updates and revokes, the questions about the gate
    read-only one, and also if the signer doesn't check server names. It hands out no lease
    for any other server.
 3. **A read-only server takes no signed update,** so bring the new gate there yourself, with
-   your own SSH key and as the account that SSHGate uses:
+   your own SSH key and as the account that SSHGate uses, never as root:
 
    ```bash
    scp ~/.config/sshgate/bin/sshgate-gate-linux-amd64 <user>@<host>:.sshgate-gate/gate.new
@@ -1138,7 +1138,7 @@ Reads need no lease from the next command on. `lease.cut` and `lease.cut.lock` m
    (For a machine that you keep, a new key with `--rotate-client` cuts the old one off in
    the same way.) **Local signer:** if the machine is only misused, tap "Stop reads" in
    `/live`: no program that uses this signer gets a new lease, and those already out end
-   within 15 minutes. If the laptop
+   within 15 minutes. Live grants go on, and so do servers without the lease. If the laptop
    with the signer itself is stolen, the thief has its keys. Then remove its key lines
    and replace `gate.pub` and `lease.pub` on every server, over your own login.
 2. **Hosted signer: run `sshgate servers check` on another machine.** It reads every server once, and
