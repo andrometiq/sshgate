@@ -184,7 +184,7 @@ func TestPolicyRendererBannersPresetAndFailClosedPreview(t *testing.T) {
 }
 
 func TestPolicyRendererOmitsPreviewOnRedactorFailureOrPanic(t *testing.T) {
-	const sentinel = "run --raw-policy-secret=sentinel"
+	const sentinel = "run --raw-policy-token=sentinel"
 	rules := []redact.Rule{redact.CompileRule("test", "test", `(sentinel)`, []string{"sentinel"}, 1, 1, 100)}
 	for _, tc := range []struct {
 		name string

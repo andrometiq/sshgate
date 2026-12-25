@@ -189,7 +189,7 @@ lines omit dates; tagged releases carry ISO dates.
   refuses the request (`request_unrenderable`; `/v1/sign` answers 400) unless each
   hidden part stands in one of a few places where it can only be a secret, such as
   `API_TOKEN=… ./program`, `--password=…` or a header of `curl`, holds only
-  letters, digits and `_-./+=:%`, and the command runs only one program. What is plainly no secret, like a path or
+  letters, digits and `_-./+=:`, and the command runs only one program. What is plainly no secret, like a path or
   `$NAME`, is now shown. The path of a transfer can't hide a slash.
   - **What changes for agents:** a secret with other characters or anywhere
     else in a command (`--token value`, `docker -e NAME=value`, `echo password=…`),

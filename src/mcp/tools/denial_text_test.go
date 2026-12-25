@@ -52,7 +52,7 @@ func TestNewDenial_A13bTextsPinned(t *testing.T) {
 			[]string{
 				"Ask the user to put the secret into a file on the server, and load it in the command: read -r APP_TOKEN </path/file; export APP_TOKEN; ... Use a transfer for key material. Then submit the new command.",
 				"If there is no secret in it, write what looks like one another way, as in JSON, or ask the user to run the command.",
-				`Only a command of one program may hold a secret: NAME=value ./program, --password=value, curl -H "Name: value", https://user:value@host, or cat >file <<EOF with nothing behind it. "cd dir &&" may stand in front, and a pipe into cat, grep, gzip, head, jq, tail, tee, wc or zstd behind. No $ or \ in it, and only letters, digits and _-./+=:% in the value.`,
+				`Only a command of one program may hold a secret: NAME=value ./program, --password=value, curl -H "Name: value", https://user:value@host, or cat >file <<EOF with nothing behind it. "cd dir &&" may stand in front, and a pipe into cat, grep, gzip, head, jq, tail, tee, wc or zstd behind. No $ or \ in it, and only letters, digits and _-./+=: in the value (% only as in %2F).`,
 				"In the path of a transfer, no name like token= or password= may stand before a slash.",
 			}},
 		VerdictExpiredUnexecuted: {

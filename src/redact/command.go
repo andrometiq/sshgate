@@ -23,7 +23,7 @@ const hiddenCodeText = "the display hides %s as a secret, and the approver can't
 	"Ask the user to put the secret in a file on the server, and load it: read -r TOKEN </path/file; export TOKEN; ... " +
 	"If it is none, write it another way, as in JSON. " +
 	`Only a command of one program may hold one: NAME=value ./program, --password=value, curl -H "Name: value", ` +
-	"https://user:value@host, or cat >file <<EOF. No $ or \\ in it, and only letters, digits and _-./+=:%% in the value."
+	"https://user:value@host, or cat >file <<EOF. No $ or \\ in it, and only letters, digits and _-./+=: in the value."
 
 // ErrHiddenCode refuses a command. Its text goes to the agent and holds nothing
 // of the request.
@@ -45,10 +45,11 @@ func (*HiddenCodeError) Unwrap() error { return ErrHiddenCode }
 // ErrHiddenPath refuses a path.
 var ErrHiddenPath = errors.New("the display hides directories of this path as a secret, so the approver does not see which file it is. Use a path without a name like token= or password= before a slash.")
 
-// A name that says that its value is a secret. A bare "key" often names an object
-// or a file, PASSWORD_COMMAND a program and OLDPWD a directory.
-const secretName = `(?:[\w.-]*(?:pass|passwd|password|passphrase|token|secret|credentials?|cookie|api[_-]?hash)` +
-	`|[\w.-]*(?:[_-]|api|access|account|auth|private|secret)key|[\w.-]+_pwd)(?:[_-]?(?:id|hash|old|new|\d+))?`
+// A name whose value can only be a secret. Many others that end alike name a host
+// (PROXY_PASS), a file (…_CREDENTIALS, PRIVATE_KEY), an object (secret, key) or whom to
+// trust (COSIGN_KEY).
+const secretName = `(?:(?:[\w.-]*[_.-])?pass|[\w.-]*(?:passwd|password|passphrase|token|secret|api[_-]?hash|secret[_-]?id|access[_-]?key[_-]?id` +
+	`|(?:access|account|api|app|auth|encryption|hmac|jwt|master|secret|session)[_-]?key)|[\w.-]+_pwd)(?:[_-]?(?:hash|old|new|\d+))?`
 
 // The places for a hidden value, by the text before it in its word, or in its line of a here-document.
 var (
@@ -63,13 +64,16 @@ var (
 	userPassword   = regexp.MustCompile(`(?i)^(?:(?:--)?[a-z_][\w-]*=)?["']?[a-z][a-z0-9+.-]*://[\w.%-]*:$`)
 	// "name: value", "- name: value", "name = value", "a.name=value". Not "name= value":
 	// in a script that runs the value.
-	lineValue = regexp.MustCompile(`(?i)^[ \t]*(?:- +)*(?:export +|environment=|//[\w./-]+:)?["']?(` + secretName + `|key)(?:["']?:[ \t]+|[ \t]+=[ \t]+|=)["']?$`)
+	lineValue = regexp.MustCompile(`(?i)^[ \t]*(?:- +)*(?:export +|environment=|//[\w./-]+:)?["']?(` + secretName + `)(?:["']?:[ \t]+|[ \t]+=[ \t]+|=)["']?$`)
 
+	escaped        = regexp.MustCompile(`^%[0-9A-Fa-f]{2}`)
 	secretVariable = regexp.MustCompile(`(?i)^` + secretName + `$`)
-	// These end like a secret, but name a program, a file, a setting or a person to trust.
-	noSecret = regexp.MustCompile(`(?i)askpass|lesskey|git_config|(?:authorized|cache|foreign|host|object|partition|peer|primary|pub|public|row|s3|sort|ssh|trusted|verify)[_-]?key` +
-		`|(?:become|connection|vault)[_-]?pass`)
-	name = regexp.MustCompile(`\w+`)
+	noSecret       = regexp.MustCompile(`(?i)askpass|(?:fastcgi|grpc|memcached|proxy|scgi|uwsgi)[_-]?pass$|(?:^|[.-])secret$`)
+	// An option like --vault-password is short for one that names a program or a file.
+	noSecretOption = regexp.MustCompile(`(?i)^(?:become|conn|connection|vault)[_-]pass`)
+	// Behind these the next word is code.
+	codeOption = regexp.MustCompile(`^(?:-[A-Za-z]*[cEer]|--?eval)$`)
+	name       = regexp.MustCompile(`\w+`)
 )
 
 // Programs that may read from a pipe in a command that hides something: they run nothing of it.
@@ -172,8 +176,8 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 // a comma splits a word between braces, and an "@" hides the host of a URL and
 // makes curl send a file. The value can't look like a path or a host with one.
 func secretValue(v string) bool {
-	for _, c := range []byte(v) {
-		if !isRunByte(c) && strings.IndexByte("./+=:%", c) < 0 {
+	for i, c := range []byte(v) {
+		if !isRunByte(c) && strings.IndexByte("./+=:%", c) < 0 || c == '%' && !escaped.MatchString(v[i:]) { // "%x:reboot:" is Ruby
 			return false
 		}
 	}
@@ -192,6 +196,7 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 		return found != nil && !noSecret.MatchString(found[1])
 	}
 	command, variables := program(part.before)
+	password := strings.HasPrefix(after, "@") && !strings.Contains(s[span.Start:span.End], "/") // in a URL
 	switch {
 	case strings.ContainsFunc(before, func(r rune) bool { return r > 0x7e }): // (?i) has a "k" outside of ASCII
 		return false
@@ -204,20 +209,32 @@ func hiddenPlace(s string, part shellPart, span Span, used map[string]bool) bool
 		if after != "" && strings.IndexByte("\"', \t\n", after[0]) < 0 { // "token = shutil.rmtree('/srv')" is code
 			return false
 		}
-		line := lineValue.FindStringSubmatch(before)
-		script := line != nil && strings.Contains(before[len(before)-min(4, len(before)):], "=") // "name: value" sets nothing in one
-		return secret(lineValue) && !(script && used[line[1]]) || secret(jsonValue)
+		for _, place := range []*regexp.Regexp{lineValue, jsonValue} {
+			if secret(place) {
+				set := place.FindStringSubmatch(before)[1]
+				if used[strings.ToLower(set[strings.LastIndexAny(set, ".-")+1:])] {
+					return false
+				}
+				// The end of a command, if the line before or a quote goes on.
+				open := strings.TrimRight(before, "\"'")
+				return !strings.HasSuffix(s[:start], "\\\n") && (place == jsonValue || strings.HasSuffix(open, "=") || (strings.Count(open, `"`)+strings.Count(open, "'"))%2 == 0)
+			}
+		}
+		return false
 	case part.target:
 		return false
-	case userPassword.MatchString(before) && strings.HasPrefix(after, "@") && !strings.Contains(s[span.Start:span.End], "/"):
-		return len(command) > 0 || assignment.MatchString(before)
+	case variables && assignment.MatchString(before) && userPassword.MatchString(before):
+		return password
 	case variables && assigned.MatchString(before):
 		set := assigned.FindStringSubmatch(before)[1]
-		return secretVariable.MatchString(set) && !noSecret.MatchString(set) && !used[set] && len(after) < 2
+		return secretVariable.MatchString(set) && !noSecret.MatchString(set) && !used[strings.ToLower(set)] && len(after) < 2
 	case len(command) == 0 || slices.ContainsFunc(command, endsOptions) || slices.Contains(precommands, command[0]): // then it is a program or a file
 		return false
+	case userPassword.MatchString(before):
+		return password
 	case secret(optionValue): // a short form of --password-file has a path
-		return len(after) < 2 && !strings.Contains(s[span.Start:span.End], "/")
+		return len(after) < 2 && !strings.Contains(s[span.Start:span.End], "/") &&
+			!noSecretOption.MatchString(optionValue.FindStringSubmatch(before)[1]) && !codeOption.MatchString(unquoted(command[len(command)-1]))
 	case secret(variableOption):
 		return len(after) < 2
 	case secret(queryValue):
@@ -253,7 +270,8 @@ var (
 	// The options of curl that take no value.
 	curlFlags = regexp.MustCompile(`^(?:-[sSfLkviG]+|--(?:silent|show-error|fail|fail-with-body|location|insecure|verbose|include|get|compressed))$`)
 	// Words of a shell that a program follows.
-	precommands = []string{"builtin", "command", "coproc", "eval", "exec", "nocorrect", "noglob", "time"}
+	precommands = []string{".", "builtin", "cd", "command", "coproc", "eval", "exec", "nocorrect", "noglob", "source", "time"}
+	programWord = regexp.MustCompile(`^[\w./~][\w./@%+:~-]*$`) // "A+=x" is an assignment in some shells, "-" a prefix
 )
 
 // program returns the words from the program on. variables says that a further
@@ -261,6 +279,9 @@ var (
 func program(words []string) (command []string, variables bool) {
 	if len(words) > 0 && words[0] == "sudo" {
 		words = words[1:]
+		for len(words) > 0 && slices.Contains([]string{"-E", "-H", "-n"}, words[0]) {
+			words = words[1:]
+		}
 		if len(words) > 0 && words[0] == "-u" {
 			words = words[min(2, len(words)):]
 		}
@@ -315,7 +336,7 @@ func readCommand(s string) (parts []shellPart, ok bool) {
 	// fits says if the simple command may stand where it does.
 	fits := func() bool {
 		command, _ := program(words)
-		return len(command) > 0 && (!piped || slices.Contains(readers, command[0]) && !slices.ContainsFunc(words[:len(words)-len(command)], assignment.MatchString))
+		return len(command) > 0 && programWord.MatchString(command[0]) && (!piped || slices.Contains(readers, command[0]) && !slices.ContainsFunc(words[:len(words)-len(command)], assignment.MatchString))
 	}
 	target, apart := false, true // a blank or an operator stands before
 	for i := 0; i < len(s); {
@@ -385,7 +406,7 @@ func readDocument(s string, start int, doc []string, parts []shellPart) ([]shell
 	return nil, false
 }
 
-// usedNames returns every word of s that is not just set there. A file can also
+// usedNames returns every word of s, in lower case, that is not just set there. A file can also
 // have "NAME: value" and "NAME = value".
 func usedNames(s string, file bool) map[string]bool {
 	used := map[string]bool{}
@@ -395,7 +416,7 @@ func usedNames(s string, file bool) map[string]bool {
 			after = strings.TrimLeft(after, "\"' \t")
 		}
 		if !strings.HasPrefix(after, "=") && !(file && strings.HasPrefix(after, ":")) || strings.HasSuffix(before, "$") || strings.HasSuffix(before, "${") {
-			used[s[at[0]:at[1]]] = true
+			used[strings.ToLower(s[at[0]:at[1]])] = true
 		}
 	}
 	return used

@@ -900,7 +900,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     and a password like `$secret` that looks like a variable.
   - It stands where it can only be a secret, so it is **hidden**. The places are
     `NAME=value` in front of a program or after `env`, if the name says
-    that it is a secret (`…_TOKEN`, not `PASSWORD_COMMAND` or `…_ASKPASS`) and
+    that it can only be a secret (`…_TOKEN`, `…_API_KEY`; not `PROXY_PASS`, which is a
+    host, `COSIGN_KEY`, `…_CREDENTIALS`, `…_ASKPASS` or a bare `secret` or `key`) and
     nothing else in the command uses it; `--password=value`; `docker --env`,
     `kubectl --from-literal` and `helm --set`; the headers and the data of `curl`;
     `https://user:value@host` and `https://host/…?token=value`; and
@@ -917,7 +918,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   So nothing in the command can give a word another meaning, and nothing runs a
   file that the command wrote.
 
-  A hidden value holds only ASCII letters, digits and `_ - . / + = : %`. These have
+  A hidden value holds only ASCII letters, digits, `_ - . / + = :` and `%` before two hex digits. These have
   no meaning for a shell, in or out of quotes. The comma is not among them (brace
   expansion splits words at it), nor is `@` (curl sends a file for
   `token=@/etc/shadow`). It doesn't start with `/` or `.` and has no `..` or `:/`.

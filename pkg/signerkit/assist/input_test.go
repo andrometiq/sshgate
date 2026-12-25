@@ -22,7 +22,7 @@ func testRules() []redact.Rule {
 }
 
 func testPlan() approvalplan.ApprovalPlanV1 {
-	return approvalplan.ApprovalPlanV1{Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent, Rationale: "use planted-secret-ABC123", CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{{ExactCommand: "echo --token=planted-secret-ABC123; rm /tmp/test"}, {ExactCommand: "printf 'second\\ncommand'"}}}}
+	return approvalplan.ApprovalPlanV1{Kind: approvalplan.KindCommandJob, RationaleOrigin: approvalplan.OriginAgent, Rationale: "use planted-secret-ABC123", CommandJob: &approvalplan.CommandJob{Steps: []approvalplan.Step{{ExactCommand: "rm --token=planted-secret-ABC123 /tmp/test"}, {ExactCommand: "printf 'second\\ncommand'"}}}}
 }
 
 func TestRedactForProvider(t *testing.T) {
@@ -35,7 +35,7 @@ func TestRedactForProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := approvalplan.HiddenMarker(len("planted-secret-ABC123"), []string{"test-secret"})
-	if in.Kind != approvalplan.KindCommandJob || in.Reason != "use "+marker || in.Commands[0] != "echo --token="+marker+"; rm /tmp/test" || in.Grant != nil || in.legacy {
+	if in.Kind != approvalplan.KindCommandJob || in.Reason != "use "+marker || in.Commands[0] != "rm --token="+marker+" /tmp/test" || in.Grant != nil || in.legacy {
 		t.Fatalf("bad provider input: %+v", in)
 	}
 	raw, _ := json.Marshal(in)
@@ -116,9 +116,9 @@ func TestProviderTextNeutralizesForgedMarkers(t *testing.T) {
 	marker := approvalplan.HiddenMarker(len("planted-secret-ABC123"), []string{"test-secret"})
 	for name, tc := range map[string]struct{ text, want string }{
 		"tail":           {"literal " + forged, "literal " + redact.NeutralizedMarkerPrefix + "12345678]"},
-		"before a span":  {"x " + forged + " --token=planted-secret-ABC123", "x " + redact.NeutralizedMarkerPrefix + "12345678] --token=" + marker},
+		"before a span":  {"x '" + forged + "' --token=planted-secret-ABC123", "x '" + redact.NeutralizedMarkerPrefix + "12345678]' --token=" + marker},
 		"glyphs":         {"echo " + approvalplan.HiddenMarker(40, []string{"aws-access-key"}), `echo \u{27E6}hidden 40 bytes · aws-access-key\u{27E7}`},
-		"glyph and span": {"⟦ --token=planted-secret-ABC123 ⟧", `\u{27E6} --token=` + marker + ` \u{27E7}`},
+		"glyph and span": {"echo '⟦' --token=planted-secret-ABC123 '⟧'", `echo '\u{27E6}' --token=` + marker + ` '\u{27E7}'`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plan := testPlan()
@@ -203,8 +203,8 @@ func combinedPlan() approvalplan.ApprovalPlanV1 {
 			{ExactCommand: "PASSWORD=hunter2secretvalue ./run.sh"},
 			{ExactCommand: "curl https://admin:s3cretPassw0rdXYZ@db.example.com/health"},
 			{ExactCommand: "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY aws s3 ls"},
-			{ExactCommand: "cat > k <<EOF\nAPP_KEY=hunter2secretvalue\nEOF\nrm -rf /var/lib/x"},
-			{ExactCommand: "echo " + redact.MarkerPrefix + "ab] --password=hunter2secretvalue"},
+			{ExactCommand: "cat > k <<EOF\nAPP_KEY=hunter2secretvalue\nx\nEOF"},
+			{ExactCommand: "echo '" + redact.MarkerPrefix + "ab]' --password=hunter2secretvalue"},
 		}},
 	}
 }
@@ -220,7 +220,7 @@ func TestCombinedRulesHideSecrets(t *testing.T) {
 			t.Fatalf("provider input carries %q: %s", secret, raw)
 		}
 	}
-	if !strings.HasSuffix(in.Commands[3], "⟧\nEOF\nrm -rf /var/lib/x") || !strings.Contains(in.Commands[4], redact.NeutralizedMarkerPrefix) || !strings.HasPrefix(in.Commands[1], "curl https://admin:⟦hidden") {
+	if !strings.HasSuffix(in.Commands[3], "⟧\nx\nEOF") || !strings.Contains(in.Commands[4], redact.NeutralizedMarkerPrefix) || !strings.HasPrefix(in.Commands[1], "curl https://admin:⟦hidden") {
 		t.Fatalf("lost visible text: %q", in.Commands)
 	}
 }

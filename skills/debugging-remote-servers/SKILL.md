@@ -258,7 +258,8 @@ that you write with `cat >file <<EOF`, with nothing behind the last `EOF`. Not `
 not `export`, and not behind `ssh` or `bash -c`. `cd dir &&` may stand in front, and a pipe into
 `cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. For more steps use
 `run_batch`. Such a command has no `$`, no unquoted `*`, `?`, `[` or `{`, and no backslash but at
-the end of a line. The value holds only letters, digits and `_-./+=:%`. Quotes don't help: a
+the end of a line. The value holds only letters, digits and `_-./+=:` (`%` only as in `%2F`). The name must be one of a secret, like
+`API_TOKEN` or `DB_PASSWORD`, not a bare `secret` or `key`. Quotes don't help: a
 password with a `!`, `@` or `$` is refused, and so is a private key in a heredoc (use `transfer`).
 
 The refusal says which bytes of which command it is about. If they are no secret, write them

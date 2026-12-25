@@ -89,7 +89,7 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
   `NAME=value ./program`, `--password=value`, `curl -H "Name: value"`, `https://user:value@host`,
   or `cat >file <<EOF` with nothing behind it. `cd dir &&` may stand in front, and a pipe into
   `cat`, `grep`, `gzip`, `head`, `jq`, `tail`, `tee`, `wc` or `zstd` behind. It has no `$` or
-  backslash, and the value holds only letters, digits and `_-./+=:%`. If the refused bytes are no
+  backslash, and the value holds only letters, digits and `_-./+=:`. If the refused bytes are no
   secret, write them another way, as in JSON.
 - **Admin and transfer `execution_status`:** `revoke_server`, `update_gate` and `transfer`
   results carry `execution_status`.
