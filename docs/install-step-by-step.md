@@ -999,8 +999,22 @@ transfers are refused.
 7. **Update the gate on every signed-write server** with
    `sshgate.update_gate(alias, reason)`. Approve only if the SHA-256 on the card
    is the one from step 4. Then send one harmless write to that server to
-   confirm it. A read-only server cannot be updated this way; its old gate keeps
-   serving reads.
+   confirm it.
+
+   **Update read-only servers too, by hand.** `update_gate` can't reach them, and a gate
+   from before v0.3 still runs some writes as if they were reads
+   ([what was wrong](security-readonly-bypass.md)). Copy the gate with your own SSH
+   key and as the account that SSHGate uses, never as root:
+
+   ```bash
+   scp ~/.config/sshgate/bin/sshgate-gate-linux-amd64 <user>@<host>:.sshgate-gate/gate.new
+   ssh <user>@<host> 'chmod 755 ~/.sshgate-gate/gate.new && mv -fT ~/.sshgate-gate/gate.new ~/.sshgate-gate/gate'
+   ```
+8. **Two parts stay off until you turn them on:**
+   - [The read lease](#turn-on-the-read-lease), per server. Without it, a machine
+     that you revoked at the signer can still read.
+   - [The AI check of a standing grant](#a-standing-grant-that-an-ai-checks). It needs an AI
+     provider at the local Telegram signer.
 
 **Mixed versions during the upgrade**
 
@@ -1018,7 +1032,7 @@ transfers are refused.
   signatures for commands and transfers`. Nothing ran. For a transfer the older
   client may show only `exit 65` and `the signed leg failed to parse`; the cause is
   the same. Upgrade that client and its signer, then ask again. Its plain reads, `network: true` reads, `update_gate` and `revoke_server`
-  still work.
+  still work, except that a server with the read lease on refuses its plain reads.
 - **Older client, v0.4 signer, older gate:** while server-name checks are off,
   everything works and cards say `SERVER NAMES NOT CHECKED`. Once checks are on,
   listed servers still work on v2 requests (matched by fingerprint alone, since
@@ -1033,6 +1047,9 @@ transfers are refused.
 
 **Going back**
 
+- **First turn the read lease off** on every server that has it, while everything is still
+  v0.4: `sshgate servers lease off <name>`. An older signer gives out no leases and an older
+  client sends none, so reads there would stop. An older gate is refused as long as the lease is on.
 - **Gate:** an approved `update_gate` can install an older gate, and writes from
   a v0.4 `sshgate-mcp` are then refused again. A server whose `gate.pub` is a
   versioned key set refuses an older gate (exit 65), because that gate could not
