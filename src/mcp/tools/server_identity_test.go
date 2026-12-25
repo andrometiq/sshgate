@@ -368,7 +368,7 @@ func TestEachCardIsPlannedAnew(t *testing.T) {
 			"", 0, []string{first32, "s00 +on"}, []string{"This has changed:\n  s32: on the list as prod-32\n", "Checks are on: "}},
 		{"the new server is taken off the list", append(manyHosts(32), fleetHost{alias: "web-1"}), nil, false, during(2, func(f *enrollFleet) { f.signer.drop("web-1") }),
 			"web-1", int(AddedNotDone), []string{"web-1 " + enrollNamesOf(manyHosts(31)), "s31 +on"},
-			[]string{"This has changed:\n  web-1: " + gone, "Not enrolled yet: web-1\n", "To enroll it later: sshgate servers enroll web-1\n"}},
+			[]string{"This has changed:\n  web-1: " + gone, "Not enrolled yet: web-1\n", "To enroll it later, run the xfer-register command below: its card has the new transfer keys\n"}},
 		{"its name goes to another server", []fleetHost{{alias: "web-1", keys: []string{"web-1", "web-1b"}}}, []ap.ServerEntry{listedAs("production", "deploy", "web-1")}, true, other(1, listedAs("web-1", "deploy", "other")),
 			"", 1, []string{"production"}, []string{"On the signer's list now: web-1 as production\nThis has changed:\n  web-1: not done: it is on the list as production, and the list has another server as web-1.", "Not enrolled yet: web-1\n"}},
 		{"a server leaves servers.json", manyHosts(33), nil, false, during(1, func(f *enrollFleet) { _ = f.ceremony.Runner.Servers.Remove("s32") }),

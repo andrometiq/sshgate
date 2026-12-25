@@ -33,7 +33,7 @@ func TestOutcomeDrift_EveryJobplanClassIsAToolClass(t *testing.T) {
 	t.Parallel()
 	errs := []error{nil, errors.New("transport"), &gatessh.PhasedError{Class: "failed_not_started"},
 		&gatessh.PhasedError{Class: "guard_refused"}, &gatessh.PhasedError{Class: "indeterminate"}}
-	stderrs := []string{"", "gate: something else\n", "gate: " + sigwire.GateDenyUnknownKid + "\n", "gate: " + sigwire.GateDenyAccount + "\n", gateReadJailMarker + "\n", gateReadJailMarker + ": the jail failed after the read may have started\n"}
+	stderrs := []string{"", "gate: something else\n", "gate: signature expired\n", "gate: " + sigwire.GateDenyUnknownKid + "\n", "gate: " + sigwire.GateDenyAccount + "\n", gateReadJailMarker + "\n", gateReadJailMarker + ": the jail failed after the read may have started\n"}
 	seen := map[string]bool{}
 	for _, kind := range stepKinds {
 		for _, earlier := range []bool{false, true} {
@@ -76,7 +76,8 @@ func TestOutcomeDrift_ToolSwitchesMatchStepOutcome(t *testing.T) {
 		class  string
 		status approvalplan.StepStatus
 	}{
-		{jobplan.SignedWrite, 65, "", VerdictBadSignature, approvalplan.StepFailed},
+		{jobplan.SignedWrite, 65, "", "", approvalplan.StepFailed},
+		{jobplan.SignedWrite, 65, "gate: signature expired\n", VerdictBadSignature, approvalplan.StepFailed},
 		{jobplan.SignedWrite, 77, "", VerdictMissingSignature, approvalplan.StepFailed},
 		{jobplan.SignedWrite, 77, "gate: something else\n", VerdictMissingSignature, approvalplan.StepFailed},
 		{jobplan.SignedWrite, 77, jail, VerdictReadJailUnavailable, approvalplan.StepFailed},
@@ -113,7 +114,7 @@ func doctorCommand(t *testing.T) string {
 // and the read-jail remediation's command.
 func TestOutcomeDrift_ToolTextsQuoteJobplan(t *testing.T) {
 	t.Parallel()
-	refused := jobplan.StepOutcome(jobplan.SignedWrite, true, jobplan.PhasedResult{ExitCode: 65})
+	refused := jobplan.StepOutcome(jobplan.SignedWrite, true, jobplan.PhasedResult{ExitCode: 65, Stderr: []byte("gate: signature expired\n")})
 	advice := strings.ToLower(strings.TrimSuffix(refused.Message, "."))
 	note := otherStepsRanNote(65)
 	if !strings.HasPrefix(note, refused.Annotation+" (exit 65)") || !strings.Contains(strings.ToLower(note), advice) {

@@ -216,7 +216,7 @@ func TestRun_GateReadJailDeny77(t *testing.T) {
 func TestRun_WriteGateDeny65_Annotated(t *testing.T) {
 	t.Parallel()
 	fx := newSyncFixture(t)
-	fx.phased.exit = 65 // gate deny: bad/expired signature
+	fx.phased.stdout, fx.phased.stderr, fx.phased.exit = "", "gate: signature expired\n", 65
 
 	out, err := fx.runner.Run(context.Background(), tools.RunInput{Alias: "h1", Command: "rm /tmp/x", Reason: "clean up"})
 	if err == nil {

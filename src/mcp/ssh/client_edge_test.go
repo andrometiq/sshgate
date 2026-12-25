@@ -21,35 +21,35 @@ func TestClient_Run_EmptyArgsValidation(t *testing.T) {
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 
 	tests := []struct {
-		name     string
-		client   *sshpkg.Client
-		host     string
-		user     string
-		port     int
-		wantSub  string
+		name    string
+		client  *sshpkg.Client
+		host    string
+		user    string
+		port    int
+		wantSub string
 	}{
 		{
-			name:    "empty KeyPath",
-			client:  &sshpkg.Client{KeyPath: "", KnownHostsPath: khPath, Timeout: time.Second},
-			host:    "h", user: "u", port: 22,
+			name:   "empty KeyPath",
+			client: &sshpkg.Client{KeyPath: "", KnownHostsPath: khPath, Timeout: time.Second},
+			host:   "h", user: "u", port: 22,
 			wantSub: "KeyPath is empty",
 		},
 		{
-			name:    "empty KnownHostsPath",
-			client:  &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: "", Timeout: time.Second},
-			host:    "h", user: "u", port: 22,
+			name:   "empty KnownHostsPath",
+			client: &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: "", Timeout: time.Second},
+			host:   "h", user: "u", port: 22,
 			wantSub: "KnownHostsPath is empty",
 		},
 		{
-			name:    "empty host",
-			client:  &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: time.Second},
-			host:    "", user: "u", port: 22,
+			name:   "empty host",
+			client: &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: time.Second},
+			host:   "", user: "u", port: 22,
 			wantSub: "host is empty",
 		},
 		{
-			name:    "empty user",
-			client:  &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: time.Second},
-			host:    "h", user: "", port: 22,
+			name:   "empty user",
+			client: &sshpkg.Client{KeyPath: keyPath, KnownHostsPath: khPath, Timeout: time.Second},
+			host:   "h", user: "", port: 22,
 			wantSub: "user is empty",
 		},
 	}

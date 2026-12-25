@@ -35,7 +35,8 @@ reads, or `reveal_needs_reason` for `reveal:true`).
 The tool also accepts optional inputs this slash command does not set on
 its own. Use them only when the user asks:
 - `max_output_bytes` — per-call cap on each of stdout and stderr. The
-  default is 262144 (256 KiB); `0` means no cap (`0` is refused when
+  default is 262144 (256 KiB); `0` means no cap up to 64 MiB, the most that is
+  kept of a stream (`0` is refused when
   `async:true`). A capped stream ends with
   `[...truncated <dropped> of <total> bytes]`.
 - `network` + `reason` — allow network access for one read on a jailed host
@@ -168,8 +169,9 @@ them out instead of treating them as a generic command failure:
   signer that is `not configured` means a human must add a signer (if none
   yet) and re-tier the server by hand, as above. Re-run the command after
   the re-add.
-- **65 — signature rejected.** The signature was present but invalid or
-  expired — usually clock skew between laptop and remote, or a stale approval.
+- **65 with denial `bad_signature` — signature rejected.** The signature was
+  present but invalid or expired — usually clock skew between laptop and remote,
+  or a stale approval.
   Retry once for a single `run` write (first executed step); if it persists,
   check the clocks on both ends. If those agree, the server may not accept the
   signer's current key: ask the user to run `sshgate keyset init`. (A pre-dispatch window expiry returns
@@ -181,6 +183,8 @@ them out instead of treating them as a generic command failure:
   `account_mismatch`, do NOT retry, a new approval changes nothing: pass on the
   denial's `how_to`. The user runs `sshgate keyset init`, or registers the
   server again under its own account name. Never run `sshgate keyset` yourself.
+- **65 without a denial,** and no note in stderr that the gate refused the signature: the
+  command's own exit status. It ran, so do NOT retry it; read its output.
 - **70 — gate configuration error.** The gate could not read its signer
   pubkey file, or the file has an insecure mode. A human must fix the file
   on the host. On a write, `nonce ledger full` or `nonce ledger unavailable`

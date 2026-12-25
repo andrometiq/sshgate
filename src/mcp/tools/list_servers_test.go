@@ -41,9 +41,9 @@ func TestListServers_PopulatedSortedAlphabetically(t *testing.T) {
 	addedAt := time.Date(2026, 5, 19, 10, 30, 0, 0, time.UTC)
 	// Insert in non-alphabetical order to verify sorting.
 	for alias, entry := range map[string]registry.Entry{
-		"zebra":   {Host: "z.example.com", Port: 22, User: "ops", AddedAt: addedAt},
-		"alpha":   {Host: "a.example.com", Port: 2022, User: "root", AddedAt: addedAt},
-		"mango":   {Host: "m.example.com", Port: 22, User: "deploy", AddedAt: addedAt},
+		"zebra": {Host: "z.example.com", Port: 22, User: "ops", AddedAt: addedAt},
+		"alpha": {Host: "a.example.com", Port: 2022, User: "root", AddedAt: addedAt},
+		"mango": {Host: "m.example.com", Port: 22, User: "deploy", AddedAt: addedAt},
 	} {
 		if err := r.Add(alias, entry); err != nil {
 			t.Fatal(err)

@@ -109,7 +109,7 @@ func TestAddEndings(t *testing.T) {
 			{"done", tools.AddedDone, nil, 0, ""},
 			{"older request", tools.AddedRegisterKeys, nil, 1, "  transfer:    registered (label \"web-1\")\n"},
 			{"older request declined", tools.AddedRegisterKeys, sign.ErrDenied, 1, "  transfer:    NOT registered (registration DENIED by the operator)\nThe server is added; to enable transfers, re-run:\n" + register},
-			{"not on the list", tools.AddedNotDone, nil, 0, "The server is added; to enable transfers once it is enrolled, run:\n" + register},
+			{"not on the list", tools.AddedNotDone, nil, 0, "The server is added; to enable transfers, run (it enrolls the server too, if the signer needs that):\n" + register},
 		} {
 			seedConfigRoot(t, map[string]registry.Entry{"web-1": {Host: "h", Port: 22, User: "u", AddedAt: time.Now(), Fingerprint: fingerprint}})
 			provisionAddFn = func(context.Context, tools.ProvisionConfig, tools.ProvisionInput) (tools.ProvisionOutput, error) {

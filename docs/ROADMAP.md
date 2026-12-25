@@ -387,7 +387,7 @@ of reliability, safety and ergonomics gaps, ranked by impact.
   large read cannot exhaust the agent's context. Default 256 KiB per stream,
   overridable per call with `max_output_bytes` (0 = unlimited). The cap lives in
   the tools layer only; it never touches the `update_gate` readback or the
-  `transfer` envelope.
+  `transfer` envelope. The SSH client keeps at most 64 MiB of a stream.
 
 - **`stop_on_error` default for read batches — shipped.** `run_batch` defaults
   to continue-on-error for an all-read batch (reads legitimately exit non-zero)

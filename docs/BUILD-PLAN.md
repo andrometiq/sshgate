@@ -145,8 +145,8 @@ named, or to whoever next edits that code.
   class sweep does not cover `TransferStepOutcome`.
 - C-61 is driven through `run` only; the spec also names `run_batch`.
 - `invalid_request` at Submit becomes `signer_incompatible` for every non-command kind; the
-  transfer text names both causes (D71), the `request_grant` text only the hosted one. A reveal
-  through the hosted proxy gets no typed Denial.
+  transfer text names both causes (D71), the `request_grant` text only the hosted one. (Done: a reveal
+  refused by the hosted proxy gets the same class, and each kind has its own Denial text.)
 - `transfer`'s no-key refusal carries no Denial; the other tools give `no_signer_configured`.
 - `request_grant` reports success from `grant_id` and `grant_expires_at` alone, without the live
   class.
@@ -162,8 +162,8 @@ named, or to whoever next edits that code.
 - `request_grant` needs `Runner.Phased` set, though a grant dials nothing.
 - T1's annotation reaches neither the tool output nor the stored report (`StepReport` has no
   annotation field) (D54).
-- A single `run` of a write whose command itself exits 65 gives `bad_signature` with retry
-  advice while one step ran (E10 as written; a spec question).
+- (Done.) A write whose command itself exits 65 no longer gives `bad_signature`: only the gate's
+  own refusal line as the whole output does (`jobplan.SignatureRefused`). This narrows E10.
 - `run_batch` runs reads inside an approved batch through `RunPhasedTo` and all-read batches
   through `SSH.Run`: two read paths until C3 decides.
 - The journey edits (Q3-O15) and `replayRefused`, which matches only v1 callback data, are owed

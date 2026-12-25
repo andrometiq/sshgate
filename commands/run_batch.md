@@ -186,8 +186,9 @@ them out per command instead of treating them as a generic command failure:
   signature. The result's stderr carries a remediation note. Check
   `/sshgate:status`; a read-only server needs a human to add a signer (if
   none yet) and re-tier it by hand. Re-run the batch after the re-add.
-- **65 — signature rejected.** The signature was present but invalid or
-  expired — usually clock skew between laptop and remote, or a stale approval.
+- **65 with denial `bad_signature` — signature rejected.** The signature was
+  present but invalid or expired — usually clock skew between laptop and remote,
+  or a stale approval.
   Retry once **only** if it was the first executed step of the batch — never
   re-run a batch after earlier writes already executed (check
   `executed_ordinals`; a pre-dispatch window expiry returns
@@ -201,6 +202,8 @@ them out per command instead of treating them as a generic command failure:
   `account_mismatch`, do NOT retry, a new approval changes nothing: pass on the
   denial's `how_to`. The user runs `sshgate keyset init`, or registers the
   server again under its own account name. Never run `sshgate keyset` yourself.
+- **65 without a denial,** and no note in stderr that the gate refused the signature: the
+  command's own exit status. It ran, so do NOT retry it; read its output.
 - **70 — gate configuration error.** The gate could not read its signer
   pubkey file, or the file has an insecure mode. A human must fix it on the
   host. On a write, `nonce ledger full` or `nonce ledger unavailable` means
