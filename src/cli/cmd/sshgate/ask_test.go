@@ -294,7 +294,7 @@ func TestPrintedCommandSurvivesTheShell(t *testing.T) {
 	out, err := cmd.Output()
 	words := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	if err != nil || len(words) < 3 || words[0] != "pickup" || !slices.Equal(words[2:], append([]string{"--"}, program...)) {
-		t.Fatalf("MUTATION-EFFECT printed-command-differs\n%q gives %q, %v", command, words, err)
+		t.Fatalf("MUTATION-EFFECT printed-command-differs\n%q gives %q", command, words)
 	}
 	if _, err := signask.ParseTicket(words[1]); err != nil {
 		t.Error(err)
