@@ -473,5 +473,62 @@
   "green": [
    "TestCheckStates/aligned"
   ]
- }
+ },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-canceled-stays-open",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/clock.go",
+    "old": "if h.Assist == nil && !c.now.Wall.Before(h.AssistDeadline) {",
+    "new": "if h.Assist == nil && h.Decision == nil && !c.now.Wall.Before(h.AssistDeadline) {",
+    "red": [
+      {
+        "test": "TestDecisionDuringTheCheck",
+        "markers": [
+          "check-judged-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-one-more-without-an-answer",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "MaxGrantUnavailable = 20",
+    "new": "MaxGrantUnavailable = 21",
+    "red": [
+      {
+        "test": "TestCheckNumbersAndLimits",
+        "markers": [
+          "unavailable-without-end"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-answer-left-out-of-the-summary",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "case grantDecided(h) && h.GrantCheck == nil:",
+    "new": "case grantDecided(h):",
+    "red": [
+      {
+        "test": "TestClearCheckIsApprovedAndSigned",
+        "markers": [
+          "summary-without-the-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  }
 ]

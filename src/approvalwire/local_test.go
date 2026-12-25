@@ -377,6 +377,7 @@ func TestStrictLocalResponseDecode(t *testing.T) {
 		"grant id on a job":     {approvalwire.KindSubmit, bytes.Replace(submitOK, []byte(`"class":"live"`), []byte(`"class":"live","grant_id":"a2_AAAAAAAAAAAAAAAAAAAAAA"`), 1)},
 		"register key summary":  {approvalwire.KindSubmit, bytes.Replace(submitOK, []byte(`"kind":"command_job"`), []byte(`"kind":"register_transfer_key"`), 1)},
 		"assist revision 2":     {approvalwire.KindSubmit, bytes.Replace(submitOK, []byte(`"assist_revision":0`), []byte(`"assist_revision":2`), 1)},
+		"unknown check state":   {approvalwire.KindSubmit, bytes.Replace(submitOK, []byte(`"execution_status":"none"`), []byte(`"execution_status":"none","grant_check":"fine"`), 1)},
 		"executed out of order": {approvalwire.KindSubmit, bytes.Replace(submitOK, []byte(`"execution_status":"none"`), []byte(`"execution_status":"none","executed_ordinals":[3,1]`), 1)},
 	}
 	for name, c := range cases {

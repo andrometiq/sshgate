@@ -142,7 +142,8 @@ func TestClearCheckIsApprovedAndSigned(t *testing.T) {
 	if want := (ap.AssistBound{State: ap.AssistReady, Revision: 1, Digest: h.Assist.Digest}); h.Decision.AssistBound != want {
 		t.Fatalf("MUTATION-EFFECT decision-without-the-answer\nbound %+v, want %+v", h.Decision.AssistBound, want)
 	}
-	if sum := r.view(key); sum.GrantCheck != ap.GrantCheckClear || sum.AuthMode != ap.GrantDecidedPrefix+st.ID(1) {
+	if sum := r.view(key); sum.GrantCheck != ap.GrantCheckClear || sum.AuthMode != ap.GrantDecidedPrefix+st.ID(1) ||
+		sum.AssistState != ap.AssistReady || sum.AssistRevision != 1 {
 		t.Fatalf("MUTATION-EFFECT summary-without-the-check\n%+v", sum)
 	}
 	r.s.Tick()
@@ -288,6 +289,15 @@ func TestDecisionDuringTheCheck(t *testing.T) {
 	if d := r.rec(key).Header.Decision; d == nil || d.Status != ap.ApprovalExpired {
 		t.Fatalf("expiry during the check: %+v", d)
 	}
+
+	r, _, key = checked(t)
+	r.s.Cancel(key)
+	r.clock.Advance(ap.CheckTimeout)
+	r.s.Tick()
+	r.wantCheck(key, ap.GrantCheckUnavailable, 1)
+	if d := r.rec(key).Header.Decision; d.Status != ap.ApprovalCanceled {
+		t.Fatalf("a canceled request after its check ran out: %+v", d)
+	}
 }
 
 // Five stops end the grant, and so do 20 checks without an answer. A stop that a
@@ -325,7 +335,7 @@ func TestCheckNumbersAndLimits(t *testing.T) {
 
 	r = newRig(t)
 	grant = r.instructed(1)
-	for n := 1; n <= ap.MaxGrantUnavailable; n++ {
+	for n := 1; n <= 20; n++ {
 		if r.rec(grant).Header.RevokedAt != nil {
 			t.Fatalf("the grant ended after %d checks without an answer", n-1)
 		}
@@ -335,7 +345,7 @@ func TestCheckNumbersAndLimits(t *testing.T) {
 		r.wantCheck(key, ap.GrantCheckUnavailable, n)
 	}
 	if r.rec(grant).Header.RevokedAt == nil {
-		t.Fatal("20 checks without an answer did not end the grant")
+		t.Fatal("MUTATION-EFFECT unavailable-without-end")
 	}
 }
 
