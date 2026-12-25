@@ -75,6 +75,10 @@ const (
 	VerdictServerNotEnrolled  = approvalplan.RefusalNotEnrolled
 	VerdictServerNameMismatch = approvalplan.RefusalNameMismatch
 
+	// v0.4's AI check of a standing grant with instructions.
+	VerdictNoAICheck     = approvalplan.RefusalNoAICheck
+	VerdictRequestSecret = approvalplan.RefusalRequestSecret
+
 	// v0.4's read lease.
 	VerdictReadLeaseUnavailable = jobplan.ClassReadLease
 )
@@ -420,6 +424,28 @@ func newDenial(class string) *Denial {
 				"Do not rename, add or enroll anything, and do not try other names.",
 			},
 		}
+	case VerdictNoAICheck:
+		return &Denial{
+			VerdictClass:   VerdictNoAICheck,
+			Summary:        "The signer has no AI provider, so it can't check the standing instructions of this grant. No grant is live from this request.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo: []string{
+				"Ask the user how to go on. Only they can set up an AI provider at the signer.",
+				"Do NOT send another grant request before they answer. Until then `run` and `run_batch` ask them for each write.",
+			},
+		}
+	case VerdictRequestSecret:
+		return &Denial{
+			VerdictClass:   VerdictRequestSecret,
+			Summary:        "The signer refused this request, because its text looks like it contains a secret. Nothing was signed.",
+			RequiredAction: ActionEscalateToHuman,
+			Retryable:      false,
+			HowTo: []string{
+				"Ask the user to put the secret into a file on the server, and let the command use that file.",
+				"Then send the request with no secret in its reason, commands or instructions.",
+			},
+		}
 	case VerdictReadLeaseUnavailable:
 		return &Denial{VerdictClass: class, Summary: "The read did not run: this server wants a lease from the signer for each read, and this read had none that counts.", RequiredAction: ActionEscalateToHuman, HowTo: []string{
 			"If the server's gate refused it (the diagnostic then starts with `gate:`), run the read once more: it gets a new lease.", gatessh.ReadLeaseAdvice}}
@@ -455,6 +481,8 @@ func refusalDenial(message string) *Denial {
 	switch name {
 	case approvalplan.RefusalNotEnrolled, approvalplan.RefusalNameMismatch:
 		return newDenial(name)
+	case approvalplan.RefusalNoAICheck, approvalplan.RefusalRequestSecret:
+		return newDenial(name)
 	case approvalplan.RefusalListChanged:
 		return newDenial(VerdictApprovalCanceled)
 	case approvalplan.RefusalListUnusable:
@@ -463,6 +491,53 @@ func refusalDenial(message string) *Denial {
 		return newDenial(VerdictSignerIncompatible)
 	}
 	return nil
+}
+
+// What the agent is told about the AI check of a standing grant with
+// instructions. All of it is fixed text with the check's state: the AI's own
+// words would teach a misled agent how to word a request better.
+const (
+	aiCheckWaiting   = "The AI check of your standing grant did not clear this request (%s). Nothing ran. A person has been asked and decides now. Don't resend, reword or split it."
+	aiCheckStopped   = "The AI check had stopped this; a person approved it."
+	aiCheckNoVerdict = "The AI check had not cleared this; a person approved it."
+	aiCheckUndecided = "The AI check did not clear this, and nobody decided in time. Nothing ran, and this call won't run it. " + askUserFirst
+	askUserFirst     = "Ask the user before you ask again."
+)
+
+// uncleared reports whether an AI check sent the request to a person.
+func uncleared(s approvalplan.Summary) bool {
+	c := s.GrantCheck
+	return c.Stop() || c == approvalplan.GrantCheckUnavailable || c == approvalplan.GrantCheckEnded
+}
+
+// aiCheckState is the state of a check that is open or did not clear the
+// request, "" for any other request: after a clear one the grant approved it,
+// which auth_mode says.
+func aiCheckState(s approvalplan.Summary) string {
+	if s.GrantCheck == approvalplan.GrantCheckOpen || uncleared(s) {
+		return string(s.GrantCheck)
+	}
+	return ""
+}
+
+// aiCheckApproved is the note of a call whose request a person approved after
+// the check, or "". It says nothing about what ran.
+func aiCheckApproved(s approvalplan.Summary) string {
+	switch {
+	case s.ApprovalStatus != approvalplan.ApprovalApproved || !uncleared(s):
+		return ""
+	case s.GrantCheck.Stop():
+		return aiCheckStopped
+	}
+	return aiCheckNoVerdict
+}
+
+// askFirstDenial is an approval that timed out, without the advice to resubmit:
+// after an AI check, asking again by itself is what the agent must not do.
+func askFirstDenial(summary string) *Denial {
+	d := newDenial(VerdictApprovalTimeout)
+	d.Summary, d.RequiredAction, d.Retryable, d.HowTo = summary, ActionStopDoNotRetry, false, []string{askUserFirst}
+	return d
 }
 
 // refusalSentence is the part of a refusal that a person reads, without the

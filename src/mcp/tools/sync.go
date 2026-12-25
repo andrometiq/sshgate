@@ -305,6 +305,8 @@ const (
 	transferRefusedHowTo   = "Do NOT retry yet. Ask the user to run `sshgate xfer-status`, then, for a server whose keys are not registered, `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'` with the two lines that `sshgate add` printed, or `sshgate xfer-rotate <alias>` if they were not saved. With a hosted signer no transfer is possible."
 	grantRefusedSummary    = "The signer refused this standing grant: a hosted signer serves none. No grant is live from it."
 	grantRefusedHowTo      = "Do NOT retry. Ask for approval of each write instead (`run_batch` puts several on one card)."
+	checkedRefusedSummary  = "The signer refused this standing grant with instructions: a hosted signer serves no grants, and a signer older than this MCP knows no instructions. No grant is live from it."
+	checkedRefusedHowTo    = "Do NOT retry, also not without the instructions: that is the user's choice. Ask for approval of each write instead (`run_batch` puts several on one card)."
 	revealRefusedSummary   = "The signer refused this secret reveal: a hosted signer signs none. Nothing ran."
 	revealRefusedHowTo     = "Do NOT retry. Ask the user to read the secret on the server themselves, or work without it: the same read without reveal=true returns the output redacted."
 	olderSignerHowTo       = "If the signer is a local one, it may be older than this MCP: ask the user to upgrade the signer first."
@@ -347,8 +349,13 @@ func (j *syncJob) refused(err error, call string) syncResult {
 	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && j.draft.Kind != approvalplan.KindCommandJob:
 		// The draft passed the signer's own validation here, so this signer
 		// does not serve the kind: the hosted proxy refuses transfers and
-		// grants (E32, A12).
-		return j.refusedKind(grantRefusedSummary, grantRefusedHowTo, "approval request %s: the signer refused this %s request (%s); nothing ran. A hosted signer serves no transfers or standing grants, and a local signer serves a transfer only between servers registered with it for transfer. If the signer is older than this client (v0.4), upgrade the signer first.", id, j.draft.Kind, we.Code)
+		// grants (E32, A12). A signer older than the AI check refuses a grant
+		// with instructions the same way.
+		summary, howTo := grantRefusedSummary, grantRefusedHowTo
+		if g := j.draft.StandingGrant; g != nil && g.Instructions != "" {
+			summary, howTo = checkedRefusedSummary, checkedRefusedHowTo
+		}
+		return j.refusedKind(summary, howTo, "approval request %s: the signer refused this %s request (%s); nothing ran. A hosted signer serves no transfers or standing grants, and a local signer serves a transfer only between servers registered with it for transfer. If the signer is older than this client (v0.4), upgrade the signer first.", id, j.draft.Kind, we.Code)
 	case errors.As(err, &we) && we.Code == approvalplan.CodeInvalidRequest && call == "submit" && isReveal(j.draft.CommandJob):
 		// The hosted signer refuses each reveal; the code doesn't say why.
 		return j.refusedKind(revealRefusedSummary, revealRefusedHowTo, "approval request %s: the signer refused this secret reveal (%s); nothing ran and no secret was read. A hosted signer signs no reveals. Ask the user to read the secret on the server themselves, or to use a local Telegram signer for it. If the signer is older than this client (v0.4), upgrade the signer first.", id, we.Code)
@@ -393,6 +400,11 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 		lapsed := !now.Wall.Before(j.summary.RequestExpiresAt) // at W after an OQ1 extension
 		switch {
 		case left > 0:
+		case uncleared(j.summary):
+			if last != nil { // keep its text only: the request itself was not refused
+				last = errors.New(last.Error())
+			}
+			return j.undecided(last), false
 		case lapsed && restarting(last):
 			return j.end(VerdictApprovalPending, "Approval request %s was pending when last seen and its validity ended at %s, but the signer could not be reached to confirm it expired before this call's wait ended (%v). Nothing ran, and this call will not run it. Do not resubmit; ask the user to check the signer.",
 				id, expires, last), false
@@ -449,6 +461,9 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 			if grant {
 				return j.grantMayGoLive(err), false
 			}
+			if uncleared(j.summary) {
+				return j.undecided(err), false
+			}
 			return syncResult{summary: j.summary, err: fmt.Errorf("tools: approval request %s: %w", id, err)}, false
 		}
 	}
@@ -464,10 +479,29 @@ func (j *syncJob) wait(ctx context.Context, end approvalplan.Held) (syncResult, 
 		}
 		return j.end(VerdictApprovalCanceled, "approval request %s was canceled before it was approved; nothing ran", id), false
 	case approvalplan.ApprovalExpired:
+		if uncleared(j.summary) {
+			return syncResult{summary: j.summary, denial: askFirstDenial(aiCheckUndecided),
+				err: fmt.Errorf("tools: approval request %s expired (%w). %s", id, signpkg.ErrTimeout, aiCheckUndecided)}, false
+		}
 		return syncResult{summary: j.summary, denial: newDenial(VerdictApprovalTimeout),
 			err: fmt.Errorf("tools: approval request %s expired before anyone approved it; nothing ran: %w", id, signpkg.ErrTimeout)}, false
 	}
 	return j.end(VerdictSignerUnreachable, "approval request %s ended without a decision (%s %s); nothing ran", id, j.summary.ApprovalStatus, j.summary.TerminalReason), false
+}
+
+// undecided ends a call that gives up on a request which an AI check sent to a
+// person. With a cause the call missed the last answers, so it doesn't say that
+// nobody decided. The call never claims after this, so nothing ran.
+func (j *syncJob) undecided(cause error) syncResult {
+	id, expires := j.draft.RequestID, j.summary.RequestExpiresAt.UTC().Format(time.RFC3339)
+	var res syncResult
+	if cause != nil {
+		res = j.end(VerdictApprovalPending, "Approval request %s (valid until %s) was pending when this call last saw it, and the call ended before it saw a decision (%w). The AI check did not clear this. Nothing ran, and this call won't run it. %s", id, expires, cause, askUserFirst)
+	} else {
+		res = j.end(VerdictApprovalPending, "Approval request %s (valid until %s) was still pending when this call's wait ended. %s", id, expires, aiCheckUndecided)
+	}
+	res.denial.HowTo = []string{askUserFirst}
+	return res
 }
 
 // grantMayGoLive ends a grant call that stops early (its context ended, or

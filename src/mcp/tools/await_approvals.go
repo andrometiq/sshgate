@@ -66,6 +66,10 @@ type AwaitApprovalItem struct {
 	CreatedAt        *time.Time        `json:"created_at,omitempty"`
 	ExpiresAt        *time.Time        `json:"expires_at,omitempty"`
 	Error            string            `json:"error,omitempty"`
+	// AICheck is as on RunOutput. Note is set only while a person decides and the
+	// job can still use the approval.
+	AICheck string `json:"ai_check,omitempty" jsonschema:"set when the AI check of a standing grant did not clear this request: checking, veto, unsure, unusable, unavailable or ended"`
+	Note    string `json:"note,omitempty" jsonschema:"what to do while a person decides after the AI check"`
 }
 
 // AwaitApprovalsOutput is the structured result of sshgate.await_approvals.
@@ -143,10 +147,14 @@ func (r *Runner) AwaitApprovals(ctx context.Context, in AwaitApprovalsInput) (Aw
 						expires := sum.RequestExpiresAt
 						item.CreatedAt = &created
 						item.ExpiresAt = &expires
+						item.AICheck, item.Note = aiCheckState(sum), r.aiCheckNote(sum)
 					default:
 						item.ApprovalStatus = signerUnavailableUnknown
 					}
 				}
+			}
+			if o := exItem.Job.Outcome; o != nil && o.Kind == ap.OutcomeExpired && r.Approvals != nil {
+				r.expiredAfterCheck(ctx, &item, deadline)
 			}
 			if exItem.Job.ExecutionStatus != ap.JobFinal && in.TimeoutSeconds > 0 {
 				waitElapsed = true
@@ -207,6 +215,7 @@ func (r *Runner) AwaitApprovals(ctx context.Context, in AwaitApprovalsInput) (Aw
 		item := renderSignerSummaryItem(sum)
 		if execUnavailable && sum.Coordinator == ap.CoordinatorExecutor && isExecutorStateUnknownOnFallback(sum) {
 			item.ExecutionStatus = executorUnavailableStatus
+			item.Note = r.aiCheckNote(sum)
 		}
 		items[i] = item
 	}
@@ -351,8 +360,33 @@ func renderSignerSummaryItem(sum ap.Summary) AwaitApprovalItem {
 		GrantExpiresAt:   sum.GrantExpiresAt,
 		CreatedAt:        &created,
 		ExpiresAt:        &expires,
+		AICheck:          aiCheckState(sum),
 	}
 	return item
+}
+
+// aiCheckNote is the note of an executor's job whose request an AI check sent to
+// a person, while they can still decide. A synchronous call gets none: once it
+// has returned, nothing runs its request, and it told the agent what to do.
+func (r *Runner) aiCheckNote(sum ap.Summary) string {
+	if sum.ApprovalStatus != ap.ApprovalPending || !uncleared(sum) || !r.syncClock().Wall().Before(sum.RequestExpiresAt) {
+		return ""
+	}
+	return fmt.Sprintf(aiCheckWaiting, sum.GrantCheck)
+}
+
+// expiredAfterCheck takes the advice to resubmit off an expired job if an AI
+// check had stopped it, or if the signer can't say whether one had: the agent
+// was told not to resend it. The executor's own job doesn't know of the check.
+func (r *Runner) expiredAfterCheck(ctx context.Context, item *AwaitApprovalItem, deadline time.Duration) {
+	sum, busy, err := r.signerGetWithBackoff(ctx, item.RequestID, deadline)
+	switch {
+	case busy != "" || err != nil && !isApprovalNotFound(err):
+		item.Denial = askFirstDenial(newDenial(VerdictApprovalTimeout).Summary + " " + askUserFirst)
+	case err == nil && uncleared(sum):
+		item.AICheck = aiCheckState(sum)
+		item.Denial = askFirstDenial("The AI check did not clear this request, and nobody decided in time. " + askUserFirst)
+	}
 }
 
 func isExecutorStateUnknownOnFallback(sum ap.Summary) bool {

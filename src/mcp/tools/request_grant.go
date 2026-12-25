@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/mcp/jobplan"
@@ -29,6 +30,10 @@ type RequestGrantInput struct {
 	Commands []string `json:"commands,omitempty" jsonschema:"for scope=commands: the EXACT command strings that may auto-sign (exact-string match, no patterns). Required for scope=commands; omit for scope=all."`
 	// DurationHours is the grant window in hours, 1..24 (24h hard ceiling).
 	DurationHours int `json:"duration_hours" jsonschema:"grant lifetime in hours, 1 to 24 (24h hard ceiling). The grant dies on signer restart regardless."`
+	// Instructions bind the grant: before a write under it is signed, an AI at the
+	// signer checks it against them. It can only stop a write, which then goes to a
+	// person. Blank text is refused, so that a grant never loses them silently.
+	Instructions string `json:"instructions,omitempty" jsonschema:"Standing instructions: what the writes under this grant may and may not do. One line, at most 1000 bytes, no secrets. Give them with every grant, in the user's own words if there are any. The user approves them with the grant. Before each write under it is signed, an AI checks it against them; it can only stop a write, which then goes to the user as a normal approval request."`
 	// Reason is the request-level intent the approval needs (E12).
 	Reason string `json:"reason,omitempty" jsonschema:"Agent-stated intent for the whole request (required for any approval; 1–500 bytes, one line). Shown to the approver as unverified."`
 }
@@ -40,6 +45,7 @@ type RequestGrantOutput struct {
 	Alias          string   `json:"alias"`
 	Scope          string   `json:"scope"`
 	Commands       []string `json:"commands,omitempty"`
+	Instructions   string   `json:"instructions,omitempty"`
 	GrantID        string   `json:"grant_id"`
 	ExpiryUnix     int64    `json:"expiry_unix"`
 	RequestID      string   `json:"request_id,omitempty" jsonschema:"the approval request this grant went through"`
@@ -65,7 +71,8 @@ func (r *Runner) RequestGrant(ctx context.Context, in RequestGrantInput) (Reques
 	if !ok {
 		return RequestGrantOutput{}, fmt.Errorf("tools: unknown server alias %q (check sshgate.list_servers)", in.Alias)
 	}
-	out := RequestGrantOutput{Alias: in.Alias, Scope: in.Scope, Commands: in.Commands}
+	instructions := strings.TrimSpace(in.Instructions)
+	out := RequestGrantOutput{Alias: in.Alias, Scope: in.Scope, Commands: in.Commands, Instructions: instructions}
 
 	switch in.Scope {
 	case "all":
@@ -87,6 +94,9 @@ func (r *Runner) RequestGrant(ctx context.Context, in RequestGrantInput) (Reques
 	if in.DurationHours < 1 || in.DurationHours > 24 {
 		return out, fmt.Errorf("tools: duration_hours %d out of range (must be 1..24; the signer caps grants at 24h)", in.DurationHours)
 	}
+	if instructions == "" && in.Instructions != "" {
+		return out, errors.New("tools: instructions are blank; write what the writes under this grant may and may not do")
+	}
 	if entry.ReadOnly {
 		out.Denial = newDenial(VerdictReadOnlyServer)
 		return out, readOnlyWriteErr(in.Alias, "")
@@ -104,7 +114,7 @@ func (r *Runner) RequestGrant(ctx context.Context, in RequestGrantInput) (Reques
 
 	// A grant has no executor, so it carries no claim token or coordinator.
 	job, denial, err := r.newSyncJob(in.Reason, func(o jobplan.DraftOptions) (approvalplan.ApprovalDraft, error) {
-		o.ClaimTokenHash, o.Coordinator = "", ""
+		o.ClaimTokenHash, o.Coordinator, o.Instructions = "", "", instructions
 		return jobplan.BuildGrant(o, registry.Snapshot(in.Alias, entry), approvalplan.GrantScope(in.Scope), in.Commands, in.DurationHours*3600)
 	})
 	if err != nil {

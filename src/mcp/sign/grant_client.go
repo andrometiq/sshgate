@@ -76,6 +76,9 @@ type GrantInfo struct {
 	Commands   []string `json:"commands,omitempty"`
 	GrantID    string   `json:"grant_id"`
 	ExpiryUnix int64    `json:"expiry_unix"`
+	// Instructions are what the person approved with the grant, if anything: an AI
+	// checks each request under it against them. An older signer doesn't send them.
+	Instructions string `json:"instructions,omitempty" jsonschema:"the standing instructions of this grant; an AI checks each request under it against them, so keep to them"`
 }
 
 // listGrantsResponse mirrors signer's listGrantsResponse.
