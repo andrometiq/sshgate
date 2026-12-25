@@ -105,7 +105,7 @@ var (
 	pieces         = regexp.MustCompile(`[A-Z]+[a-z]*|[a-z]+|[0-9]+`)
 	beforePassword = regexp.MustCompile(`://[\w.%-]*:$`)
 	mixed          = regexp.MustCompile(`[A-Za-z][0-9]|[0-9][A-Za-z]`)
-	oneWord        = regexp.MustCompile(`^[A-Z]?[a-z]{1,15}$`)
+	oneWord        = regexp.MustCompile(`^[A-Z/]?[a-z]{1,15}$`) // also "/etc"
 )
 
 // shows says that the value at span is plainly no secret. Showing one can leak it,

@@ -51,7 +51,7 @@ func TestJailMatrixPhase3(t *testing.T) {
 			})
 			t.Run("C-L2-ABSTRACT", func(t *testing.T) { legLane2Abstract(t, abi) })
 			t.Run("C-L2-UNIX-DGRAM", func(t *testing.T) { legLane2Outcome(t, abi, "C-L2-UNIX-DGRAM", "dgram", "dgram", "dgram:EPERM\n") })
-			t.Run("G-L2-GRAMMAR", func(t *testing.T) { legLane2Unadmitted(t, abi, "G-L2-GRAMMAR", "--sg-unlisted", "grammar-flag") })
+			t.Run("G-L2-GRAMMAR", func(t *testing.T) { legLane2Unadmitted(t, abi, "G-L2-GRAMMAR", "--with-dependencies", "grammar-flag") })
 			t.Run("G-L2-REDIRECT", func(t *testing.T) { legLane2Unadmitted(t, abi, "G-L2-REDIRECT", "--user", "redirect-flag") })
 		})
 	}
@@ -60,7 +60,7 @@ func TestJailMatrixPhase3(t *testing.T) {
 // legLane2Unadmitted: a daemon-read line carrying flag, which the grammar (and,
 // for a redirect flag, the refusal list) does not admit, is no daemon read. It
 // takes the normal read path, where the jailed real systemctl runs, so the
-// fixture client never sees the flag.
+// fixture client never sees the flag. The read rules must admit flag, or nothing runs.
 func legLane2Unadmitted(t *testing.T, abi, name, flag, effect string) {
 	p := newProof(t, name)
 	dir := buildLane2Fixtures(t)

@@ -23,15 +23,18 @@ func TestLeasePubOwnedByRoot(t *testing.T) {
 		t.Fatal("needs root")
 	}
 	const account = 65534
-	server := leaseServer{t.TempDir(), newSigner(t), newSigner(t)}
-	server.dir = filepath.Join(server.dir, ".sshgate-gate")
-	if err := os.Mkdir(server.dir, 0o700); err != nil {
+	// Not t.TempDir(): it is below root's home, which the account can't enter.
+	home, err := os.MkdirTemp("/var/tmp", "sshgate-lease-owner-")
+	if err != nil {
 		t.Fatal(err)
 	}
-	for parent := filepath.Dir(server.dir); strings.HasPrefix(parent, os.TempDir()+"/"); parent = filepath.Dir(parent) {
-		if err := os.Chmod(parent, 0o755); err != nil {
-			t.Fatal(err)
-		}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	if err := os.Chmod(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	server := leaseServer{filepath.Join(home, ".sshgate-gate"), newSigner(t), newSigner(t)}
+	if err := os.Mkdir(server.dir, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(server.dir, "gate"), string(treeGateBytes(t)), 0o755)
 	if err := os.Chown(server.dir, account, account); err != nil {
