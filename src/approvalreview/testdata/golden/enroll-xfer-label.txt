@@ -22,7 +22,7 @@ Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
 Program-generated reason (sshgate CLI; requester not authenticated as human):
 │ Server enrollment requested via sshgate CLI
-=== decision card, preparing (1647 bytes)
+=== decision card, preparing (1645 bytes)
 ENROLL 1 SERVER on your signer's list:
 ⚠️ RENAMED: web-1 becomes front-1. If these are two machines, tap Deny: each needs its own host keys.
 ⚠️ USES transfer keys registered earlier as "web-1": front-1.
@@ -45,12 +45,12 @@ Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 ENROLL 1 SERVER on your signer's list:
 ⚠️ RENAMED: web-1 becomes front-1. If these are two machines, tap Deny: each needs its own host keys.
 ⚠️ USES transfer keys registered earlier as "web-1": front-1.
-=== decision card, ready (1664 bytes)
+=== decision card, ready (1662 bytes)
 ENROLL 1 SERVER on your signer's list:
 ⚠️ RENAMED: web-1 becomes front-1. If these are two machines, tap Deny: each needs its own host keys.
 ⚠️ USES transfer keys registered earlier as "web-1": front-1.
@@ -73,7 +73,7 @@ Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
-AI advisory: unavailable. Approve on your own review. Reason:
+AI advice: unavailable. Approve on your own review. Reason:
 │ not used for enrollment
 
 ENROLL 1 SERVER on your signer's list:

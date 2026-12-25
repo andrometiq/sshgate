@@ -19,7 +19,7 @@ Network justification (agent-stated, unverified, legacy per-command field):
 │ Check the service health
 Exact command (no hidden bytes):
 │ curl https://example.com/health
-=== decision card, preparing (804 bytes)
+=== decision card, preparing (802 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -31,10 +31,10 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
-=== decision card, ready (813 bytes)
+=== decision card, ready (835 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 🌐 READ WITH NETWORK on web-1: may connect anywhere, including services on web-1 itself that can change state.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -46,10 +46,11 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory: unavailable. Approve on your own review. Reason:
+AI advice: unavailable. Approve on your own review. Reason:
 │ assist deadline
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+AI advice: unavailable.
 === hosted view, ready
 {
   "request_id": "9f1c2e4a7b",
@@ -87,7 +88,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
     "reason": "assist deadline"
   },
   "closing": [
-    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
+    "AI advice: unavailable."
   ],
   "approve_label": "✓ Approve all displayed commands (READ WITH NETWORK)",
   "deny_label": "✗ Deny"

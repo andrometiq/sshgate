@@ -27,7 +27,7 @@ web-2 → user@example.test@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5J
 ⚠️ Step 2 is signed and runs after earlier work; its signature may expire before it starts.
 Exact command (no hidden bytes):
 │ SSHGATE_KEYSET seq=5 from=MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=,cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q= to=MwFGaW5V6WhplIK7vn51d2h63p3ykDtQlA5HQPIsvcc=
-=== decision card, preparing (1121 bytes)
+=== decision card, preparing (1119 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
 ⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) STOP accepting a signing key. Only approve a rotation you started.
 REMOVE key: cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=
@@ -42,10 +42,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 2 command(s): 2 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
-=== decision card, ready (1327 bytes)
+=== decision card, ready (1358 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
 ⚠️ SIGNING KEY CHANGE — approving this makes 2 server(s) STOP accepting a signing key. Only approve a rotation you started.
 REMOVE key: cqn5g+De31fADjWHX5syHPtS2d+EB8mfj/Pwr4ur44Q=
@@ -60,8 +60,8 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 2 command(s): 2 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory (model output; unverified, not a check):
-Alignment: aligned
+AI advice (written by a model; it can be wrong):
+The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
@@ -120,7 +120,9 @@ SERVER NAMES NOT CHECKED. The requesting machine calls them "web-1", "web-2".
   ],
   "assist": {
     "state": "ready",
-    "alignment": "aligned",
+    "verdict": [
+      "The AI found no mismatch between reason and commands."
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",

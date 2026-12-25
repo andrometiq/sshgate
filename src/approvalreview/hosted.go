@@ -20,7 +20,7 @@ const (
 	LabelExactValue    = "Exact value (no hidden bytes)"
 	LabelFullyHidden   = "Every byte of this value is hidden by display redaction"
 	LabelPathSupplied  = "requester-supplied, signer-validated"
-	LabelAIAdvisory    = "AI advisory"
+	LabelAIAdvice      = "AI advice"
 	AlignmentLegacyMsg = "not assessed (legacy request carries no agent reason)"
 	ApproveBase        = approvalplan.GlyphCheck + " Approve all displayed commands"
 	DenyLabel          = approvalplan.GlyphCross + " Deny"
@@ -54,6 +54,9 @@ type Assist struct {
 	State  approvalplan.AssistState
 	Result *approvalplan.AssistResult // set exactly when State is ready
 	Reason string                     // the unavailable reason
+	Check  *Check                     // set on a request that a grant's AI check sent to a person
+	// ReplacesChecked: the grant on this card would replace a live one with instructions.
+	ReplacesChecked bool
 }
 
 // View is the surface-neutral review both surfaces render: the hosted JSON
@@ -83,7 +86,7 @@ type View struct {
 
 // Item is one reviewed unit: a command, a grant, a transfer or a key
 // registration. Heading and Notes are single lines; a Note that starts with
-// QuotePrefix quotes untrusted text. Text is the value's display (hidden
+// QuotePrefix quotes untrusted text. An empty Heading prints no line. Text is the value's display (hidden
 // spans as approvalplan.HiddenMarker) under TextLabel; Ref and SHA256 name
 // it on every continuation chunk.
 type Item struct {
@@ -96,21 +99,24 @@ type Item struct {
 	HiddenBytes int      `json:"hidden_bytes"`
 }
 
-// AssistView is the advisory section, every model string neutralized.
+// AssistView is the advisory section, every model string neutralized. Verdict
+// holds the signer's own lines. A text of Where can have two lines; as in
+// Item.Notes, a line that starts with QuotePrefix quotes the model.
 type AssistView struct {
-	State     string   `json:"state"`
-	Alignment string   `json:"alignment,omitempty"`
-	Summary   string   `json:"summary,omitempty"`
-	Concerns  []string `json:"concerns,omitempty"`
-	Effects   []string `json:"effects,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
+	State    string   `json:"state"`
+	Verdict  []string `json:"verdict,omitempty"`
+	Where    []string `json:"where,omitempty"`
+	Summary  string   `json:"summary,omitempty"`
+	Concerns []string `json:"concerns,omitempty"`
+	Effects  []string `json:"effects,omitempty"`
+	Reason   string   `json:"reason,omitempty"`
 }
 
 // BuildView renders a snapshot and its advisory state. A ready state needs
 // a result that passes approvalplan.ValidateAssist; a legacy record's
 // alignment always reads not assessed (K3).
 func BuildView(s ReviewSnapshot, assist Assist) (View, error) {
-	av, err := assistView(s.Legacy, assist)
+	av, err := assistView(s, assist)
 	if err != nil {
 		return View{}, err
 	}
@@ -137,6 +143,7 @@ func BuildView(s ReviewSnapshot, assist Assist) (View, error) {
 	}
 	v.Summary = summary(s, v.Items)
 	setLines(&v, s)
+	addAdvice(&v, s, assist)
 	return v, nil
 }
 
@@ -202,6 +209,9 @@ func headlines(s ReviewSnapshot, d detail) []string {
 	switch {
 	case s.Grant != nil && s.Grant.AutoSigns:
 		out = append(out, HeadlineGrantAutoSigns)
+		if s.Grant.Instructions == nil {
+			out = append(out, lineNoInstructions)
+		}
 	case s.Grant != nil:
 		out = append(out, HeadlineGrantLegacy)
 	case s.Transfer != nil:
@@ -453,6 +463,9 @@ func grantItems(g Grant, t *approvalplan.CheckedServer) []Item {
 	duration := time.Duration(g.DurationSeconds) * time.Second
 	head.Notes = append(head.Notes, fmt.Sprintf("Duration: %s (%d s), counted from approval", duration, g.DurationSeconds))
 	items := []Item{head}
+	if g.Instructions != nil {
+		items = append(items, instructionItems(*g.Instructions)...)
+	}
 	for i, c := range g.Commands {
 		heading := fmt.Sprintf("Grant command %d/%d sha256=%s", i+1, len(g.Commands), c.SHA256)
 		items = append(items, displayItem(heading, "grant command "+strconv.Itoa(i+1), LabelExactCommand, nil, c))
@@ -518,7 +531,7 @@ func registerItem(r Register, effect RegisterEffect, t *approvalplan.CheckedServ
 	return Item{Heading: "Transfer-key registration", Notes: append(notes, keyCheck("On the server's own console, not over SSH", as, ".")...)}
 }
 
-func assistView(legacy bool, a Assist) (AssistView, error) {
+func assistView(s ReviewSnapshot, a Assist) (AssistView, error) {
 	v := AssistView{State: string(a.State)}
 	switch a.State {
 	case approvalplan.AssistPreparing:
@@ -537,7 +550,7 @@ func assistView(legacy bool, a Assist) (AssistView, error) {
 		if err := approvalplan.ValidateAssist(*a.Result); err != nil {
 			return AssistView{}, err
 		}
-		readyView(&v, legacy, *a.Result)
+		readyView(&v, s, *a.Result)
 	default:
 		return AssistView{}, fmt.Errorf("approvalreview: assist state %q has no review rendering", a.State)
 	}
@@ -546,12 +559,11 @@ func assistView(legacy bool, a Assist) (AssistView, error) {
 
 // readyView orders concerns by severity, high first, keeping the model's
 // order within one severity.
-func readyView(v *AssistView, legacy bool, r approvalplan.AssistResult) {
-	v.Alignment = string(r.Alignment)
-	if legacy {
-		v.Alignment = AlignmentLegacyMsg
-	} else if r.Alignment == approvalplan.AlignmentNotAssessed {
-		v.Alignment = "not assessed"
+func readyView(v *AssistView, s ReviewSnapshot, r approvalplan.AssistResult) {
+	if s.Legacy {
+		v.Verdict = []string{"Alignment: " + AlignmentLegacyMsg}
+	} else {
+		v.Verdict, v.Where = verdict(s.Kind, r), where(s.Kind, r)
 	}
 	v.Summary = NeutralizeText(r.Summary)
 	for _, severity := range []approvalplan.Severity{approvalplan.SeverityHigh, approvalplan.SeverityCaution, approvalplan.SeverityInfo} {

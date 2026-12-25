@@ -20,7 +20,7 @@ Build metadata (v1 client-supplied):
 │ staged v0.2.0, running v0.1.4
 Exact command (no hidden bytes):
 │ SSHGATE_UPDATE zz\x0aNew gate SHA-256: 00
-=== decision card, preparing (875 bytes)
+=== decision card, preparing (873 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -32,10 +32,10 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
-=== decision card, ready (1127 bytes)
+=== decision card, ready (1123 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ GATE BINARY UPDATE — approving this REPLACES the SSHGate gate binary on web-1. The new gate governs every future command on this server. Only approve an update you initiated.
 Not bound to one account: the signature is valid for every account of this server that trusts this signer.
@@ -47,7 +47,7 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory (model output; unverified, not a check):
+AI advice (written by a model; it can be wrong):
 Alignment: not assessed (legacy request carries no agent reason)
 Summary:
 │ Restarts the service named in the reason.
@@ -93,7 +93,9 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
   ],
   "assist": {
     "state": "ready",
-    "alignment": "not assessed (legacy request carries no agent reason)",
+    "verdict": [
+      "Alignment: not assessed (legacy request carries no agent reason)"
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",

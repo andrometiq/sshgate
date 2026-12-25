@@ -115,15 +115,18 @@ func packItems(v View, budget int) ([]string, error) {
 		}
 	}
 	for _, it := range v.Items {
-		head := strings.Join(append([]string{it.Heading}, it.Notes...), "\n")
+		head := ""
+		if it.Heading != "" {
+			head = strings.Join(append([]string{it.Heading}, it.Notes...), "\n") + "\n"
+		}
 		if it.TextLabel == "" {
-			if err := addWhole(head); err != nil {
+			if err := addWhole(strings.TrimSuffix(head, "\n")); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		label := it.TextLabel + ":\n" + QuotePrefix
-		whole := head + "\n" + label + it.Text
+		whole := head + label + it.Text
 		if len(whole) <= remaining() {
 			appendBlock(whole)
 			continue
@@ -137,7 +140,7 @@ func packItems(v View, budget int) ([]string, error) {
 		for len(text) > 0 || len(pieces) == 0 {
 			prefix := ""
 			if len(pieces) == 0 {
-				prefix = head + "\n"
+				prefix = head
 			}
 			line := fmt.Sprintf("↳ %s, chunk %d/99", it.Ref, len(pieces)+1)
 			if it.SHA256 != "" {
@@ -223,10 +226,10 @@ func tokenLen(s string) int {
 
 // DecisionCard renders the card sent after every part was accepted (K19):
 // the full plan hash, the card handle and the advisory state. Advisory text
-// fills what is left of one part, in the order alignment, summary, concerns
+// fills what is left of one part, in the order places, summary, concerns
 // by severity, effects; whatever does not fit is counted in an explicit
-// omission notice. View.Closing comes last, next to the buttons: on a phone the
-// first lines may be off the screen. The buttons (View.ApproveLabel, View.DenyLabel) are the
+// omission notice. The verdict always fits. View.Closing comes last, next to the
+// buttons: on a phone the first lines may be off the screen. The buttons (View.ApproveLabel, View.DenyLabel) are the
 // notifier's; a preparing card carries Deny only (K6). The optional partsHandle
 // identifies the original review parts when an edit or replacement rotates the handle.
 func DecisionCard(v View, handle string, parts int, partsHandle ...string) (string, error) {
@@ -283,11 +286,11 @@ func DecisionCard(v View, handle string, parts int, partsHandle ...string) (stri
 func assistHead(a AssistView) []string {
 	switch a.State {
 	case string(approvalplan.AssistPreparing):
-		return []string{LabelAIAdvisory + ": preparing. Approve appears once it is ready or unavailable."}
+		return []string{LabelAIAdvice + ": preparing. Approve appears once it is ready or unavailable."}
 	case string(approvalplan.AssistUnavailable):
-		return []string{LabelAIAdvisory + ": unavailable. Approve on your own review. Reason:", QuotePrefix + a.Reason}
+		return []string{LabelAIAdvice + ": unavailable. Approve on your own review. Reason:", QuotePrefix + a.Reason}
 	}
-	return []string{LabelAIAdvisory + " (model output; unverified, not a check):", "Alignment: " + a.Alignment}
+	return append([]string{LabelAIAdvice + " (written by a model; it can be wrong):"}, a.Verdict...)
 }
 
 // advisoryLines adds the ready advisory's units in priority order while they
@@ -295,6 +298,9 @@ func assistHead(a AssistView) []string {
 func advisoryLines(a AssistView, budget int) string {
 	type unit struct{ section, line string }
 	var units []unit
+	for _, place := range a.Where {
+		units = append(units, unit{"Where:", place})
+	}
 	units = append(units, unit{"Summary:", QuotePrefix + a.Summary})
 	for _, c := range a.Concerns {
 		units = append(units, unit{"Concerns (by severity):", QuotePrefix + c})
@@ -327,9 +333,9 @@ func advisoryLines(a AssistView, budget int) string {
 // measured at freeze; every handle has the same length.
 const boundsHandle = "aaaaaaaaaaaa"
 
-// surrounded is v with the most that a surface adds to it.
-func surrounded(v View) View {
-	v.Headlines = append(slices.Clone(v.Headlines), strings.Repeat("x", surroundingBytes-1))
+// surrounded is v with the most that a surface and addAdvice add to it.
+func surrounded(v View, room int) View {
+	v.Headlines = append(slices.Clone(v.Headlines), strings.Repeat("x", surroundingBytes+room-1))
 	return v
 }
 
@@ -341,27 +347,25 @@ func (s ReviewSnapshot) checkTelegramBounds() error {
 	}
 	// Both: with more lines in front the text can split at better places and need less.
 	// Some length in between can still need a few bytes more: then the card is not sent.
-	for _, view := range []View{v, surrounded(v)} {
+	room := adviceRoom(s)
+	for _, view := range []View{v, surrounded(v, room)} {
 		if _, err := PackParts(view, boundsHandle); err != nil {
 			return err
 		}
 	}
-	return checkCard(v, s.Legacy)
+	return checkCard(v, room)
 }
 
-// checkCard proves that v's decision card fits in every advisory state.
-func checkCard(v View, legacy bool) error {
-	v = surrounded(v)
+// checkCard proves that v's decision card fits in every advisory state, with
+// room bytes for the verdict and the lines of addAdvice.
+func checkCard(v View, room int) error {
+	v = surrounded(v, room)
 	v.Assist = AssistView{State: string(approvalplan.AssistPreparing)}
 	if _, err := DecisionCard(v, boundsHandle, MaxMessages); err != nil {
 		return err
 	}
-	// Reserve the longest alignment and the maximum omission count.
-	alignment := "not assessed"
-	if legacy {
-		alignment = AlignmentLegacyMsg
-	}
-	v.Assist = AssistView{State: string(approvalplan.AssistReady), Alignment: alignment,
+	// Reserve the maximum omission count.
+	v.Assist = AssistView{State: string(approvalplan.AssistReady), Where: make([]string, approvalplan.MaxAssistMismatches),
 		Summary: strings.Repeat("x", PartBytes), Concerns: make([]string, approvalplan.MaxAssistConcerns), Effects: make([]string, approvalplan.MaxAssistEffects)}
 	if _, err := DecisionCard(v, boundsHandle, MaxMessages); err != nil {
 		return err

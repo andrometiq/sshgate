@@ -33,7 +33,7 @@ web-2 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NM
 ⚠️ Step 3 is signed and runs after earlier work; its signature may expire before it starts.
 Exact command (no hidden bytes):
 │ systemctl restart nginx
-=== decision card, preparing (581 bytes)
+=== decision card, preparing (579 bytes)
 SERVERS (3): web-1, web-2, web-2-root
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -43,10 +43,10 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: 3 command(s): 2 signed, 1 unsigned read(s); no command bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVERS (3): web-1, web-2, web-2-root
-=== decision card, ready (787 bytes)
+=== decision card, ready (818 bytes)
 SERVERS (3): web-1, web-2, web-2-root
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -56,8 +56,8 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: 3 command(s): 2 signed, 1 unsigned read(s); no command bytes hidden
-AI advisory (model output; unverified, not a check):
-Alignment: aligned
+AI advice (written by a model; it can be wrong):
+The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
@@ -128,7 +128,9 @@ SERVERS (3): web-1, web-2, web-2-root
   ],
   "assist": {
     "state": "ready",
-    "alignment": "aligned",
+    "verdict": [
+      "The AI found no mismatch between reason and commands."
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",

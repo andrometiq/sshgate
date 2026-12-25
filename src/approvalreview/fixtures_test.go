@@ -157,7 +157,11 @@ func render(t testing.TB, s ReviewSnapshot, assist Assist) rendered {
 	if err != nil {
 		t.Fatal(err)
 	}
-	preparing, err := BuildView(stored, Assist{State: approvalplan.AssistPreparing})
+	first := Assist{State: approvalplan.AssistPreparing, ReplacesChecked: assist.ReplacesChecked}
+	if assist.Check != nil {
+		first = assist // Nothing is sent before the check is closed.
+	}
+	preparing, err := BuildView(stored, first)
 	if err != nil {
 		t.Fatal(err)
 	}
