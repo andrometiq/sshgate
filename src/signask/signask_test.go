@@ -150,7 +150,7 @@ func TestAsk(t *testing.T) {
 				}
 				for _, a := range f.asked {
 					if a != f.asked[0] {
-						t.Errorf("another-request: %+v", a)
+						t.Errorf("another request: %+v", a)
 					}
 				}
 				if c.text != "" {
@@ -238,7 +238,7 @@ func TestPickUpChecksTheLine(t *testing.T) {
 			signed, err := PickUp(t.Context(), f, r, 0, nil)
 			var u *Unsigned
 			if signed != (Signed{}) || !errors.As(err, &u) || u.State != c.state {
-				t.Fatalf("line-not-refused: %+v, %v", signed, err)
+				t.Fatalf("MUTATION-EFFECT line-not-refused\n%+v, %v", signed, err)
 			}
 		})
 	}
@@ -250,7 +250,7 @@ func TestPickUpChecksTheLine(t *testing.T) {
 		}
 		// 60 s, and 30 for a slow clock on the server.
 		if left := time.Until(signed.Until); left < 80*time.Second || left > 90*time.Second {
-			t.Errorf("until: %v left", left)
+			t.Errorf("MUTATION-EFFECT wrong-end\n%v left", left)
 		}
 	})
 	t.Run("ticket_alone", func(t *testing.T) {
@@ -331,7 +331,7 @@ func TestPickUpAsARevokedMachine(t *testing.T) {
 		r := requested(t, f)
 		_, err := PickUp(t.Context(), f, r, time.Hour, nil)
 		if err == nil || err.Error() != notAccepted {
-			t.Fatalf("revoked-not-seen: %v", err)
+			t.Fatalf("MUTATION-EFFECT revoked-not-seen\n%v", err)
 		}
 		if len(f.asked) != 4 || f.asked[3] != f.asked[0] {
 			t.Errorf("asked %+v", f.asked)

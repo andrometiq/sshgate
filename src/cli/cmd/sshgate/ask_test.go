@@ -164,7 +164,7 @@ func TestSignStartsSSHWithTheLine(t *testing.T) {
 	asked, rest, _ := strings.Cut(got.stderr, "FIRST WAIT\n")
 	if !strings.HasPrefix(asked, "sshgate: asked. Waiting for human approval: a2_") || !strings.Contains(asked, ", web-1 (deploy).\n") ||
 		!strings.Contains(asked, "go on with: sshgate pickup a2_") || !strings.HasSuffix(asked, " -- ssh -v web-1\n") {
-		t.Errorf("before the first wait: %q", asked)
+		t.Errorf("MUTATION-EFFECT no-ticket-before-the-wait\n%q", asked)
 	}
 	if !strings.HasPrefix(rest, "sshgate: approved and signed. It can run once, until ") || strings.Contains(got.stderr, got.ssh[2]) {
 		t.Errorf("after it: %q", rest)
@@ -222,14 +222,14 @@ func TestSSHNeverStartsWithoutASignature(t *testing.T) {
 			}
 			got := runAsk(t, c.as, "", c.args...)
 			if got.stdout != signask.NoSignature+"\n" {
-				t.Errorf("script-gets: %q", got.stdout)
+				t.Errorf("MUTATION-EFFECT script-gets\n%q", got.stdout)
 			}
 			if got.exit != c.exit || !strings.Contains(got.stderr, c.text) {
 				t.Errorf("exit %d, stderr %q", got.exit, got.stderr)
 			}
 			got = runAsk(t, c.as, "", append(slices.Clone(c.args), "--", "ssh", "web-1")...)
 			if got.ssh != nil {
-				t.Errorf("ssh-started: %q", got.ssh)
+				t.Errorf("MUTATION-EFFECT ssh-started\n%q", got.ssh)
 			}
 			if got.exit != c.exit || got.stdout != "" || !strings.Contains(got.stderr, c.text) {
 				t.Errorf("with ssh: exit %d, stdout %q, stderr %q", got.exit, got.stdout, got.stderr)
@@ -246,7 +246,7 @@ func TestSignLooksForTheProgramFirst(t *testing.T) {
 	t.Parallel()
 	got := runAsk(t, "approved", "", signArgs("--", "no-such-ssh", "web-1")...)
 	if got.exit != 2 || strings.Contains(got.stderr, "asked") {
-		t.Errorf("asked-for-nothing: %+v", got)
+		t.Errorf("MUTATION-EFFECT asked-for-nothing\n%+v", got)
 	}
 	if got := runAsk(t, "approved", "", signArgs("--")...); got.exit != 2 || got.stdout != signask.NoSignature+"\n" {
 		t.Errorf("no program: %+v", got)
@@ -294,7 +294,7 @@ func TestPrintedCommandSurvivesTheShell(t *testing.T) {
 	out, err := cmd.Output()
 	words := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	if err != nil || len(words) < 3 || words[0] != "pickup" || !slices.Equal(words[2:], append([]string{"--"}, program...)) {
-		t.Fatalf("printed-command-differs: %q gives %q, %v", command, words, err)
+		t.Fatalf("MUTATION-EFFECT printed-command-differs\n%q gives %q, %v", command, words, err)
 	}
 	if _, err := signask.ParseTicket(words[1]); err != nil {
 		t.Error(err)

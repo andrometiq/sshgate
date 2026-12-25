@@ -115,7 +115,7 @@
       {
         "test": "TestPickUpChecksTheLine/good",
         "markers": [
-          "until:"
+          "wrong-end"
         ]
       }
     ],
@@ -209,12 +209,14 @@
       {
         "test": "TestSSHNeverStartsWithoutASignature/denied",
         "markers": [
+          "script-gets",
           "ssh-started"
         ]
       },
       {
         "test": "TestSSHNeverStartsWithoutASignature/other_command",
         "markers": [
+          "script-gets",
           "ssh-started"
         ]
       }
@@ -254,7 +256,7 @@
       {
         "test": "TestSignStartsSSHWithTheLine",
         "markers": [
-          "before the first wait:"
+          "no-ticket-before-the-wait"
         ]
       }
     ],
