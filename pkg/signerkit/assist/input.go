@@ -106,7 +106,7 @@ func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []
 		return Input{}, err
 	}
 	// As on the card: a command that could hide code gets no advice.
-	check := redact.PlainSpans
+	check := redact.ProviderSpans
 	if plan.Kind == approvalplan.KindTransfer {
 		check = nil // the signer wrote these lines itself, and no shell reads them
 	}
@@ -117,7 +117,7 @@ func RedactForProvider(plan approvalplan.ApprovalPlanV1, salt [32]byte, rules []
 	}
 	if in.Grant != nil {
 		for i, command := range in.Grant.AllowedCommands {
-			if in.Grant.AllowedCommands[i], err = providerText(command, salt, rules, redact.PlainSpans); err != nil {
+			if in.Grant.AllowedCommands[i], err = providerText(command, salt, rules, redact.ProviderSpans); err != nil {
 				return Input{}, err
 			}
 		}
@@ -155,7 +155,7 @@ func planInput(plan approvalplan.ApprovalPlanV1) (Input, error) {
 	return in, nil
 }
 
-// spanCheck is redact.PlainSpans, or nil for text that no shell reads.
+// spanCheck is redact.ProviderSpans, or nil for text that no shell reads.
 type spanCheck func(string, []redact.Span) ([]redact.Span, error)
 
 // literalText neutralizes forged redaction markers and hidden-span glyphs in

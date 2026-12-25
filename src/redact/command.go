@@ -105,11 +105,14 @@ var (
 	pieces         = regexp.MustCompile(`[A-Z]+[a-z]*|[a-z]+|[0-9]+`)
 	beforePassword = regexp.MustCompile(`://[\w.%-]*:$`)
 	mixed          = regexp.MustCompile(`[A-Za-z][0-9]|[0-9][A-Za-z]`)
+	oneWord        = regexp.MustCompile(`^[A-Z]?[a-z]{1,15}$`)
 )
 
 // shows says that the value at span is plainly no secret. Showing one can leak it,
-// but it can't deceive the approver.
-func shows(s string, span Span) bool {
+// but it can't deceive the approver. toProvider is false for one that only looks like
+// words: a few random keys do too, and those are not for an AI provider.
+func shows(s string, span Span) (toPerson, toProvider bool) {
+	both := func(shown bool) (bool, bool) { return shown, shown }
 	before, value := s[max(0, span.Start-128):span.Start], s[span.Start:span.End]
 	if file := shownFile.FindStringSubmatch(value); file != nil {
 		value = file[1]
@@ -117,15 +120,15 @@ func shows(s string, span Span) bool {
 	if value[0] == '$' {
 		// In single quotes "$ecret" is a password. "$NAME" is not likely one.
 		quoted := strings.HasSuffix(before, "'") && strings.ToUpper(value) != value && value[1] != '{'
-		return !quoted && (shownVariable.MatchString(value) || camelVariable.MatchString(value) && !strings.Contains(s[:span.Start], "'"))
+		return both(!quoted && (shownVariable.MatchString(value) || camelVariable.MatchString(value) && !strings.Contains(s[:span.Start], "'")))
 	}
 	if shownWord.MatchString(value) || value[0] == '?' && messageFor.MatchString(before) {
-		return true
+		return both(true)
 	}
 	if shownPath.MatchString(value) {
-		return !slices.ContainsFunc(strings.Split(value, "/"), func(name string) bool {
+		return both(!slices.ContainsFunc(strings.Split(value, "/"), func(name string) bool {
 			return strings.ContainsAny(name, "0123456789") && strings.ToLower(name) != name && strings.ToUpper(name) != name
-		})
+		}))
 	}
 	// "key:generate", "Key=Name", "--key=backups/2026/db.sql", but not with a known shape
 	bare := plainName.MatchString(before) && !slices.ContainsFunc(span.RuleIDs, func(id string) bool {
@@ -135,9 +138,9 @@ func shows(s string, span Span) bool {
 		// Words, as in the name of a policy or a backup: their runs of letters and
 		// of digits are long. Of random keys, 1 in 1000 looks like that.
 		found := pieces.FindAllString(value, -1)
-		return len(found) > 0 && 10*len(strings.Join(found, "")) >= 45*len(found)
+		return len(found) > 0 && 10*len(strings.Join(found, "")) >= 45*len(found), false
 	}
-	return bare && !mixed.MatchString(value)
+	return bare && !mixed.MatchString(value), bare && oneWord.MatchString(value)
 }
 
 var errUnproven = errors.New("redact: the hidden spans could not be proven")
@@ -146,7 +149,18 @@ var errUnproven = errors.New("redact: the hidden spans could not be proven")
 // a person may see them, or a HiddenCodeError. The quotes around a value are not
 // in its span, so the display shows them.
 func PlainSpans(s string, spans []Span) ([]Span, error) {
-	var hidden []Span
+	hidden, _, err := plainSpans(s, spans)
+	return hidden, err
+}
+
+// ProviderSpans is PlainSpans for an AI provider: the same refusals, but a value that
+// only looks harmless stays hidden too.
+func ProviderSpans(s string, spans []Span) ([]Span, error) {
+	_, private, err := plainSpans(s, spans)
+	return private, err
+}
+
+func plainSpans(s string, spans []Span) (hidden, private []Span, err error) {
 	for _, span := range spans {
 		if quote := s[span.Start]; (quote == '"' || quote == '\'') && span.End-span.Start > 2 && s[span.End-1] == quote {
 			span.Start++
@@ -164,12 +178,16 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 				span.End = span.Start + host
 			}
 		}
-		if !shows(s, span) {
+		toPerson, toProvider := shows(s, span)
+		if !toPerson {
 			hidden = append(hidden, span)
+		}
+		if !toProvider {
+			private = append(private, span)
 		}
 	}
 	if len(hidden) == 0 {
-		return nil, nil
+		return nil, private, nil
 	}
 	parts, ok := readCommand(s)
 	if ok && runsWord(s, parts) {
@@ -179,10 +197,10 @@ func PlainSpans(s string, spans []Span) ([]Span, error) {
 	for _, span := range hidden {
 		at := slices.IndexFunc(parts, func(p shellPart) bool { return p.start <= span.Start && span.End <= p.end })
 		if !ok || at < 0 || !secretValue(s[span.Start:span.End]) || !looksRandom(s[span.Start:span.End]) || !hiddenPlace(s, parts[at], span, used) {
-			return nil, &HiddenCodeError{Start: span.Start, End: span.End}
+			return nil, nil, &HiddenCodeError{Start: span.Start, End: span.End}
 		}
 	}
-	return hidden, nil
+	return hidden, private, nil
 }
 
 // secretValue is what may be hidden. Each character is plain for every shell:

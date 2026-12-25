@@ -235,3 +235,20 @@ func TestHiddenCodeGetsNoAdvice(t *testing.T) {
 		t.Fatalf("%q %v", in.Commands, err)
 	}
 }
+
+// A card shows a value that only looks like words. A few random keys look so too.
+func TestProviderSeesNoWordlikeValue(t *testing.T) {
+	plan := combinedPlan()
+	for command, want := range map[string]string{
+		"tool --key=backups-blue":                           "tool --key=⟦hidden 12 bytes",
+		"curl -H \"X-Api-Key: $API_KEY\" https://a.example": "curl -H \"X-Api-Key: $API_KEY\" https://a.example",
+		"php artisan key:generate":                          "php artisan key:generate",
+		"DB_PASSWORD=/run/secrets/db-password ./app":        "DB_PASSWORD=/run/secrets/db-password ./app",
+	} {
+		plan.CommandJob.Steps[1].ExactCommand = command
+		in, err := RedactForProvider(plan, [32]byte{9}, redactrules.Combined())
+		if err != nil || !strings.HasPrefix(in.Commands[1], want) {
+			t.Fatalf("MUTATION-EFFECT provider-sees-more\n%q %v", in.Commands, err)
+		}
+	}
+}
