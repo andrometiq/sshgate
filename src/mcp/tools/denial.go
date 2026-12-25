@@ -231,10 +231,15 @@ func newDenial(class string) *Denial {
 	case VerdictRequestUnrenderable:
 		return &Denial{
 			VerdictClass:   VerdictRequestUnrenderable,
-			Summary:        "The command cannot be displayed safely for approval, so the signer refused it before any prompt; nothing ran.",
+			Summary:        "The display hides secrets, and in this command it would hide something that the approver must see, or that can't be shown safely. The signer refused it before any prompt; nothing ran.",
 			RequiredAction: ActionStopDoNotRetry,
 			Retryable:      false,
-			HowTo:          []string{"Restructure the command, for example move key material into a transfer, then submit the new request."},
+			HowTo: []string{
+				"Ask the user to put the secret into a file on the server, and load it in the command: read -r APP_TOKEN </path/file; export APP_TOKEN; ... Use a transfer for key material. Then submit the new command.",
+				"If there is no secret in it, try a blank in place of the = (--secret name), or ask the user to run the command.",
+				`Only a command of one program may hold a secret: API_TOKEN=value ./program (its other words without blanks or signs like ( | ;, so not sh -c '...'), --password=value (no / in it, and not --token= or --api-key=), docker --env API_TOKEN=value, curl -H "X-Api-Token: value", https://user:value@host, or cat >.env <<EOF with only NAME=value lines and nothing behind it. The name must say token, password or api_key, not only secret or key. "cd dir &&" may stand in front, and a pipe into cat, grep, gzip, head, jq, tail, tee, wc or zstd behind. No $ or \ in it. The value must look random: 10 or more letters and digits (both), also _-/+=, but no . : or %.`,
+				"In the path of a transfer, no name like token= or password= may stand before a slash.",
+			},
 		}
 	case VerdictExpiredUnexecuted:
 		// Covers a K16 refusal after earlier steps ran and an approved Claim
