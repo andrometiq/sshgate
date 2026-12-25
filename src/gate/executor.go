@@ -360,7 +360,9 @@ func runRedacted(ctx context.Context, c *exec.Cmd, jailed *confine.Jailed, what 
 		return ExecResult{ExitCode: -1, Duration: time.Since(start)}, fmt.Errorf("exec: start %s: %w", what, err)
 	}
 	// os/exec watches ctx only until the shell exits, and `tail -f x & true`
-	// writes on after it. Only the end of a read lease is a deadline.
+	// writes on after it. Only the end of a read lease is a deadline. If nothing
+	// of the group is left but unread output, its number could belong to others by
+	// then; the kernel hands out all other numbers first.
 	if _, hasDeadline := ctx.Deadline(); hasDeadline {
 		defer context.AfterFunc(ctx, func() { _ = c.Cancel() })()
 	}

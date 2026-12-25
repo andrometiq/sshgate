@@ -220,12 +220,13 @@ func TestLeasePubFile(t *testing.T) {
 		runs(t, server.line(t, read, nil))
 		status(t, `{"state":"on","keys":["`+kid(server.signer)+`"]}`)
 	})
-	t.Run("two keys", func(t *testing.T) {
-		server.setKeys(t, leaseLineOf(second, server.signer), 0o644)
+	t.Run("four keys", func(t *testing.T) {
+		third, fourth := newSigner(t), newSigner(t)
+		server.setKeys(t, leaseLineOf(third, second, fourth, server.signer), 0o644)
 		runs(t, server.line(t, read, nil))
 		runs(t, leaseServer{server.dir, second, server.holder}.line(t, read, nil))
 		server.wantRefused(t, read, sigwire.GateDenyLeaseMissing, "lease:refused")
-		status(t, `{"state":"on","keys":["`+kid(second)+`","`+kid(server.signer)+`"]}`)
+		status(t, `{"state":"on","keys":["`+kid(third)+`","`+kid(second)+`","`+kid(fourth)+`","`+kid(server.signer)+`"]}`)
 	})
 	t.Run("another owner", func(t *testing.T) {
 		if os.Geteuid() != 0 {
@@ -320,7 +321,7 @@ func TestLeaseCut(t *testing.T) {
 	})
 	t.Run("damaged file", func(t *testing.T) {
 		server := newLeaseServer(t)
-		for _, content := range []string{"", "soon", "99999999999999999999999"} {
+		for _, content := range []string{"", "soon", "99999999999999999999999", fmt.Sprint(now + 86400)} {
 			mustWrite(t, filepath.Join(server.dir, "lease.cut"), content, 0o600)
 			runs(t, issued(server, now-60, 0))
 			runs(t, issued(server, now-20, now-30))

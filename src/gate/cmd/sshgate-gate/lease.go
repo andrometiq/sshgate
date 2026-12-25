@@ -54,7 +54,7 @@ func (r *readLease) check() error {
 		return err
 	}
 	r.by = lease.By
-	if lease.IssuedAt <= latestCut(lease.Cut) {
+	if lease.IssuedAt <= latestCut(lease.Cut, now) {
 		return errors.New(sigwire.GateDenyLeaseCut)
 	}
 	r.end = now.Add(time.Unix(lease.Exp, 0).Sub(now))
@@ -70,8 +70,10 @@ func (r readLease) ended(res gate.ExecResult) bool {
 
 // latestCut returns the time of the latest revoke that this server knows of,
 // and keeps cut in lease.cut if it is newer. A file that can't be read, locked
-// or written stops no read: every lease still ends after 15 minutes.
-func latestCut(cut int64) int64 {
+// or written stops no read: every lease still ends after 15 minutes. Nor does a
+// time further ahead than a good lease can bring: this server's clock was wrong
+// then, and nothing newer would come until that time.
+func latestCut(cut int64, now time.Time) int64 {
 	gateDir, _, _ := gateDirFn() // lease.pub was just read from it
 	path := filepath.Join(gateDir, "lease.cut")
 	// Parallel gates must not replace a newer cut with an older one.
@@ -79,7 +81,7 @@ func latestCut(cut int64) int64 {
 		defer unlock()
 	}
 	data, _ := os.ReadFile(path)
-	if kept, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); err == nil && kept >= cut {
+	if kept, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); err == nil && kept >= cut && kept <= now.Add(sigwire.MaxLeaseSkew).Unix() {
 		return kept
 	}
 	_ = replaceFile(path, []byte(strconv.FormatInt(cut, 10)+"\n"), 0o600)

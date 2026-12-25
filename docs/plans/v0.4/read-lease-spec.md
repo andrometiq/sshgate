@@ -215,6 +215,7 @@ the column exists). The gate keeps the latest one that it has seen in `lease.cut
   newer than its own cut.
 - If `lease.cut` can't be read or written, the cut counts for this command only, and the 15 minutes hold. Parallel gates take turns
   with a lock on `lease.cut.lock`.
+- A time in `lease.cut` more than 5 minutes ahead of the server's clock counts as damaged: that clock was wrong when it was stored.
 - A read that is already running ends with its lease, not at the cut.
 
 **"Stop reads", for the local signer.** The agents share one login, so it is for all of them. It is an empty file `reads-stopped`
