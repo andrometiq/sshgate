@@ -621,10 +621,10 @@ func TestApprovalClientAsk(t *testing.T) {
 	other := goldenAsk()
 	other.RequestID = approvalIDTwo
 	if got, err := approvalClient().Ask(ctx, other); err == nil || got != (approvalplan.AskState{}) {
-		t.Errorf("MUTATION-EFFECT ask-answer-of-another-request\n%+v, %v", got, err)
+		t.Fatalf("MUTATION-EFFECT ask-answer-of-another-request\n%+v, %v", got, err)
 	}
 	if got, err := approvalClient().CancelAsk(ctx, approvalIDTwo, approvalToken); err == nil || got != (approvalplan.AskState{}) {
-		t.Errorf("MUTATION-EFFECT ask-answer-of-another-request\n%+v, %v", got, err)
+		t.Fatalf("MUTATION-EFFECT ask-answer-of-another-request\n%+v, %v", got, err)
 	}
 }
 

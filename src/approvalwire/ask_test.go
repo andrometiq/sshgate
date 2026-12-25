@@ -102,7 +102,7 @@ func TestAskBounds(t *testing.T) {
 		for _, err := range []error{localErr, hostedErr} {
 			var ce *approvalplan.CodeError
 			if !errors.As(err, &ce) || ce.Code != approvalplan.CodeRequestTooLarge || ce.Field != "command" {
-				t.Errorf("MUTATION-EFFECT ask-not-refused\n%v; want request_too_large", err)
+				t.Fatalf("MUTATION-EFFECT ask-not-refused\n%v; want request_too_large", err)
 			}
 		}
 	})

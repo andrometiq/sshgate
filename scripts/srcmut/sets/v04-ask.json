@@ -1,0 +1,280 @@
+[
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-submit-takes-an-agents-draft",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/local.go",
+    "old": "if d.Coordinator == approvalplan.CoordinatorAgent {",
+    "new": "if false && d.Coordinator == approvalplan.CoordinatorAgent {",
+    "red": [
+      {
+        "test": "TestSubmitRefusesAnAgentsDraft",
+        "markers": [
+          "submit-from-an-agent"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskBounds/as_is"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-command-of-any-length",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/ask.go",
+    "old": "n > approvalplan.MaxStepBytes {",
+    "new": "false && n > approvalplan.MaxStepBytes {",
+    "red": [
+      {
+        "test": "TestAskBounds/command_too_long",
+        "markers": [
+          "ask-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskBounds/longest_command"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-command-changed-by-json",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/ask.go",
+    "old": "a.Command == \"\" || !utf8.ValidString(a.Command)",
+    "new": "a.Command == \"\" || false && !utf8.ValidString(a.Command)",
+    "red": [
+      {
+        "test": "TestAskBounds/command_that_JSON_changes",
+        "markers": [
+          "ask-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskBounds/no_command"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-server-of-any-length",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/ask.go",
+    "old": "!validText(a.Server, approvalplan.MaxHostBytes, false)",
+    "new": "!validText(a.Server, MaxFrameBytes, false)",
+    "red": [
+      {
+        "test": "TestAskBounds/server_too_long",
+        "markers": [
+          "ask-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskBounds/no_server"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-without-a-ticket",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/ask.go",
+    "old": "if !approvalplan.ValidSHA256Hex(a.ClaimTokenHash) {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestAskBounds/no_hash",
+        "markers": [
+          "ask-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskBounds/as_is"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-canceled-without-the-ticket",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/local.go",
+    "old": "if !approvalplan.ValidSHA256Hex(token) {",
+    "new": "if token != \"\" && !approvalplan.ValidSHA256Hex(token) {",
+    "red": [
+      {
+        "test": "TestCancelAskBounds/no_token",
+        "markers": [
+          "cancel-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestCancelAskBounds/short_token"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-unknown-state-accepted",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/ask.go",
+    "old": "\t\treturn fmt.Errorf(\"ask.state %q is unknown\", s.State)\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestAskAnswerBounds/unknown_state",
+        "markers": [
+          "ask-answer-not-refused"
+        ]
+      },
+      {
+        "test": "TestAskAnswerBounds/no_state",
+        "markers": [
+          "ask-answer-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskAnswerBounds/no_id"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-state-without-its-end",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/ask.go",
+    "old": "if s.Until == nil || !validStamp(*s.Until) {",
+    "new": "if s.Until != nil && !validStamp(*s.Until) {",
+    "red": [
+      {
+        "test": "TestAskAnswerBounds/waiting,_no_end",
+        "markers": [
+          "ask-answer-not-refused"
+        ]
+      },
+      {
+        "test": "TestAskAnswerBounds/picked_up,_no_end",
+        "markers": [
+          "ask-answer-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskAnswerBounds/local_time"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-state-in-another-answer",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/wire.go",
+    "old": "(resp.Ask != nil) != (kind == KindAsk || kind == KindCancelAsk)",
+    "new": "resp.Ask == nil && (kind == KindAsk || kind == KindCancelAsk)",
+    "red": [
+      {
+        "test": "TestAskAnswerBounds/another_kind",
+        "markers": [
+          "ask-answer-not-refused"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskAnswerBounds/no_answer"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-older-hosted-signer-not-named",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/signing_keys.go",
+    "old": "KindReadLease, KindAsk:",
+    "new": "KindReadLease:",
+    "red": [
+      {
+        "test": "TestSigningKeysOldHostedServer",
+        "markers": [
+          "older-signer-misread"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskBounds/as_is"
+    ]
+  },
+  {
+    "id": "P-ASK-WIRE",
+    "name": "ask-lost-request-reads-as-an-older-signer",
+    "package": "./src/approvalwire",
+    "file": "src/approvalwire/signing_keys.go",
+    "old": "KindReadLease, KindAsk:",
+    "new": "KindReadLease, KindAsk, KindCancelAsk:",
+    "red": [
+      {
+        "test": "TestSigningKeysOldHostedServer",
+        "markers": [
+          "older-signer-misread"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskBounds/as_is"
+    ]
+  },
+  {
+    "id": "P-ASK-FORWARD",
+    "name": "ask-forwarded-without-its-login",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/hosted_v2_client.go",
+    "old": "HostedAskBody{ApprovalProto: r.ApprovalProto, RequesterSub: requesterSub, ",
+    "new": "HostedAskBody{ApprovalProto: r.ApprovalProto, ",
+    "red": [
+      {
+        "test": "TestAskThroughAForwarder/ask/answered",
+        "markers": [
+          "forwarded-ask-loses-its-login"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskThroughAForwarder/cancel-ask/answered"
+    ]
+  },
+  {
+    "id": "P-ASK-FORWARD",
+    "name": "ask-cancel-forwarded-without-its-login",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/hosted_v2_client.go",
+    "old": "HostedCancelAskBody{ApprovalProto: r.ApprovalProto, RequesterSub: requesterSub, ",
+    "new": "HostedCancelAskBody{ApprovalProto: r.ApprovalProto, ",
+    "red": [
+      {
+        "test": "TestAskThroughAForwarder/cancel-ask/answered",
+        "markers": [
+          "forwarded-ask-loses-its-login"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskThroughAForwarder/ask/answered"
+    ]
+  },
+  {
+    "id": "P-ASK-CLIENT",
+    "name": "ask-answer-of-another-request",
+    "package": "./src/mcp/sign",
+    "file": "src/mcp/sign/approval_client.go",
+    "old": "if resp.Ask.RequestID != requestID {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestApprovalClientAsk",
+        "markers": [
+          "ask-answer-of-another-request"
+        ]
+      }
+    ],
+    "green": [
+      "TestAskRefusals"
+    ]
+  }
+]
