@@ -1557,7 +1557,8 @@ None.
 - **F2.** Once the inventory shows no pre-v0.4 gate:
   - switch admin verbs and signed network reads to v2;
   - retire v1 acceptance.
-- **F3.** Read-lease verification on the reserved `lease` role and context (slice 4).
+- **F3.** Closed: the read lease (slice 4, [`read-lease-spec.md`](read-lease-spec.md)) uses the `lease`
+  context, with its keys in `lease.pub`. The `lease` role is not used.
 - **F4.** If KMS custody lands: pre-hash the signing input to stay under the 4096-byte RAW cap
   (C5).
 

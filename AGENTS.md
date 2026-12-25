@@ -140,6 +140,11 @@ Enrolling servers on the signer's list is human-only too (v0.4, unreleased): `ss
 and `sshgate servers check`. Never run `sshgate servers` yourself, also not from a shell. Removing a
 server from the list happens only via `/servers` in Telegram or the hosted Servers page.
 
+The read lease (v0.4, unreleased): a server that has it on answers a read only with a 15-minute pass
+from the signer. The MCP tools get it by themselves. For plain ssh you may run `sshgate lease <server>
+'<command>'`, which prints the line to send. Turning it on or off is human-only: never run `sshgate
+servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write that a person approves.
+
 ## Tiers and write denials
 
 - **Read-only (Tier-1):** gate deployed, no signer pubkey (`gate.pub` absent), every write
@@ -178,6 +183,12 @@ server from the list happens only via `/servers` in Telegram or the hosted Serve
   or account (nothing signed); stop and ask the user to compare `servers.json` with `/servers` or
   the hosted Servers page (don't rename, add, enroll, or try other names). On async `invalid_request`
   refusals, `await_approvals` hints to ask the user to run `sshgate servers check`.
+  `read_lease_unavailable` (nothing ran; in a batch, nothing after it either): the server wants a lease
+  for each read, and the signer gave none or the gate refused it. If the diagnostic starts with
+  `gate:`, run the read once more. Otherwise tell the user what it says (signer down, reads stopped,
+  machine revoked). Do not try to get around it, and do not turn the lease off. Exit 77 with
+  `read stopped: its lease ended` is a read that ran for its whole lease, about 15 minutes: run long
+  jobs as an approved write into a file and read that.
 - **A repeated plain exit 65** has a second cause in v0.4: the server may not accept the signer's
   current key. `update_gate`, `revoke_server` and signed network reads then say only `signature
   verification failed`. Don't try a third time; ask the user to run `sshgate keyset init`.

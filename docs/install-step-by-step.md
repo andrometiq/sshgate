@@ -1052,6 +1052,120 @@ transfers are refused.
 
 ---
 
+## Turn on the read lease
+
+**Part of v0.4, which is not released yet.** Without it, a machine can read a server for
+as long as its key line stays there, whatever the signer says. With it, the gate runs a
+read only with a pass from your signer, a lease, which is good for 15 minutes on one
+account of one server. The signer hands leases out by itself, without a tap, to every
+machine that it accepts. So a machine that you revoke can read for 15 more minutes at
+most. It is off until you turn it on, for each server.
+
+**What it costs**
+
+- **When the signer is down, reads stop too:** at once for a new session and for plain
+  ssh, within 15 minutes for a session that was just reading. A local signer doesn't
+  start while Telegram can't be reached, so then its reads wait as well.
+- **A read ends after 15 minutes at most,** also `journalctl -f`. Run a longer job as an
+  approved write into a file, and read that.
+- **Every login that reads must be allowed to ask the signer.** On a local signer that is
+  the group `sshgatesigner`: a cron job, or a login from before the group was added,
+  could read until now and can't any more.
+- **Clocks count now:** a server more than 5 minutes behind the signer, or 15 ahead,
+  refuses every lease. The text names the times.
+
+It pays most on servers that several machines read through a hosted signer. A server that
+only one laptop reads, with its own local signer, gains little.
+
+**Never needing a lease:** your own SSH login, signed writes, secret reveals, signed
+network reads, transfers, gate updates and revokes, the questions about the gate itself (`ping`,
+`status`), and reading the server's public host keys. So a wrong lease key locks nobody out.
+
+### Steps
+
+1. **Update in this order: signer, clients, gates**
+   ([the upgrade](#upgrading-to-v04-signer-first)). Restart every open session, and the
+   executor if you use it, on every machine that reads the server. An older one, or one
+   that wasn't restarted, loses its reads when you turn the lease on.
+2. **Put the server on the signer's list** (`sshgate servers enroll <name>`), also a
+   read-only one, and also if the signer doesn't check server names. It hands out no lease
+   for any other server.
+3. **A read-only server takes no signed update,** so bring the new gate there yourself, with
+   your own SSH key and as the account that SSHGate uses:
+
+   ```bash
+   scp ~/.config/sshgate/bin/sshgate-gate-linux-amd64 <user>@<host>:.sshgate-gate/gate.new
+   ssh <user>@<host> 'chmod 755 ~/.sshgate-gate/gate.new && mv ~/.sshgate-gate/gate.new ~/.sshgate-gate/gate'
+   ```
+
+4. **Turn it on:** `sshgate servers lease on <name>`. Run it yourself, never through an
+   agent. It writes the signer's public lease key to `~/.sshgate-gate/lease.pub`: on a
+   writable server after one tap, on a read-only one it prints the line for you to paste.
+   This file is the switch: while it is there, every unsigned read needs a lease.
+
+Reads through the MCP server then go on as before. Plain ssh needs a lease for each
+command:
+
+```bash
+ssh -i ~/.config/sshgate/ssh/sshgate_ed25519 deploy@web-1 "$(sshgate lease web-1 'df -h')"
+```
+
+### Turn it off
+
+`sshgate servers lease off <name>`, or by hand over your own SSH login, which also works
+without the signer. As the account that SSHGate uses, or as root with its name in place
+of `deploy`:
+
+```bash
+rm ~deploy/.sshgate-gate/lease.pub
+```
+
+Reads need no lease from the next command on. `lease.cut` and `lease.cut.lock` may stay.
+
+### When a machine is stolen
+
+1. **Hosted signer: revoke the machine** on the page "Clients". It gets no new lease.
+   (For a machine that you keep, a new key with `--rotate-client` cuts the old one off in
+   the same way.) **Local signer:** if the machine is only misused, tap "Stop reads" in
+   `/live`; that stops the reads of every program that uses this signer. If the laptop
+   with the signer itself is stolen, the thief has its keys. Then remove its key lines
+   and replace `gate.pub` and `lease.pub` on every server, over your own login.
+2. **Run `sshgate servers check` on another machine.** It reads every server once, and
+   that read brings the time of the revoke with it. From then on these servers refuse every
+   lease from before it. A server that nobody reads keeps accepting the stolen machine's
+   last lease until it ends, 15 minutes at most. A read that is already running also goes
+   on until its lease ends.
+3. **Remove the machine's key line** from `~/.ssh/authorized_keys` on every server. Until
+   then it can still log in to the gate, ask about its version and state, and repeat a
+   command that it sees another machine send, until that lease ends. `sshgate pubkey` on
+   each machine that you still have prints its line; the one left over is the stolen one.
+
+### When something went wrong
+
+- **The signer is lost:** turn the lease off by hand, as above. With a new signer, turn it
+  on again.
+- **The lease key was stolen,** for example with a backup of the signer: move `lease.key`
+  away and restart the signer, which makes a new one. Then run
+  `sshgate servers lease on --replace <name>` for every server in one go. Until its turn, a
+  server refuses your reads and accepts the thief's, if he also has a key line there.
+- **Every read is refused as "issued before the last revoke",** also when you run it again:
+  a clock was wrong for a while, and the server remembers a revoke that lies ahead. This
+  ends by itself after about 20 minutes at most. To end it now, delete the file over your
+  own login: `rm ~deploy/.sshgate-gate/lease.cut`. Leases from before the last real
+  revoke then count again until the next read with a new one, or until they end.
+- **"this server's lease.pub is damaged, or others can write it":** the file must hold 1 to
+  4 lines of 64 lowercase hex characters, and only its owner may write it (`chmod 644`).
+- **The gate can't go back to an older one** while `lease.pub` is there: the update is
+  refused. Turn the lease off first.
+- **Backup:** `lease.key` is beside `gate.key` on a local signer
+  (`/var/lib/sshgatesigner/keys`) and beside the database on a hosted one
+  (`/var/lib/sshgate-signer-server`). Back it up with the signing key. Without it, a
+  restored signer makes a new one, and every server with the lease on refuses your reads.
+
+What the lease doesn't protect against is in [`THREAT-MODEL.md`](THREAT-MODEL.md), T11.
+
+---
+
 ## Replace the signing key
 
 **Part of v0.4, which is not released yet.** These steps replace the signer's
@@ -1149,7 +1263,7 @@ asks for no approval, so use it to see where you are.
    `sshgate add` installs on new servers. A machine that you skip keeps the old key
    there. Then send one harmless write.
 6. **Back up the key directory now**, `/var/lib/sshgatesigner/keys`: `gate.key`,
-   `gate.pub` and the files whose names start with `gate.key.`. The next step makes
+   `gate.pub`, `lease.key` and the files whose names start with `gate.key.`. The next step makes
    servers accept only the new key, and a backup from before step 1 does not hold
    it. The backup can sign for every server, so store it like the key itself.
 7. **Remove the old key from every server**, on each client machine:

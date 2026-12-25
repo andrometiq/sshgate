@@ -977,8 +977,8 @@ package: stop and say why before going on.
 - **F2.** Local policy heads signed by A answer `policy_key_transition_required` after the switch
   (`src/policyauthority/authority.go:115-117`). No shipped client submits policy manifests yet; the transition
   must exist before one does.
-- **F3.** Slice 4 must extend `from` and `to` with roles before it enrols a `lease` key. Until then such a host
-  shows as *foreign*.
+- **F3.** Closed: slice 4 enrols no `lease` key in a key set. Its keys are in `lease.pub`
+  ([`read-lease-spec.md`](read-lease-spec.md) §4).
 - **F4.** Slice 3's inventory replaces "run it on every other machine that uses this signer".
 
 ## 13. Builder notes
