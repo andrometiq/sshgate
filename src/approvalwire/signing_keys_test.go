@@ -95,10 +95,10 @@ func TestSigningKeysOldHostedServer(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = approvalwire.ClassifyHostedResponse(kind, status, "application/json", body)
-			later := kind == approvalwire.KindSigningKeys || kind == approvalwire.KindServerLookup || kind == approvalwire.KindServerReport || kind == approvalwire.KindReadLease
+			later := kind == approvalwire.KindSigningKeys || kind == approvalwire.KindServerLookup || kind == approvalwire.KindServerReport || kind == approvalwire.KindReadLease || kind == approvalwire.KindAsk
 			old := later && status == http.StatusNotFound
 			if errors.Is(err, approvalwire.ErrSignerIncompatible) != old {
-				t.Errorf("%s answered %s: %v", kind, code, err)
+				t.Errorf("MUTATION-EFFECT older-signer-misread\n%s answered %s: %v", kind, code, err)
 			}
 		}
 	}

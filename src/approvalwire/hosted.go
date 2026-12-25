@@ -23,6 +23,8 @@ import (
 //	POST /v2/approvals/server-lookup      lookup  (HostedServerLookupBody)
 //	POST /v2/approvals/server-report      keys of a server's gate (HostedServerReportBody)
 //	POST /v2/approvals/read-lease         lease   (HostedReadLeaseBody)
+//	POST /v2/approvals/ask                ask     (HostedAskBody)
+//	POST /v2/approvals/{id}/cancel        cancel  (HostedCancelAskBody)
 //
 // Every answer is a Response with the HTTP status HTTPStatus gives it.
 const HostedRoot = "/v2/approvals"
@@ -119,9 +121,9 @@ func checkHostedHeader(proto int, sub string) error {
 }
 
 // HostedRoute returns the method and path of kind's hosted route. requestID
-// is required by get, claim and report and must be empty otherwise.
+// is required by get, claim, report and cancel and must be empty otherwise.
 func HostedRoute(kind, requestID string) (method, path string, err error) {
-	needsID := kind == KindGet || kind == KindClaim || kind == KindReport
+	needsID := kind == KindGet || kind == KindClaim || kind == KindReport || kind == KindCancelAsk
 	if needsID {
 		if err := validateRequestID("request_id", requestID); err != nil {
 			return "", "", err
@@ -150,6 +152,10 @@ func HostedRoute(kind, requestID string) (method, path string, err error) {
 		return http.MethodPost, HostedRoot + "/server-report", nil
 	case KindReadLease:
 		return http.MethodPost, HostedRoot + "/read-lease", nil
+	case KindAsk:
+		return http.MethodPost, HostedRoot + "/ask", nil
+	case KindCancelAsk:
+		return http.MethodPost, HostedRoot + "/" + requestID + "/cancel", nil
 	}
 	return "", "", fmt.Errorf("approvalwire: unknown kind %q", kind)
 }
@@ -171,6 +177,10 @@ func hostedBodyKind(body any) (string, bool) {
 		return KindServerReport, true
 	case HostedReadLeaseBody:
 		return KindReadLease, true
+	case HostedAskBody:
+		return KindAsk, true
+	case HostedCancelAskBody:
+		return KindCancelAsk, true
 	}
 	return "", false
 }
@@ -212,6 +222,10 @@ func DecodeHostedBody(kind string, body []byte) (any, error) {
 		return decodeRequest[HostedServerReportBody](body)
 	case KindReadLease:
 		return decodeRequest[HostedReadLeaseBody](body)
+	case KindAsk:
+		return decodeRequest[HostedAskBody](body)
+	case KindCancelAsk:
+		return decodeRequest[HostedCancelAskBody](body)
 	}
 	return nil, fmt.Errorf("approvalwire: %q has no hosted body", kind)
 }
@@ -370,8 +384,8 @@ func hostedStatusOf(resp Response) int {
 //   - a non-envelope 404 (an older server: the policy plane's
 //     {"error":"not found"} or the mux's text 404) → ErrSignerIncompatible
 //     (E69); a not_found envelope stays a *WireError not_found, except for
-//     signing_keys_v2, server_lookup_v2, server_report_v2 and read_lease_v2,
-//     where it too means an older server;
+//     signing_keys_v2, server_lookup_v2, server_report_v2, read_lease_v2 and
+//     approval_ask_v2, where it too means an older server;
 //   - a non-envelope 401 (the signer checks the credential before any route)
 //     → ErrCredentialRefused, which is an ErrTransport too;
 //   - any other non-envelope answer, a 503 from a reverse proxy included →

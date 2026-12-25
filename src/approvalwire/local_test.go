@@ -520,7 +520,7 @@ func TestSubmitRefusesAnAgentsDraft(t *testing.T) {
 			var ce *approvalplan.CodeError
 			refused := errors.As(err, &ce) && ce.Code == approvalplan.CodeInvalidRequest && ce.Field == "draft.coordinator"
 			if agent := coordinator == approvalplan.CoordinatorAgent; refused != agent || !agent && err != nil {
-				t.Errorf("%s submit from %s: %v", plane, coordinator, err)
+				t.Errorf("MUTATION-EFFECT submit-from-an-agent\n%s submit from %s: %v", plane, coordinator, err)
 			}
 		}
 	}

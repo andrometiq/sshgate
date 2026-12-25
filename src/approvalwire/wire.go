@@ -17,8 +17,8 @@ import (
 // body as approval_proto.
 const Proto = 1
 
-// The local socket kinds (E13). There is no vote or cancel kind: operator
-// actions stay on the human surfaces (K13).
+// The local socket kinds (E13). There is no vote kind: operator actions stay on
+// the human surfaces (K13). An agent may only take back its own ask.
 const (
 	KindSubmit = "approval_submit_v2"
 	KindGet    = "approval_get_v2"
@@ -32,10 +32,12 @@ const (
 	KindServerLookup = "server_lookup_v2"
 	KindServerReport = "server_report_v2"
 	KindReadLease    = "read_lease_v2"
+	KindAsk          = "approval_ask_v2"
+	KindCancelAsk    = "approval_cancel_v2"
 )
 
 // Kinds lists the kinds in wire order.
-var Kinds = []string{KindSubmit, KindGet, KindList, KindWait, KindClaim, KindReport, KindSigningKeys, KindServerLookup, KindServerReport, KindReadLease}
+var Kinds = []string{KindSubmit, KindGet, KindList, KindWait, KindClaim, KindReport, KindSigningKeys, KindServerLookup, KindServerReport, KindReadLease, KindAsk, KindCancelAsk}
 
 // MaxFrameBytes bounds one local frame or hosted body in either direction,
 // newline included. It covers a draft at approvalplan.MaxDraftBytes, a Claim
@@ -113,8 +115,8 @@ func (e *WireError) Is(target error) bool {
 // {approval_proto:1, ok:true, …} or {approval_proto:1, ok:false, error:{…}}.
 // Which payload an ok answer carries depends on its kind: Submit and Get a
 // summary, List summaries and an optional next cursor, Wait summaries, Claim
-// a claim answer, Report nothing, and SigningKeys, ServerLookup,
-// ServerReport and ReadLease the field of that name.
+// a claim answer, Report nothing, SigningKeys, ServerLookup, ServerReport and
+// ReadLease the field of that name, and Ask and CancelAsk an ask state.
 type Response struct {
 	ApprovalProto int                    `json:"approval_proto"`
 	OK            bool                   `json:"ok"`
@@ -127,6 +129,7 @@ type Response struct {
 	ServerLookup  *ServerLookup          `json:"server_lookup,omitempty"`
 	ServerReport  *ServerReportAnswer    `json:"server_report,omitempty"`
 	ReadLease     *ReadLease             `json:"read_lease,omitempty"`
+	Ask           *approvalplan.AskState `json:"ask,omitempty"`
 }
 
 // ErrorResponse builds the refusal envelope for code. A code with a fixed
@@ -231,7 +234,7 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 		return fmt.Errorf("approval_proto %d; want %d", resp.ApprovalProto, Proto)
 	}
 	if !resp.OK {
-		if resp.Error == nil || resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" || resp.SigningKeys != nil || resp.ServerLookup != nil || resp.ServerReport != nil || resp.ReadLease != nil {
+		if resp.Error == nil || resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" || resp.SigningKeys != nil || resp.ServerLookup != nil || resp.ServerReport != nil || resp.ReadLease != nil || resp.Ask != nil {
 			return errors.New("a refusal carries exactly one error and no payload")
 		}
 		if hosted && resp.Error.Code == approvalplan.CodeSignerIncompatible {
@@ -254,6 +257,9 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 	if (resp.ReadLease != nil) != (kind == KindReadLease) {
 		return errors.New("read_lease is carried by its own kind only, and always")
 	}
+	if (resp.Ask != nil) != (kind == KindAsk || kind == KindCancelAsk) {
+		return errors.New("ask is carried by its own kinds only, and always")
+	}
 	switch kind {
 	case KindSubmit, KindGet:
 		if resp.Summary == nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" {
@@ -274,7 +280,7 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 		if resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" {
 			return errors.New("report answers no payload")
 		}
-	case KindSigningKeys, KindServerLookup, KindServerReport, KindReadLease:
+	case KindSigningKeys, KindServerLookup, KindServerReport, KindReadLease, KindAsk, KindCancelAsk:
 		if resp.Summary != nil || len(resp.Summaries) > 0 || resp.Claim != nil || resp.NextCursor != "" {
 			return fmt.Errorf("%s answers its own field only", kind)
 		}
@@ -285,6 +291,8 @@ func validateResponse(kind string, resp Response, hosted bool) error {
 			return validateServerCount("server_report.stored", len(resp.ServerReport.Stored))
 		case KindReadLease:
 			return validateReadLease(*resp.ReadLease)
+		case KindAsk, KindCancelAsk:
+			return validateAskState(*resp.Ask)
 		}
 		return validateSigningKeys(*resp.SigningKeys)
 	}
