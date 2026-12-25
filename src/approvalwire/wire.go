@@ -354,6 +354,8 @@ func validateSummary(field string, s approvalplan.Summary) error {
 		return fmt.Errorf("%s.approval_status %q is unknown", field, s.ApprovalStatus)
 	case !s.AssistState.Valid() || s.AssistRevision < 0 || s.AssistRevision > 1:
 		return fmt.Errorf("%s.assist_state/assist_revision is invalid", field)
+	case s.GrantCheck != "" && !s.GrantCheck.Valid():
+		return fmt.Errorf("%s.grant_check %q is unknown", field, s.GrantCheck)
 	case !s.ExecutionStatus.Valid():
 		return fmt.Errorf("%s.execution_status %q is unknown", field, s.ExecutionStatus)
 	case s.ExecutionClass != "" && !s.ExecutionClass.Valid():

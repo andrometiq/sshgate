@@ -30,6 +30,7 @@ const (
 	EventCardRetired   = "card_retired"
 	EventStatusEdit    = "status_edit"
 	EventRenotify      = "renotify"
+	EventGrantCheck    = "grant_check" // Decision is the state, Detail the grant's ID
 
 	EventVoteReplay    = "vote_replay"
 	EventVoteRefused   = "vote_refused"
@@ -65,14 +66,16 @@ type Submit struct {
 	// RequiredApprovals is the server's configured quorum, frozen into the
 	// header; a value ≤ 0 freezes as 1. Local is always 1 (E6).
 	RequiredApprovals int
-	// AssistDeadline is freeze + min(timeout, 5 s) (E68).
+	// AssistDeadline is freeze + min(timeout, 5 s) (E68). An AI check has
+	// CheckTimeout instead, whatever stands here.
 	AssistDeadline time.Time
 	// Allowance is the submit window's skew allowance: LocalSkew or HostedSkew.
 	Allowance time.Duration
 }
 
 // AssistDone commits the one assist attempt's result: a validated provider
-// result, or an unavailable reason ("assist busy", a provider failure).
+// result, or an unavailable reason ("assist busy", a provider failure). On an
+// open AI check it needs Inputs.Grant: without the live grant nothing is clear.
 type AssistDone struct {
 	Result      *AssistResult
 	Unavailable string
@@ -121,9 +124,11 @@ type AdminCancel struct {
 
 // Revoke ends a live grant or approved execution-applicable record (SA-4,
 // v0.4 SLC-6). When By is non-empty, the revoked outbox event carries
-// Operator: By; MCP revoke_grant leaves By empty.
+// Operator: By; MCP revoke_grant leaves By empty. Reason, if set, is a token
+// that goes into the same event.
 type Revoke struct {
-	By string
+	By     string
+	Reason string
 }
 
 // Tick applies Clock alone.
@@ -169,9 +174,12 @@ type Inputs struct {
 	// GrantLive is the grant projection's membership for this record, used
 	// by the class that Shed and Delete judge.
 	GrantLive bool
-	// Grant is the live grant a Submit's freeze or a grant-decided first
-	// Claim is judged against.
+	// Grant is the live grant a Submit's freeze, the answer of an open AI check
+	// or a grant-decided first Claim is judged against.
 	Grant *GrantRef
+	// Tally is what the grant of an open AI check has counted so far. Every
+	// command needs it, because Clock can close the check in front of any.
+	Tally CheckTally
 	// Minted is the signature set for a first Claim; MintFailed reports that
 	// the minter failed. MintSpec carries the timestamp and per-leg TTLs the
 	// minter signed with (required for pickup records, optional for legacy).
@@ -231,6 +239,7 @@ type change struct {
 	rec     R1
 	now     Now
 	epoch   string
+	tally   CheckTally
 	changed bool
 	events  []OutboxEvent
 }
@@ -323,7 +332,9 @@ func (c *change) decide(status ApprovalStatus, at time.Time, by, reason string) 
 	bound := assistBound(c.rec)
 	capSec := 0
 	if strings.HasPrefix(by, GrantDecidedPrefix) {
-		bound = AssistBound{State: AssistNotApplicable}
+		if c.rec.Header.GrantCheck == nil {
+			bound = AssistBound{State: AssistNotApplicable}
+		}
 	} else if status == ApprovalApproved {
 		capSec = minValidityCap(strings.Split(by, ","), c.rec.Header.Votes)
 	}
@@ -356,6 +367,7 @@ func Apply(rec *R1, cmd Command, now Now, in Inputs) (R1, Answer) {
 		return *rec, Answer{Reason: "protected"}
 	}
 	c := begin(*rec, now, in.Epoch)
+	c.tally = in.Tally
 	c.clock()
 	clocked := begin(c.rec, c.now, c.epoch)
 	clocked.changed = c.changed
@@ -383,7 +395,7 @@ func (c *change) apply(cmd Command, in Inputs) Answer {
 	case Submit:
 		return c.resubmit(cmd)
 	case AssistDone:
-		return c.assistDone(cmd)
+		return c.assistDone(cmd, in.Grant)
 	case CastVote:
 		return c.vote(cmd, in.Settings.Hosted)
 	case AdminCancel:
@@ -436,7 +448,7 @@ func submitNew(s Submit, now Now, in Inputs) (R1, Answer) {
 	if err := planMatchesDraft(s.Plan, s.Draft, now.Wall); err != nil {
 		return R1{}, refusal(err)
 	}
-	if s.AssistDeadline.Before(now.Wall) || s.AssistDeadline.After(now.Wall.Add(5*time.Second)) {
+	if s.AssistDeadline.Before(now.Wall) || s.AssistDeadline.After(now.Wall.Add(assistMaxWait)) {
 		return R1{}, Answer{Code: CodeInvalidRequest, Reason: "assist_deadline: must be within 5 s of freeze"}
 	}
 	draftHash, err := DraftHash(s.Draft)
@@ -464,10 +476,12 @@ func submitNew(s Submit, now Now, in Inputs) (R1, Answer) {
 	}
 	c := &change{rec: R1{Header: h, Payload: &R1Payload{Plan: p, ReviewSnapshot: s.ReviewSnapshot}}, now: now, epoch: in.Epoch}
 	c.emit(OutboxEvent{Kind: EventSubmitted})
-	if g := in.Grant; g != nil && g.Live && GrantLive(g.Record, now, in.Epoch, true) && GrantCovers(g.Record, c.rec) {
-		c.decide(ApprovalApproved, now.Wall, GrantDecidedPrefix+g.Record.Header.RequestID, "")
-		if by := g.Record.Header.Decision.DecidedBy; ValidOperatorID(by) {
-			c.rec.Header.Outbox[len(c.rec.Header.Outbox)-1].Operator = by
+	if g := in.Grant; g != nil && c.grantStands(g, g.Record.Header.RequestID) {
+		if g.Record.Payload.Plan.StandingGrant.Instructions == "" {
+			c.approveByGrant(g.Record)
+		} else {
+			c.rec.Header.GrantCheck = &GrantCheck{GrantID: g.Record.Header.RequestID, State: GrantCheckOpen}
+			c.rec.Header.AssistDeadline = now.Wall.Add(CheckTimeout)
 		}
 	}
 	c.clock()
@@ -524,7 +538,7 @@ func (c *change) resubmit(s Submit) Answer {
 	return Answer{}
 }
 
-func (c *change) assistDone(a AssistDone) Answer {
+func (c *change) assistDone(a AssistDone, grant *GrantRef) Answer {
 	h := &c.rec.Header
 	if h.Assist != nil || c.rec.Payload == nil {
 		return Answer{Reason: "dropped"}
@@ -546,6 +560,7 @@ func (c *change) assistDone(a AssistDone) Answer {
 		return Answer{Code: CodeInvalidRequest, Reason: "assist: exactly one of a result or an unavailable reason"}
 	}
 	c.emit(OutboxEvent{Kind: EventAssist, Assist: boundPtr(assistBound(c.rec))})
+	c.judgeCheck(a, grant)
 	return Answer{}
 }
 
@@ -708,11 +723,14 @@ func (c *change) revoke(r Revoke) Answer {
 	if r.By != "" && !ValidOperatorID(r.By) {
 		return Answer{Code: CodeInvalidRequest, Reason: "by: is not an operator ID"}
 	}
+	if r.Reason != "" && !isEventToken(r.Reason, MaxReasonTokenBytes) {
+		return Answer{Code: CodeInvalidRequest, Reason: "reason: is not a reason token"}
+	}
 	h := &c.rec.Header
 	if h.Decision == nil || h.Decision.Status != ApprovalApproved || h.RevokedAt != nil || h.Shed {
 		return Answer{Reason: "not_live"}
 	}
-	op := r.By
+	revoked := OutboxEvent{Kind: EventRevoked, Operator: r.By, Detail: r.Reason}
 	switch {
 	case h.Kind == KindStandingGrant:
 		if c.epoch != "" && h.Decision.Epoch != c.epoch {
@@ -720,7 +738,7 @@ func (c *change) revoke(r Revoke) Answer {
 		}
 		at := c.now.Wall
 		h.RevokedAt = &at
-		c.emit(OutboxEvent{Kind: EventRevoked, Operator: op})
+		c.emit(revoked)
 		return Answer{}
 	case h.Kind.ExecutionApplicable():
 		if h.FinalReport != nil {
@@ -731,13 +749,13 @@ func (c *change) revoke(r Revoke) Answer {
 			at := c.now.Wall
 			h.RevokedAt = &at
 			h.Mint = &MintSlot{State: MintError, Reason: MintReasonRevoked}
-			c.emit(OutboxEvent{Kind: EventRevoked, Operator: op})
+			c.emit(revoked)
 			c.emit(OutboxEvent{Kind: EventMint, Detail: MintReasonRevoked})
 			return Answer{}
 		case bytesHeld(c.rec):
 			at := c.now.Wall
 			h.RevokedAt = &at
-			c.emit(OutboxEvent{Kind: EventRevoked, Operator: op})
+			c.emit(revoked)
 			c.erase()
 			return Answer{}
 		default:
@@ -807,10 +825,10 @@ func grantDecided(h R1Header) bool {
 }
 
 // assistView is the approval view's assist (SA-6.1): the slot, or preparing
-// at revision 0; not_applicable for a grant-decided record.
+// at revision 0; not_applicable for a grant-decided record without an AI check.
 func assistView(h R1Header) (AssistState, int, string) {
 	switch {
-	case grantDecided(h):
+	case grantDecided(h) && h.GrantCheck == nil:
 		return AssistNotApplicable, 0, ""
 	case h.Assist == nil:
 		return AssistPreparing, 0, ""

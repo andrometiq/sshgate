@@ -3,6 +3,7 @@ package approvalreview
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 	"github.com/karthikeyan5/sshgate/src/redact"
@@ -10,25 +11,31 @@ import (
 
 // refuseHidden refuses an agent's request if its card would hide any byte. The
 // rules hide whole values, so APP_TOKEN="$(...)" would run something that the
-// person didn't see, and for these requests the card is the only control. The
-// text of ErrHiddenCode names ways to hide a value, so it gives way to this one;
-// any other err stays.
+// person didn't see, and for these requests the card is the only control. A grant
+// with standing instructions may hide nothing in them or in its commands: the AI
+// would not see it either. The text of ErrHiddenCode names ways to hide a value,
+// so it gives way to this one; any other err stays.
 func refuseHidden(snap ReviewSnapshot, err error) error {
-	hidden := snap.Reason.HiddenBytes
-	if errors.Is(err, redact.ErrHiddenCode) {
-		err, hidden = nil, 1
+	shown := []Display{snap.Reason}
+	text := "this looks like it contains a secret. Put it into a file on the server and use that."
+	if g := snap.Grant; g != nil && g.Instructions != nil {
+		shown = append([]Display{*g.Instructions}, g.Commands...)
+		text = "the AI that checks this grant could not see a part of its instructions or of a listed command, because that looks like a secret. " +
+			"Put a secret into a file on the server and use that. If it is none, write the command another way. Keep the instructions."
 	}
 	for _, step := range snap.Steps {
-		hidden += step.Command.HiddenBytes
+		shown = append(shown, step.Command)
 	}
-	if err != nil || hidden == 0 {
+	if !errors.Is(err, redact.ErrHiddenCode) && (err != nil || !slices.ContainsFunc(shown, hides)) {
 		return err
 	}
 	return &approvalplan.Refusal{
 		Name: approvalplan.RefusalRequestSecret,
-		Text: "this looks like it contains a secret. Put it into a file on the server and use that.",
+		Text: text,
 	}
 }
+
+func hides(d Display) bool { return d.HiddenBytes > 0 }
 
 // AskPickup says how an agent's request gets signed, "" for any other request.
 func AskPickup(h approvalplan.R1Header) string {

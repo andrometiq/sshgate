@@ -818,6 +818,9 @@ func approvalPage(engine *lifecycle.Engine, principal string, request aw.ListReq
 	summaries = slices.DeleteFunc(summaries, func(s ap.Summary) bool {
 		return s.Kind == ap.KindEnrollServers || s.Coordinator == ap.CoordinatorAgent
 	})
+	for i := range summaries {
+		summaries[i].GrantCheck = "" // a field that an older client doesn't know either
+	}
 	slices.SortFunc(summaries, func(a, b ap.Summary) int { return strings.Compare(a.RequestID, b.RequestID) })
 	start := 0
 	for start < len(summaries) && summaries[start].RequestID <= after {

@@ -419,6 +419,38 @@ of the unsigned command tells it to ask (`sigwire.GateWriteHelp`).
 How to set it up: [`install-step-by-step.md`](install-step-by-step.md#an-agent-with-only-ssh).
 What it costs and its limits: `THREAT-MODEL.md`, T12.
 
+### The AI check of a standing grant (v0.4)
+
+A standing grant can carry `instructions`, one line that the person approves with it. An AI
+compares each request under such a grant with them, before the grant approves it.
+
+- **When:** at the submit, if a live grant with instructions covers the request. The record gets
+  `grant_check` with the state `checking`. It is not approved yet, a claim gets `not_ready`, and
+  no card goes out. The check has 15 seconds, then the record's own clock closes it.
+- **What the provider gets** (`pkg/signerkit/assist`): the redacted reason and commands, and
+  the instructions from the grant's stored record. The secret filter hides more from it than from
+  the person (`redact.ProviderSpans`).
+- **Who judges:** fixed rules (`approvalplan.JudgeCheck`), not the AI. `clear` needs the
+  instructions `followed`, the reason `aligned` or `partial`, no mismatch listed, no concern
+  marked `high`, and nothing hidden from the AI. The grant must still be live and still cover the
+  request. Only then it approves, and the claim looks at the check once more before it signs.
+- **Everything else goes to a person:** `veto`, `unsure`, `unusable` (an answer without a usable
+  form), `unavailable` (no answer) and `ended` (the grant ended meanwhile). The state is written
+  once, and the card says it first.
+- **Limits:** the fifth stop (`veto`, `unsure` or `unusable`) ends the grant, and so does the
+  twentieth `unavailable`. A stop that a person approves is taken off the count. Three checks can
+  run at once; with all three busy, the submit answers `busy`, and the client sends it again.
+- **What the agent hears:** the state, and that a person has been asked. It doesn't get the AI's
+  own words, because they would teach a misled agent how to word it better.
+- **Without a provider** the signer refuses a grant with instructions (`ai_check_unavailable`).
+  Under a grant without instructions it sends nothing to a provider.
+
+The same answer format gives the advice on every other card: whether reason and commands match, and
+up to four places where they don't. The signer looks for each quote in the commands
+itself, so a quote that is nowhere in them points to no command. How to use it:
+[`install-step-by-step.md`](install-step-by-step.md#a-standing-grant-that-an-ai-checks). Its limits:
+`THREAT-MODEL.md`, T13.
+
 ---
 
 ## Read/write classification
@@ -561,9 +593,9 @@ reach and **operating** within those machines.
   | `status` | Report signer health, v2 approval queue summary (per-view counts + oldest pending age), optional executor health and job queue summary, and per-server reachability (each with its `read_only` tier). | None |
   | `ping` | Probe reachability of ONE named server (short `SSHGATE_OK` check) and refresh its `SSHGATE_JAIL` capability snapshot. READ-class — no approval, no signer, no fan-out across every server. | None |
   | `revoke_server` | Uninstall the gate from a server (itself an approved action). Result carries `execution_status`. | Required |
-  | `request_grant` | Request a standing grant so matching writes auto-sign for a window (≤ 24h); the human must approve a distinct "STANDING GRANT" Telegram message — the agent can only request, never self-grant. | Required |
+  | `request_grant` | Request a standing grant so matching writes auto-sign for a window (≤ 24h); the human must approve a distinct "STANDING GRANT" Telegram message — the agent can only request, never self-grant. In v0.4 (unreleased) with optional `instructions`: an AI at the signer then checks each request under the grant against them and can stop it. | Required |
   | `revoke_grant` | Drop a server's standing grant so writes prompt again. De-escalation only — always safe, needs no approval. | None |
-  | `list_grants` | List the live standing grants the signer currently holds (optionally filtered to one alias). Read-only, no approval — used to reconcile true grant state after a `request_grant` whose approval may have timed out. | None |
+  | `list_grants` | List the live standing grants the signer currently holds (optionally filtered to one alias). Read-only, no approval — used to reconcile true grant state after a `request_grant` whose approval may have timed out. In v0.4 (unreleased) it also shows a grant's `instructions`. | None |
   | `update_gate` | Request a signed, in-place update of the gate binary on an already-registered server. The agent supplies only the alias and a one-line `reason` (never bytes or a hash); the MCP hashes the operator's locally-staged gate binary and the human must approve a distinct "GATE BINARY UPDATE" Telegram banner bound to that exact SHA-256. Fail-closed (hash mismatch / wrong-arch binary / Tier-1 all refuse and write nothing), signed, and audited; onboards no new server (so it can't expand the agent's reach) and a standing grant never auto-signs it. Result carries `execution_status`. | Required |
   | `transfer` | Move a secret file between two registered servers end-to-end encrypted through the gate under one human approval. The agent supplies only aliases + absolute paths (never keys, fingerprints, or an id); the MCP relays only ciphertext (SEND stdout → RECV stdin), so the plaintext never reaches the agent or any log. A standing grant can never auto-sign it, and read-only (Tier-1) servers are refused before any tap. Requires the local Tier-2 Telegram signer (the hosted Tier-3 signer fails closed on transfers). Result carries `execution_status`. | Required |
   | `await_approvals` | Inspect or wait (0..55 s) for 1..100 approval request IDs and collect stored execution results. Read-only: never signs, claims, or executes; terminal results are idempotently repeatable. | None |
@@ -700,6 +732,8 @@ the full reasoning, see [approval-architecture.md](approval-architecture.md).
   naïve injection, not a wall against a determined privileged adversary. After
   its release gates close, use the hosted signer (Tier 3) when a hard guarantee
   is required.
+- Under a standing grant, requests run without a person. The AI check (v0.4) stops
+  some wrong ones, but it can be fooled. Judge a grant as if the check didn't exist.
 - The read/write classifier is a fail-closed heuristic over shell syntax;
   obscure tool flags or shell-parsing mismatches remain a residual risk on the
   read path. On a host with the read jail the damage is bounded by the jail; on

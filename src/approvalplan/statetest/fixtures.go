@@ -159,6 +159,15 @@ func OlderClient(d ap.ApprovalDraft) ap.ApprovalDraft {
 	return d
 }
 
+// Instructed is d, a GrantDraft, with standing instructions: an AI checks each
+// request under this grant.
+func Instructed(d ap.ApprovalDraft) ap.ApprovalDraft {
+	grant := *d.StandingGrant
+	grant.Instructions = "Only restart the app. Touch nothing else."
+	d.StandingGrant = &grant
+	return d
+}
+
 // Freeze is the plan a signer freezes from d at now, valid for validity.
 func Freeze(d ap.ApprovalDraft, principal string, now time.Time, validity time.Duration) ap.ApprovalPlanV1 {
 	p := ap.ApprovalPlanV1{
@@ -192,6 +201,13 @@ func Assist(now time.Time) ap.AssistResult {
 		Alignment: ap.AlignmentAligned, Summary: "Rotates the logs.", Model: "model-x", PromptVersion: "assist-v1",
 		InputDigest: hex.EncodeToString(sum[:]), GeneratedAt: now,
 	}
+}
+
+// ClearAnswer is an AI's answer, at now, that clears a check.
+func ClearAnswer(now time.Time) ap.AssistResult {
+	r := Assist(now)
+	r.Instructions = ap.InstructionsFollowed
+	return r
 }
 
 // Epoch is the n-th fixture epoch.

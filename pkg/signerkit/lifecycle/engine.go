@@ -32,7 +32,18 @@ type Config struct {
 	AssistPool         *assist.Pool // Owned by Engine; nil leaves the slot for Clock.
 	Assessor           assist.Assessor
 	AssistInputBuilder AssistInputBuilder
+	// CheckInput builds what the Assessor sees in the AI check of a request that a
+	// grant with instructions covers, by assist.RedactForCheck. nil means that this
+	// signer has no provider: then it takes no grant with instructions.
+	CheckInput func(plan ap.ApprovalPlanV1, instructions string) (assist.Input, error)
+	// CheckPool has CheckPlaces places of its own for these checks, so that none
+	// takes the advice from a card. Owned by Engine.
+	CheckPool *assist.Pool
 }
+
+// CheckPlaces is how many AI checks run at once. With all of them taken, a Submit
+// that needs one is refused as busy, and the client sends it again.
+const CheckPlaces = 3
 
 // Engine serializes all record mutations. Its Store must not have another writer.
 // Run drives effects; Close cancels and joins them before the store may be closed.
@@ -71,6 +82,9 @@ func New(c Config) (*Engine, error) {
 	}
 	if c.AssistPool != nil && c.AssistInputBuilder == nil {
 		return nil, errors.New("lifecycle: assist input builder is required with pool")
+	}
+	if c.CheckInput != nil && (c.CheckPool == nil || c.Assessor == nil) {
+		return nil, errors.New("lifecycle: AI checks need a pool and an assessor")
 	}
 	if c.Settings.Hosted {
 		return nil, errors.New("lifecycle: hosted settings are not supported")
@@ -132,6 +146,8 @@ func (e *Engine) load(key string) (*ap.R1, error) {
 
 // commitLocked is the only record writer. Callers hold mu from the owner-scoped
 // load through impure input resolution and this confirmed projection update.
+// It sets the tally of a request under an AI check itself, because Clock can close
+// the check in front of any command, and it ends a grant at its limit.
 func (e *Engine) commitLocked(key string, before *ap.R1, cmd ap.Command, now ap.Now, in ap.Inputs) (ap.R1, ap.Answer, error) {
 	if err := e.availabilityLocked(); err != nil {
 		return ap.R1{}, ap.Answer{}, err
@@ -150,6 +166,7 @@ func (e *Engine) commitLocked(key string, before *ap.R1, cmd ap.Command, now ap.
 	}
 	in.Epoch, in.Settings = e.epoch, e.config.Settings
 	in.GrantLive = e.projections.grants[key] != nil
+	in.Tally = e.projections.tallyOf(before)
 	after, answer := ap.Apply(before, cmd, now, in)
 	if answer.Removed {
 		if err := e.config.Store.Remove(key); err != nil {
@@ -177,6 +194,9 @@ func (e *Engine) commitLocked(key string, before *ap.R1, cmd ap.Command, now ap.
 				close(waiter.ready)
 				delete(e.flushWaiters, key)
 			}
+		}
+		if err := e.countCheckLocked(before, after, now); err != nil {
+			return ap.R1{}, ap.Answer{}, err
 		}
 	}
 	return after, answer, nil
@@ -216,6 +236,9 @@ func (e *Engine) submitLocked(ctx context.Context, principal string, draft ap.Ap
 		if err := ap.CheckSubmitWindow(now.Wall, draft.SubmitNotAfter, ap.LocalSkew); err != nil {
 			return ap.Summary{}, err
 		}
+		if g := draft.StandingGrant; g != nil && g.Instructions != "" && e.config.CheckInput == nil {
+			return ap.Summary{}, ap.RefuseNoAICheck()
+		}
 		servers, err := e.serverViewLocked(draft.Kind)
 		if err != nil {
 			return ap.Summary{}, err
@@ -237,6 +260,11 @@ func (e *Engine) submitLocked(ctx context.Context, principal string, draft ap.Ap
 		in.Grant, err = e.matchGrant(plan)
 		if err != nil {
 			return ap.Summary{}, err
+		}
+		if instructionsOf(in.Grant) != "" && e.config.CheckPool != nil && e.config.CheckPool.Full() {
+			// Nothing else fills a place while the lock is held, so the check that this
+			// request opens gets one. Without this it would lose its check.
+			return ap.Summary{}, &ap.CodeError{Code: ap.CodeBusy}
 		}
 		previewInputs := in
 		previewInputs.Epoch, previewInputs.Settings = e.epoch, e.config.Settings

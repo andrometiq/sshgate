@@ -114,6 +114,9 @@ func grown(t testing.TB, frozen R1) R1 {
 	if h.Kind == KindEnrollServers {
 		h.Enrollment = &EnrollOutcome{State: EnrollFailed, Reason: EnrollListChanged, At: ts}
 	}
+	if h.Kind == KindCommandJob && h.Coordinator != CoordinatorAgent {
+		h.GrantCheck = &GrantCheck{GrantID: idTwo, State: GrantCheckUnavailable, Number: MaxGrantUnavailable}
+	}
 	if rec.Header.Kind.ExecutionApplicable() {
 		mint := &MintSlot{State: MintSignatures, Digest: digestA}
 		if h.PickupSeconds > 0 {
@@ -221,6 +224,7 @@ func worstR1s(t testing.TB) map[string]R1 {
 	g := *grant.StandingGrant
 	g.Alias = strings.Repeat("g", MaxAliasBytes)
 	g.TrustedHostFingerprint = "SHA256:" + strings.Repeat("<", MaxFingerprintBytes-7)
+	g.ResolvedUser, g.Instructions = strings.Repeat("u", MaxUserBytes), strings.Repeat("<", MaxGrantInstructionsBytes)
 	g.Commands = nil
 	for range MaxTotalBytes / MaxStepBytes {
 		g.Commands = append(g.Commands, strings.Repeat("<", MaxStepBytes))
@@ -495,7 +499,7 @@ func TestRecordKeys(t *testing.T) {
 func TestOutboxMax(t *testing.T) {
 	t.Parallel()
 	rec := frozenR1(t, fixtures()[0].plan, 1, "x", reviewOK)
-	if got, want := OutboxMax(rec), 1+VoteSlack+124; got != want {
+	if got, want := OutboxMax(rec), 1+VoteSlack+125; got != want {
 		t.Fatalf("OutboxMax = %d, want %d", got, want)
 	}
 }

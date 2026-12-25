@@ -164,7 +164,8 @@ const (
 // Summary is what Get, Wait and List return for one record. It never carries
 // signature material or the claim-token hash (E25). AuthMode is set only on an
 // approved record: "grant:<id>" or "human" (ruling 16). Enrollment is set once
-// an approved enrollment has its outcome.
+// an approved enrollment has its outcome, GrantCheck on a request that a grant
+// with standing instructions covered.
 type Summary struct {
 	RequestID           string             `json:"request_id"`
 	RecordHandle        string             `json:"record_handle"`
@@ -191,4 +192,5 @@ type Summary struct {
 	GrantID             string             `json:"grant_id,omitempty"`
 	GrantExpiresAt      *time.Time         `json:"grant_expires_at,omitempty"`
 	Enrollment          *EnrollOutcome     `json:"enrollment,omitempty"`
+	GrantCheck          GrantCheckState    `json:"grant_check,omitempty"`
 }

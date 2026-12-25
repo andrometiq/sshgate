@@ -330,7 +330,7 @@ func TestServer_RequestGrant_SDKBoundary(t *testing.T) {
 
 	res, err := cs.CallTool(context.Background(), &mcpsdk.CallToolParams{
 		Name:      mcp.ToolNameRequestGrant,
-		Arguments: map[string]any{"alias": "throwaway", "scope": "all", "duration_hours": 8, "reason": "overnight build target"},
+		Arguments: map[string]any{"alias": "throwaway", "scope": "all", "duration_hours": 8, "reason": "overnight build target", "instructions": "Only build."},
 	})
 	if err != nil {
 		t.Fatalf("CallTool: %v", err)
@@ -342,6 +342,9 @@ func TestServer_RequestGrant_SDKBoundary(t *testing.T) {
 	decodeStructured(t, res, &out)
 	if !strings.HasPrefix(out.GrantID, "a2_") || out.GrantID != out.RequestID || out.ExpiryUnix != 1700000000 {
 		t.Errorf("out = %+v; want grant_id = request_id, expiry 1700000000", out)
+	}
+	if out.Instructions != "Only build." {
+		t.Errorf("instructions = %q", out.Instructions)
 	}
 }
 

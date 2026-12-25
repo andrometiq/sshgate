@@ -153,11 +153,11 @@ func LastEnd(rec R1) (time.Time, bool) {
 }
 
 // Clock fills, in order, exactly the empty slots whose deadline is at or
-// before now (SA-1 rule 3.3): the assist deadline's unavailable snapshot, the
-// expiry decision, and at claim_end either window_closed or the Erase. It
-// writes no stamp, never overwrites a slot, and is idempotent. epoch is the
-// owner's current epoch, recorded in an expiry decision. It returns the record
-// and the events it appended.
+// before now (SA-1 rule 3.3): the assist deadline's unavailable snapshot (which
+// also closes an open AI check), the expiry decision, and at claim_end either
+// window_closed or the Erase. It writes no stamp, never overwrites a slot, and
+// is idempotent. epoch is the owner's current epoch, recorded in an expiry
+// decision. It returns the record and the events it appended.
 func Clock(rec R1, now Now, epoch string) (R1, []OutboxEvent) {
 	c := begin(rec, now, epoch)
 	c.clock()
@@ -169,6 +169,7 @@ func (c *change) clock() {
 	if h.Assist == nil && !c.now.Wall.Before(h.AssistDeadline) {
 		h.Assist = unavailableSlot(h.AssistDeadline)
 		c.emit(OutboxEvent{Kind: EventAssist, Assist: boundPtr(assistBound(c.rec))})
+		c.closeCheck(GrantCheckUnavailable)
 	}
 	if h.Decision == nil && !c.now.Wall.Before(h.RequestExpiresAt) {
 		c.decide(ApprovalExpired, h.RequestExpiresAt, DecidedByClock, "")

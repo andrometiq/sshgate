@@ -95,8 +95,8 @@
   "telegram_parts": [
     "🔐 SSHGate approval review — PART 1/1\nRequest: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 4b9577bf269adf88\nSERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".\nRequester: local-uid:1000\nSubmitted: 2026-10-15T09:30:00Z\nExpires: 2026-10-16T09:30:00Z\nContents: 3 command(s): 2 signed, 1 unsigned read(s); 13 command byte(s) hidden by display redaction\nAgent-stated reason (unverified):\n│ Vacuum the database, then restart nginx\n\nCommand 1/3 [unsigned_read] unsigned sha256=630c3a85cfdd89adfe9a05593f070d629a26cf7c49bb3880ecfe6d3a63b339f5\nRoute (requester's registry; signer-unverified)\nweb-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU\nExact command (no hidden bytes):\n│ df -h /var\n\nCommand 2/3 [signed_write] ttl=60s sha256=8e1e5a33e3fe5d2a3a3486b1772a5b1ce32ec523f82b1fabf572779d85a616d8\nRoute (requester's registry; signer-unverified)\nweb-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU\n⚠️ Step 2 is signed and runs after earlier work; its signature may expire before it starts.\nDisplay-redacted command — signature covers undisplayed original bytes:\n│ PGPASSWORD=⟦hidden 13 bytes · sshgate-pgpassword⟧ psql -h db -U admin -c 'vacuum'\n\nCommand 3/3 [signed_write] ttl=60s sha256=af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae\nRoute (requester's registry; signer-unverified)\nweb-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU\n⚠️ Step 3 is signed and runs after earlier work; its signature may expire before it starts.\nExact command (no hidden bytes):\n│ systemctl restart nginx"
   ],
-  "decision_card_preparing": "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".\n🔐 SSHGate approval — DECISION CARD\nReview the 1 numbered part(s) above before deciding; Approve covers every displayed command.\nRequest: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6\nPlan hash: 4b9577bf269adf884e6f300f247a20520b7b5ad497ce2daa16b7db9174945e52\nRequester: local-uid:1000\nSubmitted: 2026-10-15T09:30:00Z\nExpires: 2026-10-16T09:30:00Z\nContents: 3 command(s): 2 signed, 1 unsigned read(s); 13 command byte(s) hidden by display redaction\nAI advisory: preparing. Approve appears once it is ready or unavailable.\n\nSERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
-  "decision_card_ready": "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".\n🔐 SSHGate approval — DECISION CARD\nReview the 1 numbered part(s) above before deciding; Approve covers every displayed command.\nRequest: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6\nPlan hash: 4b9577bf269adf884e6f300f247a20520b7b5ad497ce2daa16b7db9174945e52\nRequester: local-uid:1000\nSubmitted: 2026-10-15T09:30:00Z\nExpires: 2026-10-16T09:30:00Z\nContents: 3 command(s): 2 signed, 1 unsigned read(s); 13 command byte(s) hidden by display redaction\nAI advisory (model output; unverified, not a check):\nAlignment: aligned\nSummary:\n│ Restarts the service named in the reason.\nConcerns (by severity):\n│ [high] No config test before the restart.\n│ [info] Brief downtime.\nEffects:\n│ 1. Restarts nginx; open connections drop.\n\nSERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
+  "decision_card_preparing": "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".\n🔐 SSHGate approval — DECISION CARD\nReview the 1 numbered part(s) above before deciding; Approve covers every displayed command.\nRequest: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6\nPlan hash: 4b9577bf269adf884e6f300f247a20520b7b5ad497ce2daa16b7db9174945e52\nRequester: local-uid:1000\nSubmitted: 2026-10-15T09:30:00Z\nExpires: 2026-10-16T09:30:00Z\nContents: 3 command(s): 2 signed, 1 unsigned read(s); 13 command byte(s) hidden by display redaction\nAI advice: preparing. Approve appears once it is ready or unavailable.\n\nSERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
+  "decision_card_ready": "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".\n🔐 SSHGate approval — DECISION CARD\nReview the 1 numbered part(s) above before deciding; Approve covers every displayed command.\nRequest: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6\nPlan hash: 4b9577bf269adf884e6f300f247a20520b7b5ad497ce2daa16b7db9174945e52\nRequester: local-uid:1000\nSubmitted: 2026-10-15T09:30:00Z\nExpires: 2026-10-16T09:30:00Z\nContents: 3 command(s): 2 signed, 1 unsigned read(s); 13 command byte(s) hidden by display redaction\nAI advice (written by a model; it can be wrong):\nSerious concern: see below.\nThe AI found no mismatch between reason and commands.\nSummary:\n│ Restarts the service named in the reason.\nConcerns (by severity):\n│ [high] No config test before the restart.\n│ [info] Brief downtime.\nEffects:\n│ 1. Restarts nginx; open connections drop.\n\nSERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".\nAI advice: serious concern.",
   "hosted_view": {
     "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
     "plan_hash": "4b9577bf269adf884e6f300f247a20520b7b5ad497ce2daa16b7db9174945e52",
@@ -153,7 +153,10 @@
     ],
     "assist": {
       "state": "ready",
-      "alignment": "aligned",
+      "verdict": [
+        "Serious concern: see below.",
+        "The AI found no mismatch between reason and commands."
+      ],
       "summary": "Restarts the service named in the reason.",
       "concerns": [
         "[high] No config test before the restart.",
@@ -164,7 +167,8 @@
       ]
     },
     "closing": [
-      "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+      "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
+      "AI advice: serious concern."
     ],
     "approve_label": "✓ Approve all displayed commands",
     "deny_label": "✗ Deny"

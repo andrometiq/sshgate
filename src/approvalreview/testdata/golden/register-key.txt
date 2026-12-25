@@ -18,7 +18,7 @@ Box key: sshgate-xfer-box-x25519 j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8=
 ID key: sshgate-xfer-id-ed25519 A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=
 On the server's own console, not over SSH, as the account that ran the command, run: ~/.sshgate-gate/gate genkeys
 It must print exactly these two keys. If not, tap Deny.
-=== decision card, preparing (780 bytes)
+=== decision card, preparing (778 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 🔐 SSHGate approval — DECISION CARD
@@ -29,10 +29,10 @@ Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer-key registration
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
-=== decision card, ready (986 bytes)
+=== decision card, ready (1073 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 🔐 SSHGate approval — DECISION CARD
@@ -43,8 +43,9 @@ Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer-key registration
-AI advisory (model output; unverified, not a check):
-Alignment: aligned
+AI advice (written by a model; it can be wrong):
+Serious concern: see below.
+The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
@@ -54,6 +55,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
+AI advice: serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -86,7 +88,10 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
   ],
   "assist": {
     "state": "ready",
-    "alignment": "aligned",
+    "verdict": [
+      "Serious concern: see below.",
+      "The AI found no mismatch between reason and commands."
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",
@@ -97,7 +102,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
     ]
   },
   "closing": [
-    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\"."
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\".",
+    "AI advice: serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands (XFER-KEY REGISTER)",
   "deny_label": "✗ Deny"

@@ -126,7 +126,7 @@ func approvalViewWithSnapshot(n lifecycle.Notification) (ar.View, ar.ReviewSnaps
 	if (n.Revision == 0 && n.AssistState != ap.AssistPreparing) || (n.Revision == 1 && n.AssistState != ap.AssistReady && n.AssistState != ap.AssistUnavailable) || n.Revision < 0 || n.Revision > 1 {
 		return ar.View{}, ar.ReviewSnapshot{}, errors.New("telegram: inconsistent assist revision")
 	}
-	view, err := ar.BuildView(snapshot, ar.Assist{State: n.AssistState, Result: n.Assist})
+	view, err := ar.BuildView(snapshot, ar.Assist{State: n.AssistState, Result: n.Assist, Check: n.Check, ReplacesChecked: n.ReplacesChecked})
 	if err != nil {
 		return ar.View{}, ar.ReviewSnapshot{}, err
 	}

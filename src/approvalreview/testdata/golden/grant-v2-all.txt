@@ -1,9 +1,10 @@
 === buttons: ✓ Approve all displayed commands (STANDING GRANT) | ✗ Deny
-=== part 1/1 (1067 bytes)
+=== part 1/1 (1178 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 4c19099f2eed3118
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
+No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
@@ -18,9 +19,10 @@ Registry entry digest: 4d3177056c2a1bef8c087d5779613f952684e9a1558d1ae3b7b8a878a
 Account: the requester named none. The grant covers only the registry entry with this digest, whatever account that entry holds. A signature under it may be valid for every account of this server that trusts this signer.
 Scope: ALL commands on db-1
 Duration: 24h0m0s (86400 s), counted from approval
-=== decision card, preparing (748 bytes)
+=== decision card, preparing (857 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
+No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -29,12 +31,13 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: standing grant with 0 listed command(s); no command bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
-=== decision card, ready (954 bytes)
+=== decision card, ready (1170 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
+No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -43,8 +46,9 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: standing grant with 0 listed command(s); no command bytes hidden
-AI advisory (model output; unverified, not a check):
-Alignment: aligned
+AI advice (written by a model; it can be wrong):
+Serious concern: see below.
+The AI found no mismatch between the reason and what this grant allows.
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
@@ -54,6 +58,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
+AI advice: serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -62,7 +67,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
   "legacy": false,
   "headlines": [
     "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\".",
-    "⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps."
+    "⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.",
+    "No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check."
   ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",
@@ -86,7 +92,10 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
   ],
   "assist": {
     "state": "ready",
-    "alignment": "aligned",
+    "verdict": [
+      "Serious concern: see below.",
+      "The AI found no mismatch between the reason and what this grant allows."
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",
@@ -97,7 +106,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
     ]
   },
   "closing": [
-    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\"."
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\".",
+    "AI advice: serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands (STANDING GRANT)",
   "deny_label": "✗ Deny"

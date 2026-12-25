@@ -23,7 +23,7 @@ Route (requester's registry; signer-unverified)
 old-web → deploy@db-1.example.net:22 fp=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 Exact command (no hidden bytes):
 │ SSHGATE_REVOKE
-=== decision card, preparing (1185 bytes)
+=== decision card, preparing (1183 bytes)
 ⚠️ NOT ON YOUR LIST. The requesting machine calls it "old-web".
 This only removes the SSHGate gate from that server. Its host key:
 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -40,10 +40,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 ⚠️ NOT ON YOUR LIST. The requesting machine calls it "old-web".
-=== decision card, ready (1391 bytes)
+=== decision card, ready (1422 bytes)
 ⚠️ NOT ON YOUR LIST. The requesting machine calls it "old-web".
 This only removes the SSHGate gate from that server. Its host key:
 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -60,13 +60,13 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory (model output; unverified, not a check):
-Alignment: aligned
+AI advice (written by a model; it can be wrong):
+The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
-│ [high] No config test before the restart.
 │ [info] Brief downtime.
+│ [info] No config test before the restart.
 Effects:
 │ 1. Restarts nginx; open connections drop.
 
@@ -110,11 +110,13 @@ Effects:
   ],
   "assist": {
     "state": "ready",
-    "alignment": "aligned",
+    "verdict": [
+      "The AI found no mismatch between reason and commands."
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
-      "[high] No config test before the restart.",
-      "[info] Brief downtime."
+      "[info] Brief downtime.",
+      "[info] No config test before the restart."
     ],
     "effects": [
       "Restarts nginx; open connections drop."

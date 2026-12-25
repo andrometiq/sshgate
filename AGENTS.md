@@ -33,9 +33,10 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
   cheaper than `status`, which fans out across every server.
 - `revoke_server(alias, reason)`: uninstall the gate from a server (needs Telegram approval and
   `reason`).
-- `request_grant(alias, scope, commands?, duration_hours, reason)`: ask for a standing grant
-  so matching writes auto-sign for a window (≤ 24h). A human approves it separately; the
-  agent can only request one, and `reason` is required.
+- `request_grant(alias, scope, commands?, duration_hours, reason, instructions?)`: ask for a
+  standing grant so matching writes auto-sign for a window (≤ 24h). A human approves it
+  separately; the agent can only request one, and `reason` is required. In v0.4 (unreleased), give
+  `instructions` with every grant (see "Instructions of a grant").
 - `revoke_grant(alias)`: drop a server's standing grant (de-escalation, always safe, no approval).
 - `list_grants(alias?)`: the signer's live standing grants (read-only, no approval).
 - `update_gate(alias, reason)`: signed, in-place update of the gate binary on a registered server
@@ -100,6 +101,20 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
 - **Phantom-live grant.** If `request_grant` errors or times out, the grant may still be live.
   Call `list_grants` before re-requesting: a re-request prompts the human twice and risks a
   double grant.
+- **Instructions of a grant (v0.4, unreleased).** One line, at most 1,000 bytes, that says what
+  you may do under the grant and where it ends:
+  `Only restart or reload nginx and read its logs. Don't touch other services or files.` Take the
+  user's own words if there are any, and show them the text first. An AI at the signer checks each
+  request against it before it is signed; keep to it yourself (`list_grants` shows it). No secret
+  in it or in the listed commands (`request_secret`: put it in a file on the server). If the
+  answer is `ai_check_unavailable`, the signer has no AI provider: ask the user, and don't ask for
+  the grant without instructions on your own.
+- **After a stop of the AI check:**
+  `The AI check of your standing grant did not clear this request (…)` means that nothing ran and
+  a person has been asked. Keep waiting on the same request. Don't resend, reword or split it, and
+  don't try another way to the same end. If the call ends without a decision, ask the user before
+  you ask again. If the user says that the stop was wrong, ask for a new grant with better
+  instructions; it replaces the old one. After five stops the grant has ended.
 - **Uncertain approval / verdict undelivered:**
   - On the v2 approval path (all six approval-gated tools), a lost submit or answer reconciles
     by `Get` against the signer rather than re-submitting blindly. If a call ends

@@ -395,6 +395,13 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
   or a path (`SRCMUT=P-HID`). The commands are in `src/redact/testdata/commands.json`, for the
   tests of every card; `TestHiddenValueNeverRuns` runs random accepted commands in a real shell
   and checks that no hidden word of them ran as a program.
+- the `scripts/srcmut/sets/v04-check*.json` sets do it for the AI check of standing grants and the
+  advice on cards (IDs `P-CHK-*`): `v04-check.json` for the rules (`P-CHK-CORE`),
+  `v04-check-ai.json` for what the provider gets and how its answer is read (`P-CHK-AI`),
+  `v04-check-cards.json` for the cards (`P-CHK-CARD`), `v04-check-signer.json` for the local
+  signer (`P-CHK-SIGNER`), `v04-check-client.json` for what the agent is told (`P-CHK-CLIENT`). No test asks a real model. A change of the
+  prompt (`pkg/signerkit/assist/openai.go`) needs a new trial by hand with made-up samples, never
+  with real requests: at most 1 harmless one of 20 may be stopped.
 - `src/signer-server/cmd/sshgate-signer-server/upgrade_test.go` runs the real signer
   as its own process, takes its database back to the version before one key per
   machine, and upgrades it with open requests: one machine, and three on a shared key.
@@ -724,10 +731,10 @@ The red-team live test drives its own disposable target on that same default
 host port and verifies the filesystem write tripwire. The two package groups
 therefore run serially and uncached in the release gate.
 
-The end-to-end tests of the server list, the read lease and an agent's own requests in
+The end-to-end tests of the server list, the read lease, the AI check and an agent's own requests in
 `tests/integration` (`serverlist_linux_test.go`, `servers_command_linux_test.go`,
-`read_lease_linux_test.go`, `ask_linux_test.go`) need unprivileged user namespaces so each
-test host gets its own `/etc/ssh`; the last two also need `sshd` and `ssh`, which they run
+`read_lease_linux_test.go`, `ai_check_linux_test.go`, `ask_linux_test.go`) need unprivileged user namespaces so each
+test host gets its own `/etc/ssh`; the last three also need `sshd` and `ssh`, which they run
 without root, and `ask_linux_test.go` needs `ssh-agent`, `curl` and `jq`. That one runs the
 ssh configuration and the commands of `docs/install-step-by-step.md` as they stand there. They skip themselves when user namespaces are
 restricted (as on stock Ubuntu 24.04, where the `integration` CI job runs). The
@@ -736,7 +743,7 @@ fails if one is missing from the results or was skipped. By hand, on a Linux hos
 with unprivileged user namespaces:
 
 ```sh
-go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease|TestAsk'
+go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease|TestAsk|TestAICheck'
 ```
 
 The full list of make targets is the table in §0.

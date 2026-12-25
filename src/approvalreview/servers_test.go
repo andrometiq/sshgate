@@ -106,7 +106,7 @@ func TestCardServerLine(t *testing.T) {
 		{"several", writesTo(t, "a", "b", "a", "c"), stepsOf(checkedAs("production"), checkedAs("db-1"), checkedAs("production"), checkedAs("web-2")), "SERVERS (3): production, db-1, web-2"},
 		{"transfer", loadPlan(t, "transfer"), checkOf(checkedAs("production"), checkedAs("backup-1")), "FROM: production   TO: backup-1"},
 	} {
-		r := render(t, mustSnapshot(t, withCheck(t, c.plan, c.check)), readyAssist())
+		r := render(t, mustSnapshot(t, withCheck(t, c.plan, c.check)), calmAssist())
 		checkServerLines(t, c.name, r, c.want)
 		if strings.Contains(strings.Join(r.texts(), "\n"), "NOT CHECKED") {
 			t.Errorf("%s: says that names are not checked", c.name)
@@ -119,18 +119,18 @@ func TestCardServerLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := render(t, s, readyAssist())
+	r := render(t, s, calmAssist())
 	checkServerLines(t, "older sign", r, "SERVER: production, production-root", approvalplan.NetworkBanner("production, production-root"))
 	req := legacyBase()
 	req.Register = loadPlan(t, "register-key").RegisterTransferKey
 	registrationKeys(t, req.Register)
 	req.Check = checkOf(checkedAs("production"))
-	checkServerLines(t, "registration", render(t, mustLegacy(t, req), readyAssist()), "SERVER: production")
+	checkServerLines(t, "registration", render(t, mustLegacy(t, req), calmAssist()), "SERVER: production")
 
 	// An older grant signs nothing, so it says nothing about servers.
 	req = legacyBase()
 	req.Grant = &LegacyGrant{Alias: "web-1", Scope: "all"}
-	if v := render(t, mustLegacy(t, req), readyAssist()).view; !slices.Equal(v.Headlines, []string{HeadlineGrantLegacy}) || v.Closing != nil {
+	if v := render(t, mustLegacy(t, req), calmAssist()).view; !slices.Equal(v.Headlines, []string{HeadlineGrantLegacy}) || v.Closing != nil {
 		t.Errorf("older grant: %q, %q", v.Headlines, v.Closing)
 	}
 }
@@ -175,6 +175,15 @@ func TestServerCheckMustFit(t *testing.T) {
 	}
 }
 
+// calmAssist has no serious concern, which would add a last line of its own.
+func calmAssist() Assist {
+	a := readyAssist()
+	for i := range a.Result.Concerns {
+		a.Result.Concerns[i].Severity = approvalplan.SeverityInfo
+	}
+	return a
+}
+
 func TestCardNameDiffers(t *testing.T) {
 	t.Parallel()
 	two := []approvalplan.CheckedServer{called(checkedAs("production"), "staging"), checkedAs("db-1")}
@@ -196,7 +205,7 @@ func TestCardNameDiffers(t *testing.T) {
 			[]string{"SERVERS (4): s1, s2, s3, s4", `⚠️ The requesting machine calls s1 "a".`, `⚠️ The requesting machine calls s2 "b".`,
 				`⚠️ The requesting machine calls s3 "c".`, "⚠️ and 1 more name differs, see the parts."}},
 	} {
-		r := render(t, mustSnapshot(t, withCheck(t, c.plan, c.check)), readyAssist())
+		r := render(t, mustSnapshot(t, withCheck(t, c.plan, c.check)), calmAssist())
 		checkServerLines(t, c.name, r, c.want...)
 		if !slices.Equal(r.view.Closing, c.want) {
 			t.Errorf("%s: last lines %q", c.name, r.view.Closing)
@@ -227,7 +236,7 @@ func TestCardNameDiffers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkServerLines(t, raw, render(t, s, readyAssist()), "SERVER: production", `⚠️ The requesting machine calls it "`+want+`".`)
+		checkServerLines(t, raw, render(t, s, calmAssist()), "SERVER: production", `⚠️ The requesting machine calls it "`+want+`".`)
 	}
 }
 
@@ -237,7 +246,7 @@ func TestCardUnlistedRemoval(t *testing.T) {
 	step := &p.CommandJob.Steps[0]
 	step.Target.ServerAlias, step.Target.TrustedHostFingerprint = "old-web", zeroKey()
 	step.RegistryEntryDigest = step.Target.Digest()
-	r := render(t, mustSnapshot(t, withCheck(t, p, stepsOf(called(checkedAs(), "old-web")))), readyAssist())
+	r := render(t, mustSnapshot(t, withCheck(t, p, stepsOf(called(checkedAs(), "old-web")))), calmAssist())
 	checkServerLines(t, "removal", r, strings.Split(`⚠️ NOT ON YOUR LIST. The requesting machine calls it "old-web".
 This only removes the SSHGate gate from that server. Its host key:
 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -256,7 +265,7 @@ If this key is not in the output, tap Deny.`, "\n")...)
 		t.Errorf("a client's words in our own sentence:\n%s", help)
 	}
 	// A listed server's removal is an ordinary card.
-	r = render(t, mustSnapshot(t, withCheck(t, loadPlan(t, "revoke"), stepsOf(checkedAs("production")))), readyAssist())
+	r = render(t, mustSnapshot(t, withCheck(t, loadPlan(t, "revoke"), stepsOf(checkedAs("production")))), calmAssist())
 	checkServerLines(t, "listed removal", r, "SERVER: production")
 	if r.view.ApproveLabel != "✓ Approve on production" {
 		t.Errorf("button %q", r.view.ApproveLabel)
@@ -292,7 +301,7 @@ func TestCardNamesNotChecked(t *testing.T) {
 		{"no name", mustLegacy(t, nameless), "SERVER NAMES NOT CHECKED."},
 		{"strange name", mustLegacy(t, strange), `SERVER NAMES NOT CHECKED. The requesting machine calls it "web??1????x".`},
 	} {
-		r := render(t, c.snap, readyAssist())
+		r := render(t, c.snap, calmAssist())
 		if c.name == "strange name" {
 			// One '?' per character of the client's name.
 			c.want = `SERVER NAMES NOT CHECKED. The requesting machine calls it "web??1???x".`
@@ -407,7 +416,7 @@ func TestPartsSayWhatWasChecked(t *testing.T) {
 	first, third := readOnly(checkedAs("web-1")), readOnly(checkedAs("web-2", "web-2-root"))
 	first.Step, third.Step = 1, 3
 	check := &approvalplan.ServerCheck{Targets: []approvalplan.CheckedServer{first, third}, Digest: strings.Repeat("a", 64)}
-	r := render(t, mustSnapshot(t, withCheck(t, p, check)), readyAssist())
+	r := render(t, mustSnapshot(t, withCheck(t, p, check)), calmAssist())
 	for i, want := range [][]string{
 		{"Server on your list: web-1", "Your list has web-1 as read-only."},
 		{"Server name not checked (unsigned read)"},
@@ -432,7 +441,7 @@ func expiryNotes(notes []string) []string {
 // else, also below what a model wrote, and there the names are cut.
 func TestCardClosingLines(t *testing.T) {
 	t.Parallel()
-	assist := readyAssist()
+	assist := calmAssist()
 	assist.Result.Summary = strings.Repeat("The server is db-9. ", approvalplan.MaxAssistSummaryBytes/20)
 	r := render(t, mustSnapshot(t, withCheck(t, loadPlan(t, "write"), stepsOf(called(checkedAs("production"), "staging")))), assist)
 	const end = "\n\nSERVER: production\n⚠️ The requesting machine calls it \"staging\"."
@@ -457,7 +466,7 @@ func TestCardClosingLines(t *testing.T) {
 		aliases[i] = fmt.Sprintf("server-with-a-name-%02d", i+1)
 		targets[i] = checkedAs(aliases[i])
 	}
-	r = render(t, mustSnapshot(t, withCheck(t, writesTo(t, aliases...), stepsOf(targets...))), readyAssist())
+	r = render(t, mustSnapshot(t, withCheck(t, writesTo(t, aliases...), stepsOf(targets...))), calmAssist())
 	if want := "SERVERS (32): " + strings.Join(aliases, ", "); r.view.Headlines[0] != want {
 		t.Errorf("the first line is not whole: %q", r.view.Headlines[0])
 	}
@@ -486,7 +495,7 @@ func TestApproveNamesServer(t *testing.T) {
 		{loadPlan(t, "reveal"), stepsOf(checkedAs(long[:24])), "✓ Approve on " + long[:24] + " (SECRET-REVEAL)"},
 		{loadPlan(t, "grant-all"), checkOf(called(checkedAs("production"), "x")), "✓ Approve on production (STANDING GRANT)"},
 	} {
-		v := render(t, mustSnapshot(t, withCheck(t, c.plan, c.check)), readyAssist()).view
+		v := render(t, mustSnapshot(t, withCheck(t, c.plan, c.check)), calmAssist()).view
 		if v.ApproveLabel != c.want || v.DenyLabel != DenyLabel {
 			t.Errorf("button %q, want %q", v.ApproveLabel, c.want)
 		}
@@ -510,13 +519,13 @@ func TestTransferNamesItsKeys(t *testing.T) {
 		p := loadPlan(t, "transfer")
 		p.Transfer.Source.KeyNote, p.Transfer.Source.KeyLabel, p.Transfer.Source.Target.ResolvedUser = c.note, c.label, c.user
 		p.Transfer.Source.RegistryEntryDigest = p.Transfer.Source.Target.Digest()
-		if notes := render(t, mustSnapshot(t, p), readyAssist()).view.Items[0].Notes; !slices.Contains(notes, c.want) {
+		if notes := render(t, mustSnapshot(t, p), calmAssist()).view.Items[0].Notes; !slices.Contains(notes, c.want) {
 			t.Errorf("no line %q in\n%s", c.want, strings.Join(notes, "\n"))
 		}
 	}
 	req := legacyBase()
 	req.Transfer = &LegacyTransfer{TransferID: "x", SourceLabel: "web-1", SourceFingerprint: fpWeb, SourcePath: "/a", DestLabel: "db-1", DestFingerprint: fpWeb, DestPath: "/b", Mode: "0600", KeyNote: approvalplan.KeyNoAccount}
-	notes := render(t, mustLegacy(t, req), readyAssist()).view.Items[0].Notes
+	notes := render(t, mustLegacy(t, req), calmAssist()).view.Items[0].Notes
 	for _, want := range []string{`From: key registered as "web-1", for no account`, `To: key registered as "db-1", for no account`} {
 		if !slices.Contains(notes, want) {
 			t.Errorf("no line %q in\n%s", want, strings.Join(notes, "\n"))
@@ -551,7 +560,7 @@ func TestRegisterSaysReplaces(t *testing.T) {
 		req.Register = &approvalplan.RegisterTransferKey{HostFingerprint: fpWeb, Account: c.account, Label: "web-1"}
 		registrationKeys(t, req.Register)
 		req.Check, req.Effect = c.check, c.effect
-		r := render(t, mustLegacy(t, req), readyAssist())
+		r := render(t, mustLegacy(t, req), calmAssist())
 		if r.view.Headlines[1] != c.want+rest {
 			t.Errorf("headline %q, want %q", r.view.Headlines[1], c.want+rest)
 		}

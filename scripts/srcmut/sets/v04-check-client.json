@@ -1,0 +1,382 @@
+[
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-any-word-shown",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/denial.go",
+    "old": "if s.GrantCheck == approvalplan.GrantCheckOpen || uncleared(s) {",
+    "new": "if s.GrantCheck != \"\" {",
+    "red": [
+      {
+        "test": "TestAICheckShowsNoWordOfTheAI/run",
+        "markers": [
+          "words-of-the-ai-shown"
+        ]
+      }
+    ],
+    "green": [
+      "TestAICheckApprovedByAPerson/veto/run"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-approval-not-told",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/denial.go",
+    "old": "case s.ApprovalStatus != approvalplan.ApprovalApproved || !uncleared(s):",
+    "new": "case true:",
+    "red": [
+      {
+        "test": "TestAICheckApprovedByAPerson/veto/run",
+        "markers": [
+          "approved-after-stop-not-told"
+        ]
+      }
+    ],
+    "green": [
+      "TestAICheckLeavesOtherEndsAlone"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-unavailable-forgotten",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/denial.go",
+    "old": "return c.Stop() || c == approvalplan.GrantCheckUnavailable || c",
+    "new": "return c.Stop() || c",
+    "red": [
+      {
+        "test": "TestAICheckApprovedByAPerson/unavailable/run_batch",
+        "markers": [
+          "approved-after-stop-not-told"
+        ]
+      }
+    ],
+    "green": [
+      "TestAICheckApprovedByAPerson/veto/run"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-nothing-ran-after-approval",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/denial.go",
+    "old": "\"The AI check had stopped this; a person approved it.\"",
+    "new": "\"The AI check had stopped this, so nothing ran; a person approved it.\"",
+    "red": [
+      {
+        "test": "TestAICheckNeverSaysNothingRanAfterADispatch/run",
+        "markers": [
+          "nothing-ran-after-a-dispatch"
+        ]
+      }
+    ],
+    "green": [
+      "TestAICheckUndecided/veto/expired/run"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-expired-resubmit",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/sync.go",
+    "old": "denial: askFirstDenial(aiCheckUndecided),",
+    "new": "denial: newDenial(VerdictApprovalTimeout),",
+    "red": [
+      {
+        "test": "TestAICheckUndecided/veto/expired/run",
+        "markers": [
+          "resubmit-after-a-stop"
+        ]
+      }
+    ],
+    "green": [
+      "TestAICheckUndecided/veto/gave_up/run"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-gave-up-resubmit",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/sync.go",
+    "old": "res.denial.HowTo = []string{askUserFirst}",
+    "new": "",
+    "red": [
+      {
+        "test": "TestAICheckUndecided/veto/gave_up/run",
+        "markers": [
+          "resubmit-after-a-stop"
+        ]
+      }
+    ],
+    "green": [
+      "TestAICheckUndecided/veto/expired/run"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-unseen-decision-denied",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/sync.go",
+    "old": "return j.undecided(last), false",
+    "new": "return j.undecided(nil), false",
+    "red": [
+      {
+        "test": "TestAICheckUndecided/veto/signer_down/run",
+        "markers": [
+          "undecided-text"
+        ]
+      }
+    ],
+    "green": [
+      "TestAICheckUndecided/veto/gave_up/run"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-older-signer-text",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/sync.go",
+    "old": "if g := j.draft.StandingGrant; g != nil && g.Instructions != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestRequestGrantInstructionsRefused/older_signer",
+        "markers": [
+          "refusal-without-its-class"
+        ]
+      }
+    ],
+    "green": [
+      "TestRequestGrantInstructionsRefused/secret"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-await-after-decision",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/await_approvals.go",
+    "old": "if sum.ApprovalStatus != ap.ApprovalPending || !uncleared(sum)",
+    "new": "if !uncleared(sum)",
+    "red": [
+      {
+        "test": "TestAwaitApprovalsAICheck/approved",
+        "markers": [
+          "await-note"
+        ]
+      }
+    ],
+    "green": [
+      "TestAwaitApprovalsAICheck/a_person_decides"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-await-too-late",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/await_approvals.go",
+    "old": " || !r.syncClock().Wall().Before(sum.RequestExpiresAt) {",
+    "new": " {",
+    "red": [
+      {
+        "test": "TestAwaitApprovalsAICheck/too_late",
+        "markers": [
+          "await-note"
+        ]
+      }
+    ],
+    "green": [
+      "TestAwaitApprovalsAICheck/a_person_decides"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-await-lost-job",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/await_approvals.go",
+    "old": "if execUnavailable && sum.Coordinator",
+    "new": "if sum.Coordinator",
+    "red": [
+      {
+        "test": "TestAwaitApprovalsAICheck/lost_job",
+        "markers": [
+          "await-note"
+        ]
+      }
+    ],
+    "green": [
+      "TestAwaitApprovalsAICheck/synchronous_call"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-await-expired-resubmit",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/await_approvals.go",
+    "old": "case err == nil && uncleared(sum):",
+    "new": "case err == nil && false:",
+    "red": [
+      {
+        "test": "TestAwaitApprovalsExpiredAfterAICheck/stopped",
+        "markers": [
+          "await-resubmit-after-a-stop"
+        ]
+      }
+    ],
+    "green": [
+      "TestAwaitApprovalsExpiredAfterAICheck/no_check"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-await-expired-unknown",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/await_approvals.go",
+    "old": "case busy != \"\" || err != nil && !isApprovalNotFound(err):",
+    "new": "case busy == \"never\":",
+    "red": [
+      {
+        "test": "TestAwaitApprovalsExpiredAfterAICheck/signer_down",
+        "markers": [
+          "await-resubmit-after-a-stop"
+        ]
+      }
+    ],
+    "green": [
+      "TestAwaitApprovalsExpiredAfterAICheck/gone"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-instructions-dropped",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/request_grant.go",
+    "old": "= \"\", \"\", instructions",
+    "new": "= \"\", \"\", \"\"",
+    "red": [
+      {
+        "test": "TestRequestGrantInstructions",
+        "markers": [
+          "instructions-not-sent"
+        ]
+      }
+    ],
+    "green": [
+      "TestRequestGrant_StandingGrantPayload/commands"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-blank-instructions-dropped",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/request_grant.go",
+    "old": "if instructions == \"\" && in.Instructions != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestRequestGrantInstructions",
+        "markers": [
+          "bad-instructions-sent"
+        ]
+      }
+    ],
+    "green": [
+      "TestRequestGrant_StandingGrantPayload/commands"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-no-provider-unnamed",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/denial.go",
+    "old": "case approvalplan.RefusalNoAICheck, approvalplan.RefusalRequestSecret:",
+    "new": "case approvalplan.RefusalRequestSecret:",
+    "red": [
+      {
+        "test": "TestRequestGrantInstructionsRefused/no_provider",
+        "markers": [
+          "refusal-without-its-class"
+        ]
+      }
+    ],
+    "green": [
+      "TestRequestGrantInstructionsRefused/secret"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-secret-unnamed",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/denial.go",
+    "old": "case approvalplan.RefusalNoAICheck, approvalplan.RefusalRequestSecret:",
+    "new": "case approvalplan.RefusalNoAICheck:",
+    "red": [
+      {
+        "test": "TestRequestGrantInstructionsRefused/secret",
+        "markers": [
+          "refusal-without-its-class"
+        ]
+      }
+    ],
+    "green": [
+      "TestRequestGrantInstructionsRefused/no_provider"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-plain-grant-changed",
+    "package": "./src/mcp/jobplan",
+    "file": "src/mcp/jobplan/draft.go",
+    "old": "Instructions: options.Instructions}",
+    "new": "Instructions: options.Instructions + \"None.\"}",
+    "red": [
+      {
+        "test": "TestGrantInstructionsInTheDraft",
+        "markers": [
+          "plain-grant-changed"
+        ]
+      }
+    ],
+    "green": [
+      "TestDraftKinds/write"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-instructions-not-listed",
+    "package": "./src/mcp/sign",
+    "file": "src/mcp/sign/grant_client.go",
+    "old": "json:\"instructions,omitempty\"",
+    "new": "json:\"instruction,omitempty\"",
+    "red": [
+      {
+        "test": "TestListGrants_RoundTrip",
+        "markers": [
+          "instructions-not-listed"
+        ]
+      }
+    ],
+    "green": [
+      "TestListGrants_EmptyAliasOmitsField"
+    ]
+  },
+  {
+    "id": "P-CHK-CLIENT",
+    "name": "chk-client-await-text-without-state",
+    "package": "./src/mcp",
+    "file": "src/mcp/server.go",
+    "old": "if item.AICheck != \"\" {",
+    "new": "if false {",
+    "red": [
+      {
+        "test": "TestTextsOfTheAICheck",
+        "markers": [
+          "ai-check-not-in-the-text"
+        ]
+      }
+    ],
+    "green": [
+      "TestFormatStatusSummary_ServerRows"
+    ]
+  }
+]

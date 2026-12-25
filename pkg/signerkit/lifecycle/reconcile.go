@@ -49,9 +49,7 @@ func (e *Engine) Run(ctx context.Context) (result error) {
 		e.notifyContext = nil
 		e.mu.Unlock()
 		e.notifyJoined.Wait()
-		if e.config.AssistPool != nil {
-			e.config.AssistPool.Close()
-		}
+		e.closePools()
 		e.waitJoined.Wait()
 		e.mu.Lock()
 		e.published.mu.RLock()

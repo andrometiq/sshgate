@@ -66,7 +66,7 @@ Status 2026-12-23: built, in final review, not released, tracked in [`docs/plans
 
 ### Release v0.4, slice 3: The signer's own server list
 
-Status 2026-12-24: not released; the first part is built, the server list is not. Specs: [`docs/plans/v0.4/server-list-plan.md`](plans/v0.4/server-list-plan.md) and [`docs/plans/v0.4/machine-credential-spec.md`](plans/v0.4/machine-credential-spec.md) (steps **M1–M6 built**):
+Status 2026-12-25: built, not released. Specs: [`docs/plans/v0.4/server-list-plan.md`](plans/v0.4/server-list-plan.md) and [`docs/plans/v0.4/machine-credential-spec.md`](plans/v0.4/machine-credential-spec.md) (steps **M1–M6 built**):
 - **One key per machine on the hosted signer:** a name, a key and an owner for each machine, migration 12, no approval for one's own machine, revoke on the page "Clients", `--add-client`, `--rotate-client`, `--list-clients`, fault set `scripts/srcmut/sets/v04-mcl.json`.
 
 ### Release v0.4, slice 4: The read lease
@@ -82,6 +82,13 @@ Status 2026-12-25: built on `feat/v0.4-ask`, not released. Spec: [`docs/plans/v0
 - **What it does:** an agent with only a shell and `ssh` asks the signer for one signature (`sshgate sign`, or the signer's own tools with `sshgate-mcp --signer` and at `/mcp` of the hosted signer), picks it up after the approval and sends the signed line itself.
 - **`/mcp` is not Work Item 4:** it only signs. The hosted signer opens no ssh connection and holds no ssh key.
 - **Proof:** `TestAsk*` in `tests/integration` with a real sshd and `ssh`, set up as the guide says, and `scripts/srcmut/sets/v04-ask*.json`.
+
+### Release v0.4, slice 6: The AI check of a standing grant
+
+Status 2026-12-25: built, not released. Spec: [`docs/plans/v0.4/ai-check-spec.md`](plans/v0.4/ai-check-spec.md):
+- **What it does:** a grant can carry instructions that the person approves with it. Before a write under it is signed, an AI at the signer compares the two. It can only stop a write, which then needs a tap; five stops end the grant. Each card with AI advice says whether reason and commands match, and where not.
+- **Limits:** only with an AI provider at the local Telegram signer. The hosted signer has no standing grants. An agent's own request (slice 5) always needs its own tap.
+- **Proof:** `TestAICheck*` in `tests/integration` with a real sshd, and `scripts/srcmut/sets/v04-check-*.json`.
 
 ### Release v0.3: Tier 3 (`sshgate-signer-server`) release readiness — status 2026-12-21
 

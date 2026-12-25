@@ -16,7 +16,7 @@ Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
 Program-generated reason (sshgate CLI; requester not authenticated as human):
 │ Server enrollment requested via sshgate CLI
-=== decision card, preparing (1099 bytes)
+=== decision card, preparing (1097 bytes)
 ENROLL 1 SERVER on your signer's list:
 ⚠️ LOOKS LIKE web-1: web-l (deploy). Check the spelling.
 NEW: web-l · deploy@203.0.113.7:22
@@ -33,11 +33,11 @@ Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 ENROLL 1 SERVER on your signer's list:
 ⚠️ LOOKS LIKE web-1: web-l (deploy). Check the spelling.
-=== decision card, ready (1116 bytes)
+=== decision card, ready (1114 bytes)
 ENROLL 1 SERVER on your signer's list:
 ⚠️ LOOKS LIKE web-1: web-l (deploy). Check the spelling.
 NEW: web-l · deploy@203.0.113.7:22
@@ -54,7 +54,7 @@ Requester: local-uid:0
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: enrollment of 1 server(s)
-AI advisory: unavailable. Approve on your own review. Reason:
+AI advice: unavailable. Approve on your own review. Reason:
 │ not used for enrollment
 
 ENROLL 1 SERVER on your signer's list:

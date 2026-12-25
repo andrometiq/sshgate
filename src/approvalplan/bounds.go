@@ -262,6 +262,7 @@ func stripR1MutableHeader(h R1Header) R1Header {
 	h.RevokedAt = nil
 	h.Votes = nil
 	h.Enrollment = nil
+	h.GrantCheck = nil
 	h.ClaimCount = 0
 	h.RenotifyGen = 0
 	h.OutboxSeq = 0
@@ -418,6 +419,7 @@ func grownR1(rec R1) R1 {
 		}
 	}
 	h.Enrollment = &EnrollOutcome{State: EnrollApplied, Reason: EnrollListChanged, At: worstTime}
+	h.GrantCheck = &GrantCheck{GrantID: plain(requestIDLen), State: GrantCheckUnavailable, Number: MaxGrantUnavailable}
 	h.ClaimCount = worstInt64
 	h.RenotifyGen = MaxBursts + 1
 	h.OutboxSeq, h.AuditedThrough, h.NoiseDropped = math.MaxUint64, math.MaxUint64, math.MaxUint64

@@ -38,6 +38,9 @@ func View(rec R1, now Now, epoch string, s Settings, grantLive bool) Summary {
 		outcome := *h.Enrollment
 		sum.Enrollment = &outcome
 	}
+	if h.GrantCheck != nil {
+		sum.GrantCheck = h.GrantCheck.State
+	}
 	status, final, reason := executionView(rec, now, s)
 	sum.ExecutionStatus, sum.NotExecutableReason = status, reason
 	if final != nil {

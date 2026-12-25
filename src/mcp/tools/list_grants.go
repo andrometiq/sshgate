@@ -14,7 +14,8 @@ import (
 // OPTIONAL filter; empty lists every live grant. Its primary use is to
 // reconcile true grant state after a request_grant whose approval verdict
 // did not arrive (the phantom-live grant), so the agent can re-learn a
-// grant's id / scope / expiry instead of guessing.
+// grant's id / scope / expiry instead of guessing. It also shows a grant's
+// standing instructions, so that the agent can keep to them.
 type ListGrantsInput struct {
 	Alias string `json:"alias,omitempty" jsonschema:"optional: restrict to one registered alias's grant. Omit to list every live standing grant the signer currently holds."`
 }

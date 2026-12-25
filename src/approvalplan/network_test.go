@@ -168,9 +168,9 @@ func TestA1aGoldensUnchanged(t *testing.T) {
 	t.Parallel()
 	// Frozen before A1a-net; network.txt is the only addition allowed here.
 	// bounds.txt covers grownR1's mutable fields: it changes with each new one,
-	// such as the outcome of an enrollment.
+	// such as the outcome of an enrollment or the AI check of a grant.
 	expected := map[string]string{
-		"bounds.txt":                     "49cecd43529d6ce51b075db7a78487cfab2610628c0392d02c300b298d2c7c64",
+		"bounds.txt":                     "95ea2f768c592827975f7111c724df4a0d18dcccb6d58d1a126c85d90a1f8f60",
 		"codes.txt":                      "cd2e8fa27ab8ada89a7c13d10b93a6927acff3f97a37b78eb79a27195536c61c",
 		"drafts/escaped.json":            "4253453334d978949f5c8306fa2d2f08828cb17de3b3c5114cccead7f1b193ed",
 		"drafts/grant-all.json":          "0a52921603859e67e538e80ff7d71179b91ec6298bf261f5920be07a223be381",

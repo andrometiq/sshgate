@@ -16,7 +16,7 @@ web-1 → deploy@web-1.example.net:22 fp=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NM
 Every byte of this value is hidden by display redaction
 Display-redacted command — signature covers undisplayed original bytes:
 │ ⟦hidden 388 bytes · gitleaks-pem-private-key,gitleaks-ssh-private-key,sshgate-generic-high-entropy⟧
-=== decision card, preparing (663 bytes)
+=== decision card, preparing (661 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -26,10 +26,10 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); 388 command byte(s) hidden by display redaction
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
-=== decision card, ready (869 bytes)
+=== decision card, ready (956 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
@@ -39,8 +39,9 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); 388 command byte(s) hidden by display redaction
-AI advisory (model output; unverified, not a check):
-Alignment: aligned
+AI advice (written by a model; it can be wrong):
+Serious concern: see below.
+The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
@@ -50,6 +51,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+AI advice: serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -82,7 +84,10 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
   ],
   "assist": {
     "state": "ready",
-    "alignment": "aligned",
+    "verdict": [
+      "Serious concern: see below.",
+      "The AI found no mismatch between reason and commands."
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",
@@ -93,7 +98,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
     ]
   },
   "closing": [
-    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
+    "AI advice: serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands",
   "deny_label": "✗ Deny"

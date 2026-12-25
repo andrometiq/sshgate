@@ -65,6 +65,14 @@ allowlisted Telegram DM:
   delivery erases the signer's copy, while already-delivered envelopes stay
   admissible at the offline gate until `exp` + 30 s skew.
 
+An AI provider at the signer is optional and off by default. On a card it only advises: it says
+whether the reason matches the commands, and where not. In v0.4 (unreleased) a standing
+grant can also carry instructions. Then the AI checks each request under the grant before
+the grant approves it. It can only stop a request, which then becomes a normal card. **The AI is
+no approval authority:** it can approve nothing that the grant doesn't cover, and it can be
+fooled (T13 in [THREAT-MODEL.md](THREAT-MODEL.md)). The steps are in
+[the install guide](install-step-by-step.md#a-standing-grant-that-an-ai-checks).
+
 ## Tier 3 — hosted signer server
 
 The Tier 3 design runs `sshgate-signer-server` on a separate system the
@@ -120,7 +128,8 @@ approval to a separate system after that deployment's release gates close.
 - Tier 2 is a single-operator phone-tap flow. Tier 3 supports its own
   authenticated multi-operator policy.
 - A denial, timeout, unsupported hosted capability, or absent signing key
-  fails closed.
+  fails closed. So does the AI check of a standing grant: without a clear answer, a person
+  decides.
 - **Upgrade order and downgrade (v0.4, unreleased):** upgrade and restart
   signers first (with a hosted signer: that one, then the
   `sshgate-signer-telegram` on every machine that forwards to it), then client programs (`sshgate-mcp`, `sshgate-executor`,

@@ -17,6 +17,9 @@ const (
 	PlanVersion  = 1
 )
 
+// MaxGrantInstructionsBytes bounds a grant's standing instructions.
+const MaxGrantInstructionsBytes = 1000
+
 // MaxDraftBytes bounds an encoded draft before it is decoded. The worst
 // K19-legal draft (every command byte escaped, every route snapshot at its
 // bounds) encodes to about 196 KiB (TestWorstCaseDraftWithinMaxDraftBytes).
@@ -85,7 +88,8 @@ type CommandJob struct {
 
 // StandingGrant asks for a grant bound to one registry entry (E24).
 // ResolvedUser is that entry's account; an older client sends none, and then
-// only RegistryEntryDigest binds the account.
+// only RegistryEntryDigest binds the account. With Instructions, an AI checks
+// each covered request against them before the grant approves it (check.go).
 type StandingGrant struct {
 	Alias                  string     `json:"alias"`
 	Scope                  GrantScope `json:"scope"`
@@ -94,6 +98,7 @@ type StandingGrant struct {
 	TrustedHostFingerprint string     `json:"trusted_host_fingerprint"`
 	RegistryEntryDigest    string     `json:"registry_entry_digest"`
 	ResolvedUser           string     `json:"resolved_user,omitempty"`
+	Instructions           string     `json:"instructions,omitempty"`
 }
 
 // TransferEndpoint is one side of a transfer. The requester supplies the
@@ -508,7 +513,20 @@ func (g *StandingGrant) validate() error {
 	if g.ResolvedUser != "" && !isRouteToken(g.ResolvedUser, MaxUserBytes) {
 		return invalid("resolved_user", "must be 1..%d plain ASCII bytes", MaxUserBytes)
 	}
-	return nil
+	if g.Instructions == "" {
+		return nil
+	}
+	if g.ResolvedUser == "" {
+		return invalid("instructions", "need resolved_user")
+	}
+	if strings.TrimSpace(g.Instructions) != g.Instructions {
+		return invalid("instructions", "must be trimmed")
+	}
+	// The AI would read what the person who approves them can't see.
+	if i := strings.IndexFunc(g.Instructions, Invisible); i >= 0 {
+		return invalid("instructions", "hold an invisible character at byte %d", i)
+	}
+	return validText("instructions", g.Instructions, 1, MaxGrantInstructionsBytes)
 }
 
 func validateGrantCommands(cmds []string) error {

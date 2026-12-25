@@ -171,6 +171,7 @@ func TestRefusalFixedTexts(t *testing.T) {
 		{RefuseListChanged(), "server_list_changed: the signer's list changed after this request was made. Nothing was signed. Ask again."},
 		{RefuseListUnusable(), "server_list_unusable: the signer can't read its server list, so it signs nothing. A person must repair it there."},
 		{RefuseClientTooOld(), "client_too_old: this client is too old for the signer's server list. Nothing was signed. A person must update it."},
+		{RefuseNoAICheck(), "ai_check_unavailable: this signer has no AI provider, so it can't check standing instructions. Ask the user."},
 		{RefuseReadsStopped(), "reads_stopped: the user stopped reads at the signer. Only they can allow them again."},
 	} {
 		if got := c.refusal.Error(); got != c.want {
@@ -190,8 +191,8 @@ func TestParseRefusal(t *testing.T) {
 			t.Errorf("ParseRefusal(%s) = %q, %v", name, got, ok)
 		}
 	}
-	if len(slices.Compact(slices.Sorted(slices.Values(refusalNames)))) != 10 {
-		t.Error("want ten different refusals")
+	if len(slices.Compact(slices.Sorted(slices.Values(refusalNames)))) != 11 {
+		t.Error("want eleven different refusals")
 	}
 	marked := false
 	for _, bad := range []string{

@@ -308,8 +308,8 @@
     "name": "slc-revoke-claimed-no-erase",
     "package": "./src/approvalplan",
     "file": "src/approvalplan/apply.go",
-    "old": "\t\t\tc.emit(OutboxEvent{Kind: EventRevoked, Operator: op})\n\t\t\tc.erase()",
-    "new": "\t\t\tc.emit(OutboxEvent{Kind: EventRevoked, Operator: op})",
+    "old": "\t\t\tc.emit(revoked)\n\t\t\tc.erase()",
+    "new": "\t\t\tc.emit(revoked)",
     "red": [
       {
         "test": "TestRevokeApprovedExecutionClaimedBytesHeld/pickup_command_job_claimed",
@@ -346,8 +346,8 @@
     "name": "slc-revoke-sets-operator-when-empty",
     "package": "./src/approvalplan",
     "file": "src/approvalplan/apply.go",
-    "old": "\top := r.By",
-    "new": "\top := r.By\n\tif op == \"\" {\n\t\top = \"system\"\n\t}",
+    "old": "\trevoked := OutboxEvent{Kind: EventRevoked, Operator: r.By, Detail: r.Reason}",
+    "new": "\trevoked := OutboxEvent{Kind: EventRevoked, Operator: r.By, Detail: r.Reason}\n\tif r.By == \"\" {\n\t\trevoked.Operator = \"system\"\n\t}",
     "red": [
       {
         "test": "TestRevokeGrantLiveAndEventBytes/empty_By_produces_byte-identical_revoked_event",

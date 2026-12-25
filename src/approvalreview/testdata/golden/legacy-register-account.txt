@@ -19,7 +19,7 @@ Box key: sshgate-xfer-box-x25519 j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8=
 ID key: sshgate-xfer-id-ed25519 A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=
 On the server's own console, not over SSH, as deploy, run: ~/.sshgate-gate/gate genkeys
 It must print exactly these two keys. If not, tap Deny.
-=== decision card, preparing (624 bytes)
+=== decision card, preparing (622 bytes)
 SERVER: web-1
 ⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 🔐 SSHGate approval — DECISION CARD
@@ -30,10 +30,10 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer-key registration
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER: web-1
-=== decision card, ready (876 bytes)
+=== decision card, ready (872 bytes)
 SERVER: web-1
 ⚠️ XFER-KEY REGISTER — approving this ADDS a box→box transfer trust anchor. These keys let the signer build transfer legs to/from this host. Only approve keys you provisioned.
 🔐 SSHGate approval — DECISION CARD
@@ -44,13 +44,13 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-15T09:35:00Z
 Contents: one transfer-key registration
-AI advisory (model output; unverified, not a check):
+AI advice (written by a model; it can be wrong):
 Alignment: not assessed (legacy request carries no agent reason)
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
-│ [high] No config test before the restart.
 │ [info] Brief downtime.
+│ [info] No config test before the restart.
 Effects:
 │ 1. Restarts nginx; open connections drop.
 
@@ -87,11 +87,13 @@ SERVER: web-1
   ],
   "assist": {
     "state": "ready",
-    "alignment": "not assessed (legacy request carries no agent reason)",
+    "verdict": [
+      "Alignment: not assessed (legacy request carries no agent reason)"
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
-      "[high] No config test before the restart.",
-      "[info] Brief downtime."
+      "[info] Brief downtime.",
+      "[info] No config test before the restart."
     ],
     "effects": [
       "Restarts nginx; open connections drop."

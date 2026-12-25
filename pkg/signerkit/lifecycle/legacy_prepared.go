@@ -73,7 +73,7 @@ func terminalLegacyAssist(s assist.Snapshot) bool {
 	case ap.AssistReady:
 		return s.Reason == "" && s.Result != nil && s.Result.Alignment == ap.AlignmentNotAssessed && ap.ValidateAssist(*s.Result) == nil
 	case ap.AssistUnavailable:
-		return s.Result == nil && (s.Reason == assist.ReasonBusy || s.Reason == assist.ReasonDeadline || s.Reason == assist.ReasonFailed || s.Reason == assist.ReasonRedaction || s.Reason == assist.ReasonCanceled)
+		return s.Result == nil && (s.Reason == assist.ReasonBusy || s.Reason == assist.ReasonDeadline || s.Reason == assist.ReasonFailed || s.Reason == assist.ReasonUnusable || s.Reason == assist.ReasonRedaction || s.Reason == assist.ReasonCanceled)
 	}
 	return false
 }
@@ -86,6 +86,7 @@ func cloneLegacyContext(c LegacyRenderContext) LegacyRenderContext {
 	c.Assist.Reason = strings.Clone(c.Assist.Reason)
 	if c.Assist.Result != nil {
 		result := *c.Assist.Result
+		result.Mismatches = nil // A v1 request gives no reason that anything could differ from.
 		result.Alignment = ap.Alignment(strings.Clone(string(result.Alignment)))
 		result.Effects = slices.Clone(result.Effects)
 		result.Concerns = slices.Clone(result.Concerns)

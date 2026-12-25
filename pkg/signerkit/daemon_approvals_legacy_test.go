@@ -905,7 +905,7 @@ func TestLegacyRedactionFailureNeverCallsProvider(t *testing.T) {
 						t.Fatal("wrong frozen assist")
 					}
 					card := string(data.Payload[len(data.Payload)-1].Bytes)
-					if !strings.Contains(card, "AI advisory: unavailable") || !strings.Contains(card, assist.ReasonRedaction) {
+					if !strings.Contains(card, approvalreview.LabelAIAdvice+": unavailable") || !strings.Contains(card, assist.ReasonRedaction) {
 						t.Fatalf("missing unavailable advisory: %s", card)
 					}
 					h.isolated(t, 0)

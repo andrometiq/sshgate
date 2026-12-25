@@ -17,7 +17,7 @@ Route (requester's registry; signer-unverified)
 db-1 → deploy@db-1.example.net:22 fp=SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8
 Exact command (no hidden bytes):
 │ cat /etc/app/token
-=== decision card, preparing (866 bytes)
+=== decision card, preparing (864 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🔐 SSHGate approval — DECISION CARD
@@ -29,10 +29,10 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
-=== decision card, ready (1072 bytes)
+=== decision card, ready (1159 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
 ⚠️ SECRET-REVEAL — output will NOT be redacted; raw secret values go to the agent, the AI provider, and this chat.
 🔐 SSHGate approval — DECISION CARD
@@ -44,8 +44,9 @@ Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Synchronous request: it runs only if approved while the agent is still waiting (until 2026-10-15T09:35:10Z)
 Contents: 1 command(s): 1 signed, 0 unsigned read(s); no command bytes hidden
-AI advisory (model output; unverified, not a check):
-Alignment: aligned
+AI advice (written by a model; it can be wrong):
+Serious concern: see below.
+The AI found no mismatch between reason and commands.
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
@@ -55,6 +56,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
+AI advice: serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -88,7 +90,10 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
   ],
   "assist": {
     "state": "ready",
-    "alignment": "aligned",
+    "verdict": [
+      "Serious concern: see below.",
+      "The AI found no mismatch between reason and commands."
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",
@@ -99,7 +104,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "db-1".
     ]
   },
   "closing": [
-    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\"."
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"db-1\".",
+    "AI advice: serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands (SECRET-REVEAL)",
   "deny_label": "✗ Deny"

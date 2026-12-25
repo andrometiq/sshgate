@@ -2,6 +2,7 @@ package approvalreview
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/karthikeyan5/sshgate/src/approvalplan"
 )
@@ -91,6 +92,12 @@ func (s ReviewSnapshot) validate() error {
 				return bad()
 			}
 			displays = append(displays, d)
+		}
+		if in := s.Grant.Instructions; in != nil {
+			if !s.Grant.AutoSigns || in.Bytes == 0 || hides(*in) || slices.ContainsFunc(s.Grant.Commands, hides) {
+				return bad()
+			}
+			displays = append(displays, *in)
 		}
 	case approvalplan.KindTransfer:
 		if s.Transfer == nil {

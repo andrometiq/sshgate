@@ -2,6 +2,7 @@ package approvalplan
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,23 @@ func TestValidateAssist(t *testing.T) {
 	if err := ValidateAssist(notAssessed); err != nil {
 		t.Fatal(err)
 	}
+	check := okAssist()
+	check.Instructions, check.Hidden = InstructionsBroken, true
+	check.Mismatches = []Mismatch{{Command: MaxSteps, Quote: strings.Repeat("q", MaxAssistQuoteBytes), Why: strings.Repeat("w", MaxAssistWhyBytes)}, {Why: "x"}}
+	if err := ValidateAssist(check); err != nil || AssistDigest(check) == AssistDigest(okAssist()) {
+		t.Fatalf("a check's answer: %v", err)
+	}
+	mismatch := func(m Mismatch) func(*AssistResult) { return func(a *AssistResult) { a.Mismatches = []Mismatch{m} } }
 	refused := map[string]func(*AssistResult){
+		"five mismatches":  func(a *AssistResult) { a.Mismatches = slices.Repeat([]Mismatch{{Why: "x"}}, MaxAssistMismatches+1) },
+		"command 33":       mismatch(Mismatch{Command: MaxSteps + 1, Why: "x"}),
+		"command -1":       mismatch(Mismatch{Command: -1, Why: "x"}),
+		"quote nowhere":    mismatch(Mismatch{Quote: "x", Why: "x"}),
+		"quote 121":        mismatch(Mismatch{Command: 1, Quote: strings.Repeat("q", 121), Why: "x"}),
+		"quote newline":    mismatch(Mismatch{Command: 1, Quote: "a\nb", Why: "x"}),
+		"no why":           mismatch(Mismatch{Command: 1, Quote: "x"}),
+		"why 241":          mismatch(Mismatch{Why: strings.Repeat("w", 241)}),
+		"verdict":          func(a *AssistResult) { a.Instructions = "ok" },
 		"alignment":        func(a *AssistResult) { a.Alignment = "confident" },
 		"empty summary":    func(a *AssistResult) { a.Summary = "" },
 		"summary 401":      func(a *AssistResult) { a.Summary = strings.Repeat("s", 401) },

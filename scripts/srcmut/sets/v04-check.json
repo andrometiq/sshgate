@@ -1,0 +1,534 @@
+[
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-unavailable-is-clear",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "state := GrantCheckUnavailable",
+    "new": "state := GrantCheckClear",
+    "red": [
+      {
+        "test": "TestCheckStates/assist_failed",
+        "markers": [
+          "approved-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-unusable-is-clear",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "state = GrantCheckUnusable",
+    "new": "state = GrantCheckClear",
+    "red": [
+      {
+        "test": "TestCheckStates/unusable_answer",
+        "markers": [
+          "approved-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-unsure-is-clear",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "return GrantCheckUnsure",
+    "new": "return GrantCheckClear",
+    "red": [
+      {
+        "test": "TestCheckStates/alignment_uncertain",
+        "markers": [
+          "approved-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-veto-is-clear",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "return GrantCheckVeto",
+    "new": "return GrantCheckClear",
+    "red": [
+      {
+        "test": "TestCheckStates/broken",
+        "markers": [
+          "approved-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-high-concern-ignored",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "c.Severity == SeverityHigh",
+    "new": "c.Severity == \"\"",
+    "red": [
+      {
+        "test": "TestCheckStates/high_concern",
+        "markers": [
+          "approved-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-hidden-ignored",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "case a.Instructions == InstructionsFollowed && !a.Hidden &&",
+    "new": "case a.Instructions == InstructionsFollowed &&",
+    "red": [
+      {
+        "test": "TestCheckStates/hidden",
+        "markers": [
+          "approved-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-no-verdict-is-followed",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "case a.Instructions == InstructionsFollowed &&",
+    "new": "case a.Instructions != InstructionsUncertain &&",
+    "red": [
+      {
+        "test": "TestCheckStates/no_verdict",
+        "markers": [
+          "approved-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-grant-not-looked-up-again",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "!c.grantStands(grant, h.GrantCheck.GrantID)",
+    "new": "grant == nil",
+    "red": [
+      {
+        "test": "TestCheckNeedsTheLiveGrant/revoked",
+        "markers": [
+          "approved-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckNeedsTheLiveGrant/no_grant"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-any-grant-clears",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "g.Record.Header.RequestID == id &&",
+    "new": "id != \"\" &&",
+    "red": [
+      {
+        "test": "TestCheckNeedsTheLiveGrant/another_grant",
+        "markers": [
+          "check-not-closed"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckNeedsTheLiveGrant/revoked"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-clear-after-a-cancel",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "state == GrantCheckClear && h.Decision == nil",
+    "new": "state == GrantCheckClear",
+    "red": [
+      {
+        "test": "TestDecisionDuringTheCheck",
+        "markers": [
+          "decided-twice"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-stops-not-counted",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "n = c.tally.Stops",
+    "new": "n = 0",
+    "red": [
+      {
+        "test": "TestCheckNumbersAndLimits",
+        "markers": [
+          "check-judged-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-claim-without-second-lock",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/claim.go",
+    "old": "(h.GrantCheck == nil || *h.GrantCheck != clearedBy(id))",
+    "new": "false",
+    "red": [
+      {
+        "test": "TestClaimNeedsTheClearCheck",
+        "markers": [
+          "claim-without-a-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-record-without-second-lock",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "case grantDecided(h) && g != clearedBy(",
+    "new": "case grantDecided(h) && g == clearedBy(\"\") && g != clearedBy(",
+    "red": [
+      {
+        "test": "TestClaimNeedsTheClearCheck",
+        "markers": [
+          "grant-decision-without-clear"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-skipped-at-submit",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "if g.Record.Payload.Plan.StandingGrant.Instructions == \"\" {",
+    "new": "if g.Record.Payload != nil {",
+    "red": [
+      {
+        "test": "TestCheckStates/aligned",
+        "markers": [
+          "check-skipped"
+        ]
+      }
+    ],
+    "green": [
+      "TestPlainGrantIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-deadline-of-the-caller",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "c.rec.Header.AssistDeadline = now.Wall.Add(CheckTimeout)",
+    "new": "c.rec.Header.AssistDeadline = s.AssistDeadline",
+    "red": [
+      {
+        "test": "TestClockClosesTheCheck",
+        "markers": [
+          "check-deadline"
+        ]
+      }
+    ],
+    "green": [
+      "TestPlainGrantIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-clock-leaves-it-open",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/clock.go",
+    "old": "\t\tc.closeCheck(GrantCheckUnavailable)\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestClockClosesTheCheck",
+        "markers": [
+          "check-left-open"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-decision-without-the-answer",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "if c.rec.Header.GrantCheck == nil {",
+    "new": "if c.rec.Header.Decision == nil {",
+    "red": [
+      {
+        "test": "TestClearCheckIsApprovedAndSigned",
+        "markers": [
+          "decision-without-the-answer"
+        ]
+      }
+    ],
+    "green": [
+      "TestPlainGrantIsUnchanged"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-revoke-without-its-reason",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "Operator: r.By, Detail: r.Reason}",
+    "new": "Operator: r.By}",
+    "red": [
+      {
+        "test": "TestCheckNumbersAndLimits",
+        "markers": [
+          "revoke-without-its-reason"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-card-during-the-check",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/notify.go",
+    "old": "!notifies(h, s) || h.checking()",
+    "new": "!notifies(h, s)",
+    "red": [
+      {
+        "test": "TestNoCardDuringTheCheck",
+        "markers": [
+          "card-during-the-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-burst-during-the-check",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/notify.go",
+    "old": "h.Decision != nil || h.checking() ||",
+    "new": "h.Decision != nil ||",
+    "red": [
+      {
+        "test": "TestNoCardDuringTheCheck",
+        "markers": [
+          "burst-during-the-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-instructions-without-an-account",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/plan.go",
+    "old": "if g.ResolvedUser == \"\" {",
+    "new": "if g.ResolvedUser == \"\" && g.Alias == \"\" {",
+    "red": [
+      {
+        "test": "TestGrantInstructionsAreValidated",
+        "markers": [
+          "instructions-without-an-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-reservation-moves",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/bounds.go",
+    "old": "\th.GrantCheck = nil\n",
+    "new": "",
+    "red": [
+      {
+        "test": "TestReservationIsTheSameInEveryCheckState",
+        "markers": [
+          "reservation-moved"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-summary-without-the-check",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/view.go",
+    "old": "sum.GrantCheck = h.GrantCheck.State",
+    "new": "sum.GrantCheck = \"\"",
+    "red": [
+      {
+        "test": "TestClearCheckIsApprovedAndSigned",
+        "markers": [
+          "summary-without-the-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+ {
+  "id": "P-CHK-CORE",
+  "name": "chk-listed-mismatch-clears",
+  "package": "./src/approvalplan",
+  "file": "src/approvalplan/check.go",
+  "old": "AlignmentMismatch, len(a.Mismatches) > 0,",
+  "new": "AlignmentMismatch,",
+  "red": [
+   {
+    "test": "TestCheckStates/partial_with_a_place",
+    "markers": [
+     "approved-without-clear"
+    ]
+   }
+  ],
+  "green": [
+   "TestCheckStates/partial"
+  ]
+ },
+ {
+  "id": "P-CHK-CORE",
+  "name": "chk-invisible-instructions",
+  "package": "./src/approvalplan",
+  "file": "src/approvalplan/plan.go",
+  "old": "strings.IndexFunc(g.Instructions, Invisible); i >= 0",
+  "new": "strings.IndexFunc(g.Instructions, Invisible); i > len(g.Instructions)",
+  "red": [
+   {
+    "test": "TestGrantInstructionsAreValidated",
+    "markers": [
+     "invisible-instructions"
+    ]
+   }
+  ],
+  "green": [
+   "TestCheckStates/aligned"
+  ]
+ },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-canceled-stays-open",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/clock.go",
+    "old": "if h.Assist == nil && !c.now.Wall.Before(h.AssistDeadline) {",
+    "new": "if h.Assist == nil && h.Decision == nil && !c.now.Wall.Before(h.AssistDeadline) {",
+    "red": [
+      {
+        "test": "TestDecisionDuringTheCheck",
+        "markers": [
+          "check-judged-wrong"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-one-more-without-an-answer",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/check.go",
+    "old": "MaxGrantUnavailable = 20",
+    "new": "MaxGrantUnavailable = 21",
+    "red": [
+      {
+        "test": "TestCheckNumbersAndLimits",
+        "markers": [
+          "unavailable-without-end"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  },
+  {
+    "id": "P-CHK-CORE",
+    "name": "chk-answer-left-out-of-the-summary",
+    "package": "./src/approvalplan",
+    "file": "src/approvalplan/apply.go",
+    "old": "case grantDecided(h) && h.GrantCheck == nil:",
+    "new": "case grantDecided(h):",
+    "red": [
+      {
+        "test": "TestClearCheckIsApprovedAndSigned",
+        "markers": [
+          "summary-without-the-check"
+        ]
+      }
+    ],
+    "green": [
+      "TestCheckStates/aligned"
+    ]
+  }
+]

@@ -1,9 +1,10 @@
 === buttons: ✓ Approve all displayed commands (STANDING GRANT) | ✗ Deny
-=== part 1/1 (1180 bytes)
+=== part 1/1 (1291 bytes)
 🔐 SSHGate approval review — PART 1/1
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6 · Plan: 0e891a9b9683ea8e
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
+No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.
 Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
@@ -26,9 +27,10 @@ Exact command (no hidden bytes):
 Grant command 2/2 sha256=a2480df6cd3f6db104c1daf46eeefba860d07c0025b8d8f006022fcda97916c9
 Exact command (no hidden bytes):
 │ systemctl status worker
-=== decision card, preparing (750 bytes)
+=== decision card, preparing (859 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
+No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -37,12 +39,13 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: standing grant with 2 listed command(s); no command bytes hidden
-AI advisory: preparing. Approve appears once it is ready or unavailable.
+AI advice: preparing. Approve appears once it is ready or unavailable.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
-=== decision card, ready (956 bytes)
+=== decision card, ready (1172 bytes)
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
 ⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.
+No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
 Request: a2_AAAAAAAAAAAAAAAAAAAAAA · Card: k7m2q3x4c5v6
@@ -51,8 +54,9 @@ Requester: local-uid:1000
 Submitted: 2026-10-15T09:30:00Z
 Expires: 2026-10-16T09:30:00Z
 Contents: standing grant with 2 listed command(s); no command bytes hidden
-AI advisory (model output; unverified, not a check):
-Alignment: aligned
+AI advice (written by a model; it can be wrong):
+Serious concern: see below.
+The AI found no mismatch between the reason and what this grant allows.
 Summary:
 │ Restarts the service named in the reason.
 Concerns (by severity):
@@ -62,6 +66,7 @@ Effects:
 │ 1. Restarts nginx; open connections drop.
 
 SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
+AI advice: serious concern.
 === hosted view, ready
 {
   "request_id": "a2_AAAAAAAAAAAAAAAAAAAAAA",
@@ -70,7 +75,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
   "legacy": false,
   "headlines": [
     "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
-    "⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps."
+    "⚠️ STANDING GRANT — approving this auto-signs the commands below for the whole window WITHOUT further taps.",
+    "No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check."
   ],
   "requester": "local-uid:1000",
   "submitted_at": "2026-10-15T09:30:00Z",
@@ -110,7 +116,10 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
   ],
   "assist": {
     "state": "ready",
-    "alignment": "aligned",
+    "verdict": [
+      "Serious concern: see below.",
+      "The AI found no mismatch between the reason and what this grant allows."
+    ],
     "summary": "Restarts the service named in the reason.",
     "concerns": [
       "[high] No config test before the restart.",
@@ -121,7 +130,8 @@ SERVER NAMES NOT CHECKED. The requesting machine calls it "web-1".
     ]
   },
   "closing": [
-    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\"."
+    "SERVER NAMES NOT CHECKED. The requesting machine calls it \"web-1\".",
+    "AI advice: serious concern."
   ],
   "approve_label": "✓ Approve all displayed commands (STANDING GRANT)",
   "deny_label": "✗ Deny"

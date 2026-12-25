@@ -148,6 +148,39 @@ func notification(rec ap.R1) Notification {
 	return n
 }
 
+// notificationLocked adds to notification(rec) what the card says about the grant
+// that covers rec, or that rec would replace.
+func (e *Engine) notificationLocked(rec ap.R1) (Notification, error) {
+	n, h := notification(rec), rec.Header
+	key := checkedBy(h)
+	if h.Kind == ap.KindStandingGrant {
+		key = e.projections.newest[grantOwner{h.Principal, h.GrantAlias}]
+	}
+	if key == "" || key == ap.RecordKey(h.Principal, h.RequestID) {
+		return n, nil
+	}
+	var grant ap.GrantRef
+	if _, known := e.projections.records[key]; known {
+		stored, err := e.load(key)
+		if err != nil {
+			return Notification{}, err
+		}
+		if stored == nil {
+			return Notification{}, keyError()
+		}
+		grant = ap.GrantRef{Record: *stored, Live: e.projections.grants[key] != nil}
+	}
+	if h.Kind == ap.KindStandingGrant {
+		n.ReplacesChecked = grant.Live && instructionsOf(&grant) != ""
+		return n, nil
+	}
+	n.Check = &approvalreview.Check{State: h.GrantCheck.State, Number: h.GrantCheck.Number, Instructions: instructionsOf(&grant)}
+	if grant.Live {
+		n.Check.GrantExpiresAt = ap.GrantExpiresAt(grant.Record.Header)
+	}
+	return n, nil
+}
+
 func (a *notifyActor) run(ctx context.Context) error {
 	var timer *time.Timer
 	var retry <-chan time.Time
@@ -308,7 +341,10 @@ func (a *notifyActor) startCard(ctx context.Context, edit bool) (ap.R1, Notifica
 	if err != nil || answer.Reason != "" {
 		return rec, Notification{}, false, err
 	}
-	n := notification(rec)
+	n, err := e.notificationLocked(rec)
+	if err != nil {
+		return ap.R1{}, Notification{}, false, err
+	}
 	n.Handle, n.Challenge = handle, challenge
 	return rec, n, true, nil
 }
@@ -339,7 +375,13 @@ func (a *notifyActor) burst(ctx context.Context, session BurstSession) error {
 			if err := a.engine.checkAvailable(); err != nil {
 				return err
 			}
-			ids, sendErr := session.SendParts(ctx, notification(*rec))
+			a.engine.mu.Lock()
+			n, err := a.engine.notificationLocked(*rec)
+			a.engine.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			ids, sendErr := session.SendParts(ctx, n)
 			if _, _, err := a.commit(ctx, ap.BurstDone{PartMsgIDs: ids, Failed: sendErr != nil}); err != nil {
 				return err
 			}

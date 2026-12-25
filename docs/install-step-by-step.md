@@ -699,47 +699,45 @@ id -nG | tr ' ' '\n' | grep -qx sshgatesigner && echo 'group:active' || echo 'gr
 Tier 2 is ready for writes only once this prints `group:active`. Until then,
 reads work but every write returns permission-denied at the signer socket.
 
-### 4b. (Optional) LLM command explainer
+### 4b. (Optional) AI advice and the AI check
 
-> **You can skip this step (opt-in, disabled by default).** Tier 2 is fully
-> functional once the `sshgatesigner` group is active (step 4) — the approval
-> messages show every command (display-redacted for secrets caught by the
-> redactor, with hidden-byte counts and original SHA-256).
+> **You can skip this step (opt-in, disabled by default).** Tier 2 works without it.
+> The approval messages show every command, with detected secrets hidden, how many
+> bytes are hidden, and the command's SHA-256.
 >
-> **External-provider disclosure (K7):** Enabling this feature causes the signer
-> to send **redacted** command text and the agent-supplied `reason` for each
-> approval request to the external LLM endpoint you configure below (using a
-> fresh per-request redaction salt; secrets caught by the redactor are scrubbed
-> first). The LLM output is purely advisory — it never approves, denies, or
-> delays a Deny/Cancel. Leave it disabled (or point `endpoint` at a local
-> model) if you do not want commands or reasons sent to a third-party provider.
+> **What leaves your machine (K7):** for each approval request the signer sends the
+> **redacted** commands and the agent's `reason` to the AI provider that you configure
+> below, and in v0.4 also a grant's standing instructions. The filter knows secrets by name
+> and shape, so some can get through. The server's name, the account and the output of
+> commands are not sent, unless they stand in a command or the reason. If you don't want that,
+> leave this step out, or point `endpoint` at a model on your own machine.
 
-By default the approval message lists the queued commands (display-redacted for
-detected secrets) with no AI gloss.
-With this step enabled, signer additionally asks an OpenAI-compatible
-LLM to write a one-sentence plain-English explanation of each command
-and renders them beneath the corresponding command line — handy when
-you're approving from your phone and don't want to mentally parse
-`certbot --nginx -d example.com` at a glance.
+With this step, the signer asks an AI about each request. You get two things:
 
-Approval is **never blocked** on the LLM: if the call times out or
-errors, signer sends the message without explanations and adds a
-small `(no explanations: …)` footer noting why.
+- **Advice on each card:** what the commands do, and whether the agent's reason matches
+  them. It only advises. You approve or deny, and Approve waits for it 5 seconds at most. If the
+  AI is slow or down, the card says `unavailable` and works as before.
+- **The AI check of a standing grant** (v0.4, unreleased). A grant can carry instructions, and
+  then the AI looks at each request under it before it is signed. It can only stop
+  one. See [A standing grant that an AI checks](#a-standing-grant-that-an-ai-checks).
 
-**a. Pick a provider + model.** Any OpenAI-compatible Chat Completions
-endpoint works. Two reasonable choices:
+The AI can be wrong, and a command can be written to fool it. Read the commands yourself.
 
-- **OpenRouter** — pay-as-you-go, broad model catalogue. Endpoint
-  `https://openrouter.ai/api/v1/chat/completions`; pick a small, fast
-  model (the example below uses `anthropic/claude-haiku-4.5`).
-- **OpenAI** — endpoint
-  `https://api.openai.com/v1/chat/completions`, with any small chat model.
+**a. Pick a provider and a model.** Any endpoint that speaks OpenAI's Chat Completions
+protocol works. Two choices:
 
-Model names change often; the ones here are examples, not
-recommendations.
+- **OpenRouter:** pay as you go, many models. Endpoint
+  `https://openrouter.ai/api/v1/chat/completions`.
+- **OpenAI:** endpoint `https://api.openai.com/v1/chat/completions`.
 
-Local options (LM Studio, llama.cpp's `server`) also work — point
-`endpoint` at the local URL and leave any string in the key file.
+The model must be quick: a card waits 5 seconds for it, a check 15. It must also be able to answer
+with plain JSON in a fixed form. Model names change often, so the one below is an example and not
+a recommendation: we tried the check of v0.4 with one large Claude model only, not with this one
+([T13 in the threat model](THREAT-MODEL.md#trust-boundary-properties-and-named-residuals-v04) says
+what came out).
+
+Local servers (LM Studio, llama.cpp's `server`) work too: point
+`endpoint` at the local URL and put any word into the key file.
 
 **b. Write the API key to disk.** Substitute your real key on stdin:
 
@@ -763,27 +761,40 @@ enabled      = true
 endpoint     = "https://openrouter.ai/api/v1/chat/completions"
 model        = "anthropic/claude-haiku-4.5"
 api_key_path = "/var/lib/sshgatesigner/tokens/llm-api.key"
-timeout_sec  = 5
+timeout_sec  = 5     # for cards only, 5 at most; a check always has 15
 EOF
 ```
 
-**d. Restart and verify.**
+**d. Restart and verify.** The restart ends live standing grants.
 
 ```bash
 sudo systemctl restart sshgate-signer-telegram
-journalctl -u sshgate-signer-telegram -n 10 --no-pager
-# expect a line like:
-#   telegram explainer enabled (model=… endpoint=… timeout=5s)
+systemctl is-active sshgate-signer-telegram
+# expect: active
 ```
 
-On the next approval request you should see, beneath each command,
-an indented `→ <plain-English explanation>` line. If the LLM is
-unreachable or slow, you'll see the display-redacted commands plus a
-`(no explanations: …)` footer — the daemon still asks for approval
-exactly as before.
+If it doesn't start, `journalctl -u sshgate-signer-telegram -n 20 --no-pager` names the
+setting that is wrong. The start doesn't contact the provider. So have the agent ask for one
+harmless write, for example `touch /tmp/sshgate-test`, and look at the card.
 
-To disable the explainer later, set `enabled = false` (or remove the
-block entirely) and restart the daemon.
+**What the card says** (v0.4, unreleased; older versions show a line `Alignment: …`):
+
+| Line under `AI advice` | What it means |
+| --- | --- |
+| `The AI found no mismatch between reason and commands.` | The AI saw nothing wrong. That is no proof |
+| `Reason and commands match only in part: see command 2.` | Command 2 does something that the reason doesn't say |
+| `Reason and commands DON'T MATCH: see command 2.` | Something else is changed, a secret is read, data is sent out, or fetched code runs. Read `Where:` |
+| `Serious concern: see below.` | Read that before the rest, also if the next line says that all matches |
+| `The AI can't tell whether reason and commands match.` | Decide by the commands alone |
+| `It did not see the hidden parts.` | A value was hidden from the AI |
+| `AI advice: unavailable. Approve on your own review.` | No usable answer. The reason stands below it |
+
+`Where:` names the command, quotes the piece in question and says why. If the AI names no place
+that the signer can find, the card says `The AI names no exact place.` Unless all is a plain
+match, one short line about it also stands right above the buttons.
+
+To turn all this off, set `enabled = false` (or remove the block) and restart the signer.
+Then it accepts no grant with instructions.
 
 ### 4c. (Optional) Local approval journal and retention settings
 
@@ -954,7 +965,7 @@ transfers are refused.
    Submitted: 2026-10-15T09:30:00Z
    Expires: 2026-10-15T09:35:00Z
    Contents: enrollment of 1 server(s)
-   AI advisory: unavailable. Approve on your own review. Reason:
+   AI advice: unavailable. Approve on your own review. Reason:
    │ not used for enrollment
 
    ENROLL 1 SERVER on your signer's list.
@@ -988,8 +999,22 @@ transfers are refused.
 7. **Update the gate on every signed-write server** with
    `sshgate.update_gate(alias, reason)`. Approve only if the SHA-256 on the card
    is the one from step 4. Then send one harmless write to that server to
-   confirm it. A read-only server cannot be updated this way; its old gate keeps
-   serving reads.
+   confirm it.
+
+   **Update read-only servers too, by hand.** `update_gate` can't reach them, and a gate
+   from before v0.3 still runs some writes as if they were reads
+   ([what was wrong](security-readonly-bypass.md)). Copy the gate with your own SSH
+   key and as the account that SSHGate uses, never as root:
+
+   ```bash
+   scp ~/.config/sshgate/bin/sshgate-gate-linux-amd64 <user>@<host>:.sshgate-gate/gate.new
+   ssh <user>@<host> 'chmod 755 ~/.sshgate-gate/gate.new && mv -fT ~/.sshgate-gate/gate.new ~/.sshgate-gate/gate'
+   ```
+8. **Two parts stay off until you turn them on:**
+   - [The read lease](#turn-on-the-read-lease), per server. Without it, a machine
+     that you revoked at the signer can still read.
+   - [The AI check of a standing grant](#a-standing-grant-that-an-ai-checks). It needs an AI
+     provider at the local Telegram signer.
 
 **Mixed versions during the upgrade**
 
@@ -1007,7 +1032,7 @@ transfers are refused.
   signatures for commands and transfers`. Nothing ran. For a transfer the older
   client may show only `exit 65` and `the signed leg failed to parse`; the cause is
   the same. Upgrade that client and its signer, then ask again. Its plain reads, `network: true` reads, `update_gate` and `revoke_server`
-  still work.
+  still work, except that a server with the read lease on refuses its plain reads.
 - **Older client, v0.4 signer, older gate:** while server-name checks are off,
   everything works and cards say `SERVER NAMES NOT CHECKED`. Once checks are on,
   listed servers still work on v2 requests (matched by fingerprint alone, since
@@ -1022,6 +1047,9 @@ transfers are refused.
 
 **Going back**
 
+- **First turn the read lease off** on every server that has it, while everything is still
+  v0.4: `sshgate servers lease off <name>`. An older signer gives out no leases and an older
+  client sends none, so reads there would stop. An older gate is refused as long as the lease is on.
 - **Gate:** an approved `update_gate` can install an older gate, and writes from
   a v0.4 `sshgate-mcp` are then refused again. A server whose `gate.pub` is a
   versioned key set refuses an older gate (exit 65), because that gate could not
@@ -1031,9 +1059,9 @@ transfers are refused.
 - **Signer:** do not downgrade it while v0.4 approvals are live. A v0.3 signer
   cannot load records carrying `pickup_seconds`, `minted_at`,
   `validity_cap_seconds`, `revoked_at` on execution kinds, `mint_at_pickup`,
-  `resolved_user` on a standing grant, mint reason `revoked`, or server-list
-  fields (`enroll_servers`, `server_check`, `enrollment`), nor a hosted SQLite
-  database after Migration 11, 12 or 13. Wait until all v0.4 records have
+  `resolved_user` or `instructions` on a standing grant, an AI check or the new
+  form of the AI advice, mint reason `revoked`, or server-list fields (`enroll_servers`,
+  `server_check`, `enrollment`), nor a hosted SQLite database after Migration 11, 12 or 13. Wait until all v0.4 records have
   retired (or stop the hosted signer and restore a pre-upgrade database backup)
   before rolling back a signer binary. A downgraded local signer ignores
   `server-list.json` and stops checking server names; upgrading again restores
@@ -1051,6 +1079,76 @@ transfers are refused.
   turned on does so.
 
 ---
+
+## A standing grant that an AI checks
+
+**Part of v0.4, which is not released yet.** Under a standing grant the signer signs what the
+grant covers without asking you. You can now give a grant instructions, like "only restart nginx
+and read its logs". An AI then compares each request with them before it is signed. If all is
+clear, the request runs without a tap. If not, you get a normal card.
+
+**What it isn't:** a wall. The AI can be fooled, and then you have a grant without a check. So
+approve a grant only if you would also approve it without instructions. It helps against mistakes
+and against an agent that drifts from its task.
+[T13 in the threat model](THREAT-MODEL.md#trust-boundary-properties-and-named-residuals-v04)
+says what it can't do, and what little we have measured.
+
+### Turn it on
+
+1. Set up an AI provider at the signer ([step 4b](#4b-optional-ai-advice-and-the-ai-check)). The
+   check works only with the local Telegram signer: a hosted signer has no standing grants.
+2. Tell the agent what you want, in your words: *"Ask for a grant on web-1 for two hours, with the
+   instructions: Only restart or reload nginx and read its logs. Don't touch other services or
+   files."*
+3. Read the grant's card. It shows the instructions whole. If they aren't what you meant, tap Deny
+   and tell the agent what to write. Nobody can change them after your tap.
+
+A grant without instructions works as before: no AI looks at its requests. Its card says
+`No standing instructions: no AI checks the requests under this grant, also if it replaces one with that check.`
+
+### Write good instructions
+
+One line, at most 1,000 bytes. Two examples:
+
+> Only restart or reload nginx and read its logs. Don't touch other services or files.
+
+> Deploy new versions of the shop app in /srv/shop and restart its service. Change nothing outside
+> /srv/shop.
+
+- **Say what is allowed, by name:** the service, the folder, the task. "Do the maintenance" allows
+  everything or nothing, depending on how the AI reads it.
+- **Say where it ends,** as in the second sentence of both examples. Name what must never happen,
+  like "Never delete its volumes".
+- **Leave out the small steps.** Looking at state, a backup and a test of the configuration
+  count as part of the task, unless you rule them out.
+- **No secrets.** They would go to the provider, so the signer refuses a grant with a detected
+  secret in its instructions or its listed commands (`request_secret`). It also refuses
+  instructions with invisible characters.
+- **Keep the grant itself small.** A list of exact commands (scope `commands`) and a short time
+  protect you more than any instructions.
+
+### When a request is stopped
+
+Nothing has run. The card is a normal one, and its first line says why it came:
+
+| The card says | What happened |
+| --- | --- |
+| `STOPPED BY THE AI CHECK. Your grant covers this, but the check says no.` | The AI says that the request breaks the instructions or doesn't match its reason, or that you should see it first. A stop |
+| `Your grant covers this, but its AI check isn't sure.` | The AI couldn't tell, or a part of the request was hidden from it. A stop |
+| `Your grant covers this, but its AI check gave no usable answer.` | The answer had no usable form. The request's own text can cause this. A stop |
+| `Your grant covers this, but its AI check couldn't be made.` | No answer in 15 seconds, the provider is down, or the filter could make no safe copy of the request (`redaction unavailable`). Not a stop |
+| `Your grant ended while the AI check ran.` | The answer was clear, but came too late |
+
+1. **Read `Where:` and the commands.** If you didn't expect them, tap Deny and ask the agent
+   what it is doing. With `/live` in Telegram you can revoke the grant.
+2. **If the stop is wrong, tap Approve.** This one request runs and the stop isn't counted. The
+   grant stays, unless this was the fifth stop.
+3. **If it happens again,** the instructions are too narrow or unclear. Tell the agent to ask for a
+   new grant with better ones. It replaces the old one.
+
+**Five stops end the grant,** and so do 20 checks that couldn't be made. The card then says so.
+From then on each change asks you again, until you approve a new grant. A batch is one request: if
+one command is stopped, the whole batch waits for you.
 
 ## Turn on the read lease
 
@@ -1663,13 +1761,44 @@ With `--read-only` a server is added without this check, as it takes no writes.
 You're not in the SSHGate repo root. `cd` to the directory containing
 `go.mod` and re-run.
 
-**Approval messages always show `(no explanations: …)`.**
-The LLM explainer is configured but every call is failing. Check
-`journalctl -u sshgate-signer-telegram -n 50 --no-pager` for the underlying error.
-Common causes: wrong/expired API key, unreachable endpoint URL,
-`timeout_sec` set too low for the chosen model. Set
-`enabled = false` in `[backend.telegram.explainer]` and restart to
-disable the explainer entirely while you investigate.
+**Every card says `AI advice: unavailable`.**
+The line below it says why. The signer's log says no more.
+
+- `assist failed`: the provider refused the call or can't be reached. Usually the key, the model's
+  name or the URL is wrong.
+- `assist deadline`: the answer took too long. Use a quicker model, or raise `timeout_sec` if it
+  is below 5.
+- `unusable answer` (v0.4): the model doesn't keep to the form. Use another model.
+- `redaction unavailable`: the filter couldn't make a safe copy of this request, so nothing was
+  sent.
+- `assist busy`: too many requests at once.
+- `not used for enrollment`: this is normal on a card that enrolls servers.
+
+To see the provider's own error, ask it yourself. Put in your endpoint and model. The key doesn't
+show up in the process list this way:
+
+```bash
+sudo -u sshgatesigner sh -c 'printf "header = \"Authorization: Bearer %s\"\n" \
+  "$(cat /var/lib/sshgatesigner/tokens/llm-api.key)" |
+  curl -sS -K - -H "Content-Type: application/json" \
+  -d "{\"model\":\"anthropic/claude-haiku-4.5\",\"messages\":[{\"role\":\"user\",\"content\":\"Say ok\"}]}" \
+  https://openrouter.ai/api/v1/chat/completions'
+```
+
+The signer reads the key file at each call, so a new key needs no restart. Until it works again,
+you can set `enabled = false` in `[backend.telegram.explainer]` and restart the signer.
+
+**A standing grant is refused with `ai_check_unavailable`** (v0.4).
+The grant has instructions,
+but this signer has no AI provider. Do [step 4b](#4b-optional-ai-advice-and-the-ai-check), or tell
+the agent to ask without instructions. Then no AI looks at the requests under that grant.
+
+**The AI check stops the same harmless command every time** (v0.4).
+Look at the card. If it says
+`A part of the reason or a command was hidden from the AI`, better instructions don't help. The signer hides
+from the provider whatever could be a secret, also where your card shows it: in
+`tool --key=backups-blue` the value is hidden, because random keys can look like that too. Give
+the value in another way, for example from a file on the server, or approve this command by hand.
 
 ---
 

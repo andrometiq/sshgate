@@ -127,9 +127,12 @@ by something it read. It does that with one hard boundary and softer layers arou
   or syslog/journald) is a manual admin step — and on jail-capable hosts an agent cannot rewrite
   the log or change its config without an approved signed write because unsigned reads run in the
   read-only jail.
-- **Optional AI advisory (opt-in, disabled by default):** configuring an LLM explainer/assessor on
-  the signer sends redacted commands and agent-supplied reasons to your chosen external provider;
-  it is strictly advisory and never approves a write.
+- **Optional AI advice (opt-in, disabled by default):** if you configure an AI provider at
+  the signer, it gets the redacted commands and the agent's reasons, and each card says whether they
+  match. This only advises. In v0.4 (unreleased) a standing grant can also carry instructions, and
+  the AI checks each request under it before it is signed. It can stop a request, which then
+  needs your tap. It can be fooled, so approve a grant only if you would without it
+  ([how to use it](docs/install-step-by-step.md#a-standing-grant-that-an-ai-checks)).
 
 What it does **not** do, stated plainly (details in the threat model):
 
@@ -234,7 +237,7 @@ The MCP server gives the agent exactly thirteen tools:
 | `status` | Signer health, v2 approval & executor queue summaries, and reachability of every server | None | None |
 | `ping` | Cheap reachability check of one server plus `SSHGATE_JAIL` capability refresh | None | None |
 | `revoke_server` | Remove the gate and SSHGate's key from a server | One tap | Required |
-| `request_grant` | Ask for a standing grant: matching writes auto-sign for up to 24 hours | One tap to grant | Required |
+| `request_grant` | Ask for a standing grant: matching writes auto-sign for up to 24 hours (v0.4, unreleased: with instructions that an AI checks) | One tap to grant | Required |
 | `revoke_grant` | Drop a server's standing grant | None | None |
 | `list_grants` | Show the grants the signer holds | None | None |
 | `update_gate` | Replace a server's gate binary with the verified build | One tap, on a distinct banner | Required |
@@ -287,7 +290,8 @@ Exact command (no hidden bytes):
 │ systemctl restart nginx
 ```
 
-Followed by the decision card (carrying the full plan hash, optional AI advisory when enabled, and buttons):
+Followed by the decision card (carrying the full plan hash, optional AI advice when enabled, and
+buttons):
 
 ```
 🔐 SSHGate approval — DECISION CARD

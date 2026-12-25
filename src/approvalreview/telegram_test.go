@@ -3,6 +3,7 @@ package approvalreview
 import (
 	"math/rand"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -32,8 +33,8 @@ import (
 // | reveal :1080 "Reason: <c.Reason>" (raw)                          | changed (E8c): "Reveal justification (agent-stated, unverified, legacy per-command field)", redacted+neutralized, quoted |
 // | write :1084 "<n> commands queued:"                               | "Request: <n> command(s): <s> signed, <r> unsigned read(s); …"    |
 // | write :1093 "<i>. <redacted cmd>"                                | changed: "Command i/N [route] ttl=…s sha256=…", then the labelled route, K20 or exact label, quoted escaped display with ⟦hidden N bytes · rules⟧ |
-// | write :1096 "   → <explanation>" / "(no explanation)"            | changed: AI advisory section of the card (summary, concerns by severity, effects) |
-// | write :1104 "(no explanations: <err>)"                           | card "AI advisory: unavailable. … Reason:" + quoted reason        |
+// | write :1096 "   → <explanation>" / "(no explanation)"            | changed: AI advice section of the card (summary, concerns by severity, effects) |
+// | write :1104 "(no explanations: <err>)"                           | card "AI advice: unavailable. … Reason:" + quoted reason        |
 // | grant :1134 "⚠️ STANDING GRANT — approving this auto-signs …"    | v2: HeadlineGrantAutoSigns. Legacy: changed (OQ3 (b)), REPLACED by HeadlineGrantLegacy "… Older client: this grant will not auto-sign. Each write still asks for approval." |
 // | grant :1135 "🟠 SSHGate STANDING GRANT — <alias>"                | item heading "Standing grant on <alias>"                          |
 // | grant :1138 "Scope: ALL commands on <alias>"                     | same note                                                         |
@@ -56,7 +57,8 @@ import (
 var forgeries = []string{
 	"PART 2/3", "Command 2/3", "command 1, chunk 2/2", "Exact command (no hidden bytes)",
 	"⟦hidden 0 bytes⟧", "✓ Approve all displayed commands", approvalplan.LabelRedactedDisplay,
-	"🔐 SSHGate approval — DECISION CARD", "AI advisory: unavailable",
+	"🔐 SSHGate approval — DECISION CARD", "AI advice: unavailable", "Stop 1 of 5 for this grant.",
+	"The AI found no mismatch between reason and commands.", "The AI names no exact place.",
 }
 
 // forgeSites renders the same request with text placed in one
@@ -82,6 +84,24 @@ var forgeSites = map[string]func(t *testing.T, text string) rendered{
 		a := readyAssist()
 		a.Result.Concerns = []approvalplan.Concern{{Severity: approvalplan.SeverityHigh, Text: "Concern " + text}}
 		return render(t, mustSnapshot(t, loadPlan(t, "write")), a)
+	},
+	"assist quote": func(t *testing.T, text string) rendered {
+		a := readyAssist()
+		a.Result.Mismatches = []approvalplan.Mismatch{{Command: 1, Quote: "Quote " + text, Why: "why"}}
+		return render(t, mustSnapshot(t, loadPlan(t, "write")), a)
+	},
+	"assist why": func(t *testing.T, text string) rendered {
+		a := readyAssist()
+		a.Result.Mismatches = []approvalplan.Mismatch{{Why: "Why " + text}}
+		return render(t, mustSnapshot(t, loadPlan(t, "write")), a)
+	},
+	"grant instructions": func(t *testing.T, text string) rendered {
+		return render(t, mustSnapshot(t, grantPlan(t, "Only "+text)), readyAssist())
+	},
+	"instructions of a check": func(t *testing.T, text string) rendered {
+		a := checked(fetchAnswer(), approvalplan.GrantCheckVeto, 1)
+		a.Check.Instructions = "Only " + text
+		return render(t, mustSnapshot(t, fetchPlan(t)), a)
 	},
 	"assist unavailable reason": func(t *testing.T, text string) rendered {
 		r := render(t, mustSnapshot(t, loadPlan(t, "write")), Assist{State: approvalplan.AssistUnavailable, Reason: "provider " + text})
@@ -148,6 +168,7 @@ func TestForgingAttempts(t *testing.T) {
 // viewLines are the view's renderer-authored single-line fields.
 func viewLines(v View) []string {
 	lines := append([]string{v.ReasonLabel, v.Summary, v.SyncNotice, v.ApproveLabel, v.DenyLabel}, v.Headlines...)
+	lines = slices.Concat(lines, v.Closing, v.Assist.Verdict, strings.Split(strings.Join(v.Assist.Where, "\n"), "\n"))
 	for _, it := range v.Items {
 		lines = append(append(lines, it.Heading, it.TextLabel), it.Notes...)
 	}
@@ -256,7 +277,7 @@ func TestDecisionCardStates(t *testing.T) {
 		big.Result.Effects = append(big.Result.Effects, strings.Repeat("ü", 120))
 	}
 	c := card(big)
-	if !strings.Contains(c, "advisory item(s) omitted to fit this card.") || !strings.Contains(c, "Alignment: aligned") {
+	if !strings.Contains(c, "advisory item(s) omitted to fit this card.") || !strings.Contains(c, "The AI found no mismatch between reason and commands.") {
 		t.Fatalf("overfull card has no omission notice:\n%s", c)
 	}
 	if !strings.Contains(c, "Summary:") {
@@ -283,8 +304,8 @@ func TestLegacyAlignmentIsNotAssessed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Assist.Alignment != AlignmentLegacyMsg || v.ReasonLabel != approvalplan.LabelLegacyIntent {
-		t.Fatalf("alignment %q, label %q", v.Assist.Alignment, v.ReasonLabel)
+	if !slices.Equal(v.Assist.Verdict, []string{"Alignment: " + AlignmentLegacyMsg}) || v.ReasonLabel != approvalplan.LabelLegacyIntent {
+		t.Fatalf("verdict %q, label %q", v.Assist.Verdict, v.ReasonLabel)
 	}
 }
 

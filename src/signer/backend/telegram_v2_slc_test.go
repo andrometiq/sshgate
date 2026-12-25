@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,7 @@ import (
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/karthikeyan5/sshgate/internal/elapsed/elapsedtest"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	lc "github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	lt "github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle/lifecycletest"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -41,7 +44,7 @@ type slcFixture struct {
 	cmdAudit *commandAudit
 }
 
-func newSLCFixture(t *testing.T) *slcFixture {
+func newSLCFixture(t *testing.T, change ...func(*lc.Config)) *slcFixture {
 	t.Helper()
 	notifier, api, _ := legacyNotifierFixture(t)
 	backend := notifier.backend
@@ -56,7 +59,7 @@ func newSLCFixture(t *testing.T) *slcFixture {
 	store := &lc.MemStore{}
 	fault := &lt.FaultStore{Store: store}
 	audit := &callbackAudit{}
-	engine, err := lc.New(lc.Config{
+	config := lc.Config{
 		Store:           fault,
 		Clock:           clock,
 		Freezer:         approvalTestFreezer{},
@@ -64,7 +67,11 @@ func newSLCFixture(t *testing.T) *slcFixture {
 		Notifier:        backend,
 		Minter:          slcStubMinter{},
 		AuditWriter:     audit,
-	})
+	}
+	for _, c := range change {
+		c(&config)
+	}
+	engine, err := lc.New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,51 +709,150 @@ func TestSLCApprovalStatusTextRevoked(t *testing.T) {
 	})
 }
 
-// approveDirect submits, delivers and approves a record on the running engine.
-func (f *slcFixture) approveDirect(t *testing.T, principal string, draft ap.ApprovalDraft, capSec int) ap.Summary {
+// submitApprovable submits to the running engine and returns the tap on Approve
+// once the time for the AI's advice is over. The first Wait fixes the order: the
+// card goes out with Deny only, and the edit that adds Approve follows. Without it
+// the actor can send either card, because it runs beside Submit and Advance.
+func (f *slcFixture) submitApprovable(t *testing.T, principal string, draft ap.ApprovalDraft) (ap.Summary, *tgbotapi.CallbackQuery) {
 	t.Helper()
 	sum, err := f.engine.Submit(t.Context(), principal, draft)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.clock.Advance(5 * time.Second)
 	synctest.Wait()
-	key := ap.RecordKey(principal, draft.RequestID)
+	f.clock.Advance(5 * time.Second)
+	if err := f.engine.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Wait()
+	return sum, f.approvable(t, ap.RecordKey(principal, draft.RequestID))
+}
+
+// approvable returns the tap on Approve of the record's current card, or fails. An
+// edit gives the card a new handle, so the handle comes from the record.
+func (f *slcFixture) approvable(t *testing.T, key string) *tgbotapi.CallbackQuery {
+	t.Helper()
 	rec, err := f.store.Load(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cardHandle := ap.CardHandleFor(key, 0)
-	var challenge string
-	var msgID int64
-	for i, c := range f.api.snapshot() {
-		if c.method != "sendMessage" || !strings.Contains(c.form.Get("reply_markup"), "v:a:"+cardHandle+":") {
-			continue
-		}
-		kb := decodeMarkup(t, c.form.Get("reply_markup"))
-		for _, btn := range kb.Rows[0] {
-			if strings.HasPrefix(btn.Data, "v:a:"+cardHandle+":") {
-				parts := strings.Split(btn.Data, ":")
-				challenge = parts[3]
-				msgID = int64(i + 1)
+	if entries := rec.Payload.CardEntries; len(entries) > 0 {
+		handle := entries[len(entries)-1].Handle
+		for i, c := range f.api.snapshot() {
+			if !strings.Contains(c.form.Get("reply_markup"), "v:a:"+handle+":") {
+				continue
 			}
+			id := i + 1
+			if c.method == "editMessageText" {
+				if id, err = strconv.Atoi(c.form.Get("message_id")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return callbackFromCall(c, id)
 		}
 	}
-	if challenge == "" || len(rec.Payload.CardEntries) == 0 {
-		t.Fatalf("card for %s not delivered", key)
-	}
+	t.Fatalf("card for %s not delivered", key)
+	return nil
+}
+
+// approveDirect submits, delivers and approves a record on the running engine.
+func (f *slcFixture) approveDirect(t *testing.T, principal string, draft ap.ApprovalDraft, capSec int) ap.Summary {
+	t.Helper()
+	sum, tap := f.submitApprovable(t, principal, draft)
+	fields := strings.Split(tap.Data, ":")
 	ans, err := f.engine.Vote(ap.CastVote{
 		Operator:    "telegram:42",
 		Decision:    ap.VoteApprove,
 		Authn:       "telegram",
 		ValidityCap: capSec,
-		Card:        &ap.CardTap{Handle: cardHandle, Challenge: challenge, MsgID: msgID},
+		Card:        &ap.CardTap{Handle: fields[2], Challenge: fields[3], MsgID: int64(tap.Message.MessageID)},
 	})
 	if err != nil || ans.Noise || ans.Reason != "" {
-		t.Fatalf("Vote(%s) = %+v, %v", key, ans, err)
+		t.Fatalf("Vote(%s) = %+v, %v", ap.RecordKey(principal, draft.RequestID), ans, err)
 	}
 	synctest.Wait()
 	return sum
+}
+
+// bubbleClock is the bubble's own time, so that the engine's ticker and its clock
+// go together as they do in the running signer.
+type bubbleClock struct{ start time.Time }
+
+func (bubbleClock) Wall() time.Time          { return time.Now().UTC().Round(0) }
+func (c bubbleClock) Elapsed() time.Duration { return time.Since(c.start) }
+
+type slcAssessor func(context.Context) error
+
+func (a slcAssessor) Assess(ctx context.Context, _ assist.Input) (ap.AssistResult, error) {
+	return ap.AssistResult{}, a(ctx)
+}
+
+type slcAssistInput struct{}
+
+func (slcAssistInput) BuildAssistInput(p ap.ApprovalPlanV1) (assist.Input, error) {
+	return assist.Input{Kind: p.Kind, Reason: "safe reason"}, nil
+}
+
+// TestSLCApproveComesWithoutAdvice: the running engine alone, with nobody calling
+// Reconcile, puts Approve on the card whatever the AI provider does.
+func TestSLCApproveComesWithoutAdvice(t *testing.T) {
+	t.Parallel()
+	silent := slcAssessor(func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	for _, tc := range []struct {
+		name     string
+		assessor assist.Assessor
+		noPool   bool
+		badEdit  bool          // Telegram fails the first edit
+		by       time.Duration // Approve is there by then
+	}{
+		{name: "no provider", by: 0},
+		{name: "no pool", noPool: true, by: 6 * time.Second},
+		{name: "down", assessor: slcAssessor(func(context.Context) error { return errors.New("refused") }), by: 0},
+		{name: "slow", assessor: silent, by: 6 * time.Second},
+		{name: "slow and a failed edit", assessor: silent, badEdit: true, by: 8 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newSLCFixture(t, func(c *lc.Config) {
+					c.Clock = bubbleClock{time.Now()}
+					if !tc.noPool {
+						c.AssistPool, c.AssistInputBuilder, c.Assessor = assist.NewPool(1, assist.Timers{Now: c.Clock.Wall}), slcAssistInput{}, tc.assessor
+					}
+				})
+				failed := false
+				f.api.hook = func(r *http.Request, i int) (string, error) {
+					if tc.badEdit && !failed && strings.HasSuffix(r.URL.Path, "/editMessageText") {
+						failed = true
+						return `{"ok":false,"error_code":502,"description":"bad gateway"}`, nil
+					}
+					return fmt.Sprintf(`{"ok":true,"result":{"message_id":%d}}`, i), nil
+				}
+				done := make(chan error, 1)
+				go func() { done <- f.engine.Run(t.Context()) }()
+				t.Cleanup(func() { f.engine.Close(); <-done })
+				if _, err := f.engine.Submit(t.Context(), st.PrincipalA, askDraft(time.Now().UTC())); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if tc.by > 0 {
+					if data := f.card(t).Data; !strings.HasPrefix(data, "v:d:") {
+						t.Fatalf("Approve before the time for the advice is over: %s", data)
+					}
+				}
+				time.Sleep(tc.by)
+				synctest.Wait()
+				if failed != tc.badEdit {
+					t.Fatalf("failed edit: %v, want %v", failed, tc.badEdit)
+				}
+				f.backend.handleCallback(f.approvable(t, ap.RecordKey(st.PrincipalA, st.ID(1))))
+				synctest.Wait()
+				if d := f.record(t).Header.Decision; d == nil || d.Status != ap.ApprovalApproved {
+					t.Fatalf("decision = %+v, want approved", d)
+				}
+			})
+		})
+	}
 }
 
 func TestSLCLiveShowsRightTimeLeftWithFakeClock(t *testing.T) {

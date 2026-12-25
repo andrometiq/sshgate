@@ -24,7 +24,11 @@ func goodResult(in Input) approvalplan.AssistResult {
 	for i := range effects {
 		effects[i] = "Runs a command."
 	}
-	return approvalplan.AssistResult{Alignment: approvalplan.AlignmentAligned, Summary: "Removes a temporary file.", Effects: effects, Model: "test", PromptVersion: PromptVersion, GeneratedAt: time.Now().UTC()}
+	verdict := approvalplan.InstructionsVerdict("")
+	if in.check() {
+		verdict = approvalplan.InstructionsFollowed
+	}
+	return approvalplan.AssistResult{Alignment: approvalplan.AlignmentAligned, Instructions: verdict, Summary: "Removes a temporary file.", Effects: effects, Model: "test", PromptVersion: PromptVersion, GeneratedAt: time.Now().UTC()}
 }
 func goodAssessor(_ context.Context, in Input) (approvalplan.AssistResult, error) {
 	return goodResult(in), nil
@@ -44,33 +48,33 @@ func withResult(edit func(*approvalplan.AssistResult)) Assessor {
 func TestRunTerminalResults(t *testing.T) {
 	in := Input{Kind: approvalplan.KindCommandJob, Reason: "clean up", Commands: []string{"rm /tmp/a", "rm /tmp/b"}}
 	for _, tc := range []struct {
-		name  string
-		a     Assessor
-		ready bool
+		name   string
+		a      Assessor
+		reason string
 	}{
-		{"ready", assessorFunc(goodAssessor), true},
-		{"provider digest ignored", withResult(func(r *approvalplan.AssistResult) { r.InputDigest = Input{Reason: "other"}.Digest() }), true},
-		{"nil", nil, false},
+		{"ready", assessorFunc(goodAssessor), ""},
+		{"provider digest ignored", withResult(func(r *approvalplan.AssistResult) { r.InputDigest = Input{Reason: "other"}.Digest() }), ""},
+		{"nil", nil, ReasonFailed},
 		{"error", assessorFunc(func(context.Context, Input) (approvalplan.AssistResult, error) {
 			return approvalplan.AssistResult{}, errors.New("https://private Bearer secret")
-		}), false},
+		}), ReasonFailed},
 		{"panic", assessorFunc(func(context.Context, Input) (approvalplan.AssistResult, error) {
 			panic("https://private Bearer secret")
-		}), false},
-		{"invalid", withResult(func(r *approvalplan.AssistResult) { r.Alignment = "authorize" }), false},
-		{"model answers not_assessed", withResult(func(r *approvalplan.AssistResult) { r.Alignment = approvalplan.AlignmentNotAssessed }), false},
-		{"extra effect", withResult(func(r *approvalplan.AssistResult) { r.Effects = append(r.Effects, "Also this.") }), false},
-		{"missing effect", withResult(func(r *approvalplan.AssistResult) { r.Effects = r.Effects[:1] }), false},
+		}), ReasonFailed},
+		{"invalid", withResult(func(r *approvalplan.AssistResult) { r.Alignment = "authorize" }), ReasonUnusable},
+		{"model answers not_assessed", withResult(func(r *approvalplan.AssistResult) { r.Alignment = approvalplan.AlignmentNotAssessed }), ReasonUnusable},
+		{"extra effect", withResult(func(r *approvalplan.AssistResult) { r.Effects = append(r.Effects, "Also this.") }), ReasonUnusable},
+		{"missing effect", withResult(func(r *approvalplan.AssistResult) { r.Effects = r.Effects[:1] }), ReasonUnusable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := Run(context.Background(), tc.a, in, far(), Timers{})
-			if (s.State == approvalplan.AssistReady) != tc.ready {
+			if (s.State == approvalplan.AssistReady) != (tc.reason == "") {
 				t.Fatalf("%+v", s)
 			}
-			if tc.ready && (s.Result.InputDigest != in.Digest() || s.Result.Alignment != approvalplan.AlignmentAligned) {
+			if tc.reason == "" && (s.Result.InputDigest != in.Digest() || s.Result.Alignment != approvalplan.AlignmentAligned) {
 				t.Fatalf("result not bound to its input: %+v", s.Result)
 			}
-			if !tc.ready && (s.Result != nil || s.Reason != ReasonFailed) {
+			if s.Reason != tc.reason || tc.reason != "" && s.Result != nil {
 				t.Fatalf("unsafe failure: %+v", s)
 			}
 		})
@@ -82,6 +86,9 @@ func TestRunForcesLegacyNotAssessed(t *testing.T) {
 	s := Run(context.Background(), assessorFunc(goodAssessor), in, far(), Timers{})
 	if s.State != approvalplan.AssistReady || s.Result.Alignment != approvalplan.AlignmentNotAssessed {
 		t.Fatalf("legacy alignment not forced: %+v", s)
+	}
+	if s = Run(context.Background(), withResult(func(r *approvalplan.AssistResult) { r.Mismatches = []approvalplan.Mismatch{{Why: "x"}} }), in, far(), Timers{}); s.Result.Mismatches != nil {
+		t.Fatalf("a request without a reason has mismatches: %+v", s.Result)
 	}
 	in.legacy = false
 	if s = Run(context.Background(), assessorFunc(goodAssessor), in, far(), Timers{}); s.Result.Alignment != approvalplan.AlignmentAligned {
@@ -157,9 +164,12 @@ func TestPoolFullNeverQueues(t *testing.T) {
 		return goodResult(in), nil
 	})
 	for range 2 {
-		if pool.TrySubmit(context.Background(), a, Input{}, far(), func(Snapshot) {}) != Accepted {
+		if pool.Full() || pool.TrySubmit(context.Background(), a, Input{}, far(), func(Snapshot) {}) != Accepted {
 			t.Fatal("not admitted")
 		}
+	}
+	if !pool.Full() {
+		t.Fatalf("MUTATION-EFFECT full-pool-admits\n%d of %d", pool.active, pool.limit)
 	}
 	start := time.Now()
 	if pool.TrySubmit(context.Background(), a, Input{}, far(), func(Snapshot) { t.Error("full callback") }) != Full {
@@ -253,6 +263,9 @@ func TestPoolClosedBeatsFull(t *testing.T) {
 	closed := make(chan struct{})
 	go func() { pool.Close(); close(closed) }()
 	waitClosing(t, pool)
+	if pool.Full() {
+		t.Fatal("a closing pool says that it is full")
+	}
 	results := make(chan Result, 16)
 	var submitters sync.WaitGroup
 	for range 16 {
