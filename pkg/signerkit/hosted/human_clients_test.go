@@ -113,10 +113,14 @@ func TestUIClientsList(t *testing.T) {
 	if err := h.db.RevokeMachineClient(ctx, "desk", "root", h.now, nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.db.AddAgentClient(ctx, "tools", tokenSHA256("sgm_key"), "operator", h.now); err != nil {
+		t.Fatal(err)
+	}
 	at := h.now.Format(time.RFC3339)
 	want := `[{"id":"client-1","owner":"","created_at":"` + at + `","token_at":"` + at + `","open_requests":0,"notice":"client-1 uses the key in the key file. Other machines that have that key count as this client, and other people can approve their own requests. If any do, give each its own key, then rotate this one."},` +
 		`{"id":"desk","owner":"operator","created_at":"` + at + `","token_at":"` + at + `","open_requests":0,"revoked_at":"` + at + `","revoked_by":"root"},` +
-		`{"id":"laptop","owner":"operator","created_at":"` + at + `","token_at":"` + at + `","open_requests":1}]`
+		`{"id":"laptop","owner":"operator","created_at":"` + at + `","token_at":"` + at + `","open_requests":1},` +
+		`{"id":"tools","owner":"operator","created_at":"` + at + `","token_at":"` + at + `","open_requests":0,"for_agent":true}]`
 	list := func(session string) string {
 		t.Helper()
 		w := h.do("GET", "/ui/clients", session, nil)

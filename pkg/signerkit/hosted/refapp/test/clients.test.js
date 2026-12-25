@@ -76,7 +76,7 @@ async function page(clients, extra) {
 test('the clients page shows every machine as text and offers a revoke only for those that work', async () => {
   const p = await page([
     client('alice', {owner: '', notice: 'alice still uses the first key: \u202e<b>x</b>'}),
-    client('<img onerror=bad>', {owner: 'b\u043eb', open_requests: 3}),
+    client('<img onerror=bad>', {owner: 'b\u043eb', open_requests: 3, for_agent: true}),
     client('old', {revoked_at: at, revoked_by: 'root\u202e'}),
   ]);
   assert.deepEqual(p.gets, ['/ui/clients']);
@@ -88,6 +88,8 @@ test('the clients page shows every machine as text and offers a revoke only for 
   assert.ok(rows[1].includes('<img onerror=bad>'));
   assert.ok(rows[1].includes('owner b\\u{43e}b'), rows[1]);
   assert.match(rows[1], /3 open requests/);
+  assert.match(rows[1], /for agents · owner/);
+  assert.doesNotMatch(rows[0] + rows[2], /for agents/);
   assert.match(rows[1], /key since .*2026/);
   assert.ok(rows[2].includes('by root\\u{202e}'));
   assert.ok(p.button(0) && p.button(1));

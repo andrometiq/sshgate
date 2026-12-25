@@ -155,6 +155,37 @@ func TestClientCommands(t *testing.T) {
 	}
 }
 
+// A key for agents stays one, and the text says where it goes.
+func TestAgentClientCommands(t *testing.T) {
+	requireNonRoot(t)
+	db, path := clientStore(t)
+	addClient(t, path, "bob-laptop", "Bob")
+	for _, args := range [][]string{
+		{"--add-client", "ci", "--client-owner", "Bob", "--for-agent"},
+		{"--rotate-client", "ci"},
+		{"--rotate-client", "ci"},
+	} {
+		code, stdout, stderr := runCaptured(t, append(args, "--db", path)...)
+		token := strings.TrimSuffix(stdout, "\n")
+		if code != 0 || !regexp.MustCompile(`^sgm_[A-Za-z0-9_-]{43}$`).MatchString(token) {
+			t.Fatalf("%v: %d, key of %d bytes, %s", args, code, len(token), stderr)
+		}
+		requireToken(t, db, token, "ci")
+		if !strings.Contains(stderr, `claude mcp add --transport http sshgate-signer https://SIGNER/mcp --header "Authorization: Bearer KEY"`) ||
+			strings.Contains(stderr, "KEYFILE") || strings.Contains(stderr, token) {
+			t.Errorf("%v: %s", args, stderr)
+		}
+	}
+	list := listClientsText(t, path)
+	if row := listedRow(t, list, "ci"); !strings.HasPrefix(row, "ci (for agents) Bob ") {
+		t.Errorf("listed %q", row)
+	}
+	if row := listedRow(t, list, "bob-laptop"); strings.Contains(row, "agents") {
+		t.Errorf("listed %q", row)
+	}
+	rotateClient(t, path, "bob-laptop")
+}
+
 // A name without a stored owner, and one that never passed the name pattern.
 func TestListClientsOddNames(t *testing.T) {
 	requireNonRoot(t)
@@ -201,6 +232,8 @@ func TestClientCommandRefusals(t *testing.T) {
 		"owner alone":          {"--client-owner goes only with --add-client", []string{"--client-owner", "Bob"}},
 		"owner with rotate":    {"--client-owner goes only with --add-client", []string{"--rotate-client", "Laptop", "--client-owner", "Bob"}},
 		"owner with list":      {"--client-owner goes only with --add-client", []string{"--list-clients", "--client-owner", "Bob"}},
+		"agent key alone":      {"--for-agent goes only with --add-client", []string{"--for-agent"}},
+		"agent key, rotate":    {"--for-agent goes only with --add-client", []string{"--rotate-client", "Laptop", "--for-agent"}},
 		"unknown owner":        {`no operator "nobody"`, add("new", "nobody")},
 		"owner in other case":  {`no operator "bob"`, add("new", "bob")},
 		"admin as owner":       {"the owner must be an operator", add("new", "root-admin")},

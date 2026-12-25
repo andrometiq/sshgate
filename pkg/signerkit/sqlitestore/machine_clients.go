@@ -30,6 +30,8 @@ type MachineClient struct {
 	FromKeyFile bool
 	// FirstKey: its token is the key in that file.
 	FirstKey bool
+	// ForAgent: AddAgentClient added it.
+	ForAgent bool
 	// Open counts the requests that revoking the client would end.
 	Open int
 }
@@ -98,6 +100,21 @@ func NewMachineToken() (token, sum string, err error) {
 	token = base64.RawURLEncoding.EncodeToString(raw[:])
 	return token, machineTokenSum(token), nil
 }
+
+// AgentTokenPrefix starts the token of a client for agents. The agent can read its
+// token, so the signer lets it in only where agents ask.
+const AgentTokenPrefix = "sgm_"
+
+// NewAgentToken is NewMachineToken for a client for agents.
+func NewAgentToken() (token, sum string, err error) {
+	token, _, err = NewMachineToken()
+	token = AgentTokenPrefix + token
+	return token, machineTokenSum(token), err
+}
+
+// agentNote stands behind a client's name in machine_client_keys if its token is
+// for agents.
+const agentNote = " (for agents)"
 
 func machineTokenSum(token string) string {
 	sum := sha256.Sum256([]byte(token))
@@ -204,6 +221,15 @@ func (s *DB) ImportMachineClient(ctx context.Context, id, sum string, now time.T
 // id: the approvals of that person would not count. Names are compared without
 // case.
 func (s *DB) AddMachineClient(ctx context.Context, id, sum, owner string, now time.Time) error {
+	return s.addMachineClient(ctx, id, sum, owner, "", now)
+}
+
+// AddAgentClient is AddMachineClient for a client whose tokens are for agents.
+func (s *DB) AddAgentClient(ctx context.Context, id, sum, owner string, now time.Time) error {
+	return s.addMachineClient(ctx, id, sum, owner, agentNote, now)
+}
+
+func (s *DB) addMachineClient(ctx context.Context, id, sum, owner, note string, now time.Time) error {
 	if err := policystore.ValidateIdentity(id); err != nil {
 		return fmt.Errorf("add machine client: name: %w", err)
 	}
@@ -237,7 +263,7 @@ func (s *DB) AddMachineClient(ctx context.Context, id, sum, owner string, now ti
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err := newMachineKey(ctx, tx, sum, id); err != nil {
+		if err := newMachineKey(ctx, tx, sum, id+note); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO machine_clients (id, token_sha256, owner, created_at, token_at) VALUES (?, ?, ?, ?, ?)`,
@@ -260,7 +286,11 @@ func (s *DB) RotateMachineClient(ctx context.Context, id, sum string, now time.T
 		if err := requireLiveMachineClient(ctx, tx, id); err != nil {
 			return err
 		}
-		if err := newMachineKey(ctx, tx, sum, id); err != nil {
+		var noted string // the name, with the note if there is one
+		if err := tx.QueryRowContext(ctx, `SELECT client FROM machine_client_keys WHERE sha256 = (SELECT token_sha256 FROM machine_clients WHERE id = ?)`, id).Scan(&noted); err != nil {
+			return err
+		}
+		if err := newMachineKey(ctx, tx, sum, noted); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE machine_clients SET token_sha256 = ?, token_at = ? WHERE id = ? AND revoked_at IS NULL`, sum, now.Unix(), id); err != nil {
@@ -338,8 +368,9 @@ func (s *DB) ListMachineClients(ctx context.Context) ([]MachineClient, error) {
 				UNION ALL SELECT client_id FROM requests WHERE status = 'pending')
 			GROUP BY client_id)
 		SELECT c.id, `+shownOwnerSQL+`, c.created_at, c.token_at, c.revoked_at, coalesce(c.revoked_by, ''),
-			c.key_file_sha256 IS NOT NULL, coalesce(c.key_file_sha256 = c.token_sha256, 0), coalesce(open.n, 0)
-		FROM machine_clients c LEFT JOIN open ON open.client = c.id ORDER BY c.created_at, c.id`)
+			c.key_file_sha256 IS NOT NULL, coalesce(c.key_file_sha256 = c.token_sha256, 0), coalesce(open.n, 0),
+			EXISTS (SELECT 1 FROM machine_client_keys k WHERE k.sha256 = c.token_sha256 AND k.client = c.id || ?)
+		FROM machine_clients c LEFT JOIN open ON open.client = c.id ORDER BY c.created_at, c.id`, agentNote)
 	if err != nil {
 		return nil, fmt.Errorf("list machine clients: %w", err)
 	}
@@ -349,7 +380,7 @@ func (s *DB) ListMachineClients(ctx context.Context) ([]MachineClient, error) {
 		var c MachineClient
 		var created, token int64
 		var revoked sql.NullInt64
-		if err := rows.Scan(&c.ID, &c.Owner, &created, &token, &revoked, &c.RevokedBy, &c.FromKeyFile, &c.FirstKey, &c.Open); err != nil {
+		if err := rows.Scan(&c.ID, &c.Owner, &created, &token, &revoked, &c.RevokedBy, &c.FromKeyFile, &c.FirstKey, &c.Open, &c.ForAgent); err != nil {
 			return nil, fmt.Errorf("list machine clients: %w", err)
 		}
 		c.CreatedAt, c.TokenAt = time.Unix(created, 0).UTC(), time.Unix(token, 0).UTC()

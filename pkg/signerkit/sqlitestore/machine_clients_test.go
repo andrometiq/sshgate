@@ -471,6 +471,43 @@ func TestAddRotateRevokeMachineClient(t *testing.T) {
 	}
 }
 
+// What a key is for stays with the client: the command that makes a new one asks
+// the list.
+func TestAgentClient(t *testing.T) {
+	t.Parallel()
+	db := clientDB(t)
+	importClient(t, db, "alice", "k1")
+	addClient(t, db, "laptop", "k2", "bob")
+	token, sum, err := NewAgentToken()
+	if err != nil || !strings.HasPrefix(token, AgentTokenPrefix) || len(token) != 47 || sum != keySum(token) {
+		t.Fatalf("token of %d bytes, %v", len(token), err)
+	}
+	if err := db.AddAgentClient(context.Background(), "ci", sum, "bob", clientT0); err != nil {
+		t.Fatal(err)
+	}
+	wantToken(t, db, token, "ci")
+	check := func(when string) {
+		t.Helper()
+		for id, want := range map[string]bool{"alice": false, "laptop": false, "ci": true} {
+			if c := clientOf(t, db, id); c.ForAgent != want {
+				t.Logf("%s: %+v", when, c)
+				t.Fatal("MUTATION-EFFECT kind-of-key-lost")
+			}
+		}
+	}
+	check("added")
+	for i, id := range []string{"alice", "laptop", "ci", "ci"} {
+		rotateClient(t, db, id, fmt.Sprintf("new-%d", i))
+	}
+	wantToken(t, db, token, "")
+	check("rotated")
+	revokeClient(t, db, "ci")
+	check("revoked")
+	if err := db.AddMachineClient(context.Background(), "new", sum, "bob", clientT0); err == nil || !strings.Contains(err.Error(), "used before") {
+		t.Errorf("the key of an agent again: %v", err)
+	}
+}
+
 func TestMachineClientChangeNeedsItsEvent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -195,7 +195,12 @@ func (f machineFixture) submitV2(t *testing.T, key, sub string, id int) {
 
 func (f machineFixture) read(t *testing.T, client string, id int) *sqlitestore.V2Row {
 	t.Helper()
-	row, err := f.db.ReadV2(context.Background(), sqlitestore.V2Key{ClientID: client, RequestID: statetest.ID(id)})
+	return f.readKey(t, sqlitestore.V2Key{ClientID: client, RequestID: statetest.ID(id)})
+}
+
+func (f machineFixture) readKey(t *testing.T, key sqlitestore.V2Key) *sqlitestore.V2Row {
+	t.Helper()
+	row, err := f.db.ReadV2(context.Background(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,24 +209,35 @@ func (f machineFixture) read(t *testing.T, client string, id int) *sqlitestore.V
 
 func (f machineFixture) assisted(t *testing.T, client string, id int) *sqlitestore.V2Row {
 	t.Helper()
-	row := f.read(t, client, id)
-	if _, _, err := f.e.mutate(context.Background(), row.Key, ap.AssistDone{Unavailable: "test"}, ap.Inputs{}); err != nil {
+	return f.assistedKey(t, sqlitestore.V2Key{ClientID: client, RequestID: statetest.ID(id)})
+}
+
+func (f machineFixture) assistedKey(t *testing.T, key sqlitestore.V2Key) *sqlitestore.V2Row {
+	t.Helper()
+	if _, _, err := f.e.mutate(context.Background(), key, ap.AssistDone{Unavailable: "test"}, ap.Inputs{}); err != nil {
 		t.Fatal(err)
 	}
-	return f.read(t, client, id)
+	return f.readKey(t, key)
 }
 
 // decide votes on a v2 request through the engine, by an operator who owns
 // nothing, and hands the audit lines over, so that a claim is ready.
 func (f machineFixture) decide(t *testing.T, client string, id int, decision string) ap.Claim {
 	t.Helper()
-	row := f.assisted(t, client, id)
+	planHash := f.decideKey(t, sqlitestore.V2Key{ClientID: client, RequestID: statetest.ID(id)}, decision)
+	return ap.Claim{Token: statetest.Token(statetest.ID(id)), PlanHash: planHash}
+}
+
+// decideKey is decide for any key. It returns the hash of the plan.
+func (f machineFixture) decideKey(t *testing.T, key sqlitestore.V2Key, decision string) string {
+	t.Helper()
+	row := f.assistedKey(t, key)
 	header := row.Record.Header
 	if _, err := f.e.Vote(context.Background(), row.Key, ap.CastVote{Operator: "operator", Decision: decision, Authn: "session", Flags: ap.VoteFlags{DenyVeto: true},
 		Hosted: &ap.HostedTap{PlanHash: header.PlanHash, Revision: 1, Digest: header.Assist.Digest, Actions: ap.ActionsAt(1)}}); err != nil {
 		t.Fatal(err)
 	}
-	header = f.read(t, client, id).Record.Header
+	header = f.readKey(t, key).Record.Header
 	if header.Decision == nil {
 		t.Fatal("no decision")
 	}
@@ -231,7 +247,7 @@ func (f machineFixture) decide(t *testing.T, client string, id int, decision str
 	f.e.config.Minter = approvalMintFunc(func(context.Context, ap.ApprovalPlanV1, ap.MintSpec) ([]string, error) {
 		return []string{approvalHTTPSignature}, nil
 	})
-	return ap.Claim{Token: statetest.Token(statetest.ID(id)), PlanHash: header.PlanHash}
+	return header.PlanHash
 }
 
 func claimBody(t *testing.T, claim ap.Claim) []byte {
@@ -955,6 +971,9 @@ func TestPolicyConfiguredClientOnly(t *testing.T) {
 	if err := db.AddMachineClient(context.Background(), "laptop", tokenSHA256(laptopKey), "other", statetest.T0); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.AddAgentClient(context.Background(), "ci", tokenSHA256("sgm_ci"), "other", statetest.T0); err != nil {
+		t.Fatal(err)
+	}
 	server.machineClients = db
 	f := machineFixture{s: server, db: db}
 	for _, tc := range []struct{ method, target string }{
@@ -965,6 +984,7 @@ func TestPolicyConfiguredClientOnly(t *testing.T) {
 			t.Errorf("another client: %d %s", w.Code, w.Body)
 		}
 		requirePlain401(t, f.do("nope", tc.method, tc.target, nil))
+		requirePlain401(t, f.do("sgm_ci", tc.method, tc.target, nil))
 		if w := f.do("secret", tc.method, tc.target, nil); w.Code != 204 || reached != 1 {
 			t.Errorf("the configured client: %d %s", w.Code, w.Body)
 		}

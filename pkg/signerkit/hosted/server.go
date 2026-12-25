@@ -329,10 +329,13 @@ func isPolicyHumanPath(path, escapedPath string) bool {
 // request context. A missing or unknown token gets a 401 with the JSON body
 // {"error":"unauthorized"}. The token is looked up for every request, so a
 // revocation counts at once.
-func (s *Server) withAuth(next http.Handler) http.Handler {
+func (s *Server) withAuth(next http.Handler) http.Handler { return s.withKey(false, next) }
+
+// withKey is withAuth for a next that takes only keys for agents, or none of them.
+func (s *Server) withKey(forAgent bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok {
+		if !ok || strings.HasPrefix(token, sqlitestore.AgentTokenPrefix) != forAgent {
 			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}

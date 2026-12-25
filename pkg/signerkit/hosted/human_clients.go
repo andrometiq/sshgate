@@ -29,6 +29,7 @@ type uiClient struct {
 	// ends them for good.
 	PolicyRequester bool   `json:"policy_requester,omitempty"`
 	Notice          string `json:"notice,omitempty"`
+	ForAgent        bool   `json:"for_agent,omitempty"`
 }
 
 type revokeClientRequest struct {
@@ -70,7 +71,7 @@ func (h *HumanAPI) handleUIClients(w http.ResponseWriter, r *http.Request, userI
 		out = append(out, uiClient{
 			ID: client.ID, Owner: client.Owner, CreatedAt: client.CreatedAt, TokenAt: client.TokenAt, OpenRequests: client.Open,
 			RevokedAt: client.RevokedAt, RevokedBy: client.RevokedBy,
-			PolicyRequester: client.ID == policyRequester && client.RevokedAt == nil, Notice: FirstKeyNotice(client),
+			PolicyRequester: client.ID == policyRequester && client.RevokedAt == nil, Notice: FirstKeyNotice(client), ForAgent: client.ForAgent,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"clients": out, "viewer_has_passkey": h.viewerHasPasskey(r.Context(), userID)})

@@ -20,6 +20,8 @@
 //	                          token once on stdout, and exit; the service may run.
 //	--client-owner <operator> Required with --add-client: who is responsible for
 //	                          the machine and can't approve its requests.
+//	--for-agent              With --add-client: the token opens only /mcp, the
+//	                          tools for agents.
 //	--rotate-client <name>   Replace a machine's token, print it, and exit.
 //	--list-clients           List the machines and exit.
 //	--addr <host:port>       Listen address (default: :8443). TLS is
@@ -142,6 +144,7 @@ func runAs(args []string, euid int) int {
 	var clients clientCommand
 	fs.StringVar(&clients.add, "add-client", "", "Add a machine with its own key, print the key once on stdout, and exit (needs --client-owner)")
 	fs.StringVar(&clients.owner, "client-owner", "", "With --add-client: the operator responsible for the machine, whose approval doesn't count for it")
+	fs.BoolVar(&clients.forAgent, "for-agent", false, "With --add-client: the key is for an agent and opens only /mcp")
 	fs.StringVar(&clients.rotate, "rotate-client", "", "Replace a machine's key, print the new one once on stdout, and exit; the old one stops at once")
 	fs.BoolVar(&clients.list, "list-clients", false, "List the machines with their owners, key dates and open requests, and exit")
 	bootstrapOutputFile := fs.String("bootstrap-output-file", "", "0600 artifact for bootstrap TOTP material (required with --bootstrap-operator or --bootstrap-admin); keep it in a directory only the service account can write")
@@ -786,6 +789,7 @@ func hostedHTTPHandler(uiEnabled bool, api, ui http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", api)
 	mux.Handle("/v2/", api)
+	mux.Handle("/mcp", api)
 	mux.Handle("/auth/", api)
 	mux.Handle("/ui/", api)
 	mux.Handle("/healthz", api)

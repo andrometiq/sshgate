@@ -41,6 +41,7 @@ function renderClients(clients) {
     card.appendChild(el('div', {class: 'rid', text: neutralize(client.id)}));
     const open = Number(client.open_requests) || 0;
     card.appendChild(el('div', {class: 'meta', text: [
+      ...(client.for_agent ? ['for agents'] : []),
       client.owner ? 'owner ' + neutralize(client.owner) : 'no owner',
       'added ' + fmtTime(client.created_at),
       'key since ' + fmtTime(client.token_at),

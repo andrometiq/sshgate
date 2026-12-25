@@ -21,7 +21,7 @@ import (
 // clientCommand is one of --add-client, --rotate-client and --list-clients.
 type clientCommand struct {
 	add, owner, rotate string
-	list               bool
+	list, forAgent     bool
 }
 
 func (c clientCommand) requested() bool { return c.add != "" || c.rotate != "" || c.list }
@@ -40,6 +40,8 @@ func (c clientCommand) check(other bool) error {
 		return errors.New("--add-client, --rotate-client and --list-clients are mutually exclusive, also with --init-signing-key, --rotate-key, account bootstrap, --clear-totp-lock and policy maintenance")
 	case c.owner != "" && c.add == "":
 		return errors.New("--client-owner goes only with --add-client")
+	case c.forAgent && c.add == "":
+		return errors.New("--for-agent goes only with --add-client; --rotate-client keeps what the key is for")
 	case c.add != "" && c.owner == "":
 		return errors.New("--client-owner is required with --add-client: the operator who is responsible for the machine")
 	case c.add != "" && !operatorNamePattern.MatchString(c.add):
@@ -65,14 +67,25 @@ func runClientCommand(ctx context.Context, dbPath string, command clientCommand)
 // issueClientToken adds the client or replaces its token. The new token goes to
 // stdout, alone on its line, and nowhere else.
 func issueClientToken(ctx context.Context, db *sqlitestore.DB, dbPath string, command clientCommand) error {
-	token, sum, err := sqlitestore.NewMachineToken()
+	name, now := cmp.Or(command.add, command.rotate), time.Now().UTC()
+	clients, err := db.ListMachineClients(ctx)
 	if err != nil {
 		return err
 	}
-	name, now := cmp.Or(command.add, command.rotate), time.Now().UTC()
+	for _, client := range clients {
+		command.forAgent = command.forAgent || client.ForAgent && client.ID == command.rotate
+	}
+	newToken, add := sqlitestore.NewMachineToken, db.AddMachineClient
+	if command.forAgent {
+		newToken, add = sqlitestore.NewAgentToken, db.AddAgentClient
+	}
+	token, sum, err := newToken()
+	if err != nil {
+		return err
+	}
 	done := fmt.Sprintf("%s is added and its owner is %s, whose approval doesn't count for it.", shownName(name), shownName(command.owner))
 	if command.add != "" {
-		err = db.AddMachineClient(ctx, name, sum, command.owner, now)
+		err = add(ctx, name, sum, command.owner, now)
 	} else {
 		done = fmt.Sprintf("%s has a new key and its old one stopped working. Its open requests stay.", shownName(name))
 		err = db.RotateMachineClient(ctx, name, sum, now)
@@ -83,6 +96,10 @@ func issueClientToken(ctx context.Context, db *sqlitestore.DB, dbPath string, co
 	if _, err := fmt.Fprintln(os.Stdout, token); err != nil {
 		return fmt.Errorf("the new key of %s is stored but could not be printed, so rotate it again: %w", shownName(name), err)
 	}
+	if command.forAgent {
+		fmt.Fprintf(log.Writer(), "%s\n%s", done, agentKeyLines)
+		return nil
+	}
 	fmt.Fprintf(log.Writer(), `%s
 The new key is on stdout, this one time. If it didn't go into a file on that machine, make another one there:
 
@@ -91,6 +108,13 @@ SIGNER is this server. KEYFILE is api_key_file in the machine's signer configura
 `, done, clientKeyLines(dbPath, name))
 	return nil
 }
+
+const agentKeyLines = `The new key is on stdout, this one time. It opens only the tools for agents at /mcp. Put it in place of KEY on the agent's machine, for Claude Code with:
+
+claude mcp add --transport http sshgate-signer https://SIGNER/mcp --header "Authorization: Bearer KEY"
+
+SIGNER is this server's public name. An entry with the old key must go first: claude mcp remove sshgate-signer
+`
 
 // shellWord matches what a shell on both ends of an ssh reads as one word.
 var shellWord = regexp.MustCompile(`^[A-Za-z0-9_@./-]+$`)
@@ -142,7 +166,11 @@ func printClients(ctx context.Context, db *sqlitestore.DB) error {
 		if client.RevokedAt != nil {
 			revoked = fmt.Sprintf("by %s, %s", shownName(client.RevokedBy), client.RevokedAt.Format(clientTimeFormat))
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%s\n", shownName(client.ID), owner, client.TokenAt.Format(clientTimeFormat), client.Open, revoked)
+		name := shownName(client.ID)
+		if client.ForAgent {
+			name += " (for agents)"
+		}
+		fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%s\n", name, owner, client.TokenAt.Format(clientTimeFormat), client.Open, revoked)
 		client.ID = shownName(client.ID)
 		if notice := hosted.FirstKeyNotice(client); notice != "" {
 			notices.WriteString("\n" + notice + "\n")

@@ -60,6 +60,7 @@ func TestHostedHTTPHandlerUIRoutes(t *testing.T) {
 	}{
 		{"/v1/sign", "api:/v1/sign"},
 		{"/v2/policy/base-manifests", "api:/v2/policy/base-manifests"},
+		{"/mcp", "api:/mcp"},
 		{"/auth/login", "api:/auth/login"},
 		{"/ui/pending", "api:/ui/pending"},
 		{"/healthz", "api:/healthz"},
