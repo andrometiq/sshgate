@@ -315,7 +315,7 @@ func TestOlderTransferEndsWhenKeysChange(t *testing.T) {
 				got, done := h.frame(h.olderRequests()["transfer"])
 				change(h)
 				if tap := h.tapOlder(ap.VoteApprove); tap.Resolved || tap.Answer != lc.LegacyTapRefused {
-					t.Fatalf("tap: %+v", tap)
+					t.Fatalf("MUTATION-EFFECT older-transfer-tap-with-other-keys\ntap: %+v", tap)
 				}
 				h.must(<-done)
 				if !strings.Contains(got.String(), saysKeys) || h.signer.calls != 0 {

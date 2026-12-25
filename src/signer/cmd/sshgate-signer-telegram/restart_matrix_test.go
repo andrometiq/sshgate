@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"net"
 	"reflect"
 	"strings"
@@ -12,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
+	"github.com/karthikeyan5/sshgate/src/sigwire"
 )
 
 const renotifyAccepted = "re-notify accepted: a new review and card follow"
@@ -379,42 +381,82 @@ func TestRestartKillAfterRenotifyBurstAppend(t *testing.T) {
 	m.proc.terminate(t)
 }
 
+// What the answers to a tap on a card from before a crash have to say.
+const (
+	tapNeedsRenotify = "the signer stopped while it sent this card, so its buttons don't work. For a new card, send /renotify and the handle from /pending"
+	tapCardClosed    = "this card is closed: the request ended, or the signer restarted since. If it is still needed, send it again"
+)
+
 // A crash after a card was sent and before its message ID committed: the
-// card's taps are refused and /renotify sends parts, then one replacement.
+// card's taps are refused and say how to get a new one, and /renotify sends
+// parts, then one replacement. With an explainer the restart also raises the
+// record's revision, which must not read as "card updated".
 func TestRestartCardSentBeforeMessageIDCommitted(t *testing.T) {
+	t.Parallel()
+	for name, options := range map[string]matrixOptions{"plain": {}, "explainer": {explainer: true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMatrix(t, options)
+			m.restart()
+			held := m.hold(isCard, replyHang, nil)
+			id := m.submit(1)
+			card := receive(t, held)
+			m.kill()
+			m.bot.setIntercept(nil)
+			m.restart()
+			m.waitRecord(id, "assist settled", func(r ap.R1) bool { return r.Header.Assist != nil })
+			m.quiet(id, time.Second)
+			if s := m.get(id); s.NotificationStatus != ap.NotificationUncertain {
+				t.Fatalf("status %s", s.NotificationStatus)
+			}
+			if answer := m.answered(m.bot.tap(button(t, card, "v:d:"), card.id)); answer != tapNeedsRenotify {
+				t.Fatalf("unrecorded card tap: %q", answer)
+			}
+			if rec := m.record(id); rec.Header.Decision != nil {
+				t.Fatal("unrecorded card decided")
+			}
+			before := len(forRecord(m.bot.snapshot(), id))
+			m.bot.command("/renotify " + m.handle(id))
+			m.reply(renotifyAccepted)
+			rec := m.waitRecord(id, "the replacement", func(r ap.R1) bool {
+				e := lastEntry(r)
+				return e.Kind == ap.CardReplacement && e.Outcome == ap.OutcomeSent
+			})
+			if !rec.Payload.CardEntries[0].Retired {
+				t.Fatal("unrecorded card not retired")
+			}
+			m.settled(id)
+			sent := forRecord(m.bot.snapshot(), id)[before:]
+			if count(sent, isPart) == 0 || count(sent, isCard) != 1 || !isCard(sent[len(sent)-1]) || !isPart(sent[0]) {
+				t.Fatalf("renotify sends: %+v", sent)
+			}
+			m.proc.terminate(t)
+		})
+	}
+}
+
+// An older request lives in memory only. After a crash nobody can decide it, so
+// a tap on its card says to send it again.
+func TestRestartOlderCardSaysSendAgain(t *testing.T) {
 	t.Parallel()
 	m := newMatrix(t, matrixOptions{})
 	m.restart()
 	held := m.hold(isCard, replyHang, nil)
-	id := m.submit(1)
+	conn, err := net.Dial("unix", m.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, `{"kind":"sign","request_id":"older-1","proto_version":%d,"commands":[{"server":"web-1","cmd":"systemctl restart nginx","ttl_seconds":60,"reason":"test"}]}`+"\n", sigwire.ProtoVersion)
 	card := receive(t, held)
 	m.kill()
 	m.bot.setIntercept(nil)
 	m.restart()
-	m.quiet(id, time.Second)
-	if s := m.get(id); s.NotificationStatus != ap.NotificationUncertain {
-		t.Fatalf("status %s", s.NotificationStatus)
+	if answer := m.answered(m.bot.tap(button(t, card, "v:a:"), card.id)); answer != tapCardClosed {
+		t.Fatalf("older card tap: %q", answer)
 	}
-	if answer := m.answered(m.bot.tap(button(t, card, "v:d:"), card.id)); answer != lifecycle.LegacyTapRefused {
-		t.Fatalf("unrecorded card tap: %q", answer)
-	}
-	if rec := m.record(id); rec.Header.Decision != nil {
-		t.Fatal("unrecorded card decided")
-	}
-	before := len(forRecord(m.bot.snapshot(), id))
-	m.bot.command("/renotify " + m.handle(id))
-	m.reply(renotifyAccepted)
-	rec := m.waitRecord(id, "the replacement", func(r ap.R1) bool {
-		e := lastEntry(r)
-		return e.Kind == ap.CardReplacement && e.Outcome == ap.OutcomeSent
-	})
-	if !rec.Payload.CardEntries[0].Retired {
-		t.Fatal("unrecorded card not retired")
-	}
-	m.settled(id)
-	sent := forRecord(m.bot.snapshot(), id)[before:]
-	if count(sent, isPart) == 0 || count(sent, isCard) != 1 || !isCard(sent[len(sent)-1]) || !isPart(sent[0]) {
-		t.Fatalf("renotify sends: %+v", sent)
+	if answer, err := io.ReadAll(conn); err == nil && len(answer) != 0 {
+		t.Fatalf("the killed signer answered %q", answer)
 	}
 	m.proc.terminate(t)
 }
@@ -704,7 +746,7 @@ func TestSIGTERMDuringNotificationCall(t *testing.T) {
 				}
 				hadCard := len(m.record(id).Payload.CardEntries) != 0
 				if kind == "card" && tc.reply == replyHang {
-					if answer := m.answered(m.bot.tap(button(t, heldCall, "v:d:"), heldCall.id)); answer != lifecycle.LegacyTapRefused {
+					if answer := m.answered(m.bot.tap(button(t, heldCall, "v:d:"), heldCall.id)); answer != tapNeedsRenotify {
 						t.Fatalf("tap on the dropped-response card: %q", answer)
 					}
 				}

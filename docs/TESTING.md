@@ -381,6 +381,10 @@ with `ErrValidityTooLong` and `now < ts − 30 s` with `ErrNotYetValid` (exit 65
 - `scripts/srcmut/sets/v04-old-hosted.json` does it for a key replacement with a hosted
   signer, and for that signer under load, with damaged records and with a busy audit log
   (`SRCMUT=P-OLH-ROTATION,P-OLH-AUDIT,P-OLH-DAMAGED,P-OLH-LOAD`).
+- `scripts/srcmut/sets/v04-old-client.json` does it for host certificates, a server's host keys
+  and commands that exit 65 (`SRCMUT=P-OLD-CERT,P-OLD-HOSTKEY,P-OLD-EXIT65`).
+- `scripts/srcmut/sets/v04-old-signer.json` does it for transfers of older clients, revoked
+  async requests, and what the key rotation asks and says (`SRCMUT=P-OLD-XFER,P-OLD-ASYNC,P-OLD-ROT`).
 - `src/signer-server/cmd/sshgate-signer-server/upgrade_test.go` runs the real signer
   as its own process, takes its database back to the version before one key per
   machine, and upgrades it with open requests: one machine, and three on a shared key.
@@ -713,10 +717,10 @@ therefore run serially and uncached in the release gate.
 The server-list end-to-end tests in `tests/integration` (`serverlist_linux_test.go`,
 `servers_command_linux_test.go`) need unprivileged user namespaces so each test
 host gets its own `/etc/ssh`; they skip themselves when user namespaces are
-restricted (as on stock Ubuntu 24.04). The `integration` CI job runs on stock
-Ubuntu 24.04 with AppArmor's user-namespace restriction enabled, so CI does not
-run them. Before a release, run them on a Linux host with unprivileged user
-namespaces enabled and confirm none are skipped:
+restricted (as on stock Ubuntu 24.04, where the `integration` CI job runs). The
+`server-list` CI job switches the restriction off on its runner, runs them, and
+fails if one is missing from the results or was skipped. By hand, on a Linux host
+with unprivileged user namespaces:
 
 ```sh
 go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestAdd'

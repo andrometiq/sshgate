@@ -1,0 +1,252 @@
+[
+  {
+    "id": "P-OLD-XFER",
+    "name": "older-transfer-ignores-new-source-key",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon.go",
+    "old": "err != nil || src.EntryDigest != source.EntryDigest || dest",
+    "new": "err != nil || false && src.EntryDigest != source.EntryDigest || dest",
+    "red": [
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/another_pair,_at_the_tap",
+        "markers": [
+          "older-transfer-tap-with-other-keys"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/another_pair,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestOlderTransferEndsWhenKeysChange/the_same_pairs",
+      "TestOlderTransferEndsWhenKeysChange/another_pair,_target,_at_the_tap",
+      "TestOlderTransferEndsWhenKeysChange/another_pair,_target,_before_signing"
+    ]
+  },
+  {
+    "id": "P-OLD-XFER",
+    "name": "older-transfer-ignores-new-target-key",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon.go",
+    "old": "src.EntryDigest != source.EntryDigest || dest.EntryDigest != destination.EntryDigest",
+    "new": "src.EntryDigest != source.EntryDigest || false && dest.EntryDigest != destination.EntryDigest",
+    "red": [
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/another_pair,_target,_at_the_tap",
+        "markers": [
+          "older-transfer-tap-with-other-keys"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/another_pair,_target,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestOlderTransferEndsWhenKeysChange/the_same_pairs",
+      "TestOlderTransferEndsWhenKeysChange/another_pair,_at_the_tap",
+      "TestOlderTransferEndsWhenKeysChange/another_pair,_before_signing"
+    ]
+  },
+  {
+    "id": "P-OLD-XFER",
+    "name": "older-transfer-keys-not-checked-at-the-tap",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon.go",
+    "old": "servers.holds = func() error { return whileSame(func() error { return nil }) }",
+    "new": "_ = whileSame",
+    "red": [
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/another_pair,_at_the_tap",
+        "markers": [
+          "older-transfer-tap-with-other-keys"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/another_pair,_target,_at_the_tap",
+        "markers": [
+          "older-transfer-tap-with-other-keys"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/gone,_at_the_tap",
+        "markers": [
+          "older-transfer-tap-with-other-keys"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/an_account_is_known,_at_the_tap",
+        "markers": [
+          "older-transfer-tap-with-other-keys"
+        ]
+      }
+    ],
+    "green": [
+      "TestOlderTransferEndsWhenKeysChange/the_same_pairs",
+      "TestOlderTransferEndsWhenKeysChange/another_pair,_before_signing"
+    ]
+  },
+  {
+    "id": "P-OLD-XFER",
+    "name": "older-transfer-keys-not-checked-before-signing",
+    "package": "./pkg/signerkit",
+    "file": "pkg/signerkit/daemon.go",
+    "old": "\terr = whileSame(func() (err error) {",
+    "new": "\terr = func(sign func() error) error { return sign() }(func() (err error) {",
+    "red": [
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/another_pair,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/another_pair,_target,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/gone,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/an_account_is_known,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
+        ]
+      },
+      {
+        "test": "TestOlderTransferEndsWhenKeysChange/it_is_listed,_before_signing",
+        "markers": [
+          "keys-older-transfer-allows-known-account"
+        ]
+      }
+    ],
+    "green": [
+      "TestOlderTransferEndsWhenKeysChange/the_same_pairs",
+      "TestOlderTransferEndsWhenKeysChange/another_pair,_at_the_tap"
+    ]
+  },
+  {
+    "id": "P-OLD-ASYNC",
+    "name": "async-revoke-ends-as-error",
+    "package": "./src/executor",
+    "file": "src/executor/execute_linux.go",
+    "old": "if claim.Status == ap.ClaimMaterializationError && claim.Reason == ap.MintReasonRevoked {",
+    "new": "if false && claim.Reason == ap.MintReasonRevoked {",
+    "red": [
+      {
+        "test": "TestCommandJobRevokedBeforePickupIsCanceled/revoked",
+        "markers": [
+          "async-revoke-outcome"
+        ]
+      }
+    ],
+    "green": [
+      "TestCommandJobRevokedBeforePickupIsCanceled/signing_failed"
+    ]
+  },
+  {
+    "id": "P-OLD-ASYNC",
+    "name": "async-signing-failure-ends-as-revoked",
+    "package": "./src/executor",
+    "file": "src/executor/execute_linux.go",
+    "old": "claim.Status == ap.ClaimMaterializationError && claim.Reason == ap.MintReasonRevoked",
+    "new": "claim.Status == ap.ClaimMaterializationError",
+    "red": [
+      {
+        "test": "TestCommandJobRevokedBeforePickupIsCanceled/signing_failed",
+        "markers": [
+          "async-revoke-outcome"
+        ]
+      }
+    ],
+    "green": [
+      "TestCommandJobRevokedBeforePickupIsCanceled/revoked"
+    ]
+  },
+  {
+    "id": "P-OLD-ROT",
+    "name": "signing-keys-asked-at-another-socket",
+    "package": "./src/cli/cmd/sshgate",
+    "file": "src/cli/cmd/sshgate/keyset.go",
+    "old": "SocketPath: signerSockPath()",
+    "new": "SocketPath: signerSockPath() + \".other\"",
+    "red": [
+      {
+        "test": "TestSigningKeysAsksTheSocket",
+        "markers": [
+          "signing-keys-asked-elsewhere"
+        ]
+      }
+    ],
+    "green": [
+      "TestProvisionAsksTheSigner"
+    ]
+  },
+  {
+    "id": "P-OLD-ROT",
+    "name": "prune-hides-a-leftover-key-file",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/keyset_ceremony.go",
+    "old": " If its private key file is still on the signer's machine, --rotate-key=destroy-old there removes it.",
+    "new": "",
+    "red": [
+      {
+        "test": "TestKeysetCommandsPerState/S3_prune,_late",
+        "markers": [
+          "keyset-report-lacks \"None of them accepts the retired key. If its private key file is still on the signer's machine, --rotate-key=destroy-old there removes it.\""
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetCommandsPerState/S3_prune,_destroyed_too_early"
+    ]
+  },
+  {
+    "id": "P-OLD-ROT",
+    "name": "login-that-may-not-ask-gets-no-remedy",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/keyset_ceremony.go",
+    "old": "case wireCode(err, approvalplan.CodeNotFound):\n\t\treturn \"This login",
+    "new": "case false:\n\t\treturn \"This login",
+    "red": [
+      {
+        "test": "TestKeysetNeedsTheSignersKeys/login_not_allowed",
+        "markers": [
+          "keyset-report-lacks \"This login isn't allowed to use the signer.\""
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetNeedsTheSignersKeys/no_approval_store"
+    ]
+  },
+  {
+    "id": "P-OLD-ROT",
+    "name": "old-signer-server-called-old-signer",
+    "package": "./src/mcp/tools",
+    "file": "src/mcp/tools/keyset_ceremony.go",
+    "old": "case errors.Is(err, approvalwire.ErrSignerIncompatible) && errors.As(err, &wire):",
+    "new": "case false && errors.As(err, &wire):",
+    "red": [
+      {
+        "test": "TestKeysetNeedsTheSignersKeys/old_hosted_signer",
+        "markers": [
+          "keyset-report-lacks \"The signer server is older than v0.4\""
+        ]
+      }
+    ],
+    "green": [
+      "TestKeysetNeedsTheSignersKeys/old_local_signer"
+    ]
+  }
+]

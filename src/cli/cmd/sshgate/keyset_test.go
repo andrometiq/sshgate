@@ -85,7 +85,7 @@ func TestSigningKeysAsksTheSocket(t *testing.T) {
 	}()
 	keys, err := signingKeys(t.Context())
 	if err != nil || keys.Active != "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=" {
-		t.Fatalf("signingKeys = %+v, %v", keys, err)
+		t.Fatalf("MUTATION-EFFECT signing-keys-asked-elsewhere\nsigningKeys = %+v, %v", keys, err)
 	}
 	if line := <-asked; !strings.Contains(line, `"signing_keys_v2"`) {
 		t.Errorf("asked %q", line)

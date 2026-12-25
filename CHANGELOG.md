@@ -204,6 +204,8 @@ lines omit dates; tagged releases carry ISO dates.
 - **A command that exits 65 is no longer called a refused signature:** the gate uses 65 too, and the advice to retry once could run a write twice. That advice now comes only with the gate's own refusal line.
 - **A server can no longer fill the client's memory:** SSHGate keeps at most 64 MiB of each output stream, also with `max_output_bytes: 0`.
 - **When the card of `sshgate add` expires,** the command now points to `xfer-register`, whose card has the new transfer keys. `servers enroll` could show the old keys of a server that was revoked and added again.
+- **An async request that a person revokes before it starts** now ends as `canceled` (`approval_canceled`: nothing ran, ask the user). It ended as an error without a reason.
+- **A tap on a card from before a signer restart** now says what to do: send `/renotify` if the signer stopped while it sent the card, or send the request again if the card is closed. It said only `expired or already resolved`.
 
 ### Upgrade & Compatibility
 
