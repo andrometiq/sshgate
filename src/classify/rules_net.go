@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -11,7 +12,9 @@ import (
 // -J, --output-dir and --create-dirs (a file named by the server), -K (options
 // from a file), --hsts and --alt-svc (they rewrite their file, and `-` is a
 // file name for them), --proto-default and --proto-redir (other schemes), -Q
-// and -t (commands to an FTP or telnet server), --engine (loads a library).
+// and -t (commands to an FTP or telnet server), --engine (loads a library),
+// --doh-url (a POST), --preproxy and --socks* (the login name goes to the proxy
+// as raw bytes, and could be a request).
 var curlOptions = options{
 	flags:  "#012346BGILMNRSVZfghijklnpqsv",
 	values: "ADEHUXYbcemoruwxyz",
@@ -23,10 +26,10 @@ var curlOptions = options{
 		"no-styled-output suppress-connect-headers tcp-fastopen tcp-nodelay tlsv1 tlsv1.0 tlsv1.1 tlsv1.2 tlsv1.3 " +
 		"trace-time verbose version",
 	longValues: "abstract-unix-socket cacert capath cert ciphers connect-timeout connect-to cookie cookie-jar curves " +
-		"dns-servers doh-url dump-header etag-compare etag-save expect100-timeout header interface keepalive-time key " +
+		"dns-servers dump-header etag-compare etag-save expect100-timeout header interface keepalive-time key " +
 		"libcurl limit-rate local-port max-filesize max-redirs max-time netrc-file noproxy oauth2-bearer output " +
-		"parallel-max pinnedpubkey preproxy proto proxy proxy-header proxy-user range rate referer request resolve " +
-		"retry retry-delay retry-max-time socks4 socks4a socks5 socks5-hostname speed-limit speed-time stderr " +
+		"parallel-max pinnedpubkey proto proxy proxy-header proxy-user range rate referer request resolve " +
+		"retry retry-delay retry-max-time speed-limit speed-time stderr " +
 		"time-cond tls-max tls13-ciphers trace trace-ascii unix-socket url user user-agent write-out",
 }
 
@@ -58,7 +61,7 @@ func curlRule(args []string) Kind {
 				return KindWrite
 			}
 			continue // may hold a real newline
-		case "url":
+		case "url", "x", "proxy":
 			ok = isWebURL(v)
 		}
 		if !ok || hasLineBreak(v) {
@@ -83,8 +86,8 @@ func hasLineBreak(v string) bool { return strings.ContainsAny(v, "\r\n") }
 
 // isWebURL reports whether curl (or wget) takes u for http or https. The other schemes
 // can send any bytes to any port (gopher, telnet, dict) or read local files. A
-// word without a scheme (localhost:8080/health) is http. curl expands braces
-// before it looks for the scheme, so they are refused in front of one.
+// plain host without a scheme (localhost:8080/health) is http, unless curl
+// guesses another one from the name.
 func isWebURL(u string) bool {
 	if hasLineBreak(u) {
 		return false
@@ -93,12 +96,13 @@ func isWebURL(u string) bool {
 	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
 		return true
 	}
-	if strings.HasPrefix(u, "@") || strings.ContainsAny(u, "{}") {
-		return false
-	}
-	scheme := strings.Index(u, ":/")
-	return scheme < 0 || strings.ContainsAny(u[:scheme], "/?")
+	return plainHost.MatchString(low) && !guessedScheme.MatchString(low)
 }
+
+var (
+	plainHost     = regexp.MustCompile(`^(?:[a-z0-9._-]+|\[[0-9a-f.]*:[0-9a-f:.]*\])(?::[0-9]+)?(?:[/?#` + string(globMark) + `]|$)`)
+	guessedScheme = regexp.MustCompile(`^(?:dict|ftp|imap|ldap|pop3|smtp)\.`)
+)
 
 // wgetOptions are the wget options that neither write a file nor send a body.
 // Not listed on purpose: -a and --rejected-log (files), -e and --config (any

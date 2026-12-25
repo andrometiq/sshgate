@@ -38,7 +38,7 @@ func (r Reason) String() string {
 	case "env-var":
 		return fmt.Sprintf("%senv prefix `%s` can smuggle execution", r.segPrefix(), r.Head)
 	case "expansion":
-		return fmt.Sprintf("%sthe shell builds other text out of `%s`, so the argument cannot be checked; write it out in full or quote it", r.segPrefix(), r.Head)
+		return fmt.Sprintf("%sthe shell builds other text out of `%s`, so the argument cannot be checked; write it out in full or quote it (for files, ./* instead of *)", r.segPrefix(), r.Head)
 	case "unknown-head":
 		return fmt.Sprintf("%s`%s` is not a recognized read utility", r.segPrefix(), r.Head)
 	case "rule":

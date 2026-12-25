@@ -94,9 +94,9 @@ func parseShell(cmd string) (segs []segment, bad Reason) {
 			}
 			p.start = p.i
 		case '#':
-			if p.s != cmd {
+			if strings.Contains(cmd, "\\\n") {
 				// joinLines knows no comments: a backslash at the end of one does
-				// not join the next line to it.
+				// not join the next line to it, and a quote in one opens nothing.
 				p.refuse("syntax", "#")
 			}
 			p.i = skipLine(p.s, p.i)
@@ -187,7 +187,7 @@ func (p *shellParser) argument() {
 func (p *shellParser) word() word {
 	var w word
 	var b strings.Builder
-	start, depth, sawBrace, glob := p.i, 0, false, false
+	start, brace, glob := p.i, false, false
 loop:
 	for p.i < len(p.s) && p.bad.Trigger == "" {
 		c := p.s[p.i]
@@ -221,15 +221,12 @@ loop:
 			p.dollar(&w, &b, false)
 			continue
 		case '{':
-			depth++
-			sawBrace = true
-		case '}':
-			depth--
+			brace = true
 		case ',':
 			// {a,b} makes two words. bash also pairs the braces of {a}b,c}.
-			w.live = w.live || sawBrace
+			w.live = w.live || brace
 		case '.':
-			w.live = w.live || (depth > 0 && p.peek(1) == '.') // {a..c}
+			w.live = w.live || (brace && p.peek(1) == '.') // {a..c}
 		case '*', '?', '[':
 			b.WriteByte(globMark)
 			glob = true
@@ -241,8 +238,14 @@ loop:
 	if w.raw == "[" { // the command, not a pattern
 		w.text = "["
 	}
-	// A file name could make another option out of -x*.
-	w.live = w.live || (glob && strings.HasPrefix(w.text, "-"))
+	// A file name could make another option out of -x*, or be one where the word
+	// starts with the pattern. A login name could be the letters of -$USER.
+	option, _, _ := strings.Cut(w.text, "=")
+	if !strings.HasPrefix(option, "--") {
+		option = w.text
+	}
+	w.live = w.live || glob && (w.text[0] == '-' || w.text[0] == globMark) ||
+		option != "" && option[0] == '-' && strings.IndexByte(option, varMark) > 0
 	return w
 }
 
