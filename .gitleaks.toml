@@ -143,3 +143,14 @@ paths = [
 regexes = [
   '''^ed25519\.Verify$''',
 ]
+
+[[allowlists]]
+description = "SHA-256 hashes of the claim tokens in pkg/signerkit/hosted/testdata/state-v0.2.0.sql, a database made by a v0.2.0 server in a throwaway test machine (trips generic-api-key; a hash, not a token). Anchored and path-scoped."
+condition = "AND"
+regexTarget = "match"
+paths = [
+  '''^pkg/signerkit/hosted/testdata/state-v0\.2\.0\.sql$''',
+]
+regexes = [
+  '''claim_token_hash":"[0-9a-f]{64}''',
+]
