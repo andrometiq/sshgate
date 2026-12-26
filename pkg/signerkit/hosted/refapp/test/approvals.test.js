@@ -99,6 +99,20 @@ test('a deny that waits for its proof survives the reload of a page that was not
   assert.equal(p.nodes.get('step-up-passkey').disabled, false);
   assert.match(p.nodes.get('status').textContent, /Step-up required/);
 });
+test('a page that is not ready goes on trying after a vote or a failed load', async () => {
+  const p = await page('request.js', detail({viewer_has_passkey: true, vote_challenge: {challenge: 'early', allowed_actions: ['deny']}}));
+  p.run('submitting = true');
+  await p.timers.at(-1)();
+  assert.equal(p.gets.length, 1);
+  p.run("submitting = false; pendingStepUpAction = {kind: 'vote', decision: 'deny'}");
+  p.context.getResult = null; // the network is away
+  await p.timers.at(-1)();
+  assert.match(p.nodes.get('status').textContent, /Trying again/);
+  p.context.getResult = ok(detail({viewer_has_passkey: true}));
+  await p.timers.at(-1)();
+  assert.equal(p.nodes.get('approve').disabled, false);
+  assert.match(p.nodes.get('status').textContent, /Step-up required/);
+});
 test('the step-up box goes with the decision', async () => {
   const p = await page('request.js', detail());
   p.context.postResult = {ok: false, status: 401, data: {error: 'step-up required'}};

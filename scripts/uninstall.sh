@@ -62,6 +62,7 @@ fleet_warn() {
     log "Removing /var/lib/sshgatesigner deletes the master signing key those gates trust;"
     log "each listed server would be ORPHANED (its gate keeps trusting a key that no longer exists)."
     log "De-provision or revoke each server first (so its gate stops trusting this key) to avoid orphans."
+    log "Servers with the read lease on also stop answering reads: run 'sshgate servers lease off <name>' first."
 }
 
 if [ "${EUID:-$(id -u)}" -ne 0 ]; then

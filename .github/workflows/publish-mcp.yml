@@ -34,7 +34,7 @@ permissions:
 jobs:
   publish-mcp:
     runs-on: ubuntu-latest
-    timeout-minutes: 95
+    timeout-minutes: 165
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,10 +102,10 @@ jobs:
           echo "expecting release asset $URL to hash to $WANT"
           # release.yml fires on the same tag but must finish its full -race test
           # suite + 18 standalone cross-builds before the Release (and this asset)
-          # exists, which can take up to ~60 minutes under load. Poll for up to
-          # ~80 minutes rather than failing while release.yml is still building.
+          # exists. Poll for up to 150 minutes, the time limit of release.yml,
+          # rather than failing while it is still building.
           ASSET_READY=false
-          for i in $(seq 1 240); do
+          for i in $(seq 1 450); do
             if curl --fail --silent --show-error --location --remove-on-error \
               --proto '=https' --proto-redir '=https' --tlsv1.2 \
               --output published.mcpb "$URL" &&
@@ -113,10 +113,10 @@ jobs:
               ASSET_READY=true
               break
             fi
-            echo "asset not up yet (attempt $i/240) — waiting 20s"; sleep 20
+            echo "asset not up yet (attempt $i/450) — waiting 20s"; sleep 20
           done
           if [ "$ASSET_READY" != true ]; then
-            echo "::error::release asset $URL is not reachable as a nonempty file after 240 attempts (~80 minutes) — did release.yml finish? re-run this workflow via workflow_dispatch with the tag once Release assets are attached"
+            echo "::error::release asset $URL is not reachable as a nonempty file after 450 attempts (150 minutes) — did release.yml finish? re-run this workflow via workflow_dispatch with the tag once Release assets are attached"
             exit 1
           fi
           GOT="$(sha256sum published.mcpb | awk '{print $1}')"

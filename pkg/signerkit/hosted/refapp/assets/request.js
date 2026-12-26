@@ -163,10 +163,20 @@ async function load() {
 }
 
 async function reloadPrepared() {
-  if (submitting) return; // a vote loads the page again itself
+  if (submitting) { // a vote can end without loading the page again
+    preparing = setTimeout(reloadPrepared, 1000);
+    return;
+  }
   const asked = pendingStepUpAction; // a Deny that waits for its proof goes on
   setStatus('', '');
-  await load();
+  try {
+    await load();
+  } catch {
+    setStatus('Could not load the request. Trying again…', 'error');
+    pendingStepUpAction = asked;
+    preparing = setTimeout(reloadPrepared, 1000);
+    return;
+  }
   if (!asked || resolved || voted || !voteChallenge) return;
   pendingStepUpAction = asked;
   updateVoteControls();

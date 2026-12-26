@@ -229,7 +229,8 @@ None of these locations can be overridden from the environment.
   70 and leaves the old file intact. Keyset updates are **not** ledgered because
   `prev_seq`, `prev_digest`, and `seq + 1` already make every update single-use.
 - **`SSHGATE_KEYSET_STATUS`** — unsigned, unaudited probe handled before the
-  main key load (like `SSHGATE_JAIL`). It prints one JSON line reporting
+  main key load (like `SSHGATE_JAIL`). A gate older than v0.4 doesn't know it and logs
+  it as a denied write. It prints one JSON line reporting
   `format` (`absent|legacy|keyset`), `seq`, `digest`, `keys` (`[{kid, role}]`),
   `ledger` (`home`, `fallback`, `live_records`, `floor`), `account` (as in
   `SSHGATE_JAIL`) and `lease` (`state`: `off`, `on` or `damaged`, and the key ids

@@ -209,10 +209,12 @@ Options:
 1. `"Verify"` / `"Re-check on-disk state, confirm the SSHGate SSH key is intact."`
 2. `"Add local Telegram signer"` / `"Add the local signer and Telegram approval. Existing Tier-1 aliases remain read-only until you manually de-provision and re-add each one."`
 3. `"Hosted server signer"` / `"Tier 3 — a signer on a separate machine; open its guide."`
+4. `"Upgrade"` / `"Upgrade to the newest release: rebuild, relaunch the client, then update each server's gate by hand."`
 
 Branch on the answer:
 
 - Verify → run **Verify flow**.
+- Upgrade → in the clone, run step 1 of the upgrade in Branch C. Then follow "Only read-only servers, and no signer?" in the section "Upgrading to v0.4" of `docs/install-step-by-step.md`. The user copies the gate to each server with their own SSH key.
 - Tier 2 → continue to **Tier 2 flow**.
 - Tier 3 → print the hosted-guide handoff from Branch A and stop.
 
@@ -235,7 +237,7 @@ Branch on the answer:
   1. `cd "$CLONE" && git fetch --tags && git checkout "$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- - | head -n 1)" && make install-local` (builds the newest release and stages its verified `dist/gate` binary; `git pull` would build unreleased code that may not work with that gate).
   2. In a separate terminal: `sudo "$CLONE/scripts/install.sh"` (upgrades and restarts `sshgate-signer-telegram` first; preserves keys, config, and token).
   3. If 0.1.x was linked to a Telegram group chat, open a **private DM** with the bot and send `/start` (v2 approvals require the allowed user's private chat).
-  4. If the async executor is installed, run `"$CLONE/scripts/install-executor.sh"` as the login user. Then fully quit and relaunch Claude Code (and every other MCP client) so it spawns the updated `sshgate-mcp`, and run `/sshgate:status`.
+  4. If the async executor is installed, run `"$CLONE/scripts/install-executor.sh"` as the login user. Update the plugin with `claude plugin marketplace update sshgate` and `claude plugin update sshgate@sshgate`. Then fully quit and relaunch Claude Code (and every other MCP client) so it spawns the updated `sshgate-mcp`, and run `/sshgate:status`.
   5. The user runs `sshgate servers enroll` in their own terminal, on every machine and login that uses this signer, and compares the host keys on the card with each server's console. Never run it yourself.
   6. Upgrade each Tier-2 remote gate with `sshgate.update_gate(alias, reason)`. The user updates read-only servers by hand, as the guide shows.
 - Reconfigure → jump to **Tier 2 — Telegram configure** section.

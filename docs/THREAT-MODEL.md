@@ -611,7 +611,9 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     checksums can erase records (checksums detect corruption, not an attacker);
     replacement between the post-lock inode check and the write can split two
     admissions across two files. The same actor already owns `gate.pub` and the
-    gate binary.
+    gate binary. SSHGate's own `revoke_server` deletes the ledger too: after a
+    revoke, wait 6 minutes before you add the same account again, or a signature
+    that is still valid could run a second time.
   - **(c) Fallback `/tmp/.sshgate-ledger-<uid>` removed without a kernel
     restart** within 360 s of a fallback admission — either after the home
     ledger has recovered or while the home ledger is still read-only,
@@ -893,7 +895,9 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     your own login.
   - **Whoever may write as the account.** An approved write, a grant that covers it,
     or the server's admin can delete `lease.pub`. The server then answers reads as
-    before, and no read warns of it.
+    before, and no read warns of it. The same happens if an update to a gate older than
+    v0.4 is approved in the same second in which the lease is turned on: `sshgate servers
+    check` shows it.
   - **Small facts stay readable** without a lease: the gate's version, the jail's
     state, key ids, the ledger's state and the public host keys.
   - **Clocks.** A server whose clock is set back accepts old leases again. One that
@@ -1422,8 +1426,9 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
 - **Hosted cancel and revoke depend on the clock (Tier 3, step-up on).** A
   cancel's code is a clock reading checked against the admin's `session` bucket.
   With the server clock off by more than 90 seconds, or that bucket empty, no
-  hosted cancel is possible until the clock is fixed, 2.4 hours pass, or someone
-  runs `--clear-totp-lock`; pending requests then end only by expiry. One
+  code can cancel until the clock is fixed, 2.4 hours pass, or someone
+  runs `--clear-totp-lock`. A passkey still can; without one, pending requests then
+  end only by expiry. One
   verified code covers its session's cancels for five minutes of monotonic time,
   held in memory only, so a stolen session inside that window can cancel
   without a code. Because monotonic time pauses if the host suspends, a suspend

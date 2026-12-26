@@ -176,8 +176,8 @@ func TestAddEndings(t *testing.T) {
 				t.Errorf("%s: older request %+v", c.name, asked.req)
 			}
 			text, last := strings.CutSuffix(text, "To make its reads need a lease from the signer: sshgate servers lease on web-1\n")
-			if !last {
-				t.Errorf("%s, %s: the last line doesn't say how to turn the lease on:\n%s", way, c.name, text)
+			if last != (way != "read-only") {
+				t.Errorf("%s, %s: the last line says how to turn the lease on: %v\n%s", way, c.name, last, text)
 			}
 			_, after, _ := strings.Cut(text, "<the list>\n")
 			if shows := strings.Contains(text, "  box: "+box+"\n  id:  "+id+"\n<the list>\n"); shows != newKeys || newKeys && !strings.HasSuffix(after, c.text) || (!newKeys || c.text == "") && after != "" {

@@ -330,7 +330,7 @@ func TestLegacyReservationBindingAndDuplicates(t *testing.T) {
 
 func TestLegacyAssistTerminalBeforeDelivery(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"ready", "failed", "invalid", "watchdog", "busy", "closed", "recovery"} {
+	for _, mode := range []string{"ready", "failed", "none", "invalid", "watchdog", "busy", "closed", "recovery"} {
 		t.Run(mode, func(t *testing.T) {
 			e, n := preparedFixture(t)
 			var calls atomic.Int32
@@ -360,6 +360,9 @@ func TestLegacyAssistTerminalBeforeDelivery(t *testing.T) {
 				}
 				return a, nil
 			})
+			if mode == "none" {
+				e.legacy.config.Assessor = nil
+			}
 			release := make(chan struct{})
 			if mode == "busy" {
 				pool.TrySubmit(context.Background(), assessorFunc(func(ctx context.Context, _ assist.Input) (ap.AssistResult, error) {
@@ -433,13 +436,16 @@ func TestLegacyAssistTerminalBeforeDelivery(t *testing.T) {
 				if mode == "busy" && a.Reason != assist.ReasonBusy {
 					t.Fatal(a)
 				}
+				if mode == "failed" && a.Reason != assist.ReasonFailed || mode == "none" && a.Reason != assist.ReasonNoProvider {
+					t.Fatal(a)
+				}
 			}
 			n.artifact = preparedArtifact(t, got.r)
 			if err := e.DeliverLegacy(got.r, n.artifact); err != nil {
 				t.Fatal(err)
 			}
 			expected := int32(1)
-			if mode == "busy" {
+			if mode == "busy" || mode == "none" {
 				expected = 0
 			}
 			if calls.Load() != expected {

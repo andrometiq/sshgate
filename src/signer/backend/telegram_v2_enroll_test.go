@@ -134,8 +134,8 @@ func TestEnrollStatusStates(t *testing.T) {
 	for state, want := range map[string]string{
 		ap.StateEnrollApplied:     "Approval: approved. The server list is saved.",
 		ap.StateEnrollListChanged: "Approval: approved, but NOT applied. The list changed: ask again.",
-		ap.StateEnrollWriteFailed: "Approval: approved, but NOT applied. The signer could not save it: ask again.",
-		ap.StateEnrollRestart:     "Approval: approved, but NOT applied. The signer restarted: ask again.",
+		ap.StateEnrollWriteFailed: "Approval: approved, but the server list is NOT saved. New transfer keys on the card may be: ask again.",
+		ap.StateEnrollRestart:     "Approval: approved, but the server list is NOT saved: the signer restarted. New transfer keys on the card may be: ask again.",
 		ap.StateEnrollNoOutcome:   "Approval: approved. Not known yet whether the list was saved.",
 	} {
 		if got, err := approvalStatusText(lc.StatusDisplay{State: state}); err != nil || got != want {

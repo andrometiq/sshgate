@@ -99,8 +99,8 @@ steps in [the guide](docs/install-step-by-step.md#upgrading-to-v04-signer-first)
   - A v0.4 `sshgate-mcp` sends writes, reveals and transfers only to v0.4 gates
     (`gate_update_required`).
   - A v0.4 gate refuses writes, reveals and transfers of older clients (exit 65).
-  - Plain reads, network reads, gate updates and server revokes work in all these cases,
-    unless the read lease is on.
+  - Plain reads and network reads work in all these cases, unless the read lease is on. Gate
+    updates and server revokes do too, but not from a v0.4 `sshgate-mcp` with an older signer.
 - **A v0.4 gate refuses a write if the account has another name** in `servers.json` than on
   the server, or if sshd sets another `LOGNAME`.
 - **Some reads need approval now, and some no longer do:** see [Changed](#changed).

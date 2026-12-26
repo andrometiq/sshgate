@@ -487,9 +487,10 @@ window. Revoking a machine always needs its own fresh proof, whatever
 `--require-step-up` says. A
 cancel or revoke then depends on the server clock and on the account's code
 bucket: with
-the clock off by more than about 90 seconds, or the bucket empty, no cancel or
-revoke from the UI is possible until the clock is fixed, 2.4 hours pass or
-`--clear-totp-lock` runs, and pending or live requests end only by expiry. On request
+the clock off by more than about 90 seconds, or the bucket empty, no code can
+cancel or revoke until the clock is fixed, 2.4 hours pass or `--clear-totp-lock`
+runs. A passkey still can; without one, pending or live requests end only by
+expiry. On request
 pages the UI disables an admin's vote buttons;
 the policy review page still shows them, and the server refuses an admin's
 policy vote. Accounts are created only offline (`--bootstrap-operator`,

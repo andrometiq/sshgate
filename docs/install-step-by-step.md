@@ -836,6 +836,11 @@ gate**, with **no client fallback**. Plan the gates for the same sitting: from
 step 3 until a server's gate is updated, its writes, secret reveals and
 transfers are refused.
 
+**Only read-only servers, and no signer?** Then you need four things from this list. In
+your clone, run `git fetch --tags && git checkout v0.4.0 && make install-local`. Restart
+every MCP client, with the plugin update of step 3. Check the gate file (step 4). Then
+update the gate on each server by hand (the end of step 7).
+
 **Before you start,** approve or deny the requests that are open, and let approved
 work finish. On a local signer, a live standing grant ends when the signer restarts
 (step 1). Requests that are still open stay until step 6, which cancels them. Ask
@@ -879,6 +884,14 @@ again for what you need after the upgrade.
    before it asks for an async approval, and a gate not yet updated then refuses
    the approved write. Do this on **every computer that sends requests to these
    servers**: a v0.4 gate refuses the writes of an older client.
+
+   In Claude Code, update the plugin before the restart, or the agent keeps the commands
+   and instructions of v0.2.0:
+
+   ```bash
+   claude plugin marketplace update sshgate
+   claude plugin update sshgate@sshgate
+   ```
 4. **Check the gate you are about to send.** `update_gate` sends the file that
    `make install-local` staged:
 
@@ -1039,7 +1052,7 @@ again for what you need after the upgrade.
 **Mixed versions during the upgrade**
 
 - **v0.4 `sshgate-mcp`, older signer:** writes, reveals, transfers, new standing
-  grants and gate updates are refused with `invalid_request`, and the message says to
+  grants, gate updates and `revoke_server` are refused with `invalid_request`, and the message says to
   upgrade the signer first. Do that; there is no fallback. With an older gate too, a
   write is refused with `gate_update_required` before it gets to the signer: upgrade
   the signer all the same, then the gate. Plain reads and `network: true` reads
@@ -1050,7 +1063,8 @@ again for what you need after the upgrade.
 - **v0.4 `sshgate-mcp`, older gate:** writes, reveals, transfers and new standing
   grants are refused with `gate_update_required` before anyone is asked to
   approve, also under an existing grant. Plain reads, `network: true` reads, `update_gate` and
-  `revoke_server` still work.
+  `revoke_server` still work. The older gate's audit log can show `SSHGATE_KEYSET_STATUS` as a
+  denied write: that is the client asking for the gate's version, and it is harmless.
 - **Older client, v0.4 gate:** the gate refuses writes, reveals and transfers with
   exit 65, after the approval, and says `this gate no longer accepts old-style
   signatures for commands and transfers`. Nothing ran. A v0.2.0 client calls this
@@ -1816,6 +1830,9 @@ the value in another way, for example from a file on the server, or approve this
 ---
 
 ## Uninstall
+
+If a server has the read lease on, turn it off first, with `sshgate servers lease off
+<name>`. Without a signer nobody gets a lease, and its reads stop within 15 minutes.
 
 ```bash
 sudo ./scripts/uninstall.sh

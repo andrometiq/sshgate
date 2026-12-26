@@ -351,6 +351,9 @@ func runAdd(args []string) int {
 	}
 
 	enrollAdded(cfg, out)
+	if out.ReadOnlyMode { // often there is no signer, so no lease either
+		return 0
+	}
 	fmt.Fprintf(os.Stdout, "To make its reads need a lease from the signer: sshgate servers lease on %s\n", out.Alias)
 	return 0
 }

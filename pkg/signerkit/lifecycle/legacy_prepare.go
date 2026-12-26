@@ -100,6 +100,9 @@ func (e *LegacyService) ReserveLegacy(ctx context.Context, instance LegacyInstan
 		case assist.Accepted:
 			select {
 			case reservation.render.Assist = <-completed:
+				if e.config.Assessor == nil && reservation.render.Assist.Reason == assist.ReasonFailed {
+					reservation.render.Assist.Reason = assist.ReasonNoProvider
+				}
 			case <-r.done:
 				return nil, unavailable()
 			case <-workCtx.Done():
