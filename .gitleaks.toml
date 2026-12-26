@@ -26,6 +26,9 @@ paths = [
   # still caught.
   '''tools/gen-redact-goldens/.*\.go$''',
   '''tests/integration/phase5_redact_test\.go$''',
+  # Sample commands with made-up secrets, for the rule on what a card may hide
+  # (src/redact/command_test.go). All fake.
+  '''^src/redact/testdata/commands\.json$''',
   # The executor's stored-form golden (TestBodyStoreGolden) pins one fixed
   # test job's record and body files byte for byte. The record holds that
   # job's claim token and claim-token hash: fixed values derived from the
@@ -153,4 +156,13 @@ paths = [
 ]
 regexes = [
   '''claim_token_hash":"[0-9a-f]{64}''',
+]
+
+[[allowlists]]
+description = "Made-up values with which tests show that a secret does not reach an AI provider or a log, and the key id in approvalwire's read-lease golden (a hash of a public key). Value-scoped."
+regexes = [
+  '''^planted-secret-(ABC123|X1)$''',
+  '''^planted-secr3t$''',
+  '''^q8Zr41LmXw72Kp05Vt$''',
+  '''^e19a8a3330cf41ab629a4bbc81fe5c9300a1a7e827bc3673fac0674c27bdfc0c$''',
 ]
