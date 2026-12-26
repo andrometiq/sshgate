@@ -3,11 +3,18 @@
 [![tests](https://github.com/andrometiq/sshgate/actions/workflows/tests.yml/badge.svg)](https://github.com/andrometiq/sshgate/actions/workflows/tests.yml)
 
 **Let your AI coding agent diagnose and fix your Linux servers over SSH, without giving it a shell.**
-Read commands run straight away. Every write waits for one tap on your phone, and each server
-refuses any write you did not approve.
+Read commands run straight away. Every write waits for your tap, and each server refuses any write
+you did not approve.
 
 SSHGate is a Claude Code plugin and a plain MCP server, so it also works with Codex, Gemini CLI,
 Cursor and other MCP clients.
+
+**[Install](#install)** ·
+**[Upgrade](docs/install-step-by-step.md#upgrading-to-v04-signer-first)** ·
+[Step-by-step guide](docs/install-step-by-step.md) ·
+[Approval on a server of your own](src/signer-server/README.md) ·
+[What it protects](docs/THREAT-MODEL.md) ·
+[Changes](CHANGELOG.md)
 
 When an agent needs to look at a server today, you have two bad options:
 
@@ -23,20 +30,14 @@ SSHGate removes the relay without handing over the shell:
 - **Writes need your tap.** A restart, an install or a config edit shows up on your phone as the
   exact commands, with Approve and Deny. Several writes can share one tap.
 - **The server enforces it, not the agent.** SSHGate's SSH key can only start the `gate` program
-  on each server (an OpenSSH forced command). The gate runs a write only if it carries an Ed25519
-  signature made after your tap, valid for a short window and for that one host. The agent never
-  holds the signing key.
-- **Reads are jailed by the kernel.** On hosts that support it, reads run in a kernel jail that
-  cannot write to the host's files, reach local daemons over Unix sockets (except a small fixed
-  list of `systemctl`/`docker` read verbs, which run in a narrower jail without network — even on
-  an allow-pinned host), or signal other processes, even if a write were mistaken for a read.
-  Ordinary jailed reads have no network by default; they obtain network only via a host `net=allow`
-  pin or a per-read `run(network:true, reason:"...")` grant (signed and human-approved unless using
-  the allow-pinned envelope without reveal; `reveal` + `network` stays signed). Hosts without a
-  usable jail run classifier-only (retaining network) only when unpinned and explicitly accepted
-  with `--accept-classifier-only`. `status`/`ping` report refreshed host capability (with
-  `probed_at` age and separate refresh errors), while per-command enforcement on read results is
-  reported as `unknown`.
+  on each server (an OpenSSH forced command). The gate runs a write only with a signature made
+  after your tap. It is for one server, one account and one command, runs once, and ends after a
+  minute or so. The agent never holds the signing key.
+- **You can take it back.** `/live` in Telegram, or the web page of a hosted signer, shows what is
+  approved and still open, and revokes it. A hosted signer can also lock out a whole machine.
+- **Reads are jailed by the kernel** on servers that support it: a command that was taken for a
+  read by mistake still can't change files, reach local daemons over Unix sockets or signal other
+  processes, and has no network unless you allow it ([how](#the-kernel-read-jail)).
 
 Start read-only: no phone, no sudo, about two minutes. Add phone approvals when you want writes.
 
@@ -99,11 +100,11 @@ follow https://github.com/andrometiq/sshgate/blob/main/INSTALL.md to install ssh
    output through a secret redactor, and sends it back.
 3. **A write** goes to the signer first. The signer runs as a separate Unix user, so the agent
    cannot read its key. It sends the commands to your phone. Only after you tap Approve does it
-   sign each command, binding the signature to that server's host key and a short validity
-   window.
+   sign each command, binding the signature to that server's host key, the login account and a
+   short validity window.
 4. The signed command goes over SSH. The gate verifies the signature against the public key
-   installed on that server, then runs it. A missing, expired, wrong-host or forged signature is
-   refused.
+   installed on that server, then runs it. A missing, expired, used, wrong-host or forged signature
+   is refused.
 
 Deciding "read or write" is the classifier's job, and it fails closed: a command counts as a read
 only when every part of it is a known read; anything it does not recognise, any redirect such as
@@ -129,7 +130,7 @@ by something it read. It does that with one hard boundary and softer layers arou
   read-only jail.
 - **Optional AI advice (opt-in, disabled by default):** if you configure an AI provider at
   the signer, it gets the redacted commands and the agent's reasons, and each card says whether they
-  match. This only advises. In v0.4 (unreleased) a standing grant can also carry instructions, and
+  match. This only advises. A standing grant can also carry instructions, and
   the AI checks each request under it before it is signed. It can stop a request, which then
   needs your tap. It can be fooled, so approve a grant only if you would without it
   ([how to use it](docs/install-step-by-step.md#a-standing-grant-that-an-ai-checks)).
@@ -146,7 +147,11 @@ What it does **not** do, stated plainly (details in the threat model):
   server's SSH user can read, the agent can read, apart from what the redactor catches.
 - **The local signer is a safety rail, not a wall, against a privileged agent.** If the agent can
   get root on your laptop (for example through `sudo`), it can read the signing key. A signer on a
-  separate machine (Tier 3) is meant to close this; it is not release-ready yet.
+  separate machine that the agent can't log in to (Tier 3) closes this, if you approve from a device
+  that the agent doesn't control.
+- **What has left can't be called back.** A signature that is already out works for up to 90 seconds
+  (330 for gate updates, transfers and key changes), and a command that has started is not stopped. There is no
+  single command yet that locks everything at once.
 
 Read **[docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)** before you rely on SSHGate. It is the honest
 account of what is enforced where, what each tier buys, and the residual risks. If you want to
@@ -156,7 +161,7 @@ attack the design, start there.
 
 ## Install
 
-There are three ways in (install from the **v0.2.0** GitHub release / MCPB bundle, or build from a clone):
+There are three ways in. All need a clone of this repository, which holds the gate for your servers:
 
 - **Agent-guided:** paste the `follow …/INSTALL.md` line above into Claude Code.
   [INSTALL.md](INSTALL.md) is the script it follows. You will still type the `/plugin` commands
@@ -216,13 +221,13 @@ Start with the lightest tier that does the job.
 |------|--------|-----------------|
 | **1 — Read-only** | Refused by the gate on the server | Nothing beyond the install. No signer, no Telegram, no sudo. |
 | **2 — Local Telegram signer** | Run after one phone tap | A signer daemon under its own Unix user (`sshgatesigner`), a systemd unit, and your own Telegram bot. The daily-driver setup. |
-| **3 — Hosted signer** | Run after approval in a web UI | `sshgate-signer-server` on a separate machine, with TOTP/WebAuthn sign-in and N-of-M approval policy. A foundation only: not release-ready. |
+| **3 — Hosted signer** | Run after approval in a web page | `sshgate-signer-server` on a separate Linux machine behind HTTPS. Sign-in with one-time codes or passkeys, one or several approvers. No standing grants, secret reveals, signed network reads or transfers. |
 
 A Tier 1 server has no signing public key installed, so every write is refused on the server
 before any approval is asked for. Moving an existing server from Tier 1 to Tier 2 is deliberately
 manual: install the signer, de-provision the server (`sshgate revoke <alias>` prints the exact
-steps), then `sshgate add` it again without `--read-only`. Tier 3 status and deployment
-requirements: [src/signer-server/README.md](src/signer-server/README.md). How approval authority
+steps), then `sshgate add` it again without `--read-only`. How to set up Tier 3, and its
+limits: [src/signer-server/README.md](src/signer-server/README.md). How approval authority
 differs by tier: [docs/approval-architecture.md](docs/approval-architecture.md).
 
 ## What the agent can do
@@ -237,7 +242,7 @@ The MCP server gives the agent exactly thirteen tools:
 | `status` | Signer health, v2 approval & executor queue summaries, and reachability of every server | None | None |
 | `ping` | Cheap reachability check of one server plus `SSHGATE_JAIL` capability refresh | None | None |
 | `revoke_server` | Remove the gate and SSHGate's key from a server | One tap | Required |
-| `request_grant` | Ask for a standing grant: matching writes auto-sign for up to 24 hours (v0.4, unreleased: with instructions that an AI checks) | One tap to grant | Required |
+| `request_grant` | Ask for a standing grant: matching writes auto-sign for up to 24 hours, if you like with instructions that an AI checks (Tier 2 only) | One tap to grant | Required |
 | `revoke_grant` | Drop a server's standing grant | None | None |
 | `list_grants` | Show the grants the signer holds | None | None |
 | `update_gate` | Replace a server's gate binary with the verified build | One tap, on a distinct banner | Required |
@@ -254,11 +259,13 @@ Admin (`revoke_server`, `update_gate`) and `transfer` results carry `execution_s
 transferred, and a `revoke_server` that failed partway may have left the server unreachable.
 
 Adding a server is **not** an agent tool. Provisioning uses the human-only `sshgate` CLI
-(`sshgate pubkey`, `sshgate add`), so the agent can never widen its own reach. In v0.4
-(unreleased), the signer also keeps its own server list: `sshgate add` (without `--read-only`)
-asks for an approval card that enrolls the server and its transfer keys after you compare its
-host keys with its console, and `sshgate servers enroll` enrolls existing servers and turns
-server-name checks on ([install guide](docs/install-step-by-step.md#upgrading-to-v04-signer-first)).
+(`sshgate pubkey`, `sshgate add`), so the agent can never widen its own reach. The signer keeps its
+own list of servers too: `sshgate add` (without `--read-only`) asks for a card that puts the server
+and its transfer keys on it, after you compare its host keys with its console.
+`sshgate servers enroll` does it for existing servers and turns the check of server names on
+([install guide](docs/install-step-by-step.md#upgrading-to-v04-signer-first)).
+An agent that has only `ssh`, not these tools, can
+[ask the signer itself](docs/install-step-by-step.md#an-agent-with-only-ssh).
 Standing grants, gate updates, secret reveals and transfers each get their own approval banner,
 and a standing grant never auto-signs a gate update, a reveal or a transfer.
 
@@ -272,35 +279,23 @@ Claude Code also gets slash commands: `/sshgate:setup`, `/sshgate:status`, `/ssh
 phone notification is sent.
 
 **Write, one tap.** *"Restart nginx on prod-db."* The agent calls
-`run(alias="prod-db", command="systemctl restart nginx", reason="Restart nginx after config update")` and your phone shows:
+`run(alias="prod-db", command="systemctl restart nginx", reason="Restart nginx after config update")`
+and your phone shows this (shortened):
 
 ```
+SERVER: prod-db
 🔐 SSHGate approval review — PART 1/1
-Request: <id> · Card: <handle> · Plan: <hash-prefix>
-Record: <record-handle>
-Requester: local:<user>
-Submitted: <timestamp>
-Expires: <timestamp>
-Contents: 1 signed write(s)
 Agent-stated reason (unverified):
 │ Restart nginx after config update
-
-1. prod-db (write) — sha256=<digest>
 Exact command (no hidden bytes):
 │ systemctl restart nginx
-```
 
-Followed by the decision card (carrying the full plan hash, optional AI advice when enabled, and
-buttons):
-
-```
+SERVER: prod-db
 🔐 SSHGate approval — DECISION CARD
 Review the 1 numbered part(s) above before deciding; Approve covers every displayed command.
-Request: <id> · Card: <handle>
-Plan hash: <sha256>
-Expires: <timestamp>
 
-[✓ Approve all displayed commands]   [✗ Deny]
+[✓ Approve on prod-db]
+[✗ Deny]
 ```
 
 **Several writes, one tap.** *"Update the nginx config and reload it."* The agent sends the config
@@ -312,7 +307,7 @@ fails the rest stop.
 
 ## The kernel read jail
 
-New in 0.1.5; host pinning and network-off reads (phase 2) landed in 0.1.6; admitted daemon reads, per-read signed network grants, provisioning ownership & capability reporting, 9-distro matrix verification, and the `read-only (kernel)` label landed in **v0.2.0**. On a host that
+On a host that
 supports it, the gate runs every command the classifier calls a read inside a kernel jail (profile `ro-v1`):
 
 - the command gets its own user, mount and IPC namespaces (it shares the host's PID namespace);
@@ -325,7 +320,8 @@ supports it, the gate runs every command the classifier calls a read inside a ke
 
 **Which hosts get it.** The host needs unprivileged user namespaces that can mount, and Landlock
 (Linux 5.13 or newer, with Landlock enabled). Every read attempts the jail. On a host without it,
-reads run classifier-only, as they did before 0.1.5. Some distributions, such as Ubuntu 24.04,
+reads run classifier-only, with network; `sshgate add` accepts such a host only with
+`--accept-classifier-only`. Some distributions, such as Ubuntu 24.04,
 restrict unprivileged user namespaces through AppArmor; on those, reads run classifier-only until
 root lifts that restriction or gives the gate an AppArmor profile that allows it.
 
@@ -341,7 +337,8 @@ The `reads:` line says what happens to an unsigned read on that host: `kernel-ja
 
 **Pin a host.** `~/.sshgate-gate/gate doctor --pin --net=deny` (or `--net=allow`) pins the host:
 reads are then never run outside the jail (exit 77, "read jail unavailable", when it cannot be set
-up), and the pin says whether reads get network. Doctor first rehearses the jail the pin would give,
+up), and the pin says whether reads get network. With `deny`, you can still approve it for one read
+(`run` with `network:true`). Doctor first rehearses the jail the pin would give,
 checking every effect from outside, and writes the pin only if the rehearsal passed. A jail that fails to set up for an unexplained reason is always refused, pinned or not; only
 a host that lacks the jail (user namespaces off, the AppArmor restriction, no Landlock) runs reads
 classifier-only, and only when it is not pinned. A `jail-floor` file from 0.1.x with no `jail`
@@ -448,21 +445,17 @@ The full guide, including which tests need root or a disposable host, is
 
 ## Project status
 
-The current release is **v0.2.0** (install from the GitHub release or build from a clone of `main`).
+The current release is **v0.4.0**. [CHANGELOG.md](CHANGELOG.md) says what is new since v0.2.0 (there
+was no v0.3 release) and who has to update what.
 
-- **Working today:** Tier 1 (read-only) and Tier 2 (local Telegram signer), the thirteen agent tools
-  (including Linux async execution via `sshgate-executor`, `await_approvals`, and
-  `list_pending_approvals`), durable v2 approvals with AI advisory assist, human-only provisioning
-  with ownership locking and jail pinning, standing grants, secret redaction and reveal, verified
-  gate updates, encrypted server-to-server transfer, and the kernel read jail (`read-only (kernel)`
-  on pinned `net=deny` Linux hosts).
-- **Not ready:** the hosted Tier 3 signer is present as source and deployment tooling, but it is
-  not a release-ready separate-machine boundary. Hosted grants, reveals and transfers fail closed;
-  use the local signer for those.
+- **All three tiers work:** read-only, the local Telegram signer, and the hosted signer.
+- **The hosted signer has limits:** one machine with SQLite, no replicas; no standing grants,
+  secret reveals, signed network reads or transfers (use the local signer for those); its database holds
+  the one-time-code secrets in readable form, so guard every copy like the signing key.
+- SSHGate is pre-1.0. Read the [threat model](docs/THREAT-MODEL.md) before you rely on it.
 
-What gets built next, in order: [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md). Release status and
-unscheduled ideas: [docs/ROADMAP.md](docs/ROADMAP.md). History: [CHANGELOG.md](CHANGELOG.md).
-Architecture, trust domains and wire protocol: [docs/design.md](docs/design.md).
+What gets built next, in order: [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md). Unscheduled
+ideas: [docs/ROADMAP.md](docs/ROADMAP.md). Architecture, trust domains and wire protocol: [docs/design.md](docs/design.md).
 
 ## What SSHGate is not
 
@@ -472,8 +465,8 @@ Architecture, trust domains and wire protocol: [docs/design.md](docs/design.md).
 - Not an access proxy (Teleport, StrongDM). No session recording, no SSO, no per-user access
   control.
 - Not a secret manager. It gates commands, not credentials.
-- Not multi-operator on the local signer: one operator, one phone, one Telegram chat. Multi-person
-  approval exists only in the not-yet-ready hosted tier.
+- Not multi-operator on the local signer: one operator, one phone, one Telegram chat. Approval by
+  several people needs the hosted signer (Tier 3).
 
 ## Contributing and security
 
