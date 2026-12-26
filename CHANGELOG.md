@@ -10,248 +10,37 @@ lines omit dates; tagged releases carry ISO dates.
 
 ## [Unreleased]
 
-### Added
+## [0.4.0] - 2026-12-27
 
-- **Signer live control (v0.4 slice 1, SLC-1–SLC-10):**
-  - **Sign at pickup for v0.4 clients:** `jobplan` sets `mint_at_pickup` on
-    execution-applicable drafts (`run`, `run_batch`, `revoke_server`,
-    `update_gate`, `transfer`; bound into `plan_hash` and approver challenges,
-    while standing grants stay non-pickup). Signers record `pickup_seconds: 60`
-    and mint nothing at approval: the first Claim mints at `TS = minted_at`
-    (truncated to the second, write-once; returned as `ClaimAnswer.signed_at`)
-    within the 60 s pickup window. Hosted pre-mints outside the transaction are
-    bounded to `[trunc(now) − 5 s, now + 5 s]` and `< claim_end`, re-minting
-    once on staleness and returning retryable 503 `busy` on a second stale spec.
-    Legacy v0.3 clients omit `mint_at_pickup` and keep byte-identical legacy
-    records, cards, and `decided_at` minting.
-  - **Shorter validity caps:** approvers can shorten validity on pickup
-    execution approvals (`{15, 30, 60, 120}` s presets strictly below the
-    request's largest step TTL) via one-button Telegram rows (`v:a0`–`v:a3`) and
-    the hosted `request.html` "Valid for" selector, and on v2 standing grants
-    (`{15 min, 1 h, 4 h}` presets on Telegram). The decision records the minimum
-    cap across deciding approvals (never widens), clients verify `exp == base +
-    effTTL` and acquire `Held` deadlines with nominal `effTTL`, and audit outbox
-    events carry `validity_cap_seconds=<N>` only when capped.
-  - **List live approvals and grants:** pure `approvalplan.LiveEntry` view over
-    in-memory `Clock`-evaluated records (never writes) exposes `awaiting_pickup`,
-    `awaiting_claim`, `signed` (with `+30 s gate skew` note), and `grant`
-    entries with time remaining. Added Telegram `/live` (up to 20 items across
-    principals with per-row Revoke buttons) and hosted `GET /ui/live` + the
-    text-node-only "Live approvals" section in `pending.html`, backed by SQLite
-    Migration 11 (`approvals_v2_live_index` / `idx_approvals_v2_live`).
-  - **Instant revoke of live approvals and grants:** extended core `Revoke{By}`
-    to live approved execution records in addition to standing grants: revoking
-    an unclaimed record sets `revoked_at` and `mint {error: revoked}` (`settled`;
-    Claim returns `materialization_error{revoked}` with a dedicated MCP denial);
-    revoking a claimed bytes-held record sets `revoked_at` and erases held bytes
-    (`awaiting_report`; repeat Claim returns `expired`). Added Telegram
-    multi-use per-item revoke snapshots (`v:k:<snap12>:<rec16>:<chal16>`) and
-    `/revoke <handle>`, and hosted `POST /ui/v2/request/{handle}/revoke` behind
-    fail-closed in-transaction operator/admin role checks and Cancel's
-    `--require-step-up` + 5-minute grace. UI results explicitly distinguish
-    complete pre-pickup revocation from the offline-gate post-delivery residual
-    (`≤ effTTL` from pickup + 30 s skew).
-  - **Source mutation suite (`scripts/srcmut/sets/v04-slc.json`):** durable Go
-    mutation checks covering every S2–S11 guard alongside refapp JS pickup-text
-    mutation verification.
-- **Single-use signatures, versioned key sets and signing contexts (v0.4 slice 2):**
-  - **Each signature runs at most once:** the gate records every signature
-    durably before it runs the command, in `~/.sshgate-gate/nonces.ledger`, or
-    in `/tmp/.sshgate-ledger-<uid>` when the home file cannot be used. A second
-    use exits 65 with `gate: signature already used`. After a reboot, or after
-    the record was damaged, signatures from before that moment are refused too.
-    A full or unusable ledger refuses signed commands with exit 70; unsigned
-    reads keep working. `docs/THREAT-MODEL.md` lists what this does not cover.
-  - **Versioned key set in `gate.pub`:** the gate also reads a key set of 1 to 4
-    keys, each limited to a role. `SSHGATE_KEYSET` replaces it and needs a
-    signature from a signing key that both sets hold and one from each added key;
-    `SSHGATE_KEYSET_STATUS` reports it, and the ledger's state, without a
-    signature. Existing `gate.pub` files keep working unchanged.
-  - **Signatures bound to their purpose:** signatures for commands and
-    transfers now name their key and what they are for, so one made for one
-    purpose is refused for another. Gate updates and revokes keep the older form, which
-    older gates accept.
-  - **Two MCP denials:** `gate_update_required` refuses a write, reveal,
-    transfer or standing grant for a gate older than v0.4 before anyone is asked to approve;
-    `signature_already_used` reports a refused reuse as "may already have run",
-    never as retryable.
-  - **No downgrade under a key set:** a server that holds a key set refuses an
-    update to a gate that could not read it.
-  - **Source mutation suite (`scripts/srcmut/sets/v04-gnk.json`)** for these
-    rules.
-- **Replacing the signing key, and approvals bound to one account (v0.4 slice 2b):**
-  - **`--rotate-key=new|use-next|use-old|destroy-old|destroy-next`** on
-    `sshgate-signer-telegram` and `sshgate-signer-server` creates, switches and
-    destroys the signer's key files. A switch takes effect when the signer
-    restarts, and the restart ends live standing grants.
-  - **`sshgate keyset init | switch | prune`** adds the new key to every
-    signed-write server and later removes the old one, with one approval for up
-    to 32 servers. After any stop the same command goes on, and a server that
-    drops the change keeps no other server from it. It is for humans: no
-    MCP tool can do it, and no standing grant covers it. The steps are in
-    `docs/install-step-by-step.md`, "Replace the signing key".
-  - **An approval is for one account:** the signature of a v0.4 client names the
-    login account, and the gate of another account on that server refuses it.
-    **A v0.4 gate refuses the older form,** which names no account, for commands,
-    reveals and transfers. Only gate updates, revokes and signed network reads
-    still use it. The approval card of a request in that form now says that the
-    signature is valid for every account of that server that trusts the signer.
-  - **A standing grant covers one server entry and its account:** after an edit
-    of `servers.json` a human is asked again. The card shows the account.
-  - **Two MCP denials:** `account_mismatch` refuses, before anyone is asked to
-    approve, when the server calls the account by another name than the registry.
-    `signer_key_not_accepted` says that the server does not accept the signer's
-    current key. Neither is retryable.
-  - **`sshgate add` accepts more account names,** such as `user@domain`, and
-    refuses a staged signing key that is not the one the signer uses.
-  - **An older gate and a first key set can't pass each other** on one server:
-    the second one is refused. Key sets refuse low-order public keys.
-  - **A signer refuses to start with a damaged key file** whose public half does
-    not belong to its seed. No gate accepts a signature of such a key.
-  - **Source mutation suite (`scripts/srcmut/sets/v04-rot.json`)** for these rules.
+This release follows v0.2.0 directly. There was no v0.3 release; that work is in here.
 
-- **One key per machine on the hosted signer (v0.4 slice 3):**
-  - **Each machine has its own name, key and owner.** The key names the machine
-    on every request, approval card and list. A machine sees only its own
-    requests and has its own limits. The key of `--api-key-file` becomes the
-    first machine, so nothing changes until the machines are separated.
-  - **The owner can't approve requests of their own machine,** unless
-    `--allow-self-approve` is set. Every deny counts now, also the owner's.
-  - **`--add-client`, `--rotate-client` and `--list-clients`** on
-    `sshgate-signer-server`. A new key is printed once, on stdout only. Start-up
-    warns when a machine's owner leaves too few operators to approve for it.
-  - **The new page "Clients" lists the machines, and any operator or admin can
-    revoke one there,** always with a fresh code or passkey. A revoked machine is
-    locked out at once and its open requests end; it can't be undone.
-  - **The machine's name is also shown** on live approvals, on the audit page's
-    v2 rows and in the audit log's v1 submits (`client_id`). The page of a request
-    tells the machine's owner that only their deny counts.
-  - **A machine whose key is refused says so in the local signer's log,** with the
-    file to change. To the agent it looks like a signer that can't be reached.
-  - The steps are in `src/signer-server/README.md`, "One key per machine".
-- **The signer's own server list (v0.4 slice 3):**
-  - **Signer-owned server names:** each signing signer keeps its own list of
-    server accounts and all of each server's host key fingerprints
-    (`server-list.json` beside the signing key on the local signer; SQLite
-    Migration 13 `server_list` on the hosted signer). Once checks are turned on,
-    every approval card leads with the signer's own name for the server, repeats
-    it at the end and on the Approve button (which now gets its own row), and
-    warns if the requesting machine calls it something else. Unlisted servers
-    are refused (`server_not_enrolled`), except a gate removal (`SSHGATE_REVOKE`),
-    whose card warns `NOT ON YOUR LIST`; a name belonging to another listed
-    server is refused (`server_name_mismatch`). Any change to an entry, removal
-    or turning checks on ends affected open requests, unused approvals and live
-    grants.
-  - **Human-only enrollment and removal:** `sshgate servers enroll [name...]`
-    and `sshgate servers check [name...]`, plus automatic enrollment (and
-    transfer-key enrollment on the same card) at the end of `sshgate add`
-    without `--read-only`. Up to 32 servers per card; each card shows every host
-    key and transfer key and the console commands to compare them both ways.
-    Removing a server happens only via `/servers` in Telegram
-    (`src/signer/backend/telegram-commands.md`) or the hosted "Servers" page
-    (`/servers.html`). No MCP tool can enroll or remove servers.
-  - **Transfer keys belong to an account:** the local signer keeps one pair for
-    each host key and account (`accounts` in `xfer-registry.json`), so several
-    accounts of one machine can send and receive files. Pairs from v0.3 have no
-    account and keep working while checks are off; an enrollment moves them to
-    their server's account after the person has compared them. While checks are
-    on, a transfer uses only the pair of the account that it names.
-  - **`sshgate xfer-register` and `xfer-rotate` ask the signer first,** before
-    any key on the server changes. `xfer-rotate` registers them for the account it
-    logged in as, `xfer-register` for the one in `servers.json`. If checks are on and the list lacks the server, they ask for an
-    enrollment card with the new keys on it. The card of a registration shows the
-    account and both public keys whole, to compare with `gate genkeys`. A client
-    from before v0.4 can't register keys for a server with a known account
-    (`client_too_old`).
-  - **Transfers end when their keys change:** a local `transfer` from an older
-    client is also refused once an account is known for one of its servers, and
-    its card ends if a key changes while it is open.
-  - **Older requests while checks are on:** local `sign` accepts only network
-    reads; local `transfer` and hosted `POST /v1/sign` are refused
-    (`client_too_old`), and open `/v1` requests end.
-  - **Key rotation integration:** `sshgate keyset` leaves unlisted servers out
-    of its batches and lists them under `Not done`. `sshgate keyset` and
-    `sshgate servers check` send each writable server's accepted key ids to the
-    signer (`server_report_v2`), and `--rotate-key=destroy-old` lists writable
-    listed servers not reported on the active key since the switch and stops
-    unless `--force` is passed.
-  - **Two MCP denials:** `server_not_enrolled` and `server_name_mismatch`
-    (neither retryable), plus a refusal hint on async `invalid_request` jobs in
-    `await_approvals`.
-- **The read lease (v0.4 slice 4), off until you turn it on for a server:**
-  - **A revoked machine stops reading.** A server that has
-    `~/.sshgate-gate/lease.pub` runs an unsigned read only with a lease from the
-    signer, good for 15 minutes on one account of that server. The signer hands
-    leases out by itself, without a tap, to every machine or login that it accepts,
-    for the servers on its list. MCP server, executor and CLI ask for them by
-    themselves.
-  - **Faster on a hosted signer:** each lease carries the time of the last revoke, so
-    the next read of another machine with a new lease (within about a minute if it is
-    reading) ends the revoked machine's reads on that server.
-  - **"Stop reads" and "Allow reads"** in `/live` on a local signer. `/live` also
-    names the servers that somebody reads with a lease.
-  - **Exit code 77** for a read without a good lease (`gate: read lease refused: ...`,
-    nothing ran) and for one that its lease ended (`gate: read stopped: ...`). The gate's
-    audit log names the machine (`lease_by`).
-  - **MCP denial `read_lease_unavailable`.** A batch ends at a read that gets no lease.
-  - **What it costs where it is on:** no reads while the signer is down, no read longer
-    than 15 minutes, and older clients can't read. Turning it off needs only your own SSH
-    login: `rm ~/.sshgate-gate/lease.pub`.
-  - **New commands,** for the person at the terminal: `sshgate servers lease on|off <server>`
-    turns it on or off, `sshgate lease <server> '<read>'` prints a read with its lease for plain
-    ssh, and `sshgate servers check` shows which servers have it on and does one read there.
-  - Both signers make a new key file at their first start, `lease.key`. It belongs in
-    the backup of the signing key.
-  - The steps are in `docs/install-step-by-step.md`, "Turn on the read lease". What it
-    doesn't protect against is T11 in `docs/THREAT-MODEL.md`.
-  - **Source mutation suite (`scripts/srcmut/sets/v04-lease.json`)** for these rules.
-- **An agent with only `ssh` can ask the signer itself (v0.4 slice 5).** Each change still
-  needs a person's approval; the agent then sends the signed line over ssh. An agent
-  that has the sshgate MCP server stays with that.
-  - **New commands:** `sshgate sign <server> --reason <text> '<command>' -- ssh <host>` asks,
-    waits, and starts ssh with the signed line. Without a signature ssh never starts.
-    `sshgate pickup <ticket>` goes on with a request that was cut off, and
-    `sshgate cancel <ticket>` takes it back.
-  - **The signer's own MCP tools:** `request_signature`, `pick_up_signature` and
-    `cancel_request`, with `sshgate-mcp --signer` on the machine of a local signer, and at
-    `POST /mcp` of a hosted one. `--add-client NAME --client-owner LOGIN --for-agent` makes a
-    key that opens only `/mcp`.
-  - **What a person sees:** the card says `Asked by an agent that sends the command itself.`
-    The agent has 15 minutes to pick the signature up, and then it runs once, within 60 s.
-  - **Limits:** the server must be on the signer's list and the check of names on. No
-    standing grant covers such a request. At most ten of one login are open, or fresh and not
-    picked up (`request_limit`). A command or reason that seems to hold a secret is refused
-    (`request_secret`).
-  - **The gate's refusal** of an unsigned change says what makes it a change and how to ask.
-  - **ssh must reach the gate.** An ssh that logs in with another key goes past it, and
-    SSHGate can't see that. The guide has one block for `~/.ssh/config` and the check:
-    `ssh web-1` must answer `SSHGATE_OK`.
-  - The steps are in `docs/install-step-by-step.md`, "An agent with only ssh" and "The
-    signer's MCP". What gets worse, and what it doesn't protect against, is T12 in
-    `docs/THREAT-MODEL.md`.
-  - **Source mutation suites (`scripts/srcmut/sets/v04-ask*.json`)** for these rules.
-- **An AI check inside a standing grant, and clearer AI advice (v0.4 part 6).** Both need an AI
-  provider at the signer, and are off without one.
-  - **Instructions for a grant:** `request_grant` takes an optional `instructions`, like
-    `Only restart or reload nginx and read its logs.` You approve them with the grant. An AI then
-    looks at each request under the grant before it is signed.
-  - **It can only stop a request.** A stopped one comes to you as a normal card that says why. The
-    same happens if the AI isn't sure, doesn't answer in 15 seconds, or answers in a form that the
-    signer can't use.
-  - **Five stops end the grant,** and so do 20 checks that couldn't be made. A stop that you
-    approve isn't counted.
-  - **Every card with AI advice** now says in plain words whether the reason matches the commands,
-    and if not, which command, which piece of it, and why. This is on both signers.
-  - **Less goes to the provider:** nothing any more for a request under a grant without
-    instructions, whose card now says that no AI checks it. A value that the card shows only
-    because it looks like words is hidden from the provider.
-  - **New refusals:** `ai_check_unavailable` for a grant with instructions at a signer without an
-    AI provider, and `request_secret` for a secret in the instructions or beside them.
-  - **Only at the local Telegram signer.** A hosted signer has no standing grants.
-  - **It is no wall:** an AI can be fooled. Approve a grant only if you would without the check.
-    The steps are in `docs/install-step-by-step.md`, "A standing grant that an AI checks", the
-    limits are T13 in `docs/THREAT-MODEL.md`.
-  - **Source mutation suites (`scripts/srcmut/sets/v04-check*.json`)** for these rules.
+**New, in short:**
+
+- **Take an approval back.** `/live` in Telegram, or the web page of a hosted signer,
+  shows what is approved and still open, and revokes it. A signature is made only when
+  the approved command is about to run, and each one runs at most once.
+- **An approval says which server it is for in your words.** The signer keeps its own
+  list of your servers, so an agent can't call one server by the name of another.
+- **Approve on a server of your own.** The hosted signer has passkeys, one key per
+  machine, "Deny all", and a page that locks a machine out.
+- **More for agents, still with your tap.** An agent that has only `ssh` can ask for an
+  approval, and an AI can check each request under a standing grant and stop it.
+- **You can replace the signing key** on all your servers with one approval, and make
+  a revoked machine stop reading too.
+
+**Two security fixes. If you run v0.2.0 or older, do both:**
+
+1. **Update the gate on every server, read-only ones too.** v0.2.0 runs some commands that
+   write as if they were reads, without asking, on servers without the kernel read jail.
+2. **Update the signer,** if you approve writes. On v0.2.0, an approval card can hide a part of a command that
+   runs. Until then, deny a command with a hidden part that you can't explain.
+
+Details of both are under [Security](#security).
+
+**What breaks, and the order of the upgrade:** signer first, then the client programs, then
+the gate on every server, in one sitting. From the second step until its gate is updated,
+a server refuses writes. See [Upgrade and compatibility](#upgrade-and-compatibility) and the
+steps in [the guide](docs/install-step-by-step.md#upgrading-to-v04-signer-first).
 
 ### Security
 
@@ -262,28 +51,203 @@ lines omit dates; tagged releases carry ISO dates.
   `curl -sXPOST URL`, `git --namespace log clean -fdx`, `sed '1!w FILE'`,
   `watch ls ';' CMD`, `GREP=CMD zgrep`, and a quote in a shell comment that hid
   the next line. Rules now list what is harmless and refuse the rest. See
-  `docs/security-readonly-bypass.md`. The gate on each server has to be updated
-  to get the fix.
+  `docs/security-readonly-bypass.md`. **The gate on each server has to be updated
+  to get the fix.**
 - **An approval can no longer hide running code.** The secret filter could hide a
   part of a command that a shell runs: `APP_TOKEN="$(curl … | sh)" systemctl
   restart nginx` showed `APP_TOKEN=⟦hidden 32 bytes⟧ systemctl restart nginx`, on
   the Telegram and hosted cards, in grants, on policy pages and in the input of
-  the AI advice. v0.2.0 has this hole. **Upgrade the signer.** Until then, deny a command with a hidden part that you can't explain. Now the signer
-  refuses the request (`request_unrenderable`; `/v1/sign` answers 400) unless each
-  hidden part stands in one of a few places where it can only be a secret, such as
-  `API_TOKEN=… ./program`, `--password=…` or a header of `curl`, holds only
-  letters, digits and `_-/+=` and looks random (or is a whole token of a known shape), and the command runs only one program. What is plainly no secret, like a path or
-  `$NAME`, is now shown. The path of a transfer can't hide a slash.
+  the AI advice. **The signer has to be updated to get the fix.**
+  - **The rule now:** the signer refuses the request (`request_unrenderable`;
+    `/v1/sign` answers 400) unless each hidden part stands in one of a few places
+    where it can only be a secret, such as `API_TOKEN=… ./program`, `--password=…` or
+    a header of `curl`, holds only letters, digits and `_-/+=` and looks random (or is
+    a whole token of a known shape), and the command runs only one program. What is
+    plainly no secret, like a path or `$NAME`, is now shown. The path of a transfer
+    can't hide a slash.
   - **What changes for agents:** a secret with other characters or anywhere
     else in a command (`--token value`, `docker -e NAME=value`, `echo password=…`),
     a private key in a command, a file with a secret that is not of plain
-    `NAME=value` lines (YAML, JSON, INI, code), and a `$`, a backslash, `;`, `export` or a second program
-    in a command that also holds a secret are refused, and so are a few commands without
-    a secret that look like one. The refusal names the bytes. Have the user put
-    the secret in a file on the server and load it from there:
+    `NAME=value` lines (YAML, JSON, INI, code), and a `$`, a backslash, `;`, `export`
+    or a second program in a command that also holds a secret are refused, and so are a
+    few commands without a secret that look like one. The refusal names the bytes. Have
+    the user put the secret in a file on the server and load it from there:
     `read -r APP_TOKEN </path/file; export APP_TOKEN; …`.
   - **At the upgrade:** look at pending requests and live grants whose cards hide
     something. They keep the card they had.
+- **The signer's secret files** (bot token, API keys) must belong to the account that it
+  runs as and be at most 64 KiB. A symbolic link or a pipe in their place is refused.
+
+### Upgrade and compatibility
+
+- **The order.** Each step in full, with its checks: `docs/install-step-by-step.md`,
+  "Upgrading to v0.4: signer first".
+  1. Upgrade and restart `sshgate-signer-telegram`. With a hosted signer: stop every old
+     `sshgate-signer-server` process, back up its SQLite database (Migrations 10 to 13
+     run at the first start), upgrade and start it, then upgrade the
+     `sshgate-signer-telegram` of every machine that forwards to it.
+  2. Upgrade `sshgate-mcp`, `sshgate-executor` and `sshgate` together and restart every
+     MCP client.
+  3. Compare the account names (`id -un` on the server with `servers.json`), and run
+     `sshgate servers enroll` on every machine and login that uses the signer.
+  4. Update the gate on every signed-write server with `sshgate.update_gate`, and on
+     read-only servers by hand.
+  5. Only then turn on the read lease, server by server, if you want it.
+- **Older and newer programs together:**
+  - A v0.4 `sshgate-mcp` gets `invalid_request` from an older signer, for everything
+    that needs approval. It doesn't fall back to the older way.
+  - A v0.4 `sshgate-mcp` sends writes, reveals and transfers only to v0.4 gates
+    (`gate_update_required`).
+  - A v0.4 gate refuses writes, reveals and transfers of older clients (exit 65).
+  - Plain reads, network reads, gate updates and server revokes work in all these cases,
+    unless the read lease is on.
+- **A v0.4 gate refuses a write if the account has another name** in `servers.json` than on
+  the server, or if sshd sets another `LOGNAME`.
+- **Some reads need approval now, and some no longer do:** see [Changed](#changed).
+- **Commands with a secret in them** are refused more often: see [Security](#security).
+- **Going back:** an older hosted signer refuses the upgraded database, so you need the
+  backup. An older local signer starts, but it sets most v0.4 records aside, ignores the server
+  list and forgets the transfer keys that belong to an account. The gates and the client programs
+  have to go back too. The guide has the steps.
+
+### Added
+
+**Control over what is approved**
+
+- **A signature is made when the command is about to run,** not when you tap. The client has 60 s
+  to pick it up. Older clients get theirs at the tap, as before.
+- **`/live` in Telegram and "Live approvals" on the hosted page** list approvals that can still be
+  used and live standing grants, with the time left. Each has a Revoke button; `/revoke <handle>`
+  does the same.
+- **Revoke says what it reached.** Before the pick-up, nothing can run any more. After it, the
+  signature may still work until it ends (90 s at most, for a normal command), and a command that has started
+  isn't stopped.
+- **Shorter validity:** an approver can shorten a signature to 15, 30, 60 or 120 s, where the
+  request asks for more, and a standing grant on Telegram to 15 minutes, 1 hour or 4 hours.
+  With several approvers the shortest counts.
+- **Each signature runs at most once.** The gate records it before it runs the command, in
+  `~/.sshgate-gate/nonces.ledger`, or in `/tmp/.sshgate-ledger-<uid>` when the home file can't be
+  used. A second use exits 65 with `gate: signature already used`. After a reboot, or after the
+  record was damaged, earlier signatures are refused too. A full or unusable record refuses
+  signed commands with exit 70; unsigned reads keep working. `docs/THREAT-MODEL.md` lists what this
+  does not cover.
+- **An approval is for one account of one server, and for one purpose.** The gate of another
+  account on the same server refuses it. Only gate updates, revokes and signed network reads still
+  use the older form, which names no account; the card says so.
+- **A standing grant covers one server entry and its account.** After an edit of `servers.json` a
+  person is asked again. The card shows the account.
+
+**The signer's own server list**
+
+- **`sshgate servers enroll`** puts your servers on the signer's list, up to 32 on one card, with
+  their host keys and transfer keys to compare. `sshgate add` ends with it, unless the server is
+  read-only. `sshgate servers check` compares the list with the servers. Servers are removed only in
+  Telegram (`/servers`) or on the hosted page "Servers". No MCP tool can do either.
+- **With the check on,** every card starts with the signer's name for the server and repeats it at
+  the end and on the Approve button. It warns if the requesting machine calls the server something
+  else. A server that isn't on the list, or a name that belongs to another one, is refused, except to
+  remove its gate. A change to an entry ends its open requests, unused approvals and grants.
+- **Older clients while the check is on** can only ask for signed network reads
+  (`client_too_old`).
+- **Transfer keys belong to an account,** so several accounts of one machine can send and receive
+  files. `sshgate xfer-register` and `xfer-rotate` ask the signer before they change a key, and the
+  card shows both public keys whole. Older pairs keep working while the check is off; an enrollment
+  moves them to their account.
+
+**Replacing the signing key**
+
+- **`--rotate-key=new|use-next|use-old|destroy-old|destroy-next`** on both signers makes, switches
+  and destroys the key files. A switch takes effect at the restart, which ends live grants.
+- **`sshgate keyset init | switch | prune`** adds the new key to every signed-write server and later
+  removes the old one, with one approval for up to 32 servers. After a stop, the same command goes
+  on. It is for people: no MCP tool can do it and no grant covers it. The steps are in
+  `docs/install-step-by-step.md`, "Replace the signing key".
+- **A gate can hold a set of 1 to 4 keys,** each limited to a role. Existing `gate.pub` files keep
+  working. A server with a key set refuses a gate that can't read it. `destroy-old` stops while a
+  listed server may still need the old key.
+- **A signer refuses to start with a damaged key file.**
+
+**The hosted signer**
+
+- **Passkeys:** the new page "Passkeys" adds, lists and removes them. A passkey signs a person in and
+  confirms approve, deny, cancel and revoke in place of a code, also while wrong codes have locked the
+  account. The device must check the person. The last way to sign in can't be removed. Votes on
+  permanent policies take codes only.
+- **"Deny all pending"** for admins: it lists the open requests, at most 256, and ends exactly those,
+  always with a fresh code or passkey if step-up is on. It doesn't cover requests of clients from
+  before v0.2.0, and warns if there are any.
+- **One key per machine:** each machine has a name, its own key and an owner. It sees only its own
+  requests and has its own limits, and cards, lists and the audit log name it. The owner can't approve
+  the requests of their own machine, unless `--allow-self-approve` is set; every deny counts. The key
+  that you have now becomes the first machine. `--add-client`, `--rotate-client` and `--list-clients`
+  manage them.
+- **The page "Clients"** lists the machines, and any operator or admin can revoke one there. It is
+  locked out at once, its open requests end, and it can't be undone.
+- The steps are in `src/signer-server/README.md`. What the hosted signer still refuses: standing
+  grants, secret reveals, signed network reads and transfers.
+
+**The read lease, off until you turn it on for a server**
+
+- **A revoked machine stops reading.** A server that has `~/.sshgate-gate/lease.pub` runs an unsigned
+  read only with a lease from the signer, good for 15 minutes on one account of that server. The signer
+  hands leases out without a tap to every machine that it accepts. The programs ask for them by
+  themselves. On a hosted signer, the next lease that another machine uses there cuts the revoked one
+  off, mostly within a minute.
+- **"Stop reads" and "Allow reads"** in `/live` on a local signer.
+- **`sshgate servers lease on|off <server>`** switches it, and `sshgate lease <server> '<read>'` prints
+  a read with its lease for plain ssh.
+- **What it costs where it is on:** no reads while the signer is down, no read longer than 15 minutes,
+  and older clients can't read. Turning it off needs only your own SSH login:
+  `rm ~/.sshgate-gate/lease.pub`.
+- A read without a good lease, and one that its lease ended, exit 77. Both signers make a new key file,
+  `lease.key`: back it up with the signing key.
+- The steps are in `docs/install-step-by-step.md`, "Turn on the read lease"; the limits are T11 in
+  `docs/THREAT-MODEL.md`.
+
+**An agent with only `ssh`**
+
+- **`sshgate sign <server> --reason <text> '<command>' -- ssh <host>`** asks, waits, and starts ssh with
+  the signed line. Without a signature ssh never starts. `sshgate pickup <ticket>` goes on with a
+  request that was cut off, and `sshgate cancel <ticket>` takes it back.
+- **The signer's own MCP tools** `request_signature`, `pick_up_signature` and `cancel_request`: with
+  `sshgate-mcp --signer` on the machine of a local signer, and at `POST /mcp` of a hosted one.
+  `--add-client NAME --client-owner LOGIN --for-agent` makes a key that opens only `/mcp`.
+- **The card says** `Asked by an agent that sends the command itself.` The agent has 15 minutes to pick
+  the signature up. Then it runs once, within 60 s.
+- **Limits:** the server must be on the signer's list with the check on. No standing grant covers such a
+  request. One login has at most ten open or not picked up. A command or reason that seems to hold a
+  secret is refused.
+- **ssh must reach the gate.** An ssh that logs in with another key goes past it, and SSHGate can't see
+  that. The guide has the block for `~/.ssh/config` and the check: `ssh web-1` must answer `SSHGATE_OK`.
+- The steps are in `docs/install-step-by-step.md`, "An agent with only ssh" and "The signer's MCP"; the
+  limits are T12 in `docs/THREAT-MODEL.md`.
+
+**The AI check of a standing grant, and clearer AI advice.** Both are off until the signer has an AI
+provider.
+
+- **Instructions for a grant:** `request_grant` takes `instructions`, like
+  `Only restart or reload nginx and read its logs.` You approve them with the grant. An AI then looks at
+  each request under the grant before it is signed. Without instructions nothing is checked, and
+  the card says so.
+- **It can only stop a request.** A stopped one comes to you as a normal card that says why. The same
+  happens if the AI isn't sure, doesn't answer in 15 seconds, or answers in a form that the signer can't
+  use. Five stops end the grant, and so do 20 checks that couldn't be made.
+- **Cards with AI advice** say in plain words whether the reason matches the commands, and if not, which
+  command, which piece of it, and why.
+- **Less goes to the provider:** nothing for a request under a grant without instructions, and no value
+  that the card shows only because it looks like words.
+- **It is no wall:** an AI can be fooled. Approve a grant only if you would without the check. It works
+  only at the local Telegram signer. The steps are in `docs/install-step-by-step.md`, "A standing grant
+  that an AI checks"; the limits are T13 in `docs/THREAT-MODEL.md`.
+
+**New refusals that an agent can get**
+
+- Before anyone is asked: `gate_update_required`, `account_mismatch`, `server_not_enrolled`,
+  `server_name_mismatch`, `request_limit`, `request_secret`, `ai_check_unavailable`,
+  `read_lease_unavailable`.
+- After the approval: `signature_already_used` (the command may have run; never retry it blindly) and
+  `signer_key_not_accepted` (the server doesn't accept the signer's current key).
+- The gate says why an unsigned change was refused and how to ask for it.
 
 ### Changed
 
@@ -299,9 +263,17 @@ lines omit dates; tagged releases carry ISO dates.
 - Some reads no longer need approval: `curl -s -o /dev/null -w '%{http_code}'`,
   `git -C DIR status`, `kubectl -n NAME get`, `docker compose -f FILE ps`,
   `systemctl -n 50 status`, `uniq < FILE`.
+- **`sshgate-signer-server` without `--db`** uses the installer's database,
+  `/var/lib/sshgate-signer-server/state.db`. The default was
+  `/var/lib/signer-server/state.db`. If a database is still there, the program
+  refuses to run without `--db` and says which one to name.
+- **`sshgate add`** accepts more account names, such as `user@domain`, and refuses a staged signing
+  key that is not the one the signer uses.
 
 ### Fixed
 
+- **Permanent policies with a hosted signer** could not be used from the laptop: its local program
+  compared the server's policy key with a key of its own, and refused.
 - **Hosted signer:** a `/v1/sign` request, or a vote on one, that arrives while
   another audit line is being written waits for its turn, up to 5 s. It got a 500.
 - **Hosted pages:** buttons that don't apply, such as the admin's Cancel on an
@@ -314,10 +286,6 @@ lines omit dates; tagged releases carry ISO dates.
   stored requests, no longer slow down the other machines. With 5000 stored
   requests and one machine on 50 connections, another waited 3 to 5 s, or got
   `busy`; now it waits about 0.1 s.
-- **`sshgate-signer-server` without `--db`** uses the installer's database,
-  `/var/lib/sshgate-signer-server/state.db`. The default was
-  `/var/lib/signer-server/state.db`. If a database is still there, the program
-  refuses to run without `--db` and says which one to name.
 - **Servers with an SSH host certificate:** SSHGate now stores and compares the host key inside the certificate. Before, every connection after the first failed with `no authorities for hostname`.
 - **Changed host key:** the refusal now names both keys, the `known_hosts` file and the check that a person must make on the server's console before removing the old line.
 - **`sshgate add` with a host key outside `/etc/ssh`:** a signed-write add now stops before it changes the server if the gate could not find the server's host key, as every write would be refused; `--read-only` works as before.
@@ -327,42 +295,6 @@ lines omit dates; tagged releases carry ISO dates.
 - **When the card of `sshgate add` expires,** the command now points to `xfer-register`, whose card has the new transfer keys. `servers enroll` could show the old keys of a server that was revoked and added again.
 - **An async request that a person revokes before it starts** now ends as `canceled` (`approval_canceled`: nothing ran, ask the user). It ended as an error without a reason.
 - **A tap on a card from before a signer restart** now says what to do: send `/renotify` if the signer stopped while it sent the card, or send the request again if the card is closed. It said only `expired or already resolved`.
-
-### Upgrade & Compatibility
-
-- **v0.4 upgrade order (signer, clients, enroll, gates):**
-  1. Upgrade and restart `sshgate-signer-telegram` (or stop every old
-     `sshgate-signer-server` process first, back up its SQLite database for
-     Migrations 11–13, then upgrade and start it; after that, upgrade the
-     `sshgate-signer-telegram` of every machine that forwards to it).
-  2. Upgrade `sshgate-mcp`, `sshgate-executor` and `sshgate` together and
-     restart every MCP client. A v0.4 MCP refuses to submit against a v0.3
-     signer (fails closed with `invalid_request`; no fallback).
-  3. Check account names (`id -un` vs `servers.json`; a v0.4 gate refuses writes
-     if they differ or if sshd sets another `LOGNAME`) and run
-     `sshgate servers enroll` on **every machine and login** that uses the
-     signer so gate-update cards show the signer's names.
-  4. Update the gate on every signed-write server with `sshgate.update_gate`.
-     A v0.4 `sshgate-mcp` sends writes, reveals and transfers only to v0.4
-     gates, and a v0.4 gate refuses writes, reveals and transfers from older
-     clients (exit 65; plain reads, network reads, gate updates and revokes
-     still work). The gate committed in `dist/gate` is still v0.2.0 until v0.4
-     is released, so don't use this source tree on real servers before then.
-  5. Only then turn on the read lease, server by server, if you want it.
-  See `docs/install-step-by-step.md` §"Upgrading to v0.4: signer first".
-- **No signer downgrade while v0.4 records are live:** v0.3 signers cannot load
-  records carrying `pickup_seconds`, `minted_at`, `validity_cap_seconds`,
-  `revoked_at` on execution kinds, `mint_at_pickup`, `resolved_user` on a
-  standing grant, mint reason `revoked`, or server-list fields
-  (`enroll_servers`, `server_check`, `enrollment`). An older hosted binary
-  refuses a database migrated to Migrations 11–13 (roll back only by stopping
-  the service and restoring a pre-upgrade backup). A downgraded local signer
-  ignores `server-list.json` and stops checking server names until upgraded
-  again. It also drops the transfer keys that belong to an account at its next
-  save. A v0.4 gate refuses the commands and transfers of a v0.3 signer. So after
-  going back, send the older gate to every server with the older client's
-  `update_gate`, then run `sshgate xfer-rotate <alias>` for each server that sends
-  or receives files.
 
 ## [0.2.0] - 2026-12-19
 
