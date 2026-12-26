@@ -218,7 +218,10 @@ registry credentials.
    `src/signer-server/README.md`; complete its DNS/TLS, operator-factor, backup,
    and secure credential-distribution requirements; configure one approved
    laptop for the hosted backend; then approve and deny harmless writes through
-   the hosted UI and preserve the audit evidence. Until the hosted policy
+   the hosted UI and preserve the audit evidence. `TestHostedBrowserWalk`
+   (`docs/TESTING.md` §11) does the same on one machine, with a real browser
+   and a virtual passkey: run it first, so that only the real server, its
+   certificate and a real passkey are new. Until the hosted policy
    authority (see `docs/ROADMAP.md`) is complete, this row remains blocked
    rather than becoming an engineering exercise that silently substitutes for
    release readiness. The
