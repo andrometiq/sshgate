@@ -686,7 +686,7 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
 
     A v0.4 signer still signs ordinary writes, reveals and transfers as v1 when
     the requester asks for that (a draft without `mint_at_pickup`, or a legacy
-    socket request), because v0.3 clients and gates need it. A v0.4+ gate refuses
+    socket request), because older clients and gates need it. A v0.4+ gate refuses
     them with exit 65 before the ledger. **An account whose gate is older than
     v0.4 still runs them:** there an approval for `deploy` also runs as `root`, if
     both accounts trust the signer. Update the gate of every account.
