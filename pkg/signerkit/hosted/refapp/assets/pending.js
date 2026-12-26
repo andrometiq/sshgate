@@ -50,7 +50,7 @@ function resetDenyAll() {
 function renderDenyAllSnapshot(snap) {
   const summary = document.getElementById('deny-all-summary');
   const count = Array.isArray(snap.items) ? snap.items.length : 0;
-  if (summary) summary.textContent = 'Confirming will cancel ' + count + ' pending v2 approval' + (count === 1 ? '' : 's') + '.';
+  if (summary) summary.textContent = 'Confirming will cancel ' + count + ' pending request' + (count === 1 ? '' : 's') + '.';
   const warn = document.getElementById('deny-all-v1-warning');
   if (warn) {
     const v1 = Number.isInteger(snap.v1_pending_count) ? snap.v1_pending_count : 0;

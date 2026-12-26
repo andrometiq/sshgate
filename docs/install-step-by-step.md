@@ -1764,6 +1764,7 @@ You're not in the SSHGate repo root. `cd` to the directory containing
 **Every card says `AI advice: unavailable`.**
 The line below it says why. The signer's log says no more.
 
+- `no AI provider is set up`: the AI check is off. This is normal until you set a provider.
 - `assist failed`: the provider refused the call or can't be reached. Usually the key, the model's
   name or the URL is wrong.
 - `assist deadline`: the answer took too long. Use a quicker model, or raise `timeout_sec` if it

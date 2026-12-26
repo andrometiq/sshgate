@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/karthikeyan5/sshgate/pkg/signerkit"
+	"github.com/karthikeyan5/sshgate/pkg/signerkit/assist"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/lifecycle"
 	"github.com/karthikeyan5/sshgate/pkg/signerkit/store"
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
@@ -98,8 +99,8 @@ func TestNoProviderDoesNotDelayApproval(t *testing.T) {
 			t.Fatal(err)
 		}
 		if slot := row.Record.Header.Assist; slot != nil {
-			if slot.State != ap.AssistUnavailable || slot.Reason == ap.AssistDeadlineReason {
-				t.Fatalf("the advice is %s (%s), want unavailable before its deadline", slot.State, slot.Reason)
+			if slot.State != ap.AssistUnavailable || slot.Reason != assist.ReasonNoProvider {
+				t.Fatalf("the advice is %s (%s), want unavailable: %s", slot.State, slot.Reason, assist.ReasonNoProvider)
 			}
 			return
 		}

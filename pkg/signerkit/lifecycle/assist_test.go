@@ -191,7 +191,7 @@ func TestAssistBusyAndClosed(t *testing.T) {
 
 func TestAssistFailureRedactionAndDeadline(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"provider", "redaction", "late"} {
+	for _, kind := range []string{"provider", "redaction", "late", "none"} {
 		t.Run(kind, func(t *testing.T) {
 			e, clock, _, _ := engineFixture(t)
 			var calls atomic.Int32
@@ -204,9 +204,12 @@ func TestAssistFailureRedactionAndDeadline(t *testing.T) {
 				return ap.AssistResult{}, errors.New("private provider error")
 			}))
 			e.config.AssistInputBuilder = assistBuilder{fail: kind == "redaction"}
+			if kind == "none" {
+				e.config.Assessor = nil
+			}
 			submitGrant(t, e, 1, st.PrincipalA)
 			rec := awaitAssist(t, e, 1)
-			want := map[string]string{"provider": assist.ReasonFailed, "redaction": assist.ReasonRedaction, "late": assist.ReasonDeadline}[kind]
+			want := map[string]string{"provider": assist.ReasonFailed, "redaction": assist.ReasonRedaction, "late": assist.ReasonDeadline, "none": assist.ReasonNoProvider}[kind]
 			if rec.Header.Assist.State != ap.AssistUnavailable || rec.Header.Assist.Reason != want {
 				t.Fatalf("assist: %+v", rec.Header.Assist)
 			}

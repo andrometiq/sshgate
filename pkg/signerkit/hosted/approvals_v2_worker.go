@@ -661,8 +661,12 @@ func (e *ApprovalV2Engine) startAssist(key sqlitestore.V2Key, rec ap.R1) {
 		input = assist.Input{}
 	}
 	outcome := e.config.AssistPool.TrySubmit(e.assistContext, assessor, input, rec.Header.AssistDeadline, func(snapshot assist.Snapshot) {
-		if inputErr != nil && snapshot.Reason == assist.ReasonFailed {
-			snapshot.Reason = assist.ReasonRedaction
+		if snapshot.Reason == assist.ReasonFailed {
+			if inputErr != nil {
+				snapshot.Reason = assist.ReasonRedaction
+			} else if assessor == nil {
+				snapshot.Reason = assist.ReasonNoProvider
+			}
 		}
 		e.finishAssist(key, rec.Header.AssistDeadline, snapshot)
 	})

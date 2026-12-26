@@ -23,6 +23,8 @@ const (
 	ReasonRedaction = "redaction unavailable"
 	ReasonFailed    = "assist failed"
 	ReasonCanceled  = "assist canceled"
+	// ReasonNoProvider: this signer has no AI provider, so nothing went wrong.
+	ReasonNoProvider = "no AI provider is set up"
 	// ReasonUnusable: an answer came, but not in a usable form. The request's own
 	// text can cause that, so a check counts it as a stop.
 	ReasonUnusable = approvalplan.AssistUnusableReason

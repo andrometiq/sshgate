@@ -47,8 +47,12 @@ func (e *Engine) startAssistLocked(key string, rec ap.R1) (ap.R1, error) {
 		input = assist.Input{}
 	}
 	result := pool.TrySubmit(e.effectContext, assessor, input, rec.Header.AssistDeadline, func(snapshot assist.Snapshot) {
-		if inputErr != nil && snapshot.Reason == assist.ReasonFailed {
-			snapshot.Reason = assist.ReasonRedaction
+		if snapshot.Reason == assist.ReasonFailed {
+			if inputErr != nil {
+				snapshot.Reason = assist.ReasonRedaction
+			} else if assessor == nil {
+				snapshot.Reason = assist.ReasonNoProvider
+			}
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
