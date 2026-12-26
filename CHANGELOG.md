@@ -306,6 +306,14 @@ lines omit dates; tagged releases carry ISO dates.
   another audit line is being written waits for its turn, up to 5 s. It got a 500.
 - **Hosted pages:** buttons that don't apply, such as the admin's Cancel on an
   operator's page, are hidden. They showed, though the signer refused them.
+- **Hosted pages on a phone:** the request page no longer runs off the screen, where the
+  ends of the plan hash and of the host keys were lost. The result of a click stays in
+  view, and the code box goes when the request is decided.
+- **Hosted signer without an AI provider:** a new request can be approved at once. Approve
+  did nothing for its first 5 s, and then until the page was loaded again. While advice
+  is on its way, the page says so and refreshes itself.
+- **Hosted pages:** a passkey prompt that is closed, runs out of time or finds no passkey
+  is explained in plain words, and the audit page says when an approval was revoked.
 - **Hosted signer:** one damaged approval record no longer stops new requests, the
   expiry of the others, and the pages. It is skipped, logged once and counted (`damaged=` in
   the metrics line). Nothing can be approved or signed from it, and it still

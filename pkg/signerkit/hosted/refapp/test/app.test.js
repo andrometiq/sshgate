@@ -216,3 +216,24 @@ test('webauthnStepUp and webauthnRegister map creation/assertion buffers cleanly
   assert.equal(calls[2].body.challenge_id, 'reg-chal-1');
   assert.equal(calls[2].body.response.response.attestationObject, 'DA');
 });
+
+test('a passkey that was not used is told in words, not in those of the browser', async () => {
+  const options = {publicKey: {challenge: 'AA', rp: {}, user: {id: 'AA'}, allowCredentials: []}};
+  const answers = (begin, finish) => async (url) => {
+    const [status, data] = url.endsWith('/begin') ? begin : finish;
+    return {ok: status === 200, status, text: async () => JSON.stringify(data)};
+  };
+  const begun = [200, {challenge_id: 'c', options}];
+  const browser = (name) => {
+    const refuse = async () => { throw Object.assign(new Error('See: https://www.w3.org/TR/webauthn-2/'), {name}); };
+    return loadApp({PublicKeyCredential: function PublicKeyCredential() {}, navigator: {credentials: {get: refuse, create: refuse}}, fetch: answers(begun)});
+  };
+  for (const [name, text] of [['NotAllowedError', /^No passkey was used/], ['SecurityError', /own address/], ['OtherError', /w3\.org/]]) {
+    for (const ceremony of ['webauthnLogin', 'webauthnStepUp', 'webauthnRegister']) {
+      await assert.rejects(browser(name).__test[ceremony]('alice'), {message: text});
+    }
+  }
+  await assert.rejects(browser('InvalidStateError').__test.webauthnRegister(), {message: /already has a passkey/});
+  const nobody = loadApp({PublicKeyCredential: function PublicKeyCredential() {}, navigator: {credentials: {}}, fetch: answers([401, {error: 'unauthorized'}])});
+  await assert.rejects(nobody.__test.webauthnLogin('alice'), {message: 'No passkey sign-in for this name'});
+});

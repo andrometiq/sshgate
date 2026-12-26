@@ -26,7 +26,8 @@ async function page(script, data, search = '?h=HANDLE', liveData = null, storage
     removeItem: k => { store.delete(String(k)); },
     clear: () => { store.clear(); },
   };
-  const context = {URLSearchParams, console, sessionStorage, location: {search, pathname: '/' + script, href: ''}, document: {
+  const timers = [];
+  const context = {URLSearchParams, console, sessionStorage, setTimeout: f => timers.push(f), clearTimeout: id => { if (id) timers[id - 1] = null; }, location: {search, pathname: '/' + script, href: ''}, document: {
     getElementById(id) {
       if (!nodes.has(id)) {
         const node = new Node();
@@ -52,7 +53,7 @@ async function page(script, data, search = '?h=HANDLE', liveData = null, storage
   };
   vm.runInContext(fs.readFileSync(path.join(assets, script), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
-  return {context, nodes, gets, liveGets, posts, storage: store, run: code => vm.runInContext(code, context)};
+  return {context, nodes, gets, liveGets, posts, storage: store, timers, run: code => vm.runInContext(code, context)};
 }
 test('v2 detail renders stored review as text and votes with its challenge', async () => {
   const p = await page('request.js', detail());
@@ -71,6 +72,43 @@ test('preparing and absent challenges disable approval, including direct calls',
     await p.run("vote('approve')"); assert.equal(p.posts.length, 0);
     if (token) { await p.run("vote('deny')"); assert.equal(p.posts[0].body.challenge, 'deny-only'); }
   }
+});
+test('a page whose request is not ready says so and opens Approve by itself', async () => {
+  const early = detail({vote_challenge: {challenge: 'early', allowed_actions: ['deny']}});
+  const p = await page('request.js', early);
+  assert.equal(p.nodes.get('approve').disabled, true);
+  assert.match(p.nodes.get('status').textContent, /You can approve it in a few seconds/);
+  assert.equal(p.timers.filter(Boolean).length, 1);
+  p.context.getResult = ok(detail());
+  await p.timers.at(-1)();
+  assert.equal(p.nodes.get('approve').disabled, false);
+  assert.equal(p.nodes.get('status').textContent, '');
+  assert.equal(p.timers.filter(Boolean).length, 0);
+  // Your own machine, an admin's view and a decided request don't wait.
+  for (const extra of [{viewer_approval_ignored: true, vote_challenge: {challenge: 'x', allowed_actions: ['deny']}}, {vote_challenge: {challenge: 'x', allowed_actions: null}}, {approval_status: 'denied', vote_challenge: {challenge: 'x', allowed_actions: []}}]) {
+    assert.equal((await page('request.js', detail(extra))).timers.length, 0);
+  }
+});
+test('a deny that waits for its proof survives the reload of a page that was not ready', async () => {
+  const p = await page('request.js', detail({viewer_has_passkey: true, vote_challenge: {challenge: 'early', allowed_actions: ['deny']}}));
+  p.context.postResult = {ok: false, status: 401, data: {error: 'step-up required'}};
+  await p.run("vote('deny')");
+  assert.equal(p.nodes.get('step-up-passkey').disabled, false);
+  p.context.getResult = ok(detail({viewer_has_passkey: true}));
+  await p.timers.at(-1)();
+  assert.equal(p.nodes.get('step-up-passkey').disabled, false);
+  assert.match(p.nodes.get('status').textContent, /Step-up required/);
+});
+test('the step-up box goes with the decision', async () => {
+  const p = await page('request.js', detail());
+  p.context.postResult = {ok: false, status: 401, data: {error: 'step-up required'}};
+  await p.run("vote('approve')");
+  assert.equal(p.nodes.get('step-up').hidden, false);
+  p.context.postResult = ok({decision: 'approved'});
+  p.context.getResult = ok(detail({approval_status: 'approved'}));
+  p.nodes.get('step-up-code').value = '123456';
+  await p.run("vote('approve')");
+  assert.equal(p.nodes.get('step-up').hidden, true);
 });
 test('terminal states and pruned detail cannot vote', async () => {
   for (const status of ['approved', 'denied', 'expired', 'canceled', 'error']) {
@@ -1088,6 +1126,13 @@ test('an audit row says what an approved enrollment came to', async () => {
     const lines = a.nodes.get('list').children[0].children.map((n) => n.textContent);
     assert.equal(lines[2], want);
   }
+});
+test('an audit row says that an approval was revoked', async () => {
+  const row = {record_handle: 'HANDLE', client_id: 'laptop', sub_principal: '', decision: 'approved', assist_bound: {}, votes: []};
+  const a = await page('audit.js', {entries: [], v2_entries: [{...row, revoked_at: '2026-12-22T10:00:00Z'}, row]});
+  const [revoked, plain] = a.nodes.get('list').children.map((n) => n.textContent);
+  assert.match(revoked, /Revoked: /);
+  assert.doesNotMatch(plain, /Revoked/);
 });
 test('the closing comes after everything of the model, as text', async () => {
   const review = {requester: 'client', headlines: ['HEAD'], items: [], assist: {state: 'ready', summary: 'model summary', concerns: ['a concern'], effects: ['first effect', 'last effect: ENROLL 9 SERVERS']},
