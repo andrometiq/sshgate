@@ -136,8 +136,8 @@ func notification(rec ap.R1) Notification {
 		}
 	}
 	gen := rec.Header.RenotifyGen
-	if rec.Header.Assist != nil {
-		n.AssistState, n.Revision = rec.Header.Assist.State, 1
+	if slot := rec.Header.Assist; slot != nil {
+		n.AssistState, n.AssistReason, n.Revision = slot.State, slot.Reason, 1
 	}
 	if bursts := rec.Payload.Bursts; len(bursts) != 0 {
 		n.PartMessageIDs = bursts[len(bursts)-1].PartMsgIDs

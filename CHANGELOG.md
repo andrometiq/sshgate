@@ -284,6 +284,8 @@ provider.
 - **Hosted signer without an AI provider:** a new request can be approved at once. Approve
   did nothing for its first 5 s, and then until the page was loaded again. While advice
   is on its way, the page says so and refreshes itself.
+- **A card without AI advice says why.** The line was empty on Telegram. Without an AI provider it
+  now says so, in place of `assist failed`.
 - **Hosted pages:** a passkey prompt that is closed, runs out of time or finds no passkey
   is explained in plain words, and the audit page says when an approval was revoked.
 - **Hosted signer:** one damaged approval record no longer stops new requests, the

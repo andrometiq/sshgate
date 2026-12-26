@@ -131,7 +131,7 @@ func TestNotifierBurstCommitAndLatestAssist(t *testing.T) {
 			if rec.Payload.Bursts[0].Outcome != ap.OutcomeSent || len(rec.Payload.CardEntries) != 1 {
 				t.Error("card preceded commits")
 			}
-			if v.Revision != 1 || v.AssistState != ap.AssistUnavailable || !reflect.DeepEqual(v.PartMessageIDs, []int64{10, 11}) {
+			if v.Revision != 1 || v.AssistState != ap.AssistUnavailable || v.AssistReason != "test" || !reflect.DeepEqual(v.PartMessageIDs, []int64{10, 11}) {
 				t.Error("card used stale snapshot")
 			}
 			cards <- v

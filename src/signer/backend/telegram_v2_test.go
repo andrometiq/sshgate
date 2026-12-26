@@ -95,12 +95,12 @@ func notificationFixture(t *testing.T, revision int) lifecycle.Notification {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := ap.AssistPreparing
+	state, reason := ap.AssistPreparing, ""
 	if revision == 1 {
-		state = ap.AssistUnavailable
+		state, reason = ap.AssistUnavailable, "assist deadline"
 	}
 	handle := ap.CardHandleFor(ap.RecordKey(st.PrincipalA, st.ID(1)), 0)
-	return lifecycle.Notification{Snapshot: raw, Handle: handle, PartsHandle: handle, Challenge: "0123456789abcdef", AssistState: state, Revision: revision}
+	return lifecycle.Notification{Snapshot: raw, Handle: handle, PartsHandle: handle, Challenge: "0123456789abcdef", AssistState: state, AssistReason: reason, Revision: revision}
 }
 func TestApprovalNotifierPartsAndCard(t *testing.T) {
 	t.Parallel()
@@ -149,6 +149,9 @@ func TestApprovalNotifierPartsAndCard(t *testing.T) {
 			}
 			if card.form.Get("text") != want {
 				t.Fatal("card differs from renderer")
+			}
+			if n.AssistReason != "" && !strings.Contains(want, "Reason:\n"+ar.QuotePrefix+n.AssistReason) {
+				t.Fatalf("the card doesn't say why there is no advice: %s", want)
 			}
 			keyboard := card.form.Get("reply_markup")
 			if !strings.Contains(keyboard, "v:d:"+n.Handle+":"+n.Challenge) || strings.Contains(keyboard, "v:a:") != (revision == 1) {

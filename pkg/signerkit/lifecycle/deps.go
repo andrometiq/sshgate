@@ -64,6 +64,7 @@ type Notification struct {
 	Snapshot       []byte
 	Assist         *approvalplan.AssistResult
 	AssistState    approvalplan.AssistState
+	AssistReason   string // Why the advice is unavailable.
 	Revision       int
 	Handle         string
 	PartsHandle    string // First card handle printed on this generation's review parts.
