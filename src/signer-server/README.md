@@ -35,7 +35,17 @@ To create an admin account at install time as well, see [Add an admin](#add-an-a
 
 The installer creates an unprivileged service account, a private SQLite database, a 0600 bearer token for the first machine, a 0600 Ed25519 signing key, the initial TOTP operators and the optional admin, and a hardened systemd unit with the approval UI enabled. With self-approval disabled (the default), the requester and at least one other operator are required for a one-approval policy. Each new operator's TOTP URI and secret are written once to a 0600 `bootstrap-<operator>.txt` artifact under the state directory. Read it directly into the operator's authenticator, then securely remove it; never copy it to shell history, chat, or source control.
 
-The installer deliberately does not configure TLS. Route the exact `SIGNER_SERVER_RP_ORIGIN` to `127.0.0.1:8443`, then open that origin in a browser and sign in with the bootstrapped TOTP code. Then register a passkey on the page "Passkeys" and use it from there on.
+The installer deliberately does not configure TLS. Route the exact `SIGNER_SERVER_RP_ORIGIN` to `127.0.0.1:8443`. With Caddy, which also gets the certificate, this is the whole `/etc/caddy/Caddyfile`:
+
+```caddyfile
+signer.example.com {
+	reverse_proxy 127.0.0.1:8443
+}
+```
+
+Another proxy must also let a request wait 60 seconds, and must set `X-Forwarded-For` itself instead of passing on what the client sent.
+
+Then open that origin in a browser and sign in with the bootstrapped TOTP code. Then register a passkey on the page "Passkeys" and use it from there on.
 
 Important generated files:
 
