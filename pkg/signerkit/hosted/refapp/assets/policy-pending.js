@@ -4,6 +4,10 @@ async function loadPolicyPending() {
   setStatus('Loading…', '');
   const result = await apiGet('/ui/policy/pending', {keep401: true});
   if (result.status === 401) { gotoLogin(); return; }
+  if (result.status === 404) {
+    setStatus('This signer has no permanent policies: they are not set up here.', '');
+    return;
+  }
   if (!result.ok || !result.data) {
     setStatus('Could not load the bounded policy queue.', 'error');
     return;

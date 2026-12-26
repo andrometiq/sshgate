@@ -39,6 +39,8 @@ body {
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   line-height: 1.5;
+  /* Hashes and host keys must not run off a small screen. */
+  overflow-wrap: anywhere;
 }
 header {
   display: flex;
@@ -127,8 +129,12 @@ button.primary { background: var(--accent); color: var(--accent-text); border-co
 button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.25rem; }
+.actions + .sub, .sub button { margin-top: .6rem; }
+#deny-all-actions { margin-bottom: 1rem; }
 .divider { margin: 1.5rem 0; border: 0; border-top: 1px solid var(--border); }
 .status { min-height: 1.2em; margin: .75rem 0; font-size: .9rem; }
+/* What a click came to stays in view, also when the button is far down. */
+main > #status:not(:empty) { position: sticky; top: 0; z-index: 1; padding: .4rem 0; background: var(--bg); }
 .status.error { color: var(--danger); }
 .status.ok { color: var(--ok); }
 .empty { padding: 2rem 0; color: var(--muted); text-align: center; }

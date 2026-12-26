@@ -746,6 +746,18 @@ with unprivileged user namespaces:
 go test -tags=integration -race -count=1 -v ./tests/integration -run 'TestServerList|TestServersEnroll|TestServersLease|TestAdd|TestReadLease|TestAsk|TestAICheck'
 ```
 
+The pages of the hosted signer have a test in a real browser,
+`hosted_browser_linux_test.go`: sign-in with a code and with a passkey, enrolling a
+server, approve, deny, deny all, revoke, two approvals, and the sign-ins and requests
+that must fail. It fails on a browser error, a CSP violation, or a page that is wider
+than a phone. It needs Chromium, Docker and about seven minutes, so it runs only when
+asked for, and no CI job runs it. Run it before a release and after a change to
+`pkg/signerkit/hosted/refapp`:
+
+```sh
+SSHGATE_BROWSER=1 go test -tags=integration -count=1 -timeout 20m -v ./tests/integration -run TestHostedBrowser
+```
+
 The full list of make targets is the table in §0.
 
 ---

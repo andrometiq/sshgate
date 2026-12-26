@@ -283,9 +283,11 @@ func (s *Server) StartApprovals(database *sqlitestore.DB, core *signerkit.Servic
 		Settings:    approvalplan.Settings{Hosted: true, Retention: c.Retention, MaxAge: c.MaxAge, ReportHorizon: c.ReportHorizon},
 		MaxFullRows: c.MaxFullRows, MaxRows: c.MaxRows,
 	}
+	// Without a provider the pool answers at once. Without the pool, nobody could
+	// approve a request before the advice's deadline.
+	config.AssistPool = assist.NewPool(4, assist.Timers{})
 	if c.Assist != nil {
 		config.Assessor = c.Assist
-		config.AssistPool = assist.NewPool(4, assist.Timers{})
 	}
 	engine, err := NewApprovalV2Engine(config)
 	if err == nil {
@@ -299,9 +301,7 @@ func (s *Server) StartApprovals(database *sqlitestore.DB, core *signerkit.Servic
 		if engine != nil {
 			engine.assistCancel()
 		}
-		if config.AssistPool != nil {
-			config.AssistPool.Close()
-		}
+		config.AssistPool.Close()
 		return err
 	}
 	s.LegacyPendingTTL = c.LegacyTTL

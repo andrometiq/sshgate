@@ -554,6 +554,15 @@ func TestHostedRevokeAuthorizationOriginAndEffects(t *testing.T) {
 			if w.Code != http.StatusOK {
 				t.Fatalf("revoke %d by %s: %d %s", id, revoker, w.Code, w.Body)
 			}
+			var listed []uiV2AuditEntry
+			if err := json.Unmarshal(listJSON(t, f.s, "/ui/audit")["v2_entries"], &listed); err != nil || len(listed) != id {
+				t.Fatalf("audit page: %d rows, %v", len(listed), err)
+			}
+			for _, entry := range listed {
+				if entry.RevokedAt == nil {
+					t.Fatalf("the audit page does not say that %s was revoked", entry.RecordHandle)
+				}
+			}
 			var resp revokeV2Response
 			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 				t.Fatal(err)

@@ -46,6 +46,23 @@ under `fixtures/keys/` and are unaffected.
   `docker-compose`, and skipping the suite when neither is available). The
   manual commands above remain useful for debugging a hung container.
 
+## The hosted signer in a browser
+
+`hosted_browser_linux_test.go` walks through the pages of the hosted signer as its
+operators do, in a real headless Chromium with a virtual passkey: the built server with
+the flags of its systemd unit, a TLS proxy, a laptop in hosted mode, and the container
+above as the server. `browser_linux_test.go` drives the browser over a pipe, with the
+standard library alone.
+
+```sh
+SSHGATE_BROWSER=1 go test -tags=integration -count=1 -timeout 20m -v ./tests/integration -run TestHostedBrowser
+```
+
+It is skipped without `SSHGATE_BROWSER=1`, and where there is no Chromium
+(`SSHGATE_CHROMIUM` names one that is not in `PATH`). `SSHGATE_BROWSER_SHOTS` names a
+folder for pictures of every page, in the size of a desktop and of a phone.
+`TestHostedBrowserExpiredRequest` waits five minutes for a request to end.
+
 ## The fleet, without Docker
 
 The tests of the server list (`serverlist_linux_test.go`, `servers_command_linux_test.go`),

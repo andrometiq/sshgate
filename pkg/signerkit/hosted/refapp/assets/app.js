@@ -147,6 +147,21 @@ function renderTally(tally, showVoters) {
   return wrapper;
 }
 
+// passkeyPrompt waits for the browser's passkey prompt. The browser's own words
+// for a closed prompt say nothing to the person, and it doesn't tell why.
+async function passkeyPrompt(prompt) {
+  try {
+    return await prompt;
+  } catch (error) {
+    const texts = {
+      NotAllowedError: 'No passkey was used: the prompt was closed or ran out of time, or this device has no passkey for this account',
+      InvalidStateError: 'This device already has a passkey for this account',
+      SecurityError: 'Passkeys work only at the signer\'s own address: check the address bar',
+    };
+    throw (error && texts[error.name] ? new Error(texts[error.name]) : error);
+  }
+}
+
 async function webauthnAssert(source) {
   const publicKey = {
     challenge: b64urlToBuf(source.challenge),
@@ -161,7 +176,7 @@ async function webauthnAssert(source) {
       transports: credential.transports,
     }));
   }
-  const assertion = await navigator.credentials.get({publicKey});
+  const assertion = await passkeyPrompt(navigator.credentials.get({publicKey}));
   return {
     id: assertion.id,
     rawId: bufToB64url(assertion.rawId),
@@ -181,6 +196,7 @@ async function webauthnLogin(username) {
     throw new Error('this browser does not support passkeys');
   }
   const begin = await apiPost('/auth/webauthn/login/begin', {username}, {keep401: true});
+  if (begin.status === 401) throw new Error('No passkey sign-in for this name');
   if (!begin.ok || !begin.data || !begin.data.options) {
     throw new Error((begin.data && begin.data.error) || 'could not start passkey sign-in');
   }
@@ -190,6 +206,7 @@ async function webauthnLogin(username) {
     challenge_id: begin.data.challenge_id,
     response: credential,
   }, {keep401: true});
+  if (finish.status === 401) throw new Error('The signer did not accept this passkey');
   if (!finish.ok) throw new Error((finish.data && finish.data.error) || 'passkey sign-in failed');
 }
 
@@ -247,7 +264,7 @@ async function webauthnRegister(stepUpPayload) {
       transports: credential.transports,
     }));
   }
-  const created = await navigator.credentials.create({publicKey});
+  const created = await passkeyPrompt(navigator.credentials.create({publicKey}));
   const credential = {
     id: created.id,
     rawId: bufToB64url(created.rawId),

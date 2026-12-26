@@ -18,6 +18,7 @@ let pendingStepUpAction = null;
 let pickupSeconds = 0;
 let outcome = '';
 let maxStepTTL = 0;
+let preparing = null; // the timer of a page whose request can't be approved yet
 const validityCapStorageKey = isV2 && requestID ? 'sshgate:validity-cap:' + requestID : '';
 document.getElementById('request-id').textContent = requestID ? 'Request ' + neutralize(requestID) : 'No request id given';
 
@@ -79,6 +80,7 @@ function updateVoteControls() {
   document.getElementById('approve').disabled = disabled || displayFailed || approvalIgnored || !actions.includes('approve');
   document.getElementById('deny').disabled = disabled || !actions.includes('deny');
   document.getElementById('actions').hidden = resolved || voted;
+  if (resolved || (voted && !canCancel)) document.getElementById('step-up').hidden = true;
   const ownMachine = document.getElementById('own-machine');
   ownMachine.hidden = resolved || voted || !approvalIgnored;
   ownMachine.textContent = ownMachine.hidden ? '' : 'This is your own machine. Another operator must approve; you can deny.';
@@ -98,6 +100,7 @@ function updateVoteControls() {
 }
 
 async function load() {
+  clearTimeout(preparing);
   voteChallenge = null;
   approvalIgnored = false;
   canCancel = false;
@@ -148,9 +151,32 @@ async function load() {
   if (resolved || voted) clearSavedValidityCap();
   populateValidityCap(!resolved && !voted);
   updateVoteControls();
+  const allowed = voteChallenge && voteChallenge.allowed_actions || []; // null for an admin
   if (isV2 && request.enrollment) setEnrollmentStatus(request.enrollment);
   else if (resolved) setStatus('This request is already ' + neutralize(request.terminal_reason || request.approval_status || request.status) + '.', '');
   else if (voted) setStatus(request.viewer_vote ? 'Your ' + neutralize(request.viewer_vote) + ' vote is recorded.' : 'Your vote is recorded.', '');
+  else if (isV2 && !approvalIgnored && allowed.includes('deny') && !allowed.includes('approve')) {
+    // The AI advice is still on its way: Deny only, for a few seconds.
+    setStatus('The signer still prepares this request. You can approve it in a few seconds.', '');
+    preparing = setTimeout(reloadPrepared, 1000);
+  }
+}
+
+async function reloadPrepared() {
+  if (submitting) return; // a vote loads the page again itself
+  const asked = pendingStepUpAction; // a Deny that waits for its proof goes on
+  setStatus('', '');
+  await load();
+  if (!asked || resolved || voted || !voteChallenge) return;
+  pendingStepUpAction = asked;
+  updateVoteControls();
+  askForStepUp();
+}
+
+function askForStepUp() {
+  setStatus(viewerHasPasskey
+    ? 'Step-up required: enter your 6-digit code or verify with a passkey, then submit again.'
+    : 'Step-up required: enter your 6-digit code and submit again.', 'error');
 }
 
 function setEnrollmentStatus(outcome) {
@@ -186,9 +212,7 @@ async function vote(decision, stepUpWebAuthn) {
     if (result.status === 401 && result.data && result.data.error === 'step-up required') {
       pendingStepUpAction = {kind: 'vote', decision};
       document.getElementById('step-up').hidden = false;
-      setStatus(viewerHasPasskey
-        ? 'Step-up required: enter your 6-digit code or verify with a passkey, then submit again.'
-        : 'Step-up required: enter your 6-digit code and submit again.', 'error');
+      askForStepUp();
       return;
     }
     if (result.status === 401) { gotoLogin(); return; }

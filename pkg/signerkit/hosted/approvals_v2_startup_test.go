@@ -76,6 +76,37 @@ func TestOrdinaryProductionWiring(t *testing.T) {
 	}
 }
 
+// Without an AI provider a person can approve at once, not only when the advice
+// would have been late.
+func TestNoProviderDoesNotDelayApproval(t *testing.T) {
+	t.Parallel()
+	_, db, _ := approvalEngineFixture(t, false)
+	s := NewServer("secret", db, log.New(io.Discard, "", 0))
+	s.MachineClientID = "client"
+	c := OrdinaryConfig{Validity: 6 * time.Hour, Retention: 48 * time.Hour, ReportHorizon: time.Hour, LegacyTTL: time.Hour, AssistTimeout: 5 * time.Second, MaxFullRows: 8, MaxRows: 20}
+	if err := s.StartApprovals(db, nil, signerkit.NewAppendOnlySink(io.Discard), c); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	response := approvalHTTPRequest(s, http.MethodPost, aw.HostedRoot, approvalHTTPBody(t, aw.HostedSubmitBody{ApprovalProto: 1, Draft: approvalDraftAt(987, time.Now().UTC())}))
+	if response.Code != 200 && response.Code != 202 {
+		t.Fatalf("submit: %d %s", response.Code, response.Body.String())
+	}
+	for {
+		row, err := db.ReadV2(context.Background(), approvalKey(987))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slot := row.Record.Header.Assist; slot != nil {
+			if slot.State != ap.AssistUnavailable || slot.Reason == ap.AssistDeadlineReason {
+				t.Fatalf("the advice is %s (%s), want unavailable before its deadline", slot.State, slot.Reason)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestProcessDiagnosticDrainDeadline(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})

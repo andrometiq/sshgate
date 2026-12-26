@@ -35,7 +35,17 @@ To create an admin account at install time as well, see [Add an admin](#add-an-a
 
 The installer creates an unprivileged service account, a private SQLite database, a 0600 bearer token for the first machine, a 0600 Ed25519 signing key, the initial TOTP operators and the optional admin, and a hardened systemd unit with the approval UI enabled. With self-approval disabled (the default), the requester and at least one other operator are required for a one-approval policy. Each new operator's TOTP URI and secret are written once to a 0600 `bootstrap-<operator>.txt` artifact under the state directory. Read it directly into the operator's authenticator, then securely remove it; never copy it to shell history, chat, or source control.
 
-The installer deliberately does not configure TLS. Route the exact `SIGNER_SERVER_RP_ORIGIN` to `127.0.0.1:8443`, then open that origin in a browser and sign in with the bootstrapped TOTP code.
+The installer deliberately does not configure TLS. Route the exact `SIGNER_SERVER_RP_ORIGIN` to `127.0.0.1:8443`. With Caddy, which also gets the certificate, this is the whole `/etc/caddy/Caddyfile`:
+
+```caddyfile
+signer.example.com {
+	reverse_proxy 127.0.0.1:8443
+}
+```
+
+Another proxy must also let a request wait 60 seconds, and must set `X-Forwarded-For` itself instead of passing on what the client sent.
+
+Then open that origin in a browser and sign in with the bootstrapped TOTP code. Then register a passkey on the page "Passkeys" and use it from there on.
 
 Important generated files:
 
@@ -131,7 +141,7 @@ Factor changes after bootstrap require an authenticated session plus a fresh cur
 
 Each account has two buckets of ten wrong TOTP codes, and each bucket gets one try back every 2.4 hours. `signin` covers code sign-in (`/auth/login`, `/auth/totp/verify`); `session` covers every code a signed-in person enters (approve, deny, cancel, revoke, policy votes, factor changes, passkey registration). A wrong code spends a try; a right code spends none. An empty bucket refuses every code for that account and purpose, right or wrong, with 429 and a `Retry-After`, until a try returns. The buckets are in the database, so a restart does not reset them. Each counted wrong code logs one line (`auth: totp wrong code account="<id>" class=<bucket> count=<n>/10 ip=<address> path="<route>" server_time=<time>`), with `locked_until=` on the code that empties the bucket.
 
-The reference UI has no control to register a passkey in this release, so nobody escapes a sign-in lock except through `--clear-totp-lock`. Anyone who knows an account name can keep it from signing in by code with ten requests a day; a person already signed in keeps approving, denying and cancelling until the session ends. A flood of about 2,048 sign-in requests a minute, each from its own address, blocks new sign-ins for everyone while it lasts; it does not reach people already signed in, whose step-ups are limited per account. To end a lock, run as the service account:
+A sign-in lock stops only the codes: whoever has registered a passkey on the page "Passkeys" (`/account.html`) still signs in with it. Without one, only `--clear-totp-lock` helps. Anyone who knows an account name can keep it from signing in by code with ten requests a day; a person already signed in keeps approving, denying and cancelling until the session ends. A flood of about 2,048 sign-in requests a minute, each from its own address, blocks new sign-ins for everyone while it lasts; it does not reach people already signed in, whose step-ups are limited per account. To end a lock, run as the service account:
 
 ```bash
 sudo -u sshgate-signer-server \
@@ -329,7 +339,7 @@ fingerprint, validity, tally, voters, and final audit rows.
 - `SIGNER_SERVER_REQUIRED_APPROVALS` sets the positive N copied into each new request. The installer rejects a fresh roster that cannot satisfy N after self-approval policy is applied. There is no operator-facing policy-management screen yet.
 - Machines share the limits on stored rows: each gets an equal part of `--approval-max-full-rows` and `--approval-max-rows`. The permanent-policy plane serves only the first machine.
 - Hosted standing grants, secret reveal, signed network reads (`run` with `network=true`), box-to-box transfer, and transfer-key registration fail closed; use the local Telegram signer for those features. In practice the agent's `request_grant`, `transfer`, `run` with `reveal=true`, and signed `run` with `network=true` are refused under the hosted backend, and so is `sshgate xfer-register`.
-- WebAuthn registration is supported by the authenticated API, while the minimal reference UI focuses on login and approval. TOTP bootstrap is the complete default path.
+- An account starts with a TOTP code. Each person adds passkeys on the page "Passkeys" and then signs in and confirms with them; votes on permanent policies always take a code. A passkey belongs to `--rp-id`: under another domain, everybody registers again.
 - `/healthz` is liveness, not dependency readiness; production monitoring should also exercise an authenticated workflow.
 
 The embeddable implementation lives under `pkg/signerkit` and `pkg/signerkit/hosted`; this binary is the reference deployment surface over the same signing core used by the local signer.
