@@ -3,7 +3,7 @@
   "name": "io.github.andrometiq/sshgate",
   "description": "SSHGate MCP client half; reads free, writes need approval. Needs signer daemon + gate (INSTALL.md).",
   "title": "SSHGate",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "websiteUrl": "https://github.com/andrometiq/sshgate",
   "repository": {
     "url": "https://github.com/andrometiq/sshgate",
@@ -12,8 +12,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/andrometiq/sshgate/releases/download/v0.2.0/sshgate-mcp.mcpb",
-      "version": "0.2.0",
+      "identifier": "https://github.com/andrometiq/sshgate/releases/download/v0.4.0/sshgate-mcp.mcpb",
+      "version": "0.4.0",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
