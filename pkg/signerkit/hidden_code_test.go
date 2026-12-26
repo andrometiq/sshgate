@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
+	st "github.com/karthikeyan5/sshgate/src/approvalplan/statetest"
 	"github.com/karthikeyan5/sshgate/src/approvalreview"
+	aw "github.com/karthikeyan5/sshgate/src/approvalwire"
 	"github.com/karthikeyan5/sshgate/src/redact"
 	redactrules "github.com/karthikeyan5/sshgate/src/redact/rules"
 )
@@ -57,5 +59,29 @@ func TestLocalSignerRefusesHiddenCode(t *testing.T) {
 		if _, err := approvalreview.PackParts(view, "k7m2q3x4c5v6"); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// The answer on the socket names the command, not only the code.
+func TestLocalAnswerNamesHiddenCode(t *testing.T) {
+	t.Parallel()
+	h := newApprovalDispatchHarness(t, true)
+	h.service.daemon.RedactRules = redactrules.Combined()
+	draft := approvalDispatchDraft(st.ID(2), ap.CoordinatorExecutor, st.T0, st.Write(`APP_TOKEN="$(reboot)" true`, 60))
+	frame := h.socket(t, approvalRequestFrame(t, aw.SubmitRequest{ApprovalProto: 1, Kind: aw.KindSubmit, Draft: draft}), nil)
+	response := approvalResponse(t, aw.KindSubmit, frame, ap.CodeRequestUnrenderable)
+	if !strings.Contains(response.Error.Message, "steps[0].exact_command") {
+		t.Fatalf("the agent reads %q", response.Error.Message)
+	}
+}
+
+// The wire takes the longest refusal: the end of the longest command, in the
+// last place of a grant.
+func TestLongestHiddenCodeAnswerFits(t *testing.T) {
+	t.Parallel()
+	err := &redact.HiddenCodeError{Start: 4090, End: 4096, Field: "exact_allowed_commands[31]"}
+	message := RefusalMessage(ap.CodeRequestUnrenderable, err)
+	if _, err := aw.MarshalLocalResponse(aw.KindSubmit, aw.ErrorResponse(ap.CodeRequestUnrenderable, message)); err != nil || !strings.Contains(message, "bytes 4090 to 4096 of exact_allowed_commands[31] ") {
+		t.Fatalf("%d bytes: %q: %v", len(message), message, err)
 	}
 }

@@ -1048,6 +1048,10 @@ flock "$LOCK" go test -count=1 -overlay "$M/overlay.json" -run 'TestTheGuard' ./
   files that are in the test binary, so anything else stays a recorded overlay
   run. A lane proves its rules with recorded overlay runs; the durable srcmut
   set is added when the lane merges.
+- `scripts/srcmut/sets/v04-hidden-code.json` holds the mutants of what a display may hide of a
+  command or a path (`SRCMUT=P-HID`). The commands are in `src/redact/testdata/commands.json`,
+  for the tests of every card; `TestHiddenValueNeverRuns` runs random accepted commands in a
+  real shell and checks that no hidden word of them ran as a program.
 - The kernel jail has its own mutation harness (§12.3).
 
 ### 13.4 The lane rhythm: one commit, then stop
