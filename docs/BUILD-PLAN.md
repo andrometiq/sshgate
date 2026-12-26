@@ -39,93 +39,44 @@ counts as done. Anyone picking up the repository, a developer or a coding agent,
 
 ## Current state
 
-### Release v0.4, slice 1: Signer live control — status 2026-12-22
+### Release v0.4.0
 
-Implemented on `feat/v0.4-signer-live-control` per [`docs/plans/v0.4/signer-live-control-plan.md`](plans/v0.4/signer-live-control-plan.md) (steps **S1–S12 `done`**):
-- **Sign at pickup (SLC-1–SLC-4, SLC-7):** `jobplan` sets `mint_at_pickup` on execution-applicable drafts (`plan_hash`-bound); signers enforce a 60 s pickup window (`pickup_seconds: 60`), mint at first Claim (`minted_at` / `ClaimAnswer.signed_at`), and bound hosted pre-mints to `[trunc(now) − 5 s, now + 5 s]` (re-mint once, then `busy`). Legacy v0.3 clients stay byte-identical.
-- **Shorter validity caps (SLC-5):** approver preset caps (`{15, 30, 60, 120}` s for pickup execution kinds; `{900, 3600, 14400}` s for grants on Telegram), deciding-quorum minimum, `Held` nominal `effTTL`, Telegram `v:a0`–`v:a3` cap rows, and hosted `request.html` "Valid for" select.
-- **List live and instant revoke (SLC-6, SLC-9, SLC-10):** pure `approvalplan.LiveEntry` after in-memory `Clock`, Telegram `/live` (multi-use per-item `v:k` revoke snapshot) and `/revoke`, hosted SQLite Migration 11 (`idx_approvals_v2_live`), `GET /ui/live`, and `POST /ui/v2/request/{handle}/revoke` (in-transaction fail-closed role check + Cancel's `--require-step-up` and 5-minute grace).
-- **Phase-end gates & docs (S12):** durable Go mutation set `scripts/srcmut/sets/v04-slc.json`, signer-first v0.4 upgrade guide in `docs/install-step-by-step.md`, updated threat model, architecture, hosted README, `CHANGELOG.md`, and `AGENTS.md`. Signers upgrade before clients; no signer downgrade while v0.4 records are live.
-- **Release sequencing (R3):** **slice 1 is not tagged alone** — v0.4 envelope v2 keys off slice 1's `mint_at_pickup` without adding a new draft field (`docs/plans/v0.4/gate-nonces-keyset-plan.md` §9 R3), so slice 1 ships together with slice 2.
+The current release. It follows v0.2.0 directly: no v0.3 was released, and the work planned for it
+is in v0.4.0. What it holds, in the order in which it was built; each plan has the steps, the
+rulings and the proofs. What users see is in [CHANGELOG.md](../CHANGELOG.md).
 
-### Release v0.4, slice 2: Gate nonce ledger, versioned key set, signing contexts
+| Part | What it does | Plan |
+|---|---|---|
+| Hosted signer (Tier 3) | Policy authority, passkeys in the page and as a step-up, "Deny all" for admins, an end-to-end test of the real programs in CI | [`v0.3/tier3-release-plan.md`](plans/v0.3/tier3-release-plan.md) |
+| Live control | Signatures made at pick-up, shorter validity, a list of what is live, revoke | [`v0.4/signer-live-control-plan.md`](plans/v0.4/signer-live-control-plan.md) |
+| Single-use signatures | The gate's nonce ledger, the versioned key set, signatures bound to their purpose | [`v0.4/gate-nonces-keyset-plan.md`](plans/v0.4/gate-nonces-keyset-plan.md) |
+| Key rotation | `sshgate keyset`, `--rotate-key`, approvals bound to one account | [`v0.4/key-rotation-plan.md`](plans/v0.4/key-rotation-plan.md) |
+| One key per machine | Name, key and owner of each machine at the hosted signer | [`v0.4/machine-credential-spec.md`](plans/v0.4/machine-credential-spec.md) |
+| The signer's server list | `sshgate servers enroll`, the signer's own names on every card | [`v0.4/server-list-plan.md`](plans/v0.4/server-list-plan.md) |
+| The read lease | A revoked machine stops reading; off until turned on for a server | [`v0.4/read-lease-spec.md`](plans/v0.4/read-lease-spec.md) |
+| An agent asks the signer | `sshgate sign`, `sshgate-mcp --signer`, `/mcp` of the hosted signer. It only signs, so it is not work item 4 | [`v0.4/request-spec.md`](plans/v0.4/request-spec.md) |
+| The AI check of a grant | An AI can stop a write under a standing grant with instructions | [`v0.4/ai-check-spec.md`](plans/v0.4/ai-check-spec.md) |
 
-Status 2026-12-22: steps **G1–G12 `done`**, not released; **G13** (the gate release cut) is open. Branch `feat/v0.4-gate-nonces` (stacked on slice 1), tracked in [`docs/plans/v0.4/gate-nonces-keyset-plan.md`](plans/v0.4/gate-nonces-keyset-plan.md) (steps **G1–G13**):
-- **Single-use signatures (B2):** preallocated home slot file (`nonces.ledger`, created early on exit 0) plus `/tmp/.sshgate-ledger-<uid>` fallback, boot/damage/header floors, and post-record expiry re-check. Every admitted v1 and v2 signature runs at most once; full, read-only, or damaged ledgers never lock the operator out and floors heal within 330 s.
-- **Versioned key set (C1/C2):** `gate.pub` supports 1–4 keys (`sign` and reserved `lease` roles) with derived `kid` and monotonic `seq`, updated via `SSHGATE_KEYSET` under `gate.pub.lock` (requiring both authority and possession signatures), probed by `SSHGATE_KEYSET_STATUS`, advertised by `SSHGATE_JAIL`'s `sig_v2: true`, and protected against in-band downgrade by `SSHGATE_GATE_CAPS{keyset1}`.
-- **Domain-separated signing contexts:** envelope v2 signs over `domain(context) ‖ payload` (`exec`, `admin`, `xfer`, `keyset`, reserved `lease`/`manifest`). Pickup exec/xfer steps emit v2; admin verbs (`SSHGATE_UPDATE`, `SSHGATE_REVOKE`), legacy drafts, and legacy socket paths stay v1. Clients refuse pre-v0.4 gates before Submit (`gate_update_required`) and map replay/floor refusals to non-retryable `signature_already_used`.
-- **Docs & mutation set (G12):** threat model, testing guide, upgrade order in `docs/install-step-by-step.md`, agent docs, `CHANGELOG.md`, and `scripts/srcmut/sets/v04-gnk.json`.
-- **Gate release cut (G13):** `dist/gate` is regenerated via `make release-gate` only at the v0.4 release cut, after slice 2b and the owner-approved `VERSION` bump.
+The faults that the tests must catch are in `scripts/srcmut/sets/v04-*.json`. The hosted signer on a
+real HTTPS server is checked by hand: row 5 of the matrix in
+[E2E-TEST-STRATEGY.md](E2E-TEST-STRATEGY.md) holds the result.
 
-### Release v0.4, slice 2b: Keyset rotation ceremony
+**Not in v0.4.0:** at the hosted signer, standing grants, secret reveals, signed network
+reads, transfers, Telegram and the AI check; more than one node; one command that locks everything.
+[ROADMAP.md](ROADMAP.md) has what may come.
 
-Status 2026-12-23: built, in final review, not released, tracked in [`docs/plans/v0.4/key-rotation-plan.md`](plans/v0.4/key-rotation-plan.md) (steps **R1–R14**). Scheduled **after slice 2 and before slice 4** (read-lease verification, which requires enrolling a `lease` key; slice 3 covers signer server inventory and per-client credentials). **v0.4 is not released without slice 2b** (`docs/plans/v0.4/gate-nonces-keyset-plan.md` §9 R9, §11):
-- **Scope:** human-approved `keyset_update` signer approval kind (never grant-signed), Telegram and hosted approval cards, human-only CLI `sshgate keyset init|switch|prune` (with `--force-prune` listing hosts that will need re-keying), per-host updates built from `SSHGATE_KEYSET_STATUS` with the lost-answer reconciliation rule, and retaining the old key until every host has passed the prune. `--rotate-key` on both signers creates, switches and destroys the keys.
-- **Account binding:** envelope v2 and the key set update name the login account, and the gate checks it. v1 signatures name none, so the gate accepts v1 only for admin verbs and signed network reads (added after the slice; plan §14).
-- **It changes the gate too:** the account check, `account` in both probes, the low-order key rule, and the lock between an older gate and a first key set. No v0.4 gate is released yet, so the fleet still takes a single gate update, at the v0.4 release cut (G13).
+**What comes next:** work items 3, 4 and 5 below, in this order.
 
-### Release v0.4, slice 3: The signer's own server list
+### Release v0.2.0 (2026-12-19)
 
-Status 2026-12-25: built, not released. Specs: [`docs/plans/v0.4/server-list-plan.md`](plans/v0.4/server-list-plan.md) and [`docs/plans/v0.4/machine-credential-spec.md`](plans/v0.4/machine-credential-spec.md) (steps **M1–M6 built**):
-- **One key per machine on the hosted signer:** a name, a key and an owner for each machine, migration 12, no approval for one's own machine, revoke on the page "Clients", `--add-client`, `--rotate-client`, `--list-clients`, fault set `scripts/srcmut/sets/v04-mcl.json`.
-
-### Release v0.4, slice 4: The read lease
-
-Status 2026-12-25: built on `feat/v0.4-read-lease`, not released. Spec: [`docs/plans/v0.4/read-lease-spec.md`](plans/v0.4/read-lease-spec.md) (lanes A1–G):
-- **What it does:** a server with `~/.sshgate-gate/lease.pub` runs an unsigned read only with a 15-minute lease from the signer. A revoked machine stops reading: after 15 minutes at the latest, or as soon as another machine reads there with a new lease. "Stop reads" in `/live` does it for a local signer. Off until a person turns it on, per server.
-- **The `lease` role of the key set stays unused** (it was reserved in slice 2). The gate part ships in the one v0.4 gate update (G13).
-- **Proof:** `TestReadLease*` in `tests/integration` with a real sshd, and `scripts/srcmut/sets/v04-lease.json`.
-
-### Release v0.4, slice 5: An agent asks the signer itself
-
-Status 2026-12-25: built on `feat/v0.4-ask`, not released. Spec: [`docs/plans/v0.4/request-spec.md`](plans/v0.4/request-spec.md) (lanes A–H):
-- **What it does:** an agent with only a shell and `ssh` asks the signer for one signature (`sshgate sign`, or the signer's own tools with `sshgate-mcp --signer` and at `/mcp` of the hosted signer), picks it up after the approval and sends the signed line itself.
-- **`/mcp` is not Work Item 4:** it only signs. The hosted signer opens no ssh connection and holds no ssh key.
-- **Proof:** `TestAsk*` in `tests/integration` with a real sshd and `ssh`, set up as the guide says, and `scripts/srcmut/sets/v04-ask*.json`.
-
-### Release v0.4, slice 6: The AI check of a standing grant
-
-Status 2026-12-25: built, not released. Spec: [`docs/plans/v0.4/ai-check-spec.md`](plans/v0.4/ai-check-spec.md):
-- **What it does:** a grant can carry instructions that the person approves with it. Before a write under it is signed, an AI at the signer compares the two. It can only stop a write, which then needs a tap; five stops end the grant. Each card with AI advice says whether reason and commands match, and where not.
-- **Limits:** only with an AI provider at the local Telegram signer. The hosted signer has no standing grants. An agent's own request (slice 5) always needs its own tap.
-- **Proof:** `TestAICheck*` in `tests/integration` with a real sshd, and `scripts/srcmut/sets/v04-check-*.json`.
-
-### Release v0.3: Tier 3 (`sshgate-signer-server`) release readiness — status 2026-12-21
-
-**`v0.2.0` shipped** on `1947980` (GitHub Release + Official MCP Registry `io.github.andrometiq/sshgate` v0.2.0), followed by the CI/test parallelization overhaul (`ee41ef8` / `2a3d823`) on `main`.
-
-Active focus is **`v0.3.0`** — graduating the pure hosted signer (`sshgate-signer-server`, Tier 3 — signing key + approvals + policy authority + web UI, zero SSH keys) to release-ready with **zero release caveats**, tracked in [`docs/plans/v0.3/tier3-release-plan.md`](plans/v0.3/tier3-release-plan.md):
-- **V3-1** (`done`): SQLite Migration 10 (`idx_approvals_v2_pending`), `scanPolicyLedgerMode` single-conn cursor fix, stale `p44.json` `net-reason-omitted` mutant fix, `readOwnerSecretFile` hardening, and `telegram_concurrency_test.go` `t.Parallel()` fix.
-- **V3-2** (`done`): Hosted `deny-all` (admin bulk cancel pending, v2, snapshot-bound, fresh step-up, refapp UI — deferred from v0.2 per `R-Q4`).
-- **V3-3** (`done`): WebAuthn passkey enrollment & management UI (`account.html`) + passkey step-up (`R-L3`, `UV=true`, strict ceremony/session separation, atomic last-factor-safe credential deletion).
-- **V3-4** (`done`): Full-process Tier-3 E2E test (`tests/integration/hosted_e2e_test.go`, enforced via `strictint` in CI) + fix hosted policy `hostedPolicyAnchorsCurrent` local-key mismatch bug.
-- **V3-5** (`in progress`): Cross-model security audit, maintainer live HTTPS Tier-3 smoke (`docs/E2E-TEST-STRATEGY.md` row 5), caveat removal across `.github/workflows/release.yml` + docs, and `v0.3.0` release cut.
-
-Any remote SSH relay / hosted HTTP MCP service for key-less web chats remains strictly separate from `sshgate-signer-server` (Work Item 4).
-
-<details>
-<summary>Release v0.2 shipped summary (1947980, 2026-12-21)</summary>
-
-- **`v0.2.0`** shipped **all of Work Item 1 (#22 Read Jail Phases 1–7)** and
-  **all of Work Item 2 (#76 approval-assist and #65 async approval lifecycle)**
-  plus `feat/journey-e2e` and cross-model release-readiness audit fixes
-  (`go1.26.12`, `x/crypto v0.56.0`, reproducible `dist/gate` `fe8272cd...`).
-- Published to GitHub Releases (20 assets incl. `sshgate-mcp.mcpb` and
-  `SHA256SUMS`) and the Official MCP Registry (`io.github.andrometiq/sshgate`).
-
-</details>
-
-**Branches.**
-- `main`: post-v0.2.0 trunk (`2a3d823`, including CI/test parallelization).
-- `feat/v0.3-tier3-release`: active v0.3.0 Tier-3 release-readiness branch.
-- `feat/v0.4-signer-live-control`: v0.4 slice 1 (signer live control, S1–S12 complete; not tagged alone).
-- `feat/v0.4-gate-nonces`: v0.4 slice 2 (gate nonce ledger, versioned key set, signing contexts; stacked on slice 1; G1–G12 complete, not released).
-- `feat/v1.2-redactor`: standing local reference branch (never merged/deleted).
+All of work item 1 (the read jail, #22, Phases 1–7) and work item 2 (approval assist, #76, and
+asynchronous approvals, #65), on GitHub Releases and in the MCP Registry
+(`io.github.andrometiq/sshgate`).
 
 **Open owner decisions.**
 - **#22 Phase 5 questions O1–O5:** closed (2026-12-18/19; O4 & O5 tightened via
   4-model independent review and empirically verified on Ubuntu 24.04).
-- **Tags and pushes:** `main` and v0.2 wait for the owner's explicit word.
+- **Tags and pushes** wait for the owner's explicit word, each time.
 - **Two optional spec follow-ups** (only if wanted later): retry a Telegram
   status edit after a 5xx or transport error (D1b); make a received SSH exit
   status wait for the end of stdout (`x/crypto` follow-up).
@@ -303,7 +254,7 @@ named, or to whoever next edits that code.
 - (Done.) `.gitleaks.toml` carries narrow path- and value-scoped allowlists for committed test
   fixtures so plain `make gitleaks` passes across `origin/main..HEAD`.
 - `TestHumanVoteOrdinaryWorkerLifecycle` can flake (401) under full `make test` load.
-- The hosted v2 pending query does a full scan; an index waits for the next hosted migration (10).
+- (Done in v0.4.0.) The hosted v2 pending query uses an index (migration 10).
 - Callback taps from non-allowed members of a group-linked legacy chat are answered per tap
   (accepted limitation).
 - Test-quality P3s: in `tests/hostedproxy`, an Add-after-Wait race is caught only under `-race`,
@@ -314,73 +265,33 @@ named, or to whoever next edits that code.
   spec's text; the limit path edits the live card twice; the ambiguous-ID refusal is not
   rate-limited like other authenticated refusals.
 
-**Release gate for v0.2.**
-- Every lane above merged, and `make vet && make test` green on the integration branch.
-- `main` (v0.1.6) merged in; `dist/gate/` regenerated with `make release-gate`;
-  `make verify-dist` and `make verify-repro` pass.
-- The C2 contention gate: step-marker commit p99 of 1 s or less on three ext4 runs of the built
-  code, with the fallback.
-- Hosted login lockout and step-up on cancel (ADM-L, the admin design's §9 item): done, merged and
-  reviewed on 2026-12-06. Its open items are listed above.
-- `make verify-darwin-build` passes (the darwin build is fixed; keep it green).
-- A PII audit of the repository and `make preflight`.
-- `make vet && make test` on a stock Ubuntu 24.04 host.
-- `make test-jail` on Debian 12 with an empty `GOMODCACHE`, and `sudo make test-jail-root`.
-- The journey job green on CI.
-- The phase-end reviews for Phases A–D.
-- A cold install by an outside tester (or owner sign-off accepting the automated
-  `test-journey` + `SIGNER_SERVER_BOOTSTRAP_ADMIN` cold-install receipts above,
-  which already verify admin sign-in, cancel, and the `account roster:` journal line).
-- A final independent review of the full diff.
-- The "before the first tag" items in "How to cut v0.2" below.
-- Tag only on the owner's word.
-
-**How to cut v0.2.** In this order. Steps 1–5 run on the integration branch.
-1. Ensure `main` is merged into the integration branch (done for #22 Phases 1–4 and `journey-e2e`;
-   re-merge if `main` advances further).
-2. Set `VERSION` to `v0.2.0` and move every version site with it: `.claude-plugin/plugin.json`,
-   `server.json` (its two `version` fields and the release download URL),
-   `gemini-extension.json`, `packaging/mcpb/manifest.json`, and the current-version lines in
-   `README.md`, `SECURITY.md`, `docs/ROADMAP.md`, `docs/redaction-architecture.md` and the install
-   docs. The v0.1.6 release commit `01d6d8d` on `main` shows every site. `make verify-versions`
-   checks that each built binary reports `VERSION`; `make verify-dist` checks the manifest sites.
-3. Write the `CHANGELOG.md` entry: `[Unreleased]` becomes `[0.2.0]`.
+**How to cut a release.** In this order. Steps 1–5 run on the release branch.
+1. Merge `main` into the release branch.
+2. Set `VERSION` and move every version site with it: `.claude-plugin/plugin.json`, `server.json` (its
+   two `version` fields and the release download URL), `gemini-extension.json`,
+   `packaging/mcpb/manifest.json`, and the lines that name the current release in `SECURITY.md`,
+   `README.md`, this file, `docs/ROADMAP.md`, `docs/redaction-architecture.md` and the install docs. `make
+   verify-versions` checks that each built binary reports `VERSION`; `make verify-dist` checks the
+   manifests. `server.json`'s `fileSha256` stays the all-zero placeholder: `publish-mcp.yml` writes the
+   real one when it publishes, and refuses if the placeholder is missing.
+3. Turn `[Unreleased]` in `CHANGELOG.md` into the new version, with who has to update what.
 4. Regenerate `dist/gate/` with `make release-gate` on the pinned toolchain. Never by hand.
-5. Run the release gate above on the commit you will merge, including `make preflight`, `make e2e`
-   and `make test-jail`. (`make preflight`'s `gitleaks` step also reports the already-pushed
-   fixtures; see the gitleaks item under Cross-cutting.)
-6. Merge the integration branch into `main`.
+5. On the commit you will merge: `make vet`, `make test`, `make preflight`, `make verify-dist`,
+   `make verify-repro`, `make e2e`, `make test-jail` and `sudo make test-jail-root`; a PII audit; a final independent
+   review of the full diff; and the live matrix in [E2E-TEST-STRATEGY.md](E2E-TEST-STRATEGY.md).
+6. Merge the release branch into `main`.
 7. Tag on `main` only, and only on the owner's word. Any `v*` tag starts `release.yml` and
-   `publish-mcp.yml` on the commit it names, so a tag on the integration branch would release and
-   publish from it. Never tag the integration branch.
-
-Before the first tag (v0.2's, or v0.1.6's if that is tagged first):
-- Update the "no tagged releases yet" lines (`README.md`, `SECURITY.md`, the install docs,
-  `CHANGELOG.md`).
-- The release asset: `server.json`'s download URL must name the tag's `sshgate-mcp.mcpb`, and its
-  `fileSha256` stays the all-zero placeholder. `publish-mcp.yml` builds the bundle, proves the
-  asset `release.yml` attached is byte-identical, and writes the real sha256 in at publish time;
-  it refuses to publish if the placeholder is missing. No tag has run this path yet, so watch the
-  first run of both workflows.
-- (Done in v0.2.0 cut.) The registry namespace and URLs in `server.json`
-  (`io.github.andrometiq/sshgate`), `.claude-plugin/plugin.json`,
-  `packaging/mcpb/manifest.json`, and `Makefile` `verify-dist` now point at
-  `github.com/andrometiq/sshgate`. Watch the first tag-triggered `publish-mcp.yml`
-  OIDC run against the MCP Registry.
-- A darwin build check: `release.yml` builds `sshgate-mcp`, `sshgate-signer-telegram`,
-  `sshgate-signer-server` and `sshgate` for macOS (amd64 and arm64); `make verify-darwin-build`
-  cross-builds those four with `GOOS=darwin` and `CGO_ENABLED=0`, and must pass.
+   `publish-mcp.yml` on the commit it names, so a tag on another branch would release and publish
+   from it.
 
 **How to resume.**
-1. `git checkout main`. Read this section and "Remaining before tagging v0.2.0" above.
+1. `git checkout main`, and read this section.
 2. `make vet && make test` to confirm the tip is green. Run nothing else heavy at the same time
    (see the lifecycle risk above).
 3. Follow [TESTING.md §13](TESTING.md#13-working-in-parallel-worktrees): one shared test lock,
    the frozen selectors after every change, mutants only through `go test -overlay`, one commit
    then a review, a chunk review before each merge.
-4. A lane's task lists every ruling that names the lane, from both rulings files and its design.
-   Step back after a third fix round on the same subsystem.
-5. Check "Remaining before tagging v0.2" above for the next open step.
+4. Step back after a third fix round on the same subsystem.
 
 ### Shipped baseline
 
@@ -391,8 +302,7 @@ human-only provisioning through the `sshgate` CLI, read-only (Tier-1) and signed
 servers, the local Telegram signer, optional Linux `sshgate-executor` async execution, durable v2
 approvals with optional AI advisory assist, standing grants, secret reveal, inline output
 redaction, the verified gate-update channel, encrypted box-to-box transfer, the `read-only (kernel)`
-read jail, and the hosted signer foundation (Tier-3), whose remaining release gates are tracked in
-[ROADMAP.md](ROADMAP.md). See [README.md](../README.md) and [design.md](design.md).
+read jail, the hosted signer (Tier 3), and what v0.4.0 added (above). See [README.md](../README.md) and [design.md](design.md).
 
 ### The read jail (#22), Phase 1
 
@@ -1161,7 +1071,7 @@ and deny all pending requests on Telegram. The local Telegram signer and the hos
 - Upgrade order: signer and hosted signer first, then the MCP. A new MCP in front of an older
   signer fails writes with `signer_incompatible`.
 - Hosted admins can cancel requests one at a time (v1 and v2) but cannot approve or vote.
-  Hosted deny-all moves to v0.3 (owner decision 2026-11-01, gap ruling R-Q4). Admins are created
+  Hosted deny-all came with v0.4.0 (gap ruling R-Q4). Admins are created
   offline with `--bootstrap-admin` (or `SIGNER_SERVER_BOOTSTRAP_ADMIN`).
 - One signer per approvals directory and one executor per job directory, each on a local
   filesystem.
@@ -1264,7 +1174,7 @@ the result after approval; macOS and bundle installs without an executor get
 |---|---|---|
 | D1a | In-memory deny-all and cancel snapshots bound to the listed items (v2 records only, R-Q4); execution-report display states | Phase C |
 | D1b | Telegram `/pending`, `/deny_all` (with confirmation) and `/cancel <handle>`, each restricted to the allowed user in a private chat | D1a |
-| D2 | Hosted per-request admin cancel (v1 and v2), v2 pending pagination, client-reported execution views. Hosted deny-all moves to v0.3 (R-Q4). | Phase C |
+| D2 | Hosted per-request admin cancel (v1 and v2), v2 pending pagination, client-reported execution views. Hosted deny-all came with v0.4.0 (R-Q4). | Phase C |
 | D3 | Retention and storage policy confirmed end to end; queue metrics in `status` and hosted logs; THREAT-MODEL additions (grants, client-reported results, requester-supplied route facts); design, testing and roadmap docs | D1b, D2 |
 
 *Work item 2 done when:* D3 is done and the final review of the whole work item is GO.
@@ -1390,7 +1300,7 @@ through the remote MCP without an approved signature never runs; a read certific
 authorises a write; a compromised MCP client cannot obtain the gate-signing key; THREAT-MODEL
 and approval-architecture describe the new tier. Status of each: open.
 
-*Depends:* Work item 3, and the hosted signer's release gates in ROADMAP.
+*Depends:* Work item 3.
 
 ---
 

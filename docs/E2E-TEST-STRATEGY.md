@@ -213,16 +213,18 @@ registry credentials.
    write, and retain the resulting audit-log evidence. Existing Tier-1 aliases
    must be manually de-provisioned and re-added (`sshgate revoke <alias>`
    prints the steps); staging `gate.pub` alone does not upgrade them.
-5. **Tier 3, maintainer-operated, after its release gates close:** deploy
+5. **Tier 3, maintainer-operated:** deploy
    `sshgate-signer-server` on a separate approved system using
    `src/signer-server/README.md`; complete its DNS/TLS, operator-factor, backup,
    and secure credential-distribution requirements; configure one approved
    laptop for the hosted backend; then approve and deny harmless writes through
-   the hosted UI and preserve the audit evidence. Until the hosted policy
-   authority (see `docs/ROADMAP.md`) is complete, this row remains blocked
-   rather than becoming an engineering exercise that silently substitutes for
-   release readiness. The
-   local setup command does not perform this deployment.
+   the hosted UI, sign in and approve once with a real passkey, and preserve the
+   audit evidence. `TestHostedBrowserWalk` (`docs/TESTING.md` §11) does the same on
+   one machine, with a real browser and a virtual passkey: run it first, so that only
+   the real server, its certificate and a real passkey are new. The local setup
+   command does not perform this deployment.
+
+   LIVE-TEST-RESULT (v0.4.0): not run yet.
 
 For each row, record the exact candidate revision, client version, operating
 system, observed MCP connection state, read/write result, and the maintainer

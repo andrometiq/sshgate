@@ -28,7 +28,7 @@ Kernel-level read enforcement, once listed here, is built: reads run in the `ro-
 - **Open questions:** is the tokenizer dependency acceptable for a single statically-linked binary deployed to every remote? (Probably yes; cl100k_base data is ~1.5 MB.)
 
 ### Hosted signer
-The hosted signer (`sshgate-signer-server`, Tier 3) is a foundation in the repository; its remaining release work and deferred extensions are tracked in [`ROADMAP.md`](ROADMAP.md) §"Deferred", and running it as a remote MCP server is work item 4 of [`BUILD-PLAN.md`](BUILD-PLAN.md). See [approval-architecture.md](approval-architecture.md) and [`src/signer-server/README.md`](../src/signer-server/README.md).
+The hosted signer (`sshgate-signer-server`, Tier 3) is part of the release since v0.4.0. What it doesn't do yet is in [`ROADMAP.md`](ROADMAP.md) §"Deferred", and running it as a remote MCP server is work item 4 of [`BUILD-PLAN.md`](BUILD-PLAN.md). See [approval-architecture.md](approval-architecture.md) and [`src/signer-server/README.md`](../src/signer-server/README.md).
 
 ### macOS native install (launchd plist)
 - **Why:** SSHGate's installer is Linux-systemd-only today. macOS operators can run the MCP and signer, but the install script needs launchd plist generation for the signer service.
@@ -96,9 +96,9 @@ Tracked from [`security-readonly-bypass.md`](security-readonly-bypass.md). Statu
 
 ## Release and distribution
 
-- **Tagged releases and build attestations.** The verified release channel is built (the committed `dist/gate/sshgate-gate-linux-amd64`, its published `.sha256`, the reproducible-build CI check, and the `v0.2.0` release workflow; `make release-gate` pins the Go toolchain from `go.mod` and locks the build environment). Still open: signed SLSA build-attestation artifacts per release.
+- **Tagged releases and build attestations.** The verified release channel is built (the committed `dist/gate/sshgate-gate-linux-amd64`, its published `.sha256`, the reproducible-build CI check, and the release workflow; `make release-gate` pins the Go toolchain from `go.mod` and locks the build environment). Still open: signed SLSA build-attestation artifacts per release.
 - **Plugin manifest validation** against the current Claude Code plugin schema before each publish.
-- **Hosted deployment extensions:** a Docker image or Compose profile, a first-class browser passkey-enrollment page, backup automation and HA deployment for the hosted signer.
+- **Hosted deployment extensions:** a Docker image or Compose profile, backup automation and HA deployment for the hosted signer.
 
 ### Empirical questions to answer post-ship
 - Real-world FPR/FNR on command output across `journalctl`, `env`, `docker inspect`, `kubectl describe`. No public benchmark exists for streaming scanners on command output; SSHGate will publish the first.
@@ -115,11 +115,8 @@ These are the conditions under which a deferred item gets promoted to active wor
 - **`thorough` mode** — condition (a) **FIRED 2026-07-02** (a production run reported missed-secret categories named-format-only didn't catch). The response shipped the bounded generic net + live `Rule.Entropy` into `standard` rather than a whole mode; `thorough`'s remaining promotion trigger is (b) audit-workflow demand (someone running SSHGate manually to scan a corpus, where the looser 1-/2-class + lower-floor gates and depth-3 decode earn their false-positive cost).
 - **`verified` mode** — promoted only when (a) `thorough` is already shipped AND (b) a verified-mode use case appears (audit team wants "this AWS key — is it actually live?"). Otherwise it stays parked indefinitely; the value-per-engineering-week is low.
 - **BPE token scoring** — promoted if `thorough` ships and FPR is still too high for audit use. Otherwise parked.
-- **Hosted signer extensions** — the core and web foundation is in the
-  repository, but its policy authority and release gates remain open (see
-  [`ROADMAP.md`](ROADMAP.md)); after those close, promote per-client credentials,
-  hosted Telegram, or HA when a concrete multi-client, notification or replica
-  need appears.
+- **Hosted signer extensions** (see [`ROADMAP.md`](ROADMAP.md)) — hosted grants, reveal,
+  transfer or Telegram, or HA, when a concrete need for them appears.
 - **macOS install** — promoted on first macOS operator request. Small enough to do reactively.
 - **`redact.list` UX** — promoted once the redactlist exists and a host crosses ~50 entries and the operator says "I can't see what's in there." Cheap to ship.
 - **Read-only gate hardening** — promoted *immediately* upon any confirmed in-the-wild bypass. The MAJORs from [`security-readonly-bypass.md`](security-readonly-bypass.md) are tracked separately as a hardening sprint, not as feature releases.

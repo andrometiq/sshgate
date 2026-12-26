@@ -25,35 +25,26 @@ and rely on continuously — the bar is "as unremarkable to run in production as
 the OS itself," not "it works for us." Until then every version is `v0.x`, and
 the version number must never imply the product is finished.
 
-**The current release is v0.2.0** (the `VERSION` file; see
-[CHANGELOG.md](../CHANGELOG.md) and [INSTALL.md](../INSTALL.md)). **v0.2.0** is
-the "daily-usable" milestone and delivers both v0.2 work items on top of the
-v0.1.6 baseline:
+**The current release is v0.4.0** (the `VERSION` file; see
+[CHANGELOG.md](../CHANGELOG.md) and [INSTALL.md](../INSTALL.md)). It follows v0.2.0
+directly; no v0.3 was released. It adds:
 
-- **#22 read jail (Phases 1–7 complete)** — Phases 1–2 shipped in v0.1.5–v0.1.6;
-  v0.2.0 ships Phases 3–7: admitted `systemctl`/`docker` daemon reads inside the
-  narrowed jail, per-read signed network grants and `SSHGATE_READ1` envelopes,
-  provisioning ownership locking and jail pinning (including the Ubuntu 24.04
-  scoped AppArmor recipe; `P5.3` explicitly deferred), `host_capability`
-  reporting with per-command `enforcement: "unknown"`, 23-filesystem closure
-  with `QUOTACTL`/`QUOTACTL_FD` seccomp denial, full fidelity suite, 9-distro
-  VM matrix + both host-local phase-end mutation unions, and activation of the
-  `read-only (kernel)` label.
-- **#76 approval-assist and #65 async approval** — work item 2 of
-  [BUILD-PLAN.md](BUILD-PLAN.md): durable v2 approvals, AI advisory assist,
-  Linux async executor + 13-tool MCP surface (`await_approvals`,
-  `list_pending_approvals`), E59 queue metrics, hosted admin bootstrap and TOTP
-  lockout controls, and v2 integration/journey suites. Hosted deny-all moves to
-  v0.3 (owner decision 2026-11-01).
+- **control over what is approved:** a list of what is live, revoke, signatures that run at most
+  once and are made only when the command is about to run;
+- **the signer's own list of servers,** and a new signing key for all of them with one approval;
+- **the hosted signer (Tier 3)** as a release: its policy authority, passkeys, one key per machine,
+  "Deny all";
+- **the read lease,** for servers where a revoked machine must stop reading;
+- **approvals for an agent that has only `ssh`,** and an AI check of the writes under a standing grant.
 
-The rest of the earlier queue moves to **v0.3**: the hosted signer's policy
-authority (Tier 3), product shape and packaging (#74, including the hosted
-signer as an embeddable library and a simple reference web app), friendlier gate
-responses (#26), multiple gate modes (#80), the background-job verb, the SQL
-service adapter (#24), transparent gated SSH (#81, work item 3) and the gated
-interactive session (#25). (Curated DevOps skills #75 are already bundled in
-`skills/`.) Items not yet in
-[BUILD-PLAN.md](BUILD-PLAN.md) are described under *Next (unscheduled)*.
+[BUILD-PLAN.md](BUILD-PLAN.md) lists the parts with their plans. v0.2.0 brought the kernel read jail
+(#22) and asynchronous approvals with AI advice (#65, #76).
+
+Not scheduled yet: product shape and packaging (#74, including the hosted signer as an embeddable
+library and a simple reference web app), friendlier gate responses (#26; since v0.4.0 the gate says
+why it refused a change and how to ask for it), multiple gate modes (#80), the background-job verb, the SQL
+service adapter (#24) and the gated interactive session (#25). They are described under *Next
+(unscheduled)*. (Curated DevOps skills #75 are already bundled in `skills/`.)
 
 ---
 
@@ -67,16 +58,17 @@ interactive session (#25). (Curated DevOps skills #75 are already bundled in
   shipped in v0.2.0.** A reason on every write, durable approval records,
   sign-at-approval, an advisory AI assessment of each request, async dispatch
   with `await_approvals`/`list_pending_approvals`, and operator queue controls.
-  v0.4 (unreleased) adds an AI check for standing grants with instructions: it can stop a request under
+  v0.4.0 adds an AI check for standing grants with instructions: it can stop a request under
   the grant, but approve nothing by itself. Each card also says where the reason doesn't match the commands
   ([spec](plans/v0.4/ai-check-spec.md)). Not planned: approval by an AI without a grant. Left
   out so far: standing grants at the hosted signer, and a check that knows earlier requests.
   Still unscheduled: an optional local watcher that wakes an idle agent when a
   verdict lands (harness-specific; the polling tools stay the portable core).
 - **Transparent gated SSH from a normal terminal (#81)** — work item 3, the
-  signature terminal.
-- **Hosted signer as a remote MCP server** — work item 4. A first part is built for
-  v0.4 (unreleased): the signer has tools of its own, also at `/mcp`, with which an
+  signature terminal. Part of its purpose is in v0.4.0: `sshgate sign` asks for the
+  approval and starts the user's own ssh with the signed line.
+- **Hosted signer as a remote MCP server** — work item 4. A first part is in
+  v0.4.0: the signer has tools of its own, also at `/mcp`, with which an
   agent asks for a signature. The agent then sends the signed line over its own ssh.
 - **Secret injection** — work item 5.
 
@@ -189,8 +181,9 @@ they are not reopened by accident.
   command needing a signature), return a clear, structured, agent-friendly
   message stating *what* is needed and *how* to get it ("this is a write — it
   needs an approved signature; request approval, then resubmit with the
-  `SSHGATE_SIG` envelope") instead of a bare refusal. In an agent-driven flow
-  this is the handshake that tells the agent to go get approval and resubmit.
+  `SSHGATE_SIG` envelope") instead of a bare refusal. Since v0.4.0 the gate says
+  in plain text what makes a command a change and how to ask; a structured form is
+  still open. In an agent-driven flow this is the handshake that tells the agent to go get approval and resubmit.
   A later extension is an `explain` dry-run ("why would this auto-approve / why
   did it need a tap") that renders the classifier's reasoning.
 
@@ -244,6 +237,8 @@ they are not reopened by accident.
   work item 4, which plans SSH certificates for the hosted signer), with an
   instant identity lock independent of grant expiry. Full capture:
   [docs/proposed/multi-key-gates-and-add-exposure-2026-07.md](proposed/multi-key-gates-and-add-exposure-2026-07.md).
+  Since v0.4.0 a gate can hold up to 4 signer keys, used to replace the signing key,
+  and the hosted signer has one key per machine; one identity per agent is open.
   Not scheduled; design questions go through critique and review before any
   build.
 
@@ -409,15 +404,19 @@ of reliability, safety and ergonomics gaps, ranked by impact.
 
 ## Deferred
 
-- **Tier-3 hosted signer: policy authority and extensions (#83).** The
-  `pkg/signerkit` library and `sshgate-signer-server` implement the hosted
-  policy authority, but it is not yet a release-ready approval boundary;
-  getting it there is scheduled for v0.3 (see above). A stable HTTPS hostname
-  is a deployment prerequisite because passkeys
-  and mutation-origin checks are origin-bound. Deferred extensions: per-client
-  credentials, hosted Telegram/grants/reveal/transfer, HA, a policy-management UI,
-  and metrics. See [approval-architecture.md](approval-architecture.md) and
+- **Extensions of the hosted signer (#83).** The hosted signer refuses standing
+  grants, secret reveals, signed network reads and transfers, has no Telegram and no
+  AI check, and runs on one machine with one SQLite database. Each could come when
+  somebody needs it, and so could more than one node, a page to manage the
+  approval policy, metrics, and encryption of the TOTP secrets that the database now
+  holds in readable form. It needs a stable HTTPS hostname, because passkeys and
+  the origin check of each change belong to it. See
+  [approval-architecture.md](approval-architecture.md) and
   [the deployment guide](../src/signer-server/README.md).
+
+- **One command that locks everything.** Today you revoke approvals, grants and
+  machines one by one, turn off reads per machine, and stop the signer to stop every
+  new approval. A command that has started is not stopped by any of these.
 
 - **Redaction scanner performance work.** An Aho-Corasick / keyword-prefilter
   rewrite of the redaction scanner for large outputs, with a single-pass line
