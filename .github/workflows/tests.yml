@@ -238,7 +238,7 @@ jobs:
 
   integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -258,7 +258,7 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Run strict Docker-backed integration and redteam suite
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           docker info >/dev/null

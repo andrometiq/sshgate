@@ -90,9 +90,6 @@ func (g *rotationGate) exec(ctx context.Context, line string, stdin io.Reader, s
 			g.r.t.Errorf("I3: %s: gate.pub changed without an update", g.alias)
 		}
 	}
-	if g.r.isOldGatePlayed && strings.HasPrefix(line, "SSHGATE_KEYSET") && !strings.Contains(readOrEmpty(g.r.t, g.binary()), gateCapsMarker) {
-		return 77, nil
-	}
 	command := exec.CommandContext(ctx, g.binary())
 	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + g.home, "LOGNAME=" + g.user, "SSH_ORIGINAL_COMMAND=" + line}
 	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
@@ -315,9 +312,8 @@ type rotation struct {
 		cards    chan lifecycle.Notification
 	}
 
-	isOldGatePlayed bool // the transport answers for a gate without the marker
-	isGivingUp      bool
-	byHand          []string // aliases the operator may have to re-key by hand
+	isGivingUp bool
+	byHand     []string // aliases the operator may have to re-key by hand
 }
 
 type rotationBuild struct {
@@ -451,7 +447,14 @@ func (r *rotation) register(alias, host, user, fingerprint string) {
 // addGate registers an account whose gate accepts K.pub.
 func (r *rotation) addGate(alias, host, user, fingerprint string) *rotationGate {
 	r.t.Helper()
-	g := &rotationGate{r: r, alias: alias, host: host, user: user, dir: r.t.TempDir(), home: r.t.TempDir()}
+	// The name of a test's TempDir is so long that a signer takes it for a secret
+	// in a command, and refuses the command.
+	home, err := os.MkdirTemp("", "home")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { os.RemoveAll(home) })
+	g := &rotationGate{r: r, alias: alias, host: host, user: user, dir: r.t.TempDir(), home: home}
 	g.writings = filepath.Join(g.home, "writings")
 	if err := os.Link(r.runner.StagedGatePath, g.binary()); err != nil {
 		r.t.Fatal(err)
@@ -1185,7 +1188,7 @@ var rotationStops = []struct {
 	{"old_gate_after_the_first_key_set", func(r *rotation) string {
 		r.prepare()
 		staged := r.runner.StagedGatePath
-		r.runner.StagedGatePath, _ = r.oldGate()
+		r.runner.StagedGatePath = r.oldGate()
 		if _, err := r.updateGate(r.gates[0]); err == nil {
 			r.t.Error("a gate with a key set installed a gate that can't read it")
 		}
@@ -1407,28 +1410,21 @@ func (r *rotation) restore(backup map[string][]byte) {
 	r.restart()
 }
 
-// oldGate stages a gate from before key sets: the released one, as long as
-// that is one. Later it is this tree's gate without the marker, and the
-// transport answers its key set verbs as such a gate would.
-func (r *rotation) oldGate() (path string, isPlayed bool) {
+// oldGate stages the gate of v0.2.0, which is from before key sets.
+func (r *rotation) oldGate() string {
 	r.t.Helper()
-	body, err := os.ReadFile("../../dist/gate/sshgate-gate-linux-amd64")
+	body, err := os.ReadFile("../testdata/gate-v020/sshgate-gate-linux-amd64")
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	if isPlayed = bytes.Contains(body, []byte(gateCapsMarker)); isPlayed {
-		body = bytes.ReplaceAll([]byte(readOrEmpty(r.t, r.runner.StagedGatePath)), []byte(gateCapsMarker), bytes.Repeat([]byte("-"), len(gateCapsMarker)))
-	}
-	path = filepath.Join(r.t.TempDir(), "old-gate")
+	path := filepath.Join(r.t.TempDir(), "old-gate")
 	r.writeFile(path, body, 0o755)
-	return path, isPlayed
+	return path
 }
 
 func (r *rotation) installOldGate(g *rotationGate) {
 	r.t.Helper()
-	path, isPlayed := r.oldGate()
-	r.isOldGatePlayed = isPlayed
-	if err := os.Rename(path, g.binary()); err != nil {
+	if err := os.Rename(r.oldGate(), g.binary()); err != nil {
 		r.t.Fatal(err)
 	}
 }
