@@ -37,7 +37,7 @@ SLA-backed:
 
 ## Supported versions
 
-SSHGate is pre-1.0 and moves fast. The current release line is **v0.2.0**.
+SSHGate is pre-1.0 and moves fast. The current release line is **v0.4.0**.
 Security fixes land on the default branch (`main`) and cut in new releases;
 there are no backport maintenance branches. Run the latest release or `main`.
 
@@ -71,9 +71,9 @@ The short version, stated factually:
 - **The signing key is isolated** under a dedicated Unix user the agent cannot
   read from. On a single machine this is a safety rail, not a hard wall: an agent
   that can escalate privileges on the host (e.g. has `sudo`) could read the key
-  directly. A signer on a separate machine (the hosted Tier 3) is meant to give a
-  guarantee that holds against a privileged rogue agent; it is not release-ready
-  yet. See
+  directly. A signer on a separate machine that the agent can't log in to (the hosted
+  Tier 3) holds against that too, if you approve from a device that the agent
+  doesn't control. See
   [`docs/approval-architecture.md`](docs/approval-architecture.md).
 
 We make **no claim that SSHGate is "proven secure."** It is a defense-in-depth

@@ -60,11 +60,10 @@ and one concrete next step.
   approval. `gate.pub` is staged locally; each existing Tier-1 alias
   must be manually de-provisioned and re-added before it becomes
   signed-write.
-- **Tier 3 — Hosted server signer:** source foundation present, but the
-  hosted policy authority is still open, scheduled for v0.3
-  (`docs/ROADMAP.md`), so Tier 3 is not release-ready in v0.2.0. This local setup command does
-  not configure it; hand off to `src/signer-server/README.md` for current
-  engineering/deployment requirements.
+- **Tier 3 — Hosted server signer:** `sshgate-signer-server` on a
+  separate Linux machine; approvals on its web pages with one-time codes
+  or passkeys. This local setup command does not configure it; hand off
+  to `src/signer-server/README.md`.
 
 **Naming bridge (used throughout the rest of this file):** the Unix
 user is `sshgatesigner` (no hyphen). The binary, the `/usr/local/bin`
@@ -188,18 +187,17 @@ Options (header / description):
 2. `"Local Telegram signer"` / `"Tier 2 — install sshgate-signer-telegram +  master
    key + Telegram bot. Writes require a phone-tap approval. Adds
    ~10 minutes of setup."`
-3. `"Hosted server signer"` / `"Tier 3 — source foundation present, but not
-   yet release-ready. This local setup menu does not provision it; follow the
-   hosted signer guide for current engineering/deployment requirements."`
+3. `"Hosted server signer"` / `"Tier 3 — the signer runs on a separate Linux
+   machine and you approve on its web pages. This local setup menu does not
+   install it; follow the hosted signer guide."`
 
 Branch on the answer:
 
 - Tier 1 → continue to **Tier 1 flow**.
 - Tier 2 → continue to **Tier 2 flow** (do tier-1 prep first, then tier-2 add-ons).
 - Tier 3 → print:
-  `Hosted server signer is not release-ready: its hosted policy authority is still open (scheduled for v0.3). This local setup command does not configure it. Follow src/signer-server/README.md for the current engineering/deployment requirements.`
-  Stop; do not run hosted deployment commands from this local setup flow or
-  imply that the current branch is an installable hosted release.
+  `The hosted signer needs a separate Linux machine with HTTPS. This local setup command does not install it. Follow src/signer-server/README.md on that machine, and don't give the agent a login there.`
+  Stop; do not run hosted deployment commands from this local setup flow.
 
 ### Branch B: TIER-1 PRESENT (re-run)
 
@@ -210,7 +208,7 @@ Options:
 
 1. `"Verify"` / `"Re-check on-disk state, confirm the SSHGate SSH key is intact."`
 2. `"Add local Telegram signer"` / `"Add the local signer and Telegram approval. Existing Tier-1 aliases remain read-only until you manually de-provision and re-add each one."`
-3. `"Hosted server signer status"` / `"Tier 3 is not release-ready; open the hosted signer guide for current engineering status."`
+3. `"Hosted server signer"` / `"Tier 3 — a signer on a separate machine; open its guide."`
 
 Branch on the answer:
 
@@ -226,19 +224,20 @@ Use `AskUserQuestion` with:
 Options:
 
 1. `"Verify"` / `"Re-check on-disk state, confirm sshgate-signer-telegram is active and the Telegram link works."`
-2. `"Upgrade from 0.1.x"` / `"Signer-first upgrade to the newest release (rebuild binaries, update signer daemon first, relaunch client, then update remote gates)."`
+2. `"Upgrade"` / `"Upgrade to the newest release, signer first (rebuild binaries, update the signer, relaunch the client, enroll the servers, then update every gate)."`
 3. `"Reconfigure Telegram"` / `"Re-prompt for the bot token and/or allowed_user_id. Useful if you rotated the bot."`
-4. `"Hosted server signer status"` / `"Tier 3 is not release-ready; open the hosted signer guide for current engineering status."`
+4. `"Hosted server signer"` / `"Tier 3 — a signer on a separate machine; open its guide."`
 
 Branch on the answer:
 
 - Verify → run **Verify flow**.
-- Upgrade from 0.1.x → print the signer-first upgrade sequence verbatim and walk through it step by step (do not upgrade `sshgate-mcp` before `sshgate-signer-telegram`):
+- Upgrade → walk through these steps one by one (do not relaunch `sshgate-mcp` before `sshgate-signer-telegram` is upgraded). After step 1, read the section "Upgrading to v0.4" of `docs/install-step-by-step.md` in the clone (coming from 0.1.x, also "Upgrading from 0.1.x"): it has the checks that belong to each step:
   1. `cd "$CLONE" && git fetch --tags && git checkout "$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- - | head -n 1)" && make install-local` (builds the newest release and stages its verified `dist/gate` binary; `git pull` would build unreleased code that may not work with that gate).
   2. In a separate terminal: `sudo "$CLONE/scripts/install.sh"` (upgrades and restarts `sshgate-signer-telegram` first; preserves keys, config, and token).
   3. If 0.1.x was linked to a Telegram group chat, open a **private DM** with the bot and send `/start` (v2 approvals require the allowed user's private chat).
-  4. Fully quit and relaunch Claude Code so it spawns the updated `sshgate-mcp`, then run `/sshgate:status`.
-  5. Upgrade each Tier-2 remote gate with `sshgate.update_gate(alias, reason)` (or see `docs/install-step-by-step.md`, "Upgrading from 0.1.x").
+  4. If the async executor is installed, run `"$CLONE/scripts/install-executor.sh"` as the login user. Then fully quit and relaunch Claude Code (and every other MCP client) so it spawns the updated `sshgate-mcp`, and run `/sshgate:status`.
+  5. The user runs `sshgate servers enroll` in their own terminal, on every machine and login that uses this signer, and compares the host keys on the card with each server's console. Never run it yourself.
+  6. Upgrade each Tier-2 remote gate with `sshgate.update_gate(alias, reason)`. The user updates read-only servers by hand, as the guide shows.
 - Reconfigure → jump to **Tier 2 — Telegram configure** section.
 - Tier 3 → print the hosted-guide handoff from Branch A and stop.
 
@@ -583,7 +582,7 @@ re-provision.
 > without `--read-only` (with the signer already set up), which finds the
 > staged `gate.pub` and deploys signed-write. `sshgate revoke <alias>`
 > prints the exact strip + forget commands for one alias; it changes
-> nothing itself. In v0.4 (unreleased), `sshgate add` without `--read-only`
+> nothing itself. Since v0.4, `sshgate add` without `--read-only`
 > also asks for an approval card to enroll the server and its transfer keys
 > on the signer's list (compare host keys with the server's console), and
 > `sshgate servers enroll` enrolls registered servers and turns server-name

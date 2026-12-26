@@ -1,17 +1,16 @@
 # sshgate-signer-server
 
-The hosted SSHGate signer is the source foundation for a separate approval
-boundary for laptops using the `hosted` signer backend. It knows each laptop by
-its own bearer token, queues their signing requests in SQLite, serves an embedded human
-approval UI, authenticates operators with TOTP or WebAuthn, applies N-of-M and
-deny-veto policy, signs only after approval, and writes an append-only audit
-stream.
+The hosted SSHGate signer keeps the approvals and the signing key on a machine of
+its own, away from the laptop where the agent runs. It knows each laptop by its
+own bearer token, queues their signing requests in SQLite, serves the web pages
+where people approve, signs them in with one-time codes (TOTP) or passkeys
+(WebAuthn), applies N-of-M and deny-veto policy, signs only after approval, and
+writes an append-only audit stream.
 
-**Release status:** not release-ready in v0.2.0. The work that lets this server
-enforce approval policy on its own (the hosted policy authority) is still open,
-scheduled for v0.3 (see [`docs/ROADMAP.md`](../../docs/ROADMAP.md)). Treat this
-guide as an engineering/deployment reference, not as a declaration that the
-current code is a release-ready hosted boundary.
+It holds against an agent with root on the laptop only if the agent has no login
+on this machine, and if people approve from a device that the agent doesn't
+control. What it refuses and what it leaves to you: [Current scope and
+limits](#current-scope-and-limits).
 
 The server listens on private HTTP. A reverse proxy must provide the stable public HTTPS origin used by WebAuthn and the session-CSRF boundary.
 
@@ -35,7 +34,7 @@ To create an admin account at install time as well, see [Add an admin](#add-an-a
 
 The installer creates an unprivileged service account, a private SQLite database, a 0600 bearer token for the first machine, a 0600 Ed25519 signing key, the initial TOTP operators and the optional admin, and a hardened systemd unit with the approval UI enabled. With self-approval disabled (the default), the requester and at least one other operator are required for a one-approval policy. Each new operator's TOTP URI and secret are written once to a 0600 `bootstrap-<operator>.txt` artifact under the state directory. Read it directly into the operator's authenticator, then securely remove it; never copy it to shell history, chat, or source control.
 
-The installer deliberately does not configure TLS. Route the exact `SIGNER_SERVER_RP_ORIGIN` to `127.0.0.1:8443`, then open that origin in a browser and sign in with the bootstrapped TOTP code.
+The installer deliberately does not configure TLS. Route the exact `SIGNER_SERVER_RP_ORIGIN` to `127.0.0.1:8443`, then open that origin in a browser and sign in with the bootstrapped TOTP code. On the page "Passkeys" (`/account.html`) each person can then [add a passkey](#passkeys).
 
 Important generated files:
 
@@ -43,7 +42,7 @@ Important generated files:
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519` — master private key; never copy to a laptop.
 - `/etc/sshgate-signer-server/keys/signing-key.ed25519.pub` — copy to `~/.config/sshgate/pubkey-distrib/gate.pub` on each laptop (where `sshgate add` looks for the gate signing public key) before provisioning hosts. After a [key replacement](#replace-the-signing-key), `sshgate keyset switch` updates that copy.
 - `/var/lib/sshgate-signer-server/state.db` — approval, operator, factor, session, machine, and audit-index state. Keep every copy of it as you keep the signing key: it holds the TOTP secrets and the session ids as they are.
-- `/var/lib/sshgate-signer-server/lease.key` (v0.4, unreleased) — signs the [read leases](../../docs/install-step-by-step.md#turn-on-the-read-lease). Back it up with the signing key: without it a restored signer makes a new one, and every server with the lease on refuses unsigned reads until its `lease.pub` is replaced.
+- `/var/lib/sshgate-signer-server/lease.key` — signs the [read leases](../../docs/install-step-by-step.md#turn-on-the-read-lease). Back it up with the signing key: without it a restored signer makes a new one, and every server with the lease on refuses unsigned reads until its `lease.pub` is replaced.
 - `/var/lib/sshgate-signer-server/bootstrap-<operator>.txt`, and `bootstrap-<admin>.txt` for the admin — one-time 0600 TOTP enrollment artifact; remove after enrollment. Its first line names the account by role (`operator=<name>` or `admin=<name>`).
   - A partial artifact left by a crash is refused until you remove it; the next run then writes a new one.
   - While an account does not exist yet, any entry at its artifact path is refused, such as an artifact left over from an older database: remove it before bootstrapping that name again. Once the account row exists, a matching artifact is taken as that account's own (the crash-recovery case).
@@ -53,7 +52,7 @@ Re-running the installer preserves all keys and the database. An incomplete sign
 
 ## Replace the signing key
 
-**Part of v0.4, which is not released yet.** The procedure, what `sshgate keyset` prints and what to do when it stops halfway are in [`docs/install-step-by-step.md`](../../docs/install-step-by-step.md#replace-the-signing-key). Read that section first. This one has only what differs for the hosted signer.
+The procedure, what `sshgate keyset` prints and what to do when it stops halfway are in [`docs/install-step-by-step.md`](../../docs/install-step-by-step.md#replace-the-signing-key). Read that section first. This one has only what differs for the hosted signer.
 
 Run `--rotate-key` as root on the server. Only root can write the key directory, and the running service is not disturbed. Run `sshgate keyset` on every laptop that uses this server: each one reaches only the servers in its own `servers.json`. Its approvals go through the usual operators and quorum.
 
@@ -127,11 +126,19 @@ The command prints only its outcome (`created`, `resumed` or `unchanged`), never
 
 Factor changes after bootstrap require an authenticated session plus a fresh current TOTP proof. Successful TOTP timesteps are one-use across login, factor changes, and approval and cancel step-up; after signing in, wait for the authenticator code to rotate before re-authenticating. HTTP self-bootstrap is intentionally absent.
 
+## Passkeys
+
+Open the page "Passkeys", type a fresh one-time code and add one. From then on a passkey signs that person in and confirms approve, deny, cancel, revoke and "Deny all", instead of a code. The device must check the person (finger, face or PIN). Votes on permanent policies still take a code.
+
+- A passkey works only at the exact origin in `SIGNER_SERVER_RP_ORIGIN`. If that name changes, each person has to register again.
+- Adding or removing one always needs a fresh code or another passkey. The last way to sign in can't be removed.
+- [`--require-step-up`](#roles) (the installer's default) asks for a fresh code or passkey at each vote.
+
 ## Sign-in lockout
 
 Each account has two buckets of ten wrong TOTP codes, and each bucket gets one try back every 2.4 hours. `signin` covers code sign-in (`/auth/login`, `/auth/totp/verify`); `session` covers every code a signed-in person enters (approve, deny, cancel, revoke, policy votes, factor changes, passkey registration). A wrong code spends a try; a right code spends none. An empty bucket refuses every code for that account and purpose, right or wrong, with 429 and a `Retry-After`, until a try returns. The buckets are in the database, so a restart does not reset them. Each counted wrong code logs one line (`auth: totp wrong code account="<id>" class=<bucket> count=<n>/10 ip=<address> path="<route>" server_time=<time>`), with `locked_until=` on the code that empties the bucket.
 
-The reference UI has no control to register a passkey in this release, so nobody escapes a sign-in lock except through `--clear-totp-lock`. Anyone who knows an account name can keep it from signing in by code with ten requests a day; a person already signed in keeps approving, denying and cancelling until the session ends. A flood of about 2,048 sign-in requests a minute, each from its own address, blocks new sign-ins for everyone while it lasts; it does not reach people already signed in, whose step-ups are limited per account. To end a lock, run as the service account:
+A lock stops codes only. A person with [a passkey](#passkeys) still signs in and confirms with it; without one, `--clear-totp-lock` is the only way out. Anyone who knows an account name can keep it from signing in by code with ten requests a day; a person already signed in keeps approving, denying and cancelling until the session ends. A flood of about 2,048 sign-in requests a minute, each from its own address, blocks new sign-ins for everyone while it lasts; it does not reach people already signed in, whose step-ups are limited per account. To end a lock, run as the service account:
 
 ```bash
 sudo -u sshgate-signer-server \
@@ -144,7 +151,7 @@ It clears both of that account's buckets and prints how many it removed. It need
 
 ## One key per machine
 
-**Part of v0.4, which is not released yet.** Each machine that asks this server has a name, its own key and an owner. The name is on every request, and the owner's own approval doesn't count for that machine unless self-approval is allowed. The first machine is the one the installer set up: its name is `SIGNER_SERVER_MACHINE_CLIENT_ID` and its key is `api-key.txt`.
+Each machine that asks this server has a name, its own key and an owner. The name is on every request, and the owner's own approval doesn't count for that machine unless self-approval is allowed. The first machine is the one the installer set up: its name is `SIGNER_SERVER_MACHINE_CLIENT_ID` and its key is `api-key.txt`.
 
 The commands run on the server as the service account, and the service may go on running. Run them by hand, never through SSHGate or an agent: whoever sees a key is that machine.
 
@@ -205,7 +212,7 @@ It also needs [ssh set up](../../docs/install-step-by-step.md#set-up-ssh-once-fo
 
 ## The server list
 
-**Part of v0.4, which is not released yet.** This signer keeps its own list of servers in its database. Once a person has turned the check on, it signs only for servers on the list, under the names they have there.
+This signer keeps its own list of servers in its database. Once a person has turned the check on, it signs only for servers on the list, under the names they have there.
 
 - **A server gets onto the list** by an enrollment that an operator approves; so does a change of its host keys, and turning the check on. Quorum, self-approval, the deny veto and step-up apply as for any request. The page shows what came of the approval: if the list has changed since the request was made, nothing is enrolled.
 - **To take a server off it,** open the page "Servers" (`/servers.html`) as any operator or admin. With `--require-step-up` every removal needs a fresh code or passkey. While the check is on, its open requests and grants end within a second or so, and it gets no more signatures, except to remove its gate. Signatures already handed out work until they end, at most 330 seconds. Its read leases end within 15 minutes, also while the check is off. While it is off, a removal ends nothing else and the server still gets signatures once a person approves: deny or revoke its open requests on the page "Pending". If another account of the same machine stays on the list, signatures that name no account still work for the removed one; the page says so and names the other account before you remove. If you enroll it again, the card says NEW, not DIFFERENT HOST KEY: check its host keys.
@@ -292,7 +299,7 @@ requests, which must only be set. The two policy fields work only on the first
 machine, and there `client_id` must be the server's
 `SIGNER_SERVER_MACHINE_CLIENT_ID`: the policy authority has one fixed requester.
 
-The gate on every writable server must trust the hosted signer's public key. Place the generated public-key file at `~/.config/sshgate/pubkey-distrib/gate.pub` on the laptop before running the human-only `sshgate add` flow, which installs it on each server it provisions without `--read-only`. In v0.4 (unreleased), `sshgate add` without `--read-only` then asks for an enrollment approval on this signer (omitting transfer keys, which the hosted signer does not keep); while [the server list](#the-server-list) check is off, it proposes all of `servers.json` and turns checks on only if every writable server is covered. `sshgate add --read-only` asks for nothing and prints `sshgate servers enroll <alias>`.
+The gate on every writable server must trust the hosted signer's public key. Place the generated public-key file at `~/.config/sshgate/pubkey-distrib/gate.pub` on the laptop before running the human-only `sshgate add` flow, which installs it on each server it provisions without `--read-only`. `sshgate add` without `--read-only` then asks for an enrollment approval on this signer (omitting transfer keys, which the hosted signer does not keep); while [the server list](#the-server-list) check is off, it proposes all of `servers.json` and turns checks on only if every writable server is covered. `sshgate add --read-only` asks for nothing and prints `sshgate servers enroll <alias>`.
 
 ## HTTP planes
 
@@ -306,11 +313,11 @@ The credentials are structurally separated:
 | Static UI | `/`, `/*.html`, `/*.js`, `/app.css` | Login page is public; data APIs remain session-gated |
 | Health | `GET /healthz` | Public liveness only |
 
-While [the server list](#the-server-list) check is on (v0.4, unreleased), `POST /v1/sign` is refused before its body is read (`400`, `client_too_old`), and open `/v1` requests end without signatures: `GET /v1/poll/{id}` answers `error` (`server_list_changed`), and `denied` once the signer has ended the request. Current clients use `/v2/approvals/*` (including `POST /v2/approvals/server-lookup` and `POST /v2/approvals/server-report`).
+While [the server list](#the-server-list) check is on, `POST /v1/sign` is refused before its body is read (`400`, `client_too_old`), and open `/v1` requests end without signatures: `GET /v1/poll/{id}` answers `error` (`server_list_changed`), and `denied` once the signer has ended the request. Current clients use `/v2/approvals/*` (including `POST /v2/approvals/server-lookup` and `POST /v2/approvals/server-report`).
 
 The policy human surface is five session-only JSON routes under
 `/ui/policy`: the full pending queue, request detail, approve, deny, and audit.
-Its dedicated reference pages render the admission-frozen
+Its dedicated pages render the admission-frozen
 `sshgate-policy-review-v2` document, frozen signer/digest evidence, and audited
 votes using text nodes only. Terminal tombstones retain their opaque review ID;
 detail and audit resolve the verified content-addressed archive record instead
@@ -329,7 +336,8 @@ fingerprint, validity, tally, voters, and final audit rows.
 - `SIGNER_SERVER_REQUIRED_APPROVALS` sets the positive N copied into each new request. The installer rejects a fresh roster that cannot satisfy N after self-approval policy is applied. There is no operator-facing policy-management screen yet.
 - Machines share the limits on stored rows: each gets an equal part of `--approval-max-full-rows` and `--approval-max-rows`. The permanent-policy plane serves only the first machine.
 - Hosted standing grants, secret reveal, signed network reads (`run` with `network=true`), box-to-box transfer, and transfer-key registration fail closed; use the local Telegram signer for those features. In practice the agent's `request_grant`, `transfer`, `run` with `reveal=true`, and signed `run` with `network=true` are refused under the hosted backend, and so is `sshgate xfer-register`.
-- WebAuthn registration is supported by the authenticated API, while the minimal reference UI focuses on login and approval. TOTP bootstrap is the complete default path.
+- Every account starts with a one-time code; passkeys are added later. TOTP secrets and session ids are stored as they are, so guard every copy of the database like the signing key.
+- A signature that is already out works for up to 90 seconds (330 for gate updates and key changes), and a command that has started is not stopped. No single command locks everything at once.
 - `/healthz` is liveness, not dependency readiness; production monitoring should also exercise an authenticated workflow.
 
 The embeddable implementation lives under `pkg/signerkit` and `pkg/signerkit/hosted`; this binary is the reference deployment surface over the same signing core used by the local signer.
@@ -361,13 +369,13 @@ handle-addressed `/ui/v2/request/{handle}` routes, inspect live approved
 requests on `GET /ui/live` (shown in the "Live approvals" section of
 `pending.html`, backed by SQLite Migration 11 `idx_approvals_v2_live` and
 filtered in memory with pure `Clock`), and revoke live approvals via
-`POST /ui/v2/request/{handle}/revoke`. For v0.4 clients that set
+`POST /ui/v2/request/{handle}/revoke`. For v0.4 clients, which set
 `mint_at_pickup`, nothing is signed at approval: the first Claim pre-mints
 outside the transaction within `[trunc(now) − 5 s, now + 5 s]` inside the 60 s
 pickup window (re-minting once on a stale spec, then returning retryable 503
 `busy`), and `request.html` offers shorter execution validity presets (`15`,
 `30`, `60`, `120` s strictly below the request's largest step TTL; deciding
-approvals take the minimum cap and never widen). Legacy v0.3 clients continue to
+approvals take the minimum cap and never widen). Older clients continue to
 receive legacy `decided_at` minting and unchanged review views. Hosted standing
 grants remain fail-closed, so hosted live controls apply to command approvals
 only.
@@ -400,8 +408,8 @@ without contacting the endpoint. Four calls may run concurrently, with no
 queue; saturation or failure yields an unavailable advisory and never an
 approval. Each call receives a separately redacted copy with a fresh salt.
 
-The request page shows the advice under `AI advice (written by a model; it can be wrong)`. In v0.4
-(unreleased) it says whether the stated reason matches the commands, and if not, which command,
+The request page shows the advice under `AI advice (written by a model; it can be wrong)`. It says
+whether the stated reason matches the commands, and if not, which command,
 which piece of it, and why. That is all the AI does here. The AI check of a standing grant with
 instructions exists only at the local Telegram signer, because a hosted signer has no standing
 grants. What the advice is worth, and what the provider gets: T13 in
@@ -443,8 +451,16 @@ v0.4: signer first" has each step:
 ## Roles
 
 Operators approve and deny, and count toward N. Admins can sign in, read the
-approval views and cancel a pending request, one at a time; they never approve,
-deny or count toward N. Both operators and admins can revoke a live approved v2
+approval views and cancel a pending request, one at a time or all at once; they
+never approve, deny or count toward N.
+
+"Deny all pending…" on the page "Pending" is for admins only. It first shows the
+list of what would end, and then ends exactly those. With more than 256 pending
+requests it refuses. It always needs a fresh code or passkey when `--require-step-up` is on, and the list
+is good for five minutes. Requests of clients older than v0.2.0 are not on it:
+cancel those one by one.
+
+Both operators and admins can revoke a live approved v2
 request (`POST /ui/v2/request/{handle}/revoke`); the role check runs fail-closed
 inside the SQLite transaction, and revoking an unclaimed record prevents any
 signature from being minted (`nothing_signed`), while revoking an already-claimed

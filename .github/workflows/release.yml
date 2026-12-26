@@ -106,6 +106,6 @@ jobs:
           gh release create "$TAG" dist/release/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$TAG" \
-            --notes 'Release caveat: sshgate-signer-server binaries are engineering/pre-release artifacts. Tier 3 is not release-ready until its policy-authority work, owner-operated live approval/denial validation, and release gates close.' \
+            --notes 'Read CHANGELOG.md before you upgrade: it says what is new, what breaks and who has to update what. The order is signer first, then the client programs, then the gate on every server. The steps are in docs/install-step-by-step.md. The gate for your servers is in dist/gate of this tag, not among the files below.' \
             --generate-notes \
             --verify-tag

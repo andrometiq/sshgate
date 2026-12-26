@@ -22,8 +22,10 @@ v2 record. With step-up on, the cancel also sends the code box's code as
 armed, so one more click sends. One verified code covers that session's
 cancels for five minutes. As for votes, the box clears after every answer
 except "busy — retry", and a busy answer keeps the control for an explicit
-retry. Hosted deny-all (cancel everything pending) is not offered; it moves
-to v0.3.
+retry. To cancel everything pending, the pending page has "Deny all" for admins: it
+takes a snapshot (`POST /ui/v2/deny-all/snapshot`), shows it, and
+`POST /ui/v2/deny-all/confirm` ends exactly those requests, always with a fresh
+code or passkey proof when step-up is on.
 
 Approved v2 records show their execution view on the request page,
 labelled `client-reported` (from the executor's claim or final report) or

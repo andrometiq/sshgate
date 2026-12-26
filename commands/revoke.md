@@ -8,8 +8,8 @@ The user invoked `/sshgate:revoke <alias>`. This is destructive: it
 removes SSHGate's `command="..."` line from the remote's
 `authorized_keys`, deletes `~/.sshgate-gate/` on the remote, and drops
 the alias from the local registry. The gate keeps a backup of the old
-file at `~/.ssh/authorized_keys.sshgate-revoke-backup` on the remote. In
-v0.4 (unreleased), revoking the gate does not remove the server from the
+file at `~/.ssh/authorized_keys.sshgate-revoke-backup` on the remote. Since
+v0.4, revoking the gate does not remove the server from the
 signer's own list; the user removes it there with `/servers` in Telegram
 or on the hosted Servers page (or leaves it there if they will re-add the
 server later, so the enrollment card flags a changed host key).
@@ -70,7 +70,7 @@ verbatim. Common failure modes — surface but do not invent fixes:
   exact steps and changes nothing itself. The error text says the same.
 - Telegram approval denied or timed out → say so; for a denial do not
   re-submit, and for a timeout ask the user if they want to retry.
-- **Server list (v0.4, unreleased)** → an unlisted server can still be
+- **Server list (since v0.4)** → an unlisted server can still be
   revoked (the approval card warns `NOT ON YOUR LIST` and shows its host
   key to check on the console). If `denial.verdict_class` is
   `server_name_mismatch`, the alias belongs to another listed server: stop
