@@ -1,4 +1,4 @@
-# The read lease on the command line (v0.4, unreleased)
+# The read lease on the command line
 
 A server can demand a **lease** for each read: a pass from your signer, good for 15 minutes. A machine that you revoke
 gets no new one, so it can't read there any more. The MCP server, the executor and the `sshgate` commands get leases by

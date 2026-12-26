@@ -2,7 +2,7 @@
 
 > Integrates findings from [`secrets-redaction-research.md`](secrets-redaction-research.md). This is the design reference for the gate-side output redactor.
 
-## Read this first: what is built and what is design only (as of v0.2.0)
+## Read this first: what is built and what is design only (as of v0.4.0)
 
 This document started as the full design of the redactor. Only part of that
 design is built. The status below is checked against the code; the rest of
@@ -12,7 +12,7 @@ the document keeps the design text and marks each section **[BUILT]**,
 
 **About the version labels.** "v1.2", "v1.2.0", "v1.2.1" and the task labels
 "R1"–"R7" below name generations and phases of this *redactor design*. They
-are not SSHGate releases. The current SSHGate release is v0.2.0.
+are not SSHGate releases. The current SSHGate release is v0.4.0.
 
 **Built and running in the gate today:**
 

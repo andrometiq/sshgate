@@ -38,9 +38,8 @@ wall.**
   with fallback `/tmp/.sshgate-ledger-<uid>` and boot/damage/header floors)
   before anything runs, and any second presentation is refused (`TESTING.md`
   §4.4; see §"Single-use admission, versioned key sets, and signing contexts"
-  below for the named residuals and pre-v0.4 gate limits). v0.4 is not released
-  yet: every published gate (v0.2.0 and older) admits a signature again inside
-  its window.
+  below for the named residuals and pre-v0.4 gate limits). A gate from v0.2.0 or
+  older admits a signature again inside its window, so update every gate.
 
 That chain — forced command + signature verification + host binding + single-use
 admission — is what a skeptical reader should evaluate. It holds independently on
@@ -101,13 +100,14 @@ the classifier and the jail are both discussed honestly below.
   `approval-architecture.md`.)
 - **Tier 3 — hosted signer boundary.** When the signer runs on a separate
   machine the agent cannot touch, the agent can only *ask* it to sign — it
-  cannot read the key or forge an approval. **This is the only tier designed to
-  be a hard boundary against a privileged rogue laptop agent.** The repository
-  contains the hosted backend, embedded TOTP/WebAuthn UI, SQLite approval
-  foundation, and systemd deployment, but its policy-authority work and release
-  gates are still open ([ROADMAP.md](ROADMAP.md)), so treat it as a foundation,
-  not a finished boundary. TLS/DNS, backups, and secret distribution remain
-  operator responsibilities. Hosted accounts are created only offline, by
+  cannot read the key or forge an approval. **This is the only tier that is a hard
+  boundary against a privileged rogue laptop agent.** It holds only if the agent
+  has no login on that machine, and if people approve from a device that it
+  doesn't control: an agent with root on the laptop also controls the browser
+  there. TLS/DNS, backups, and secret distribution remain operator
+  responsibilities. The database holds the TOTP secrets and session ids in
+  readable form, so a copy of it lets somebody sign in as an approver. Hosted
+  accounts are created only offline, by
   whoever controls the service account (`--bootstrap-operator`,
   `--bootstrap-admin`); there is no HTTP sign-up or first-factor enrollment.
   Admins can cancel pending requests but never approve, deny or count toward
@@ -563,8 +563,8 @@ Detailed per-layer residuals:
 
 ## Single-use admission, versioned key sets, and signing contexts (v0.4)
 
-This section describes the v0.4 gate, which is not released yet. Until a host
-runs one, none of it protects that host.
+This section describes the v0.4 gate. A host with an older gate has none of it
+until its gate is updated.
 
 On a v0.4+ gate, every verified `SSHGATE_SIG` envelope (v1 or v2) is admitted at
 most once per account (T2(i)) through the gate's preallocated nonce ledger
@@ -686,7 +686,7 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
 
     A v0.4 signer still signs ordinary writes, reveals and transfers as v1 when
     the requester asks for that (a draft without `mint_at_pickup`, or a legacy
-    socket request), because v0.3 clients and gates need it. A v0.4+ gate refuses
+    socket request), because older clients and gates need it. A v0.4+ gate refuses
     them with exit 65 before the ledger. **An account whose gate is older than
     v0.4 still runs them:** there an approval for `deploy` also runs as `root`, if
     both accounts trust the signer. Update the gate of every account.
@@ -815,7 +815,7 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     upgraded database, so going back always means a restored copy.
   - **The permanent-policy plane serves only the first machine.** Revoking that one
     ends it for good.
-- **T10 — The signer's own server list (v0.4, unreleased).** Each signing signer
+- **T10 — The signer's own server list (since v0.4).** Each signing signer
   keeps its own list of enrolled servers (`server-list.json` on the local
   signer; SQLite Migration 13 on the hosted signer). Once checks are turned on,
   the signer signs only for servers on its list, leads every card (and repeats
@@ -865,7 +865,7 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     accepted. Moving `server-list.json` away (local) or restoring a pre-upgrade
     backup (hosted) turns checks off again. An unreadable or damaged list fails
     closed and signs nothing until repaired.
-- **T11 — The read lease (v0.4, unreleased).** On a server that has
+- **T11 — The read lease (since v0.4).** On a server that has
   `~/.sshgate-gate/lease.pub`, the gate runs an unsigned read only with a lease:
   the signer's signature on one server, one account, the holder's public key and
   at most 15 minutes, plus the holder's signature on this exact command. The signer
@@ -904,7 +904,7 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
   - **If `lease.cut` can't be written** (a full disk), the server forgets a revoke
     between two reads, and only the 15 minutes hold.
   - **Servers where it isn't on.** There, reads never contact the signer.
-- **T12 — An agent asks the signer itself (v0.4, unreleased).** With `sshgate sign`, or
+- **T12 — An agent asks the signer itself (since v0.4).** With `sshgate sign`, or
   with the signer's own tools (`sshgate-mcp --signer`, or `/mcp` of a hosted signer), an
   agent asks for one signature: for one command on one server of the signer's list. After
   a person's approval it picks the signed line up and sends it over ssh itself. None of
@@ -958,7 +958,7 @@ Envelope v2 domain-separates `exec`, `admin`, `xfer`, and `keyset` (reserving
     full text.
   - **A lost connection.** The agent can't know then whether the command ran. The gate's
     audit log says it.
-- **T13 — The AI check of a standing grant (v0.4, unreleased).** A grant can carry standing
+- **T13 — The AI check of a standing grant (since v0.4).** A grant can carry standing
   instructions, which a person approves together with it. Before such a grant approves a
   request, the signer sends the request and the instructions to the AI provider that you
   configured. Fixed rules (`src/approvalplan/check.go`) judge the answer. If it is clear, the
@@ -1043,7 +1043,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   commands and agent-supplied reasons to the operator's configured external
   provider, with a fresh per-request redaction salt. On a card it only advises: it
   never approves, denies, or blocks Deny/Cancel, and Approve waits for it 5 s at most.
-  In v0.4 (unreleased) it does more in one place: under a standing grant with
+  Since v0.4 it does more in one place: under a standing grant with
   instructions it can stop a request, which then needs a person (T13).
 - **What a display may hide.** The secret filter goes by names and shapes
   (`APP_TOKEN=…`, `password: …`), not by what a shell does with the text. Up to
@@ -1075,7 +1075,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     line above, name a host for the line below, or name a package.
   - Otherwise the command is **refused**.
 
-  An AI provider sees less than the card (v0.4, unreleased). A value that is shown to a
+  An AI provider sees less than the card (since v0.4). A value that is shown to a
   person only because it looks like words stays hidden from the provider, because a few random
   keys look like words too: `--key=backups-blue` is one. The provider sees references, like
   `$NAME` or a path, fixed words like `null`, and a single plain word behind a bare `key` or
@@ -1137,7 +1137,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   v2 envelope, the account. While the signer's server list check is off (and on
   pre-v0.4 signers), no signer can check that the alias on the card belongs to
   that host and account, so the approver has to read them. Once the server list
-  check is on (v0.4, unreleased; T10), the signer supplies the server name from
+  check is on (since v0.4; T10), the signer supplies the server name from
   its own list and refuses unlisted or mismatched servers, while the displayed
   address, agent `reason` and `Build:` metadata remain requester-supplied and
   unverified. In a request that an agent makes itself (T12), the address, the
@@ -1176,7 +1176,7 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
     map alone, and `revoke_grant` clears any v1 entry and still reports an error
     rather than partial success (`pkg/signerkit/daemon.go:911-926,993-1001`).
   - A grant approves what it covers without a person. If it has standing instructions
-    (v0.4, unreleased), an AI looks at each request first and can stop it (T13). Without
+    (since v0.4), an AI looks at each request first and can stop it (T13). Without
     them nobody looks, and its card says so.
   - Under OQ3 ruling (b), frozen v1 `sign` spends **no grant at all** — every v1
     `sign` prompts for approval. This closes the pre-existing cross-host grant
@@ -1317,8 +1317,8 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
 
 - **A privileged rogue agent on the same machine (Tier 2 local signer).** If the
   agent can escalate to root or to the signer's user, it can read the
-  key and forge approvals. Once its release gates close, use the hosted signer
-  (Tier 3) when you need a hard guarantee. (`design.md` §"What the design
+  key and forge approvals. Use the hosted signer (Tier 3) when you need a hard
+  guarantee. (`design.md` §"What the design
   protects against, and what it does not".)
 - **The read-path classifier residual.** Most historically-catalogued read-only
   bypasses are now closed or fail closed in the live classifier (`sed e`,
@@ -1377,9 +1377,10 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   who knows an account name can keep that person from signing in by code with
   ten requests a day, and so from approving, denying or cancelling unless they
   are already signed in. It is selective: an attacker can lock the careful
-  approvers and leave the quick one. This release has no passkey registration
-  control in the reference UI, so the only way out is `--clear-totp-lock` on the
-  server (`src/signer-server/README.md` §"Sign-in lockout").
+  approvers and leave the quick one. A passkey is not touched by the lock: with
+  one registered on the page "Passkeys", a person can still sign in and approve.
+  Without one, the only way out is `--clear-totp-lock` on the server
+  (`src/signer-server/README.md` §"Sign-in lockout").
   Account names are not secret: a locked account answers 429 where an unknown
   name answers 401, and the time of the answer usually tells a real name from
   the first wrong code, because a counted code is a synced write (a malformed
@@ -1403,8 +1404,9 @@ log (`docs/plans/v0.2/approval-lifecycle-spec.md`).
   bucket, for codes a signed-in person enters (approve, deny, cancel, revoke,
   factor changes, policy votes), is closed to strangers but not to whoever holds
   a stolen session: ten wrong step-ups empty it, and the real person cannot
-  approve, deny, cancel or revoke until 2.4 hours after the thief stops. The
-  person's own typos do the same.
+  approve, deny, cancel or revoke with a code until 2.4 hours after the thief
+  stops. A passkey still works, except for policy votes, which take codes only.
+  The person's own typos do the same.
 - **A standing grant that you wouldn't give without the AI check (v0.4).** The check
   stops some wrong requests. It is no wall, and one that passes it runs without you (T13).
 - **Post-delivery revoke residual (v0.4 SLC-10).** Revoking a live approval
@@ -1442,8 +1444,7 @@ reach — is deliberately **human-only** and off the agent's tool surface, so th
 agent can never expand its own reach; it only operates within boundaries a human
 established (`design.md` §"Provisioning: control plane vs data plane"). A
 compromise of the laptop is therefore a compromise of the Tier-2 boundary.
-Once its policy-authority work and release gates close, Tier 3 is intended for
-operators who need the key off the agent's machine entirely.
+Tier 3 is for operators who need the key off the agent's machine entirely.
 
 ## Where to read more
 
@@ -1454,7 +1455,7 @@ operators who need the key off the agent's machine entirely.
   *where the signer runs*, and the current approval surface for each tier.
 - [`security-readonly-bypass.md`](security-readonly-bypass.md) — the read-only
   bypass landscape and per-item CLOSED/open status.
-- [`BUILD-PLAN.md`](BUILD-PLAN.md) — completed v0.2 build record (including all
-  seven read-jail phases) and the work items scheduled for v0.3+.
+- [`BUILD-PLAN.md`](BUILD-PLAN.md) — what each release holds (including all
+  seven read-jail phases) and the work items that come next.
 - [`TESTING.md`](TESTING.md) — how the jail's protections are proved.
 - [`FUTURE.md`](FUTURE.md) — the honest limitations list and deferred directions.

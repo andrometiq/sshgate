@@ -35,7 +35,7 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
   `reason`).
 - `request_grant(alias, scope, commands?, duration_hours, reason, instructions?)`: ask for a
   standing grant so matching writes auto-sign for a window (≤ 24h). A human approves it
-  separately; the agent can only request one, and `reason` is required. In v0.4 (unreleased), give
+  separately; the agent can only request one, and `reason` is required. Since v0.4, give
   `instructions` with every grant (see "Instructions of a grant").
 - `revoke_grant(alias)`: drop a server's standing grant (de-escalation, always safe, no approval).
 - `list_grants(alias?)`: the signer's live standing grants (read-only, no approval).
@@ -101,7 +101,7 @@ server (`sshgate-mcp`) exposes the agent tools below. Provisioning a server is a
 - **Phantom-live grant.** If `request_grant` errors or times out, the grant may still be live.
   Call `list_grants` before re-requesting: a re-request prompts the human twice and risks a
   double grant.
-- **Instructions of a grant (v0.4, unreleased).** One line, at most 1,000 bytes, that says what
+- **Instructions of a grant (since v0.4).** One line, at most 1,000 bytes, that says what
   you may do under the grant and where it ends:
   `Only restart or reload nginx and read its logs. Don't touch other services or files.` Take the
   user's own words if there are any, and show them the text first. An AI at the signer checks each
@@ -146,31 +146,31 @@ the `sshgate` CLI (installed to `~/go/bin/sshgate` by `make install-local`):
    automatically — inspect `~/.sshgate-provision.lock/owner.json` on the host.
 
 Transfer keys are enrolled the same way: `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'`
-(`xfer-rotate <alias>` to re-key an existing host, `xfer-status` for tier, on-host keys and fingerprint). In v0.4
-(unreleased) the signer keeps them per host key and account, both commands ask its list before anything changes, and an
+(`xfer-rotate <alias>` to re-key an existing host, `xfer-status` for tier, on-host keys and fingerprint). Since v0.4
+the signer keeps them per host key and account, both commands ask its list before anything changes, and an
 unlisted server gets an enrollment card with the new keys on it. If asked to add a server or enrol
 a transfer key, don't try; give the user these CLI steps. If `sshgate add` fails on their side,
 have them check the host's `/var/log/auth.log` and that the key line was pasted first.
 
-Replacing the signer's signing key is human-only too (v0.4, unreleased): `--rotate-key` on the
+Replacing the signer's signing key is human-only too (since v0.4): `--rotate-key` on the
 signer's machine and `sshgate keyset init | switch | prune`. Never run either yourself, also not
 from a shell. Ask the user, and point them to `docs/install-step-by-step.md`, "Replace the signing key".
 
-The hosted signer's machine keys are human-only as well (v0.4, unreleased): never run `--add-client`
+The hosted signer's machine keys are human-only as well (since v0.4): never run `--add-client`
 (also not with `--for-agent`) or `--rotate-client` on `sshgate-signer-server`, as whoever sees the printed key is that machine.
 Point the user to `src/signer-server/README.md`, "One key per machine".
 
-Enrolling servers on the signer's list is human-only too (v0.4, unreleased): `sshgate servers enroll`
+Enrolling servers on the signer's list is human-only too (since v0.4): `sshgate servers enroll`
 and `sshgate servers check`. So is turning the read lease of a server on or off (`docs/read-lease.md`).
 Never run `sshgate servers` yourself, also not from a shell. Removing a
 server from the list happens only via `/servers` in Telegram or the hosted Servers page.
 
-The read lease (v0.4, unreleased): a server that has it on answers a read only with a 15-minute pass
+The read lease (since v0.4): a server that has it on answers a read only with a 15-minute pass
 from the signer. The MCP tools get it by themselves. For plain ssh you may run `sshgate lease <server>
 '<command>'`, which prints the line to send. Turning it on or off is human-only: never run `sshgate
 servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write that a person approves.
 
-## Plain ssh, without these tools (v0.4, unreleased)
+## Plain ssh, without these tools (since v0.4)
 
 - **If you have the MCP tools, use `run`,** also when a gate's refusal names `sshgate sign` or
   `request_signature`.
@@ -213,7 +213,7 @@ servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write
   executed (check `executed_ordinals`; a pre-dispatch window expiry returns `expired_unexecuted`
   with `stop_do_not_retry` and lists executed ordinals). For `update_gate`, never retry exit 65:
   the gate refused the binary or the signature.
-- **Denials added in v0.4 (unreleased).** `signature_already_used` (exit 65, stderr `signature
+- **Denials added in v0.4.** `signature_already_used` (exit 65, stderr `signature
   already used` or `signature predates a ledger reset`): what was signed **may already have run**;
   do not retry, check the host with a read and ask the user. `gate_update_required`: the server's
   gate is older than v0.4; nothing was submitted and nothing ran. Ask the user to approve
@@ -293,9 +293,8 @@ servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write
 
 - Read `docs/BUILD-PLAN.md` before starting any development work. It is the committed build
   order: work items and their steps run top to bottom, and each step has its own acceptance.
-  Its "Release v0.2" section records what is implemented and verified (Work Item 2 and `#22`
-  Phases 1–7, merged on `main` and ready for v0.2.0 push/tag pending owner sign-off) and the
-  ordered next steps. `docs/plans/v0.2/` holds the detailed plans.
+  Its "Current state" section records what each release holds and what is open.
+  `docs/plans/` holds the detailed plans of each version.
 - Take the first step that is not `done` and whose dependencies are done. Don't start work that
   is not in the plan; unscheduled ideas live in `docs/ROADMAP.md`.
 - When a step lands, set its status to `done` in the same commit. A change to the order or

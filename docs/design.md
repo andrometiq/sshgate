@@ -570,9 +570,9 @@ reach and **operating** within those machines.
   3. `sshgate add <alias> <user@host>[:port] [--read-only]` connects with
      SSHGate's own key, installs the gate, and rewrites the pasted plain line
      into the locked `command="~/.sshgate-gate/gate"` forced-command entry. The
-     alias is recorded in the local server registry that the MCP reads. In v0.4
-     (unreleased), a signed-write `sshgate add` ends with an enrollment approval
-     card for the server and its transfer keys (or all of `servers.json` while
+     alias is recorded in the local server registry that the MCP reads. Since v0.4,
+     a signed-write `sshgate add` ends with an enrollment approval card
+     for the server and its transfer keys (or all of `servers.json` while
      server-name checks are off), and `sshgate add --read-only` asks for nothing
      and prints `sshgate servers enroll <alias>`. Existing servers are enrolled
      with the human-only `sshgate servers enroll` command, and servers are
@@ -593,9 +593,9 @@ reach and **operating** within those machines.
   | `status` | Report signer health, v2 approval queue summary (per-view counts + oldest pending age), optional executor health and job queue summary, and per-server reachability (each with its `read_only` tier). | None |
   | `ping` | Probe reachability of ONE named server (short `SSHGATE_OK` check) and refresh its `SSHGATE_JAIL` capability snapshot. READ-class — no approval, no signer, no fan-out across every server. | None |
   | `revoke_server` | Uninstall the gate from a server (itself an approved action). Result carries `execution_status`. | Required |
-  | `request_grant` | Request a standing grant so matching writes auto-sign for a window (≤ 24h); the human must approve a distinct "STANDING GRANT" Telegram message — the agent can only request, never self-grant. In v0.4 (unreleased) with optional `instructions`: an AI at the signer then checks each request under the grant against them and can stop it. | Required |
+  | `request_grant` | Request a standing grant so matching writes auto-sign for a window (≤ 24h); the human must approve a distinct "STANDING GRANT" Telegram message — the agent can only request, never self-grant. Since v0.4 with optional `instructions`: an AI at the signer then checks each request under the grant against them and can stop it. | Required |
   | `revoke_grant` | Drop a server's standing grant so writes prompt again. De-escalation only — always safe, needs no approval. | None |
-  | `list_grants` | List the live standing grants the signer currently holds (optionally filtered to one alias). Read-only, no approval — used to reconcile true grant state after a `request_grant` whose approval may have timed out. In v0.4 (unreleased) it also shows a grant's `instructions`. | None |
+  | `list_grants` | List the live standing grants the signer currently holds (optionally filtered to one alias). Read-only, no approval — used to reconcile true grant state after a `request_grant` whose approval may have timed out. Since v0.4 it also shows a grant's `instructions`. | None |
   | `update_gate` | Request a signed, in-place update of the gate binary on an already-registered server. The agent supplies only the alias and a one-line `reason` (never bytes or a hash); the MCP hashes the operator's locally-staged gate binary and the human must approve a distinct "GATE BINARY UPDATE" Telegram banner bound to that exact SHA-256. Fail-closed (hash mismatch / wrong-arch binary / Tier-1 all refuse and write nothing), signed, and audited; onboards no new server (so it can't expand the agent's reach) and a standing grant never auto-signs it. Result carries `execution_status`. | Required |
   | `transfer` | Move a secret file between two registered servers end-to-end encrypted through the gate under one human approval. The agent supplies only aliases + absolute paths (never keys, fingerprints, or an id); the MCP relays only ciphertext (SEND stdout → RECV stdin), so the plaintext never reaches the agent or any log. A standing grant can never auto-sign it, and read-only (Tier-1) servers are refused before any tap. Requires the local Tier-2 Telegram signer (the hosted Tier-3 signer fails closed on transfers). Result carries `execution_status`. | Required |
   | `await_approvals` | Inspect or wait (0..55 s) for 1..100 approval request IDs and collect stored execution results. Read-only: never signs, claims, or executes; terminal results are idempotently repeatable. | None |
@@ -693,14 +693,13 @@ the full reasoning, see [approval-architecture.md](approval-architecture.md).
   signed. This is a same-machine safety rail with the documented privileged-agent
   caveat, not a hard boundary.
 
-- **Tier 3 — hosted signer (separate machine).** The intended deployment runs
-  the signer on a separate host the agent cannot reach, giving the hard boundary
-  against a privileged laptop-side agent once its policy-authority work and
-  release gates close. The repository's foundation includes the hosted web UI,
-  TOTP/WebAuthn, N-of-M approval, and centralized audit, but it is not yet a
-  release-ready boundary. Hosted Telegram remains deferred. This tier is the
-  recommended future investment where a hard guarantee is required; its open
-  release work is tracked in [ROADMAP.md](ROADMAP.md).
+- **Tier 3 — hosted signer (separate machine).** The signer runs on a separate
+  host the agent cannot reach. This gives the hard boundary against a privileged
+  laptop-side agent, as long as the person approves from a device that the agent
+  doesn't control. It has web pages for the approvals, sign-in with one-time codes
+  or passkeys, N-of-M approval and a central audit. It has no Telegram, and refuses
+  grants, reveals, signed network reads and transfers. Setup and limits:
+  [`src/signer-server/README.md`](../src/signer-server/README.md).
 
 ---
 
@@ -729,9 +728,8 @@ the full reasoning, see [approval-architecture.md](approval-architecture.md).
 - On the same machine (Tier 2 local signer), a *privileged* rogue
   agent that can escalate to root or to the signer's user can read the key and
   forge approvals. The same-machine tier is a safety rail against mistakes and
-  naïve injection, not a wall against a determined privileged adversary. After
-  its release gates close, use the hosted signer (Tier 3) when a hard guarantee
-  is required.
+  naïve injection, not a wall against a determined privileged adversary. Use the
+  hosted signer (Tier 3) when a hard guarantee is required.
 - Under a standing grant, requests run without a person. The AI check (v0.4) stops
   some wrong ones, but it can be fooled. Judge a grant as if the check didn't exist.
 - The read/write classifier is a fail-closed heuristic over shell syntax;

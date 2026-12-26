@@ -16,7 +16,7 @@ import (
 	ap "github.com/karthikeyan5/sshgate/src/approvalplan"
 )
 
-// Hosted deny-all (v0.3, ruling R-Q4): an admin takes a bounded, snapshot-bound
+// Hosted deny-all (ruling R-Q4): an admin takes a bounded, snapshot-bound
 // preview of all currently live pending v2 approvals (POST /ui/v2/deny-all/snapshot)
 // and then confirms bulk cancellation of that exact set with fresh step-up
 // verification (POST /ui/v2/deny-all/confirm). Legacy v1 requests are counted

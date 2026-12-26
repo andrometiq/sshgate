@@ -13,15 +13,12 @@ follow the manual path.
 Launch Claude Code normally with `claude`; SSHGate needs no special
 launch flags.
 
-The current release is **v0.2.0**; you can install from the GitHub release
-assets or build from a clone of the repository below.
+The current release is **v0.4.0**. Coming from an older one? Go to
+[Upgrading to v0.4](#upgrading-to-v04-signer-first): the order matters.
 
-**v0.4 is not released.** A source tree that already holds v0.4 work still
-carries the v0.2.0 gate in `dist/gate`, and `make install-local` puts that gate
-next to a v0.4 `sshgate-mcp`. The two don't work together: every write is
-refused, and `update_gate` only sends the v0.2.0 gate again. For real servers
-use the release assets, or run `git checkout v0.2.0` in the clone before you
-build.
+Build from a release, not from the tip of `main`: `git checkout v0.4.0` in the
+clone. The gate for your servers is in `dist/gate` of the same clone, and
+`make install-local` puts it next to the programs.
 
 **Names used below.** The signer's Unix user is `sshgatesigner` (no
 hyphen). The signer binary and its systemd service are both
@@ -32,9 +29,9 @@ hyphen). The signer binary and its systemd service are both
 
 ## Tiers
 
-SSHGate defines three install tiers. Tier 1 and Tier 2 are usable now; Tier 3's
-source foundation is present but is not release-ready. Pick only a tier whose
-release status and trust boundary match your needs.
+SSHGate defines three install tiers. Tier 1 and Tier 2 are set up as described
+here; Tier 3 has [a guide of its own](../src/signer-server/README.md). Pick the tier
+whose trust boundary matches your needs.
 
 ### Tier 1 — Read-only
 
@@ -72,8 +69,7 @@ release status and trust boundary match your needs.
   is a safety rail, not a hard wall — an agent that can escalate privileges
   on the host (e.g. has `sudo`) could read the signing key directly and
   bypass approval. For a guarantee that holds against a privileged rogue
-  agent, the signer has to run on a separate machine (Tier 3, not yet
-  release-ready). See [approval-architecture.md](approval-architecture.md).
+  agent, the signer has to run on a separate machine (Tier 3). See [approval-architecture.md](approval-architecture.md).
   Every write requires your active tap on Telegram. The bot's
   `allowed_user_id` pins the channel to your account.
 - **Use when:** you want active human-in-the-loop approvals; you're
@@ -81,21 +77,19 @@ release status and trust boundary match your needs.
 
 ### Tier 3 — Hosted server signer
 
-- **Foundation present; not yet release-ready.** The hosted signer
-  (`src/signer-server`) contains a systemd installer, embedded approval UI,
-  TOTP/WebAuthn authentication, and N-of-M/deny-veto policy. The work that
-  lets it enforce approval policy on its own (the "hosted policy authority")
-  is still open, scheduled for v0.3 (see [ROADMAP.md](ROADMAP.md)),
-  so do not treat it as an installable hosted release. The local
-  `/sshgate:setup` menu does not automate this tier; follow
-  [`src/signer-server/README.md`](../src/signer-server/README.md) for the
-  current engineering/deployment requirements.
-- The master key lives on a dedicated VPS; multiple operators can share the
-  approval roster. TLS/DNS, backups, reverse-proxy policy, and secure client-key
-  distribution remain operator responsibilities.
-- **Use after the hosted release gates close when:** you need a boundary that
-  still holds if the laptop-side agent can escalate privileges, or you need
-  multi-operator approval.
+- The signer (`src/signer-server`) runs on a separate Linux machine and holds the
+  master key. You approve on its web pages, signed in with a one-time code or a
+  passkey. Several people can share the approvals, and you can ask for more than
+  one approval per request.
+- `/sshgate:setup` does not install this tier. Follow
+  [`src/signer-server/README.md`](../src/signer-server/README.md), which has a
+  systemd installer. HTTPS, DNS, backups and the way each laptop gets its key are
+  up to you.
+- It refuses standing grants, secret reveals, signed network reads and transfers.
+- **Trust model:** the boundary holds even if the agent gets root on your laptop,
+  as long as it has no login on the signer's machine and you approve from a device
+  that it doesn't control.
+- **Use when:** you need that boundary, or approval by several people.
 
 ---
 
@@ -664,7 +658,7 @@ then run `sshgate add <alias> <user@host>` **without** `--read-only`, which now
 finds the staged `gate.pub` and deploys signed-write. `sshgate revoke <alias>`
 prints the exact commands for one alias. (Servers you provision fresh from
 here on pick up `gate.pub` automatically. An in-place read-only→write upgrade
-was rejected for security, as explained in Tier 1 step 4.) In v0.4 (unreleased),
+was rejected for security, as explained in Tier 1 step 4.) Since v0.4,
 `sshgate add` without `--read-only` also asks for an approval card that puts the
 server and its transfer keys on the signer's list (see
 [step 6 of the v0.4 upgrade](#upgrading-to-v04-signer-first)).
@@ -717,7 +711,7 @@ With this step, the signer asks an AI about each request. You get two things:
 - **Advice on each card:** what the commands do, and whether the agent's reason matches
   them. It only advises. You approve or deny, and Approve waits for it 5 seconds at most. If the
   AI is slow or down, the card says `unavailable` and works as before.
-- **The AI check of a standing grant** (v0.4, unreleased). A grant can carry instructions, and
+- **The AI check of a standing grant.** A grant can carry instructions, and
   then the AI looks at each request under it before it is signed. It can only stop
   one. See [A standing grant that an AI checks](#a-standing-grant-that-an-ai-checks).
 
@@ -777,7 +771,7 @@ If it doesn't start, `journalctl -u sshgate-signer-telegram -n 20 --no-pager` na
 setting that is wrong. The start doesn't contact the provider. So have the agent ask for one
 harmless write, for example `touch /tmp/sshgate-test`, and look at the card.
 
-**What the card says** (v0.4, unreleased; older versions show a line `Alignment: …`):
+**What the card says:**
 
 | Line under `AI advice` | What it means |
 | --- | --- |
@@ -829,10 +823,6 @@ summary.
 ---
 
 ## Upgrading to v0.4: signer first
-
-**v0.4 is not released yet. These steps are for the release; don't run them on
-real servers before it.** Until then the gate in `dist/gate` is still v0.2.0,
-which a v0.4 `sshgate-mcp` cannot send writes to.
 
 These steps take you from v0.2.0 straight to v0.4.0; no v0.3 was released. If you
 still run 0.1.x, read [Upgrading from 0.1.x](#upgrading-from-01x) first.
@@ -1126,7 +1116,7 @@ again for what you need after the upgrade.
 
 ## A standing grant that an AI checks
 
-**Part of v0.4, which is not released yet.** Under a standing grant the signer signs what the
+**New in v0.4.** Under a standing grant the signer signs what the
 grant covers without asking you. You can now give a grant instructions, like "only restart nginx
 and read its logs". An AI then compares each request with them before it is signed. If all is
 clear, the request runs without a tap. If not, you get a normal card.
@@ -1196,7 +1186,7 @@ one command is stopped, the whole batch waits for you.
 
 ## Turn on the read lease
 
-**Part of v0.4, which is not released yet.** Without it, a machine can read a server for
+**New in v0.4.** Without it, a machine can read a server for
 as long as its key line stays there, whatever the signer says. With it, the gate runs a
 read only with a pass from your signer, a lease, which is good for 15 minutes on one
 account of one server. The signer hands leases out by itself, without a tap, to every
@@ -1322,7 +1312,7 @@ What the lease doesn't protect against is in [`THREAT-MODEL.md`](THREAT-MODEL.md
 
 ## An agent with only ssh
 
-**Part of v0.4, which is not released yet.** An agent that has a shell and `ssh`, but not the
+**New in v0.4.** An agent that has a shell and `ssh`, but not the
 sshgate MCP server, can ask your signer itself. Each change still needs your approval. Where an
 agent has the MCP server, stay with that: there no agent ever holds a signature.
 
@@ -1403,7 +1393,7 @@ What this doesn't protect against is in [`THREAT-MODEL.md`](THREAT-MODEL.md), T1
 
 ## The signer's MCP
 
-**Part of v0.4, which is not released yet.** The same for an agent that has no `sshgate` program: the
+**New in v0.4.** The same for an agent that has no `sshgate` program: the
 signer offers three tools, `request_signature`, `pick_up_signature` and `cancel_request`. None of
 them approves anything. The signer never connects to a server, so the agent still sends the signed
 line itself, over ssh: [set up ssh](#set-up-ssh-once-for-each-server) for it first. The key and
@@ -1469,7 +1459,7 @@ The signed line doesn't pass through the model here, as it does with the tools.
 
 ## Replace the signing key
 
-**Part of v0.4, which is not released yet.** These steps replace the signer's
+**New in v0.4.** These steps replace the signer's
 signing key on every signed-write server, without setting the servers up again.
 For a while the servers accept both keys, so writes go on. SSH login keys, transfer
 keys and API keys stay as they are.

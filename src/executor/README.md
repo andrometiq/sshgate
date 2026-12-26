@@ -71,8 +71,8 @@ unavailable; putting the files back and restarting the executor heals them
 `final_at` + 7 days, or sooner when the job commits for another reason, such
 as its report or first delivery). After that a restored file is removed.
 
-The stored form is new and unreleased: on a machine that ran command jobs
-with an older build, clear `executor/` and `executor-bodies/` together, and
+The stored form is that of v0.2.0 and later: on a machine that ran command jobs
+with a development build from before v0.2.0, clear `executor/` and `executor-bodies/` together, and
 never run an older binary over a newer store (its records quarantine).
 
 Wait answers remain wakeups: each actor's Get supplies the authoritative answer,

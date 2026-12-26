@@ -124,7 +124,7 @@ re-interpret it. The common cases:
 - **Denied / timed out.** The user tapped Deny, or no tap landed in the
   approval window. Do NOT re-submit a denial; for a timeout, offer to
   re-run so a fresh prompt is sent.
-- **Server not enrolled / name mismatch (v0.4, unreleased).**
+- **Server not enrolled / name mismatch (since v0.4).**
   `server_not_enrolled` means the signer checks its server list and this
   server is not on it (nothing was signed): ask the user to run
   `sshgate servers enroll <alias>` in their own terminal and compare the

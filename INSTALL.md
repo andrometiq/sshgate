@@ -47,8 +47,8 @@ Each server enforces this on its own. SSHGate's SSH key can only start the `gate
 and the gate runs a write only if it carries a signature made after your tap. The signing key
 lives under a separate Unix user that the agent cannot read. On one machine that is a safety
 rail, not a wall: an agent that can get root on this machine (for example through `sudo`) could
-read the key. A signer on a separate machine (Tier 3) is meant to close that gap, but it is not
-release-ready yet. See [docs/approval-architecture.md](docs/approval-architecture.md) and
+read the key. A signer on a separate machine that the agent can't log in to (Tier 3) closes that gap,
+if you approve from a device that the agent doesn't control. See [docs/approval-architecture.md](docs/approval-architecture.md) and
 [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 
 On servers that support it, the gate also runs every read inside a kernel jail, so a read cannot
@@ -82,8 +82,8 @@ can check each server after adding it (step 7).
 
 Pick **Tier 1** to try SSHGate without the phone flow. **Tier 2** adds phone approvals; re-run
 `/sshgate:setup` any time to add it. Servers you added under Tier 1 stay read-only until you
-remove and re-add them. **Tier 3** (a hosted signer on a separate machine with a web approval UI)
-exists as source code but is not release-ready, and this installer does not set it up; see
+remove and re-add them. **Tier 3** is a hosted signer on a separate machine, with
+web pages for the approvals. This installer does not set it up: follow
 [src/signer-server/README.md](src/signer-server/README.md).
 
 **Proceed with install?** *(default: yes, just press enter)*
@@ -213,8 +213,8 @@ Tell the user:
 >   - **Tier 2 (local Telegram signer)**: a signing key under a separate `sshgatesigner` user, a
 >     systemd service, and your own Telegram bot. Writes need a phone tap. About 10 more
 >     minutes and one sudo run.
->   - **Tier 3 (hosted signer)**: not release-ready. Setup only points you to
->     `src/signer-server/README.md`; it does not install anything.
+>   - **Tier 3 (hosted signer)**: approvals on a web page, from a signer on a separate machine.
+>     Setup only points you to `src/signer-server/README.md`; it does not install anything.
 >
 > Pick Tier 1 to try SSHGate first. You can add Tier 2 later by running this command again, but
 > servers added under Tier 1 stay read-only until you remove and re-add them."
@@ -281,7 +281,7 @@ Tell the user:
 > explicitly pass `--accept-classifier-only` on a genuine unpinned Absent host (for example a stock
 > Ubuntu 24.04 host before an AppArmor profile is installed). On Tier 1 you must pass `--read-only`,
 > because there is no signer key to install yet. The alias is lowercase letters, digits and dashes,
-> starting with a letter. In v0.4 (unreleased), a Tier 2 `sshgate add` ends with an approval card
+> starting with a letter. Since v0.4, a Tier 2 `sshgate add` ends with an approval card
 > to put the server and its transfer keys on the signer's list — compare the host keys on the card
 > with the server's own console before approving (`sshgate add --read-only` asks for nothing and
 > prints `sshgate servers enroll <alias>`).
@@ -315,7 +315,7 @@ Tell the user:
 > - `/sshgate:revoke`: remove the gate from a Tier 2 server (needs approval)
 > - `sshgate revoke <alias>`: prints the exact manual steps to remove a server; this is the only
 >   way for a Tier 1 server, and it changes nothing itself
-> - `sshgate servers enroll` / `sshgate servers check` *(v0.4, unreleased)*: enroll registered servers
+> - `sshgate servers enroll` / `sshgate servers check` *(since v0.4)*: enroll registered servers
 >   on the signer's own list (and turn server-name checks on) or check their list status
 >
 > For the manual flow and troubleshooting, see `docs/install-step-by-step.md`."

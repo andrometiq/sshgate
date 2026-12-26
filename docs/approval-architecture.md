@@ -48,12 +48,12 @@ Tier 1 alias into a writable remote: those aliases remain read-only until the
 human manually de-provisions and re-adds them with the staged public key.
 Re-running setup is safe.
 
-On v0.4 clients, Tier 2 supports **signer live control** from the private
+Since v0.4, Tier 2 supports **signer live control** from the private
 allowlisted Telegram DM:
 - **Sign at pickup:** nothing is signed at tap time; the first Claim mints
   within a 60 s pickup window and counts signature validity from pickup. An agent
   that [asks the signer itself](install-step-by-step.md#an-agent-with-only-ssh) has 15
-  minutes for that (v0.4, unreleased).
+  minutes for that.
 - **Shorter validity:** pickup execution cards and v2 standing-grant cards offer
   preset rows to approve with a shorter signature TTL (`15` / `30` / `60` /
   `120` s below the request's largest step TTL) or shorter grant duration
@@ -66,7 +66,7 @@ allowlisted Telegram DM:
   admissible at the offline gate until `exp` + 30 s skew.
 
 An AI provider at the signer is optional and off by default. On a card it only advises: it says
-whether the reason matches the commands, and where not. In v0.4 (unreleased) a standing
+whether the reason matches the commands, and where not. Since v0.4 a standing
 grant can also carry instructions. Then the AI checks each request under the grant before
 the grant approves it. It can only stop a request, which then becomes a normal card. **The AI is
 no approval authority:** it can approve nothing that the grant doesn't cover, and it can be
@@ -75,31 +75,35 @@ fooled (T13 in [THREAT-MODEL.md](THREAT-MODEL.md)). The steps are in
 
 ## Tier 3 — hosted signer server
 
-The Tier 3 design runs `sshgate-signer-server` on a separate system the
+Tier 3 runs `sshgate-signer-server` on a separate system the
 laptop-side agent cannot administer. It keeps the signing key and approval
 state there, serves the embedded approval UI, authenticates operators with TOTP
 or WebAuthn, and applies N-of-M approval with deny-veto before signing.
 
-Once its policy-authority and release gates close, this is the approval boundary
-that continues to hold against a privileged rogue agent on the laptop: the
-agent may request a signature but cannot read the key or forge the server's
-human approval. The repository contains the hosted foundation, not yet a
-release-ready deployment; its remaining release gates are tracked in the
-[roadmap](ROADMAP.md). It is separate from the local setup menu; its
-DNS, HTTPS, backups, reverse proxy, and credential-distribution requirements are
-documented in
+This is the approval boundary that holds against a privileged rogue agent on the
+laptop: the agent may request a signature but cannot read the key or forge the
+server's human approval. Two things are up to you: give the agent no login on
+that system, and approve from a device that it doesn't control. An agent with
+root on the laptop can also control the browser there.
+
+Tier 3 is separate from the local setup menu. Its DNS, HTTPS, backups, reverse
+proxy and credential distribution are your responsibility; the steps are in
 [the hosted signer guide](../src/signer-server/README.md).
 
-The local and hosted signers use the same signer core. The hosted signer is the
-approval surface for the current Tier 3 foundation; its policy-authority
-corrections are release blockers, while hosted Telegram, grants, secret
-reveal, and transfer are intentionally deferred or fail closed as documented in
-the [roadmap](ROADMAP.md) and hosted guide. For command approvals, Tier 3 also provides v0.4 signer live control: sign-at-pickup
-within the 60 s pickup window, or 15 minutes for an agent that asks itself (with bounded pre-minting), a shorter-validity
-selector on pickup review pages (`15` / `30` / `60` / `120` s presets; deciding
-quorum minimum), `/ui/live` listing live approved requests, and
-`POST /ui/v2/request/{handle}/revoke` behind fail-closed in-transaction
-operator/admin role checks and Cancel's `--require-step-up` + 5-minute grace.
+The local and hosted signers use the same signer core. The hosted one refuses
+standing grants, secret reveals, signed network reads and transfers, and has no
+Telegram and no AI check of a grant; its AI advice only advises. It runs on one
+machine with one SQLite database. What may come later is in the
+[roadmap](ROADMAP.md).
+
+For command approvals, Tier 3 also provides signer live control: sign-at-pickup
+within the 60 s pickup window, or 15 minutes for an agent that asks itself (with
+bounded pre-minting), a shorter-validity selector on pickup review pages (`15` /
+`30` / `60` / `120` s presets; deciding quorum minimum), `/ui/live` listing live
+approved requests, and `POST /ui/v2/request/{handle}/revoke` behind fail-closed
+in-transaction operator/admin role checks and Cancel's `--require-step-up` +
+5-minute grace. An admin can also deny everything that is pending at once, with
+a fresh code or passkey.
 
 ## Why the local signer owns its Telegram channel
 
@@ -109,18 +113,18 @@ its allowlist, it can turn the supposed off-machine human verdict into an
 agent-controlled oracle. Tier 2 therefore keeps the dedicated, signer-owned
 Telegram poller as its approval authority. This does not solve the
 same-machine privileged-agent limit; Tier 3 solves that by moving custody and
-approval to a separate system after that deployment's release gates close.
+approval to a separate system.
 
 ## Common invariants
 
 - A channel verdict never replaces the Ed25519 signature; every remote gate
   verifies the signature itself.
-- With the sshgate MCP server and the executor, an agent never holds a signature. In
-  v0.4 (unreleased) an agent can also ask the signer itself, with `sshgate sign` or the
+- With the sshgate MCP server and the executor, an agent never holds a signature. Since
+  v0.4 an agent can also ask the signer itself, with `sshgate sign` or the
   signer's own tools. That agent gets the signed line, after the same approval, and
   sends it itself. What this costs is T12 in [THREAT-MODEL.md](THREAT-MODEL.md).
 - Provisioning remains human-only, so an agent cannot add a new server to its
-  own reach. In v0.4 (unreleased), putting servers on the signer's own list
+  own reach. Since v0.4, putting servers on the signer's own list
   (`sshgate servers enroll` and the end of `sshgate add`) also requires a human
   approval tap after comparing host keys with the server's console, and removing
   a server happens only at the signer (`/servers` in Telegram or the hosted
@@ -130,7 +134,7 @@ approval to a separate system after that deployment's release gates close.
 - A denial, timeout, unsupported hosted capability, or absent signing key
   fails closed. So does the AI check of a standing grant: without a clear answer, a person
   decides.
-- **Upgrade order and downgrade (v0.4, unreleased):** upgrade and restart
+- **Upgrade order and downgrade (since v0.4):** upgrade and restart
   signers first (with a hosted signer: that one, then the
   `sshgate-signer-telegram` on every machine that forwards to it), then client programs (`sshgate-mcp`, `sshgate-executor`,
   `sshgate`), then enroll servers on every machine and login

@@ -286,7 +286,7 @@ standing grant instead:
   `scope=all` only on a throwaway or dedicated box, never a live server that
   holds anything that matters.
 - **Bounds:** `duration_hours` is 1 to 24. The grant dies if the signer
-  restarts. In v0.4 (unreleased) it also covers only the server entry and account
+  restarts. Since v0.4 it also covers only the server entry and account
   it was approved for: after an edit of `servers.json` or a new `sshgate add`,
   writes ask for a tap again, although `list_grants` still shows the grant.
 - **Never covered by a grant:** secret-reveal, `update_gate`, `transfer` and
@@ -330,7 +330,7 @@ metadata (`xfer_id`, byte count) and `execution_status`.
   `sshgate xfer-register <alias> --box-pub '<line>' --id-pub '<line>'` (or
   `sshgate xfer-rotate <alias>` on an already-provisioned host;
   `sshgate xfer-status` shows which servers hold transfer keys); then retry.
-  In v0.4 (unreleased) each account of a machine needs its own key.
+  Since v0.4 each account of a machine needs its own key.
 - **Outcome rules:** a refused send means nothing was transferred (`failed_not_started`).
   If `execution_status` is `indeterminate`, the write may have landed — do not
   re-run; ask a human to check the destination host (`sshgate.status`).
@@ -403,7 +403,7 @@ is no in-place tier switch, by design. Reads on the server keep working.
 
 ## Without the MCP tools: plain ssh
 
-In v0.4 (unreleased) an agent that has only a shell and `ssh` can ask the
+Since v0.4 an agent that has only a shell and `ssh` can ask the
 signer itself. **If you have the sshgate tools, use `run`,** also when a gate's
 refusal names `sshgate sign` or `request_signature`.
 
@@ -446,14 +446,14 @@ When a command does not run, `run` and `run_batch` return a structured
 | `verdict_unknown` | Approval outcome could not be confirmed (v2 reconcile lost or v1 `run(network:true)` / reveal+network undelivered) | Don't auto-retry. Check `sshgate.status` and ask the user what they tapped. |
 | `expired_unexecuted` | Step's signature window closed before dispatch | Don't re-run blindly (`stop_do_not_retry`); check `executed_ordinals` first so earlier writes aren't duplicated. |
 | `execution_indeterminate` | Action may have run (`indeterminate`) | Don't re-run. Ask a human to check the host (`sshgate.status`, and for revoke the registry). |
-| `bad_signature` | Exit 65 with the gate's own refusal as the only output (`gate: signature …`): expired or invalid (clock skew, stale approval). Any other exit 65 comes without a denial: it is the command's own exit status, so the command ran; don't retry it | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. After `sshgate sign` don't retry: ask the user. If it comes back, check the clocks; the server may also not accept the signer's current key: ask the user to run `sshgate keyset init` (v0.4, unreleased). |
-| `signature_already_used` | Exit 65: the gate had already seen this signature, or its record of used signatures was reset after signing (v0.4, unreleased) | Don't retry: the command may already have run. Check the host with a read and ask the user. |
-| `signer_key_not_accepted` | Exit 65: the server does not accept the signer's current key, usually after the signing key was replaced (v0.4, unreleased) | Don't retry. Ask the user to run `sshgate keyset init`; never run `sshgate keyset` yourself. |
-| `account_mismatch` | The server calls the login account by another name than SSHGate has registered, or doesn't name it. Found before the tap (nothing was submitted), or by the gate (exit 65) (v0.4, unreleased) | Don't retry. Give the user the remedy in the denial. It is usually: remove the alias from `servers.json` and run `sshgate add` with the server's own name for the account (`id -un` shows it). |
-| `gate_update_required` | The server's gate is older than v0.4. Nothing was submitted and nothing ran (v0.4, unreleased) | Ask the user to approve `sshgate.update_gate(alias, reason)`, then retry. If the denial comes back after that update, the staged gate is an old one: tell the user. |
-| `server_not_enrolled` | The signer checks its server list and a server in this request is not on it; nothing was signed (v0.4, unreleased) | Don't retry or try another alias. Ask the user to run `sshgate servers enroll <alias>` in their terminal and compare the host keys on the card with the server's console; never run `sshgate servers` yourself. Plain reads still work, unless the server wants a read lease. Resend only after they say it is done. |
-| `server_name_mismatch` | On the signer's list this name belongs to another server or account; nothing was signed (v0.4, unreleased) | Stop and tell the user: `servers.json` may be stale, the server may be reinstalled, or this may be an attack. Ask them to compare `servers.json` with `/servers` in Telegram or the hosted Servers page. Do not rename, add, enroll, or try other names. |
-| `read_lease_unavailable` | The server wants a lease from the signer for each read, and this read had none that counts. It did not run, nor did the rest of its batch (v0.4, unreleased) | If the diagnostic starts with `gate:`, run the read once more. Otherwise tell the user what it says. Never touch the server's lease yourself. |
+| `bad_signature` | Exit 65 with the gate's own refusal as the only output (`gate: signature …`): expired or invalid (clock skew, stale approval). Any other exit 65 comes without a denial: it is the command's own exit status, so the command ran; don't retry it | Retry once **only** if it was the first executed step of a `run`/`run_batch` write; never re-run earlier writes in a batch, and never retry `update_gate` exit 65. After `sshgate sign` don't retry: ask the user. If it comes back, check the clocks; the server may also not accept the signer's current key: ask the user to run `sshgate keyset init`. |
+| `signature_already_used` | Exit 65: the gate had already seen this signature, or its record of used signatures was reset after signing | Don't retry: the command may already have run. Check the host with a read and ask the user. |
+| `signer_key_not_accepted` | Exit 65: the server does not accept the signer's current key, usually after the signing key was replaced | Don't retry. Ask the user to run `sshgate keyset init`; never run `sshgate keyset` yourself. |
+| `account_mismatch` | The server calls the login account by another name than SSHGate has registered, or doesn't name it. Found before the tap (nothing was submitted), or by the gate (exit 65) | Don't retry. Give the user the remedy in the denial. It is usually: remove the alias from `servers.json` and run `sshgate add` with the server's own name for the account (`id -un` shows it). |
+| `gate_update_required` | The server's gate is older than v0.4. Nothing was submitted and nothing ran | Ask the user to approve `sshgate.update_gate(alias, reason)`, then retry. If the denial comes back after that update, the staged gate is an old one: tell the user. |
+| `server_not_enrolled` | The signer checks its server list and a server in this request is not on it; nothing was signed | Don't retry or try another alias. Ask the user to run `sshgate servers enroll <alias>` in their terminal and compare the host keys on the card with the server's console; never run `sshgate servers` yourself. Plain reads still work, unless the server wants a read lease. Resend only after they say it is done. |
+| `server_name_mismatch` | On the signer's list this name belongs to another server or account; nothing was signed | Stop and tell the user: `servers.json` may be stale, the server may be reinstalled, or this may be an attack. Ask them to compare `servers.json` with `/servers` in Telegram or the hosted Servers page. Do not rename, add, enroll, or try other names. |
+| `read_lease_unavailable` | The server wants a lease from the signer for each read, and this read had none that counts. It did not run, nor did the rest of its batch | If the diagnostic starts with `gate:`, run the read once more. Otherwise tell the user what it says. Never touch the server's lease yourself. |
 | `missing_signature` | Exit 77 on a write: the host has no signer key, or the signature was missing | Don't retry. Check `sshgate.status`; a human fixes the tier. |
 | `read_only_server` | Write to a Tier-1 server | See the read-only section above. |
 | `read_jail_unavailable` | Exit 77: the jail could not be set up (on a signed route, stderr is unverified and the step still counts as executed) | Don't retry. A human runs `~/.sshgate-gate/gate doctor`. |
@@ -471,7 +471,7 @@ When a command does not run, `run` and `run_batch` return a structured
 | `network_requires_confinement` | Network read requires a working kernel read jail | Escalate: a human runs `~/.sshgate-gate/gate doctor` and restores confinement. |
 | `request_too_large` | Too many steps or command/request bytes exceed approval display limits | Split the work into smaller requests and submit one at a time. |
 | `request_unrenderable` | The display hides secrets, and in this command it would hide something that could run or can't be shown safely | Load the secret from a file on the server (see "Secrets in a command"), use `transfer` for key material, and resubmit. |
-| `approval_canceled` | A person canceled or revoked the request before it ran, or changed the signer's server list (v0.4, unreleased) | Don't resubmit; ask the user. |
+| `approval_canceled` | A person canceled or revoked the request before it ran, or changed the signer's server list | Don't resubmit; ask the user. |
 | `stale_target` | Registry entry changed or became unreadable after the request was built | Check `sshgate.list_servers` (and `executed_ordinals`); confirm with a human before submitting a fresh request. |
 | `executor_unavailable` | Local `sshgate-executor` unavailable, untrusted, unsupported OS, or full | Run synchronously (omit `async`), collect finished jobs via `await_approvals` if full, or ask a human to check `sshgate.status` / `scripts/install-executor.sh`. |
 

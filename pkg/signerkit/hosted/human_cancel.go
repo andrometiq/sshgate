@@ -14,7 +14,7 @@ import (
 )
 
 // Admin cancel (spec D2, Q4). Admins cancel one pending request at a time;
-// they never vote. Hosted deny-all is deferred to v0.3 (ruling 32).
+// they never vote. For all pending requests at once see human_deny_all.go.
 //
 // With RequireStepUp a cancel takes the vote's session-class step-up, after
 // every check that could refuse it, so a cancel that would change nothing
