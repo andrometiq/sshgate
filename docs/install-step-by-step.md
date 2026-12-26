@@ -834,6 +834,9 @@ summary.
 real servers before it.** Until then the gate in `dist/gate` is still v0.2.0,
 which a v0.4 `sshgate-mcp` cannot send writes to.
 
+These steps take you from v0.2.0 straight to v0.4.0; no v0.3 was released. If you
+still run 0.1.x, read [Upgrading from 0.1.x](#upgrading-from-01x) first.
+
 v0.4 adds sign-at-pickup, shorter approver validity caps, live approval listing
 and revocation, gates that run each signature only once, and the signer's own
 server list. The order is **signer (a hosted one first, then the local signer on
@@ -843,24 +846,41 @@ gate**, with **no client fallback**. Plan the gates for the same sitting: from
 step 3 until a server's gate is updated, its writes, secret reveals and
 transfers are refused.
 
+**Before you start,** approve or deny the requests that are open, and let approved
+work finish. On a local signer, a live standing grant ends when the signer restarts
+(step 1). Requests that are still open stay until step 6, which cancels them. Ask
+again for what you need after the upgrade.
+
 1. **Upgrade the signer first:**
-   - **Local (Tier 2):** in the clone, check out the v0.4 release and run
-     `make install-local`, then `sudo ./scripts/install.sh`, which also restarts
-     the signer. `make install-local` puts the new `sshgate-mcp` on disk too, so
-     don't restart your MCP client before step 3.
+   - **Local (Tier 2):** in your clone:
+
+     ```bash
+     cd ~/src/SSHGate   # your clone path
+     git fetch --tags && git checkout v0.4.0
+     make install-local
+     sudo ./scripts/install.sh
+     ```
+
+     The installer keeps your signing key, your settings and the Telegram token, and
+     restarts the signer. It ends with a box, `ACTION REQUIRED before writes will
+     work`, which is for a first installation: you don't have to log out. `make
+     install-local` puts the new `sshgate-mcp` on disk too, so don't restart your MCP
+     client before step 3.
    - **Hosted (Tier 3):** stop every old `sshgate-signer-server` process first
      (the schema version is checked only when the database is opened, so an old
      process left running would sign without checking the server list), back up
      `/var/lib/sshgate-signer-server/state.db` (v0.4 applies SQLite migrations
-     11 `approvals_v2_live_index`, 12 `machine_clients` and 13 `server_list`),
-     then upgrade `sshgate-signer-server` and start it. Next, on **every machine
-     that uses it**, upgrade the `sshgate-signer-telegram` there with the two
+     10 to 13, and the v0.2.0 program can't open the database after that),
+     then upgrade `sshgate-signer-server` and start it. With `deploy.sh`, use the same
+     `SIGNER_SERVER_…` settings as the first time. Your accounts, authenticator codes,
+     open requests and the audit list stay. Next, on **every machine
+     that uses it**, upgrade the `sshgate-signer-telegram` there with the
      commands above: it forwards the requests to the server, and an older one
      refuses those of v0.4 programs. Afterwards give
      [each machine its own key](../src/signer-server/README.md#one-key-per-machine).
 2. **Restart the signer** (`sudo systemctl restart sshgate-signer-telegram` or
    `sudo systemctl restart sshgate-signer-server`) and verify it is healthy.
-   Older clients keep working with a v0.4 signer, as long as the gate is old too.
+   v0.2.0 clients keep working with a v0.4 signer, as long as the gate is old too.
 3. **Then upgrade `sshgate-mcp`, `sshgate-executor` and `sshgate` together**
    (`make install-local` installs all three; on Linux, re-run
    `scripts/install-executor.sh` if you use the async executor service),
@@ -1001,8 +1021,18 @@ transfers are refused.
    is the one from step 4. Then send one harmless write to that server to
    confirm it.
 
-   **Update read-only servers too, by hand.** `update_gate` can't reach them, and a gate
-   from before v0.3 still runs some writes as if they were reads
+   **Several accounts on one machine?** v0.2.0 kept one pair of transfer keys for the
+   whole machine, the pair registered last. A transfer with another account of it is
+   refused with `signer_incompatible` until you register that account's own keys. As
+   that account, on the server, run `~/.sshgate-gate/gate genkeys`, and pass its two
+   lines on, box key first:
+
+   ```bash
+   sshgate xfer-register <alias> --box-pub '<first line>' --id-pub '<second line>'
+   ```
+
+   **Update read-only servers too, by hand.** `update_gate` can't reach them, and the
+   v0.2.0 gate still runs some writes as if they were reads
    ([what was wrong](security-readonly-bypass.md)). Copy the gate with your own SSH
    key and as the account that SSHGate uses, never as root:
 
@@ -1018,20 +1048,25 @@ transfers are refused.
 
 **Mixed versions during the upgrade**
 
-- **v0.4 `sshgate-mcp`, older signer:** every request for approval is refused
-  with `invalid_request`. There is no fallback; upgrade and restart the signer.
+- **v0.4 `sshgate-mcp`, older signer:** writes, reveals, transfers, new standing
+  grants and gate updates are refused with `invalid_request`, and the message says to
+  upgrade the signer first. Do that; there is no fallback. With an older gate too, a
+  write is refused with `gate_update_required` before it gets to the signer: upgrade
+  the signer all the same, then the gate. Plain reads and `network: true` reads
+  still work.
   `sshgate servers` reports that the signer is older than v0.4 and keeps no
   server list; `sshgate add`, `xfer-register` and `xfer-rotate` then register
-  transfer keys without an account, as v0.3 did.
+  transfer keys without an account, as v0.2.0 did.
 - **v0.4 `sshgate-mcp`, older gate:** writes, reveals, transfers and new standing
   grants are refused with `gate_update_required` before anyone is asked to
   approve, also under an existing grant. Plain reads, `network: true` reads, `update_gate` and
   `revoke_server` still work.
 - **Older client, v0.4 gate:** the gate refuses writes, reveals and transfers with
   exit 65, after the approval, and says `this gate no longer accepts old-style
-  signatures for commands and transfers`. Nothing ran. For a transfer the older
-  client may show only `exit 65` and `the signed leg failed to parse`; the cause is
-  the same. Upgrade that client and its signer, then ask again. Its plain reads, `network: true` reads, `update_gate` and `revoke_server`
+  signatures for commands and transfers`. Nothing ran. A v0.2.0 client calls this
+  `bad_signature` and tells the agent to send the request once more: don't, it is
+  refused again. For a transfer it says `source gate refused the transfer send
+  (exit 65)`; the cause is the same. Upgrade that client and its signer, then ask again. Its plain reads, `network: true` reads, `update_gate` and `revoke_server`
   still work, except that a server with the read lease on refuses its plain reads.
 - **Older client, v0.4 signer, older gate:** while server-name checks are off,
   everything works and cards say `SERVER NAMES NOT CHECKED`. Once checks are on,
@@ -1056,22 +1091,31 @@ transfers are refused.
   read the file. `sshgate keyset init` gives a server its first key set, so from
   then on that server can't go back to an older gate in this way. If an older gate
   and a first key set reach a server together, the second one is refused.
-- **Signer:** do not downgrade it while v0.4 approvals are live. A v0.3 signer
-  cannot load records carrying `pickup_seconds`, `minted_at`,
-  `validity_cap_seconds`, `revoked_at` on execution kinds, `mint_at_pickup`,
-  `resolved_user` or `instructions` on a standing grant, an AI check or the new
-  form of the AI advice, mint reason `revoked`, or server-list fields (`enroll_servers`,
-  `server_check`, `enrollment`), nor a hosted SQLite database after Migration 11, 12 or 13. Wait until all v0.4 records have
-  retired (or stop the hosted signer and restore a pre-upgrade database backup)
-  before rolling back a signer binary. A downgraded local signer ignores
-  `server-list.json` and stops checking server names; upgrading again restores
-  the list. It doesn't know transfer keys that belong to an account, refuses
-  transfers with those servers, and drops these keys when it next saves its file.
-  A v0.4 gate refuses the commands and transfers of a v0.3 signer. So after going
-  back, install the older client programs too and send the older gate to every
-  server with their `update_gate`. A server that has had `sshgate keyset init`
-  can't take it: [re-key it by hand](#re-key-a-server-by-hand). Then run
-  `sshgate xfer-rotate <alias>` for each server that sends or receives files.
+- **Local signer, programs and gates, in this order.** Wait until nothing is open or
+  live (`/pending` and `/live` in Telegram), then:
+  1. Check out v0.2.0 in your clone, and run `make install-local`,
+     `sudo ./scripts/install.sh` and, with the async executor, `scripts/install-executor.sh`.
+  2. Restart every MCP client.
+  3. Send the v0.2.0 gate to every signed-write server with `update_gate`, and to the
+     read-only ones by hand. Until then a v0.4 gate refuses their writes. A server that
+     has had `sshgate keyset init` can't take the older gate:
+     [re-key it by hand](#re-key-a-server-by-hand).
+  4. For each server that sends or receives files, register its transfer keys again,
+     with `sshgate xfer-register` and the two lines of `gate genkeys`, as in step 7
+     above. v0.2.0 doesn't know keys that belong to an account.
+
+  The v0.2.0 signer starts, but it can't read most v0.4 records. It sets them aside and
+  counts them (`quarantined=` in its log) against its limit of 256 live requests, for
+  good. To begin with an empty store, stop the signer, move
+  `/var/lib/sshgatesigner/keys/approvals` away, and start it again. The older signer also
+  ignores `server-list.json`, so server names are no longer checked. Upgrading again
+  brings the list back; run `sshgate servers check` then, and enroll what it calls
+  changed.
+- **Hosted signer:** the v0.2.0 program refuses the upgraded database, with
+  `schema_migrations contains unsupported version 10`. Stop the service, put back the
+  copy from step 1, then install and start the old program. Requests and decisions made
+  since the upgrade are lost. Go back with the signer, the programs and the gates of every
+  machine that uses it, as above.
 - **Turning server-name checks off:** there is no command to turn checks off
   while keeping the list. On a local signer, moving `server-list.json` away
   (beside `gate.key`) and restarting turns checks off and forgets every enrolled
@@ -1658,45 +1702,23 @@ What these steps don't protect against is in
 
 ## Upgrading from 0.1.x
 
-v0.2.0 introduces durable v2 approvals and requires a **signer-first** upgrade
-order: a v0.2.0 `sshgate-mcp` talking to a 0.1.x signer refuses writes with
-`signer_incompatible`.
+Go straight to v0.4: you don't need v0.2.0 in between. Follow
+[Upgrading to v0.4: signer first](#upgrading-to-v04-signer-first) from its first
+step. The order is the same, and so is what happens with a server whose gate is
+still the old one. This is different for 0.1.x:
 
-1. **Pull and rebuild locally** (stages the verified `dist/gate` binary alongside
-   the updated `sshgate`, `sshgate-mcp`, `sshgate-signer-telegram`, and Linux
-   `sshgate-executor` binaries):
-
-   ```bash
-   cd ~/src/SSHGate   # your clone path
-   git fetch --tags && git checkout v0.2.0
-   make install-local
-   ```
-
-2. **Upgrade and restart the signer first** (idempotent; preserves your existing
-   master signing key, config, and Telegram token):
-
-   ```bash
-   sudo ./scripts/install.sh
-   ```
-
-   *(If you run the engineering hosted `sshgate-signer-server`, take a SQLite
-   backup first — v0.2.0 applies migrations 7–9, and rolling back requires
-   restoring the pre-upgrade database backup.)*
-
-3. **Private DM required for Telegram v2 approvals:** if your 0.1.x install was
-   linked to a Telegram group chat, open a **private DM** with your bot and send
-   `/start` (v2 approvals and `/pending`/`/cancel`/`/deny_all`/`/renotify` refuse
-   non-private chats).
-4. **Relaunch your MCP client** (fully quit and restart Claude Code / Codex /
-   Gemini CLI / Antigravity) so it spawns the updated `sshgate-mcp`, then run
-   `/sshgate:status` (or `sshgate.status`) to confirm signer health.
-5. **Update each Tier-2 remote gate** via `sshgate.update_gate(alias, reason)`
-   (approve the SHA-256 on Telegram after verifying against
-   `dist/gate/sshgate-gate-linux-amd64.sha256`). On any host that carried a
-   0.1.x `jail-floor` file with no `jail` pin, run `~/.sshgate-gate/gate doctor --pin --net=deny`
-   (or remove `jail-floor`) so reads resume cleanly.
-6. *(Optional, Linux only)* Install or upgrade the async executor service as
-   your login user: `scripts/install-executor.sh`.
+- **Open requests** (before step 1): on a local signer they are lost when it restarts,
+  so decide them first.
+- **A private chat with your bot** (after step 2): if your bot was linked in a Telegram
+  group, open a private chat with it and send `/start`. The approvals of v0.4 programs,
+  and `/pending`, `/cancel`, `/deny_all` and `/renotify`, work only there.
+- **Hosted signer** (step 1): v0.4 applies migrations 7 to 13 to the database of 0.1.6.
+  Going back needs the copy that you made before.
+- **The async executor** (step 3) is new for you, and optional. It runs on Linux only:
+  `scripts/install-executor.sh`, as your login user.
+- **A server with a `jail-floor` file** in `~/.sshgate-gate` (after step 7): if it has no
+  `jail` pin, its reads are refused. On that server, run
+  `~/.sshgate-gate/gate doctor --pin --net=deny`, or remove `jail-floor`.
 
 ---
 

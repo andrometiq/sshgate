@@ -431,12 +431,15 @@ configure collection and retention on the host. The separate permanent-policy
 audit file remains required for the policy plane.
 
 Starting this version migrates SQLite forward, including approval records,
-the legacy-expiry outbox, Migration 11 (`approvals_v2_live_index`),
-Migration 12 (`machine_clients`) and Migration 13 (`server_list`). Stop every
+the legacy-expiry outbox, and, from v0.2.0, Migration 10
+(`approvals_v2_pending_index`), Migration 11 (`approvals_v2_live_index`),
+Migration 12 (`machine_clients`) and Migration 13 (`server_list`). Accounts,
+authenticator codes, open requests and old decisions stay. Stop every
 old process first: the version is checked only when the database is opened, so
 an old process that keeps running signs without any look at the server list.
-Back up the database before upgrade; do not run an older binary against the migrated
-database or downgrade while v0.4-shaped approvals are live.
+Back up the database before the upgrade: an older binary refuses the migrated
+database (`schema_migrations contains unsupported version 10`), so going back means
+putting that copy back, and what was asked and decided since then is lost.
 
 The rest follows in this order; `docs/install-step-by-step.md` §"Upgrading to
 v0.4: signer first" has each step:
