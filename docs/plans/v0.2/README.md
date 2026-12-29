@@ -1,7 +1,7 @@
 # v0.2 detailed plans
 
 These files are the binding detail behind `docs/BUILD-PLAN.md` for the v0.2 release. Status
-and the resume procedure are in [BUILD-PLAN.md § Release v0.2](../../BUILD-PLAN.md#release-v02-status-2026-12-20).
+and the resume procedure are in [BUILD-PLAN.md § Release v0.2.0](../../BUILD-PLAN.md#release-v020-2026-12-19).
 
 | File | What it is |
 |---|---|

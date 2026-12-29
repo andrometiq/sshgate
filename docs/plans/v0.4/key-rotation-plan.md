@@ -1,6 +1,6 @@
 # SSHGate v0.4, slice 2b: replacing the signing key on every host
 
-**Status:** R1 to R14 are built (2026-12-23), not released. This is plan r2 (2026-12-22): r1 was chosen from two
+**Status:** built and shipped in v0.4.0 (R1 to R14). This is plan r2 (2026-12-22): r1 was chosen from two
 independent proposals; r2 folds in a code review and a security review. §7 has the reasons. Where the build differs, the
 text was corrected or §13 says so.
 

@@ -51,7 +51,10 @@ are one parser in `shell.go` since 2026-12.
   bad options stays only where a program has too many harmless ones (`sort`,
   `less`, `journalctl`, `ss`, `find` and a few more); there `hasShort` finds a
   letter in a bundle and `matchesAbbrev` a shortened name. The tests are in
-  `classifier_harden5_test.go`, one table per cause.
+  `classifier_harden5_test.go`, one table per cause. The audit covered text and
+  system tool rules; network and container rules (`curl`, `wget`, `ip`,
+  `docker`, etc.) were rewritten in the same allowlist style but have not yet
+  had a dedicated audit of their own.
 - **The security boundary for writes is unchanged:** an Ed25519 signature
   checked by the gate under an OpenSSH forced command. The classifier only
   decides which commands need a signature.

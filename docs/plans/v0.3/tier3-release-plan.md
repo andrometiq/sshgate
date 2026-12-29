@@ -1,6 +1,6 @@
 # SSHGate v0.3.0 — Tier 3 (`sshgate-signer-server`) Release-Readiness Plan
 
-**Status:** Hardened after independent pre-code security critique (2026-12-21 — all 6 BLOCKERs, 8 MAJORs, and 6 MINORs folded below)
+**Status:** Built and shipped in v0.4.0 (no separate `v0.3.0` tag was cut; hardened after independent pre-code security critique on 2026-12-21 — all 6 BLOCKERs, 8 MAJORs, and 6 MINORs folded below)
 **Target release:** `v0.3.0` (caveat-free release of Tier 3 `sshgate-signer-server`)
 **Branch:** `feat/v0.3-tier3-release`
 

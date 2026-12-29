@@ -64,6 +64,18 @@ The hosted signer (`sshgate-signer-server`, Tier 3) is part of the release since
 
 ## Operator-facing limitations (known and documented)
 
+For the full v0.4.0 security posture and residual risks (including replay residuals T2 and key rotation, machine credentials, server list, read lease, direct signer requests, and AI grant checks in T8–T13), see [`THREAT-MODEL.md`](THREAT-MODEL.md) (T2 and T8–T13).
+
+### Shipped v0.4.0 operational and coverage limits
+
+- **AI grant check scope and coverage:** exercised with a single model family, and runs only on the local Telegram signer for standing grants with explicit instructions (not on the hosted signer).
+- **Classifier audit coverage:** network and container classifier rules have not had a dedicated audit yet (see [`security-readonly-bypass.md`](security-readonly-bypass.md)).
+- **Signer downgrade/rollback:** untested (only gate rollback was tested).
+- **Older Linux kernels:** kernels below 5.6 are untested.
+- **Long silent commands:** commands that produce no output for more than 30 minutes can hit MCP client idle timeouts while continuing to run on the target host.
+
+### Redactor limitations (known and documented)
+
 These are honest limitations of the redactor design. **Inline secret redaction of command output is shipped and live** (Layer-1 standard-mode named-format detection plus the 2026-07 generic default-deny net, per-session HMAC markers; it runs on every command's output, reads and writes, bypassed only by an approved secret-reveal). The file-mode heuristic (Layer 2), the operator-curated `redactlist`/`unredactlist` layer (Layer 3), the recursive decode pass, and the `redact.*` wire commands are part of the **designed-but-unshipped** redactor architecture (see [`redaction-architecture.md`](redaction-architecture.md) §Implementation status), **not** a shipped surface; the shipped agent surface is exactly the thirteen tools (the `redact.*` rule-management commands are not among them). The install banner names the major shipped-side limitations; this list is the exhaustive set across the design.
 
 1. **Detection has false-positive surface on log-shaped content.** gitleaks-class rules sit at ~46% precision on broad corpora per independent benchmarks. SSHGate's named-only `standard` mode does better but does not eliminate it. Per-host `unmask:` and unredact entries are the designed remedy; they are part of the unshipped rule-management layer.

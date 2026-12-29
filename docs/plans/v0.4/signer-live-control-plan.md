@@ -1,7 +1,6 @@
 # SSHGate v0.4, slice 1: signer live control
 
-**Status:** plan r2 (2026-12-21), still before any code. The owner approved the scope. No owner
-question is open.
+**Status:** built and shipped in v0.4.0. (Originally plan r2, 2026-12-21.)
 
 **Base:** branch `feat/v0.3-tier3-release` at `d7246ee`. Cut `feat/v0.4-signer-live-control`
 from it, or from the `v0.3.0` tag once that exists.

@@ -1,6 +1,6 @@
 # v0.4 slice 3: transfer keys per login
 
-Status: built. It holds the rules and texts for transfer keys: `server-list-spec-core.md` 2.7 and 3.2,
+Status: built in v0.4.0. It holds the rules and texts for transfer keys: `server-list-spec-core.md` 2.7 and 3.2,
 `server-list-spec-signers.md` 2.4 and `server-list-spec-client.md` 3.2 point here. Only the local signer keeps transfer
 keys, so the hosted one and the gate don't change.
 

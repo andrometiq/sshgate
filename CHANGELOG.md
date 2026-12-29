@@ -45,14 +45,17 @@ steps in [the guide](docs/install-step-by-step.md#upgrading-to-v04-signer-first)
 ### Security
 
 - **Many commands that write were classified as reads and ran without approval
-  on hosts without the kernel read jail.** An audit of every rule in
-  `src/classify` found the same mistake in most of them: they searched for
-  dangerous words and missed other spellings. Examples: `curl -sSLo FILE URL`,
-  `curl -sXPOST URL`, `git --namespace log clean -fdx`, `sed '1!w FILE'`,
-  `watch ls ';' CMD`, `GREP=CMD zgrep`, and a quote in a shell comment that hid
-  the next line. Rules now list what is harmless and refuse the rest. See
-  `docs/security-readonly-bypass.md`. **The gate on each server has to be updated
-  to get the fix.**
+  on hosts without the kernel read jail.** An audit of the rules for text and
+  system tools found the same mistake in most of them: they searched for
+  dangerous words and missed other spellings. The rules for network and
+  container programs were rewritten the same way but have not had an audit of
+  their own. Examples: `curl -sSLo FILE URL`, `curl -sXPOST URL`,
+  `git --namespace log clean -fdx`, `sed '1!w FILE'`, `watch ls ';' CMD`,
+  `GREP=CMD zgrep`, and a quote in a shell comment that hid the next line. Most
+  rules now list what is harmless and refuse the rest (a few text and
+  inspection tools still use prefix-matched deny lists; see
+  `docs/security-readonly-bypass.md`). **The gate on each server has to be
+  updated to get the fix.**
 - **An approval can no longer hide running code.** The secret filter could hide a
   part of a command that a shell runs: `APP_TOKEN="$(curl … | sh)" systemctl
   restart nginx` showed `APP_TOKEN=⟦hidden 32 bytes⟧ systemctl restart nginx`, on

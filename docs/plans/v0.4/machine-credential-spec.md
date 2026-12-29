@@ -1,6 +1,6 @@
 # v0.4 slice 3, machine credential spec: one key per machine on the hosted signer
 
-Status: M1 to M6 built; code read at `d9d7143`. Section 7 of `server-list-plan.md` in detail. It
+Status: built and shipped in v0.4.0 (M1 to M6 built; code read at `d9d7143`). Section 7 of `server-list-plan.md` in detail. It
 lands first and takes **migration 12**, the server list 13. The local signer's rules stay. Short paths: `hosted/`,
 `sqlitestore/`, `policystore/`, `store/` are in `pkg/signerkit/`, `approvalplan/` and `approvalwire/` in `src/`;
 `main.go` is in `src/signer-server/cmd/sshgate-signer-server/`; `deploy.sh` and `README.md` are that program's.

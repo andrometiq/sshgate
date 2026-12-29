@@ -12,7 +12,10 @@ file at `~/.ssh/authorized_keys.sshgate-revoke-backup` on the remote. Since
 v0.4, revoking the gate does not remove the server from the
 signer's own list; the user removes it there with `/servers` in Telegram
 or on the hosted Servers page (or leaves it there if they will re-add the
-server later, so the enrollment card flags a changed host key).
+server later, so the enrollment card flags a changed host key). Because
+revoking deletes `~/.sshgate-gate/` (including `nonces.ledger`), wait 6 minutes
+before re-adding the same account so a still-valid signature cannot run a second
+time (see `docs/THREAT-MODEL.md`).
 
 Parse the first positional argument as `alias`. It must match
 `[a-z][a-z0-9-]{0,30}` (the same rule `sshgate add` uses). If it is empty

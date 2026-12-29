@@ -561,7 +561,7 @@ LOC ~300 + ~450 test.
 
 ### R4 — Recursive decode pass
 
-Files: `src/redact/decode.go` + tests.
+Planned files (not built): `src/redact/decode.go` + tests.
 
 - `decode.Views(buf, depth)` returning `[]{Bytes, OrigRange}`.
 - base64, base64-url, hex, URL-percent decoders.
@@ -571,7 +571,7 @@ LOC ~300 + ~400 test. Benchmark-gated — must not regress per-chunk throughput 
 
 ### R5 — Wire commands (the meta-command set)
 
-Files: `src/gate/cmd/sshgate-gate/cmds_redact.go` + tests.
+Planned files (not built): `src/gate/cmd/sshgate-gate/cmds_redact.go` + tests.
 
 - `redact.add`, `redact.remove`, `redact.mode`, `redact.why`, `redact.list`, `redact.remove-by-session`.
 - `unredact.add`, `unredact.remove`.

@@ -1,7 +1,6 @@
 # v0.4 slice 3, signer spec: the local and the hosted signer (steps L3, L4 and L6)
 
-Status: built are L2b (section 1.1), L3 (section 2) and L4 (section 3), with their halves of 1.2, 1.3 and 4.2, and L6
-(4.1, with the storage of reports in 2.1 and 3.1). Code read at `564741a`. The rules come from `server-list-plan.md`
+Status: built and shipped in v0.4.0 (steps L2b, L3, L4, and L6 all landed). Code read at `564741a`. The rules come from `server-list-plan.md`
 ("the plan"). Types, texts and rules come from `server-list-spec-core.md` ("core"). Short paths: `lifecycle/`,
 `hosted/`, `sqlitestore/` and `store/` are in `pkg/signerkit/`. A file without a folder is in `pkg/signerkit/`
 (sections 1, 2 and 4) or `hosted/` (3.2 to 3.4), or in the folder last given for it. `telegram_v2_*` is in

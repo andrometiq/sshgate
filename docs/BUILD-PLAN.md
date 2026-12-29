@@ -65,6 +65,23 @@ real HTTPS server is checked by hand: row 5 of the matrix in
 reads, transfers, Telegram and the AI check; more than one node; one command that locks everything.
 [ROADMAP.md](ROADMAP.md) has what may come.
 
+#### v0.4.0 follow-ups
+
+Known engineering follow-ups deferred from v0.4.0:
+
+- Legacy v1 Telegram approval cards still allow link previews (`src/signer/backend/telegram_v2_legacy.go:159`).
+- No cap on concurrent open v1 requests (`pkg/signerkit/lifecycle/legacy.go:212`).
+- Per-request notify actors are not pruned after completion (`pkg/signerkit/lifecycle/notify.go:42`).
+- `SubmitAndNotify` polls on a 500 ms tick rather than waking on notification (`src/executor/notify_linux.go:84`).
+- A policy change refused by the hosted signer can leave the local journal entry in `notifying` (`pkg/signerkit/daemon_policy_linux.go:259-264`).
+- `sshgate xfer-status` can report a second account as registered when v0.2.0 overwrote its keys.
+- `sshgate add` against an older signer does not explicitly report that the signer is too old.
+- Hosted UI requester display can show a literal `\x20sub=` separator.
+- The "Policy" navigation link appears only on the Passkeys page of the hosted UI.
+- Intermittent/load-sensitive tests: `TestAdminUpdateGateLargeBufferBound`, `TestTransferRecvWindowExpiry`, `TestHumanVoteOrdinaryWorkerLifecycle`.
+- Gate tests leave empty `sshgate-gate-test-*` directories in `~/.cache` (`src/gate/cmd/sshgate-gate/jail_testmain_test.go:89`).
+- Optional spec follow-ups carried forward from v0.2: retry a Telegram status edit after a 5xx or transport error (D1b); make a received SSH exit status wait for the end of stdout (`x/crypto` follow-up).
+
 **What comes next:** work items 3, 4 and 5 below, in this order.
 
 ### Release v0.2.0 (2026-12-19)
@@ -73,37 +90,10 @@ All of work item 1 (the read jail, #22, Phases 1–7) and work item 2 (approval 
 asynchronous approvals, #65), on GitHub Releases and in the MCP Registry
 (`io.github.andrometiq/sshgate`).
 
-**Open owner decisions.**
-- **#22 Phase 5 questions O1–O5:** closed (2026-12-18/19; O4 & O5 tightened via
-  4-model independent review and empirically verified on Ubuntu 24.04).
-- **Tags and pushes** wait for the owner's explicit word, each time.
-- **Two optional spec follow-ups** (only if wanted later): retry a Telegram
-  status edit after a 5xx or transport error (D1b); make a received SSH exit
-  status wait for the end of stdout (`x/crypto` follow-up).
-
-<details>
-<summary>2026-12-06 wind-up archive (superseded by 2026-12-13 status above)</summary>
-
-- Earlier waves A0–A13c, B0–B2, C1, C2a–C2f, C4, D1–D2, ADM, ADM-L, and
-  `#22` P4.0/P4.3/P4.4 landed on `feat/76-65-approval-lifecycle` by 2026-12-06.
-- Remaining work completed on 2026-12-13: `#22` Phase 3 & Phase 4 VM
-  verification and merge to `main`, `feat/journey-e2e` merge to `main`, C2g–C2i
-  executor admin/transfer/production wiring, A13b-docs, C3 13-tool async MCP
-  surface + OQ2 rejection, C5a Docker async integration E2E, C5b/J5 v2 journey
-  updates, A0b gate closure check, and D3 E59 queue metrics + documentation.
-
-</details>
-
 **Open items by lane.** One line each; P2 and P3 are review severities. Each belongs to the lane
 named, or to whoever next edits that code.
 
 *A13b (MCP tools).*
-- (Done.) Claim on an approved transfer with a missing registry entry answers typed
-  `stale_transfer_key` (`daemon_approvals.go`, `lifecycle/mutations.go`); `AGENTS.md` and
-  `skills/debugging-remote-servers/SKILL.md` updated to v2 transfer refusal text; command-job
-  `acceptSignatures` checks `request_id` and `decided_at` (D51); T12 quotes a bounded stderr head;
-  `transfer` checks `step.Receipt != nil`; Claim's backoff sleep is capped at W; `sync_batch_test.go`
-  and `sync_endings_test.go` comments relabeled to plain review labels.
 - `src/gate/cmd/sshgate-gate/genkeys_e2e_test.go` mints through the v1 daemon transfer handler; port
   it when that handler is removed.
 - The real-lifecycle sync cases (S:2038–2040: `not_ready` with the flusher delayed 1 s and 6 s,
@@ -124,7 +114,6 @@ named, or to whoever next edits that code.
   class.
 - A Claim that answers an unexpected status reads as `signer_unreachable` with a stray-space
   message.
-- (Resolved.) `update_gate` enforces a 64 MiB staged-binary size cap (`maxStagedGateBytes`). Still sends one unsigned version probe before Submit.
 - `Runner.SyncWaitBudget`, `SSHStdin` and `Xfer` are unused in production (D55); remove them.
 - `runHandler` drops the structured output when a v2 `run` ends with an error and no Denial.
 - A definitive code on Wait (`record_corrupt`, `not_found`) maps to `signer_unreachable` while
@@ -134,12 +123,8 @@ named, or to whoever next edits that code.
 - `request_grant` needs `Runner.Phased` set, though a grant dials nothing.
 - T1's annotation reaches neither the tool output nor the stored report (`StepReport` has no
   annotation field) (D54).
-- (Done.) A write whose command itself exits 65 no longer gives `bad_signature`: only the gate's
-  own refusal line as the whole output does (`jobplan.SignatureRefused`). This narrows E10.
 - `run_batch` runs reads inside an approved batch through `RunPhasedTo` and all-read batches
   through `SSH.Run`: two read paths until C3 decides.
-- The journey edits (Q3-O15) and `replayRefused`, which matches only v1 callback data, are owed
-  at the journey merge.
 
 *A13b-docs (spec and design text the code now overrides).*
 - D61: spec S:2026, S:2042 and S:2043 are stale against ruling 19 and OQ1 (sync drafts carry
@@ -156,28 +141,11 @@ named, or to whoever next edits that code.
 - `wave3-lanes.md` §3.4 rows cite spec lines from older bases.
 
 *A13c (jobplan).*
-- (Verified in C2f on `feat/v02-overnight`.) A transfer Submit to an endpoint not registered for
-  transfer now answers `invalid_request`, not `lifecycle_unavailable` (D71); pinned by
-  `TestTransferUnenrolledEndpointEndsInvalidRequest`.
 - `jobplan` does not check transfer legs against the Claim it holds; C2h binds them, as A13b c6
   does.
 - `AdminOutcome`'s forced-failed path keeps the caller's message; set a failed-path message.
 
 *C2 (executor).*
-- (Done.) The contention fallback (off-lock `Load`/`ApplyJobVerified`/`EncodeR2Stored`) and
-  re-measure (ext4 p99 0.274–0.373 s) plus the `retainLocked` R26 skip before `Load` (fix round 2
-  re-check's N5, pinned with a load counter).
-- (Done in C2f on `feat/v02-overnight`.) C2f: `TestCommandJobMaximumCaptureAndReportAfterBodyRemoval`
-  now uses a progress-resetting stall bound (effect-wait bound) instead of a flat 30 s wall-clock
-  deadline.
-- C2g: set `Dispatch.StreamedLen` to the exact streamed length on update dispatch, or every
-  update reads `indeterminate`.
-- C2h: transfer Claim already validates legs via `VerifyTransferLegs` (pinned by
-  `TestTransferTamperedClaimLegEndsSignerIncompatible` in C2f); C2h wires dispatch:
-  build the `TransferRunner` with a deadline and a `wake` timer, hold the large-buffer slot, and
-  replace the ordinal shim with `OnRelease`; keep fault cut 5 reachable for transfer legs.
-- C2i: wire `StartCommandJobs` into `sshgate-executor`; the fault harness may then build the real
-  binary, if the fake SSH can still be injected.
 - Fault-cutpoint review P3s: set `Pdeathsig` on fault children; the 60 s budget is a fixed clock;
   before-result and during-step cannot be told apart from the store alone; `errDuringStep`'s text
   may stay in release binaries.
@@ -186,11 +154,6 @@ named, or to whoever next edits that code.
   then fails each transition (needs write access to both stores).
 
 *ADM-L (hosted TOTP lockout).*
-- (Done.) `scripts/srcmut/sets/adml.json` covering all Go rows of `hosted-totp-lockout.md` §5
-  (Step O; reference-UI JS mutations live in `make test-refapp-js`); per-route step-up rate-limit
-  test (`TestSignedInStepUpPerRouteLimit`, P3-1); cancel-grace monotonic suspend clause in
-  `docs/THREAT-MODEL.md` (P3-2); IPv6 `/64` public limiter keying (`rateLimitIPKey` +
-  `TestPublicLimiterKeysIPv6By64`, R-L5).
 - Decide whether `--version` with `--clear-totp-lock` should be refused instead of printing the
   version.
 - A half-closed connection can answer 500 after a right code was consumed (pre-existing).
@@ -226,35 +189,24 @@ named, or to whoever next edits that code.
   reaches it.
 
 *`main` and releases (from v0.1.6).*
-- (Fixed at the wind-up, on `main` and here.) The darwin build of the signer-server, broken since
-  `ff9e700`, now compiles with a non-Linux durable-sink stub that refuses at run time; `make build`
-  skips the Linux-only gate off Linux; `make verify-darwin-build` (in `preflight` and CI) guards it.
-  When `main` is merged in, both branches carry a near-identical `[Unreleased]` Fixed line in
-  `CHANGELOG.md`: keep one.
 - On a non-zero exit, output cut off by a dropped connection after the exit status comes back
   truncated with no error.
-- (Done in v0.2.0 cut.) ROADMAP's v0.2 status, the "no tagged releases yet" lines, and the
-  `andrometiq/sshgate` / `io.github.andrometiq/sshgate` namespace/URLs are updated.
 - The Makefile comment's Go version is outdated (minor doc nit).
-- `gofmt` from newer Go flags existing files in `src/mcp/ssh`, `src/mcp/tools/status.go` and two
-  `src/signer/backend` tests; CI has no `gofmt` step yet.
+- `gofmt` flags existing files in `internal/gatecandidate/candidate.go`,
+  `scripts/jailmatrix/events_test.go`, `scripts/jailmatrix/receipt.go`,
+  `src/executor/store_linux.go`, `src/gate/cmd/sshgate-gate/fidelity_full_fixture_test.go`,
+  `src/gate/confine/filter_m1_run_test.go`, `src/gate/verify_test.go`, and
+  `src/signer/backend/main_test.go`; CI has no `gofmt` step yet.
 
 *Cross-cutting (known risks).*
-- `pkg/signerkit/lifecycle` is slow under `-race`: up to 52 minutes on a loaded machine against
-  the 60-minute per-binary timeout; `TestAdmissionMatchesFullScanReference` alone took about 15
-  minutes. Run its heavy iteration count only without `-race`, or split the package, before CI
-  depends on it.
+- `pkg/signerkit/lifecycle` is heavier than the other unit packages under `-race`; CI runs it in
+  its own `unit-lifecycle` shard (~1.5–2 minutes).
 - Stray test directories: `filestore_acceptance_linux_test.go` now writes under `os.UserCacheDir()`
   with `b.Cleanup`; the signer process tests can still leave `signer-process-test-*` directories
   under the temp dir.
 - Hosted `claimOnce` mints before its transaction, so a busy Claim discards one signature set. It
   is never returned.
-- (Resolved in Phase 5 B1.) `Servers.Remove` now holds the registry lock and reloads before persisting.
-- (Resolved at v0.2.0 cut.) `dist/gate/` regenerated with `make release-gate`; `verify-gate` passes on `main`.
-- (Done.) `.gitleaks.toml` carries narrow path- and value-scoped allowlists for committed test
-  fixtures so plain `make gitleaks` passes across `origin/main..HEAD`.
 - `TestHumanVoteOrdinaryWorkerLifecycle` can flake (401) under full `make test` load.
-- (Done in v0.4.0.) The hosted v2 pending query uses an index (migration 10).
 - Callback taps from non-allowed members of a group-linked legacy chat are answered per tap
   (accepted limitation).
 - Test-quality P3s: in `tests/hostedproxy`, an Add-after-Wait race is caught only under `-race`,

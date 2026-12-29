@@ -142,7 +142,7 @@ approval to a separate system.
   closed against older signers with no fallback. Do not downgrade a signer
   while v0.4 records (including enrollments or `server_check` plans) are live,
   and do not run an older hosted binary against a migrated SQLite database
-  (Migrations 11–13; roll back only by restoring a pre-upgrade backup). A
+  (Migrations 10–13; roll back only by restoring a pre-upgrade backup). A
   downgraded local signer ignores `server-list.json` and stops checking server
   names until upgraded again.
 - Revocation is complete before pickup/claim (nothing signed) and for live

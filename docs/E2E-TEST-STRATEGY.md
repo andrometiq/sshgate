@@ -58,7 +58,7 @@ The current target requires all of these checks:
 Runs everything in `preflight`, then:
 
 12. `make test-integration` — `go test -count=1 -p=1 -race -tags=integration
-    ./internal/redteam ./tests/integration/... -timeout=300s -v`. It runs
+    ./internal/redteam ./tests/integration/... -timeout=1200s -v`. It runs
     uncached and serially because both package groups own host port 2222; they
     cannot safely run in parallel. It boots a real `linuxserver/openssh-server`
     container and exercises the full
@@ -118,8 +118,9 @@ arrays. It never reruns a failure automatically. Go module/build caches are keye
 architecture, toolchain and `go.sum`; installed state is never cached.
 
 Set `JOURNEY_ARTIFACT_DIR` to retain the collector's redacted, at-most-8-MiB
-`main-evidence.json` before teardown. CI uploads only this file on failure for
-seven days, excluding keys, tokens, secret fixtures and raw journals. An early
+`main-evidence.json` and `main-evidence.jsonl` before teardown. CI uploads only
+these files on failure for seven days, excluding keys, tokens, secret fixtures
+and raw journals. An early
 setup failure may have no evidence file. Shell traps remove containers, volumes
 and the per-run image; an always-run CI step also removes leftover journey
 resources after interruption. Runner disposal remains the final boundary if the
@@ -232,7 +233,12 @@ who performed the external action. A failed or skipped row is a release blocker
 unless the maintainers explicitly narrow the release scope; no agent should
 silently waive it.
 
-CI exercises the **Tier-2** signer with synthetic credentials and fake Telegram.
+CI exercises the **Tier-2** signer with synthetic credentials and fake Telegram,
+and the `server-list` CI job covers end-to-end server-list enrollment and
+read-lease enforcement with user namespaces enabled. Separately, run
+`TestHostedBrowser*` by hand before a release (not in CI) via
+`SSHGATE_BROWSER=1 go test -tags=integration -count=1 -timeout 20m -v ./tests/integration -run TestHostedBrowser`
+to exercise the hosted web UI and passkey flow in a real browser.
 The real Telegram bot and phone-tap boundary still require the live checklist.
 
 The Tier-2 install is a single interactive `scripts/install.sh` pass: one run

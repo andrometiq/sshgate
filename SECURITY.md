@@ -97,8 +97,8 @@ it; the threat model spells out exactly what each layer does and does not stop.
   below it, see the residuals in the threat model) or runs another program,
   or one of those fixed verbs being made to change state.
 - Anything that lets the **agent read the signing key** or forge a signature.
-- A **signature replayed** outside its validity window or against a different
-  host than approved.
+- A **signature replayed** a second time, outside its validity window, on
+  another host or account, or for another purpose than approved.
 - Secret **plaintext leaking** to the agent or any log via the `transfer` path.
 
 ### Likely out of scope

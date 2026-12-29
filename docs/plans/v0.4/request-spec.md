@@ -1,5 +1,7 @@
 # v0.4 part 5: the agent asks the signer directly (spec, revised after two critiques)
 
+Status: built in v0.4.0.
+
 1. **You get:** an agent with nothing but a shell and ssh can make a change. One line does all of it: `sshgate sign web-1 --reason 'load new
    config' 'systemctl restart nginx' -- ssh web-1`. It asks your signer, waits for your tap, picks the signature up and starts ssh with it.
    Without a signature ssh never starts.

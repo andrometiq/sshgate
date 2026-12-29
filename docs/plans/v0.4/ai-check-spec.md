@@ -1,5 +1,7 @@
 # v0.4 part 6: the AI check (spec, revised after two critiques)
 
+Status: built in v0.4.0.
+
 1. **You get, inside a grant:** a grant can carry standing instructions, like "only restart nginx and read its logs". You approve them with the
    grant. An AI then looks at each request before it is signed. It can only stop it.
 2. **A stopped request comes to you as a normal card.** The card says that the check stopped it, and where the problem is. The same happens if

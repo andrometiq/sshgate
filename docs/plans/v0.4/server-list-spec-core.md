@@ -1,6 +1,6 @@
 # v0.4 slice 3, core spec: rules, wire and cards (steps L1 and L2)
 
-Status: built are step L1 (section 1, the pure rules of 2.7, their types) and L2a: the kind, its payload checks and
+Status: built and shipped in v0.4.0 (steps L1, L2a, L2b, L3, L4, and L6 all landed). Originally: built are step L1 (section 1, the pure rules of 2.7, their types) and L2a: the kind, its payload checks and
 its outcome in `src/approvalplan` (2.1 to 2.3), the two requests of 2.4 and 2.5 on the wire and in the client, and the
 card texts (section 3). L2b built what both signers share (signers 1.1), L3 and L4 the lists, the checks and the
 answer to 2.4, and L6 the answer to 2.5. Code read at `564741a`. The rules come from `server-list-plan.md` ("the

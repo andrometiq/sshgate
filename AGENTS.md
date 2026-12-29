@@ -292,9 +292,9 @@ servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write
 ## What to build next
 
 - Read `docs/BUILD-PLAN.md` before starting any development work. It is the committed build
-  order: work items and their steps run top to bottom, and each step has its own acceptance.
-  Its "Current state" section records what each release holds and what is open.
-  `docs/plans/` holds the detailed plans of each version.
+  order: Release v0.4.0 is the shipped baseline, its `v0.4.0 follow-ups` section tracks known
+  follow-ups, and Work items 3–5 are the next scheduled work (each step has its own acceptance).
+  `docs/plans/` holds the detailed plans for each release.
 - Take the first step that is not `done` and whose dependencies are done. Don't start work that
   is not in the plan; unscheduled ideas live in `docs/ROADMAP.md`.
 - When a step lands, set its status to `done` in the same commit. A change to the order or
@@ -309,10 +309,13 @@ servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write
 - Verify, never rubber-stamp: read the diffs, run build, vet and tests yourself, and confirm
   green before calling a unit done. The bar is "it works end to end", not "work was dispatched".
 - Checks: `make vet`, `make test` (`go test -race ./...`); `make preflight` before any push;
-  `make e2e` (needs Docker) before a release. A change to the read jail or the gate's read
-  path also needs `make test-jail`, `make test-jail-root` (root, disposable host) and
-  `make test-jail-mutate MUTATE=<protection IDs>`. `docs/TESTING.md` has every target and
-  what it needs.
+  `make e2e` (needs Docker) before a release. Additional targeted suites:
+  `make test-integration-strict`, `make test-srcmut`, `make test-ledger-root`,
+  `make test-provision-jail`, and (run by hand before a release, not in CI)
+  `SSHGATE_BROWSER=1 go test -tags=integration -count=1 -timeout 20m -v ./tests/integration -run TestHostedBrowser`. A change to the
+  read jail or the gate's read path also needs `make test-jail`, `make test-jail-root` (root,
+  disposable host) and `make test-jail-mutate MUTATE=<protection IDs>`. `docs/TESTING.md` has
+  every target and what it needs.
 - Mutation checks never edit source files in place: pass the mutant with `go test -overlay`.
   An agent killed mid-run leaves an in-place mutant behind, and it then looks like shipped code.
 - CI runs only after a push, so it is not a pre-push check. Before pushing gate, jail or CI
@@ -320,24 +323,43 @@ servers lease`, and never touch `~/.sshgate-gate/lease.pub`, also not in a write
   AppArmor restricts unprivileged user namespaces) and `make test-jail` with `GOMODCACHE`
   pointed at an empty directory. A dev host with `bash` as `/bin/sh`, no AppArmor clamp and a
   warm module cache hides failures that CI on `ubuntu-latest` then hits.
+- CI machines are up for less than 330 s: any test asserting the gate's ledger
+  `floor` or full `SSHGATE_KEYSET_STATUS` JSON must stub boot time (`withBootTime`), testable via
+  `unshare --user --map-current-user --time --boottime=-$(( $(cut -d. -f1 /proc/uptime)-40 )) --fork`.
+- Keep `TMPDIR` short in tests that create Unix domain sockets (Linux `sun_path` 108-byte limit)
+  or commands checked by the hidden-code filter.
 - When something passes in tests but fails live, first check the build revision of the binaries
   actually deployed (`go version -m <binary>`): a signer and MCP built from different commits
   fail in ways that look like logic bugs.
 - This repo is public. Operator notes, per-server inventories and design reviews never go
   in a tracked file; keep them in a gitignored local directory (`local-workspace/` and
   `local-notes/` are ignored for this).
+- **Governance:** repository maintainers own merges, pushes, tags, and releases; an agent never
+  merges, pushes, tags, or cuts a release on its own.
+
+## Code Review Rules
+
+- Changes touching trust boundaries, wire formats, cryptography, migrations, or the kernel read
+  jail require an adversarial review before landing.
+- Never weaken frozen tests or goldens without an explicit spec change.
+- Never edit `dist/gate/` by hand; only `make release-gate` writes it.
+- Verify changes with real tests and proofs, not just passing compilation.
 
 ## Layout
 
 - `src/`: Go packages: `gate`, `mcp`, `executor`, `signer`, `signer-server`, `cli/cmd/sshgate` (the CLI),
+  `serverlist`, `signask`, `approvalplan`, `approvalwire`, `approvalreview`, `executorwire`,
   plus the policy*, *wire, classify, redact, xfer, hostkey, keyset and gatever packages.
 - `pkg/signerkit/`: shared signer core. `internal/`: internal libraries. `cmd/gate-redteam/`:
   the gate red-team tool.
 - `commands/`, `skills/`, `.claude-plugin/`: plugin slash commands, skills and manifest.
 - `dist/gate/`: the committed, hash-published gate binary, the release trust anchor. Only
   `make release-gate` writes it; `make verify-dist` checks it. Never edit it by hand.
-- `docs/`: design, threat model and testing docs. `docs/BUILD-PLAN.md` is the committed build
-  order; `docs/ROADMAP.md` holds release status and unscheduled ideas; `docs/proposed/` holds
+- `docs/`: design, threat model, read lease (`docs/read-lease.md`) and testing docs.
+  `docs/BUILD-PLAN.md` is the committed build order; `docs/plans/` holds per-release plans and
+  specs; `docs/ROADMAP.md` holds release status and unscheduled ideas; `docs/proposed/` holds
   dated design proposals and records, some built and some still open; check a file's status
   line and `docs/BUILD-PLAN.md` before treating it as current.
-- `packaging/mcpb/`, `scripts/`, `tests/`: MCPB bundle sources, install scripts, integration tests.
+- `packaging/mcpb/`, `scripts/` (including `scripts/srcmut/sets/`), `tests/` (including
+  `tests/integration`, `tests/journey`, `tests/hostedproxy`): MCPB bundle sources, install and
+  mutation scripts, integration and E2E suites.

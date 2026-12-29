@@ -150,6 +150,17 @@ they are not reopened by accident.
   backed by a KMS or HSM.
 - **No in-place tier flip** (see #17 below): read-only stays read-only;
   re-tiering is an out-of-band re-provision.
+- **AI checks only veto inside a human-approved standing grant.** An AI check
+  may veto/stop a write inside a human-approved standing grant (routing it to a
+  normal human approval card), never approve on its own or widen scope.
+- **No approve tool on any agent-reachable MCP server.** Agent-reachable signer
+  MCP surfaces (`sshgate-mcp --signer` and hosted `/mcp`) provide request,
+  pickup, and cancel only — never approval.
+- **Revocable reads use a 15-minute gate-verified read lease.** OpenSSH
+  certificates come later with a separate CA key.
+- **The hosted signer holds no SSH keys and never dials target servers.** Any
+  future remote SSH relay or hosted MCP service that dials target servers stays
+  a separate process and user boundary.
 
 ---
 
@@ -325,8 +336,11 @@ they are not reopened by accident.
   implementation lives on an unpublished `feat/v1.2-redactor` reference branch and is not mergeable —
   main rewrote the redaction scanner underneath it — so reviving it is a **port
   of the design onto the current scanner**, reusing the branch's store, envelope
-  and signer pieces and its signing-model design doc. The branch's "filemode"
-  heuristic may no longer be needed on hosts where reads run in the kernel jail.
+  and signer pieces and its signing-model design doc. Port conditions: enforce a
+  command-binding whitelist before approval, use domain-separated envelope
+  signatures, and display the session fingerprint and path on the approval card.
+  The branch's "filemode" heuristic may no longer be needed on hosts where reads
+  run in the kernel jail.
 
 ---
 
@@ -362,20 +376,21 @@ of reliability, safety and ergonomics gaps, ranked by impact.
   newline-free, candidate-dense output such as `base64 -w0 bigfile`) motivate the
   scanner performance item under *Deferred*.
 
-- **Distinguish DENY from TIMEOUT at the agent surface; persist verdicts.** When
-  a verdict is not delivered, the agent cannot tell "human denied" from "network
-  hiccup" — the worst ambiguity for a near-irreversible write. *(Scheduled in
-  [BUILD-PLAN.md](BUILD-PLAN.md) work item 2: each verdict is kept in the signer's
+- **Distinguish DENY from TIMEOUT at the agent surface; persist verdicts —
+  shipped in v0.2.0.** When a verdict is not delivered, the agent cannot tell
+  "human denied" from "network hiccup" — the worst ambiguity for a
+  near-irreversible write. Each verdict is now kept in the signer's durable
   approval record, and the client re-reads it by request id after a lost
-  response.)*
+  response.
 
-- **Per-command re-sign within an approved batch.** One approval mints one short
-  signature window for a whole multi-command batch, so slow early commands can
-  expire the window and already-approved later commands then fail as expired.
-  Re-sign each command at its own start, or return a structured
-  expired/ran/skipped result. A standing grant already mitigates this (granted
-  commands re-sign fresh). Work item 2's sign-at-approval changes this area;
-  re-check after it lands.
+- **Per-command re-sign within an approved batch.** One pickup still mints one
+  short signature window for all write steps in a multi-command batch (counting
+  from that single mint time), so slow early commands can still expire later
+  steps in the batch. v0.4.0 removes the tap-to-pickup delay via sign-at-pickup
+  (and `run_batch` already returns a structured `expired_unexecuted` result
+  listing executed ordinals; under a standing grant, separate `run` calls are
+  each signed fresh, while a `run_batch` still shares one window), but
+  re-signing each command in a batch at its own start is not built.
 
 - **Targeted single-server reachability check (`ping`) — shipped.** A cheap,
   short-timeout, single-server up/down check (read-class, no approval, no
@@ -395,10 +410,10 @@ of reliability, safety and ergonomics gaps, ranked by impact.
   and keeps stop-on-error for any batch containing a write. An explicit
   `stop_on_error` always wins.
 
-- **Concurrent gated approvals.** Several gated calls fired at once can
-  cross-reject when the local tool-permission prompt and the approval channel
-  assume a single pending request. *(Scheduled in [BUILD-PLAN.md](BUILD-PLAN.md)
-  work item 2: every approval is its own record keyed by request id.)*
+- **Concurrent gated approvals — shipped in v0.2.0.** Several gated calls fired
+  at once could cross-reject when the local tool-permission prompt and the
+  approval channel assumed a single pending request. Every approval is now its
+  own record keyed by request id.
 
 ---
 
@@ -408,15 +423,19 @@ of reliability, safety and ergonomics gaps, ranked by impact.
   grants, secret reveals, signed network reads and transfers, has no Telegram and no
   AI check, and runs on one machine with one SQLite database. Each could come when
   somebody needs it, and so could more than one node, a page to manage the
-  approval policy, metrics, and encryption of the TOTP secrets that the database now
-  holds in readable form. It needs a stable HTTPS hostname, because passkeys and
-  the origin check of each change belong to it. See
+  approval policy, metrics, and hardening of SQLite-stored auth material:
+  currently TOTP secrets and raw session IDs are stored in SQLite (direction:
+  encrypt TOTP secrets with an external key and store session IDs hashed). It
+  needs a stable HTTPS hostname, because passkeys and the origin check of each
+  change belong to it. See
   [approval-architecture.md](approval-architecture.md) and
   [the deployment guide](../src/signer-server/README.md).
 
-- **One command that locks everything.** Today you revoke approvals, grants and
-  machines one by one, turn off reads per machine, and stop the signer to stop every
-  new approval. A command that has started is not stopped by any of these.
+- **One command that locks everything (`/lock`).** Today you revoke approvals,
+  grants and machines one by one, turn off reads per machine, and stop the signer
+  to stop every new approval. A `/lock` command would lock the signer until
+  explicitly unlocked, refuse pending and new requests, and suspend live grants.
+  A command that has already started is not stopped by any of these.
 
 - **Redaction scanner performance work.** An Aho-Corasick / keyword-prefilter
   rewrite of the redaction scanner for large outputs, with a single-pass line

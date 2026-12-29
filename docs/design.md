@@ -107,12 +107,13 @@ the registered servers.
    checks, and is admitted once through the gate's nonce ledger. Anything else
    is denied.
 
-**(v0.4 GNK-1)** Beyond its append-only audit log, the gate keeps **one piece of
-mutable state**: its **nonce ledger**, which enforces single-use admission for
-signed commands (v1 and v2). Its classifier is compiled in. The gate directory
-(`~/.sshgate-gate/`) holds static operator files (changeable only with shell
-access, an approved signed write, or — for `gate.pub` — a signed
-`SSHGATE_KEYSET` update) plus the ledger files:
+**(v0.4 GNK-1)** Beyond its append-only audit log, the gate keeps its **nonce
+ledger** (`nonces.ledger`), which enforces single-use admission for signed
+commands (v1 and v2), and — when the read lease is enabled (`lease.pub`
+present) — `lease.cut` beside it to record the latest lease cutoff time. Its
+classifier is compiled in. The gate directory (`~/.sshgate-gate/`) holds static
+operator files (changeable only with shell access, an approved signed write, or
+— for `gate.pub` — a signed `SSHGATE_KEYSET` update) plus those state files:
 
 - `gate.pub` — the signing trust anchor. **(v0.4 GNK-1)** It may be either a
   legacy single Ed25519 public key (raw 32 bytes or PEM, treated as `seq 0` with

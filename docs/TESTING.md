@@ -128,7 +128,7 @@ is structurally avoided:
 | Remote sshd for the gate-deploy path | `fakeBootstrapSession` via `newBootstrapSession` seam | `src/mcp/tools` | `tools/add_server_bootstrap_test.go` (fake), `tools/add_server.go` `var newBootstrapSession` (seam) |
 | `ssh-agent` unix socket | `dialAgentSock` package-var override (`net.Pipe()`) | `src/mcp/tools` | `tools/add_server.go` (`var dialAgentSock`) |
 | `ssh.ParsePrivateKey` | `parsePrivateKey` package-var override | `src/mcp/tools` | `tools/add_server.go` (`var parsePrivateKey`) |
-| Entropy / nonce RNG | `randRead` package-var (`= rand.Read`) | `src/signer` | `signer/daemon.go` `var randRead` |
+| Entropy / nonce RNG | `randRead` package-var (`= rand.Read`) | `pkg/signerkit` | `pkg/signerkit/daemon.go` `var randRead` |
 | Real sshd (in-process, for the ssh client pkg) | `testServer` — minimal SSH server on `127.0.0.1:0` | `src/mcp/ssh` | `ssh/client_test.go:36` |
 | MCP transport | SDK in-memory transport `mcpsdk.NewInMemoryTransports()` | `src/mcp` | `server_test.go:61` |
 | Audit log sink | `NewMemAuditLog` (os.Pipe, drained by goroutine) | `src/signer` | `signer/audit.go:75` |
@@ -174,7 +174,7 @@ single-call indirections:
   excludes host clients in the negative control; the fixture's `ps-connect` mode sends a
   nonce to the parent-owned listener to prove the client reached the fake daemon.
 - `dialWithCtx` — `src/mcp/sign/client.go` (`var dialWithCtx`)
-- `randRead` — `src/signer/daemon.go` (`var randRead`)
+- `randRead` — `pkg/signerkit/daemon.go` (`var randRead`)
 - `dialAgentSock`, `parsePrivateKey` — `src/mcp/tools/add_server.go` (package vars)
 
 **Pattern B — interface + factory `var`.** When the thing being faked is a
@@ -332,7 +332,11 @@ dispatch out of the signed branch.
 
 Replay is **refused** on v0.4+ gates through the preallocated nonce ledger
 (`src/gate/ledger.go`: `<gateDir>/nonces.ledger`, fallback
-`/tmp/.sshgate-ledger-<uid>`, plus boot, damage, and header floors). The
+`/tmp/.sshgate-ledger-<uid>`, plus boot, damage, and header floors). Because
+fresh CI machines are typically up for less than 330 s (within the boot-floor
+window), any test asserting the gate's ledger `floor` or full
+`SSHGATE_KEYSET_STATUS` JSON must stub boot time (`withBootTime`) so it does
+not depend on host uptime. The
 gate's own tests stay off the real `/tmp` path: `runWith` and `runWithStdin`
 point `fallbackRootFn` at a temp dir, and an `init` in `ledger_run_test.go` gives
 every other test in the package a root that cannot exist. Only a test that runs a
@@ -790,8 +794,9 @@ run still leaves it. The script stages modules,
 the toolchain and fake API binary, then builds the image before running tests;
 its temporary state and cleanup trap span both phases. Require it in branch protection. Only Go modules
 and build results are cached by OS/arch/toolchain/`go.sum`, never installed state.
-`JOURNEY_ARTIFACT_DIR/main-evidence.json` holds bounded (8 MiB), redacted evidence;
-CI uploads only this file on failure, with seven-day retention. No keys, tokens,
+`JOURNEY_ARTIFACT_DIR/main-evidence.json` and `main-evidence.jsonl` hold bounded
+(8 MiB), redacted evidence; CI uploads only these files on failure, with
+seven-day retention. No keys, tokens,
 secret fixtures or raw journals are uploaded. Evidence is collected before
 teardown; the runner traps exits and CI always attempts leftover cleanup.
 

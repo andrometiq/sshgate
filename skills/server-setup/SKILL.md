@@ -1,6 +1,6 @@
 ---
 name: server-setup
-description: This skill should be used when the user asks to bring a fresh or newly-provisioned server up to a working, hardened state through SSHGate — phrases like "set up nginx on web-1", "configure the new box", "harden staging", "create a deploy user on prod", "set up a systemd service for the app", "configure the firewall on host-gcp", "set the timezone and NTP", or "get the new server ready for the app". Teaches a discover-first method — read the whole current state, plan the ENTIRE write set, get ONE approval (run_batch tap or a scoped standing grant), then verify each stage — with hard stop-points for lockout-risking and irreversible steps.
+description: This skill should be used when the user asks to bring a fresh or newly-provisioned server up to a working, hardened state through SSHGate — phrases like "set up nginx on web-1", "configure the new box", "harden staging", "create a deploy user on prod", "set up a systemd service for the app", "configure the firewall on web-2", "set the timezone and NTP", or "get the new server ready for the app". Teaches a discover-first method — read the whole current state, plan the ENTIRE write set, get ONE approval (run_batch tap or a scoped standing grant), then verify each stage — with hard stop-points for lockout-risking and irreversible steps.
 ---
 
 # Server setup with SSHGate

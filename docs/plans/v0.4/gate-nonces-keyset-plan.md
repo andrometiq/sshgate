@@ -1,8 +1,8 @@
 # SSHGate v0.4, slice 2: gate nonce ledger, versioned key set, signing contexts
 
-**Status:** plan r3.1 (2026-12-22), before any code. r2 folded in two spec checks and the
-orchestrator's 20 rulings. r3 replaced the nonce ledger (§3.2) after measurements on full
-filesystems. r3.1 folds in the re-check's fixes. See the change lists.
+**Status:** built and shipped in v0.4.0. (Originally plan r3.1, 2026-12-22; r2 folded in two spec checks and the
+orchestrator's 20 rulings, r3 replaced the nonce ledger (§3.2) after measurements on full
+filesystems, and r3.1 folded in the re-check's fixes.)
 
 **Base:** branch `feat/v0.4-gate-nonces`, stacked on slice 1 (`feat/v0.4-signer-live-control`
 at `b5ae9ca`).

@@ -1,5 +1,7 @@
 # v0.4 part 4: the read lease (spec, revised after two critiques)
 
+Status: built in v0.4.0.
+
 1. **You get:** a machine that you revoke can no longer read your servers, at the latest 15 minutes later. With the hosted signer,
    on a server that another machine is reading, it is about a minute; with one command from another machine, seconds.
 2. Today it can read for as long as its key line stays on the server, whatever the signer says.

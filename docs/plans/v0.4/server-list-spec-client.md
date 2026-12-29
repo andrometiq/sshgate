@@ -1,6 +1,6 @@
 # v0.4 slice 3, client spec: enrolling, denials and reported key ids (steps L5 and L6)
 
-Status: steps L5 (sections 1 to 3, 4.1, 5 and 6) and L6 (4.2) are built; L7 is not. Code read at `564741a`. The rules
+Status: built and shipped in v0.4.0 (steps L5, L6, and L7 are all built, matching `server-list-plan.md`). Code read at `564741a`. The rules
 come from `server-list-plan.md` ("the plan"), types and wire texts from `server-list-spec-core.md` ("core"), the
 signer side from `server-list-spec-signers.md`. Short paths: `tools/`, `sign/`, `jobplan/` and `ssh/` are in
 `src/mcp/`, `cli/` is `src/cli/cmd/sshgate/`, `gate/` is `src/gate/cmd/sshgate-gate/`.

@@ -427,7 +427,7 @@ New / changed (production):
   param → 0755 works); `.bak` copy of the current binary.
 - `src/sigwire/…` — **no change** (the hash rides in `Cmd`; ProtoVersion
   untouched; §4, §5.2).
-- `pkg/signerkit/daemon.go` (then `src/signer/daemon.go`) — `matchGrant` admin-verb carve-out (§5.2). No new kind.
+- `pkg/signerkit/daemon.go` (originally under `src/signer/`) — `matchGrant` admin-verb carve-out (§5.2). No new kind.
 - `src/signer/backend/telegram.go` — update banner in `formatApprovalMessage`
   (telegram.go) keyed on the `SSHGATE_UPDATE ` prefix.
 - `src/mcp/ssh/client.go` — `RunWithStdin` (§5.3); the `SSHRunner`-style call

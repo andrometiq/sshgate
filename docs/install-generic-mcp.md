@@ -32,11 +32,14 @@ where `sshgate add` takes the gate it installs on each server. Confirm:
 sshgate-mcp --version   # e.g. sshgate-mcp v0.4.0
 ```
 
-You can also `go install` the MCP server straight from the default branch.
-Without a tag this builds an untagged snapshot of that branch:
+You can also `go install` the MCP server directly. `@latest` installs the newest
+release tag (use `@main` instead for a pre-tag development snapshot from the
+default branch):
 
 ```sh
 go install github.com/karthikeyan5/sshgate/src/mcp/cmd/sshgate-mcp@latest
+# Or for the tip of the default branch:
+# go install github.com/karthikeyan5/sshgate/src/mcp/cmd/sshgate-mcp@main
 ```
 
 > Note: a plain `go install` applies no build flags, so the binary reports
