@@ -120,6 +120,14 @@ func withFallbackRoot(t *testing.T, dir string) {
 	t.Cleanup(func() { fallbackRootFn = previous })
 }
 
+// withBootTime sets the boot time that the nonce ledger sees.
+func withBootTime(t *testing.T, boot time.Time) {
+	t.Helper()
+	previous := ledgerBootTimeFn
+	ledgerBootTimeFn = func() (time.Time, error) { return boot, nil }
+	t.Cleanup(func() { ledgerBootTimeFn = previous })
+}
+
 // withHostFPs points the hostKeyFPsFn seam at a fixed fingerprint set for the
 // test, restoring the production loader on cleanup. The signed-write path in
 // run() consults this to enforce the per-server host-key binding; without the

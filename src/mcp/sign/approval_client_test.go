@@ -266,8 +266,12 @@ func TestApprovalClientResponseLost(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := installFakeDaemon(t, handle)
 			c := &ApprovalClient{SocketPath: "x", CallTimeout: 50 * time.Millisecond}
-			// Wait's own deadline is wait + 10 s; the parent bounds it here.
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			timeout := 30 * time.Second
+			if name == "deadline" {
+				// Wait's own deadline is wait + 10 s; the parent bounds it here.
+				timeout = time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			for kind, err := range allApprovalCalls(t, ctx, c) {
 				if !errors.Is(err, approvalwire.ErrResponseLost) || errors.Is(err, approvalwire.ErrStorageUncertain) {

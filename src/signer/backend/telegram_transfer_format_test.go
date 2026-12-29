@@ -18,10 +18,10 @@ func TestFormatTransferApprovalMessage_LabelsFromRegistry(t *testing.T) {
 	req := signerkit.TransferApprovalRequest{
 		RequestID: "t_fmt",
 		XferID:    "AQ4bKDVCT1xpdoOQnaq3xA",
-		SrcLabel:  "ram-gcp",
+		SrcLabel:  "web-1",
 		SrcFP:     "SHA256:kQ4jRram-example-source-fp-000000000000ab",
 		SrcPath:   "/etc/secret.env",
-		DestLabel: "host-gcp",
+		DestLabel: "web-2",
 		DestFP:    "SHA256:9Zt7Xhost-example-dest-fp-1111111111111cd",
 		DestPath:  "/etc/default/ops-alerts",
 		Mode:      "0600",
@@ -29,8 +29,8 @@ func TestFormatTransferApprovalMessage_LabelsFromRegistry(t *testing.T) {
 	msg := formatTransferApprovalMessage(req, 5*time.Minute, [32]byte{}, nil)
 	for _, want := range []string{
 		"SECRET TRANSFER",
-		"ram-gcp",
-		"host-gcp",
+		"web-1",
+		"web-2",
 		"/etc/secret.env",
 		"/etc/default/ops-alerts",
 		"mode 0600",
@@ -96,12 +96,12 @@ func TestFormatRegisterApprovalMessage(t *testing.T) {
 	req := signerkit.RegisterApprovalRequest{
 		RequestID: "r_fmt",
 		HostFP:    "SHA256:9Zt7Xhost-example-dest-fp-1111111111111cd",
-		Label:     "host-gcp",
+		Label:     "web-2",
 		BoxPub:    "sshgate-xfer-box-x25519 AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
 		IDPub:     "sshgate-xfer-id-ed25519 AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
 	}
 	msg := formatRegisterApprovalMessage(req, 5*time.Minute)
-	for _, want := range []string{"XFER-KEY REGISTER", "host-gcp", "sshgate-xfer-box-x25519", "sshgate-xfer-id-ed25519", "r_fmt"} {
+	for _, want := range []string{"XFER-KEY REGISTER", "web-2", "sshgate-xfer-box-x25519", "sshgate-xfer-id-ed25519", "r_fmt"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("register banner missing %q\n%s", want, msg)
 		}

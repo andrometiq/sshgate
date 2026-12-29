@@ -49,7 +49,7 @@ func TestXferRegistry_RegisterLookupRoundTrip(t *testing.T) {
 	}
 	boxText, idText, boxPub := xferKeyTexts(t)
 	fp := "SHA256:host-example-fp-aaaaaaaaaaaaaaaaaaaaaaaa"
-	if err := reg.Register(fp, "host-gcp", boxText, idText); err != nil {
+	if err := reg.Register(fp, "web-2", boxText, idText); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 
@@ -63,8 +63,8 @@ func TestXferRegistry_RegisterLookupRoundTrip(t *testing.T) {
 	if len(gotID) == 0 {
 		t.Error("id pub empty")
 	}
-	if label != "host-gcp" {
-		t.Errorf("label = %q; want host-gcp", label)
+	if label != "web-2" {
+		t.Errorf("label = %q; want web-2", label)
 	}
 
 	info, err := os.Stat(path)

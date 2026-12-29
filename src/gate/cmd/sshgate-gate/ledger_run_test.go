@@ -455,8 +455,7 @@ func TestLedgerFloorsRefuseOldSignatures(t *testing.T) {
 		dir, priv := ledgerHost(t)
 		line, didNotRun := signedCanary(t, dir, priv)
 		boot := time.Now().Truncate(time.Second)
-		ledgerBootTimeFn = func() (time.Time, error) { return boot, nil }
-		t.Cleanup(func() { ledgerBootTimeFn = nil })
+		withBootTime(t, boot)
 		code, out, stderr := runWith(t, line)
 		want := "gate: " + sigwire.GateDenyFloor + " (boot) at " + boot.UTC().Format(time.RFC3339) +
 			"; wait until the host has been up 30 s, then resubmit\n"

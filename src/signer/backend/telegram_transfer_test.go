@@ -32,10 +32,10 @@ func TestTelegram_RequestTransfer_LabelAndApprove(t *testing.T) {
 	ch, err := tb.RequestTransfer(ctx, signerkit.TransferApprovalRequest{
 		RequestID: "x_t1",
 		XferID:    "AQ4bKDVCT1xpdoOQnaq3xA",
-		SrcLabel:  "ram-gcp",
+		SrcLabel:  "web-1",
 		SrcFP:     "SHA256:src-fp-000000000000000000000000000000ab",
 		SrcPath:   "/etc/secret.env",
-		DestLabel: "host-gcp",
+		DestLabel: "web-2",
 		DestFP:    "SHA256:dst-fp-111111111111111111111111111111cd",
 		DestPath:  "/etc/default/ops-alerts",
 		Mode:      "0600",
@@ -49,7 +49,7 @@ func TestTelegram_RequestTransfer_LabelAndApprove(t *testing.T) {
 	if !strings.Contains(sent.Text, "SECRET TRANSFER") {
 		t.Errorf("message missing SECRET TRANSFER banner: %q", sent.Text)
 	}
-	if !strings.Contains(sent.Text, "ram-gcp") || !strings.Contains(sent.Text, "host-gcp") {
+	if !strings.Contains(sent.Text, "web-1") || !strings.Contains(sent.Text, "web-2") {
 		t.Errorf("message missing registry labels: %q", sent.Text)
 	}
 	if !strings.Contains(sent.ReplyMarkup, "✓ Approve SECRET TRANSFER") {

@@ -126,7 +126,7 @@ PKG_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${PKG_DIR}/../.." && pwd)"
 
 # ----- Pre-flight -----
-command -v go >/dev/null 2>&1 || fail "go toolchain not found; install Go 1.22+ first"
+command -v go >/dev/null 2>&1 || fail "go toolchain not found; install Go 1.26+ first"
 command -v systemctl >/dev/null 2>&1 || fail "systemctl not found; this script targets systemd hosts"
 command -v openssl >/dev/null 2>&1 || fail "openssl not found; needed for API key generation"
 command -v runuser >/dev/null 2>&1 || fail "runuser not found; needed to initialize secrets as the service account"

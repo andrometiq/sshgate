@@ -725,6 +725,7 @@ func TestKeysetStatusReportsTheKeySet(t *testing.T) {
 			dir := t.TempDir()
 			withGateDir(t, dir)
 			withFallbackRoot(t, t.TempDir())
+			withBootTime(t, time.Unix(0, 0)) // else a host up for less than 330 s reports a floor
 			if state.gatePub != nil {
 				seedPub(t, dir, state.gatePub, 0o644)
 			}
@@ -882,9 +883,7 @@ func TestKeysetStatusReportsTheLedger(t *testing.T) {
 			if state.fallback != nil {
 				state.fallback(t, fallbackLedger(root))
 			}
-			boot := state.boot
-			ledgerBootTimeFn = func() (time.Time, error) { return time.Unix(boot, 0), nil }
-			t.Cleanup(func() { ledgerBootTimeFn = nil })
+			withBootTime(t, time.Unix(state.boot, 0))
 
 			var got gate.LedgerStatus
 			if state.refuse == "" {

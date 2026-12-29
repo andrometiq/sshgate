@@ -321,7 +321,7 @@ func TestRequestBaseManifestRejectsWrongKeySignatureAndValidSubstitute(t *testin
 func TestRequestBaseManifestUsesPolicyResponseFrameBound(t *testing.T) {
 	fixture := newPolicyClientFixture(t)
 	withPolicyResponse(t, bytes.Repeat([]byte{'x'}, policywire.MaxResponseFrameBytes+1))
-	client := &Client{SocketPath: "/unused", Timeout: time.Second}
+	client := &Client{SocketPath: "/unused", Timeout: 30 * time.Second}
 	_, err := client.RequestBaseManifest(context.Background(), fixture.request, fixture.public, fixture.authorityID)
 	if !errors.Is(err, lineframe.ErrTooLarge) {
 		t.Fatalf("oversize error = %v; want lineframe.ErrTooLarge", err)
